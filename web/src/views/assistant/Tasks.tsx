@@ -795,6 +795,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       })}
     </>
   );
+  const ownDecisionEntry = !directWaiting || turnAsks.some((ix) => !ix.delegating && !directUserInteraction(ix));
   const boardNode = board && <Suspense fallback={null}><TaskBoard open conversation={conversation} onClose={() => setBoard(false)} /></Suspense>;
   if (inCall) {
     if (!hasDecisions) return null;
@@ -802,7 +803,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       <Suspense fallback={<div className="flex h-11 shrink-0 items-center justify-center"><Loading /></div>}>
         <LazyDecisionDock turnAsks={turnAsks} taskDecisions={taskDecisions} focusDecision={focusDecision} clearTray={clearTray} decisionId={decisionId}
           turnItems={turnItems} conversation={conversation} openDecisionSource={openDecisionSource} inCall
-          sourceOpen={sourceOpen} trayOpen={Boolean(tray)} capsule={DOCK_CAPSULE} revealRef={revealDecision} ownEntry={!directWaiting} />
+          sourceOpen={sourceOpen} trayOpen={Boolean(tray)} capsule={DOCK_CAPSULE} revealRef={revealDecision} ownEntry={ownDecisionEntry} />
       </Suspense>
     );
   }
@@ -815,7 +816,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
         <Suspense fallback={null}>
           <LazyDecisionDock turnAsks={turnAsks} taskDecisions={taskDecisions} focusDecision={focusDecision} clearTray={clearTray} decisionId={decisionId}
             turnItems={turnItems} conversation={conversation} openDecisionSource={openDecisionSource} inCall={false}
-            sourceOpen={sourceOpen} trayOpen={Boolean(tray)} capsule={DOCK_CAPSULE} revealRef={revealDecision} ownEntry={!directWaiting}
+            sourceOpen={sourceOpen} trayOpen={Boolean(tray)} capsule={DOCK_CAPSULE} revealRef={revealDecision} ownEntry={ownDecisionEntry}
             entrySlot={entrySlot} onShownChange={setPagerShown} decisionScroll={decisionScroll} />
         </Suspense>
       )}

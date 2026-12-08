@@ -339,3 +339,12 @@ func TestMCPTaskReviewSchemaGuidesWakeOn(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPComputerRunDocumentsLCUTopLevelJS(t *testing.T) {
+	for _, lang := range []string{"", "en", "zh-Hans", "ja"} {
+		desc := Tool("computer_run", lang).Description
+		if !strings.Contains(desc, "Illegal return statement") || !strings.Contains(desc, "top-level `return`") {
+			t.Errorf("computer_run/%s description missing LCU top-level return guidance: %q", lang, desc)
+		}
+	}
+}

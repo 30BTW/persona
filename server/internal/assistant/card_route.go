@@ -290,6 +290,13 @@ func (s *Service) routeDeviceControlCard(ix proto.Interaction, restore bool) boo
 		s.tell(ix)
 		return true
 	}
+	if s.interactiveOwnerDeviceControl(ctx, ix) {
+		if restore {
+			return false
+		}
+		s.showInteractiveOwnerPermission(ix)
+		return true
+	}
 	ladder, machines, tasks, home, work, chain, via := s.deviceControlLadder(ctx, ix)
 	if len(ladder) > 0 {
 		return s.attachChainRoute(ctx, ix, ladder, machines, tasks, home, work, chain, via)

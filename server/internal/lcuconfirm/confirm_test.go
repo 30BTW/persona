@@ -2,6 +2,7 @@ package lcuconfirm
 
 import (
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -341,6 +342,104 @@ func TestStateAndStepsJS(t *testing.T) {
 	bad, err := StepsJS("", json.RawMessage(`[{"explode":{"app":"Calculator"}}]`))
 	if err != nil || !strings.Contains(bad, "unsupported step explode") {
 		t.Fatalf("%v %s", err, bad)
+	}
+}
+
+func TestStateAndStepsJSWorkWithoutTopLevelReturn(t *testing.T) {
+	stepsCode, err := StepsJS("Notes", json.RawMessage(`[{"click":{"app":"Calculator","role":"button","name":"7"}},{"press_key":{"key":"return"}}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"state_whole":         StateJS("", ""),
+		"state_whole_query":   StateJS("", "edge"),
+		"state_app":           StateJS("com.microsoft.edgemac", ""),
+		"state_app_query":     StateJS("com.microsoft.edgemac", "tab"),
+		"steps_multi_actions": stepsCode,
+	}
+	for name, js := range cases {
+		if !strings.HasPrefix(js, "await (async () => {\n") || !strings.HasSuffix(js, "})();\n") {
+			t.Fatalf("%s must wrap body in an immediately invoked async expression:\n%s", name, js)
+		}
+		for _, line := range strings.Split(js, "\n") {
+			if strings.HasPrefix(line, "return ") || line == "return;" {
+				t.Fatalf("%s emitted top-level return line %q:\n%s", name, line, js)
+			}
+		}
+	}
+	if !strings.Contains(cases["state_app"], "app.getAXState") {
+		t.Fatalf("StateJS(app) should fall back to app.getAXState when app.getState is absent:\n%s", cases["state_app"])
+	}
+
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		return
+	}
+	// Evaluate generated snippets in a top-level-await script evaluator (matching LCU's js tool, where top-level
+	// `return` throws `Illegal return statement` and the session persists across calls).
+	payload, err := json.Marshal(cases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness := `
+const vm = require("node:vm");
+const cases = JSON.parse(process.argv[1]);
+(async () => {
+  // Sanity check: top-level return fails with Illegal return statement in script/module scope.
+  let topReturnErr = "";
+  try {
+    new vm.Script("const s = 1;\nreturn s;\n");
+  } catch (e) {
+    topReturnErr = String(e && e.message || e);
+  }
+  if (!topReturnErr.includes("Illegal return statement")) {
+    throw new Error("expected Illegal return statement sanity check, got: " + topReturnErr);
+  }
+  const clicked = [];
+  const pressed = [];
+  const ctx = vm.createContext({
+    cua: {
+      async getState() { return "Window: Edge\nWindow: Notes"; },
+      async getApp(name) {
+        if (name === "com.microsoft.edgemac") {
+          return { async getAXState() { return "Tab: Home\nButton: Reload"; } };
+        }
+        return {
+          async click(a) { clicked.push([name, a]); },
+          async pressKey(k) { pressed.push([name, k]); },
+        };
+      },
+    },
+  });
+  // LCU supports top-level await via module/REPL-style evaluation (no function wrapper, so top-level return is illegal).
+  async function evalTopLevel(code) {
+    // Reject top-level return with vm.Script syntax check after replacing leading "await " for non-module script check,
+    // then run as a real script expression returning the promise from await (async () => ...)().
+    const expr = code.trim().replace(/^await\s+/, "");
+    const script = new vm.Script(expr);
+    return await script.runInContext(ctx);
+  }
+  // Run each snippet twice in the same persistent context to ensure no const/function redeclaration errors.
+  for (let round = 0; round < 2; round++) {
+    const whole = await evalTopLevel(cases.state_whole);
+    if (whole !== "Window: Edge\nWindow: Notes") throw new Error("state_whole=" + JSON.stringify(whole));
+    const wholeQ = await evalTopLevel(cases.state_whole_query);
+    if (wholeQ !== "Window: Edge") throw new Error("state_whole_query=" + JSON.stringify(wholeQ));
+    const appS = await evalTopLevel(cases.state_app);
+    if (appS !== "Tab: Home\nButton: Reload") throw new Error("state_app=" + JSON.stringify(appS));
+    const appQ = await evalTopLevel(cases.state_app_query);
+    if (appQ !== "Tab: Home") throw new Error("state_app_query=" + JSON.stringify(appQ));
+    const stepRes = await evalTopLevel(cases.steps_multi_actions);
+    if (!stepRes || stepRes.ok !== true) throw new Error("steps=" + JSON.stringify(stepRes));
+  }
+  if (clicked.length !== 2 || pressed.length !== 2) {
+    throw new Error("unexpected calls: clicked=" + JSON.stringify(clicked) + " pressed=" + JSON.stringify(pressed));
+  }
+})().catch((err) => { console.error(err); process.exit(1); });
+`
+	out, err := exec.Command(nodeBin, "-e", harness, string(payload)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node top-level evaluation failed: %v\n%s", err, string(out))
 	}
 }
 

@@ -63,8 +63,11 @@ func (s *Service) activeInternalCard(ix proto.Interaction) bool {
 		return false
 	}
 	src := s.inputCardSource(ix, false)
-	if ix.ToolName == "ask_user" || src == cardConfirmOutbound || src == cardExtensionApproval || src == cardDeviceControl {
+	if ix.ToolName == "ask_user" || src == cardConfirmOutbound || src == cardExtensionApproval {
 		return true
+	}
+	if src == cardDeviceControl {
+		return !s.interactiveOwnerDeviceControl(context.Background(), ix)
 	}
 	if s.settings(context.Background()).supervisorConversation(ix.SessionID) {
 		return !s.ownerStartedSupervisorPermission(context.Background(), ix)
@@ -78,7 +81,8 @@ func (s *Service) activeInternalCard(ix proto.Interaction) bool {
 // immediate side-chat approval. Missing turn evidence closes a new internal route
 // unanswered; an origin alone never grants permission to review a new card.
 func (s *Service) unattendedAssistantPermission(ctx context.Context, ix proto.Interaction) (bool, error) {
-	if ix.Kind != proto.IxPermission || s.inputCardSource(ix, false) != cardAgentPermission ||
+	src := s.inputCardSource(ix, false)
+	if ix.Kind != proto.IxPermission || (src != cardAgentPermission && src != cardDeviceControl) ||
 		!s.unattendedAssistantConversation(ctx, ix.MachineID, ix.SessionID) {
 		return false, nil
 	}
@@ -144,11 +148,42 @@ func (s *Service) permissionTurnInput(ctx context.Context, ix proto.Interaction)
 }
 
 // ownerStartedSupervisorPermission: a supervising conversation (main, background supervisor, leader) asks for a tool
-// permission in a turn the owner started. The owner is the one waiting for it, so it is theirs to allow at once, as a
-// side conversation's is (#17771): its reviewer could only decline it and has no to-do to escalate it to (#18719).
+// or device-control permission in a turn the owner started. The owner is the one waiting for it, so it is theirs to
+// allow at once, as a side conversation's is (#17771): its reviewer could only decline it and has no to-do to escalate
+// it to (#18719).
 func (s *Service) ownerStartedSupervisorPermission(ctx context.Context, ix proto.Interaction) bool {
-	if ix.Kind != proto.IxPermission || s.inputCardSource(ix, false) != cardAgentPermission ||
+	src := s.inputCardSource(ix, false)
+	if ix.Kind != proto.IxPermission || (src != cardAgentPermission && src != cardDeviceControl) ||
 		!s.settings(ctx).supervisorConversation(ix.SessionID) {
+		return false
+	}
+	in := s.permissionTurnInput(ctx, ix)
+	return in.err == nil && in.owner
+}
+
+// interactiveOwnerDeviceControl reports whether a non-six-class device_control permission card was raised in an
+// owner-started interactive Assistant turn (main/supervisor conversation or non-space side chat, never a dispatched
+// agent or unattended run), so it stays immediately answerable in-app instead of being held by a supervisor.
+func (s *Service) interactiveOwnerDeviceControl(ctx context.Context, ix proto.Interaction) bool {
+	if ix.Kind != proto.IxPermission || ix.SessionID == "" {
+		return false
+	}
+	cfg := s.settings(ctx)
+	if cfg.supervisorConversation(ix.SessionID) {
+		return s.ownerStartedSupervisorPermission(ctx, ix)
+	}
+	machine := s.canonical(ix.MachineID)
+	if _, ok := s.custodyChain(ctx, machine, ix.SessionID); ok {
+		return false
+	}
+	if _, ok := s.custodyConversationChain(ctx, ix.SessionID); ok {
+		return false
+	}
+	if unattended, err := s.unattendedAssistantPermission(ctx, ix); err != nil || unattended {
+		return false
+	}
+	c, err := s.assistantConversation(ctx, ix.SessionID)
+	if err != nil || !c.Assistant {
 		return false
 	}
 	in := s.permissionTurnInput(ctx, ix)

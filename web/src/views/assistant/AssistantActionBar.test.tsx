@@ -1797,6 +1797,46 @@ describe("Assistant Needs you / In progress trays", () => {
     }
   });
 
+  it("renders Allow/Deny buttons and keeps a reopen entry for interactive computer_run cards in main chat", async () => {
+    const computerCard: Interaction = {
+      id: "ix-computer-run-1", machine_id: "demo", session_id: conversation, kind: "permission",
+      tool_name: "computer_run", summary: 'Allow operating "com.microsoft.edgemac" on "Mac"?',
+      tool_input: { machine: "mac", script: 'const app = await cua.getApp("com.microsoft.edgemac"); await app.getAXState();' },
+      created_at: at,
+    };
+    mainChat = conversation;
+    moreInteractions = [computerCard];
+    await act(async () => { await refresh(); await refreshTodos(); });
+    act(() => root.render(<StrictMode><AssistantActionBar conversation={conversation} ownAsks={[computerCard]} turnAsks={[computerCard]} /></StrictMode>));
+    await act(async () => { await import("./DecisionPager"); await import("../chat/PermissionCard"); });
+
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>("[data-card] button")].map((b) => b.textContent?.trim());
+    expect(buttons).toContain(t("chat-interactions.allow"));
+    expect(buttons).toContain(t("chat-interactions.deny"));
+    expect(host.querySelector("[data-supervisor-held]")).toBeNull();
+    expect(host.querySelector("[data-decision-entry]")).not.toBeNull();
+  });
+
+  it("counts non-delegating in-person LCU computer confirmation cards in main-chat Needs you", async () => {
+    const lcuCard: Interaction = {
+      id: "ix-lcu-inperson-1", machine_id: "demo", session_id: conversation, kind: "permission",
+      tool_name: "computer_run", decision_class: "in_person",
+      summary: 'Allow controlling "Edge" on "Mac"?',
+      created_at: at,
+    };
+    mainChat = conversation;
+    moreInteractions = [lcuCard];
+    await act(async () => { await refresh(); await refreshTodos(); });
+    act(() => root.render(<StrictMode><AssistantActionBar conversation={conversation} ownAsks={[lcuCard]} turnAsks={[lcuCard]} /></StrictMode>));
+    await act(async () => { await import("./DecisionPager"); await import("../chat/PermissionCard"); });
+
+    expect(entry("needs").textContent).toContain("1");
+    expect(host.querySelector("[data-decision-entry]")).toBeNull();
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>("[data-card] button")].map((b) => b.textContent?.trim());
+    expect(buttons).toContain(t("chat-interactions.allow"));
+    expect(buttons).toContain(t("chat-interactions.deny"));
+  });
+
   it("counts a plan waiting for Start as one Needs you row, where Start is one click away", () => {
     const waiting: TaskPlan = { id: "tray-open-plan", conversation, state: "open", created_at: at, tasks: [{ title: "Diet card", prompt: "Build it", cwd: "/demo", machine: "demo" }, { title: "Fix the supervisor", prompt: "Fix it", cwd: "/demo", machine: "demo" }] };
     act(() => {

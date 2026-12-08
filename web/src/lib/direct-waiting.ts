@@ -18,7 +18,14 @@ export function directUserInteraction(ix: Interaction): boolean {
   return !ix.delegating && (
     ix.kind === "question" ||
     ix.kind === "elicitation" ||
-    (ix.kind === "permission" && (ix.owner_proposal === true || ix.detachable === true)) ||
+    (ix.kind === "permission" && (
+      ix.owner_proposal === true ||
+      ix.detachable === true ||
+      Boolean(ix.decision_class?.trim()) ||
+      ix.outward_write === true ||
+      ix.secret === true ||
+      Boolean(ix.fields?.length)
+    )) ||
     hasEscalationContext(ix)
   );
 }
