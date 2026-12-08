@@ -109,7 +109,7 @@ final class InboxHandOffBarTests: XCTestCase {
     }
 
     /// New Agent… (#5933): first of the menu's Agents, it opens New Agent with the item over the first message and the
-    /// typed ask in it; nothing goes before Start, and Cancel comes back to the bar with the ask still in the field.
+    /// typed ask in it; nothing goes before Start, and closing it comes back to the bar with the ask still in the field.
     @MainActor func testNewAgentOpensThePrefilledPageAndCancelKeepsTheAsk() throws {
         let hub = try mockHub()
         let app = open(hub)
@@ -127,7 +127,9 @@ final class InboxHandOffBarTests: XCTestCase {
         shot(app, "new-agent-menu")
         newAgent.tap()
 
-        XCTAssertTrue(app.buttons["取消"].firstMatch.waitForExistence(timeout: 10), "New Agent did not open:\n\(app.debugDescription)")
+        // New Agent closes by the shared ✕ at its top leading corner since #9808 (`SheetClose`), not a Cancel button.
+        let close = app.buttons["sheet-close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "New Agent did not open:\n\(app.debugDescription)")
         // The card and First Message sit below the computer, folder and model rows.
         let card = app.descendants(matching: .any)["newChat.forward"]
         for _ in 0..<6 where !card.exists { app.swipeUp() }
@@ -136,10 +138,10 @@ final class InboxHandOffBarTests: XCTestCase {
         XCTAssertTrue((prompt.value as? String)?.contains("先看看这个人之前说过什么") == true, "the ask is not the first message: \(String(describing: prompt.value))")
         sleep(1)
         shot(app, "new-agent-page")
-        app.buttons["取消"].firstMatch.tap()
+        close.tap()
 
         XCTAssertTrue(field.waitForExistence(timeout: 5), "not back on the item")
-        XCTAssertEqual(field.value as? String, "先看看这个人之前说过什么", "Cancel lost the ask")
+        XCTAssertEqual(field.value as? String, "先看看这个人之前说过什么", "closing New Agent lost the ask")
         XCTAssertEqual(target.value as? String, "主对话", "the target moved off Main Chat")
         XCTAssertEqual(handedOff(hub), before, "something was handed over before Start")
     }
