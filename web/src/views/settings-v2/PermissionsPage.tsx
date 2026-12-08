@@ -240,11 +240,11 @@ function PermissionsPageInner({ manager }: { manager: string }) {
           </Group>
         )}
 
-      {/* 5. Outbound message policy (lazy chunk preserved) */}
+      {/* The loaded panels own their anchors so a deep link highlights the control when it arrives. */}
       <PageBoundary page="outbound-messages">
         <Suspense
           fallback={
-            <Group anchor="outbound-messages" title={t("settings-outbound.title")}>
+            <Group title={t("settings-outbound.title")}>
               <div className="p-4"><Loading /></div>
             </Group>
           }
@@ -257,7 +257,7 @@ function PermissionsPageInner({ manager }: { manager: string }) {
       <PageBoundary page="standing-authorizations">
         <Suspense
           fallback={
-            <Group anchor="standing-authorizations" title={t("settings-standing.title")}>
+            <Group title={t("settings-standing.title")}>
               <div className="p-4"><Loading /></div>
             </Group>
           }

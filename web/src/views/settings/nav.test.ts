@@ -99,6 +99,14 @@ describe("settings location", () => {
   });
 });
 
+it.each([
+  ["/settings/automation", "#orchestration-policy"],
+  ["/settings/safety", "#outbound-messages"],
+  ["/settings/safety", "#standing-authorizations"],
+])("opens the update notes link %s%s in the legacy Persona page", (path, hash) => {
+  expect(redirectLegacySettings("", hash, path)).toBe(`/settings?tab=persona${hash}`);
+});
+
 describe("settings sidebar groups", () => {
   it("has the current assistant's, this device's, the hub's and Labs on its own, in that order", () => {
     expect(NAV_GROUPS.map((g) => g.key)).toEqual(["assistant", "device", "hub", "labs"]);

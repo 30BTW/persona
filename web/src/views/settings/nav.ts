@@ -56,6 +56,13 @@ const LEGACY_APPEARANCE_ANCHORS = new Set([
   "nav-rail-side",
 ]);
 
+// The Hub's update notes link to Settings v2. These controls live under Persona in the legacy layout.
+const PERSONA_CHAPTER_LINKS = new Set([
+  "/settings/automation#orchestration-policy",
+  "/settings/safety#outbound-messages",
+  "/settings/safety#standing-authorizations",
+]);
+
 // `hint`: one short line under the category on the phone's list (#3636), so what it holds is clear without opening it.
 export const TAB_INFO: Record<CoreTab, { label: string; icon: IconName; hint: string }> = {
   general: { label: t("settings-nav.tab_general"), icon: "gear", hint: t("settings-nav.hint_general") },
@@ -175,7 +182,7 @@ export function redirectLegacySettings(
     if (pathRoute.manager && !q.get("manager")) {
       q.set("manager", pathRoute.manager);
     }
-  } else if (path === "/settings/persona" || path === "/settings/persona/") {
+  } else if (path === "/settings/persona" || path === "/settings/persona/" || PERSONA_CHAPTER_LINKS.has(path + hash)) {
     changed = true;
     q.set("tab", "persona");
   }

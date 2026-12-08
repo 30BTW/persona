@@ -128,7 +128,8 @@ vi.mock("../../lib/store", async (original) => ({
   onHubEvent: (type: string, callback: (message: HubMessage) => void) => {
     events.set(type, callback); return () => { events.delete(type); };
   },
-  useStore: () => machines,
+  useStore: (select: (state: { machines: typeof machines; features: string[]; version: string }) => unknown) =>
+    select({ machines, features: [], version: "" }),
 }));
 vi.mock("../../lib/managers", async (original) => ({
   ...await original<typeof import("../../lib/managers")>(), useRoster: () => roster,

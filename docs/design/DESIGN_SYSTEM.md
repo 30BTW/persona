@@ -4043,6 +4043,18 @@ Who it serves: everyday readers of English text; nothing changes for anyone with
 
 This serves people asking a related question while their main conversation continues. The selection row uses the shared IconButton and Side sessions icon beside Copy and Translate. Its accessible name is Side question, and the desktop shell adds Ctrl+E or ⌘E to its tooltip. Empty-note Save quotes the selected words in the current composer. Side question opens a draft with a source-message link immediately. Sending creates the saved conversation. The side panel has named, closable tabs, a + action and a saved-question list that can reopen closed tabs. Closing preserves the conversation and draft. Arrow keys and Home/End select tabs, and Delete closes one. The desktop shell binds Ctrl/Cmd+L and Ctrl/Cmd+E while transcript text is selected, and ordinary browsers keep their own shortcuts. Side answers can be quoted into the main composer for the user to send. Promotion preserves the transcript, requires explicit confirmation and waits for an idle side.
 
+## Web update notes (#25903)
+
+People returning after a Hub upgrade see the changes that affect them. The first visit records the running version
+quietly. On later visits, the Hub's preference and visible changes decide whether the shared Dialog opens. The
+Dialog is a card on desktop and a sheet on a phone. A short highlights section leads, and a disclosure keeps the
+full list and its pull request links within reach. While the Hub prepares highlights, the grouped list is already
+readable. Settings › Hub keeps the switch and the manual entry beside the running version.
+
+Reviewed local preferences use a shared Button to turn on and undo. Settings that affect autonomy, permissions or
+external actions open the existing Settings anchor and its normal controls. The modal footer offers one-click
+opt-out with the usual toast and a Got it button.
+
 ## UI change self-check
 
 Run this before opening a PR that adds or changes UI or an interaction, and paste the list into the PR with each item marked

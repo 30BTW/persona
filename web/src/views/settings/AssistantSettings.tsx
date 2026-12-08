@@ -1429,7 +1429,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
       )}
 
       <PageBoundary page="standing-authorizations">
-        <Suspense fallback={<Group anchor="standing-authorizations" title={t("settings-standing.title")}><Loading /></Group>}>
+        <Suspense fallback={<Group title={t("settings-standing.title")}><Loading /></Group>}>
           <StandingAuthorizations key={outboundRevision} manager={manager} />
         </Suspense>
       </PageBoundary>

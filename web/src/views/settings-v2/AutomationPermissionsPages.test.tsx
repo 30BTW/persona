@@ -264,6 +264,20 @@ describe.each([false, true])("Settings v2 reply search (narrow screen: %s)", (ph
 });
 
 describe("Settings v2 lazy chunk boundaries", () => {
+  it.each([
+    ["automation", "orchestration-policy"],
+    ["safety", "outbound-messages"],
+    ["safety", "standing-authorizations"],
+  ])("highlights the live control at /settings/%s#%s", async (category, anchor) => {
+    installApiMock();
+    history.replaceState(null, "", `/settings/${category}#${anchor}`);
+    await act(async () => root.render(<SettingsV2Shell onToggleSidebar={() => {}} />));
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    const target = host.querySelector<HTMLElement>(`[data-settings-row="${anchor}"], [data-settings-group="${anchor}"] > .rounded-card`);
+    expect(target?.style.boxShadow).toContain("var(--accent)");
+  });
+
   it("keeps InboxTwinSettings, OutboundMessages, and StandingAuthorizations behind dynamic imports and PageBoundary + Suspense", () => {
     const automationSrc = readFileSync("src/views/settings-v2/AutomationPage.tsx", "utf8");
     const permissionsSrc = readFileSync("src/views/settings-v2/PermissionsPage.tsx", "utf8");
