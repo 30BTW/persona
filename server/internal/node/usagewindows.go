@@ -126,7 +126,7 @@ func (n *Node) refreshUsageWindows(ctx context.Context) {
 
 	homes := n.usageWindowCodexHomes()
 	claudeDirs := n.usageWindowClaudeDirs()
-	found := n.collectUsageWindows(time.Now(), homes)
+	found := n.collectUsageWindowsWithClaudeDirs(time.Now(), homes, claudeDirs)
 	collectCodexAppUsage(ctx, homes, found)
 	probeUpdates := n.collectClaudeCLIUsage(ctx, claudeDirs, prevClaudeProbes, found)
 	agyUpdates := n.collectAgyWrapperUsage(ctx, prevAgyProbes, found)
@@ -209,7 +209,9 @@ func formatUsageSnapshot(view map[string]proto.UsageNodeAccount, at time.Time) p
 	sort.Strings(keys)
 	out := proto.UsageSnapshot{Enabled: true, CollectedAt: at, Accounts: []proto.UsageNodeAccount{}}
 	for _, k := range keys {
-		out.Accounts = append(out.Accounts, view[k])
+		a := view[k]
+		sanitizeClaudeDetailsAccount(&a)
+		out.Accounts = append(out.Accounts, a)
 	}
 	return out
 }
@@ -224,7 +226,7 @@ func mergeUsage(kept, found map[string]proto.UsageNodeAccount, now time.Time) ma
 		}
 	}
 	for k, a := range found {
-		previous := out[k]
+		previous, hadPrev := out[k]
 		if previous.AccountKey != "" && a.AccountKey == "" && !a.SampledAt.After(previous.SampledAt) {
 			continue
 		}
@@ -236,8 +238,19 @@ func mergeUsage(kept, found map[string]proto.UsageNodeAccount, now time.Time) ma
 			}
 			a.Name, a.Plan, a.AccountKey = previous.Name, previous.Plan, previous.AccountKey
 		}
+		// Preserve a carried Claude tier on an unnamed status-line drop across repeated refreshes and CLI sample
+		// expiry while its active plan window still identifies the same account. Named drops (Details != nil) own
+		// their own persona_account metadata and never inherit heuristic plans from unnamed CLI readings.
+		if isClaudeStatusKey(k) && hadPrev && previous.Details == nil && a.Details == nil &&
+			a.Plan == "" && previous.Plan != "" && sameClaudeAccount(previous.UsageAccount, a.UsageAccount) {
+			a.Plan = previous.Plan
+			if a.Name == "" || a.Name == "Claude" {
+				a.Name = claudeAccountName(previous.Plan)
+			}
+		}
 		out[k] = a
 	}
+	carryClaudeCLIPlansToStatus(out)
 	return out
 }
 
@@ -389,6 +402,10 @@ func (n *Node) readableUsageCodexHomes(homes []string) []string {
 
 // collectUsageWindows reads the local files of every source once.
 func (n *Node) collectUsageWindows(now time.Time, homes []string) map[string]proto.UsageNodeAccount {
+	return n.collectUsageWindowsWithClaudeDirs(now, homes, nil)
+}
+
+func (n *Node) collectUsageWindowsWithClaudeDirs(now time.Time, homes, claudeDirs []string) map[string]proto.UsageNodeAccount {
 	out := map[string]proto.UsageNodeAccount{}
 	pass := newCodexListPass()
 	if n.codices != nil {
@@ -401,6 +418,7 @@ func (n *Node) collectUsageWindows(now time.Time, homes []string) map[string]pro
 		}
 	}
 	files, _ := filepath.Glob(filepath.Join(n.dir, "usage", "claude*.json"))
+	var statusKeys []string
 	for _, p := range files {
 		st, err := os.Stat(p)
 		if err != nil || !st.Mode().IsRegular() || st.Size() > 1<<20 || now.Sub(st.ModTime()) > usageWindowsMaxAge {
@@ -411,7 +429,25 @@ func (n *Node) collectUsageWindows(now time.Time, homes []string) map[string]pro
 			continue
 		}
 		if a, ok := parseClaudeStatusLimits(data, st.ModTime(), now); ok {
-			out["claude:"+filepath.Base(p)] = proto.UsageNodeAccount{UsageAccount: a, Details: parseClaudeStatusAccount(data)}
+			key := "claude:" + filepath.Base(p)
+			out[key] = proto.UsageNodeAccount{UsageAccount: a, Details: parseClaudeStatusAccount(data)}
+			statusKeys = append(statusKeys, key)
+		}
+	}
+	// Enrich a status-line-only Claude account from local .claude.json only when both the drop and the computer's
+	// Claude config directory are unambiguous (one unnamed drop and one Claude config directory).
+	if len(statusKeys) == 1 {
+		key := statusKeys[0]
+		entry := out[key]
+		if entry.Plan == "" && entry.Details == nil {
+			dirs := claudeDirs
+			if dirs == nil {
+				dirs = n.usageWindowClaudeDirs()
+			}
+			if len(dirs) == 1 {
+				applyClaudeLocalPlan(&entry.UsageAccount, readClaudeLocalPlan(n.claudeConfigPathForDir(dirs[0])))
+				out[key] = entry
+			}
 		}
 	}
 	return out

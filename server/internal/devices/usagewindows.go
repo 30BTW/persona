@@ -624,22 +624,32 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 		acct := proto.UsageAccount{Provider: newest.Provider, Name: newest.Name, Plan: newest.Plan, SampledAt: newest.SampledAt,
 			Problem: newest.Problem, CodexAccountKey: newest.CodexAccountKey, Balance: newest.Balance, ReadingSource: newest.ReadingSource}
 		// A gateway's name is one somebody gave the account; the machines only know "Codex Pro".
+		provider := canonicalUsageProvider(newest.Provider)
 		naming := -1
+		namedLocal := -1
 		for i, m := range members {
-			if len(m.Sources) > 0 && !m.Local {
+			if naming < 0 && len(m.Sources) > 0 && !m.Local {
 				naming = i
-				break
+			}
+			if namedLocal < 0 && m.Details != nil {
+				namedLocal = i
 			}
 		}
+		claudeDetails := naming < 0 && namedLocal >= 0 && provider == "claude"
 		if naming >= 0 {
 			acct.Name, acct.Plan = members[naming].Name, members[naming].Plan
+		} else if claudeDetails {
+			// A Claude persona_account sample owns its plan exclusively via Details.Plan; ignore any
+			// heuristic top-level Name/Plan from local samples (including legacy/restored nodes).
+			acct.Name, acct.Plan = "Claude", ""
+		} else if namedLocal >= 0 {
+			acct.Name, acct.Plan = members[namedLocal].Name, members[namedLocal].Plan
 		}
 		type slot struct {
 			minutes int
 			model   string
 		}
 		bySlot := map[slot]proto.UsageWindow{}
-		provider := canonicalUsageProvider(newest.Provider)
 		hasAccountKey := acct.CodexAccountKey != ""
 		if !hasAccountKey {
 			for _, m := range members {
@@ -659,7 +669,7 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 			if acct.Details == nil && m.Details != nil { // the newest sample whose collector named the account
 				acct.Details = m.Details
 			}
-			if acct.Plan == "" && m.Plan != "" { // the newest sample that knows the plan names the account
+			if !claudeDetails && acct.Plan == "" && m.Plan != "" && (namedLocal < 0 || (len(m.Sources) > 0 && !m.Local) || (m.Details != nil && provider != "claude")) { // the newest sample that knows the plan names the account
 				acct.Plan = m.Plan
 				if naming < 0 && (provider != antigravityUsageProvider || antigravityAccountIdentity(acct) == "") {
 					acct.Name = m.Name
@@ -1548,7 +1558,12 @@ func usageAccountDetails(accounts []proto.UsageAccount) []proto.UsageAccount {
 	out := slices.Clone(accounts)
 	for i := range out {
 		if d := out[i].Details; d != nil {
-			out[i].Name, out[i].Plan = cmp.Or(d.Email, out[i].Name), cmp.Or(d.Plan, out[i].Plan)
+			out[i].Name = cmp.Or(d.Email, out[i].Name)
+			if canonicalUsageProvider(out[i].Provider) == "claude" && len(out[i].Sources) == 0 {
+				out[i].Plan = d.Plan
+			} else {
+				out[i].Plan = cmp.Or(d.Plan, out[i].Plan)
+			}
 		}
 	}
 	return out

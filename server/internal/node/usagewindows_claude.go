@@ -20,6 +20,8 @@ import (
 	"time"
 	// Embed IANA time zones so /usage reset lines parse on platforms without a system zone database.
 	_ "time/tzdata"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
 
@@ -182,6 +184,7 @@ func (n *Node) collectClaudeCLIUsage(ctx context.Context, dirs []string, prevPro
 				},
 			}
 			if ok && len(acct.Windows) > 0 {
+				applyClaudeLocalPlan(&acct, readClaudeLocalPlan(claudeGlobalConfigPath(n.home, configDir)))
 				source := claudeUsagePrefix + codexUsageKey(t.real)
 				res.account = proto.UsageNodeAccount{UsageAccount: acct, SourceKey: source}
 			}
@@ -680,23 +683,315 @@ func parseClaudeRateLimitsPayload(rl *claudeRateLimitsPayload, now time.Time) []
 	return wins
 }
 
+const claudePlanMaxBytes = 64
+
+var (
+	// claudeLocalPlanMaxBytes caps .claude.json reads (swapped in tests to exercise oversized files).
+	claudeLocalPlanMaxBytes int64 = 32 << 20 // .claude.json also stores per-project state and caches
+
+	claudeLocalPlanCacheMu sync.Mutex
+	claudeLocalPlanCache   = map[string]claudeLocalPlanEntry{}
+)
+
+// claudeLocalPlan is the non-secret subscription tier read from Claude Code's local global config (.claude.json).
+type claudeLocalPlan struct {
+	plan            string
+	fromDisplayName bool
+}
+
+type claudeLocalPlanEntry struct {
+	info os.FileInfo
+	plan claudeLocalPlan
+}
+
+// claudeGlobalConfigPath returns the path to Claude Code's non-secret global config (.claude.json) for configDir
+// ("" means the default ~/.claude profile, whose global config lives at ~/.claude.json).
+func claudeGlobalConfigPath(home, configDir string) string {
+	if configDir != "" {
+		return filepath.Join(configDir, ".claude.json")
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude.json")
+}
+
+// claudeConfigPathForDir resolves the .claude.json path for a discovered Claude config directory dir when enriching
+// a single unnamed status-line drop. For non-default directories it always returns <dir>/.claude.json. For the
+// default ~/.claude directory, Claude Code uses ~/.claude.json when CLAUDE_CONFIG_DIR is unset and
+// ~/.claude/.claude.json when CLAUDE_CONFIG_DIR=~/.claude is set explicitly (fork_resume_test.go):
+//   - If plain Claude on this node is explicitly pinned to CLAUDE_CONFIG_DIR=~/.claude (via session scope, inherited
+//     CLAUDE_CONFIG_DIR, or claude_start_dir), return ~/.claude/.claude.json.
+//   - Otherwise, if both ~/.claude.json and ~/.claude/.claude.json exist (or another explicit default-path profile is
+//     recorded via launchers/sessions/cdirs alongside ~/.claude.json), two distinct profiles share ~/.claude so an
+//     unnamed drop is ambiguous: return "" instead of guessing.
+//   - If only ~/.claude/.claude.json exists, return ~/.claude/.claude.json; otherwise return ~/.claude.json.
+func (n *Node) claudeConfigPathForDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	defaultUserDir := realPath(filepath.Join(n.home, ".claude"))
+	if realPath(dir) != defaultUserDir {
+		return claudeGlobalConfigPath(n.home, dir)
+	}
+	defaultFile := claudeGlobalConfigPath(n.home, "")
+	explicitFile := claudeGlobalConfigPath(n.home, dir)
+	if n.explicitPlainClaudeDefaultDir(defaultUserDir) {
+		return explicitFile
+	}
+	hasDefault := isRegularFile(defaultFile)
+	hasExplicit := isRegularFile(explicitFile)
+	if hasExplicit {
+		if hasDefault {
+			return ""
+		}
+		return explicitFile
+	}
+	if n.hasExplicitClaudeDefaultProfile(defaultUserDir) {
+		if hasDefault {
+			return ""
+		}
+		return explicitFile
+	}
+	return defaultFile
+}
+
+func (n *Node) explicitPlainClaudeDefaultDir(defaultUserDir string) bool {
+	matchesDefault := func(raw string) bool {
+		raw = strings.TrimSpace(raw)
+		if raw == "" || raw == "default" {
+			return false
+		}
+		return realPath(proto.ExpandHome(raw, n.home)) == defaultUserDir
+	}
+	if n.sessionScope != nil && matchesDefault(n.sessionScope.claude) {
+		return true
+	}
+	if matchesDefault(os.Getenv("CLAUDE_CONFIG_DIR")) {
+		return true
+	}
+	if d := n.claudeStartDir.Load(); d != nil && matchesDefault(*d) {
+		return true
+	}
+	return false
+}
+
+func (n *Node) hasExplicitClaudeDefaultProfile(defaultUserDir string) bool {
+	matchesDefault := func(raw string) bool {
+		raw = strings.TrimSpace(raw)
+		if raw == "" || raw == "default" {
+			return false
+		}
+		return realPath(proto.ExpandHome(raw, n.home)) == defaultUserDir
+	}
+	if n.state != nil {
+		n.state.mu.Lock()
+		for _, s := range n.state.Sessions {
+			if matchesDefault(s.ConfigDir) {
+				n.state.mu.Unlock()
+				return true
+			}
+		}
+		n.state.mu.Unlock()
+	}
+	if d := n.cdirs; d != nil {
+		d.mu.Lock()
+		for _, dir := range d.explicit {
+			if matchesDefault(dir) {
+				d.mu.Unlock()
+				return true
+			}
+		}
+		for _, dir := range d.byPID {
+			if matchesDefault(dir) {
+				d.mu.Unlock()
+				return true
+			}
+		}
+		d.mu.Unlock()
+	}
+	n.managed.mu.Lock()
+	for id, l := range n.managed.byID {
+		if l.Withheld {
+			if pulled, ok := n.managed.full[id]; ok && pulled.Rev == l.Rev {
+				l = pulled
+			}
+		}
+		for _, kv := range launcherEnvVars(l.Env) {
+			if kv[0] == "CLAUDE_CONFIG_DIR" && matchesDefault(kv[1]) {
+				n.managed.mu.Unlock()
+				return true
+			}
+		}
+	}
+	n.managed.mu.Unlock()
+	return false
+}
+
+// readClaudeLocalPlan reads non-secret subscription tier metadata from Claude Code's local .claude.json oauthAccount
+// block without reading any credentials, tokens, emails, or account identifiers. Missing, unreadable, oversized, or
+// malformed files degrade silently to an empty plan.
+func readClaudeLocalPlan(path string) claudeLocalPlan {
+	if path == "" {
+		return claudeLocalPlan{}
+	}
+	maxBytes := claudeLocalPlanMaxBytes
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > maxBytes {
+		return claudeLocalPlan{}
+	}
+	claudeLocalPlanCacheMu.Lock()
+	if cached, ok := claudeLocalPlanCache[path]; ok &&
+		os.SameFile(cached.info, st) &&
+		cached.info.Size() == st.Size() &&
+		cached.info.ModTime().Equal(st.ModTime()) {
+		claudeLocalPlanCacheMu.Unlock()
+		return cached.plan
+	}
+	claudeLocalPlanCacheMu.Unlock()
+
+	f, err := os.Open(path)
+	if err != nil {
+		return claudeLocalPlan{}
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	_ = f.Close()
+	if readErr != nil || int64(len(data)) > maxBytes {
+		return claudeLocalPlan{}
+	}
+	plan := parseClaudeLocalPlan(data)
+
+	claudeLocalPlanCacheMu.Lock()
+	if len(claudeLocalPlanCache) > 64 {
+		clear(claudeLocalPlanCache)
+	}
+	claudeLocalPlanCache[path] = claudeLocalPlanEntry{info: st, plan: plan}
+	claudeLocalPlanCacheMu.Unlock()
+	return plan
+}
+
+// parseClaudeLocalPlan extracts the non-secret subscription tier from .claude.json bytes.
+func parseClaudeLocalPlan(data []byte) claudeLocalPlan {
+	var cfg struct {
+		OAuthAccount *struct {
+			PlanDisplayName           string `json:"planDisplayName"`
+			UserRateLimitTier         string `json:"userRateLimitTier"`
+			OrganizationRateLimitTier string `json:"organizationRateLimitTier"`
+			OrganizationType          string `json:"organizationType"`
+			SeatTier                  string `json:"seatTier"`
+		} `json:"oauthAccount"`
+	}
+	if json.Unmarshal(data, &cfg) != nil || cfg.OAuthAccount == nil {
+		return claudeLocalPlan{}
+	}
+	a := cfg.OAuthAccount
+	inferred := ""
+	for _, raw := range []string{a.UserRateLimitTier, a.OrganizationRateLimitTier, a.OrganizationType, a.SeatTier} {
+		if p := normalizeClaudeTier(raw); p != "" {
+			inferred = p
+			break
+		}
+	}
+	if p := normalizeClaudePlan(a.PlanDisplayName); p != "" {
+		// Keep a same-family multiplier tier (e.g. "max 20x") when planDisplayName only names the family ("Claude Max").
+		if inferred != "" && strings.HasPrefix(inferred, p+" ") {
+			return claudeLocalPlan{plan: inferred, fromDisplayName: true}
+		}
+		return claudeLocalPlan{plan: p, fromDisplayName: true}
+	}
+	if inferred != "" {
+		return claudeLocalPlan{plan: inferred}
+	}
+	return claudeLocalPlan{}
+}
+
+// applyClaudeLocalPlan fills or refines a Claude UsageAccount's Plan and Name from non-secret local config metadata.
+// An explicit planDisplayName (e.g. "Ultra") or a more specific tier within the same family (e.g. "max 20x" over "max")
+// updates the account's plan and display name, without downgrading an already more specific same-family tier.
+func applyClaudeLocalPlan(acct *proto.UsageAccount, local claudeLocalPlan) {
+	if acct == nil || local.plan == "" {
+		return
+	}
+	if acct.Plan == "" ||
+		strings.HasPrefix(local.plan, acct.Plan+" ") ||
+		(local.fromDisplayName && !strings.HasPrefix(acct.Plan, local.plan+" ")) {
+		acct.Plan = local.plan
+		acct.Name = claudeAccountName(local.plan)
+	}
+}
+
+func sanitizeClaudePlanText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > claudePlanMaxBytes {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return ""
+		}
+	}
+	s = strings.NewReplacer("_", " ", "-", " ").Replace(strings.ToLower(s))
+	return strings.Join(strings.Fields(s), " ")
+}
+
 func normalizeClaudePlan(raw string) string {
-	s := strings.ToLower(strings.TrimSpace(raw))
+	s := sanitizeClaudePlanText(raw)
 	s = strings.TrimPrefix(s, "claude ")
 	s = strings.TrimSpace(s)
 	switch s {
-	case "", "none", "unknown":
+	case "", "none", "unknown", "default", "null", "ai", "claude":
 		return ""
 	default:
 		return s
 	}
 }
 
+func normalizeClaudeTier(raw string) string {
+	s := sanitizeClaudePlanText(raw)
+	for {
+		trimmed := s
+		for _, prefix := range []string{"default ", "rate limit tier ", "seat tier ", "tier ", "anthropic ", "claude "} {
+			trimmed = strings.TrimPrefix(trimmed, prefix)
+		}
+		trimmed = strings.TrimSpace(trimmed)
+		if trimmed == s {
+			break
+		}
+		s = trimmed
+	}
+	switch s {
+	case "", "none", "unknown", "default", "null", "ai", "claude", "individual", "personal":
+		return ""
+	default:
+		return s
+	}
+}
+
+func isClaudeMultiplierWord(w string) bool {
+	if len(w) < 2 || w[len(w)-1] != 'x' {
+		return false
+	}
+	for i := 0; i < len(w)-1; i++ {
+		if w[i] < '0' || w[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func claudeAccountName(plan string) string {
 	if plan == "" {
 		return "Claude"
 	}
-	return "Claude " + strings.ToUpper(plan[:1]) + plan[1:]
+	words := strings.Fields(plan)
+	for i, w := range words {
+		if isClaudeMultiplierWord(w) {
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(w)
+		words[i] = string(unicode.ToUpper(r)) + w[size:]
+	}
+	return "Claude " + strings.Join(words, " ")
 }
 
 func readClaudePrintUsage(ctx context.Context, configDir string, env []string, settings []byte) (proto.UsageAccount, bool, bool) {
@@ -1044,12 +1339,36 @@ func dedupeClaudeUsage(accounts map[string]proto.UsageNodeAccount, now time.Time
 	slices.Sort(statusKeys)
 	slices.Sort(streamKeys)
 	slices.Sort(cliKeys)
+	// Precompute how many CLI readings match each status drop before deletions mutate accounts.
+	cliMatchesByStatus := make(map[string]int, len(statusKeys))
+	for _, sk := range statusKeys {
+		stAcct := accounts[sk]
+		for _, ck := range cliKeys {
+			if sameClaudeAccount(stAcct.UsageAccount, accounts[ck].UsageAccount) {
+				cliMatchesByStatus[sk]++
+			}
+		}
+	}
 	for _, ck := range cliKeys {
 		cliAcct, ok := accounts[ck]
 		if !ok {
 			continue
 		}
 		seats := namedDropsOf(accounts, statusKeys, cliAcct.UsageAccount)
+		matchingStatus := 0
+		for _, sk := range statusKeys {
+			if stAcct, ok := accounts[sk]; ok && sameClaudeAccount(stAcct.UsageAccount, cliAcct.UsageAccount) {
+				matchingStatus++
+			}
+		}
+		carryPlanToStatus := func(sk string, stAcct proto.UsageNodeAccount) {
+			if matchingStatus != 1 || seats > 0 || stAcct.Details != nil || cliMatchesByStatus[sk] != 1 {
+				return
+			}
+			if applyCarriedClaudePlan(&stAcct, cliAcct) {
+				accounts[sk] = stAcct
+			}
+		}
 		var outlived []string // named drops the reading replaces once no drop has replaced the reading
 		kept := true
 		for _, sk := range statusKeys {
@@ -1061,6 +1380,7 @@ func dedupeClaudeUsage(accounts map[string]proto.UsageNodeAccount, now time.Time
 				continue
 			}
 			if now.Sub(stAcct.SampledAt) <= claudeUsageStatusFresh {
+				carryPlanToStatus(sk, stAcct)
 				delete(accounts, ck)
 				kept = false
 				break
@@ -1074,8 +1394,12 @@ func dedupeClaudeUsage(accounts map[string]proto.UsageNodeAccount, now time.Time
 					outlived = append(outlived, sk)
 					continue
 				}
+				if stAcct.Details != nil {
+					continue // a plan-without-email drop keeps its own row (docs/server/usage-windows.md)
+				}
 				delete(accounts, sk)
 			} else {
+				carryPlanToStatus(sk, stAcct)
 				delete(accounts, ck)
 				kept = false
 				break
@@ -1083,6 +1407,7 @@ func dedupeClaudeUsage(accounts map[string]proto.UsageNodeAccount, now time.Time
 		}
 		if kept && len(outlived) > 0 { // the newer reading is this account's: it takes the named drop's place and its name
 			cliAcct.Details = accounts[outlived[len(outlived)-1]].Details
+			sanitizeClaudeDetailsAccount(&cliAcct)
 			accounts[ck] = cliAcct
 			for _, sk := range outlived {
 				delete(accounts, sk)
@@ -1119,12 +1444,14 @@ func dedupeClaudeUsage(accounts map[string]proto.UsageNodeAccount, now time.Time
 // secondary.
 func mergeClaudeUsageAccount(primary, secondary proto.UsageNodeAccount, now time.Time) proto.UsageNodeAccount {
 	merged := primary
-	if merged.Plan == "" && secondary.Plan != "" {
-		merged.Plan = secondary.Plan
-		merged.Name = secondary.Name
-	}
 	if merged.Details == nil { // the name a drop handed on (dedupeClaudeUsage) stays with the account
 		merged.Details = secondary.Details
+	}
+	if merged.Details != nil {
+		sanitizeClaudeDetailsAccount(&merged)
+	} else if merged.Plan == "" && secondary.Plan != "" {
+		merged.Plan = secondary.Plan
+		merged.Name = secondary.Name
 	}
 	type slot struct {
 		minutes int
@@ -1154,6 +1481,20 @@ func mergeClaudeUsageAccount(primary, secondary proto.UsageNodeAccount, now time
 	return merged
 }
 
+// sanitizeClaudeDetailsAccount clears any heuristic top-level Plan/Name on a Claude sample that carries
+// persona_account Details; named or plan-only persona_account drops own their plan exclusively via Details.Plan.
+func sanitizeClaudeDetailsAccount(a *proto.UsageNodeAccount) bool {
+	if a.Provider != "claude" || a.Details == nil {
+		return false
+	}
+	if a.Plan == "" && a.Name == "Claude" {
+		return false
+	}
+	a.Plan = ""
+	a.Name = "Claude"
+	return true
+}
+
 // namedDropsOf counts the accounts (by email, without case) whose status-line drops name them and describe the same
 // account as reading a (sameClaudeAccount).
 func namedDropsOf(accounts map[string]proto.UsageNodeAccount, statusKeys []string, a proto.UsageAccount) int {
@@ -1165,6 +1506,80 @@ func namedDropsOf(accounts map[string]proto.UsageNodeAccount, statusKeys []strin
 		}
 	}
 	return len(emails)
+}
+
+// applyCarriedClaudePlan copies or updates an unnamed Claude status drop's plan from a 1-to-1 matching CLI reading.
+// Named drops (Details != nil) own their own persona_account metadata and never inherit plans from unnamed CLI readings
+// (two accounts can share on-the-hour reset seconds). Otherwise an empty plan is filled, a same-family multiplier
+// refinement is adopted, and a strictly newer CLI sample updates a stale carried plan (e.g. after a plan upgrade).
+func applyCarriedClaudePlan(stAcct *proto.UsageNodeAccount, cliAcct proto.UsageNodeAccount) bool {
+	if cliAcct.Plan == "" || stAcct.Details != nil {
+		return false
+	}
+	oldPlan := stAcct.Plan
+	if oldPlan != "" && cliAcct.Plan == oldPlan {
+		return false
+	}
+	if oldPlan != "" && !cliAcct.SampledAt.After(stAcct.SampledAt) && !strings.HasPrefix(cliAcct.Plan, oldPlan+" ") {
+		return false
+	}
+	stAcct.Plan = cliAcct.Plan
+	if stAcct.Name == "" || stAcct.Name == "Claude" || (oldPlan != "" && stAcct.Name == claudeAccountName(oldPlan)) {
+		stAcct.Name = claudeAccountName(cliAcct.Plan)
+	}
+	return true
+}
+
+// carryClaudeCLIPlansToStatus persists an enriched CLI reading's plan onto a strictly 1-to-1 matching unnamed
+// status-line account in stored state so the tier survives subsequent refreshes and eventual CLI sample expiry.
+func carryClaudeCLIPlansToStatus(accounts map[string]proto.UsageNodeAccount) {
+	var statusKeys, cliKeys []string
+	for k := range accounts {
+		switch {
+		case isClaudeStatusKey(k):
+			statusKeys = append(statusKeys, k)
+		case strings.HasPrefix(k, claudeUsagePrefix):
+			cliKeys = append(cliKeys, k)
+		}
+	}
+	if len(statusKeys) == 0 || len(cliKeys) == 0 {
+		return
+	}
+	slices.Sort(statusKeys)
+	slices.Sort(cliKeys)
+	for _, ck := range cliKeys {
+		cliAcct := accounts[ck]
+		if cliAcct.Plan == "" {
+			continue
+		}
+		matchedKey := ""
+		matches := 0
+		for _, sk := range statusKeys {
+			if sameClaudeAccount(accounts[sk].UsageAccount, cliAcct.UsageAccount) {
+				matchedKey = sk
+				matches++
+			}
+		}
+		if matches != 1 {
+			continue
+		}
+		stAcct := accounts[matchedKey]
+		if stAcct.Details != nil {
+			continue
+		}
+		cliMatches := 0
+		for _, otherCK := range cliKeys {
+			if sameClaudeAccount(stAcct.UsageAccount, accounts[otherCK].UsageAccount) {
+				cliMatches++
+			}
+		}
+		if cliMatches != 1 {
+			continue
+		}
+		if applyCarriedClaudePlan(&stAcct, cliAcct) {
+			accounts[matchedKey] = stAcct
+		}
+	}
 }
 
 // sameClaudeAccount reports whether two Claude readings share at least one plan window whose reset lands within 5s.

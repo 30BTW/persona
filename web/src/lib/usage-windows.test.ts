@@ -4,7 +4,7 @@ import { balanceAccounts, balanceEmpty, balanceText } from "./usage-balance";
 import { accountPace, pace } from "./usage-pace";
 import { formatPlanLabel, groupByProvider, planNote, providerTitle, remainingText, sortedWindows, sortForCard, timelinePosition } from "./usage-popover";
 import { isAccountPaused, isWindowPaused, providerTimeline, stripProviderPrefix, unifiedTimeline, windowHeadroom } from "./usage-timeline";
-import { countdown, fullest, isBalanceAccount, isPinnableUsageAccount, liveAccounts, parsePinnedUsageAccounts, parseUsageWindowPinId, PINNED_USAGE_ACCOUNTS_KEY, protectReserve, remainingPercent, remainingTone, resetLabel, resetPinnedUsageAccounts, sampleAge, selectSidebarUsageAccounts, selectSidebarUsageItems, setPinnedUsageAccounts, sidebarUsageAccountNeedsAttention, sidebarUsageNeedsAttention, sidebarWindowTitle, sourceNames, tightestRemaining, togglePinnedUsageAccount, topAccounts, usageWindowPinId, windowKey, windowMinutes, type UsageAccount, type UsageWindow } from "./usage-windows";
+import { countdown, fullest, getUsagePercentScale, isBalanceAccount, isPinnableUsageAccount, liveAccounts, parsePinnedUsageAccounts, parseUsagePercentScale, parseUsageWindowPinId, PINNED_USAGE_ACCOUNTS_KEY, protectReserve, remainingPercent, remainingTone, resetLabel, resetPinnedUsageAccounts, resetUsagePercentScale, sampleAge, selectSidebarUsageAccounts, selectSidebarUsageItems, setPinnedUsageAccounts, setUsagePercentScale, sidebarUsageAccountNeedsAttention, sidebarUsageNeedsAttention, sidebarWindowTitle, sourceNames, tightestRemaining, togglePinnedUsageAccount, topAccounts, USAGE_PERCENT_SCALE_KEY, usageWindowPinId, usedPercent, windowKey, windowMinutes, type UsageAccount, type UsageWindow } from "./usage-windows";
 
 const NOW = new Date(2026, 10, 5, 10, 0, 0).getTime(); // local time, so same-day checks do not depend on the zone
 const at = (ms: number) => new Date(NOW + ms).toISOString();
@@ -717,5 +717,42 @@ describe("remaining-quota math, tone thresholds, and pause detection", () => {
     expect(isAccountPaused({ windows: [protectedAbove, protectedExact] })).toBe(true);
     expect(isAccountPaused({ windows: [protectedAbove, { ...protectedInside, model: "Sonnet" }] })).toBe(false);
     expect(isAccountPaused({ windows: [{ ...protectedInside, model: "Gemini" }] })).toBe(true);
+  });
+  it("computes usedPercent with clamping and persists the Remaining/Used preference in localStorage", () => {
+    expect(usedPercent(0)).toBe(0);
+    expect(usedPercent(35)).toBe(35);
+    expect(usedPercent(100)).toBe(100);
+    expect(usedPercent(-10)).toBe(0);
+    expect(usedPercent(120)).toBe(100);
+    expect(usedPercent(NaN)).toBe(0);
+
+    expect(parseUsagePercentScale(null)).toBe("remaining");
+    expect(parseUsagePercentScale("used")).toBe("used");
+    expect(parseUsagePercentScale("remaining")).toBe("remaining");
+    expect(parseUsagePercentScale("bogus")).toBe("remaining");
+
+    const store = new Map<string, string>();
+    const stub = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    };
+    vi.stubGlobal("localStorage", stub);
+    try {
+      resetUsagePercentScale();
+      expect(getUsagePercentScale()).toBe("remaining");
+      expect(store.has(USAGE_PERCENT_SCALE_KEY)).toBe(false);
+
+      expect(setUsagePercentScale("used")).toBe("used");
+      expect(getUsagePercentScale()).toBe("used");
+      expect(store.get(USAGE_PERCENT_SCALE_KEY)).toBe("used");
+
+      expect(setUsagePercentScale("remaining")).toBe("remaining");
+      expect(getUsagePercentScale()).toBe("remaining");
+      expect(store.has(USAGE_PERCENT_SCALE_KEY)).toBe(false);
+    } finally {
+      resetUsagePercentScale();
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -36,16 +36,23 @@ func (n *Node) restoreUsageWindows(now time.Time) {
 			return
 		}
 		count := len(accounts)
+		sanitized := false
 		var at time.Time
 		for source, a := range accounts {
 			if !validUsageSampleTime(a.SampledAt, now) {
 				delete(accounts, source)
-			} else if a.SampledAt.After(at) {
+				continue
+			}
+			if sanitizeClaudeDetailsAccount(&a) {
+				accounts[source] = a
+				sanitized = true
+			}
+			if a.SampledAt.After(at) {
 				at = a.SampledAt
 			}
 		}
 		st.mu.Lock()
-		st.dirty = len(accounts) != count
+		st.dirty = len(accounts) != count || sanitized
 		if len(accounts) != 0 {
 			st.accounts, st.at, st.scanRestored = accounts, at, true
 		}
