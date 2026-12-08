@@ -26,6 +26,9 @@ func ownerAuthoredDecisionText(text string) bool {
 	if text == "" {
 		return true // hook events carry no prompt text; prompt_source is their gate
 	}
+	if words := strings.Fields(text); len(words) > 0 && strings.EqualFold(words[0], "/compact") {
+		return false // context maintenance does not answer an owner decision
+	}
 	// A protected paste is the owner's words even when it quotes a machine template: the
 	// other classifiers (ParseInjected, ItemSource, ProtectUserMessage itself) honor the same
 	// exception, so the raw-text side-conversation regex must not override it.

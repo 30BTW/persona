@@ -177,7 +177,7 @@ async function setupCompactRuntime(t, { summaryStepCount = 2, promptHandler }) {
 
   const fakeScriptPath = join(dir, 'fake-agy.mjs')
   const fakeBin = join(dir, 'fake-agy')
-  const fakeScript = `import { appendFileSync } from 'node:fs'
+  const fakeScript = `import { appendFileSync, existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -185,7 +185,15 @@ if (process.argv.includes('models')) { console.log('test-model\\tTest Model'); p
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\\n')
 const rl = createInterface({ input: process.stdin })
 let promptIndex = 0
-const ctx = { rawId: ${JSON.stringify(RAW)}, transcriptPath: ${JSON.stringify(transcriptPath)}, dbPath: ${JSON.stringify(dbPath)}, at2: ${JSON.stringify(AT2)}, at3: ${JSON.stringify(AT3)}, appendFileSync, DatabaseSync }
+const ctx = { rawId: ${JSON.stringify(RAW)}, transcriptPath: ${JSON.stringify(transcriptPath)}, dbPath: ${JSON.stringify(dbPath)}, at2: ${JSON.stringify(AT2)}, at3: ${JSON.stringify(AT3)}, appendFileSync, DatabaseSync,
+  waitForRelease: (reply) => {
+    const check = setInterval(() => {
+      if (!existsSync(ctx.transcriptPath + '.release')) return
+      clearInterval(check)
+      reply()
+    }, 20)
+  },
+}
 rl.on('line', (line) => {
   if (!line.trim()) return
   const msg = JSON.parse(line)
@@ -219,19 +227,22 @@ rl.on('line', (line) => {
   await node.ready
   const row = () => node.last('runtime.sessions')?.sessions?.find((s) => s.session_id === SESSION)
   await until('runtime registered', () => !!row())
-  return { node, runtime, row }
+  return { node, runtime, row, release: () => writeFileSync(transcriptPath + '.release', '') }
 }
 
 test('/compact emits session.compaction.settled on resolve even when summary_behind keeps status unknown', async (t) => {
-  const { node, row } = await setupCompactRuntime(t, {
+  const { node, row, release } = await setupCompactRuntime(t, {
     summaryStepCount: 1, // behind step_index 1 so transcriptState stays unknown (summary_behind)
-    promptHandler: ({ msg, send }) => send({ id: msg.id, result: { stopReason: 'end_turn' } }),
+    promptHandler: ({ msg, send, ctx }) => ctx.waitForRelease(() => send({ id: msg.id, result: { stopReason: 'end_turn' } })),
   })
   assert.equal(row().status, 'unknown')
   await node.peer.call('session.send', { session_id: SESSION, text: '/compact' })
+  await until('runtime reports the standalone compaction', () => row()?.status === 'working' && row()?.compaction?.state === 'running')
+  assert.ok(Date.parse(row().compaction.started_at))
+  release()
   await until('compaction settled event emitted', () => node.all('session.compaction.settled').length === 1)
   assert.deepEqual(node.all('session.compaction.settled'), [{ session_id: SESSION }])
-  await until('session list reflects summary_behind unknown status after turn ends', () => row()?.status === 'unknown')
+  await until('session list reflects summary_behind after compaction', () => row()?.status === 'unknown' && !row()?.compaction)
 })
 
 test('/compact emits session.compaction.settled with error on reject and cancellation', async (t) => {

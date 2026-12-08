@@ -24,14 +24,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The report's link roles live in linkroles (#25289); the root keeps its names for them.
-var (
-	referenceReportLinks              = linkroles.ReferenceReportLinks
-	legacyReportPR                    = linkroles.LegacyReportPR
-	reportBindingsBlockLegacy         = linkroles.ReportBindingsBlockLegacy
-	reportBindingsBlockAcceptedLegacy = linkroles.ReportBindingsBlockAcceptedLegacy
-)
-
 // Task reports in Feishu (#2768, docs/extensions/bots.md "Task progress"): the user reads the bot's chat, not the app, so how the
 // main conversation's tasks go — done, waiting for the user, cut off, did not start, closed by the judge — is told
 // there by the bot itself (no lark-cli, nothing to approve per message). Changes within reportDelay are one card:
@@ -148,7 +140,7 @@ func stageOf(text string) (stage, pr string) {
 		pr = prLink.FindString(closeoutPRRef(text))
 		return stageFromReply(text, pr != ""), pr
 	}
-	pr, seen, _ := legacyReportPR(text)
+	pr, seen, _ := linkroles.LegacyReportPR(text)
 	return stageFromReply(text, seen), pr
 }
 
@@ -197,11 +189,11 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 	brief, _ := s.committedBriefOfTodo(t.ID)
 	structured := t.hasStructuredDelivery(brief)
 	urls := taskRepositoryReportLinks(text)
-	references := referenceReportLinks(text, urls)
+	references := linkroles.ReferenceReportLinks(text, urls)
 	block := deliveryCloseout(text)
 	var rows []repository.TaskRepository
 	bindingsRead := true
-	if len(urls) != 0 || block != "" || t.PRURL == "" && strings.Contains(text, "#") {
+	if block == "" && !structured && t.PRURL == "" && len(t.PRs) == 0 && (len(urls) != 0 || strings.Contains(text, "#")) {
 		rows, bindingsRead = s.replyRepositoryBindings(ctx, t.ID)
 	}
 	var pr string
@@ -225,24 +217,25 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 		sawPR = pr != ""
 	case !structured && bindingsRead && t.PRURL == "" && len(t.PRs) == 0:
 		var reference bool
-		pr, sawPR, reference = legacyReportPR(text)
+		pr, sawPR, reference = linkroles.LegacyReportPR(text)
 		if !sawPR {
 			pr = s.prFromNumber(ctx, t, machine, session, text)
 			sawPR = pr != ""
 		}
-		if pr != "" && (reference || reportBindingsBlockAcceptedLegacy(rows, pr)) {
+		if pr != "" && (reference || linkroles.ReportBindingsBlockAcceptedLegacy(rows, pr)) {
 			pr = ""
 		}
 		if pr != "" {
 			legacy = true
 			deliveries = []string{pr}
-		} else if !sawPR && !reportBindingsBlockLegacy(rows, "") {
+		} else if !sawPR && !linkroles.ReportBindingsBlockLegacy(rows, "") {
 			legacy = true
 		}
 	}
 	var ownedCandidates []string
+	// Structured tasks still verify link ownership. Only the stage inferred from prose is legacy.
 	for _, raw := range urls {
-		if !structured && !references[raw] {
+		if !references[raw] && !slices.Contains(ownedCandidates, raw) {
 			ownedCandidates = append(ownedCandidates, raw)
 		}
 	}
@@ -254,6 +247,8 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 	var stage string
 	if !structured {
 		stage = stageFromReply(text, sawPR)
+	} else if block == "" {
+		pr = t.PRURL // a verified link can join the task without replacing its chosen primary PR
 	}
 	var accepted []acceptedReportLink
 	if len(ownedCandidates) != 0 {
@@ -651,7 +646,7 @@ func (s *Service) writeTaskStage(ctx context.Context, id, stage, pr, kind string
 		}
 	}
 	if legacy {
-		if rows, ok := s.replyRepositoryBindings(ctx, id); !ok || reportBindingsBlockAcceptedLegacy(rows, pr) {
+		if rows, ok := s.replyRepositoryBindings(ctx, id); !ok || linkroles.ReportBindingsBlockAcceptedLegacy(rows, pr) {
 			return false
 		}
 	}

@@ -775,7 +775,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	}
 	compactCommand := command && runtimeCommandWord(text) == "/compact"
 	var beforeSend *proto.Session
-	if h.agent() == "agy" && (!command || compactCommand) {
+	if h.agent() == agyAgent && !command {
 		if row, ok := h.row(id); ok {
 			beforeSend = &row
 		}
@@ -901,13 +901,14 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	if h.agent() == agyAgent {
 		n.clearAgyStopped(id, sentAt)
 	}
-	if runtimeAnswerFlag(said, "queued") {
+	queued := runtimeAnswerFlag(said, "queued")
+	if queued {
 		if !command {
 			n.ttft.disarm(id, sentAt)
 		}
 		markSendQueued(ctx)
 	}
-	if st.AwaitingFirstMessage || beforeSend != nil {
+	if !compactCommand && !queued && (st.AwaitingFirstMessage || beforeSend != nil) {
 		n.noteRuntimeWorking(h, id, beforeSend)
 	}
 	if supportsPolicy && st.SupervisionInstructions != policy {

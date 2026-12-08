@@ -172,7 +172,7 @@ func (h autoFreshHost) StartRotation(ctx context.Context, logical segmentrotate.
 func (s *Service) autoFreshEligibleSession(ctx context.Context, st logicalSwitchStore, logicalMachine, sid string, now time.Time, policy segmentrotate.Policy) (proto.Session, *db.LogicalConversation, models.ConversationExecution, segmentrotate.Ref, bool) {
 	row, known := s.session(ctx, logicalMachine, sid)
 	if !known || !row.Assistant || row.PaneID != "" || row.IsDeleted() || row.Archived || row.LogicalPlaceholder || row.Starting ||
-		(row.Status != proto.StatusIdle && row.Status != proto.StatusDone) || compactionRunning(row.Compaction) ||
+		(row.Status != proto.StatusIdle && row.Status != proto.StatusDone) || row.Compaction.Running() ||
 		row.State == proto.StateWorking || row.State == proto.StateNeedsYou || row.State == proto.StateOffline || row.State == proto.StateUnknown ||
 		row.PendingInteractions > 0 || row.BackgroundWorking || backgroundRunning(row) || len(row.Queued) > 0 ||
 		(row.Undelivered != nil && len(*row.Undelivered) > 0) || s.conversationSwitchBusy(logicalMachine, sid, row) {

@@ -485,7 +485,7 @@ func (n *Node) sweepCompactions() {
 
 // compactionInProgress reports whether the process is itself running a compaction: an idle compaction
 // (p.compacting), an explicit /compact (p.manual, whose end is reported on the turn result/boundary), or the
-// main-chat compaction before an idle release (p.releaseCompaction). Callers need not hold p.mu; the flags are
+// compaction before an idle release (p.releaseCompaction). Callers need not hold p.mu; the flags are
 // read under the lock.
 func (p *assistantProc) compactionInProgress() bool {
 	p.mu.Lock()

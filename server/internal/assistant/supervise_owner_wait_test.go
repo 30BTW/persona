@@ -153,7 +153,7 @@ func TestOwnerWaitWriteFailureLeavesTurnRecoverable(t *testing.T) {
 	}
 	last := proto.Session{SessionID: "s1", MachineID: "box", Status: proto.StatusDone, State: proto.StateUnread,
 		LastText: "Spec 已完成，下一步由你发起实现。", UpdatedAt: time.Now()}
-	s.turnAgain(context.Background(), todoNow(s, todo.ID), turn, last, last.LastText, work, true)
+	s.turnAgain(context.Background(), todoNow(s, todo.ID), turn, last, last.LastText, last.UpdatedAt, work, true)
 	ownerWaitHeldBySupervisor(t, s, f, todo.ID)
 }
 

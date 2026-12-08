@@ -2,6 +2,18 @@ package linkroles
 
 import "testing"
 
+func TestLegacyReportPRRequiresOneDistinctDelivery(t *testing.T) {
+	const delivery = "https://github.com/example/project/pull/12"
+	for _, tc := range []struct{ text, want string }{
+		{delivery + "\n" + delivery + "#discussion_r123", delivery},
+		{delivery + "\nhttps://github.com/example/project/pull/13", ""},
+	} {
+		if got, seen, reference := LegacyReportPR(tc.text); got != tc.want || !seen || reference {
+			t.Errorf("LegacyReportPR(%q) = %q, %t, %t, want %q, true, false", tc.text, got, seen, reference, tc.want)
+		}
+	}
+}
+
 func TestReferenceReportLinks(t *testing.T) {
 	own := "https://github.com/o/r/pull/1"
 	foreign := "https://github.com/o/r/pull/10"

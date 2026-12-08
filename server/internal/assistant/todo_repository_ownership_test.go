@@ -13,9 +13,49 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func TestStructuredTaskTracksOwnedPRFromWorkerReply(t *testing.T) {
+	ctx := t.Context()
+	st := repositorystore.New(todoTestDB(t))
+	s, f := newQuietServiceOn(t, st)
+	holdDigest(s)
+	f.inbox = newFakeInbox()
+	todo := artifactTask(t, s, f)
+	if _, err := s.updateTaskRuntime(ctx, todo.ID, func(_ Todo, stage *todoStage) (bool, error) {
+		stage.Phase = assistantwire.TaskPhaseReviewing
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := todo.Agents[0]
+	f.setSessions(a.MachineID, proto.Session{SessionID: a.SessionID, Agent: "agy", Status: proto.StatusDone, Cwd: a.Cwd})
+	artifactNodeProof(f, artifactPR, "contributor", "contributor", "fix/parser", "fix/parser", "abc", "abc")
+	const blocker = "https://github.com/example/dependency/pull/9"
+	reply := proto.Item{Role: "assistant", Kind: proto.KindText, TS: artifactTurnAt(todo),
+		Text: "Opened the pull request.\n- **PR 链接**：" + artifactPR + "\nWaiting for the upstream dependency " + blocker} // i18n-ignore: report fixture
+	f.setItems(reply)
+	s.taskStageItems(ctx, SessionItems{MachineID: a.MachineID, SessionID: a.SessionID, Items: []proto.Item{reply}})
+	if got := todoNow(s, todo.ID); got.PRURL != artifactPR || got.Phase != assistantwire.TaskPhaseReviewing {
+		t.Fatalf("reply did not bind the verified PR without advancing the task phase: %q, %s", got.PRURL, got.Phase)
+	}
+	if got := linkRoles(t, s, todo.ID); len(got) != 1 || got[artifactPR] != repository.LinkRoleDelivery {
+		t.Fatalf("saved link roles = %v, want only the verified delivery", got)
+	}
+	comment := artifactInboxItem(s, "github:worker-delivery", artifactPR+"#discussion_r21")
+	s.linkInboxTaskURLs(ctx)
+	if comment.Agent == nil || comment.Agent.TodoID != todo.ID {
+		t.Fatalf("Inbox did not match the delivery PR: %+v", comment.Agent)
+	}
+	s.deploy.forge = &statusForge{status: TodoPRStatus{State: "merged"}}
+	s.sweepPRStatuses(ctx, time.Now())
+	if got := todoNow(s, todo.ID).PRStatus; got == nil || got.State != "merged" {
+		t.Fatalf("PR merge was not tracked without a park: %+v", got)
+	}
+}
 
 func TestTaskRepositoryOwnershipDeploymentReportCannotClaimOthersPRs(t *testing.T) {
 	for _, entry := range []string{"progress report", "closeout", "model artifacts"} {

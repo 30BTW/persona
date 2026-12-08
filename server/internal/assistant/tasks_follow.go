@@ -1224,6 +1224,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 	}
 	// The whole last reply, as Markdown: the session list's last_text is one line cut at 200 characters.
 	_, answer := turnExchange(items)
+	replyAt := taskReplyItem(items).TS
 	text := answer
 	if text == "" && !isUnlinkedAgyPane(last, items) {
 		text = strings.TrimSpace(last.LastText)
@@ -1282,7 +1283,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		} else {
 			body.Criteria = list
 		}
-		body.PR = s.ownedReplyPR(cctx, current, last.MachineID, last.SessionID, text, taskReplyItem(items).TS)
+		body.PR = s.ownedReplyPR(cctx, current, last.MachineID, last.SessionID, text, replyAt)
 	}
 	if body.Summary == "" {
 		body.Summary = i18n.T(s.lang(cctx), "assistant-tasks.done")
@@ -1323,11 +1324,11 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		return settleTaken
 	}
 	if again {
-		s.turnAgain(cctx, t, turn, last, text, since, worked)
+		s.turnAgain(cctx, t, turn, last, text, replyAt, since, worked)
 		return settleTaken
 	}
 	s.taskNoticeOf(cctx, t, name, "done", "", clipMarkdown(text, 1500), 0, files)
-	if s.advanceTaskReplyAt(cctx, t, last.MachineID, last.SessionID, text, last.UpdatedAt) {
+	if s.advanceTaskReplyAt(cctx, t, last.MachineID, last.SessionID, text, replyAt) {
 		go s.askAcceptance(t, last.MachineID, last.SessionID, text) // verified, by the supervising assistant or the user (acceptance.go)
 	}
 	s.taskReport(t, reportDone, name, [2]string{last.MachineID, last.SessionID}, text, nil)

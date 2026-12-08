@@ -30,8 +30,7 @@ var (
 	citationBlockRe = lazyre.New(`(?s)<oai-mem-citation>.*?</oai-mem-citation>`)
 )
 
-// ReferenceReportLinks recognizes historical reference wording for unbound tasks using legacy single-PR extraction.
-// Links outside that fallback get their roles from stored bindings and structured closeout artifacts.
+// ReferenceReportLinks recognizes references in reply prose before checking delivery ownership.
 func ReferenceReportLinks(text string, raws []string) map[string]bool {
 	out := map[string]bool{}
 	if strings.TrimSpace(text) == "" || len(raws) == 0 {

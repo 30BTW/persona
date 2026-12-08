@@ -153,7 +153,7 @@ func (s *Service) mainRotationFirstItem(ctx context.Context, cached *mainRotatio
 func (s *Service) idleRotationSession(ctx context.Context, ref SessionRef, now time.Time, minutes int) (proto.Session, bool) {
 	row, ok := s.readMainSession(ctx, ref.MachineID, ref.SessionID)
 	if !ok || row.IsDeleted() || row.LogicalPlaceholder || row.Archived || row.Starting ||
-		(row.Status != proto.StatusIdle && row.Status != proto.StatusDone) || compactionRunning(row.Compaction) ||
+		(row.Status != proto.StatusIdle && row.Status != proto.StatusDone) || row.Compaction.Running() ||
 		row.State == proto.StateWorking || row.State == proto.StateNeedsYou || row.State == proto.StateOffline || row.State == proto.StateUnknown || row.PendingInteractions > 0 ||
 		row.BackgroundWorking || backgroundRunning(row) || len(row.Queued) > 0 ||
 		(row.Undelivered != nil && len(*row.Undelivered) > 0) {

@@ -52,7 +52,7 @@ func TestTaskJudgmentReplayChecksSavedRun(t *testing.T) {
 			if !ok || saved.Judged == nil || saved.Judged.Run == nil || *saved.Judged.Run != first {
 				t.Fatalf("judgment lost its run across restart: %+v", saved.Judged)
 			}
-			again.turnAgain(ctx, todoNow(again, todo.ID), saved, row, row.LastText, saved.Judged.At.Add(time.Millisecond), true)
+			again.turnAgain(ctx, todoNow(again, todo.ID), saved, row, row.LastText, row.UpdatedAt, saved.Judged.At.Add(time.Millisecond), true)
 			if got := todoNow(again, todo.ID); (got.Check == nil) != restartRun {
 				t.Fatalf("restored check = %+v after changed run=%t", got.Check, restartRun)
 			}
@@ -613,41 +613,7 @@ func TestTaskReceiptReservationIsReleased(t *testing.T) {
 	}
 }
 
-// A turn is closed where the runtime says so, and is named by that end; whatever starts or continues a turn after it
-// leaves no closed turn to go by.
-func TestTurnEndOf(t *testing.T) {
-	ask := proto.Item{ID: "u1#0", Kind: proto.KindText, Role: "user", Text: "修登录崩溃"}
-	reply := proto.Item{ID: "a1#0", Kind: proto.KindText, Role: "assistant", Text: "修好了"}
-	codexEnd := proto.Item{ID: "line9#0", Kind: "turn_duration", Role: "system", TurnDuration: &proto.TurnDuration{DurationMS: 5, Source: "codex_task_complete", TurnID: "turn-7"}}
-	claudeEnd := proto.Item{ID: "d1#0", Kind: "turn_duration", Role: "system", TurnDuration: &proto.TurnDuration{DurationMS: 5, Source: "claude", ParentUUID: "a1"}}
-	agyEnd := proto.Item{ID: "2@abc123#turn_duration", Kind: "turn_duration", Role: "system", TurnDuration: &proto.TurnDuration{DurationMS: 0, Source: "agy_turn_end", ParentUUID: "2@abc123", UserItemID: "u1#0"}}
-	stopped := proto.Item{ID: "n1#0", Kind: proto.KindNotice, Role: "system", Text: userStoppedNotice}
-	for _, c := range []struct {
-		name  string
-		items []proto.Item
-		key   string
-	}{
-		{"nothing read", nil, ""},
-		{"open: the reply is last", []proto.Item{ask, reply}, ""},
-		{"open: a tool runs", []proto.Item{ask, reply, {ID: "t1#0", Kind: proto.KindToolUse, Role: "assistant", ToolUseID: "c"}}, ""},
-		{"Codex task_complete: its turn id", []proto.Item{ask, reply, codexEnd}, "turn-7"},
-		{"Claude Code turn_duration: its item", []proto.Item{ask, reply, claudeEnd}, "d1#0"},
-		{"Antigravity turn_duration: its item", []proto.Item{ask, reply, agyEnd}, "2@abc123#turn_duration"},
-		{"Antigravity turn_duration followed by checkpoint notice", []proto.Item{ask, reply, agyEnd, {ID: "3@abc123#0", Kind: proto.KindNotice, Role: "system", Text: "上下文已压缩"}}, "2@abc123#turn_duration"},
-		{"stopped by the user", []proto.Item{ask, stopped}, "n1#0"},
-		{"an end with nothing to name it", []proto.Item{ask, reply, {Kind: "turn_duration", Role: "system"}}, ""},
-		{"a compaction notice after the end", []proto.Item{ask, reply, codexEnd, {ID: "n2#0", Kind: proto.KindNotice, Role: "system", Text: "compacted", Compact: &proto.Compact{}}}, "turn-7"},
-		{"a queued message started the next turn", []proto.Item{ask, reply, codexEnd, {ID: "u2#0", Kind: proto.KindText, Role: "user", Text: "再看看深色", Queued: true}}, ""},
-		{"a wake started the next turn", []proto.Item{ask, reply, claudeEnd, {ID: "w1#0", Kind: proto.KindNotice, Role: "system", Wake: true}}, ""},
-		{"a background task's notice started the next turn", []proto.Item{ask, reply, claudeEnd, {ID: "k1#0", Kind: proto.KindNotice, Role: "system", Task: &proto.TaskNote{Kind: "shell"}}}, ""},
-		{"the next turn ended too", []proto.Item{ask, reply, codexEnd, {ID: "u2#0", Kind: proto.KindText, Role: "user", Text: "再看看深色", Queued: true},
-			{ID: "line20#0", Kind: "turn_duration", Role: "system", TurnDuration: &proto.TurnDuration{DurationMS: 5, Source: "codex_task_complete", TurnID: "turn-8"}}}, "turn-8"},
-	} {
-		end, closed := turnEndOf(c.items)
-		if closed != (c.key != "") || end.Key != c.key {
-			t.Errorf("%s: closed %v with key %q, want %q", c.name, closed, end.Key, c.key)
-		}
-	}
+func TestTaskTurnReceiptID(t *testing.T) {
 	if a, b := receiptID("todo1", taskTurn{Machine: "box", Session: "s1", Key: "turn-7"}), receiptID("todo1", taskTurn{Machine: "box", Session: "s1", Key: "turn-8"}); a == b ||
 		a != receiptID("todo1", taskTurn{Machine: "box", Session: "s1", Key: "turn-7", Rev: 9}) || receiptID("todo1", taskTurn{Machine: "box", Session: "s1"}) != "" {
 		t.Errorf("receipt ids: %q %q", a, b)
@@ -1201,46 +1167,6 @@ func TestTurnSweepLeavesAComputerThatIsAwayAlone(t *testing.T) {
 	}
 	if got := reads.Load(); got != 1 {
 		t.Fatalf("%d transcript reads once it is back, want 1 (the row did not move after it)", got)
-	}
-}
-
-func TestTurnEndForSession(t *testing.T) {
-	at := time.Now().UTC()
-	ask := proto.Item{ID: "1@abc#0", Kind: proto.KindText, Role: "user", Text: "Fix bug", TS: at}
-	reply := proto.Item{ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "Fixed and verified.", TS: at}
-	agyEnd := proto.Item{ID: "2@abc#turn_duration", Kind: "turn_duration", Role: "system", TS: at,
-		TurnDuration: &proto.TurnDuration{DurationMS: 0, Source: "agy_turn_end", ParentUUID: "2@abc", UserItemID: "1@abc#0"}}
-	checkpoint := proto.Item{ID: "3@abc#0", Kind: proto.KindNotice, Role: "system", Text: "上下文已压缩", TS: at}
-
-	agyDone := proto.Session{Agent: "antigravity", Launcher: "antigravity", Status: proto.StatusDone}
-	agyUnknown := proto.Session{Agent: "antigravity", Launcher: "antigravity", Status: proto.StatusUnknown}
-	agyIdle := proto.Session{Agent: "antigravity", Launcher: "antigravity", Status: proto.StatusIdle}
-	claudeDone := proto.Session{Agent: "claude", Launcher: "claude", Status: proto.StatusDone}
-	codexDone := proto.Session{Agent: "codex", Launcher: "codex", Status: proto.StatusDone}
-
-	for _, tc := range []struct {
-		name  string
-		row   proto.Session
-		items []proto.Item
-		key   string
-	}{
-		{"antigravity turn_duration closes even when status unknown", agyUnknown, []proto.Item{ask, reply, agyEnd}, "2@abc#turn_duration"},
-		{"antigravity turn_duration closes when status done", agyDone, []proto.Item{ask, reply, agyEnd}, "2@abc#turn_duration"},
-		{"older antigravity done transcript without turn_duration falls back to final reply", agyDone, []proto.Item{ask, reply}, "reply:2@abc#0"},
-		{"older antigravity done transcript allows trailing checkpoint notice", agyDone, []proto.Item{ask, reply, checkpoint}, "reply:2@abc#0"},
-		{"older antigravity unknown without turn_duration stays open", agyUnknown, []proto.Item{ask, reply}, ""},
-		{"older antigravity idle without turn_duration stays open", agyIdle, []proto.Item{ask, reply}, ""},
-		{"claude done without turn_duration stays strict", claudeDone, []proto.Item{ask, reply}, ""},
-		{"codex done without turn_duration stays strict", codexDone, []proto.Item{ask, reply}, ""},
-		{"antigravity done ending in narration stays open", agyDone, []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "Working on it", Narration: true, TS: at}}, ""},
-		{"antigravity done ending in tool call stays open", agyDone, []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindToolUse, Role: "assistant", ToolUseID: "c1", TS: at}}, ""},
-		{"antigravity done with empty reply stays open", agyDone, []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "   ", TS: at}}, ""},
-		{"antigravity done with zero timestamp stays open", agyDone, []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "Done"}}, ""},
-	} {
-		end, closed := turnEndForSession(tc.row, tc.items)
-		if closed != (tc.key != "") || end.Key != tc.key {
-			t.Errorf("%s: closed=%v key=%q, want key=%q", tc.name, closed, end.Key, tc.key)
-		}
 	}
 }
 

@@ -56,6 +56,9 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 		list[i].Title = transcript.Title(list[i].Title)
 	}
 	for _, sess := range list {
+		if sess.Compaction.Running() {
+			continue // standalone maintenance has no work edge
+		}
 		// Any agent (herdr or headless, started by Persona or not) finishing a turn may notify the phone.
 		was, key := before[sess.SessionID], machine+"/"+sess.SessionID
 		s.noteUpstreamRow(machine, sess, now)                                     // consecutive upstream 5xx / pool-exhaustion turns (fleet_upstream.go)
@@ -290,6 +293,10 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 	next := make(map[string]turnPrev, len(list))
 	for i := range list { // by index: a range value copies every (large) session it passes
 		sess := &list[i]
+		if sess.Compaction.Running() {
+			next[sess.SessionID] = before[sess.SessionID]
+			continue
+		}
 		p := turnPrev{Status: sess.Status, NativeLoop: sess.Loop != nil, WokeByTask: sess.WokeByTask, Rev: sess.Rev,
 			LastText: sess.LastText, UpdatedAt: sess.UpdatedAt, Launcher: sess.Launcher, A2AIdle: a2aIdle(*sess)}
 		if sess.Status == proto.StatusUnknown {

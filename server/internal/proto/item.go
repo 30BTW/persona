@@ -646,13 +646,16 @@ const (
 	CompactionFailed  = "failed"
 )
 
-// Compaction is a compaction the user asked for: State running, done or failed (Error says why).
+// Compaction tracks standalone context maintenance. Compaction within an ordinary turn does not set it.
 type Compaction struct {
 	State      string     `json:"state"`
 	Error      string     `json:"error,omitempty"`
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
+
+// Running reports whether the session is performing standalone context maintenance.
+func (c *Compaction) Running() bool { return c != nil && c.State == CompactionRunning }
 
 // TurnDuration preserves a recorded whole-turn duration and its native association.
 type TurnDuration struct {

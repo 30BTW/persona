@@ -134,25 +134,6 @@ func TestStageOf(t *testing.T) {
 	_ = context.Background
 }
 
-func TestStageOfSelectsOnlyAnUnambiguousLegacyPR(t *testing.T) {
-	const delivery = "https://github.com/example/project/pull/12"
-	const unrelated = "https://github.com/example/project/pull/13"
-	for _, tc := range []struct {
-		name, text, want string
-	}{
-		{"one distinct PR", delivery + "\n" + delivery + "#discussion_r123", delivery},
-		{"multiple prose PRs", delivery + "\n" + unrelated, ""},
-		{"explicit closeout", delivery + "\n<closeout status=\"done\">\nartifact: pr " + unrelated + "\nartifact: url " + delivery + "\n</closeout>", unrelated},
-		{"closeout without a PR", unrelated + "\n" + researchNoPRCloseout, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, got := stageOf(tc.text); got != tc.want {
-				t.Fatalf("stage PR = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestAdvanceTaskReplyPreservesDeliveryBinding(t *testing.T) {
 	const delivery = "https://github.com/example/project/pull/12"
 	const english = "https://github.com/example/project/pull/13"
