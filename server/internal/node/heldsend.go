@@ -1,6 +1,8 @@
 package node
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +18,12 @@ import (
 // gets the one the dialog shows: the card names its sender and shows all of it, where the dialog shows a few rows. A
 // message is the one shown only when its first words are in the dialog's message rows; anything less certain gives
 // nothing, so a card never shows one message's text for another (the owner decides on what it shows).
+//
+// For a Claude session Persona cannot read a terminal pane from (the desktop app, an IDE extension, #25972) there is
+// no screen dialog to match against: the session.screen handler's empty/offline fallback returns the newest record as
+// a keyless read-only held payload, and the assistant projects it as the same HeldMessageCard in its no-action form.
+// The card ends with the session's blocked state (the held dialog closes when the owner delivers or denies on the
+// computer), exactly as every screen card does.
 const (
 	heldSendKeep = 24 * time.Hour // Claude Code holds a message until it is answered, or the session ends
 	heldSendMost = 16             // per session; the oldest goes first
@@ -28,12 +36,25 @@ type heldSendLog struct {
 }
 
 type heldSend struct {
-	send dialogwire.HeldSend
-	at   time.Time
+	send  dialogwire.HeldSend
+	cause dialogwire.HeldCause // why Claude Code held it, read from its transcript notice (#25972)
+	held  bool                 // the Persona-signed "Held peer message" notice was seen at send time
+	at    time.Time
 }
 
-// add keeps text, sent to session id for the sender from (zero when the manager named none), at now.
-func (l *heldSendLog) add(id, text string, from dialogwire.HeldSend, now time.Time) {
+// cardRev is the stable revision of this kept occurrence for the read-only card's id: the same record polled on
+// repeated screen reads keeps one card, a newer held message is a new occurrence. There is no screen-dialog hash for
+// a session with no readable pane, so the record's text and send time name it; the "ro" prefix keeps it out of the
+// screen-revision namespace (the hub builds the card id as scr_<machine>_<session>_<rev>).
+func (h heldSend) cardRev() string {
+	sum := sha256.Sum256([]byte(h.send.Text + "\x00" + h.at.UTC().Format(time.RFC3339Nano)))
+	return "ro" + hex.EncodeToString(sum[:])[:14]
+}
+
+// add keeps text, sent to session id for the sender from (zero when the manager named none), the hold cause the
+// session's held notice names ("" when its wording names no reason), whether that Persona-signed notice was seen at
+// send time (the evidence for the pane-less read-only card), and now as the record time.
+func (l *heldSendLog) add(id, text string, from dialogwire.HeldSend, cause dialogwire.HeldCause, held bool, now time.Time) {
 	if id == "" || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -44,11 +65,50 @@ func (l *heldSendLog) add(id, text string, from dialogwire.HeldSend, now time.Ti
 	}
 	from.Text = text
 	kept := slices.DeleteFunc(l.sent[id], func(h heldSend) bool { return now.Sub(h.at) > heldSendKeep })
-	kept = append(kept, heldSend{send: from, at: now})
+	kept = append(kept, heldSend{send: from, cause: cause, held: held, at: now})
 	if len(kept) > heldSendMost {
 		kept = kept[len(kept)-heldSendMost:]
 	}
 	l.sent[id] = kept
+}
+
+// latest returns the newest still-live kept record for session id, without matching a screen dialog. It feeds the
+// read-only held card for pane-less sessions (#25972): the node knows the message it sent and that the session
+// held it (peerHeldSeen), even though no screen read exposes the Held-message dialog. ok false when the session has
+// no live kept message.
+func (l *heldSendLog) latest(id string, now time.Time) (heldSend, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var best *heldSend
+	for i := range l.sent[id] {
+		h := &l.sent[id][i]
+		if now.Sub(h.at) > heldSendKeep {
+			continue
+		}
+		if best == nil || h.at.After(best.at) {
+			best = h
+		}
+	}
+	if best == nil {
+		return heldSend{}, false
+	}
+	return *best, true
+}
+
+// hasConfirmed reports whether session id has a live kept send whose Persona-signed "Held peer message" notice was
+// seen at send time. It is the evidence that the pane-less read-only held card (#25972) exists, so the session row
+// advertises the card-settling capability the clients' answer gates require (the card's only action is hand-back;
+// Deliver/Deny stay on the computer).
+func (l *heldSendLog) hasConfirmed(id string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.sent[id] {
+		h := &l.sent[id][i]
+		if now.Sub(h.at) <= heldSendKeep && h.held {
+			return true
+		}
+	}
+	return false
 }
 
 // on is the kept message to session id that the held-message dialog at the bottom of plain shows: the newest whose

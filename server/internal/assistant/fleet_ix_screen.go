@@ -18,9 +18,27 @@ import (
 
 // ---- screen cards ----
 
+// canReadBlockedScreen says whether a blocked session has a terminal pane Persona can read a screen dialog and press
+// keys into. Legacy rows (no source kind) predate the capability field and always had a terminal; every other source
+// advertises one explicitly.
 func canReadBlockedScreen(sess proto.Session) bool {
 	// Legacy sessions have a terminal. Other sources advertise one explicitly.
 	return sess.Status == proto.StatusBlocked && (sess.SourceKind == "" || sess.Capabilities != nil && sess.Capabilities.Terminal)
+}
+
+// canProbeReadOnlyHeld says whether a blocked Claude session runs in a surface with no readable terminal pane (the
+// desktop app or an IDE extension, #25972). Its only screen-card signal is the node's transcript-backed read-only
+// held payload; createScreenInteraction probes session.screen and makes a card only when that payload is present, so
+// ordinary blocked states (end-of-turn questions, plugin permissions) create no placeholder card.
+func canProbeReadOnlyHeld(sess proto.Session) bool {
+	return sess.Status == proto.StatusBlocked && sess.Agent == "claude" && sess.PaneID == "" &&
+		sess.SourceKind != "" && !(sess.Capabilities != nil && sess.Capabilities.Terminal)
+}
+
+// canCreateScreenCard is the admission predicate for createScreenInteraction: a readable pane dialog, or a pane-less
+// Claude that may carry the read-only held card (#25972).
+func canCreateScreenCard(sess proto.Session) bool {
+	return canReadBlockedScreen(sess) || canProbeReadOnlyHeld(sess)
 }
 
 // syncScreenAfterHookExpiry checks the session the expired card covered. It can stay blocked without a new status
@@ -32,11 +50,17 @@ func (s *Service) syncScreenAfterHookExpiry(machine, session string) {
 }
 
 // syncScreenInteractions turns blocked agents without a hook-driven interaction into "screen" interactions
-// (folder trust, model pickers, any TUI dialog hooks cannot see), and clears them once the agent moves on.
+// (folder trust, model pickers, any TUI dialog hooks cannot see), and clears them once the agent moves on. Pane-less
+// Claude sessions (desktop app / IDE, #25972) are probed too, but createScreenInteraction makes their card only from
+// the node's transcript-backed read-only held payload.
 func (s *Service) syncScreenInteractions(machine string, list []proto.Session) {
 	blocked := map[string]proto.Session{}
 	for _, sess := range list {
-		if canReadBlockedScreen(sess) {
+		switch {
+		case canReadBlockedScreen(sess), canProbeReadOnlyHeld(sess):
+			// Both kinds own a screen card: the readable pane dialog, or the pane-less Claude's transcript-backed
+			// read-only held card (#25972). Including the latter in the cleanup set withdraws its card when the
+			// session leaves blocked or the machine's list drops it.
 			blocked[sess.SessionID] = sess
 		}
 	}
@@ -102,7 +126,7 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 		time.Sleep(wait)
 	}
 	cur, ok := s.nodeSession(machine, sess.SessionID)
-	if !ok || !canReadBlockedScreen(cur) {
+	if !ok || !canCreateScreenCard(cur) {
 		return
 	}
 	s.fleet.mu.Lock()
@@ -118,7 +142,13 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 	if err != nil {
 		return
 	}
-	if latest, found := s.nodeSession(machine, cur.SessionID); !found || !canReadBlockedScreen(latest) || latest.PaneID != cur.PaneID {
+	if latest, found := s.nodeSession(machine, cur.SessionID); !found || !canCreateScreenCard(latest) || latest.PaneID != cur.PaneID {
+		return
+	}
+	if d == nil && !canReadBlockedScreen(cur) {
+		// A pane-less desktop/IDE Claude was probed for its transcript-backed held payload (#25972) and none is
+		// present: its ordinary blocked states (end-of-turn question, plugin permission) have their own cards or
+		// rows, and must not get an empty screen placeholder here.
 		return
 	}
 	ix := screencard.CleanTitle(screencard.Interaction(machine, cur, text, d, time.Now().UTC()))
@@ -528,19 +558,32 @@ func (s *Service) recheckScreen(machine, session, answered string) {
 }
 
 // screenDialog reads a session's screen as a screen card shows it ("dialog": a cut prompt read whole, #23323), and the
-// dialog on it (screencard.Dialog: its revision is the node's own, the one it will check the answer against).
+// dialog on it (screencard.Dialog: its revision is the node's own, the one it will check the answer against). For a
+// Claude session with no readable terminal pane (#25972) the node cannot parse a Held-message screen dialog; its
+// session.screen fallback instead returns the kept HeldSend (with cause) and a stable "ro…" revision on an empty
+// offline read. That becomes a keyless read-only held dialog (no Deliver/Deny), which the web HeldMessageCard draws
+// in its "handle it on the computer" form.
 func (s *Service) screenDialog(ctx context.Context, machine, session string) (string, *screen.Dialog, bool, error) {
 	var scr struct {
-		Text  string               `json:"text"`
-		Rev   string               `json:"dialog_rev"`
-		Owned bool                 `json:"codex_approval_owned"`
-		Held  *dialogwire.HeldSend `json:"held"`
+		Text  string           `json:"text"`
+		Rev   string           `json:"dialog_rev"`
+		Owned bool             `json:"codex_approval_owned"`
+		Held  *dialogwire.Held `json:"held"`
 	}
 	if err := s.nodeCall(ctx, machine, "session.screen", map[string]any{"session_id": session, "lines": screen.DialogLines, "dialog": true}, &scr); err != nil {
 		return "", nil, false, err
 	}
 	lang := s.lang(ctx)
-	return scr.Text, screencard.WithHeld(screencard.Dialog(scr.Text, scr.Rev, lang), scr.Held, lang), scr.Owned, nil
+	d := screencard.Dialog(scr.Text, scr.Rev, lang)
+	if d == nil && scr.Held != nil && scr.Held.Deliver == "" && scr.Held.Deny == "" {
+		// Pane-less desktop app / IDE Claude: the node's transcript-backed readonly held projection.
+		return scr.Text, screencard.ReadOnlyHeld(*scr.Held, cmp.Or(scr.Rev, "ro"+scr.Held.FromSession), lang), scr.Owned, nil
+	}
+	var sent *dialogwire.HeldSend
+	if scr.Held != nil {
+		sent = &scr.Held.HeldSend
+	}
+	return scr.Text, screencard.WithHeld(d, sent, lang), scr.Owned, nil
 }
 
 // screenCardCodexWait and screenCardHookWait are screenCardWait's head starts (TestMain shortens them).

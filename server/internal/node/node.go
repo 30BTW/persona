@@ -3158,6 +3158,22 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		if held, ok := n.heldSends.on(p.SessionID, text); p.Dialog && ok {
 			res["held"] = held // the message an outside Claude holds on this screen, sent by this node (heldsend.go)
+		} else if p.Dialog && text == "" && status == proto.StatusOffline {
+			// A Claude session Persona cannot read a terminal pane from (desktop app / IDE, #25972) reads as
+			// offline/empty and has no screen dialog to match against, but the node kept the peer message it sent
+			// and saw Claude's "Held peer message" transcript notice. Return the newest confirmed record as a
+			// read-only held payload: a bare HeldSend plus cause and a stable occurrence rev, with no Deliver/Deny
+			// keys, so the assistant projects the existing HeldMessageCard in its no-action "handle it on the
+			// computer" form. A kept send whose hold notice never appeared (unconfirmed/dropped) is not shown.
+			if h, ok := n.heldSends.latest(p.SessionID, time.Now()); ok && h.held {
+				// The stable occurrence revision rides the ordinary dialog_rev field; the held payload is exactly a
+				// dialogwire.Held (cause + sender/text, no Deliver/Deny keys), so the hub projects the keyless card.
+				res["dialog_rev"] = h.cardRev()
+				res["held"] = dialogwire.Held{
+					Cause:    h.cause,
+					HeldSend: h.send,
+				}
+			}
 		}
 		if ms := n.screenRefresh(p.SessionID); ms > 0 {
 			res["refresh_ms"] = ms // a client polling a screen that cannot stream may read it this often (#17048)

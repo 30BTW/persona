@@ -90,4 +90,42 @@ describe("a held message's card", () => {
     expect(answerLines(ix, { option: "2" })[0].answer).toBe(t("lib-answered.held_delivered"));
     expect(answerLines(ix, { option: "1" })[0].answer).toBe(t("lib-answered.held_declined"));
   });
+
+  // #25972: a Claude in the desktop app / an IDE extension has no readable terminal pane. The hub projects the same
+  // card with a keyless held payload (no deliver/deny) and the session row carries only approve (the node grants it
+  // for the confirmed held card, not terminal). The card's sole action is "Handle on the computer", which is a bare
+  // dismiss: the hub hands the card back and presses no keys.
+  it("for a pane-less desktop Claude shows the readonly form and dismisses to the computer", async () => {
+    const readonly = card(
+      { cause: "no_mode", from: "Release lead", from_runtime: "Antigravity", from_session: "agy-lead", text },
+      [],
+    );
+    readonly.id = "scr_mac_desk-1_ro0123456789abcdef";
+    readonly.machine_id = "mac";
+    readonly.session_id = "desk-1";
+    Object.assign(getState(), {
+      sessions: {
+        mac: [{
+          machine_id: "mac",
+          session_id: "desk-1",
+          source_kind: "claude_desktop",
+          status: "blocked",
+          capabilities: { read: true, send: true, approve: true },
+        } as Session],
+      },
+      interactions: [],
+      answered: {},
+    });
+    await act(async () => root.render(<InteractionCard ix={readonly} />));
+    await drawn();
+    expect(host.querySelector("[data-held-no-keys]")).not.toBeNull();
+    expect(button(t("chat-heldmessage.deliver"))).toBeUndefined();
+    expect(button(t("chat-heldmessage.deny"))).toBeUndefined();
+    expect(host.querySelector("fieldset[disabled]")).toBeNull(); // the approve capability opens the card's actions
+    const computer = button(t("chat-heldmessage.computer"));
+    expect(computer).toBeTruthy();
+    await act(async () => computer!.click());
+    await vi.waitFor(() => expect(calls.some((c) => c.body.dismiss === true)).toBe(true));
+    expect(calls[calls.length - 1].path).toBe("/interactions/scr_mac_desk-1_ro0123456789abcdef/resolve");
+  });
 });

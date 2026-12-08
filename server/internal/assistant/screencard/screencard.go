@@ -212,6 +212,27 @@ func WithHeld(d *screen.Dialog, sent *dialogwire.HeldSend, l i18n.Lang) *screen.
 	return d
 }
 
+// ReadOnlyHeld builds the keyless dialog for a held peer message on a Claude session Persona cannot read a terminal
+// pane from (the desktop app / an IDE extension, #25972). The node's session.screen fallback could not parse a
+// Held-message screen dialog; it returns the kept HeldSend with its cause and a stable "ro…" occurrence revision.
+// There are no Deliver/Deny keys and no options: the existing HeldMessageCard draws its read-only "handle it on the
+// computer" form, and the card's only resolution is Dismiss (hand back), which the screen pending closure handles
+// without pressing any key. The words are the same localized ones the interactive held card uses.
+func ReadOnlyHeld(h dialogwire.Held, rev string, l i18n.Lang) *screen.Dialog {
+	d := &screen.Dialog{
+		Rev:     rev,
+		Detail:  strings.TrimSpace(h.Text),
+		Options: []screen.Option{}, // empty non-nil: older clients must not read a null options list
+		Held:    &h,
+	}
+	d.Header = i18n.T(l, "assistant-screen_cards.held_header")
+	d.Question = i18n.T(l, "assistant-screen_cards.held_title_unknown")
+	if h.From != "" {
+		d.Question = i18n.T(l, "assistant-screen_cards.held_title", i18n.Args{"from": h.From})
+	}
+	return d
+}
+
 // HeldAnswer refuses any answer to a held message's card but its Deliver or Deny option (#25941): no typed text, no
 // keys of the caller's, no other option. An app that does not know the card offers a text field when it shows no
 // choice; Enter there would pick whatever the cursor is on, an "always deliver" row included. nil for any other dialog.

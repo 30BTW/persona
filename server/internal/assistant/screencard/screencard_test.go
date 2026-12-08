@@ -162,6 +162,57 @@ func TestCleanTitleDropsInjectedTags(t *testing.T) {
 	}
 }
 
+// #25972: a Claude session Persona cannot read a terminal pane from (desktop app / IDE) has no held-message screen
+// dialog. The node's session.screen fallback carries the kept HeldSend plus cause and a stable occurrence rev; the hub
+// builds a keyless Dialog so the existing HeldMessageCard draws the read-only "handle it on the computer" form.
+func TestReadOnlyHeldCard(t *testing.T) {
+	sent := dialogwire.Held{
+		Cause: dialogwire.HeldNoMode,
+		HeldSend: dialogwire.HeldSend{
+			From: "Release lead", FromRuntime: "Antigravity", FromSession: "agy-lead",
+			Text: "Pause the migration and wait for my backup confirmation.",
+		},
+	}
+	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		d := ReadOnlyHeld(sent, "ro0123456789abcdef", l)
+		if d == nil {
+			t.Fatalf("%s: nil dialog", l)
+		}
+		if d.Rev != "ro0123456789abcdef" {
+			t.Fatalf("%s: rev = %q", l, d.Rev)
+		}
+		if d.Held == nil || d.Held.Deliver != "" || d.Held.Deny != "" {
+			t.Fatalf("%s: read-only held must carry no option keys: %+v", l, d.Held)
+		}
+		if d.Held.From != "Release lead" || d.Held.FromRuntime != "Antigravity" || d.Held.FromSession != "agy-lead" ||
+			d.Held.Text != sent.Text || d.Held.Cause != dialogwire.HeldNoMode {
+			t.Fatalf("%s: held payload lost: %+v", l, d.Held)
+		}
+		if d.Detail != sent.Text {
+			t.Fatalf("%s: detail = %q", l, d.Detail)
+		}
+		if len(d.Options) != 0 {
+			t.Fatalf("%s: read-only card must have no options, got %+v", l, d.Options)
+		}
+		if d.Header != i18n.T(l, "assistant-screen_cards.held_header") {
+			t.Fatalf("%s: header = %q", l, d.Header)
+		}
+		if d.Question != i18n.T(l, "assistant-screen_cards.held_title", i18n.Args{"from": "Release lead"}) {
+			t.Fatalf("%s: question = %q", l, d.Question)
+		}
+		// HeldAnswer must reject any non-dismiss resolution on the keyless card (the hub's local closure only allows
+		// Dismiss, which never reaches screencard.Answer).
+		if err := HeldAnswer(d, "2", "", nil); err == nil {
+			t.Fatalf("%s: a deliver option was accepted on a keyless read-only card", l)
+		}
+	}
+	// No sender: the unknown-title form, still keyless and complete.
+	unknown := ReadOnlyHeld(dialogwire.Held{Cause: dialogwire.HeldSetting}, "roabc", i18n.En)
+	if unknown.Question != i18n.T(i18n.En, "assistant-screen_cards.held_title_unknown") || unknown.Held.From != "" {
+		t.Fatalf("unknown sender: %+v", unknown)
+	}
+}
+
 // A held message's card (#25941) in each language: who wrote it and all of it when the sender's node kept it, its own
 // words on the two choices, and the same revision as the screen. With nothing kept it shows the screen's rows and names
 // nobody; with no keys worked out it offers no choice at all; any other dialog is left as it is.
