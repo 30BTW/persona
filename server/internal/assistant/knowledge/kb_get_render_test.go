@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
@@ -91,7 +92,7 @@ func TestRenderKBGetSectionsAndCompactView(t *testing.T) {
 	}
 
 	t.Run("compact view folds people and caps log tail", func(t *testing.T) {
-		out := RenderKBGet(e, kb.KindProject, d, "compact", 0, 0, time.UTC, "", nil, nil, nil)
+		out := RenderKBGet(e, kb.KindProject, d, "compact", 0, 0, time.UTC, i18n.En, "", nil, nil, nil)
 		if !strings.Contains(out, "meta.json (compact):") || !strings.Contains(out, "[people folded: 8 of 300 shown") {
 			t.Fatalf("compact view did not fold people:\n%s", out)
 		}
@@ -107,14 +108,14 @@ func TestRenderKBGetSectionsAndCompactView(t *testing.T) {
 	})
 
 	t.Run("meta section omits summary and log", func(t *testing.T) {
-		out := RenderKBGet(e, kb.KindProject, d, "meta", 0, 0, time.UTC, "", nil, nil, nil)
+		out := RenderKBGet(e, kb.KindProject, d, "meta", 0, 0, time.UTC, i18n.En, "", nil, nil, nil)
 		if !strings.Contains(out, "meta.json:") || strings.Contains(out, "summary.md:") || strings.Contains(out, "log.md") {
 			t.Fatalf("meta section leaked other sections:\n%s", out)
 		}
 	})
 
 	t.Run("summary section paginates with limit and offset", func(t *testing.T) {
-		out := RenderKBGet(e, kb.KindProject, d, "summary", 5, 5, time.UTC, "", nil, nil, nil)
+		out := RenderKBGet(e, kb.KindProject, d, "summary", 5, 5, time.UTC, i18n.En, "", nil, nil, nil)
 		if strings.Contains(out, "meta.json:") || !strings.Contains(out, "Summary line 06") || !strings.Contains(out, "Summary line 10") || strings.Contains(out, "Summary line 05") || strings.Contains(out, "Summary line 11") {
 			t.Fatalf("summary pagination mismatch:\n%s", out)
 		}
@@ -124,11 +125,11 @@ func TestRenderKBGetSectionsAndCompactView(t *testing.T) {
 	})
 
 	t.Run("log section paginates backward from latest", func(t *testing.T) {
-		p1 := RenderKBGet(e, kb.KindProject, d, "log", 5, 0, time.UTC, "", nil, nil, nil)
+		p1 := RenderKBGet(e, kb.KindProject, d, "log", 5, 0, time.UTC, i18n.En, "", nil, nil, nil)
 		if !strings.Contains(p1, "entry-40") || !strings.Contains(p1, "entry-36") || strings.Contains(p1, "entry-35") || !strings.Contains(p1, "offset=5, limit=5") {
 			t.Fatalf("log page 1 mismatch:\n%s", p1)
 		}
-		p2 := RenderKBGet(e, kb.KindProject, d, "log", 5, 5, time.UTC, "", nil, nil, nil)
+		p2 := RenderKBGet(e, kb.KindProject, d, "log", 5, 5, time.UTC, i18n.En, "", nil, nil, nil)
 		if !strings.Contains(p2, "entry-35") || !strings.Contains(p2, "entry-31") || strings.Contains(p2, "entry-36") || strings.Contains(p2, "entry-30") {
 			t.Fatalf("log page 2 mismatch:\n%s", p2)
 		}
@@ -150,7 +151,7 @@ func TestRenderKBGetSectionsAndCompactView(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out := RenderKBGet(e, kb.KindChat, cd, "messages", 4, 2, time.UTC, "", nil, nil, nil)
+		out := RenderKBGet(e, kb.KindChat, cd, "messages", 4, 2, time.UTC, i18n.En, "", nil, nil, nil)
 		if strings.Contains(out, "meta.json:") || !strings.Contains(out, "Messages, last 7 days:") || !strings.Contains(out, "[showing lines 3-6") {
 			t.Fatalf("messages pagination mismatch:\n%s", out)
 		}

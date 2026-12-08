@@ -169,7 +169,7 @@ func TestKBToolsFormatTheData(t *testing.T) {
 	out, err = runTool(s, "c1", "kb_get", map[string]any{"kind": "projects", "id": "Persona 发布"})
 	if err != nil || !strings.HasPrefix(out, "Path: "+dir+"/projects/persona-发布\n\nmeta.json:\n{\n  \"") ||
 		!strings.Contains(out, "}\n\n\nsummary.md:\n在推发布\n") || !strings.Contains(out, "\nlog.md (latest):\n- ") || !strings.Contains(out, "定了周五灰度") ||
-		!strings.Contains(out, "\n公司圈 posts about it (full text: moments/posts/<id>.md):\n- p1 2026-11-04 · 2 comments · 讲发布 — 发布了\n") {
+		!strings.Contains(out, "\n公司圈里关于它的帖子（全文：moments/posts/<id>.md）：\n- p1 2026-11-04 · 2 comments · 讲发布 — 发布了\n") {
 		t.Fatalf("get:\n%s (%v)", out, err)
 	}
 	// A chat's latest messages; meta.json as the file has it.

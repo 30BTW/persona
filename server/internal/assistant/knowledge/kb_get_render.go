@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -61,6 +62,7 @@ func RenderKBGet(
 	section string,
 	limit, offset int,
 	loc *time.Location,
+	lang i18n.Lang,
 	reviewText string,
 	minutesActions func(id string, m *kb.Minutes) string,
 	recapActions func(id string, rc *kb.DayRecap) string,
@@ -78,7 +80,7 @@ func RenderKBGet(
 	case "compact":
 		return FitKBGet(renderKBGetCompact(e, kind, d, limit, reviewText, minutesActions, recapActions), d.Path)
 	default:
-		return renderKBGetFull(e, kind, d, limit, offset, loc, reviewText, minutesActions, recapActions, recordingsAt)
+		return renderKBGetFull(e, kind, d, limit, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt)
 	}
 }
 
@@ -100,6 +102,7 @@ func renderKBGetFull(
 	d *kb.Detail,
 	limit, offset int,
 	loc *time.Location,
+	lang i18n.Lang,
 	reviewText string,
 	minutesActions func(id string, m *kb.Minutes) string,
 	recapActions func(id string, rc *kb.DayRecap) string,
@@ -135,7 +138,7 @@ func renderKBGetFull(
 		}
 	}
 	if len(d.Moments) > 0 {
-		b.WriteString("\n公司圈 posts about it (full text: moments/posts/<id>.md):\n")
+		fmt.Fprintf(&b, "\n%s\n", i18n.T(lang, "assistant-kb_tools.moments_heading"))
 		for _, m := range d.Moments {
 			fmt.Fprintf(&b, "- %s %s · %d comments · %s — %s\n", m.ID, m.At.In(loc).Format("2006-01-02"), m.Comments, m.Note, m.Text)
 		}
