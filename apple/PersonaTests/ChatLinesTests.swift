@@ -1223,4 +1223,62 @@ struct ChatLinesTests {
             slack: 1
         ))
     }
+
+    @Test func misplacedStartAnchorIDPrefersVisibleViewportRowWhenFarFromNewest() {
+        let stack = ["newest", "row-1", "row-2", "row-3", "row-4"]
+
+        // Near the newest end (within max(viewportHeight, 400)), keep newestID so #7382/#1942 recovery is unchanged.
+        #expect(ChatLines.misplacedStartAnchorID(
+            savedGap: 180,
+            viewportHeight: 800,
+            stackRowIDs: stack,
+            visibleLines: ["row-1", "row-2"],
+            drawnLines: ["newest", "row-1", "row-2"],
+            newestID: "newest"
+        ) == "newest")
+        #expect(ChatLines.misplacedStartAnchorID(
+            savedGap: 400,
+            viewportHeight: 300,
+            stackRowIDs: stack,
+            visibleLines: ["row-2"],
+            drawnLines: ["row-2"],
+            newestID: "newest"
+        ) == "newest")
+
+        // Far from the newest end: prefer the middle non-newest visible row in stack order (ignoring callback order).
+        #expect(ChatLines.misplacedStartAnchorID(
+            savedGap: 1200,
+            viewportHeight: 800,
+            stackRowIDs: stack,
+            visibleLines: ["row-3", "newest", "row-1", "row-2"],
+            drawnLines: ["newest", "row-1", "row-2", "row-3", "row-4"],
+            newestID: "newest"
+        ) == "row-2")
+
+        // When no other row reaches the 50% visible threshold (e.g. tall rows), fall back to drawnLines.
+        #expect(ChatLines.misplacedStartAnchorID(
+            savedGap: 1200,
+            viewportHeight: 800,
+            stackRowIDs: stack,
+            visibleLines: ["newest"],
+            drawnLines: ["row-4", "newest", "row-3"],
+            newestID: "newest"
+        ) == "row-4")
+
+        // When only newestID is visible/drawn (e.g. a single very tall newest message), fall back to newestID.
+        #expect(ChatLines.misplacedStartAnchorID(
+            savedGap: 1200,
+            viewportHeight: 800,
+            stackRowIDs: stack,
+            visibleLines: [],
+            drawnLines: ["newest"],
+            newestID: "newest"
+        ) == "newest")
+    }
+
+    @Test func planLineVisibilityMatchesCallIDSuffix() {
+        #expect(ChatLines.isPlanLineVisible(planCallID: "call-42", visibleLines: ["row-1", "work-1/call-42"]))
+        #expect(!ChatLines.isPlanLineVisible(planCallID: "call-42", visibleLines: ["row-1", "work-1/call-99"]))
+        #expect(!ChatLines.isPlanLineVisible(planCallID: nil, visibleLines: ["work-1/call-42"]))
+    }
 }

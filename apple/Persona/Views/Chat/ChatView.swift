@@ -675,6 +675,8 @@ struct ChatView: View {
             showChrome()
             // The chat's scroll view is rebuilt when you come back to it: start at the latest message.
             if p == .chat {
+                scratch.scrollGesture.reset()
+                planLineShown = false
                 position = ScrollPosition(edge: .top)
                 settled = false
                 setFollow { $0.follow() }
@@ -685,6 +687,9 @@ struct ChatView: View {
         .onChange(of: key) { _, _ in
             offeredNext = nil
             dock = QuestionDockState()
+            scratch.scrollGesture.reset()
+            scratch.visibleLines.removeAll()
+            planLineShown = false
             editBranches.resetForSessionSwitch()
         }
         // Leaving the conversation (another agent shown in place, the page gone, or hidden in the shell: `onTabVisibility`)
@@ -2270,8 +2275,18 @@ struct ChatView: View {
         #if DEBUG
         scratch.startMends += 1
         #endif
+        let savedGap = max(0, pin.measuredNewestGap ?? scratch.newestGap)
+        let viewportHeight = max(pin.list?.bounds.height ?? 0, scratch.listFrame.height)
+        let anchorID = ChatLines.misplacedStartAnchorID(
+            savedGap: savedGap,
+            viewportHeight: viewportHeight,
+            stackRowIDs: scratch.stackRows.map(\.id),
+            visibleLines: scratch.visibleLines,
+            drawnLines: scratch.drawnLines,
+            newestID: newest.id
+        )
         rebuildListPreservingPosition(
-            anchorID: newest.id,
+            anchorID: anchorID,
             reason: "misplaced newest end: sentinel at \(start), newest line at \(placed) pt"
         )
     }
@@ -2322,7 +2337,7 @@ struct ChatView: View {
                     try? await Task.sleep(for: .milliseconds(30))
                     guard shownKey == key, pin.list === newList, !scratch.userDragging,
                           !newList.isTracking, !newList.isDecelerating else { return }
-                    if savedGap <= max(viewportHeight, 400) {
+                    if savedGap <= max(viewportHeight, ChatLines.directOffsetRestoreFloor) {
                         position = ScrollPosition(idType: String.self)
                         let target = min(ChatJumpRun.newest(newList) + savedGap, ChatJumpRun.oldest(newList))
                         newList.setContentOffset(CGPoint(x: newList.contentOffset.x, y: target), animated: false)
@@ -4171,8 +4186,9 @@ struct ChatView: View {
         .contentMargins(.horizontal, 16, for: .scrollContent)
         .onScrollTargetVisibilityChange(idType: String.self) { ids in
             scratch.visibleLines = ids
-            let shown = latestPlan.map { p in ids.contains { $0.hasSuffix("/" + p.callID) } } ?? false
-            if planLineShown != shown { planLineShown = shown }
+            // Avoid inserting/removing PlanPill in the footer mid-drag, which shifts the inverted ScrollView under
+            // the user's finger; `handleScrollPhaseChange` syncs once scrolling returns to `.idle`.
+            if !scratch.userDragging { syncPlanLineShown() }
         }
         // Any part of a row on screen: `visibleLines` counts a row once half of it is, and a line taller than two
         // screens never is. None at all after a landing is a blank page (`mendBlankLanding`).
@@ -4253,40 +4269,7 @@ struct ChatView: View {
             if old.height != new.height { return }
             scrolled(by: new.offset - old.offset)
         }
-        .onScrollPhaseChange { old, phase in
-            // The user's own scrolling: a drag, and the glide after a flick. Deceleration alone is not proof — landing
-            // on the entry line produced it with no finger down and folded the chrome on open.
-            if phase != .idle { scratch.lastActivity = .now }
-            #if DEBUG
-            scratch.phase = "\(old)>\(phase)"
-            #endif
-            let flick = phase == .decelerating && (old == .tracking || old == .interacting || scratch.userDragging)
-            #if DEBUG
-            // The user's flick glides on: UI tests that tap during the glide wait for this (`TouchScript`, #3027).
-            if flick, old != .decelerating, ScreenProbe.enabled { notify_post(Self.glideNote) }
-            #endif
-            scratch.userDragging = phase == .tracking || phase == .interacting || flick
-            if phase == .idle, old != .idle, old != .animating {
-                settleChrome() // the finger lifted, the glide ended
-                // Where the user's scrolling stopped decides (nothing if it was the app's). A tap (down and up, the list
-                // never scrolled) is no scrolling: deciding there ended the hold on a row just opened (#3005).
-                setFollow { if old == .tracking { $0.tapped() } else { $0.released() } }
-                handleAssistantDockScroll(heightChanged: false, userDragging: false)
-                mendMisplacedStartSoon()
-                mendMissingRowSoon()
-            }
-            // On this upside-down list (`flippedBack`) `.scrollDismissesKeyboard(.interactively)` never put the keyboard
-            // away while scrolling (#1823). A real drag does it; a touch that may still be a tap (.tracking) does not, so
-            // a field inside the list ("Other answer…") keeps the keyboard it opens.
-            if phase == .interacting { Keyboard.dismiss() }
-            if phase == .tracking || phase == .interacting {
-                scratch.lastUserScroll = .now
-                menu.dismiss()
-                entry = nil // the user scrolls on their own: no landing on the saved place after this
-                userScrolled = true
-                setFollow { $0.touched() } // nothing changes until the finger lets go
-            }
-        }
+        .onScrollPhaseChange { old, phase in handleScrollPhaseChange(from: old, to: phase) }
         // In parts: as one expression Xcode 26.0 could not type-check it in time (#2571), and Xcode 26.3 not even in two (#2963).
         let base = list
         .environment(menu)
@@ -4331,6 +4314,7 @@ struct ChatView: View {
                 } else {
                     scratch.userDragging = false
                     setFollow { $0.released() }
+                    syncPlanLineShown()
                 }
             }
             #endif
@@ -4386,7 +4370,9 @@ struct ChatView: View {
             frozen = nil
             userScrolled = false
             quoteFlash = nil
+            scratch.scrollGesture.reset()
             scratch.visibleLines.removeAll()
+            planLineShown = false
             #if os(iOS)
             directionLink = nil
             directionLinkRequest = nil
@@ -4436,6 +4422,7 @@ struct ChatView: View {
         // Not while a tapped header is held in place (`ChatPin`): opening a work line loads its steps.
         .onChange(of: store.items.count) { _, _ in
             contentArrived(foldChrome: true)
+            if !scratch.userDragging { syncPlanLineShown() }
             editBranches.noteTranscriptChanged(history: store.history, tailID: store.items.last?.id)
             Task { await editBranches.syncBranchOverlayIfNeeded(key: shownKey, store: store, model: model) }
         }
@@ -4535,6 +4522,73 @@ struct ChatView: View {
     static var somethingPresented: Bool {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
             .contains { $0.isKeyWindow && $0.rootViewController?.presentedViewController != nil }
+    }
+
+    private static func scrollPhase(_ phase: ScrollPhase) -> ChatScrollGesture.Phase {
+        if phase == .tracking { return .tracking }
+        if phase == .interacting { return .interacting }
+        if phase == .decelerating { return .decelerating }
+        if phase == .animating { return .animating }
+        return .idle
+    }
+
+    @inline(never) private func handleScrollPhaseChange(from old: ScrollPhase, to phase: ScrollPhase) {
+        // The user's own scrolling: a drag, and the glide after a flick. Deceleration alone is not proof — landing
+        // on the entry line produced it with no finger down and folded the chrome on open.
+        if phase != .idle { scratch.lastActivity = .now }
+        #if DEBUG
+        scratch.phase = "\(old)>\(phase)"
+        #endif
+        let step = scratch.scrollGesture.transition(from: Self.scrollPhase(old), to: Self.scrollPhase(phase))
+        #if DEBUG
+        // The user's flick glides on: UI tests that tap during the glide wait for this (`TouchScript`, #3027).
+        if step.flick, old != .decelerating, ScreenProbe.enabled { notify_post(Self.glideNote) }
+        #endif
+        if phase == .idle {
+            if step.outcome != .none {
+                settleChrome() // the finger lifted, the glide ended
+                // Where the user's scrolling stopped decides (nothing if it was the app's). A stationary tap
+                // (`.idle -> .tracking -> .idle`, the list never scrolled or glided) is no scrolling: deciding there
+                // ended the hold on a row just opened (#3005). Catching a decelerating glide with a tap
+                // (`.decelerating -> .tracking -> .idle`) did scroll and settles via `released()`.
+                setFollow {
+                    switch step.outcome {
+                    case .tapped: $0.tapped()
+                    case .released: $0.released()
+                    case .none: break
+                    }
+                }
+                handleAssistantDockScroll(heightChanged: false, userDragging: false)
+                mendMisplacedStartSoon()
+                mendMissingRowSoon()
+            }
+            syncPlanLineShown()
+        }
+        // On this upside-down list (`flippedBack`) `.scrollDismissesKeyboard(.interactively)` never put the keyboard
+        // away while scrolling (#1823). A real drag does it; a touch that may still be a tap (.tracking) does not, so
+        // a field inside the list ("Other answer…") keeps the keyboard it opens.
+        if phase == .interacting {
+            Keyboard.dismiss()
+            // Clear any stale row ID left in SwiftUI's ScrollPosition (from a prior landing, quote jump, or earlier
+            // drag) once the user begins dragging so subsequent content/layout changes cannot pull the list back to
+            // that old row. Preserves edge-mode positions, active pin holds, and in-flight programmatic jumps.
+            if !pin.holding, landing == nil, !jumpRun.running,
+               position.viewID(type: String.self) != nil {
+                position = ScrollPosition(idType: String.self)
+            }
+        }
+        if phase == .tracking || phase == .interacting {
+            scratch.lastUserScroll = .now
+            menu.dismiss()
+            entry = nil // the user scrolls on their own: no landing on the saved place after this
+            userScrolled = true
+            setFollow { $0.touched() } // nothing changes until the finger lets go
+        }
+    }
+
+    private func syncPlanLineShown() {
+        let shown = ChatLines.isPlanLineVisible(planCallID: latestPlan?.callID, visibleLines: scratch.visibleLines)
+        if planLineShown != shown { planLineShown = shown }
     }
 
     @inline(never) private func handleAssistantDockScroll(heightChanged: Bool, userDragging: Bool) {
@@ -9780,8 +9834,13 @@ final class ChatScratch {
     /// The scroll phase's last change, from and to (`ScrollTrace`).
     var phase = ""
     #endif
+    /// Tracks drag/glide phases across a touch cycle so catching a decelerating glide with a tap settles via `released()`.
+    var scrollGesture = ChatScrollGesture()
     /// The finger is on the list (or it is gliding after a flick): only then does the chrome follow it.
-    var userDragging = false
+    var userDragging: Bool {
+        get { scrollGesture.userDragging }
+        set { scrollGesture.setUserDragging(newValue) }
+    }
     /// The list sits exactly at its newest end (offset at the content inset).
     var atNewest = false
     /// How far the list is from its newest end (pt; the flipped list's offset past its inset).

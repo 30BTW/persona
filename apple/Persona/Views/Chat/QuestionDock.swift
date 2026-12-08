@@ -223,8 +223,10 @@ nonisolated enum QuestionDockLogic {
             return nil
         }
 
-        // Return-to-bottom auto-expand only when collapsed by scroll, never overriding a manual collapse.
-        if collapseReason == .scroll, clamped <= QuestionDockLogic.scrollExpandThreshold {
+        // Return-to-bottom auto-expand only when collapsed by scroll and the user is no longer dragging
+        // (expanding mid-drag shifts the inverted ScrollView's bottom edge upward under the finger),
+        // never overriding a manual collapse.
+        if collapseReason == .scroll, !userDragging, clamped <= QuestionDockLogic.scrollExpandThreshold {
             return .expand
         }
         return nil

@@ -1313,6 +1313,43 @@ extension ChatLines {
         let after = newest.minY - startY - spacing
         return after < -slack || (after > slack && newestAlone)
     }
+
+    /// Minimum distance from the newest end above which `rebuildListPreservingPosition` restores by row anchor
+    /// instead of direct pixel offset.
+    nonisolated static let directOffsetRestoreFloor: CGFloat = 400
+
+    /// Selects the row ID to re-anchor on if `rebuildListPreservingPosition` restores via `position.scrollTo(id:anchor:)`.
+    /// When the user is already scrolled far away from the newest end, anchoring on `newestID` yanks the list back
+    /// toward the newest row; prefer the middle row currently visible in the viewport (`visibleLines`), then
+    /// `drawnLines` (ordered newest-first by `stackRowIDs`), falling back to `newestID` when near the newest end or
+    /// when no other row is visible/drawn.
+    nonisolated static func misplacedStartAnchorID(
+        savedGap: CGFloat,
+        viewportHeight: CGFloat,
+        stackRowIDs: [String],
+        visibleLines: [String],
+        drawnLines: [String],
+        newestID: String
+    ) -> String {
+        guard savedGap > max(viewportHeight, directOffsetRestoreFloor) else { return newestID }
+        func pick(from candidates: [String]) -> String? {
+            let set = Set(candidates)
+            guard !set.isEmpty else { return nil }
+            let ordered = stackRowIDs.filter { set.contains($0) && $0 != newestID }
+            if !ordered.isEmpty {
+                return ordered[ordered.count / 2]
+            }
+            return candidates.first { $0 != newestID }
+        }
+        return pick(from: visibleLines) ?? pick(from: drawnLines) ?? newestID
+    }
+
+    /// Whether the newest plan's inline row is currently reported in `visibleLines`.
+    nonisolated static func isPlanLineVisible(planCallID: String?, visibleLines: [String]) -> Bool {
+        guard let callID = planCallID else { return false }
+        let suffix = "/" + callID
+        return visibleLines.contains { $0.hasSuffix(suffix) }
+    }
 }
 
 /// One direct row of the flipped chat `LazyVStack`, newest first (`ChatView.chatRows`).
