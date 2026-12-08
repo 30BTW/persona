@@ -33,7 +33,7 @@ const DeviceNameHeader = "X-Persona-Device-Name"
 // DeviceIDHeader carries the hub-authenticated paired device ID (for example "dev_...") of the device a relayed
 // request came from ("" when the caller is not a paired user device), set by the hub like RoleHeader, never the
 // client's.
-const DeviceIDHeader = "X-Persona-Device-ID"
+const DeviceIDHeader = "X-Persona-Device-Id"
 
 // ClientHeader carries the sanitized client platform/version (for example "web/1" or "ios-app/3.0+400") parsed by the
 // hub from the caller's request, normalized from legacy headers when needed.

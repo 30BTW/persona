@@ -29,10 +29,12 @@ func TestHTTPResponseWithBodyGzip(t *testing.T) {
 		{"below threshold", threshold - 1, true, http.StatusOK, nil},
 		{"old hub", threshold, false, http.StatusOK, nil},
 		{"already encoded", threshold, true, http.StatusOK, http.Header{"Content-Encoding": {"br"}}},
+		{"already encoded lowercase", threshold, true, http.StatusOK, http.Header{"content-encoding": {"br"}}},
 		{"error", threshold, true, http.StatusBadRequest, nil},
 		{"not modified", 0, true, http.StatusNotModified, http.Header{"Etag": {`W/"snapshot"`}}},
 		{"partial", threshold, true, http.StatusPartialContent, http.Header{"Content-Range": {"bytes 0-8191/16384"}}},
 		{"sets cookies", threshold, true, http.StatusOK, http.Header{"Set-Cookie": {"example=value"}}},
+		{"sets cookies lowercase", threshold, true, http.StatusOK, http.Header{"set-cookie": {"example=value"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := assistantwire.HTTPResponse{Status: tc.status, Header: tc.header, Body: bytes.Repeat([]byte("a"), tc.size)}
@@ -78,6 +80,29 @@ func TestHTTPResponseWithBodyGzip(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("non-canonical compressible headers", func(t *testing.T) {
+		raw := map[string][]string{
+			"content-type":   {"application/json"},
+			"content-length": {"8192"},
+			"vary":           {"Origin"},
+			"etag":           {`"snapshot"`},
+		}
+		body := append([]byte(`{"text":"`), bytes.Repeat([]byte("a"), threshold-len(`{"text":""}`))...)
+		body = append(body, `"}`...)
+		got := (assistantwire.HTTPResponse{Status: http.StatusOK, Header: raw, Body: body}).WithBodyGzip(true)
+		for k := range got.Header {
+			if http.CanonicalHeaderKey(k) != k {
+				t.Fatalf("non-canonical output key %q in %v", k, got.Header)
+			}
+		}
+		hdr := http.Header(got.Header)
+		if hdr.Get("Content-Encoding") != "gzip" || hdr.Get("Content-Length") != "" ||
+			hdr.Get("Content-Type") != "application/json" || hdr.Get("ETag") != `W/"snapshot"` ||
+			!slices.Equal(hdr.Values("Vary"), []string{"Origin", "Accept-Encoding"}) {
+			t.Fatalf("unexpected compressed headers: %v", hdr)
+		}
+	})
 }
 
 func TestHTTPBodyGzipLegacyEnvelope(t *testing.T) {

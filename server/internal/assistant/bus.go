@@ -1108,10 +1108,7 @@ func serveHTTP(ctx context.Context, s http.Handler, p assistantwire.HTTPRequest,
 	if err != nil {
 		return assistantwire.HTTPResponse{}, &rpc.Error{Code: bus.CodeInvalidParams, Message: err.Error()}
 	}
-	r.Header = http.Header(p.Header)
-	if r.Header == nil {
-		r.Header = http.Header{}
-	}
+	r.Header = p.CanonicalHeader()
 	r.ContentLength = int64(len(p.Body))
 	if len(p.Body) > 0 { // in memory already: the large routes decode it where it is (decodeLargeBody)
 		r.Body = newRelayedBody(p.Body)

@@ -95,6 +95,8 @@ func TestRelayHTTPDeviceIDHeaderAntiSpoofing(t *testing.T) {
 			r.RemoteAddr = "127.0.0.1:12345"
 			r.Header.Set("Authorization", "Bearer "+tc.token)
 			r.Header.Set(assistantwire.DeviceIDHeader, tc.forged)
+			r.Header["X-Persona-Device-ID"] = []string{tc.forged + "-upper"}
+			r.Header["x-persona-device-id"] = []string{tc.forged + "-lower"}
 			w := httptest.NewRecorder()
 			routes.ServeHTTP(w, r)
 			if w.Code != http.StatusOK {
@@ -102,12 +104,17 @@ func TestRelayHTTPDeviceIDHeaderAntiSpoofing(t *testing.T) {
 			}
 			select {
 			case req := <-got:
-				vals := req.Header[assistantwire.DeviceIDHeader]
+				for k := range req.Header {
+					if http.CanonicalHeaderKey(k) != k {
+						t.Fatalf("non-canonical forwarded header key %q in %v", k, req.Header)
+					}
+				}
+				vals := http.Header(req.Header).Values(assistantwire.DeviceIDHeader)
 				if tc.want == "" {
 					if len(vals) != 0 {
 						t.Fatalf("expected %s to be stripped, got %v", assistantwire.DeviceIDHeader, vals)
 					}
-				} else if len(vals) != 1 || vals[0] != tc.want {
+				} else if len(vals) != 1 || vals[0] != tc.want || http.Header(req.Header).Get(assistantwire.DeviceIDHeader) != tc.want {
 					t.Fatalf("%s = %v, want [%s]", assistantwire.DeviceIDHeader, vals, tc.want)
 				}
 			case <-time.After(5 * time.Second):

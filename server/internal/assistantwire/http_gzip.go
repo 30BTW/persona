@@ -21,7 +21,7 @@ func (r HTTPResponse) WithBodyGzip(accept bool) HTTPResponse {
 	if !accept || len(r.Body) < minGzipBody || r.Status < http.StatusOK || r.Status >= http.StatusMultipleChoices {
 		return r
 	}
-	h := http.Header(r.Header)
+	h := r.CanonicalHeader()
 	switch {
 	case r.Status == http.StatusNoContent, r.Status == http.StatusResetContent, r.Status == http.StatusPartialContent,
 		len(h.Values("Content-Encoding")) != 0, h.Get("Content-Range") != "", len(h.Values("Set-Cookie")) != 0,
@@ -40,10 +40,6 @@ func (r HTTPResponse) WithBodyGzip(accept bool) HTTPResponse {
 		return r
 	}
 
-	h = h.Clone()
-	if h == nil {
-		h = make(http.Header)
-	}
 	if h.Get("Content-Type") == "" {
 		h.Set("Content-Type", http.DetectContentType(r.Body))
 	}

@@ -90,9 +90,9 @@ func (h *Hub) writeAssistantSearchReply(w http.ResponseWriter, r *http.Request, 
 			body, _ = json.Marshal(apierr.LocalizedBody(status, "search_changed", i18n.Err("assistant-search.changed"), i18n.OfWriter(w)))
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		} else {
-			for key, values := range res.Header {
-				if !hopHeaders[http.CanonicalHeaderKey(key)] {
-					w.Header()[http.CanonicalHeaderKey(key)] = values
+			for key, values := range res.CanonicalHeader() {
+				if !hopHeaders[key] {
+					w.Header()[key] = values
 				}
 			}
 		}

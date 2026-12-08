@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -75,7 +76,7 @@ func (v ViaNode) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("send through a computer: bad answer: %w", err)
 	}
 	return &http.Response{Status: fmt.Sprintf("%d %s", a.Status, http.StatusText(a.Status)), StatusCode: a.Status,
-		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Header: http.Header(a.Header), Body: io.NopCloser(bytes.NewReader(a.Body)),
+		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Header: assistantwire.CanonicalizeHeader(a.Header), Body: io.NopCloser(bytes.NewReader(a.Body)),
 		ContentLength: int64(len(a.Body)), Request: r}, nil
 }
 
