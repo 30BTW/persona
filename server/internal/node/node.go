@@ -239,7 +239,7 @@ type Node struct {
 	watches         map[string]*watch
 	agyWatchHashes  *lru[string, agyWatchBaseline] // session id -> last observed watch/page stepHashes across watch rebuilds (agypane.go)
 	agyRevisions    *lru[string, agyRevision]
-	agyMetas        *lru[string, agyMetaEntry]
+	agyMetas        *lru[string, *agyMetaEntry]
 	agyParentSubs   *lru[string, agyParentSubagentInfo]
 	agyReports      map[string]agyHookReport     // pane -> what its agy hook last said (agyhooks.go)
 	agyBound        map[string]agyPaneBinding    // herdr pane -> last accepted non-subagent agy conversation (agypane.go)

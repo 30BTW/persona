@@ -43,6 +43,10 @@ type agyTitleBook struct {
 // Persona's own sourced agent-start-*.sh shell title is always cleared, and a Persona-started pane falls back to its
 // start's first prompt while agy has not provided a companion, metadata or transcript title yet.
 func (n *Node) agyPaneTitle(s *proto.Session, conversation string) {
+	n.agyPaneTitleIn(s, conversation, nil)
+}
+
+func (n *Node) agyPaneTitleIn(s *proto.Session, conversation string, pass *codexListPass) {
 	if isStartScriptTitle(s.Title) {
 		s.Title = ""
 	}
@@ -55,7 +59,7 @@ func (n *Node) agyPaneTitle(s *proto.Session, conversation string) {
 			s.Title, s.TitleManual, s.TitleSource = title, false, proto.TitleSourceUnknown
 			return
 		}
-		if u, ok := n.agyTranscriptMeta(conversation); ok {
+		if u, ok := n.agyTranscriptMetaForList(conversation, pass); ok {
 			if title := promptTitle(u.first); title != "" {
 				s.Title, s.TitleManual, s.TitleSource = title, false, proto.TitleSourcePrompt
 				return

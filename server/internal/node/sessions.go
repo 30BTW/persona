@@ -49,8 +49,7 @@ func (n *Node) hostNoticesIn(id string, s *proto.Session, a host.Agent, pass *co
 }
 
 // sessionList returns live herdr sessions plus recent offline transcripts. One lookup pass (codexListPass) serves the
-// whole rebuild: the rows' decoration and the Codex threads take each rollout's stat and the assistant's project name
-// from it, instead of once per row every second.
+// whole rebuild, sharing rollout stats, Antigravity transcript metadata and the assistant's project name.
 func (n *Node) sessionList(ctx context.Context, refreshAgents bool) []proto.Session {
 	return n.sessionListIn(ctx, refreshAgents, newCodexListPass())
 }
@@ -439,7 +438,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 					}
 					// The companion has already applied the native rewind cut.
 					agyBackgroundTasks{running: runtimeRow.Background, ended: runtimeRow.BackgroundEnded()}.apply(&s)
-					n.agyRuntimeTaskLogs(&s, agyConversations[id])
+					n.agyRuntimeTaskLogs(&s, agyConversations[id], pass)
 					if bd := runtimeRow.ContextBreakdown(); bd != nil {
 						if existing := s.ContextBreakdown(); existing == nil || existing.Source != proto.ContextBreakdownExact {
 							s.SetContextBreakdown(bd)
@@ -449,7 +448,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			}
 			if a.Agent == agyAgent {
 				conversation := agyConversations[id]
-				u, readable := n.agyTranscriptMeta(conversation)
+				u, readable := n.agyTranscriptMetaForList(conversation, pass)
 				if readable {
 					// Rev changes whenever the transcript does (its size), as on every transcript-backed row: the apps
 					// pull a session's new items from the light revs event, which carries only rows whose Rev changed
@@ -470,13 +469,13 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 					s.LastText = companionPreview.text
 				}
 				if hasRuntimeRow {
-					n.resolveAgyContext(&s, agyConversations[id])
+					n.resolveAgyContextIn(&s, conversation, pass)
 				} else {
-					n.mergeAgyTranscript(&s, conversation)
+					n.mergeAgyTranscriptIn(&s, conversation, pass)
 				}
 				n.agyPaneControls(&s, id)
 				s.AutoDegraded = s.PermissionMode == proto.ModeBypass && n.autoDegradedOf(s.SessionID)
-				n.agyPaneTitle(&s, agyConversations[id]) // its conversation's title, not the terminal's (agytitle.go)
+				n.agyPaneTitleIn(&s, conversation, pass) // its conversation's title, not the terminal's (agytitle.go)
 				if s.Status == proto.StatusWorking || s.Status == proto.StatusBlocked {
 					liveBusyAgy[a.PaneID] = true
 					s.Queued = n.agyQueuedFor(id, a.PaneID)
@@ -585,13 +584,13 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			n.enrichAgyDesktopSession(s, out[from:])
 		} else if s.Agent == agyAgent {
 			if !s.IsSubagent {
-				n.refreshAgyCompactions(s.SessionID, isAssistant)
+				n.refreshAgyCompactions(s.SessionID, isAssistant, pass)
 			}
-			n.resolveAgyContextWindow(s)
+			n.resolveAgyContextWindowIn(s, pass)
 			if s.SourceInstanceID == agyRuntimeID {
 				agyBackgroundTasks{running: s.Background, ended: s.BackgroundEnded()}.apply(s)
 				if conversation, ok := strings.CutPrefix(s.SessionID, agyAgent+"-"); ok {
-					n.agyRuntimeTaskLogs(s, conversation)
+					n.agyRuntimeTaskLogs(s, conversation, pass)
 				}
 			}
 		}
@@ -833,7 +832,7 @@ func (n *Node) decorateIn(s *proto.Session, pass *codexListPass) {
 	}
 	n.setTerminalQuotaScope(s)
 	n.normalizeSessionRowModel(s) // keep the echoed model for display, clearing stand-in markers ("<synthetic>")
-	n.applyLauncherContextWindow(s)
+	n.applyLauncherContextWindow(s, pass)
 	if s.Title == "" && s.HerdrTabName() == "" {
 		s.Title = filepath.Base(s.Cwd)
 	}

@@ -942,11 +942,11 @@ func (b *runtimeRegistry) agyPaneRuntimeRow(id string) (proto.Session, agyPrevie
 
 // Runtime task metadata cannot grant access to node-local files. Join the log
 // paths independently confirmed by the local conversation's transcript.
-func (n *Node) agyRuntimeTaskLogs(s *proto.Session, conversation string) {
+func (n *Node) agyRuntimeTaskLogs(s *proto.Session, conversation string, pass *codexListPass) {
 	if len(s.Background) == 0 && len(s.BackgroundEnded()) == 0 {
 		return
 	}
-	meta, ok := n.agyTranscriptMeta(conversation)
+	meta, ok := n.agyTranscriptMetaForList(conversation, pass)
 	if !ok {
 		return
 	}

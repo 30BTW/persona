@@ -17,7 +17,7 @@ func localAgyCompactionRuntime(h *runtimeConn) bool {
 	return h != nil && h.agent() == agyAgent && !h.isDaemon() && !h.remoteAgent()
 }
 
-func (n *Node) refreshAgyCompactions(id string, assistant bool) {
+func (n *Node) refreshAgyCompactions(id string, assistant bool, pass *codexListPass) {
 	if n.state == nil {
 		return
 	}
@@ -35,17 +35,23 @@ func (n *Node) refreshAgyCompactions(id string, assistant bool) {
 		return
 	}
 	defer unlock()
-	n.observeAgyCompactionsLocked(id, false)
+	n.observeAgyCompactionsLockedIn(id, false, pass)
 }
 
 // observeAgyCompactionsLocked runs with the session's typing lock. The first readable transcript is a
 // baseline after restart. A conversation just created by this node can start with an empty baseline.
 func (n *Node) observeAgyCompactionsLocked(id string, startedNew bool) *agyCompactionCursor {
+	return n.observeAgyCompactionsLockedIn(id, startedNew, nil)
+}
+
+func (n *Node) observeAgyCompactionsLockedIn(id string, startedNew bool, pass *codexListPass) *agyCompactionCursor {
 	conversation, ok := strings.CutPrefix(id, agyAgent+"-")
 	if !ok || !validID(conversation) {
 		return nil
 	}
 	u, readable := n.agyTranscriptMeta(conversation)
+	// Compaction bookkeeping needs an observation made under the typing lock. Later list readers can share it.
+	pass.rememberAgyMeta(conversation, u, readable)
 	n.mu.Lock()
 	cursor := n.agyCompactions[id]
 	known := cursor != nil

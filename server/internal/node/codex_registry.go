@@ -136,11 +136,15 @@ func codexResolvedEndpoint(home, endpoint string) string {
 // (Codex not used yet when the node starts) canonicalizes the same as it will once it does, so LegacyHome, fixed on
 // the first configure, still equals that home in Homes later under a linked ancestor (macOS's /var, a linked /home).
 func canonicalCodexHome(home, base string) string {
+	return canonicalCodexHomeIn(home, base, nil)
+}
+
+func canonicalCodexHomeIn(home, base string, pass *codexListPass) string {
 	p := proto.ExpandHome(home, base)
 	if !filepath.IsAbs(p) {
 		return ""
 	}
-	return realPath(filepath.Clean(p))
+	return pass.realPath(filepath.Clean(p))
 }
 
 func codexSourceID(home, raw, legacy string) string {
@@ -810,6 +814,8 @@ type codexListPass struct {
 	// agentKinds maps a session id listed in this pass to its row's agent kind. Transcript lookup uses it to skip a TRAE
 	// probe for a row sessionListIn already knows belongs to another agent. Nil/untagged ids keep the probe.
 	agentKinds map[string]string
+	// agyMetas holds compact-first CLI metadata by conversation, including misses, for this rebuild.
+	agyMetas map[string]agyMetaResult
 	// liveClaudes holds a single liveClaudes() scan for the whole pass so decorateIn and claudeSessions
 	// do not re-glob and re-stat every sessions/<pid>.json for each row in the list (#19312).
 	liveClaudesSet bool
@@ -1152,7 +1158,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 	cfg := n.codexInventory()
 	deadline := time.Now().Add(n.codexHomeListBudget())
 	for _, home := range cfg.Homes {
-		if n.codexDirBlocked(home) {
+		if n.codexDirBlockedIn(home, pass) {
 			continue
 		}
 		if ok, _, failure := n.codexListHomeStatus(home, deadline, pass); !ok {
@@ -1201,7 +1207,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 	}
 	suppressed := map[string]bool{}
 	for id, src := range sources {
-		if n.codexDirBlocked(src.home) {
+		if n.codexDirBlockedIn(src.home, pass) {
 			continue
 		}
 		if pass.homeUnavailable(src.home) {

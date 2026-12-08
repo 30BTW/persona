@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -67,6 +68,68 @@ func TestListHomeAliasCachesEmptyResolution(t *testing.T) {
 	cache.resolve(home, now.Add(time.Second), lookup)
 	if calls != 1 {
 		t.Fatalf("resolved an unchanged home %d times before expiry, want one", calls)
+	}
+}
+
+func TestCodexListPassSkipsPathLookupsWithEmptyBlocklist(t *testing.T) {
+	n := &Node{home: t.TempDir(), codices: newCodexRegistry()}
+	pass := newCodexListPass()
+	calls := 0
+	pass.evalPath = func(path string) (string, error) {
+		calls++
+		return filepath.EvalSymlinks(path)
+	}
+	for range 3 {
+		for _, home := range []string{n.codexHome(), filepath.Join(n.home, "other")} {
+			if n.codexDirBlockedIn(home, pass) {
+				t.Fatalf("empty blocklist denied %q", home)
+			}
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("empty blocklist made %d path lookups, want 0", calls)
+	}
+}
+
+func TestCodexListPassRefreshesDefaultHomeBetweenRounds(t *testing.T) {
+	n := &Node{home: t.TempDir(), codices: newCodexRegistry()}
+	before, after, legacy := t.TempDir(), t.TempDir(), t.TempDir()
+	n.codices.config.LegacyHome = canonicalCodexHome(legacy, n.home)
+	n.codices.blockedDirs = []string{before, after, legacy}
+	defaultHome := n.codexHome()
+	pointLink := func(target string) {
+		t.Helper()
+		if err := os.Remove(defaultHome); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, defaultHome); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+			t.Fatal(err)
+		}
+	}
+	for _, target := range []string{before, after} {
+		pointLink(target)
+		pass := newCodexListPass()
+		calls := 0
+		pass.evalPath = func(path string) (string, error) {
+			if path == defaultHome {
+				calls++
+			}
+			return filepath.EvalSymlinks(path)
+		}
+		for range 3 {
+			for _, dir := range []string{before, after, legacy} {
+				want := dir != target && dir != legacy
+				if got := n.codexDirBlockedIn(dir, pass); got != want || got != n.codexDirBlocked(dir) {
+					t.Fatalf("block decision for %q with default %q = %t, want %t", dir, target, got, want)
+				}
+			}
+		}
+		if calls != 1 {
+			t.Fatalf("resolved the default home %d times in one round, want one", calls)
+		}
 	}
 }
 

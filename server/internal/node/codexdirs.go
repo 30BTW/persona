@@ -16,8 +16,8 @@ import (
 // installation, SQLite/rollout indexing, remote attachment and session listing. The node's own default home
 // (~/.codex / LegacyHome) is never blocked.
 
-func (n *Node) defaultCodexHomesLocked() (def, legacy string) {
-	def = canonicalCodexHome(n.codexHome(), n.home)
+func (n *Node) defaultCodexHomesLocked(pass *codexListPass) (def, legacy string) {
+	def = canonicalCodexHomeIn(n.codexHome(), n.home, pass)
 	if n.codices != nil {
 		legacy = n.codices.config.LegacyHome
 	}
@@ -31,17 +31,17 @@ func isDefaultCodexHome(canon, def, legacy string) bool {
 	return (def != "" && sameDir(canon, def)) || (legacy != "" && sameDir(canon, legacy))
 }
 
-func (n *Node) codexDirBlockedBy(raw, canon, def, legacy string, patterns []string) bool {
+func (n *Node) codexDirBlockedBy(raw, canon, def, legacy string, patterns []string, pass *codexListPass) bool {
 	if len(patterns) == 0 || (raw == "" && canon == "") {
 		return false
 	}
 	if canon == "" {
-		canon = canonicalCodexHome(raw, n.home)
+		canon = canonicalCodexHomeIn(raw, n.home, pass)
 	}
 	if isDefaultCodexHome(canon, def, legacy) {
 		return false
 	}
-	if raw != "" && isDefaultCodexHome(canonicalCodexHome(raw, n.home), def, legacy) {
+	if raw != "" && isDefaultCodexHome(canonicalCodexHomeIn(raw, n.home, pass), def, legacy) {
 		return false
 	}
 	homeReal := realHome(n.home)
@@ -56,23 +56,30 @@ func (n *Node) codexDirBlockedLocked(home string) bool {
 	if n == nil || n.codices == nil || len(n.codices.blockedDirs) == 0 {
 		return false
 	}
-	def, legacy := n.defaultCodexHomesLocked()
-	return n.codexDirBlockedBy(home, canonicalCodexHome(home, n.home), def, legacy, n.codices.blockedDirs)
+	def, legacy := n.defaultCodexHomesLocked(nil)
+	return n.codexDirBlockedBy(home, canonicalCodexHome(home, n.home), def, legacy, n.codices.blockedDirs, nil)
 }
 
 // codexDirBlocked reports whether home matches any blocked Codex directory pattern. The default home is never blocked.
 func (n *Node) codexDirBlocked(home string) bool {
+	return n.codexDirBlockedIn(home, nil)
+}
+
+// The default home's canonical path is shared with the pass's other path lookups. The blocklist and legacy home
+// are still read from the registry so a configuration update is visible during a rebuild.
+func (n *Node) codexDirBlockedIn(home string, pass *codexListPass) bool {
 	if n == nil || n.codices == nil {
 		return false
 	}
 	n.codices.mu.Lock()
-	patterns := slices.Clone(n.codices.blockedDirs)
-	def, legacy := n.defaultCodexHomesLocked()
-	n.codices.mu.Unlock()
-	if len(patterns) == 0 {
+	if len(n.codices.blockedDirs) == 0 {
+		n.codices.mu.Unlock()
 		return false
 	}
-	return n.codexDirBlockedBy(home, canonicalCodexHome(home, n.home), def, legacy, patterns)
+	patterns := slices.Clone(n.codices.blockedDirs)
+	def, legacy := n.defaultCodexHomesLocked(pass)
+	n.codices.mu.Unlock()
+	return n.codexDirBlockedBy(home, canonicalCodexHomeIn(home, n.home, pass), def, legacy, patterns, pass)
 }
 
 // setBlockedCodexDirs applies the hub's blocked Codex directory patterns (node.configure codex_dirs_blocked),
@@ -91,9 +98,9 @@ func (n *Node) setBlockedCodexDirs(patterns []string) {
 	before := r.blockedDirs
 	changed := !slices.Equal(before, patterns)
 	r.blockedDirs = patterns
-	def, legacy := n.defaultCodexHomesLocked()
+	def, legacy := n.defaultCodexHomesLocked(nil)
 	isBlocked := func(home string) bool {
-		return n.codexDirBlockedBy(home, canonicalCodexHome(home, n.home), def, legacy, patterns)
+		return n.codexDirBlockedBy(home, canonicalCodexHome(home, n.home), def, legacy, patterns, nil)
 	}
 
 	r.config.Homes = slices.DeleteFunc(r.config.Homes, func(h string) bool {
@@ -203,7 +210,7 @@ func (n *Node) listCodexDirs() []proto.CodexDir {
 		return []proto.CodexDir{}
 	}
 	r.mu.Lock()
-	def, legacy := n.defaultCodexHomesLocked()
+	def, legacy := n.defaultCodexHomesLocked(nil)
 	patterns := slices.Clone(r.blockedDirs)
 	homes := slices.Clone(r.config.Homes)
 	found := slices.Clone(r.foundHomes)
@@ -228,7 +235,7 @@ func (n *Node) listCodexDirs() []proto.CodexDir {
 			return
 		}
 		seen = append(seen, canon)
-		blocked := !isDef && n.codexDirBlockedBy(dir, canon, def, legacy, patterns)
+		blocked := !isDef && n.codexDirBlockedBy(dir, canon, def, legacy, patterns, nil)
 		sessions := 0
 		if !blocked {
 			sessions = threadCounts[canon]
