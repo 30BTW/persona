@@ -343,7 +343,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			}
 			if t.Continues != "" {
 				if prevTodo, ok := s.todoNow(t.Continues); ok {
-					if err := s.checkContinuationBlockers(ctx, prevTodo, t.Permission, t.Readonly, false); err != nil {
+					if err := s.checkContinuationBlockers(ctx, prevTodo, t.Permission, t.Readonly, false, t.ReadonlyOwnerApproved); err != nil {
 						return "", fmt.Errorf("task %d: %w", i+1, err)
 					}
 				}
@@ -444,7 +444,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 						t.preservePermission = true
 					}
 				}
-				if err := s.checkContinuationBlockers(ctx, prevTodo, t.Permission, t.Readonly, providerSwitch); err != nil {
+				if err := s.checkContinuationBlockers(ctx, prevTodo, t.Permission, t.Readonly, providerSwitch, t.ReadonlyOwnerApproved); err != nil {
 					return "", fmt.Errorf("task %d: %w", i+1, err)
 				}
 				if t.Readonly && fitOK && t.Resolved == nil {
@@ -712,6 +712,10 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		fmt.Fprintf(&b, "Plan %s needs the user's Start on its card; nothing has started through this call.\n", p.ID)
 		for _, t := range p.Tasks {
 			fmt.Fprintf(&b, "- %s: waiting for the user to tap Start\n", t.Title)
+			if t.ReadonlyScopeChange {
+				b.WriteString(i18n.T(s.lang(ctx), "assistant-tasks.readonly_scope_wait_hint", i18n.Args{"todo": t.TodoID}))
+				b.WriteByte('\n')
+			}
 		}
 		b.WriteString("After the user taps Start, check the task cards or context snapshot for the outcome.")
 		b.WriteString(reuse)

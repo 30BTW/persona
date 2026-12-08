@@ -134,10 +134,11 @@ type PlanTask struct {
 	Ultracode *bool `json:"ultracode,omitempty"`
 	// AgyMode: optional Antigravity execution mode ("boost", "goal", "teamwork", or "" to opt out). A pointer so that
 	// an edit from the card can clear it, and a client that omits the field keeps the assistant's choice.
-	AgyMode             *string `json:"agy_mode,omitempty"`
-	Readonly            bool    `json:"readonly,omitempty"`
-	ReadonlyScopeChange bool    `json:"readonly_scope_change,omitempty"` // Hub-owned owner approval gate for an explicit writable continuation.
-	MultiIssueReport    bool    `json:"multi_issue_report,omitempty"`
+	AgyMode               *string `json:"agy_mode,omitempty"`
+	Readonly              bool    `json:"readonly,omitempty"`
+	ReadonlyScopeChange   bool    `json:"readonly_scope_change,omitempty"` // Hub-owned owner approval gate for an explicit writable continuation.
+	ReadonlyOwnerApproved bool    `json:"-"`                               // Current owner decision or owner Start satisfies the gate; never tool input.
+	MultiIssueReport      bool    `json:"multi_issue_report,omitempty"`
 	// UserRequested: the user asked for this very task in the turn that planned it (#2559); with
 	// assistant.start_requested_tasks on it starts without the card's "Start".
 	UserRequested bool `json:"user_requested,omitempty"`

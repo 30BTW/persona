@@ -182,7 +182,7 @@ func (e handoffBlockerError) Text(l i18n.Lang) string {
 
 // checkContinuationBlockers enforces the unresolved-approval, unknown-agent-state,
 // and non-escalation invariants before a continuation or provider switch may proceed.
-func (s *Service) checkContinuationBlockers(ctx context.Context, todo Todo, targetPermission string, targetReadonly, isProviderSwitch bool) error {
+func (s *Service) checkContinuationBlockers(ctx context.Context, todo Todo, targetPermission string, targetReadonly, isProviderSwitch, ownerWritableApproval bool) error {
 	for _, a := range todo.Agents {
 		if !a.active() {
 			continue
@@ -231,15 +231,18 @@ func (s *Service) checkContinuationBlockers(ctx context.Context, todo Todo, targ
 	}
 	if isProviderSwitch {
 		if pred, ok := s.todoPredecessor(ctx, todo); ok {
-			return checkContinuationPermission(todo.ID, pred, targetPermission, targetReadonly)
+			return checkContinuationPermission(todo.ID, pred, targetPermission, targetReadonly, ownerWritableApproval)
 		}
 	}
 	return nil
 }
 
-func checkContinuationPermission(todoID string, pred todoPredecessorInfo, permission string, readonly bool) error {
+func checkContinuationPermission(todoID string, pred todoPredecessorInfo, permission string, readonly bool, ownerWritableApproval bool) error {
 	source := cmp.Or(pred.permission(), "default")
 	target := strings.TrimSpace(permission)
+	if ownerWritableApproval && pred.planReadonly && !readonly && taskapp.PermissionRank(target, false) > taskapp.PermissionRank(source, true) {
+		return nil
+	}
 	if (target != "" || readonly) && taskapp.PermissionRank(target, readonly) > taskapp.PermissionRank(source, pred.planReadonly) {
 		return handoffBlockerError{
 			code: "permission_escalation",

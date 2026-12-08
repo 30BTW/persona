@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -894,6 +895,11 @@ func (s *Service) overlapAuthorizedAgentSendTarget(ctx context.Context, caller s
 }
 
 func (s *Service) overlapErrorForMatch(ctx context.Context, caller string, taskIndex int, todo Todo, certainty assistantwire.PlanOverlapCertainty, hardIdentity bool) error {
+	if s.todoStages(ctx)[todo.ID].Readonly {
+		return dispatchOverlap{error: i18n.Err("assistant-tasks.readonly_overlap", i18n.Args{"todo": todo.ID}),
+			todoID: todo.ID, todoTitle: todo.Title, taskIndex: taskIndex, certainty: certainty,
+			todoState: s.todoOverlapState(ctx, todo), hardIdentity: hardIdentity}
+	}
 	target, canSend := s.overlapAuthorizedAgentSendTarget(ctx, caller, todo)
 	var err error
 	if canSend {

@@ -182,6 +182,11 @@ func (s *Service) checkMatchedDispatchReuseAt(ctx context.Context, caller string
 		}
 	}
 	target, canSend := s.overlapAuthorizedAgentSendTarget(ctx, caller, todo)
+	if s.todoStages(ctx)[todo.ID].Readonly {
+		return dispatchOverlap{error: i18n.Err("assistant-tasks.readonly_overlap", i18n.Args{"todo": todo.ID}),
+			todoID: todo.ID, todoTitle: todo.Title, taskIndex: taskIndex, certainty: certainty,
+			todoState: s.todoOverlapState(ctx, todo), hardIdentity: hardIdentity}
+	}
 	match := "matches this request"
 	if similar {
 		match = "has high overlap with this dispatch"
