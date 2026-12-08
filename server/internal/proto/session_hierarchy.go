@@ -96,9 +96,10 @@ type SessionHierarchy struct {
 	// Aliases are the other session ids its machine knows this row's conversation by, none of which it lists beside it
 	// (one conversation, one row): the Claude session holding the conversation of a runtime's session listed under an
 	// id of its own, and the sessions that one was forked from, newest first (docs/integrations/paseo.md "Session
-	// IDs", #8131); the transcripts a Claude desktop app session went on from, newest first, on the row of the one it
-	// runs now (#14394). The manager shows no archive record under one of them: the conversation was listed under it
-	// once, and its archived row repeated the row listed now. Set by the node.
+	// IDs", #8131), then the Claude sessions the runtime says that conversation ran in before (a T3 Code thread whose
+	// provider thread was replaced, #26214); the transcripts a Claude desktop app session went on from, newest first, on
+	// the row of the one it runs now (#14394). The manager shows no archive record under one of them: the conversation
+	// was listed under it once, and its archived row repeated the row listed now. Set by the node.
 	Aliases []string `json:"aliases,omitempty"`
 	// BackgroundEnded retains recent shell / Monitor outcomes separately from Session.Background, so older clients keep
 	// counting only running work. Oldest first, at most eight; the node lists entries from the last day. Sparse storage

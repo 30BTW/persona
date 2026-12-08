@@ -575,7 +575,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 						rowIDs[out[k].SessionID] = true
 					}
 				}
-				aliases := n.aliasesOf(s.SessionID, t, func(id string) bool { return rowIDs[id] })
+				aliases := n.aliasesOf(s.SessionID, t, n.runtimes.earlierOf(s.SessionID), func(id string) bool { return rowIDs[id] })
 				for _, a := range aliases {
 					seen[a] = true
 				}

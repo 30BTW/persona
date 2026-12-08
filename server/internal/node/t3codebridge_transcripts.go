@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -23,6 +24,13 @@ import (
 // Claude's (its provider changed since) names none. A database the bridge cannot read (no sqlite3, another schema, a
 // server that keeps none) names none: the thread is listed as before. Only ids Claude itself uses are named (validID).
 //
+// T3 Code replaces a thread's provider thread when it starts the thread's Claude anew: its first message edited and
+// sent again (the first run rolled back), its provider session started again. The conversation goes on in a new
+// Claude session, and the earlier one's transcript stays on this machine, which the node listed as a session not
+// running beside the thread, and archived on its own once it idled out (#26214). So a Claude thread's row also names
+// the Claude sessions of its earlier Claude provider threads, newest first (earlier_transcripts, runtimetranscript.go),
+// which the node takes as the row's aliases.
+//
 // The database is read again only when a thread's latest run or status changed since the last read: a thread's provider
 // thread changes only as a run starts (its provider may change with it), and its native session is known once that run
 // is under way.
@@ -33,27 +41,35 @@ const t3codeStateDB = "statev2.sqlite"
 // t3codeClaudeDriver is T3 Code's driver of Claude Code: its provider instances of Claude, default and custom, run it.
 const t3codeClaudeDriver = "claudeAgent"
 
-// t3codeClaudeQuery is the latest provider thread of each app thread: its driver and the native session it runs. For the
-// bare columns of a group, SQLite gives the row with the largest last_run_ordinal in it.
+// t3codeClaudeQuery is every provider thread of the app threads, latest first within each: its driver, the native
+// session it runs and the last run it ran.
 const t3codeClaudeQuery = `SELECT thread_id AS threadId, driver, ` +
 	`COALESCE(json_extract(payload_json, '$.nativeThreadRef.nativeId'), '') AS nativeId, ` +
-	`MAX(COALESCE(last_run_ordinal, 0)) AS lastRun ` +
-	`FROM orchestration_v2_projection_provider_threads WHERE thread_id IS NOT NULL GROUP BY thread_id`
+	`COALESCE(last_run_ordinal, 0) AS lastRun ` +
+	`FROM orchestration_v2_projection_provider_threads WHERE thread_id IS NOT NULL ` +
+	`ORDER BY thread_id, COALESCE(last_run_ordinal, 0) DESC`
 
-// t3codeClaudeRead is what the bridge read from the state database last: thread → Claude session, the latest runs and
-// statuses of the threads it was read for (key: a list where none changed uses it again), and the last read's failure,
-// logged once.
+// t3codeClaude is the Claude conversation of a thread: the session it runs (its latest provider thread's), and the
+// sessions of its earlier Claude provider threads, newest first.
+type t3codeClaude struct {
+	session string
+	earlier []string
+}
+
+// t3codeClaudeRead is what the bridge read from the state database last: thread → its Claude conversation, the latest
+// runs and statuses of the threads it was read for (key: a list where none changed uses it again), and the last read's
+// failure, logged once.
 type t3codeClaudeRead struct {
 	key      string
-	sessions map[string]string
+	sessions map[string]t3codeClaude
 	failed   string
 }
 
-// claudeSessions is the Claude session each of threads runs, by thread id; nil when none is known. Read from the state
-// database only when a thread's latest run or status changed since the last read; which threads are Claude's is the
-// database's to say (their driver), not the provider instance's name. A failed read keeps what was read before, and is
-// tried again on the next change.
-func (b *t3codeBridge) claudeSessions(ctx context.Context, threads []t3codeThreadListed) map[string]string {
+// claudeSessions is the Claude conversation of each of threads, by thread id; nil when none is known. Read from the
+// state database only when a thread's latest run or status changed since the last read; which threads are Claude's is
+// the database's to say (their driver), not the provider instance's name. A failed read keeps what was read before,
+// and is tried again on the next change.
+func (b *t3codeBridge) claudeSessions(ctx context.Context, threads []t3codeThreadListed) map[string]t3codeClaude {
 	if b.stateDB == "" {
 		return nil
 	}
@@ -81,9 +97,10 @@ func (b *t3codeBridge) claudeSessions(ctx context.Context, threads []t3codeThrea
 	return m
 }
 
-// t3codeClaudeSessions reads the Claude session each app thread runs from T3 Code's state database db: thread → session,
-// for the threads whose latest provider thread is Claude's and names a session Claude uses.
-func t3codeClaudeSessions(ctx context.Context, db string) (map[string]string, error) {
+// t3codeClaudeSessions reads the Claude conversation of each app thread from T3 Code's state database db: for the
+// threads whose latest provider thread is Claude's and names a session Claude uses, that session, and the sessions of
+// their earlier Claude provider threads, newest first (each once, never the session it runs now).
+func t3codeClaudeSessions(ctx context.Context, db string) (map[string]t3codeClaude, error) {
 	if _, err := os.Stat(db); err != nil {
 		return nil, err
 	}
@@ -95,10 +112,28 @@ func t3codeClaudeSessions(ctx context.Context, db string) (map[string]string, er
 	if err := querySQLite(ctx, db, t3codeClaudeQuery, &rows); err != nil {
 		return nil, err
 	}
-	out := make(map[string]string, len(rows))
+	out := map[string]t3codeClaude{}
+	latest := ""  // the thread whose rows are being read: its first row is its latest provider thread
+	runs := false // …and that one runs a Claude session
 	for _, r := range rows {
-		if r.Driver == t3codeClaudeDriver && r.ThreadID != "" && validID(r.NativeID) {
-			out[r.ThreadID] = r.NativeID
+		if r.ThreadID == "" {
+			continue
+		}
+		if r.ThreadID != latest {
+			latest = r.ThreadID
+			runs = r.Driver == t3codeClaudeDriver && validID(r.NativeID)
+			if runs {
+				out[r.ThreadID] = t3codeClaude{session: r.NativeID}
+			}
+			continue
+		}
+		if !runs || r.Driver != t3codeClaudeDriver || !validID(r.NativeID) {
+			continue
+		}
+		c := out[r.ThreadID]
+		if r.NativeID != c.session && !slices.Contains(c.earlier, r.NativeID) {
+			c.earlier = append(c.earlier, r.NativeID)
+			out[r.ThreadID] = c
 		}
 	}
 	return out, nil

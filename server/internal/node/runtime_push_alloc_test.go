@@ -89,11 +89,17 @@ func TestRuntimeSessionsPushKeepsTheLastList(t *testing.T) {
 	}
 }
 
-// Reading resume_argv, transcript and codex_thread in one pass gives what reading them one at a time gives, also for a
-// push where one of the fields has the wrong type and only the others read.
+// Reading resume_argv, transcript, earlier_transcripts and codex_thread in one pass gives what reading them one at a
+// time gives, also for a push where one of the fields has the wrong type and only the others read.
 func TestRuntimeRowExtrasReadsAsEachAlone(t *testing.T) {
 	const id, tr = `"0e000000-0000-4000-8000-000000000001"`, `"0e000000-0000-4000-8000-0000000000ff"`
+	const e1, e2 = `"0e000000-0000-4000-8000-0000000000e1"`, `"0e000000-0000-4000-8000-0000000000e2"`
 	for _, params := range []string{
+		`{"sessions":[{"session_id":` + id + `,"transcript":` + tr + `,"earlier_transcripts":[` + e1 + `,` + tr + `,"not an id",` + e1 + `,` + e2 + `]}]}`,
+		`{"sessions":[{"session_id":` + id + `,"earlier_transcripts":[` + e1 + `]}]}`,
+		`{"sessions":[{"session_id":` + id + `,"transcript":` + tr + `,"earlier_transcripts":` + e1 + `}]}`,
+		`{"sessions":[{"session_id":` + id + `,"transcript":` + tr + `,"earlier_transcripts":[7]},{"session_id":"paseo-c1","transcript":` + e2 + `,"earlier_transcripts":[` + e1 + `]}]}`,
+		`{"sessions":[{"session_id":` + id + `,"transcript":` + tr + `,"earlier_transcripts":null}]}`,
 		`{"sessions":[{"session_id":` + id + `,"resume_argv":["pi","--resume"],"transcript":` + tr + `},{"session_id":"bad id","transcript":` + tr + `}]}`,
 		`{"sessions":[{"session_id":` + id + `,"resume_argv":"pi","transcript":` + tr + `}]}`,
 		`{"sessions":[{"session_id":` + id + `,"resume_argv":["pi"],"transcript":7}]}`,
@@ -111,7 +117,7 @@ func TestRuntimeRowExtrasReadsAsEachAlone(t *testing.T) {
 		got := runtimeRowExtras(json.RawMessage(params), 4)
 		unlisted, said := unlistedTranscripts(json.RawMessage(params))
 		each := rowExtras{resumeArgvs(json.RawMessage(params)), runtimeTranscripts(json.RawMessage(params)),
-			runtimeCodexThreads(json.RawMessage(params)), unlisted, said}
+			earlierTranscripts(json.RawMessage(params)), runtimeCodexThreads(json.RawMessage(params)), unlisted, said}
 		if !reflect.DeepEqual(got, each) {
 			t.Errorf("%s:\nread %+v\nwas  %+v", params, got, each)
 		}
@@ -125,5 +131,10 @@ func TestRuntimeRowExtrasReadsAsEachAlone(t *testing.T) {
 	}
 	if got := runtimeCodexThreads(json.RawMessage(`{"sessions":[{"session_id":"paseo-c1","codex_thread":` + tr + `},{"session_id":"paseo-c2","codex_thread":"x"}]}`)); len(got) != 1 || got["paseo-c1"] != "0e000000-0000-4000-8000-0000000000ff" {
 		t.Errorf("codex threads read as %v", got)
+	}
+	// The earlier sessions a row names: each once, never its transcript, ids Claude uses only, and only beside a transcript.
+	got := runtimeRowExtras(json.RawMessage(`{"sessions":[{"session_id":`+id+`,"transcript":`+tr+`,"earlier_transcripts":[`+e1+`,`+tr+`,"not an id",`+e1+`,`+e2+`]},{"session_id":"paseo-c1","earlier_transcripts":[`+e1+`]}]}`), 2).earlier
+	if want := map[string][]string{"0e000000-0000-4000-8000-000000000001": {"0e000000-0000-4000-8000-0000000000e1", "0e000000-0000-4000-8000-0000000000e2"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("earlier transcripts read as %v, want %v", got, want)
 	}
 }

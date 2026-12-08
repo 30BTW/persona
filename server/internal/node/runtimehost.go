@@ -1285,6 +1285,7 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 				ts = n.foundTranscripts(ts)
 			}
 			moved = h.setTranscripts(ts)
+			h.setEarlier(x.earlier)
 			h.setCodexThreads(x.threads) // …nor are its Codex threads this machine's (runtimecodex.go)
 			if x.unlistedSaid && rh.reg.setUnlisted(h, x.unlisted) {
 				forgetOfflineScan() // …nor its past sessions' transcripts (runtimeunlisted.go): the next list reads them again
@@ -1338,6 +1339,7 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 type rowExtras struct {
 	resume      map[string][]string // session → resume_argv (resumeArgvs)
 	transcripts map[string]string   // session → the Claude transcript its conversation is (runtimeTranscripts)
+	earlier     map[string][]string // session → the Claude sessions that conversation ran in before it (earlierTranscripts)
 	threads     map[string]string   // session → the Codex thread its conversation is (runtimeCodexThreads)
 	// Claude transcripts of sessions of its own it does not list (unlistedTranscripts), when the push says: one
 	// without the field leaves what the runtime named before.
@@ -1345,8 +1347,8 @@ type rowExtras struct {
 	unlistedSaid bool
 }
 
-// runtimeRowExtras is resumeArgvs, runtimeTranscripts, runtimeCodexThreads and unlistedTranscripts of a
-// runtime.sessions push, read in one pass rather than one each, its rows into a slice of rows rows (the size the
+// runtimeRowExtras is resumeArgvs, runtimeTranscripts, earlierTranscripts, runtimeCodexThreads and unlistedTranscripts
+// of a runtime.sessions push, read in one pass rather than one each, its rows into a slice of rows rows (the size the
 // push's sessions were decoded into, so it is not grown row by row). A push one of them cannot read (a field of the
 // wrong type) has each read on its own, as before: the others may still read.
 func runtimeRowExtras(params json.RawMessage, rows int) rowExtras {
@@ -1354,6 +1356,7 @@ func runtimeRowExtras(params json.RawMessage, rows int) rowExtras {
 		SessionID   string   `json:"session_id"`
 		ResumeArgv  []string `json:"resume_argv"`
 		Transcript  string   `json:"transcript"`
+		Earlier     []string `json:"earlier_transcripts"`
 		CodexThread string   `json:"codex_thread"`
 	}
 	var p struct {
@@ -1363,7 +1366,7 @@ func runtimeRowExtras(params json.RawMessage, rows int) rowExtras {
 	p.Sessions = make([]extras, 0, rows)
 	if json.Unmarshal(params, &p) != nil {
 		unlisted, said := unlistedTranscripts(params)
-		return rowExtras{resumeArgvs(params), runtimeTranscripts(params), runtimeCodexThreads(params), unlisted, said}
+		return rowExtras{resumeArgvs(params), runtimeTranscripts(params), earlierTranscripts(params), runtimeCodexThreads(params), unlisted, said}
 	}
 	x := rowExtras{resume: map[string][]string{}, transcripts: map[string]string{}, unlisted: unlistedSet(p.Unlisted), unlistedSaid: p.Unlisted != nil}
 	for _, s := range p.Sessions {
@@ -1372,6 +1375,12 @@ func runtimeRowExtras(params json.RawMessage, rows int) rowExtras {
 		}
 		if namesTranscript(s.SessionID, s.Transcript) {
 			x.transcripts[s.SessionID] = s.Transcript
+			if e := cleanEarlier(s.Transcript, s.Earlier); e != nil {
+				if x.earlier == nil { // few rows name one: no map until a row does
+					x.earlier = map[string][]string{}
+				}
+				x.earlier[s.SessionID] = e
+			}
 		}
 		if namesCodexThread(s.SessionID, s.CodexThread) {
 			if x.threads == nil { // few runtimes name one: no map until a row does

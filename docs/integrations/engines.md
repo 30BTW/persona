@@ -560,14 +560,17 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   so its conversation is also a Claude transcript on this computer, which the node used to list a second time as a session not running;
   a message to that row asked T3 Code to take a session over, which the bridge cannot, and was refused. T3 Code's MCP tools and command
   line do not say which Claude session a thread runs; its state database does (`statev2.sqlite` beside `server-runtime.json`: the
-  latest provider thread of each thread, its driver and native session). The bridge reads it read-only with the system `sqlite3`, again
+  provider threads of each thread, their driver and native session). The bridge reads it read-only with the system `sqlite3`, again
   only when a Claude thread's latest run or status changes, and the thread's row names that transcript (`transcript`, as Paseo's rows
   do, [runtimes.md](runtimes.md)): the thread is listed once, its content (messages, tools, pictures, sub-Agents) is read from the
   transcript as for an agent in a terminal, and a message or a Resume addressed to the transcript goes to the thread
   (`takeOverInRuntime`). A thread whose latest provider thread is not Claude's names none, and a database the bridge cannot read (no
   `sqlite3`, another schema) names none: those threads are listed and read through `/mcp` as before. A Claude session no thread runs
-  is still refused, nothing sent. Only the latest Claude session of a thread is named: an earlier one (a thread whose provider thread
-  T3 Code replaced) stays listed as a session not running.
+  is still refused, nothing sent. A thread whose provider thread T3 Code replaced (its first message edited and sent again, its provider
+  session started again) went on in a new Claude session; the bridge reads every provider thread of the thread and names the Claude sessions
+  of its earlier ones too, newest first (`earlier_transcripts`, [runtimes.md](runtimes.md)), so the node lists none of them as a session
+  not running beside the thread and the manager shows no archive record under them (#26214). A thread whose latest provider thread is not
+  Claude's still names none, earlier ones included.
 - **Waiting on the user**: a run that asks a question or wants an approval keeps running in T3 Code, and its thread's status says only
   `running`; T3 Code's `waiting` means background work the run still holds. So for each live thread the bridge reads `pendingRequestCount`
   (`t3_thread_read`, as T3 Code's own command line does), and a thread with one or more is Needs you; `waiting` with none is working. A server

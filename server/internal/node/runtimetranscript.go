@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -42,6 +43,85 @@ func runtimeTranscripts(params json.RawMessage) map[string]string {
 // namesTranscript: a row of session id names Claude session t as its transcript.
 func namesTranscript(id, t string) bool {
 	return t != "" && validID(t) && runtimeIDRe.MatchString(id)
+}
+
+// A row's conversation may have run in other Claude sessions before its transcript: a T3 Code thread whose provider
+// thread T3 Code replaced (its first message edited and sent again, its provider session started anew) goes on in a
+// new Claude session, and the earlier one's transcript stays on this machine (t3codebridge_transcripts.go). The row
+// names them (earlier_transcripts, newest first, beside its transcript), and the node names them on the row's aliases
+// (runtimealiases.go): it lists none of them beside it, and the manager shows no archive record under them. A row
+// that names no transcript names none.
+
+// earlierMost bounds the earlier sessions one row names: a thread's provider threads, far more than a thread is
+// replaced.
+const earlierMost = 32
+
+// earlierTranscripts reads the earlier_transcripts of each session in a runtime.sessions push that names a transcript,
+// by id (cleanEarlier); nil when none does.
+func earlierTranscripts(params json.RawMessage) map[string][]string {
+	var p struct {
+		Sessions []struct {
+			SessionID  string          `json:"session_id"`
+			Transcript string          `json:"transcript"`
+			Earlier    json.RawMessage `json:"earlier_transcripts"`
+		} `json:"sessions"`
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return nil
+	}
+	var out map[string][]string
+	for _, s := range p.Sessions {
+		var ids []string
+		if !namesTranscript(s.SessionID, s.Transcript) || json.Unmarshal(s.Earlier, &ids) != nil {
+			continue
+		}
+		if e := cleanEarlier(s.Transcript, ids); e != nil {
+			if out == nil {
+				out = map[string][]string{}
+			}
+			out[s.SessionID] = e
+		}
+	}
+	return out
+}
+
+// cleanEarlier is the earlier sessions a row with transcript t names: ids Claude itself uses (validID), each once,
+// never t, in the order named, at most earlierMost; nil when none is left.
+func cleanEarlier(t string, ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if len(out) == earlierMost {
+			break
+		}
+		if id != t && validID(id) && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// setEarlier replaces the earlier sessions this runtime's rows name.
+func (h *runtimeConn) setEarlier(m map[string][]string) {
+	h.mu.Lock()
+	h.earlier = m
+	h.mu.Unlock()
+}
+
+// earlierOf is the Claude sessions the conversation of session id ran in before its transcript, newest first, as the
+// runtime answering for it lists it, or as a runtime that left listed it last (runtimeaway.go); nil for any other.
+func (b *runtimeRegistry) earlierOf(id string) []string {
+	if b == nil || id == "" {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	h := b.owner[id]
+	if h == nil {
+		return b.awayEarlier(id)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.earlier[id]
 }
 
 // foundTranscripts keeps the transcripts this machine has. One not written yet (a session's first turn just started,

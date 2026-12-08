@@ -524,8 +524,11 @@ func (b *t3codeBridge) refresh(ctx context.Context) error {
 		if sid == "" {
 			continue
 		}
-		if t := claude[th.ThreadID]; t != "" { // its conversation is that Claude transcript (t3codebridge_transcripts.go)
-			row["transcript"] = t
+		if c := claude[th.ThreadID]; c.session != "" { // its conversation is that Claude transcript (t3codebridge_transcripts.go)
+			row["transcript"] = c.session
+			if len(c.earlier) > 0 { // …and was the earlier ones' before (#26214)
+				row["earlier_transcripts"] = c.earlier
+			}
 		}
 		if own := opened[th.ThreadID]; own != "" { // its first message went to a waiting session: it goes on under that id
 			row["session_id"], sid = own, own
