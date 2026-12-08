@@ -3157,7 +3157,7 @@
   },
   {
     "name": "task_plan",
-    "description": "Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse via agent_send. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. Explicit repo URL/path wins; skip lookup for non-repo work; not a required preflight. Retry via task_retry. Rules: persona-work references/task-plan.md.\n\n`wait_seconds` observes up to 50 seconds after dispatch. Inline observation: `completed` (this input's `reply`), `question` (pending `interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`. Observation records known input and session references; never answers questions, accepts tasks, resends, or cancels work; normal supervision and `task_review` still apply. Older nodes time out rather than return an unrelated reply. Only an immediately dispatchable single-task plan waits.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse via agent_send; retry via task_retry. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. Explicit repo wins; skip non-repo lookup. Rules: persona-work references/task-plan.md.\n\n`wait_seconds` observes 1 immediately dispatchable task up to 50s: `completed` (`reply`), `question` (`interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`. Never answers, accepts, resends, or cancels; `task_review` applies. Older nodes time out.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3279,6 +3279,32 @@
                       "none",
                       "scratch"
                     ]
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "none"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "none": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "scratch"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "scratch": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    }
                   },
                   {
                     "type": "object",
@@ -3487,7 +3513,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "検証可能な完了条件（日本語）。 Required for guided writes; model-led may omit (review against prompt)."
+                "description": "検証可能な完了条件（日本語）。 Guided writes require; model-led optional."
               },
               "goal": {
                 "type": "string",
@@ -3591,7 +3617,7 @@
               },
               "tier": {
                 "type": "string",
-                "description": "optional preset; explicit launcher/model/effort/speed override"
+                "description": "preset; explicit launch fields override"
               },
               "speed": {
                 "type": "string",
@@ -3600,7 +3626,7 @@
                   "fast",
                   "ultrafast"
                 ],
-                "description": "speed: standard/fast/ultrafast"
+                "description": "standard/fast/ultrafast"
               },
               "effort": {
                 "type": "string",

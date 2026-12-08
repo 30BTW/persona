@@ -1,6 +1,6 @@
-Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse via agent_send. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. Explicit repo URL/path wins; skip lookup for non-repo work; not a required preflight. Retry via task_retry. Rules: persona-work references/task-plan.md.
+Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse via agent_send; retry via task_retry. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. Explicit repo wins; skip non-repo lookup. Rules: persona-work references/task-plan.md.
 
-`wait_seconds` observes up to 50 seconds after dispatch. Inline observation: `completed` (this input's `reply`), `question` (pending `interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`. Observation records known input and session references; never answers questions, accepts tasks, resends, or cancels work; normal supervision and `task_review` still apply. Older nodes time out rather than return an unrelated reply. Only an immediately dispatchable single-task plan waits.{{template "shared/mcp_language" .}}
+`wait_seconds` observes 1 immediately dispatchable task up to 50s: `completed` (`reply`), `question` (`interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`. Never answers, accepts, resends, or cancels; `task_review` applies. Older nodes time out.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -80,6 +80,8 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
             "description": "new/none/scratch or object",
             "oneOf": [
               { "type": "string", "enum": ["new", "none", "scratch"] },
+              { "type": "object", "required": ["none"], "additionalProperties": false, "properties": { "none": { "type": "boolean", "const": true } } },
+              { "type": "object", "required": ["scratch"], "additionalProperties": false, "properties": { "scratch": { "type": "boolean", "const": true } } },
               { "type": "object", "required": ["backend"], "additionalProperties": false, "properties": { "backend": { "type": "object", "required": ["operation_id"], "additionalProperties": false, "properties": { "operation_id": { "type": "string", "minLength": 1 }, "host": { "type": "string" } } } } },
               { "type": "object", "required": ["container"], "additionalProperties": false, "properties": { "container": { "type": "object", "additionalProperties": false, "properties": { "selected_repo_ids": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }, "operation_id": { "type": "string", "minLength": 1 }, "host": { "type": "string" } } } } },
               { "type": "object", "required": ["existing"], "additionalProperties": false, "properties": { "existing": { "type": "string", "minLength": 1 }, "queue": { "type": "boolean" } } },
@@ -157,7 +159,7 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
             "items": {
               "type": "string"
             },
-            "description": "{{if eq .Lang "ja"}}検証可能な完了条件（日本語）。{{else}}Checkable results in {{if eq .Lang "en"}}English{{else}}Chinese{{end}}.{{end}} Required for guided writes; model-led may omit (review against prompt)."
+            "description": "{{if eq .Lang "ja"}}検証可能な完了条件（日本語）。{{else}}Checkable results ({{if eq .Lang "en"}}English{{else}}Chinese{{end}}).{{end}} Guided writes require; model-led optional."
           },
           "goal": {
             "type": "string",
@@ -258,12 +260,12 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
           },
           "tier": {
             "type": "string",
-            "description": "optional preset; explicit launcher/model/effort/speed override"
+            "description": "preset; explicit launch fields override"
           },
           "speed": {
             "type": "string",
             "enum": ["standard", "fast", "ultrafast"],
-            "description": "speed: standard/fast/ultrafast"
+            "description": "standard/fast/ultrafast"
           },
           "effort": {
             "type": "string",

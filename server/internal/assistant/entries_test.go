@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type entriesHub struct {
@@ -166,6 +167,125 @@ func TestEntriesCardAnswerStructuredAndDefaultsExcluded(t *testing.T) {
 	out, err = database.ListAssistantEntries(ctx, proto.AssistantEntriesParams{}, true)
 	if err != nil || len(out.Entries) != 1 {
 		t.Fatalf("automatic answers entered as user: %+v %v", out, err)
+	}
+}
+
+func TestLedgerCardDecisionsAttachTaskProjectDirectionScopeAndTTL(t *testing.T) {
+	database := todoTestDB(t)
+	e := newTodoEnv(t, database)
+	ctx := context.Background()
+	createdAt := time.Now().UTC().Truncate(time.Microsecond)
+
+	setSettings(t, e.s, func(v *Settings) {
+		v.Main = "conv_main"
+		v.Leaders = []string{"conv_lead_a", "conv_lead_b"}
+	})
+	e.s.directions.mu.Lock()
+	e.s.directions.loaded = true
+	if e.s.directions.m == nil {
+		e.s.directions.m = map[string]*direction{}
+	}
+	e.s.directions.m["conv_lead_a"] = &direction{MachineID: "box", Project: "proj-alpha", By: directionByUser, At: createdAt, Name: "Alpha"}
+	e.s.directions.m["conv_lead_b"] = &direction{MachineID: "box", Project: "proj-beta", By: directionByUser, At: createdAt, Name: "Beta"}
+	e.s.directions.mu.Unlock()
+
+	todo, err := e.s.createTodo(ctx, "Merge PR #99", "", "conv_main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.s.todos.mu.Lock()
+	row := e.s.todos.todos[todo.ID]
+	row.Project = "proj-alpha"
+	row.Supervision = &Supervision{Supervisor: "conv_lead_a"}
+	e.s.todos.mu.Unlock()
+
+	ix := proto.Interaction{
+		ID:        "card-main-task",
+		MachineID: "box",
+		SessionID: "conv_main",
+		TodoID:    wireids.TodoID(todo.ID),
+		Kind:      proto.IxQuestion,
+		ToolName:  "ask_user",
+		CreatedAt: createdAt,
+		Questions: []proto.Question{{Question: "Merge PR #99 now?", Options: []proto.QuestionOption{{Label: "Merge"}, {Label: "Hold"}}}},
+	}
+	answer := proto.Resolution{Answers: map[string]string{"Merge PR #99 now?": "Merge"}}
+	// Calling twice confirms deterministic TTL keeps idempotent replay intact.
+	for range 2 {
+		if err := e.s.ledgerCardDecisions(ctx, ix, answer, "resolved"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := database.ListAssistantEntries(ctx, proto.AssistantEntriesParams{By: "user", Type: "decision"}, true)
+	if err != nil || len(out.Entries) != 1 {
+		t.Fatalf("expected 1 card entry, got %+v %v", out, err)
+	}
+	got := out.Entries[0]
+	if !reflect.DeepEqual(got.Scope.Project, []string{"proj-alpha"}) {
+		t.Fatalf("Scope.Project = %v, want [proj-alpha]", got.Scope.Project)
+	}
+	wantExpires := createdAt.Add(cardDecisionDefaultTTL)
+	if !got.ExpiresAt.Equal(wantExpires) {
+		t.Fatalf("ExpiresAt = %v, want %v", got.ExpiresAt, wantExpires)
+	}
+	if entryTodoID(got) != todo.ID || entryDirectionID(got) != "conv_lead_a" {
+		t.Fatalf("tags = %v, want todo:%s and direction:conv_lead_a", got.Tag, todo.ID)
+	}
+}
+
+func TestCardDecisionScopeAndMetaUnit(t *testing.T) {
+	ctx := context.Background()
+	s, _ := notesEnv(t)
+	createdAt := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
+
+	s.todos.mu.Lock()
+	if s.todos.todos == nil {
+		s.todos.todos = map[string]*Todo{}
+	}
+	s.todos.todos["todo_weather"] = &Todo{ID: "todo_weather", Title: "Ship weather", Supervision: &Supervision{Supervisor: "conv_lead"}}
+	s.todos.todos["todo_noproj"] = &Todo{ID: "todo_noproj", Title: "Main chore", Supervision: &Supervision{Supervisor: "conv1"}}
+	s.todos.mu.Unlock()
+
+	// 1. Main-chat card bound to a leader's todo inherits that leader's project, todo tag, direction tag, and 14d TTL.
+	projects, tags, exp := s.cardDecisionScopeAndMeta(ctx, proto.Interaction{
+		ID:        "ix-1",
+		MachineID: "server",
+		SessionID: "conv1",
+		TodoID:    wireids.TodoID("todo_weather"),
+		CreatedAt: createdAt,
+	})
+	if !reflect.DeepEqual(projects, []string{"天气-app"}) {
+		t.Fatalf("projects = %v, want [天气-app]", projects)
+	}
+	if !slices.Contains(tags, "todo:todo_weather") || !slices.Contains(tags, "direction:conv_lead") {
+		t.Fatalf("tags = %v, want todo:todo_weather and direction:conv_lead", tags)
+	}
+	if !exp.Equal(createdAt.Add(cardDecisionDefaultTTL)) {
+		t.Fatalf("expiresAt = %v, want %v", exp, createdAt.Add(cardDecisionDefaultTTL))
+	}
+
+	// 2. Main-chat card for a project-less main task still carries todo tag and deterministic TTL so it cannot leak to other directions.
+	projects2, tags2, exp2 := s.cardDecisionScopeAndMeta(ctx, proto.Interaction{
+		ID:        "ix-2",
+		MachineID: "server",
+		SessionID: "conv1",
+		ToolInput: json.RawMessage(`{"todo_id":"todo_noproj"}`),
+		CreatedAt: createdAt,
+	})
+	if len(projects2) != 0 || !slices.Contains(tags2, "todo:todo_noproj") || !exp2.Equal(createdAt.Add(cardDecisionDefaultTTL)) {
+		t.Fatalf("project-less task card meta = (%v, %v, %v)", projects2, tags2, exp2)
+	}
+
+	// 3. Direction-leader card without todo_id inherits leader direction tag and bound project.
+	projects3, tags3, exp3 := s.cardDecisionScopeAndMeta(ctx, proto.Interaction{
+		ID:        "ix-3",
+		MachineID: "server",
+		SessionID: "conv_lead",
+		CreatedAt: createdAt,
+	})
+	if !reflect.DeepEqual(projects3, []string{"天气-app"}) || !slices.Contains(tags3, "direction:conv_lead") || !exp3.Equal(createdAt.Add(cardDecisionDefaultTTL)) {
+		t.Fatalf("leader card meta = (%v, %v, %v)", projects3, tags3, exp3)
 	}
 }
 

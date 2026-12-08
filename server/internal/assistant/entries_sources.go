@@ -8,10 +8,95 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+const (
+	// cardDecisionDefaultTTL bounds interactive question-card decisions unless superseded earlier.
+	cardDecisionDefaultTTL  = 14 * 24 * time.Hour
+	entryTagTodoPrefix      = "todo:"
+	entryTagDirectionPrefix = "direction:"
+)
+
+func interactionTodoID(ix proto.Interaction) string {
+	if id := strings.TrimSpace(string(ix.TodoID)); id != "" {
+		return id
+	}
+	if len(ix.ToolInput) > 0 {
+		var raw struct {
+			TodoID string `json:"todo_id"`
+		}
+		if json.Unmarshal(ix.ToolInput, &raw) == nil {
+			if id := strings.TrimSpace(raw.TodoID); id != "" {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Service) cardDecisionScopeAndMeta(ctx context.Context, ix proto.Interaction) (projects []string, tags []string, expiresAt time.Time) {
+	addProject := func(slug string) {
+		slug = strings.TrimSpace(slug)
+		if slug != "" && !slices.Contains(projects, slug) {
+			projects = append(projects, slug)
+		}
+	}
+	addTag := func(tag string) {
+		tag = strings.TrimSpace(tag)
+		if tag != "" && !slices.Contains(tags, tag) {
+			tags = append(tags, tag)
+		}
+	}
+
+	todoID := interactionTodoID(ix)
+	if todoID == "" && ix.MachineID != "" && ix.SessionID != "" {
+		s.todos.mu.RLock()
+		todoID = strings.TrimSpace(s.todos.activeBySession[[2]string{ix.MachineID, ix.SessionID}])
+		s.todos.mu.RUnlock()
+	}
+	if todoID != "" {
+		addTag(entryTagTodoPrefix + todoID)
+		if s.todoDB() != nil {
+			_ = s.ensureTodosLoaded(ctx)
+		}
+		if todo, ok := s.todoNow(todoID); ok {
+			addProject(todo.Project)
+			sup := ""
+			if todo.Supervision != nil {
+				sup = strings.TrimSpace(todo.Supervision.Supervisor)
+			}
+			if sup != "" && s.isLeader(ctx, sup) {
+				addTag(entryTagDirectionPrefix + sup)
+				if len(projects) == 0 {
+					slug, _ := s.leaderBoundProject(ctx, sup)
+					addProject(slug)
+				}
+			} else if d := strings.TrimSpace(todo.DirectionID); d != "" {
+				addTag(entryTagDirectionPrefix + d)
+			}
+		}
+	}
+	if s.isLeader(ctx, ix.SessionID) {
+		addTag(entryTagDirectionPrefix + ix.SessionID)
+		if len(projects) == 0 {
+			slug, _ := s.leaderBoundProject(ctx, ix.SessionID)
+			addProject(slug)
+		}
+	}
+	// Derive TTL deterministically from card timestamps so idempotent replays produce identical immutable content.
+	baseAt := ix.CreatedAt
+	if baseAt.IsZero() {
+		baseAt = ix.ExpiresAt
+	}
+	if !baseAt.IsZero() {
+		expiresAt = baseAt.UTC().Truncate(time.Microsecond).Add(cardDecisionDefaultTTL)
+	}
+	return projects, tags, expiresAt
+}
 
 // These are trusted card resolutions. Model-supplied quotes enter as inferred
 // until H1b verifies them against their source messages.
@@ -47,8 +132,10 @@ func (s *Service) ledgerCardDecisions(ctx context.Context, ix proto.Interaction,
 				}
 			}
 		}
+		projects, tags, expiresAt := s.cardDecisionScopeAndMeta(ctx, ix)
 		e := proto.AssistantEntry{ID: proto.AssistantEntryID(entrySourceID("card", ix.MachineID, ix.ID, q.Question)), Type: "decision", Text: q.Question + ": " + answer, Quote: answer,
-			OriginSpace: s.entriesSourceSpace(ctx, ix.MachineID, ix.SessionID), Source: proto.AssistantEntrySource{Machine: ix.MachineID, Session: ix.SessionID, Card: proto.AssistantEntryCardID(ix.ID)}, Scope: proto.AssistantEntryScope{Executor: "system", Machine: []string{ix.MachineID}, Personal: true},
+			OriginSpace: s.entriesSourceSpace(ctx, ix.MachineID, ix.SessionID), Source: proto.AssistantEntrySource{Machine: ix.MachineID, Session: ix.SessionID, Card: proto.AssistantEntryCardID(ix.ID)}, Scope: proto.AssistantEntryScope{Executor: "system", Machine: []string{ix.MachineID}, Project: projects, Personal: true},
+			ExpiresAt: expiresAt, Tag: tags,
 			Trust: "user_verbatim", By: "user", Status: "active", Decision: &proto.AssistantEntryDecision{Options: options, Selected: selected, Rejected: rejected, Reason: r.Reason, Reversible: ix.Reversible}}
 		if _, err := st.AppendAssistantEntry(ctx, e); err != nil {
 			return err

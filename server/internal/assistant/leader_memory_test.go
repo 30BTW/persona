@@ -159,3 +159,95 @@ func TestLeaderKBMemoryAndLessonsSnapshotAndPrivacy(t *testing.T) {
 		t.Fatalf("protected leader space leaked KB memory:\ntext=%s\nrec=%s", blocked.Text, blocked.Recovery)
 	}
 }
+
+func TestScopedLedgerUserDecisionsDirectionScopeStalenessCompletedTodoAndCountCap(t *testing.T) {
+	ctx := context.Background()
+	s, _ := notesEnv(t)
+	now := time.Now().UTC()
+	staleAt := now.Add(-15 * 24 * time.Hour)
+	doneAt := now.Add(-time.Hour)
+
+	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
+
+	// Seed todos in memory: one open on another direction, one completed on conv_lead's project, one open on conv_lead, and one project-less main task.
+	s.todos.mu.Lock()
+	if s.todos.todos == nil {
+		s.todos.todos = map[string]*Todo{}
+	}
+	s.todos.todos["todo_other"] = &Todo{ID: "todo_other", Title: "Other task", Project: "other-app", Supervision: &Supervision{Supervisor: "conv_other"}}
+	s.todos.todos["todo_done"] = &Todo{ID: "todo_done", Title: "Finished weather task", Project: "天气-app", DoneAt: &doneAt, Supervision: &Supervision{Supervisor: "conv_lead"}}
+	s.todos.todos["todo_open_lead"] = &Todo{ID: "todo_open_lead", Title: "Active weather task", Project: "天气-app", Supervision: &Supervision{Supervisor: "conv_lead"}}
+	s.todos.todos["todo_noproj_other"] = &Todo{ID: "todo_noproj_other", Title: "Main one-off task without project", Supervision: &Supervision{Supervisor: "conv1"}}
+	s.todos.mu.Unlock()
+
+	s.memoryEntries = &memEntrySource{entries: []proto.AssistantEntry{
+		// Old unscoped global decision without standing tag -> must expire (>14d) in both leader and main snapshots.
+		{ID: "d-stale-global", Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "STALE_UNSCOPED_DECISION", Quote: "STALE_UNSCOPED_DECISION", At: staleAt, Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}},
+		// Old explicitly marked standing rule -> must persist indefinitely.
+		{ID: "d-standing", Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "STANDING_GLOBAL_RULE", Quote: "STANDING_GLOBAL_RULE", At: staleAt, Tag: []string{"standing"}, Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}},
+		// Old project-scoped decision on conv_lead's project -> must expire (>14d).
+		{ID: "d-stale-lead", Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "STALE_LEADER_PROJECT_DECISION", Quote: "STALE_LEADER_PROJECT_DECISION", At: staleAt, Scope: proto.AssistantEntryScope{Executor: "assistant", Project: []string{"天气-app"}, Personal: true}},
+		// Fresh task-specific card answered in main for a project-less main task -> must NOT leak to conv_lead.
+		{ID: "d-main-task-card", Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "MAIN_ONE_OFF_TASK_CARD", Quote: "Merge", At: now, Tag: []string{"todo:todo_noproj_other"}, Source: proto.AssistantEntrySource{Machine: "server", Session: "conv1", Card: "ix-main-task"}, Scope: proto.AssistantEntryScope{Executor: "system", Machine: []string{"server"}, Personal: true}},
+		// Fresh direction-tagged decision for another direction -> must NOT leak to conv_lead.
+		{ID: "d-other-dir", Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "OTHER_DIRECTION_DECISION", Quote: "Skip", At: now, Tag: []string{"direction:conv_other"}, Source: proto.AssistantEntrySource{Machine: "server", Session: "conv1", Card: "ix-other-dir"}, Scope: proto.AssistantEntryScope{Executor: "system", Machine: []string{"server"}, Personal: true}},
+		// Fresh decision linked to a completed todo on conv_lead's project -> must be filtered automatically.
+		{ID: "d-done-todo", Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "COMPLETED_TODO_DECISION", Quote: "Ship it", At: now, Tag: []string{"todo:todo_done"}, Source: proto.AssistantEntrySource{Machine: "server", Session: "conv1", Card: "ix-done"}, Scope: proto.AssistantEntryScope{Executor: "system", Machine: []string{"server"}, Project: []string{"天气-app"}, Personal: true}},
+		// Fresh decision linked to an open todo on conv_lead's project answered in main -> must appear in conv_lead.
+		{ID: "d-open-todo", Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "OPEN_LEAD_TODO_DECISION", Quote: "Hold release", At: now, Tag: []string{"todo:todo_open_lead", "direction:conv_lead"}, Source: proto.AssistantEntrySource{Machine: "server", Session: "conv1", Card: "ix-open"}, Scope: proto.AssistantEntryScope{Executor: "system", Machine: []string{"server"}, Project: []string{"天气-app"}, Personal: true}},
+	}}
+
+	leadGot := s.leaderDecisionsSection(ctx, "server", "conv_lead")
+	for _, want := range []string{"STANDING_GLOBAL_RULE", "OPEN_LEAD_TODO_DECISION"} {
+		if !strings.Contains(leadGot, want) {
+			t.Errorf("leader decisions missing %q:\n%s", want, leadGot)
+		}
+	}
+	for _, bad := range []string{"STALE_UNSCOPED_DECISION", "STALE_LEADER_PROJECT_DECISION", "MAIN_ONE_OFF_TASK_CARD", "OTHER_DIRECTION_DECISION", "COMPLETED_TODO_DECISION"} {
+		if strings.Contains(leadGot, bad) {
+			t.Errorf("leader decisions leaked %q:\n%s", bad, leadGot)
+		}
+	}
+
+	// Main chat snapshot also expires stale unscoped decisions and completed-todo decisions, while keeping standing rules.
+	mainEntries := s.scopedLedgerUserDecisions(ctx, "server", "conv1", true, "", leaderDecisionsMax)
+	var mainTexts []string
+	for _, e := range mainEntries {
+		mainTexts = append(mainTexts, e.Text)
+	}
+	mainJoined := strings.Join(mainTexts, "\n")
+	for _, want := range []string{"STANDING_GLOBAL_RULE", "MAIN_ONE_OFF_TASK_CARD", "OPEN_LEAD_TODO_DECISION"} {
+		if !strings.Contains(mainJoined, want) {
+			t.Errorf("main decisions missing %q:\n%s", want, mainJoined)
+		}
+	}
+	for _, bad := range []string{"STALE_UNSCOPED_DECISION", "STALE_LEADER_PROJECT_DECISION", "COMPLETED_TODO_DECISION"} {
+		if strings.Contains(mainJoined, bad) {
+			t.Errorf("main decisions leaked %q:\n%s", bad, mainJoined)
+		}
+	}
+
+	// Count cap keeps at most leaderDecisionsMaxCount newest decisions even when byte budget has room.
+	var many []proto.AssistantEntry
+	for i := range leaderDecisionsMaxCount + 5 {
+		many = append(many, proto.AssistantEntry{
+			ID:     proto.AssistantEntryID("d-cap-" + string(rune('a'+i))),
+			Type:   "decision",
+			By:     "user",
+			Trust:  "user_verbatim",
+			Status: "active",
+			Text:   "CAP_ITEM_" + string(rune('A'+i)),
+			Quote:  "CAP_ITEM_" + string(rune('A'+i)),
+			At:     now.Add(time.Duration(i) * time.Second),
+			Scope:  proto.AssistantEntryScope{Executor: "assistant", Personal: true},
+		})
+	}
+	s.memoryEntries = &memEntrySource{entries: many}
+	capped := s.scopedLedgerUserDecisions(ctx, "server", "conv_lead", false, "天气-app", 10_000)
+	if len(capped) != leaderDecisionsMaxCount {
+		t.Fatalf("capped decision count = %d, want %d", len(capped), leaderDecisionsMaxCount)
+	}
+	if !strings.Contains(capped[0].Text, "CAP_ITEM_Q") {
+		t.Fatalf("expected newest entry first, got %q", capped[0].Text)
+	}
+}

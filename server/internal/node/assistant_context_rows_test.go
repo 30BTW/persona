@@ -574,6 +574,20 @@ func TestSnapshotRowIDs(t *testing.T) {
 			want map[string][]string
 		}{topics, map[string][]string{tc.key: {tc.row, topicTrailerID}}}
 	}
+	for _, tc := range []struct{ name, language, key string }{
+		{"decisions_zh", "", chineseLeaderDecisionsSection},
+		{"decisions_en", "English", englishLeaderDecisionsSection},
+		{"decisions_ja", "日本語", japaneseLeaderDecisionsSection},
+	} {
+		decisions := prompts.RenderLeaderDecisions(prompts.StandingMemory{
+			Language: tc.language,
+			Entries:  []prompts.MemoryEntry{{Text: "Use staged rollout"}, {Text: "Keep beta channel separate"}},
+		})
+		cases[tc.name] = struct {
+			text string
+			want map[string][]string
+		}{decisions, map[string][]string{tc.key: {"Use staged rollout", "Keep beta channel separate"}}}
+	}
 	for name, c := range cases {
 		for _, sec := range snapshotSections(c.text) {
 			if rowIDs[sec.key] == nil {
@@ -596,6 +610,49 @@ func TestSnapshotRowIDs(t *testing.T) {
 	// The sections with rows and no ids of their own stay whole.
 	if _, hasIDs := rowIDs["- 在跟的事"]; hasIDs {
 		t.Error("inbox follow-ups must stay whole")
+	}
+}
+
+func TestSnapshotLeaderDecisionsRowDelta(t *testing.T) {
+	first := "- 现在：10:00\n" + prompts.RenderLeaderDecisions(prompts.StandingMemory{
+		Entries: []prompts.MemoryEntry{
+			{Text: "Use staged rollout for all hub upgrades"},
+			{Text: "Keep beta channel builds separate from stable"},
+			{Text: "Require targeted race tests before merge"},
+			{Text: "Hold migration PR until backup completes"},
+		},
+	})
+	second := "- 现在：10:05\n" + prompts.RenderLeaderDecisions(prompts.StandingMemory{
+		Entries: []prompts.MemoryEntry{
+			{Text: "Ship hotfix directly to canary"},
+			{Text: "Use staged rollout for all hub upgrades"},
+			{Text: "Keep beta channel builds separate from stable"},
+			{Text: "Require targeted race tests before merge"},
+		},
+	})
+	n := assistantNode(t)
+	block1, commit1 := n.turnContext("conv-lead", contextAnswer{Text: first})
+	commit1()
+	view := readBlock(t, nil, block1)
+
+	block2, commit2 := n.turnContext("conv-lead", contextAnswer{Text: second})
+	commit2()
+	for _, kept := range []string{"Use staged rollout", "Keep beta channel", "Require targeted race tests"} {
+		if strings.Contains(block2, kept) {
+			t.Fatalf("unchanged decision row %q should not be resent in delta:\n%s", kept, block2)
+		}
+	}
+	if !strings.Contains(block2, "Ship hotfix directly to canary") || !strings.Contains(block2, "Hold migration PR until backup completes") {
+		t.Fatalf("delta missing added or removed decision row:\n%s", block2)
+	}
+	view = readBlock(t, view, block2)
+	for _, want := range []string{"Use staged rollout", "Keep beta channel", "Require targeted race tests", "Ship hotfix directly to canary"} {
+		if !strings.Contains(view[chineseLeaderDecisionsSection], want) {
+			t.Fatalf("reconstructed decisions view missing %q:\n%s", want, view[chineseLeaderDecisionsSection])
+		}
+	}
+	if strings.Contains(view[chineseLeaderDecisionsSection], "Hold migration PR until backup completes") {
+		t.Fatalf("reconstructed decisions view kept removed row:\n%s", view[chineseLeaderDecisionsSection])
 	}
 }
 

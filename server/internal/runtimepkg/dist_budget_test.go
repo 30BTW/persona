@@ -352,7 +352,10 @@ func TestDistBudget(t *testing.T) {
 	// Classifying Antigravity HTTP 503 / "No capacity" errors as `turn_error_kind: "transient"` with
 	// `turn_error_code: "capacity_unavailable"` in `integrations/antigravity/lib/errors.js` (#26409) adds 26 B
 	// (465,660 B -> 465,686 B).
-	const budget = 465_686
+	// Versioning supervision policy metadata (`.policy-meta.json`), refreshing stale templates on `!hasPolicy`
+	// resume while preserving direction notes, and startup/periodic orphan policy directory GC in
+	// `integrations/antigravity/lib/{policy,runtime}.js` (#26423) adds 2,204 B (465,686 B -> 467,890 B).
+	const budget = 467_890
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

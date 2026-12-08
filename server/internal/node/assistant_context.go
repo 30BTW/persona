@@ -66,6 +66,9 @@ func sectionKey(line string) string {
 	if strings.HasPrefix(line, englishTopicsSection+" (") {
 		return englishTopicsSection
 	}
+	if strings.HasPrefix(line, englishLeaderDecisionsSection+" (") {
+		return englishLeaderDecisionsSection
+	}
 	k, _, _ := strings.Cut(line, "：")
 	k, _, _ = strings.Cut(k, "（")
 	k, _, _ = strings.Cut(k, "今天")
@@ -73,26 +76,32 @@ func sectionKey(line string) string {
 }
 
 const (
-	timeSection           = "- 现在"
-	knowledgeSection      = "- 知识库"
-	chineseTopicsSection  = "- 当前对话议题"
-	englishTopicsSection  = "- Conversation topics"
-	japaneseTopicsSection = "- この会話のトピック"
+	timeSection                    = "- 现在"
+	knowledgeSection               = "- 知识库"
+	chineseTopicsSection           = "- 当前对话议题"
+	englishTopicsSection           = "- Conversation topics"
+	japaneseTopicsSection          = "- この会話のトピック"
+	chineseLeaderDecisionsSection  = "- 本方向与全局的用户决定"
+	englishLeaderDecisionsSection  = "- Active user decisions for this direction and global scope"
+	japaneseLeaderDecisionsSection = "- この方向および共通のユーザー決定"
 	// listMark starts the snapshot's own sections; the lines before them say what the conversation is.
 	listMark = "- "
 )
 
-// rowIDs identifies rows by their to-do ID, label, knowledge path or rendered topic text. TestSnapshotRowIDs
-// exercises the templates that produce the section keys and rows.
+// rowIDs identifies rows by their to-do ID, label, knowledge path, rendered topic text, or rendered decision text.
+// TestSnapshotRowIDs exercises the templates that produce the section keys and rows.
 var rowIDs = map[string]func(row string) string{
-	"- Agents":            rowLabel,
-	"- 优先显示的开放任务详情":       rowTodo,
-	"- 这个对话派出或督办的任务":      rowTodo,
-	"- 飞书未读会话":            rowLabel,
-	knowledgeSection:      rowKnowledge,
-	chineseTopicsSection:  rowTopic,
-	englishTopicsSection:  rowTopic,
-	japaneseTopicsSection: rowTopic,
+	"- Agents":                     rowLabel,
+	"- 优先显示的开放任务详情":                rowTodo,
+	"- 这个对话派出或督办的任务":               rowTodo,
+	"- 飞书未读会话":                     rowLabel,
+	knowledgeSection:               rowKnowledge,
+	chineseTopicsSection:           rowTopic,
+	englishTopicsSection:           rowTopic,
+	japaneseTopicsSection:          rowTopic,
+	chineseLeaderDecisionsSection:  rowDecision,
+	englishLeaderDecisionsSection:  rowDecision,
+	japaneseLeaderDecisionsSection: rowDecision,
 }
 
 // rowTodoID reads the task ID after its title. The source conversation can contain its own full-width parentheses.
@@ -155,8 +164,21 @@ func rowTopic(row string) string {
 	return ""
 }
 
+// rowDecision identifies each rendered user-decision row by its text so single-decision updates emit row-level deltas.
+func rowDecision(row string) string {
+	line, ok := strings.CutPrefix(row, "  - ")
+	if !ok || strings.TrimSpace(line) == "" {
+		return ""
+	}
+	return line
+}
+
 func isTopicsSection(key string) bool {
 	return key == chineseTopicsSection || key == englishTopicsSection || key == japaneseTopicsSection
+}
+
+func isLeaderDecisionsSection(key string) bool {
+	return key == chineseLeaderDecisionsSection || key == englishLeaderDecisionsSection || key == japaneseLeaderDecisionsSection
 }
 
 // sectionRows is a section's heading line and its rows: each indented line, with the lines indented deeper under it.
@@ -288,8 +310,8 @@ func rowDelta(key, old, text string) (delta prompts.TurnSection, ok bool) {
 			delta.Removed = append(delta.Removed, k)
 		}
 	}
-	// These summaries are ranked again on each snapshot. Their rows communicate the relevant paths and statuses.
-	if key != knowledgeSection && !isTopicsSection(key) && !slices.Equal(append(kept, added...), ids) {
+	// These summaries are ranked again on each snapshot. Their rows communicate the relevant paths, statuses, and decisions.
+	if key != knowledgeSection && !isTopicsSection(key) && !isLeaderDecisionsSection(key) && !slices.Equal(append(kept, added...), ids) {
 		delta.Order = ids
 	}
 	return delta, true

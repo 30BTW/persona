@@ -20,6 +20,10 @@ const (
 	leaderProjectMemoryMax = 1536
 	// leaderDecisionsMax caps the scoped user decisions injected into a leader conversation's snapshot.
 	leaderDecisionsMax = 1536
+	// leaderDecisionsMaxCount bounds the number of user decisions injected into one snapshot.
+	leaderDecisionsMaxCount = 12
+	// decisionRecencyCutoff ages non-standing decisions out of first-turn and recovery snapshots.
+	decisionRecencyCutoff = 14 * 24 * time.Hour
 )
 
 // withLeaderMemory appends a leader conversation's bound-project extension memory and active scoped user decisions
@@ -246,10 +250,44 @@ func formatLedgerUserDecision(e proto.AssistantEntry) string {
 	}
 }
 
-// scopedLedgerUserDecisions reads active, non-expired user decisions from the unified ledger visible to session. Outside
-// main chat it keeps global (unscoped) decisions, except a card answered outside main chat (#25801), decisions scoped to
-// the direction's bound project, and decisions sourced from or relayed via session. For main chat, it keeps global and
-// recent (<=14d) user decisions. Results are returned newest first within maxBytes.
+func entryTagValue(tags []string, prefix string) string {
+	for _, tag := range tags {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(tag), prefix); ok {
+			if v = strings.TrimSpace(v); v != "" {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+func entryTodoID(e proto.AssistantEntry) string {
+	return entryTagValue(e.Tag, entryTagTodoPrefix)
+}
+
+func entryDirectionID(e proto.AssistantEntry) string {
+	return entryTagValue(e.Tag, entryTagDirectionPrefix)
+}
+
+// isStandingLedgerDecision reports whether an active decision is explicitly marked as a standing/permanent rule
+// that should persist in snapshots beyond the default recency cutoff.
+func isStandingLedgerDecision(e proto.AssistantEntry) bool {
+	for _, tag := range e.Tag {
+		t := strings.ToLower(strings.TrimSpace(tag))
+		if t == "standing" || t == "global" || t == "permanent" || strings.HasPrefix(t, proto.RulebookTagPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// scopedLedgerUserDecisions reads active, non-expired user decisions from the unified ledger visible to session.
+// Non-standing decisions age out after decisionRecencyCutoff (14 days) in both main and leader snapshots, and
+// decisions linked to a completed or closed to-do are filtered automatically. Outside main chat, task- or
+// direction-scoped decisions never leak globally across unrelated directions; only truly unscoped global decisions
+// (excluding cards answered outside main chat, #25801), decisions scoped to the direction's bound project/direction,
+// and decisions sourced from or relayed via session are kept. Results are returned newest first within maxBytes and
+// leaderDecisionsMaxCount.
 func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, session string, main bool, projectSlug string, maxBytes int) []prompts.RecoveryEntry {
 	if maxBytes <= 0 || machine == "" || machine != s.settings(ctx).MachineID {
 		return nil
@@ -262,7 +300,18 @@ func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, sessio
 		return nil
 	}
 	now := time.Now().UTC()
-	cutoff := now.AddDate(0, 0, -14)
+	cutoff := now.Add(-decisionRecencyCutoff)
+	todosLoaded := false
+	lookupTodo := func(id string) (Todo, bool) {
+		if id == "" {
+			return Todo{}, false
+		}
+		if !todosLoaded && s.todoDB() != nil {
+			todosLoaded = true
+			_ = s.ensureTodosLoaded(ctx)
+		}
+		return s.todoNow(id)
+	}
 	var scoped []proto.AssistantEntry
 	for _, e := range raw {
 		if e.By != "user" || e.Status != "active" {
@@ -271,17 +320,36 @@ func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, sessio
 		if !e.ExpiresAt.IsZero() && !e.ExpiresAt.After(now) {
 			continue
 		}
-		if main {
-			if len(e.Scope.Project) > 0 && !e.At.IsZero() && e.At.Before(cutoff) {
+		todoID := entryTodoID(e)
+		var todo Todo
+		var hasTodo bool
+		if todoID != "" {
+			todo, hasTodo = lookupTodo(todoID)
+			if hasTodo && todo.DoneAt != nil {
 				continue
 			}
+		}
+		if !isStandingLedgerDecision(e) && !e.At.IsZero() && e.At.Before(cutoff) {
+			continue
+		}
+		if main {
 			scoped = append(scoped, e)
 			continue
 		}
-		inScope := len(e.Scope.Project) == 0 && (e.Source.Card == "" || s.isMain(ctx, e.Source.Session)) ||
-			(projectSlug != "" && slices.Contains(e.Scope.Project, projectSlug)) ||
-			e.Source.Session == session ||
-			slices.Contains(e.RelayedVia, session)
+		dirID := entryDirectionID(e)
+		matchesSession := e.Source.Session == session || slices.Contains(e.RelayedVia, session)
+		matchesProject := projectSlug != "" && slices.Contains(e.Scope.Project, projectSlug)
+		matchesDir := dirID != "" && dirID == session
+		matchesTodo := hasTodo && ((todo.Supervision != nil && todo.Supervision.Supervisor == session) ||
+			todo.Origin == session ||
+			(todo.DirectionID != "" && todo.DirectionID == session) ||
+			(projectSlug != "" && todo.Project == projectSlug))
+		var inScope bool
+		if len(e.Scope.Project) > 0 || todoID != "" || dirID != "" {
+			inScope = matchesSession || matchesProject || matchesDir || matchesTodo
+		} else {
+			inScope = (e.Source.Card == "" || s.isMain(ctx, e.Source.Session)) || matchesSession
+		}
 		if inScope {
 			scoped = append(scoped, e)
 		}
@@ -319,7 +387,7 @@ func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, sessio
 			src += " at=" + e.At.UTC().Format(time.RFC3339)
 		}
 		out = append(out, prompts.RecoveryEntry{Source: src, Text: line})
-		if left == 0 {
+		if left == 0 || len(out) >= leaderDecisionsMaxCount {
 			break
 		}
 	}

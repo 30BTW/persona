@@ -121,6 +121,36 @@ func TestSupervisionRoleInstructionsPreserveTheFullPolicy(t *testing.T) {
 	}
 }
 
+func TestSupervisionPolicyVersionHeaderAndLanguageBoundary(t *testing.T) {
+	cases := []struct {
+		name  string
+		parts SupervisionParts
+	}{
+		{"full", SupervisionParts{Main: true, Leader: true, Background: true, StartRemedies: true}},
+		{"guided_main", SupervisionParts{Main: true, StartRemedies: true}},
+		{"guided_leader", SupervisionParts{Leader: true, StartRemedies: true}},
+		{"model_led_main", SupervisionParts{Main: true, StartRemedies: true, ModelLed: true}},
+		{"autonomous_leader", SupervisionParts{Leader: true, StartRemedies: true, ModelLed: true, Autonomous: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RenderSupervisionInstructionsFor(tc.parts)
+			ver, ok := ParseSupervisionPolicyVersion(got)
+			if !ok || ver != SupervisionPolicyVersion {
+				t.Fatalf("ParseSupervisionPolicyVersion = (%q, %v), want (%q, true)", ver, ok, SupervisionPolicyVersion)
+			}
+			for _, want := range []string{"Language boundary:", "internal protocol fields", "owner's configured language"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("%s policy missing language boundary clause %q", tc.name, want)
+				}
+			}
+		})
+	}
+	if ver, ok := ParseSupervisionPolicyVersion("## Task supervision\nLegacy unversioned policy"); ok || ver != "" {
+		t.Fatalf("legacy unversioned policy parsed as (%q, %v), want (\"\", false)", ver, ok)
+	}
+}
+
 func TestModelLedSupervisionLeaderAcceptance(t *testing.T) {
 	const guidance = "Verify current test artifacts and commission an independent review when missing."
 
