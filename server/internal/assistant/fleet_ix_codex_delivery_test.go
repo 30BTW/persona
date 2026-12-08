@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -18,104 +19,106 @@ import (
 func TestTerminalCodexAnswerQueue(t *testing.T) {
 	for _, finish := range []string{"confirmed", "session ended", "unconfirmed", "interrupt"} {
 		t.Run(finish, func(t *testing.T) {
-			ft, node := newCardFleet(t, false)
-			s := ft.s
-			ix := proto.Interaction{
-				ID: "cxq_queue", SessionID: "s1", Kind: proto.IxQuestion, Agent: "codex", CanQueueAnswer: true, CanAnswerWorking: true, CanInterruptAnswer: true,
-				ToolName: "request_user_input_async", Questions: []proto.Question{{Question: "Color?"}},
-				CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Minute),
-			}
-			node.err = &rpc.Error{Code: proto.CodexAnswerBusy, Data: json.RawMessage(`{"reason":"native_unavailable"}`)}
-			listCodex(s, ix)
-			h := s.fleetHandler(http.NotFoundHandler())
-			post := func(answer string) (int, string) {
-				req := httptest.NewRequest("POST", "/api/v1/interactions/"+ix.ID+"/resolve",
-					strings.NewReader(`{"answers":{"Color?":"`+answer+`"}}`))
-				req.Header.Set("Prefer", "respond-async")
-				out := httptest.NewRecorder()
-				h.ServeHTTP(out, req)
-				return out.Code, out.Body.String()
-			}
-			for _, answer := range []string{"Green", "Red", "Green"} {
-				if code, body := post(answer); code != http.StatusAccepted || !strings.Contains(body, `"status":"queued"`) {
-					t.Fatalf("submit %s = %d %s, want queued", answer, code, body)
+			synctest.Test(t, func(t *testing.T) { // the busy probe's retry (codexAnswerRetry) passes on the bubble's clock
+				ft, node := bubbleCardFleet(t)
+				s := ft.s
+				ix := proto.Interaction{
+					ID: "cxq_queue", SessionID: "s1", Kind: proto.IxQuestion, Agent: "codex", CanQueueAnswer: true, CanAnswerWorking: true, CanInterruptAnswer: true,
+					ToolName: "request_user_input_async", Questions: []proto.Question{{Question: "Color?"}},
+					CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Minute),
 				}
-			}
-			waitForCondition(t, 4*time.Second, "the busy answer attempt", func() bool {
-				node.mu.Lock()
-				defer node.mu.Unlock()
-				return len(node.answers) >= 1
-			})
-			if current, ok := s.pendingIx(ix.ID); !ok || !current.AnswerState.IsQueued() || current.AnswerState.QueuedAt().IsZero() {
-				t.Fatalf("question should remain pending: %+v", current)
-			}
-			listCodex(s) // the inventory withdrawal can race the answer receipt
-			if _, ok := s.pendingIx(ix.ID); !ok {
-				t.Fatal("inventory withdrawal closed the question before its answer was confirmed")
-			}
-			if finish == "interrupt" {
-				node.mu.Lock()
-				for i := 0; i < 2; i++ {
-					req := httptest.NewRequest("POST", "/api/v1/interactions/"+ix.ID+"/resolve", strings.NewReader(`{"action":"interrupt_and_deliver","answers":{"Color?":"Red"}}`))
+				node.err = &rpc.Error{Code: proto.CodexAnswerBusy, Data: json.RawMessage(`{"reason":"native_unavailable"}`)}
+				listCodex(s, ix)
+				h := s.fleetHandler(http.NotFoundHandler())
+				post := func(answer string) (int, string) {
+					req := httptest.NewRequest("POST", "/api/v1/interactions/"+ix.ID+"/resolve",
+						strings.NewReader(`{"answers":{"Color?":"`+answer+`"}}`))
 					req.Header.Set("Prefer", "respond-async")
 					out := httptest.NewRecorder()
 					h.ServeHTTP(out, req)
-					if out.Code != http.StatusAccepted {
-						t.Fatalf("interrupt action: %d %s", out.Code, out.Body.String())
+					return out.Code, out.Body.String()
+				}
+				for _, answer := range []string{"Green", "Red", "Green"} {
+					if code, body := post(answer); code != http.StatusAccepted || !strings.Contains(body, `"status":"queued"`) {
+						t.Fatalf("submit %s = %d %s, want queued", answer, code, body)
 					}
 				}
-				node.err = nil
+				waitForCondition(t, 4*time.Second, "the busy answer attempt", func() bool {
+					node.mu.Lock()
+					defer node.mu.Unlock()
+					return len(node.answers) >= 1
+				})
+				if current, ok := s.pendingIx(ix.ID); !ok || !current.AnswerState.IsQueued() || current.AnswerState.QueuedAt().IsZero() {
+					t.Fatalf("question should remain pending: %+v", current)
+				}
+				listCodex(s) // the inventory withdrawal can race the answer receipt
+				if _, ok := s.pendingIx(ix.ID); !ok {
+					t.Fatal("inventory withdrawal closed the question before its answer was confirmed")
+				}
+				if finish == "interrupt" {
+					node.mu.Lock()
+					for i := 0; i < 2; i++ {
+						req := httptest.NewRequest("POST", "/api/v1/interactions/"+ix.ID+"/resolve", strings.NewReader(`{"action":"interrupt_and_deliver","answers":{"Color?":"Red"}}`))
+						req.Header.Set("Prefer", "respond-async")
+						out := httptest.NewRecorder()
+						h.ServeHTTP(out, req)
+						if out.Code != http.StatusAccepted {
+							t.Fatalf("interrupt action: %d %s", out.Code, out.Body.String())
+						}
+					}
+					node.err = nil
+					node.mu.Unlock()
+				}
+				node.mu.Lock()
+				switch finish {
+				case "confirmed":
+					node.err = nil
+				case "session ended":
+					node.err = &rpc.Error{Code: proto.CodexAnswerGone}
+				case "unconfirmed":
+					node.err = &rpc.Error{Code: proto.AnswerUnconfirmed}
+				}
 				node.mu.Unlock()
-			}
-			node.mu.Lock()
-			switch finish {
-			case "confirmed":
-				node.err = nil
-			case "session ended":
-				node.err = &rpc.Error{Code: proto.CodexAnswerGone}
-			case "unconfirmed":
-				node.err = &rpc.Error{Code: proto.AnswerUnconfirmed}
-			}
-			node.mu.Unlock()
-			waitForCondition(t, 4*time.Second, "the queued answer delivery result", func() bool {
-				current, ok := s.pendingIx(ix.ID)
+				waitForCondition(t, 4*time.Second, "the queued answer delivery result", func() bool {
+					current, ok := s.pendingIx(ix.ID)
+					if finish == "unconfirmed" {
+						return ok && current.AnswerState.IsUnconfirmed()
+					}
+					return !ok
+				})
+				if finish == "confirmed" {
+					listCodex(s, ix)
+					if _, ok := s.pendingIx(ix.ID); ok {
+						t.Fatal("an in-flight inventory brought back a confirmed question")
+					}
+				}
 				if finish == "unconfirmed" {
-					return ok && current.AnswerState.IsUnconfirmed()
+					if code, body := post("Green"); code != http.StatusConflict || !strings.Contains(body, "unconfirmed") {
+						t.Fatalf("repeat after an unconfirmed write = %d %s", code, body)
+					}
 				}
-				return !ok
+				node.mu.Lock()
+				defer node.mu.Unlock()
+				if len(node.answers) != 2 {
+					t.Fatalf("expected one busy probe and one delivery attempt, got %d", len(node.answers))
+				}
+				interrupts := 0
+				for _, req := range node.answers {
+					var resolution proto.Resolution
+					raw, _ := json.Marshal(req["resolution"])
+					_ = json.Unmarshal(raw, &resolution)
+					if resolution.Action == "interrupt_and_deliver" {
+						interrupts++
+					}
+					res, _ := json.Marshal(req["resolution"])
+					if req["wait_until_idle"] != true || req["allow_native_question"] != true || !strings.Contains(string(res), `"Color?":"Green"`) {
+						t.Fatalf("the first queued answer must win: %v", req)
+					}
+				}
+				if finish == "interrupt" && interrupts != 1 {
+					t.Fatalf("interrupt deliveries=%d", interrupts)
+				}
 			})
-			if finish == "confirmed" {
-				listCodex(s, ix)
-				if _, ok := s.pendingIx(ix.ID); ok {
-					t.Fatal("an in-flight inventory brought back a confirmed question")
-				}
-			}
-			if finish == "unconfirmed" {
-				if code, body := post("Green"); code != http.StatusConflict || !strings.Contains(body, "unconfirmed") {
-					t.Fatalf("repeat after an unconfirmed write = %d %s", code, body)
-				}
-			}
-			node.mu.Lock()
-			defer node.mu.Unlock()
-			if len(node.answers) != 2 {
-				t.Fatalf("expected one busy probe and one delivery attempt, got %d", len(node.answers))
-			}
-			interrupts := 0
-			for _, req := range node.answers {
-				var resolution proto.Resolution
-				raw, _ := json.Marshal(req["resolution"])
-				_ = json.Unmarshal(raw, &resolution)
-				if resolution.Action == "interrupt_and_deliver" {
-					interrupts++
-				}
-				res, _ := json.Marshal(req["resolution"])
-				if req["wait_until_idle"] != true || req["allow_native_question"] != true || !strings.Contains(string(res), `"Color?":"Green"`) {
-					t.Fatalf("the first queued answer must win: %v", req)
-				}
-			}
-			if finish == "interrupt" && interrupts != 1 {
-				t.Fatalf("interrupt deliveries=%d", interrupts)
-			}
 		})
 	}
 }
