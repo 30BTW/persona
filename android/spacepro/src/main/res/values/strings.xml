@@ -401,4 +401,21 @@
     <string name="spacepro_demo_todo_review_pr">Review spatial layout PR and verify dark mode contrast</string>
     <string name="spacepro_demo_todo_verify_build">Verify 16 KB ELF alignment on release build</string>
     <string name="spacepro_demo_todo_ship_notes">Draft weekly release summary for the team</string>
+
+    <string name="spacepro_quick_switcher_open">Quick switch</string>
+    <string name="spacepro_quick_switcher_placeholder">Jump to chat, agent, computer, or workbench…</string>
+    <string name="spacepro_quick_switcher_empty">No matching destinations.</string>
+    <string name="spacepro_quick_switcher_restore_workspace">Restore spatial workspace</string>
+    <string name="spacepro_quick_switcher_restore_desc">Reopen your previous companion windows</string>
+    <string name="spacepro_quick_switcher_kind_assistant">Assistant</string>
+    <string name="spacepro_quick_switcher_kind_agent">Agent</string>
+    <string name="spacepro_quick_switcher_kind_workbench">Workspace</string>
+    <string name="spacepro_quick_switcher_kind_screen">Remote screen</string>
+    <string name="spacepro_remote_screen_key_cmd_z">⌘Z</string>
+    <string name="spacepro_remote_screen_key_ctrl_z">Ctrl+Z</string>
+    <string name="spacepro_remote_screen_key_left">←</string>
+    <string name="spacepro_remote_screen_key_up">↑</string>
+    <string name="spacepro_remote_screen_key_down">↓</string>
+    <string name="spacepro_remote_screen_key_right">→</string>
+    <string name="spacepro_remote_screen_sessions">Agents</string>
 </resources>

@@ -9,6 +9,8 @@ import android.webkit.WebView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -48,6 +52,17 @@ import persona.spacepro.remote.ScreenPageScripts
 import persona.spacepro.remote.ScreenPhase
 import persona.spacepro.state.RemoteScreenTarget
 import persona.spacepro.state.SpatialAppController
+
+/** Pure clamped zoom policy for comfortable 1.75 m spatial Remote Screen inspection. */
+object RemoteScreenZoom {
+    const val MIN = 1.0f
+    const val MAX = 2.0f
+    const val STEP = 0.25f
+
+    fun clamp(value: Float): Float = if (value.isFinite()) value.coerceIn(MIN, MAX) else MIN
+    fun zoomIn(current: Float): Float = clamp(current + STEP)
+    fun zoomOut(current: Float): Float = clamp(current - STEP)
+}
 
 /**
  * Independent floating spatial Remote Screen / VNC WindowContainer (`persona_remote_screen_window`).
@@ -69,6 +84,7 @@ fun RemoteScreenWindow(
         state.remoteScreenTarget
     }
     var reloadNonce by remember { mutableIntStateOf(0) }
+    var zoom by remember(boundMachineId) { mutableFloatStateOf(RemoteScreenZoom.MIN) }
     val page = remember { ScreenPageHandle() }
     var typing by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf("") }
@@ -92,7 +108,7 @@ fun RemoteScreenWindow(
         }
     }
     val pressChord: (Int) -> Unit = { keysym ->
-        val modifiers = if (keysym == ScreenKeysyms.ESCAPE || keysym == ScreenKeysyms.TAB) {
+        val modifiers = if (ScreenKeysyms.isStandaloneKey(keysym)) {
             IntArray(0)
         } else {
             intArrayOf(ScreenKeysyms.shortcutModifier(target?.os))
@@ -134,6 +150,42 @@ fun RemoteScreenWindow(
                                 color = PicoTheme.colorScheme.labelSecondary,
                                 maxLines = 1,
                             )
+                        }
+                        val secondaryColors = ButtonDefaults.buttonColors(
+                            containerColor = palette.controlFill,
+                            contentColor = palette.primaryInk,
+                        )
+                        if (!target.demoMode) {
+                            Button(
+                                onClick = { zoom = RemoteScreenZoom.zoomOut(zoom) },
+                                enabled = zoom > RemoteScreenZoom.MIN,
+                                size = ButtonDefaults.Regular,
+                                modifier = Modifier.spatialCompactHitTarget(),
+                                colors = secondaryColors,
+                            ) { Text(text = "−", style = spatialBodyStyle(), maxLines = 1) }
+                            Button(
+                                onClick = { zoom = RemoteScreenZoom.MIN },
+                                enabled = zoom != RemoteScreenZoom.MIN,
+                                size = ButtonDefaults.Regular,
+                                modifier = Modifier.spatialCompactHitTarget(),
+                                colors = secondaryColors,
+                            ) { Text(text = "${(zoom * 100).toInt()}%", style = spatialMetaStyle(), maxLines = 1) }
+                            Button(
+                                onClick = { zoom = RemoteScreenZoom.zoomIn(zoom) },
+                                enabled = zoom < RemoteScreenZoom.MAX,
+                                size = ButtonDefaults.Regular,
+                                modifier = Modifier.spatialCompactHitTarget(),
+                                colors = secondaryColors,
+                            ) { Text(text = "+", style = spatialBodyStyle(), maxLines = 1) }
+                        }
+                        Button(
+                            onClick = { controller.focusComputerAgents(target.machineId) },
+                            size = ButtonDefaults.Regular,
+                            modifier = Modifier.spatialCompactHitTarget(),
+                            colors = secondaryColors,
+                            leadingIcon = { SpatialLeadingIcon(R.drawable.ic_spacepro_agents) },
+                        ) {
+                            Text(text = stringResource(R.string.spacepro_remote_screen_sessions), style = spatialMetaStyle(), maxLines = 1)
                         }
                         if (canType) {
                             Button(
@@ -223,7 +275,8 @@ fun RemoteScreenWindow(
                     start = SpatialTokens.WindowContentInset,
                     end = SpatialTokens.WindowContentInset,
                     bottom = SpatialTokens.WindowContentInset,
-                ),
+                )
+                .clip(RoundedCornerShape(SpatialTokens.CardRadius)),
         ) {
             val hubUrl = target.hubUrl
             val bearer = target.bearerToken
@@ -253,7 +306,9 @@ fun RemoteScreenWindow(
                         reloadNonce = reloadNonce,
                         page = page,
                         onPhase = { phase -> controller.setRemoteScreenPhase(target.machineId, phase) },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(scaleX = zoom, scaleY = zoom),
                     )
                 }
             } else {
@@ -272,6 +327,7 @@ private fun phaseWordsRes(phase: ScreenPhase): Int? = when (phase) {
     ScreenPhase.Unknown -> null
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RemoteScreenTypeBar(
     typed: String,
@@ -313,16 +369,22 @@ private fun RemoteScreenTypeBar(
                 Text(text = stringResource(R.string.spacepro_remote_screen_send), style = spatialBodyStyle(), maxLines = 1)
             }
         }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+            verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
         ) {
             val copyLabel = if (usesCtrl) R.string.spacepro_remote_screen_key_ctrl_c else R.string.spacepro_remote_screen_key_cmd_c
             val pasteLabel = if (usesCtrl) R.string.spacepro_remote_screen_key_ctrl_v else R.string.spacepro_remote_screen_key_cmd_v
+            val undoLabel = if (usesCtrl) R.string.spacepro_remote_screen_key_ctrl_z else R.string.spacepro_remote_screen_key_cmd_z
             ChordButton(copyLabel, keysReachPage) { onChord('c'.code) }
             ChordButton(pasteLabel, keysReachPage) { onChord('v'.code) }
+            ChordButton(undoLabel, keysReachPage) { onChord('z'.code) }
             ChordButton(R.string.spacepro_key_esc, keysReachPage) { onChord(ScreenKeysyms.ESCAPE) }
             ChordButton(R.string.spacepro_key_tab, keysReachPage) { onChord(ScreenKeysyms.TAB) }
+            ChordButton(R.string.spacepro_remote_screen_key_left, keysReachPage) { onChord(ScreenKeysyms.LEFT) }
+            ChordButton(R.string.spacepro_remote_screen_key_up, keysReachPage) { onChord(ScreenKeysyms.UP) }
+            ChordButton(R.string.spacepro_remote_screen_key_down, keysReachPage) { onChord(ScreenKeysyms.DOWN) }
+            ChordButton(R.string.spacepro_remote_screen_key_right, keysReachPage) { onChord(ScreenKeysyms.RIGHT) }
             if (keysNote != null) {
                 Text(
                     text = stringResource(

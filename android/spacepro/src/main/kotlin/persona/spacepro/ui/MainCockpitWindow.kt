@@ -42,6 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -79,6 +82,8 @@ import persona.spacepro.state.HubWebDestination
 import persona.spacepro.state.PrimaryDestination
 import persona.spacepro.state.SettingsSection
 import persona.spacepro.state.SpatialAppController
+import persona.spacepro.state.SpatialKeyboardShortcuts
+import persona.spacepro.state.SpatialShortcutAction
 import persona.spacepro.state.SpatialUiState
 import persona.spacepro.state.SubwindowTab
 import persona.spacepro.state.SubwindowMode
@@ -138,6 +143,13 @@ private fun CockpitContent(
         else -> MainContentSlot.Agents
     }
 
+    val terminalFocused = activeSlot == MainContentSlot.Session &&
+        (state.subwindowMode as? SubwindowMode.AgentInspector)?.tab == SubwindowTab.Terminal
+    val canDismissLayer = state.quickSwitcherOpen ||
+        state.subwindowMode != SubwindowMode.None ||
+        state.settingsOpen ||
+        state.activeWebDestination != null
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -145,7 +157,53 @@ private fun CockpitContent(
                 fill = palette.windowGlass,
                 rim = palette.rimLight,
                 radius = SpatialTokens.WindowRadius,
-            ),
+            )
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val native = event.nativeKeyEvent
+                val action = SpatialKeyboardShortcuts.resolve(
+                    keyCode = native.keyCode,
+                    metaPressed = native.isMetaPressed,
+                    ctrlPressed = native.isCtrlPressed,
+                    altPressed = native.isAltPressed,
+                    shiftPressed = native.isShiftPressed,
+                    terminalActive = terminalFocused,
+                    canDismissLayer = canDismissLayer,
+                ) ?: return@onPreviewKeyEvent false
+                when (action) {
+                    SpatialShortcutAction.ToggleQuickSwitcher -> controller.toggleQuickSwitcher()
+                    SpatialShortcutAction.OpenAssistant -> {
+                        controller.closeQuickSwitcher()
+                        controller.selectPrimaryDestination(PrimaryDestination.Assistant)
+                    }
+                    SpatialShortcutAction.OpenAgents -> {
+                        controller.closeQuickSwitcher()
+                        controller.selectPrimaryDestination(PrimaryDestination.Agents)
+                    }
+                    SpatialShortcutAction.OpenSettings -> {
+                        controller.closeQuickSwitcher()
+                        controller.openSettings(SettingsSection.Connection)
+                    }
+                    SpatialShortcutAction.ToggleSidebar -> controller.toggleSidebarCollapsed(context)
+                    SpatialShortcutAction.NewAssistantChat -> {
+                        controller.closeQuickSwitcher()
+                        controller.createNewAssistantChat()
+                    }
+                    SpatialShortcutAction.ToggleDictation -> {
+                        if (state.activeDictationSessionKey != null) {
+                            controller.stopInlineDictation(sendNow = false)
+                        } else {
+                            state.activeConversationSession?.key?.let { key ->
+                                controller.startInlineDictation(context, key, hostView)
+                            }
+                        }
+                    }
+                    SpatialShortcutAction.DismissTopLayer -> {
+                        val _ = controller.handleBackNavigation()
+                    }
+                }
+                true
+            },
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
             AnimatedVisibility(
@@ -174,6 +232,7 @@ private fun CockpitContent(
                     onCloseSettings = controller::closeSettings,
                     onCloseWebDestination = { controller.openHubWebDestination(null) },
                     onExitDemo = controller::exitDemo,
+                    onOpenQuickSwitcher = controller::openQuickSwitcher,
                     onOverview = {
                         if (state.overviewWindowOpen) PicoOsHooks.recallOverviewWindow(context)
                         else PicoOsHooks.openOverviewWindow(context)
@@ -398,6 +457,40 @@ private fun CockpitContent(
             followPoints = followPoints,
             onGo = controller::reviewNextNeedsYou,
         )
+
+        AnimatedVisibility(
+            visible = state.quickSwitcherOpen,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120)),
+        ) {
+            SpatialQuickSwitcherOverlay(
+                state = state,
+                savedWorkspace = state.savedWorkspace,
+                onDismiss = controller::closeQuickSwitcher,
+                onSelect = { target ->
+                    controller.closeQuickSwitcher()
+                    when (target) {
+                        is QuickSwitchTarget.RestoreWorkspace -> {
+                            val _ = controller.restoreSavedWorkspace(context)
+                        }
+                        is QuickSwitchTarget.AssistantChat -> {
+                            controller.selectPrimaryDestination(PrimaryDestination.Assistant)
+                            controller.selectAssistantSession(target.session.key)
+                        }
+                        is QuickSwitchTarget.AgentSession -> {
+                            controller.openAgentInSubwindow(target.session.key, SubwindowTab.Chat)
+                        }
+                        is QuickSwitchTarget.Workbench -> {
+                            controller.selectPrimaryDestination(PrimaryDestination.Assistant)
+                            controller.openHubWebDestination(target.destination)
+                        }
+                        is QuickSwitchTarget.RemoteScreen -> {
+                            controller.openRemoteScreenWindow(context, target.machine)
+                        }
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -417,6 +510,7 @@ private fun CockpitDetail(
         onClose = onClose,
         onSwitchTab = controller::switchSubwindowTab,
         onPopOutAgent = { key -> controller.popOutAgentWindow(context, key) },
+        onOpenRemoteScreen = { machine -> controller.openRemoteScreenWindow(context, machine) },
         onInterruptSession = controller::interruptSession,
         onSendTerminalKeys = controller::sendTerminalKeys,
         onTerminalViewport = controller::setTerminalViewport,
@@ -827,6 +921,7 @@ private fun CockpitTitleBar(
     onCloseSettings: () -> Unit,
     onCloseWebDestination: () -> Unit,
     onExitDemo: () -> Unit,
+    onOpenQuickSwitcher: () -> Unit,
     onOverview: () -> Unit,
     onToggleSidebar: () -> Unit,
 ) {
@@ -897,6 +992,23 @@ private fun CockpitTitleBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
             ) {
+                if (state.workspaceMode != WorkspaceMode.Unpaired) {
+                    Button(
+                        onClick = onOpenQuickSwitcher,
+                        size = ButtonDefaults.Regular,
+                        modifier = Modifier.spatialCompactHitTarget(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.controlFill,
+                            contentColor = palette.primaryInk,
+                        ),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.spacepro_quick_switcher_open),
+                            style = spatialMetaStyle(),
+                            maxLines = 1,
+                        )
+                    }
+                }
                 OverviewWindowButton(open = state.overviewWindowOpen, onClick = onOverview)
                 if (state.workspaceMode == WorkspaceMode.Demo) {
                     Button(

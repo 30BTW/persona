@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import persona.core.contracts.AgentState
 import persona.core.contracts.Interaction
+import persona.core.contracts.Machine
 import persona.core.contracts.SessionKey
 import persona.core.contracts.SessionReviewRequest
 import persona.core.contracts.api.TerminalSize
@@ -91,6 +92,7 @@ fun CompanionSubwindowContent(
     onClose: () -> Unit,
     onSwitchTab: (SubwindowTab) -> Unit,
     onPopOutAgent: (SessionKey) -> Unit,
+    onOpenRemoteScreen: ((Machine) -> Unit)? = null,
     onInterruptSession: (SessionKey) -> Unit,
     onSendTerminalKeys: (SessionKey, List<String>, String) -> Unit,
     onTerminalViewport: (SessionKey, TerminalPanelRole, TerminalSize) -> Unit = { _, _, _ -> },
@@ -160,6 +162,21 @@ fun CompanionSubwindowContent(
                                     painter = painterResource(R.drawable.ic_spacepro_stop),
                                     contentDescription = stringResource(R.string.spacepro_interrupt),
                                     tint = palette.dangerAccent,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        val inspectedMachine = inspectedSession?.let { s ->
+                            state.machines.firstOrNull { it.id == s.machineId && it.online }
+                        }
+                        if (inspectedMachine != null && onOpenRemoteScreen != null) {
+                            SpatialSecondaryIconButton(
+                                onClick = { onOpenRemoteScreen(inspectedMachine) },
+                                modifier = Modifier.spatialIconTarget(),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_spacepro_screen),
+                                    contentDescription = stringResource(R.string.spacepro_open_remote_screen),
                                     modifier = Modifier.size(20.dp),
                                 )
                             }

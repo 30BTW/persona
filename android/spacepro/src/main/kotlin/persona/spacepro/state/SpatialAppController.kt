@@ -417,11 +417,13 @@ class SpatialAppController(
         val savedLang = SpatialLocale.loadSavedSelection(app)
         val savedAppearance = SpatialAppearance.fromPrefKey(SpatialLocale.loadAppearanceKey(app))
         val savedCollapsed = SpatialLocale.loadSidebarCollapsed(app)
+        val savedWorkspace = SpatialWorkspacePrefs.load(app)
         _state.update {
             it.copy(
                 selectedLanguageTag = savedLang,
                 spatialAppearance = savedAppearance,
                 sidebarCollapsed = savedCollapsed,
+                savedWorkspace = savedWorkspace,
             )
         }
         val captures = File(app.cacheDir, PhotoCaptureActivity.CAPTURE_DIRECTORY)
@@ -828,12 +830,79 @@ class SpatialAppController(
         _state.update { it.copy(settingsOpen = false) }
     }
 
+    fun openQuickSwitcher() {
+        if (_state.value.workspaceMode == WorkspaceMode.Unpaired) return
+        _state.update { it.copy(quickSwitcherOpen = true) }
+    }
+
+    fun closeQuickSwitcher() {
+        _state.update { if (it.quickSwitcherOpen) it.copy(quickSwitcherOpen = false) else it }
+    }
+
+    fun toggleQuickSwitcher() {
+        if (_state.value.workspaceMode == WorkspaceMode.Unpaired) return
+        _state.update { it.copy(quickSwitcherOpen = !it.quickSwitcherOpen) }
+    }
+
+    /** Switches the main cockpit to Agents filtered for [machineId] (e.g., from a Remote Screen window). */
+    fun focusComputerAgents(machineId: String) {
+        if (machineId.isBlank()) return
+        if (_state.value.subwindowMode != SubwindowMode.None) closeSubwindow()
+        _state.update {
+            it.copy(
+                primaryDestination = PrimaryDestination.Agents,
+                selectedMachineFilterId = machineId,
+                settingsOpen = false,
+                activeWebDestination = null,
+                forceWebParity = false,
+                quickSwitcherOpen = false,
+            )
+        }
+    }
+
+    /** Reopens previously saved companion windows that are still valid in the active session/machine list. */
+    fun restoreSavedWorkspace(context: Context): Boolean {
+        val current = _state.value
+        val resolved = SpatialWorkspacePrefs.resolveAvailable(current.savedWorkspace, current) ?: return false
+        resolved.detachedAgentKey?.let { key -> popOutAgentWindow(context, key) }
+        resolved.remoteScreenMachineId?.let { id ->
+            current.machines.firstOrNull { it.id == id && it.online }?.let { machine ->
+                openRemoteScreenWindow(context, machine)
+            }
+        }
+        if (resolved.overviewOpen) {
+            if (current.overviewWindowOpen) PicoOsHooks.recallOverviewWindow(context)
+            else PicoOsHooks.openOverviewWindow(context)
+        }
+        closeQuickSwitcher()
+        return true
+    }
+
+    private fun recordWorkspaceUpdate(
+        context: Context? = appContext,
+        transform: (SpatialWorkspaceSnapshot) -> SpatialWorkspaceSnapshot,
+    ) {
+        var nextSnapshot: SpatialWorkspaceSnapshot? = null
+        _state.update { current ->
+            val updated = transform(current.savedWorkspace ?: SpatialWorkspaceSnapshot())
+                .takeIf { it.hasCompanionTarget }
+            nextSnapshot = updated
+            current.copy(savedWorkspace = updated)
+        }
+        val targetContext = context ?: return
+        SpatialWorkspacePrefs.save(targetContext, nextSnapshot ?: SpatialWorkspaceSnapshot())
+    }
+
     /**
-     * Dismisses the topmost spatial modal/detail layer (Subwindow -> Settings -> Secondary WebView) for
-     * 6DoF controller Back / Y / B interception without terminating the main cockpit window.
+     * Dismisses the topmost spatial modal/detail layer (Quick Switcher -> Subwindow -> Settings -> Secondary WebView)
+     * for hardware keyboard `Esc` and 6DoF controller Back interception without terminating the main cockpit window.
      */
     fun handleBackNavigation(): Boolean {
         val current = _state.value
+        if (current.quickSwitcherOpen) {
+            closeQuickSwitcher()
+            return true
+        }
         if (current.subwindowMode != SubwindowMode.None) {
             closeSubwindow()
             return true
@@ -1169,6 +1238,7 @@ class SpatialAppController(
         dispatchWireDelta(delta)
         loadSessionItems(sessionKey)
         ensureTerminalPreview(sessionKey)
+        recordWorkspaceUpdate(context) { it.copy(detachedAgentKey = sessionKey) }
         PicoOsHooks.openDetachedAgentWindow(context, sessionKey.machineId, sessionKey.sessionId)
     }
 
@@ -1224,6 +1294,7 @@ class SpatialAppController(
                 )
             }
         }
+        recordWorkspaceUpdate(context) { it.copy(remoteScreenMachineId = machine.id) }
         PicoOsHooks.openDetachedRemoteScreenWindow(context, machine.id)
     }
 
@@ -1642,6 +1713,7 @@ class SpatialAppController(
     /** The Overview glance window reports whether it is open, so the cockpit offers to bring it back instead of a second one. */
     fun setOverviewWindowOpen(open: Boolean) {
         _state.update { if (it.overviewWindowOpen == open) it else it.copy(overviewWindowOpen = open) }
+        recordWorkspaceUpdate { it.copy(overviewOpen = open) }
     }
 
     // ---- Demo & Pairing Lifecycle ----
@@ -1751,6 +1823,7 @@ class SpatialAppController(
                         spatialAppearance = current.spatialAppearance,
                         sidebarCollapsed = current.sidebarCollapsed,
                         overviewWindowOpen = current.overviewWindowOpen,
+                        savedWorkspace = current.savedWorkspace,
                         machines = machines,
                         sessions = sessions,
                         mainAssistantSessionId = mainId,
@@ -1808,6 +1881,7 @@ class SpatialAppController(
                     spatialAppearance = it.spatialAppearance,
                     sidebarCollapsed = it.sidebarCollapsed,
                     overviewWindowOpen = it.overviewWindowOpen,
+                    savedWorkspace = it.savedWorkspace,
                     workspaceMode = WorkspaceMode.Unpaired,
                 )
             }
@@ -2077,6 +2151,7 @@ class SpatialAppController(
                     spatialAppearance = it.spatialAppearance,
                     sidebarCollapsed = it.sidebarCollapsed,
                     overviewWindowOpen = it.overviewWindowOpen,
+                    savedWorkspace = it.savedWorkspace,
                     workspaceMode = WorkspaceMode.Unpaired,
                 )
             }
@@ -3631,6 +3706,7 @@ class SpatialAppController(
                 spatialAppearance = current.spatialAppearance,
                 sidebarCollapsed = current.sidebarCollapsed,
                 overviewWindowOpen = current.overviewWindowOpen,
+                savedWorkspace = current.savedWorkspace,
                 hubWebAccess = initialWebAccess,
                 localHubProbe = current.localHubProbe.copy(probing = false),
                 remoteScreenCredentials = RemoteScreenTargets.credentialsFor(activeAddress, token, fingerprint, systemOrigins),

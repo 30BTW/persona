@@ -9,15 +9,26 @@ import persona.core.contracts.api.ComputerOs
  * not come through here: its key events go to the WebView, whose page maps them itself.
  */
 object ScreenKeysyms {
+    const val BACKSPACE = 0xff08
     const val RETURN = 0xff0d
     const val TAB = 0xff09
     const val ESCAPE = 0xff1b
+    const val LEFT = 0xff51
+    const val UP = 0xff52
+    const val RIGHT = 0xff53
+    const val DOWN = 0xff54
 
     /** ⌘ on a Mac, as the Apple client sends it. */
     const val SUPER_L = 0xffeb
 
     /** Ctrl: the copy / paste modifier on Linux and Windows, where Super opens the launcher instead. */
     const val CONTROL_L = 0xffe3
+
+    /** Returns true for navigation/control keys that are pressed without Cmd/Ctrl modifiers. */
+    fun isStandaloneKey(keysym: Int): Boolean = when (keysym) {
+        BACKSPACE, RETURN, TAB, ESCAPE, LEFT, UP, RIGHT, DOWN -> true
+        else -> false
+    }
 
     /**
      * The modifier the copy / paste buttons hold on [os]: Ctrl on Linux and Windows, ⌘ on a Mac. An unknown system gets

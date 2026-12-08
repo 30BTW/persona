@@ -383,4 +383,21 @@
     <string name="spacepro_demo_todo_review_pr">空間レイアウトのPRとダークモードのコントラストを確認</string>
     <string name="spacepro_demo_todo_verify_build">リリースAPKの16 KB ELFアライメントを確認</string>
     <string name="spacepro_demo_todo_ship_notes">今週のリリースサマリーを作成</string>
+
+    <string name="spacepro_quick_switcher_open">クイック切替</string>
+    <string name="spacepro_quick_switcher_placeholder">チャット、エージェント、コンピューターへ移動…</string>
+    <string name="spacepro_quick_switcher_empty">一致する項目がありません。</string>
+    <string name="spacepro_quick_switcher_restore_workspace">空間ワークスペースを復元</string>
+    <string name="spacepro_quick_switcher_restore_desc">前回のコンパニオンウィンドウを再開</string>
+    <string name="spacepro_quick_switcher_kind_assistant">アシスタント</string>
+    <string name="spacepro_quick_switcher_kind_agent">エージェント</string>
+    <string name="spacepro_quick_switcher_kind_workbench">ワークスペース</string>
+    <string name="spacepro_quick_switcher_kind_screen">リモート画面</string>
+    <string name="spacepro_remote_screen_key_cmd_z">⌘Z</string>
+    <string name="spacepro_remote_screen_key_ctrl_z">Ctrl+Z</string>
+    <string name="spacepro_remote_screen_key_left">←</string>
+    <string name="spacepro_remote_screen_key_up">↑</string>
+    <string name="spacepro_remote_screen_key_down">↓</string>
+    <string name="spacepro_remote_screen_key_right">→</string>
+    <string name="spacepro_remote_screen_sessions">エージェント</string>
 </resources>

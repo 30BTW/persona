@@ -382,6 +382,8 @@ data class SpatialUiState(
     val bannerNotice: String? = null,
     val approvalReceipt: SpatialApprovalReceipt? = null,
     val overviewWindowOpen: Boolean = false,
+    val quickSwitcherOpen: Boolean = false,
+    val savedWorkspace: SpatialWorkspaceSnapshot? = null,
     val hubFeatures: Set<String> = emptySet(),
     val sessionReviews: Map<SessionKey, SpatialSessionReviewState> = emptyMap(),
 ) {

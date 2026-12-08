@@ -383,4 +383,21 @@
     <string name="spacepro_demo_todo_review_pr">评审空间布局 PR 并核对深色模式对比度</string>
     <string name="spacepro_demo_todo_verify_build">核验发布包 16 KB ELF 对齐与构建产物</string>
     <string name="spacepro_demo_todo_ship_notes">整理本周版本发布纪要</string>
+
+    <string name="spacepro_quick_switcher_open">快速切换</string>
+    <string name="spacepro_quick_switcher_placeholder">跳转到对话、Agent、电脑或工作台…</string>
+    <string name="spacepro_quick_switcher_empty">没有匹配项。</string>
+    <string name="spacepro_quick_switcher_restore_workspace">恢复空间工作区</string>
+    <string name="spacepro_quick_switcher_restore_desc">重新打开上次的伴随窗口组合</string>
+    <string name="spacepro_quick_switcher_kind_assistant">助手</string>
+    <string name="spacepro_quick_switcher_kind_agent">Agent</string>
+    <string name="spacepro_quick_switcher_kind_workbench">工作台</string>
+    <string name="spacepro_quick_switcher_kind_screen">远程屏幕</string>
+    <string name="spacepro_remote_screen_key_cmd_z">⌘Z</string>
+    <string name="spacepro_remote_screen_key_ctrl_z">Ctrl+Z</string>
+    <string name="spacepro_remote_screen_key_left">←</string>
+    <string name="spacepro_remote_screen_key_up">↑</string>
+    <string name="spacepro_remote_screen_key_down">↓</string>
+    <string name="spacepro_remote_screen_key_right">→</string>
+    <string name="spacepro_remote_screen_sessions">会话</string>
 </resources>
