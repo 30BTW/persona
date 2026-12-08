@@ -298,6 +298,21 @@ launched there, not only after a page is opened again.
 
 The Agents capsule drew a filter that was neither chosen nor in the strip's middle as its first two characters and an ellipsis (「工作…」), while VoiceOver and `XCUIElement.label` read the whole name: the button carries its own accessibility label, so the drawn text is not in the accessibility tree and a UI test that asserts labels passes whatever is painted. A width check does not catch it either, since three Chinese or Japanese characters and two characters with an ellipsis take the same room. Guard what is drawn by its pixels: `FilterCapsuleTests` renders a chip and the bare name with `ImageRenderer`, crops both to the ink and compares them, after checking that the comparison tells 「工作中」 from 「工作…」. Screenshots in every shipped language are the other evidence.
 
+## A UI test's burst of typed Chinese can be lost; a person's typing and a paste are not (2026-12-08, #26013)
+
+An eight-character Chinese comment typed with one `typeText` in the Feishu doc comments sheet reached the field as its
+first two characters and nothing more, and the recording showed the keyboard going down: it looked like the box losing
+a user's typing. A build logging the field's every text change, its focus and its appearing showed a single change,
+from empty to those two characters, with no focus change, no field rebuilt and nothing reverted; the same words typed
+one character every 0.5 s, English at 0.3 s a character and a whole sentence pasted from the edit menu all arrived
+whole (the chat's box, the same `LarkComposer`, kept the burst too). XCUITest sends a whole string as one synthesized
+event, which a heavier page can lose past its first characters. Type Chinese in a UI test one character at a time and
+wait for the field to hold what has been typed (`XCTNSPredicateExpectation` on `value == …`,
+`FeishuDocCommentsTests.typeSteadily`): a condition, not a longer sleep. Test a user's "many characters at once" with a
+paste (`UIPasteboard.general.string` set in the test runner, then the field's Paste menu item), asserting every
+character arrives. Before calling lost typing a product bug, log the field's text changes and compare a burst with
+steady typing.
+
 ## Words cut off by a clip still take touches, over the rows below them (2026-11-13, #6645)
 
 - `.clipped()`, `.clipShape` and `.mask` hide what is drawn, not what takes touches. A long message folded with
