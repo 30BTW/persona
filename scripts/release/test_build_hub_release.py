@@ -124,7 +124,8 @@ class ManagerPackageScopeTests(unittest.TestCase):
             'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy')}
         _, calls, _ = self.build(parent_environment=proxies)
         tests = [env for args, env in calls if args[:2] == ['go', 'test'] and args[2:3] != ['-list']]
-        # the other packages, three assistant and three node partitions, the race run, the release checks
+        # the other packages, the assistant and node partitions (the fixture lists three tests each, so three
+        # partitions however many CPUs there are), the race run, the release checks
         self.assertEqual(len(tests), 9)
         for environment in tests:
             self.assertFalse(set(proxies) & set(environment))

@@ -29,11 +29,17 @@ import subprocess
 # dbtest.Main) took 175 s serially in core-other; four partitions bring it in line with devices and extmgr.
 PACKAGES = {"./internal/node": 6, "./internal/assistant": 8, "./internal/hub": 3, "./internal/devices": 4,
             "./internal/extmgr": 3, "./internal/modules/voice": 4, "./internal/db": 4}
+# With the CPUs to spare, internal/assistant and internal/node split further (#26368): on the test machine pinned to 16
+# CPUs, assistant took 216 s in 8 partitions and 132 s in 16, node 321 s in 6 and 200 s in 12, with the same passes and
+# failures. Each process mostly waits on timers and Postgres, but the count still follows the CPUs the run may use: a
+# package gets max(PACKAGES, min(UP_TO, CPUs)), so CI's 4-CPU runners keep 8 and 6, and a 16-CPU or larger machine (a
+# lane's Mac, the hub's pre-deploy run) gets 16 and 12. internal/node's own split (partition_test.go) follows the
+# same rule.
+UP_TO = {"./internal/node": 12, "./internal/assistant": 16}
 # The PACKAGES whose plain `go test` (no -run) splits itself: internal/node's TestMain lists its tests and runs them in
-# concurrent processes of its own binary, half the CPUs but at least three and at most six
-# (server/internal/node/partition_test.go, #5734). go_test_partitioned.py leaves them to that split when it expands a
-# `<dir>/...` argument, since on eight CPUs or more it runs more processes than PACKAGES' three. Named on their own or
-# under ./... they are partitioned here as before.
+# concurrent processes of its own binary, as many as partition_count gives here (server/internal/node/partition_test.go,
+# #5734, #26368). go_test_partitioned.py leaves them to that split when it expands a `<dir>/...` argument. Named on
+# their own or under ./... they are partitioned here.
 SPLITS_ITSELF = {"./internal/node"}
 # What `go test -run` selects: tests, examples and fuzz seeds. Benchmarks need -bench and are not listed here.
 TEST_NAME = re.compile(r"(?:Test|Example|Fuzz)\w*")
@@ -70,13 +76,28 @@ def has_race_flag(flags):
     return any(flag in ("-race", "--race") for flag in flags)
 
 
+def usable_cpus():
+    """The CPUs this process may run on (its affinity on Linux: a pinned or limited run counts what it has), or
+    GO_PARTITION_CPUS when set: scripts/test/test-server.sh sets 4 on the hub machine, whose whole suite shares the
+    live Postgres (max_connections 100) and keeps today's counts there (#26368). Not PERSONA_-prefixed, so
+    server_test_env.py lets it through."""
+    value = os.environ.get("GO_PARTITION_CPUS", "")
+    if value.isdigit() and int(value) > 0:
+        return int(value)
+    try:
+        return len(os.sched_getaffinity(0)) or 1
+    except AttributeError:  # macOS
+        return os.cpu_count() or 1
+
+
 def partition_count(package, test_count, *, race=False, cpus=None):
-    """Number of -run partitions for package. Non-race runs keep PACKAGES[package]; -race runs scale with test_count
-    and available CPUs so no single process runs more than ~RACE_TESTS_PER_PARTITION serial tests under -race."""
+    """Number of -run partitions for package. Non-race runs: PACKAGES[package], or for a package in UP_TO as many as
+    the usable CPUs up to UP_TO[package] when that is more. -race runs scale with test_count and available CPUs so no
+    single process runs more than ~RACE_TESTS_PER_PARTITION serial tests under -race."""
     base = PACKAGES[package]
+    avail = cpus if cpus is not None else usable_cpus()
     if not race:
-        return base
-    avail = cpus if cpus is not None else (os.cpu_count() or 1)
+        return max(base, min(UP_TO.get(package, base), avail))
     cap = max(base, min(RACE_MAX_PARTITIONS, avail))
     needed = max(base, math.ceil(test_count / RACE_TESTS_PER_PARTITION))
     return min(needed, cap)

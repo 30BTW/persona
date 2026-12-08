@@ -68,12 +68,34 @@ class PartitionTests(unittest.TestCase):
         self.assertEqual(gp.split(["./internal/kb"]), (["./internal/kb"], []))
 
     def test_each_package_is_split_into_its_own_number_of_partitions(self):
-        listing = "\n".join("Test%03d" % i for i in range(10)) + "\nok  \texample\t0.1s\n"
-        for package, partitions in gp.PACKAGES.items():
-            with mock.patch.object(gp.subprocess, "check_output", return_value=listing) as listed:
-                self.assertEqual(len(gp.list_patterns("/server", package)), partitions)
-            self.assertEqual(listed.call_args.args[0], ["go", "test", "-list", ".*", package])
-            self.assertEqual(listed.call_args.kwargs["cwd"], "/server")
+        listing = "\n".join("Test%03d" % i for i in range(100)) + "\nok  \texample\t0.1s\n"
+        for cpus in (4, 64):  # a CI runner keeps PACKAGES; a large machine gives UP_TO's packages more (#26368)
+            for package, partitions in gp.PACKAGES.items():
+                want = max(partitions, min(gp.UP_TO.get(package, partitions), cpus))
+                with mock.patch.object(gp.subprocess, "check_output", return_value=listing) as listed, \
+                        mock.patch.object(gp, "usable_cpus", return_value=cpus):
+                    self.assertEqual(len(gp.list_patterns("/server", package)), want, (cpus, package))
+                self.assertEqual(listed.call_args.args[0], ["go", "test", "-list", ".*", package])
+                self.assertEqual(listed.call_args.kwargs["cwd"], "/server")
+
+    def test_assistant_and_node_follow_the_cpus_between_todays_counts_and_up_to(self):
+        """#26368: never below PACKAGES (CI's 4-CPU runners keep 8 and 6), up to UP_TO on a large machine."""
+        for cpus, assistant, node in ((1, 8, 6), (4, 8, 6), (8, 8, 8), (12, 12, 12), (16, 16, 12), (32, 16, 12)):
+            self.assertEqual(gp.partition_count("./internal/assistant", 12000, cpus=cpus), assistant, cpus)
+            self.assertEqual(gp.partition_count("./internal/node", 7000, cpus=cpus), node, cpus)
+        for package, base in gp.PACKAGES.items():
+            if package not in gp.UP_TO:
+                self.assertEqual(gp.partition_count(package, 1000, cpus=64), base, package)
+
+    def test_go_partition_cpus_overrides_the_machines_cpus(self):
+        """test-server.sh sets GO_PARTITION_CPUS=4 on the hub machine: today's counts there (#26368)."""
+        with mock.patch.dict(gp.os.environ, {"GO_PARTITION_CPUS": "4"}):
+            self.assertEqual(gp.usable_cpus(), 4)
+            self.assertEqual(gp.partition_count("./internal/assistant", 12000), 8)
+            self.assertEqual(gp.partition_count("./internal/node", 7000), 6)
+        for bad in ("", "0", "x"):
+            with mock.patch.dict(gp.os.environ, {"GO_PARTITION_CPUS": bad}):
+                self.assertGreaterEqual(gp.usable_cpus(), 1)
 
     def test_list_patterns_forwards_wrapper_prefix_and_build_flags(self):
         listing = "TestA\nTestB\nok  \texample\t0.1s\n"
@@ -88,7 +110,8 @@ class PartitionTests(unittest.TestCase):
         self.assertIs(listed.call_args.kwargs["env"], env)
 
     def test_partition_count_scales_with_tests_and_cpus_under_race_only(self):
-        self.assertEqual(gp.partition_count("./internal/assistant", 9000, race=False, cpus=64), 8)
+        self.assertEqual(gp.partition_count("./internal/assistant", 9000, race=False, cpus=64), 16)
+        self.assertEqual(gp.partition_count("./internal/assistant", 9000, race=False, cpus=4), 8)
         self.assertEqual(gp.partition_count("./internal/assistant", 9000, race=True, cpus=64), 32)
         self.assertEqual(gp.partition_count("./internal/assistant", 9000, race=True, cpus=16), 16)
         self.assertEqual(gp.partition_count("./internal/assistant", 9000, race=True, cpus=4), 8)
@@ -99,10 +122,10 @@ class PartitionTests(unittest.TestCase):
     def test_list_patterns_auto_scales_partitions_when_race_flag_is_passed(self):
         listing = "\n".join("Test%04d" % i for i in range(9000)) + "\nok  \texample\t0.1s\n"
         with mock.patch.object(gp.subprocess, "check_output", return_value=listing), \
-                mock.patch.object(gp.os, "cpu_count", return_value=64):
+                mock.patch.object(gp, "usable_cpus", return_value=64):
             plain = gp.list_patterns("/server", "./internal/assistant")
             raced = gp.list_patterns("/server", "./internal/assistant", flags=("-race",))
-        self.assertEqual(len(plain), gp.PACKAGES["./internal/assistant"])
+        self.assertEqual(len(plain), gp.UP_TO["./internal/assistant"])
         self.assertEqual(len(raced), gp.RACE_MAX_PARTITIONS)
 
     def test_a_package_that_splits_itself_is_partitioned_and_still_has_its_own_split(self):
