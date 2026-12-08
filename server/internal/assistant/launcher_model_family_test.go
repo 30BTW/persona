@@ -269,7 +269,7 @@ func TestDispatchStartHoldsAFamilyNameFromModelConfiguration(t *testing.T) {
 	h.mu.Lock()
 	h.agentModels = map[string][]proto.AgentModel{"agy": agyFamilyList}
 	h.mu.Unlock()
-	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.agy", Model: "gemini", PermissionMode: "plan"})
+	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.agy", Model: "gemini"})
 	dispatch := `{"machine":"box","cwd":"/code/app","prompt":"Review the change.","message_id":"d-family"}`
 	if res := startedCall(ctx, s, parent, "dispatch_start", dispatch); res.IsError {
 		t.Fatalf("dispatch_start: %s", resultText(res))
