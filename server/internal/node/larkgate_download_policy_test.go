@@ -58,6 +58,12 @@ func TestLarkDownloadPolicyMatrix(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if mode == proto.ModeBypass { // Full access lets the download through without a card (#25228)
+					if res.decision != "allow" || len(fh.interactions()) != 0 {
+						t.Fatalf("mode=%s out=%s: decision=%q cards=%d, want allow without card", mode, out, res.decision, len(fh.interactions()))
+					}
+					continue
+				}
 				if res.decision == "allow" || len(fh.interactions()) != 1 {
 					t.Fatalf("mode=%s out=%s: decision=%q cards=%d, want card when disabled", mode, out, res.decision, len(fh.interactions()))
 				}
@@ -116,7 +122,8 @@ func TestLarkDownloadPolicyMatrix(t *testing.T) {
 	})
 
 	t.Run("rejects traversal, credentials, shell startup, dual output, symlinks, variables, unknown flags, missing output, dir changes, and mixed sends", func(t *testing.T) {
-		n, fh, home, work := newDownloadPolicyTestNode(t, proto.CommandGatePolicy{AllowLocalDownloadPaths: true}, proto.ModeBypass)
+		// Default mode: Full access would let even these downloads through without a card (#25228).
+		n, fh, home, work := newDownloadPolicyTestNode(t, proto.CommandGatePolicy{AllowLocalDownloadPaths: true}, proto.ModeDefault)
 
 		// Set up symlink escape fixtures and filesystem hazard fixtures.
 		sshDir := filepath.Join(home, ".ssh")

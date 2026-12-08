@@ -55,6 +55,12 @@ func TestWholeCommandCardNamesOnlyWhatTheCommandShows(t *testing.T) {
 				decision, reason, err := n.larkCheck(context.Background(), sid, t.TempDir(), tc.command,
 					proto.Interaction{SessionID: sid, ToolName: "Bash", ExpiresAt: time.Now().Add(time.Minute)})
 				cards := fh.interactions()
+				if mode == proto.ModeBypass { // Full access lets it through without a card (#25228)
+					if err != nil || decision != "allow" || len(cards) != 0 {
+						t.Fatalf("decision=%q reason=%q err=%v cards=%d, want allow without card", decision, reason, err, len(cards))
+					}
+					return
+				}
 				if err != nil || decision != "deny" || len(cards) != 1 {
 					t.Fatalf("decision=%q reason=%q err=%v cards=%d, want one card, declined", decision, reason, err, len(cards))
 				}

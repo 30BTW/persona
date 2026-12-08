@@ -92,6 +92,9 @@ func TestCommandGateUsagePermission(t *testing.T) {
 		{command: `bash .claude/skills/tasks/scripts/api.sh --help`, decision: "deny", cards: 1},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
+			if tc.cards > 0 { // the conversation is in Full access, which lets what would ask through (#25228)
+				tc.decision, tc.cards = "allow", 0
+			}
 			before := len(fh.interactions())
 			ix := proto.Interaction{SessionID: testThread, ToolName: "Bash", ExpiresAt: time.Now().Add(time.Minute)}
 			decision, reason, err := n.larkCheck(context.Background(), testThread, cwd, tc.command, ix)
@@ -108,6 +111,7 @@ func TestCommandGateUsagePermission(t *testing.T) {
 
 func TestCommandGateUsageRequiresManagedWrapper(t *testing.T) {
 	n, fh, cwd := commandGateUsageNode(t)
+	n.noteModes(testThread, proto.ModeDefault, "")
 	if err := os.WriteFile(filepath.Join(n.assistantBin(cwd), "ats"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -115,6 +119,11 @@ func TestCommandGateUsageRequiresManagedWrapper(t *testing.T) {
 	decision, reason, err := n.larkCheck(context.Background(), testThread, cwd, "ats --help", ix)
 	if err != nil || decision != "deny" || len(fh.interactions()) != 1 {
 		t.Fatalf("decision=%q reason=%q err=%v cards=%d, want confirmation for an unrecognized wrapper", decision, reason, err, len(fh.interactions()))
+	}
+	// Full access lets the unrecognized wrapper through without a card (#25228).
+	n.noteModes(testThread, proto.ModeBypass, "")
+	if decision, reason, err := n.larkCheck(context.Background(), testThread, cwd, "ats --help", ix); err != nil || decision != "allow" || len(fh.interactions()) != 1 {
+		t.Fatalf("Full access: decision=%q reason=%q err=%v cards=%d, want allow without another card", decision, reason, err, len(fh.interactions()))
 	}
 }
 

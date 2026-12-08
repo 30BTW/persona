@@ -71,10 +71,8 @@ func TestCodexApprovalSurvivesReconnect(t *testing.T) {
 				a.keeper = k
 				b.keeper = k
 				a.larkCfg, a.larkCfgAt = olCfg(), time.Now().Add(time.Hour)
-				a.noteModes(testThread, proto.ModeBypass, "")
-				if kind == "file" {
-					a.noteModes(testThread, "default", "")
-				}
+				// Default mode: Full access would let the connector send through without a card (#25228).
+				a.noteModes(testThread, "default", "")
 				p := keptProc(t, a, testThread, "codex")
 				c := &codexConn{n: a, p: p, key: "key"}
 				p.cx = c

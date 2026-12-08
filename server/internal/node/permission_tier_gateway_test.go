@@ -1327,8 +1327,9 @@ func TestPermissionTierGatewayLegacyAdapterLarkGate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.decision != "deny" || len(fh.interactions()) != 1 {
-			t.Fatalf("legacy off mode: decision=%q cards=%d, want 1 legacy approval card", out.decision, len(fh.interactions()))
+		// Full access lets the legacy whole-command card's command through (#25228).
+		if out.decision != "allow" || len(fh.interactions()) != 0 {
+			t.Fatalf("legacy off mode: decision=%q cards=%d, want allow without card", out.decision, len(fh.interactions()))
 		}
 	})
 
@@ -1365,27 +1366,21 @@ func TestPermissionTierGatewayLegacyAdapterLarkGate(t *testing.T) {
 			before := len(fh.interactions())
 			out, err := n.larkCheckOutcome(context.Background(), testThread, cwd, cmd, ix)
 			cards := fh.interactions()[before:]
-			if err != nil || out.decision == "allow" || len(cards) != 1 {
-				t.Fatalf("Blocker 2/jq cmd=%q: decision=%q cards=%d err=%v, want 1 approval card (never Tier 0 allow)", cmd, out.decision, len(cards), err)
+			// Never a Tier 0 allow; Full access lets it through without a card instead (#25228).
+			if err != nil || out.reasonCode == reasonCodeTier0ProvenReadOnly || out.decision != "allow" || len(cards) != 0 {
+				t.Fatalf("Blocker 2/jq cmd=%q: decision=%q reasonCode=%q cards=%d err=%v, want non-Tier-0 allow without card", cmd, out.decision, out.reasonCode, len(cards), err)
 			}
 		}
 
 		// G-NEG-1 (/tmp redirect) asks 1 card preserving localized fallback copy without internal engineering jargon.
 		enCtx := i18n.With(context.Background(), i18n.En)
 		before := len(fh.interactions())
+		// Full access lets it through without a card (#25228); TestPermissionTierGatewayLocalizedCardsAndDenials
+		// checks the card in default mode.
 		out, err := n.larkCheckOutcome(enCtx, testThread, cwd, `ol --help > /tmp/link`, ix)
 		cards := fh.interactions()[before:]
-		if err != nil || out.decision != "deny" || len(cards) != 1 {
-			t.Fatalf("/tmp redirect: decision=%q err=%v cards=%d, want 1 card", out.decision, err, len(cards))
-		}
-		if !strings.HasPrefix(cards[0].Summary, i18n.T(i18n.En, "node-larkgate.command_unknown")+"\n") &&
-			!strings.HasPrefix(cards[0].Summary, i18n.T(i18n.En, "node-larkgate.script_unknown")+"\n") {
-			t.Fatalf("Tier 2 card summary did not preserve localized fallback: %q", cards[0].Summary)
-		}
-		for _, forbidden := range []string{"Trigger:", "Target:", "Rollback:", "GATE_"} {
-			if strings.Contains(cards[0].Summary, forbidden) {
-				t.Fatalf("Tier 2 card summary leaked engineering metadata %q: %q", forbidden, cards[0].Summary)
-			}
+		if err != nil || out.decision != "allow" || len(cards) != 0 {
+			t.Fatalf("/tmp redirect: decision=%q err=%v cards=%d, want allow without card", out.decision, err, len(cards))
 		}
 
 		// Compound dynamic route segment hard-denies with 0 cards, localized copy, and 0 bytes of secret.
@@ -1423,15 +1418,11 @@ func TestPermissionTierGatewayLegacyAdapterLarkGate(t *testing.T) {
 
 		// G-NEG-12 (standalone confirm-rule write) asks 1 card preserving localized summary without engineering jargon.
 		before = len(fh.interactions())
+		// Full access lets the confirm-rule write through without a card (#25228).
 		out, err = n.larkCheckOutcome(enCtx, testThread, cwd, `ol POST /messages '{"text":"hi"}'`, ix)
 		cards = fh.interactions()[before:]
-		if err != nil || out.decision != "deny" || len(cards) != 1 {
-			t.Fatalf("G-NEG-12: decision=%q cards=%d err=%v, want 1 approval card", out.decision, len(cards), err)
-		}
-		for _, forbidden := range []string{"Trigger:", "Target:", "Rollback:", "GATE_"} {
-			if strings.Contains(cards[0].Summary, forbidden) {
-				t.Fatalf("G-NEG-12 card summary leaked engineering metadata %q: %q", forbidden, cards[0].Summary)
-			}
+		if err != nil || out.decision != "allow" || len(cards) != 0 {
+			t.Fatalf("G-NEG-12: decision=%q cards=%d err=%v, want allow without card", out.decision, len(cards), err)
 		}
 	})
 
@@ -1814,7 +1805,8 @@ func TestPermissionTierGatewayQuotedPayloadsAndOperators(t *testing.T) {
 	})
 
 	t.Run("larkgate_adapter_opt_in_routes_quoted_operator_writes_to_localized_card", func(t *testing.T) {
-		n, fh, cwd := newGatewayAdapterTestNode(t, true, proto.ModeBypass)
+		// Default mode: Full access would let these writes through without a card (#25228).
+		n, fh, cwd := newGatewayAdapterTestNode(t, true, proto.ModeDefault)
 		ix := proto.Interaction{SessionID: testThread, ToolName: "Bash", ExpiresAt: time.Now().Add(time.Minute)}
 		enCtx := i18n.With(context.Background(), i18n.En)
 
@@ -1880,7 +1872,8 @@ func TestPermissionTierGatewayQuotedPayloadsAndOperators(t *testing.T) {
 }
 
 func TestPermissionTierGatewayLocalizedCardsAndDenials(t *testing.T) {
-	n, fh, cwd := newGatewayAdapterTestNode(t, true, proto.ModeBypass)
+	// Default mode: the cards are the point, and Full access would let their commands through (#25228).
+	n, fh, cwd := newGatewayAdapterTestNode(t, true, proto.ModeDefault)
 	ix := proto.Interaction{SessionID: testThread, ToolName: "Bash", ExpiresAt: time.Now().Add(time.Minute)}
 
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {

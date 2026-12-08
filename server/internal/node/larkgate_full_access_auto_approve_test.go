@@ -2,7 +2,6 @@ package node
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,10 +10,10 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// full_access_auto_approve (#25228): an owner's local Full access Assistant conversation never asks, while refusals
-// stay refusals and every other kind of conversation keeps its cards.
+// #25228: an owner's local Full access Assistant conversation never asks, while refusals stay refusals and every
+// other kind of conversation keeps its cards.
 
-var autoApprovePolicy = proto.CommandGatePolicy{FullAccessAutoApprove: true}
+var autoApprovePolicy = proto.CommandGatePolicy{}
 
 func autoApproveCheck(t *testing.T, n *Node, cwd, cmd string) larkCheckOutcome {
 	t.Helper()
@@ -24,16 +23,6 @@ func autoApproveCheck(t *testing.T, n *Node, cwd, cmd string) larkCheckOutcome {
 		t.Fatal(err)
 	}
 	return res
-}
-
-func TestCommandGatePolicyFullAccessAutoApproveWire(t *testing.T) {
-	raw, err := json.Marshal(proto.AssistantLark{Policy: autoApprovePolicy})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := `{"policy":{"full_access_auto_approve":true}}`; string(raw) != want {
-		t.Fatalf("marshaled %s, want %s", raw, want)
-	}
 }
 
 func TestFullAccessAutoApproveLetsCardsThrough(t *testing.T) {
@@ -51,15 +40,15 @@ func TestFullAccessAutoApproveLetsCardsThrough(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Without the policy, Full access still asks: the policy is what changes it.
-			n, fh, _, work := newBypassScriptPolicyTestNode(t, proto.CommandGatePolicy{}, proto.ModeBypass, tc.authProxy)
+			// The same command asks in default mode: Full access is what lets it through.
+			n, fh, _, work := newBypassScriptPolicyTestNode(t, autoApprovePolicy, proto.ModeDefault, tc.authProxy)
 			if res := autoApproveCheck(t, n, work, tc.cmd); len(fh.interactions()) != 1 {
-				t.Fatalf("policy off: decision=%q reason=%q cards=%d, want 1 card", res.decision, res.reason, len(fh.interactions()))
+				t.Fatalf("default mode: decision=%q reason=%q cards=%d, want 1 card", res.decision, res.reason, len(fh.interactions()))
 			}
 			n, fh, _, work = newBypassScriptPolicyTestNode(t, autoApprovePolicy, proto.ModeBypass, tc.authProxy)
 			res := autoApproveCheck(t, n, work, tc.cmd)
 			if len(fh.interactions()) != 0 || res.decision != "allow" {
-				t.Fatalf("policy on: decision=%q reason=%q cards=%d, want allow without card", res.decision, res.reason, len(fh.interactions()))
+				t.Fatalf("full access: decision=%q reason=%q cards=%d, want allow without card", res.decision, res.reason, len(fh.interactions()))
 			}
 		})
 	}

@@ -163,10 +163,12 @@ func TestCustomCwdRuntimeAssistantCommandGateAndBypass(t *testing.T) {
 				}
 			})
 
-			t.Run("external write command is still intercepted by command gate", func(t *testing.T) {
-				_, asked := ask(t, tc.sid, `ex POST /conversations/example/messages '{"text":"hello"}'`)
-				if len(asked) != 1 {
-					t.Fatalf("got %d approval cards for external write, want 1", len(asked))
+			// Full access lets the external write through without a card (#25228); the deny rule below shows the
+			// command gate still reads this conversation's commands.
+			t.Run("external write command goes through in bypass mode", func(t *testing.T) {
+				res, asked := ask(t, tc.sid, `ex POST /conversations/example/messages '{"text":"hello"}'`)
+				if len(asked) != 0 || res.Allow == nil || !*res.Allow {
+					t.Fatalf("got %d approval cards for external write (res=%+v), want allow without card", len(asked), res)
 				}
 			})
 

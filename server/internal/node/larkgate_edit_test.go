@@ -698,7 +698,7 @@ func TestLarkEditExecutionWordEscapesAndFailClosedQuoting(t *testing.T) {
 		}
 	})
 
-	t.Run("shellCommandUnknown, larkCheckOutcome bypass, classifyLark, and editableLarkCall fail closed", func(t *testing.T) {
+	t.Run("shellCommandUnknown, classifyLark, and editableLarkCall fail closed; Full access allows", func(t *testing.T) {
 		for _, cmd := range []string{
 			`$'l\x61rk-cli' im +messages-send --text hi`,
 			`$"lark-cli" im +messages-send --text hi`,
@@ -729,8 +729,9 @@ func TestLarkEditExecutionWordEscapesAndFailClosedQuoting(t *testing.T) {
 			if err != nil {
 				t.Fatalf("larkCheckOutcome(%q): %v", cmd, err)
 			}
-			if out.decision != "deny" {
-				t.Fatalf("larkCheckOutcome(%q) in bypass = %+v, want confirmation/deny (must not auto-allow)", cmd, out)
+			// Full access lets the unreadable command through without a card (#25228).
+			if out.decision != "allow" {
+				t.Fatalf("larkCheckOutcome(%q) in bypass = %+v, want allow", cmd, out)
 			}
 		}
 

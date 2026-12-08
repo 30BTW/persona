@@ -26,9 +26,9 @@ import (
 //
 //   - only gated calls (and a few output filters): each call goes by its gate's rules (the first match: allow, confirm
 //     on the phone first with method, path and body on the card, or deny; none matching is confirmed); lark-cli's
-//     by its own risk level (larkcligate.go). Assistant bypass skips cards only for classified reads, ordinary
-//     writes, and calls allowed by configured or per-chat rules; explicit extension write confirmations,
-//     unconfigured Lark sends as the user, deletion and calls it cannot classify still ask. Non-Lark commands such as
+//     by its own risk level (larkcligate.go). An owner's local, non-Inbox Full access (bypass)
+//     conversation gets no cards at all (#25228): what would ask is let through, while deny rules, secret denials,
+//     Inbox limits and requests the gate cannot bind still refuse. Non-Lark commands such as
 //     rm, git and tee remain outside this gate. Local redirect targets do not change a call's classification.
 //     Opaque execution requires confirmation when the
 //     command text names the CLI (including paths or interpreter code), or an expansion supplies
@@ -145,11 +145,11 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	if n.assistantLarkInvalid() {
 		effectivePolicy = proto.CommandGatePolicy{}
 	}
-	// autoApprove: the opt-in full_access_auto_approve policy (#25228). In an owner's local, non-Inbox Full access
-	// Assistant conversation (bypass already excludes spaces, remote runtimes and guests) nothing asks: what would raise
-	// a card is let through, with bypass grants for parsed proxied calls. Refusals stay: deny rules, secret and
-	// credential denials, Inbox limits, and requests the gate cannot bind (proxied writes inside scripts, unknown queries).
-	autoApprove := bypass && origin != originInbox && effectivePolicy.FullAccessAutoApprove
+	// autoApprove (#25228): Full access means no approval cards. In an owner's local, non-Inbox Full access Assistant
+	// conversation (bypass already excludes spaces, remote runtimes and guests) what would raise a card is let through,
+	// with bypass grants for parsed proxied calls. Refusals stay: deny rules, secret and credential denials, Inbox
+	// limits, and requests the gate cannot bind (proxied writes inside scripts, unknown queries).
+	autoApprove := bypass && origin != originInbox
 	downloadOpts := larkDownloadOpts{
 		remote:      remote,
 		relaxedPath: effectivePolicy.AllowLocalDownloadPaths && !remote && !inSpace && origin != originInbox && !guest,
@@ -325,7 +325,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		}
 		if needsCard && autoApprove {
 			n.grantGateCalls(cfg, session, v.calls, proto.LarkLetThrough{Kind: proto.LarkThroughBypass})
-			return larkCheckOutcome{decision: "allow", reason: "Full access auto-approve policy allows this command."}, nil
+			return larkCheckOutcome{decision: "allow", reason: "Full access allows this command."}, nil
 		}
 		if needsCard && gatewayTier2 == nil && canRelaxNonGatedBypassScript(effectivePolicy, cfg, v, command, analysisCommand, bypass, origin, write, boundary) {
 			return larkCheckOutcome{}, nil

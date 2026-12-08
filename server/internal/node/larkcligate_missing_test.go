@@ -131,7 +131,7 @@ func TestLarkCLIRiskMissing(t *testing.T) {
 
 // In the assistant's conversation, bypass or not, a method lark-cli does not have runs without a card; a real
 // method goes by its risk level, and one without a level, a help that only looks like a group's, or a lark-cli that
-// cannot run still shows the card. Each command is checked twice: only a level or "no such command" is cached.
+// cannot run still shows the card outside Full access, which lets them through (#25228). Each command is checked twice: only a level or "no such command" is cached.
 func TestLarkCLIMissingCommandHasNoCard(t *testing.T) {
 	needsLarkGate(t)
 	get := larkHelp(t, "im-messages-get")
@@ -158,6 +158,9 @@ func TestLarkCLIMissingCommandHasNoCard(t *testing.T) {
 			{"read-named method when lark-cli cannot run", missing, 0, 0, true},
 		} {
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				if mode == proto.ModeBypass {
+					tc.cards = 0
+				}
 				bin, calls := fakeLarkCLI(t, helps, 0)
 				if tc.noCLI {
 					bin = filepath.Join(t.TempDir(), "lark-cli")

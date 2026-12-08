@@ -125,6 +125,7 @@ func TestMCPGateToolsOnTheHookSocketForARuntimesAssistant(t *testing.T) {
 	n.mu.Unlock()
 	host := dialRuntime(t, n, assistantRuntimeHello())
 	sid := startedAssistant(t, n, host)
+	n.noteModes(sid, proto.ModeDefault, "") // the card is the point: Full access would let the write through (#25228)
 	ask := hookSock(t, n)
 	hubCalls := func() int {
 		calls.mu.Lock()
@@ -399,6 +400,7 @@ func newMCPGateProxyRig(t *testing.T, pathPrefix string, rules ...proto.LarkRule
 
 	host := dialRuntime(t, n, assistantRuntimeHello())
 	sid := startedAssistant(t, n, host)
+	n.noteModes(sid, proto.ModeDefault, "") // these tests are about the card: Full access lets writes through (#25228)
 	st, _ := n.state.get(sid)
 	rig.host = host
 	rig.sid = sid

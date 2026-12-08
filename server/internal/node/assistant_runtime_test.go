@@ -751,6 +751,7 @@ func TestGatedToolGoesThroughTheGate(t *testing.T) {
 	const gatedTool = "example_api"
 	host := dialRuntime(t, n, assistantRuntimeHello())
 	sid := startedAssistant(t, n, host)
+	n.noteModes(sid, proto.ModeDefault, "") // the card is the point: Full access would let the write through (#25228)
 
 	var tools struct {
 		Tools []proto.Tool `json:"tools"`

@@ -83,12 +83,18 @@ func TestCommandGateDeletionGETAndHEADStillConfirm(t *testing.T) {
 					decision, _, err := n.larkCheck(context.Background(), testThread, t.TempDir(), "ex "+method+" /messages/om_1/recall",
 						proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
 					cards := fh.interactions()
-					if err != nil || decision != "allow" || len(cards) != 1 || !strings.Contains(cards[0].Summary, "删除") {
+					want := 1
+					if mode == proto.ModeBypass {
+						want = 0 // Full access lets the deletion through without a card (#25228)
+						if err != nil || decision != "allow" || len(cards) != 0 {
+							t.Fatalf("deletion decision=%q err=%v cards=%v, want allow without card in Full access", decision, err, cards)
+						}
+					} else if err != nil || decision != "allow" || len(cards) != 1 || !strings.Contains(cards[0].Summary, "删除") {
 						t.Fatalf("deletion decision=%q err=%v cards=%v, want one confirmed deletion", decision, err, cards)
 					}
 					decision, _, err = n.larkCheck(context.Background(), testThread, t.TempDir(), "ex "+method+" /messages/om_1",
 						proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
-					if err != nil || decision != "allow" || len(fh.interactions()) != 1 {
+					if err != nil || decision != "allow" || len(fh.interactions()) != want {
 						t.Fatalf("ordinary read decision=%q err=%v cards=%v, want no additional card", decision, err, fh.interactions())
 					}
 				})

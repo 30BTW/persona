@@ -1122,7 +1122,7 @@ switch to the … mode … Please update agy.", which launcher health classes as
 
 In Full access (`bypassPermissions`) the companion answers agy's permission requests itself, with one exception: an
 Assistant conversation's Bash (`run_command`) still goes to the node when the node advertises `assistant_command_gate`,
-so the shared command gate can allow classified reads, confirm proxied writes with a one-use grant and apply deny rules.
+so the shared command gate can apply deny rules and mint one-use grants for proxied calls; in a local, non-Inbox Full access conversation it asks for nothing (#25228).
 Operators who want Full access to cover that Bash too can set `PERSONA_AGY_ASSISTANT_COMMAND_GATE=0` (or `false`, `off`,
 `no`; runtime API `assistantCommandGate: false`). The companion then answers it with allow once, never allow always,
 without asking the node, so a command that needs a one-use proxy grant fails instead of asking for confirmation. Other

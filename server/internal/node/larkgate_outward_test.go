@@ -18,13 +18,13 @@ func TestLarkCheckTagsConnectorOutwardWrites(t *testing.T) {
 	}{
 		{
 			name:        "command gate post message",
-			mode:        proto.ModeBypass,
+			mode:        proto.ModeDefault,
 			command:     `ex POST /conversations/oc_example/messages '{"text":"hello"}'`,
 			wantOutward: true,
 		},
 		{
 			name:        "command gate delete",
-			mode:        proto.ModeBypass,
+			mode:        proto.ModeDefault,
 			command:     `ex DELETE /chats/oc_example/members/u1`,
 			wantOutward: true,
 		},
@@ -36,13 +36,13 @@ func TestLarkCheckTagsConnectorOutwardWrites(t *testing.T) {
 		},
 		{
 			name:        "lark-cli send as owner",
-			mode:        proto.ModeBypass,
+			mode:        proto.ModeDefault,
 			command:     `lark-cli im +messages-send --as user --chat-id oc_example --text hello`,
 			wantOutward: true,
 		},
 		{
 			name:        "lark-cli api post as owner",
-			mode:        proto.ModeBypass,
+			mode:        proto.ModeDefault,
 			command:     `lark-cli api POST /open-apis/im/v1/messages --data '{"msg_type":"text"}'`,
 			wantOutward: true,
 		},
@@ -54,7 +54,7 @@ func TestLarkCheckTagsConnectorOutwardWrites(t *testing.T) {
 		},
 		{
 			name:        "whole-command lark-cli write in loop",
-			mode:        proto.ModeBypass,
+			mode:        proto.ModeDefault,
 			command:     `for c in oc_a oc_b; do lark-cli im +messages-send --chat-id $c --text hello; done`,
 			wantOutward: true,
 		},
@@ -66,19 +66,19 @@ func TestLarkCheckTagsConnectorOutwardWrites(t *testing.T) {
 		},
 		{
 			name:        "whole-command connector gate delete in loop",
-			mode:        proto.ModeBypass,
+			mode:        proto.ModeDefault,
 			command:     `for i in 1 2; do ex DELETE /messages/$i; done`,
 			wantOutward: true,
 		},
 		{
 			name:        "whole-command lark read beside variable command",
-			mode:        proto.ModeBypass,
+			mode:        proto.ModeDefault,
 			command:     `lark-cli docs +fetch --doc-id ex; $CMD POST /api/v1/items`,
 			wantOutward: true,
 		},
 		{
 			name:        "whole-command unnamed dynamic command",
-			mode:        proto.ModeBypass,
+			mode:        proto.ModeDefault,
 			command:     `CMD=$SCRIPT_PATH; $CMD POST /api/v1/items`,
 			wantOutward: false,
 		},
@@ -93,6 +93,7 @@ func TestLarkCheckTagsConnectorOutwardWrites(t *testing.T) {
 				"\x00im +messages-send":      "write",
 				"\x00im +chat-messages-list": "read",
 			}
+			// Every case runs in default mode: Full access lets these through without a card (#25228).
 			n.persistModes(testThread, tc.mode, "")
 			_, _, err := n.larkCheck(context.Background(), testThread, t.TempDir(), tc.command,
 				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
@@ -115,6 +116,7 @@ func TestLarkCheckTagsConnectorOutwardWrites(t *testing.T) {
 		cfg.CLI = &proto.LarkCLI{Bin: "/nonexistent/lark-cli"}
 		n, fh := readCardBypassNode(t, cfg)
 		n.larkRisks = map[string]string{"\x00im +chat-messages-list": "read"}
+		n.persistModes(testThread, proto.ModeDefault, "") // Full access would let it through (#25228)
 		_, _, err := n.larkCheck(context.Background(), testThread, t.TempDir(), readScriptCommand(t),
 			proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
 		if err != nil {
@@ -142,7 +144,7 @@ func TestLarkDownloadApprovalImpact(t *testing.T) {
 		{name: "isolated output", mode: proto.ModeDefault, command: temporaryDownload, directAllow: true},
 		{name: "isolated output in bypass", mode: proto.ModeBypass, command: temporaryDownload, directAllow: true},
 		{name: "local download", mode: proto.ModeDefault, command: download},
-		{name: "local download in bypass", mode: proto.ModeBypass, command: download},
+		{name: "local download in bypass", mode: proto.ModeBypass, command: download, directAllow: true}, // Full access (#25228)
 		{name: "read with local download", mode: proto.ModeDefault, command: read + " && " + download},
 		{name: "two downloads", mode: proto.ModeDefault, command: download + "; " + download},
 		{name: "discard diagnostics", mode: proto.ModeDefault, command: download + " 2>/dev/null"},

@@ -106,6 +106,7 @@ func TestLarkGateATSCompoundCommandsKeepApprovalBoundaries(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, fh := readCardBypassNode(t, cfg)
+			n.persistModes(testThread, proto.ModeDefault, "") // the card is the point: Full access lets it through (#25228)
 			decision, reason, err := n.larkCheck(t.Context(), testThread, t.TempDir(), tc.command,
 				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
 			cards := fh.interactions()

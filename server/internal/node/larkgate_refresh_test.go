@@ -383,6 +383,8 @@ func TestAssistantRulesKeepPermissionAndMixedCommandBoundaries(t *testing.T) {
 				cards := 0
 				if action == "allow" {
 					want = "allow"
+				} else if action == "confirm" && mode == proto.ModeBypass {
+					want = "allow" // Full access lets a confirm rule through without a card (#25228)
 				} else if action == "confirm" {
 					cards = 1
 				}
@@ -412,6 +414,12 @@ func TestAssistantRulesKeepPermissionAndMixedCommandBoundaries(t *testing.T) {
 			}
 			decision, reason, err := n.larkCheck(context.Background(), sid, t.TempDir(), command,
 				proto.Interaction{SessionID: sid, ExpiresAt: time.Now().Add(time.Minute)})
+			if boundary == "mixed" { // Full access lets the mixed command through without a card (#25228)
+				if err != nil || decision != "allow" || len(fh.interactions()) != 0 {
+					t.Fatalf("mixed decision = %q (%s), cards = %d, err = %v; want allow without card", decision, reason, len(fh.interactions()), err)
+				}
+				return
+			}
 			if err != nil || decision != "deny" || len(fh.interactions()) != 1 {
 				t.Fatalf("boundary decision = %q (%s), cards = %d, err = %v; want one refused confirmation", decision, reason, len(fh.interactions()), err)
 			}

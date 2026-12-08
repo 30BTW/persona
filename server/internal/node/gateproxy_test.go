@@ -469,6 +469,7 @@ fi
 	t.Cleanup(func() { n.gates().close() })
 	host := dialRuntime(t, n, assistantRuntimeHello())
 	sid := startedAssistant(t, n, host)
+	n.noteModes(sid, proto.ModeDefault, "") // the card is the point: Full access would let the write through (#25228)
 	run := func(args ...string) proto.ToolResult {
 		t.Helper()
 		var res proto.ToolResult
