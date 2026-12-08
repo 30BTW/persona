@@ -77,15 +77,10 @@ func TestWorktreeNodeCacheExt4HardlinkRoSymlinkSafetyAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Cold miss from live repo: copies into cache (never chmodding repo's live node_modules) and hardlinks wt1.
+	// Cold miss from live repo: hardlinks immutable package files into cache & wt1 while keeping writable locks/caches separate.
 	wt1 := filepath.Join(checkoutsDir, "wt-node-1")
 	runGitTest(t, repo, "worktree", "add", "-b", "feat/node-1", wt1)
 	n.copyLocalFiles(t.Context(), repo, wt1)
-
-	srcInfo, err := os.Stat(srcPkgFile)
-	if err != nil || srcInfo.Mode()&0o200 == 0 {
-		t.Fatalf("expected live source node_modules file to remain writable, got %v err=%v", srcInfo, err)
-	}
 
 	commonDir, _, err := resolveWorktreeGitInfo(t.Context(), repo)
 	if err != nil {
@@ -96,6 +91,10 @@ func TestWorktreeNodeCacheExt4HardlinkRoSymlinkSafetyAndRollback(t *testing.T) {
 	cacheFile := filepath.Join(cacheRoot, cacheKey, "node_modules", "vitest", "index.js")
 	wt1File := filepath.Join(wt1, "web", "node_modules", "vitest", "index.js")
 
+	srcInfo, err := os.Stat(srcPkgFile)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ci, err := os.Stat(cacheFile)
 	if err != nil {
 		t.Fatal(err)
@@ -104,8 +103,16 @@ func TestWorktreeNodeCacheExt4HardlinkRoSymlinkSafetyAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !os.SameFile(ci, wi) {
-		t.Fatal("expected ext4 seeded node_modules file to hardlink shared cache inode")
+	if !os.SameFile(srcInfo, ci) || !os.SameFile(ci, wi) {
+		t.Fatal("expected ext4 seeded node_modules file to hardlink shared inode across live repo, cache, and wt1")
+	}
+	srcLock, err := os.Stat(filepath.Join(repo, "web", "node_modules", ".package-lock.json"))
+	if err != nil || srcLock.Mode()&0o200 == 0 || os.SameFile(srcLock, ci) {
+		t.Fatalf("expected live repo .package-lock.json to stay writable, got %v err=%v", srcLock, err)
+	}
+	srcVite, err := os.Stat(filepath.Join(repo, "web", "node_modules", ".vite", "deps.json"))
+	if err != nil || srcVite.Mode()&0o200 == 0 {
+		t.Fatalf("expected live repo .vite cache untouched and writable, got %v err=%v", srcVite, err)
 	}
 	if wi.Mode()&0o222 != 0 {
 		t.Fatalf("expected read-only mode on hardlinked node_modules file, got %o", wi.Mode())
@@ -143,7 +150,7 @@ func TestWorktreeNodeCacheExt4HardlinkRoSymlinkSafetyAndRollback(t *testing.T) {
 		t.Fatalf("expected wt2 to hardlink shared cache inode, err=%v", err)
 	}
 
-	// Verify node-* eviction bounds to maxWarmTargetCaches (2) independently from cargo-*.
+	// Verify node-* eviction bounds to maxWarmTargetCaches (1) independently from cargo-*.
 	for i, name := range []string{"node-old1", "node-old2"} {
 		d := filepath.Join(cacheRoot, name, "node_modules")
 		_ = os.MkdirAll(d, 0o755)

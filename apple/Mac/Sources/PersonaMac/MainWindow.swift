@@ -63,7 +63,25 @@ final class MainWindow: NSObject, NSWindowDelegate {
         host.addSubview(view)
     }
 
-    func show() { Self.show(window) }
+    var isVisible: Bool { window.isVisible }
+
+    func show() {
+        if current == nil {
+            if controller.account == nil || currentRoute.name == "setup" {
+                showSetup()
+            } else {
+                show(route: currentRoute)
+            }
+        }
+        Self.show(window)
+    }
+
+    func releaseHiddenScreen() {
+        guard current != nil else { return }
+        controller.unwatchSession()
+        current = nil
+        detail.view.subviews.forEach { $0.removeFromSuperview() }
+    }
 
     static func show(_ window: NSWindow) {
         NSApp.setActivationPolicy(.regular)
@@ -114,9 +132,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     func toggleSidebar() { sidebarItem.animator().isCollapsed.toggle() }
 
-    // Closing keeps Persona in the menu bar when the user asked for it.
+    // Closing keeps Persona in the menu bar when the user asked for it, releasing the hidden screen to reclaim memory.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if controller.settings.closeToMenuBar {
+            releaseHiddenScreen()
             window.orderOut(nil)
             NSApp.setActivationPolicy(.accessory)
             return false

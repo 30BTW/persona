@@ -27,8 +27,14 @@ var worktreeLinksGOOS = runtime.GOOS
 // portable. The node's three ways of adding one use it: a task or "New worktree…" checkout (worktreeByGit), an
 // Agent's own worktree (worktreeAdd) and a review copy (worktreeSnapshot).
 func (n *Node) addWorktree(ctx context.Context, root, dest string, args ...string) error {
-	if _, err := gitTimed(ctx, root, 2*time.Minute, args...); err != nil {
+	handled, err := n.tryCowAddWorktree(ctx, root, dest, args...)
+	if err != nil {
 		return err
+	}
+	if !handled {
+		if _, err := gitTimed(ctx, root, 2*time.Minute, args...); err != nil {
+			return err
+		}
 	}
 	n.portableWorktreeLinks(dest)
 	return nil

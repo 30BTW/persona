@@ -298111,6 +298111,94 @@
           }
         }
       }
+    },
+    "Warm worktree build cache [Settings Labs]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warm worktree build cache"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worktree ビルドキャッシュの再利用"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复用 Worktree 构建缓存"
+          }
+        }
+      }
+    },
+    "Off by default. Shares copy-on-write checkouts and warm Cargo target/ and Node node_modules/ caches across new Git worktrees without altering your source tree. [Settings Labs]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off by default. Shares copy-on-write checkouts and warm Cargo target/ and Node node_modules/ caches across new Git worktrees without altering your source tree."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "既定ではオフです。新しい Git worktree の作成時に CoW クローンや既存の Cargo target/・Node node_modules/ キャッシュを再利用し、元のツリーを変更しません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认关闭。新建 Git worktree 时通过写时复制或只读硬链接共享源码与温热的 Cargo target/、Node node_modules/ 缓存，不改动原分支。"
+          }
+        }
+      }
+    },
+    "Applies immediately to your connected computers. New worktrees start reusing warm caches right away. [Settings Labs]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies immediately to your connected computers. New worktrees start reusing warm caches right away."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続中のコンピューターへ即時に反映され、以降に作成する worktree からキャッシュが再利用されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即下发到已连接的电脑，之后新建的 worktree 会直接复用温热缓存。"
+          }
+        }
+      }
+    },
+    "Turn this off anytime to clear stored worktree caches and return new checkouts to standalone builds. Existing checkouts keep working and clean up safely. [Settings Labs]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn this off anytime to clear stored worktree caches and return new checkouts to standalone builds. Existing checkouts keep working and clean up safely."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "いつでもオフにでき、保存済みの共有キャッシュを消去して通常の新規ビルドに戻せます。既存の worktree もそのまま動作し、安全に削除できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "随时关闭即可清理已存共享缓存，后续工作树恢复独立构建；已有工作树仍可正常使用并安全删除。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

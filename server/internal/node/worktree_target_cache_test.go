@@ -118,29 +118,49 @@ func TestDepinfoClassificationAndDParser(t *testing.T) {
 		t.Fatal(err)
 	}
 	touches, err = depinfoTouchesWorkspace(envDep, []string{wsRoot}, []string{targetRoot})
-	if err != nil || !touches {
-		t.Fatalf("env-dep OUT_DIR depinfo: touches=%t err=%v, want true/nil", touches, err)
+	if err != nil || touches {
+		t.Fatalf("env-dep OUT_DIR inside targetRoots: touches=%t err=%v, want false/nil", touches, err)
 	}
 
-	// Verify transitive taint excludes downstream crates whose fingerprint JSON deps reference a tainted crate.
+	envWsDep := filepath.Join(dir, "envws.d")
+	contentEnvWsDep := "/out/libcustom.rlib: /opt/registry/lib.rs\n\n# env-dep:ASSET_DIR=" + filepath.Join(wsRoot, "assets") + "\n"
+	if err := os.WriteFile(envWsDep, []byte(contentEnvWsDep), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	touches, err = depinfoTouchesWorkspace(envWsDep, []string{wsRoot}, []string{targetRoot})
+	if err != nil || !touches {
+		t.Fatalf("env-dep pointing to workspace outside targetRoots: touches=%t err=%v, want true/nil", touches, err)
+	}
+
+	// Verify untainted OUT_DIR serde_core/serde_json stay shareable while tainted crates propagate transitively.
 	prof := filepath.Join(dir, "prof")
 	for _, d := range []string{
 		filepath.Join(prof, "deps"),
 		filepath.Join(prof, ".fingerprint", "ext_pure-1111111111111111"),
 		filepath.Join(prof, ".fingerprint", "serde_core-2222222222222222"),
 		filepath.Join(prof, ".fingerprint", "serde_json-3333333333333333"),
+		filepath.Join(prof, ".fingerprint", "tainted_root-4444444444444444"),
+		filepath.Join(prof, ".fingerprint", "tainted_child-5555555555555555"),
+		filepath.Join(prof, "build", "serde_core-2222222222222222", "out"),
 	} {
 		_ = os.MkdirAll(d, 0o755)
 	}
 	_ = os.WriteFile(filepath.Join(prof, "deps", "ext_pure-1111111111111111.d"), []byte("/x/libext_pure.rlib: /opt/registry/ext_pure/lib.rs\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(prof, "deps", "libext_pure-1111111111111111.rlib"), []byte("pure"), 0o644)
-	_ = os.WriteFile(filepath.Join(prof, "deps", "serde_core-2222222222222222.d"), []byte("/x/libserde_core.rlib: /opt/registry/serde_core/lib.rs\n# env-dep:OUT_DIR="+filepath.Join(targetRoot, "debug", "build", "serde_core", "out")+"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(prof, "deps", "serde_core-2222222222222222.d"), []byte("/x/libserde_core.rlib: /opt/registry/serde_core/lib.rs\n# env-dep:OUT_DIR="+filepath.Join(targetRoot, "debug", "build", "serde_core-2222222222222222", "out")+"\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(prof, "deps", "libserde_core-2222222222222222.rlib"), []byte("core"), 0o644)
+	_ = os.WriteFile(filepath.Join(prof, "build", "serde_core-2222222222222222", "root-output"), []byte(filepath.Join(targetRoot, "debug", "build", "serde_core-2222222222222222", "out")+"\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(prof, "deps", "serde_json-3333333333333333.d"), []byte("/x/libserde_json.rlib: /opt/registry/serde_json/lib.rs\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(prof, "deps", "libserde_json-3333333333333333.rlib"), []byte("json"), 0o644)
+	_ = os.WriteFile(filepath.Join(prof, "deps", "tainted_root-4444444444444444.d"), []byte("/x/libtainted_root.rlib: "+filepath.Join(wsRoot, "assets", "src.rs")+"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(prof, "deps", "libtainted_root-4444444444444444.rlib"), []byte("tr"), 0o644)
+	_ = os.WriteFile(filepath.Join(prof, "deps", "tainted_child-5555555555555555.d"), []byte("/x/libtainted_child.rlib: /opt/registry/tainted_child/lib.rs\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(prof, "deps", "libtainted_child-5555555555555555.rlib"), []byte("tc"), 0o644)
 	_ = os.WriteFile(filepath.Join(prof, ".fingerprint", "ext_pure-1111111111111111", "lib-ext_pure.json"), []byte(`{"deps":[]}`), 0o644)
 	_ = os.WriteFile(filepath.Join(prof, ".fingerprint", "serde_core-2222222222222222", "lib-serde_core.json"), []byte(`{"deps":[]}`), 0o644)
 	_ = os.WriteFile(filepath.Join(prof, ".fingerprint", "serde_json-3333333333333333", "lib-serde_json.json"), []byte(`{"deps":[[1,"serde_core",false,99],[2,"ext_pure",false,11]]}`), 0o644)
+	_ = os.WriteFile(filepath.Join(prof, ".fingerprint", "tainted_root-4444444444444444", "lib-tainted_root.json"), []byte(`{"deps":[]}`), 0o644)
+	_ = os.WriteFile(filepath.Join(prof, ".fingerprint", "tainted_child-5555555555555555", "lib-tainted_child.json"), []byte(`{"deps":[[1,"tainted_root",false,77]]}`), 0o644)
 
 	plan, err := classifyCargoProfile(prof, "debug", []string{wsRoot}, []string{targetRoot}, map[string]bool{})
 	if err != nil {
@@ -151,11 +171,13 @@ func TestDepinfoClassificationAndDParser(t *testing.T) {
 		gotFiles = append(gotFiles, filepath.ToSlash(f.rel))
 	}
 	gotJoined := strings.Join(gotFiles, ",")
-	if !strings.Contains(gotJoined, "libext_pure-1111111111111111.rlib") {
-		t.Fatalf("expected untainted ext_pure retained, got %v", gotFiles)
+	if !strings.Contains(gotJoined, "libext_pure-1111111111111111.rlib") ||
+		!strings.Contains(gotJoined, "libserde_core-2222222222222222.rlib") ||
+		!strings.Contains(gotJoined, "libserde_json-3333333333333333.rlib") {
+		t.Fatalf("expected ext_pure, serde_core (OUT_DIR in targetRoots), and serde_json retained, got %v", gotFiles)
 	}
-	if strings.Contains(gotJoined, "serde_core") || strings.Contains(gotJoined, "serde_json") {
-		t.Fatalf("expected OUT_DIR-tainted serde_core and downstream serde_json excluded, got %v", gotFiles)
+	if strings.Contains(gotJoined, "tainted_root") || strings.Contains(gotJoined, "tainted_child") {
+		t.Fatalf("expected workspace-tainted crates excluded transitively, got %v", gotFiles)
 	}
 }
 
@@ -311,7 +333,7 @@ func TestWorktreeTargetCacheExt4HardlinkRoAndEvictionAndRollback(t *testing.T) {
 		t.Fatalf("expected workspace crate rlib NOT to be seeded in ext4 mode, got err=%v", err)
 	}
 
-	// Verify eviction bounds cache to maxWarmTargetCaches (2) and cleans stale .stage-* dirs.
+	// Verify eviction bounds cache to maxWarmTargetCaches (1) and cleans stale .stage-* dirs.
 	for i, k := range []string{"cargo-old1", "cargo-old2", "cargo-new"} {
 		dir := filepath.Join(cacheRoot, k)
 		if err := os.MkdirAll(filepath.Join(dir, "target", "debug", "deps"), 0o755); err != nil {
@@ -401,16 +423,21 @@ edition = "2021"
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(extCrate, "build.rs"), []byte(`fn main() {
+	if err := os.WriteFile(filepath.Join(extCrate, "build.rs"), []byte(`use std::{env, fs, path::Path};
+fn main() {
     println!("cargo::rustc-check-cfg=cfg(persona_ext_math)");
     println!("cargo:rustc-cfg=persona_ext_math");
+    let out = env::var("OUT_DIR").unwrap();
+    fs::write(Path::new(&out).join("generated.rs"), "pub const GENERATED_BONUS: i32 = 0;\n").unwrap();
 }
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(extCrate, "src", "lib.rs"), []byte(`pub fn add(a: i32, b: i32) -> i32 {
+	if err := os.WriteFile(filepath.Join(extCrate, "src", "lib.rs"), []byte(`include!(concat!(env!("OUT_DIR"), "/generated.rs"));
+
+pub fn add(a: i32, b: i32) -> i32 {
     #[cfg(persona_ext_math)]
-    { a + b }
+    { a + b + GENERATED_BONUS }
     #[cfg(not(persona_ext_math))]
     { 0 }
 }
@@ -525,7 +552,9 @@ mod tests {
 	if !cargoJSONHasFreshCrate(buildOut, "ext_pure") {
 		t.Fatalf("expected external dependency ext_pure to report fresh=true on seeded wt2 build;\nnode logs:\n%s\ncargo output:\n%s", logBuf.String(), buildOut)
 	}
-	t.Logf("ext_math fresh=%t", cargoJSONHasFreshCrate(buildOut, "ext_math"))
+	if !cargoJSONHasFreshCrate(buildOut, "ext_math") {
+		t.Fatalf("expected external build.rs dep ext_math to report fresh=true after OUT_DIR relocation;\nnode logs:\n%s\ncargo output:\n%s", logBuf.String(), buildOut)
+	}
 	if commonDir, _, err := resolveWorktreeGitInfo(t.Context(), repo); err == nil {
 		_, cacheDir, ok := findBestWarmTargetCache(filepath.Join(commonDir, targetCacheDirName), cargoTargetCacheKey(wt2))
 		if !ok {

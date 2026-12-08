@@ -68,3 +68,22 @@ func sameFilesystemDevice(a, b string) bool {
 	sb, okB := ib.Sys().(*syscall.Stat_t)
 	return okA && okB && sa.Dev == sb.Dev
 }
+
+func availableDiskBytes(path string) (uint64, error) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(path, &st); err != nil {
+		return 0, err
+	}
+	if int64(st.Bsize) <= 0 {
+		return 0, errors.New("invalid filesystem block size")
+	}
+	return uint64(st.Bavail) * uint64(st.Bsize), nil
+}
+
+func fileDevIno(info os.FileInfo) (dev uint64, ino uint64, ok bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, 0, false
+	}
+	return uint64(st.Dev), uint64(st.Ino), true
+}

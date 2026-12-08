@@ -1,0 +1,148 @@
+package node
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestWorktreeCacheGCTTLEvictionAndBudgetCap(t *testing.T) {
+	n := &Node{dir: t.TempDir()}
+	n.worktreeBuildCache.Store(true)
+
+	now := time.Now().UTC()
+	root1 := filepath.Join(t.TempDir(), targetCacheDirName)
+	root2 := filepath.Join(t.TempDir(), targetCacheDirName)
+	for _, r := range []string{root1, root2} {
+		if err := os.MkdirAll(r, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		n.recordWorktreeCacheRoot(r)
+	}
+
+	makeEntry := func(root, key string, age time.Duration, payloadSize int) string {
+		dir := filepath.Join(root, key)
+		sub := filepath.Join(dir, "target", "debug", "deps")
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.MkdirAll(filepath.Join(dir, "target", "debug", ".fingerprint"), 0o755)
+		_ = os.WriteFile(filepath.Join(sub, "blob.bin"), bytes.Repeat([]byte("a"), payloadSize), 0o644)
+		_ = writeTargetCacheMeta(filepath.Join(dir, targetCacheMetaFile), targetCacheMeta{
+			Mode:      targetCacheModeExt4,
+			UpdatedAt: now.Add(-age),
+		})
+		return dir
+	}
+
+	expiredDir := makeEntry(root1, "cargo-expired", 8*24*time.Hour, 1024)
+	olderKept := makeEntry(root1, "cargo-oldkept", 48*time.Hour, 2048)
+	newestKept := makeEntry(root2, "cargo-newest", 1*time.Hour, 2048)
+
+	// Budget 2500 allows newestKept (2048B) after expiredDir is dropped by TTL and olderKept is evicted by budget.
+	n.sweepWorktreeCachesWithBudget(t.Context(), now, 2500)
+
+	if _, err := os.Stat(expiredDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected 8d expired entry evicted by TTL, err=%v", err)
+	}
+	if _, err := os.Stat(olderKept); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected older entry evicted under global budget cap, err=%v", err)
+	}
+	if _, err := os.Stat(newestKept); err != nil {
+		t.Fatalf("expected newest entry retained under budget cap: %v", err)
+	}
+	if budget := effectiveWorktreeCacheBudget(root2); budget < targetCacheMinBudget || budget > targetCacheDefaultBudget {
+		t.Fatalf("unexpected effective budget %d (want [%d, %d])", budget, targetCacheMinBudget, targetCacheDefaultBudget)
+	}
+}
+
+func TestWorktreeCacheGCPurgeOnToggleOff(t *testing.T) {
+	n := &Node{dir: t.TempDir()}
+	n.worktreeBuildCache.Store(true)
+
+	cacheRoot := filepath.Join(t.TempDir(), targetCacheDirName)
+	cargoEntry := filepath.Join(cacheRoot, "cargo-abc")
+	if err := os.MkdirAll(filepath.Join(cargoEntry, "target"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	n.recordWorktreeCacheRoot(cacheRoot)
+
+	if _, err := n.handle(t.Context(), "node.configure", json.RawMessage(`{"worktree_build_cache":false}`)); err != nil {
+		t.Fatalf("node.configure false: %v", err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(cacheRoot); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("expected cacheRoot %s purged after disabling worktree_build_cache", cacheRoot)
+}
+
+func TestWorktreeCacheGCOrphanCleanupOnLastWorktreeRemoval(t *testing.T) {
+	origClone := cloneEntry
+	cloneEntry = func(context.Context, string, string, string) error { return errCloneUnsupported }
+	defer func() { cloneEntry = origClone }()
+
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("/target/\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "Cargo.toml"), []byte("[package]\nname = \"ws-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "Cargo.lock"), []byte("version = 3\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "src", "lib.rs"), []byte("pub fn f() -> u8 { 1 }\n"), 0o644)
+	runGitTest(t, repo, "init", "-b", "main")
+	runGitTest(t, repo, "config", "user.email", "test@example.com")
+	runGitTest(t, repo, "config", "user.name", "Test")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "init")
+
+	seedSyntheticTarget(t, repo, repo, false)
+	n := &Node{home: base, dir: t.TempDir()}
+	n.worktreeBuildCache.Store(true)
+	checkouts := n.worktreesDir(nil, "repo")
+	if err := os.MkdirAll(checkouts, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	wt1 := filepath.Join(checkouts, "wt1")
+	wt2 := filepath.Join(checkouts, "wt2")
+	runGitTest(t, repo, "worktree", "add", "-b", "feat/1", wt1)
+	n.copyLocalFiles(t.Context(), repo, wt1)
+	runGitTest(t, repo, "worktree", "add", "-b", "feat/2", wt2)
+	n.copyLocalFiles(t.Context(), repo, wt2)
+
+	commonDir, _, err := resolveWorktreeGitInfo(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheRoot := filepath.Join(commonDir, targetCacheDirName)
+	if !isDir(cacheRoot) {
+		t.Fatalf("expected warm cache root at %s", cacheRoot)
+	}
+
+	// Removing wt1 leaves wt2 active -> cache MUST be preserved for sibling wt2!
+	if _, err := n.worktreeRemove(t.Context(), "", wt1, false, false); err != nil {
+		t.Fatalf("remove wt1: %v", err)
+	}
+	if !isDir(cacheRoot) {
+		t.Fatalf("expected cache preserved while sibling worktree wt2 remains")
+	}
+
+	// Removing last worktree wt2 while main still has warm target/ -> redundant cache is pruned cleanly!
+	if _, err := n.worktreeRemove(t.Context(), "", wt2, false, false); err != nil {
+		t.Fatalf("remove wt2: %v", err)
+	}
+	if _, err := os.Stat(cacheRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected redundant cacheRoot removed after last worktree removed, got err=%v", err)
+	}
+}

@@ -143,6 +143,9 @@ struct PersonaApp: App {
                     await WorkoutReports.shared.refresh(model: model)
                     #endif
                 }
+                if old != new {
+                    CacheBudget.trimIfNeeded() // keep long-lived Mac/iPad sessions bounded when left open across hours
+                }
                 #if os(iOS)
                 ClipboardOfferWatcher.shared.returned(model) // copied something elsewhere: offer to send it to a computer
                 RemindersImporter.shared.activate(model) // Reminders imported as to-dos, when that is on (#4009)
@@ -177,7 +180,7 @@ struct PersonaApp: App {
                 QuickAction.publish() // the home screen menu with the conversations' titles as they are now (#2191)
                 RecordingDayCatchUp.scheduleIfNeeded() // transcribe and upload the day's backlog while charging
                 #endif
-                CacheBudget.runOnce() // chat pictures, Feishu media and WebKit's cache back under their budgets (#8341)
+                CacheBudget.trimIfNeeded() // keep chat media and WebKit/URLCache bounded on background transitions
             }
         }
         #if os(visionOS)

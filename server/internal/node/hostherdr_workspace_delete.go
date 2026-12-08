@@ -218,9 +218,12 @@ func (n *Node) herdrWorktreeDelete(ctx context.Context, id string, in workspaceD
 			return nil, err
 		}
 	}
-	if result.Removed && !in.CloseOnly && in.DeleteBranch && target.branch != "" {
-		_, err = git(ctx, target.common, "branch", "-d", target.branch)
-		result.BranchDeleted = err == nil
+	if result.Removed && !in.CloseOnly {
+		n.pruneOrphanWorktreeCacheByCommon(ctx, target.common)
+		if in.DeleteBranch && target.branch != "" {
+			_, err = git(ctx, target.common, "branch", "-d", target.branch)
+			result.BranchDeleted = err == nil
+		}
 	}
 	_ = n.refreshHosts(ctx, target.host)
 	return result, nil

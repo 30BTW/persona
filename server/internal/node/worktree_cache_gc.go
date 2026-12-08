@@ -1,0 +1,447 @@
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	targetCacheRegistryFile            = "worktree-cache-roots.json"
+	targetCacheMaxRoots                = 256
+	targetCacheMaxAge                  = 7 * 24 * time.Hour
+	targetCacheDefaultBudget    int64  = 4 << 30   // 4 GiB
+	targetCacheMinBudget        int64  = 256 << 20 // 256 MiB
+	targetCacheDiskShareDivisor uint64 = 20        // 5% of available disk space
+	targetCacheSweepDelay              = 30 * time.Second
+	targetCacheSweepInterval           = 6 * time.Hour
+)
+
+var worktreeCacheRegistryMu sync.Mutex
+
+type cacheEntryRecord struct {
+	root      string
+	key       string
+	dir       string
+	updatedAt time.Time
+	sizeBytes int64
+}
+
+func (n *Node) worktreeCacheRegistryPath() string {
+	if n == nil || n.dir == "" {
+		return ""
+	}
+	return filepath.Join(n.dir, targetCacheRegistryFile)
+}
+
+func (n *Node) recordWorktreeCacheRoot(cacheRoot string) {
+	regPath := n.worktreeCacheRegistryPath()
+	cleanRoot := filepath.Clean(cacheRoot)
+	if regPath == "" || cleanRoot == "" || filepath.Base(cleanRoot) != targetCacheDirName {
+		return
+	}
+	worktreeCacheRegistryMu.Lock()
+	defer worktreeCacheRegistryMu.Unlock()
+
+	roots := readWorktreeCacheRootsLocked(regPath)
+	filtered := make([]string, 0, min(len(roots)+1, targetCacheMaxRoots))
+	filtered = append(filtered, cleanRoot)
+	for _, r := range roots {
+		rc := filepath.Clean(r)
+		if rc == "" || rc == cleanRoot || filepath.Base(rc) != targetCacheDirName {
+			continue
+		}
+		filtered = append(filtered, rc)
+		if len(filtered) >= targetCacheMaxRoots {
+			break
+		}
+	}
+	writeWorktreeCacheRootsLocked(regPath, filtered)
+}
+
+func (n *Node) removeWorktreeCacheRoot(cacheRoot string) {
+	regPath := n.worktreeCacheRegistryPath()
+	cleanRoot := filepath.Clean(cacheRoot)
+	if regPath == "" || cleanRoot == "" {
+		return
+	}
+	worktreeCacheRegistryMu.Lock()
+	defer worktreeCacheRegistryMu.Unlock()
+
+	roots := readWorktreeCacheRootsLocked(regPath)
+	out := make([]string, 0, len(roots))
+	for _, r := range roots {
+		if filepath.Clean(r) != cleanRoot {
+			out = append(out, filepath.Clean(r))
+		}
+	}
+	writeWorktreeCacheRootsLocked(regPath, out)
+}
+
+func readWorktreeCacheRootsLocked(regPath string) []string {
+	data, err := readFileBounded(regPath, maxCacheMetaBytes)
+	if err != nil {
+		return nil
+	}
+	var roots []string
+	if json.Unmarshal(data, &roots) != nil {
+		return nil
+	}
+	return roots
+}
+
+func writeWorktreeCacheRootsLocked(regPath string, roots []string) {
+	if roots == nil {
+		roots = []string{}
+	}
+	_ = os.MkdirAll(filepath.Dir(regPath), 0o700)
+	data, err := json.Marshal(roots)
+	if err != nil {
+		return
+	}
+	_ = writeFileAtomic(regPath, data)
+}
+
+func (n *Node) runWorktreeCacheSweepLoop(ctx context.Context) {
+	timer := time.NewTimer(targetCacheSweepDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	n.sweepWorktreeCaches(ctx, time.Now())
+
+	ticker := time.NewTicker(targetCacheSweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			n.sweepWorktreeCaches(ctx, now)
+		}
+	}
+}
+
+// sweepWorktreeCaches enforces toggle-off purge, 7-day TTL, 1 entry per kind per repo, and disk-aware byte budget.
+func (n *Node) sweepWorktreeCaches(ctx context.Context, now time.Time) {
+	n.sweepWorktreeCachesWithBudget(ctx, now, 0)
+}
+
+func (n *Node) sweepWorktreeCachesWithBudget(ctx context.Context, now time.Time, budgetOverride int64) {
+	if n == nil {
+		return
+	}
+	regPath := n.worktreeCacheRegistryPath()
+	if regPath == "" {
+		return
+	}
+	worktreeCacheRegistryMu.Lock()
+	roots := readWorktreeCacheRootsLocked(regPath)
+	worktreeCacheRegistryMu.Unlock()
+	if len(roots) == 0 {
+		return
+	}
+
+	if !n.worktreeBuildCache.Load() {
+		for _, cacheRoot := range roots {
+			if ctx.Err() != nil {
+				return
+			}
+			cleanRoot := filepath.Clean(cacheRoot)
+			if filepath.Base(cleanRoot) != targetCacheDirName || !isDir(cleanRoot) {
+				continue
+			}
+			purgeEntireCacheRoot(cleanRoot)
+		}
+		worktreeCacheRegistryMu.Lock()
+		writeWorktreeCacheRootsLocked(regPath, []string{})
+		worktreeCacheRegistryMu.Unlock()
+		return
+	}
+
+	cutoff := now.Add(-targetCacheMaxAge)
+	var allEntries []cacheEntryRecord
+	var candidateRoots []string
+
+	for _, rawRoot := range roots {
+		if ctx.Err() != nil {
+			return
+		}
+		cacheRoot := filepath.Clean(rawRoot)
+		if filepath.Base(cacheRoot) != targetCacheDirName || !isDir(cacheRoot) {
+			continue
+		}
+		cleanStaleTargetStages(cacheRoot)
+
+		entries, err := os.ReadDir(cacheRoot)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !e.IsDir() || !isCacheEntryKey(e.Name()) {
+				continue
+			}
+			dir := filepath.Join(cacheRoot, e.Name())
+			updatedAt := cacheEntryUpdatedAt(dir, e)
+			if updatedAt.Before(cutoff) {
+				removeCacheEntryLocked(cacheRoot, e.Name(), dir)
+			}
+		}
+
+		pruneWarmCachesByPrefix(cacheRoot, "cargo-", maxWarmTargetCaches)
+		pruneWarmCachesByPrefix(cacheRoot, nodeCachePrefix, maxWarmTargetCaches)
+
+		entries, err = os.ReadDir(cacheRoot)
+		if err != nil {
+			continue
+		}
+		keptForRoot := 0
+		for _, e := range entries {
+			if !e.IsDir() || !isCacheEntryKey(e.Name()) {
+				continue
+			}
+			dir := filepath.Join(cacheRoot, e.Name())
+			allEntries = append(allEntries, cacheEntryRecord{
+				root:      cacheRoot,
+				key:       e.Name(),
+				dir:       dir,
+				updatedAt: cacheEntryUpdatedAt(dir, e),
+				sizeBytes: dirAllocatedBytes(dir),
+			})
+			keptForRoot++
+		}
+		if keptForRoot == 0 {
+			removeEmptyCacheRootIfIdle(cacheRoot)
+		} else {
+			candidateRoots = append(candidateRoots, cacheRoot)
+		}
+	}
+
+	budget := budgetOverride
+	if budget <= 0 && len(candidateRoots) > 0 {
+		budget = effectiveWorktreeCacheBudget(candidateRoots[0])
+	}
+	if budget > 0 && len(allEntries) > 0 {
+		var total int64
+		for _, rec := range allEntries {
+			total += rec.sizeBytes
+		}
+		if total > budget {
+			slices.SortFunc(allEntries, func(a, b cacheEntryRecord) int {
+				if a.updatedAt.Before(b.updatedAt) {
+					return -1
+				}
+				if b.updatedAt.Before(a.updatedAt) {
+					return 1
+				}
+				return strings.Compare(a.key, b.key)
+			})
+			for _, rec := range allEntries {
+				if total <= budget || ctx.Err() != nil {
+					break
+				}
+				if removeCacheEntryLocked(rec.root, rec.key, rec.dir) {
+					total -= rec.sizeBytes
+				}
+			}
+		}
+	}
+
+	var survivingRoots []string
+	for _, root := range candidateRoots {
+		if hasAnyCacheEntries(root) {
+			survivingRoots = append(survivingRoots, root)
+		} else {
+			removeEmptyCacheRootIfIdle(root)
+		}
+	}
+	worktreeCacheRegistryMu.Lock()
+	writeWorktreeCacheRootsLocked(regPath, survivingRoots)
+	worktreeCacheRegistryMu.Unlock()
+}
+
+// pruneOrphanWorktreeCacheByCommon cleans redundant repo caches once all linked worktrees are removed
+// and the main checkout already retains its own warm build dependencies.
+func (n *Node) pruneOrphanWorktreeCacheByCommon(ctx context.Context, commonDir string) {
+	if n == nil || commonDir == "" {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	cacheRoot := filepath.Join(filepath.Clean(commonDir), targetCacheDirName)
+	if !isDir(cacheRoot) {
+		return
+	}
+	listOut, err := gitTimed(cctx, commonDir, 10*time.Second, "worktree", "list", "--porcelain")
+	if err != nil {
+		return
+	}
+	wtCount := 0
+	for _, line := range strings.Split(listOut, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "worktree ") {
+			wtCount++
+		}
+	}
+	if wtCount > 1 {
+		return
+	}
+
+	mainCheckout := worktreeMainCheckout(cctx, filepath.Clean(commonDir))
+	enabled := n.worktreeBuildCache.Load()
+	mainWarmCargo := mainCheckout != "" && hasWarmCargoTarget(filepath.Join(mainCheckout, "target"))
+	mainWarmNode := mainCheckout != "" && hasAnyWarmNodeModules(mainCheckout)
+
+	entries, err := os.ReadDir(cacheRoot)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !isCacheEntryKey(e.Name()) {
+			continue
+		}
+		removeCargo := strings.HasPrefix(e.Name(), "cargo-") && (!enabled || mainWarmCargo)
+		removeNode := strings.HasPrefix(e.Name(), nodeCachePrefix) && (!enabled || mainWarmNode)
+		if removeCargo || removeNode {
+			removeCacheEntryLocked(cacheRoot, e.Name(), filepath.Join(cacheRoot, e.Name()))
+		}
+	}
+	if !hasAnyCacheEntries(cacheRoot) {
+		removeEmptyCacheRootIfIdle(cacheRoot)
+		n.removeWorktreeCacheRoot(cacheRoot)
+	}
+}
+
+func hasAnyWarmNodeModules(checkout string) bool {
+	for _, rel := range discoverNodePackageDirs(checkout) {
+		if isDir(filepath.Join(pkgSubdirPath(checkout, rel), nodeModulesDirName)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isCacheEntryKey(name string) bool {
+	return strings.HasPrefix(name, "cargo-") || strings.HasPrefix(name, nodeCachePrefix)
+}
+
+func cacheEntryUpdatedAt(dir string, de os.DirEntry) time.Time {
+	if meta, err := readTargetCacheMeta(filepath.Join(dir, targetCacheMetaFile)); err == nil && !meta.UpdatedAt.IsZero() {
+		return meta.UpdatedAt
+	}
+	if info, err := de.Info(); err == nil {
+		return info.ModTime()
+	}
+	return time.Time{}
+}
+
+func effectiveWorktreeCacheBudget(samplePath string) int64 {
+	avail, err := availableDiskBytes(samplePath)
+	if err != nil {
+		return targetCacheDefaultBudget
+	}
+	capByDisk := avail / targetCacheDiskShareDivisor
+	var budget int64
+	if capByDisk > uint64(targetCacheDefaultBudget) {
+		budget = targetCacheDefaultBudget
+	} else {
+		budget = int64(capByDisk)
+	}
+	if budget < targetCacheMinBudget {
+		return targetCacheMinBudget
+	}
+	return budget
+}
+
+func dirAllocatedBytes(root string) int64 {
+	type inodeID struct {
+		dev, ino uint64
+	}
+	seen := make(map[inodeID]bool)
+	var total int64
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		if dev, ino, ok := fileDevIno(info); ok {
+			id := inodeID{dev: dev, ino: ino}
+			if seen[id] {
+				return nil
+			}
+			seen[id] = true
+		}
+		total += info.Size()
+		return nil
+	})
+	return total
+}
+
+func removeCacheEntryLocked(cacheRoot, key, entryDir string) bool {
+	lockPath := targetCacheLockPath(cacheRoot, key)
+	unlock, locked, err := tryAcquireTargetCacheLock(lockPath)
+	if err != nil || !locked {
+		return false
+	}
+	defer unlock()
+	if err := removeTreeForced(entryDir); err != nil {
+		return false
+	}
+	_ = os.Remove(lockPath)
+	return true
+}
+
+func hasAnyCacheEntries(cacheRoot string) bool {
+	entries, err := os.ReadDir(cacheRoot)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.IsDir() && isCacheEntryKey(e.Name()) {
+			return true
+		}
+	}
+	return false
+}
+
+func removeEmptyCacheRootIfIdle(cacheRoot string) {
+	entries, err := os.ReadDir(cacheRoot)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() && isCacheEntryKey(e.Name()) {
+			return
+		}
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			_ = removeTreeForced(filepath.Join(cacheRoot, e.Name()))
+		}
+	}
+	_ = os.Remove(cacheRoot)
+}
+
+func purgeEntireCacheRoot(cacheRoot string) {
+	cleanStaleTargetStages(cacheRoot)
+	entries, err := os.ReadDir(cacheRoot)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() && isCacheEntryKey(e.Name()) {
+			removeCacheEntryLocked(cacheRoot, e.Name(), filepath.Join(cacheRoot, e.Name()))
+		}
+	}
+	removeEmptyCacheRootIfIdle(cacheRoot)
+}

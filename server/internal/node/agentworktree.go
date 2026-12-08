@@ -291,6 +291,7 @@ func (n *Node) worktreeRemove(ctx context.Context, kind, path string, deleteBran
 		}
 	}
 	n.harvestWorktreeTargetCache(ctx, st.Path)
+	commonDir, _, _ := resolveWorktreeGitInfo(ctx, st.Path)
 	seeded := prepareSeededWorktreeRemoval(st.Path)
 	args := []string{"worktree", "remove"}
 	if force {
@@ -309,6 +310,7 @@ func (n *Node) worktreeRemove(ctx context.Context, kind, path string, deleteBran
 		}
 	}
 	res.Removed = true
+	n.pruneOrphanWorktreeCacheByCommon(ctx, commonDir)
 	if forget != nil {
 		forget()
 	}

@@ -103,6 +103,7 @@ func (n *Node) seedWorktreeNodeCaches(ctx context.Context, src, dest string) {
 			n.logf("worktree %s: lock node_modules %s: %v", destPkg, key, lerr)
 		}
 		if seeded {
+			n.recordWorktreeCacheRoot(cacheRoot)
 			pruneWarmCachesByPrefix(cacheRoot, nodeCachePrefix, maxWarmTargetCaches)
 		}
 	}
@@ -148,6 +149,7 @@ func (n *Node) harvestWorktreeNodeCaches(ctx context.Context, wtDir string) {
 			n.logf("worktree %s: harvest node_modules %s: %v", wtPkg, key, err)
 			continue
 		}
+		n.recordWorktreeCacheRoot(cacheRoot)
 		pruneWarmCachesByPrefix(cacheRoot, nodeCachePrefix, maxWarmTargetCaches)
 	}
 }
@@ -215,13 +217,13 @@ func nodeModulesCacheKey(wtRoot, rel string) string {
 	h := sha256.New()
 	_, _ = h.Write([]byte(rel + "\n"))
 	for _, lockName := range nodeLockfileNames {
-		if data, err := os.ReadFile(filepath.Join(pkgDir, lockName)); err == nil {
+		if data, err := readFileBounded(filepath.Join(pkgDir, lockName), maxCacheManifestBytes); err == nil {
 			_, _ = h.Write([]byte(lockName + "\n"))
 			_, _ = h.Write(data)
 			return nodeCachePrefix + hex.EncodeToString(h.Sum(nil)[:8])
 		}
 	}
-	if data, err := os.ReadFile(filepath.Join(pkgDir, "package.json")); err == nil {
+	if data, err := readFileBounded(filepath.Join(pkgDir, "package.json"), maxCacheManifestBytes); err == nil {
 		_, _ = h.Write(data)
 		return nodeCachePrefix + hex.EncodeToString(h.Sum(nil)[:8])
 	}
@@ -272,7 +274,7 @@ func seedNodeModulesFromLiveCheckout(ctx context.Context, srcPkg, destPkg, cache
 		return fmt.Errorf("cache root %s and package %s are on different devices", cacheRoot, destPkg)
 	}
 	cacheDir := filepath.Join(cacheRoot, key)
-	if err := buildExt4NodeCache(ctx, filepath.Join(srcPkg, nodeModulesDirName), cacheDir, false); err != nil {
+	if err := buildExt4NodeCache(ctx, filepath.Join(srcPkg, nodeModulesDirName), cacheDir, true); err != nil {
 		return err
 	}
 	meta, err := readTargetCacheMeta(filepath.Join(cacheDir, targetCacheMetaFile))

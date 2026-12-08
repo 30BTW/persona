@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
+
+const seededCacheMarkerFile = ".persona-worktree-cache"
 
 // ReclaimProblem checks conditions that Git's non-forced removal does not
 // fully cover. In particular, an ignored file can still be the user's work.
@@ -45,11 +48,8 @@ func ReclaimProblem(ctx context.Context, checkout, common string) string {
 	if err != nil {
 		return "inspection_failed"
 	}
-	if strings.HasPrefix(status, "!! ") {
-		return "worktree_ignored_files"
-	}
-	if status != "" {
-		return "worktree_dirty"
+	if problem := reclaimStatusProblem(checkout, status); problem != "" {
+		return problem
 	}
 	index, err := ReadGit(ctx, checkout, "ls-files", "-v", "-z")
 	if err != nil {
@@ -103,4 +103,64 @@ func VerifyUpstreamHead(ctx context.Context, common, head, listing string, fetch
 		}
 	}
 	return "worktree_unmerged"
+}
+
+func reclaimStatusProblem(checkout, status string) string {
+	recs := strings.Split(status, "\x00")
+	for i := 0; i < len(recs); i++ {
+		rec := recs[i]
+		if rec == "" {
+			continue
+		}
+		if len(rec) < 4 {
+			return "worktree_dirty"
+		}
+		x, y := rec[0], rec[1]
+		if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
+			return "worktree_dirty"
+		}
+		if !strings.HasPrefix(rec, "!! ") {
+			return "worktree_dirty"
+		}
+		if !isSeededCacheIgnoredPath(checkout, rec[3:]) {
+			return "worktree_ignored_files"
+		}
+	}
+	return ""
+}
+
+func isSeededCacheIgnoredPath(checkout, rawRel string) bool {
+	rel := strings.TrimSuffix(path.Clean(filepath.ToSlash(rawRel)), "/")
+	if rel == "" || rel == "." || rel == ".." {
+		return false
+	}
+	parts := strings.Split(rel, "/")
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." || seg == ".git" {
+			return false
+		}
+	}
+	var cacheRel string
+	switch {
+	case parts[0] == "target" || parts[0] == "node_modules":
+		cacheRel = parts[0]
+	case len(parts) >= 2 && parts[1] == "node_modules":
+		cacheRel = parts[0] + "/" + parts[1]
+	default:
+		return false
+	}
+	if st, err := os.Lstat(checkout); err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	cur := checkout
+	for _, seg := range strings.Split(cacheRel, "/") {
+		cur = filepath.Join(cur, seg)
+		st, err := os.Lstat(cur)
+		if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	marker := filepath.Join(cur, seededCacheMarkerFile)
+	st, err := os.Lstat(marker)
+	return err == nil && st.Mode().IsRegular() && st.Mode()&os.ModeSymlink == 0
 }

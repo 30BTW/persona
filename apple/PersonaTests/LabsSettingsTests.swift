@@ -9,10 +9,10 @@ import PersonaWire
 @MainActor
 struct LabsSettingsTests {
     private static let offState = #"""
-    {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"assistant","agents_highlights":false}
+    {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"assistant","agents_highlights":false,"worktree_build_cache":false}
     """#
     private static let onState = #"""
-    {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"assistant","agents_highlights":true}
+    {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"assistant","agents_highlights":true,"worktree_build_cache":true}
     """#
     private static let olderHubState = #"""
     {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"assistant"}
@@ -139,6 +139,56 @@ struct LabsSettingsTests {
         #expect(page.value(for: .agentsHighlights) == true)
     }
 
+    @Test func worktreeBuildCacheDefaultsOffAndWritesWithOptimisticLockAndConflictReload() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant", json: Self.offState)
+        hub.on("PUT", "/api/v1/assistant", json: Self.onState)
+
+        let seen = Seen()
+        let page = makeModel(hub, seen: seen)
+        await page.load()
+
+        #expect(page.isSupported(.worktreeBuildCache))
+        #expect(page.value(for: .worktreeBuildCache) == false)
+        seen.saved.removeAll()
+
+        await page.set(.worktreeBuildCache, to: true)
+        let puts = hub.sent("PUT", "/api/v1/assistant")
+        #expect(puts.count == 1)
+        let body = Self.jsonObject(puts[0].body)
+        #expect(body.count == 2)
+        #expect(body["worktree_build_cache"] as? Bool == true)
+        #expect(body["expected_worktree_build_cache"] as? Bool == false)
+        #expect(page.value(for: .worktreeBuildCache) == true)
+        #expect(seen.saved.count == 1 && seen.saved[0].worktreeBuildCache == true)
+
+        hub.on("GET", "/api/v1/assistant", json: Self.olderHubState)
+        let oldPage = makeModel(hub)
+        await oldPage.load()
+        #expect(!oldPage.isSupported(.worktreeBuildCache))
+
+        let conflictHub = FakeHub()
+        var conflictReads = 0
+        conflictHub.on("GET", "/api/v1/assistant") { _ in
+            conflictReads += 1
+            return Data((conflictReads == 1 ? Self.offState : Self.onState).utf8)
+        }
+        conflictHub.on("PUT", "/api/v1/assistant") { _ in
+            throw APIError(status: 409, message: "worktree_build_cache was updated elsewhere",
+                           fields: ["code": "configuration_conflict"])
+        }
+        let conflictSeen = Seen()
+        let conflictPage = makeModel(conflictHub, seen: conflictSeen)
+        await conflictPage.load()
+        conflictSeen.saved.removeAll()
+
+        await conflictPage.set(.worktreeBuildCache, to: true)
+        #expect(conflictPage.conflictMessage != nil && !(conflictPage.conflictMessage?.isEmpty ?? true))
+        #expect(conflictReads == 2)
+        #expect(conflictPage.value(for: .worktreeBuildCache) == true)
+        #expect(conflictSeen.saved.last?.worktreeBuildCache == true)
+    }
+
     @Test func settingsV2IsAnOptionalBooleanAndEncodesSparseWrites() throws {
         for enabled in [true, false] {
             let state = try JSONDecoder().decode(APIClient.AssistantState.self, from: Data(Self.settingsV2State(enabled).utf8))
@@ -234,7 +284,7 @@ struct LabsSettingsTests {
     }
 
     @Test func labsCatalogPlacementAndExperimentAreas() throws {
-        #expect(LabExperiment.experiments(in: .agents) == [.agentsHighlights])
+        #expect(LabExperiment.experiments(in: .agents) == [.agentsHighlights, .worktreeBuildCache])
         #expect(LabExperiment.experiments(in: .settings) == [.settingsV2])
 
         let entry = try #require(SettingsCatalog.entries.first { $0.id == "labs" })

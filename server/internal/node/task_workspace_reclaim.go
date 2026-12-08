@@ -190,6 +190,9 @@ func (e *workspaceExecutor) removeReclaimCheckout(ctx context.Context, r *taskwo
 		}
 	}
 	r.Removed = true
+	if e.n != nil {
+		e.n.pruneOrphanWorktreeCacheByCommon(ctx, r.CommonDir)
+	}
 	return measure(), true
 }
 

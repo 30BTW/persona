@@ -4,6 +4,7 @@ import SwiftUI
 /// Each experiment follows its own `GET/PUT /api/v1/assistant` contract.
 enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     case agentsHighlights
+    case worktreeBuildCache
     case settingsV2
 
     enum Area: String, CaseIterable, Identifiable, Hashable {
@@ -24,7 +25,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
 
     var area: Area {
         switch self {
-        case .agentsHighlights: .agents
+        case .agentsHighlights, .worktreeBuildCache: .agents
         case .settingsV2: .settings
         }
     }
@@ -32,6 +33,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .agentsHighlights: String(localized: "Agents Highlights tab [Settings Labs]")
+        case .worktreeBuildCache: String(localized: "Warm worktree build cache [Settings Labs]")
         case .settingsV2: String(localized: "New Settings layout [Settings Labs]")
         }
     }
@@ -40,6 +42,8 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .agentsHighlights:
             String(localized: "Off by default. Adds a Highlights tab to the Agents list ranked by what needs you, your recent opens and replies, pins, and active work. [Settings Labs]")
+        case .worktreeBuildCache:
+            String(localized: "Off by default. Shares copy-on-write checkouts and warm Cargo target/ and Node node_modules/ caches across new Git worktrees without altering your source tree. [Settings Labs]")
         case .settingsV2:
             String(localized: "The new Settings layout is on by default. [Settings Labs]")
         }
@@ -48,6 +52,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     var symbol: String {
         switch self {
         case .agentsHighlights: Theme.Icon.highlights
+        case .worktreeBuildCache: "externaldrive.badge.checkmark"
         case .settingsV2: Theme.Icon.settings
         }
     }
@@ -60,6 +65,8 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .agentsHighlights:
             String(localized: "Takes effect immediately. Turning this on adds the Highlights tab without switching you away from your current view. [Settings Labs]")
+        case .worktreeBuildCache:
+            String(localized: "Applies immediately to your connected computers. New worktrees start reusing warm caches right away. [Settings Labs]")
         case .settingsV2:
             String(localized: "Changes take effect immediately. [Settings Labs]")
         }
@@ -69,6 +76,8 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .agentsHighlights:
             String(localized: "Turn this off anytime to hide the Highlights tab and return to your previous view. Your sessions and history are kept. [Settings Labs]")
+        case .worktreeBuildCache:
+            String(localized: "Turn this off anytime to clear stored worktree caches and return new checkouts to standalone builds. Existing checkouts keep working and clean up safely. [Settings Labs]")
         case .settingsV2:
             String(localized: "Turn it off to return to standard Settings. [Settings Labs]")
         }
@@ -81,6 +90,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     var accessibilityID: String {
         switch self {
         case .agentsHighlights: "settings.labs.agentsHighlights"
+        case .worktreeBuildCache: "settings.labs.worktreeBuildCache"
         case .settingsV2: "settings.labs.settingsV2"
         }
     }
@@ -89,17 +99,21 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     func read(from state: APIClient.AssistantState) -> Bool? {
         switch self {
         case .agentsHighlights: state.agentsHighlights
+        case .worktreeBuildCache: state.worktreeBuildCache
         case .settingsV2: state.settingsV2
         }
     }
 
-    /// Builds a sparse `PUT /api/v1/assistant` body. Only Agents Highlights accepts an expected value.
+    /// Builds a sparse `PUT /api/v1/assistant` body. Experiments using compare-and-swap send an expected value.
     func writeBody(value: Bool, expected: Bool) -> APIClient.AssistantConfigBody {
         var body = APIClient.AssistantConfigBody()
         switch self {
         case .agentsHighlights:
             body.agentsHighlights = value
             body.expectedAgentsHighlights = expected
+        case .worktreeBuildCache:
+            body.worktreeBuildCache = value
+            body.expectedWorktreeBuildCache = expected
         case .settingsV2:
             body.settingsV2 = value
         }
@@ -109,6 +123,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     func apply(_ value: Bool, to state: inout APIClient.AssistantState) {
         switch self {
         case .agentsHighlights: state.agentsHighlights = value
+        case .worktreeBuildCache: state.worktreeBuildCache = value
         case .settingsV2: state.settingsV2 = value
         }
     }
