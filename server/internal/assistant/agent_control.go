@@ -1266,11 +1266,13 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		return "Nobody receives this: your work is not a task Persona supervises. Ask the user what you need the usual way.", errNoSupervisor
 	}
 
+	var rejectionKey string
 	if a.ReportID != "" {
 		if len(a.ReportID) != 36 || strings.ContainsAny(a.ReportID, "/\\") || a.ReportedAt.IsZero() {
 			return "", errors.New("invalid report receipt identity")
 		}
 		receiptKey := "assistant.worker_report." + t.ID + "." + machine + "." + session + "." + a.ReportID
+		rejectionKey = receiptKey + ".rejection"
 		unlock := lockReportReceipt(receiptKey)
 		defer unlock()
 		if st := s.store(); st != nil {
@@ -1373,6 +1375,21 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	}
 	if err := s.recordTaskRuntimeReport(ctx, t, machine, session, a.Kind, phase, a.Wait, a.PR, block, now); err != nil {
 		if a.PR != "" {
+			if st := s.store(); rejectionKey != "" && st != nil {
+				// Claim the notice under the receipt lock before raising it. The report itself can still succeed
+				// on retry if the delivery association or another prerequisite has changed.
+				var notified bool
+				found, readErr := st.Setting(ctx, rejectionKey, &notified)
+				if readErr != nil {
+					return "", errors.Join(err, readErr)
+				}
+				if found && notified {
+					return "", err
+				}
+				if writeErr := st.PutSetting(ctx, rejectionKey, true); writeErr != nil {
+					return "", errors.Join(err, writeErr)
+				}
+			}
 			detail, associationPR := err.Error(), ""
 			if errors.Is(err, errRuntimeDeliveryAssociation) {
 				repair, _ := json.Marshal(map[string]any{"id": t.ID, "role": "delivery", "urls": []string{a.PR}})

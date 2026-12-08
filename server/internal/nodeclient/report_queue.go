@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,7 +18,7 @@ import (
 // ReportQueuePath is the node-local transport spool, not authoritative task state.
 func ReportQueuePath() string { return filepath.Join(identity.HomeDir(), "report-outbox") }
 
-// DurableReportCall keeps a worker report until the node has acknowledged delivery. Other tools never enter this spool.
+// DurableReportCall keeps a worker report until delivery is acknowledged or permanently refused.
 // Only stable pane/thread bindings can be replayed: raw claimed session IDs are not credentials.
 func DurableReportCall(ctx context.Context, req any, send Dialer) ([]byte, error) {
 	raw, err := json.Marshal(req)
@@ -69,9 +70,10 @@ func DurableReportCall(ctx context.Context, req any, send Dialer) ([]byte, error
 		_ = os.Remove(path)
 		return line, err
 	}
-	// Keep refused records too: return the refusal to the caller, and leave recovery evidence for the next scoped retry.
-	var res proto.ToolResult
-	if err == nil && json.Unmarshal(line, &res) == nil && res.IsError && res.ErrorKind != proto.ToolErrorUnavailable {
+	if reportPermanentlyRefused(line, err) {
+		if err := deadLetterReport(path); err != nil {
+			log.Printf("worker report %s: could not move to dead-letter: %v", id, err)
+		}
 		return line, nil
 	}
 	queued, _ := json.Marshal(proto.TextResult("Report saved in the local delivery queue; it has not reached the supervisor yet. The node will retry after reconnecting.", false))
@@ -83,7 +85,28 @@ func reportAcknowledged(line []byte, err error) bool {
 	return err == nil && json.Unmarshal(line, &res) == nil && !res.IsError && len(res.Content) > 0
 }
 
-// ReplayReports retries persisted reports without an expiry or retry-count cutoff. Callers provide scoped delivery.
+func reportPermanentlyRefused(line []byte, err error) bool {
+	var res proto.ToolResult
+	return err == nil && json.Unmarshal(line, &res) == nil && res.IsError &&
+		res.ErrorKind != proto.ToolErrorUnavailable && res.ErrorKind != proto.ToolErrorRateLimited
+}
+
+func deadLetterReport(path string) error {
+	dir := filepath.Join(filepath.Dir(path), "dead-letter")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	if err := os.Rename(path, filepath.Join(dir, filepath.Base(path))); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil // a concurrent call already settled the record
+		}
+		return err
+	}
+	log.Printf("worker report %s: permanently refused, moved to dead-letter", filepath.Base(path))
+	return nil
+}
+
+// ReplayReports retries unsettled reports. Callers provide scoped delivery.
 func ReplayReports(ctx context.Context, send Dialer) error {
 	entries, err := os.ReadDir(ReportQueuePath())
 	if errors.Is(err, os.ErrNotExist) {
@@ -104,6 +127,9 @@ func ReplayReports(ctx context.Context, send Dialer) error {
 		}
 		path := filepath.Join(ReportQueuePath(), entry.Name())
 		raw, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // a concurrent call already settled the record
+		}
 		if err != nil {
 			return err
 		}
@@ -135,6 +161,10 @@ func ReplayReports(ctx context.Context, send Dialer) error {
 		line, err := send(ctx, report.req)
 		if reportAcknowledged(line, err) {
 			if err := os.Remove(report.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		} else if reportPermanentlyRefused(line, err) {
+			if err := deadLetterReport(report.path); err != nil {
 				return err
 			}
 		}

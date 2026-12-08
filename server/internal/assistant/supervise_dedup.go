@@ -217,6 +217,20 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 		return nil, signals, nil, errors.New("load supervision outbox")
 	}
 	pending := maps.Clone(r.st.SupervisePending)
+	queued := make(map[[3]string]bool)
+	for _, messages := range r.st.Queue {
+		for _, msg := range messages {
+			if msg.Tool != superviseTool || msg.Withdrawn {
+				continue
+			}
+			batch, _ := decodeDigestSignals(msg.Signals)
+			for _, g := range batch {
+				if g.Key != "" {
+					queued[[3]string{g.To, g.id(), g.Key}] = true
+				}
+			}
+		}
+	}
 	r.mu.Unlock()
 	var resumingIDs [][2]string
 	resuming := delivery == leaderResumeDelivery
@@ -224,6 +238,9 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 		if hasTodoDelivery(signals[i]) {
 			out, kept = append(out, entry), append(kept, signals[i])
 			continue
+		}
+		if g := signals[i]; queued[[3]string{g.To, g.id(), g.Key}] {
+			continue // durable relay admission already owns this signal
 		}
 		if owned, err := s.outboxOwnsReviewWake(ctx, signals[i]); err != nil {
 			return nil, signals, nil, err
