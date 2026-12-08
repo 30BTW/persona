@@ -309,7 +309,7 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
     const speaker = role === "assistant" ? panel.speaker?.trim() || undefined : undefined;
     void Promise.all([
       import("../../lib/selection-snapshot"),
-      import("../../lib/share-image"),
+      import("./share-image"),
     ]).then(([{ captureSelectionSnapshot }, { openShareSelection }]) => {
       if (!activeRange.startContainer.isConnected || !activeRange.endContainer.isConnected) return;
       const snapshot = captureSelectionSnapshot(activeRange, { boundary: body });

@@ -12,14 +12,14 @@ import {
   type PinJumpTarget,
 } from "../../lib/message-pins";
 import { closePanel, getPanel, getPanelHistory, openPanel, SidePanelBackContext } from "../../lib/panel";
-import type { openShareSelection } from "../../lib/share-image";
 import { SidePanel } from "../SidePanel";
 import PinnedMessagePanel, { type MessagePanel } from "./PinnedMessagePanel";
+import type { openShareSelection } from "./share-image";
 
 const toastSpy = vi.hoisted(() => vi.fn());
 const openShareSelectionMock = vi.hoisted(() => vi.fn<typeof openShareSelection>(async () => {}));
 vi.mock("../../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../../ui/atoms")>()), toast: toastSpy }));
-vi.mock("../../lib/share-image", async (orig) => ({ ...(await orig<typeof import("../../lib/share-image")>()), openShareSelection: openShareSelectionMock }));
+vi.mock("./share-image", async (orig) => ({ ...(await orig<typeof import("./share-image")>()), openShareSelection: openShareSelectionMock }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

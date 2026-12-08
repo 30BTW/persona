@@ -5,20 +5,20 @@
 // the composer back with its draft. A question a picked reply brings has a lighter tick. What would send more than
 // FORWARD_MOST is refused with a toast from the bar. A chunk of its own: the message menu's Select messages (startPick)
 // and Forward to's Select messages… hand these to the chat (picking-parts.ts) as it starts picking, so nothing of it is on
-// the first screen. Export image's dialog loads lazily on first press via lib/share-image.ts (openShareImage).
+// the first screen. Export image's dialog loads lazily on first press via views/chat/share-image.ts (openShareImage).
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { forwardSummary, openForward, type ForwardChat, type ForwardPick } from "../../lib/forward";
 import { forwardDraftOf } from "../../lib/forward-draft";
 import { FORWARD_MOST, messagePick, questionsOf, type MessagePick } from "../../lib/message-pick";
 import { copiedText, exportMessages, inChatOrder, pickQuestions } from "../../lib/pick-export";
-import { openShareImage } from "../../lib/share-image";
 import { errorText } from "../../lib/api";
 import { Button, copyText, cx, toast } from "../../ui/atoms";
 import { CheckMark } from "../../ui/CheckMark";
 import { Icon, type IconName } from "../../ui/icons";
 import { NARROW, useMedia } from "../../ui/media-query";
 import { pickParts } from "./picking-parts";
+import { openShareImage } from "./share-image";
 
 export { inChatOrder };
 

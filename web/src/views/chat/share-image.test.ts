@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ForwardChat } from "./forward";
-import { openShareImage, openShareSelection, type ShareImageSource } from "./share-image";
-import type { Item } from "./types";
+import type { ForwardChat } from "../../lib/forward";
+import type { ShareImageSource } from "../../lib/share-image";
+import type { Item } from "../../lib/types";
+import { openShareImage, openShareSelection } from "./share-image";
 
 const mountShareImageMock = vi.hoisted(() => vi.fn());
 
-vi.mock("../views/chat/ExportImage", () => ({
+vi.mock("./ExportImage", () => ({
   mountShareImage: (source: ShareImageSource) => mountShareImageMock(source),
 }));
 

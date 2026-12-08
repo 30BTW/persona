@@ -1848,9 +1848,13 @@ block's Copy and a diagram's tools left out); pictures laid out as a reply's (`R
 several. Pages break between messages and cut one taller than a page, at most 16,000 px and 64 MB to decode each
 (`pagePlan`, `pageHeight`, as iOS `ExportPages`). The dialog is a chunk of its own, loaded on the first press of Export
 image, and the library that draws the page into a PNG, `html-to-image` (MIT), is imported only by it, so it loads only
-when Export image is pressed and is never on the first screen. Every web picture in it comes through the hub's
-remote-image route (`remoteImageURL`, `GET /api/v1/remote-image`); a hub without the route gets a tile naming the
-site, and a picture inside a line of text keeps the tap-to-load gate: nothing is read from another site.
+when Export image is pressed and is never on the first screen. Every entry opens the dialog through
+`web/src/views/chat/share-image.ts` (`openShareImage`, `openShareMessage`, `openShareSelection`, #26208); the sources it
+draws are typed in `web/src/lib/share-image.ts`, which may not load the view itself
+(`web/src/core/no-panel-imports.lint.test.ts`).
+Every web picture in it comes through the hub's remote-image route (`remoteImageURL`, `GET /api/v1/remote-image`); a
+hub without the route gets a tile naming the site, and a picture inside a line of text keeps the tap-to-load gate:
+nothing is read from another site.
 
 `src/lib/forward.test.ts` writes and reads every case of `spec/fixtures/forward` byte for byte, and
 `src/lib/forward-several.test.ts` those of `several.json` (the budget, the blocks and note, the cards they make);

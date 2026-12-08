@@ -1,7 +1,8 @@
 // Share as image (#9469, #26108; iOS ChatExportSheet / ChatExportRenderer): renders picked messages into crisp 2×/3×
 // PNGs with optional card framing, 390px compact or 640px wide width, follow/light/dark theme, and a restrained Persona
 // brand footer (app icon + Persona + github.com/nwverse/persona). Decoupled from Picking/MessagePick via ShareImageSource
-// (lib/share-image.ts) and loaded lazily on first user intent with html-to-image (FIRST_SCREEN_BUDGET).
+// (lib/share-image.ts) and loaded lazily on first user intent with html-to-image through views/chat/share-image.ts
+// (FIRST_SCREEN_BUDGET).
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -18,7 +19,7 @@ import { getSession } from "../../lib/store";
 import { SCHEME_ATTR } from "../../lib/terminal-scheme-attr";
 import { SessionMark } from "../../ui/AgentMark";
 import { CardConversation, CardExportMode, CardItem } from "../../ui/AssistantCard";
-import { Button, Dialog, Spinner, Switch, toast } from "../../ui/atoms";
+import { Button, cx, Dialog, Spinner, Switch, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { ReplyPicturesExport } from "../../ui/ReplyImages";
@@ -40,6 +41,8 @@ const REPO_URL_TEXT = "github.com/nwverse/persona";
 const GAP = 16;
 const FOOT_GAP = 18;
 const EXIT_UNMOUNT_MS = 400;
+/** The chat's user bubble (SegmentView, 12 px corners), shared by a picked message and a selected excerpt. */
+const USER_BUBBLE = "max-w-full rounded-[12px] bg-user-bubble px-4 py-2.5 whitespace-pre-wrap text-ink [overflow-wrap:anywhere]";
 const EMPTY_PICKS: readonly ForwardPick[] = [];
 
 interface Page {
@@ -444,7 +447,7 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
 
 export default ExportImage;
 
-// ── Singleton lazy mount host (used by lib/share-image.ts openShareImage) ──
+// ── Singleton lazy mount host (used by views/chat/share-image.ts openShareImage) ──
 
 interface MountedHost {
   host: HTMLDivElement;
@@ -610,7 +613,7 @@ function ExportSelectionView({
     return (
       <div data-export-block data-export-selection="user" className="ml-auto flex flex-col items-end gap-1.5" style={{ maxWidth: "82%" }}>
         <div
-          className="prose-j share-selection-body max-w-full rounded-[12px] bg-user-bubble px-4 py-2.5 text-[length:var(--chat-body)]! leading-[1.6]! whitespace-pre-wrap text-ink [overflow-wrap:anywhere]"
+          className={cx("prose-j share-selection-body", USER_BUBBLE, "text-[length:var(--chat-body)]! leading-[1.6]!")}
           dangerouslySetInnerHTML={{ __html: html }}
         />
       </div>
@@ -643,7 +646,7 @@ function ExportMessageView({ message: m, chat }: { message: ExportMessage; chat:
             ))}
           </div>
         )}
-        {m.text && <div className="max-w-full rounded-[12px] bg-user-bubble px-4 py-2.5 text-[length:var(--chat-body)] leading-[1.6] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{m.text}</div>}
+        {m.text && <div className={cx(USER_BUBBLE, "text-[length:var(--chat-body)] leading-[1.6]")}>{m.text}</div>}
       </div>
     );
   }
@@ -683,7 +686,7 @@ function ExportFoot({ name, dark, page }: { name: string; dark: boolean; page?: 
           alt=""
           width={20}
           height={20}
-          className="size-5 shrink-0 rounded-[5px] object-cover"
+          className="size-5 shrink-0 rounded-chip object-cover"
           data-export-brand-icon={dark ? "dark" : "light"}
         />
         <span className="truncate font-semibold text-ink-2">Persona</span>

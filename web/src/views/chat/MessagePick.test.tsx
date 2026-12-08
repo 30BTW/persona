@@ -18,7 +18,7 @@ import { pickParts } from "./picking-parts";
 const toast = vi.hoisted(() => vi.fn());
 const openShareImageMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof import("../../ui/atoms")>()), toast }));
-vi.mock("../../lib/share-image", () => ({ openShareImage: (...args: unknown[]) => openShareImageMock(...args) }));
+vi.mock("./share-image", () => ({ openShareImage: (...args: unknown[]) => openShareImageMock(...args) }));
 vi.hoisted(() => {
   window.matchMedia = ((query: string) => ({
     matches: false,
