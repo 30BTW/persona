@@ -68,7 +68,12 @@ jobs:
   publish:
     needs: [authorize, smoke]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 120 min: the multi-arch QEMU build plus the GHA cache export tail can
+    # exceed 60 min on a slow cache path even after the image is already pushed.
+    # beta.7 tag run 48109360195 (2026-12-09) pushed the amd64+arm64 index at
+    # 17:26:49Z but was cancelled at the 60-min boundary while one cache layer
+    # took 977 s, so the Create GitHub Release step never ran (issue #26479).
+    timeout-minutes: 120
     outputs:
       release_pr: ${{ steps.create-release.outputs.release_pr }}
       release_pr_number: ${{ steps.create-release.outputs.release_pr_number }}
