@@ -181,6 +181,7 @@ go server/internal/assistant/lifecycle core
 go server/internal/assistant/linkroles core
 go server/internal/assistant/localimage core
 go server/internal/assistant/logicalrow core
+go server/internal/assistant/managedworkspace core
 go server/internal/assistant/mcpdedup core
 go server/internal/assistant/memoryapp core
 go server/internal/assistant/memrecall core
