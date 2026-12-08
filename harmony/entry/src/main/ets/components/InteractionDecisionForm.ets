@@ -6,6 +6,7 @@ import type { ApprovalStepperAnswers, ApprovalStepperChoice, ApprovalStepperQues
 import { BeautifulApprovalCard } from './BeautifulUI';
 import { Disclosure } from './Disclosure';
 import { CardDetailsFormat, CardDetailsSheet } from './CardDetailsSheet';
+import { HeldMessageCard } from './HeldMessageCard';
 import { QuestionContextCard } from './QuestionContextCard';
 import { LengthMetrics } from '@kit.ArkUI';
 import { i18n } from '@kit.LocalizationKit';
@@ -50,6 +51,15 @@ import {
   shouldShowApprovalGatedReferences
 } from '../core/ApprovalExplanation';
 import { describeAnsweredBy, describeAnsweredVia, extractCardProvenance } from '../core/SupervisionFleet';
+import {
+  heldBodyText,
+  heldDisplaySender,
+  type HeldMessageData,
+  heldResolutionOption,
+  heldResolutionSummaryKey,
+  heldWhy,
+  parseHeldMessage
+} from '../core/HeldMessage';
 import type { SessionReviewCardInput, SessionReviewCardView } from '../core/CrossModelReview';
 import { projectSessionReviewCard, splitSessionReviewOptions } from '../core/CrossModelReview';
 import type { AgentCardActions } from '../core/CardActions';
@@ -167,6 +177,8 @@ export struct InteractionDecisionForm {
     this.skipReasonOpen = false;
     this.denyExplaining = false;
     this.detailsOpen = false;
+    this.detailsSenderText = '';
+    this.detailsHideOriginal = false;
     this.detailsReferences = '';
   }
 
@@ -213,10 +225,13 @@ export struct InteractionDecisionForm {
     explainText: string = '',
     rawLabel: string = '',
     rawText: string = '',
-    referencesText: string = ''
+    referencesText: string = '',
+    senderText: string = '',
+    hideOriginal: boolean = false
   ): void {
     this.detailsTitle = title || tr('disclosure_details');
     this.detailsSubtitle = this.request.kind === 'permission' ? interactionPermissionTool(this.request) : '';
+    this.detailsSenderText = senderText;
     this.detailsBody = body;
     this.detailsFormat = format;
     this.detailsOutward = outward;
@@ -224,14 +239,41 @@ export struct InteractionDecisionForm {
     this.detailsExplainText = explainText;
     this.detailsReferences = referencesText;
     this.detailsRawLabel = rawLabel;
-    this.detailsRawText = rawText || this.originalPayloadText();
+    this.detailsHideOriginal = hideOriginal;
+    this.detailsRawText = hideOriginal ? '' : (rawText || this.originalPayloadText());
     this.detailsOpen = true;
+  }
+
+  private heldMessageData(): HeldMessageData | undefined {
+    if (this.request.kind !== 'screen') return undefined;
+    return parseHeldMessage(this.request.raw, this.request.prompt);
+  }
+
+  private openHeldDetails(held: HeldMessageData): void {
+    if (!this.admission()) return;
+    const title = held.from ? tr('held_title').replace('{from}', held.from) : tr('held_title_unknown');
+    const why = heldWhy(held.cause, held.from);
+    const whyText = !why.key ? '' : (why.from ? tr(why.key).replace('{from}', why.from) : tr(why.key));
+    this.openCardDetails(
+      title,
+      heldBodyText(held) || tr('held_no_body'),
+      'text',
+      false,
+      whyText ? tr('held_why_label') : '',
+      whyText,
+      '',
+      '',
+      '',
+      held.from ? heldDisplaySender(held) : '',
+      true
+    );
   }
 
   @Builder cardDetailsSheetBuilder() {
     CardDetailsSheet({
       title: this.detailsTitle || tr('disclosure_details'),
       subtitle: this.detailsSubtitle,
+      senderText: this.detailsSenderText,
       bodyText: this.detailsBody,
       bodyFormat: this.detailsFormat,
       outwardWrite: this.detailsOutward,
@@ -240,6 +282,7 @@ export struct InteractionDecisionForm {
       referencesText: this.detailsReferences,
       rawLabel: this.detailsRawLabel,
       rawText: this.detailsRawText,
+      hideOriginal: this.detailsHideOriginal,
       requestKey: this.request.id + ':' + this.request.raw,
       onLink: (address: string) => this.openDeliverableLink(address),
       onClose: () => { this.detailsOpen = false; }
@@ -431,6 +474,7 @@ export struct InteractionDecisionForm {
   @Local private detailsOpen: boolean = false;
   @Local private detailsTitle: string = '';
   @Local private detailsSubtitle: string = '';
+  @Local private detailsSenderText: string = '';
   @Local private detailsBody: string = '';
   @Local private detailsFormat: CardDetailsFormat = 'text';
   @Local private detailsOutward: boolean = false;
@@ -438,6 +482,7 @@ export struct InteractionDecisionForm {
   @Local private detailsExplainText: string = '';
   @Local private detailsRawLabel: string = '';
   @Local private detailsRawText: string = '';
+  @Local private detailsHideOriginal: boolean = false;
   @Local private detailsReferences: string = '';
   private explainMounted: boolean = false;
   private aiExplanationSeq: number = 0;
@@ -456,7 +501,7 @@ export struct InteractionDecisionForm {
     else nativeEnvironment.leaveTextInput();
   }
 
-  aboutToDisappear(): void { this.fullPlan=false; this.setWaveTextInputFocus(false); this.explainMounted = false; this.aiExplanationSeq++; if (interactionScreenSecret(this.request)) this.screenText = ''; if (this.draft && this.draft.id === this.request.id && this.draft.raw === this.request.raw) this.draft.save(this.textValues, this.questionPicks, this.draftSession); }
+  aboutToDisappear(): void { this.fullPlan=false; this.setWaveTextInputFocus(false); this.explainMounted = false; this.aiExplanationSeq++; this.clearSecrets(); if (interactionScreenSecret(this.request)) this.screenText = ''; if (this.draft && this.draft.id === this.request.id && this.draft.raw === this.request.raw) this.draft.save(this.textValues, this.questionPicks, this.draftSession); }
   @Monitor('request', 'request.id', 'request.raw', 'request.machine', 'request.session') requestChanged(): void { this.resetForm(); }
   @Monitor('model', 'model.connected', 'model.language') approvalModelChanged(): void { void this.refreshApprovalExplanation(); }
   @Monitor('request.revision') revisionChanged(): void {
@@ -467,7 +512,7 @@ export struct InteractionDecisionForm {
   }
 
   private resetForm(): void {
-    this.cardFolded = false; this.questionPage=0; this.reviewingQuestions=false; this.otherQuestion=''; this.detailsOpen=false; this.detailsReferences='';
+    this.cardFolded = false; this.questionPage=0; this.reviewingQuestions=false; this.otherQuestion=''; this.detailsOpen=false; this.detailsSenderText=''; this.detailsHideOriginal=false; this.detailsReferences='';
     this.denyExplaining = false;
     this.fullPlan = false;
     this.selected = '';
@@ -932,7 +977,7 @@ export struct InteractionDecisionForm {
           } else if (['secret_handoff_elsewhere', 'secret_run_env_elsewhere', 'outbound_card_only'].includes(err.code)) {
             this.model.error = err.code;
           } else if (!this.model.error) {
-            this.model.error = 'failed';
+            this.model.error = (err.code && tr(err.code) !== err.code) ? err.code : 'failed';
           }
         } else if (!this.model.error) {
           this.model.error = 'failed';
@@ -955,7 +1000,7 @@ export struct InteractionDecisionForm {
   private submit(option: string): void {
     if (!this.canRespond()) return;
     if (option === 'dismiss') {
-      if ((!this.taskQueue && !this.agentCard) || interactionToolName(this.request) === 'ask_user') return;
+      if ((!this.taskQueue && !this.agentCard && !this.heldMessageData()) || interactionToolName(this.request) === 'ask_user') return;
     } else if (this.request.kind === 'question' && option === 'cancel') {
       if (!interactionScreenCanCancel(this.request)) return;
     } else if (this.request.kind === 'elicitation' && (option === 'decline' || option === 'cancel')) {
@@ -984,7 +1029,7 @@ export struct InteractionDecisionForm {
           if (err instanceof HttpFailure) {
             const senderErr = outboundSenderErrorKey(err.status, err.code, err.rawBody, err.message);
             if (senderErr) this.model.error = senderErr;
-            else if (err.code) this.model.error = err.code;
+            else if (err.code && tr(err.code) !== err.code) this.model.error = err.code;
             else if (!this.model.error) this.model.error = 'failed';
           } else if (!this.model.error) {
             this.model.error = 'failed';
@@ -1027,8 +1072,10 @@ export struct InteractionDecisionForm {
         if (msg) rows.push(msg);
       }
     } else if (this.request.kind === 'screen') {
+      const heldKey = heldResolutionSummaryKey(this.heldMessageData(), Wire.text(result, 'option'));
       const choice = Wire.text(result, 'option_label');
-      if (choice) rows.push(choice);
+      if (heldKey) rows.push(choice || tr(heldKey));
+      else if (choice) rows.push(choice);
       const options = Wire.strings(result, 'options_labels');
       if (options.length) rows.push(options.join(', '));
       const keys = Wire.strings(result, 'keys');
@@ -1230,15 +1277,25 @@ export struct InteractionDecisionForm {
 
   @Builder permissionField(field: DecisionField) {
     Column({ space: Tokens.gap }) {
-      Text(field.title).fontSize(Tokens.body).minFontScale(Tokens.typeMinScale('bodyReading')).fontWeight(FontWeight.Medium).width('100%')
+      Row({ space: Tokens.gap }) {
+        Text(field.title).fontSize(Tokens.body).minFontScale(Tokens.typeMinScale('bodyReading')).maxFontScale(Tokens.typeMaxScale('bodyReading')).fontWeight(FontWeight.Medium).layoutWeight(1)
+        if (field.required) Text(tr('required'))
+          .fontSize(Tokens.typeSize('secondary', this.headerEnvironment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary)
+      }.width('100%')
       TextInput({ text: this.textValues[field.key] || '', placeholder: interactionPermissionFieldPlaceholder(this.request, field.key) })
         .type(field.kind === 'secret' ? InputType.Password : InputType.Normal).showPasswordIcon(false)
+        .enterKeyType(EnterKeyType.Done)
         .width('100%').constraintSize({ minHeight: Tokens.touch }).fontColor(Colors.ink).placeholderColor(Colors.secondary).caretColor(Colors.action)
         .fontSize(Tokens.typeSize('bodyReading', this.headerEnvironment.isCompactSlab))
         .minFontScale(Tokens.typeMinScale('bodyReading'))
         .maxFontScale(Tokens.typeMaxScale('bodyReading'))
         .placeholderFont({ size: Tokens.cappedFontVp('bodyUi', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab) })
-        .enabled(this.canRespond()).onChange((value: string) => this.setText(field.key, value)).id('interaction.field.' + field.key)
+        .enabled(this.canRespond()).onSubmit(() => {
+          try { this.getUIContext().getFocusController().clearFocus(); } catch (_) {}
+        }).onChange((value: string) => this.setText(field.key, value)).id('interaction.field.' + field.key)
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -1898,7 +1955,38 @@ export struct InteractionDecisionForm {
         }
       }
     } else if (this.request.kind === 'screen') {
-      if (this.isRawScreen()) {
+      if (this.heldMessageData()) {
+        HeldMessageCard({
+          held: this.heldMessageData()!,
+          canRespond: this.canRespond(),
+          busy: this.busy,
+          readOnly: this.readOnly,
+          resolved: this.request.status === 'resolved',
+          canHandBack: !this.supervisorHeld && interactionCanHandBack(this.request),
+          errorText: this.taskQueue ? this.taskQueue.error : this.model.error,
+          onDeliver: () => {
+            const option = heldResolutionOption(this.heldMessageData(), 'deliver');
+            if (option) {
+              this.submitFromCard(option);
+            }
+          },
+          onDeny: () => {
+            const option = heldResolutionOption(this.heldMessageData(), 'deny');
+            if (option) {
+              this.submitFromCard(option);
+            }
+          },
+          onHandBack: () => {
+            this.submit('dismiss');
+          },
+          onOpenDetails: () => {
+            const held = this.heldMessageData();
+            if (held) {
+              this.openHeldDetails(held);
+            }
+          }
+        })
+      } else if (this.isRawScreen()) {
         this.rawScreenContent()
       } else {
         ForEach(interactionScreenOptions(this.request), (choice: InteractionChoice) => this.screenChoice(choice), (choice: InteractionChoice) => choice.key)
@@ -1972,7 +2060,9 @@ export struct InteractionDecisionForm {
           .backgroundColor(this.headerEnvironment.dark ? Colors.hairlineGlass : Colors.subtle)
           .borderRadius(Tokens.radiusCard - 2)
           .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.headerEnvironment.dark), radius: Tokens.radiusCard - 2 })
-      } else if (this.headerPrompt() && !(this.isSessionReviewCard() && !this.readOnly && this.request.status !== 'resolved')) {
+      } else if (this.headerPrompt() &&
+        !(this.isSessionReviewCard() && !this.readOnly && this.request.status !== 'resolved') &&
+        !(this.heldMessageData() && !this.readOnly && this.request.status !== 'resolved')) {
         Text(this.isOutwardApproval() ? this.renderOutwardPlain(this.headerPrompt()) : this.headerPrompt())
           .fontSize(Tokens.typeSize('cardTitle', this.headerEnvironment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('cardTitle'))
@@ -1990,6 +2080,7 @@ export struct InteractionDecisionForm {
 
   private cardHeading():string {
     if (this.isSessionReviewCard()) return tr('session_review_title');
+    if (this.heldMessageData()) return tr('held_kicker');
     if (this.request.kind==='plan') return tr('phone_agent_plan_approval');
     if (this.request.kind==='permission') return tr('phone_agent_needs_approval');
     if (this.request.kind==='question') {
@@ -2003,6 +2094,10 @@ export struct InteractionDecisionForm {
   private foldPreview():string {
     if (this.taskCard) return this.taskCard.preview;
     if (!this.agentCard) return '';
+    if (this.heldMessageData()) {
+      const held = this.heldMessageData()!;
+      return held.from ? tr('held_title').replace('{from}', held.from) : tr('held_title_unknown');
+    }
     if (this.request.kind==='question') return this.request.fields[0]?.title || this.request.prompt;
     if (this.request.kind==='plan') return interactionPlanTitle(this.taskPlanSource(),tr('plan'));
     if (this.request.kind==='permission') return interactionPermissionSubject(this.request) || interactionPermissionTool(this.request);
@@ -3050,7 +3145,7 @@ export struct InteractionDecisionForm {
     } else this.formBody()
   }
   private agentHasFooter():boolean {
-    if (this.readOnly || this.request.status === 'resolved' || this.isSecretCard() || this.usesBeautifulQuestionStepper()) return false;
+    if (this.readOnly || this.request.status === 'resolved' || this.isSecretCard() || this.usesBeautifulQuestionStepper() || !!this.heldMessageData()) return false;
     if (this.isSessionReviewCard()) return true;
     if (this.isRawScreen()) return !!(this.taskQueue ? this.taskQueue.error : this.model.error);
     if (this.request.kind!=='question' || this.request.fields.length!==1) return true;
@@ -3157,11 +3252,11 @@ export struct InteractionDecisionForm {
           .onClick(() => this.submit('decline')).id('interaction.decline')
         Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('cancel')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('cancel', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('cancel')).bindTips(tr('cancel')).enabled(this.canRespond())
           .onClick(() => this.submit('cancel')).id('interaction.cancel')
-      } else if (!this.readOnly && this.request.status !== 'resolved' && !this.isSecretCard() && !this.isRawScreen()) {
+      } else if (!this.readOnly && this.request.status !== 'resolved' && !this.isSecretCard() && !this.isRawScreen() && !this.heldMessageData()) {
         Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol(this.submitIconKey())).fontSize(Tokens.symbolFont).fontColor([IconActions.color(this.submitIconKey(), this.submitIconKey() !== 'deny')]) }.attributeModifier(this.submitIconKey() === 'deny' ? ButtonStyles.icon : ButtonStyles.iconPrimary).accessibilityText(this.submitIconLabel()).bindTips(this.submitIconLabel()).enabled(this.canSubmit())
           .onClick(() => this.submit(this.submitButtonOption())).id('interaction.submit')
       }
-      if (!this.isSecretCard() && (this.taskQueue ? this.taskQueue.error : this.model.error))
+      if (!this.isSecretCard() && !this.heldMessageData() && (this.taskQueue ? this.taskQueue.error : this.model.error))
         Text(trError(this.taskQueue ? this.taskQueue.error : this.model.error))
           .fontSize(Tokens.meta).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
           .fontColor(Colors.needs).width('100%')
@@ -3330,7 +3425,7 @@ export struct InteractionDecisionForm {
           if (this.taskQueue && this.request.kind==='plan' && this.model.style==='beautiful') this.beautifulPlanSubmit()
           else if (this.taskQueue && this.request.kind==='plan') this.taskPlanActions()
           else if (!this.usesBeautifulQuestionStepper()) this.responseFooter()
-          if (!this.supervisorHeld && this.request.kind !== 'question' && (this.taskQueue || this.agentCard) &&
+          if (!this.supervisorHeld && !this.heldMessageData() && this.request.kind !== 'question' && (this.taskQueue || this.agentCard) &&
             interactionCanHandBack(this.request)) {
             Button(tr('phone_interaction_terminal'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .constraintSize({ minHeight: Tokens.touch })

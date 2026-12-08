@@ -1,5 +1,12 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import {
+  autonomyAuditErrorKey,
+  buildAutopullIdleDirectionsPayload,
+  classifyAutonomyAuditError,
+  isAutopullIdleDirectionsSupported,
+  resolveAutopullIdleDirections
+} from '../core/AutonomyAudit';
+import {
   assistantProfilePathForManager,
   buildModelLedBundleApplyPayload,
   buildOrchestrationPolicyPayload,
@@ -40,6 +47,8 @@ import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { HttpFailure } from '../platform/HubTransport';
+import { AgentCommunicationScopesCard } from './AgentCommunicationScopesCard';
+import { AutonomyAuditSheet } from './AutonomyAuditSheet';
 
 @ComponentV2
 export struct PhoneAgentSettingsPage {
@@ -68,6 +77,9 @@ export struct PhoneAgentSettingsPage {
   @Local private readSettingsUnsupported:boolean = false;
   @Local private readSettingsError:string = '';
   @Local private readSettings:ReadSettingsState = { manual: false, can_write: true };
+  @Local private autopullSaving:boolean = false;
+  @Local private autopullError:string = '';
+  @Local private autonomyAuditOpen:boolean = false;
 
   aboutToAppear():void { this.govMounted = true; this.open(); }
   aboutToDisappear():void { this.govMounted = false; this.textDraft.close(); this.form.close(); }
@@ -94,6 +106,58 @@ export struct PhoneAgentSettingsPage {
   }
   private activeManager():string { return (this.model.profile.manager || this.model.rosterDefaultId || '').trim(); }
   private currentOrchestrationPolicy():string { return Wire.text(this.form.data, 'orchestration_policy'); }
+
+  private async saveAutopullIdleDirections(nextValue:boolean):Promise<void> {
+    if (this.autopullSaving || !this.model.connected || this.model.demo) return;
+    const manager = this.activeManager();
+    this.autopullSaving = true;
+    this.autopullError = '';
+    try {
+      const res = await this.model.repo().call(
+        assistantProfilePathForManager(manager),
+        'PUT',
+        buildAutopullIdleDirectionsPayload(nextValue),
+        '',
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        managerHeader(manager)
+      );
+      if (!this.govMounted) return;
+      this.form.data = res;
+      settingsV2StateStore.ingestAssistantRecord(this.model, res);
+      this.model.refreshAssistantSettings().catch(() => undefined);
+      toastCenter.success(tr('saved'));
+    } catch (err) {
+      if (!this.govMounted) return;
+      if (err instanceof HttpFailure) {
+        const kind = classifyAutonomyAuditError(err.status, err.code || '', err.rawBody || '');
+        const key = autonomyAuditErrorKey(kind);
+        if (kind !== 'failed' && key) {
+          this.autopullError = tr(key);
+        } else if (err.userMessage) {
+          this.autopullError = err.userMessage;
+        } else {
+          const translated = err.code ? trError(err.code) : '';
+          this.autopullError = translated && translated !== tr('failed') ? translated : tr('autonomy_error_failed');
+        }
+      } else {
+        this.autopullError = trError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (this.govMounted) this.autopullSaving = false;
+    }
+  }
+
+  @Builder autonomyAuditSheetBuilder() {
+    AutonomyAuditSheet({
+      model: this.model,
+      managerOverride: this.activeManager(),
+      onClose: () => { this.autonomyAuditOpen = false; }
+    })
+  }
 
   private async loadReadSettings():Promise<void> {
     if (!this.govMounted || !this.model.connected || this.model.demo) return;
@@ -1024,6 +1088,79 @@ export struct PhoneAgentSettingsPage {
           }
         }.width('100%').padding({left:15,right:12,top:8,bottom:8}).backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
 
+        if (this.page==='phone_agent_followup' && !this.model.demo) Column({space:Tokens.spaceXs}) {
+          if (isAutopullIdleDirectionsSupported(this.form.data)) {
+            Row({space:8}) {
+              Column({space:2}) {
+                Text(tr('model_led_setting_autopull_idle_directions'))
+                  .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('bodyUi'))
+                  .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                  .fontColor(Colors.ink)
+                Text(tr('autonomy_autopull_hint'))
+                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.secondary)
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              Toggle({ type: ToggleType.Switch, isOn: resolveAutopullIdleDirections(this.form.data) })
+                .selectedColor(Colors.action)
+                .enabled(!this.autopullSaving && this.canEdit() && this.model.connected)
+                .accessibilityText(tr('model_led_setting_autopull_idle_directions'))
+                .onChange((v:boolean) => {
+                  if (v !== resolveAutopullIdleDirections(this.form.data)) {
+                    void this.saveAutopullIdleDirections(v);
+                  }
+                })
+                .id('settings.agent.autopull_idle_directions')
+            }.width('100%').constraintSize({minHeight:Tokens.controlBar})
+            this.separator()
+          }
+          Row({space:8}) {
+            Column({space:2}) {
+              Text(tr('autonomy_audit_title'))
+                .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('bodyUi'))
+                .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                .fontColor(Colors.ink)
+              Text(tr('autonomy_audit_entry_hint'))
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.secondary)
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Button(tr('disclosure_details'), { type: ButtonType.Capsule })
+              .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+              .constraintSize({ minHeight: Tokens.controlBar })
+              .fontSize(Tokens.typeSize('buttonSecondary', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+              .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+              .accessibilityText(tr('autonomy_audit_title'))
+              .enabled(this.model.connected && !this.model.demo)
+              .onClick(() => {
+                Haptics.selection();
+                this.autonomyAuditOpen = true;
+              })
+              .id('settings.agent.autonomy.audit')
+          }.width('100%').constraintSize({minHeight:Tokens.controlBar})
+          if (this.autopullError) {
+            Text(this.autopullError)
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.danger)
+              .width('100%')
+          }
+        }.width('100%').padding({left:15,right:12,top:8,bottom:8}).backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
+
+        if (this.page==='phone_default_permissions' && this.model.connected && !this.model.demo) {
+          AgentCommunicationScopesCard({
+            model: this.model,
+            elevated: false,
+            managerOverride: this.activeManager()
+          })
+        }
+
         if (this.canEdit() && !this.options.length && !this.follow.length && this.page!=='phone_agent_folders' &&
             this.page!=='phone_agent_followup')
           Text(tr('empty'))
@@ -1040,6 +1177,12 @@ export struct PhoneAgentSettingsPage {
         backgroundColor: Colors.sheetBackground
       })
       Column().width(0).height(0).bindSheet($$this.bundleSheetOpen, this.modelLedBundleSheetBuilder(), {
+        height: SheetSize.LARGE,
+        showClose: false,
+        dragBar: true,
+        backgroundColor: Colors.sheetBackground
+      })
+      Column().width(0).height(0).bindSheet($$this.autonomyAuditOpen, this.autonomyAuditSheetBuilder(), {
         height: SheetSize.LARGE,
         showClose: false,
         dragBar: true,

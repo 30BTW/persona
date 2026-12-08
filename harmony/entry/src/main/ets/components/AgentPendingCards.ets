@@ -1,6 +1,7 @@
 import { Colors } from '../design/Colors';
 import { Motion } from '../design/Motion';
 import { MotionTokens } from '../core/MotionTokens';
+import { heldDisplaySender, parseHeldMessage } from '../core/HeldMessage';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
@@ -59,6 +60,14 @@ export struct AgentPendingCards {
     this.previousIds = ids;
   }
 
+  private cardAccessibilitySummary(request: Decision): string {
+    const held = request.kind === 'screen' ? parseHeldMessage(request.raw, request.prompt) : undefined;
+    if (!held) return '';
+    const title = held.from ? tr('held_title').replace('{from}', held.from) : tr('held_title_unknown');
+    const sender = heldDisplaySender(held);
+    return sender ? `${title} · ${sender}` : title;
+  }
+
   private ticket(request: Decision): () => boolean {
     const owner = this.model, scope = owner.scope(), generation = owner.connectionGeneration(), target = owner.target();
     return (): boolean => this.admission() && this.model === owner && owner.connected && owner.owns(generation, scope) &&
@@ -102,6 +111,7 @@ export struct AgentPendingCards {
                     admission: this.ticket(request), onLink: this.onLink, onScopedLink: this.onScopedLink, onViewTerminal: this.onViewTerminal })
                 }.width('100%')
                   .transition(Motion.fadeScale(this.env.reduceMotion, 0.97))
+                  .accessibilityDescription(this.cardAccessibilitySummary(request))
                   .id('chat.pending.card.' + request.id)
               }, (request: Decision) => this.owner + '/' + request.id + '/' + request.raw)
             }.width('100%')

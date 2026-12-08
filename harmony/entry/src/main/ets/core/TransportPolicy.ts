@@ -6,6 +6,13 @@ export function isAgentMessagePost(method: string, path: string): boolean {
   return method === "POST" && /^\/api\/v1\/sessions\/[^/]+\/[^/]+\/messages$/.test(path);
 }
 
+/** `POST /api/v1/assistant/outbound-messages` returns HTTP 202 with `{approval_id, status: "pending"}` JSON. */
+export function isOutboundMessagesApprovalPost(method: string, path: string): boolean {
+  const verb = method.toUpperCase();
+  const pathOnly = path.split("?")[0];
+  return verb === "POST" && pathOnly === "/api/v1/assistant/outbound-messages";
+}
+
 export function isAssistantFeedGet(method: string, path: string): boolean {
   return method.toUpperCase() === "GET" && /^\/api\/v1\/assistant\/conversations\/[^/?]+\/feed(?:\?|$)/.test(path);
 }

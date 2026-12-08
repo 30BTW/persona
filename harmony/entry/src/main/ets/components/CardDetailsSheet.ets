@@ -3,7 +3,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { outwardPlainText, outwardSafeMarkdown } from '../core/CardActions';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
-import { PersonaSectionLabel, PersonaSheetHeader } from '../design/NormalizedPrimitives';
+import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
@@ -24,6 +24,7 @@ export type CardDetailsFormat = 'text' | 'code' | 'terminal' | 'markdown';
 export struct CardDetailsSheet {
   @Require @Param title: string;
   @Param subtitle: string = '';
+  @Param senderText: string = '';
   @Param bodyText: string = '';
   @Param bodyFormat: CardDetailsFormat = 'text';
   @Param outwardWrite: boolean = false;
@@ -32,6 +33,7 @@ export struct CardDetailsSheet {
   @Param referencesText: string = '';
   @Param rawLabel: string = '';
   @Param rawText: string = '';
+  @Param hideOriginal: boolean = false;
   @Param requestKey: string = '';
   @Event onLink: (address: string) => void = (_address: string) => {};
   @Event onClose: () => void = () => {};
@@ -114,6 +116,15 @@ export struct CardDetailsSheet {
             .accessibilityGroup(true)
             .accessibilityText(tr('card_action_visible_to_others'))
             .id('card.details.outward_notice')
+          }
+
+          if (this.senderText) {
+            PersonaStatusPill({
+              tone: 'neutral',
+              label: this.senderText,
+              showDot: true,
+              identity: 'card.details.sender'
+            })
           }
 
           if (this.explanationText) {
@@ -238,7 +249,7 @@ export struct CardDetailsSheet {
             .alignItems(HorizontalAlign.Start)
           }
 
-          if (this.rawText) {
+          if (!this.hideOriginal && this.rawText) {
             Column({ space: Tokens.spaceS }) {
               Disclosure({
                 open: this.originalOpen,

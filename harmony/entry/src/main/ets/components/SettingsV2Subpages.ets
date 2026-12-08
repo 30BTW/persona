@@ -2,6 +2,14 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import {
+  autonomyAuditErrorKey,
+  buildAutopullIdleDirectionsPayload,
+  classifyAutonomyAuditError,
+  isAutopullIdleDirectionsSupported,
+  resolveAutopullIdleDirections
+} from '../core/AutonomyAudit';
+import {
+  assistantProfilePathForManager,
   buildRepositorySavePayload,
   buildSkillImportInstallPayload,
   buildSkillImportPreviewPayload,
@@ -36,10 +44,14 @@ import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
 import { HubRepository, segment } from '../models/HubRepository';
 import { machineOnline } from '../models/MachineDashboard';
+import { settingsV2StateStore } from '../models/SettingsV2State';
 import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow, SessionLauncher, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+import { HttpFailure } from '../platform/HubTransport';
+import { AgentCommunicationScopesCard } from './AgentCommunicationScopesCard';
+import { AutonomyAuditSheet } from './AutonomyAuditSheet';
 import { PersonaEmptyState } from './PersonaEmptyState';
 
 interface ArchivePayload {
@@ -1595,5 +1607,239 @@ export struct SkillsSettingsPage {
     }
     .width('100%')
     .height('100%')
+  }
+}
+
+@ComponentV2
+export struct OutboundSafetySettingsSection {
+  @Require @Param model: ClientModel;
+  @Param elevated: boolean = false;
+
+  build() {
+    AgentCommunicationScopesCard({
+      model: this.model,
+      elevated: this.elevated
+    })
+  }
+}
+
+@ComponentV2
+export struct AutonomyAutomationSettingsSection {
+  @Require @Param model: ClientModel;
+  @Param elevated: boolean = false;
+
+  @Local private env: NativeEnvironment = nativeEnvironment;
+  @Local private autopullIdleDirections: boolean = false;
+  @Local private autopullSupported: boolean = false;
+  @Local private autopullCanWrite: boolean = true;
+  @Local private autopullSaving: boolean = false;
+  @Local private autopullError: string = '';
+  @Local private auditOpen: boolean = false;
+
+  private mounted: boolean = false;
+  private loadSeq: number = 0;
+
+  aboutToAppear(): void {
+    this.mounted = true;
+    void this.loadProfile();
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+  }
+
+  @Monitor('model', 'model.connected', 'model.profile', 'model.assistantSettingsRevision')
+  onScopeChanged(): void {
+    void this.loadProfile();
+  }
+
+  private activeManager(): string {
+    return (this.model.profile.manager || this.model.rosterDefaultId || '').trim();
+  }
+
+  private async loadProfile(): Promise<void> {
+    if (!this.mounted || !this.model.connected || this.model.demo) {
+      return;
+    }
+    const owner = this.model;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const manager = this.activeManager();
+    const seq = ++this.loadSeq;
+    try {
+      const res = await owner.repo().call(
+        assistantProfilePathForManager(manager),
+        'GET',
+        undefined,
+        '',
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        managerHeader(manager)
+      );
+      if (!this.mounted || seq !== this.loadSeq || owner !== this.model || !owner.owns(generation, scope)) return;
+      this.autopullSupported = isAutopullIdleDirectionsSupported(res);
+      this.autopullCanWrite = res['read_only'] !== true && res['can_write'] !== false;
+      this.autopullIdleDirections = resolveAutopullIdleDirections(res);
+      this.autopullError = '';
+    } catch (_) {
+      // Older hubs without profile fields gracefully hide unsupported toggles while keeping audit sheet usable.
+    }
+  }
+
+  private canEditAutopull(): boolean {
+    return this.autopullCanWrite && !this.autopullSaving && this.model.connected && !this.model.demo;
+  }
+
+  private async setAutopullIdleDirections(nextValue: boolean): Promise<void> {
+    if (!this.canEditAutopull()) return;
+    const owner = this.model;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const manager = this.activeManager();
+    const prev = this.autopullIdleDirections;
+    this.autopullSaving = true;
+    this.autopullError = '';
+    this.autopullIdleDirections = nextValue;
+    try {
+      const res = await owner.repo().call(
+        assistantProfilePathForManager(manager),
+        'PUT',
+        buildAutopullIdleDirectionsPayload(nextValue),
+        '',
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        managerHeader(manager)
+      );
+      if (!this.mounted || owner !== this.model || !owner.owns(generation, scope)) return;
+      this.autopullIdleDirections = resolveAutopullIdleDirections(res, nextValue);
+      settingsV2StateStore.ingestAssistantRecord(owner, res);
+      owner.refreshAssistantSettings().catch(() => undefined);
+      Haptics.success();
+      toastCenter.success(tr('saved'));
+    } catch (err) {
+      if (!this.mounted || owner !== this.model || !owner.owns(generation, scope)) return;
+      Haptics.error();
+      this.autopullIdleDirections = prev;
+      if (err instanceof HttpFailure) {
+        const kind = classifyAutonomyAuditError(err.status, err.code || '', err.rawBody || '');
+        const key = autonomyAuditErrorKey(kind);
+        if (kind !== 'failed' && key) {
+          this.autopullError = tr(key);
+        } else if (err.userMessage) {
+          this.autopullError = err.userMessage;
+        } else {
+          const translated = err.code ? trError(err.code) : '';
+          this.autopullError = translated && translated !== tr('failed') ? translated : tr('autonomy_error_failed');
+        }
+      } else {
+        this.autopullError = trError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (this.mounted) {
+        this.autopullSaving = false;
+      }
+    }
+  }
+
+  @Builder auditSheetBuilder() {
+    AutonomyAuditSheet({
+      model: this.model,
+      managerOverride: this.activeManager(),
+      onClose: () => { this.auditOpen = false; }
+    })
+  }
+
+  build() {
+    Column({ space: Tokens.spaceXs }) {
+      PersonaSectionLabel({ text: tr('autonomy_audit_title') })
+
+      Column({ space: 0 }) {
+        if (this.autopullSupported) {
+          Row({ space: Tokens.spaceM }) {
+            Column({ space: 2 }) {
+              Text(tr('model_led_setting_autopull_idle_directions'))
+                .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('bodyUi'))
+                .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                .fontColor(Colors.ink)
+                .width('100%')
+              Text(tr('autonomy_autopull_hint'))
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+                .fontColor(Colors.secondary)
+                .width('100%')
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+
+            Toggle({ type: ToggleType.Switch, isOn: this.autopullIdleDirections })
+              .selectedColor(Colors.action)
+              .enabled(this.canEditAutopull())
+              .accessibilityText(tr('model_led_setting_autopull_idle_directions'))
+              .onChange((checked: boolean) => {
+                if (checked !== this.autopullIdleDirections) {
+                  void this.setAutopullIdleDirections(checked);
+                }
+              })
+              .id('settings_v2.autonomy.autopull_idle_directions')
+          }
+          .width('100%')
+          .constraintSize({ minHeight: Tokens.touch })
+          .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS, bottom: Tokens.spaceS })
+
+          Divider().color(Colors.divider).strokeWidth(Tokens.divider)
+        }
+
+        PhoneSettingsRow({
+          elevated: this.elevated,
+          label: tr('autonomy_audit_title'),
+          detail: tr('autonomy_audit_entry_hint'),
+          symbol: Symbols.waiting,
+          tint: Colors.link,
+          identity: 'settings_v2.autonomy.audit',
+          last: true,
+          action: () => {
+            Haptics.selection();
+            this.auditOpen = true;
+          }
+        })
+      }
+      .width('100%')
+      .clip(true)
+      .backgroundColor(Colors.card(this.elevated))
+      .borderRadius(PhoneStyle.cardRadius)
+      .border({
+        width: PhoneStyle.surfaceEdgeWidth(0.5),
+        color: PhoneStyle.cardBorder(this.env.dark),
+        radius: PhoneStyle.cardRadius
+      })
+      .shadow(PhoneStyle.cardElevation(this.env.dark))
+
+      if (this.autopullError) {
+        Text(this.autopullError)
+          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.danger)
+          .width('100%')
+      }
+
+      Column().width(0).height(0).bindSheet($$this.auditOpen, this.auditSheetBuilder(), {
+        height: SheetSize.LARGE,
+        showClose: false,
+        dragBar: true,
+        backgroundColor: Colors.sheetBackground
+      })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 }

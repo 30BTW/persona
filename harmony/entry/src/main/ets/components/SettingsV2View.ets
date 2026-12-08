@@ -47,7 +47,12 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
 import { phoneTextSize, PhoneTextSizePreference } from '../platform/PhoneTextSizePreference';
 import { ChecklistSettingsRow, OnboardingChecklist, saveOnboardingPersistence } from './OnboardingChecklist';
 import { SavedPromptsSheet } from './SavedPromptsSheet';
-import { RepositoriesSettingsPage, SkillsSettingsPage } from './SettingsV2Subpages';
+import {
+  AutonomyAutomationSettingsSection,
+  OutboundSafetySettingsSection,
+  RepositoriesSettingsPage,
+  SkillsSettingsPage
+} from './SettingsV2Subpages';
 
 const AGENT_OPTIONS: string[] = [
   'phone_agent_followup',
@@ -783,6 +788,18 @@ export struct SettingsV2CategoryView {
               radius: PhoneStyle.cardRadius
             })
             .shadow(PhoneStyle.cardElevation(this.env.dark))
+          }
+
+          if (this.category === 'safety' && this.model.connected && !this.model.demo) {
+            ListItem() {
+              OutboundSafetySettingsSection({ model: this.model, elevated: this.elevated })
+            }
+          }
+
+          if (this.category === 'automation' && this.model.connected && !this.model.demo) {
+            ListItem() {
+              AutonomyAutomationSettingsSection({ model: this.model, elevated: this.elevated })
+            }
           }
         }
         .cachedCount(5)

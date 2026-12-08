@@ -22,6 +22,7 @@ import {
   hubUserMessage,
   isAgentMessagePost,
   isAssistantMutationRequest,
+  isOutboundMessagesApprovalPost,
   isPlainAssistantProfileGet,
   normalizeHttpEtag,
   planOverlapRef,
@@ -571,6 +572,7 @@ export class HubTransport {
     const cachedAssistantEntry = useAssistantCache ? this.assistantEtagCache.get(assistantCacheKey) : undefined;
     if (cachedAssistantEntry) headers['If-None-Match'] = cachedAssistantEntry.etag;
     const messagePost = isAgentMessagePost(verb, path);
+    const outboundApprovalPost = isOutboundMessagesApprovalPost(verb, path);
     const resolvedFeatures = resolveHttpFeaturesHeader(verb, path, callerFeatures);
     if (resolvedFeatures) headers['X-Persona-Features'] = resolvedFeatures;
     if (body !== undefined) headers['Content-Type'] = contentType;
@@ -665,7 +667,7 @@ export class HubTransport {
       if (!retryUncachedAssistantGet) {
         if (response.statusCode >= 300 && response.statusCode < 400) throw new HttpFailure(response.statusCode, 'redirect_refused');
         const text = response.statusCode < 200 || response.statusCode >= 300 ? utf8String(bytes, false) : '';
-        if (response.statusCode === 202 && !['GET', 'HEAD'].includes(verb) && !acceptTransfer && !offloadRunRequest) {
+        if (response.statusCode === 202 && !['GET', 'HEAD'].includes(verb) && !acceptTransfer && !offloadRunRequest && !outboundApprovalPost) {
           const state = messagePost ? heldReceipt202(utf8String(bytes, false), opId) : 'pending';
           if (state !== 'held') throw new HttpFailure(202, state === 'unknown' ? 'result_unknown' : 'pending', true, state === 'pending');
         }
