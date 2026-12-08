@@ -455,6 +455,7 @@ export struct SideSessionPage {
   @Event onSelectSide: (entry: ResourceRow) => void = () => {};
   @Event onClose: () => void = () => {};
   @Event onSentToParent: () => void = () => {};
+  @Event onInsertToMain?: (text: string) => void;
   @Event onLink: (address: string) => void = (_address: string) => {};
   @Event onScopedLink?: (address: string, manager: string) => void;
 
@@ -514,6 +515,14 @@ export struct SideSessionPage {
     const pool = this.sideRow.kind === 'conversation' ? this.parentModel.conversations : this.parentModel.sessions;
     return !pool.some((item: ResourceRow) => (item.session || item.id) === sid && (!item.machine || !this.sideRow.machine || item.machine === this.sideRow.machine)) &&
       this.sides.rows.every((entry: SideSessionRow) => entry.sessionId !== sid);
+  }
+
+  private openSideLink(address: string): void {
+    if (this.onScopedLink) {
+      this.onScopedLink(address, this.sideModel?.profile.manager || this.parentModel.profile.manager);
+    } else {
+      this.onLink(address);
+    }
   }
 
   private sendToMainLabel(): string {
@@ -723,10 +732,44 @@ export struct SideSessionPage {
                       transcript: true,
                       agentTranscript: this.sideRow.kind === 'session' && !Wire.bool(this.sideRow.data(), 'assistant'),
                       ownMessage: false,
-                      messageId: msg.id
+                      messageId: msg.id,
+                      onLink: (address: string) => this.openSideLink(address)
                     })
                     if (!msg.running && msg.text.trim()) {
-                      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+                      Flex({
+                        wrap: FlexWrap.Wrap,
+                        justifyContent: FlexAlign.Start,
+                        alignItems: ItemAlign.Center,
+                        alignContent: FlexAlign.Center,
+                        space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+                      }) {
+                        if (this.onInsertToMain) {
+                          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+                            Row({ space: Tokens.spaceXs }) {
+                              SymbolGlyph(Symbols.plus)
+                                .fontSize('13vp')
+                                .fontColor([Colors.ink])
+                                .accessibilityLevel('no')
+                              Text(tr('side_question_insert'))
+                                .fontSize(Tokens.typeSize('label', nativeEnvironment.isCompactSlab))
+                                .minFontScale(Tokens.typeMinScale('label'))
+                                .maxFontScale(Tokens.typeMaxScale('label'))
+                                .fontWeight(FontWeight.Medium)
+                                .fontColor(Colors.ink)
+                                .maxLines(1)
+                                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            }
+                            .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+                            .backgroundColor(Colors.control)
+                            .borderRadius(Tokens.radiusCapsule)
+                          }
+                          .padding(0)
+                          .backgroundColor(Color.Transparent)
+                          .constraintSize({ minHeight: Tokens.touch })
+                          .accessibilityText(tr('side_question_insert'))
+                          .onClick(() => { Haptics.tap(); this.onInsertToMain!(msg.text); })
+                          .id('chat.side.insert_to_main.' + msg.id)
+                        }
                         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                           Row({ space: Tokens.spaceXs }) {
                             SymbolGlyph($r('sys.symbol.arrowshape_turn_up_left'))

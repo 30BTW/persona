@@ -8,9 +8,15 @@ export interface SentQuoteTaskMeta {
   readonly id?: string;
 }
 
+export interface SentQuoteSourceMeta {
+  readonly title: string;
+  readonly url: string;
+}
+
 export interface SentQuoteBlock {
   readonly quoted: string;
   readonly task?: SentQuoteTaskMeta;
+  readonly source?: SentQuoteSourceMeta;
 }
 
 export interface SentQuotesSplit {
@@ -21,6 +27,7 @@ export interface SentQuotesSplit {
 }
 
 const TASK_LINE_RE = /^\[([^\]]+)\]\(task:([^)\s]+)\)$|^Task:\s*(.+)$/;
+const SOURCE_LINK_RE = /^\[([^\]]+)\]\(((?:\/persona\/|\/s\/)[^)\s]+)\)$/;
 const COMMENT_HEAD_RE = /^(?:\*\*)?(?:Comment|批注|コメント)\s+\d+/i;
 
 function splitSingleLeadingQuote(source: string): { quote: string; rest: string } | null {
@@ -64,6 +71,15 @@ export function parseSentQuote(rawQuote: string): SentQuoteBlock {
       return id
         ? { quoted: body || title, task: { title, id } }
         : { quoted: body || title, task: { title } };
+    }
+  }
+  const sourceMatch = SOURCE_LINK_RE.exec(first);
+  if (sourceMatch) {
+    const title = sourceMatch[1].trim();
+    const url = sourceMatch[2].trim();
+    const body = lines.slice(1).join('\n').trim();
+    if (title && url) {
+      return { quoted: body || title, source: { title, url } };
     }
   }
   return { quoted: rawQuote };

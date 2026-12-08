@@ -18,6 +18,7 @@ import {
   buildStrictSwitchRequest,
   defaultRuleForConversation,
   effectiveAssistantSetup,
+  isLauncherPickableUnderSupervision,
   isOtherEngine,
   isSuccessSwitchPhase,
   isTerminalSwitchPhase,
@@ -34,12 +35,32 @@ import {
   visibleLauncherModels
 } from '../core/AssistantModelSwitchLogic';
 
-function parseLauncherOption(raw: Record<string, Object>): AssistantLauncherOption {
-  const unavailableReason = Wire.text(raw, 'reason', Wire.text(raw, 'error'));
+interface ExecutionRouteParts {
+  channel: string;
+  runtime: string;
+}
+
+function executionRouteParts(name: string): ExecutionRouteParts {
+  const clean = (name || '').trim();
+  if (!clean.startsWith('execution:')) return { channel: '', runtime: '' };
+  const parts = clean.split(':');
   return {
-    name: Wire.text(raw, 'name').trim(),
+    channel: (parts[1] || '').trim(),
+    runtime: parts.slice(2).join(':').trim()
+  };
+}
+
+function parseLauncherOption(raw: Record<string, Object>): AssistantLauncherOption {
+  const name = Wire.text(raw, 'name').trim();
+  const unavailableReason = Wire.text(raw, 'reason', Wire.text(raw, 'error'));
+  let runtimeAgent = Wire.text(raw, 'runtime', Wire.text(raw, 'agent_type', Wire.text(raw, 'agent'))).trim();
+  if (!runtimeAgent && name.startsWith('execution:')) {
+    runtimeAgent = executionRouteParts(name).runtime;
+  }
+  return {
+    name,
     displayName: Wire.text(raw, 'display_name', Wire.text(raw, 'name')).trim(),
-    runtimeAgent: Wire.text(raw, 'agent_type', Wire.text(raw, 'agent')).trim(),
+    runtimeAgent,
     source: Wire.text(raw, 'source').trim(),
     model: Wire.text(raw, 'model').trim(),
     effort: Wire.text(raw, 'effort').trim(),
@@ -381,8 +402,9 @@ export class AssistantModelSwitchController {
   }
 
   launcherEligibleForRule(option: AssistantLauncherOption): boolean {
-    if (this.defaultRule === 'supervise') return launcherSupervisionPolicy(option);
-    return true;
+    const supervised = this.supervisionRequired || this.defaultRule === 'supervise';
+    if (!supervised) return true;
+    return isLauncherPickableUnderSupervision(option, this.effectiveSetup.launcher, true);
   }
 
   otherEngineDisplay(option: AssistantLauncherOption): string {
@@ -436,18 +458,23 @@ export class AssistantModelSwitchController {
     effort: string = ''
   ): Promise<boolean> {
     const option = this.launchers.find((l: AssistantLauncherOption) => l.name === launcherName);
+    if (option && !this.launcherEligibleForRule(option)) {
+      this.error = 'assistant_supervision_unavailable';
+      return false;
+    }
     const snap = sessionSnapshotFromRow(row);
     const crossComputer = this.isCrossComputerSwitch(row, client);
     if (option && (switchNeeded(snap, option) || crossComputer)) {
       const segmentsAvailable = this.segmentsEnabled && Array.isArray(client.features) &&
         client.features.includes(ASSISTANT_SEGMENTS_FEATURE);
       if (segmentsAvailable || crossComputer) {
+        const routeParts = executionRouteParts(option.name);
         this.pendingSwitchTargetLauncher = option.name;
         this.pendingSwitchTargetLabel = option.displayName || option.name;
         this.pendingSwitchTargetModel = modelId;
         this.pendingSwitchTargetEffort = effort;
-        this.pendingSwitchTargetRuntime = '';
-        this.pendingSwitchTargetChannel = '';
+        this.pendingSwitchTargetRuntime = routeParts.runtime;
+        this.pendingSwitchTargetChannel = routeParts.channel;
         this.pendingSwitchTargetReason = crossComputer
           ? client.machineName(this.targetMachineId)
           : this.isOtherEngineLauncher(row, option)
@@ -466,7 +493,8 @@ export class AssistantModelSwitchController {
         return false;
       }
     }
-    return this.putModelPick(client, row, launcherName, modelId, effort);
+    const routeParts = executionRouteParts(launcherName);
+    return this.putModelPick(client, row, launcherName, modelId, effort, routeParts.runtime, routeParts.channel);
   }
 
   async putModelPick(
@@ -481,11 +509,19 @@ export class AssistantModelSwitchController {
     const cid = this.conversationId(row);
     const machineId = row.machine || client.mainMachineId;
     if (!cid || this.saving) return false;
+    const option = this.launchers.concat(this.unavailableLaunchers).find((l: AssistantLauncherOption) => l.name === launcherName);
+    if (option && !this.launcherEligibleForRule(option)) {
+      this.error = 'assistant_supervision_unavailable';
+      return false;
+    }
+    const routeParts = executionRouteParts(launcherName);
+    const effectiveRuntime = runtime || routeParts.runtime;
+    const effectiveChannel = channel || routeParts.channel;
     this.saving = true;
     this.error = '';
     this.notice = '';
     try {
-      const body = buildModelPickBody(launcherName, modelId, effort, runtime, channel, machineId);
+      const body = buildModelPickBody(launcherName, modelId, effort, effectiveRuntime, effectiveChannel, machineId);
       const resp = await client.repo().call(
         '/api/v1/assistant/conversations/' + segment(cid) + '/model',
         'PUT',
@@ -498,8 +534,8 @@ export class AssistantModelSwitchController {
         launcher: Wire.text(pick, 'launcher', launcherName),
         model: Wire.text(pick, 'model', modelId),
         effort: Wire.text(pick, 'effort', effort),
-        runtime: Wire.text(pick, 'runtime', runtime),
-        channel: Wire.text(pick, 'channel', channel)
+        runtime: Wire.text(pick, 'runtime', effectiveRuntime),
+        channel: Wire.text(pick, 'channel', effectiveChannel)
       };
       this.effectiveSetup = effectiveAssistantSetup(snap, this.mainCatalogCache, this.defaultRule, this.superviseCatalogCache);
       this.missingSavedLauncher = '';
@@ -564,7 +600,7 @@ export class AssistantModelSwitchController {
     if (!cid || !sourceMachineId || !targetMachineId || !targetLauncher || this.saving) return false;
     if (!replayFrozen) {
       const targetOption = this.launchers.find((l: AssistantLauncherOption) => l.name === targetLauncher);
-      if (this.supervisionRequired && targetOption && !launcherSupervisionPolicy(targetOption)) {
+      if (targetOption && !this.launcherEligibleForRule(targetOption)) {
         this.confirmSwitchOpen = false;
         this.error = 'assistant_model_switch_supervision_blocked';
         return false;
@@ -592,6 +628,8 @@ export class AssistantModelSwitchController {
         sourceMachineId,
         machineId: targetMachineId,
         launcher: targetLauncher,
+        runtime: this.pendingSwitchTargetRuntime || undefined,
+        channel: this.pendingSwitchTargetChannel || undefined,
         model: this.pendingSwitchTargetModel || undefined,
         effort: this.pendingSwitchTargetEffort || undefined,
         allowOfflineSource

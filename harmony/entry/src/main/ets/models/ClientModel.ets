@@ -977,6 +977,8 @@ export class ClientModel {
   @Trace operationState: string = '';
   @Trace mainId: string = '';
   @Trace mainMachineId: string = '';
+  private launchDisplayModels: Map<string, string> = new Map();
+  @Trace launchDisplayRevision: number = 0;
   @Trace sidebarConfig: string = '';
   @Trace navigationSyncStatus: NavigationSyncStatus = 'unknown';
   @Trace navigationSaving: boolean = false;
@@ -2745,6 +2747,8 @@ export class ClientModel {
       this.unresolvedWrites = []; this.operationState = ''; this.notificationTarget = ''; this.pendingXiaoYiRoute = ''; this.pendingContinuation = ''; this.pendingContinuationDraft = undefined; this.pendingComposeDraft = undefined; this.draftLoading = false; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.showBotmux = true; this.showBotmuxSupported = false; this.botmuxOwnerUnionId = undefined; this.turnChangesShown = null; this.turnChangesConfigured = false; this.turnChangesCanWrite = false; this.turnChangesUnsupported = false; this.turnChangesSaving = false; this.turnChangesError = ''; this.turnChangesPendingWrite = undefined; this.turnChangesRevision++; this.conversationOrder = []; this.savedConversationOrder = []; this.conversationArrange.resetPending(); this.initialSessionsListHydrated = false; this.initialHydratedKey = ''; this.refreshStartedWithSessionsList = false; this.helloHydrationKey = ''; this.helloHydrationPromise = undefined; this.nextSuggestionsValue = null; this.nextSuggestionsLoaded = false; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++;
       this.todosV2 = true; this.todosV2Supported = false; this.todosV2Prefs = defaultClientTodosV2Prefs(); this.labsSeen = null; this.todosV2Saving = false; this.todosV2Conflict = false; this.todosV2Error = ''; this.integrationsV2 = true; this.integrationsV2Supported = false; this.integrationsV2Saving = false; this.integrationsV2Conflict = false; this.integrationsV2Error = ''; this.integrationsProjectionCapable = false; this.timelineHighlights = false; this.timelineHighlightsSupported = false; this.timelineHighlightsSaving = false; this.timelineHighlightsConflict = false; this.timelineHighlightsError = ''; this.timelineHighlightsEventConversation = ''; this.timelineHighlightsRevision++; this.tasksKernel = false; this.tasksKernelSupported = false; this.tasksKernelSaving = false; this.tasksKernelConflict = false; this.tasksKernelError = ''; this.assistantSettingsRevision++; this.assistantLabsRevision++; this.error = ''; this.hubCompat = 'ok'; this.hubCompatNoticeDismissed = false; if (!this.detached) replyTranslationStore.resetAll();
       this.namingAgentKeys = [];
+      this.launchDisplayModels.clear();
+      this.launchDisplayRevision++;
       this.publishedImageLimits = {};
       this.pushGradingEnabled = undefined;
     }
@@ -6363,7 +6367,7 @@ export class ClientModel {
     if (Wire.bool(data, 'is_subagent') || sid.includes('@')) return false;
     return !!(live.machine || this.mainMachineId);
   }
-  async askOnTheSide(row: ResourceRow, rawPrompt: string): Promise<ResourceRow> {
+  async askOnTheSide(row: ResourceRow, rawPrompt: string, clientMsgId?: string): Promise<ResourceRow> {
     const trimmed = (rawPrompt || '').trim();
     if (!trimmed) throw new Error('side_chat_text_required');
     if (Array.from(trimmed).length > 32000) throw new Error('side_chat_text_too_long');
@@ -6373,7 +6377,7 @@ export class ClientModel {
     const sid = live.session || Wire.text(data, 'session_id') || live.id;
     const mid = live.machine || this.mainMachineId;
     const lang = this.language === 'default' ? clientLocale(i18n.System.getSystemLanguage()) : this.language;
-    const op = util.generateRandomUUID();
+    const op = (clientMsgId || '').trim() || util.generateRandomUUID();
     const path = isAssistant
       ? '/api/v1/assistant/conversations/' + segment(sid) + '/aside'
       : '/api/v1/sessions/' + segment(mid) + '/' + segment(sid) + '/fork';
@@ -6429,6 +6433,33 @@ export class ClientModel {
     return pool.find((item: ResourceRow) =>
       (item.session || item.id) === parentId && (!machine || !item.machine || item.machine === machine)
     );
+  }
+  async promoteSideQuestion(sideRow: ResourceRow): Promise<ResourceRow> {
+    const data = sideRow.data();
+    const isAssistant = sideRow.kind === 'conversation' || Wire.bool(data, 'assistant') || Wire.text(data, 'origin') === 'aside';
+    const sid = sideRow.session || Wire.text(data, 'session_id') || sideRow.id;
+    const mid = sideRow.machine || this.mainMachineId;
+    const path = isAssistant
+      ? '/api/v1/assistant/conversations/' + segment(sid) + '/aside/promote'
+      : '/api/v1/sessions/' + segment(mid) + '/' + segment(sid) + '/fork';
+    const body: Record<string, Object> = isAssistant ? {} : Wire.payload(['promote_side'], [true]);
+    await this.repo().call(path, 'POST', body, util.generateRandomUUID());
+    if (this.demo) this.refreshDemo();
+    else await this.refresh();
+    const promoted = (isAssistant ? this.conversations : this.sessions).find((item: ResourceRow) =>
+      (item.session || item.id) === sid && (!mid || !item.machine || item.machine === mid)
+    );
+    if (promoted) return promoted;
+    const copy = sideRow.copy();
+    const nextData = copy.data();
+    const cleanedData: Record<string, Object> = {};
+    Object.keys(nextData).forEach((k: string) => {
+      if (k !== 'folded_under' && k !== 'folded_as' && k !== 'origin') {
+        cleanedData[k] = nextData[k];
+      }
+    });
+    copy.raw = JSON.stringify(cleanedData);
+    return copy;
   }
   async quoteSideReplyToParent(parentRow: ResourceRow, sideRow: ResourceRow, replyText: string): Promise<boolean> {
     const trimmed = (replyText || '').trim();
@@ -6846,11 +6877,37 @@ export class ClientModel {
       this.namingAgentKeys = this.namingAgentKeys.filter((entry: string) => entry !== key);
     }
   }
+  private launchDisplayKey(machine: string, session: string): string {
+    return (machine || '').trim() + '\0' + (session || '').trim();
+  }
+  recordLaunchDisplayModel(machine: string, session: string, displayModel: string): void {
+    const clean = (displayModel || '').trim();
+    const key = this.launchDisplayKey(machine, session);
+    if (!clean || !machine.trim() || !session.trim()) return;
+    this.launchDisplayModels.set(key, clean);
+    this.launchDisplayRevision++;
+  }
+  optimisticLaunchDisplayModel(row: ResourceRow = this.selected): string {
+    const _rev = this.launchDisplayRevision;
+    void _rev;
+    if (!row || !row.id) return '';
+    const data = row.data();
+    const key = this.launchDisplayKey(row.machine, row.session || row.id);
+    const cached = this.launchDisplayModels.get(key) || '';
+    if (Wire.text(data, 'model').trim() || Wire.has(data, 'requested_model')) {
+      if (cached) {
+        this.launchDisplayModels.delete(key);
+      }
+      return '';
+    }
+    return cached.trim();
+  }
   async createAgent(prompt: string, machine: ResourceRow, directory: string, launcher: string, todoId: string = '', admit?: () => boolean, workspaceId: string = '', host: string = '', model: string = '', effort: string = '', tabName: string = '', agent: string = '', permissionMode: string = ''): Promise<ResourceRow> {
     if (machine.manager !== this.profile.manager) throw new Error('request_updated');
     const generation = this.generation, scope = this.scope(), repo = this.repo();
     const row = await repo.createAgent(prompt, machine, directory, launcher, util.generateRandomUUID(), todoId, (): boolean => this.owns(generation, scope) && (!admit || admit()), workspaceId, host, model, effort, tabName, agent, permissionMode);
     if (!this.owns(generation, scope)) throw new Error('request_updated');
+    if (model.trim()) this.recordLaunchDisplayModel(row.machine || machine.id, row.session || row.id, model);
     try { await this.refresh(); } catch (_) { if (this.owns(generation, scope)) this.error = 'failed'; }
     if (!this.owns(generation, scope)) throw new Error('request_updated'); row.group = this.profile.id; return row;
   }

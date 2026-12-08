@@ -154,6 +154,35 @@ export function pickerAvailable(assistant: boolean, features: readonly string[] 
   return assistant && Array.isArray(features) && features.includes(ASSISTANT_MODEL_PICK_FEATURE);
 }
 
+/** Whether a conversation is a Persona Assistant conversation by Main chat identity or session `assistant` flag (#25881). */
+export function isAssistantSession(isMain: boolean, sessionAssistant: boolean): boolean {
+  return isMain || sessionAssistant;
+}
+
+/** Whether a chat screen hosts an Assistant conversation regardless of whether opened from Assistant or Agents (#25881). */
+export function isAssistantConversation(pageIsAssistant: boolean, isMain: boolean, sessionAssistant: boolean): boolean {
+  return pageIsAssistant || isAssistantSession(isMain, sessionAssistant);
+}
+
+/** Passthrough execution routes (`execution:<channel>:<runtime>`) attest supervision only on `claude` / `codex` (#25856). */
+export function routeSupervisionPolicy(runtime: string | undefined | null): boolean {
+  const clean = (runtime || '').trim().toLowerCase();
+  return clean === 'claude' || clean === 'codex';
+}
+
+/** Keeps the currently running launcher/route pickable under supervision while locking other non-attesting targets (#25856). */
+export function isLauncherPickableUnderSupervision(
+  target: AssistantLauncherOption,
+  runningLauncher: string,
+  supervisionRequired: boolean
+): boolean {
+  if (!supervisionRequired) return true;
+  const active = (runningLauncher || '').trim();
+  if (active && target.name.trim() === active) return true;
+  if (target.name.trim().startsWith('execution:')) return routeSupervisionPolicy(target.runtimeAgent);
+  return launcherSupervisionPolicy(target);
+}
+
 export function sessionEngine(session: AssistantSessionSnapshot | undefined): string {
   if (!session) return '';
   if (session.isCodex) return 'codex';

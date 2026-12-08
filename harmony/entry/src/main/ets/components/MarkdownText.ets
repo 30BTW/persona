@@ -49,7 +49,8 @@ import { MarkdownDiagramView } from './MarkdownDiagramView';
 import { TranscriptImage } from './TranscriptImage';
 import { conversationImageKey, messageImageGalleryWindow } from '../core/MessageImageGallery';
 import type { ConversationPhotoRequest, LoadedMessageImage, MessageImageGalleryEntry } from '../core/MessageImageGallery';
-import { MarkdownBlock, MarkdownInline, MarkdownProseRun, MarkdownTableRow, agentReplyBodySize, hasHanProse, markdownProseRuns, parseInlines, parseMarkdown, recapGlyphSize, markdownProseText, markdownCodeSelection, ConversationMarkdownCache, chatImagePath, markdownLinkProvider, markdownMediaRuns, MarkdownMediaRun, markdownImagePaths, chatFilePath, markdownInlineText, markdownVisibleText, markdownTableWidths, collectMessageShortFileLabels, shortenedFileLinkLabel, outwardLinkHostSuffix, outwardImageLabel, safeHttpUrl } from '../core/Markdown';
+import { MarkdownBlock, MarkdownInline, MarkdownProseRun, MarkdownTableRow, agentReplyBodySize, hasHanProse, markdownProseRuns, parseInlines, parseMarkdown, parseMarkdownEntityRoute, recapGlyphSize, markdownProseText, markdownCodeSelection, ConversationMarkdownCache, chatImagePath, markdownLinkProvider, markdownMediaRuns, MarkdownMediaRun, markdownImagePaths, chatFilePath, markdownInlineText, markdownVisibleText, markdownTableWidths, collectMessageShortFileLabels, shortenedFileLinkLabel, outwardLinkHostSuffix, outwardImageLabel, safeHttpUrl } from '../core/Markdown';
+import type { MarkdownEntityRoute } from '../core/Markdown';
 import { Tokens } from '../design/Tokens';
 import { Colors } from '../design/Colors';
 import { BoundRow, reconcileBoundRows } from '../models/RowBinding';
@@ -1391,13 +1392,36 @@ export struct MarkdownText {
     const gallery = messageImageGalleryWindow(this.replyImages, this.replyImages.findIndex(entry => entry.remotePath === path));
     if (gallery) this.onPreview({gallery, scope:model.scope(), hub:model.profile.hubId || model.profile.id});
   }
+  private entityRoute(url: string): MarkdownEntityRoute | undefined {
+    return url ? parseMarkdownEntityRoute(url) : undefined;
+  }
+  private entitySymbol(kind: string): Resource {
+    if (kind === 'task') return Symbols.calendar;
+    if (kind === 'agent') return Symbols.agents;
+    if (kind === 'conversation') return Symbols.persona;
+    return Symbols.document;
+  }
+  private linkedTextColor(isCode: boolean, isEntity: boolean): ResourceColor {
+    if (isCode) return this.effectiveLink();
+    if (this.transcript && !this.ownMessage) return isEntity ? Colors.reference : this.effectiveLink();
+    return this.emphasize;
+  }
+  private linkDecorationType(isCode: boolean, isEntity: boolean, strike: boolean): TextDecorationType {
+    if (strike) return TextDecorationType.LineThrough;
+    if (isCode || isEntity) return TextDecorationType.None;
+    return TextDecorationType.Underline;
+  }
   @Computed get linkInk(): ResourceColor {
-    return this.transcript ? Colors.reference : this.emphasize;
+    return this.transcript && !this.ownMessage ? Colors.reference : this.emphasize;
   }
   @Builder webLink(node: MarkdownInline, mark: Resource | undefined, size: number, bold: boolean, italic: boolean, code: boolean, strike: boolean = false) {
     if (mark && this.linksEnabled) {
       ImageSpan(mark).width((size - 2) + 'fp').height((size - 2) + 'fp').verticalAlign(ImageSpanAlignment.CENTER)
         .margin({right:3}).onClick(() => this.onLink(node.url))
+    } else if (this.linksEnabled && !this.outward && this.entityRoute(node.url)) {
+      SymbolSpan(this.entitySymbol(this.entityRoute(node.url)!.kind)).fontSize(Math.max(10, size - 2))
+        .fontColor([this.linkedTextColor(false, true)]).onClick(() => this.onLink(node.url))
+      Span('\u00A0').fontSize(size).onClick(() => this.onLink(node.url))
     }
     ForEach(node.children, (child: MarkdownInline) => this.inlineNode(child, bold, italic, code, this.linksEnabled ? node.url : '', size, strike),
       (child: MarkdownInline, index: number) => String(index) + ':' + inlineNodeContentKey(child))
@@ -1459,9 +1483,15 @@ export struct MarkdownText {
     } else if (url) {
       Span(node.text).fontFamily(node.kind === 'code' ? 'monospace' : undefined)
         .fontSize(node.kind === 'code' ? this.readingFont(this.chatReply ? 16 : Tokens.meta) : undefined)
-        .fontWeight(bold ? FontWeight.Bold : FontWeight.Normal).fontStyle(italic ? FontStyle.Italic : FontStyle.Normal).fontColor(this.emphasize)
-        .textBackgroundStyle({ color: node.kind === 'code' && !this.chatReply ? this.codeFill : Color.Transparent, radius: Tokens.fine })
-        .decoration({ type: strike ? TextDecorationType.LineThrough : TextDecorationType.Underline, color: this.emphasize }).onClick(() => this.onLink(url))
+        .fontWeight(bold ? FontWeight.Bold : (node.kind !== 'code' && (this.entityRoute(url) || this.transcript)) ? FontWeight.Medium : FontWeight.Normal)
+        .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
+        .fontColor(this.linkedTextColor(node.kind === 'code', !!this.entityRoute(url)))
+        .textBackgroundStyle({ color: node.kind === 'code' ? Colors.aiWash : Color.Transparent, radius: node.kind === 'code' ? Tokens.radiusBadge : Tokens.fine })
+        .decoration({
+          type: this.linkDecorationType(node.kind === 'code', !!this.entityRoute(url), strike),
+          color: this.linkedTextColor(node.kind === 'code', !!this.entityRoute(url))
+        })
+        .onClick(() => this.onLink(url))
     } else if (node.kind === 'math') {
       if (this.inlineMathSlot(node.text, this.inlineMathTargetVp(size))) {
         ImageSpan(this.inlineMathSlot(node.text, this.inlineMathTargetVp(size))!.pixelMap)
@@ -1507,27 +1537,41 @@ export struct MarkdownText {
 
   @Builder inlineLeaf(value: string, bold: boolean, italic: boolean, code: boolean, url: string, size: number,
     gapBefore: boolean = false, gapAfter: boolean = false, strike: boolean = false) {
-    if (code && this.transcript) {
+    if (code && this.transcript && url) {
+      if (gapBefore) Span('\u2009').fontSize(size)
+      Span(value).fontFamily('monospace').fontSize(Math.round(size * Tokens.inlineCodeScale))
+        .fontWeight(bold ? FontWeight.Bold : FontWeight.Normal).fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
+        .fontColor(this.effectiveLink())
+        .textBackgroundStyle({ color: Colors.aiWash, radius: Tokens.radiusBadge })
+        .decoration({ type: strike ? TextDecorationType.LineThrough : TextDecorationType.None, color: this.effectiveLink() })
+        .onClick(() => this.onLink(url))
+      if (gapAfter) Span('\u2009').fontSize(size)
+    } else if (code && this.transcript) {
       // No box or padding (DESIGN_SYSTEM 3.11): the monospaced face a little smaller than the body, in its own ink,
       // with a thin space outside the code where it meets a CJK letter. A tap on it in a reply copies it.
       if (gapBefore) Span('\u2009').fontSize(size)
       Span(value).fontFamily('monospace').fontSize(Math.round(size * Tokens.inlineCodeScale))
         .fontWeight(bold ? FontWeight.Bold : FontWeight.Normal).fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
-        .fontColor(url ? this.linkInk : this.codeInk(bold))
-        .decoration({ type: strike ? TextDecorationType.LineThrough : TextDecorationType.None, color: url ? this.linkInk : this.codeInk(bold) })
-        .onClick(url ? () => this.onLink(url) : this.ownMessage ? undefined : () => this.copyInlineCode(value))
+        .fontColor(this.codeInk(bold))
+        .decoration({ type: strike ? TextDecorationType.LineThrough : TextDecorationType.None, color: this.codeInk(bold) })
+        .onClick(this.ownMessage ? undefined : () => this.copyInlineCode(value))
       if (gapAfter) Span('\u2009').fontSize(size)
     } else if (code) {
       Span(value).fontFamily('monospace').fontSize(Tokens.meta)
         .fontWeight(bold ? FontWeight.Bold : FontWeight.Normal).fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
-        .fontColor(url ? this.linkInk : this.foreground)
-        .decoration({type: strike ? TextDecorationType.LineThrough : (url ? TextDecorationType.Underline : TextDecorationType.None), color: url ? this.linkInk : this.foreground})
-        .textBackgroundStyle({color:this.codeFill,radius:Tokens.fine})
+        .fontColor(url ? this.effectiveLink() : this.foreground)
+        .decoration({type: strike ? TextDecorationType.LineThrough : TextDecorationType.None, color: url ? this.effectiveLink() : this.foreground})
+        .textBackgroundStyle({ color: url ? Colors.aiWash : this.codeFill, radius: url ? Tokens.radiusBadge : Tokens.fine })
         .onClick(url ? () => this.onLink(url) : undefined)
     } else if (url) {
-      Span(this.transcript ? markdownProseText(value) : value).fontColor(this.linkInk)
-        .fontWeight(bold ? FontWeight.Bold : this.transcript ? FontWeight.Medium : FontWeight.Normal).fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
-        .decoration({ type: strike ? TextDecorationType.LineThrough : (this.transcript ? TextDecorationType.None : TextDecorationType.Underline), color: this.linkInk })
+      Span(this.transcript ? markdownProseText(value) : value)
+        .fontColor(this.linkedTextColor(false, !!this.entityRoute(url)))
+        .fontWeight(bold ? FontWeight.Bold : this.transcript ? FontWeight.Medium : FontWeight.Normal)
+        .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
+        .decoration({
+          type: this.linkDecorationType(false, !!this.entityRoute(url), strike),
+          color: this.linkedTextColor(false, !!this.entityRoute(url))
+        })
         .onClick(() => this.onLink(url))
     } else {
       Span(this.transcript ? markdownProseText(value) : value).fontColor(this.quoteInk ? this.quotedInk : bold && this.narration ? this.foreground : this.primaryInk).fontWeight(bold ? FontWeight.Bold : FontWeight.Normal).fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
@@ -1672,6 +1716,11 @@ export struct MarkdownText {
   }
   @Builder systemInlineNode(node: MarkdownInline, weight: FontWeight | number, italic: boolean, url: string, quiet: boolean, readingBody: boolean, strike: boolean = false) {
     if (node.kind === 'bold' || node.kind === 'italic' || node.kind === 'strikethrough' || node.kind === 'link') {
+      if (node.kind === 'link' && this.linksEnabled && !this.outward && this.entityRoute(node.url)) {
+        SymbolSpan(this.entitySymbol(this.entityRoute(node.url)!.kind)).fontSize(Math.max(10, Tokens.meta - 1))
+          .fontColor([this.linkedTextColor(false, true)]).onClick(() => this.onLink(node.url))
+        Span('\u00A0').onClick(() => this.onLink(node.url))
+      }
       ForEach(node.children, (child: MarkdownInline) => this.systemInlineNode(child,
         node.kind === 'bold' ? (this.chatReply || this.compactHeadings ? 600 : FontWeight.Bold) : weight,
         italic || node.kind === 'italic', node.kind === 'link' && this.linksEnabled ? node.url : url,
@@ -1685,9 +1734,15 @@ export struct MarkdownText {
     } else if (url) {
       Span(node.text).fontFamily(node.kind === 'code' ? 'monospace' : undefined)
         .fontSize(node.kind === 'code' ? this.inlineCodeFontSize() : undefined)
-        .fontWeight(weight).fontStyle(italic ? FontStyle.Italic : FontStyle.Normal).fontColor(this.emphasize)
-        .textBackgroundStyle({ color: node.kind === 'code' && !this.chatReply ? this.codeFill : Color.Transparent, radius: Tokens.fine })
-        .decoration({ type: strike ? TextDecorationType.LineThrough : TextDecorationType.Underline, color: this.emphasize }).onClick(() => this.onLink(url))
+        .fontWeight(node.kind !== 'code' && (this.entityRoute(url) || this.transcript) ? FontWeight.Medium : weight)
+        .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
+        .fontColor(this.linkedTextColor(node.kind === 'code', !!this.entityRoute(url)))
+        .textBackgroundStyle({ color: node.kind === 'code' ? Colors.aiWash : Color.Transparent, radius: node.kind === 'code' ? Tokens.radiusBadge : Tokens.fine })
+        .decoration({
+          type: this.linkDecorationType(node.kind === 'code', !!this.entityRoute(url), strike),
+          color: this.linkedTextColor(node.kind === 'code', !!this.entityRoute(url))
+        })
+        .onClick(() => this.onLink(url))
     } else if (node.kind === 'math') {
       if (this.inlineMathSlot(node.text, this.inlineMathPoints())) {
         ImageSpan(this.inlineMathSlot(node.text, this.inlineMathPoints())!.pixelMap)

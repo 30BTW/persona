@@ -59,7 +59,17 @@ export struct AssistantModelSheet {
     return this.controller.defaultRule === 'own' ? tr('assistant_model_undo_pick') : tr('assistant_model_follow_default');
   }
 
+  private activeLauncherEligible(): boolean {
+    const opt = this.activeLauncherOption();
+    return !opt || this.controller.launcherEligibleForRule(opt);
+  }
+
   private handleModelPick(launcherName: string, modelId: string): void {
+    const opt = this.controller.launchers.find((l: AssistantLauncherOption) => l.name === launcherName);
+    if (opt && !this.controller.launcherEligibleForRule(opt)) {
+      this.controller.error = 'assistant_supervision_unavailable';
+      return;
+    }
     Haptics.selection();
     void this.controller.chooseModelOrStageSwitch(this.model, this.conversationRow, launcherName, modelId)
       .then((saved: boolean) => {
@@ -348,8 +358,13 @@ export struct AssistantModelSheet {
                         .minFontScale(Tokens.typeMinScale('caption'))
                         .maxFontScale(Tokens.typeMaxScale('caption'))
                         .fontWeight(this.controller.inspectedLauncher === opt.name ? FontWeight.Bold : FontWeight.Medium)
-                        .fontColor(this.controller.inspectedLauncher === opt.name ? Colors.onAction : Colors.ink)
-                      if (this.controller.requiresExplicitSwitch(this.conversationRow, opt)) {
+                        .fontColor(!this.controller.launcherEligibleForRule(opt) ? Colors.tertiary
+                          : this.controller.inspectedLauncher === opt.name ? Colors.onAction : Colors.ink)
+                      if (!this.controller.launcherEligibleForRule(opt)) {
+                        SymbolGlyph($r('sys.symbol.lock_shield'))
+                          .fontSize('11vp')
+                          .fontColor([Colors.tertiary])
+                      } else if (this.controller.requiresExplicitSwitch(this.conversationRow, opt)) {
                         SymbolGlyph($r('sys.symbol.arrow_left_arrow_right'))
                           .fontSize('11vp')
                           .fontColor([this.controller.inspectedLauncher === opt.name ? Colors.onAction : Colors.secondary])
@@ -358,16 +373,20 @@ export struct AssistantModelSheet {
                     .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
                     .backgroundColor(this.controller.inspectedLauncher === opt.name ? Colors.action : Colors.sheetCard)
                     .borderRadius(Tokens.radiusCapsule)
+                    .opacity(this.controller.launcherEligibleForRule(opt) ? 1 : 0.6)
                   }
                   .padding(0)
                   .backgroundColor(Color.Transparent)
                   .constraintSize({ minHeight: Tokens.touch })
+                  .enabled(this.controller.launcherEligibleForRule(opt))
+                  .bindTips(this.controller.launcherEligibleForRule(opt) ? (opt.displayName || opt.name) : tr('assistant_supervision_unavailable'))
                   .onClick(() => {
+                    if (!this.controller.launcherEligibleForRule(opt)) return;
                     Haptics.selection();
                     void this.controller.loadModelsForLauncher(this.model, this.conversationRow, opt.name);
                   })
                   .id('assistant.model.launcher.' + opt.name)
-                }, (opt: AssistantLauncherOption) => opt.name + ':' + opt.displayName + ':' + (this.controller.inspectedLauncher === opt.name ? '1' : '0'))
+                }, (opt: AssistantLauncherOption) => opt.name + ':' + opt.displayName + ':' + (this.controller.inspectedLauncher === opt.name ? '1' : '0') + ':' + (this.controller.launcherEligibleForRule(opt) ? 'e' : 'd'))
               }
               .width('100%')
             }
@@ -429,7 +448,7 @@ export struct AssistantModelSheet {
                   .padding(0)
                   .backgroundColor(Color.Transparent)
                   .constraintSize({ minHeight: Tokens.touch })
-                  .enabled(!this.controller.saving && !this.controller.unavailableModelMap[entry.id])
+                  .enabled(!this.controller.saving && !this.controller.unavailableModelMap[entry.id] && this.activeLauncherEligible())
                   .width('100%')
                   .onClick(() => this.handleModelPick(this.controller.inspectedLauncher, entry.isDefault ? '' : entry.id))
                   .id('assistant.model.item.' + entry.id)
@@ -505,7 +524,7 @@ export struct AssistantModelSheet {
                         .backgroundColor(Colors.action)
                         .fontColor(Colors.onAction)
                         .constraintSize({ minHeight: Tokens.touch })
-                        .enabled(validComposerModelID(this.typedModelId.trim()) && !this.controller.saving)
+                        .enabled(validComposerModelID(this.typedModelId.trim()) && !this.controller.saving && this.activeLauncherEligible())
                         .onClick(() => this.submitTypedModel())
                         .id('assistant.model.other.apply')
                     }.width('100%')

@@ -7,6 +7,8 @@ import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import {
+  ComposerFieldPress,
+  TALK_FIELD_HOLD_DELAY_MS,
   TALK_PREVIEW_MAX_LINES,
   TalkCapsulePhase,
   TalkCapsuleStateMachine,
@@ -17,6 +19,38 @@ import { toastCenter } from '../models/ToastCenter';
 import { Haptics } from '../platform/Haptics';
 import { DictationListener, NativeDictation } from '../platform/NativeDictation';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+
+@ComponentV2
+export struct ComposerHoldHint {
+  @Param queued: boolean = false;
+  @Param pressed: boolean = false;
+  @Param minHeight: number = Tokens.touch;
+
+  build() {
+    Row({ space: Tokens.spaceXs }) {
+      SymbolGlyph($r('sys.symbol.mic'))
+        .fontSize('14vp')
+        .fontColor([Colors.secondary])
+      Text(tr(this.queued ? 'talk_hold_to_add_note' : 'talk_hold_to_transcribe'))
+        .fontSize(Tokens.typeSize('secondary', nativeEnvironment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('secondary'))
+        .maxFontScale(Tokens.typeMaxScale('secondary'))
+        .fontColor(Colors.secondary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .constraintSize({ minHeight: this.minHeight })
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+    .borderRadius(Tokens.radiusCapsule)
+    .backgroundColor(this.pressed ? Colors.pressOverlay : Colors.control)
+    .hitTestBehavior(HitTestMode.None)
+    .accessibilityLevel('no')
+    .id('chat.composer.hold_hint')
+  }
+}
 
 @ComponentV2
 export struct ComposerTalkModeButton {
@@ -754,5 +788,97 @@ export class ComposerFieldHoldCatcher {
     if (outcome.action === 'cancel') return;
     if (outcome.action === 'edit') cb.onEditText(outcome.text, owner);
     else cb.onSendText(outcome.text, owner);
+  }
+}
+
+/**
+ * Coordinates the collapsed unfocused composer whole-field tap vs 220ms hold-to-transcribe gesture (`#25814`),
+ * driving visual pressed feedback, slop detection, and delegation into `ComposerFieldHoldCatcher`.
+ */
+export class CollapsedFieldHoldController {
+  readonly press: ComposerFieldPress = new ComposerFieldPress();
+  private timer: number = -1;
+  private touchX: number = 0;
+  private touchY: number = 0;
+
+  clearTimer(): void {
+    if (this.timer !== -1) {
+      clearTimeout(this.timer);
+      this.timer = -1;
+    }
+  }
+
+  cancel(setPressed: (pressed: boolean) => void, catcher: ComposerFieldHoldCatcher, callbacks: ComposerFieldHoldCallbacks, notifyCoordinator: boolean = true): void {
+    this.clearTimer();
+    setPressed(false);
+    const outcome = this.press.cancel();
+    if (notifyCoordinator && outcome.kind === 'abandon') {
+      catcher.cancel(callbacks);
+    }
+  }
+
+  handleTouch(
+    event: TouchEvent,
+    enabled: () => boolean,
+    setPressed: (pressed: boolean) => void,
+    onStopEditing: () => void,
+    onTapFocus: () => void,
+    catcher: ComposerFieldHoldCatcher,
+    makeCallbacks: () => ComposerFieldHoldCallbacks
+  ): void {
+    const touch = event.touches?.[0] ?? event.changedTouches?.[0];
+    const x = touch ? touch.windowX : this.touchX;
+    const y = touch ? touch.windowY : this.touchY;
+    if (event.type === TouchType.Down) {
+      if (!enabled()) return;
+      this.clearTimer();
+      this.touchX = x;
+      this.touchY = y;
+      this.press.begin(x, y);
+      setPressed(this.press.pressedLook);
+      this.timer = setTimeout(() => {
+        this.timer = -1;
+        if (!enabled()) {
+          setPressed(false);
+          this.press.reset();
+          return;
+        }
+        if (this.press.hold(this.touchX, this.touchY)) {
+          setPressed(false);
+          onStopEditing();
+          Haptics.tap();
+          catcher.begin(this.touchX, this.touchY, makeCallbacks());
+        } else {
+          setPressed(this.press.pressedLook);
+        }
+      }, TALK_FIELD_HOLD_DELAY_MS);
+      return;
+    }
+    if (event.type === TouchType.Move) {
+      this.touchX = x;
+      this.touchY = y;
+      if (this.press.stage === 'holding') {
+        catcher.move(x, y, makeCallbacks());
+      } else {
+        const drifted = this.press.move(x, y);
+        if (drifted) this.clearTimer();
+        setPressed(this.press.pressedLook);
+      }
+      return;
+    }
+    if (event.type === TouchType.Up) {
+      this.clearTimer();
+      setPressed(false);
+      const outcome = this.press.up(x, y);
+      if (outcome.kind === 'tap' && enabled()) {
+        onTapFocus();
+      } else if (outcome.kind === 'release') {
+        catcher.end(makeCallbacks());
+      }
+      return;
+    }
+    if (event.type === TouchType.Cancel) {
+      this.cancel(setPressed, catcher, makeCallbacks(), true);
+    }
   }
 }

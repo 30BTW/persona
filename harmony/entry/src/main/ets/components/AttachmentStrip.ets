@@ -1,5 +1,5 @@
 import { IconActions } from '../design/IconActions';
-import { ChatAttachment } from '../models/ChatAttachments';
+import { ATTACHMENT_STATUS_PREPARING, ChatAttachment } from '../models/ChatAttachments';
 import { Tokens } from '../design/Tokens';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
@@ -21,7 +21,77 @@ export struct AttachmentStrip {
       MenuItem({ content: tr('annotate') }).enabled(this.actionsEnabled).onClick(() => this.onEdit(item.id)).id('chat.attachment.edit.' + item.id)
     }
   }
+  @Builder preparingTile(item: ChatAttachment) {
+    Stack({ alignContent: Alignment.TopEnd }) {
+      Stack({ alignContent: Alignment.Bottom }) {
+        Stack({ alignContent: Alignment.Center }) {
+          if (item.previewUri) {
+            Image(item.previewUri)
+              .width(50)
+              .height(50)
+              .borderRadius(Tokens.radiusBadge)
+              .objectFit(ImageFit.Cover)
+              .opacity(0.5)
+              .blur(4)
+          }
+          Stack() {
+            Circle().width(20).height(20).fill(Colors.surface)
+            LoadingProgress().width(12).height(12).color(Colors.action)
+          }
+        }
+        .width(50)
+        .height(50)
+        .borderRadius(Tokens.radiusBadge)
+        .backgroundColor(Colors.control)
+        .clip(true)
+
+        Row() {
+          Rect()
+            .width('55%')
+            .height(2)
+            .fill(Colors.action)
+            .borderRadius(Tokens.radiusCapsule)
+        }
+        .width(38)
+        .height(2)
+        .margin({ bottom: 4 })
+        .borderRadius(Tokens.radiusCapsule)
+        .backgroundColor(Colors.divider)
+        .clip(true)
+      }
+      .width(52)
+      .height(52)
+      .padding(1)
+      .borderRadius(Tokens.radiusControl)
+      .backgroundColor(Colors.control)
+      .border({ width: Tokens.hairline, color: Colors.divider })
+      .hitTestBehavior(HitTestMode.None)
+
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph(IconActions.symbol('remove'))
+          .fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab))
+          .fontColor([Colors.ink])
+      }
+      .width(20)
+      .height(20)
+      .padding(0)
+      .margin({ top: 2, right: 2 })
+      .backgroundColor(Colors.surface)
+      .responseRegion(ButtonStyles.touchRegion(20))
+      .accessibilityText(tr('attachment_cancel').replace('{name}', item.name))
+      .bindTips(tr('attachment_cancel').replace('{name}', item.name))
+      .onClick(() => this.onRemove(item.id))
+      .id('chat.attachment.cancel.' + item.id)
+    }
+    .width(52)
+    .height(52)
+    .accessibilityText(tr('attachment_preparing').replace('{name}', item.name))
+    .id('chat.attachment.' + item.id)
+  }
   @Builder item(item: ChatAttachment) {
+    if (item.status === ATTACHMENT_STATUS_PREPARING) {
+      this.preparingTile(item)
+    } else {
     Row({ space: Tokens.gap }) {
       if (item.kind === 'image') Image(item.previewUri).width(42).height(42).borderRadius(6).objectFit(ImageFit.Cover)
         .accessibilityText(item.name).onClick(() => this.onPreview(item)).bindContextMenu(this.imageMenu(item), ResponseType.LongPress)
@@ -42,6 +112,7 @@ export struct AttachmentStrip {
       Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('remove')).fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab)).fontColor([Colors.secondary]) }.width(26).height(26).padding(0).backgroundColor(Colors.surface).responseRegion(ButtonStyles.touchRegion(26)).accessibilityText(tr('remove') + ' ' + item.name).bindTips(tr('remove') + ' ' + item.name).enabled(this.actionsEnabled).onClick(() => this.onRemove(item.id))
     }.width(183).constraintSize({ minHeight: Tokens.touch }).padding({left:6,right:8,top:3,bottom:3})
       .borderRadius(10).backgroundColor(Colors.control).alignItems(VerticalAlign.Center).id('chat.attachment.' + item.id)
+    }
   }
   build() {
     if (this.attachments.length > 0 || this.errorKey) Column({ space: Tokens.gap }) {
@@ -50,7 +121,7 @@ export struct AttachmentStrip {
           .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('secondary'))
           .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor($r('app.color.persona_danger')).width('100%')
+          .fontColor(Colors.danger).width('100%')
       if (this.attachments.length) Scroll() {
         Row({space:6}) {
           ForEach(this.attachments, (item: ChatAttachment) => this.item(item),

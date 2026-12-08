@@ -15,6 +15,20 @@ import {
 } from '../core/ModelSpeed';
 import type { PendingSwitchInfo } from '../core/EngineSwitch';
 
+function resolvePreTranscriptDisplayModel(data: Record<string, Object>, optimistic: string): string {
+  const reported = Wire.text(data, 'model').trim();
+  if (reported) return reported;
+  if (Wire.has(data, 'requested_model')) return Wire.text(data, 'requested_model').trim();
+  return (optimistic || '').trim();
+}
+
+function shouldSkipPreTranscriptPick(data: Record<string, Object>, value: string): boolean {
+  const picked = (value || '').trim().toLowerCase();
+  if (!picked) return false;
+  const active = Wire.text(data, 'model').trim() || Wire.text(data, 'requested_model').trim();
+  return !!active && active.toLowerCase() === picked;
+}
+
 type Fields = Record<string, Object>;
 const claudeEfforts: string[] = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
 const ENGINE_SWITCH_FEAT = 'engine_switch';
@@ -164,10 +178,18 @@ export class SessionComposerModes {
     this.locked = false;
   }
 
+  private isMainRow(client: ClientModel, row: ResourceRow): boolean {
+    const sid = row.session || row.id;
+    return !!client.mainId && (row.id === client.mainId || (!!sid && sid === client.mainId));
+  }
+
+  private isAssistantRow(client: ClientModel, row: ResourceRow): boolean {
+    return row.kind === 'conversation' || this.isMainRow(client, row) || Wire.bool(row.data(), 'assistant');
+  }
+
   isAssistant(client: ClientModel): boolean {
     const row = liveRow(client);
-    if (!row) return false;
-    return row.kind === 'conversation' || Wire.bool(row.data(), 'assistant');
+    return !!row && this.isAssistantRow(client, row);
   }
 
   usesAssistantPicker(client: ClientModel): boolean {
@@ -175,7 +197,7 @@ export class SessionComposerModes {
   }
 
   private canSwitchSessionRow(client: ClientModel, row: ResourceRow): boolean {
-    if (!row || row.kind === 'conversation' || Wire.bool(row.data(), 'assistant') || !client.canCompose()) return false;
+    if (!row || this.isAssistantRow(client, row) || !client.canCompose()) return false;
     const d = row.data();
     if (Wire.bool(d, 'deleted') || Wire.bool(d, 'is_subagent') || (row.session || row.id).includes('@')) return false;
     const feats = client.features || [];
@@ -187,10 +209,10 @@ export class SessionComposerModes {
     if (!row) return false;
     const d = row.data();
     if (Wire.bool(d, 'deleted')) return false;
-    if ((row.kind === 'conversation' || Wire.bool(d, 'assistant')) && assistantPickerActive(client.features)) {
+    if (this.isAssistantRow(client, row) && assistantPickerActive(client.features)) {
       return true;
     }
-    return !!(Wire.text(d, 'model') || Wire.text(d, 'effort') || parseServiceTiers(d).length > 0 || readPendingSwitch(d) || this.canSwitchSessionRow(client, row));
+    return !!(this.currentModel(client) || Wire.text(d, 'effort') || parseServiceTiers(d).length > 0 || readPendingSwitch(d) || this.canSwitchSessionRow(client, row));
   }
 
   data(client: ClientModel): Fields { return liveRow(client)?.data() || {}; }
@@ -238,7 +260,14 @@ export class SessionComposerModes {
     return engineTitleForDisplay(raw);
   }
 
-  currentModel(client: ClientModel): string { return Wire.text(this.data(client), 'model'); }
+  currentModel(client: ClientModel): string {
+    const row = liveRow(client);
+    const optimistic = row && typeof client.optimisticLaunchDisplayModel === 'function' &&
+      (client.selected?.session || client.selected?.id) === (row.session || row.id)
+      ? client.optimisticLaunchDisplayModel(row)
+      : '';
+    return resolvePreTranscriptDisplayModel(this.data(client), optimistic);
+  }
 
   modelName(client: ClientModel): string {
     const d = this.data(client);
@@ -412,8 +441,8 @@ export class SessionComposerModes {
       !speedUnavailableReason(actual.data()) && readCurrentServiceTier(actual.data()) !== value;
     if (field === 'header_permission') return new SessionHeaderPermissions(actual).permits(value);
     if (field === 'permission_mode') return this.modeValues(client).includes(value) && Wire.text(actual.data(), 'permission_mode') !== value;
-    if (field === 'custom_model') return this.allowsTypedModel(client) && validComposerModelID(value) && this.currentModel(client) !== value && this.chosenModel(client) !== value;
-    return field === 'model' && this.acceptsModel(client) && this.chosenModel(client) !== value && this.catalog.some((entry: Fields) => Wire.text(entry, 'id') === value);
+    if (field === 'custom_model') return this.allowsTypedModel(client) && validComposerModelID(value) && this.currentModel(client) !== value && this.chosenModel(client) !== value && !shouldSkipPreTranscriptPick(actual.data(), value);
+    return field === 'model' && this.acceptsModel(client) && this.chosenModel(client) !== value && !shouldSkipPreTranscriptPick(actual.data(), value) && this.catalog.some((entry: Fields) => Wire.text(entry, 'id') === value);
   }
 
   async change(client: ClientModel, field: string, value: string, showing: () => boolean): Promise<boolean> {

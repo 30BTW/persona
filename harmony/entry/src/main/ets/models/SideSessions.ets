@@ -1,6 +1,18 @@
+import { util } from '@kit.ArkTS';
 import type { ClientModel } from './ClientModel';
 import { ResourceRow, Wire } from './Wire';
-import { isAside } from '../core/SideChat';
+import { assistantCardResource } from './AssistantCardLinks';
+import { parseMarkdownEntityRoute, stripPersonaUriQuery } from '../core/Markdown';
+import {
+  buildSideSourceUrl,
+  isAside,
+  SideQuestionTabBook
+} from '../core/SideChat';
+import type {
+  SideQuestionDraftState,
+  SideQuestionQuote,
+  SideQuestionTab
+} from '../core/SideChat';
 import type {
   SideFoldChildrenMeta,
   SideFoldResult,
@@ -341,4 +353,262 @@ export function collectSidesForTarget(
     unread
   };
   return result;
+}
+
+class SideParentIdentity {
+  machine: string = '';
+  session: string = '';
+  constructor(machine: string, session: string) {
+    this.machine = machine;
+    this.session = session;
+  }
+}
+
+@ObservedV2
+export class SideQuestionTabsStore {
+  @Trace revision: number = 0;
+  private readonly book: SideQuestionTabBook = new SideQuestionTabBook();
+
+  private ownerKey(model: ClientModel): string {
+    return (model.profile.hubId || model.profile.id || '') + '|' + (model.profile.manager || '');
+  }
+
+  private parentIdentity(row: ResourceRow): SideParentIdentity {
+    const data = row.data();
+    const foldedUnder = Wire.text(data, 'folded_under') || Wire.text(data, 'origin_ref') || Wire.text(data, 'parent_agent_id');
+    const session = foldedUnder || row.session || Wire.text(data, 'session_id') || row.id;
+    const machine = Wire.text(data, 'folded_under_machine_id') || row.machine || '';
+    return new SideParentIdentity(machine, session);
+  }
+
+  tabsFor(model: ClientModel, parentRow: ResourceRow): readonly SideQuestionTab[] {
+    const _rev = this.revision;
+    void _rev;
+    const identity = this.parentIdentity(parentRow);
+    return this.book.tabsFor(this.ownerKey(model), identity.machine, identity.session);
+  }
+
+  draftsFor(model: ClientModel, parentRow: ResourceRow): readonly SideQuestionTab[] {
+    const _rev = this.revision;
+    void _rev;
+    const identity = this.parentIdentity(parentRow);
+    return this.book.draftsFor(this.ownerKey(model), identity.machine, identity.session);
+  }
+
+  draftState(draftId: string): SideQuestionDraftState | undefined {
+    const _rev = this.revision;
+    void _rev;
+    return this.book.draftState(draftId);
+  }
+
+  rememberLiveTab(model: ClientModel, parentRow: ResourceRow, sideRow: ResourceRow): string {
+    const sid = sideRow.session || sideRow.id;
+    if (!sid) return '';
+    const identity = this.parentIdentity(parentRow);
+    this.book.rememberTab(this.ownerKey(model), identity.machine, identity.session, sid, false, '');
+    this.revision++;
+    return sid;
+  }
+
+  openNewDraftTab(
+    model: ClientModel,
+    parentRow: ResourceRow,
+    quote?: SideQuestionQuote,
+    initialQuestion: string = ''
+  ): string {
+    const identity = this.parentIdentity(parentRow);
+    const sourceSid = parentRow.session || parentRow.id;
+    const draftId = 'draft:' + util.generateRandomUUID();
+    this.book.openNewDraftTab(
+      this.ownerKey(model),
+      identity.machine,
+      identity.session,
+      sourceSid,
+      draftId,
+      quote,
+      initialQuestion
+    );
+    this.revision++;
+    return draftId;
+  }
+
+  updateDraftQuestion(draftId: string, question: string): void {
+    this.book.updateDraftQuestion(draftId, question);
+    this.revision++;
+  }
+
+  removeDraftQuote(draftId: string, index: number): void {
+    this.book.removeDraftQuote(draftId, index);
+    this.revision++;
+  }
+
+  closeTab(model: ClientModel, parentRow: ResourceRow, tabId: string): string | undefined {
+    const identity = this.parentIdentity(parentRow);
+    const next = this.book.closeTab(this.ownerKey(model), identity.machine, identity.session, tabId);
+    this.revision++;
+    return next;
+  }
+
+  replaceDraftWithSession(model: ClientModel, parentRow: ResourceRow, draftId: string, sessionId: string): void {
+    const identity = this.parentIdentity(parentRow);
+    this.book.replaceDraftTab(this.ownerKey(model), identity.machine, identity.session, draftId, sessionId);
+    this.revision++;
+  }
+
+  reopenDraft(model: ClientModel, parentRow: ResourceRow, draftTab: SideQuestionTab): void {
+    const identity = this.parentIdentity(parentRow);
+    this.book.rememberTab(
+      this.ownerKey(model),
+      identity.machine,
+      identity.session,
+      draftTab.id,
+      true,
+      draftTab.sourceSessionId
+    );
+    this.revision++;
+  }
+
+  clearAll(): void {
+    this.book.clearAll();
+    this.revision++;
+  }
+
+  openSelectionTab(
+    model: ClientModel,
+    parentRow: ResourceRow,
+    text: string,
+    from: string,
+    isAssistant: boolean,
+    itemId: string,
+    fallbackTitle: string
+  ): string {
+    const sid = parentRow.session || parentRow.id;
+    const quote: SideQuestionQuote = {
+      text: text.trim(),
+      from,
+      sourceUrl: buildSideSourceUrl(isAssistant, parentRow.machine, sid, itemId),
+      sourceLabel: parentRow.title || fallbackTitle,
+      messageId: itemId
+    };
+    return this.openNewDraftTab(model, parentRow, quote, '');
+  }
+}
+
+export const sideQuestionTabsStore: SideQuestionTabsStore = new SideQuestionTabsStore();
+
+export interface ChatEntityNavigation {
+  readonly action: 'jump_message' | 'open_resource' | 'external';
+  readonly itemId?: string;
+  readonly row?: ResourceRow;
+  readonly manager?: string;
+  readonly address: string;
+}
+
+/**
+ * Resolves chat reply entity links and quote source URLs (`/todos/...`, `/s/...`, `/persona/...`, `/docs/...`, `/kb/...`,
+ * and `persona://...`) including `?manager=` and `?at=` jump anchors (`#25896`, `#25701`).
+ */
+export function resolveChatEntityNavigation(
+  address: string,
+  model: ClientModel,
+  managerOverride: string = '',
+  defaultTitleForKind?: (kind: string) => string
+): ChatEntityNavigation {
+  const clean = (address || '').trim();
+  const route = parseMarkdownEntityRoute(clean);
+  if (!route) {
+    return { action: 'external', address: clean, manager: managerOverride || undefined };
+  }
+  const effectiveManager = route.manager || (managerOverride || '').trim() || model.selected.manager || model.profile.manager;
+  const profileId = model.profile.id;
+  const selected = model.selected;
+  const selectedId = selected.session || selected.id;
+  const selectedManager = selected.manager || model.profile.manager;
+  const targetMachine = (route.machineId || selected.machine || model.mainMachineId || '').trim();
+  const fillTitle = (row: ResourceRow): ResourceRow => {
+    if (!row.title && defaultTitleForKind) row.title = defaultTitleForKind(row.kind);
+    return row;
+  };
+
+  if (
+    (route.kind === 'conversation' || route.kind === 'agent') &&
+    route.itemId &&
+    route.id === selectedId &&
+    (!route.machineId || route.machineId === selected.machine) &&
+    (!route.manager || route.manager === selectedManager)
+  ) {
+    return { action: 'jump_message', itemId: route.itemId, manager: effectiveManager, address: clean };
+  }
+
+  if (clean.startsWith('persona://')) {
+    const baseUri = stripPersonaUriQuery(clean);
+    const pool = (model.sessions || []).concat(model.conversations || []);
+    const row = assistantCardResource(baseUri, profileId, effectiveManager, pool);
+    if (row) {
+      return { action: 'open_resource', row: fillTitle(row), itemId: route.itemId, manager: effectiveManager, address: clean };
+    }
+  }
+
+  if (route.kind === 'conversation') {
+    const known = (model.conversations || []).find((item: ResourceRow) =>
+      (item.session || item.id) === route.id &&
+      (!route.machineId || !item.machine || item.machine === route.machineId) &&
+      (!effectiveManager || !item.manager || item.manager === effectiveManager)
+    );
+    const row = new ResourceRow(known?.id || route.id, known?.title || '', 'conversation');
+    row.session = known?.session || route.id;
+    row.machine = known?.machine || targetMachine;
+    row.group = known?.group || profileId;
+    row.manager = effectiveManager;
+    if (known) {
+      row.path = known.path;
+      row.raw = known.raw;
+      row.detail = known.detail;
+      row.state = known.state;
+    }
+    return { action: 'open_resource', row: fillTitle(row), itemId: route.itemId, manager: effectiveManager, address: clean };
+  }
+
+  if (route.kind === 'agent') {
+    const known = (model.sessions || []).find((item: ResourceRow) =>
+      (item.session || item.id) === route.id &&
+      (!targetMachine || !item.machine || item.machine === targetMachine) &&
+      (!effectiveManager || !item.manager || item.manager === effectiveManager)
+    );
+    const row = new ResourceRow(known?.id || route.id, known?.title || '', 'session');
+    row.machine = known?.machine || targetMachine;
+    row.session = known?.session || route.id;
+    row.group = known?.group || profileId;
+    row.manager = effectiveManager;
+    if (known) {
+      row.path = known.path;
+      row.raw = known.raw;
+      row.detail = known.detail;
+      row.state = known.state;
+    }
+    return { action: 'open_resource', row: fillTitle(row), itemId: route.itemId, manager: effectiveManager, address: clean };
+  }
+
+  if (route.kind === 'task') {
+    const known = (model.todos || []).find((item: ResourceRow) =>
+      item.id === route.id &&
+      (!effectiveManager || !item.manager || item.manager === effectiveManager)
+    );
+    const row = new ResourceRow(route.id, known?.title || '', 'todo');
+    row.group = known?.group || profileId;
+    row.manager = effectiveManager;
+    if (known) {
+      row.raw = known.raw;
+      row.detail = known.detail;
+      row.state = known.state;
+      row.path = known.path;
+    }
+    return { action: 'open_resource', row: fillTitle(row), manager: effectiveManager, address: clean };
+  }
+
+  const docRow = new ResourceRow(route.id, '', 'knowledge');
+  docRow.path = route.docKind || 'docs';
+  docRow.group = profileId;
+  docRow.manager = effectiveManager;
+  return { action: 'open_resource', row: fillTitle(docRow), manager: effectiveManager, address: clean };
 }
