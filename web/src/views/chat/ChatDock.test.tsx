@@ -20,6 +20,7 @@ import { parseAPIError } from "../../lib/api-errors";
 import { ErrorBanner } from "./Lines";
 import { setSideFold } from "../../lib/side-fold";
 import { loadPages } from "../../lib/lazy-page";
+import { SidePanelView } from "../SidePanel";
 
 await loadPages();
 
@@ -37,8 +38,9 @@ const session = {
 } as unknown as Session;
 const sibling = { ...session, session_id: "s2" } as Session;
 
-const header = (extra: Partial<Parameters<typeof Header>[0]> = {}) =>
-  renderToStaticMarkup(<Header session={session} title="补齐网络层的单元测试" machineName="MacBook" siblings={[session, sibling]} onInterrupt={() => {}} onToggleSidebar={() => {}} {...extra} />);
+const headerElement = (extra: Partial<Parameters<typeof Header>[0]> = {}) =>
+  <Header session={session} title="补齐网络层的单元测试" machineName="MacBook" siblings={[session, sibling]} onInterrupt={() => {}} onToggleSidebar={() => {}} {...extra} />;
+const header = (extra: Partial<Parameters<typeof Header>[0]> = {}) => renderToStaticMarkup(headerElement(extra));
 /** The header's markup with the brand marks' long inline pictures left out, so a failure prints what matters. */
 const bare = (html: string) => html.replace(/<img src="data:[^"]*"/g, "<img");
 
@@ -156,23 +158,33 @@ describe("Header", () => {
 
 describe("Header in a task's or an Agent's side panel (#3333, #5424)", () => {
   const todoSession = { ...session, todo: { id: "t1", title: "代理的待办" } } as unknown as Session;
+  /** The header as the side panel draws it: its Expand and Close buttons are the panel's own (SidePanel.tsx, #26198). */
+  const inPanel = (extra: Partial<Parameters<typeof Header>[0]>) => {
+    const html = renderToStaticMarkup(
+      <SidePanelView panel={{ kind: "task", todo: "t1" }} width={500} maxWidth={1100} onToggleExpanded={() => {}} onClose={() => {}}
+        onResize={() => {}} onCommitWidth={() => {}} onResetWidth={() => {}} renderPanel={() => headerElement(extra)} />,
+    );
+    return html.match(/<header[^]*<\/header>/)?.[0] ?? html;
+  };
 
   it("is the panel's only header: the task's title (its state in the tooltip), a close button at the end", () => {
-    const html = header({ session: todoSession, panel: { kind: "task", onClose: () => {}, title: "修登录崩溃", sub: "进行中 · MacBook" } });
+    const html = inPanel({ session: todoSession, panel: { kind: "task", onClose: () => {}, title: "修登录崩溃", sub: "进行中 · MacBook" } });
     expect(html).toMatch(/<h1 title="修登录崩溃 · 进行中 · MacBook"[^>]*>修登录崩溃<\/h1>/);
     expect(html).toMatch(/aria-label="关闭面板"[^]*<\/header>$/);
     expect(html).not.toContain("代理的待办");
   });
 
   it("puts what the panel gives beside the title (a task's ⌄ for its agents), with ⋯ in the right toolbar before close", () => {
-    const html = header({ panel: { kind: "task", onClose: () => {}, title: "修登录崩溃", beside: <button aria-label="切换 Agent" /> } });
+    const html = inPanel({ panel: { kind: "task", onClose: () => {}, title: "修登录崩溃", beside: <button aria-label="切换 Agent" /> } });
     expect(html).toMatch(/>修登录崩溃<\/h1><button aria-label="切换 Agent"><\/button>/);
     const beside = html.indexOf('aria-label="切换 Agent"');
     const more = html.indexOf('aria-label="更多操作"');
+    const expand = html.indexOf(`aria-label="${t("sidepanel.expand_fullscreen")}"`);
     const close = html.indexOf('aria-label="关闭面板"');
     expect(beside).toBeGreaterThan(-1);
     expect(more).toBeGreaterThan(beside);
-    expect(close).toBeGreaterThan(more);
+    expect(expand).toBeGreaterThan(more);
+    expect(close).toBeGreaterThan(expand);
   });
 
   it("is as before outside a panel", () => {
