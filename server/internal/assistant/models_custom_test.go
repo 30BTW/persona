@@ -239,9 +239,9 @@ func TestModelRefusalInTheAppsLanguage(t *testing.T) {
 	}
 }
 
-// A message to one of the assistant's conversations with a model picked in its chip keeps it though the launcher's
-// list does not have it (#1644); a pick that is no model id is refused; a model only carried over from what the
-// conversation ran is still dropped when the list has it no more, unless the user typed it there before.
+// A model only carried over from what a conversation ran is dropped when the launcher's list has it no more, unless the
+// user typed it there before; one picked in the chip is kept though the list lacks it (#1644), and stays the
+// conversation's pick (#26324, so it goes last); a pick that is no model id is refused.
 func TestSendParamsKeepsATypedModel(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeHub().withMachine()
@@ -251,20 +251,7 @@ func TestSendParamsKeepsATypedModel(t *testing.T) {
 	f.agentModels = map[string][]proto.AgentModel{"side-l": {{ID: "m"}}}
 	s := newTestService(t, f)
 
-	p, err := s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Params: map[string]any{"text": "hi", "launcher": "side-l", "model": " gw/typed "}})
-	if err != nil || p["launcher"] != "side-l" || p["model"] != "gw/typed" || p["model_fingerprint"] == nil {
-		t.Fatalf("a typed pick: %v %v", p, err)
-	}
-	p, err = s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Params: map[string]any{"text": "hi", "model": "gw/typed"}})
-	if err != nil || p["launcher"] != "side-l" || p["model"] != "gw/typed" {
-		t.Fatalf("a typed pick on the conversation's launcher: %v %v", p, err)
-	}
-	for _, bad := range []string{"x --dangerously-skip-permissions", "$(id)", "-p"} {
-		if p, err := s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Params: map[string]any{"text": "hi", "model": bad}}); err == nil {
-			t.Fatalf("%q went through: %v", bad, p)
-		}
-	}
-	p, err = s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Params: map[string]any{"text": "hi"}})
+	p, err := s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Params: map[string]any{"text": "hi"}})
 	if err != nil || p["model"] != nil {
 		t.Fatalf("a carried-over model the list dropped: %v %v", p, err)
 	}
@@ -276,6 +263,19 @@ func TestSendParamsKeepsATypedModel(t *testing.T) {
 	p, err = s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Params: map[string]any{"text": "hi"}})
 	if err != nil || p["model"] != "gw/dropped" {
 		t.Fatalf("a carried-over model the user typed: %v %v", p, err)
+	}
+	p, err = s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Params: map[string]any{"text": "hi", "launcher": "side-l", "model": " gw/typed "}})
+	if err != nil || p["launcher"] != "side-l" || p["model"] != "gw/typed" || p["model_fingerprint"] == nil {
+		t.Fatalf("a typed pick: %v %v", p, err)
+	}
+	p, err = s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Params: map[string]any{"text": "hi", "model": "gw/typed"}})
+	if err != nil || p["launcher"] != "side-l" || p["model"] != "gw/typed" {
+		t.Fatalf("a typed pick on the conversation's launcher: %v %v", p, err)
+	}
+	for _, bad := range []string{"x --dangerously-skip-permissions", "$(id)", "-p"} {
+		if p, err := s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Params: map[string]any{"text": "hi", "model": bad}}); err == nil {
+			t.Fatalf("%q went through: %v", bad, p)
+		}
 	}
 }
 

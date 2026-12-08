@@ -390,16 +390,18 @@ func TestLegacyClientSavePreservesPassthroughAndDiscoverWithDiscoveredModels(t *
 	}
 }
 
-func TestStartOnWritesModelPickOnlyWithoutPurposeOrGuestTools(t *testing.T) {
+// A start that names a runtime and channel keeps them as the conversation's pick, under a purpose too (#26324); one under
+// a purpose that names none keeps nothing and runs what its purpose says; a guest conversation keeps nothing.
+func TestStartOnKeepsANamedRouteUnlessGuest(t *testing.T) {
 	cases := []struct {
-		name       string
-		purpose    string
-		guestTools []string
-		wantPick   bool
+		name, purpose, runtime, channel string
+		guestTools                      []string
+		wantPick                        bool
 	}{
-		{name: "main conversation writes pick", wantPick: true},
-		{name: "purpose conversation skips pick", purpose: models.PurposeAgent, wantPick: false},
-		{name: "guest conversation skips pick", guestTools: []string{"web_search"}, wantPick: false},
+		{name: "main conversation writes pick", runtime: "claude", channel: proto.NativeChannel("claude"), wantPick: true},
+		{name: "purpose conversation keeps the route it named", purpose: models.PurposeAgent, runtime: "claude", channel: proto.NativeChannel("claude"), wantPick: true},
+		{name: "purpose conversation naming none keeps none", purpose: models.PurposeAgent},
+		{name: "guest conversation skips pick", runtime: "claude", channel: proto.NativeChannel("claude"), guestTools: []string{"web_search"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -409,17 +411,14 @@ func TestStartOnWritesModelPickOnlyWithoutPurposeOrGuestTools(t *testing.T) {
 			_ = s.models().ModelProviders(ctx)
 			sess, err := s.startOn(ctx, "server", StartParams{
 				Text:       "hello",
-				Runtime:    "claude",
-				Channel:    proto.NativeChannel("claude"),
+				Runtime:    tc.runtime,
+				Channel:    tc.channel,
 				Purpose:    tc.purpose,
 				GuestTools: tc.guestTools,
 			}, tc.purpose == "" && tc.guestTools == nil)
-			if err != nil {
-				t.Fatalf("startOn: %v", err)
-			}
-			got, ok, err := s.models().ReadModelPick(ctx, "server", sess.SessionID)
-			if err != nil {
-				t.Fatalf("readModelPick: %v", err)
+			got, ok, readErr := s.models().ReadModelPick(ctx, "server", sess.SessionID)
+			if err != nil || readErr != nil {
+				t.Fatalf("startOn: %v; readModelPick: %v", err, readErr)
 			}
 			if tc.wantPick && (sess.ModelPick == nil || !ok || got.Runtime != "claude" || got.Channel != proto.NativeChannel("claude")) {
 				t.Fatalf("expected persisted model_pick, got sess=%+v ok=%v stored=%+v", sess.ModelPick, ok, got)
