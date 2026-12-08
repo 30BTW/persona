@@ -4,6 +4,7 @@
 // reads, independent `(manager, id)` cold-read detail, and all Core write commands.
 
 import { api, apiBlob, ApiError, credentialOwner, enc } from "../../lib/api";
+import { uuid } from "../../lib/format";
 import { currentHeaders, MANAGER_HEADER } from "../../lib/manager-choice";
 import type { Manager, ManagerList } from "../../lib/managers";
 import type { AssistantInfo } from "../../lib/types";
@@ -199,13 +200,6 @@ export function isTaskManagerOfflineError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 503 && err.code === CODE_ASSISTANT_OFFLINE;
 }
 
-function newOpId(prefix = "task"): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return `${prefix}-${crypto.randomUUID()}`;
-  }
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
 // ── Thin flat list & revision reads (never requests `board`) ─────────────────
 
 export async function listTasks(opts: TasksListReadOptions = {}): Promise<TasksListReadResult> {
@@ -337,7 +331,8 @@ export function readTaskImageBlob(
 
 // ── Core Task write operations ───────────────────────────────────────────────
 
-export async function createTask(input: TaskCreateInput, manager?: string, opId = newOpId("create")): Promise<TaskWriteReply> {
+// The hub keeps a receipt for a create or an answer under its X-Persona-Op-Id and takes only a bare UUID there.
+export async function createTask(input: TaskCreateInput, manager?: string, opId = uuid()): Promise<TaskWriteReply> {
   const headers: Record<string, string> = { ...(managerHeaders(manager) ?? {}), "X-Persona-Op-Id": opId };
   return api<TaskWriteReply>("/tasks", {
     method: "POST",
@@ -396,7 +391,7 @@ export async function answerTaskAsk(
   askId: string,
   input: TaskAskAnswerInput,
   manager?: string,
-  opId = newOpId("ask"),
+  opId = uuid(),
 ): Promise<TaskAskAnswered> {
   const headers: Record<string, string> = { ...(managerHeaders(manager) ?? {}), "X-Persona-Op-Id": opId };
   return api<TaskAskAnswered>(`/tasks/${enc(id)}/asks/${enc(askId)}/answer`, {

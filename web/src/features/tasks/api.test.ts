@@ -318,6 +318,25 @@ describe("Core Task Kernel API client & capability negotiation", () => {
     expect(seen.some((s) => s.method === "DELETE" && s.url.endsWith("/api/v1/tasks/todo_42/agents/mac-1/sess-1"))).toBe(true);
   });
 
+  it("sends a bare UUID as the default op id, which is all the hub's receipts accept", async () => {
+    const opIds: (string | null)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: string, init?: RequestInit) => {
+        opIds.push(new Headers(init?.headers).get("X-Persona-Op-Id"));
+        return Promise.resolve(jsonRes({ ok: true, task: { id: "todo_42", manager: "mgr-b", title: "New item", notes: "", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", quiet: false } }));
+      }),
+    );
+
+    await createTask({ title: "New item" }, "mgr-b");
+    await createTask({ title: "New item" }, "mgr-b");
+    await answerTaskAsk("todo_42", "todo:decision@2026-12-01T01:00:00Z", { text: "Go ahead" }, "mgr-b");
+
+    expect(opIds).toHaveLength(3);
+    for (const id of opIds) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    expect(new Set(opIds).size).toBe(3);
+  });
+
   it("keeps cache entries isolated by (manager, id), filters flat summaries, and validates task image paths", () => {
     expect(taskCompositeKey("m1", "same")).not.toBe(taskCompositeKey("m2", "same"));
     const makeDetail = (manager: string, title: string): TaskDetailsResponse => ({
