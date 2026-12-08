@@ -588,4 +588,206 @@ describe("PublishedPages", () => {
 
     expect(document.body.textContent).toContain(t("artifacts.auto_update_opt_in_agent"));
   });
+
+  it("uploads a new version in place via HTML file, ZIP archive, and pasted HTML without checkbox or preview wait, keeping the link and supporting rollback", async () => {
+    const requests: { method: string; path: string; search: string; contentType: string | null; body?: unknown }[] = [];
+    const SAME_URL = "https://pages.example.com/s/same_live_link_1/";
+    let current: ArtifactDTO = { ...ACTIVE_ARTIFACT, current_version: 2, revision: 5 };
+    let versions = [
+      { version: 2, title: "Weekly Dashboard", network_level: "standard", allow_downloads: false, content_sha256: "aaa", total_bytes: 12480, file_count: 4, by_kind: "auto_update", created_at: "2026-12-06T12:00:00Z" },
+      { version: 1, title: "Weekly Dashboard", network_level: "standard", allow_downloads: false, content_sha256: "111", total_bytes: 10240, file_count: 3, by_kind: "owner", created_at: "2026-12-01T10:00:00Z" },
+    ];
+    let draftSeq = 0;
+
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input, "http://hub.example.com");
+      const method = (init?.method ?? "GET").toUpperCase();
+      const headers = new Headers(init?.headers);
+      const contentType = headers.get("Content-Type");
+      const body = typeof init?.body === "string" && init.body && contentType?.includes("application/json")
+        ? JSON.parse(init.body)
+        : init?.body;
+      requests.push({ method, path: url.pathname, search: url.search, contentType, body });
+
+      if (url.pathname === "/api/v1/artifacts/config") return jsonResponse(BASE_CONFIG);
+      if (url.pathname === "/api/v1/artifacts" && method === "GET") {
+        return jsonResponse({ artifacts: [current, REVOKED_BY_ADMIN, EXPIRED_ARTIFACT], globally_paused: false });
+      }
+      if (url.pathname === "/api/v1/artifact-drafts" && method === "GET") return jsonResponse({ drafts: [] });
+      if (url.pathname === "/api/v1/artifact-drafts" && method === "POST") {
+        draftSeq++;
+        return jsonResponse({
+          draft: {
+            draft_id: `drf_ver_${draftSeq}`,
+            source_kind: "owner_upload",
+            allow_auto_update_opt_in: false,
+            target_artifact_id: "art_1",
+            status: "pending",
+            title: current.title,
+            summary: current.summary,
+            network_level: current.network_level,
+            allow_downloads: current.allow_downloads,
+            entry_path: "index.html",
+            content_sha256: `sha_ver_${draftSeq}`,
+            total_bytes: 256,
+            file_count: 1,
+            warnings: [],
+            suggested_expiry_days: 7,
+            revision: 1,
+            expires_at: "2026-12-13T00:00:00Z",
+            created_at: "2026-12-06T00:00:00Z",
+            updated_at: "2026-12-06T00:00:00Z",
+          },
+          preview_url: `https://pages.example.com/p/ver_prev_${draftSeq}/`,
+        }, 201);
+      }
+      if (url.pathname.startsWith("/api/v1/artifact-drafts/drf_ver_") && url.pathname.endsWith("/publish") && method === "POST") {
+        const nextVer = current.current_version + 1;
+        current = { ...current, current_version: nextVer, revision: current.revision + 1, url: SAME_URL };
+        versions = [
+          { version: nextVer, title: current.title, network_level: current.network_level, allow_downloads: current.allow_downloads, content_sha256: `sha_ver_${draftSeq}`, total_bytes: 256, file_count: 1, by_kind: "owner", created_at: "2026-12-08T12:00:00Z" },
+          ...versions,
+        ];
+        return jsonResponse({ artifact: current });
+      }
+      if (url.pathname === "/api/v1/artifacts/art_1/versions" && method === "GET") {
+        return jsonResponse({ versions });
+      }
+      if (url.pathname === "/api/v1/artifacts/art_1/restore" && method === "POST") {
+        const nextVer = current.current_version + 1;
+        current = { ...current, current_version: nextVer, revision: current.revision + 1, auto_update_enabled: false };
+        versions = [
+          { version: nextVer, title: current.title, network_level: current.network_level, allow_downloads: current.allow_downloads, content_sha256: "aaa", total_bytes: 12480, file_count: 4, by_kind: "restore", created_at: "2026-12-08T12:05:00Z" },
+          ...versions,
+        ];
+        return jsonResponse({ artifact: current });
+      }
+      return jsonResponse({});
+    }));
+
+    act(() => root.render(<PublishedPages />));
+    await flush();
+
+    // Active page shows "Upload new version"; revoked & expired pages do not.
+    const updateBtn = host.querySelector<HTMLButtonElement>('[data-action="upload-new-version"][data-artifact-id="art_1"]');
+    expect(updateBtn).not.toBeNull();
+    expect(host.querySelector('[data-action="upload-new-version"][data-artifact-id="art_2"]')).toBeNull();
+    expect(host.querySelector('[data-action="upload-new-version"][data-artifact-id="art_3"]')).toBeNull();
+
+    // Open version history beforehand so we also verify it refreshes automatically after publishing.
+    act(() => host.querySelector<HTMLButtonElement>('[data-action="versions"][data-artifact-id="art_1"]')!.click());
+    await flush();
+
+    // 1) Binary HTML file upload targeting art_1
+    act(() => updateBtn!.click());
+    await flush();
+    const htmlFile = new File(["<!doctype html><h1>v3 html</h1>"], "page.html", { type: "text/html" });
+    const fileInput = document.body.querySelector<HTMLInputElement>('[data-upload-file]')!;
+    act(() => {
+      Object.defineProperty(fileInput, "files", { configurable: true, value: [htmlFile] });
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-action="create-draft"]')!.click());
+    await flush();
+
+    const htmlDraftReq = requests.filter((r) => r.method === "POST" && r.path === "/api/v1/artifact-drafts").at(-1)!;
+    expect(new URLSearchParams(htmlDraftReq.search).get("target_artifact_id")).toBe("art_1");
+    expect(htmlDraftReq.contentType).toBe("text/html");
+
+    // Preview iframe is present, NO confirmation checkbox exists, and Publish is immediately clickable before iframe load.
+    const dialog = document.body.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector('iframe[data-artifact-preview-frame]')?.getAttribute("src")).toBe("https://pages.example.com/p/ver_prev_1/");
+    expect(dialog.querySelector('input[type="checkbox"]')).toBeNull();
+    const publishBtn = dialog.querySelector<HTMLButtonElement>('[data-action="confirm-draft-publish"]')!;
+    expect(publishBtn.disabled).toBe(false);
+    act(() => publishBtn.click());
+    await flush();
+
+    const publishReq1 = requests.find((r) => r.method === "POST" && r.path === "/api/v1/artifact-drafts/drf_ver_1/publish")!;
+    expect((publishReq1.body as Record<string, unknown>).expires_in_days).toBeUndefined();
+    expect(dialog.textContent).toContain(SAME_URL);
+    expect(dialog.textContent).toContain(t("artifacts.version_published_success", { version: 3 }));
+    act(() => Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent?.includes(t("artifacts.done")))!.click());
+    await flush();
+
+    // Version history shows new owner-published v3 and supports rollback to v2.
+    expect(host.textContent).toContain("v3");
+    expect(host.textContent).toContain(t("artifacts.version_by_owner"));
+    act(() => host.querySelector<HTMLButtonElement>('[data-action="restore-version"][data-version="2"]')!.click());
+    await flush();
+    expect(requests.some((r) => r.method === "POST" && r.path === "/api/v1/artifacts/art_1/restore" && (r.body as { version?: number }).version === 2)).toBe(true);
+    expect(host.textContent).toContain("v4");
+
+    // 2) Binary ZIP archive upload targeting art_1
+    act(() => host.querySelector<HTMLButtonElement>('[data-action="upload-new-version"][data-artifact-id="art_1"]')!.click());
+    await flush();
+    const zipFile = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], "site.zip", { type: "application/zip" });
+    const zipInput = document.body.querySelector<HTMLInputElement>('[data-upload-file]')!;
+    act(() => {
+      Object.defineProperty(zipInput, "files", { configurable: true, value: [zipFile] });
+      zipInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-action="create-draft"]')!.click());
+    await flush();
+    const zipDraftReq = requests.filter((r) => r.method === "POST" && r.path === "/api/v1/artifact-drafts").at(-1)!;
+    expect(new URLSearchParams(zipDraftReq.search).get("target_artifact_id")).toBe("art_1");
+    expect(zipDraftReq.contentType).toBe("application/zip");
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-action="confirm-draft-publish"]')!.click());
+    await flush();
+    act(() => Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((b) => b.textContent?.includes(t("artifacts.done")))!.click());
+    await flush();
+
+    // 3) Pasted HTML upload targeting art_1
+    act(() => host.querySelector<HTMLButtonElement>('[data-action="upload-new-version"][data-artifact-id="art_1"]')!.click());
+    await flush();
+    const htmlArea = document.body.querySelector<HTMLTextAreaElement>('[data-upload-html]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(htmlArea, "<!doctype html><h1>v6 pasted</h1>");
+      htmlArea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flush();
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-action="create-draft"]')!.click());
+    await flush();
+    const pastedReq = requests.filter((r) => r.method === "POST" && r.path === "/api/v1/artifact-drafts").at(-1)!;
+    expect(pastedReq.body).toMatchObject({
+      target_artifact_id: "art_1",
+      html: "<!doctype html><h1>v6 pasted</h1>",
+    });
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-action="confirm-draft-publish"]')!.click());
+    await flush();
+    expect(document.body.textContent).toContain(SAME_URL);
+    expect(host.textContent).toContain("v6");
+  });
+
+  it("surfaces server not_active error clearly if target page cannot be updated", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input, "http://hub.example.com");
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.pathname === "/api/v1/artifacts/config") return jsonResponse(BASE_CONFIG);
+      if (url.pathname === "/api/v1/artifacts" && method === "GET") return jsonResponse({ artifacts: [ACTIVE_ARTIFACT], globally_paused: false });
+      if (url.pathname === "/api/v1/artifact-drafts" && method === "GET") return jsonResponse({ drafts: [] });
+      if (url.pathname === "/api/v1/artifact-drafts" && method === "POST") {
+        return jsonResponse({ code: "not_active", error: "This published page is not active." }, 409);
+      }
+      return jsonResponse({});
+    }));
+
+    act(() => root.render(<PublishedPages />));
+    await flush();
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-action="upload-new-version"][data-artifact-id="art_1"]')!.click());
+    await flush();
+    const htmlArea = document.body.querySelector<HTMLTextAreaElement>('[data-upload-html]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(htmlArea, "<!doctype html><h1>Updated</h1>");
+      htmlArea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flush();
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-action="create-draft"]')!.click());
+    await flush();
+
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain("This published page is not active.");
+  });
 });

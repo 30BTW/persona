@@ -157,6 +157,8 @@ func init() {
 		}
 		if !h.cardAllowed(c.managerID(), p.Interaction) { // its machine moved meanwhile (dropCard)
 			h.dropCard(c.managerID(), p.Interaction.ID)
+		} else if h.isMember() && p.Interaction.Kind == proto.IxQuestion && p.Interaction.ToolName == assistantwire.ArtifactToolName {
+			h.relayMemberArtifactCardRaise(c.managerID(), p.Interaction)
 		}
 	})
 	handleBusEvent(assistantwire.EventFleetResolved, func(h *Hub, c *busConn, params json.RawMessage) {
@@ -201,6 +203,9 @@ func init() {
 				event.Answers = p.Answers       // what "Change answer" (POST …/reanswer) starts from
 			}
 			h.broadcastInteractionResolved(ix, event)
+		}
+		if h.isMember() && exists && current.Kind == proto.IxQuestion && current.ToolName == assistantwire.ArtifactToolName {
+			h.relayMemberArtifactCardResolve(c.managerID(), id, p.CreatedAt)
 		}
 	})
 	handleBusEvent(assistantwire.EventFleetInteractions, func(h *Hub, c *busConn, params json.RawMessage) {

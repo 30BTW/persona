@@ -21,6 +21,7 @@ var (
 	ErrArtifactInvalidState      = errors.New("published artifact invalid state")
 	ErrArtifactOriginMismatch    = errors.New("published artifact did not originate from this conversation")
 	ErrArtifactNotRevoked        = errors.New("published artifact is not revoked")
+	ErrArtifactNotActive         = errors.New("published artifact is not active")
 )
 
 const artifactSingleUserPrefix = "hub:"
@@ -364,6 +365,7 @@ type ArtifactPublishInput struct {
 	TokenHash        string
 	TokenSealed      string
 	ExpiresAt        *time.Time
+	ExpiresAtSet     bool
 	AutoUpdate       bool
 	ByActor          string
 	ByCredentialID   string
@@ -596,15 +598,19 @@ func (d *DB) CreateArtifactDraft(ctx context.Context, in ArtifactDraftInput, max
 			return err
 		}
 		if in.TargetArtifactID != "" {
-			var exists int
-			err := tx.QueryRow(ctx, `SELECT 1 FROM published_artifacts
+			var status string
+			var expiresAt *time.Time
+			err := tx.QueryRow(ctx, `SELECT status, expires_at FROM published_artifacts
 				WHERE issuer = $1 AND owner_subject = $2 AND artifact_id = $3 FOR SHARE`,
-				in.Issuer, in.OwnerSubject, in.TargetArtifactID).Scan(&exists)
+				in.Issuer, in.OwnerSubject, in.TargetArtifactID).Scan(&status, &expiresAt)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrArtifactNotFound
 			}
 			if err != nil {
 				return err
+			}
+			if status != "active" || (expiresAt != nil && !expiresAt.After(now)) {
+				return ErrArtifactNotActive
 			}
 		}
 		if maxPendingPerOwner > 0 {
@@ -857,8 +863,8 @@ func (d *DB) PublishArtifactDraft(ctx context.Context, in ArtifactPublishInput) 
 			if err != nil {
 				return err
 			}
-			if cur.Status != "active" {
-				return ErrArtifactInvalidState
+			if cur.Status != "active" || (cur.ExpiresAt != nil && !cur.ExpiresAt.After(now)) {
+				return ErrArtifactNotActive
 			}
 			nextVer := cur.CurrentVersion + 1
 			// Preserve existing auto-update binding if already enabled and owner didn't opt into a new one.
@@ -868,7 +874,7 @@ func (d *DB) PublishArtifactDraft(ctx context.Context, in ArtifactPublishInput) 
 				keepAuto, keepKind, keepMgr, keepMach, keepConv = true, autoKind, autoMgr, autoMach, autoConv
 			}
 			expiresAt := cur.ExpiresAt
-			if in.ExpiresAt != nil {
+			if in.ExpiresAtSet || in.ExpiresAt != nil {
 				expiresAt = in.ExpiresAt
 			}
 			out, err = scanPublishedArtifact(tx.QueryRow(ctx, `UPDATE published_artifacts

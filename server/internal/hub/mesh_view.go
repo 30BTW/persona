@@ -8,19 +8,23 @@ import (
 
 // A newer (epoch, rev) replaces every earlier record from the same hub.
 type hubRecord struct {
-	HubID          string        `json:"hub_id"`
-	Name           string        `json:"name"`
-	Version        string        `json:"version,omitempty"`
-	Epoch          int64         `json:"epoch"` // when the hub started (Unix ns): a restarted hub's records are newer
-	Rev            int64         `json:"rev"`
-	TLSPort        int           `json:"tls_port,omitempty"`
-	FP             string        `json:"fp,omitempty"`
-	Endpoints      []string      `json:"endpoints,omitempty"` // its https candidates
-	PlainEndpoints []string      `json:"plain_endpoints,omitempty"`
-	Neighbors      []recNeighbor `json:"neighbors,omitempty"` // hubs it has a live link to
-	Center         string        `json:"center,omitempty"`
-	Term           int64         `json:"term,omitempty"`
-	Machines       []recMachine  `json:"machines,omitempty"`
+	HubID                  string        `json:"hub_id"`
+	Name                   string        `json:"name"`
+	Version                string        `json:"version,omitempty"`
+	Epoch                  int64         `json:"epoch"` // when the hub started (Unix ns): a restarted hub's records are newer
+	Rev                    int64         `json:"rev"`
+	TLSPort                int           `json:"tls_port,omitempty"`
+	FP                     string        `json:"fp,omitempty"`
+	Endpoints              []string      `json:"endpoints,omitempty"` // its https candidates
+	PlainEndpoints         []string      `json:"plain_endpoints,omitempty"`
+	Neighbors              []recNeighbor `json:"neighbors,omitempty"` // hubs it has a live link to
+	Center                 string        `json:"center,omitempty"`
+	Term                   int64         `json:"term,omitempty"`
+	Machines               []recMachine  `json:"machines,omitempty"`
+	AppOrigins             []string      `json:"app_origins,omitempty"`
+	ArtifactsOrigin        string        `json:"artifacts_origin,omitempty"`
+	ArtifactsAliasOrigins  []string      `json:"artifacts_alias_origins,omitempty"`
+	ArtifactsAllowIndexing bool          `json:"artifacts_allow_indexing,omitempty"`
 }
 
 type recNeighbor struct {

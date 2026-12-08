@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -1030,6 +1031,162 @@ func TestArtifactsAgentSessionProvenanceAndAutoUpdateIsolation(t *testing.T) {
 	}
 	if versions[0].ByKind != "agent_auto" || versions[1].ByKind != "agent_confirmed" {
 		t.Fatalf("version by_kind = [%q, %q], want [agent_auto, agent_confirmed]", versions[0].ByKind, versions[1].ByKind)
+	}
+}
+
+func TestCreateAndPublishArtifactDraftTargetValidation(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	issuer := artifactRandID("hub-target-")
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	randSHA := func() string {
+		var b [32]byte
+		_, _ = rand.Read(b[:])
+		return hex.EncodeToString(b[:])
+	}
+	sha1 := randSHA()
+	sha2 := randSHA()
+	sha3 := randSHA()
+	for _, sha := range []string{sha1, sha2, sha3} {
+		if err := d.UpsertArtifactBlobWithQuota(ctx, sha, 64, 1<<20, now); err != nil {
+			t.Fatalf("UpsertArtifactBlobWithQuota(%s): %v", sha, err)
+		}
+	}
+	manifest := func(sha string) json.RawMessage {
+		raw, _ := json.Marshal([]map[string]any{{"path": "index.html", "sha256": sha, "size_bytes": 64, "content_type": "text/html; charset=utf-8"}})
+		return raw
+	}
+	publishBase := func(title string, expiresAt *time.Time) PublishedArtifact {
+		t.Helper()
+		drf, err := d.CreateArtifactDraft(ctx, ArtifactDraftInput{
+			DraftID: artifactRandID("drf_"), Issuer: issuer, OwnerSubject: "owner-a",
+			SourceKind: "owner_upload", Title: title, NetworkLevel: "standard",
+			ManifestJSON: manifest(sha1), ContentSHA256: "d-" + title, TotalBytes: 64, FileCount: 1,
+			ExpiresAt: now.Add(24 * time.Hour), Now: now,
+		}, 20)
+		if err != nil {
+			t.Fatalf("CreateArtifactDraft(%s): %v", title, err)
+		}
+		art, err := d.PublishArtifactDraft(ctx, ArtifactPublishInput{
+			DraftID: drf.DraftID, Issuer: issuer, OwnerSubject: "owner-a",
+			ExpectedRevision: drf.Revision, ContentSHA256: drf.ContentSHA256,
+			TokenHash: artifactRandID("th_"), TokenSealed: "sealed-" + title,
+			ExpiresAt: expiresAt, ExpiresAtSet: true, ByActor: "dev-a",
+			MaxActivePerUser: 20, MaxVersions: 20, Now: now,
+		})
+		if err != nil {
+			t.Fatalf("PublishArtifactDraft(%s): %v", title, err)
+		}
+		return art
+	}
+
+	origExp := now.Add(7 * 24 * time.Hour)
+	activeArt := publishBase("Active", &origExp)
+	expiredArt := publishBase("Expired", artifactPtrTime(now.Add(-time.Minute)))
+	revokedArt := publishBase("Revoked", &origExp)
+	if _, err := d.RevokeArtifactForOwner(ctx, issuer, "owner-a", revokedArt.ArtifactID, revokedArt.Revision, "", now); err != nil {
+		t.Fatalf("RevokeArtifactForOwner: %v", err)
+	}
+
+	// Wrong owner targeting activeArt -> ErrArtifactNotFound (no existence oracle).
+	if _, err := d.CreateArtifactDraft(ctx, ArtifactDraftInput{
+		DraftID: artifactRandID("drf_"), Issuer: issuer, OwnerSubject: "owner-b",
+		SourceKind: "owner_upload", TargetArtifactID: activeArt.ArtifactID, Title: "Hijack",
+		NetworkLevel: "standard", ManifestJSON: manifest(sha2), ContentSHA256: "d-hijack",
+		TotalBytes: 64, FileCount: 1, ExpiresAt: now.Add(24 * time.Hour), Now: now,
+	}, 20); !errors.Is(err, ErrArtifactNotFound) {
+		t.Fatalf("cross-owner target draft = %v, want ErrArtifactNotFound", err)
+	}
+
+	// Expired or revoked target -> ErrArtifactNotActive.
+	for name, targetID := range map[string]string{"expired": expiredArt.ArtifactID, "revoked": revokedArt.ArtifactID} {
+		if _, err := d.CreateArtifactDraft(ctx, ArtifactDraftInput{
+			DraftID: artifactRandID("drf_"), Issuer: issuer, OwnerSubject: "owner-a",
+			SourceKind: "owner_upload", TargetArtifactID: targetID, Title: "Update " + name,
+			NetworkLevel: "standard", ManifestJSON: manifest(sha2), ContentSHA256: "d-" + name,
+			TotalBytes: 64, FileCount: 1, ExpiresAt: now.Add(24 * time.Hour), Now: now,
+		}, 20); !errors.Is(err, ErrArtifactNotActive) {
+			t.Fatalf("create draft targeting %s = %v, want ErrArtifactNotActive", name, err)
+		}
+	}
+
+	// Active target update with ExpiresAtSet=false preserves original expiry and token, recording by_kind="owner".
+	updDraft, err := d.CreateArtifactDraft(ctx, ArtifactDraftInput{
+		DraftID: artifactRandID("drf_"), Issuer: issuer, OwnerSubject: "owner-a",
+		SourceKind: "owner_upload", TargetArtifactID: activeArt.ArtifactID, Title: "Active v2",
+		NetworkLevel: "standard", ManifestJSON: manifest(sha2), ContentSHA256: "d-v2",
+		TotalBytes: 64, FileCount: 1, ExpiresAt: now.Add(24 * time.Hour), Now: now,
+	}, 20)
+	if err != nil {
+		t.Fatalf("CreateArtifactDraft active target: %v", err)
+	}
+	v2, err := d.PublishArtifactDraft(ctx, ArtifactPublishInput{
+		DraftID: updDraft.DraftID, Issuer: issuer, OwnerSubject: "owner-a",
+		ExpectedRevision: updDraft.Revision, ContentSHA256: updDraft.ContentSHA256,
+		TokenHash: artifactRandID("unused_th_"), TokenSealed: "unused-sealed",
+		ExpiresAt: nil, ExpiresAtSet: false, ByActor: "dev-a",
+		MaxActivePerUser: 20, MaxVersions: 20, Now: now.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("PublishArtifactDraft v2: %v", err)
+	}
+	if v2.CurrentVersion != 2 || v2.TokenHash != activeArt.TokenHash || v2.TokenSealed != activeArt.TokenSealed {
+		t.Fatalf("v2 mutated link or version: got v%d hash=%q want v2 hash=%q", v2.CurrentVersion, v2.TokenHash, activeArt.TokenHash)
+	}
+	if v2.ExpiresAt == nil || !v2.ExpiresAt.Equal(origExp) {
+		t.Fatalf("v2 expiry = %v, want preserved %v", v2.ExpiresAt, origExp)
+	}
+
+	// Explicit ExpiresAtSet=true with ExpiresAt=nil switches an existing page to long-term.
+	updDraft3, err := d.CreateArtifactDraft(ctx, ArtifactDraftInput{
+		DraftID: artifactRandID("drf_"), Issuer: issuer, OwnerSubject: "owner-a",
+		SourceKind: "owner_upload", TargetArtifactID: activeArt.ArtifactID, Title: "Active v3",
+		NetworkLevel: "standard", ManifestJSON: manifest(sha3), ContentSHA256: "d-v3",
+		TotalBytes: 64, FileCount: 1, ExpiresAt: now.Add(24 * time.Hour), Now: now.Add(2 * time.Minute),
+	}, 20)
+	if err != nil {
+		t.Fatalf("CreateArtifactDraft v3: %v", err)
+	}
+	v3, err := d.PublishArtifactDraft(ctx, ArtifactPublishInput{
+		DraftID: updDraft3.DraftID, Issuer: issuer, OwnerSubject: "owner-a",
+		ExpectedRevision: updDraft3.Revision, ContentSHA256: updDraft3.ContentSHA256,
+		TokenHash: artifactRandID("unused_th_3_"), TokenSealed: "unused-sealed-3",
+		ExpiresAt: nil, ExpiresAtSet: true, ByActor: "dev-a",
+		MaxActivePerUser: 20, MaxVersions: 20, Now: now.Add(3 * time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("PublishArtifactDraft v3: %v", err)
+	}
+	if v3.CurrentVersion != 3 || v3.ExpiresAt != nil || v3.TokenHash != activeArt.TokenHash {
+		t.Fatalf("v3 = %+v, want v3 long-term same token", v3)
+	}
+
+	versions, err := d.ListArtifactVersionsForOwner(ctx, issuer, "owner-a", activeArt.ArtifactID)
+	if err != nil || len(versions) != 3 || versions[0].ByKind != "owner" || versions[1].ByKind != "owner" {
+		t.Fatalf("versions = %+v err=%v", versions, err)
+	}
+
+	// If target is revoked after a pending update draft was created, publishing fails with ErrArtifactNotActive.
+	staleDraft, err := d.CreateArtifactDraft(ctx, ArtifactDraftInput{
+		DraftID: artifactRandID("drf_"), Issuer: issuer, OwnerSubject: "owner-a",
+		SourceKind: "owner_upload", TargetArtifactID: activeArt.ArtifactID, Title: "Active v4",
+		NetworkLevel: "standard", ManifestJSON: manifest(sha1), ContentSHA256: "d-v4",
+		TotalBytes: 64, FileCount: 1, ExpiresAt: now.Add(24 * time.Hour), Now: now.Add(4 * time.Minute),
+	}, 20)
+	if err != nil {
+		t.Fatalf("CreateArtifactDraft stale: %v", err)
+	}
+	if _, err := d.RevokeArtifactForOwner(ctx, issuer, "owner-a", activeArt.ArtifactID, v3.Revision, "", now.Add(5*time.Minute)); err != nil {
+		t.Fatalf("RevokeArtifactForOwner active: %v", err)
+	}
+	if _, err := d.PublishArtifactDraft(ctx, ArtifactPublishInput{
+		DraftID: staleDraft.DraftID, Issuer: issuer, OwnerSubject: "owner-a",
+		ExpectedRevision: staleDraft.Revision, ContentSHA256: staleDraft.ContentSHA256,
+		TokenHash: artifactRandID("unused_th_4_"), TokenSealed: "unused-sealed-4",
+		ByActor: "dev-a", MaxActivePerUser: 20, MaxVersions: 20, Now: now.Add(6 * time.Minute),
+	}); !errors.Is(err, ErrArtifactNotActive) {
+		t.Fatalf("publish draft after target revoke = %v, want ErrArtifactNotActive", err)
 	}
 }
 

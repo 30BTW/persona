@@ -888,18 +888,22 @@ func (h *Hub) createArtifactDraft(w http.ResponseWriter, r *http.Request) {
 	maxBody := limits.MaxSiteBytes + (1 << 20)
 	ct := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]))
 
-	title := strings.TrimSpace(r.URL.Query().Get("title"))
-	summary := strings.TrimSpace(r.URL.Query().Get("summary"))
-	netLevel := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("network")))
-	targetID := strings.TrimSpace(r.URL.Query().Get("target_artifact_id"))
+	q := r.URL.Query()
+	title := strings.TrimSpace(q.Get("title"))
+	hasSummary := q.Has("summary")
+	summary := strings.TrimSpace(q.Get("summary"))
+	netLevel := strings.ToLower(strings.TrimSpace(q.Get("network")))
+	targetID := strings.TrimSpace(q.Get("target_artifact_id"))
 	allowDL := h.cfg != nil && h.cfg.Artifacts != nil && h.cfg.Artifacts.DefaultAllowDownloads
-	if rawDL := strings.TrimSpace(r.URL.Query().Get("allow_downloads")); rawDL != "" {
+	hasAllowDL := false
+	if rawDL := strings.TrimSpace(q.Get("allow_downloads")); rawDL != "" {
 		if parsed, err := strconv.ParseBool(rawDL); err == nil {
 			allowDL = parsed
+			hasAllowDL = true
 		}
 	}
 	suggestedDays := 7
-	if rawDays := strings.TrimSpace(r.URL.Query().Get("expires_in_days")); rawDays != "" {
+	if rawDays := strings.TrimSpace(q.Get("expires_in_days")); rawDays != "" {
 		if n, err := strconv.Atoi(rawDays); err == nil {
 			suggestedDays = n
 		}
@@ -927,13 +931,13 @@ func (h *Hub) createArtifactDraft(w http.ResponseWriter, r *http.Request) {
 		files = []artifactFileInput{{Path: "index.html", Bytes: raw}}
 	case "application/json", "":
 		var in struct {
-			Title               string `json:"title"`
-			Summary             string `json:"summary"`
-			NetworkLevel        string `json:"network_level"`
-			AllowDownloads      *bool  `json:"allow_downloads"`
-			TargetArtifactID    string `json:"target_artifact_id"`
-			SuggestedExpiryDays *int   `json:"suggested_expiry_days"`
-			HTML                string `json:"html"`
+			Title               string  `json:"title"`
+			Summary             *string `json:"summary"`
+			NetworkLevel        string  `json:"network_level"`
+			AllowDownloads      *bool   `json:"allow_downloads"`
+			TargetArtifactID    string  `json:"target_artifact_id"`
+			SuggestedExpiryDays *int    `json:"suggested_expiry_days"`
+			HTML                string  `json:"html"`
 			Files               []struct {
 				Path          string `json:"path"`
 				ContentBase64 string `json:"content_base64"`
@@ -947,14 +951,16 @@ func (h *Hub) createArtifactDraft(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(in.Title) != "" {
 			title = strings.TrimSpace(in.Title)
 		}
-		if strings.TrimSpace(in.Summary) != "" {
-			summary = strings.TrimSpace(in.Summary)
+		if in.Summary != nil {
+			summary = strings.TrimSpace(*in.Summary)
+			hasSummary = true
 		}
 		if strings.TrimSpace(in.NetworkLevel) != "" {
 			netLevel = strings.ToLower(strings.TrimSpace(in.NetworkLevel))
 		}
 		if in.AllowDownloads != nil {
 			allowDL = *in.AllowDownloads
+			hasAllowDL = true
 		}
 		if strings.TrimSpace(in.TargetArtifactID) != "" {
 			targetID = strings.TrimSpace(in.TargetArtifactID)
@@ -985,6 +991,38 @@ func (h *Hub) createArtifactDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	now := time.Now().UTC()
+
+	if targetID != "" {
+		target, err := s.GetArtifactForOwner(ctx, caller.Issuer, caller.OwnerSubject, targetID)
+		if errors.Is(err, db.ErrArtifactNotFound) {
+			h.artifactErr(w, r, http.StatusNotFound, "not_found", "artifacts.not_found")
+			return
+		}
+		if err != nil {
+			h.artifactErr(w, r, http.StatusInternalServerError, "unavailable", "artifacts.unavailable")
+			return
+		}
+		if target.Status != "active" || (target.ExpiresAt != nil && !target.ExpiresAt.After(now)) {
+			h.artifactErr(w, r, http.StatusConflict, "not_active", "artifacts.not_active")
+			return
+		}
+		if title == "" {
+			title = target.Title
+		}
+		if !hasSummary {
+			summary = target.Summary
+		}
+		if netLevel == "" {
+			netLevel = target.NetworkLevel
+		}
+		if !hasAllowDL {
+			allowDL = target.AllowDownloads
+		}
+	}
+
 	if title == "" {
 		title = "Untitled page"
 	}
@@ -998,7 +1036,7 @@ func (h *Hub) createArtifactDraft(w http.ResponseWriter, r *http.Request) {
 		h.artifactErr(w, r, http.StatusBadRequest, "invalid_request", "artifacts.invalid_request")
 		return
 	}
-	if _, valid := parseArtifactExpiryDays(suggestedDays, time.Now().UTC()); !valid {
+	if _, valid := parseArtifactExpiryDays(suggestedDays, now); !valid {
 		h.artifactErr(w, r, http.StatusBadRequest, "invalid_expiry", "artifacts.invalid_expiry")
 		return
 	}
@@ -1012,10 +1050,6 @@ func (h *Hub) createArtifactDraft(w http.ResponseWriter, r *http.Request) {
 	if h.cfg.Artifacts.secretScanEnabled() {
 		warnings = append(warnings, scanArtifactSecrets(files)...)
 	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	now := time.Now().UTC()
 
 	// Persist content-addressed blobs with hub-wide quota enforcement.
 	for _, f := range files {
@@ -1101,15 +1135,25 @@ func (h *Hub) publishArtifactDraft(w http.ResponseWriter, r *http.Request) {
 		h.writeArtifactMutationErr(w, r, err)
 		return
 	}
-	days := draftBefore.SuggestedExpiryDays
-	if in.ExpiresInDays != nil {
-		days = *in.ExpiresInDays
-	}
 	now := time.Now().UTC()
-	expiresAt, valid := parseArtifactExpiryDays(days, now)
-	if !valid {
-		h.artifactErr(w, r, http.StatusBadRequest, "invalid_expiry", "artifacts.invalid_expiry")
-		return
+	var expiresAt *time.Time
+	var expiresAtSet bool
+	if in.ExpiresInDays != nil {
+		exp, valid := parseArtifactExpiryDays(*in.ExpiresInDays, now)
+		if !valid {
+			h.artifactErr(w, r, http.StatusBadRequest, "invalid_expiry", "artifacts.invalid_expiry")
+			return
+		}
+		expiresAt = exp
+		expiresAtSet = true
+	} else if draftBefore.TargetArtifactID == "" {
+		exp, valid := parseArtifactExpiryDays(draftBefore.SuggestedExpiryDays, now)
+		if !valid {
+			h.artifactErr(w, r, http.StatusBadRequest, "invalid_expiry", "artifacts.invalid_expiry")
+			return
+		}
+		expiresAt = exp
+		expiresAtSet = true
 	}
 
 	rawTok, tokHash, err := newArtifactToken()
@@ -1132,6 +1176,7 @@ func (h *Hub) publishArtifactDraft(w http.ResponseWriter, r *http.Request) {
 		TokenHash:        tokHash,
 		TokenSealed:      sealed,
 		ExpiresAt:        expiresAt,
+		ExpiresAtSet:     expiresAtSet,
 		AutoUpdate:       in.AutoUpdate,
 		ByActor:          caller.CredentialID,
 		ByCredentialID:   caller.CredentialID,
@@ -1190,7 +1235,7 @@ func (h *Hub) notifyArtifactDraftSettled(draft db.PublishedArtifactDraft, status
 	if expiresAt != nil {
 		expTime = *expiresAt
 	}
-	_ = h.notifyBus(draft.SourceManager, assistantwire.EventArtifactDraftSettled, assistantwire.ArtifactDraftSettledEvent{
+	ev := assistantwire.ArtifactDraftSettledEvent{
 		DraftID:        assistantwire.ArtifactDraftID(draft.DraftID),
 		InteractionID:  wireids.InteractionID(draft.InteractionID),
 		ConversationID: wireids.ConversationID(draft.SourceConversation),
@@ -1200,7 +1245,22 @@ func (h *Hub) notifyArtifactDraftSettled(draft db.PublishedArtifactDraft, status
 		AutoUpdate:     autoUpdate,
 		URL:            url,
 		ExpiresAt:      expTime,
-	})
+	}
+	if memberHubID, memberMgrID, relayed := parseArtifactPeerManagerKey(draft.SourceManager); relayed {
+		if draft.InteractionID != "" {
+			h.clearRelayedArtifactCard(draft.SourceManager, draft.InteractionID, time.Time{})
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = h.meshCall(ctx, memberHubID, meshMethodArtifactsDraftSettled, meshArtifactDraftSettled{
+				ManagerID: memberMgrID,
+				Event:     ev,
+			}, nil)
+		}()
+		return
+	}
+	_ = h.notifyBus(draft.SourceManager, assistantwire.EventArtifactDraftSettled, ev)
 }
 
 func (h *Hub) writeArtifactMutationErr(w http.ResponseWriter, r *http.Request, err error) {
@@ -1215,6 +1275,8 @@ func (h *Hub) writeArtifactMutationErr(w http.ResponseWriter, r *http.Request, e
 		h.artifactErr(w, r, http.StatusConflict, "revision_conflict", "artifacts.revision_conflict")
 	case errors.Is(err, db.ErrArtifactQuotaExceeded):
 		h.artifactErr(w, r, http.StatusConflict, "quota_exceeded", "artifacts.quota_exceeded")
+	case errors.Is(err, db.ErrArtifactNotActive):
+		h.artifactErr(w, r, http.StatusConflict, "not_active", "artifacts.not_active")
 	case errors.Is(err, db.ErrArtifactInvalidState):
 		h.artifactErr(w, r, http.StatusConflict, "invalid_state", "artifacts.invalid_state")
 	case errors.Is(err, db.ErrArtifactNotRevoked):

@@ -82,7 +82,8 @@ At Hub startup (`checkArtifacts()` and `checkPrivateNetworkOnly()`):
 - Published pages are served at `https://<public_origin>/s/<token>/` and pre-publish previews are served on the **same publishing origin** under `https://<public_origin>/p/<preview_token>/`.
 - Untrusted site or preview content is **never** served on the App, share, preview, or admin origins. Requests to `/api/public/artifacts/site/*` or `/api/public/artifacts/preview/*` on any non-artifact host always return uniform `404`.
 - Requests to `/s/<token>` (no trailing slash) return `307 Temporary Redirect` to `/s/<token>/` with `Cache-Control: no-store` before any database lookup so relative URLs resolve without leaking token existence.
-- Member hubs forward matched publishing-origin requests over the authenticated mesh tunnel to the center Hub with zero member-hub caching.
+- Member hubs forward matched publishing-origin requests (either locally configured or advertised by the primary hub's mesh record when non-conflicting) over the authenticated mesh tunnel to the center Hub with zero member-hub caching.
+- On a member hub without local `artifacts.public_origin`, all owner HTTP requests (`/api/v1/artifacts*`, `/api/v1/artifact-drafts*`) and manager bus RPCs (`artifacts.config`, `artifacts.blobs.has`, `artifacts.blob.put`, `artifacts.draft.submit`, `artifacts.draft.bind_card`, `artifacts.draft.withdraw`, `artifacts.unpublish`, `artifacts.conversation.list`), along with confirmation cards and `EventArtifactDraftSettled` notifications, forward transparently to the primary hub over the authenticated mesh link. Member-originated bus callers are scoped separately from local managers on the primary hub (`mesh:<member_hub_id>:<manager_id>`) while preserving single-owner built-in assistant auto-bind and full provenance metadata. User-facing errors on member-hub forwarding never expose hub-role distinctions (`503 unavailable` when temporarily unreachable).
 - Every response (HTML and every static asset) includes:
   - `Cache-Control: no-store` (revocation, expiration, and global pause take effect immediately)
   - `X-Content-Type-Options: nosniff`
@@ -119,7 +120,7 @@ default-src <sitePrefix> https: data: blob:; script-src <sitePrefix> 'unsafe-inl
 
 #### Pre-publish previews (`/p/<preview_token>/`)
 
-Previews use `<previewPrefix> = https://<public_origin>/p/<preview_token>/`, replace `frame-ancestors 'none'` with `frame-ancestors <exact configured App origins>` (derived from `public_url` and `public.advertise`), and restrict the sandbox directive to `sandbox allow-scripts allow-forms allow-modals` (no `allow-popups`, no `allow-downloads`, no `allow-same-origin`).
+Previews use `<previewPrefix> = https://<public_origin>/p/<preview_token>/`, replace `frame-ancestors 'none'` with `frame-ancestors <exact configured App origins>` (derived from `public_url` and `public.advertise`, plus non-conflicting App origins advertised by authenticated group members so previews load when browsing through a member hub), and restrict the sandbox directive to `sandbox allow-scripts allow-forms allow-modals` (no `allow-popups`, no `allow-downloads`, no `allow-same-origin`).
 
 ## Callers: Assistant Conversations and Agent Sessions
 
@@ -236,5 +237,6 @@ Every error response includes `Cache-Control: no-store` and JSON `{"error": "<lo
 | `404` | `not_found` | Owner & Admin | Artifact does not exist, belongs to another owner, or was already permanently deleted |
 | `409` | `member_hub` | Admin | Request sent to a member hub rather than the center Hub |
 | `409` | `revision_conflict` | Owner & Admin | Stale `expected_revision` (including concurrent edits or republishing) |
+| `409` | `not_active` | Owner | Target artifact is revoked or expired and cannot be updated in place (republish first to mint a new link) |
 | `409` | `not_revoked` | Owner & Admin | Artifact is not currently in `revoked` status (take it offline first) |
 | `500` / `503` | `unavailable` | Owner & Admin | Store unavailable or internal error |

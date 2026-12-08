@@ -69,8 +69,9 @@ export function PublishedPages({
 
   // Preview modal state
   const [previewModal, setPreviewModal] = useState<{ title: string; url: string; allowDownloads: boolean } | null>(null);
-  // Upload & publish modal
+  // Upload & publish modal (new page, or new version targeting an existing published page)
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [updatingArtifact, setUpdatingArtifact] = useState<ArtifactDTO | null>(null);
   // Pending draft review modal
   const [reviewDraft, setReviewDraft] = useState<{ draft: ArtifactDraftDTO; previewUrl: string } | null>(null);
   // Permanent delete confirmation modal (revoked pages only)
@@ -346,6 +347,7 @@ export function PublishedPages({
                       artifact={art}
                       onUpdated={replaceArtifact}
                       onPreview={() => void openPreview(art)}
+                      onUploadNewVersion={() => setUpdatingArtifact(art)}
                       onRequestPermanentDelete={() => {
                         setDeletingArtifact(art);
                         setDeleteError("");
@@ -380,10 +382,15 @@ export function PublishedPages({
         </Dialog>
       )}
 
-      {uploadOpen && config && (
+      {(uploadOpen || updatingArtifact) && config && (
         <UploadDraftDialog
+          key={updatingArtifact?.artifact_id ?? "new-page"}
           config={config}
-          onClose={() => setUploadOpen(false)}
+          targetArtifact={updatingArtifact ?? undefined}
+          onClose={() => {
+            setUploadOpen(false);
+            setUpdatingArtifact(null);
+          }}
           onPublished={(art) => {
             replaceArtifact(art);
           }}
@@ -449,11 +456,13 @@ function ArtifactCard({
   artifact,
   onUpdated,
   onPreview,
+  onUploadNewVersion,
   onRequestPermanentDelete,
 }: {
   artifact: ArtifactDTO;
   onUpdated: (updated: ArtifactDTO) => void;
   onPreview: () => void;
+  onUploadNewVersion: () => void;
   onRequestPermanentDelete: () => void;
 }) {
   const status = effectiveStatus(artifact);
@@ -464,6 +473,7 @@ function ArtifactCard({
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [versions, setVersions] = useState<ArtifactVersionDTO[] | null>(null);
   const [versionsLoading, setVersionsLoading] = useState(false);
+  const prevVersionRef = useRef(artifact.current_version);
 
   const handleCopyLink = async () => {
     setBusy("copy");
@@ -547,7 +557,7 @@ function ArtifactCard({
     }
   };
 
-  const loadVersions = async () => {
+  const loadVersions = useCallback(async () => {
     setVersionsLoading(true);
     setActionError("");
     try {
@@ -558,7 +568,17 @@ function ArtifactCard({
     } finally {
       setVersionsLoading(false);
     }
-  };
+  }, [artifact.artifact_id]);
+
+  useEffect(() => {
+    if (prevVersionRef.current === artifact.current_version) return;
+    prevVersionRef.current = artifact.current_version;
+    if (versionsOpen) {
+      void loadVersions();
+    } else {
+      setVersions(null);
+    }
+  }, [artifact.current_version, versionsOpen, loadVersions]);
 
   const toggleVersions = () => {
     const next = !versionsOpen;
@@ -689,6 +709,20 @@ function ArtifactCard({
           >
             {t("artifacts.preview_action")}
           </Button>
+
+          {status === "active" && (
+            <Button
+              size="sm"
+              tone="secondary"
+              icon="upload"
+              data-action="upload-new-version"
+              data-artifact-id={artifact.artifact_id}
+              disabled={busy !== null}
+              onClick={onUploadNewVersion}
+            >
+              {t("artifacts.upload_new_version_action")}
+            </Button>
+          )}
 
           {status === "active" && (
             <div className="inline-flex flex-wrap items-center gap-1 rounded-control bg-inset px-1.5 py-0.5">
@@ -865,18 +899,22 @@ function ArtifactCard({
 
 function UploadDraftDialog({
   config,
+  targetArtifact,
   onClose,
   onPublished,
 }: {
   config: ArtifactConfigResponse;
+  targetArtifact?: ArtifactDTO;
   onClose: () => void;
   onPublished: (artifact: ArtifactDTO) => void;
 }) {
-  const [title, setTitle] = useState("");
-  const [summary, setSummary] = useState("");
-  const [network, setNetwork] = useState<ArtifactNetworkLevel>(config.default_network);
-  const [allowDownloads, setAllowDownloads] = useState(config.default_allow_downloads);
+  const isUpdate = Boolean(targetArtifact);
+  const [title, setTitle] = useState(targetArtifact?.title ?? "");
+  const [summary, setSummary] = useState(targetArtifact?.summary ?? "");
+  const [network, setNetwork] = useState<ArtifactNetworkLevel>(targetArtifact?.network_level ?? config.default_network);
+  const [allowDownloads, setAllowDownloads] = useState(targetArtifact?.allow_downloads ?? config.default_allow_downloads);
   const [expiryDays, setExpiryDays] = useState<ArtifactExpiryDays>(normalizeExpiryDays(config.default_expiry_days));
+  const [expiryOverride, setExpiryOverride] = useState<ArtifactExpiryDays | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [htmlText, setHtmlText] = useState("");
   const [draft, setDraft] = useState<ArtifactDraftDTO | null>(null);
@@ -889,24 +927,28 @@ function UploadDraftDialog({
     setBusy("draft");
     setError("");
     try {
-      const effectiveTitle = title.trim() || file?.name.replace(/\.(html?|zip)$/i, "") || t("artifacts.untitled_page");
+      const effectiveTitle = title.trim() || targetArtifact?.title || file?.name.replace(/\.(html?|zip)$/i, "") || t("artifacts.untitled_page");
+      const trimmedSummary = summary.trim();
+      const effectiveExpiry = isUpdate ? expiryOverride : expiryDays;
       let res: { draft: ArtifactDraftDTO; preview_url: string };
       if (file) {
         const isZip = file.name.toLowerCase().endsWith(".zip") || file.type === "application/zip" || file.type === "application/x-zip-compressed";
         res = await createArtifactDraftUpload(file, isZip ? "application/zip" : "text/html", {
           title: effectiveTitle,
-          summary: summary.trim() || undefined,
+          summary: isUpdate ? trimmedSummary : (trimmedSummary || undefined),
           network_level: network,
           allow_downloads: allowDownloads,
-          expires_in_days: expiryDays,
+          ...(effectiveExpiry !== null ? { expires_in_days: effectiveExpiry } : {}),
+          ...(targetArtifact ? { target_artifact_id: targetArtifact.artifact_id } : {}),
         });
       } else {
         res = await createArtifactDraftJSON({
           title: effectiveTitle,
-          summary: summary.trim() || undefined,
+          summary: isUpdate ? trimmedSummary : (trimmedSummary || undefined),
           network_level: network,
           allow_downloads: allowDownloads,
-          suggested_expiry_days: expiryDays,
+          ...(effectiveExpiry !== null ? { suggested_expiry_days: effectiveExpiry } : {}),
+          ...(targetArtifact ? { target_artifact_id: targetArtifact.artifact_id } : {}),
           html: htmlText,
         });
       }
@@ -924,16 +966,22 @@ function UploadDraftDialog({
     setBusy("publish");
     setError("");
     try {
+      const effectiveExpiry = isUpdate ? expiryOverride : expiryDays;
       const res = await publishArtifactDraft(draft.draft_id, {
         expected_revision: draft.revision,
         content_sha256: draft.content_sha256,
         confirmed: true,
-        expires_in_days: expiryDays,
+        ...(effectiveExpiry !== null ? { expires_in_days: effectiveExpiry } : {}),
         auto_update: false,
       });
       setPublished(res.artifact);
       onPublished(res.artifact);
-      toast(t("artifacts.published_toast"), "ok");
+      toast(
+        isUpdate
+          ? t("artifacts.version_published_toast", { version: res.artifact.current_version })
+          : t("artifacts.published_toast"),
+        "ok",
+      );
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -946,7 +994,7 @@ function UploadDraftDialog({
   return (
     <Dialog
       open
-      title={t("artifacts.upload_dialog_title")}
+      title={isUpdate ? t("artifacts.upload_new_version_title") : t("artifacts.upload_dialog_title")}
       width={720}
       onClose={onClose}
       footer={
@@ -990,7 +1038,11 @@ function UploadDraftDialog({
     >
       {published ? (
         <div className="flex flex-col gap-3">
-          <p className="text-sm font-medium text-green">{t("artifacts.published_success")}</p>
+          <p className="text-sm font-medium text-green">
+            {isUpdate
+              ? t("artifacts.version_published_success", { version: published.current_version })
+              : t("artifacts.published_success")}
+          </p>
           {published.url && (
             <>
               <code className="block truncate rounded-control border border-line bg-inset px-3 py-2 font-mono text-xs text-ink">
@@ -1009,6 +1061,11 @@ function UploadDraftDialog({
         </div>
       ) : draft ? (
         <div className="flex flex-col gap-3">
+          {isUpdate && (
+            <p className="rounded-control border border-line bg-inset px-3 py-2 text-xs text-ink-2">
+              {t("artifacts.upload_new_version_hint")}
+            </p>
+          )}
           <ArtifactOriginLine origin={draft} variant="draft" className="rounded-control border border-line bg-inset px-2.5 py-1.5" />
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
             <span className="font-semibold text-ink">{draft.title}</span>
@@ -1025,26 +1082,47 @@ function UploadDraftDialog({
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-inset px-3 py-2">
             <span className="text-xs font-medium text-ink">{t("artifacts.lifetime_label")}</span>
             <div className="flex flex-wrap items-center gap-1">
-              {EXPIRY_CHOICES.map((days) => (
+              {isUpdate && (
                 <button
-                  key={days}
                   type="button"
-                  aria-pressed={expiryDays === days}
-                  onClick={() => setExpiryDays(days)}
+                  aria-pressed={expiryOverride === null}
+                  onClick={() => setExpiryOverride(null)}
                   className={cx(
                     "rounded-control px-2 py-1 text-xs font-medium",
-                    expiryDays === days ? "bg-ink text-surface" : "bg-surface text-ink-2 shadow-hairline hover:bg-hover",
+                    expiryOverride === null ? "bg-ink text-surface" : "bg-surface text-ink-2 shadow-hairline hover:bg-hover",
                   )}
                 >
-                  {expiryChoiceLabel(days)}
+                  {t("artifacts.keep_current_lifetime")}
                 </button>
-              ))}
+              )}
+              {EXPIRY_CHOICES.map((days) => {
+                const selected = isUpdate ? expiryOverride === days : expiryDays === days;
+                return (
+                  <button
+                    key={days}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => (isUpdate ? setExpiryOverride(days) : setExpiryDays(days))}
+                    className={cx(
+                      "rounded-control px-2 py-1 text-xs font-medium",
+                      selected ? "bg-ink text-surface" : "bg-surface text-ink-2 shadow-hairline hover:bg-hover",
+                    )}
+                  >
+                    {expiryChoiceLabel(days)}
+                  </button>
+                );
+              })}
             </div>
           </div>
           {error && <p role="alert" className="text-xs text-red">{error}</p>}
         </div>
       ) : (
         <div className="flex flex-col gap-3">
+          {isUpdate && (
+            <p className="rounded-control border border-line bg-inset px-3 py-2 text-xs text-ink-2">
+              {t("artifacts.upload_new_version_hint")}
+            </p>
+          )}
           <label className="flex flex-col gap-1 text-xs">
             <span className="font-medium text-ink">{t("artifacts.field_title")}</span>
             <input
@@ -1072,6 +1150,7 @@ function UploadDraftDialog({
             <span className="font-medium text-ink">{t("artifacts.field_file")}</span>
             <input
               type="file"
+              data-upload-file=""
               accept=".html,.htm,.zip,text/html,application/zip"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               className="rounded-control border border-line bg-inset px-2.5 py-2 text-xs text-ink"

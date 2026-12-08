@@ -362,13 +362,15 @@ export function createArtifactDraftUpload(
     network_level?: ArtifactNetworkLevel;
     allow_downloads?: boolean;
     expires_in_days?: ArtifactExpiryDays;
+    target_artifact_id?: string;
   },
 ): Promise<{ draft: ArtifactDraftDTO; preview_url: string }> {
   const query: Record<string, string> = { title: params.title };
-  if (params.summary) query.summary = params.summary;
+  if (params.summary !== undefined) query.summary = params.summary;
   if (params.network_level) query.network = params.network_level;
   if (params.allow_downloads !== undefined) query.allow_downloads = String(params.allow_downloads);
   if (params.expires_in_days !== undefined) query.expires_in_days = String(params.expires_in_days);
+  if (params.target_artifact_id) query.target_artifact_id = params.target_artifact_id;
   return api<{ draft: ArtifactDraftDTO; preview_url: string }>("/artifact-drafts", {
     method: "POST",
     query,

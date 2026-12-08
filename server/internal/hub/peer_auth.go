@@ -58,7 +58,11 @@ func relayCall(ctx context.Context, c buswire.Caller, req meshRelayReq, out any)
 
 // meshRelay answers a relayed call for this hub, or passes it on.
 func (h *Hub) meshRelay(ctx context.Context, from *peerLink, req meshRelayReq) (any, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second) // the caller gives up sooner; nothing here outlives it long
+	timeout := 15 * time.Second
+	if req.Method == meshMethodArtifactsBus {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout) // the caller gives up sooner; nothing here outlives it long
 	defer cancel()
 	if req.TTL < 1 || req.TTL > meshTTL {
 		return nil, errors.New("mesh: invalid hop budget")
@@ -91,6 +95,14 @@ func (h *Hub) meshLocalCall(ctx context.Context, from, method string, params jso
 			return nil, errors.New("that hub is not a member of this hub's group")
 		}
 	case "creds.revoked":
+	case meshMethodArtifactsBus:
+		return h.meshHandleArtifactsBus(ctx, from, params)
+	case meshMethodArtifactsCardRaise:
+		return h.meshHandleArtifactsCardRaise(ctx, from, params)
+	case meshMethodArtifactsCardResolve:
+		return h.meshHandleArtifactsCardResolve(ctx, from, params)
+	case meshMethodArtifactsDraftSettled:
+		return h.meshHandleArtifactsDraftSettled(ctx, from, params)
 	default:
 		return nil, errors.New("unknown mesh call " + method)
 	}

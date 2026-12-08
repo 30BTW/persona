@@ -179,6 +179,14 @@ func (h *Hub) setupPeerHTTP(l *peerLink) {
 			if r.Context().Err() != nil {
 				return
 			}
+			if isPublicArtifactRoute(r.URL.Path) {
+				artifactNotFound(w, r)
+				return
+			}
+			if isArtifactAPIRoute(r.URL.Path) {
+				h.artifactErr(w, r, http.StatusServiceUnavailable, "unavailable", "artifacts.unavailable")
+				return
+			}
 			writeCode(w, http.StatusBadGateway, "hub_unreachable", i18n.T(h.requestLang(r), "hub-peer_http.forward_failed", i18n.Args{"err": err.Error()}), nil)
 		},
 	}
@@ -416,9 +424,29 @@ func (h *Hub) forwardToCenter(w http.ResponseWriter, r *http.Request) {
 	if h.meshForwardTo(w, r, c) {
 		return
 	}
+	if isPublicArtifactRoute(r.URL.Path) {
+		artifactNotFound(w, r)
+		return
+	}
+	if isArtifactAPIRoute(r.URL.Path) {
+		h.artifactErr(w, r, http.StatusServiceUnavailable, "unavailable", "artifacts.unavailable")
+		return
+	}
 	name := cmp.Or(h.hubNameOf(c), shortID(c))
 	writeCode(w, http.StatusServiceUnavailable, "center_unreachable", i18n.T(h.requestLang(r), "hub-peer_http.center_unreachable", i18n.Args{"name": name}),
 		map[string]any{"center": map[string]any{"hub_id": c, "name": name}})
+}
+
+func isArtifactAPIRoute(path string) bool {
+	return path == "/api/v1/artifacts" ||
+		strings.HasPrefix(path, "/api/v1/artifacts/") ||
+		path == "/api/v1/artifact-drafts" ||
+		strings.HasPrefix(path, "/api/v1/artifact-drafts/")
+}
+
+func isPublicArtifactRoute(path string) bool {
+	return strings.HasPrefix(path, publicArtifactSitePrefix) ||
+		strings.HasPrefix(path, publicArtifactPreviewPrefix)
 }
 
 // codeWriter remembers the status written (and lets WebSocket upgrades through), stripping the peer-only auth

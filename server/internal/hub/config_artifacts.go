@@ -368,25 +368,119 @@ func (h *Hub) artifactsOrigin() string {
 	return orig
 }
 
-func (h *Hub) artifactsHostMatch(rawHost string) (canonicalOrigin string, matched bool) {
-	primary := h.artifactsOrigin()
-	if primary == "" {
-		return "", false
+// localArtifactsAliasOrigins returns canonical configured artifacts.alias_origins.
+func (h *Hub) localArtifactsAliasOrigins() []string {
+	if h.cfg == nil || h.cfg.Artifacts == nil || len(h.cfg.Artifacts.AliasOrigins) == 0 {
+		return nil
 	}
+	var out []string
+	for _, alias := range h.cfg.Artifacts.AliasOrigins {
+		if ao, err := canonicalArtifactOrigin(alias); err == nil && ao != "" && !slices.Contains(out, ao) {
+			out = append(out, ao)
+		}
+	}
+	return out
+}
+
+func (c *Config) artifactProtectedHosts() []string {
+	if c == nil {
+		return nil
+	}
+	var hosts []string
+	add := func(raw string) {
+		if h := normalizeArtifactHost(raw); h != "" && !slices.Contains(hosts, h) {
+			hosts = append(hosts, h)
+		}
+	}
+	add(c.PublicURL)
+	for _, adv := range c.Public.Advertise {
+		add(adv)
+	}
+	for _, la := range c.Public.LinkAdvertise {
+		add(la)
+	}
+	if c.Sharing != nil && strings.TrimSpace(c.Sharing.PublicOrigin) != "" {
+		add(c.Sharing.PublicOrigin)
+	}
+	if strings.TrimSpace(c.Preview.Domain) != "" {
+		add(c.Preview.Domain)
+	}
+	for _, anc := range c.Preview.AllowedAncestors {
+		add(anc)
+	}
+	if strings.TrimSpace(c.SandboxOrigin) != "" {
+		add(c.SandboxOrigin)
+	}
+	return hosts
+}
+
+// centerArtifactsMeta returns the primary hub's advertised publishing origins for a member hub
+// that has no local artifacts.public_origin configured, rejecting any origin conflicting with
+// this hub's own protected App/Admin/Share/Preview hosts.
+func (h *Hub) centerArtifactsMeta() (primary string, aliases []string, allowIndexing bool) {
+	if !h.isMember() || h.cfg == nil || h.cfg.Security.PrivateNetworkOnly {
+		return "", nil, false
+	}
+	centerID := h.centerID()
+	rec := h.recordOf(centerID)
+	if rec == nil || rec.HubID != centerID || rec.Center != centerID || strings.TrimSpace(rec.ArtifactsOrigin) == "" {
+		return "", nil, false
+	}
+	protected := h.cfg.artifactProtectedHosts()
+	safeOrigin := func(raw string) string {
+		orig, err := canonicalArtifactOrigin(raw)
+		if err != nil || orig == "" {
+			return ""
+		}
+		host := normalizeArtifactHost(orig)
+		for _, other := range protected {
+			if artifactHostsConflict(host, other) {
+				return ""
+			}
+		}
+		return orig
+	}
+	primary = safeOrigin(rec.ArtifactsOrigin)
+	if primary == "" {
+		return "", nil, false
+	}
+	for _, rawAlias := range rec.ArtifactsAliasOrigins {
+		if ao := safeOrigin(rawAlias); ao != "" && !slices.Contains(aliases, ao) {
+			aliases = append(aliases, ao)
+		}
+	}
+	return primary, aliases, rec.ArtifactsAllowIndexing
+}
+
+func (h *Hub) artifactsAllowIndexing() bool {
+	if h.artifactsOrigin() != "" {
+		return h.cfg != nil && h.cfg.Artifacts != nil && h.cfg.Artifacts.AllowIndexing
+	}
+	_, _, allow := h.centerArtifactsMeta()
+	return allow
+}
+
+func (h *Hub) artifactsHostMatch(rawHost string) (canonicalOrigin string, matched bool) {
 	reqHost := previewRequestHost(rawHost)
 	if reqHost == "" {
+		return "", false
+	}
+	primary := h.artifactsOrigin()
+	var aliases []string
+	if primary != "" {
+		aliases = h.localArtifactsAliasOrigins()
+	} else {
+		primary, aliases, _ = h.centerArtifactsMeta()
+	}
+	if primary == "" {
 		return "", false
 	}
 	if reqHost == normalizeArtifactHost(primary) {
 		return primary, true
 	}
-	if h.cfg != nil && h.cfg.Artifacts != nil {
-		for _, alias := range h.cfg.Artifacts.AliasOrigins {
-			if ao, err := canonicalArtifactOrigin(alias); err == nil && ao != "" {
-				if reqHost == normalizeArtifactHost(ao) {
-					return ao, true
-				}
-			}
+	for _, ao := range aliases {
+		if reqHost == normalizeArtifactHost(ao) {
+			return ao, true
 		}
 	}
 	return "", false
@@ -397,9 +491,8 @@ func (h *Hub) artifactsSNIMatch(serverName string) bool {
 	return ok
 }
 
-// artifactAppOrigins returns the exact configured App origins permitted to embed
-// pre-publish previews in CSP frame-ancestors (public_url and public.advertise).
-func (h *Hub) artifactAppOrigins() []string {
+// localArtifactAppOrigins returns this hub's configured App origins (public_url and public.advertise).
+func (h *Hub) localArtifactAppOrigins() []string {
 	if h.cfg == nil {
 		return nil
 	}
@@ -420,6 +513,69 @@ func (h *Hub) artifactAppOrigins() []string {
 	add(h.cfg.PublicURL)
 	for _, adv := range h.cfg.Public.Advertise {
 		add(adv)
+	}
+	return out
+}
+
+// artifactAppOrigins returns the exact configured App origins permitted to embed
+// pre-publish previews in CSP frame-ancestors (this hub's public_url/public.advertise
+// plus authenticated group members' App origins that do not conflict with publishing origins).
+func (h *Hub) artifactAppOrigins() []string {
+	out := h.localArtifactAppOrigins()
+	if !h.isCenter() {
+		return out
+	}
+	var pubHosts []string
+	if primary := h.artifactsOrigin(); primary != "" {
+		pubHosts = append(pubHosts, normalizeArtifactHost(primary))
+		for _, ao := range h.localArtifactsAliasOrigins() {
+			pubHosts = append(pubHosts, normalizeArtifactHost(ao))
+		}
+	}
+	conflictsPub := func(origin string) bool {
+		oh := normalizeArtifactHost(origin)
+		if oh == "" {
+			return true
+		}
+		for _, ph := range pubHosts {
+			if artifactHostsConflict(oh, ph) {
+				return true
+			}
+		}
+		return false
+	}
+	self := h.hubID()
+	ms := &h.mesh
+	ms.mu.Lock()
+	var memberOrigins []string
+	for id, rec := range ms.records {
+		if id == self || rec == nil || rec.Center != self {
+			continue
+		}
+		candidates := rec.AppOrigins
+		if len(candidates) == 0 {
+			candidates = rec.Endpoints
+		}
+		for _, raw := range candidates {
+			s := strings.TrimSpace(raw)
+			if s == "" {
+				continue
+			}
+			o := canonicalPreviewOrigin(s, true)
+			if o == "" && !strings.Contains(s, "://") {
+				o = canonicalPreviewOrigin("https://"+s, true)
+			}
+			if o != "" && !conflictsPub(o) && !slices.Contains(memberOrigins, o) {
+				memberOrigins = append(memberOrigins, o)
+			}
+		}
+	}
+	ms.mu.Unlock()
+	slices.Sort(memberOrigins)
+	for _, o := range memberOrigins {
+		if !slices.Contains(out, o) {
+			out = append(out, o)
+		}
 	}
 	return out
 }

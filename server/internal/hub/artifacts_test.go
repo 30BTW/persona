@@ -2196,6 +2196,265 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 	}
 }
 
+func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
+	h, srv, store := newBusHub(t)
+	ctx := t.Context()
+	h.cfg.dir = t.TempDir()
+	h.cfg.PublicURL = "https://app.example.com"
+	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	h.public.mu.Lock()
+	h.public.id = randomToken()
+	h.public.mu.Unlock()
+	issuer := h.hubID()
+
+	// Registered hub with two owners so we verify strict same-owner isolation on target_artifact_id.
+	subA, err := store.CreateOwnerSubject(ctx, issuer, "Owner A", "admin-1", "test")
+	if err != nil {
+		t.Fatalf("CreateOwnerSubject A: %v", err)
+	}
+	subB, err := store.CreateOwnerSubject(ctx, issuer, "Owner B", "admin-1", "test")
+	if err != nil {
+		t.Fatalf("CreateOwnerSubject B: %v", err)
+	}
+	makeEnrolled := func(subject string) string {
+		t.Helper()
+		id := "dev_" + randomHex(6)
+		raw := "jd_" + randomToken()
+		if err := store.CreateDeviceToken(ctx, db.DeviceToken{ID: id, Name: "web", Kind: "web", Role: roleFull}, hashToken(raw)); err != nil {
+			t.Fatalf("CreateDeviceToken: %v", err)
+		}
+		if _, err := store.EnrollOwner(ctx, issuer, id, subject, "admin-1", "enroll", 0); err != nil {
+			t.Fatalf("EnrollOwner: %v", err)
+		}
+		t.Cleanup(func() { _, _ = store.RevokeDeviceToken(context.Background(), id) })
+		return raw
+	}
+	tokA := makeEnrolled(subA.Subject)
+	tokB := makeEnrolled(subB.Subject)
+
+	doReq := func(host, method, path, tok, contentType string, body []byte) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "https://"+host+path, bytes.NewReader(body))
+		req.Host = host
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		w := httptest.NewRecorder()
+		srv.Config.Handler.ServeHTTP(w, req)
+		return w
+	}
+
+	makeZip := func(files map[string]string) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for name, content := range files {
+			fw, err := zw.Create(name)
+			if err != nil {
+				t.Fatalf("zip create %s: %v", name, err)
+			}
+			_, _ = fw.Write([]byte(content))
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatalf("zip close: %v", err)
+		}
+		return buf.Bytes()
+	}
+
+	// 1. Publish v1 via HTML upload (30-day lifetime).
+	d1 := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts?title=Release+Notes&summary=Initial+summary&network=offline&allow_downloads=true&expires_in_days=30", tokA, "text/html",
+		[]byte("<!doctype html><html><body>Version 1</body></html>"))
+	if d1.Code != http.StatusCreated {
+		t.Fatalf("v1 draft = %d %s", d1.Code, d1.Body.String())
+	}
+	var d1Out artifactDraftDetailResponse
+	_ = json.Unmarshal(d1.Body.Bytes(), &d1Out)
+	p1Body, _ := json.Marshal(map[string]any{
+		"expected_revision": d1Out.Draft.Revision,
+		"content_sha256":    d1Out.Draft.ContentSHA256,
+		"confirmed":         true,
+		"expires_in_days":   30,
+	})
+	p1 := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts/"+d1Out.Draft.DraftID+"/publish", tokA, "application/json", p1Body)
+	if p1.Code != http.StatusOK {
+		t.Fatalf("v1 publish = %d %s", p1.Code, p1.Body.String())
+	}
+	var artV1 artifactSingleResponse
+	_ = json.Unmarshal(p1.Body.Bytes(), &artV1)
+	if artV1.Artifact.URL == "" || artV1.Artifact.ExpiresAt == nil {
+		t.Fatalf("v1 artifact missing URL or expiry: %+v", artV1.Artifact)
+	}
+	origURL := artV1.Artifact.URL
+	origExp := *artV1.Artifact.ExpiresAt
+	sitePath := strings.TrimPrefix(origURL, "https://pages.example.com")
+
+	// 2. Upload v2 in place via binary HTML upload with target_artifact_id (omits title/network/downloads/expires_in_days -> inherits from target).
+	d2 := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts?target_artifact_id="+artV1.Artifact.ArtifactID, tokA, "text/html",
+		[]byte("<!doctype html><html><body>Version 2 HTML</body></html>"))
+	if d2.Code != http.StatusCreated {
+		t.Fatalf("v2 binary HTML draft = %d %s", d2.Code, d2.Body.String())
+	}
+	var d2Out artifactDraftDetailResponse
+	_ = json.Unmarshal(d2.Body.Bytes(), &d2Out)
+	if d2Out.Draft.Title != "Release Notes" || d2Out.Draft.Summary != "Initial summary" || d2Out.Draft.NetworkLevel != artifactNetOffline || !d2Out.Draft.AllowDownloads {
+		t.Fatalf("v2 did not inherit target defaults: %+v", d2Out.Draft)
+	}
+	p2Body, _ := json.Marshal(map[string]any{
+		"expected_revision": d2Out.Draft.Revision,
+		"content_sha256":    d2Out.Draft.ContentSHA256,
+		"confirmed":         true,
+	})
+	p2 := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts/"+d2Out.Draft.DraftID+"/publish", tokA, "application/json", p2Body)
+	if p2.Code != http.StatusOK {
+		t.Fatalf("v2 publish = %d %s", p2.Code, p2.Body.String())
+	}
+	var artV2 artifactSingleResponse
+	_ = json.Unmarshal(p2.Body.Bytes(), &artV2)
+	if artV2.Artifact.URL != origURL || artV2.Artifact.CurrentVersion != 2 {
+		t.Fatalf("v2 url=%q ver=%d, want %q v2", artV2.Artifact.URL, artV2.Artifact.CurrentVersion, origURL)
+	}
+	if artV2.Artifact.ExpiresAt == nil || !artV2.Artifact.ExpiresAt.Equal(origExp) {
+		t.Fatalf("v2 expiry = %v, want preserved %v", artV2.Artifact.ExpiresAt, origExp)
+	}
+	if w := doReq("pages.example.com", http.MethodGet, sitePath, "", "", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Version 2 HTML") {
+		t.Fatalf("public site after v2 = %d %q", w.Code, w.Body.String())
+	}
+
+	// 3. Upload v3 in place via binary ZIP upload with target_artifact_id.
+	zipBytes := makeZip(map[string]string{
+		"index.html": "<!doctype html><html><body>Version 3 ZIP<script src=\"./app.js\"></script></body></html>",
+		"app.js":     "console.log('v3');",
+	})
+	d3 := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts?title=Release+Notes+v3&target_artifact_id="+artV1.Artifact.ArtifactID, tokA, "application/zip", zipBytes)
+	if d3.Code != http.StatusCreated {
+		t.Fatalf("v3 binary ZIP draft = %d %s", d3.Code, d3.Body.String())
+	}
+	var d3Out artifactDraftDetailResponse
+	_ = json.Unmarshal(d3.Body.Bytes(), &d3Out)
+	p3Body, _ := json.Marshal(map[string]any{
+		"expected_revision": d3Out.Draft.Revision,
+		"content_sha256":    d3Out.Draft.ContentSHA256,
+		"confirmed":         true,
+	})
+	p3 := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts/"+d3Out.Draft.DraftID+"/publish", tokA, "application/json", p3Body)
+	if p3.Code != http.StatusOK {
+		t.Fatalf("v3 publish = %d %s", p3.Code, p3.Body.String())
+	}
+	var artV3 artifactSingleResponse
+	_ = json.Unmarshal(p3.Body.Bytes(), &artV3)
+	if artV3.Artifact.URL != origURL || artV3.Artifact.CurrentVersion != 3 {
+		t.Fatalf("v3 url=%q ver=%d, want %q v3", artV3.Artifact.URL, artV3.Artifact.CurrentVersion, origURL)
+	}
+	if w := doReq("pages.example.com", http.MethodGet, sitePath+"app.js", "", "", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "v3") {
+		t.Fatalf("public zip asset after v3 = %d %q", w.Code, w.Body.String())
+	}
+
+	// 4. Upload v4 in place via JSON pasted HTML with target_artifact_id.
+	d4Body, _ := json.Marshal(map[string]any{
+		"title":              "Release Notes v4",
+		"target_artifact_id": artV1.Artifact.ArtifactID,
+		"html":               "<!doctype html><html><body>Version 4 Pasted</body></html>",
+	})
+	d4 := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts", tokA, "application/json", d4Body)
+	if d4.Code != http.StatusCreated {
+		t.Fatalf("v4 JSON draft = %d %s", d4.Code, d4.Body.String())
+	}
+	var d4Out artifactDraftDetailResponse
+	_ = json.Unmarshal(d4.Body.Bytes(), &d4Out)
+	p4Body, _ := json.Marshal(map[string]any{
+		"expected_revision": d4Out.Draft.Revision,
+		"content_sha256":    d4Out.Draft.ContentSHA256,
+		"confirmed":         true,
+	})
+	p4 := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts/"+d4Out.Draft.DraftID+"/publish", tokA, "application/json", p4Body)
+	if p4.Code != http.StatusOK {
+		t.Fatalf("v4 publish = %d %s", p4.Code, p4.Body.String())
+	}
+	var artV4 artifactSingleResponse
+	_ = json.Unmarshal(p4.Body.Bytes(), &artV4)
+	if artV4.Artifact.URL != origURL || artV4.Artifact.CurrentVersion != 4 {
+		t.Fatalf("v4 url=%q ver=%d, want %q v4", artV4.Artifact.URL, artV4.Artifact.CurrentVersion, origURL)
+	}
+
+	// 5. Version history records owner-published entries and supports rollback to v1 under the same link.
+	vw := doReq("app.example.com", http.MethodGet, "/api/v1/artifacts/"+artV1.Artifact.ArtifactID+"/versions", tokA, "", nil)
+	if vw.Code != http.StatusOK {
+		t.Fatalf("versions = %d %s", vw.Code, vw.Body.String())
+	}
+	var vers artifactVersionsResponse
+	_ = json.Unmarshal(vw.Body.Bytes(), &vers)
+	if len(vers.Versions) != 4 {
+		t.Fatalf("versions len = %d, want 4", len(vers.Versions))
+	}
+	for _, v := range vers.Versions {
+		if v.ByKind != "owner" {
+			t.Fatalf("version %d by_kind = %q, want owner", v.Version, v.ByKind)
+		}
+	}
+	rbBody, _ := json.Marshal(map[string]any{"version": 1, "expected_revision": artV4.Artifact.Revision})
+	rb := doReq("app.example.com", http.MethodPost, "/api/v1/artifacts/"+artV1.Artifact.ArtifactID+"/restore", tokA, "application/json", rbBody)
+	if rb.Code != http.StatusOK {
+		t.Fatalf("restore v1 = %d %s", rb.Code, rb.Body.String())
+	}
+	var artV5 artifactSingleResponse
+	_ = json.Unmarshal(rb.Body.Bytes(), &artV5)
+	if artV5.Artifact.URL != origURL || artV5.Artifact.CurrentVersion != 5 {
+		t.Fatalf("v5 after restore url=%q ver=%d, want %q v5", artV5.Artifact.URL, artV5.Artifact.CurrentVersion, origURL)
+	}
+	if w := doReq("pages.example.com", http.MethodGet, sitePath, "", "", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Version 1") {
+		t.Fatalf("public site after restore = %d %q", w.Code, w.Body.String())
+	}
+
+	// 6. Cross-owner binary/JSON target_artifact_id MUST fail closed with 404 not_found.
+	if w := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts?target_artifact_id="+artV1.Artifact.ArtifactID, tokB, "text/html",
+		[]byte("<!doctype html><html><body>Hijack</body></html>")); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"not_found"`) {
+		t.Fatalf("cross-owner binary HTML target = %d %s, want 404 not_found", w.Code, w.Body.String())
+	}
+	if w := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts?target_artifact_id="+artV1.Artifact.ArtifactID, tokB, "application/zip", zipBytes); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"not_found"`) {
+		t.Fatalf("cross-owner binary ZIP target = %d %s, want 404 not_found", w.Code, w.Body.String())
+	}
+
+	// 7. Revoked target MUST fail immediately on binary HTML/ZIP/JSON draft creation with 409 not_active.
+	revBody, _ := json.Marshal(map[string]any{"expected_revision": artV5.Artifact.Revision})
+	if rw := doReq("app.example.com", http.MethodDelete, "/api/v1/artifacts/"+artV1.Artifact.ArtifactID, tokA, "application/json", revBody); rw.Code != http.StatusOK {
+		t.Fatalf("revoke = %d %s", rw.Code, rw.Body.String())
+	}
+	if w := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts?target_artifact_id="+artV1.Artifact.ArtifactID, tokA, "text/html",
+		[]byte("<!doctype html><html><body>After revoke</body></html>")); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"not_active"`) {
+		t.Fatalf("revoked target binary HTML = %d %s, want 409 not_active", w.Code, w.Body.String())
+	}
+	if w := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts?target_artifact_id="+artV1.Artifact.ArtifactID, tokA, "application/zip", zipBytes); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"not_active"`) {
+		t.Fatalf("revoked target binary ZIP = %d %s, want 409 not_active", w.Code, w.Body.String())
+	}
+
+	// 8. Expired target MUST also fail immediately with 409 not_active.
+	expAt := time.Now().UTC().Add(-time.Hour)
+	expDraft, err := store.CreateArtifactDraft(ctx, db.ArtifactDraftInput{
+		Issuer: issuer, OwnerSubject: subA.Subject, SourceKind: "owner_upload", Title: "Soon Expired",
+		NetworkLevel: artifactNetStandard, ManifestJSON: json.RawMessage(`[]`), ContentSHA256: "exp-sha",
+		TotalBytes: 1, FileCount: 0, ExpiresAt: time.Now().UTC().Add(time.Hour), Now: time.Now().UTC(),
+	}, 20)
+	if err != nil {
+		t.Fatalf("CreateArtifactDraft expired fixture: %v", err)
+	}
+	expArt, err := store.PublishArtifactDraft(ctx, db.ArtifactPublishInput{
+		DraftID: expDraft.DraftID, Issuer: issuer, OwnerSubject: subA.Subject,
+		ExpectedRevision: expDraft.Revision, ContentSHA256: expDraft.ContentSHA256,
+		TokenHash: "th_" + randomHex(8), TokenSealed: "sealed-exp", ExpiresAt: &expAt, ExpiresAtSet: true,
+		MaxActivePerUser: 50, MaxVersions: 20, Now: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("PublishArtifactDraft expired fixture: %v", err)
+	}
+	if w := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts?target_artifact_id="+expArt.ArtifactID, tokA, "text/html",
+		[]byte("<!doctype html><html><body>After expire</body></html>")); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"not_active"`) {
+		t.Fatalf("expired target binary HTML = %d %s, want 409 not_active", w.Code, w.Body.String())
+	}
+}
+
 // artifactTestDevice stores a device token for this test under a fresh id, fails the test if it cannot, and revokes it
 // when the test ends; it returns the bearer token. The tests share one database across runs (go test -count=N), so a
 // fixed id would collide with the token an earlier run left and, with the error dropped, the new bearer would get a 401.
