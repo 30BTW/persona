@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -528,4 +529,156 @@ func TestAgyQueuedForConcurrentWatchAccess(t *testing.T) {
 			t.Fatalf("recreated queue was unexpectedly modified by stale consumer: %+v", cur)
 		}
 	})
+}
+
+func TestAgyQueueInFlightPollDoesNotResurrectConsumedPrompt(t *testing.T) {
+	defer func(d time.Duration) { agyQueuePollEvery = d }(agyQueuePollEvery)
+	agyQueuePollEvery = time.Hour
+
+	n, f, home := herdrNode(t)
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
+	a := agyTestAgent(agyTestPane, home, agyTestID)
+	a["agent_status"] = proto.StatusWorking
+	seedAgents(t, n, f, a)
+	waitFor(t, "seed pollAgyPaneQueue to settle", func() bool {
+		n.agyQueues.mu.Lock()
+		defer n.agyQueues.mu.Unlock()
+		p := n.agyQueues.byPane[agyTestPane]
+		return p == nil || !p.reading
+	})
+	n.clearAgyQueue(agyTestRow, agyTestPane)
+
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	release1 := sync.OnceFunc(func() { close(releaseFirst) })
+	defer release1()
+	secondEntered := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	release2 := sync.OnceFunc(func() { close(releaseSecond) })
+	defer release2()
+	var reads atomic.Int32
+	f.handle("pane.read", func(map[string]any) any {
+		switch reads.Add(1) {
+		case 1:
+			close(firstEntered)
+			<-releaseFirst
+			return map[string]any{"read": map[string]any{
+				"text": "  Working...\nCheck the diff... (alt+m to send immediately)\n",
+			}}
+		case 2:
+			close(secondEntered)
+			<-releaseSecond
+			return map[string]any{"read": map[string]any{
+				"text": "  Working...\nTyped in TUI... (alt+m to send immediately)\n",
+			}}
+		default:
+			return map[string]any{"read": map[string]any{"text": "  Working...\n"}}
+		}
+	})
+
+	watch := &agySendWatch{}
+	n.recordAgyQueued(agyTestRow, agyTestPane, "Check the diff when done", watch, []string{"Check the diff..."})
+	n.agyQueues.mu.Lock()
+	n.agyQueues.byPane[agyTestPane].screenAt = time.Time{}
+	n.agyQueues.mu.Unlock()
+
+	if got := n.agyQueuedFor(agyTestRow, agyTestPane); !slices.Equal(got, []string{"Check the diff when done"}) {
+		t.Fatalf("initial agyQueuedFor() = %q, want [Check the diff when done]", got)
+	}
+	<-firstEntered
+
+	// Prompt is consumed while poll #1 is still in flight with the stale pre-consume screen.
+	watch.seen = true
+	if got := n.agyQueuedFor(agyTestRow, agyTestPane); len(got) != 0 {
+		t.Fatalf("agyQueuedFor() after consume = %q, want empty", got)
+	}
+
+	release1()
+	select {
+	case <-secondEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("expected follow-up repoll after stale in-flight poll finished (reads=%d)", reads.Load())
+	}
+	// Stale poll #1 has completed and poll #2 is in flight: the consumed prompt must NOT have been resurrected.
+	if got := n.agyQueuedFor(agyTestRow, agyTestPane); len(got) != 0 {
+		t.Fatalf("agyQueuedFor() between stale poll #1 and repoll #2 = %q, want empty", got)
+	}
+	release2()
+	waitFor(t, "pollAgyPaneQueue to finish", func() bool {
+		n.agyQueues.mu.Lock()
+		defer n.agyQueues.mu.Unlock()
+		p := n.agyQueues.byPane[agyTestPane]
+		return p != nil && !p.reading
+	})
+	if got := n.agyQueuedFor(agyTestRow, agyTestPane); !slices.Equal(got, []string{"Typed in TUI..."}) {
+		t.Fatalf("agyQueuedFor() after stale poll + repoll = %q, want [Typed in TUI...]", got)
+	}
+	if nReads := reads.Load(); nReads != 2 {
+		t.Fatalf("pane.read calls = %d, want 2", nReads)
+	}
+}
+
+func TestAgyQueueInFlightPollDoesNotClobberFreshRecord(t *testing.T) {
+	defer func(d time.Duration) { agyQueuePollEvery = d }(agyQueuePollEvery)
+	agyQueuePollEvery = time.Hour
+
+	n, f, home := herdrNode(t)
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
+	a := agyTestAgent(agyTestPane, home, agyTestID)
+	a["agent_status"] = proto.StatusWorking
+	seedAgents(t, n, f, a)
+	waitFor(t, "seed pollAgyPaneQueue to settle", func() bool {
+		n.agyQueues.mu.Lock()
+		defer n.agyQueues.mu.Unlock()
+		p := n.agyQueues.byPane[agyTestPane]
+		return p == nil || !p.reading
+	})
+	n.clearAgyQueue(agyTestRow, agyTestPane)
+
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseFirst) })
+	defer release()
+	f.handle("pane.read", func(map[string]any) any {
+		select {
+		case <-firstEntered:
+		default:
+			close(firstEntered)
+		}
+		<-releaseFirst
+		return map[string]any{"read": map[string]any{"text": "  Working...\n"}}
+	})
+
+	if got := n.agyQueuedFor(agyTestRow, agyTestPane); len(got) != 0 {
+		t.Fatalf("initial agyQueuedFor() = %q, want empty", got)
+	}
+	<-firstEntered
+
+	n.recordAgyQueued(agyTestRow, agyTestPane, "Follow up prompt", &agySendWatch{}, []string{"Follow up...", "Typed locally..."})
+	release()
+
+	waitFor(t, "stale pollAgyPaneQueue to finish", func() bool {
+		n.agyQueues.mu.Lock()
+		defer n.agyQueues.mu.Unlock()
+		p := n.agyQueues.byPane[agyTestPane]
+		return p != nil && !p.reading
+	})
+	if got := n.agyQueuedFor(agyTestRow, agyTestPane); !slices.Equal(got, []string{"Follow up prompt", "Typed locally..."}) {
+		t.Fatalf("agyQueuedFor() after stale empty poll = %q, want [Follow up prompt, Typed locally...]", got)
+	}
+}
+
+func TestAgyQueueEmptyIDDoesNotMatchOtherPanes(t *testing.T) {
+	n := &Node{}
+	n.agyQueues.byPane = map[string]*agyPaneQueue{
+		"%p1": {session: "", screenQueued: []string{"one..."}},
+		"%p2": {session: "", screenQueued: []string{"two..."}},
+	}
+	if n.hasAgyQueued("", "%other") {
+		t.Fatalf("hasAgyQueued(%q, %q) = true, want false", "", "%other")
+	}
+	n.clearAgyQueue("", "%p1")
+	if !n.hasAgyQueued("", "%p2") {
+		t.Fatalf("clearAgyQueue(%q, %q) unexpectedly cleared unrelated pane %q", "", "%p1", "%p2")
+	}
 }

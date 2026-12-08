@@ -36,7 +36,9 @@ type agyPaneQueue struct {
 	tracked      []*agyQueuedItem
 	screenQueued []string
 	screenAt     time.Time
+	screenGen    uint64
 	reading      bool
+	repoll       bool
 }
 
 type agyQueues struct {
@@ -138,6 +140,8 @@ func (n *Node) recordAgyQueued(id, pane, text string, watch *agySendWatch, scree
 	if screenLines != nil {
 		p.screenQueued = slices.Clone(screenLines)
 		p.screenAt = time.Now()
+		p.screenGen++
+		p.repoll = false
 	}
 	q.mu.Unlock()
 }
@@ -215,14 +219,20 @@ func (n *Node) agyQueuedFor(id, pane string) []string {
 					}
 				}
 			}
+			p.screenGen++
 			needPollNow = true
 		}
 	}
 
+	if needPollNow && p.reading {
+		p.repoll = true
+	}
 	if !p.reading && (needPollNow || p.screenAt.IsZero() || time.Since(p.screenAt) >= agyQueuePollEvery) {
 		p.reading = true
+		p.repoll = false
 		p.screenAt = time.Now()
-		go n.pollAgyPaneQueue(pane, p)
+		gen := p.screenGen
+		go n.pollAgyPaneQueue(pane, p, gen)
 	}
 	return combineAgyQueued(p.tracked, p.screenQueued)
 }
@@ -253,7 +263,7 @@ func combineAgyQueued(tracked []*agyQueuedItem, screenQueued []string) []string 
 	return out
 }
 
-func (n *Node) pollAgyPaneQueue(pane string, p *agyPaneQueue) {
+func (n *Node) pollAgyPaneQueue(pane string, p *agyPaneQueue, gen uint64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	screen, err := n.readPane(ctx, pane, "visible", 80)
 	cancel()
@@ -265,18 +275,29 @@ func (n *Node) pollAgyPaneQueue(pane string, p *agyPaneQueue) {
 
 	q := &n.agyQueues
 	q.mu.Lock()
-	var changed bool
+	var changed, repoll bool
+	var nextGen uint64
 	if q.byPane[pane] == p {
-		if err == nil {
+		if err == nil && p.screenGen == gen {
 			before := combineAgyQueued(p.tracked, p.screenQueued)
 			p.screenQueued = lines
 			after := combineAgyQueued(p.tracked, p.screenQueued)
 			changed = !slices.Equal(before, after)
 		}
-		p.reading = false
+		if p.repoll {
+			p.repoll = false
+			p.screenAt = time.Now()
+			nextGen = p.screenGen
+			repoll = true
+		} else {
+			p.reading = false
+		}
 	}
 	q.mu.Unlock()
 
+	if repoll {
+		go n.pollAgyPaneQueue(pane, p, nextGen)
+	}
 	if changed {
 		n.notifySessionsSoon()
 	}
@@ -286,12 +307,16 @@ func (n *Node) hasAgyQueued(id, pane string) bool {
 	q := &n.agyQueues
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if p := q.byPane[pane]; p != nil && (len(p.tracked) > 0 || len(p.screenQueued) > 0) {
-		return true
-	}
-	for _, p := range q.byPane {
-		if p.session == id && (len(p.tracked) > 0 || len(p.screenQueued) > 0) {
+	if pane != "" {
+		if p := q.byPane[pane]; p != nil && (len(p.tracked) > 0 || len(p.screenQueued) > 0) {
 			return true
+		}
+	}
+	if id != "" {
+		for _, p := range q.byPane {
+			if p.session == id && (len(p.tracked) > 0 || len(p.screenQueued) > 0) {
+				return true
+			}
 		}
 	}
 	return false
@@ -304,9 +329,11 @@ func (n *Node) clearAgyQueue(id, pane string) {
 	if pane != "" {
 		delete(q.byPane, pane)
 	}
-	for k, p := range q.byPane {
-		if p.session == id {
-			delete(q.byPane, k)
+	if id != "" {
+		for k, p := range q.byPane {
+			if p.session == id {
+				delete(q.byPane, k)
+			}
 		}
 	}
 }
