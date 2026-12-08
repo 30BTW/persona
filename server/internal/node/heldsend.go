@@ -36,10 +36,34 @@ type heldSendLog struct {
 }
 
 type heldSend struct {
-	send  dialogwire.HeldSend
-	cause dialogwire.HeldCause // why Claude Code held it, read from its transcript notice (#25972)
-	held  bool                 // the Persona-signed "Held peer message" notice was seen at send time
-	at    time.Time
+	send   dialogwire.HeldSend
+	cause  dialogwire.HeldCause // why Claude Code held it, read from its transcript notice (#25972)
+	held   bool                 // the Persona-signed "Held peer message" notice was seen at send time
+	armed  bool                 // the newest record's Held-message dialog was observed open (status waiting)
+	at     time.Time
+	offset int64 // transcript size just before the send; take evidence is read past it (#26490)
+}
+
+// heldEpisode is the Claude process status evidence for the newest held record's dialog lifecycle (#26490):
+// Waiting means the session file says "waiting" (the Held-message dialog or another own dialog has the keyboard);
+// Terminal means a positive non-waiting status (busy/idle/shell) observed after the record was armed, i.e. the
+// dialog episode ended (Deliver released the message into a turn, or Deny/expire closed it).
+type heldEpisode struct {
+	Waiting  bool
+	Terminal bool
+}
+
+// heldEpisodeFromStatus maps a claudeProc status (claudebg.go claudeBgStatus source string) to episode evidence.
+// Unknown/empty/spare statuses give no evidence rather than a false terminal transition.
+func heldEpisodeFromStatus(status string) heldEpisode {
+	switch status {
+	case "waiting":
+		return heldEpisode{Waiting: true}
+	case "busy", "idle", "shell":
+		return heldEpisode{Terminal: true}
+	default:
+		return heldEpisode{}
+	}
 }
 
 // cardRev is the stable revision of this kept occurrence for the read-only card's id: the same record polled on
@@ -53,8 +77,9 @@ func (h heldSend) cardRev() string {
 
 // add keeps text, sent to session id for the sender from (zero when the manager named none), the hold cause the
 // session's held notice names ("" when its wording names no reason), whether that Persona-signed notice was seen at
-// send time (the evidence for the pane-less read-only card), and now as the record time.
-func (l *heldSendLog) add(id, text string, from dialogwire.HeldSend, cause dialogwire.HeldCause, held bool, now time.Time) {
+// send time (the evidence for the pane-less read-only card), the send time and the transcript offset before the
+// send (used by reconcile to detect the later take line).
+func (l *heldSendLog) add(id, text string, from dialogwire.HeldSend, cause dialogwire.HeldCause, held bool, now time.Time, offset int64) {
 	if id == "" || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -65,7 +90,7 @@ func (l *heldSendLog) add(id, text string, from dialogwire.HeldSend, cause dialo
 	}
 	from.Text = text
 	kept := slices.DeleteFunc(l.sent[id], func(h heldSend) bool { return now.Sub(h.at) > heldSendKeep })
-	kept = append(kept, heldSend{send: from, cause: cause, held: held, at: now})
+	kept = append(kept, heldSend{send: from, cause: cause, held: held, at: now, offset: offset})
 	if len(kept) > heldSendMost {
 		kept = kept[len(kept)-heldSendMost:]
 	}
@@ -95,6 +120,14 @@ func (l *heldSendLog) latest(id string, now time.Time) (heldSend, bool) {
 	return *best, true
 }
 
+// hasRecords reports whether the session has any kept held records (the cheap guard for the per-list reconcile
+// call, which otherwise resolves the transcript path).
+func (l *heldSendLog) hasRecords(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.sent[id]) > 0
+}
+
 // hasConfirmed reports whether session id has a live kept send whose Persona-signed "Held peer message" notice was
 // seen at send time. It is the evidence that the pane-less read-only held card (#25972) exists, so the session row
 // advertises the card-settling capability the clients' answer gates require (the card's only action is hand-back;
@@ -109,6 +142,89 @@ func (l *heldSendLog) hasConfirmed(id string, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// reconcile prunes stale records for one session before a projection or the session list uses the log (#26490).
+//
+// take reports whether a record's message is already taken in the transcript (the caller binds peerSeen to the
+// record's offset and needle); a nil take predicate skips transcript evidence. episode carries the current Claude
+// process status. Only the newest live record is the projected card, so the episode latch arms/drops exactly that
+// occurrence; older records keep their own state and are evaluated when they become newest. Filesystem evidence is
+// evaluated outside the log lock; drops are matched by record identity so a concurrent add cannot shift indices.
+func (l *heldSendLog) reconcile(id string, now time.Time, take func(heldSend) bool, episode heldEpisode) {
+	l.mu.Lock()
+	snapshot := slices.Clone(l.sent[id])
+	l.mu.Unlock()
+	if len(snapshot) == 0 {
+		return
+	}
+	type liveRec struct {
+		idx int
+		h   heldSend
+	}
+	var live []liveRec
+	bestSnap := -1
+	for i, h := range snapshot {
+		if now.Sub(h.at) > heldSendKeep {
+			continue
+		}
+		live = append(live, liveRec{i, h})
+		if bestSnap < 0 || h.at.After(snapshot[bestSnap].at) {
+			bestSnap = i
+		}
+	}
+	if len(live) == 0 {
+		l.mu.Lock()
+		l.sent[id] = nil
+		l.mu.Unlock()
+		return
+	}
+	taken := map[string]bool{}
+	if take != nil {
+		for _, c := range live {
+			if take(c.h) {
+				taken[heldRecordKey(c.h)] = true
+			}
+		}
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	current := l.sent[id]
+	if len(taken) > 0 {
+		next := make([]heldSend, 0, len(current))
+		for _, h := range current {
+			if taken[heldRecordKey(h)] {
+				continue
+			}
+			next = append(next, h)
+		}
+		l.sent[id] = next
+		current = next
+	}
+	best := -1
+	for i := range current {
+		if now.Sub(current[i].at) <= heldSendKeep && (best < 0 || current[i].at.After(current[best].at)) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return
+	}
+	switch {
+	case episode.Waiting:
+		current[best].armed = true
+	case current[best].armed && episode.Terminal:
+		// The Held-message dialog this record's card represents has ended (Deliver started a turn, or Deny/expire
+		// closed the modal): the stale occurrence must not be projected on a later unrelated block.
+		l.sent[id] = append(append([]heldSend{}, current[:best]...), current[best+1:]...)
+	}
+}
+
+// heldRecordKey identifies a record across the lock boundary (send text + send time are the occurrence identity
+// cardRev also uses).
+func heldRecordKey(h heldSend) string {
+	return h.at.UTC().Format(time.RFC3339Nano) + "\x00" + h.send.Text
 }
 
 // on is the kept message to session id that the held-message dialog at the bottom of plain shows: the newest whose

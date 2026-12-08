@@ -25,13 +25,13 @@ func TestHeldSendOnScreen(t *testing.T) {
 		t.Fatal("nothing kept, something found")
 	}
 	now := time.Now()
-	l.add(id, "Drop the staging database tonight", from, "", false, now)
+	l.add(id, "Drop the staging database tonight", from, "", false, now, 0)
 	if _, ok := l.on(id, screenText); ok {
 		t.Fatal("a message the dialog does not show was taken for it")
 	}
 	const text = "Pause the database migration you are running now and wait until I confirm the backup is done (about 20 more minutes).\n\nThen paste the rollback script."
-	l.add(id, text, from, dialogwire.HeldNoMode, true, now)
-	l.add("another-session", text, dialogwire.HeldSend{From: "Someone else"}, "", false, now)
+	l.add(id, text, from, dialogwire.HeldNoMode, true, now, 0)
+	l.add("another-session", text, dialogwire.HeldSend{From: "Someone else"}, "", false, now, 0)
 	got, ok := l.on(id, screenText)
 	if !ok || got.Text != text || got.From != "Release lead" || got.FromRuntime != "Antigravity" || got.FromSession != "agy-lead" {
 		t.Fatalf("on: %+v %v", got, ok)
@@ -40,7 +40,7 @@ func TestHeldSendOnScreen(t *testing.T) {
 		t.Fatal("a screen without the dialog")
 	}
 	var old heldSendLog
-	old.add(id, text, from, "", false, now.Add(-heldSendKeep-time.Minute))
+	old.add(id, text, from, "", false, now.Add(-heldSendKeep-time.Minute), 0)
 	if _, ok := old.on(id, screenText); ok {
 		t.Fatal("an expired message")
 	}
@@ -60,10 +60,10 @@ func TestHeldSendLatestForReadOnlyCard(t *testing.T) {
 		t.Fatal("empty log returned a held send")
 	}
 
-	l.add(id, "older message", from, dialogwire.HeldMismatch, true, now.Add(-time.Hour))
+	l.add(id, "older message", from, dialogwire.HeldMismatch, true, now.Add(-time.Hour), 0)
 	newest := "Pause the migration and wait for my backup confirmation."
-	l.add(id, newest, from, dialogwire.HeldNoMode, true, now)
-	l.add("other-session", "someone else's message", dialogwire.HeldSend{From: "Someone else"}, "", false, now)
+	l.add(id, newest, from, dialogwire.HeldNoMode, true, now, 0)
+	l.add("other-session", "someone else's message", dialogwire.HeldSend{From: "Someone else"}, "", false, now, 0)
 
 	got, ok := l.latest(id, now)
 	if !ok {
@@ -85,8 +85,8 @@ func TestHeldSendLatestForReadOnlyCard(t *testing.T) {
 
 	// The newest entry past the keep window is skipped; an older live one is still returned.
 	var aged heldSendLog
-	aged.add(id, "still live", from, "", true, now.Add(-time.Minute))
-	aged.add(id, "expired newest", from, "", true, now.Add(-heldSendKeep-time.Minute))
+	aged.add(id, "still live", from, "", true, now.Add(-time.Minute), 0)
+	aged.add(id, "expired newest", from, "", true, now.Add(-heldSendKeep-time.Minute), 0)
 	got, ok = aged.latest(id, now)
 	if !ok || got.send.Text != "still live" {
 		t.Fatalf("latest should skip the expired newest and return the older live one: %+v %v", got, ok)

@@ -3162,10 +3162,17 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		} else if p.Dialog && text == "" && status == proto.StatusOffline {
 			// A Claude session Persona cannot read a terminal pane from (desktop app / IDE, #25972) reads as
 			// offline/empty and has no screen dialog to match against, but the node kept the peer message it sent
-			// and saw Claude's "Held peer message" transcript notice. Return the newest confirmed record as a
-			// read-only held payload: a bare HeldSend plus cause and a stable occurrence rev, with no Deliver/Deny
-			// keys, so the assistant projects the existing HeldMessageCard in its no-action "handle it on the
-			// computer" form. A kept send whose hold notice never appeared (unconfirmed/dropped) is not shown.
+			// and saw Claude's "Held peer message" transcript notice. Reconcile the record lifetime first (#26490):
+			// drop it once the transcript shows the message taken or the Held-dialog waiting episode ended on the
+			// computer, so a later unrelated block does not re-show a stale card. Then return the newest confirmed
+			// record as a read-only held payload: a bare dialogwire.Held plus a stable "ro…" revision, no
+			// Deliver/Deny keys, so the assistant projects the existing HeldMessageCard in its no-action form. A
+			// kept send whose hold notice never appeared (unconfirmed/dropped) is not shown.
+			if c, found := n.outsideClaude(p.SessionID); found {
+				n.reconcileHeldSends(p.SessionID, c)
+			} else {
+				n.reconcileHeldSends(p.SessionID, claudeProc{SessionID: p.SessionID})
+			}
 			if h, ok := n.heldSends.latest(p.SessionID, time.Now()); ok && h.held {
 				// The stable occurrence revision rides the ordinary dialog_rev field; the held payload is exactly a
 				// dialogwire.Held (cause + sender/text, no Deliver/Deny keys), so the hub projects the keyless card.

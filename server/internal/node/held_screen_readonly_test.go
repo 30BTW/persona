@@ -21,9 +21,9 @@ func TestSessionScreenReturnsLatestHeldForPaneLessSession(t *testing.T) {
 	const id = "0d000000-0000-4000-8000-00000000000c"
 	from := dialogwire.HeldSend{From: "Release lead", FromRuntime: "Antigravity", FromSession: "agy-lead"}
 	now := time.Now()
-	n.heldSends.add(id, "older held message", from, dialogwire.HeldMismatch, true, now.Add(-time.Hour))
+	n.heldSends.add(id, "older held message", from, dialogwire.HeldMismatch, true, now.Add(-time.Hour), 0)
 	const newest = "Pause the migration and wait for my backup confirmation."
-	n.heldSends.add(id, newest, from, dialogwire.HeldNoMode, true, now)
+	n.heldSends.add(id, newest, from, dialogwire.HeldNoMode, true, now, 0)
 
 	// No terminal pane / no screen text: readScreen returns offline/empty; the handler must still surface the held send.
 	res, err := request(t, n, "session.screen", map[string]any{
@@ -72,7 +72,7 @@ func TestSessionScreenHidesUnconfirmedKeptSendForPaneLessSession(t *testing.T) {
 	n, _ := testNode(t)
 	const id = "0d000000-0000-4000-8000-00000000000e"
 	from := dialogwire.HeldSend{From: "Release lead"}
-	n.heldSends.add(id, "A message that may have been dropped", from, "", false, time.Now())
+	n.heldSends.add(id, "A message that may have been dropped", from, "", false, time.Now(), 0)
 	res, err := request(t, n, "session.screen", map[string]any{"session_id": id, "lines": 60, "dialog": true})
 	if err != nil {
 		t.Fatalf("session.screen: %v", err)

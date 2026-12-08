@@ -30,7 +30,7 @@ func TestOutsideClaudeWithConfirmedHeldSendAdvertisesApprove(t *testing.T) {
 	}
 
 	from := dialogwire.HeldSend{From: "Release lead", FromRuntime: "Antigravity", FromSession: "agy-lead"}
-	n.heldSends.add(sidA, "Pause the migration and wait for my backup confirmation.", from, dialogwire.HeldNoMode, true, time.Now())
+	n.heldSends.add(sidA, "Pause the migration and wait for my backup confirmation.", from, dialogwire.HeldNoMode, true, time.Now(), 0)
 
 	after := byID(listSessions(t, n))[sidA]
 	if after.SourceKind != proto.SourceClaudeDesktop || after.PaneID != "" {
@@ -45,7 +45,7 @@ func TestOutsideClaudeWithConfirmedHeldSendAdvertisesApprove(t *testing.T) {
 	pB := bgTranscript(t, home, home, sidB, "IDE Claude")
 	inboxB := newFakeInbox(t, pB)
 	writeOutsideClaude(t, home, sidB, "claude-desktop-3p", "idle", inboxB, nil)
-	n.heldSends.add(sidB, "Maybe dropped", dialogwire.HeldSend{From: "Lead"}, "", false, time.Now())
+	n.heldSends.add(sidB, "Maybe dropped", dialogwire.HeldSend{From: "Lead"}, "", false, time.Now(), 0)
 	rowB := byID(listSessions(t, n))[sidB]
 	if rowB.Capabilities != nil && rowB.Capabilities.Approve {
 		t.Fatalf("unconfirmed held send must not grant Approve: %+v", rowB.Capabilities)
