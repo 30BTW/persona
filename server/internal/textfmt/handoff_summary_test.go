@@ -223,3 +223,88 @@ func TestClipHandoffSummaryBytesMonotonicAcrossBudgets(t *testing.T) {
 		prevLen = len(got)
 	}
 }
+
+func largeMultibyteCoreSummary() string {
+	return "<summary>\n## Decisions\n" + strings.Repeat("€", 5000) +
+		"\n## Active Tasks\n- Preserve the complete task list.\n" + strings.Repeat("λ", 1000) +
+		"\n## Next Steps\n- UNIQUE_CORE_TAIL_MARKER\n</summary>"
+}
+
+func largeUserRequestsPrefix() string {
+	var reqs strings.Builder
+	reqs.WriteString("# Resuming from a compaction\n\n# User Requests\n")
+	reqs.WriteString("The following were user requests from the truncated conversation in chronological order:\n")
+	for i := 1; i <= 8; i++ {
+		fmt.Fprintf(&reqs, "%d. Request %d %s\n", i, i, strings.Repeat("request context ", 75))
+	}
+	return reqs.String()
+}
+
+func TestClipHandoffSummaryBytesPreservesLargeMultibyteCoreWithinSharedCeiling(t *testing.T) {
+	core := largeMultibyteCoreSummary()
+	if len(core) < 16<<10 || len(core) > 20<<10 {
+		t.Fatalf("core fixture must be 16-20 KiB, got %d bytes", len(core))
+	}
+	full := largeUserRequestsPrefix() + "\n" + core + "\n\n# Conversation Logs\n- log.jsonl\n"
+	if len(full) <= HandoffSummaryMaxBytes {
+		t.Fatalf("full fixture must exceed %d bytes, got %d", HandoffSummaryMaxBytes, len(full))
+	}
+
+	got := ClipHandoffSummaryBytes(full, HandoffSummaryMaxBytes)
+	if len(got) > HandoffSummaryMaxBytes || !utf8.ValidString(got) {
+		t.Fatalf("invalid bounded output: bytes=%d valid=%v", len(got), utf8.ValidString(got))
+	}
+	if !strings.HasPrefix(got, core) {
+		t.Fatalf("complete core summary was not placed first (core=%d bytes, output=%d)", len(core), len(got))
+	}
+	if !strings.Contains(got, "UNIQUE_CORE_TAIL_MARKER") {
+		t.Fatal("tail of the multibyte core summary was clipped away")
+	}
+
+	prevLen := 0
+	for budget := len(core) - 64; budget <= HandoffSummaryMaxBytes+128; budget += 31 {
+		out := ClipHandoffSummaryBytes(full, budget)
+		if len(out) > budget || !utf8.ValidString(out) {
+			t.Fatalf("budget=%d produced len=%d valid=%v", budget, len(out), utf8.ValidString(out))
+		}
+		if len(out) < prevLen {
+			t.Fatalf("non-monotonic output near the shared ceiling at budget=%d: len=%d < prev=%d", budget, len(out), prevLen)
+		}
+		prevLen = len(out)
+	}
+}
+
+func TestClipHandoffSummaryBytesOversizedMultibyteCoreMonotonicBoundaries(t *testing.T) {
+	core := "<summary>\n" + strings.Repeat("€", 9000) + "\n## Next Steps\n- UNIQUE_OVERSIZED_TAIL\n</summary>"
+	full := "# User Requests\n1. Old request\n\n" + core
+	if len(core) <= HandoffSummaryMaxBytes {
+		t.Fatalf("oversized core fixture must exceed %d bytes, got %d", HandoffSummaryMaxBytes, len(core))
+	}
+
+	budgets := []int{0, 1, 3, 4, 95, 96, 11998, 11999, 12000, 12001, 12002,
+		16383, 16384, 16385, 20479, 20480, 20481,
+		HandoffSummaryMaxBytes - 2, HandoffSummaryMaxBytes - 1, HandoffSummaryMaxBytes,
+		HandoffSummaryMaxBytes + 1, HandoffSummaryMaxBytes + 2, len(core) - 1, len(core), len(core) + 1, len(full)}
+	prevLen := 0
+	for _, budget := range budgets {
+		got := ClipHandoffSummaryBytes(full, budget)
+		if len(got) > budget {
+			t.Fatalf("budget=%d produced len=%d", budget, len(got))
+		}
+		if !utf8.ValidString(got) {
+			t.Fatalf("budget=%d produced invalid UTF-8", budget)
+		}
+		if len(got) < prevLen {
+			t.Fatalf("non-monotonic output at budget=%d: len=%d < prev=%d", budget, len(got), prevLen)
+		}
+		prevLen = len(got)
+	}
+
+	got := ClipHandoffSummaryBytes(full, HandoffSummaryMaxBytes)
+	if !strings.HasPrefix(got, "<summary>\n") || !strings.HasSuffix(got, "…") {
+		t.Fatalf("oversized core was not clipped on a UTF-8 boundary: prefix=%q suffix=%q", got[:min(20, len(got))], got[max(0, len(got)-20):])
+	}
+	if strings.Contains(got, "UNIQUE_OVERSIZED_TAIL") || strings.Contains(got, "# User Requests") {
+		t.Fatal("oversized core should spend the whole budget on its leading section")
+	}
+}

@@ -21,7 +21,7 @@ import (
 // prevents snowball growth across repeated rotations while staying coordinated with live
 // snapshots, Conversation Topics, and RecoveryOnly compaction recovery.
 const (
-	SummaryMaxBytes         = 12000
+	SummaryMaxBytes         = textfmt.HandoffSummaryMaxBytes
 	RecentMaxTurns          = 12
 	RecentTurnMaxBytes      = 1200
 	RecentTotalMaxBytes     = 6000
@@ -30,8 +30,10 @@ const (
 	OpenTodoStatusMaxBytes  = 32
 	OpenTodoTitleMaxBytes   = 120
 	OpenTodoBlockerMaxBytes = 120
-	BlockMaxBytes           = 16 * 1024
-	MetaMaxBytes            = 256
+	// BlockMaxBytes covers a maximum summary, the bounded recent turns and open to-dos,
+	// execution metadata, and the localized template wrapper.
+	BlockMaxBytes = SummaryMaxBytes + RecentTotalMaxBytes + OpenTodosMaxBytes + 4096
+	MetaMaxBytes  = 256
 )
 
 // OpenTodoPointer is one concise open to-do reference carried into a fresh-segment handoff.

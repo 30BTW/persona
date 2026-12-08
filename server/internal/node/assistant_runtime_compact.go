@@ -371,7 +371,7 @@ func (n *Node) finishRuntimeCompaction(id string, compaction *runtimeCompaction,
 	n.publishSessionsSoon()
 }
 
-const handoffSummaryMaxBytes = 12000
+const handoffSummaryMaxBytes = textfmt.HandoffSummaryMaxBytes
 
 func (n *Node) agyRuntimeHandoffSummary(host *runtimeConn, id string, items []proto.Item) (string, int) {
 	if !localAgyCompactionRuntime(host) {

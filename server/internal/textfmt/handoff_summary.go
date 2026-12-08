@@ -5,7 +5,14 @@ import (
 	"unicode/utf8"
 )
 
-const minHandoffUserRequestsBudget = 96
+const (
+	minHandoffUserRequestsBudget = 96
+
+	// HandoffSummaryMaxBytes is the shared ceiling for runtime checkpoint and cross-segment
+	// handoff summaries. It keeps dense multibyte checkpoints intact while leaving ample room
+	// inside the serialized handoff's 256 KiB database envelope.
+	HandoffSummaryMaxBytes = 24 << 10
+)
 
 // ClipHandoffSummaryBytes truncates a runtime compaction or handoff summary to at most maxBytes
 // valid UTF-8 bytes. When the text already fits it is returned trimmed without reordering.

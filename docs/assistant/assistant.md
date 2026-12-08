@@ -3587,7 +3587,7 @@ input's acceptance or refusal settles them. A late preparation failure cannot re
 queued items after a restart.
 
 The handoff summary never holds a switch up: `logicalSwitchHandoff` prefers the source engine's own compaction summary
-(including `agy` transcript `CHECKPOINT.content`, capped at 12,000 UTF-8 bytes) before falling back to
+(including `agy` transcript `CHECKPOINT.content`, capped at 24 KiB of valid UTF-8) before falling back to
 `summarizeLogicalHandoff`, which makes one call to the knowledge-processing model within `logicalSummaryTimeout`
 (60 seconds). When that model is paused, not set up, fails, returns nothing or does not answer in time, the switch goes
 on at once with the recent turns, the earlier summary if any, and the handoff marked partial, so the new session is told
@@ -3598,8 +3598,9 @@ completes. Waiting out a paused model used to keep switches
 unresolved decisions or waits, tool evidence and key file references. Before the handoff is persisted or rendered, `boundLogicalHandoff` and `renderLogicalHandoff` strip any nested or
 escaped `<persona-context>`, `<persona-view-errors>`, and `<system-reminder>` blocks (preventing recursive snowball
 growth or duplication with live snapshots, Conversation Topics, and `RecoveryOnly` compaction recovery across repeated
-rotations) and enforce UTF-8 safe byte ceilings: at most 12,000 bytes for the summary, 1,200 bytes per recent turn,
-6,000 bytes across recent turns, and 16 KiB for the entire rendered `<persona-context>` handoff block without ever
+rotations) and enforce UTF-8 safe byte ceilings: at most 24 KiB for the summary, 1,200 bytes per recent turn,
+6,000 bytes across recent turns, and a whole rendered `<persona-context>` block ceiling sized to hold those
+components plus open to-dos, execution metadata and the localized template (about 36 KiB), without ever
 truncating the user's message. Any truncation keeps valid UTF-8, appends the trailing ellipsis, and marks the handoff
 partial.
 

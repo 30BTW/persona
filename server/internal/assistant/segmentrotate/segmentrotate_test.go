@@ -500,7 +500,7 @@ func TestFormatOpenTodoPointersZeroOverheadOrderingAndStrictUTF8Budget(t *testin
 }
 
 func TestBoundHandoffPreservesCheckpointSummaryOverLargeUserRequests(t *testing.T) {
-	reqs := "# Resuming from a compaction\n\n# User Requests\n1. " + strings.Repeat("raw request payload ", 480) + "\n\n"
+	reqs := "# Resuming from a compaction\n\n# User Requests\n1. " + strings.Repeat("raw request payload ", 1100) + "\n\n"
 	core := "<summary>\n## Decisions\n" + strings.Repeat("Keep bounded handoff summary.\n", 110) + "\n## Next Steps\nVerify deployment.\n</summary>"
 	summary := reqs + core + "\n\n# Conversation Logs\n- log.jsonl"
 	if len(summary) <= SummaryMaxBytes {
@@ -519,21 +519,16 @@ func TestBoundHandoffPreservesCheckpointSummaryOverLargeUserRequests(t *testing.
 	}
 }
 
-func TestRenderBoundedHandoffShrinksUserRequestsBeforeCoreSummary(t *testing.T) {
-	// Total summary is under SummaryMaxBytes (12 KB), but combined with recent turns + open todos
-	// exceeds BlockMaxBytes (16 KB), forcing RenderBoundedHandoff to shrink the summary.
-	reqs := "# Resuming from a compaction\n\n# User Requests\n1. " + strings.Repeat("verbose request ", 500) + "\n\n"
+func TestRenderBoundedHandoffClipsUserRequestsBeforeCoreSummary(t *testing.T) {
+	// The request section exceeds SummaryMaxBytes while the core summary stays small, so the
+	// priority-aware clip keeps the core and spends the remaining budget on recent requests.
+	reqs := "# Resuming from a compaction\n\n# User Requests\n1. " + strings.Repeat("verbose request ", 1800) + "\n\n"
 	core := "<summary>\n## Decisions\nPreserve this core decision.\n\n## Next Steps\nKeep tail intact.\n</summary>"
-	summary := reqs + core
-	if len(summary) >= SummaryMaxBytes {
-		t.Fatalf("fixture should be under SummaryMaxBytes to test RenderBoundedHandoff shrink path: %d", len(summary))
+	longSummary := reqs + core
+	if len(longSummary) <= SummaryMaxBytes {
+		t.Fatalf("fixture should exceed SummaryMaxBytes (%d): %d", SummaryMaxBytes, len(longSummary))
 	}
 	openTodos := strings.Repeat("- todo_item [open] pending verification step\n", 45)
-	// Ensure summary + openTodos + template wrapper exceeds BlockMaxBytes even after recent turns drop.
-	longSummary := "# Resuming from a compaction\n\n# User Requests\n1. " + strings.Repeat("verbose request ", 650) + "\n\n" + core
-	if len(longSummary) >= SummaryMaxBytes {
-		longSummary = "# Resuming from a compaction\n\n# User Requests\n1. " + strings.Repeat("verbose request ", 580) + "\n\n" + core
-	}
 	rendered := RenderBoundedHandoff("en", "agy", "model-x", longSummary, nil, openTodos, false, "continue")
 	prefix := strings.TrimSuffix(rendered, "continue")
 	if len(prefix) > BlockMaxBytes || !utf8.ValidString(rendered) {
@@ -541,5 +536,116 @@ func TestRenderBoundedHandoffShrinksUserRequestsBeforeCoreSummary(t *testing.T) 
 	}
 	if !strings.Contains(prefix, "Preserve this core decision.") || !strings.Contains(prefix, "Keep tail intact.") {
 		t.Fatalf("RenderBoundedHandoff lost core <summary> content")
+	}
+}
+
+func largeSegmentCoreSummary() string {
+	return "<summary>\n## Decisions\n" + strings.Repeat("€", 5000) +
+		"\n## Active Tasks\n- Keep every active task.\n" + strings.Repeat("λ", 1000) +
+		"\n## Next Steps\n- UNIQUE_SEGMENT_CORE_TAIL\n</summary>"
+}
+
+func TestBoundAndRenderBoundedHandoffPreserveLargeMultibyteCore(t *testing.T) {
+	core := largeSegmentCoreSummary()
+	if len(core) < 16<<10 || len(core) > 20<<10 {
+		t.Fatalf("core fixture must be 16-20 KiB, got %d bytes", len(core))
+	}
+	var reqs strings.Builder
+	reqs.WriteString("# Resuming from a compaction\n\n# User Requests\n")
+	for i := 1; i <= 8; i++ {
+		fmt.Fprintf(&reqs, "%d. Request %d %s\n", i, i, strings.Repeat("request context ", 75))
+	}
+	summary := reqs.String() + "\n" + core + "\n\n# Conversation Logs\n- log.jsonl\n"
+	if len(summary) <= SummaryMaxBytes {
+		t.Fatalf("summary must exceed %d bytes, got %d", SummaryMaxBytes, len(summary))
+	}
+	recent := []prompts.HandoffTurn{
+		{Role: "user", Text: "RECENT_TURN_MARKER " + strings.Repeat("recent user context ", 50)},
+		{Role: "assistant", Text: strings.Repeat("recent assistant context ", 50)},
+	}
+	openTodos := strings.Repeat("- todo_item [open] pending verification step\n", 45)
+
+	launcher, model, outSummary, _, partial := BoundHandoff("agy", "model-x", summary, recent, false)
+	if !partial {
+		t.Fatal("oversized summary should mark the handoff partial")
+	}
+	if len(outSummary) > SummaryMaxBytes || !utf8.ValidString(outSummary) || !strings.HasPrefix(outSummary, core) {
+		t.Fatalf("BoundHandoff did not preserve the complete core: bytes=%d prefix=%v", len(outSummary), strings.HasPrefix(outSummary, core))
+	}
+	if !strings.Contains(outSummary, "UNIQUE_SEGMENT_CORE_TAIL") {
+		t.Fatal("BoundHandoff clipped the multibyte core tail")
+	}
+
+	rendered := RenderBoundedHandoff("en", launcher, model, summary, recent, openTodos, false, "continue")
+	prefix := strings.TrimSuffix(rendered, "continue")
+	if len(prefix) > BlockMaxBytes || !utf8.ValidString(rendered) {
+		t.Fatalf("rendered block exceeded its envelope: prefix=%d max=%d valid=%v", len(prefix), BlockMaxBytes, utf8.ValidString(rendered))
+	}
+	if !strings.Contains(prefix, core) || !strings.Contains(prefix, "UNIQUE_SEGMENT_CORE_TAIL") {
+		t.Fatal("RenderBoundedHandoff did not preserve the complete multibyte core")
+	}
+	if !strings.Contains(prefix, "RECENT_TURN_MARKER") {
+		t.Fatal("rendered handoff dropped bounded recent turns that fit the raised envelope")
+	}
+	if !strings.HasSuffix(rendered, "\ncontinue") {
+		t.Fatal("rendered handoff altered the user's message")
+	}
+}
+
+func TestHandoffComponentBudgetsFitStoredDatabaseEnvelope(t *testing.T) {
+	// Mirrors conversation_switches.handoff's CHECK (octet_length(handoff) <= 262144)
+	// and PutConversationHandoff's serialized-JSON limit.
+	const storedHandoffMaxBytes = 262144
+
+	launcher := strings.Repeat("<", MetaMaxBytes)
+	model := strings.Repeat("<", MetaMaxBytes)
+	summary := strings.Repeat("<", SummaryMaxBytes)
+	recent := make([]prompts.HandoffTurn, 0, RecentMaxTurns)
+	for range RecentMaxTurns {
+		recent = append(recent, prompts.HandoffTurn{Role: "user", Text: strings.Repeat("<", RecentTurnMaxBytes)})
+	}
+	openTodos := strings.Repeat("<", OpenTodosMaxBytes)
+	launcher, model, summary, recent, _ = BoundHandoff(launcher, model, summary, recent, false)
+	openTodos = BoundOpenTodos(openTodos)
+
+	// encoding/json escapes every '<' as six bytes by default, making this a conservative
+	// worst case for the summary and recent/todo text.
+	stored := struct {
+		From            string `json:"from,omitempty"`
+		MachineID       string `json:"machine_id,omitempty"`
+		FromLauncher    string `json:"from_launcher,omitempty"`
+		FromModel       string `json:"from_model,omitempty"`
+		Summary         string `json:"summary,omitempty"`
+		SummaryFallback string `json:"summary_fallback,omitempty"`
+		OpenTodos       string `json:"open_todos,omitempty"`
+		Partial         bool   `json:"partial,omitempty"`
+		Recent          []struct {
+			Role string `json:"role"`
+			Text string `json:"text"`
+		} `json:"recent,omitempty"`
+		Pick string `json:"pick,omitempty"`
+	}{
+		From: "source", MachineID: "session", FromLauncher: launcher, FromModel: model,
+		Summary: summary, SummaryFallback: strings.Repeat("f", 4096), OpenTodos: openTodos, Partial: true,
+		Pick: strings.Repeat("p", 4096),
+	}
+	for _, turn := range recent {
+		stored.Recent = append(stored.Recent, struct {
+			Role string `json:"role"`
+			Text string `json:"text"`
+		}{Role: turn.Role, Text: turn.Text})
+	}
+	raw, err := json.Marshal(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > storedHandoffMaxBytes {
+		t.Fatalf("worst-case serialized handoff is %d bytes, database limit is %d", len(raw), storedHandoffMaxBytes)
+	}
+	t.Logf("worst-case serialized handoff: %d bytes (database limit %d); block ceiling %d bytes", len(raw), storedHandoffMaxBytes, BlockMaxBytes)
+
+	rendered := RenderBoundedHandoff("en", launcher, model, summary, recent, openTodos, true, "continue")
+	if prefix := strings.TrimSuffix(rendered, "continue"); len(prefix) > BlockMaxBytes {
+		t.Fatalf("maximum component fixture rendered %d bytes, block limit is %d", len(prefix), BlockMaxBytes)
 	}
 }
