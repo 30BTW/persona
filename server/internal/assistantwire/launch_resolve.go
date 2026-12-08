@@ -311,7 +311,8 @@ func (r ResolvedLaunchWire) ApplyToParams(params map[string]any, modeSupported b
 	}
 	if r.Host == "companion" {
 		params["host"] = proto.HostAgy
-	} else if r.Host == "herdr" || r.Host == "orca" || r.Host == "tern" || r.Host == "paseo" {
+	} else if proto.IsEngineHost(r.Host) {
+		// Every engine host the resolver accepts goes to the node; "engine" (the machine's default) sends none.
 		params["host"] = r.Host
 	}
 	if r.Runtime != "" && r.Runtime != "unknown" {

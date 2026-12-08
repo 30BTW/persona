@@ -939,7 +939,21 @@ func HostTern() Host { return Host{host: 5} }
 // HostPaseo runs the agent inside the Paseo engine.
 func HostPaseo() Host { return Host{host: 6} }
 
-// ParseHost parses a host name ("agy"/"companion", "engine", "herdr", "orca", "tern", "paseo").
+// HostHerdrCore runs the agent inside the Herdr desktop app's runtime (herdr-core).
+func HostHerdrCore() Host { return Host{host: 7} }
+
+// HostRex runs the agent inside the Rex terminal engine.
+func HostRex() Host { return Host{host: 8} }
+
+// HostCindy runs the agent through Cindy's runtime bridge.
+func HostCindy() Host { return Host{host: 9} }
+
+// HostT3Code runs the agent as a T3 Code thread, through its runtime bridge.
+func HostT3Code() Host { return Host{host: 10} }
+
+// ParseHost parses a start host: "agy"/"companion", "engine", or any engine a computer can enable ("herdr",
+// "herdr-core", "orca", "tern", "rex", "paseo", "cindy", "t3code"; proto.EngineHostIDs, docs/integrations/engines.md
+// "Host sets").
 func ParseHost(raw string) (out outcome.Of[Host, Fail]) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "engine":
@@ -954,6 +968,14 @@ func ParseHost(raw string) (out outcome.Of[Host, Fail]) {
 		return out.Ok(HostTern())
 	case "paseo":
 		return out.Ok(HostPaseo())
+	case "herdr-core":
+		return out.Ok(HostHerdrCore())
+	case "rex":
+		return out.Ok(HostRex())
+	case "cindy":
+		return out.Ok(HostCindy())
+	case "t3code":
+		return out.Ok(HostT3Code())
 	default:
 		return out.Err(invalidOne("launch.host.invalid", "host"))
 	}
@@ -967,6 +989,10 @@ type HostVisitor interface {
 	VisitHostOrca()
 	VisitHostTern()
 	VisitHostPaseo()
+	VisitHostHerdrCore()
+	VisitHostRex()
+	VisitHostCindy()
+	VisitHostT3Code()
 }
 
 // Accept tells v which host kind h selects; the zero Host is a defect.
@@ -984,6 +1010,14 @@ func (h Host) Accept(v HostVisitor) {
 		v.VisitHostTern()
 	case 6:
 		v.VisitHostPaseo()
+	case 7:
+		v.VisitHostHerdrCore()
+	case 8:
+		v.VisitHostRex()
+	case 9:
+		v.VisitHostCindy()
+	case 10:
+		v.VisitHostT3Code()
 	default:
 		defect.Raise("launch.Host.Accept", "the zero Host")
 	}

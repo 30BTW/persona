@@ -142,6 +142,30 @@ func TestDraftTranslatorsAndWireResolvedRoundTrip(t *testing.T) {
 	}
 }
 
+// Every engine a computer can enable is a host New Agent may name (Open in, or a workspace of that engine): a start
+// that names one resolves and keeps it, instead of being refused as launch.host.invalid.
+func TestEveryEngineHostStartsAndRoundTrips(t *testing.T) {
+	facts := buildAdapterFacts(t, nil)
+	for _, host := range proto.EngineHostIDs {
+		t.Run(host, func(t *testing.T) {
+			draft := domaintest.Ok(t, launchadapt.DraftFromHTTPSession(assistantwire.LaunchDraftInput{Machine: "alpha", Preset: "core", Host: host}))
+			wire := launchadapt.WireResolved(domaintest.Ok(t, launch.Resolve(draft, facts)))
+			if wire.Host != host {
+				t.Fatalf("host = %q, want %q", wire.Host, host)
+			}
+			// Hub-side starts build a fresh params map, so the host must come from the resolved launch.
+			params := map[string]any{}
+			wire.ApplyToParams(params, true)
+			if params["host"] != host {
+				t.Fatalf("session.start host = %v, want %q", params["host"], host)
+			}
+		})
+	}
+	if code := domaintest.Fails(t, launchadapt.DraftFromHTTPSession(assistantwire.LaunchDraftInput{Machine: "alpha", Host: "no-such-engine"})); code != "invalid launch.host.invalid host" {
+		t.Fatalf("unknown host = %q, want invalid launch.host.invalid host", code)
+	}
+}
+
 func TestUnhealthyPairNoticeInWireResolved(t *testing.T) {
 	facts := buildAdapterFacts(t, [][2]string{{"claude", "gw-alpha"}})
 	draft := domaintest.Ok(t, launchadapt.DraftFromA2ASend(assistantwire.LaunchDraftInput{

@@ -1233,7 +1233,7 @@ func TestResolveUltrafastSpeedAndHostParsing(t *testing.T) {
 	facts := factsWithDefaults(t, launch.CapabilityWorkspace(), launch.PromptReadonlyDenied(), emptyDefaults, emptyDefaults, nil)
 
 	// Host variants parse cleanly.
-	for _, raw := range []string{"herdr", "orca", "tern", "paseo", "engine", "companion"} {
+	for _, raw := range []string{"herdr", "herdr-core", "orca", "tern", "rex", "paseo", "cindy", "t3code", "engine", "companion", "agy"} {
 		_ = domaintest.Ok(t, launch.ParseHost(raw))
 	}
 
