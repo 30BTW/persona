@@ -672,6 +672,33 @@ describe("compiled CSS Frosted Glass rules (#17761, #17793, #24677)", () => {
     root.removeAttribute("data-dark-theme");
   });
 
+  it("keeps the ambient glass glows dark-toned in the default dark scheme (#25991 review follow-up)", () => {
+    renderShellWithOverlays();
+    act(() => setSurfaceStyle("liquid-glass"));
+    const root = document.documentElement;
+
+    // Light default: the glow custom properties carry the light tone fallbacks.
+    expect(resolvePropCascade(root, "--glass-glow-a", cssRules)).toContain("#f7f7f9");
+    expect(resolvePropCascade(root, "--glass-glow-b", cssRules)).toContain("#f1f1f4");
+    const composedLight = resolvePropCascade(root, "--glass-backdrop", cssRules);
+    expect(composedLight).toContain("var(--glass-glow-a");
+    expect(composedLight).toContain("var(--glass-glow-b");
+
+    // Default dark (class dark, no explicit data-dark-theme): the glows must use
+    // dark tone fallbacks, not the light scheme's near-white washes that the
+    // inline always-light radial gradients produced after #25999.
+    root.classList.add("dark");
+    const darkGlowA = resolvePropCascade(root, "--glass-glow-a", cssRules);
+    const darkGlowB = resolvePropCascade(root, "--glass-glow-b", cssRules);
+    expect(darkGlowA).toContain("#111113");
+    expect(darkGlowA).not.toContain("#f7f7f9");
+    expect(darkGlowB).toContain("#0b0b0c");
+    expect(darkGlowB).not.toContain("#f1f1f4");
+    const composedDark = resolvePropCascade(root, "--glass-backdrop", cssRules);
+    expect(composedDark).toContain("var(--glass-glow-a");
+    expect(composedDark).not.toContain("rgba(56, 189, 248");
+  });
+
   it("keeps Default appearance without glass backdrop-filter", () => {
     renderShellWithOverlays();
     act(() => setSurfaceStyle("default"));

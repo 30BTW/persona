@@ -1157,6 +1157,9 @@ select:not([multiple], [size], .appearance-none) {
 :root[data-surface-style="liquid-glass"]:not(.dark) {
   --canvas: color-mix(in srgb, var(--tone-canvas, #f1f1f4) calc(max(var(--glass-floor, 0), 1 - var(--glass-t) * 0.62) * 100%), transparent);
   --page: color-mix(in srgb, var(--tone-page, #f7f7f9) calc(100% - var(--glass-t) * 6%), transparent);
+  /* Light ambient glows: soft washes of the active light tone's page/canvas (#25991). */
+  --glass-glow-a: radial-gradient(circle at 16% 18%, color-mix(in srgb, var(--tone-page, #f7f7f9) 55%, transparent), transparent 50%);
+  --glass-glow-b: radial-gradient(circle at 86% 14%, color-mix(in srgb, var(--tone-canvas, #f1f1f4) 70%, transparent), transparent 52%);
 }
 :root.dark[data-surface-style="liquid-glass"] {
   --canvas: color-mix(in srgb, var(--tone-canvas, #0b0b0c) calc(max(var(--glass-floor, 0), 1 - var(--glass-t) * 0.62) * 100%), transparent);
@@ -1169,6 +1172,11 @@ select:not([multiple], [size], .appearance-none) {
   --glass-main-border: rgba(255, 255, 255, 0.065);
   --glass-main-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
   --glass-sidebar-shadow: 0 1px 2px rgba(0, 0, 0, calc(var(--glass-t) * 0.48));
+  /* Dark ambient glows use dark tone fallbacks so the default dark tone (no
+     data-dark-theme) never gets the light scheme's near-white washes (#25991
+     follow-up to the ARK blocking review on #25999). */
+  --glass-glow-a: radial-gradient(circle at 16% 18%, color-mix(in srgb, var(--tone-page, #111113) 72%, transparent), transparent 50%);
+  --glass-glow-b: radial-gradient(circle at 86% 14%, color-mix(in srgb, var(--tone-canvas, #0b0b0c) 80%, transparent), transparent 52%);
 }
 :root[data-surface-style="liquid-glass"][data-desktop-glass="1"] {
   background: transparent;
@@ -1187,8 +1195,8 @@ select:not([multiple], [size], .appearance-none) {
    --tone-canvas / --tone-page so the glass keeps the tone's hue in every theme instead of a fixed cool blue (#25991). */
 :root[data-surface-style="liquid-glass"]:where(:not([data-desktop-glass="1"])) {
   --glass-backdrop:
-    radial-gradient(circle at 16% 18%, color-mix(in srgb, var(--tone-page, #f7f7f9) 55%, transparent), transparent 50%),
-    radial-gradient(circle at 86% 14%, color-mix(in srgb, var(--tone-canvas, #f1f1f4) 70%, transparent), transparent 52%),
+    var(--glass-glow-a, radial-gradient(circle at 16% 18%, color-mix(in srgb, var(--tone-page, #f7f7f9) 55%, transparent), transparent 50%)),
+    var(--glass-glow-b, radial-gradient(circle at 86% 14%, color-mix(in srgb, var(--tone-canvas, #f1f1f4) 70%, transparent), transparent 52%)),
     var(--glass-backdrop-base, linear-gradient(135deg,
       color-mix(in srgb, var(--tone-canvas, #f1f1f4) 94%, #ffffff) 0%,
       var(--tone-page, #f7f7f9) 55%,
