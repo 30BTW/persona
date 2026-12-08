@@ -32,6 +32,7 @@ import {
   useModelLists,
 } from "../../lib/session-models";
 import { hubHas } from "../../lib/store";
+import { isExecutionProviderId } from "../../lib/execution-id";
 import type { AssistantInfo, Session } from "../../lib/types";
 import { CollapsedModelSummary } from "./CollapsedModelSummary";
 
@@ -42,6 +43,17 @@ function followsDefaultOf(assistant: AssistantInfo | null, session: Session): bo
     Boolean(assistant?.leaders?.includes(session.session_id)) ||
     session.origin === "task"
   );
+}
+
+/**
+ * The real node launcher catalog name for an Assistant pill setup, or "" when the resolved launcher is a synthetic
+ * passthrough execution-route id (`execution:<channel>:<runtime>`). Those ids are UI picker keys only and must never
+ * be sent to a node launcher endpoint or used as a catalog key — the same guard AssistantModelPill applies via
+ * `isExecutionProviderId` (#26168 P2 follow-up: an earlier `startsWith("exec:")` check never matched the `execution:`
+ * prefix).
+ */
+export function realAssistantCatalogLauncher(catalogLauncher: string | undefined): string {
+  return catalogLauncher && !isExecutionProviderId(catalogLauncher) ? catalogLauncher : "";
 }
 
 /** Agent (worker) chat: the same resolution as AgentModelPill without the interactive panel. */
@@ -89,9 +101,10 @@ export const CollapsedAssistantModel = memo(function CollapsedAssistantModel({ s
   const { info } = assistantLaunchers(mid);
   const setup = assistantSetup(chat, info);
   const catalogLauncher = findAssistantLauncher(info, setup.provider)?.name ?? canonicalLauncher(setup.provider);
-  const realCatalogLauncher = Boolean(catalogLauncher) && !catalogLauncher.startsWith("exec:");
-  const modelHost = realCatalogLauncher ? assistantModelHost(session, catalogLauncher) : undefined;
-  const view = assistantPillView(chat, setup, info, realCatalogLauncher ? modelList(mid, catalogLauncher, "assistant", modelHost) : {});
+  // Synthetic passthrough execution-route ids are excluded via the shared helper (see realAssistantCatalogLauncher).
+  const realCatalogLauncher = realAssistantCatalogLauncher(catalogLauncher);
+  const modelHost = realCatalogLauncher ? assistantModelHost(session, realCatalogLauncher) : undefined;
+  const view = assistantPillView(chat, setup, info, realCatalogLauncher ? modelList(mid, realCatalogLauncher, "assistant", modelHost) : {});
   return <CollapsedModelSummary view={view} />;
 });
 
