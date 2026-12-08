@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // botGroup is the chat shape every bot-sender selection test judges: a chat-domain group whose kind
@@ -32,7 +34,7 @@ func botMentionSelection(t *testing.T, ignore *bool, mentionCtx *int) Selection 
 // automated; user, empty and anything else is a human (fail open).
 func TestSenderIsBot(t *testing.T) {
 	cases := []struct {
-		raw  string
+		raw  kbwire.SourceSenderType
 		want bool
 	}{
 		{"bot", true},

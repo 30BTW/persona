@@ -6489,8 +6489,8 @@ type ConnectorArchiveMessage struct {
 	// Omit it or send an empty string when the source does not report the class; the hub treats an unreported class as a
 	// human sender (fail open). The knowledge base mentions rule can ignore bot/agent senders (selection rule
 	// ignore_bot_senders).
-	SenderType string `json:"sender_type,omitempty"`
-	Mine       bool   `json:"mine,omitempty"`
+	SenderType ConnectorArchiveSenderType `json:"sender_type,omitempty"`
+	Mine       bool                       `json:"mine,omitempty"`
 	// The owner is mentioned by name in it (an @-mention of the owner, or the owner's display names): the program
 	// decides, on archive.changes batches and history pages alike. An @all alone is mentioned_all.
 	Mentioned bool `json:"mentioned,omitempty"`
@@ -6505,6 +6505,29 @@ type ConnectorArchiveMessage struct {
 	Media []string `json:"media,omitempty"`
 	// Raw identity clues; the hub keeps only their HMAC.
 	SenderHandles []KBHandle `json:"sender_handles,omitempty"`
+}
+
+// ConnectorArchiveSenderType: an archived message's sender class as the source reports it: "user" is a person, "bot"
+// is a bot/app account and "agent" is an AI agent.
+// A value this side does not know keeps its raw string and is not Valid.
+type ConnectorArchiveSenderType string
+
+const (
+	ConnectorArchiveSenderTypeUser  ConnectorArchiveSenderType = "user"
+	ConnectorArchiveSenderTypeBot   ConnectorArchiveSenderType = "bot"
+	ConnectorArchiveSenderTypeAgent ConnectorArchiveSenderType = "agent"
+)
+
+// ConnectorArchiveSenderTypes are the values of ConnectorArchiveSenderType, in order.
+var ConnectorArchiveSenderTypes = []ConnectorArchiveSenderType{ConnectorArchiveSenderTypeUser, ConnectorArchiveSenderTypeBot, ConnectorArchiveSenderTypeAgent}
+
+// Valid reports whether v is one of ConnectorArchiveSenderTypes.
+func (v ConnectorArchiveSenderType) Valid() bool {
+	switch v {
+	case ConnectorArchiveSenderTypeUser, ConnectorArchiveSenderTypeBot, ConnectorArchiveSenderTypeAgent:
+		return true
+	}
+	return false
 }
 
 // ConnectorHistoryChats: history.chats: the conversations the connector can import the history of. Read-only.

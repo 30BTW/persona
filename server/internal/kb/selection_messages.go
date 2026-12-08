@@ -1,6 +1,10 @@
 package kb
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/nwverse/persona/server/internal/kbwire"
+)
 
 // ChatFacts are what a source reports about a chat (kbwire.SourceChat, connectorwire.HistoryChat).
 type ChatFacts struct {
@@ -92,9 +96,9 @@ type MessageFacts struct {
 // surrounding-space-insensitively. Any other value — including "" (the source did not report it) and
 // "user" — is false. This is the one normalization every SenderBot fact and history anchor
 // re-judgement goes through.
-func SenderIsBot(senderType string) bool {
-	switch strings.ToLower(strings.TrimSpace(senderType)) {
-	case "bot", "agent":
+func SenderIsBot(senderType kbwire.SourceSenderType) bool {
+	switch kbwire.SourceSenderType(strings.ToLower(strings.TrimSpace(string(senderType)))) {
+	case kbwire.SourceSenderBot, kbwire.SourceSenderAgent:
 		return true
 	default:
 		return false
