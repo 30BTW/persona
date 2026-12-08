@@ -249,6 +249,9 @@ func (c *Component) kbOpenLocked(ctx context.Context, set assistantwire.KBSettin
 		if n := e.DedupeLarkSyncChats(); n > 0 {
 			c.host.Logf("kb: removed %d duplicate larksync message(s) already archived by the gateway", n)
 		}
+		if n := e.ClearStaleCompressBackoff(); n > 0 {
+			c.host.Logf("kb: cleared stale compression backoff on %d chat(s) for re-run", n)
+		}
 	}
 	k.cur.Store(&Opened{eng: e, set: set})
 	return e, nil

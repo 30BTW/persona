@@ -739,7 +739,7 @@ func (e *engine) writeDayRecap(ctx context.Context, id string, now time.Time) (c
 			To: recapClock(r.StartedAt, c.lines[len(c.lines)-1].At, zone), Transcript: renderDayLines(c.lines, r.StartedAt, zone)}
 		var ans dayAnswer
 		cctx, ccancel := context.WithTimeout(jctx, minutesCallTime(timeouts))
-		err := model.JSONMax(cctx, prompts.RenderKBDayRecap(owner), prompts.RenderKBDayRecapInput(in), 6000, &ans)
+		err := jsonMaxNoThinking(cctx, model, prompts.RenderKBDayRecap(owner), prompts.RenderKBDayRecapInput(in), 6000, &ans)
 		ccancel()
 		switch {
 		case err == nil:
@@ -841,7 +841,7 @@ func (e *engine) writeDayRecap(ctx context.Context, id string, now time.Time) (c
 	called = true
 	var ans dayAnswer
 	cctx, ccancel := context.WithTimeout(jctx, minutesCallTime(target.Timeouts))
-	err = model.JSONMax(cctx, prompts.RenderKBDayRecapMerge(owner), prompts.RenderKBDayRecapMergeInput(merge), 8000, &ans)
+	err = jsonMaxNoThinking(cctx, model, prompts.RenderKBDayRecapMerge(owner), prompts.RenderKBDayRecapMergeInput(merge), 8000, &ans)
 	ccancel()
 	switch {
 	case err == nil:

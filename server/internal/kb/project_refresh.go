@@ -189,7 +189,7 @@ func (e *Engine) refreshProjectCall(ctx context.Context, p *Project) (called boo
 	var d projectDigest
 	cctx, cancel := context.WithTimeout(ctx, projectRefreshTimeout)
 	defer cancel()
-	if err := e.modelFor("kb.project").JSONMax(cctx, prompts.RenderKBProject(owner), prompts.RenderKBProjectInput(in.KBProjectInput), 8000, &d); err != nil {
+	if err := jsonMaxNoThinking(cctx, e.modelFor("kb.project"), prompts.RenderKBProject(owner), prompts.RenderKBProjectInput(in.KBProjectInput), 8000, &d); err != nil {
 		return true, err
 	}
 	return true, e.commitProject(p, in, d)

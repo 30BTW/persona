@@ -189,7 +189,7 @@ func (e *engine) titleRecording(ctx context.Context, id string, now time.Time) (
 	}
 	var out liveTitle
 	cctx, cancel := context.WithTimeout(ctx, liveTitleCallTime)
-	err = e.modelFor(PurposeMeetingTitle).JSONMax(cctx, prompts.RenderKBRecordingTitle(e.writingOwner(e.outputLang(&r))),
+	err = jsonMaxNoThinking(cctx, e.modelFor(PurposeMeetingTitle), prompts.RenderKBRecordingTitle(e.writingOwner(e.outputLang(&r))),
 		prompts.RenderKBRecordingTitleInput(in), 300, &out)
 	cancel()
 	if err != nil && e.deferred(ctx, err) {

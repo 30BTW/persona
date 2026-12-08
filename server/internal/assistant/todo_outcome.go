@@ -371,7 +371,7 @@ func (s *Service) pullOutcome(ctx context.Context, t Todo, agents []outcomeAgent
 		return ask(ctx, in)
 	}
 	var out taskOutcome
-	err := s.models().PurposeModel("kb.project").JSONMax(ctx, prompts.RenderTodoOutcome(prompts.TodoOutcome{Language: language, Owner: s.owner(ctx)}),
+	err := s.models().PurposeModel("kb.project").JSONMaxNoThinking(ctx, prompts.RenderTodoOutcome(prompts.TodoOutcome{Language: language, Owner: s.owner(ctx)}),
 		prompts.RenderTodoOutcomeInput(in), 2048, &out)
 	return out, err
 }

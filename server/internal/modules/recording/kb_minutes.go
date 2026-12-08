@@ -1,6 +1,7 @@
 package recording
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,6 +57,44 @@ func (s *Recordings) minutesWritten(ctx context.Context, r recordingwire.Recordi
 		return
 	}
 	// Not as the main conversation's: a channel holds back its mirror of a conversation it was just pushed for.
+	s.channelsPushed("", "", title, body)
+}
+
+// minutesFailed notifies the owner once when a recording's minutes exhaust retries and transition into MinutesFailed,
+// including a plain-language reason and a link to regenerate them on the recording detail page.
+func (s *Recordings) minutesFailed(ctx context.Context, r recordingwire.Recording) {
+	l := s.lang(ctx)
+	title := i18n.T(l, "assistant-minutes.failed_title")
+	reasonKey := "assistant-minutes.failed_reason_unusable"
+	switch r.MinutesFailReason {
+	case recordingwire.MinutesFailTruncated:
+		reasonKey = "assistant-minutes.failed_reason_truncated"
+	case recordingwire.MinutesFailTimeout:
+		reasonKey = "assistant-minutes.failed_reason_timeout"
+	case recordingwire.MinutesFailRefused:
+		reasonKey = "assistant-minutes.failed_reason_refused"
+	}
+	name := cmp.Or(r.Name, string(r.ID))
+	body := i18n.T(l, "assistant-minutes.failed_body", i18n.Args{
+		"name":   name,
+		"reason": i18n.T(l, reasonKey),
+	})
+	set := s.settings(ctx)
+	n := Notification{
+		ID:          "ntf_minutes_failed_" + string(r.ID) + "_" + strconv.FormatInt(r.Revision, 10) + "_" + strconv.Itoa(r.MinutesAsks),
+		Kind:        NotifyPush,
+		Title:       title,
+		Body:        body,
+		DeviceID:    set.MachineID,
+		SessionID:   set.Main,
+		RecordingID: string(r.ID),
+	}
+	if err := s.h.Notify(ctx, n); err != nil {
+		s.logf("assistant: minutes failure push: %v", err)
+	}
+	if link := recordingLink(s.webBase(ctx), string(r.ID)); link != "" {
+		body += "\n" + link
+	}
 	s.channelsPushed("", "", title, body)
 }
 

@@ -194,6 +194,8 @@ export interface RecordingMinutes {
   /** Referenced shared meeting materials listed at the end of the minutes. Read defensively via `minutesReferences`. */
   references?: unknown;
   partial?: boolean;
+  /** Shared material text exceeded the prompt cap and was trimmed. */
+  materials_truncated?: boolean;
   /** The same minutes as Markdown, what Copy sends; it follows the summary card when there is one. */
   markdown: string;
 }

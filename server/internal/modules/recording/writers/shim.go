@@ -36,9 +36,11 @@ type engine struct {
 	// all; Model is always nil here (the writers ask "is there any model" of the two together).
 	Model    Model
 	ModelFor func(string) Model
-	// MinutesWritten is told when a recording's minutes for its current revision are written; DayRecapWritten once a
-	// day of the recap the day's push goes with (took: the push ids it took; an error leaves the push due).
+	// MinutesWritten is told when a recording's minutes for its current revision are written; MinutesFailed when
+	// minutes reach MinutesFailed; DayRecapWritten once a day of the recap the day's push goes with (took: the push
+	// ids it took; an error leaves the push due).
 	MinutesWritten  func(ctx context.Context, r Recording, m Minutes)
+	MinutesFailed   func(ctx context.Context, r Recording)
 	DayRecapWritten func(ctx context.Context, r Recording, d DayRecap) (took []string, err error)
 	// DayRecapClock is the evening routine's time of day (recordingwire.Writer.DayRecapClock).
 	DayRecapClock func() (hour, minute int)
@@ -117,6 +119,7 @@ type (
 	DayRecap                   = recordingwire.DayRecap
 	DayRecapEntry              = recordingwire.DayRecapEntry
 	Minutes                    = recordingwire.Minutes
+	MinutesFailReason          = recordingwire.MinutesFailReason
 	MinutesItem                = recordingwire.MinutesItem
 	MinutesPoint               = recordingwire.MinutesPoint
 	MinutesAction              = recordingwire.MinutesAction
@@ -193,22 +196,26 @@ const (
 	KindMeeting   = recordingwire.KindMeeting
 	KindEvent     = recordingwire.KindEvent
 
-	RecordingDay     = recordingwire.RecordingDay
-	RecordingMeeting = recordingwire.RecordingMeeting
-	MinutesPending   = recordingwire.MinutesPending
-	MinutesReady     = recordingwire.MinutesReady
-	MinutesFailed    = recordingwire.MinutesFailed
-	DebateOpen       = recordingwire.DebateOpen
-	DebateSettled    = recordingwire.DebateSettled
-	PartPhotos       = recordingwire.PartPhotos
-	PartArtifacts    = recordingwire.PartArtifacts
-	PartLines        = recordingwire.PartLines
-	PartAsks         = recordingwire.PartAsks
-	PartTopics       = recordingwire.PartTopics
-	PartHighlights   = recordingwire.PartHighlights
-	PartSpeakers     = recordingwire.PartSpeakers
-	RecordingNote    = recordingwire.RecordingNote
-	RoomNone         = recordingwire.RoomNone
+	RecordingDay         = recordingwire.RecordingDay
+	RecordingMeeting     = recordingwire.RecordingMeeting
+	MinutesPending       = recordingwire.MinutesPending
+	MinutesReady         = recordingwire.MinutesReady
+	MinutesFailed        = recordingwire.MinutesFailed
+	MinutesFailTruncated = recordingwire.MinutesFailTruncated
+	MinutesFailTimeout   = recordingwire.MinutesFailTimeout
+	MinutesFailRefused   = recordingwire.MinutesFailRefused
+	MinutesFailUnusable  = recordingwire.MinutesFailUnusable
+	DebateOpen           = recordingwire.DebateOpen
+	DebateSettled        = recordingwire.DebateSettled
+	PartPhotos           = recordingwire.PartPhotos
+	PartArtifacts        = recordingwire.PartArtifacts
+	PartLines            = recordingwire.PartLines
+	PartAsks             = recordingwire.PartAsks
+	PartTopics           = recordingwire.PartTopics
+	PartHighlights       = recordingwire.PartHighlights
+	PartSpeakers         = recordingwire.PartSpeakers
+	RecordingNote        = recordingwire.RecordingNote
+	RoomNone             = recordingwire.RoomNone
 
 	SpeakerStateWaiting = recordingwire.SpeakerStateWaiting
 	SpeakerStateReady   = recordingwire.SpeakerStateReady

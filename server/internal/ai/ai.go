@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/modelhttp"
@@ -407,21 +408,25 @@ func (c *Client) chat(ctx context.Context, r Request) (Reply, error) {
 		}
 	}()
 	var reply Reply
+	var breakdown outputBreakdown
 	var answered bool
 	switch c.cfg.API {
 	case "responses":
 		reply, answered, err = c.respond(ctx, hc, key, r)
 	case "chat":
-		reply, answered, err = c.chatCompletions(ctx, hc, key, r)
+		reply, breakdown, answered, err = c.chatCompletionsWithBreakdown(ctx, hc, key, r)
 	case "gemini":
-		reply, answered, err = c.geminiGenerateContent(ctx, hc, key, r)
+		reply, breakdown, answered, err = c.geminiGenerateContentWithBreakdown(ctx, hc, key, r)
 	default:
-		reply, answered, err = c.messages(ctx, hc, key, r)
+		reply, breakdown, answered, err = c.messagesWithBreakdown(ctx, hc, key, r)
 	}
 	err = c.redactError(err, key)
 	returned = true
 	if reply.Model == "" {
 		reply.Model = c.cfg.Model
+	}
+	if err == nil && reply.Truncated {
+		logTruncatedReply(c.cfg.API, reply.Model, r.MaxTokens, r.DisableThinking, reply, breakdown)
 	}
 	return reply, g.done(t, finding(), answered, err)
 }
@@ -509,6 +514,11 @@ func (c *Client) setUserAgent(req *http.Request) {
 // It streams (#4245): a gateway's cap on a non-streamed request's total time (often 120 s) otherwise fails every
 // answer a slow model needs longer for. A server that ignores "stream" and answers one JSON message is read as before.
 func (c *Client) messages(ctx context.Context, hc *http.Client, key string, r Request) (reply Reply, answered bool, err error) {
+	reply, _, answered, err = c.messagesWithBreakdown(ctx, hc, key, r)
+	return reply, answered, err
+}
+
+func (c *Client) messagesWithBreakdown(ctx context.Context, hc *http.Client, key string, r Request) (reply Reply, breakdown outputBreakdown, answered bool, err error) {
 	turns := make([]any, 0, len(r.Messages))
 	for i, m := range r.Messages {
 		turns = append(turns, map[string]any{"role": m.Role, "content": encodeMessagesContent(m, r.turnParts(i))})
@@ -523,7 +533,7 @@ func (c *Client) messages(ctx context.Context, hc *http.Client, key string, r Re
 		body, _ := json.Marshal(bodyMap)
 		req, err := http.NewRequestWithContext(ctx, "POST", apiEndpoint(c.cfg.BaseURL, "messages"), bytes.NewReader(body))
 		if err != nil {
-			return reply, false, err
+			return reply, breakdown, false, err
 		}
 		c.setCustomHeaders(req)
 		req.Header.Set("content-type", "application/json")
@@ -537,7 +547,7 @@ func (c *Client) messages(ctx context.Context, hc *http.Client, key string, r Re
 		c.setGatewayHeaders(ctx, req, r)
 		resp, err := hc.Do(req)
 		if err != nil {
-			return reply, false, fmt.Errorf("ai: %w", err)
+			return reply, breakdown, false, fmt.Errorf("ai: %w", err)
 		}
 		if resp.StatusCode != http.StatusOK {
 			raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
@@ -557,14 +567,14 @@ func (c *Client) messages(ctx context.Context, hc *http.Client, key string, r Re
 					continue
 				}
 			}
-			return reply, false, c.newHTTPError(resp, raw, key)
+			return reply, breakdown, false, c.newHTTPError(resp, raw, key)
 		}
 		defer resp.Body.Close()
 		in := bufio.NewReader(resp.Body)
 		if wholeMessage(in) {
-			return readMessage(in)
+			return readMessageWithBreakdown(in)
 		}
-		return readMessageStreamTo(in, r.OnText)
+		return readMessageStreamWithBreakdown(in, r.OnText)
 	}
 }
 
@@ -648,6 +658,27 @@ type messageUsage struct {
 	OutputTokens             *int `json:"output_tokens"`
 	CacheReadInputTokens     *int `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
+	ReasoningTokens          *int `json:"reasoning_tokens"`
+	ThinkingTokens           *int `json:"thinking_tokens"`
+	OutputTokensDetails      *struct {
+		ReasoningTokens *int `json:"reasoning_tokens"`
+	} `json:"output_tokens_details"`
+}
+
+func (u *messageUsage) reasoningTokens() int {
+	if u == nil {
+		return 0
+	}
+	if u.OutputTokensDetails != nil && u.OutputTokensDetails.ReasoningTokens != nil && *u.OutputTokensDetails.ReasoningTokens > 0 {
+		return *u.OutputTokensDetails.ReasoningTokens
+	}
+	if u.ReasoningTokens != nil && *u.ReasoningTokens > 0 {
+		return *u.ReasoningTokens
+	}
+	if u.ThinkingTokens != nil && *u.ThinkingTokens > 0 {
+		return *u.ThinkingTokens
+	}
+	return 0
 }
 
 // into sets the fields u has on to: message_delta's usage carries the totals so far, of only some fields. A zero
@@ -675,6 +706,9 @@ type responsesUsage struct {
 	InputTokensDetails struct {
 		CachedTokens int `json:"cached_tokens"`
 	} `json:"input_tokens_details"`
+	OutputTokensDetails struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"output_tokens_details"`
 }
 
 func (u *responsesUsage) usage() Usage {
@@ -737,9 +771,14 @@ func streamCut(gotText bool, what string) error {
 
 // readMessage reads a whole Messages API answer (a server that didn't stream).
 func readMessage(body io.Reader) (Reply, bool, error) {
+	reply, _, answered, err := readMessageWithBreakdown(body)
+	return reply, answered, err
+}
+
+func readMessageWithBreakdown(body io.Reader) (Reply, outputBreakdown, bool, error) {
 	raw, err := io.ReadAll(io.LimitReader(body, 4<<20))
 	if err != nil {
-		return Reply{}, true, fmt.Errorf("ai: read response: %w", err)
+		return Reply{}, outputBreakdown{}, true, fmt.Errorf("ai: read response: %w", err)
 	}
 	var out struct {
 		Type    json.RawMessage `json:"type"`
@@ -747,29 +786,41 @@ func readMessage(body io.Reader) (Reply, bool, error) {
 		Message json.RawMessage `json:"message"`
 		Model   string          `json:"model"`
 		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			Thinking string `json:"thinking"`
 		} `json:"content"`
 		StopReason string          `json:"stop_reason"`
-		Usage      Usage           `json:"usage"`
+		Usage      messageUsage    `json:"usage"`
 		Error      json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return Reply{}, true, fmt.Errorf("ai: decode: %w", err)
+		return Reply{}, outputBreakdown{}, true, fmt.Errorf("ai: decode: %w", err)
 	}
 	// An error body sent with 200 (a gateway that ignored "stream" and failed) is the failure it reports.
 	typ := decodeErrorString(out.Type)
 	if kind, code, msg, ok := errorOf(out.Error); typ == "error" || (typ == "" && ok && len(out.Content) == 0) {
 		answered, err := messageFailure(kind, cmp.Or(code, decodeErrorCode(out.Code)), cmp.Or(msg, decodeErrorString(out.Message)))
-		return Reply{}, answered, err
+		return Reply{}, outputBreakdown{}, answered, err
 	}
 	var b strings.Builder
+	var bd outputBreakdown
 	for _, part := range out.Content {
-		if part.Type == "text" {
+		switch part.Type {
+		case "text":
 			b.WriteString(part.Text)
+			bd.answerRunes += utf8.RuneCountInString(part.Text)
+		case "thinking":
+			bd.thinkingRunes += utf8.RuneCountInString(part.Thinking) + utf8.RuneCountInString(part.Text)
 		}
 	}
-	return messageReply(b.String(), out.StopReason, out.Model, out.Usage)
+	var usage Usage
+	out.Usage.into(&usage)
+	if rt := out.Usage.reasoningTokens(); rt > 0 {
+		bd.reportedThinking = rt
+	}
+	reply, answered, err := messageReply(b.String(), out.StopReason, out.Model, usage)
+	return reply, bd, answered, err
 }
 
 // messageReply is the reply of a finished message, or the refusal it was.
@@ -789,6 +840,11 @@ func readMessageStream(body io.Reader) (Reply, bool, error) { return readMessage
 
 // readMessageStreamTo is readMessageStream that tells onText (Request.OnText) each piece of text as it is read.
 func readMessageStreamTo(body io.Reader, onText func(string)) (Reply, bool, error) {
+	reply, _, answered, err := readMessageStreamWithBreakdown(body, onText)
+	return reply, answered, err
+}
+
+func readMessageStreamWithBreakdown(body io.Reader, onText func(string)) (Reply, outputBreakdown, bool, error) {
 	tell := func(text string) {
 		if onText != nil && text != "" {
 			onText(text)
@@ -796,6 +852,7 @@ func readMessageStreamTo(body io.Reader, onText func(string)) (Reply, bool, erro
 	}
 	var (
 		b              strings.Builder
+		bd             outputBreakdown
 		model          string
 		stop           string
 		usage          Usage
@@ -810,12 +867,14 @@ func readMessageStreamTo(body io.Reader, onText func(string)) (Reply, bool, erro
 			// Message is message_start's message, or an error's text where a relay puts it at the top.
 			Message      json.RawMessage `json:"message"`
 			ContentBlock struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
+				Type     string `json:"type"`
+				Text     string `json:"text"`
+				Thinking string `json:"thinking"`
 			} `json:"content_block"`
 			Delta struct {
 				Type       string `json:"type"`
 				Text       string `json:"text"`
+				Thinking   string `json:"thinking"`
 				StopReason string `json:"stop_reason"`
 			} `json:"delta"`
 			Usage *messageUsage   `json:"usage"`
@@ -839,20 +898,34 @@ func readMessageStreamTo(body io.Reader, onText func(string)) (Reply, bool, erro
 			if json.Unmarshal(ev.Message, &m) == nil {
 				model = m.Model
 				m.Usage.into(&usage)
+				if rt := m.Usage.reasoningTokens(); rt > 0 {
+					bd.reportedThinking = rt
+				}
 			}
 		case "content_block_start":
-			if ev.ContentBlock.Type == "text" {
+			switch ev.ContentBlock.Type {
+			case "text":
 				b.WriteString(ev.ContentBlock.Text)
+				bd.answerRunes += utf8.RuneCountInString(ev.ContentBlock.Text)
 				tell(ev.ContentBlock.Text)
+			case "thinking":
+				bd.thinkingRunes += utf8.RuneCountInString(ev.ContentBlock.Thinking) + utf8.RuneCountInString(ev.ContentBlock.Text)
 			}
 		case "content_block_delta":
-			if ev.Delta.Type == "text_delta" {
+			switch ev.Delta.Type {
+			case "text_delta":
 				b.WriteString(ev.Delta.Text)
+				bd.answerRunes += utf8.RuneCountInString(ev.Delta.Text)
 				tell(ev.Delta.Text)
+			case "thinking_delta":
+				bd.thinkingRunes += utf8.RuneCountInString(ev.Delta.Thinking) + utf8.RuneCountInString(ev.Delta.Text)
 			}
 		case "message_delta":
 			stop = cmp.Or(ev.Delta.StopReason, stop)
 			ev.Usage.into(&usage)
+			if rt := ev.Usage.reasoningTokens(); rt > 0 {
+				bd.reportedThinking = rt
+			}
 		case "message_stop":
 			stopped = true
 			return true
@@ -868,15 +941,16 @@ func readMessageStreamTo(body io.Reader, onText func(string)) (Reply, bool, erro
 	if err != nil {
 		// The stream was cut while reading (deadline, reset, EOF): keep the usage message_start/message_delta already
 		// reported, so a long reply cut off here is not metered as zero tokens. No answer text is returned with the error.
-		return Reply{Model: model, Usage: usage}, true, fmt.Errorf("ai: read stream: %w", err)
+		return Reply{Model: model, Usage: usage}, bd, true, fmt.Errorf("ai: read stream: %w", err)
 	}
 	if failed != nil {
-		return Reply{}, failedAnswered, failed
+		return Reply{}, bd, failedAnswered, failed
 	}
 	if !stopped && stop == "" {
-		return Reply{}, true, streamCut(b.Len() > 0, "message")
+		return Reply{}, bd, true, streamCut(b.Len() > 0, "message")
 	}
-	return messageReply(b.String(), stop, model, usage)
+	reply, answered, err := messageReply(b.String(), stop, model, usage)
+	return reply, bd, answered, err
 }
 
 // messagesThinkingDisabledUnsupported reports models whose Messages API rejects thinking.disabled. Match the ID
@@ -984,6 +1058,7 @@ func (c *Client) respond(ctx context.Context, hc *http.Client, key string, r Req
 	}
 	defer resp.Body.Close()
 	var b strings.Builder
+	var bd outputBreakdown
 	refused := false // a refusal content part came: the model declined, whatever else the stream says
 	// partial keeps the model/usage any event has already reported, for the read-error return below.
 	var partial Reply
@@ -1023,6 +1098,9 @@ func (c *Client) respond(ctx context.Context, hc *http.Client, key string, r Req
 		}
 		if ev.Response.Usage != nil {
 			partial.Usage = ev.Response.Usage.usage()
+			if rt := ev.Response.Usage.OutputTokensDetails.ReasoningTokens; rt > 0 {
+				bd.reportedThinking = rt
+			}
 		}
 		finished := func() Reply {
 			return Reply{Text: b.String(), Model: ev.Response.Model, Usage: ev.Response.Usage.usage()}
@@ -1041,9 +1119,12 @@ func (c *Client) respond(ctx context.Context, hc *http.Client, key string, r Req
 		switch eventType {
 		case "response.output_text.delta":
 			b.WriteString(ev.Delta)
+			bd.answerRunes += utf8.RuneCountInString(ev.Delta)
 			if r.OnText != nil && ev.Delta != "" {
 				r.OnText(ev.Delta)
 			}
+		case "response.reasoning_text.delta", "response.reasoning_summary_text.delta", "response.reasoning.delta":
+			bd.thinkingRunes += utf8.RuneCountInString(ev.Delta)
 		case "response.refusal.delta", "response.refusal.done":
 			refused = true
 		case "response.content_part.added", "response.content_part.done":
@@ -1067,6 +1148,10 @@ func (c *Client) respond(ctx context.Context, hc *http.Client, key string, r Req
 				}
 				reply = finished()
 				return Reply{Model: reply.Model, Usage: reply.Usage}, true, &RefusalError{StopReason: reason}
+			}
+			if reason == "max_output_tokens" {
+				fin := finished()
+				logTruncatedReply("responses", cmp.Or(fin.Model, c.cfg.Model), r.MaxTokens, r.DisableThinking, fin, bd)
 			}
 			code, msg := failureDetails()
 			return reply, true, streamFailureError(eventType, code, msg)
@@ -1105,6 +1190,17 @@ func (c *Client) JSONMax(ctx context.Context, system, user string, maxTokens int
 		System:    system,
 		Messages:  []Message{{Role: RoleUser, Content: user}},
 		MaxTokens: maxTokens,
+	}, out)
+}
+
+// JSONMaxNoThinking is JSONMax with extended thinking disabled so structured writers spend their full MaxTokens budget
+// on the JSON answer instead of reasoning blocks.
+func (c *Client) JSONMaxNoThinking(ctx context.Context, system, user string, maxTokens int, out any) error {
+	return c.JSONRequest(ctx, Request{
+		System:          system,
+		Messages:        []Message{{Role: RoleUser, Content: user}},
+		MaxTokens:       maxTokens,
+		DisableThinking: true,
 	}, out)
 }
 

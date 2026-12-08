@@ -25,5 +25,6 @@
   "references": "Referenced material",
   "material_unreadable": "content unavailable: {reason}",
   "partial": "The transcript was too long: its end is not in these minutes.",
+  "materials_truncated": "Shared materials were trimmed to fit these minutes; open the referenced materials for full text.",
   "ai_note": "AI-generated from the recording. Check anything important."
 }

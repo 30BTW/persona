@@ -66,8 +66,9 @@ type Minutes struct {
 	Debates []MinutesDebate `json:"debates,omitempty"`
 	// References are the shared meeting materials (documents, images, files, links) captured during the meeting,
 	// rendered at the end of the minutes as the "Referenced material" list; omitted when none were shared.
-	References []MinutesReference `json:"references,omitempty"`
-	Partial    bool               `json:"partial,omitempty"` // the transcript's end was not read
+	References         []MinutesReference `json:"references,omitempty"`
+	Partial            bool               `json:"partial,omitempty"`             // the transcript's end was not read
+	MaterialsTruncated bool               `json:"materials_truncated,omitempty"` // shared material text exceeded the prompt cap and was trimmed
 	// Language is what they are written in, their Markdown's headings too (language.go): an i18n code (zh-Hans, en,
 	// ja); minutes written before it was kept have none, and are Chinese.
 	Language string `json:"language,omitempty"`

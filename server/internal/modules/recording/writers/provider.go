@@ -29,6 +29,7 @@ type Writers struct {
 	// push goes with: it pushes to the destinations not in r.RecapPushTook and returns those that took it now; an
 	// error leaves the push due (OnWritten sets both).
 	minutesWritten  func(ctx context.Context, r Recording, m Minutes)
+	minutesFailed   func(ctx context.Context, r Recording)
 	dayRecapWritten func(ctx context.Context, r Recording, d DayRecap) (took []string, err error)
 
 	// What tests set on the engine a call makes (engine.jobLeft, minutesCall, minutesPart).
@@ -53,6 +54,11 @@ func (w *Writers) OnWritten(minutes func(ctx context.Context, r Recording, m Min
 	w.minutesWritten, w.dayRecapWritten = minutes, dayRecap
 }
 
+// OnMinutesFailed sets what is told when a recording's minutes transition into MinutesFailed.
+func (w *Writers) OnMinutesFailed(failed func(ctx context.Context, r Recording)) {
+	w.minutesFailed = failed
+}
+
 // OnLive sets what is told of a recording whose live log or stored upload changed, before the knowledge base is used.
 func (w *Writers) OnLive(changed func(id string)) { w.liveChanged = changed }
 
@@ -69,7 +75,7 @@ func Of(p recordingwire.Provider) *Writers {
 // engine is the knowledge base's engine as the writers see it now: its models and evening clock as they stand, the
 // module's callbacks.
 func (w *Writers) engine() *engine {
-	e := &engine{Store: w.store(), MinutesWritten: w.minutesWritten, DayRecapWritten: w.dayRecapWritten,
+	e := &engine{Store: w.store(), MinutesWritten: w.minutesWritten, MinutesFailed: w.minutesFailed, DayRecapWritten: w.dayRecapWritten,
 		jobLeft: w.jobLeft, minutesCall: w.minutesCall, minutesPart: w.minutesPart,
 		LiveChanged: w.liveChanged, SpeakersChanged: w.speakersChanged, TranscriptionReady: w.core.TranscriptionReady, EarlierMeetingsInAnswers: w.core.EarlierMeetings()}
 	if w.core.HasModel() {

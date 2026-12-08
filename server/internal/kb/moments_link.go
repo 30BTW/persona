@@ -187,7 +187,7 @@ func (e *Engine) judgeMoments(ctx context.Context, p *Project, cands []*MomentPo
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	if err := e.modelFor("kb.moments").JSONMax(cctx, prompts.RenderKBMomentsLink(owner),
+	if err := jsonMaxNoThinking(cctx, e.modelFor("kb.moments"), prompts.RenderKBMomentsLink(owner),
 		prompts.RenderKBMomentsLinkInput(in), 3000, &d); err != nil {
 		return 0, err
 	}

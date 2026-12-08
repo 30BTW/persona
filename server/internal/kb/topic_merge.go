@@ -113,7 +113,7 @@ func (e *Engine) mergeTopic(ctx context.Context, slug string) error {
 	cctx, cancel := context.WithTimeout(ctx, topicModelTimeout)
 	defer cancel()
 	system := prompts.RenderKBTopicMerge(prompts.KBTopicMerge{Language: owner.Language, Owner: e.ownerName(), MaxPoints: maxTopicPoints})
-	if err := e.modelFor("kb.topics").JSONMax(cctx, system, prompts.RenderKBTopicMergeInput(in), 12000, &d); err != nil {
+	if err := jsonMaxNoThinking(cctx, e.modelFor("kb.topics"), system, prompts.RenderKBTopicMergeInput(in), 12000, &d); err != nil {
 		return err
 	}
 	s.topicMu.Lock()

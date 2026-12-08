@@ -173,7 +173,7 @@ func (e *Engine) summarizeRecording(ctx context.Context, r *Recording) (called b
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	owner := e.writingOwner(e.outputLang(r))
 	owner.Online = r.Device == recordingwire.DeviceLark
-	err = e.modelFor("kb.compress").JSONMax(cctx, prompts.RenderKBRecording(owner), prompts.RenderKBRecordingInput(in), 4000, &out)
+	err = jsonMaxNoThinking(cctx, e.modelFor("kb.compress"), prompts.RenderKBRecording(owner), prompts.RenderKBRecordingInput(in), 4000, &out)
 	cancel()
 	if err != nil {
 		return true, err

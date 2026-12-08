@@ -94,6 +94,7 @@ export function MinutesOverviewCard({ minutes, overview, debates = [], speakers,
           {facts.flatMap((fact, i) => i ? [` · `, fact] : [fact])}
         </p>}
         {minutes.partial && <p className="mt-2 text-label leading-relaxed text-ink-3">{t("recording.minutes_partial")}</p>}
+        {minutes.materials_truncated && <p className="mt-2 text-label leading-relaxed text-ink-3">{t("recording.minutes_materials_truncated")}</p>}
         {overview.conclusions.length > 0 && <div data-minutes-conclusions className="mt-3 rounded-card bg-ai-tint px-3.5 py-3">
           <h4 id={`${base}-conclusions`} className="flex items-center gap-1.5 text-meta font-semibold leading-snug text-ink">
             <Icon name="light" size={15} stroke={2} className="minutes-glyph shrink-0 text-ai" />{t("recording.minutes_conclusions")}

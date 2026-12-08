@@ -106,6 +106,22 @@ func (s MinutesState) Valid() bool {
 	return s == MinutesPending || s == MinutesReady || s == MinutesFailed
 }
 
+// MinutesFailReason explains why minutes generation reached MinutesFailed.
+// JSON decoding keeps unknown values for forward compatibility.
+type MinutesFailReason string
+
+const (
+	MinutesFailTruncated MinutesFailReason = "truncated"
+	MinutesFailTimeout   MinutesFailReason = "timeout"
+	MinutesFailRefused   MinutesFailReason = "refused"
+	MinutesFailUnusable  MinutesFailReason = "unusable"
+)
+
+// Valid reports whether r is one of the non-empty failure reasons above.
+func (r MinutesFailReason) Valid() bool {
+	return r == MinutesFailTruncated || r == MinutesFailTimeout || r == MinutesFailRefused || r == MinutesFailUnusable
+}
+
 // RecordingPutStatus is what PutRecording did.
 type RecordingPutStatus string
 
@@ -241,12 +257,13 @@ type Recording struct {
 	// MinutesRev is the revision minutes.json was made from (0: none, or asked to be made again); MinutesVersion counts
 	// the minutes written; MinutesFails the unusable answers for MinutesFailRev (failed after minutesTries), and
 	// MinutesTimeouts its tries that ran out of time, the next not before MinutesRetryAt (minutes_timeout.go).
-	MinutesRev      int64     `json:"minutes_rev,omitempty"`
-	MinutesVersion  int       `json:"minutes_version,omitempty"`
-	MinutesFails    int       `json:"minutes_fails,omitempty"`
-	MinutesFailRev  int64     `json:"minutes_fail_rev,omitempty"`
-	MinutesTimeouts int       `json:"minutes_timeouts,omitempty"`
-	MinutesRetryAt  time.Time `json:"minutes_retry_at,omitzero"`
+	MinutesRev        int64             `json:"minutes_rev,omitempty"`
+	MinutesVersion    int               `json:"minutes_version,omitempty"`
+	MinutesFails      int               `json:"minutes_fails,omitempty"`
+	MinutesFailRev    int64             `json:"minutes_fail_rev,omitempty"`
+	MinutesFailReason MinutesFailReason `json:"minutes_fail_reason,omitempty"`
+	MinutesTimeouts   int               `json:"minutes_timeouts,omitempty"`
+	MinutesRetryAt    time.Time         `json:"minutes_retry_at,omitzero"`
 	// MinutesAsks counts the requests to make them again (the user's, and a photo added or deleted): minutes made from
 	// before the latest one don't settle it. MinutesQuiet is the MinutesAsks of minutes made again only for a photo,
 	// which are not pushed (photosRemake); 0 once they are written.

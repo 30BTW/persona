@@ -28,6 +28,11 @@ const (
 	// equal share each, at least 2), each at most minutesNoteRunes.
 	minutesMergeItems = 60
 	minutesNoteRunes  = 160
+	// minutesArtifactTotalRunes caps the combined shared-material body runes added to a minutes prompt across all
+	// artifacts (each artifact still keeps its metadata so it can be cited).
+	minutesArtifactTotalRunes = 6000
+	// minutesMaxSplitDepth bounds adaptive half-splitting when a minutes chunk hits max_tokens.
+	minutesMaxSplitDepth = 3
 )
 
 // A slow knowledge-base model (#3170). A minutes answer is several times longer than a summary, and a model that needs

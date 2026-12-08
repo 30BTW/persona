@@ -197,9 +197,9 @@ func (e *engine) WriteMinutes(ctx context.Context, max int) int {
 		switch {
 		case timedOut(ctx, err):
 			// Slow, not wrong: tried again at a later round with more time, the others first meanwhile.
-			e.minutesTimedOut(string(r.ID), r.Revision, time.Now())
+			e.minutesTimedOut(ctx, string(r.ID), r.Revision, time.Now())
 		case unusableAnswer(err):
-			e.minutesFailed(string(r.ID), r.Revision)
+			e.minutesFailed(ctx, string(r.ID), r.Revision, err)
 		default:
 			return n // the model is paused or unreachable: the others would fail alike; still pending next round
 		}
@@ -216,9 +216,32 @@ func unusableAnswer(err error) bool {
 		errors.Is(err, ai.ErrRefused) || errors.As(err, &syntax) || errors.As(err, &typ)
 }
 
+// minutesFailReasonFor maps a terminal unusable minutes error to a structured failure reason.
+func minutesFailReasonFor(err error) MinutesFailReason {
+	switch {
+	case errors.Is(err, ai.ErrTruncated):
+		return MinutesFailTruncated
+	case errors.Is(err, ai.ErrRefused):
+		return MinutesFailRefused
+	default:
+		return MinutesFailUnusable
+	}
+}
+
+// jsonMaxNoThinking disables extended thinking when the underlying model supports it, falling back to JSONMax for test fakes.
+func jsonMaxNoThinking(ctx context.Context, m Model, system, user string, maxTokens int, out any) error {
+	type noThinkingModel interface {
+		JSONMaxNoThinking(ctx context.Context, system, user string, maxTokens int, out any) error
+	}
+	if nt, ok := m.(noThinkingModel); ok {
+		return nt.JSONMaxNoThinking(ctx, system, user, maxTokens, out)
+	}
+	return m.JSONMax(ctx, system, user, maxTokens, out)
+}
+
 // minutesFailed counts an unusable answer for revision rev of recording id. Minutes that end failed from a final
-// transcript take the hub's audio with them.
-func (e *engine) minutesFailed(id string, rev int64) {
+// transcript take the hub's audio with them, record the structured reason, and tell MinutesFailed once.
+func (e *engine) minutesFailed(ctx context.Context, id string, rev int64, cause error) {
 	st := e.Store
 	st.recMu.Lock()
 	r, ok := st.Recording(id)
@@ -226,13 +249,25 @@ func (e *engine) minutesFailed(id string, rev int64) {
 		st.recMu.Unlock()
 		return
 	}
+	wasFailed := r.MinutesState == MinutesFailed
 	minutesFailuresFor(r, rev)
 	r.MinutesFails++
 	planMinutes(r)
+	if r.MinutesState == MinutesFailed {
+		r.MinutesFailReason = minutesFailReasonFor(cause)
+	}
+	becameFailed := !wasFailed && r.MinutesState == MinutesFailed
 	drop := r.MinutesState == MinutesFailed && transcriptionDone(r)
-	_ = st.putEntity(KindRecording, string(r.ID), r, &r.Tagging, false)
+	err := st.putEntity(KindRecording, string(r.ID), r, &r.Tagging, false)
+	if err == nil && becameFailed {
+		st.notify(KindRecording, string(r.ID), "metadata")
+	}
+	snap := *r
 	st.recMu.Unlock()
 	e.dropAudioAfterMinutes(id, drop)
+	if err == nil && becameFailed && e.MinutesFailed != nil {
+		e.MinutesFailed(ctx, snap)
+	}
 }
 
 // dropAudioAfterMinutes deletes recording id's hub-mode audio when drop (the minutes from its final transcript are
@@ -542,13 +577,11 @@ func (e *engine) writeMinutes(ctx context.Context, id string) error {
 			lines = append(lines, minutesLine{Photo: p.N, At: p.At, Text: t})
 		}
 	}
-	// Shared meeting materials (magic-share documents, chat images/files/links), interleaved by time.
+	// Shared meeting materials (magic-share documents, chat images/files/links), interleaved by time under an
+	// aggregate content cap so large documents stay bounded while remaining citable.
 	artBook, _ := e.Store.readArtifacts(id)
-	for _, a := range artBook.Artifacts {
-		if t := e.Store.artifactWords(a.Words(), true); t != "" {
-			lines = append(lines, minutesLine{Artifact: a.N, At: a.At, Text: t})
-		}
-	}
+	artLines, materialsTruncated := e.minutesArtifactLines(artBook.Artifacts)
+	lines = append(lines, artLines...)
 	slices.SortStableFunc(lines, func(a, b minutesLine) int { return cmp.Compare(a.At, b.At) })
 	chunks, partial := chunkLines(lines, cmp.Or(e.minutesCall, minutesOneCall), cmp.Or(e.minutesPart, minutesChunk), minutesMaxChunks)
 	if len(chunks) == 0 {
@@ -560,7 +593,7 @@ func (e *engine) writeMinutes(ctx context.Context, id string) error {
 	call := func(system, user string, out *minutesAnswer) error {
 		cctx, cancel := context.WithTimeout(ctx, callTime)
 		defer cancel()
-		return model.JSONMax(cctx, system, user, 6000, out)
+		return jsonMaxNoThinking(cctx, model, system, user, 6000, out)
 	}
 	lang := e.outputLang(&r)
 	owner := e.writingOwner(lang)
@@ -568,35 +601,104 @@ func (e *engine) writeMinutes(ctx context.Context, id string) error {
 	owner.Artifacts = len(artBook.Artifacts) > 0
 	owner.Online = r.Device == recordingwire.DeviceLark
 	system := prompts.RenderKBMinutes(owner)
+	type chunkAnswer struct {
+		lines []minutesLine
+		ans   minutesAnswer
+	}
+	var collectChunk func(c []minutesLine, part, total, depth int) ([]chunkAnswer, error)
+	collectChunk = func(c []minutesLine, part, total, depth int) ([]chunkAnswer, error) {
+		partIn := in
+		partIn.Part, partIn.Parts, partIn.Transcript = part, total, renderMinutesLines(c, r.StartedAt, zone)
+		var notes minutesAnswer
+		err := call(system, prompts.RenderKBMinutesInput(partIn), &notes)
+		if err == nil {
+			return []chunkAnswer{{lines: c, ans: notes}}, nil
+		}
+		if errors.Is(err, ai.ErrTruncated) && len(c) >= 2 && depth < minutesMaxSplitDepth {
+			e.logf("recording %s: minutes: part %d of %d truncated; splitting %d lines into halves (depth %d)",
+				id, part, total, len(c), depth+1)
+			mid := len(c) / 2
+			left, lerr := collectChunk(c[:mid], part, total, depth+1)
+			if lerr != nil {
+				return nil, lerr
+			}
+			right, rerr := collectChunk(c[mid:], part, total, depth+1)
+			if rerr != nil {
+				return nil, rerr
+			}
+			return append(left, right...), nil
+		}
+		return nil, err
+	}
+	mergeParts := func(collected []chunkAnswer) (minutesAnswer, []minutesLine, error) {
+		buildMerge := func(each int) (prompts.KBMinutesMergeInput, []minutesLine) {
+			merge := prompts.KBMinutesMergeInput{Meeting: in}
+			merge.Meeting.Transcript = ""
+			var allRead []minutesLine
+			debateLimit := max(2, minutesMergeDebateTotal/len(collected))
+			for idx, ca := range collected {
+				allRead = append(allRead, ca.lines...)
+				part := notesForMerge(idx+1, ca.ans, ca.lines, r.StartedAt, zone, each)
+				if len(part.Debates) > debateLimit {
+					part.Debates = part.Debates[:debateLimit]
+				}
+				merge.Parts = append(merge.Parts, part)
+			}
+			return merge, notedLines(allRead, merge.Parts)
+		}
+		each := max(2, minutesMergeItems/len(collected))
+		merge, mergedRead := buildMerge(each)
+		var merged minutesAnswer
+		err := call(prompts.RenderKBMinutesMerge(owner), prompts.RenderKBMinutesMergeInput(merge), &merged)
+		if errors.Is(err, ai.ErrTruncated) && each > 2 {
+			smaller := max(2, each/2)
+			e.logf("recording %s: minutes: merge of %d parts truncated; retrying with %d items/part", id, len(collected), smaller)
+			merge, mergedRead = buildMerge(smaller)
+			merged = minutesAnswer{}
+			err = call(prompts.RenderKBMinutesMerge(owner), prompts.RenderKBMinutesMergeInput(merge), &merged)
+		}
+		if err != nil {
+			return minutesAnswer{}, nil, fmt.Errorf("merging %d parts: %w", len(collected), err)
+		}
+		return merged, mergedRead, nil
+	}
 	var read []minutesLine
 	var ans minutesAnswer
 	if len(chunks) == 1 {
 		read = chunks[0]
-		in.Part, in.Parts, in.Transcript = 1, 1, renderMinutesLines(chunks[0], r.StartedAt, zone)
-		if err := call(system, prompts.RenderKBMinutesInput(in), &ans); err != nil {
+		singleIn := in
+		singleIn.Part, singleIn.Parts, singleIn.Transcript = 1, 1, renderMinutesLines(chunks[0], r.StartedAt, zone)
+		err := call(system, prompts.RenderKBMinutesInput(singleIn), &ans)
+		if errors.Is(err, ai.ErrTruncated) && len(chunks[0]) >= 2 {
+			e.logf("recording %s: minutes: single call truncated; splitting %d lines into halves", id, len(chunks[0]))
+			mid := len(chunks[0]) / 2
+			left, lerr := collectChunk(chunks[0][:mid], 1, 2, 1)
+			if lerr != nil {
+				return fmt.Errorf("part 1 of 2: %w", lerr)
+			}
+			right, rerr := collectChunk(chunks[0][mid:], 2, 2, 1)
+			if rerr != nil {
+				return fmt.Errorf("part 2 of 2: %w", rerr)
+			}
+			ans, read, err = mergeParts(append(left, right...))
+		}
+		if err != nil {
 			return err
 		}
 	} else {
-		merge := prompts.KBMinutesMergeInput{Meeting: in}
+		var collected []chunkAnswer
 		for i, c := range chunks {
-			in.Part, in.Parts, in.Transcript = i+1, len(chunks), renderMinutesLines(c, r.StartedAt, zone)
-			var notes minutesAnswer
-			if err := call(system, prompts.RenderKBMinutesInput(in), &notes); err != nil {
+			got, err := collectChunk(c, i+1, len(chunks), 0)
+			if err != nil {
 				return fmt.Errorf("part %d of %d: %w", i+1, len(chunks), err)
 			}
-			read = append(read, c...)
-			part := notesForMerge(i+1, notes, c, r.StartedAt, zone, max(2, minutesMergeItems/len(chunks)))
-			if limit := max(2, minutesMergeDebateTotal/len(chunks)); len(part.Debates) > limit {
-				part.Debates = part.Debates[:limit]
-			}
-			merge.Parts = append(merge.Parts, part)
+			collected = append(collected, got...)
 		}
-		merge.Meeting.Transcript = ""
-		err := call(prompts.RenderKBMinutesMerge(owner), prompts.RenderKBMinutesMergeInput(merge), &ans)
+		var err error
+		ans, read, err = mergeParts(collected)
 		if err != nil {
-			return fmt.Errorf("merging %d parts: %w", len(chunks), err)
+			return err
 		}
-		read = notedLines(read, merge.Parts) // the merging call saw the notes, not the transcript
 	}
 	m, err := e.buildMinutesWith(&r, ans, read, zone, lang, numbered)
 	if err != nil {
@@ -604,7 +706,38 @@ func (e *engine) writeMinutes(ctx context.Context, id string) error {
 	}
 	m.References = buildMinutesReferences(artBook.Artifacts, minutesArtifacts(m))
 	m.Partial = partial
+	m.MaterialsTruncated = materialsTruncated
 	return e.storeMinutes(ctx, &r, m, final)
+}
+
+// minutesArtifactLines prepares shared meeting materials for the minutes prompt under an aggregate content cap
+// (minutesArtifactTotalRunes) in addition to the per-artifact cap (MinutesArtifactRunes). Every artifact keeps its
+// metadata so it stays citable; truncated is true whenever any artifact's content was trimmed.
+func (e *engine) minutesArtifactLines(artifacts []storedArtifact) (lines []minutesLine, truncated bool) {
+	remaining := minutesArtifactTotalRunes
+	for _, a := range artifacts {
+		w := a.Words()
+		if trimmed := strings.Join(strings.Fields(w.Content), " "); trimmed != "" {
+			limit := min(recordingwire.MinutesArtifactRunes, remaining)
+			n := len([]rune(trimmed))
+			if n > limit {
+				truncated = true
+				if limit > 0 {
+					w.Content = clipRunes(trimmed, limit)
+					remaining -= limit
+				} else {
+					w.Content = ""
+				}
+			} else {
+				w.Content = trimmed
+				remaining -= n
+			}
+		}
+		if t := e.Store.artifactWords(w, true); t != "" {
+			lines = append(lines, minutesLine{Artifact: a.N, At: a.At, Text: t})
+		}
+	}
+	return lines, truncated
 }
 
 // minutesInput is what the model is told about recording r besides its transcript.
@@ -1297,6 +1430,9 @@ func (w *minutesMarkdown) tail(m *Minutes, withDebates bool) {
 	w.references(m.References)
 	if m.Partial {
 		b.WriteString("\n> " + i18n.T(l, "kb-minutes.partial") + "\n")
+	}
+	if m.MaterialsTruncated {
+		b.WriteString("\n> " + i18n.T(l, "kb-minutes.materials_truncated") + "\n")
 	}
 }
 

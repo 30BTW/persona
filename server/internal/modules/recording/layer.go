@@ -37,6 +37,7 @@ func (s *Recordings) Hook(e *kb.Engine, core recordingwire.Core) {
 	w.OnWritten(s.minutesWritten, func(ctx context.Context, r recordingwire.Recording, d recordingwire.DayRecap) ([]string, error) {
 		return s.dayRecapWritten(ctx, e, r, d)
 	})
+	w.OnMinutesFailed(s.minutesFailed)
 	w.OnLive(s.meetingKick)
 	w.OnSpeakersChanged(func(string) { s.kbWake() })
 	e.SetRecordingProvider(w)

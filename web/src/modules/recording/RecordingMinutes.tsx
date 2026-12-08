@@ -34,6 +34,21 @@ type Props = {
   speakers?: DetailSpeakers | null;
 };
 
+function minutesFailedText(reason: unknown): string {
+  switch (reason) {
+    case "truncated":
+      return t("recording.minutes_failed_truncated");
+    case "timeout":
+      return t("recording.minutes_failed_timeout");
+    case "refused":
+      return t("recording.minutes_failed_refused");
+    case "unusable":
+      return t("recording.minutes_failed_unusable");
+    default:
+      return t("recording.minutes_failed");
+  }
+}
+
 /** Minutes are retained during regeneration; suggested actions become to-dos only on explicit confirmation. A trimmed
  *  recording (its transcript expired, #3780) keeps its minutes and their to-dos, but they can't be made again. An item
  *  may cite a meeting photo instead of a transcript line (`"photo": n`): its thumbnail goes to it under **Photos**.
@@ -113,7 +128,7 @@ export function RecordingMinutes({ detail, rec, auth, current, refresh, onSaved,
         {minutesDays === 0 ? t("recording.minutes_kept_forever") : keptUntil ? t("recording.minutes_kept_until", { date: keptUntil }) : t("recording.minutes_transcript_expired")}
       </p>}
       {!rec.trimmedAt && (state === "pending" || state === "failed") && <p role="status" className="mb-2 px-1 text-[12.5px] leading-relaxed text-ink-3">
-        {state === "failed" ? t("recording.minutes_failed") : minutes ? t("recording.minutes_updating") : waitText}
+        {state === "failed" ? minutesFailedText(detail.meta?.minutes_fail_reason) : minutes ? t("recording.minutes_updating") : waitText}
       </p>}
       {!minutes && !state && rec.partial && <p className="px-1 text-[12.5px] text-ink-3">{t("recording.minutes_waiting")}</p>}
       {needsRefresh && !busy && <div className="mb-2 px-1">
@@ -141,6 +156,7 @@ export function RecordingMinutes({ detail, rec, auth, current, refresh, onSaved,
             {!!minutes.attendees?.length && <p>{t("recording.minutes_attendees", { attendees: minutes.attendees.join(" · ") })}</p>}
           </div>
           {minutes.partial && <p className="mt-2 text-[12.5px] leading-relaxed text-ink-3">{t("recording.minutes_partial")}</p>}
+          {minutes.materials_truncated && <p className="mt-2 text-label leading-relaxed text-ink-3">{t("recording.minutes_materials_truncated")}</p>}
         </div>
         {points(t("recording.minutes_points"), minutes.points)}
         {points(t("recording.minutes_decisions"), minutes.decisions, decisionAnchor)}

@@ -323,7 +323,7 @@ func (e *Engine) distill(ctx context.Context, src distillSource, now time.Time, 
 	cctx, cancel := context.WithTimeout(ctx, topicModelTimeout)
 	defer cancel()
 	system := prompts.RenderKBTopicDistill(prompts.KBTopicDistill{Language: owner.Language, Owner: e.ownerName(), MaxPoints: distillMaxPoints})
-	if err := e.modelFor("kb.topics").JSONMax(cctx, system, prompts.RenderKBTopicDistillInput(in), 12000, &d); err != nil {
+	if err := jsonMaxNoThinking(cctx, e.modelFor("kb.topics"), system, prompts.RenderKBTopicDistillInput(in), 12000, &d); err != nil {
 		return sent, err
 	}
 	return sent, e.fileCandidates(src, d.Points, mark, now)

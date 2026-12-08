@@ -320,7 +320,23 @@ func kbCounted(use string, m kb.Model) kb.Model {
 }
 
 func (c kbCountedModel) JSONMax(ctx context.Context, system, user string, maxTokens int, out any) error {
-	err := c.m.JSONMax(ctx, system, user, maxTokens, out)
+	return c.record(ctx, c.m.JSONMax(ctx, system, user, maxTokens, out))
+}
+
+func (c kbCountedModel) JSONMaxNoThinking(ctx context.Context, system, user string, maxTokens int, out any) error {
+	type noThinkingModel interface {
+		JSONMaxNoThinking(ctx context.Context, system, user string, maxTokens int, out any) error
+	}
+	var err error
+	if nt, ok := c.m.(noThinkingModel); ok {
+		err = nt.JSONMaxNoThinking(ctx, system, user, maxTokens, out)
+	} else {
+		err = c.m.JSONMax(ctx, system, user, maxTokens, out)
+	}
+	return c.record(ctx, err)
+}
+
+func (c kbCountedModel) record(ctx context.Context, err error) error {
 	if st, ok := ctx.Value(kbLaneStatsKey{}).(*kbLaneStats); ok {
 		switch {
 		case errors.Is(err, context.Canceled): // the run was stopped (shutdown): neither answered nor failed

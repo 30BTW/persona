@@ -115,6 +115,44 @@ func TestKBCountedModel(t *testing.T) {
 	}
 }
 
+type noThinkingRecorder struct {
+	noThinkingCalls int
+	plainCalls      int
+	err             error
+}
+
+func (m *noThinkingRecorder) JSONMax(context.Context, string, string, int, any) error {
+	m.plainCalls++
+	return m.err
+}
+
+func (m *noThinkingRecorder) JSONMaxNoThinking(context.Context, string, string, int, any) error {
+	m.noThinkingCalls++
+	return m.err
+}
+
+func TestKBCountedModelForwardsNoThinking(t *testing.T) {
+	st := &kbLaneStats{}
+	ctx := context.WithValue(context.Background(), kbLaneStatsKey{}, st)
+	rec := &noThinkingRecorder{}
+	wrapped := kbCounted("kb.compress", rec)
+	nt, ok := wrapped.(interface {
+		JSONMaxNoThinking(context.Context, string, string, int, any) error
+	})
+	if !ok {
+		t.Fatal("kbCountedModel does not implement JSONMaxNoThinking")
+	}
+	if err := nt.JSONMaxNoThinking(ctx, "sys", "usr", 4000, nil); err != nil {
+		t.Fatalf("JSONMaxNoThinking: %v", err)
+	}
+	if rec.noThinkingCalls != 1 || rec.plainCalls != 0 {
+		t.Fatalf("calls = (noThinking:%d, plain:%d), want (1, 0)", rec.noThinkingCalls, rec.plainCalls)
+	}
+	if st.calls.Load() != 1 || st.failed.Load() != 0 {
+		t.Fatalf("lane stats = (calls:%d, failed:%d), want (1, 0)", st.calls.Load(), st.failed.Load())
+	}
+}
+
 // The index lane (the search index, kb/search_index.go) builds the index on its first run and then follows the
 // files at most every kbIndexEvery, since a run looks at every file and a live message kicks a round every few
 // seconds; text deleted on purpose does not wait, so the index never keeps it past the next round.

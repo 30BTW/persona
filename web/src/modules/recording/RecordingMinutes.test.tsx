@@ -243,6 +243,36 @@ describe("recording minutes in Knowledge detail", () => {
     expect(section().textContent).toContain(retained ? "Updating…" : "Writing the minutes…");
   });
 
+  it.each([
+    ["truncated", "exceeded its length limit"],
+    ["timeout", "took too long repeatedly"],
+    ["refused", "declined the request"],
+    ["unusable", "couldn’t be used"],
+    ["future_reason", "Try regenerating them."],
+  ])("shows the readable failure reason (%s) with Regenerate enabled", async (reason, expected) => {
+    const data = fixture();
+    delete data.detail.minutes;
+    data.detail.meta!.minutes_state = "failed";
+    data.detail.meta!.minutes_fail_reason = reason;
+    await load(data);
+    expect(section().querySelector("[role=status]")?.textContent).toContain(expected);
+    expect(button("Regenerate").disabled).toBe(false);
+    click("Regenerate");
+    expect(writes()[0].url).toBe(minutesPath);
+    await reply(writes()[0], { state: "pending" }, 202);
+    data.detail.meta!.minutes_state = "pending";
+    delete data.detail.meta!.minutes_fail_reason;
+    await reply(requests.at(-1)!, data);
+    expect(section().querySelector("[role=status]")?.textContent).toBe("Writing the minutes…");
+  });
+
+  it("shows the shared-materials trimmed note when materials_truncated is true", async () => {
+    const data = fixture();
+    data.detail.minutes!.materials_truncated = true;
+    await load(data);
+    expect(section().textContent).toContain("Shared materials were trimmed");
+  });
+
   it("offers Make minutes for a completed ordinary recording", async () => {
     const data = fixture(); delete data.detail.minutes; delete data.detail.meta!.minutes_state; data.detail.meta!.kind = "note";
     await load(data); click("Make minutes");
