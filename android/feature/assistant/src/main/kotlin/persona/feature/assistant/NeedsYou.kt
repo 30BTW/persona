@@ -140,6 +140,13 @@ fun needsYouBySession(rows: List<NeedsYouRow>, sessions: List<Session>, messages
     return agents + inboxLines(messages)
 }
 
+/**
+ * Projects session-deduplicated [needsYouBySession] lines into the home [NeedsYou] summary used by Brief and Board so
+ * every style displays the same count and order aligned with the Agents tab badge.
+ */
+fun needsYouFromLines(lines: List<NeedsYouLine>, shown: Int = NeedsYouShown): NeedsYou =
+    NeedsYou(lines.take(shown), (lines.size - shown).coerceAtLeast(0))
+
 /** The inbox items still to do in "Needs you" (not those the AI twin has in hand), newest first. */
 private fun inboxLines(messages: List<NeedsYouMessage>): List<NeedsYouLine> {
     val lark = messages.filter { it.lark }.map { it.item.id }.toSet()
@@ -207,9 +214,14 @@ internal fun NeedsYouSection(needs: NeedsYou, onOpen: (NeedsYouLine) -> Unit, on
 @Composable
 internal fun NeedsYouGroupedRow(line: NeedsYouLine, position: GroupPosition, onOpen: (NeedsYouLine) -> Unit) {
     val palette = PersonaTheme.palette
+    val what = when {
+        line.what.isNotBlank() -> line.what
+        line is NeedsYouLine.Agent && line.terminal -> stringResource(persona.core.designsystem.R.string.designsystem_decision_screen)
+        else -> null
+    }
     JGroupItem(position) {
         Column {
-            JRow(needsYouWho(line), subtitle = line.what.ifBlank { null }, subtitleLines = 1, onClick = { onOpen(line) },
+            JRow(needsYouWho(line), subtitle = what, subtitleLines = 1, onClick = { onOpen(line) },
                 leading = {
                     // Regular weight: some fill glyphs (a terminal window, a checklist) read as solid blocks.
                     JIcon(needsYouIcon(line), null, tint = if (line is NeedsYouLine.Agent) palette.needsYou.dot else palette.ink2)

@@ -39,7 +39,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import persona.core.contracts.Session
-import persona.core.designsystem.AppStyle
 import persona.core.designsystem.JActionSheet
 import persona.core.designsystem.JBadge
 import persona.core.designsystem.JDivider
@@ -222,7 +221,7 @@ private fun NarrowMainChatButton(
                 onEnd = onEnd,
                 onEditTags = onEditTags,
                 onDiagnostics = onDiagnostics,
-                glass = PersonaTheme.style == AppStyle.Glass,
+                glass = true,
             ),
         )
     }

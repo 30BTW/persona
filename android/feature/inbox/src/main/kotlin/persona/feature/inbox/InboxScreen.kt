@@ -640,19 +640,13 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
                                     ?: navigator.selectTab(persona.core.navigation.AppTab.Agents)
                             }
                         }
-                        if (isGlass) {
-                            GlassInboxAgentRow(
-                                interaction = interaction,
-                                machineName = snapshot.machines[interaction.machineId],
-                                position = position,
-                                dimmed = selecting,
-                                onClick = openInteraction,
-                            )
-                        } else {
-                            MessageItem(sender = "Persona", title = interaction.sessionTitle.ifBlank { interaction.title },
-                                preview = interaction.summary ?: interaction.title, position = position, status = Status.NeedsYou, dimmed = selecting,
-                                onClick = openInteraction)
-                        }
+                        GlassInboxAgentRow(
+                            interaction = interaction,
+                            machineName = snapshot.machines[interaction.machineId],
+                            position = position,
+                            dimmed = selecting,
+                            onClick = openInteraction,
+                        )
                     }
                 } else records[row.id]?.let { record ->
                     val done = inboxRecordIsDone(record, optimisticDone = pending[record.item.id])
@@ -959,9 +953,6 @@ private fun InboxListControls(
         )
         JInboxSectionCapsule(bays = bays, selected = selected, onSelect = onSelect,
             groupLabel = stringResource(R.string.inbox_grouping_title), groupActions = capsuleGroupings)
-        Spacer(Modifier.height(Tokens.Space.xs))
-        GlassInboxFilterStrip(sources = sources, kinds = kinds, activeSource = activeSource, activeKind = activeKind,
-            onSelectSource = onSelectSource, onSelectKind = onSelectKind, onClearAll = onClearAll)
     } else {
         // A search or a link can choose a section past the edge of a narrow bar: it scrolls into sight, while
         // Needs you stays at the start so its count is in sight from every choice (DESIGN_SYSTEM 3.4), and the edge
@@ -969,6 +960,9 @@ private fun InboxListControls(
         QuickFilterBar(bays, selected = selected, onSelect = onSelect,
             revealSelected = true, pinFirst = true, fadeCut = true)
     }
+    Spacer(Modifier.height(Tokens.Space.xs))
+    GlassInboxFilterStrip(sources = sources, kinds = kinds, activeSource = activeSource, activeKind = activeKind,
+        onSelectSource = onSelectSource, onSelectKind = onSelectKind, onClearAll = onClearAll)
     Spacer(Modifier.height(Tokens.Space.s))
     JSearchField(query, onQuery, stringResource(R.string.inbox_search_hint))
 }
