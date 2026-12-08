@@ -205,6 +205,7 @@ go server/internal/assistant/ownerwords/utterance core
 go server/internal/assistant/ownerwords/utterance/utteranceadapt core
 go server/internal/assistant/platform core
 go server/internal/assistant/platform/platformtest core
+go server/internal/assistant/prfacts core
 go server/internal/assistant/privacy core
 go server/internal/assistant/readonlycmd core
 go server/internal/assistant/reconcile core

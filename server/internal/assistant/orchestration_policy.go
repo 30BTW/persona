@@ -30,8 +30,9 @@ const (
 	orchestrationModelLed   = settings.OrchestrationModelLed
 	orchestrationAutonomous = settings.OrchestrationAutonomous
 
-	supervisorBacklogLimit     = 5
-	scheduledWorkQueueMaxRunes = 1400 // 800 for the queue lines, 600 for the launcher-group usage lines
+	supervisorBacklogLimit = 5
+	// 800 for the queue lines, ~600 for the launcher-group usage lines, and ~50 for the merged-PR line.
+	scheduledWorkQueueMaxRunes = 1500
 
 	backlogHintTaskCooldown = 15 * time.Minute
 	backlogHintDirCooldown  = 2 * time.Minute
@@ -664,7 +665,10 @@ func (s *Service) scheduledWorkQueueBlock(ctx context.Context, sessionID string)
 			resLines = append(resLines, autonomy.FormatResourceLine(d.ID, d.Capacity, running, slots, waiting, snap.Queue != nil, snap.Unknown))
 		}
 	}
-	return autonomy.FormatScheduledWorkQueueWithPrefix(s.launcherGroupUsageLines(ctx, time.Now()), active, queued, resLines, scheduledWorkQueueMaxRunes)
+	now := time.Now()
+	prefix := []string{fmt.Sprintf("PRs merged in the past hour: %d", s.mergedPRsSince(now.Add(-time.Hour), now))}
+	prefix = append(prefix, s.launcherGroupUsageLines(ctx, now)...)
+	return autonomy.FormatScheduledWorkQueueWithPrefix(prefix, active, queued, resLines, scheduledWorkQueueMaxRunes)
 }
 
 func (s *Service) launcherGroupUsageLines(ctx context.Context, now time.Time) []string {

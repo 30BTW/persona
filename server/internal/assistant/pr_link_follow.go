@@ -24,7 +24,7 @@ func (s *Service) followLinkedDeliveryPRs(ctx context.Context, now time.Time) {
 	s.todos.mu.RLock()
 	var tasks []Todo
 	for _, t := range s.todos.todos {
-		if t.DoneAt == nil && (t.Supervision != nil || t.isConcern()) && !isAskTodo(t.ID) {
+		if prsStillFollowed(*t, now) && (t.Supervision != nil || t.isConcern()) && !isAskTodo(t.ID) {
 			tasks = append(tasks, copyTodoLocked(t))
 		}
 	}

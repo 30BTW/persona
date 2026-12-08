@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/prfacts"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
@@ -30,6 +30,7 @@ type TodoPRStatus struct {
 	Own                bool       `json:"own,omitempty"`
 	Review             string     `json:"review"`
 	ChangesRequestedAt *time.Time `json:"changes_requested_at,omitempty"`
+	MergedAt           *time.Time `json:"merged_at,omitempty"` // see datedMerge; absent on merges observed before it was kept
 	Checks             string     `json:"checks"`
 	Conflicts          bool       `json:"conflicts"`
 	CheckedAt          time.Time  `json:"checked_at"`
@@ -39,6 +40,17 @@ type TodoPRStatus struct {
 	submittedReview     prSubmittedReview  // consumed by the park in the same pass, separate from the stage's review summary
 	actionableReview    prActionableReview // current-head changes_requested for opt-in Agent routing
 	failingCheck        prFailingCheck     // current-head failing CI summary for opt-in Agent routing
+}
+
+// datedMerge dates p's merge against previous saved facts (prfacts.DatedMerge).
+func (p TodoPRStatus) datedMerge(previous *TodoPRStatus) TodoPRStatus {
+	var prevState string
+	var prevMerged *time.Time
+	if previous != nil {
+		prevState, prevMerged = previous.State, previous.MergedAt
+	}
+	p.MergedAt = prfacts.DatedMerge(p.State, p.MergedAt, p.terminalAt, p.CheckedAt, prevState, prevMerged)
+	return p
 }
 
 func (p TodoPRStatus) sameRuntimeFacts(o TodoPRStatus) bool {
@@ -126,31 +138,8 @@ func (g githubForge) prViewer(ctx context.Context) string {
 	return strings.TrimSpace(viewer.Login)
 }
 
-// The connector and CLI transports return decoded bodies. A full page needs a continuation even
-// when there is no Link header available to the caller. Never use an incomplete list as evidence.
 func readPRPages[T any](ctx context.Context, g githubForge, path string) ([]T, error) {
-	const pageSize = 100
-	const maxPages = 100
-	first := fmt.Sprintf("%s?per_page=%d", path, pageSize)
-	var all []T
-	for page := 1; page <= maxPages; page++ {
-		request := first
-		if page > 1 {
-			request += "&page=" + strconv.Itoa(page)
-		}
-		var rows []T
-		if err := g.get(ctx, request, &rows); err != nil {
-			return nil, fmt.Errorf("%s page %d: %w", path, page, err)
-		}
-		if rows == nil {
-			return nil, fmt.Errorf("%s page %d: expected a list", path, page)
-		}
-		all = append(all, rows...)
-		if len(rows) < pageSize {
-			return all, nil
-		}
-	}
-	return nil, fmt.Errorf("%s: pagination exceeded %d pages", path, maxPages)
+	return prfacts.ReadPages[T](ctx, g.get, path)
 }
 
 func (g githubForge) prReviewComments(ctx context.Context, path string, reviewID int64) ([]githubPRInlineComment, error) {
@@ -178,304 +167,34 @@ func (g githubForge) PRStatus(ctx context.Context, repo string, number int) (Tod
 }
 
 func (g githubForge) readPRStatus(ctx context.Context, repo string, number int, feedback *prFeedback) (TodoPRStatus, error) {
-	path := fmt.Sprintf("/repos/%s/pulls/%d", repo, number)
-	var pr struct {
-		Title          string    `json:"title"`
-		State          string    `json:"state"`
-		Draft          bool      `json:"draft"`
-		Merged         bool      `json:"merged"`
-		MergedAt       time.Time `json:"merged_at"`
-		ClosedAt       time.Time `json:"closed_at"`
-		Mergeable      *bool     `json:"mergeable"`
-		MergeableState string    `json:"mergeable_state"`
-		Head           struct {
-			SHA string `json:"sha"`
-		} `json:"head"`
-		Base struct {
-			SHA string `json:"sha"`
-		} `json:"base"`
-		User struct {
-			Login string `json:"login"`
-		} `json:"user"`
-		Reviewers []any `json:"requested_reviewers"`
-		Teams     []any `json:"requested_teams"`
-	}
-	if err := g.get(ctx, path, &pr); err != nil {
-		return TodoPRStatus{}, err
-	}
-	out := TodoPRStatus{Title: pr.Title, HeadOID: pr.Head.SHA, BaseOID: pr.Base.SHA, State: pr.State, Draft: pr.Draft, Review: "pending", Checks: "none",
-		Conflicts: pr.MergeableState == "dirty" || pr.Mergeable != nil && !*pr.Mergeable}
-	if pr.Merged {
-		out.State = "merged"
-		out.terminalAt = pr.MergedAt
-	} else if pr.State == "closed" {
-		out.terminalAt = pr.ClosedAt
-	}
-	if out.State != "open" {
-		return out, nil
-	}
-	viewerChecked := (out.Draft || out.Conflicts) && pr.User.Login != ""
-	viewer := ""
-	if viewerChecked {
-		// Unknown ownership must not turn someone else's draft into work for our supervisor.
-		viewer = g.prViewer(ctx)
-		out.Own = viewer != "" && strings.EqualFold(viewer, pr.User.Login)
-	}
-	if pr.Head.SHA == "" {
-		return TodoPRStatus{}, fmt.Errorf("PR has no head commit")
-	}
-	reviews, err := readPRPages[githubPRReview](ctx, g, path+"/reviews")
+	got, fb, err := prfacts.ReadGitHubPRStatus(ctx, g.get, repo, number, feedback != nil)
 	if err != nil {
 		return TodoPRStatus{}, err
 	}
-	currentHeadReviewed := false
-	out.currentHeadReviewed = &currentHeadReviewed
-	latest := map[string]githubPRReview{}
-	for _, r := range reviews {
-		// A submitted review is an event even if it did not change the review verdict. Use provider time and head.
-		switch r.State {
-		case "APPROVED", "CHANGES_REQUESTED", "COMMENTED":
-			if r.ID > 0 && r.User.Login != "" && !strings.EqualFold(r.User.Login, pr.User.Login) &&
-				r.User.Type != "Bot" && r.CommitID == pr.Head.SHA && !r.SubmittedAt.IsZero() {
-				currentHeadReviewed = true
-			}
-			if r.ID > 0 && r.User.Login != "" && r.CommitID == pr.Head.SHA && !r.SubmittedAt.IsZero() &&
-				(r.SubmittedAt.After(out.submittedReview.SubmittedAt) ||
-					r.SubmittedAt.Equal(out.submittedReview.SubmittedAt) && r.ID > out.submittedReview.ID) {
-				out.submittedReview = prSubmittedReview{ID: r.ID, SubmittedAt: r.SubmittedAt.UTC(), State: r.State}
-			}
-		}
-		switch r.State {
-		case "APPROVED", "CHANGES_REQUESTED", "DISMISSED":
-			latest[r.User.Login] = r
-		}
+	sr, ar, fc := got.SubmittedReview(), got.ActionableReview(), got.FailingCheck()
+	out := TodoPRStatus{
+		Title: got.Title(), HeadOID: got.HeadOID(), BaseOID: got.BaseOID(),
+		State: got.State(), Draft: got.Draft(), Own: got.Own(),
+		Review: got.Review(), ChangesRequestedAt: got.ChangesRequestedAt(), MergedAt: got.MergedAt(),
+		Checks: got.Checks(), Conflicts: got.Conflicts(),
+		terminalAt: got.TerminalAt(), currentHeadReviewed: got.CurrentHeadReviewed(),
+		submittedReview:  prSubmittedReview{ID: sr.ID(), SubmittedAt: sr.SubmittedAt(), State: sr.State()},
+		actionableReview: prActionableReview{ID: ar.ID(), Author: ar.Author(), State: ar.State(), Body: ar.Body(), URL: ar.URL(), SubmittedAt: ar.SubmittedAt()},
+		failingCheck:     prFailingCheck{ID: fc.ID(), Name: fc.Name(), Conclusion: fc.Conclusion(), URL: fc.URL(), Summary: fc.Summary(), Count: fc.Count(), Digest: fc.Digest()},
 	}
-	for _, r := range latest {
-		if r.State == "APPROVED" {
-			out.Review = "approved"
+	if feedback != nil && fb.PullPath() != "" {
+		res := prFeedback{
+			pullPath: fb.PullPath(), commentsPath: fb.CommentsPath(),
+			author: fb.Author(), viewer: fb.Viewer(), viewerChecked: fb.ViewerChecked(),
 		}
-	}
-	for _, r := range latest {
-		if r.State == "CHANGES_REQUESTED" {
-			out.Review = "changes_requested"
-			// Only the provider can date a review.
-			if strings.TrimSpace(r.User.Login) != "" && r.CommitID == pr.Head.SHA && !r.SubmittedAt.IsZero() &&
-				(out.ChangesRequestedAt == nil || r.SubmittedAt.After(*out.ChangesRequestedAt) ||
-					r.SubmittedAt.Equal(*out.ChangesRequestedAt) && r.ID > out.actionableReview.ID) {
-				at := r.SubmittedAt.UTC()
-				out.ChangesRequestedAt = &at
-				out.actionableReview = prActionableReview{
-					ID:          r.ID,
-					Author:      strings.TrimSpace(r.User.Login),
-					State:       r.State,
-					Body:        strings.TrimSpace(r.Body),
-					URL:         strings.TrimSpace(r.HTMLURL),
-					SubmittedAt: at,
-				}
-			}
+		for _, r := range fb.Reviews() {
+			post := githubPRFeedbackPost{ID: r.ID(), Body: r.Body(), HTMLURL: r.HTMLURL(), AuthorAssociation: r.AuthorAssociation()}
+			post.User.Login, post.User.Type = r.UserLogin(), r.UserType()
+			res.reviews = append(res.reviews, prFeedbackItem{githubPRFeedbackPost: post, at: r.At(), commitID: r.CommitID()})
 		}
-	}
-	if out.Review != "changes_requested" && len(pr.Reviewers)+len(pr.Teams) > 0 {
-		out.Review = "required"
-	}
-	var status struct {
-		State    string `json:"state"`
-		Total    int    `json:"total_count"`
-		Statuses []struct {
-			ID          int64  `json:"id"`
-			Context     string `json:"context"`
-			State       string `json:"state"`
-			Description string `json:"description"`
-			TargetURL   string `json:"target_url"`
-		} `json:"statuses"`
-	}
-	commit := fmt.Sprintf("/repos/%s/commits/%s", repo, pr.Head.SHA)
-	if err := g.get(ctx, commit+"/status", &status); err != nil {
-		return TodoPRStatus{}, err
-	}
-	type failedCheckItem struct {
-		id         int64
-		name       string
-		conclusion string
-		url        string
-		summary    string
-	}
-	var failedItems []failedCheckItem
-	if status.Total > 0 {
-		out.Checks = checkState(status.State)
-		for _, st := range status.Statuses {
-			if checkState(st.State) != "failure" {
-				continue
-			}
-			name := strings.TrimSpace(st.Context)
-			if st.ID == 0 && name == "" {
-				continue
-			}
-			failedItems = append(failedItems, failedCheckItem{
-				id:         st.ID,
-				name:       name,
-				conclusion: strings.ToLower(strings.TrimSpace(st.State)),
-				url:        strings.TrimSpace(st.TargetURL),
-				summary:    strings.TrimSpace(st.Description),
-			})
-		}
-	}
-	type checkRun struct {
-		ID         int64  `json:"id"`
-		Name       string `json:"name"`
-		Status     string `json:"status"`
-		Conclusion string `json:"conclusion"`
-		DetailsURL string `json:"details_url"`
-		HTMLURL    string `json:"html_url"`
-		Output     struct {
-			Title   string `json:"title"`
-			Summary string `json:"summary"`
-		} `json:"output"`
-	}
-	type checkRunsPage struct {
-		Total int        `json:"total_count"`
-		Runs  []checkRun `json:"check_runs"`
-	}
-	const maxCheckRunPages = 10
-	var firstChecks checkRunsPage
-	if err := g.get(ctx, commit+"/check-runs?per_page=100&filter=latest", &firstChecks); err != nil {
-		return TodoPRStatus{}, err
-	}
-	totalChecks := firstChecks.Total
-	allRuns := make([]checkRun, 0, len(firstChecks.Runs))
-	seenRunID := make(map[int64]bool, len(firstChecks.Runs))
-	appendRuns := func(runs []checkRun) {
-		for _, run := range runs {
-			if run.ID > 0 {
-				if seenRunID[run.ID] {
-					continue
-				}
-				seenRunID[run.ID] = true
-			}
-			allRuns = append(allRuns, run)
-		}
-	}
-	appendRuns(firstChecks.Runs)
-	for page := 2; totalChecks > len(allRuns) && len(firstChecks.Runs) > 0 && page <= maxCheckRunPages; page++ {
-		var next checkRunsPage
-		if err := g.get(ctx, fmt.Sprintf("%s/check-runs?per_page=100&filter=latest&page=%d", commit, page), &next); err != nil {
-			return TodoPRStatus{}, err
-		}
-		if next.Total > totalChecks {
-			totalChecks = next.Total
-		}
-		if len(next.Runs) == 0 {
-			break
-		}
-		before := len(allRuns)
-		appendRuns(next.Runs)
-		if len(allRuns) == before {
-			break
-		}
-	}
-	checksTruncated := totalChecks > len(allRuns) || (len(status.Statuses) > 0 && status.Total > len(status.Statuses))
-	if totalChecks > len(allRuns) {
-		out.Checks = joinCheckState(out.Checks, "pending")
-	}
-	for _, run := range allRuns {
-		state := "pending"
-		if run.Status == "completed" {
-			state = checkState(run.Conclusion)
-		}
-		out.Checks = joinCheckState(out.Checks, state)
-		if state == "failure" {
-			name := strings.TrimSpace(run.Name)
-			if run.ID == 0 && name == "" {
-				continue
-			}
-			failedItems = append(failedItems, failedCheckItem{
-				id:         run.ID,
-				name:       name,
-				conclusion: strings.ToLower(strings.TrimSpace(run.Conclusion)),
-				url:        cmp.Or(strings.TrimSpace(run.HTMLURL), strings.TrimSpace(run.DetailsURL)),
-				summary:    cmp.Or(strings.TrimSpace(run.Output.Title), strings.TrimSpace(run.Output.Summary)),
-			})
-		}
-	}
-	if len(failedItems) > 0 {
-		sort.Slice(failedItems, func(i, j int) bool {
-			li, lj := strings.ToLower(failedItems[i].name), strings.ToLower(failedItems[j].name)
-			if li != lj {
-				return li < lj
-			}
-			if failedItems[i].name != failedItems[j].name {
-				return failedItems[i].name < failedItems[j].name
-			}
-			return failedItems[i].id < failedItems[j].id
-		})
-		var names []string
-		var digest []string
-		for _, item := range failedItems {
-			if item.name != "" && !slices.Contains(names, item.name) && len(names) < 3 {
-				names = append(names, item.name)
-			}
-			if key := normalizedFailingCheckIdentity(item.name, item.id); key != "" && !slices.Contains(digest, key) {
-				digest = append(digest, key)
-			}
-		}
-		sort.Strings(digest)
-		digestStr := strings.Join(digest, ",")
-		if checksTruncated {
-			// Never use a truncated API page's membership as an event fingerprint; keep it stable per head SHA.
-			digestStr = "truncated"
-		}
-		out.failingCheck = prFailingCheck{
-			ID:         failedItems[0].id,
-			Name:       strings.Join(names, ", "),
-			Conclusion: failedItems[0].conclusion,
-			URL:        failedItems[0].url,
-			Summary:    failedItems[0].summary,
-			Count:      len(failedItems),
-			Digest:     digestStr,
-		}
-	}
-	if feedback != nil {
-		*feedback = prFeedback{
-			pullPath: path, commentsPath: fmt.Sprintf("/repos/%s/issues/%d/comments", repo, number),
-			author: pr.User.Login, viewer: viewer, viewerChecked: viewerChecked,
-		}
-		for _, r := range reviews {
-			if r.State == "COMMENTED" {
-				feedback.reviews = append(feedback.reviews, prFeedbackItem{githubPRFeedbackPost: r.githubPRFeedbackPost, at: r.SubmittedAt, commitID: r.CommitID})
-			}
-		}
+		*feedback = res
 	}
 	return out, nil
-}
-
-func normalizedFailingCheckIdentity(name string, id int64) string {
-	if norm := strings.ToLower(strings.Join(strings.Fields(name), " ")); norm != "" {
-		return norm
-	}
-	if id > 0 {
-		return "id:" + strconv.FormatInt(id, 10)
-	}
-	return ""
-}
-
-func checkState(state string) string {
-	switch strings.ToLower(state) {
-	case "success", "neutral", "skipped":
-		return "success"
-	case "failure", "error", "cancelled", "timed_out", "action_required", "startup_failure", "stale":
-		return "failure"
-	default:
-		return "pending"
-	}
-}
-
-func joinCheckState(a, b string) string {
-	for _, state := range []string{"failure", "pending", "success"} {
-		if a == state || b == state {
-			return state
-		}
-	}
-	return "none"
 }
 
 // prsPolled bounds how many of a task's earlier PRs the poll reads besides its current one, newest first.
@@ -573,13 +292,24 @@ func (s *Service) sweepPRStatuses(ctx context.Context, now time.Time) {
 	s.todos.mu.RLock()
 	var tasks []Todo
 	for _, t := range s.todos.todos {
-		if t.DoneAt == nil && (t.PRURL != "" || len(t.PRs) > 0 || externalParkPRURL(todoParking(*t)) != "") && !isAskTodo(t.ID) {
+		if isAskTodo(t.ID) {
+			continue
+		}
+		if t.DoneAt == nil && (t.PRURL != "" || len(t.PRs) > 0 || externalParkPRURL(todoParking(*t)) != "") ||
+			t.DoneAt != nil && prsStillFollowed(*t, now) && (t.PRURL != "" || len(t.PRs) > 0) {
 			tasks = append(tasks, copyTodoLocked(t))
 		}
 	}
 	s.todos.mu.RUnlock()
 	for _, t := range tasks {
-		if t.DoneAt != nil || t.Cancelled() {
+		if t.Cancelled() {
+			continue
+		}
+		if t.DoneAt != nil {
+			s.finalPRLook(ctx, f, github, t, now)
+			if ctx.Err() != nil {
+				return
+			}
 			continue
 		}
 		excluded, err := s.stagePRExclusions(ctx, t.ID)
@@ -674,6 +404,149 @@ func (s *Service) sweepPRStatuses(ctx context.Context, now time.Time) {
 	}
 }
 
+// mergedPRsSince counts unique merged PRs across open and closed to-dos whose merged_at lies in (since, now].
+func (s *Service) mergedPRsSince(since, now time.Time) int {
+	var records []prfacts.MergedRecord
+	s.todos.mu.RLock()
+	for _, t := range s.todos.todos {
+		if t == nil {
+			continue
+		}
+		if t.PRStatus != nil {
+			records = append(records, prfacts.NewMergedRecord(t.PRStatus.URL, t.PRStatus.State, t.PRStatus.MergedAt))
+		}
+		for _, p := range t.OtherPRs {
+			records = append(records, prfacts.NewMergedRecord(p.URL, p.State, p.MergedAt))
+		}
+	}
+	s.todos.mu.RUnlock()
+	return prfacts.CountMergedSince(records, since, now, triageNormalizePRURL)
+}
+
+const prFinalLookWindow = prfacts.FinalLookWindow
+
+func prsStillFollowed(t Todo, now time.Time) bool {
+	return prfacts.StillFollowed(t.DoneAt, t.Cancelled(), now)
+}
+
+// finalPRLook reads closed task t's own non-terminal PRs once more for saved facts alone (no review feedback, park, or claim).
+func (s *Service) finalPRLook(ctx context.Context, f prStatusForge, github bool, t Todo, now time.Time) {
+	excluded, err := s.stagePRExclusions(ctx, t.ID)
+	if err != nil {
+		s.logf("task %s: read repository links for PR status: %v", t.ID, err)
+		return
+	}
+	skip := make(map[string]bool, len(excluded)+1+len(t.PRs))
+	for k, v := range excluded {
+		skip[k] = v
+	}
+	for _, u := range append([]string{t.PRURL}, t.PRs...) {
+		if old := prFacts(t, u); old != nil && (old.State == "merged" || old.State == "closed" || !old.CheckedAt.Before(*t.DoneAt)) {
+			skip[normalizePRKey(u)] = true
+		}
+	}
+	prCtx := s.withTaskRepoMachine(ctx, t.ID)
+	for _, url := range polledPRsExcept(t, skip) {
+		if url != t.PRURL && !slices.Contains(t.PRs, url) {
+			continue
+		}
+		m := ciPRURL.FindStringSubmatch(url)
+		if m != nil && !github {
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		var other codeHost
+		if m == nil {
+			if !otherReviewCandidate(url) {
+				continue
+			}
+			if other, _ = s.codeHostFor(prCtx, url); other == nil {
+				continue
+			}
+		}
+		key := t.ID + "|closed|" + url
+		p := &s.deploy
+		p.mu.Lock()
+		if last := p.seen[key]; last.statusPR == url && now.Sub(last.statusAt) < deployRecheck {
+			p.mu.Unlock()
+			continue
+		}
+		if p.seen == nil || len(p.seen) > 2000 {
+			p.seen = map[string]prSeen{}
+		}
+		p.seen[key] = prSeen{statusPR: url, statusAt: now}
+		p.mu.Unlock()
+		var status TodoPRStatus
+		if other != nil {
+			status, err = otherPRStatus(prCtx, other, url)
+		} else {
+			number, _ := strconv.Atoi(m[2])
+			status, err = f.PRStatus(ctx, m[1], number)
+		}
+		if err != nil {
+			s.logf("task %s: PR status after close: %v", t.ID, err)
+			continue
+		}
+		status.URL, status.CheckedAt = url, now.UTC()
+		if err := s.applyPRStatus(ctx, t, status); err != nil {
+			s.logf("task %s: keep PR status after close: %v", t.ID, err)
+		}
+	}
+}
+
+// keepClosedTodoPRFacts persists only observed PR facts for closed task t without claims, signals, or state changes.
+func (s *Service) keepClosedTodoPRFacts(ctx context.Context, t Todo, status TodoPRStatus) error {
+	if excluded, err := s.stagePRExclusions(ctx, t.ID); err != nil || excluded[normalizePRKey(status.URL)] {
+		return nil
+	}
+	b := &s.reports
+	b.stageWriting.Lock()
+	defer b.stageWriting.Unlock()
+	b.mu.Lock()
+	if !s.loadStagesLocked(ctx) {
+		b.mu.Unlock()
+		return fmt.Errorf("stages could not be read")
+	}
+	cur := b.stages[t.ID]
+	var previous *TodoPRStatus
+	switch {
+	case cur.PR == status.URL:
+		previous = cur.PRStatus
+	case slices.Contains(cur.PRs, status.URL):
+		if f, ok := cur.EarlierPRStatus[status.URL]; ok {
+			previous = &f
+		}
+	default:
+		b.mu.Unlock()
+		return nil
+	}
+	if previous != nil && (status.CheckedAt.Before(previous.CheckedAt) || previous.State == "merged" && status.State != "merged") {
+		b.mu.Unlock()
+		return nil
+	}
+	status = status.datedMerge(previous)
+	if cur.PR == status.URL {
+		cur.PRStatus = &status
+	} else {
+		facts := make(map[string]TodoPRStatus, len(cur.EarlierPRStatus)+1)
+		for u, f := range cur.EarlierPRStatus {
+			facts[u] = f
+		}
+		facts[status.URL] = status
+		cur.EarlierPRStatus = facts
+	}
+	if err := s.keepTodoStageLocked(ctx, t.ID, cur); err != nil {
+		b.mu.Unlock()
+		return err
+	}
+	b.mu.Unlock()
+	s.publishRuntimeStage(t.ID, cur)
+	s.todosChanged(ctx)
+	return nil
+}
+
 // stagePRExclusions lets saved link roles and removal receipts override old stage records when applying or routing PR facts.
 func (s *Service) stagePRExclusions(ctx context.Context, todoID string) (map[string]bool, error) {
 	bound, err := s.todoRepositoryBindings(ctx, todoID)
@@ -723,10 +596,14 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 	}
 	current, ok := s.todoNow(t.ID)
 	if !ok || current.DoneAt != nil {
+		var err error
+		if ok {
+			err = s.keepClosedTodoPRFacts(ctx, current, status)
+		}
 		if terminalState {
 			reconcileTerminalBlockers()
 		}
-		return nil
+		return err
 	}
 	bound, roleErr := s.todoRepositoryBindings(ctx, current.ID)
 	excluded := nonDeliveryPRKeys(bound)
@@ -790,6 +667,7 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 		}
 		return s.completePRStatusClaim(ctx, claim.key()) // preserve the observation's original transition evidence
 	}
+	status = status.datedMerge(previous)
 	if previous != nil {
 		cp := *previous
 		claim.Previous = &cp
