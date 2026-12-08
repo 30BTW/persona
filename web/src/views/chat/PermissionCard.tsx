@@ -311,6 +311,8 @@ function ApprovalDetails({ ix, complex }: { ix: Interaction; complex: boolean })
   const explanation = useApprovalExplanation(ix, complex);
   const gated = ix.gated_command;
   const command = approvalCommand(ix);
+  // Array-form commands keep their argument boundaries.
+  const commandText = Array.isArray(command) ? JSON.stringify(command) : command;
   const input = ix.tool_input ?? {};
   const commandKey = typeof command === "string" ? (input.command === command ? "command" : "cmd") : undefined;
   const parameters = commandKey ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== commandKey)) : input;
@@ -324,16 +326,26 @@ function ApprovalDetails({ ix, complex }: { ix: Interaction; complex: boolean })
   const outward = ix.outward_write === true;
   const trusted = ix.summary && !context && ix.summary !== command && (!gated || !gated.script && gated.risk !== "unknown") ? ix.summary : undefined;
   const title = detailsTitle(ix);
+  const explanationLabel = explanation && t("approval-action.ai_label");
   return (
     <>
       {/* the hub's sentence, a few lines of it: its whole text is in Details, with the rest */}
       {context && <CardText id={`${ix.id}:context`} title={title} text={context} look={look} outward={outward} details={false} data-approval-context="" />}
+      {explanation && (
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <p className="text-submeta font-medium text-ink-2">{explanationLabel}</p>
+          <CardText id={`${ix.id}:explanation`} title={title} text={explanation} lines={2} details={false} data-approval-explanation-preview="" />
+        </div>
+      )}
+      {commandText && (
+        <CardText id={`${ix.id}:command`} title={title} text={commandText} look="code" lines={4} details={false} data-approval-command-preview="" />
+      )}
       <div className="flex flex-wrap items-center gap-x-2 text-label">
         {gated && <span data-gated-risk={gated.risk} className="text-ink-2">{gatedCommandRiskLabel(gated.risk)}</span>}
         <CardDetails id={`${ix.id}:details`} title={title} testId="approval-details-toggle">
           <div aria-live="polite" data-approval-details>
             {explanation && <div className="text-label text-ink-2" data-approval-explanation>
-              <p className="font-medium">{t("approval-action.ai_label")}</p>
+              <p className="font-medium">{explanationLabel}</p>
               <p className="break-words">{explanation}</p>
             </div>}
           </div>
@@ -342,8 +354,8 @@ function ApprovalDetails({ ix, complex }: { ix: Interaction; complex: boolean })
           {gated?.references?.length && (gated.script || !command) ? (
             <p className="break-words text-label text-ink-3">{gated.references.join(" · ")}</p>
           ) : null}
-          {/* what is approved, every character as it will run (a trailing line break too) */}
-          {typeof command === "string" && <pre className={COMMAND_WELL} data-gated-command={gated ? "" : undefined} data-approval-command>{command}</pre>}
+          {/* the complete command, including any trailing line breaks in shell text */}
+          {commandText !== undefined && <pre className={COMMAND_WELL} data-gated-command={gated ? "" : undefined} data-approval-command>{commandText}</pre>}
           {diffs && diffs.length > 0 && <div className="flex flex-col gap-2"><DiffBlocks diffs={diffs} wrap /></div>}
           {reason && <p className="whitespace-pre-wrap text-label text-ink-2">{reason}</p>}
           {trusted && <p className="whitespace-pre-wrap text-label text-ink-2" data-gated-trusted-summary={gated ? "" : undefined}>{trusted}</p>}

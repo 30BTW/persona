@@ -69,7 +69,7 @@ describe("gated command permission card", () => {
       gated_command: { risk, references: [command], line_count: 1 },
     }} />));
     expect(host.querySelector("[data-gated-risk]")?.textContent).toBe(t(label));
-    expect(host.textContent).not.toContain(command);
+    expect(host.querySelector("[data-approval-command-preview]")?.textContent).toBe(command);
     expect(host.textContent).not.toContain(claim);
     act(() => details().click());
     expect(shown("[data-gated-command]")?.textContent).toBe(command);
@@ -87,7 +87,9 @@ describe("gated command permission card", () => {
       },
     }} />));
     expect(host.querySelector("[data-gated-risk]")?.textContent).toBe(t("lib-inbox.gated_unknown"));
-    expect(host.textContent).not.toContain("set -e");
+    const preview = host.querySelector("[data-approval-command-preview]");
+    expect(preview?.textContent).toBe(script);
+    expect(preview?.classList.contains("line-clamp-4")).toBe(true);
     expect(host.textContent).not.toContain(claim);
 
     const toggle = details();
@@ -150,16 +152,19 @@ describe("gated command permission card", () => {
     expect(host.textContent).not.toContain(claim);
   });
 
-  it("preserves exact trailing newlines for short and multi-line commands", () => {
+  it("keeps Details for a complete short command and preserves exact trailing newlines", () => {
     const oneLineWithNewline = "lark-cli auth status\n";
     act(() => root.render(<PermissionBody ix={{
       ...base,
       tool_input: { command: oneLineWithNewline },
       gated_command: { risk: "read", references: ["lark-cli auth status"], line_count: 1 },
     }} />));
+    expect(host.querySelector("[data-approval-command-preview]")?.textContent).toBe(oneLineWithNewline.trimEnd());
     expect(shown("[data-gated-command]")).toBeNull();
     act(() => details().click());
     expect(shown("[data-gated-command]")?.textContent).toBe(oneLineWithNewline);
+    expect(details().textContent).toBe(t("ui-disclosure.hide"));
+    expect(shown("[data-approval-parameters]")).toBeNull();
 
     const twoLinesWithNewline = "lark-cli docs +update --doc d1\necho done\n";
     act(() => root.render(<PermissionBody ix={{
@@ -168,5 +173,22 @@ describe("gated command permission card", () => {
       gated_command: { risk: "write", references: ["lark-cli docs +update"], line_count: 2 },
     }} />));
     expect(shown("[data-gated-command]")?.textContent).toBe(twoLinesWithNewline);
+  });
+
+  it("preserves argument boundaries for commands supplied as an array", () => {
+    const cmd = ["git", "log", "--grep", "release notes"];
+    act(() => root.render(<PermissionBody ix={{
+      ...base,
+      tool_input: { cmd, timeout: 60 },
+    }} />));
+    expect(host.querySelector("[data-approval-command-preview]")?.textContent).toBe(JSON.stringify(cmd));
+    expect(shown("[data-approval-parameters]")).toBeNull();
+    act(() => details().click());
+    expect(shown("[data-approval-command]")?.textContent).toBe(JSON.stringify(cmd));
+    const parameters = shown("[data-approval-parameters]")!;
+    const original = parameters.querySelector<HTMLButtonElement>("[data-testid=approval-parameters-original] button")!;
+    expect(parameters.textContent).not.toContain("timeout");
+    act(() => original.click());
+    expect(parameters.textContent).toContain(JSON.stringify({ cmd, timeout: 60 }, null, 2));
   });
 });
