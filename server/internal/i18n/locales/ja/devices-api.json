@@ -6,5 +6,6 @@
   "not_herdr": "このコンピューターでは herdr エンジンが有効になっていません",
   "orca_chat_starts_read_only": "このデバイスでは、このコンピューターで新しい Agent を開始する方法を変更できません",
   "persona_session_filter_read_only": "このデバイスでは、このハブのセッション表示設定を変更できません。",
+  "machine_persona_session_filter_read_only": "このデバイスでは、このコンピューターのセッション表示設定を変更できません。",
   "codex_dirs_read_only": "このデバイスでは、このコンピューターの Codex ホームフォルダーを表示・変更できません"
 }

@@ -122,6 +122,7 @@
   "manager_version_lag_hint": "该助手仍在运行低于本机 node 的旧版本，请重启其管理服务以应用更新。",
   "configuration": "配置",
   "persona_sessions_only": "仅显示 Persona 会话",
+  "persona_sessions_machine_hint": "仅对这台电脑生效。打开后，这台电脑的 Agents 和历史只显示 Persona 启动或派生的会话，在桌面应用或终端里自己开的会被隐藏。",
   "persona_sessions_hint": "适用于此 Hub 上的所有机器。在 Agents 和历史记录中，仅显示 Persona 启动或派生的会话。",
   "persona_sessions_defaults": "首次更改后，此开关会覆盖各机器的配置文件默认值。",
   "persona_sessions_load_failed": "无法读取会话显示设置：{error}",

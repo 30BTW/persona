@@ -122,6 +122,7 @@
   "manager_version_lag_hint": "このアシスタントはこのコンピューターの node より古いバージョンで動作しています。適用するにはアシスタントサービスを再起動してください。",
   "configuration": "設定",
   "persona_sessions_only": "Persona のセッションのみ表示",
+  "persona_sessions_machine_hint": "このコンピューターにのみ適用されます。オンにすると、このコンピューターの Agents と履歴には Persona が開始または分岐したセッションだけが表示され、デスクトップアプリやターミナルで自分で開いたセッションは非表示になります。",
   "persona_sessions_hint": "このハブのすべてのコンピューターで、Persona が開始または分岐したセッションだけを Agents と履歴に表示します。",
   "persona_sessions_defaults": "初めて変更すると、各コンピューターの設定ファイルの既定値より優先されます。",
   "persona_sessions_load_failed": "セッションの表示設定を取得できませんでした：{error}",

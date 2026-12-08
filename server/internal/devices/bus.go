@@ -364,7 +364,7 @@ func (d *Devices) Handler(next http.Handler) http.Handler {
 	d.usageWindowRoutes(mux)
 	d.adminUsageRoutes(mux)
 	d.shareRoutes(mux)
-	d.personaSessionFilterRoutes(mux)
+	d.personaSessionFilterRoutes(mux, route)
 	route("PUT /api/v1/machines/{mid}/claude-dirs/blocked", d.putClaudeDirsBlocked)
 	route("PUT /api/v1/machines/{mid}/codex-dirs/blocked", d.putCodexDirsBlocked)
 	mux.Handle("/", next)

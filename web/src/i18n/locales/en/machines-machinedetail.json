@@ -123,6 +123,7 @@
   "manager_version_lag_hint": "This assistant is still running an older version than this computer's node. Restart its manager service to apply.",
   "configuration": "Configuration",
   "persona_sessions_only": "Only show Persona sessions",
+  "persona_sessions_machine_hint": "Only applies to this computer. When on, Agents and History on this computer show only sessions started or branched by Persona; sessions you opened yourself in a desktop app or terminal are hidden.",
   "persona_sessions_hint": "For all computers on this hub, show only sessions started or branched by Persona in Agents and History.",
   "persona_sessions_defaults": "The first change overrides individual computers’ configuration defaults.",
   "persona_sessions_load_failed": "Couldn’t load session visibility: {error}",

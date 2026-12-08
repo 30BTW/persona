@@ -128,8 +128,8 @@ func (h *Hub) adminUsageRoutesRelayed(mux *http.ServeMux) {
 // deviceRoutesRelayed relays the apps' requests on the routes that are the manager's (devicewire.Routes: its own
 // settings of each machine and what only it can do) to it, as the assistant's (forwardHTTP); while it is not
 // connected they are answered 503 assistant_offline. A route of a machine ({mid}) goes to the machine's manager; one
-// of the manager's computers as a whole (the Persona-only session filter) to the manager the request names, else the
-// default.
+// of the manager's computers as a whole (the legacy Persona-only session filter default) to the manager the request
+// names, else the default.
 func (h *Hub) deviceRoutesRelayed(api *http.ServeMux) {
 	for _, pattern := range devicewire.Routes {
 		fullOnly := pattern == linkSwitchRoute // not an app's pairing code standing in for one (link_switch.go)

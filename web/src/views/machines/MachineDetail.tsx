@@ -546,7 +546,7 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
       {management && <>
         <section>
           <Heading title={t("machines-machinedetail.configuration")} />
-          <PersonaSessionFilter />
+          <PersonaSessionFilter key={m.id} machineID={m.id} manager={m.manager} />
           <EngineSection key={m.id} machine={m} heading={<h3 className="mb-2 flex items-center gap-2 text-sm font-medium text-ink"><Icon name="gear" size={14} />{t("machines-machinedetail.engine")}</h3>} />
           <div className="my-3 flex flex-wrap items-center gap-2">
             {canRename && (renaming ? <RenameMachine m={m} onDone={() => setRenaming(false)} /> :

@@ -4115,7 +4115,7 @@ Server → client:
 | `personas` | No payload; the avatar list changed (a tiered avatar changed tier, an extension with avatars was installed / uninstalled / disabled); clients re-fetch `GET /api/v1/personas` and switch once the new package has fully downloaded (`docs/apple/persona.md` ("Tiered avatars")) |
 | `mutes` | No payload; the muted spaces/sessions changed (`PUT /api/v1/mutes` or space rename); clients re-read `GET /api/v1/mutes` |
 | `pins` | No payload; the pinned spaces/sessions changed (`PUT /api/v1/pins` or space rename); clients re-read `GET /api/v1/pins` |
-| `persona_session_filter` | No payload; the Persona-only session filter changed (`PUT /api/v1/machines/persona-session-filter`, a devices manager's, which sends it); `manager` identifies a non-default manager. Clients re-read `GET /api/v1/machines/persona-session-filter` |
+| `persona_session_filter` | `machine_id` (optional): the Persona-only session filter changed (sent by the devices manager). When `machine_id` is present (`PUT /api/v1/machines/{mid}/persona-session-filter`), only that computer changed and clients re-read `GET /api/v1/machines/{mid}/persona-session-filter`. When `machine_id` is omitted (legacy `PUT /api/v1/machines/persona-session-filter`), the manager-wide inherited default changed; `manager` identifies a non-default manager |
 | `error` | `machine_id`, `session_id`, `error`; e.g. a subscription replay failed, and the client checks the session against it |
 | `pong` | `id` (a string, echoing the client's application-level ping) |
 

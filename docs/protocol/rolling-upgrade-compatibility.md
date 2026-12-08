@@ -109,14 +109,23 @@ the current value. An older node continues to list all discovered sessions until
 Session state carries optional `external_resume` and `launch_transcript` provenance. When the filter is enabled,
 `state.load` also returns `older_persona_starts`, a list of session and transcript IDs outside the full session-state
 window. Enabling the option on a connected node includes that list in the partial `node.configure` update.
-`GET` and `PUT /api/v1/machines/persona-session-filter` return `{on, configured}`. They are a devices manager's
-routes (`devicewire.Routes`): the hub relays them to the manager the request names, else the default one, and
-answers 503 `assistant_offline` while it is away. `PUT` accepts `{on}` from a full-credential device and saves one
-override, in that manager's settings, for all of its computers; the manager then tells the apps
-`persona_session_filter`. Until the switch is first changed, the machines' file defaults hold. A client hides the
-control when the route is absent. Hubs built between #18350 and #18480 answered these routes themselves and sent
-the choice to the managers as `persona_session_filter_mode` in the hello and `devices.config`; no released hub did,
-and a current manager ignores that field.
+`GET` and `PUT /api/v1/machines/{mid}/persona-session-filter` return `{on, source}` (`"machine"` when set on that
+computer, `"default"` when inherited). They are a devices manager's routes (`devicewire.Routes`): the hub relays them
+by `{mid}` to that computer's manager (404 when the computer does not exist, 503 `assistant_offline` while its manager
+is away). `PUT` accepts `{on}` from a full-credential device, saves that computer's choice in manager settings
+(`agents.persona_started_sessions_only/<machine id>`), applies `node.configure` immediately to that computer's node
+alone, and broadcasts `persona_session_filter` carrying `machine_id`. Precedence for each computer is its own setting,
+then the legacy manager-wide default (`agents.persona_started_sessions_only`), then its config file default
+(`machines[].persona_started_sessions_only`), so existing computers keep their prior behavior on upgrade until
+changed. No node binary change is required because `node.configure` is already per node.
+Legacy `GET` and `PUT /api/v1/machines/persona-session-filter` (`{on, configured}`) remain available for older
+clients: they are relayed to the manager the request names (else the default one) and read or update the inherited
+default for computers without a per-computer setting, pushing updates only to those computers and broadcasting
+`persona_session_filter` without `machine_id`. Newer web clients fall back to the legacy route when the per-computer
+route answers 404 or 405 (keeping the hub-wide explanation), and hide the control when both routes are absent. Hubs
+built between #18350 and #18480 answered the legacy routes themselves and sent the choice to the managers as
+`persona_session_filter_mode` in the hello and `devices.config`; no released hub did, and a current manager ignores
+that field.
 
 ### Agent tab naming (#15387)
 

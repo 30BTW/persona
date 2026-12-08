@@ -103,10 +103,12 @@ export const test = base.extend<{ openApp: OpenAppFn }>({
     page.on("pageerror", (err) => pageErrors.push(String(err)));
     page.on("console", (msg) => {
       if (msg.type() !== "error") return;
-      // Negative API tests may expect one mocked 502. Keep all other console failures actionable.
+      // Negative / compatibility API tests may expect a mocked 404 or 502. Keep all other console failures actionable.
       const expected502 = msg.text() === "Failed to load resource: the server responded with a status of 502 (Bad Gateway)"
         && testInfo.annotations.some((a) => a.type === "expected-http-502" && a.description === msg.location().url);
-      if (!expected502) consoleErrors.push(msg.text());
+      const expected404 = msg.text() === "Failed to load resource: the server responded with a status of 404 (Not Found)"
+        && testInfo.annotations.some((a) => a.type === "expected-http-404" && a.description === msg.location().url);
+      if (!expected502 && !expected404) consoleErrors.push(msg.text());
     });
 
     const openApp: OpenAppFn = async (options = {}) => {

@@ -321,12 +321,13 @@ The sections that are a manager's (whose assistant it is, `ai`, `agents`, `inbox
   omitted means the old behavior, listing sessions if botmux is installed (`docs/integrations/engines.md` ("botmux")). The node must also be this version; manual hub.json edits require a hub restart and take effect on reconnect.
   It is now only a default: "Also Show botmux Sessions" in machine details (the web in the page header, iOS under "Engine") is stored per machine in settings (`botmux/<machine id>`) and wins once set (#2575).
 - `machines[].persona_started_sessions_only` sets a computer's file default until you use **Only show Persona
-  sessions** under **Machines → [computer] → Management** on the web. It defaults to off. The first switch change
-  saves one choice for every computer of the manager that keeps it (on a hub with one manager, every computer) and
-  overrides the file defaults. Turning it on limits Agents and
-  node-backed History to sessions Persona can identify as its own starts and branches. Resuming an external session
-  keeps its original attribution. The switch applies to connected, updated nodes and to other nodes on reconnect
-  once they support the setting. Turn it off from any computer's page to show discovered sessions again.
+  sessions** under **Machines → [computer] → Management** on the web. It defaults to off. Each computer keeps its own
+  choice in its manager's settings (`agents.persona_started_sessions_only/<machine id>`), overriding the legacy
+  manager-wide default (`agents.persona_started_sessions_only`, if ever set) and this file default. Turning it on
+  affects only that computer and limits its Agents and node-backed History to sessions Persona can identify as its own
+  starts and branches; sessions opened directly in a desktop app or terminal are hidden, and resuming an external
+  session keeps its original attribution. The switch applies immediately to a connected, updated node and on reconnect
+  once it supports the setting. Turn it off on that computer's page to show discovered sessions again.
 - `machines[].herdr_autostart` (optional): false means this computer's node does not start herdr's server itself when herdr is not running; omitted means on
   (`docs/integrations/engines.md` ("When herdr is not running")). **Only a default**: once the user chooses per machine under **Settings › Machines › Engine**, that choice wins
   (stored in the hub's settings, `herdr_autostart/<machine id>`); later edits here do not affect machines already configured.
