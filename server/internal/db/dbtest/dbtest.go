@@ -65,7 +65,7 @@ func Main(m *testing.M) int {
 	if base == "" || ownedBy(base) {
 		// A test binary a test started again (a fake node, a plugin) runs on its parent's database, which the parent
 		// drops: its child is often killed before it could.
-		return m.Run()
+		return bin.run(m.Run)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	own, done, err := Own(ctx, base)
@@ -76,10 +76,9 @@ func Main(m *testing.M) int {
 	}
 	defer done()
 	_ = identity.Setenv(Env, own)
-	code := m.Run()
-	if recycled, refused := bin.counts(); testing.Verbose() && recycled+refused > 0 {
-		fmt.Printf("dbtest: %d test databases recycled, %d refused\n", recycled, refused)
-	}
+	// The returns of test databases still under way end before done drops the run's databases (recycle.go).
+	code := bin.run(m.Run)
+	bin.summary()
 	return code
 }
 

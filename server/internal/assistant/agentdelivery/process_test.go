@@ -56,7 +56,7 @@ func processDatabase(t *testing.T) string {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		if err := dbtest.Return(ctx, base, dsn); err != nil {
+		if err := dbtest.Return(dbtest.ForTest(ctx, t.Name()), base, dsn); err != nil {
 			t.Logf("return test database: %v", err)
 		}
 	})
