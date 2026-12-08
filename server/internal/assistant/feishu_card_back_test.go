@@ -45,17 +45,6 @@ func feishuCardsOn(ft *fleetTest) func() (posts int, updates []string) {
 	}
 }
 
-// endFleetQueue ends s's fleet queue (inOrder) when a synctest bubble's test ends, once the rest has settled: it lives
-// as long as the Service, and a bubble's goroutines must all end with its test.
-func endFleetQueue(t *testing.T, s *Service) {
-	t.Cleanup(func() {
-		synctest.Wait()
-		q := &s.fleet.q
-		q.once.Do(func() { q.ch = make(chan func()) }) // never started: none may start now
-		close(q.ch)
-	})
-}
-
 // waitFeishu waits up to d for ok to hold on what the bot posted and updated.
 func waitFeishu(seen func() (int, []string), d time.Duration, ok func(int, []string) bool) (int, []string) {
 	deadline := time.Now().Add(d)

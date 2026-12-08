@@ -73,8 +73,7 @@ func TestChatBridgeNormalFinishIsNotPushed(t *testing.T) {
 		{"claude on the bridge's herdr backend", "claude", bridgeHerdrSession},
 		{"agy on the bridge's herdr backend", "agy", bridgeHerdrSession},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e := newSupervisedEnv(t, true)
+		runSupervisedBubble(t, tc.name, true, func(t *testing.T, e *supervisedEnv) {
 			for _, last := range []string{"改好了", "又改了一处"} {
 				sess := tc.pane(t)
 				sess.Agent, sess.LastText = tc.agent, last
@@ -138,8 +137,7 @@ func TestChatBridgeFailedFinishAndTerminalStillPushed(t *testing.T) {
 			s.PaneID = "@work:w1:p2"
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e := newSupervisedEnv(t, true)
+		runSupervisedBubble(t, tc.name, true, func(t *testing.T, e *supervisedEnv) {
 			fastDone(e.fleetTest)
 			sess := bridgeSession(t)
 			tc.edit(&sess)

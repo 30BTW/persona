@@ -9,13 +9,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -27,7 +27,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -960,6 +959,33 @@ func (ft *fleetTest) pushesOf(kind string, n int, wait time.Duration) []Notifica
 		}
 		time.Sleep(10 * time.Millisecond) // sleep-ok: poll interval of a deadline loop; moved unchanged from fleet_harness_test.go (#22546)
 	}
+}
+
+// endFleetQueue ends s's fleet queue (inOrder) when a synctest bubble's test ends, once the rest has settled: it lives
+// as long as the Service, and a bubble's goroutines must all end with its test.
+func endFleetQueue(t *testing.T, s *Service) {
+	t.Cleanup(func() {
+		synctest.Wait()
+		q := &s.fleet.q
+		q.once.Do(func() { q.ch = make(chan func()) }) // never started: none may start now
+		close(q.ch)
+	})
+}
+
+// fleetBubble runs fn on a newFleetTestNoStore in a synctest bubble, where the finished push's delay and the windows
+// pushesOf waits pass on the bubble's clock: a window that is to see no push ends only once nothing in the bubble can
+// run before its end, so a push decided or sent late still lands in it.
+func fleetBubble(t *testing.T, fn func(t *testing.T, ft *fleetTest)) {
+	synctest.Test(t, func(t *testing.T) {
+		ft := newFleetTestNoStore(t)
+		endFleetQueue(t, ft.s)
+		fn(t, ft)
+	})
+}
+
+// runFleetBubble is fleetBubble as t's subtest name.
+func runFleetBubble(t *testing.T, name string, fn func(t *testing.T, ft *fleetTest)) {
+	t.Run(name, func(t *testing.T) { fleetBubble(t, fn) })
 }
 
 // ids are the pending interactions' ids, sorted.
@@ -3109,6 +3135,18 @@ func (d *aliasDevs) Summary(id string) (devices.Summary, bool) {
 	return summaryIn(d.List(), d.Canonical(id))
 }
 
+// runSupervisedBubble is runFleetBubble on newSupervisedEnv(t, background). finishNow's wait for a push or card the
+// decision started passes on the bubble's clock, and ends only once every such push and card has landed.
+func runSupervisedBubble(t *testing.T, name string, background bool, fn func(t *testing.T, e *supervisedEnv)) {
+	t.Run(name, func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e := newSupervisedEnv(t, background)
+			endFleetQueue(t, e.s)
+			fn(t, e)
+		})
+	})
+}
+
 // finishOnce drives one finished turn of sess (supAgent on mac) and decides it at once.
 func (e *supervisedEnv) finishOnce(sess proto.Session) {
 	e.t.Helper()
@@ -3296,9 +3334,12 @@ next:
 }
 
 // fastDone shortens the finished push's delay for a test.
-func fastDone(ft *fleetTest) {
+func fastDone(ft *fleetTest) { doneDelay(ft, 50) }
+
+// doneDelay sets the finished push's delay to ms, with a minute for a long turn.
+func doneDelay(ft *fleetTest, ms int64) {
 	ft.f.mu.Lock()
-	ft.f.hello.Notify = assistantwire.NotifyTimings{DoneDelayMS: 50, LongTurnMS: 60_000}
+	ft.f.hello.Notify = assistantwire.NotifyTimings{DoneDelayMS: ms, LongTurnMS: 60_000}
 	ft.f.mu.Unlock()
 }
 
@@ -3720,18 +3761,11 @@ func (s *logicalRouteMemStore) routePending(id string) (bool, bool) {
 	return rec.pending, true
 }
 
+// openObservedTestDB opens a copy of the migrated template (newMigratedDatabase) with opts, strict about re-entrant
+// use, and an observer connection to it.
 func openObservedTestDB(t *testing.T, opts ...db.OpenOption) (*db.DB, *pgx.Conn, string) {
 	t.Helper()
-	base := os.Getenv("PERSONA_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("PERSONA_TEST_DATABASE_URL not set")
-	}
-	ctx := t.Context()
-	url, cleanup, err := dbtest.Own(ctx, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(cleanup)
+	ctx, url := t.Context(), newMigratedDatabase(t, db.ManagerSet)
 	allOpts := append([]db.OpenOption{db.WithStrictReentrant(), db.WithLogf(t.Logf)}, opts...)
 	database, err := db.Open(ctx, url, db.ManagerSet, allOpts...)
 	if err != nil {
