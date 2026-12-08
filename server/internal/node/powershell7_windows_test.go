@@ -69,7 +69,8 @@ func init() {
 			os.Exit(23)
 		}
 		if len(args) > 0 && args[0] == "sleep" {
-			time.Sleep(time.Minute)
+			// Runs until its stdin closes: the test holds that pipe open, so only the cancellation ends it.
+			_, _ = io.Copy(io.Discard, os.Stdin)
 			os.Exit(0)
 		}
 		input, _ := io.ReadAll(os.Stdin)
@@ -288,12 +289,19 @@ func TestPowerShell7ProcessExitAndMissingCommand(t *testing.T) {
 func TestPowerShell7CancellationOwnsItsProcessTree(t *testing.T) {
 	ps := powerShell7ForTest(t)
 	command := powerShell7HelperCommand(t)
+	// The helper runs until its stdin closes; the test keeps the write end open until it ends.
+	stdin, hold, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hold.Close(); _ = stdin.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	cmd := shellCLICommand(ctx, ps, command, []string{"sleep"})
+	cmd.Stdin = stdin
 	killGroupOnCancel(cmd)
 	start := time.Now()
-	err := cmd.Run()
+	err = cmd.Run()
 	if err == nil || ctx.Err() == nil || time.Since(start) > 8*time.Second {
 		t.Fatalf("cancel: %v, context=%v, elapsed=%v", err, ctx.Err(), time.Since(start))
 	}
