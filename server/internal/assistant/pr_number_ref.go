@@ -319,6 +319,38 @@ func (s *Service) numberedPRPreferred(ctx context.Context, t Todo, machine, sess
 	return "https://github.com/" + repo + "/pull/" + n, nil
 }
 
+// attributedTaskTurn reads an active linked agent's latest turn and returns its
+// last-turn items only when that turn belongs to task t. It is the single task
+// attribution filter shared by reportedTaskPR and the acceptance-gap guard:
+// reject replies older than the link, peer/side/injected sources, and a user ask
+// that is not this task's prompt. An exchange with no user ask stays attributable
+// (the supervised agent's own final report). clipped reports a paged preview whose
+// full item must be re-fetched with taskAnswer; attribution still holds for it,
+// unlike a pre-link reply. Callers that cannot re-fetch stay conservative on clipped.
+func (s *Service) attributedTaskTurn(ctx context.Context, t Todo, a TodoAgent) (items []proto.Item, replyAt time.Time, clipped bool, ok bool) {
+	items, readOK := s.lastTurnItems(ctx, a.MachineID, a.SessionID)
+	if !readOK {
+		return nil, time.Time{}, false, false
+	}
+	_, items = splitLastTurn(items)
+	for j := len(items) - 1; j >= 0; j-- {
+		if it := items[j]; it.Role == "assistant" && it.Kind == proto.KindText && strings.TrimSpace(it.Text) != "" {
+			replyAt = it.TS
+			clipped = it.FullSize > 0
+			if !it.TS.IsZero() && it.TS.Before(a.LinkedAt) {
+				return items, replyAt, clipped, false
+			}
+			break
+		}
+	}
+	from, source := taskTurnSource(t, items)
+	ask, _ := turnExchange(items)
+	if source != "" || from == "" && ask != "" && !sameRequest(ask, t.Notes) {
+		return items, replyAt, clipped, false
+	}
+	return items, replyAt, clipped, true
+}
+
 // reportedTaskPR reads explicit delivery artifacts hidden by clipped session previews. noPR is true only when
 // every active agent's own final closeout explicitly reports a finished, non-PR deliverable.
 func (s *Service) reportedTaskPR(ctx context.Context, t Todo, current string) (pr string, noPR bool, err error) {
@@ -333,28 +365,14 @@ func (s *Service) reportedTaskPR(ctx context.Context, t Todo, current string) (p
 			continue
 		}
 		active++
-		items, ok := s.lastTurnItems(ctx, a.MachineID, a.SessionID)
-		if !ok {
+		items, replyAt, clipped, ok := s.attributedTaskTurn(ctx, t, a)
+		if !ok || clipped {
+			// A clipped preview cannot prove or disprove an explicit PR artifact;
+			// stay conservative exactly as before attribution was extracted.
 			noPR = false
 			continue
 		}
-		_, items = splitLastTurn(items)
-		var replyAt time.Time
-		for j := len(items) - 1; j >= 0; j-- {
-			if it := items[j]; it.Role == "assistant" && it.Kind == proto.KindText && strings.TrimSpace(it.Text) != "" {
-				replyAt = it.TS
-				if it.FullSize > 0 || !it.TS.IsZero() && it.TS.Before(a.LinkedAt) {
-					ok = false
-				}
-				break
-			}
-		}
-		from, source := taskTurnSource(t, items)
-		ask, text := turnExchange(items)
-		if !ok || source != "" || from == "" && ask != "" && !sameRequest(ask, t.Notes) {
-			noPR = false
-			continue
-		}
+		_, text := turnExchange(items)
 		block := deliveryCloseout(text)
 		c, artifacts, ok := closeout.Parse(block)
 		if !ok {

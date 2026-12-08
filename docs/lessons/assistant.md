@@ -1,5 +1,9 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- A short model-led review note is not proof that an explicit acceptance gap disappeared (#21611). Check the
+  current final work report's Missing field and review checks before closing; keep deferred or declined checks unmet
+  in the review history. Link an open follow-up or record `No follow-up: <exact gap>` with the decision's reason.
+
 - A background launcher refresh chooses its nodes from one live inventory and shares it across the external sources
   it saves (#24676). Detaching cancellation preserves context values, so remove both the display cache opt-in and the
   request memo before the refresh. A main runtime lookup also needs live ownership because the hub applies a move
