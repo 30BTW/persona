@@ -4,7 +4,7 @@ For dialog_open, retry with dismiss_notice only when Enter alone closes the noti
 
 Give task for new work, with done_when in text. Your task keeps its title and updates criteria; a changed scope restarts user_check. Other titles or owners are refused. Failed sends create no task. Omit task for replies; blank fields are omitted. Same-feature follow-ups use this Agent, not a new task.
 
-Use `handoff` for your stopped to-do. A node ack starts its result wait. Resume a stopped Agent onto its own open to-do with `todo_id` (never `task`).
+Use `handoff` for your stopped to-do. A node ack starts its result wait. Resume a stopped Agent onto its own to-do with `todo_id` (never `task`); a done to-do reopens after owner confirmation.
 
 `wait_seconds` waits up to 50s. JSON: `completed` (`reply`), `question` (`interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`; it never answers, accepts tasks, resends or cancels. `task_review` applies; older nodes may time out.{{template "shared/mcp_language" .}}
 
@@ -43,7 +43,7 @@ Use `handoff` for your stopped to-do. A node ack starts its result wait. Resume 
     },
     "todo_id": {
       "type": "string",
-      "description": "with resume: the stopped Agent's open unassigned to-do to re-link; omit for task adoption"
+      "description": "with resume: the stopped Agent's open unassigned or done to-do to re-link (done reopens after owner confirmation); omit for task adoption"
     },
     "dismiss_notice": {
       "type": "boolean",

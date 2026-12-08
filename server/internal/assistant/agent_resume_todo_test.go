@@ -86,20 +86,6 @@ func TestResumeOntoTodoRefusesOutsideTheBoundary(t *testing.T) {
 			caller: "conv1", want: "not the to-do's latest released Agent",
 		},
 		{
-			name: "done to-do",
-			setup: func(t *testing.T, s *Service, f *fakeHub) (string, proto.Session) {
-				row := stoppedBoxAgent("done0002")
-				f.setSessions("box", row)
-				todo := onBoxTask(t, s, "done0002", "conv1", false, "done")
-				if err := s.failTodo(t.Context(), todo.ID, "finished"); err != nil {
-					t.Fatal(err)
-				}
-				releaseBoxLink(t, s, todo.ID, "done0002")
-				return todo.ID, row
-			},
-			caller: "conv1", want: "already done",
-		},
-		{
 			name: "agent waiting for the user",
 			setup: func(t *testing.T, s *Service, f *fakeHub) (string, proto.Session) {
 				row := stoppedBoxAgent("wait0001")
@@ -156,7 +142,7 @@ func TestResumeTodoIDArgumentGuards(t *testing.T) {
 	}
 }
 
-// A re-link that passes resumeTodoForAgent but fails the next resume guard (a user stop only the owner may resume) is
+// A re-link that passes activateResumeTodo but fails the next resume guard (a user stop only the owner may resume) is
 // rolled back: the to-do is unassigned again, no node start goes out (#13192).
 func TestResumeOntoTodoRollsBackWhenTheResumeIsRefused(t *testing.T) {
 	s, f := newQuietService(t)

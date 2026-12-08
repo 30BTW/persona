@@ -819,12 +819,21 @@ func (s *Service) todoOwnershipNotes(ctx context.Context, t Todo, noLedgerAsked,
 }
 
 func (s *Service) toolTodoDone(ctx context.Context, machine, self, name string, args json.RawMessage) (string, error) {
+	core := name == "task_complete" || name == "task_reopen"
+	complete := name == "todo_complete" || name == "task_complete"
+	if !complete {
+		req, err := taskapp.ParseReopenArgs(args)
+		if err != nil {
+			return "", err
+		}
+		if req.Resume() {
+			return s.reopenAndResumeTodo(ctx, machine, self, req)
+		}
+	}
 	t, err := s.toolTodoArg(args)
 	if err != nil {
 		return "", err
 	}
-	core := name == "task_complete" || name == "task_reopen"
-	complete := name == "todo_complete" || name == "task_complete"
 	now, loc := time.Now(), s.location(ctx)
 	if complete == (t.DoneAt != nil) {
 		return "Nothing to do, it already is: " + todoLine(t, now, loc), nil
