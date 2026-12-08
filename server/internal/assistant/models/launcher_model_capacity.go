@@ -41,7 +41,8 @@ type modelCapacityCooldown struct {
 	RecordedAt time.Time
 	Until      time.Time
 	LastTurnAt time.Time
-	SessionID  string
+	ClearedAt  time.Time
+	SeenTurns  map[string]time.Time
 	Error      string
 }
 
@@ -117,6 +118,9 @@ func (c *Component) RecordModelCapacityCooldownAt(_ context.Context, machine, la
 	if machine == "" || launcher == "" || normModel == "" {
 		return time.Time{}, false
 	}
+	if now.IsZero() {
+		now = time.Now()
+	}
 	now = now.UTC()
 	turnAt = turnAt.UTC()
 	key := capacityCooldownKey{Machine: machine, Launcher: launcher, Scope: scope, Model: normModel}
@@ -128,23 +132,55 @@ func (c *Component) RecordModelCapacityCooldownAt(_ context.Context, machine, la
 		b.CapacityCooldowns = map[capacityCooldownKey]modelCapacityCooldown{}
 	}
 	maps.DeleteFunc(b.CapacityCooldowns, func(_ capacityCooldownKey, e modelCapacityCooldown) bool {
-		return !e.Until.After(now) && now.Sub(e.RecordedAt) > agyCapacityStreakWindow
+		lastActivity := e.RecordedAt
+		if e.ClearedAt.After(lastActivity) {
+			lastActivity = e.ClearedAt
+		}
+		return !e.Until.After(now) && now.Sub(lastActivity) > agyCapacityStreakWindow
 	})
 	existing, had := b.CapacityCooldowns[key]
-	if had && sessionID != "" && !turnAt.IsZero() && existing.SessionID == sessionID && existing.LastTurnAt.Equal(turnAt) {
+	if had && !existing.ClearedAt.IsZero() && !turnAt.IsZero() && !turnAt.After(existing.ClearedAt) {
 		return existing.Until, existing.Until.After(now)
 	}
+	if had && sessionID != "" && !turnAt.IsZero() {
+		if seenAt, seen := existing.SeenTurns[sessionID]; seen && !turnAt.After(seenAt) {
+			return existing.Until, existing.Until.After(now)
+		}
+	}
 	failures := 1
-	if had && now.Sub(existing.RecordedAt) <= agyCapacityStreakWindow {
+	if had && existing.Failures > 0 && now.Sub(existing.RecordedAt) <= agyCapacityStreakWindow {
 		failures = existing.Failures + 1
 	}
 	base := now
 	if !turnAt.IsZero() && turnAt.Before(now) {
 		base = turnAt
 	}
-	until := base.Add(capacityCooldownDelay(failures)).UTC()
-	if !until.After(now) {
+	rawUntil := base.Add(capacityCooldownDelay(failures)).UTC()
+	if !rawUntil.After(now) {
+		if had && existing.Until.After(now) {
+			return existing.Until, true
+		}
 		return time.Time{}, false
+	}
+	until := rawUntil
+	if had && existing.Until.After(until) {
+		until = existing.Until
+	}
+	lastTurnAt := turnAt
+	if had && existing.LastTurnAt.After(lastTurnAt) {
+		lastTurnAt = existing.LastTurnAt
+	}
+	seenTurns := existing.SeenTurns
+	if seenTurns != nil {
+		maps.DeleteFunc(seenTurns, func(_ string, ts time.Time) bool {
+			return now.Sub(ts) > agyCapacityStreakWindow
+		})
+	}
+	if sessionID != "" && !turnAt.IsZero() {
+		if seenTurns == nil {
+			seenTurns = map[string]time.Time{}
+		}
+		seenTurns[sessionID] = turnAt
 	}
 	b.CapacityCooldowns[key] = modelCapacityCooldown{
 		Machine:    machine,
@@ -154,8 +190,9 @@ func (c *Component) RecordModelCapacityCooldownAt(_ context.Context, machine, la
 		Failures:   failures,
 		RecordedAt: now,
 		Until:      until,
-		LastTurnAt: turnAt,
-		SessionID:  sessionID,
+		LastTurnAt: lastTurnAt,
+		ClearedAt:  existing.ClearedAt,
+		SeenTurns:  seenTurns,
 		Error:      textfmt.LauncherErrorSummary(errText, 160),
 	}
 	return until, true
@@ -177,15 +214,33 @@ func (c *Component) ClearModelCapacityCooldown(ctx context.Context, machine, lau
 	if len(b.CapacityCooldowns) == 0 {
 		return
 	}
-	maps.DeleteFunc(b.CapacityCooldowns, func(_ capacityCooldownKey, e modelCapacityCooldown) bool {
+	atUTC := at.UTC()
+	for k, e := range b.CapacityCooldowns {
 		if e.Machine != machine || !capacityTargetMatches(e.Launcher, e.Scope, launcher, scope) {
-			return false
+			continue
 		}
 		if !slices.Contains(aliases, e.Model) {
-			return false
+			continue
 		}
-		return at.IsZero() || !e.LastTurnAt.After(at.UTC())
-	})
+		if at.IsZero() {
+			delete(b.CapacityCooldowns, k)
+			continue
+		}
+		if e.LastTurnAt.After(atUTC) {
+			continue
+		}
+		e.Until = time.Time{}
+		e.Failures = 0
+		e.LastTurnAt = time.Time{}
+		e.Error = ""
+		if atUTC.After(e.ClearedAt) {
+			e.ClearedAt = atUTC
+		}
+		maps.DeleteFunc(e.SeenTurns, func(_ string, ts time.Time) bool {
+			return !ts.After(e.ClearedAt)
+		})
+		b.CapacityCooldowns[k] = e
+	}
 }
 
 // ModelCapacityCooldown reports whether (machine, launcher/scope, model) is currently in a
