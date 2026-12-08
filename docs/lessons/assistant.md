@@ -1587,6 +1587,12 @@ dropped the alias Model Settings names when no model was picked.
 - A longer catalog made the name fit worse: with one Opus listed the prefix was unique and everything worked. Test a
   short name against a list with several models of its family.
 
+## One code object can have several Inbox associations (#26345)
+
+The task link projection groups a review and a conflict notification for the same PR by canonical URL.
+Each notification keeps its own `(task_id, inbox_item_id)` association and rejection state so rejecting one
+leaves the other eligible for automation. The delivery link keeps its own ID and role in the projection.
+
 ## Moving a client's sorting to the manager (2026-12-08, #25810)
 
 The Assistant's tray (which entry each task goes to, its group and each entry's number) moved from the web's

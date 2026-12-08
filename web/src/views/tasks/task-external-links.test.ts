@@ -290,3 +290,88 @@ describe("task-external-links inbox_item & external bindings (#22810 P4-20d)", (
     });
   });
 });
+
+describe("canonical code links in task detail", () => {
+  it("folds forwarded PR rows into the delivery link and keeps their Inbox and binding metadata", () => {
+    const repo = "https://github.com/example/project";
+    const pr = `${repo}/pull/12`;
+    const binding: ExternalBinding = {
+      id: "follow-pr",
+      target_kind: "todo",
+      target_id: "todo_release",
+      external_ref: {
+        provider: "github",
+        container: { kind: "repository", id: "example/project" },
+        item: { kind: "pull_request", id: "12" },
+      },
+      policy: { mode: "realtime" },
+    };
+    const bindingAlias: ExternalBinding = {
+      ...binding,
+      id: "follow-pr-with-host",
+      external_ref: { ...binding.external_ref, channel: "github.com" },
+    };
+    const { repoGroups } = partitionExternalSources([
+      link({
+        id: "review", kind: "github_pr", external_ref: "inbox:review", role: "context",
+        url: "https://www.github.com/Example/Project/pull/12/files#review",
+      }),
+      link({ id: "issue", kind: "github_issue", external_ref: "example/project#12", url: `${repo}/issues/12` }),
+      link({
+        id: "conflict", kind: "pull_request", external_ref: "example/project#12", role: "context",
+        url: `${pr}?tab=checks`, meta: { inbox_item_id: "conflict" },
+      }),
+      link({
+        id: "title", kind: "github_pr", external_ref: "example/project#12", role: "delivery",
+        url: pr, label: "Publish the release",
+      }),
+      link({
+        id: "delivery", kind: "github_pr", external_ref: "example/project#12", role: "delivery",
+        url: pr, label: "GitHub", delivery_state: "merged", inbox_item_ids: ["conflict", "previous"],
+      }),
+    ], [], [binding, bindingAlias]);
+
+    expect(repoGroups).toHaveLength(1);
+    const group = repoGroups[0]!;
+    expect(group.hasDelivery).toBe(true);
+    expect(group.items.map((item) => item.link.id)).toEqual(["delivery", "issue"]);
+    expect(group.items[0]).toMatchObject({
+      link: { id: "delivery", role: "delivery", delivery_state: "merged" },
+      numberTag: "#12",
+      safeUrl: pr,
+      title: "Publish the release",
+      stateKey: "merged",
+      binding,
+      bindings: [binding, bindingAlias],
+      inboxItemIds: ["review", "conflict", "previous"],
+    });
+    expect(group.items[0]!.inboxItemId).toBeUndefined();
+    expect(group.items[0]!.bindingOnly).toBeUndefined();
+  });
+
+  it("keeps the first equally descriptive MR and its own Inbox unlink target", () => {
+    const mr = "https://gitlab.com/example/team/project";
+    const { repoGroups } = partitionExternalSources([
+      link({
+        id: "first", kind: "gitlab_mr", external_ref: "inbox:first", role: "context",
+        label: "GitLab", url: `${mr}/merge_requests/9`,
+      }),
+      link({
+        id: "named", kind: "gitlab_mr", external_ref: "inbox:named", role: "context",
+        label: "Ship the change", url: `${mr}/-/merge_requests/9#note-2`,
+      }),
+      link({
+        id: "also-named", kind: "gitlab_mr", external_ref: "inbox:also-named", role: "context",
+        label: "Another review", url: `${mr}/-/merge_requests/9`,
+      }),
+      link({ id: "other-repo", kind: "gitlab_mr", external_ref: "example/other!9", url: "https://gitlab.com/example/other/-/merge_requests/9" }),
+    ]);
+
+    expect(repoGroups.map((group) => group.items.map((item) => item.link.id))).toEqual([["named"], ["other-repo"]]);
+    expect(repoGroups[0]!.items[0]).toMatchObject({
+      inboxItemId: "named",
+      inboxItemIds: ["first", "named", "also-named"],
+      title: "Ship the change",
+    });
+  });
+});

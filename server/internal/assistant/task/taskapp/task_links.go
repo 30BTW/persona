@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,11 +15,8 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
-	"github.com/nwverse/persona/server/internal/assistant/task/links"
-	"github.com/nwverse/persona/server/internal/assistant/task/links/linksadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/domainkit/opt"
 )
 
 const maxTaskLinkBody = 64 << 10
@@ -59,25 +58,11 @@ func (s Links) Register(handle func(string, http.HandlerFunc), owner func(http.R
 	handle(assistantwire.RouteTaskRemoveLink, s.removeTaskLink)
 }
 
-// List combines repository and task context without hiding independently removable Inbox links.
+// List combines repository links and active task associations into the task's link projection.
 func (s Links) List(ctx context.Context, id string) ([]assistantwire.TaskLinkRecord, error) {
-	out := []assistantwire.TaskLinkRecord{}
-	seen := map[string]bool{}
-	add := func(link assistantwire.TaskLinkRecord) {
-		if key := taskLinkURLKey(link.URL); key != "" && !ManagedLink(string(link.Kind), link.ExternalRef) {
-			if seen[key] {
-				return
-			}
-			seen[key] = true
-		}
-		out = append(out, link)
-	}
-	repo, err := s.host.RepositoryTaskLinks(ctx, id)
+	records, err := s.host.RepositoryTaskLinks(ctx, id)
 	if err != nil {
 		return nil, err
-	}
-	for _, link := range repo {
-		add(link)
 	}
 	if st, ok := TaskLinkStore(s.host.Store()); ok {
 		rows, err := st.ListForTask(ctx, id, nil)
@@ -85,13 +70,110 @@ func (s Links) List(ctx context.Context, id string) ([]assistantwire.TaskLinkRec
 			return nil, err
 		}
 		for _, row := range rows {
-			if opt.Fold(linksadapt.StateFromRaw(row.State), links.State.IsRejected, func() bool { return false }) {
-				continue
-			}
-			add(LinkRecord(row))
+			records = append(records, LinkRecord(row))
 		}
 	}
-	return out, nil
+	return projectTaskLinks(records), nil
+}
+
+type taskCodeLinkGroup struct {
+	index        int
+	label        string
+	inboxItemIDs map[assistantwire.ExternalInboxItemID]struct{}
+}
+
+// The code object is shown once. Its individual Inbox associations remain available to the Inbox workflow.
+func projectTaskLinks(records []assistantwire.TaskLinkRecord) []assistantwire.TaskLinkRecord {
+	out := make([]assistantwire.TaskLinkRecord, 0, len(records))
+	byCodeURL := map[string]*taskCodeLinkGroup{}
+	seenOtherURLs := map[string]bool{}
+	for _, link := range records {
+		managed := ManagedLink(string(link.Kind), link.ExternalRef)
+		if canonical, _, ok := NormalizeTaskLinkURL(link.URL); ok {
+			inboxID := taskLinkInboxItemID(link)
+			if !managed || inboxID != "" {
+				group := byCodeURL[canonical]
+				if group == nil {
+					group = &taskCodeLinkGroup{index: len(out)}
+					byCodeURL[canonical] = group
+					out = append(out, link)
+				} else if preferTaskCodeLink(link, out[group.index]) {
+					out[group.index] = link
+				}
+				if group.label == "" {
+					group.label = descriptiveTaskCodeLabel(link)
+				}
+				if inboxID != "" {
+					if group.inboxItemIDs == nil {
+						group.inboxItemIDs = map[assistantwire.ExternalInboxItemID]struct{}{}
+					}
+					group.inboxItemIDs[inboxID] = struct{}{}
+				}
+				continue
+			}
+		}
+		if key := taskLinkURLKey(link.URL); key != "" && !managed {
+			if seenOtherURLs[key] {
+				continue
+			}
+			seenOtherURLs[key] = true
+		}
+		out = append(out, link)
+	}
+	for _, group := range byCodeURL {
+		link := &out[group.index]
+		if group.label != "" && descriptiveTaskCodeLabel(*link) == "" {
+			link.Label = group.label
+		}
+		if len(group.inboxItemIDs) == 0 {
+			continue
+		}
+		_, includesPrimary := group.inboxItemIDs[taskLinkInboxItemID(*link)]
+		if len(group.inboxItemIDs) > 1 || !includesPrimary {
+			link.InboxItemIDs = slices.Sorted(maps.Keys(group.inboxItemIDs))
+		}
+	}
+	return out
+}
+
+func taskLinkInboxItemID(link assistantwire.TaskLinkRecord) assistantwire.ExternalInboxItemID {
+	if id, ok := strings.CutPrefix(link.ExternalRef, db.TaskLinkInboxRefPrefix); ok && strings.TrimSpace(id) != "" {
+		return assistantwire.ExternalInboxItemID(strings.TrimSpace(id))
+	}
+	if len(link.Meta) == 0 {
+		return ""
+	}
+	var meta struct {
+		InboxItemID string `json:"inbox_item_id"`
+	}
+	_ = json.Unmarshal(link.Meta, &meta)
+	return assistantwire.ExternalInboxItemID(strings.TrimSpace(meta.InboxItemID))
+}
+
+func preferTaskCodeLink(candidate, current assistantwire.TaskLinkRecord) bool {
+	if delivery := candidate.Role == assistantwire.TaskLinkRoleDelivery; delivery != (current.Role == assistantwire.TaskLinkRoleDelivery) {
+		return delivery
+	}
+	if (candidate.DeliveryState != "") != (current.DeliveryState != "") {
+		return candidate.DeliveryState != ""
+	}
+	// Keep the saved link's edit target when an Inbox event can only supply its title.
+	if candidateInbox, currentInbox := taskLinkInboxItemID(candidate) != "", taskLinkInboxItemID(current) != ""; candidateInbox != currentInbox {
+		return !candidateInbox
+	}
+	return descriptiveTaskCodeLabel(candidate) != "" && descriptiveTaskCodeLabel(current) == ""
+}
+
+func descriptiveTaskCodeLabel(link assistantwire.TaskLinkRecord) string {
+	label := strings.TrimSpace(link.Label)
+	if strings.EqualFold(label, link.ExternalRef) || strings.EqualFold(label, string(link.Kind)) {
+		return ""
+	}
+	switch strings.ToLower(label) {
+	case "github", "gitlab", "git", "repository", "pr", "mr", "pull request", "merge request", "issue":
+		return ""
+	}
+	return label
 }
 
 func TaskLinkStore(store platform.Store) (db.TaskLinkStore, bool) {
@@ -259,9 +341,6 @@ func ParseTaskRepositoryURL(raw string) (repository.Identity, repository.TaskLin
 }
 
 func taskLinkURLKey(raw string) string {
-	if _, link, ok := ParseTaskRepositoryURL(raw); ok {
-		return link.CanonicalURL
-	}
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {

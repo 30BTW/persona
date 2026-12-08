@@ -15,7 +15,8 @@ import (
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
 )
 
-// BuildGovernedInboxLinkRow constructs a canonical task_links row stamped with core-governed lifecycle fields.
+// BuildGovernedInboxLinkRow constructs the association for one (task, Inbox item) pair.
+// Code URLs are stored on the association for the task link projection to group by object.
 func BuildGovernedInboxLinkRow(
 	taskID wire.TaskID,
 	inboxItemID wire.ExternalInboxItemID,

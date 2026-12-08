@@ -153,6 +153,7 @@ type TaskLinkRecord struct {
 	Label           string                `json:"label,omitempty"`
 	URL             string                `json:"url,omitempty"`
 	Meta            TaskLinkMetadata      `json:"meta,omitempty"`
+	InboxItemIDs    []ExternalInboxItemID `json:"inbox_item_ids,omitempty"` // Origins of a grouped code link.
 	CreatedAt       time.Time             `json:"created_at"`
 	UpdatedAt       time.Time             `json:"updated_at"`
 }

@@ -381,9 +381,12 @@ carry their round and outcome information.
 | `PUT` or `DELETE /api/v1/tasks/{id}/external-run` | Bind, update or remove the run using the typed Core Task external-run fields. The reply includes the committed task and `changed`. |
 
 Core task detail, the link list, and the `task_get` and `task_links` tools give owner reads
-the same links. They present saved repository issues, pull requests and merge requests
-first, with stable `repo_link:` IDs and canonical URLs. A generic link to the same normalized
-URL is suppressed while the repository association exists.
+the same links. They group issues, pull requests and merge requests by canonical URL and
+prefer a delivery link for the group. Saved repository links carry stable `repo_link:` IDs.
+An optional `inbox_item_ids` list preserves the Inbox origins when grouped links have more
+origins than the primary link. Each Inbox item still has its own governed association for
+confirmation, rejection and automation. Web task detail also groups code links from older
+managers that return individual Inbox rows.
 
 During the transition, adds for repositories registered with this Assistant Manager use the
 same repository bindings as the legacy to-do API, PR polling and delivery checks. An edit

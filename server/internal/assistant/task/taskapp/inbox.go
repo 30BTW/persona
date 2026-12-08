@@ -523,8 +523,9 @@ func inboxLink(raw string, provider wire.ExternalProvider) (kind, sourceURL stri
 	if raw == "" {
 		return db.TaskLinkInboxItemKind, ""
 	}
-	if _, link, ok := ParseTaskRepositoryURL(raw); ok {
-		return link.Kind, link.CanonicalURL
+	if canonical, _, ok := NormalizeTaskLinkURL(raw); ok {
+		// The row governs one Inbox item. Its URL identifies the shared code object for task reads.
+		return db.TaskLinkInboxItemKind, canonical
 	}
 	u, _ := url.Parse(raw)
 	host := strings.ToLower(u.Hostname())

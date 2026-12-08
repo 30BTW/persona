@@ -158,6 +158,7 @@ export interface TaskLinkRecord {
   label?: string;
   url?: string;
   meta?: unknown;
+  inbox_item_ids?: string[];
   created_at: string;
   updated_at: string;
 }

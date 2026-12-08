@@ -37,8 +37,12 @@ export interface RepoSourceItem {
   stateTone: LinkStateTone;
   /** Non-empty when this link originated from an Inbox item and must be removed via `unlinkInboxItemFromTask`. */
   inboxItemId?: string;
+  /** Inbox origins of the code object, including associations folded into this row. */
+  inboxItemIds?: string[];
   /** Matched external-source binding for continuous follow-up status and pause/resume/unbind controls. */
   binding?: ExternalBinding;
+  /** All bindings when multiple references resolve to the same code object. */
+  bindings?: ExternalBinding[];
   /** True when synthesized exclusively from an ExternalBinding (no separate removable task link). */
   bindingOnly?: boolean;
 }
@@ -131,6 +135,10 @@ function normalizeRepoPath(path: string): string {
   return path.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "");
 }
 
+function repoAddressKey(address: string): string {
+  return address.toLowerCase().replace(/^www\.(github|gitlab)\.com\//, "$1.com/");
+}
+
 function detectRepoProviderFromMeta(url?: string, providerName?: string): CodeRepoProvider {
   const p = providerName?.trim().toLowerCase() ?? "";
   if (p.includes("github")) return "github";
@@ -154,7 +162,7 @@ function repoAddressFromUrl(safeUrl: string): { key: string; address: string; re
     if (!cleanedPath) return null;
     const address = `${u.host}/${cleanedPath}`;
     return {
-      key: address.toLowerCase(),
+      key: repoAddressKey(address),
       address,
       repoUrl: `${u.origin}/${cleanedPath}`,
     };
@@ -342,7 +350,7 @@ function inferCodeLinkInfo(lk: TaskLinkRecord): {
   if (parsedUrl && parsedUrl.sourceCategory === "code" && parsedUrl.repoAddress && parsedUrl.itemKind) {
     return {
       provider: parsedUrl.provider ?? "git",
-      repoKey: parsedUrl.repoAddress.toLowerCase(),
+      repoKey: repoAddressKey(parsedUrl.repoAddress),
       repoAddress: parsedUrl.repoAddress,
       repoUrl: parsedUrl.repoUrl,
       itemKind: parsedUrl.itemKind,
@@ -399,7 +407,7 @@ function inferCodeLinkInfo(lk: TaskLinkRecord): {
 
     return {
       provider,
-      repoKey: repoAddress.toLowerCase(),
+      repoKey: repoAddressKey(repoAddress),
       repoAddress,
       repoUrl,
       itemKind,
@@ -544,7 +552,7 @@ function bindingCodeInfo(ref: ExternalRef): {
   const safeUrl = safeWebURL(`https://${cleanHost}/${repoPath}/${itemPath}`);
   return {
     provider,
-    repoKey: repoAddress.toLowerCase(),
+    repoKey: repoAddressKey(repoAddress),
     repoAddress,
     repoUrl,
     itemKind,
@@ -654,6 +662,55 @@ function classifyOtherSource(lk: TaskLinkRecord): OtherExternalSource {
     secondaryRef,
     ...(inboxItemId ? { inboxItemId } : {}),
   };
+}
+
+function descriptiveCodeTitle(item: RepoSourceItem, provider: CodeRepoProvider): string | undefined {
+  const title = item.title.trim();
+  const label = title.toLowerCase();
+  if (isGenericProviderLabel(title, provider) || label === item.numberTag || label === item.link.external_ref.trim().toLowerCase() ||
+      title === item.safeUrl || CODE_LINK_KINDS.has(label.replaceAll(" ", "_")) ||
+      (item.bindingOnly && title !== item.link.label?.trim())) {
+    return undefined;
+  }
+  return title;
+}
+
+function mergeRepoCodeItems(group: RepoSourceGroup): RepoSourceItem[] {
+  const byObject = new Map<string | RepoSourceItem, RepoSourceItem[]>();
+  for (const item of group.items) {
+    const identity = item.numberTag ?? item.safeUrl;
+    const key = identity ? `${item.itemKind}:${identity}` : item;
+    const matches = byObject.get(key);
+    if (matches) matches.push(item);
+    else byObject.set(key, [item]);
+  }
+
+  return Array.from(byObject.values(), (items) => {
+    const priority = (item: RepoSourceItem) =>
+      8 * Number(item.link.role === "delivery") +
+      4 * Number(Boolean(item.link.delivery_state?.trim())) +
+      2 * Number(!item.bindingOnly) +
+      Number(Boolean(descriptiveCodeTitle(item, group.provider)));
+    let primary = items[0]!;
+    let fallbackTitle: string | undefined;
+    const inboxIds = new Set<string>();
+    const bindings = new Map<string, ExternalBinding>();
+    for (const item of items) {
+      if (priority(item) > priority(primary)) primary = item;
+      fallbackTitle ??= descriptiveCodeTitle(item, group.provider);
+      if (item.inboxItemId) inboxIds.add(item.inboxItemId);
+      for (const id of item.link.inbox_item_ids ?? []) inboxIds.add(id);
+      if (item.binding) bindings.set(item.binding.id, item.binding);
+    }
+    return {
+      ...primary,
+      title: descriptiveCodeTitle(primary, group.provider) ?? fallbackTitle ?? primary.title,
+      safeUrl: primary.safeUrl ?? items.find((item) => item.safeUrl)?.safeUrl,
+      binding: primary.binding ?? bindings.values().next().value,
+      ...(bindings.size > 1 ? { bindings: [...bindings.values()] } : {}),
+      ...(inboxIds.size > 0 ? { inboxItemIds: [...inboxIds] } : {}),
+    };
+  });
 }
 
 /**
@@ -791,7 +848,7 @@ export function partitionExternalSources(
         );
         if (found) {
           found.binding = binding;
-          if (!found.link.label?.trim() && readableLabel) {
+          if (!descriptiveCodeTitle(found, group.provider) && readableLabel) {
             found.title = readableLabel;
           }
           matched = true;
@@ -872,6 +929,10 @@ export function partitionExternalSources(
       binding,
       bindingOnly: true,
     });
+  }
+
+  for (const group of repoGroups) {
+    group.items = mergeRepoCodeItems(group);
   }
 
   // Sort repo groups so groups with items come before empty bound repos while preserving relative order.

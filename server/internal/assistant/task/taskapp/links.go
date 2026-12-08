@@ -18,8 +18,14 @@ func ManagedLink(kind, ref string) bool {
 
 // LinkRecord projects one stored link for task details and write responses.
 func LinkRecord(l db.TaskLinkRow) assistantwire.TaskLinkRecord {
+	kind := l.Kind
+	if kind == db.TaskLinkInboxItemKind && l.URL != "" {
+		if _, codeKind, ok := NormalizeTaskLinkURL(l.URL); ok {
+			kind = codeKind
+		}
+	}
 	return assistantwire.TaskLinkRecord{
-		ID: assistantwire.TaskLinkID(l.ID), Kind: assistantwire.TaskLinkKind(l.Kind), ExternalRef: l.ExternalRef, SourceExtension: l.SourceExtension,
+		ID: assistantwire.TaskLinkID(l.ID), Kind: assistantwire.TaskLinkKind(kind), ExternalRef: l.ExternalRef, SourceExtension: l.SourceExtension,
 		Role: assistantwire.TaskLinkRole(l.Role.String()), DeliveryState: assistantwire.TaskLinkDeliveryState(l.DeliveryState), Label: l.Label, URL: l.URL,
 		Meta: assistantwire.TaskLinkMetadata(l.MetaJSON), CreatedAt: l.CreatedAt, UpdatedAt: l.UpdatedAt,
 	}
