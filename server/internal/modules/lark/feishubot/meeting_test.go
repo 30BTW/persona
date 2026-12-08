@@ -613,8 +613,8 @@ func TestRealtimeEndpointMissingURLDoesNotLeakBody(t *testing.T) {
 		t.Fatalf("expected *MissingRealtimeEndpointError, got %T (%v)", err, err)
 	}
 	wantKeys := []string{"extra", "status"}
-	if !slices.Equal(missing.Keys, wantKeys) {
-		t.Fatalf("missing.Keys = %v, want %v", missing.Keys, wantKeys)
+	if !slices.Equal(missing.ResponseKeys(), wantKeys) {
+		t.Fatalf("missing.ResponseKeys() = %v, want %v", missing.ResponseKeys(), wantKeys)
 	}
 }
 
@@ -629,7 +629,7 @@ func TestRealtimeEndpointHTTPStatusPreserved(t *testing.T) {
 		t.Fatal("expected HTTP error")
 	}
 	var httpErr *HTTPStatusError
-	if !errors.As(err, &httpErr) || httpErr.Status != http.StatusForbidden {
+	if !errors.As(err, &httpErr) || httpErr.HTTPStatus() != http.StatusForbidden {
 		t.Fatalf("expected HTTPStatusError(403), got %T (%v)", err, err)
 	}
 	if strings.Contains(err.Error(), "secret-token-value") {

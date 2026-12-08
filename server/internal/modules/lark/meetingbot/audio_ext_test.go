@@ -366,22 +366,22 @@ func TestFormatRealtimeEndpointFailureSanitized(t *testing.T) {
 		},
 		{
 			name: "http 403",
-			err:  &feishubot.HTTPStatusError{Op: "realtime endpoint", Status: http.StatusForbidden},
+			err:  feishubot.NewHTTPStatusError("realtime endpoint", http.StatusForbidden, nil),
 			want: " category=permission_denied http_status=403",
 		},
 		{
 			name: "http 429",
-			err:  &feishubot.HTTPStatusError{Op: "realtime endpoint", Status: http.StatusTooManyRequests},
+			err:  feishubot.NewHTTPStatusError("realtime endpoint", http.StatusTooManyRequests, nil),
 			want: " category=rate_limited http_status=429",
 		},
 		{
 			name: "http 502",
-			err:  &feishubot.HTTPStatusError{Op: "realtime endpoint", Status: http.StatusBadGateway},
+			err:  feishubot.NewHTTPStatusError("realtime endpoint", http.StatusBadGateway, nil),
 			want: " category=http_error http_status=502",
 		},
 		{
 			name: "http decode error",
-			err:  &feishubot.HTTPStatusError{Op: "realtime endpoint", Status: http.StatusOK, Err: &json.SyntaxError{Offset: 1}},
+			err:  feishubot.NewHTTPStatusError("realtime endpoint", http.StatusOK, &json.SyntaxError{Offset: 1}),
 			want: " category=decode http_status=200",
 		},
 		{
@@ -401,7 +401,7 @@ func TestFormatRealtimeEndpointFailureSanitized(t *testing.T) {
 		},
 		{
 			name: "missing url reports safe keys only",
-			err:  &feishubot.MissingRealtimeEndpointError{Keys: []string{"endpoint_status", secretHost, "expire_at"}},
+			err:  feishubot.NewMissingRealtimeEndpointError([]string{"endpoint_status", secretHost, "expire_at"}),
 			want: " category=empty_url keys=endpoint_status,expire_at",
 		},
 		{

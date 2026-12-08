@@ -135,34 +135,45 @@ func decodeBoundedJSON(r io.Reader, limit int64, out any) error {
 	return json.Unmarshal(raw, out)
 }
 
-// HTTPStatusError records a Feishu HTTP status failure without carrying any response body or credentials.
+// HTTPStatusError records a Feishu HTTP status failure without carrying any response body or credentials: the
+// operation, the status (HTTPStatus) and the decode error behind it, if any (Unwrap).
 type HTTPStatusError struct {
-	Op     string
-	Status int
-	Err    error
+	op     string
+	status int
+	err    error
+}
+
+// NewHTTPStatusError is op's failure with HTTP status, wrapping err (nil when there is none).
+func NewHTTPStatusError(op string, status int, err error) *HTTPStatusError {
+	return &HTTPStatusError{op: op, status: status, err: err}
 }
 
 func (e *HTTPStatusError) Error() string {
-	if e.Err != nil {
-		return fmt.Sprintf("feishu %s: HTTP %d: %v", e.Op, e.Status, e.Err)
+	if e.err != nil {
+		return fmt.Sprintf("feishu %s: HTTP %d: %v", e.op, e.status, e.err)
 	}
-	return fmt.Sprintf("feishu %s: HTTP %d", e.Op, e.Status)
+	return fmt.Sprintf("feishu %s: HTTP %d", e.op, e.status)
 }
 
-func (e *HTTPStatusError) Unwrap() error   { return e.Err }
-func (e *HTTPStatusError) HTTPStatus() int { return e.Status }
+func (e *HTTPStatusError) Unwrap() error   { return e.err }
+func (e *HTTPStatusError) HTTPStatus() int { return e.status }
 
 // MissingRealtimeEndpointError reports that GET /open-apis/vc/v1/realtime/endpoint succeeded without a
-// recognized WebSocket URL field. Keys holds only sanitized top-level JSON key names, never field values.
+// recognized WebSocket URL field. ResponseKeys holds only sanitized top-level JSON key names, never field values.
 type MissingRealtimeEndpointError struct {
-	Keys []string
+	keys []string
+}
+
+// NewMissingRealtimeEndpointError is the failure of a response whose top-level keys were keys (sanitized names only).
+func NewMissingRealtimeEndpointError(keys []string) *MissingRealtimeEndpointError {
+	return &MissingRealtimeEndpointError{keys: keys}
 }
 
 func (e *MissingRealtimeEndpointError) Error() string {
 	return "feishu realtime endpoint: response did not contain websocket_url"
 }
 
-func (e *MissingRealtimeEndpointError) ResponseKeys() []string { return e.Keys }
+func (e *MissingRealtimeEndpointError) ResponseKeys() []string { return e.keys }
 
 const (
 	codeRateLimited     = 99991400         // the open platform's rate-limit body code
@@ -261,13 +272,13 @@ func (c *Client) callBody(ctx context.Context, op, method, path string, payload 
 				after = retryWait(resp.Header, resp.StatusCode, env.Code)
 				switch {
 				case jerr != nil: // a gateway's HTML page on 429/5xx is transient; other non-JSON answers fail at once
-					lastErr = &HTTPStatusError{Op: op, Status: resp.StatusCode, Err: jerr}
+					lastErr = NewHTTPStatusError(op, resp.StatusCode, jerr)
 					retry = resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 				case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 					if env.Code != 0 { // a parseable body on 429/5xx still means the request did not land
 						lastErr = &APIError{Op: op, Code: env.Code, Msg: env.Msg}
 					} else {
-						lastErr = &HTTPStatusError{Op: op, Status: resp.StatusCode}
+						lastErr = NewHTTPStatusError(op, resp.StatusCode, nil)
 					}
 					retry = true
 				case env.Code != 0:
@@ -282,7 +293,7 @@ func (c *Client) callBody(ctx context.Context, op, method, path string, payload 
 				case resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices:
 					// A gateway's JSON may omit code or report zero despite rejecting the request.
 					// Keep its body out of the error and never decode it as a successful receipt.
-					lastErr = &HTTPStatusError{Op: op, Status: resp.StatusCode}
+					lastErr = NewHTTPStatusError(op, resp.StatusCode, nil)
 				case out == nil:
 					return nil
 				case len(env.Data) > 0 && string(env.Data) != "null":
@@ -761,7 +772,7 @@ func (c *Client) RealtimeEndpoint(ctx context.Context, meetingID string) (larkme
 	}
 	wsURL := firstNonEmptyString(out.WebsocketURL, out.WebsocketURLCamel, out.WSURL, out.URL)
 	if wsURL == "" {
-		return larkmeetingwire.RealtimeEndpoint{}, &MissingRealtimeEndpointError{Keys: safeTopLevelKeys(rawData)}
+		return larkmeetingwire.RealtimeEndpoint{}, NewMissingRealtimeEndpointError(safeTopLevelKeys(rawData))
 	}
 	return larkmeetingwire.NewRealtimeEndpoint(wsURL), nil
 }
