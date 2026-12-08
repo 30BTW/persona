@@ -318,7 +318,11 @@ func TestDistBudget(t *testing.T) {
 	// `antigravity/lib/{inbox-policy,runtime}.js`) adds 1,007 B (454,624 B -> 455,631 B, measured with Go 1.27.1).
 	// Clearing model-discovery backoffs, channel catalogs, and the 24h `usage --json` blacklist on
 	// `runtime.binary_update` in `antigravity/lib/runtime.js` (#26007) adds 127 B (455,631 B -> 455,758 B).
-	const budget = 455_758
+	// Accepting `agy 1.5.26` nameless `kind:"read"` `"Read <target>"` titles, cwd-relative `"File ..."` titles,
+	// strict `rawToolCall.args` & non-empty raw-path checks, path-like `"Read <path>"` hard-deny extraction,
+	// and bidirectional symlinked `$HOME` / `policyDir` / `brain` resolution in `antigravity/lib/inbox-policy.js`
+	// adds 1,053 B (455,758 B -> 456,811 B, measured with Go 1.27.1).
+	const budget = 456_811
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

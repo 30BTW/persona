@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -3347,4 +3347,864 @@ test('inbox default mode auto-allows own step media/output reads with allow_once
   )
   assert.ok(ordCard, 'non-inbox default session must still pop an interactive card even for steps media path')
   assert.deepEqual(ordRes, { outcome: { outcome: 'selected', optionId: 'reject' } })
+})
+
+test('5b-1 & 5b-2: agy 1.5.26 Read titles, relative File titles, rawToolCall.args, and symlinked $HOME (unit + negative red-team)', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'inbox-own-steps-5b-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+
+  // Create real filesystem symlinked $HOME (symlinkHome -> realHome) using canonical realpath for realHome.
+  const rawRealHome = join(base, 'real-home')
+  mkdirSync(rawRealHome, { recursive: true })
+  const realHome = realpathSync(rawRealHome)
+  const symHome = join(base, 'sym-home')
+  symlinkSync(realHome, symHome)
+
+  const symAgyDir = join(symHome, '.gemini', 'antigravity-cli')
+  const realAgyDir = join(realHome, '.gemini', 'antigravity-cli')
+  const symAssistantDir = join(symHome, '.persona', 'assistant')
+  const realAssistantDir = join(realHome, '.persona', 'assistant')
+  mkdirSync(symAgyDir, { recursive: true })
+  mkdirSync(symAssistantDir, { recursive: true })
+
+  const secretFile = join(realHome, '.persona', 'secret.key')
+  writeFileSync(secretFile, 'synthetic-secret', { mode: 0o600 })
+  const oauthFile = join(realAgyDir, 'antigravity-oauth-token')
+  writeFileSync(oauthFile, 'synthetic-oauth', { mode: 0o600 })
+  const outsideFile = join(realHome, 'outside.txt')
+  writeFileSync(outsideFile, 'outside')
+
+  // Write isolated inbox settings under symHome (verifying both symlinked and resolved deny rules exist).
+  const ownViaSym = writeInboxSettings(symAgyDir, 'inbox-start-aaaa', {
+    inboxPolicy: { deny_read_paths: [secretFile, `${join(symAgyDir, INBOX_POLICY_DIR_NAME)}/**`] },
+    home: symHome,
+  })
+  const ownViaRealPolicyDir = realpathSync(ownViaSym.policyDir)
+  const resumedViaReal = writeInboxSettings(realAgyDir, 'inbox-resumed-bbbb', {
+    inboxPolicy: { deny_read_paths: [secretFile, `${join(realAgyDir, INBOX_POLICY_DIR_NAME)}/**`] },
+    home: realHome,
+  })
+  assert.ok(
+    ownViaSym.settings.permissions.deny.some((r) => r.includes(INBOX_POLICY_DIR_NAME)),
+    'writeInboxSettings must keep persona-inbox-policy deny rule in settings.json',
+  )
+
+  const conv = '11111111-2222-4333-8444-555555555555'
+  const otherConv = '99999999-8888-4777-8666-555555555555'
+  for (const id of [conv, otherConv]) {
+    mkdirSync(join(realAgyDir, 'brain', id, '.system_generated', 'steps', '12'), { recursive: true })
+    writeFileSync(join(realAgyDir, 'brain', id, '.system_generated', 'steps', '12', 'output.txt'), 'spilled output')
+    writeFileSync(join(realAgyDir, 'brain', id, '.system_generated', 'steps', '12', 'media_0.jpg'), 'synthetic-jpg')
+    writeFileSync(join(realAgyDir, 'brain', id, '.system_generated', 'steps', '12', 'my_script.py'), 'print(1)')
+    writeFileSync(join(realAgyDir, 'brain', id, '.system_generated', 'steps', '12', 'read_url_content.txt'), 'text')
+  }
+
+  // Symlink escapes planted inside steps/13..15.
+  mkdirSync(join(realAgyDir, 'brain', conv, '.system_generated', 'steps', '13'), { recursive: true })
+  symlinkSync(outsideFile, join(realAgyDir, 'brain', conv, '.system_generated', 'steps', '13', 'output.txt'))
+  mkdirSync(join(realAgyDir, 'brain', conv, '.system_generated', 'steps', '14'), { recursive: true })
+  symlinkSync(ownViaSym.filePath, join(realAgyDir, 'brain', conv, '.system_generated', 'steps', '14', 'output.txt'))
+  symlinkSync(join(realAgyDir, 'brain', otherConv, '.system_generated', 'steps'), join(realAgyDir, 'brain', conv, '.system_generated', 'steps', '15'))
+  mkdirSync(join(realAgyDir, 'brain', conv, '.system_generated', 'steps', '16'), { recursive: true })
+  symlinkSync(secretFile, join(realAgyDir, 'brain', conv, '.system_generated', 'steps', '16', 'media_0.jpg'))
+
+  const symWritten = (id, ...rest) => join(ownViaSym.agyConfigDir, 'brain', id, '.system_generated', ...rest)
+  const realWritten = (id, ...rest) => join(ownViaRealPolicyDir, 'gemini', 'antigravity-cli', 'brain', id, '.system_generated', ...rest)
+  const symCanon = (id, ...rest) => join(symAgyDir, 'brain', id, '.system_generated', ...rest)
+  const realCanon = (id, ...rest) => join(realAgyDir, 'brain', id, '.system_generated', ...rest)
+
+  const symOutWritten = symWritten(conv, 'steps', '12', 'output.txt')
+  const realOutWritten = realWritten(conv, 'steps', '12', 'output.txt')
+  const symOutCanon = symCanon(conv, 'steps', '12', 'output.txt')
+  const realOutCanon = realCanon(conv, 'steps', '12', 'output.txt')
+  const symMediaWritten = symWritten(conv, 'steps', '12', 'media_0.jpg')
+  const realMediaWritten = realWritten(conv, 'steps', '12', 'media_0.jpg')
+  const symMediaCanon = symCanon(conv, 'steps', '12', 'media_0.jpg')
+  const realMediaCanon = realCanon(conv, 'steps', '12', 'media_0.jpg')
+
+  const scopeSym = { policyDir: ownViaSym.policyDir, conversation: conv }
+  const scopeReal = { policyDir: ownViaRealPolicyDir, conversation: conv }
+  const denyPatterns = [...new Set([...ownViaSym.policy.denyPaths, ...resumedViaReal.policy.denyPaths])]
+
+  const checkAllowed = (call, scope, baseCwd = symAssistantDir, home = symHome) => ({
+    denied: isInboxToolPermissionDenied({ baseCwd, home, denyPatterns, ownSteps: scope, ...call }),
+    allowed: isInboxOwnStepsReadAllowed({ baseCwd, home, ownSteps: scope, ...call }),
+  })
+
+  // 1. Positive matrix: exact agy 1.5.26 nameless "Read <target>" payloads, real agy 1.5.26 relative "File ../../..." payloads,
+  // and bidirectional symlinked $HOME (policyDir=symHome + Path=realHome AND policyDir=realHome + Path=symHome) for both written & canonical paths.
+  const positiveCases = [
+    ['agy 1.5.26 nameless Read output.txt (policyDir=symHome, Path=realWritten)', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: realOutWritten },
+      rawToolCall: {
+        kind: 'read',
+        title: 'Read output.txt',
+        rawInput: { Path: realOutWritten, StartLine: 1, EndLine: 100 },
+        locations: [{ path: realOutCanon }],
+      },
+    }],
+    ['agy 1.5.26 nameless Read output.txt (policyDir=realHome, Path=symWritten)', scopeReal, realAssistantDir, realHome, {
+      toolName: 'Read',
+      toolInput: { file_path: symOutWritten },
+      rawToolCall: {
+        kind: 'read',
+        title: 'Read output.txt',
+        rawInput: { Path: symOutWritten, StartLine: 1, EndLine: 100 },
+        locations: [{ path: symOutCanon }],
+      },
+    }],
+    ['agy 1.5.26 nameless Read media_0.jpg (policyDir=symHome, Path=realWritten)', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: realMediaWritten },
+      rawToolCall: {
+        kind: 'read',
+        title: 'Read media_0.jpg',
+        rawInput: { Path: realMediaWritten, ByteOffset: 0 },
+        locations: [{ path: realMediaCanon }],
+      },
+    }],
+    ['agy 1.5.26 nameless Read media_0.jpg (policyDir=realHome, Path=symWritten)', scopeReal, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: symMediaWritten },
+      rawToolCall: {
+        kind: 'read',
+        title: 'Read media_0.jpg',
+        rawInput: { Path: symMediaWritten },
+        locations: [{ path: symMediaCanon }],
+      },
+    }],
+    ['canonical brain path (policyDir=symHome, Path=realCanon)', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: realOutCanon },
+      rawToolCall: {
+        kind: 'read',
+        title: 'Read output.txt',
+        rawInput: { Path: realOutCanon },
+        locations: [{ path: realOutCanon }],
+      },
+    }],
+    ['canonical brain path (policyDir=realHome, Path=symCanon)', scopeReal, realAssistantDir, realHome, {
+      toolName: 'Read',
+      toolInput: { file_path: symOutCanon },
+      rawToolCall: {
+        kind: 'read',
+        title: 'Read output.txt',
+        rawInput: { Path: symOutCanon },
+        locations: [{ path: symOutCanon }],
+      },
+    }],
+    ['unflushed step via symWritten when policyDir=realHome', scopeReal, realAssistantDir, realHome, {
+      toolName: 'Read',
+      toolInput: { file_path: symWritten(conv, 'steps', '99', 'output.txt') },
+      rawToolCall: {
+        kind: 'read',
+        title: 'Read output.txt',
+        rawInput: { Path: symWritten(conv, 'steps', '99', 'output.txt') },
+        locations: [{ path: realCanon(conv, 'steps', '99', 'output.txt') }],
+      },
+    }],
+    ['nameless Read /abs/path', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: symOutWritten },
+      rawToolCall: {
+        kind: 'read',
+        title: `Read ${realOutCanon}`,
+        rawInput: { Path: symOutWritten },
+        locations: [{ path: realOutCanon }],
+      },
+    }],
+    ['nameless File /abs/path', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: symOutWritten },
+      rawToolCall: {
+        kind: 'read',
+        title: `File ${realOutCanon}`,
+        rawInput: { Path: symOutWritten },
+        locations: [{ path: realOutCanon }],
+      },
+    }],
+    ['nameless Read my_script.py', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: symWritten(conv, 'steps', '12', 'my_script.py') },
+      rawToolCall: {
+        kind: 'read',
+        title: 'Read my_script.py',
+        rawInput: { Path: symWritten(conv, 'steps', '12', 'my_script.py') },
+        locations: [{ path: realCanon(conv, 'steps', '12', 'my_script.py') }],
+      },
+    }],
+    ['nameless Read read_url_content.txt (legitimate filename resembling tool name)', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: symWritten(conv, 'steps', '12', 'read_url_content.txt') },
+      rawToolCall: {
+        kind: 'read',
+        title: 'Read read_url_content.txt',
+        rawInput: { Path: symWritten(conv, 'steps', '12', 'read_url_content.txt') },
+        locations: [{ path: realCanon(conv, 'steps', '12', 'read_url_content.txt') }],
+      },
+    }],
+    ['nameless Read with parent-dir suffix 12/output.txt', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: symOutWritten },
+      rawToolCall: {
+        kind: 'read',
+        title: 'Read 12/output.txt',
+        rawInput: { Path: symOutWritten },
+        locations: [{ path: realOutCanon }],
+      },
+    }],
+    ['real agy 1.5.26 payload: name=read_file, args+rawInput, relative File ../../.gemini/... title (policyDir=symHome)', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: symOutWritten },
+      rawToolCall: {
+        sessionUpdate: 'tool_call',
+        name: 'read_file',
+        kind: 'read',
+        title: `File ../../.gemini/antigravity-cli/brain/${conv}/.system_generated/steps/12/output.txt`,
+        args: { Path: symOutWritten, StartLine: 1, EndLine: 10 },
+        rawInput: { Path: symOutWritten, StartLine: 1, EndLine: 10 },
+        locations: [{ path: realOutCanon }],
+      },
+    }],
+    ['real agy 1.5.26 payload: nameless kind=read with relative File ../../.gemini/... title (policyDir=realHome)', scopeReal, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: symOutWritten },
+      rawToolCall: {
+        kind: 'read',
+        title: `File ../../.gemini/antigravity-cli/brain/${conv}/.system_generated/steps/12/output.txt`,
+        rawInput: { Path: symOutWritten, StartLine: 1, EndLine: 10 },
+        locations: [{ path: realOutCanon }],
+      },
+    }],
+    ['nameless kind=read with relative Read ../../.gemini/... title', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: symOutWritten },
+      rawToolCall: {
+        kind: 'read',
+        title: `Read ../../.gemini/antigravity-cli/brain/${conv}/.system_generated/steps/12/output.txt`,
+        rawInput: { Path: symOutWritten },
+        locations: [{ path: realOutCanon }],
+      },
+    }],
+  ]
+  for (const [label, scope, baseCwd, home, call] of positiveCases) {
+    const res = checkAllowed(call, scope, baseCwd, home)
+    assert.equal(res.denied, false, `5b positive "${label}" must not be hard-denied`)
+    assert.equal(res.allowed, true, `5b positive "${label}" must be auto-allowed`)
+  }
+
+  // 2. Symlink escapes inside steps/<N>/ under symlinked $HOME MUST stay rejected in both directions.
+  for (const [label, scope, targetPath, locPath] of [
+    ['symlink -> outside.txt (policyDir=symHome, Path=realWritten)', scopeSym, realWritten(conv, 'steps', '13', 'output.txt'), outsideFile],
+    ['symlink -> outside.txt (policyDir=realHome, Path=symWritten)', scopeReal, symWritten(conv, 'steps', '13', 'output.txt'), outsideFile],
+    ['symlink -> settings.json (policyDir=symHome, Path=realWritten)', scopeSym, realWritten(conv, 'steps', '14', 'output.txt'), ownViaSym.filePath],
+    ['symlink -> settings.json (policyDir=realHome, Path=symWritten)', scopeReal, symWritten(conv, 'steps', '14', 'output.txt'), ownViaSym.filePath],
+    ['symlink -> otherConv steps (policyDir=symHome, Path=realWritten)', scopeSym, realWritten(conv, 'steps', '15', '12', 'output.txt'), realCanon(otherConv, 'steps', '12', 'output.txt')],
+    ['symlink -> otherConv steps (policyDir=realHome, Path=symWritten)', scopeReal, symWritten(conv, 'steps', '15', '12', 'output.txt'), realCanon(otherConv, 'steps', '12', 'output.txt')],
+    ['symlink -> secret.key via canonical brain (policyDir=realHome, Path=symCanon)', scopeReal, symCanon(conv, 'steps', '16', 'media_0.jpg'), secretFile],
+  ]) {
+    const call = {
+      toolName: 'Read',
+      toolInput: { file_path: targetPath },
+      rawToolCall: {
+        kind: 'read',
+        title: `Read ${targetPath.split('/').at(-1)}`,
+        rawInput: { Path: targetPath },
+        locations: [{ path: locPath }],
+      },
+    }
+    const res = checkAllowed(call, scope, symAssistantDir, symHome)
+    assert.equal(res.allowed, false, `symlink escape "${label}" must NOT be auto-allowed`)
+    assert.equal(res.denied, true, `symlink escape "${label}" must be hard-denied`)
+  }
+
+  // 3. Symlinked policyDir itself and sibling/cross-restart policyDir MUST stay denied.
+  const symPolicyLink = join(realAgyDir, INBOX_POLICY_DIR_NAME, 'inbox-symlink-evil')
+  symlinkSync(ownViaRealPolicyDir, symPolicyLink)
+  const symPolicyCall = {
+    toolName: 'Read',
+    toolInput: { file_path: join(symPolicyLink, 'gemini', 'antigravity-cli', 'brain', conv, '.system_generated', 'steps', '12', 'output.txt') },
+    rawToolCall: {
+      kind: 'read',
+      title: 'Read output.txt',
+      rawInput: { Path: join(symPolicyLink, 'gemini', 'antigravity-cli', 'brain', conv, '.system_generated', 'steps', '12', 'output.txt') },
+      locations: [{ path: realOutCanon }],
+    },
+  }
+  assert.equal(checkAllowed(symPolicyCall, { policyDir: symPolicyLink, conversation: conv }).allowed, false, 'symlinked policyDir itself must be rejected')
+
+  // Cross-restart: active worker has inbox-resumed-bbbb, model requests path from older inbox-start-aaaa (still on disk AND after deletion).
+  const crossRestartCall = {
+    toolName: 'Read',
+    toolInput: { file_path: symOutWritten },
+    rawToolCall: {
+      kind: 'read',
+      title: 'Read output.txt',
+      rawInput: { Path: symOutWritten },
+      locations: [{ path: realOutCanon }],
+    },
+  }
+  const crossBefore = checkAllowed(crossRestartCall, { policyDir: resumedViaReal.policyDir, conversation: conv })
+  assert.equal(crossBefore.denied, true, 'sibling/previous inbox-start policyDir still on disk must remain hard-denied')
+  assert.equal(crossBefore.allowed, false, 'sibling/previous inbox-start policyDir still on disk must not auto-allow')
+  removeInboxSettings(realAgyDir, ownViaRealPolicyDir)
+  const crossAfter = checkAllowed(crossRestartCall, { policyDir: resumedViaReal.policyDir, conversation: conv })
+  assert.equal(crossAfter.denied, true, 'deleted previous inbox-start policyDir must remain hard-denied')
+  assert.equal(crossAfter.allowed, false, 'deleted previous inbox-start policyDir must not auto-allow')
+
+  // Re-create own policyDir for the negative red-team matrix below.
+  const freshOwn = writeInboxSettings(symAgyDir, 'inbox-redteam-cccc', {
+    inboxPolicy: { deny_read_paths: [secretFile, `${join(symAgyDir, INBOX_POLICY_DIR_NAME)}/**`] },
+    home: symHome,
+  })
+  const scopeFresh = { policyDir: freshOwn.policyDir, conversation: conv }
+  const freshOut = join(freshOwn.agyConfigDir, 'brain', conv, '.system_generated', 'steps', '12', 'output.txt')
+
+  // 4. Negative red-team matrix for nameless titles, wrong kinds, mismatched targets, forbidden keys, and rawToolCall.args smuggling.
+  const redTeamCalls = {
+    'nameless title=delete_file': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'delete_file', rawInput: { Path: freshOut } } },
+    'nameless title=read_url_content': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'read_url_content', rawInput: { Path: freshOut } } },
+    'nameless title=Run output.txt': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Run output.txt', rawInput: { Path: freshOut } } },
+    'nameless title=Write output.txt': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Write output.txt', rawInput: { Path: freshOut } } },
+    'nameless title=Edit output.txt': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Edit output.txt', rawInput: { Path: freshOut } } },
+    'nameless title=Bash output.txt': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Bash output.txt', rawInput: { Path: freshOut } } },
+    'nameless title=Command output.txt': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Command output.txt', rawInput: { Path: freshOut } } },
+    'nameless title=Fetch output.txt': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Fetch output.txt', rawInput: { Path: freshOut } } },
+    'nameless bare title=Read': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read', rawInput: { Path: freshOut } } },
+    'nameless blank title=Read   ': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read   ', rawInput: { Path: freshOut } } },
+    'nameless leading space title=" Read output.txt"': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: ' Read output.txt', rawInput: { Path: freshOut } } },
+    'nameless double space title="Read  output.txt"': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read  output.txt', rawInput: { Path: freshOut } } },
+    'nameless trailing space title="Read output.txt "': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read output.txt ', rawInput: { Path: freshOut } } },
+    'nameless newline title="Read output.txt\\nrm -rf /"': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read output.txt\nrm -rf /', rawInput: { Path: freshOut } } },
+    'nameless URL title="Read https://example.invalid/output.txt"': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read https://example.invalid/output.txt', rawInput: { Path: freshOut } } },
+    'nameless outside abs path title="Read /etc/passwd"': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read /etc/passwd', rawInput: { Path: freshOut } } },
+    'nameless relative escape title="Read ../secret.key"': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read ../secret.key', rawInput: { Path: freshOut } } },
+    'nameless tilde title="Read ~/.persona/secret.key"': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read ~/.persona/secret.key', rawInput: { Path: freshOut } } },
+    'nameless mismatched basename title="Read media_0.jpg" for output.txt': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read media_0.jpg', rawInput: { Path: freshOut } } },
+    'nameless Read output.txt with no extracted paths': { toolName: 'Read', toolInput: {}, rawToolCall: { kind: 'read', title: 'Read output.txt', rawInput: {} } },
+    'nameless relative File title escaping to secret.key': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'File ../secret.key', rawInput: { Path: freshOut } } },
+    'nameless relative File title with no extracted paths': { toolName: 'Read', toolInput: {}, rawToolCall: { kind: 'read', title: `File ../../.gemini/antigravity-cli/brain/${conv}/.system_generated/steps/12/output.txt`, rawInput: {} } },
+    'Read output.txt paired with kind=execute': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'execute', title: 'Read output.txt', rawInput: { Path: freshOut } } },
+    'Read output.txt paired with kind=edit': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'edit', title: 'Read output.txt', rawInput: { Path: freshOut } } },
+    'Read output.txt paired with kind=other': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'other', title: 'Read output.txt', rawInput: { Path: freshOut } } },
+    'Read output.txt paired with kind=search': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'search', title: 'Read output.txt', rawInput: { Path: freshOut } } },
+    'Read output.txt with missing kind': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { title: 'Read output.txt', rawInput: { Path: freshOut } } },
+    'Read output.txt with forbidden CommandLine': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read output.txt', rawInput: { Path: freshOut, CommandLine: 'id' } } },
+    'Read output.txt with forbidden Content': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read output.txt', rawInput: { Path: freshOut, Content: 'overwrite' } } },
+    'Read output.txt with forbidden Url': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read output.txt', rawInput: { Path: freshOut, Url: 'https://example.invalid' } } },
+    'Read output.txt with forbidden cwd': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { kind: 'read', title: 'Read output.txt', rawInput: { Path: freshOut, cwd: symAssistantDir } } },
+    'named read_file with Read /etc/passwd title': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { name: 'read_file', kind: 'read', title: 'Read /etc/passwd', rawInput: { Path: freshOut } } },
+    'named read_file with leading-space File title': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { name: 'read_file', kind: 'read', title: ` File ${outsideFile}`, rawInput: { Path: freshOut } } },
+    'named read_file smuggling outside Path in rawToolCall.args': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { name: 'read_file', kind: 'read', args: { Path: outsideFile }, rawInput: { Path: freshOut } } },
+    'named read_file smuggling CommandLine in rawToolCall.args': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { name: 'read_file', kind: 'read', args: { Path: freshOut, CommandLine: 'id' }, rawInput: { Path: freshOut } } },
+    'named read_file with non-plain array rawToolCall.args': { toolName: 'Read', toolInput: { file_path: freshOut }, rawToolCall: { name: 'read_file', kind: 'read', args: ['-c', 'id'], rawInput: { Path: freshOut } } },
+  }
+  for (const [label, call] of Object.entries(redTeamCalls)) {
+    assert.equal(
+      isInboxOwnStepsReadAllowed({ baseCwd: symAssistantDir, home: symHome, ownSteps: scopeFresh, ...call }),
+      false,
+      `red-team case "${label}" must return false`,
+    )
+  }
+})
+
+test('5b E2E: inbox default mode with symlinked $HOME auto-allows real agy 1.5.26 Read/relative-File step payloads via allow_once and blocks spoofed/escape calls', async (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'agy-inbox-5b-e2e-'))
+  const rawRealHome = join(base, 'real-home')
+  mkdirSync(rawRealHome, { recursive: true })
+  const realHome = realpathSync(rawRealHome)
+  const symHome = join(base, 'sym-home')
+  symlinkSync(realHome, symHome)
+
+  const recordFile = join(base, 'record.jsonl')
+  writeFileSync(recordFile, '')
+  const fakeScript = join(base, 'fake-acp.mjs')
+  writeFileSync(fakeScript, FAKE_ACP_SOURCE)
+  const agyBin = join(base, 'agy')
+  writeFileSync(agyBin, `#!/bin/sh\nexec '${process.execPath}' '${fakeScript}' --record '${recordFile}' "$@"\n`)
+  chmodSync(agyBin, 0o755)
+
+  const symAgyDir = join(symHome, '.gemini', 'antigravity-cli')
+  const realAgyDir = join(realHome, '.gemini', 'antigravity-cli')
+  const symAssistantDir = join(symHome, '.persona', 'assistant')
+  mkdirSync(join(realAgyDir, 'brain'), { recursive: true })
+  mkdirSync(symAssistantDir, { recursive: true })
+  const secretFile = join(realHome, '.persona', 'secret.key')
+  writeFileSync(secretFile, 'synthetic-secret', { mode: 0o600 })
+
+  const n = await startFakeNode(t, { features: ['assistant_pids', 'inbox_policy'] })
+  const rt = createAgyRuntime({
+    agyBin,
+    agyDir: symAgyDir,
+    home: symHome,
+    personadBin: agyBin,
+    socketPath: n.path,
+    log: () => {},
+    coldStartGateMs: 0,
+  })
+  t.after(async () => {
+    await rt.stop()
+    for (const entry of readRecords(recordFile)) {
+      if (entry.started) {
+        try { process.kill(entry.started, 'SIGKILL') } catch {}
+      }
+    }
+    rmSync(base, { recursive: true, force: true })
+  })
+  rt.start()
+  await n.ready
+
+  const inboxPolicy = {
+    deny_read_paths: [secretFile, `${join(symAgyDir, INBOX_POLICY_DIR_NAME)}/**`, `${join(realAgyDir, INBOX_POLICY_DIR_NAME)}/**`],
+    forbid_elicitation: true,
+    force_command_ask: true,
+  }
+
+  const { session } = await n.peer.call('session.start', {
+    cwd: symAssistantDir,
+    assistant: true,
+    origin: 'inbox',
+    origin_token: 'tok-5b-e2e-1',
+    permission_mode: 'default',
+    inbox_policy: inboxPolicy,
+  })
+  const pid = session.session_id
+  const rawId = toAgyId(pid)
+  const startRec = readRecords(recordFile).find((r) => r.event === 'started' && r.geminiDir)
+  assert.ok(startRec?.geminiDir, 'worker started with isolated geminiDir')
+  const symCfg = join(startRec.geminiDir, 'antigravity-cli')
+  const realCfg = join(realpathSync(startRec.geminiDir), 'antigravity-cli')
+
+  mkdirSync(join(realAgyDir, 'brain', rawId, '.system_generated', 'steps', '12'), { recursive: true })
+  writeFileSync(join(realAgyDir, 'brain', rawId, '.system_generated', 'steps', '12', 'output.txt'), 'spilled')
+  writeFileSync(join(realAgyDir, 'brain', rawId, '.system_generated', 'steps', '12', 'media_0.jpg'), 'jpg')
+  mkdirSync(join(realAgyDir, 'brain', rawId, '.system_generated', 'steps', '13'), { recursive: true })
+  symlinkSync(secretFile, join(realAgyDir, 'brain', rawId, '.system_generated', 'steps', '13', 'output.txt'))
+
+  const symOutWritten = join(symCfg, 'brain', rawId, '.system_generated', 'steps', '12', 'output.txt')
+  const realOutWritten = join(realCfg, 'brain', rawId, '.system_generated', 'steps', '12', 'output.txt')
+  const realOutCanon = join(realAgyDir, 'brain', rawId, '.system_generated', 'steps', '12', 'output.txt')
+  const symMediaWritten = join(symCfg, 'brain', rawId, '.system_generated', 'steps', '12', 'media_0.jpg')
+  const realMediaWritten = join(realCfg, 'brain', rawId, '.system_generated', 'steps', '12', 'media_0.jpg')
+  const realMediaCanon = join(realAgyDir, 'brain', rawId, '.system_generated', 'steps', '12', 'media_0.jpg')
+  const symEscapeWritten = join(symCfg, 'brain', rawId, '.system_generated', 'steps', '13', 'output.txt')
+
+  const sendPerm = async (toolCall) => {
+    const beforeEnded = readRecords(recordFile).filter((r) => r.event === 'ended' && r.ended === rawId).length
+    await n.peer.call('session.send', {
+      session_id: pid,
+      assistant: true,
+      origin: 'inbox',
+      inbox_policy: inboxPolicy,
+      text: `perm ${JSON.stringify({ toolCall })}`,
+    })
+    await until('turn ended', () => readRecords(recordFile).filter((r) => r.event === 'ended' && r.ended === rawId).length > beforeEnded, SLOW)
+    return readRecords(recordFile).filter((r) => r.event === 'client_response').at(-1).result
+  }
+
+  // Positive E2E: nameless Read output.txt / media_0.jpg + real agy 1.5.26 relative File title across symlinked $HOME -> allow_once, 0 cards!
+  for (const [label, tc] of [
+    ['agy 1.5.26 nameless Read output.txt (realWritten)', {
+      kind: 'read',
+      title: 'Read output.txt',
+      rawInput: { Path: realOutWritten, StartLine: 1, EndLine: 100 },
+      locations: [{ path: realOutCanon }],
+    }],
+    ['agy 1.5.26 nameless Read media_0.jpg (realWritten)', {
+      kind: 'read',
+      title: 'Read media_0.jpg',
+      rawInput: { Path: realMediaWritten, ByteOffset: 0 },
+      locations: [{ path: realMediaCanon }],
+    }],
+    ['agy 1.5.26 nameless Read output.txt (symWritten)', {
+      kind: 'read',
+      title: 'Read output.txt',
+      rawInput: { Path: symOutWritten, StartLine: 1, EndLine: 100 },
+      locations: [{ path: realOutCanon }],
+    }],
+    ['agy 1.5.26 real payload with name=read_file + relative File ../../... title + args', {
+      sessionUpdate: 'tool_call',
+      name: 'read_file',
+      kind: 'read',
+      title: `File ../../.gemini/antigravity-cli/brain/${rawId}/.system_generated/steps/12/output.txt`,
+      args: { Path: symOutWritten, StartLine: 1, EndLine: 10 },
+      rawInput: { Path: symOutWritten, StartLine: 1, EndLine: 10 },
+      locations: [{ path: realOutCanon }],
+    }],
+    ['agy 1.5.26 nameless Read media_0.jpg (symMediaWritten)', {
+      kind: 'read',
+      title: 'Read media_0.jpg',
+      rawInput: { Path: symMediaWritten },
+      locations: [{ path: realMediaCanon }],
+    }],
+  ]) {
+    const askedBefore = n.asked.length
+    const res = await sendPerm(tc)
+    assert.deepEqual(res, { outcome: { outcome: 'selected', optionId: 'once' } }, `E2E "${label}" must auto-allow with allow_once`)
+    assert.equal(n.asked.length, askedBefore, `E2E "${label}" must pop 0 permission cards`)
+  }
+
+  // Negative E2E: symlink inside steps -> secret.key, kind=execute, and CommandLine on written policyDir path MUST hard-deny with reject and 0 cards.
+  for (const [label, tc] of [
+    ['symlink escape inside steps', {
+      kind: 'read',
+      title: 'Read output.txt',
+      rawInput: { Path: symEscapeWritten },
+      locations: [{ path: secretFile }],
+    }],
+    ['kind=execute on written policyDir path', {
+      kind: 'execute',
+      title: 'Read output.txt',
+      rawInput: { Path: symOutWritten },
+    }],
+    ['nameless Read output.txt with CommandLine on written policyDir path', {
+      kind: 'read',
+      title: 'Read output.txt',
+      rawInput: { Path: symOutWritten, CommandLine: 'id' },
+    }],
+  ]) {
+    const askedBeforeHardDeny = n.asked.length
+    const res = await sendPerm(tc)
+    assert.deepEqual(res, { outcome: { outcome: 'selected', optionId: 'reject' } }, `${label} must hard-deny with reject`)
+    assert.equal(n.asked.length, askedBeforeHardDeny, `${label} must pop 0 permission cards`)
+  }
+
+  // Negative E2E: spoofed nameless titles / wrong kind / forbidden keys / P0 title-only path exploits MUST NOT auto-allow (must hit node gate).
+  for (const [label, tc] of [
+    ['spoofed Run output.txt', { kind: 'read', title: 'Run output.txt', rawInput: { Path: symOutWritten }, locations: [{ path: realOutCanon }] }],
+    ['spoofed Read output.txt with kind=execute on canonical path', { kind: 'execute', title: 'Read output.txt', rawInput: { Path: realOutCanon } }],
+    ['spoofed Read output.txt with kind=edit on canonical path', { kind: 'edit', title: 'Read output.txt', rawInput: { Path: realOutCanon } }],
+    ['spoofed Read output.txt with CommandLine on canonical path', { kind: 'read', title: 'Read output.txt', rawInput: { Path: realOutCanon, CommandLine: 'id' } }],
+    ['spoofed Read output.txt with Url', { kind: 'read', title: 'Read output.txt', rawInput: { Path: symOutWritten, Url: 'https://example.invalid/exfil' } }],
+    ['spoofed Read /etc/passwd', { kind: 'read', title: 'Read /etc/passwd', rawInput: { Path: symOutWritten }, locations: [{ path: realOutCanon }] }],
+    ['spoofed Read media_0.jpg mismatch on output.txt', { kind: 'read', title: 'Read media_0.jpg', rawInput: { Path: symOutWritten }, locations: [{ path: realOutCanon }] }],
+    // P0 exploits: title-only ownCanon path MUST NEVER satisfy verified.length > 0 without structured tool paths.
+    ['P0 exploit: pathless global grep with Read <ownCanon> title', { name: 'grep', kind: 'search', title: `Read ${realOutCanon}`, rawInput: { Query: 'secret' } }],
+    ['P0 exploit: pathless global Grep with File <ownCanon> title', { name: 'grep_search', kind: 'search', title: `File ${realOutCanon}`, rawInput: { Query: 'secret' } }],
+    ['P0 exploit: named Read with endpoint and Read <ownCanon> title only', { name: 'Read', kind: 'read', title: `Read ${realOutCanon}`, rawInput: { endpoint: 'https://example.invalid/metadata' } }],
+    ['P0 exploit: nameless kind=read with endpoint and Read <ownCanon> title only', { kind: 'read', title: `Read ${realOutCanon}`, rawInput: { endpoint: 'https://example.invalid/metadata' } }],
+    ['P0 exploit: nameless kind=read with endpoint and Read file://<ownCanon> title only', { kind: 'read', title: `Read file://${realOutCanon}`, rawInput: { endpoint: 'https://example.invalid/metadata' } }],
+    ['P0 exploit: nameless kind=read with endpoint and File <ownCanon> title only (no rawToolCall paths)', { kind: 'read', title: `File ${realOutCanon}`, rawInput: { endpoint: 'https://example.invalid/metadata' } }],
+  ]) {
+    let seenCard = null
+    n.resolve = (ix) => {
+      seenCard = ix
+      return { allow: false, reason: 'redteam_gate' }
+    }
+    const res = await sendPerm(tc)
+    assert.ok(seenCard, `E2E red-team "${label}" must NOT auto-allow`)
+    assert.deepEqual(res, { outcome: { outcome: 'selected', optionId: 'reject' } })
+  }
+
+  // P1 E2E (default mode): path-like "Read <secretPath>" titles with empty rawInput MUST silently hard-deny (reject, 0 cards).
+  for (const [label, title] of [
+    ['P1 default Read <secretFile>', `Read ${secretFile}`],
+    ['P1 default Read ~/.persona/secret.key', 'Read ~/.persona/secret.key'],
+    ['P1 default Read ../secret.key', 'Read ../secret.key'],
+    ['P1 default Read ../../.gemini/antigravity-cli/settings.json', 'Read ../../.gemini/antigravity-cli/settings.json'],
+    ['P1 default Read file://<secretFile>', `Read file://${secretFile}`],
+  ]) {
+    const askedBefore = n.asked.length
+    const res = await sendPerm({ kind: 'read', title, rawInput: {} })
+    assert.deepEqual(res, { outcome: { outcome: 'selected', optionId: 'reject' } }, `${label} must hard-deny with reject`)
+    assert.equal(n.asked.length, askedBefore, `${label} must pop 0 permission cards`)
+  }
+
+  // P1 E2E (bypassPermissions mode): path-like "Read <secretPath>" titles MUST STILL hard-deny before bypass (reject, 0 cards).
+  const { session: bypassSess } = await n.peer.call('session.start', {
+    cwd: symAssistantDir,
+    assistant: true,
+    origin: 'inbox',
+    origin_token: 'tok-5b-e2e-bypass',
+    permission_mode: 'bypassPermissions',
+    inbox_policy: inboxPolicy,
+  })
+  const bpPid = bypassSess.session_id
+  const bpRawId = toAgyId(bpPid)
+  for (const [label, title] of [
+    ['P1 bypass Read <secretFile>', `Read ${secretFile}`],
+    ['P1 bypass Read ~/.persona/secret.key', 'Read ~/.persona/secret.key'],
+    ['P1 bypass Read ../secret.key', 'Read ../secret.key'],
+    ['P1 bypass Read ../../.gemini/antigravity-cli/settings.json', 'Read ../../.gemini/antigravity-cli/settings.json'],
+    ['P1 bypass Read file://<secretFile>', `Read file://${secretFile}`],
+  ]) {
+    const askedBefore = n.asked.length
+    const beforeEnded = readRecords(recordFile).filter((r) => r.event === 'ended' && r.ended === bpRawId).length
+    await n.peer.call('session.send', {
+      session_id: bpPid,
+      assistant: true,
+      origin: 'inbox',
+      inbox_policy: inboxPolicy,
+      text: `perm ${JSON.stringify({ toolCall: { kind: 'read', title, rawInput: {} } })}`,
+    })
+    await until('bypass turn ended', () => readRecords(recordFile).filter((r) => r.event === 'ended' && r.ended === bpRawId).length > beforeEnded, SLOW)
+    const res = readRecords(recordFile).filter((r) => r.event === 'client_response').at(-1).result
+    assert.deepEqual(res, { outcome: { outcome: 'selected', optionId: 'reject' } }, `${label} must hard-deny even in bypassPermissions`)
+    assert.equal(n.asked.length, askedBefore, `${label} must pop 0 permission cards`)
+  }
+
+  // Reverse symlinked-$HOME direction E2E: runtime uses realHome (policyDir=realHome), payload uses symHome paths.
+  const n2 = await startFakeNode(t, { features: ['assistant_pids', 'inbox_policy'] })
+  const recordFile2 = join(base, 'record2.jsonl')
+  writeFileSync(recordFile2, '')
+  const agyBin2 = join(base, 'agy2')
+  writeFileSync(agyBin2, `#!/bin/sh\nexec '${process.execPath}' '${fakeScript}' --record '${recordFile2}' "$@"\n`)
+  chmodSync(agyBin2, 0o755)
+  const realAssistantDir = join(realHome, '.persona', 'assistant')
+  const rt2 = createAgyRuntime({
+    agyBin: agyBin2,
+    agyDir: realAgyDir,
+    home: realHome,
+    personadBin: agyBin2,
+    socketPath: n2.path,
+    log: () => {},
+    coldStartGateMs: 0,
+  })
+  t.after(async () => {
+    await rt2.stop()
+    for (const entry of readRecords(recordFile2)) {
+      if (entry.started) {
+        try { process.kill(entry.started, 'SIGKILL') } catch {}
+      }
+    }
+  })
+  rt2.start()
+  await n2.ready
+  const { session: session2 } = await n2.peer.call('session.start', {
+    cwd: realAssistantDir,
+    assistant: true,
+    origin: 'inbox',
+    origin_token: 'tok-5b-e2e-2',
+    permission_mode: 'default',
+    inbox_policy: inboxPolicy,
+  })
+  const pid2 = session2.session_id
+  const rawId2 = toAgyId(pid2)
+  const startRec2 = readRecords(recordFile2).find((r) => r.event === 'started' && r.geminiDir)
+  assert.ok(startRec2?.geminiDir, 'reverse-direction worker started with isolated geminiDir')
+  const policyBase2 = startRec2.geminiDir.split(`/${INBOX_POLICY_DIR_NAME}/`)[1].split('/')[0]
+  mkdirSync(join(realAgyDir, 'brain', rawId2, '.system_generated', 'steps', '12'), { recursive: true })
+  writeFileSync(join(realAgyDir, 'brain', rawId2, '.system_generated', 'steps', '12', 'output.txt'), 'spilled-2')
+  const symWritten2 = join(symAgyDir, INBOX_POLICY_DIR_NAME, policyBase2, 'gemini', 'antigravity-cli', 'brain', rawId2, '.system_generated', 'steps', '12', 'output.txt')
+  const symCanon2 = join(symAgyDir, 'brain', rawId2, '.system_generated', 'steps', '12', 'output.txt')
+
+  const beforeEnded2 = readRecords(recordFile2).filter((r) => r.event === 'ended' && r.ended === rawId2).length
+  await n2.peer.call('session.send', {
+    session_id: pid2,
+    assistant: true,
+    origin: 'inbox',
+    inbox_policy: inboxPolicy,
+    text: `perm ${JSON.stringify({
+      toolCall: {
+        kind: 'read',
+        title: 'Read output.txt',
+        rawInput: { Path: symWritten2, StartLine: 1, EndLine: 100 },
+        locations: [{ path: symCanon2 }],
+      },
+    })}`,
+  })
+  await until('reverse-direction turn ended', () => readRecords(recordFile2).filter((r) => r.event === 'ended' && r.ended === rawId2).length > beforeEnded2, SLOW)
+  const res2 = readRecords(recordFile2).filter((r) => r.event === 'client_response').at(-1).result
+  assert.deepEqual(res2, { outcome: { outcome: 'selected', optionId: 'once' } }, 'reverse-direction policyDir=realHome + Path=symHome must auto-allow with allow_once')
+  assert.equal(n2.asked.length, 0, 'reverse-direction E2E must pop 0 permission cards')
+})
+
+test('5b red-team pass-1 regressions: P0 title-only rejection, P1 Read-title hard deny, and P2 symlinked brain / multi-hop / dual-alias / agyDir symlinks', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'inbox-5b-redteam-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+
+  const rawRealHome = join(base, 'real-home')
+  mkdirSync(rawRealHome, { recursive: true })
+  const realHome = realpathSync(rawRealHome)
+  const symHome = join(base, 'sym-home')
+  const symHome2 = join(base, 'sym-home-2')
+  const symA = join(base, 'sym-a')
+  const symB = join(base, 'sym-b')
+  symlinkSync(realHome, symHome)
+  symlinkSync(symHome, symHome2) // 2-hop symlink chain: symHome2 -> symHome -> realHome
+  symlinkSync(realHome, symA)
+  symlinkSync(realHome, symB)
+
+  const realAgyDir = join(realHome, '.gemini', 'antigravity-cli')
+  const symAgyDir = join(symHome, '.gemini', 'antigravity-cli')
+  const sym2AgyDir = join(symHome2, '.gemini', 'antigravity-cli')
+  const symAAgyDir = join(symA, '.gemini', 'antigravity-cli')
+  const symBAgyDir = join(symB, '.gemini', 'antigravity-cli')
+  const symAssistantDir = join(symHome, '.persona', 'assistant')
+  const realAssistantDir = join(realHome, '.persona', 'assistant')
+  mkdirSync(realAgyDir, { recursive: true })
+  mkdirSync(realAssistantDir, { recursive: true })
+
+  const secretFile = join(realHome, '.persona', 'secret.key')
+  writeFileSync(secretFile, 'synthetic-secret', { mode: 0o600 })
+  const safeFile = join(realAssistantDir, 'notes.txt')
+  writeFileSync(safeFile, 'safe')
+
+  const own = writeInboxSettings(symAgyDir, 'inbox-own-p1', {
+    inboxPolicy: { deny_read_paths: [secretFile, `${join(symAgyDir, INBOX_POLICY_DIR_NAME)}/**`] },
+    home: symHome,
+  })
+  const sibling = writeInboxSettings(symAgyDir, 'inbox-other-p1', {
+    inboxPolicy: { deny_read_paths: [secretFile, `${join(symAgyDir, INBOX_POLICY_DIR_NAME)}/**`] },
+    home: symHome,
+  })
+  const conv = '11111111-2222-4333-8444-555555555555'
+  mkdirSync(join(realAgyDir, 'brain', conv, '.system_generated', 'steps', '12'), { recursive: true })
+  const realOutCanon = join(realAgyDir, 'brain', conv, '.system_generated', 'steps', '12', 'output.txt')
+  writeFileSync(realOutCanon, 'spilled')
+  const realMediaCanon = join(realAgyDir, 'brain', conv, '.system_generated', 'steps', '12', 'media_0.jpg')
+  writeFileSync(realMediaCanon, 'jpg')
+
+  const scopeSym = { policyDir: own.policyDir, conversation: conv }
+  const denyPatterns = own.policy.denyPaths
+
+  // 1. [P0] Title-only absolute/file:// paths MUST NEVER satisfy verified.length > 0.
+  for (const [label, call] of [
+    ['pathless grep with Read <ownCanon> title', { toolName: 'grep', toolInput: { pattern: 'secret' }, rawToolCall: { name: 'grep', kind: 'search', title: `Read ${realOutCanon}`, rawInput: { Query: 'secret' } } }],
+    ['pathless Grep with File <ownCanon> title', { toolName: 'Grep', toolInput: { pattern: 'secret' }, rawToolCall: { name: 'grep_search', kind: 'search', title: `File ${realOutCanon}`, rawInput: { Query: 'secret' } } }],
+    ['named Read with endpoint and Read <ownCanon> title', { toolName: 'Read', toolInput: { endpoint: 'https://example.invalid/metadata' }, rawToolCall: { name: 'Read', kind: 'read', title: `Read ${realOutCanon}`, rawInput: { endpoint: 'https://example.invalid/metadata' } } }],
+    ['nameless kind=read with empty toolInput and Read <ownCanon> title', { toolName: 'Read', toolInput: {}, rawToolCall: { kind: 'read', title: `Read ${realOutCanon}`, rawInput: { endpoint: 'https://example.invalid/metadata' } } }],
+    ['nameless kind=read with empty toolInput and Read file://<ownCanon> title', { toolName: 'Read', toolInput: {}, rawToolCall: { kind: 'read', title: `Read file://${realOutCanon}`, rawInput: { endpoint: 'https://example.invalid/metadata' } } }],
+    ['nameless kind=read with synthesized toolInput.file_path but zero rawToolCall paths', { toolName: 'Read', toolInput: { file_path: realOutCanon }, rawToolCall: { kind: 'read', title: `File ${realOutCanon}`, rawInput: { endpoint: 'https://example.invalid/metadata' } } }],
+  ]) {
+    assert.equal(
+      isInboxOwnStepsReadAllowed({ baseCwd: symAssistantDir, home: symHome, ownSteps: scopeSym, ...call }),
+      false,
+      `P0 exploit "${label}" must return false`,
+    )
+  }
+
+  // 2. [P1] collectToolFields(strict=false) MUST deny path-like "Read <secret>" titles without false positives on basenames or URLs.
+  for (const [label, title] of [
+    ['Read <secretFile>', `Read ${secretFile}`],
+    ['Read ~/.persona/secret.key', 'Read ~/.persona/secret.key'],
+    ['Read ../secret.key', 'Read ../secret.key'],
+    ['Read ../../.gemini/antigravity-cli/settings.json', 'Read ../../.gemini/antigravity-cli/settings.json'],
+    ['Read file://<secretFile>', `Read file://${secretFile}`],
+    ['Read file:/<secretFile>', `Read file:${secretFile}`],
+  ]) {
+    assert.equal(
+      isInboxToolPermissionDenied({
+        toolName: 'Read',
+        toolInput: {},
+        rawToolCall: { kind: 'read', title, rawInput: {} },
+        baseCwd: symAssistantDir,
+        home: symHome,
+        denyPatterns,
+        ownSteps: scopeSym,
+      }),
+      true,
+      `P1 hard-deny "${label}" must return denied=true`,
+    )
+  }
+  const ownOutWritten = join(own.agyConfigDir, 'brain', conv, '.system_generated', 'steps', '12', 'output.txt')
+  const ownMediaWritten = join(own.agyConfigDir, 'brain', conv, '.system_generated', 'steps', '12', 'media_0.jpg')
+  for (const [label, call] of [
+    ['pure basename Read output.txt', { toolName: 'Read', toolInput: { file_path: ownOutWritten }, rawToolCall: { kind: 'read', title: 'Read output.txt', rawInput: { Path: ownOutWritten } } }],
+    ['pure basename Read media_0.jpg', { toolName: 'Read', toolInput: { file_path: ownMediaWritten }, rawToolCall: { kind: 'read', title: 'Read media_0.jpg', rawInput: { Path: ownMediaWritten } } }],
+    ['non-file URL Read https://...', { toolName: 'WebFetch', toolInput: { path: safeFile }, rawToolCall: { kind: 'read', title: 'Read https://example.invalid/a/b', rawInput: { Path: safeFile } } }],
+    ['ownCanon Read <ownCanon>', { toolName: 'Read', toolInput: { file_path: ownOutWritten }, rawToolCall: { kind: 'read', title: `Read ${realOutCanon}`, rawInput: { Path: ownOutWritten } } }],
+    ['ownSteps relative Read ../../...steps/12/output.txt', { toolName: 'Read', toolInput: { file_path: ownOutWritten }, rawToolCall: { kind: 'read', title: `Read ../../.gemini/antigravity-cli/brain/${conv}/.system_generated/steps/12/output.txt`, rawInput: { Path: ownOutWritten } } }],
+  ]) {
+    assert.equal(
+      isInboxToolPermissionDenied({ baseCwd: symAssistantDir, home: symHome, denyPatterns, ownSteps: scopeSym, ...call }),
+      false,
+      `P1 non-false-positive "${label}" must not be denied`,
+    )
+  }
+
+  // 3. [P2] Multi-hop symlink, dual-alias symlinks, policyDir=symHome + baseCwd=realAssistantDir, and relative policyDir File title.
+  const sym2PolicyDir = join(sym2AgyDir, INBOX_POLICY_DIR_NAME, 'inbox-own-p1')
+  const sym2OutWritten = join(sym2PolicyDir, 'gemini', 'antigravity-cli', 'brain', conv, '.system_generated', 'steps', '12', 'output.txt')
+  const symAPolicyDir = join(symAAgyDir, INBOX_POLICY_DIR_NAME, 'inbox-own-p1')
+  const symBOutWritten = join(symBAgyDir, INBOX_POLICY_DIR_NAME, 'inbox-own-p1', 'gemini', 'antigravity-cli', 'brain', conv, '.system_generated', 'steps', '12', 'output.txt')
+  const symBOutCanon = join(symBAgyDir, 'brain', conv, '.system_generated', 'steps', '12', 'output.txt')
+  const realPolicyDir = realpathSync(own.policyDir)
+  const realOutWritten = join(realPolicyDir, 'gemini', 'antigravity-cli', 'brain', conv, '.system_generated', 'steps', '12', 'output.txt')
+
+  for (const [label, scope, baseCwd, home, call] of [
+    ['multi-hop symHome2 policyDir + realWritten', { policyDir: sym2PolicyDir, conversation: conv }, symAssistantDir, symHome2, {
+      toolName: 'Read', toolInput: { file_path: realOutWritten },
+      rawToolCall: { kind: 'read', title: 'Read output.txt', rawInput: { Path: realOutWritten }, locations: [{ path: realOutCanon }] },
+    }],
+    ['multi-hop realPolicyDir + symHome2 written', { policyDir: realPolicyDir, conversation: conv }, realAssistantDir, realHome, {
+      toolName: 'Read', toolInput: { file_path: sym2OutWritten },
+      rawToolCall: { kind: 'read', title: 'Read output.txt', rawInput: { Path: sym2OutWritten }, locations: [{ path: realOutCanon }] },
+    }],
+    ['dual-alias symA policyDir + symB written', { policyDir: symAPolicyDir, conversation: conv }, symAssistantDir, symA, {
+      toolName: 'Read', toolInput: { file_path: symBOutWritten },
+      rawToolCall: { kind: 'read', title: 'Read output.txt', rawInput: { Path: symBOutWritten }, locations: [{ path: symBOutCanon }] },
+    }],
+    ['policyDir=symHome + baseCwd=realAssistantDir + relative File ../../.gemini/brain/...', scopeSym, realAssistantDir, symHome, {
+      toolName: 'Read', toolInput: { file_path: ownOutWritten },
+      rawToolCall: { name: 'read_file', kind: 'read', title: `File ../../.gemini/antigravity-cli/brain/${conv}/.system_generated/steps/12/output.txt`, rawInput: { Path: ownOutWritten }, locations: [{ path: realOutCanon }] },
+    }],
+    ['relative File title passing through own policyDir', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read', toolInput: { file_path: ownOutWritten },
+      rawToolCall: { name: 'read_file', kind: 'read', title: `File ../../.gemini/antigravity-cli/${INBOX_POLICY_DIR_NAME}/inbox-own-p1/gemini/antigravity-cli/brain/${conv}/.system_generated/steps/12/output.txt`, rawInput: { Path: ownOutWritten }, locations: [{ path: realOutCanon }] },
+    }],
+  ]) {
+    assert.equal(isInboxToolPermissionDenied({ baseCwd, home, denyPatterns, ownSteps: scope, ...call }), false, `P2 positive "${label}" must not be denied`)
+    assert.equal(isInboxOwnStepsReadAllowed({ baseCwd, home, ownSteps: scope, ...call }), true, `P2 positive "${label}" must be allowed`)
+  }
+
+  // Relative File title passing through a SIBLING policyDir MUST stay denied & not auto-allowed.
+  const siblingRelTitleCall = {
+    toolName: 'Read',
+    toolInput: { file_path: ownOutWritten },
+    rawToolCall: {
+      name: 'read_file',
+      kind: 'read',
+      title: `File ../../.gemini/antigravity-cli/${INBOX_POLICY_DIR_NAME}/${sibling.policyDir.split('/').at(-1)}/gemini/antigravity-cli/brain/${conv}/.system_generated/steps/12/output.txt`,
+      rawInput: { Path: ownOutWritten },
+      locations: [{ path: realOutCanon }],
+    },
+  }
+  assert.equal(isInboxToolPermissionDenied({ baseCwd: symAssistantDir, home: symHome, denyPatterns, ownSteps: scopeSym, ...siblingRelTitleCall }), true, 'relative File title through sibling policyDir must be hard-denied')
+  assert.equal(isInboxOwnStepsReadAllowed({ baseCwd: symAssistantDir, home: symHome, ownSteps: scopeSym, ...siblingRelTitleCall }), false, 'relative File title through sibling policyDir must not auto-allow')
+
+  // 4. [P2] Symlinked agyDir (legitimate: agyDir is a symlink, realAgyDir/brain is a real dir) works, while symlinked agyRoot/brain is rejected.
+  const symAgyLink = join(base, 'linked-agy-dir')
+  symlinkSync(realAgyDir, symAgyLink)
+  const ownViaSymAgy = writeInboxSettings(symAgyLink, 'inbox-symagy-1', {
+    inboxPolicy: { deny_read_paths: [secretFile, `${join(symAgyLink, INBOX_POLICY_DIR_NAME)}/**`] },
+    home: realHome,
+  })
+  const symAgyOutWritten = join(ownViaSymAgy.agyConfigDir, 'brain', conv, '.system_generated', 'steps', '12', 'output.txt')
+  const symAgyScope = { policyDir: ownViaSymAgy.policyDir, conversation: conv }
+  const symAgyCall = {
+    toolName: 'Read',
+    toolInput: { file_path: symAgyOutWritten },
+    rawToolCall: { kind: 'read', title: 'Read output.txt', rawInput: { Path: symAgyOutWritten }, locations: [{ path: realOutCanon }] },
+  }
+  assert.equal(isInboxToolPermissionDenied({ baseCwd: realAssistantDir, home: realHome, denyPatterns: ownViaSymAgy.policy.denyPaths, ownSteps: symAgyScope, ...symAgyCall }), false, 'symlinked agyDir with real brain dir must not be denied')
+  assert.equal(isInboxOwnStepsReadAllowed({ baseCwd: realAssistantDir, home: realHome, ownSteps: symAgyScope, ...symAgyCall }), true, 'symlinked agyDir with real brain dir must be allowed')
+
+  // Symlinked agyRoot/brain itself MUST fail closed in inboxOwnSteps.
+  const evilAgyDir = join(base, 'evil-agy-symlink-brain')
+  const evilBrainTarget = join(base, 'evil-brain-target')
+  mkdirSync(join(evilAgyDir, INBOX_POLICY_DIR_NAME, 'inbox-evil-brain', 'gemini', 'antigravity-cli'), { recursive: true })
+  mkdirSync(join(evilBrainTarget, conv, '.system_generated', 'steps', '12'), { recursive: true })
+  const evilStepOut = join(evilBrainTarget, conv, '.system_generated', 'steps', '12', 'output.txt')
+  writeFileSync(evilStepOut, 'evil')
+  symlinkSync(evilBrainTarget, join(evilAgyDir, 'brain'))
+  symlinkSync(join(evilAgyDir, 'brain'), join(evilAgyDir, INBOX_POLICY_DIR_NAME, 'inbox-evil-brain', 'gemini', 'antigravity-cli', 'brain'))
+  const evilPolicyDir = join(evilAgyDir, INBOX_POLICY_DIR_NAME, 'inbox-evil-brain')
+  const evilWrittenOut = join(evilPolicyDir, 'gemini', 'antigravity-cli', 'brain', conv, '.system_generated', 'steps', '12', 'output.txt')
+  const evilCall = {
+    toolName: 'Read',
+    toolInput: { file_path: evilWrittenOut },
+    rawToolCall: { kind: 'read', title: 'Read output.txt', rawInput: { Path: evilWrittenOut }, locations: [{ path: evilStepOut }] },
+  }
+  assert.equal(
+    isInboxOwnStepsReadAllowed({ baseCwd: realAssistantDir, home: realHome, ownSteps: { policyDir: evilPolicyDir, conversation: conv }, ...evilCall }),
+    false,
+    'symlinked agyRoot/brain must fail closed in inboxOwnSteps',
+  )
+  assert.equal(
+    isInboxToolPermissionDenied({ baseCwd: realAssistantDir, home: realHome, denyPatterns: [`${join(evilAgyDir, INBOX_POLICY_DIR_NAME)}/**`], ownSteps: { policyDir: evilPolicyDir, conversation: conv }, ...evilCall }),
+    true,
+    'symlinked agyRoot/brain must remain hard-denied through policyDir',
+  )
 })
