@@ -16,7 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// ownerLinesFixture is two or more Claude Code transcripts in a temporary directory, a report over them on a clock the
+// ownerLinesFixture holds Claude Code transcripts in a temporary directory, a report over them on a clock the
 // test moves, and what the manager took.
 type ownerLinesFixture struct {
 	t     *testing.T
@@ -88,6 +88,19 @@ func (f *ownerLinesFixture) append(session string, lines ...string) {
 	}
 }
 
+func (f *ownerLinesFixture) savedState() ownerLinesState {
+	f.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(f.dir, ownerLinesFile))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var state ownerLinesState
+	if err := json.Unmarshal(raw, &state); err != nil {
+		f.t.Fatal(err)
+	}
+	return state
+}
+
 func (f *ownerLinesFixture) all() []assistantwire.OwnerLine {
 	var out []assistantwire.OwnerLine
 	for _, b := range f.taken {
@@ -100,6 +113,12 @@ func olUser(uuid string, at time.Time, text string) string {
 	b, _ := json.Marshal(map[string]any{"type": "user", "uuid": uuid, "timestamp": at.Format(time.RFC3339Nano),
 		"message": map[string]any{"role": "user", "content": text}})
 	return string(b)
+}
+
+func olAssistant(at time.Time) string {
+	stamp := at.Format(time.RFC3339Nano)
+	return `{"type":"assistant","uuid":"reply-` + stamp + `","timestamp":"` + stamp +
+		`","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`
 }
 
 const olRelayed = "lane-a: the build is green again, merged as abc123, nothing to deploy"
@@ -183,19 +202,107 @@ func TestOwnerLinesReadsAgainWhatWasReadButNotQueued(t *testing.T) {
 	if got := f.all(); len(got) != 1 {
 		t.Fatalf("taken %+v after a second restart, want u1 once", got)
 	}
-	// A line with nothing to send (an Agent's reply) still moves the saved position, a round after it is read.
-	f.append(olReceiver, `{"type":"assistant","uuid":"a1","timestamp":"`+f.clock.Format(time.RFC3339)+
-		`","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`)
+	// An Agent's reply reaches the saved position when the next position save is due.
+	f.append(olReceiver, olAssistant(f.clock.Add(time.Second)))
 	f.round()
+	f.clock = f.clock.Add(time.Minute)
 	f.round()
-	var st ownerLinesState
-	raw, err := os.ReadFile(filepath.Join(f.dir, ownerLinesFile))
-	if err != nil || json.Unmarshal(raw, &st) != nil {
-		t.Fatalf("state file: %v", err)
+	st := f.savedState()
+	info, err := os.Stat(f.path(olReceiver))
+	if err != nil {
+		t.Fatal(err)
 	}
-	info, _ := os.Stat(f.path(olReceiver))
 	if m := st.Tails[f.path(olReceiver)]; m.Off != info.Size() || m.Lines != 2 {
 		t.Fatalf("saved position %+v, want the end of the transcript (%d bytes, 2 lines)", m, info.Size())
+	}
+}
+
+func TestOwnerLinesSavesPositionsAtMostOnceAMinute(t *testing.T) {
+	f := newOwnerLinesFixture(t, olReceiver)
+	path := f.path(olReceiver)
+	line := olAssistant(f.clock.Add(time.Second))
+	f.append(olReceiver, line)
+	f.round()
+	initial := f.savedState().Tails[path]
+	wantOffset := int64(len(line) + 1)
+	for range 59 {
+		line = olAssistant(f.clock.Add(time.Second))
+		f.append(olReceiver, line)
+		f.round()
+		wantOffset += int64(len(line) + 1)
+		if got := f.savedState().Tails[path]; got != initial {
+			t.Fatalf("saved position before a minute elapsed: %+v, want %+v", got, initial)
+		}
+	}
+	f.append(olReceiver, olAssistant(f.clock.Add(time.Second)))
+	f.round()
+	if got := f.savedState().Tails[path]; got.Off != wantOffset || got.Lines != 60 {
+		t.Fatalf("saved position after a minute: %+v, want %d bytes and 60 lines", got, wantOffset)
+	}
+}
+
+func TestOwnerLinesSavesNewQueueEntryAndCopyKeyImmediately(t *testing.T) {
+	f := newOwnerLinesFixture(t, olReceiver)
+	f.fail = errors.New("manager away")
+	f.round()
+	path := f.path(olReceiver)
+	initial := f.savedState().Tails[path]
+	reply := olAssistant(f.clock.Add(time.Second))
+	f.append(olReceiver, reply)
+	f.round()
+	at := f.clock.Add(time.Second)
+	line := olUser("u1", at, olRelayed)
+	key := ownerCopyKey(at, olRelayed)
+	f.append(olReceiver, line)
+	f.round()
+	held := f.savedState()
+	if len(held.Queue) != 0 || !held.Copies[key].IsZero() || held.Tails[path] != initial {
+		t.Fatalf("saved state after reading: %+v, want the original position and no queued line or copy key", held)
+	}
+	f.round()
+	saved := f.savedState()
+	if len(saved.Queue) != 1 || saved.Queue[0].Line.Item != "u1#0" || saved.Queue[0].Line.Text != olRelayed {
+		t.Fatalf("saved queue after enqueue: %+v, want u1", saved.Queue)
+	}
+	if got := saved.Copies[key]; !got.Equal(f.clock) {
+		t.Errorf("saved copy key time = %v, want %v", got, f.clock)
+	}
+	if got := saved.Tails[path]; got.Off != int64(len(reply)+len(line)+2) || got.Lines != 2 {
+		t.Errorf("saved position %+v, want the end of the transcript", got)
+	}
+}
+
+func TestOwnerLinesSkipsQueuedCopiesWhenRestartReplaysPositions(t *testing.T) {
+	f := newOwnerLinesFixture(t, olReceiver, olFork)
+	f.round()
+	at := f.clock.Add(time.Second)
+	f.append(olReceiver, olUser("u1", at, olRelayed))
+	f.round()
+	f.round()
+	if got := f.all(); len(got) != 1 || got[0].Item != "u1#0" {
+		t.Fatalf("taken %+v, want u1 once before restart", got)
+	}
+	path := f.path(olFork)
+	saved := f.savedState().Tails[path]
+	copyLine := olUser("u1copy", at, olRelayed)
+	f.append(olFork, copyLine)
+	f.round()
+	f.round()
+	if got := f.r.committed[path].Off; got != int64(len(copyLine)+1) {
+		t.Fatalf("committed offset = %d, want the end of the fork transcript", got)
+	}
+	if got := f.savedState().Tails[path]; got != saved {
+		t.Fatalf("saved position before restart: %+v, want the older position %+v", got, saved)
+	}
+
+	f.r = f.report()
+	f.round()
+	if got := f.r.held; len(got) != 1 || got[0].item.ID != "u1copy#0" {
+		t.Fatalf("held after restart: %+v, want the fork copy read again", got)
+	}
+	f.round()
+	if got := f.all(); len(got) != 1 || len(f.r.state.Queue) != 0 {
+		t.Fatalf("taken %+v, queue %+v, want only the original line taken", got, f.r.state.Queue)
 	}
 }
 

@@ -158,6 +158,7 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 	var current context.CancelFunc
 	var wg sync.WaitGroup
 	defer keeper.stopAll() // after the last connection handed them over: this resident node is ending
+	defer ownerLines.stop()
 	defer wg.Wait()
 	// A new transport is served once its first line says what it is (attach_resume.go): read beside the loop, so one
 	// that says nothing holds up no other. Connections still replace each other in the order they came: one that came

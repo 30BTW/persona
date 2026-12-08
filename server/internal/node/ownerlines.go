@@ -58,9 +58,11 @@ import (
 // 0600, written whole and renamed), and leave it only when the manager says it took them: a manager away or one that
 // refuses keeps them, and a later connection (a resident node carries the report from one connection's Node to the
 // next, attach.go) sends them. A position is saved only up to the lines already queued, so a node that stops between
-// reading a line and queuing it reads it again. The queue keeps the newest ownerLinesQueueMost lines and
-// ownerLinesQueueBytes, none older than ownerLinesQueueAge. The manager keys a line on (machine, session, item); the
-// copies resume and fork write of earlier lines (same second, same words, another session) are sent once (Copies).
+// reading a line and queuing it reads it again. While rounds run, a position-only save can wait up to a minute.
+// On restart the node rereads that tail, and the copy keys saved at enqueue time keep previously queued user lines
+// out of the queue. The manager also deduplicates on (machine, session, item). The queue keeps the newest
+// ownerLinesQueueMost lines and ownerLinesQueueBytes, none older than ownerLinesQueueAge. The copies resume and fork
+// write of earlier lines (same second, same words, another session) are sent once (Copies).
 //
 // A transcript seen for the first time (a new session, or one the file does not name) is read from at most its last
 // ownerLinesColdBytes, and its lines count only after Since (when this computer first ran the report: nothing written
@@ -73,17 +75,18 @@ const ownerLinesFile = "owner-lines.json"
 func OwnerLinesPath() string { return filepath.Join(identity.HomeDir(), ownerLinesFile) }
 
 const (
-	ownerLinesColdBytes   = 4 << 20        // a transcript first seen is read from at most this much before its end
-	ownerLinesReadMost    = 16 << 20       // bytes one round reads of one transcript; the rest the next round
-	ownerLinesBackfill    = 24 * time.Hour // a line of a transcript first seen counts only this far back
-	ownerLinesCopyKeep    = 24 * time.Hour // how long a line's copy key is kept
-	ownerLinesTailKeep    = 7 * 24 * time.Hour
-	ownerLinesSendWait    = 30 * time.Second
-	ownerLinesRetryFirst  = 5 * time.Second
-	ownerLinesRetryMost   = 5 * time.Minute
-	ownerLinesBatchBytes  = 1 << 20
-	ownerLinesSearchWait  = 20 * time.Second // how long one round's sender search may take
-	ownerLinesSearchTries = 10               // rounds a line waits for a complete search before it goes as incomplete
+	ownerLinesColdBytes         = 4 << 20        // a transcript first seen is read from at most this much before its end
+	ownerLinesReadMost          = 16 << 20       // bytes one round reads of one transcript; the rest the next round
+	ownerLinesBackfill          = 24 * time.Hour // a line of a transcript first seen counts only this far back
+	ownerLinesCopyKeep          = 24 * time.Hour // how long a line's copy key is kept
+	ownerLinesTailKeep          = 7 * 24 * time.Hour
+	ownerLinesPositionSaveEvery = time.Minute
+	ownerLinesSendWait          = 30 * time.Second
+	ownerLinesRetryFirst        = 5 * time.Second
+	ownerLinesRetryMost         = 5 * time.Minute
+	ownerLinesBatchBytes        = 1 << 20
+	ownerLinesSearchWait        = 20 * time.Second // how long one round's sender search may take
+	ownerLinesSearchTries       = 10               // rounds a line waits for a complete search before it goes as incomplete
 	// ownerLinesSettleAfter: a search that found no sender settles a line only once it ran this long after the line
 	// arrived; the sending call may reach its transcript a moment after the line reaches its own (#25394).
 	ownerLinesSettleAfter = 10 * time.Second
@@ -169,15 +172,18 @@ type ownerLineReport struct {
 	running bool
 
 	// mu: the round's side, held through a round.
-	mu        sync.Mutex
-	loaded    bool
-	state     ownerLinesState
-	tails     map[string]*ownerTail
-	committed map[string]ownerTailMark // the positions up to the lines queued: what the file gets
-	held      []ownerHeld
-	dirty     bool
-	retryAt   time.Time
-	retryWait time.Duration
+	mu             sync.Mutex
+	loaded         bool
+	stopped        bool
+	state          ownerLinesState
+	tails          map[string]*ownerTail
+	committed      map[string]ownerTailMark // the positions up to the lines queued: what the file gets
+	held           []ownerHeld
+	immediateDirty bool
+	positionDirty  bool // committed positions or expired copy keys awaiting a save
+	lastSaved      time.Time
+	retryAt        time.Time
+	retryWait      time.Duration
 }
 
 func newOwnerLineReport(path string, logf func(string, ...any)) *ownerLineReport {
@@ -241,10 +247,13 @@ func (r *ownerLineReport) drain() {
 	}
 }
 
-// round queues the lines the previous round held, reads what the rows' transcripts gained, saves the file and sends.
+// round queues the lines the previous round held, reads what the rows' transcripts gained, saves if due and sends.
 func (r *ownerLineReport) round(round *ownerRound) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.stopped {
+		return
+	}
 	now := r.now()
 	r.load(now)
 	before := r.positions() // the positions after the lines held: what the file gets once they are queued
@@ -252,11 +261,13 @@ func (r *ownerLineReport) round(round *ownerRound) {
 	r.lookForSenders(round)
 	r.held = r.read(round, now)
 	if !maps.Equal(before, r.committed) {
-		r.dirty = true
+		r.positionDirty = true
 	}
 	r.committed = before
 	r.prune(now)
-	if r.dirty {
+	// Queue changes and their copy keys must reach disk together. A stale position only costs a reread because
+	// those keys are already on disk. Only committed positions are eligible for either kind of save.
+	if r.immediateDirty || r.positionDirty && r.now().Sub(r.lastSaved) >= ownerLinesPositionSaveEvery {
 		r.save()
 	}
 	if round.send != nil && !now.Before(r.retryAt) {
@@ -283,7 +294,7 @@ func (r *ownerLineReport) load(now time.Time) {
 	}
 	if r.state.Since.IsZero() {
 		r.state.Since = now
-		r.dirty = true
+		r.immediateDirty = true
 	}
 	if r.state.Copies == nil {
 		r.state.Copies = map[string]time.Time{}
@@ -323,7 +334,6 @@ func (r *ownerLineReport) read(round *ownerRound, now time.Time) []ownerHeld {
 		items := t.readNew()
 		if t.off != off {
 			t.seen = now
-			r.dirty = true
 		}
 		after := r.state.Since
 		if t.cold {
@@ -368,7 +378,6 @@ func (r *ownerLineReport) tail(path string, now time.Time) *ownerTail {
 		t.cold = true
 	}
 	r.tails[path] = t
-	r.dirty = true
 	return t
 }
 
@@ -409,7 +418,7 @@ func (r *ownerLineReport) queueHeld(round *ownerRound, now time.Time) {
 			}
 		}
 		r.state.Queue = append(r.state.Queue, e)
-		r.dirty = true
+		r.immediateDirty = true
 	}
 }
 
@@ -487,13 +496,14 @@ func (r *ownerLineReport) lookForSenders(round *ownerRound) {
 			e.Line.Search = assistantwire.OwnerLineSearchComplete
 		default:
 			if e.Tries++; e.Tries < ownerLinesSearchTries {
+				r.immediateDirty = true
 				continue
 			}
 			e.Line.Search = assistantwire.OwnerLineSearchIncomplete
 		}
 		e.Query, e.Tries = nil, 0
+		r.immediateDirty = true
 	}
-	r.dirty = true
 }
 
 // prune drops what is past its time or over the queue's bounds.
@@ -501,14 +511,14 @@ func (r *ownerLineReport) prune(now time.Time) {
 	for k, at := range r.state.Copies {
 		if now.Sub(at) > ownerLinesCopyKeep {
 			delete(r.state.Copies, k)
-			r.dirty = true
+			r.positionDirty = true
 		}
 	}
 	for path, m := range r.committed {
 		if now.Sub(m.Seen) > ownerLinesTailKeep {
 			delete(r.committed, path)
 			delete(r.tails, path)
-			r.dirty = true
+			r.positionDirty = true
 		}
 	}
 	r.state.Tails = r.committed
@@ -528,14 +538,13 @@ func (r *ownerLineReport) prune(now time.Time) {
 	}
 	if drop > 0 {
 		r.state.Queue = slices.Clone(q[drop:])
-		r.dirty = true
+		r.immediateDirty = true
 		r.logf("owner lines: the queue was full or old: %d of the oldest lines dropped", drop)
 	}
 }
 
-// save writes the file whole (a crash leaves the old one or the new one).
+// save writes the file whole under mu (a crash leaves the old one or the new one).
 func (r *ownerLineReport) save() {
-	r.dirty = false
 	raw, err := json.Marshal(r.state)
 	if err == nil {
 		err = os.MkdirAll(filepath.Dir(r.path), 0o700)
@@ -545,6 +554,19 @@ func (r *ownerLineReport) save() {
 	}
 	if err != nil {
 		r.logf("owner lines: save %s: %v", r.path, err)
+		return
+	}
+	r.immediateDirty, r.positionDirty = false, false
+	r.lastSaved = r.now()
+}
+
+// stop flushes committed progress when the node exits. A late poll cannot write after this flush.
+func (r *ownerLineReport) stop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stopped = true
+	if r.immediateDirty || r.positionDirty {
+		r.save()
 	}
 }
 
@@ -571,6 +593,7 @@ func (r *ownerLineReport) sendQueue(send func(context.Context, []assistantwire.O
 			taken[ownerQueryKey(l)] = true
 		}
 		r.state.Queue = slices.DeleteFunc(r.state.Queue, func(e ownerQueued) bool { return e.Query == nil && taken[ownerQueryKey(e.Line)] })
+		r.immediateDirty = true
 		r.save()
 	}
 }

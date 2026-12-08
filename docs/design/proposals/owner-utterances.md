@@ -130,6 +130,8 @@ A new node-to-manager report, sent only to the manager and never in the session 
 Reliability: the node queues reports while offline and replays them when it reconnects; the idempotency key is
 (computer, session, item id); copies made by `resume` and `fork` are merged on (computer, second, text). Directories
 the owner already excluded stay excluded; text that looks like a secret or token is masked before it leaves the node.
+The node saves queue changes and new copy keys immediately in `owner-lines.json`. Reader positions are saved with
+those changes, at most once a minute on their own, or when the node shuts down cleanly.
 
 **As built (#22405)**: `agents.owner_lines` (docs/protocol/protocol.md, its row; `server/internal/node/ownerlines.go`);
 the manager's intake joins it in the assistant's `ownerwords` subpackage with the queue (#22402).

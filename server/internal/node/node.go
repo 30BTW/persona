@@ -840,6 +840,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 			case <-reaped:
 			case <-time.After(reaperStopWait()):
 			}
+			n.ownerLineReport().stop()
 		}()
 	}
 	go n.meterUsage(ctx, n.stateReady)
