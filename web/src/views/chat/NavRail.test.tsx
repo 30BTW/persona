@@ -32,6 +32,7 @@ const finePointer = vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
   g.matchMedia = (query: string) => ({
     get matches() {
+      if (query === "(pointer: coarse)") return false;
       return query === "(any-pointer: fine)" ? state.matches : true;
     },
     addEventListener(_type: string, l: () => void) { listeners.add(l); },
