@@ -121,7 +121,6 @@ go server/internal/assistant/cardpolicy core
 go server/internal/assistant/cardreceipt core
 go server/internal/assistant/channelimages core
 go server/internal/assistant/chatsearch core
-go server/internal/assistant/closedtasks core
 go server/internal/assistant/codereview core
 go server/internal/assistant/codexq core
 go server/internal/assistant/commandgate core
@@ -189,6 +188,7 @@ go server/internal/assistant/logicalrow core
 go server/internal/assistant/managedworkspace core
 go server/internal/assistant/mcpdedup core
 go server/internal/assistant/memoryapp core
+go server/internal/assistant/memorydream core
 go server/internal/assistant/memrecall core
 go server/internal/assistant/modeleval core
 go server/internal/assistant/models core
