@@ -88,6 +88,7 @@ describe("Settings v2 destinations", () => {
     ["/settings/modules/task-workspace#workspace-preference", { category: "automation", anchor: "workspace-preference" }],
     ["/settings?tab=persona#workspace-naming", { category: "automation", anchor: "workspace-naming" }],
     ["/settings?tab=persona#workspace-preference", { category: "automation", anchor: "workspace-preference" }],
+    ["/settings?tab=persona#workspace-cleanup-retention", { category: "automation", anchor: "workspace-cleanup-retention" }],
     ["/settings?tab=modules&subpage=weekly-review#schedule", { category: "modules", subpage: "weekly-review", anchor: "schedule" }],
     ["/settings?tab=notifications#system", { category: "notifications", anchor: "system" }],
     ["/settings?tab=system#system", { category: "hub", anchor: "system" }],

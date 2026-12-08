@@ -48,6 +48,7 @@ import {
 import { captureTaskTrustScope, emitTaskTrust, taskTrustLedger } from "../../lib/task-trust";
 import { ModelLedBundleEntryRow } from "./ModelLedBundleEntry";
 import { AutonomousConfirmDialog, OrchestrationPolicyRow, type OrchestrationPolicy } from "./OrchestrationPolicyControl";
+import { resolveWorkspaceCleanupRetention, WorkspaceCleanupRetentionRow } from "./WorkspaceCleanupRetention";
 
 const ModelLedBundleDialog = lazyPage(() => import("./ModelLedBundleDialog").then((m) => m.ModelLedBundleDialog));
 
@@ -91,6 +92,7 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile {
   start_requested_tasks?: boolean;
   workspace_naming_version?: string;
   task_workspace_preference?: "prefer-existing" | "prefer-new";
+  workspace_cleanup_retention?: string;
   /** "Fold background rounds" (#4314, docs/assistant/assistant.md "Background rounds"): on by default; unset from a hub before it (on). */
   main_background_folded?: boolean;
   fold_routine_relay_replies?: boolean;
@@ -358,6 +360,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [readonlyBusy, setReadonlyBusy] = useState(false);
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const [workspaceRetentionBusy, setWorkspaceRetentionBusy] = useState(false);
   const setWorkspacePreference = async (value: "prefer-existing" | "prefer-new") => {
     setWorkspaceBusy(true);
     try {
@@ -367,6 +370,27 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
     } catch (e) {
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally { setWorkspaceBusy(false); }
+  };
+  const setWorkspaceCleanupRetention = async (value: string) => {
+    if (!info || info.manager !== manager || workspaceRetentionBusy) return;
+    if (value === resolveWorkspaceCleanupRetention(info.workspace_cleanup_retention)) return;
+    const previous = info.workspace_cleanup_retention;
+    setWorkspaceRetentionBusy(true);
+    setInfo((i) => i ? { ...i, workspace_cleanup_retention: value } : i);
+    try {
+      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { workspace_cleanup_retention: value } });
+      if (!mountedRef.current) return;
+      if (r.manager !== manager || r.workspace_cleanup_retention !== value) {
+        throw new Error(t("settings-assistantsettings.workspace_cleanup_retention_unconfirmed"));
+      }
+      setInfo((i) => i ? { ...i, workspace_cleanup_retention: r.workspace_cleanup_retention } : i);
+    } catch (e) {
+      if (!mountedRef.current) return;
+      setInfo((i) => i ? { ...i, workspace_cleanup_retention: previous } : i);
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally {
+      if (mountedRef.current) setWorkspaceRetentionBusy(false);
+    }
   };
   const setPermission = async (mode: string) => {
     setPermissionBusy(true);
@@ -1107,6 +1131,11 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
             <option value="prefer-new">{t("settings-assistantsettings.workspace_prefer_new")}</option>
           </select>
         </Row>
+        <WorkspaceCleanupRetentionRow
+          value={info?.workspace_cleanup_retention}
+          disabled={!info || info.manager !== manager || workspaceRetentionBusy}
+          onChange={(val) => void setWorkspaceCleanupRetention(val)}
+        />
         <TaskTrust manager={manager} machineName={(id) => machines.find((machine) => machine.id === id)?.name || id} />
       </Group>
 

@@ -270,6 +270,9 @@ export function detectModifiedCategories(assistant?: Record<string, unknown> | n
     if (assistant.main_tasks_quiet === false || assistant.idle_auto_rotate === true) modified.add("general");
     if (assistant.kb_topics === true) modified.add("knowledge");
     if (assistant.auto_supervision_mode && assistant.auto_supervision_mode !== "all") modified.add("automation");
+    if (typeof assistant.workspace_cleanup_retention === "string" && assistant.workspace_cleanup_retention && assistant.workspace_cleanup_retention !== "24h") {
+      modified.add("automation");
+    }
     if (assistant.default_permission_mode && assistant.default_permission_mode !== "default") modified.add("safety");
     if (assistant.owner_reply_approval === true) modified.add("safety");
     if (assistant.meeting_attendance_default && assistant.meeting_attendance_default !== "off") modified.add("modules");

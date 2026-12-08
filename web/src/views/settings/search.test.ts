@@ -18,6 +18,7 @@ const PAGES = [
   "./TerminalModeSetting.tsx",
   "./SidebarPages.tsx",
   "./AssistantSettings.tsx",
+  "./WorkspaceCleanupRetention.tsx",
   "./InboxTwinSettings.tsx",
   "./AgentAutoNaming.tsx",
   "./TaskTrust.tsx",
@@ -146,6 +147,7 @@ describe("the settings search's index", () => {
     finds(t("settings-assistantsettings.timezone"), "persona", "runs-on");
     finds(t("settings-assistantsettings.recent_task_chats"), "persona", "recent-task-chats");
     finds(t("settings-assistantsettings.workspace_preference"), "persona", "workspace-preference");
+    finds(t("settings-assistantsettings.workspace_cleanup_retention"), "persona", "workspace-cleanup-retention");
     finds(t("workspace-naming.title"), "persona", "workspace-naming");
     finds(t("settings-assistantsettings.default_permissions"), "persona", "default-permissions");
     finds(t("settings-assistantsettings.approval_mirror_main"), "persona", "approval-mirror-main");

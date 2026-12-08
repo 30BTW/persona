@@ -88,6 +88,7 @@ const fullAssistantProfile = {
   start_requested_tasks: true,
   workspace_naming_version: "workspace-naming/v1",
   task_workspace_preference: "prefer-existing",
+  workspace_cleanup_retention: "24h",
   tasks_kernel: true,
   agent_auto_naming: true,
   agent_auto_naming_max: 2,
@@ -325,6 +326,7 @@ describe("Settings v2 AutomationPage", () => {
     expect(host.querySelector('[data-settings-row="main-auto-rotate"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="dispatch-tasks"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="workspace-preference"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-row="workspace-cleanup-retention"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="workspace-naming"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="task-trust"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="agents"]')).not.toBeNull();
@@ -450,11 +452,118 @@ describe("Settings v2 AutomationPage", () => {
     // Legacy task-workspace#workspace-naming deep link lands directly on Core Automation
     expect(host.querySelector("h1")?.textContent).toBe(t("settings-v2.cat_automation"));
     expect(host.querySelector('[data-settings-row="workspace-preference"] select')).not.toBeNull();
+    expect(host.querySelector('[data-settings-row="workspace-cleanup-retention"] select')).not.toBeNull();
     const namingGroup = host.querySelector<HTMLElement>('[data-settings-group="workspace-naming"]');
     expect(namingGroup).not.toBeNull();
     expect(namingGroup?.querySelector(".workspace-naming-toggle")?.textContent?.trim()).toBe(t("workspace-naming.title"));
     expect(namingGroup?.querySelector("[data-group-title]")?.textContent?.trim()).toBe(t("workspace-naming.title"));
     expect(Boolean(host.querySelector('[data-settings-row="task-workspace-moved"]'))).toBe(moduleActive);
+  });
+
+  it("updates workspace_cleanup_retention presets, preserves legacy custom hours, and rolls back on failure in Settings v2", async () => {
+    const puts: Record<string, unknown>[] = [];
+    let currentRetention: string | undefined = "48h";
+    let failNext = false;
+
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "PUT" && path.endsWith("/assistant")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        puts.push(body);
+        if (failNext) {
+          failNext = false;
+          return new Response(JSON.stringify({ error: "write failed" }), { status: 500 });
+        }
+        if (typeof body.workspace_cleanup_retention === "string") {
+          currentRetention = body.workspace_cleanup_retention;
+        }
+        return json({ ...fullAssistantProfile, ...body, workspace_cleanup_retention: currentRetention });
+      }
+      if (path.endsWith("/assistant")) {
+        return json({ ...fullAssistantProfile, workspace_cleanup_retention: currentRetention });
+      }
+      if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
+      if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
+      if (path.endsWith("/agents/triage")) return json({ enabled: false });
+      if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    history.replaceState(null, "", "/settings?tab=automation#workspace-cleanup-retention");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    const select = host.querySelector<HTMLSelectElement>('[data-settings-row="workspace-cleanup-retention"] select')!;
+    expect(select).not.toBeNull();
+    expect(select.value).toBe("48h");
+    expect(select.selectedOptions[0]?.textContent).toBe("48 hours (custom)");
+
+    // Failed save rolls back to legacy 48h
+    failNext = true;
+    await act(async () => {
+      select.value = "off";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    expect(select.value).toBe("48h");
+
+    // Successful preset switches persist and drop custom option
+    for (const next of ["off", "immediate", "168h"]) {
+      await act(async () => {
+        select.value = next;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await flush();
+      expect(select.value).toBe(next);
+    }
+    expect(puts).toEqual([
+      { workspace_cleanup_retention: "off" },
+      { workspace_cleanup_retention: "off" },
+      { workspace_cleanup_retention: "immediate" },
+      { workspace_cleanup_retention: "168h" },
+    ]);
+  });
+
+  it("finds and jumps to workspace-cleanup-retention via Settings v2 search", async () => {
+    await initI18n("zh-Hans");
+    installApiMock();
+    history.replaceState(null, "", "/settings");
+    const scrolled: { element: HTMLElement; block?: ScrollLogicalPosition }[] = [];
+    const originalScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (options) {
+      scrolled.push({ element: this, block: typeof options === "object" ? options.block : undefined });
+    };
+    onTestFinished(() => { HTMLElement.prototype.scrollIntoView = originalScroll; });
+
+    await act(async () => {
+      root.render(<SettingsV2Shell onToggleSidebar={() => {}} />);
+    });
+    const search = host.querySelector<HTMLInputElement>("[data-settings-search-input]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, t("settings-assistantsettings.workspace_cleanup_retention"));
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const result = [...host.querySelectorAll<HTMLButtonElement>(".sv2-search-result")]
+      .find((button) => button.textContent?.includes(t("settings-assistantsettings.workspace_cleanup_retention")));
+    expect(result?.textContent).toBe(`${t("settings-v2.cat_automation")}›${t("settings-assistantsettings.workspace_cleanup_retention")}`);
+    await act(async () => result!.click());
+    await flush();
+
+    expect(location.search + location.hash).toBe("?tab=automation#workspace-cleanup-retention");
+    const target = host.querySelector<HTMLElement>('[data-settings-row="workspace-cleanup-retention"]');
+    expect(target).not.toBeNull();
+    expect(scrolled).toContainEqual({ element: target, block: "center" });
+    expect((target?.querySelector<HTMLElement>(":scope > .rounded-card") ?? target)?.style.boxShadow).toContain("var(--accent)");
   });
 });
 

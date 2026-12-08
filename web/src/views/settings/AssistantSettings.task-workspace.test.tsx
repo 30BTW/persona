@@ -188,6 +188,7 @@ describe("AssistantSettings transitional convergence for task-workspace", () => 
     expect(host.querySelector('[data-settings-group="dispatch-tasks"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="start-requested"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="workspace-preference"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-row="workspace-cleanup-retention"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="default-permissions"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="knows"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="task-lessons"]')).not.toBeNull();

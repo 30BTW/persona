@@ -129,6 +129,18 @@ const SHARED_INDEX: SearchGroup[] = [
   { tab: "persona", group: t("settings-assistantsettings.workspace_preference"), anchor: "workspace-preference" },
   {
     tab: "persona",
+    group: t("settings-assistantsettings.workspace_cleanup_retention"),
+    hint: words(
+      t("settings-assistantsettings.workspace_cleanup_retention_hint"),
+      t("settings-assistantsettings.workspace_cleanup_retention_off"),
+      t("settings-assistantsettings.workspace_cleanup_retention_immediate"),
+      t("settings-assistantsettings.workspace_cleanup_retention_24h"),
+      t("settings-assistantsettings.workspace_cleanup_retention_168h"),
+    ),
+    anchor: "workspace-cleanup-retention",
+  },
+  {
+    tab: "persona",
     group: t("workspace-naming.title"),
     hint: words(
       t("workspace-naming.base_directory"),
