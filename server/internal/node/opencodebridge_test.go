@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -471,5 +472,189 @@ func TestOpencodeBridgeConnectedCompanionKeepsMinuteCap(t *testing.T) {
 	}
 	if last := waits[len(waits)-1]; last != time.Minute || slices.Max(waits) != time.Minute {
 		t.Fatalf("connected companion's waits %v, want them capped at a minute", waits)
+	}
+}
+
+func stubOnlyOpencodeBridge(t *testing.T) (started <-chan struct{}, bridgeCtxDone <-chan struct{}, release func()) {
+	t.Helper()
+	oldFindAgy, oldFindDesktop, oldFindOpencode, oldCmd := findAgyExecutable, findAgyDesktopHub, findOpencodeExecutable, opencodeBridgeCommand
+	startedCh := make(chan struct{}, 1)
+	ctxDoneCh := make(chan struct{})
+	releaseCh := make(chan struct{})
+	var ctxDoneOnce, releaseOnce sync.Once
+	releaseFn := func() { releaseOnce.Do(func() { close(releaseCh) }) }
+	t.Cleanup(func() {
+		releaseFn()
+		findAgyExecutable, findAgyDesktopHub, findOpencodeExecutable, opencodeBridgeCommand = oldFindAgy, oldFindDesktop, oldFindOpencode, oldCmd
+	})
+	t.Setenv("PERSONA_BUILTIN_OPENCODE", "")
+	findAgyExecutable = func() string { return "" }
+	findAgyDesktopHub = func() (agyDesktopHub, bool) { return agyDesktopHub{}, false }
+	findOpencodeExecutable = func() string { return "opencode" }
+	opencodeBridgeCommand = func(ctx context.Context, _ *RuntimeHost, _, _ string) (*exec.Cmd, error) {
+		select {
+		case startedCh <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		ctxDoneOnce.Do(func() { close(ctxDoneCh) })
+		<-releaseCh
+		return nil, errors.New("test stop")
+	}
+	return startedCh, ctxDoneCh, releaseFn
+}
+
+func TestAttachStopsOpencodeBridgeOnShutdown(t *testing.T) {
+	home := shortHome(t)
+	if err := os.MkdirAll(filepath.Join(home, ".persona"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	started, bridgeCtxDone, release := stubOnlyOpencodeBridge(t)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	rh := NewRuntimeHost("test", filepath.Join(home, ".persona", "runtime.sock"))
+	rh.EnableAutoCompanions()
+	attachDone := make(chan struct{})
+	var attachErr error
+	t.Cleanup(func() {
+		release()
+		cancel()
+		<-attachDone
+		rh.setOpencodeBridge(false)
+		rh.waitDone()
+	})
+
+	go func() {
+		defer close(attachDone)
+		attachErr = Attach(ctx, func() (*Node, error) { return nil, io.EOF }, nil, rh)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("opencode bridge did not start during Attach")
+	}
+
+	cancel()
+	select {
+	case <-bridgeCtxDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("opencode bridge context was not cancelled on Attach shutdown")
+	}
+
+	select {
+	case <-attachDone:
+		t.Fatalf("Attach returned before opencode bridge finished stopping (err=%v)", attachErr)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	release()
+	select {
+	case <-attachDone:
+		if attachErr != nil {
+			t.Fatalf("Attach: %v", attachErr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Attach did not return after opencode bridge stopped")
+	}
+
+	rh.opencode.mu.Lock()
+	stillRunning := rh.opencode.cancel != nil
+	done := rh.opencode.done
+	rh.opencode.mu.Unlock()
+	if stillRunning {
+		t.Fatal("Attach returned with opencode bridge still marked active")
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("Attach returned before opencode bridge done channel closed")
+	}
+}
+
+func TestNodeServeStopsOpencodeBridgeOnShutdown(t *testing.T) {
+	home := shortHome(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("CODEX_CONFIG_DIR", "")
+	t.Setenv("HERDR_CONFIG_PATH", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("PATH", os.Getenv("PATH"))
+	started, bridgeCtxDone, release := stubOnlyOpencodeBridge(t)
+
+	n, err := New("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.autoCompanions = true
+	n.cdirs.scan = func() map[int]procEnv { return nil }
+	n.codices.scan = func() []codexProcess { return nil }
+	n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
+
+	ctx, cancel := context.WithCancel(t.Context())
+	pr, pw := io.Pipe()
+	serveDone := make(chan struct{})
+	var serveErr error
+	t.Cleanup(func() {
+		release()
+		_ = pw.Close()
+		_ = pr.Close()
+		cancel()
+		<-serveDone
+		if n.runtimeHost != nil {
+			n.runtimeHost.setOpencodeBridge(false)
+			n.runtimeHost.waitDone()
+		}
+	})
+
+	go func() {
+		defer close(serveDone)
+		serveErr = n.Serve(ctx, pr, io.Discard)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("opencode bridge did not start during Node.Serve")
+	}
+
+	// End the hub stream with EOF without cancelling ctx: Serve must still stop the opencode bridge before returning.
+	_ = pw.Close()
+	select {
+	case <-serveDone:
+		t.Fatalf("Node.Serve returned on EOF without stopping opencode bridge (err=%v)", serveErr)
+	case <-bridgeCtxDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("opencode bridge was not cancelled on Node.Serve EOF")
+	}
+
+	select {
+	case <-serveDone:
+		t.Fatalf("Node.Serve returned before opencode bridge finished stopping (err=%v)", serveErr)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	release()
+	select {
+	case <-serveDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Node.Serve did not return after opencode bridge stopped")
+	}
+
+	rh := n.runtimeHost
+	if rh == nil {
+		t.Fatal("expected standalone RuntimeHost")
+	}
+	rh.opencode.mu.Lock()
+	stillRunning := rh.opencode.cancel != nil
+	done := rh.opencode.done
+	rh.opencode.mu.Unlock()
+	if stillRunning {
+		t.Fatal("Node.Serve returned with opencode bridge still marked active")
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("Node.Serve returned before opencode bridge done channel closed")
 	}
 }

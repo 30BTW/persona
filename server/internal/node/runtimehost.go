@@ -573,6 +573,13 @@ func (rh *RuntimeHost) Listen(ctx context.Context) error {
 	return nil
 }
 
+// stopAutoCompanions stops every built-in companion bridge started by Listen and waits for each loop to exit.
+func (rh *RuntimeHost) stopAutoCompanions() {
+	rh.setAgyDesktopBridge(false)
+	rh.setOpencodeBridge(false)
+	rh.setAgyBridge(false)
+}
+
 // dialPath is where a runtime the node starts connects: the named pipe on Windows, whose Node.js cannot reach a Unix
 // socket (runtimepipe_windows.go), else the socket.
 func (rh *RuntimeHost) dialPath() string {
