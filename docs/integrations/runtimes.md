@@ -1156,7 +1156,13 @@ the proxy declares only those always-load tools (larger than `persona_call`) and
 it falls back to declaring every tool larger than `persona_call`. For non-assistant Agent sessions (`--agent`),
 the proxy prioritizes core task, leader and supervision tools and caps secondary declarations within the eager budget so
 `agy` does not evict leader or supervision tools while keeping secondary tools reachable through `persona_call` (#15822);
-`persona_a2a` stays on its separate scoped server.
+`persona_a2a` stays on its separate scoped server. When `personad mcp` advertises server-side tool folding
+(`persona_tool_call` and `persona_tools_search`, #23568), compact tool lists pass through with only schema cleaning,
+while oversized folded cores (such as the leader core exceeding Agy's declaration budget) are trimmed to the 26 KB
+weighted budget with both meta-tools kept strictly smaller than every other declared tool (#10756); withheld core tools
+are merged into `persona_tools_search` (and `work_tools_search` / empty-name `persona_call`) responses and rewritten
+from `persona_tool_call` / `persona_call` into direct upstream `tools/call` requests so server-side per-name rules and
+gates keep working without deadlocking (#25770).
 A role-bearing task start targeting the Companion (including read-only and explicit `agy` host starts) uses `defer_mcp`
 as described under "What to implement": the real ACP session id exists and the task's role link is committed before the
 first MCP attach and prompt, and deferred activation preserves separate `task_instructions` and `task_attachments`, so
