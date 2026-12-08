@@ -208,7 +208,7 @@ describe("startupMatcher", () => {
       "chat-attachedphotos": attachedPhotoMessages,
       sidepanel: sidepanelMessages,
     };
-    // Prefix entries deliberately retain conversation_tasks_empty, agents_progress, agent_failed and background too.
+    // Prefix entries deliberately retain conversation_tasks_empty, agents_progress and agent_failed too.
     const eager: Record<string, Set<string>> = {
       "lib-engines": new Set(),
       "lib-workflows": new Set([
@@ -218,7 +218,8 @@ describe("startupMatcher", () => {
       // the photo blocks draw from a chunk of their own (views/chat/LazyPhotos.tsx), which waits for the rest of the
       // catalog like every lazy import, so their words load with it (#23435)
       "chat-attachedphotos": new Set(),
-      sidepanel: new Set(["back", "background", "close", "conversation_tasks", "conversation_tasks_empty"]),
+      // The panel's header and its Back, Close and expand controls load with the panel.
+      sidepanel: new Set(["conversation_tasks", "conversation_tasks_empty"]),
     };
     for (const [namespace, messages] of Object.entries(catalogs)) {
       for (const name of Object.keys(messages)) {

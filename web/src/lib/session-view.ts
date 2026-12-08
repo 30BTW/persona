@@ -38,12 +38,6 @@ export function terminalWaits(
   return s.status === "blocked" || interactions.some((ix) => ix.kind === "screen") || (newest?.state === "failed" && newest.code === "dialog_open");
 }
 
-/** A chat that cannot show its terminal in place but has one (the side panel, #7343): its terminal button opens the
- *  agent's page in the terminal view. Not the assistant's chats, not an embedded one, not a page (it switches in place). */
-export function terminalJump(s: Session | undefined, o: { inPanel?: boolean; assistant?: boolean }): boolean {
-  return Boolean(o.inPanel && !o.assistant && canShowTerminal(s));
-}
-
 /** What sits where an agent chat's composer goes: the composer, or a stopped Agent's read-only line (#4754) with
  *  Terminal and Resume. Not for the assistant's chats, or while the computer is offline (the composer's offline line
  *  says that, and Resume could not reach it). */

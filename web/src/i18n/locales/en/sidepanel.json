@@ -8,6 +8,9 @@
   "link": "Link",
   "back": "Back",
   "close": "Close panel",
+  "expand_fullscreen": "Expand full screen",
+  "restore_split": "Restore split view",
+  "open_agent_page": "Open Agent page",
   "preview": "Preview",
   "review": "Review",
   "changes": "Changes",
@@ -20,7 +23,7 @@
   "usage": "Subscription limits",
   "screen": "Live screen",
   "screen_named": "{name}'s screen",
-  "screen_enlarge": "Enlarge",
+  "screen_enlarge": "Use browser full screen",
   "screen_restore": "Exit full screen",
   "screen_window": "Open in a new window"
 }

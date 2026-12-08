@@ -8,6 +8,9 @@
   "link": "リンク",
   "back": "戻る",
   "close": "パネルを閉じる",
+  "expand_fullscreen": "全画面に拡大",
+  "restore_split": "分割表示に戻す",
+  "open_agent_page": "Agent のページを開く",
   "preview": "プレビュー",
   "review": "レビュー",
   "changes": "変更",
@@ -20,7 +23,7 @@
   "usage": "サブスクリプションの利用上限",
   "screen": "ライブ画面",
   "screen_named": "{name} の画面",
-  "screen_enlarge": "拡大",
+  "screen_enlarge": "ブラウザの全画面表示を使う",
   "screen_restore": "全画面を終了",
   "screen_window": "新しいウインドウで開く"
 }

@@ -10,7 +10,7 @@ import { useBackgroundChat, type BackgroundChat } from "../../lib/background-pan
 import { sessionCan, sessionTitle } from "../../lib/format";
 import { openFromPage } from "../../lib/handoff";
 import { stopMessageFeedback } from "../../lib/message-send";
-import { useSidePanelBack } from "../../lib/panel";
+import { useSidePanelBack, useSidePanelHeader } from "../../lib/panel";
 import { getSession, useStore } from "../../lib/store";
 import { splitSubagentLink } from "../../lib/subagent-link";
 import { supervisorHeld } from "../../lib/supervisor-held";
@@ -279,6 +279,7 @@ function SubagentPanelView({
   onNotify,
   renderChat,
 }: SubagentPanelViewProps) {
+  const { expandButton } = useSidePanelHeader();
   const more = useMenu();
 
   const embeddedMeta = parsed
@@ -449,6 +450,7 @@ function SubagentPanelView({
             />
           )}
           {more.anchor && menuItems.length > 0 && <Menu anchor={more.anchor} onClose={more.close} align="right" items={menuItems} />}
+          {expandButton}
           <IconButton icon="x" label={t("sidepanel.close")} onClick={onClose} />
         </div>
         <div className="flex min-w-0 items-center gap-2">

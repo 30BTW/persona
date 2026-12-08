@@ -177,7 +177,7 @@ afterEach(() => {
 });
 
 describe("SidePanelView (pure presentational)", () => {
-  it("renders null when closed, exposes SidePanelBackContext when canGoBack is true, and closes on Escape", () => {
+  it("renders null when closed, exposes the header's Back action when canGoBack is true, and closes on Escape", () => {
     const onClose = vi.fn();
     const onBack = vi.fn();
     act(() => root.render(

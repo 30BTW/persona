@@ -1,10 +1,9 @@
 // The page's right-hand panel (docs/web/web.md "Side panel"): a session's files / Git, a link opened in the page, or an
-// Agent or task opened from a conversation (lib/agent-open.ts). A session's terminal is the page's own view now
-// (lib/session-view.ts), not a panel.
+// Agent or task opened from a conversation (lib/agent-open.ts), or the terminal opened from one of those panels.
 // One panel at a time: opening from outside replaces it and clears the back stack; drilling in from inside the active
 // side panel pushes the previous panel onto a bounded back stack. Session panels close when the page moves to another
 // conversation; a link, a task and an Agent stay until closed (they are not tied to the conversation they came from).
-import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import type { DiffScope, MarkdownAnchor } from "./comments";
 import type { MessagePinRole } from "./message-pins";
 import { followSubagentLink } from "./subagent-link";
@@ -22,11 +21,23 @@ export interface OpenPanelOptions {
   replace?: boolean;
 }
 
-/** Provides `popPanel` to headers rendered inside `<SidePanel />` when the back stack is non-empty. */
-export const SidePanelBackContext = createContext<(() => void) | undefined>(undefined);
+/** Controls supplied by SidePanel, including the buttons drawn by an embedded chat's header. */
+interface SidePanelHeaderControls {
+  back?: () => void;
+  backButton?: ReactNode;
+  expandButton?: ReactNode;
+  closeButton?: ReactNode;
+  openTerminal?: (mid: string, sid: string) => void;
+}
+
+export const SidePanelHeaderContext = createContext<SidePanelHeaderControls>({});
+
+export function useSidePanelHeader() {
+  return useContext(SidePanelHeaderContext);
+}
 
 export function useSidePanelBack(): (() => void) | undefined {
-  return useContext(SidePanelBackContext);
+  return useSidePanelHeader().back;
 }
 
 /** Forces machine-file links and cards inside a read-only archive view to open read-only file panels. */
@@ -86,6 +97,7 @@ export type Panel =
   /** An Agent opened from a conversation while Agents open in the side panel (#5424), one no task stands for (#1113)
    *  included: its chat. */
   | { kind: "agent"; mid: string; sid: string }
+  | { kind: "terminal"; mid: string; sid: string }
   /** A lead's Team (#5180, lib/team.ts): its workers' strip and the conversation of `worker` (else the one lib/team.ts
    *  shownWorker picks). `sid` is the lead's: the panel stays while the page shows the lead. */
   | { kind: "team"; mid: string; sid: string; worker?: string; at?: string }
@@ -177,6 +189,7 @@ function panelTargetKey(p: Panel): string {
       return `${p.kind}:${directoryPanelKey(p)}`;
     case "changes":
     case "agent":
+    case "terminal":
     case "team":
     case "sides":
     case "background":

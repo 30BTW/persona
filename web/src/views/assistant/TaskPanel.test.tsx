@@ -397,15 +397,16 @@ describe("verification report without a review round", () => {
 });
 
 describe("Open Agent page button", () => {
-  const button = () => host.querySelector<HTMLButtonElement>(`aside header button[aria-label="${t("chat-chatview.open_agent_page")}"]`);
+  const button = () => host.querySelector<HTMLButtonElement>(`aside header button[aria-label="${t("sidepanel.open_agent_page")}"]`);
   async function expectJump(s: Session) {
     const before = location.href;
     try {
       const b = button();
       expect(b).not.toBeNull();
-      expect(b!.title).toBe(t("chat-chatview.open_agent_page"));
-      // it sits just before ×, after the header's other buttons
-      expect(b!.nextElementSibling?.getAttribute("aria-label")).toBe(t("sidepanel.close"));
+      expect(b!.title).toBe(t("sidepanel.open_agent_page"));
+      const expand = b!.nextElementSibling;
+      expect(expand?.getAttribute("aria-label")).toBe(t("sidepanel.expand_fullscreen"));
+      expect(expand?.nextElementSibling?.getAttribute("aria-label")).toBe(t("sidepanel.close"));
       act(() => b!.click());
       await settle();
       expect(location.pathname).toBe(href({ name: "session", mid: s.machine_id, sid: s.session_id }));

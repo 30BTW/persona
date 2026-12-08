@@ -51,7 +51,11 @@ describe("the live screen's side panel", () => {
     try {
       act(() => root.render(<ScreenPanel mid="mac" onClose={() => {}} />));
       expect(button(t("sidepanel.screen_restore"))).toBeNull();
-      await act(async () => button(t("sidepanel.screen_enlarge"))!.click());
+      expect(button(t("sidepanel.screen_enlarge"))).toBeNull();
+      await act(async () => button(t("chat-chatview.more_actions"))!.click());
+      const fullscreen = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+        .find((row) => row.textContent === t("sidepanel.screen_enlarge"));
+      await act(async () => fullscreen!.click());
       // the frame's own box, so the frame and its connection stay where they are
       expect(enter).toHaveBeenCalledTimes(1);
       expect(shown).toBe(host.querySelector("iframe")!.parentElement);

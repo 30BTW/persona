@@ -2,6 +2,7 @@
 // badges, a two-way switch, empty states, file glyphs, and a windowed list for long code / diffs.
 import { useEffect, useLayoutEffect, useState } from "react";
 import { gitTone } from "../../../lib/files";
+import { useSidePanelHeader } from "../../../lib/panel";
 import { cx, IconButton } from "../../../ui/atoms";
 import { PanelHeaderTitle, type PanelHeaderTitleButton } from "../../../ui/PanelHeader";
 import { t } from "../../../i18n";
@@ -30,12 +31,14 @@ export function BackHeader({
   onBack: () => void;
   onClose: () => void;
 }) {
+  const { expandButton } = useSidePanelHeader();
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
       {leading}
       <IconButton icon="chevronLeft" label={t("session-files-parts.back")} onClick={onBack} iconSize={16} />
       <PanelHeaderTitle title={title} subtitle={subtitle} titleButton={titleButton} />
       {actions}
+      {expandButton}
       <IconButton icon="x" label={t("session-files-parts.close_panel")} onClick={onClose} />
     </header>
   );

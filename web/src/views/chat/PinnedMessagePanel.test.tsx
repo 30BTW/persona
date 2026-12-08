@@ -11,7 +11,7 @@ import {
   resetMessagePinsForTests,
   type PinJumpTarget,
 } from "../../lib/message-pins";
-import { closePanel, getPanel, getPanelHistory, openPanel, SidePanelBackContext } from "../../lib/panel";
+import { closePanel, getPanel, getPanelHistory, openPanel, SidePanelHeaderContext } from "../../lib/panel";
 import { SidePanel } from "../SidePanel";
 import PinnedMessagePanel, { type MessagePanel } from "./PinnedMessagePanel";
 import type { openShareSelection } from "./share-image";
@@ -82,9 +82,9 @@ describe("PinnedMessagePanel", () => {
     const onBack = vi.fn();
     act(() => {
       root.render(
-        <SidePanelBackContext.Provider value={onBack}>
+        <SidePanelHeaderContext.Provider value={{ back: onBack }}>
           <PinnedMessagePanel panel={p1} onClose={onClose} />
-        </SidePanelBackContext.Provider>,
+        </SidePanelHeaderContext.Provider>,
       );
     });
 
@@ -93,7 +93,7 @@ describe("PinnedMessagePanel", () => {
     expect(host.querySelector("table")).not.toBeNull();
     expect(host.querySelector("pre")).not.toBeNull();
     expect(host.querySelectorAll("li")).toHaveLength(2);
-    // Back button from SidePanelBackContext is wired through PanelHeader.
+    // Back from the side panel is wired through PanelHeader.
     const backBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("sidepanel.back")}"]`);
     expect(backBtn).not.toBeNull();
     act(() => backBtn!.click());

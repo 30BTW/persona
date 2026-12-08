@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("../../lib/use-child-sessions", () => ({ useChildRow: mocks.useChildRow }));
 vi.mock("../../lib/store", () => ({ useStore: mocks.useStore, getSession: mocks.getSession }));
-vi.mock("../../lib/panel", () => ({ useSidePanelBack: mocks.useSidePanelBack }));
+vi.mock("../../lib/panel", () => ({ useSidePanelBack: mocks.useSidePanelBack, useSidePanelHeader: () => ({}) }));
 vi.mock("./transcript-share", () => ({ useSharedTranscript: mocks.useSharedTranscript }));
 vi.mock("../../lib/background-panel", () => ({ useBackgroundChat: mocks.useBackgroundChat }));
 vi.mock("../../lib/ops", () => ({ apiOp: mocks.apiOp }));

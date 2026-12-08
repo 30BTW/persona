@@ -9,6 +9,7 @@ import { t } from "../../i18n";
 import { screenPath } from "../../lib/screen-offer";
 import { useStore } from "../../lib/store";
 import { IconButton } from "../../ui/atoms";
+import { HeaderActions } from "../../ui/HeaderActions";
 import { PanelHeader } from "../../ui/PanelHeader";
 
 export function ScreenPanel({ mid, onClose }: { mid: string; onClose: () => void }) {
@@ -38,10 +39,15 @@ export function ScreenPanel({ mid, onClose }: { mid: string; onClose: () => void
         subtitle={t("sidepanel.screen")}
         onClose={onClose}
         actions={
-          <>
-            {canEnlarge && <IconButton icon="expand" label={t("sidepanel.screen_enlarge")} onClick={enlarge} />}
-            <IconButton icon="external" label={t("sidepanel.screen_window")} onClick={ownWindow} />
-          </>
+          <HeaderActions
+            items={[{
+              key: "window",
+              node: <IconButton icon="external" label={t("sidepanel.screen_window")} onClick={ownWindow} />,
+              menu: [{ key: "window", icon: "external", label: t("sidepanel.screen_window"), onSelect: ownWindow }],
+            }]}
+            menu={canEnlarge ? [{ key: "fullscreen", icon: "expand", label: t("sidepanel.screen_enlarge"), onSelect: enlarge }] : []}
+            label={t("chat-chatview.more_actions")}
+          />
         }
       />
       <div ref={box} className="relative min-h-0 flex-1 bg-canvas">

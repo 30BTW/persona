@@ -120,7 +120,6 @@
   "export": "Export Conversation…",
   "side_sessions_count": "Side sessions ({count})",
   "side_sessions_needs_you": "A side session needs you",
-  "open_agent_page": "Open Agent page",
   "btw_desc": "Ask a side question",
   "ask_on_side": "Side question",
   "readonly_session_notice": "Temporary read-only view. Sign in to send messages.",

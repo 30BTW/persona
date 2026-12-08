@@ -151,7 +151,7 @@ describe("the file viewer's least width beside the tree (#25415)", () => {
     expect(splitter()).toBeNull();
   });
 
-  it("puts the tree back beside the file once the panel has room again", async () => {
+  it("puts the tree beside the file when the panel expands and folds it away when the panel narrows again", async () => {
     localStorage.setItem(FILES_TREE_WIDTH_KEY, "330");
     const observers: (() => void)[] = [];
     vi.stubGlobal("ResizeObserver", class {
@@ -171,5 +171,11 @@ describe("the file viewer's least width beside the tree (#25415)", () => {
     await flush();
     expect(tree()?.className).not.toContain("absolute");
     expect(splitter()?.getAttribute("aria-valuenow")).toBe("330");
+
+    panelWidth(640);
+    await act(async () => observers.forEach((cb) => cb()));
+    await flush();
+    expect(tree()).toBeNull();
+    expect(host.textContent).toContain("hello world");
   });
 });

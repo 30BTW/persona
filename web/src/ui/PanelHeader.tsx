@@ -1,7 +1,7 @@
 // The header every side panel draws (views/SidePanel.tsx). Kept out of SidePanel, which loads the panels, so a panel
 // never imports the module that imports it.
 import { t } from "../i18n";
-import { useSidePanelBack } from "../lib/panel";
+import { useSidePanelHeader } from "../lib/panel";
 import { cx, IconButton } from "./atoms";
 import { Icon, type IconName } from "./icons";
 
@@ -91,7 +91,7 @@ export function PanelHeader({
   onBack?: () => void;
   onClose: () => void;
 }) {
-  const contextBack = useSidePanelBack();
+  const { back: contextBack, expandButton } = useSidePanelHeader();
   const back = onBack ?? contextBack;
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
@@ -102,6 +102,7 @@ export function PanelHeader({
       </span>
       <PanelHeaderTitle title={title} subtitle={subtitle} titleButton={titleButton} />
       {actions}
+      {expandButton}
       <IconButton icon="x" label={t("sidepanel.close")} onClick={onClose} />
     </header>
   );

@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { initI18n, t } from "../i18n";
+import { PanelHeader } from "../ui/PanelHeader";
 
 const gate = vi.hoisted(() => {
   let open!: () => void;
@@ -33,8 +35,9 @@ vi.mock("./chat/BackgroundPanel", async () => {
   };
 });
 import { registerComposer } from "../lib/links";
-import { closePanel, openPanel } from "../lib/panel";
-import { CHAT_MIN, panelWidth, SidePanel } from "./SidePanel";
+import { closePanel, openPanel, type Panel } from "../lib/panel";
+import { CHAT_MIN, panelWidth, SidePanel, type SidePanelDeps } from "./SidePanel";
+import { BackHeader } from "./session/files/parts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -128,6 +131,148 @@ describe("侧边面板的宽度", () => {
   it("is never under its own minimum", () => {
     expect(panelWidth(100, 2000)).toBe(360);
     expect(panelWidth(600, 700)).toBe(360);
+  });
+});
+
+describe("expanded side panel", () => {
+  const file: Panel = { kind: "file", mid: "m1", path: "/work/report.md" };
+  const panel = () => host.querySelector("aside")!;
+  const button = (label: string) => panel().querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  const expand = () => button(t("sidepanel.expand_fullscreen"));
+  const restore = () => button(t("sidepanel.restore_split"));
+  const resize = () => panel().querySelector('[role="separator"]');
+  const escape = (target: Element, init?: KeyboardEventInit) => act(() => void target.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...init }),
+  ));
+  const draw = (deps?: SidePanelDeps) => act(() => root.render(
+    <div data-app-shell>
+      <main><textarea /><div data-chat-scroll /></main>
+      <SidePanel deps={{
+        room: 1100,
+        maximized: false,
+        narrow: false,
+        renderPanel: (_, { onClose }) => <>
+          <PanelHeader icon="read" title="Report" onClose={onClose} />
+          <input />
+        </>,
+        ...deps,
+      }} />
+    </div>,
+  ));
+
+  beforeEach(() => {
+    localStorage.setItem("persona.panelWidth", "480");
+    act(() => openPanel(file));
+  });
+  afterEach(() => localStorage.removeItem("persona.panelWidth"));
+
+  it("takes the workspace without replacing the chat or changing the saved split width", () => {
+    draw();
+    const main = host.querySelector("main")!;
+    const draft = main.querySelector("textarea")!;
+    const scroll = main.querySelector<HTMLElement>("[data-chat-scroll]")!;
+    draft.value = "A message still in progress";
+    scroll.scrollTop = 125;
+    expect(resize()?.getAttribute("aria-valuenow")).toBe("480");
+    expect(expand().nextElementSibling).toBe(button(t("sidepanel.close")));
+    act(() => expand().click());
+    expect(panel().hasAttribute("data-panel-expanded")).toBe(true);
+    expect(panel().style.getPropertyValue("--panel-room")).toBe("1100px");
+    expect(restore().getAttribute("aria-pressed")).toBe("true");
+    expect(resize()).toBeNull();
+    expect(host.querySelector("main")).toBe(main);
+    act(() => restore().click());
+    expect(host.querySelector("main")).toBe(main);
+    expect(draft.value).toBe("A message still in progress");
+    expect(scroll.scrollTop).toBe(125);
+    expect(panel().style.getPropertyValue("--panel-w")).toBe("480px");
+    expect(resize()?.getAttribute("aria-valuenow")).toBe("480");
+    expect(localStorage.getItem("persona.panelWidth")).toBe("480");
+  });
+
+  it("restores with Escape before closing and needs a second press even when the key repeats", () => {
+    draw();
+    act(() => expand().click());
+    escape(document.body);
+    expect(expand()).not.toBeNull();
+    expect(document.activeElement).toBe(panel());
+    escape(panel(), { repeat: true });
+    expect(expand()).not.toBeNull();
+    escape(panel());
+    expect(panel()).toBeNull();
+  });
+
+  it("lets fields, inner overlays and unsaved edits take Escape first", () => {
+    draw();
+    act(() => expand().click());
+    const field = panel().querySelector("input")!;
+    field.focus();
+    escape(field);
+    expect(restore()).not.toBeNull();
+
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    panel().append(menu);
+    escape(restore());
+    expect(restore()).not.toBeNull();
+    menu.remove();
+
+    const editor = document.createElement("div");
+    editor.setAttribute("data-unsaved-edit", "");
+    const onUnsaved = vi.fn((e: Event) => e.preventDefault());
+    editor.addEventListener("persona:escape-unsaved", onUnsaved);
+    panel().append(editor);
+    escape(restore());
+    expect(onUnsaved).toHaveBeenCalledOnce();
+    expect(restore()).not.toBeNull();
+    editor.remove();
+
+    escape(restore());
+    expect(expand().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("starts in split view again after closing, maximizing the chat or switching to a narrow screen", () => {
+    draw();
+    act(() => expand().click());
+    act(() => button(t("sidepanel.close")).click());
+    expect(panel()).toBeNull();
+    act(() => openPanel(file));
+    expect(expand().getAttribute("aria-pressed")).toBe("false");
+
+    act(() => expand().click());
+    draw({ maximized: true });
+    expect(panel().hasAttribute("data-panel-expanded")).toBe(false);
+    expect(expand()).toBeNull();
+    draw();
+    expect(expand().getAttribute("aria-pressed")).toBe("false");
+
+    act(() => expand().click());
+    draw({ narrow: true });
+    expect(panel().hasAttribute("data-panel-expanded")).toBe(false);
+    expect(expand()).toBeNull();
+    draw();
+    expect(expand().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it.each([
+    ["en", "Expand full screen", "Restore split view"],
+    ["zh-Hans", "展开全屏", "还原分栏"],
+    ["ja", "全画面に拡大", "分割表示に戻す"],
+  ])("labels the button next to Close in %s, including in a drill-in header", async (lang, expandLabel, restoreLabel) => {
+    await initI18n(lang);
+    try {
+      draw({ renderPanel: (_, { onClose }) => <BackHeader title="Diff" onBack={() => {}} onClose={onClose} /> });
+      const control = button(expandLabel);
+      expect(control.title).toBe(expandLabel);
+      expect(control.nextElementSibling?.getAttribute("aria-label")).toBe(t("session-files-parts.close_panel"));
+      expect(control.getAttribute("aria-pressed")).toBe("false");
+      act(() => control.click());
+      expect(button(restoreLabel)).toBe(control);
+      expect(control.title).toBe(restoreLabel);
+      expect(control.getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      await initI18n("zh-Hans");
+    }
   });
 });
 

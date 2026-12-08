@@ -120,7 +120,6 @@
   "export": "会話を書き出す…",
   "side_sessions_count": "子セッション（{count}）",
   "side_sessions_needs_you": "子セッションが対応を待っています",
-  "open_agent_page": "Agent のページを開く",
   "btw_desc": "サイド質問をする",
   "ask_on_side": "サイド質問",
   "readonly_session_notice": "一時的な読み取り専用表示です。メッセージを送信するにはサインインしてください。",
