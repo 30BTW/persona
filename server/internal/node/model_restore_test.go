@@ -222,6 +222,13 @@ func TestRestoreModelKeepsWorkingProcess(t *testing.T) {
 		{"pending control", func(p *assistantProc) {
 			p.controls = map[string]chan assistantControlResponse{"req-1": make(chan assistantControlResponse, 1)}
 		}},
+		{"queued input", func(p *assistantProc) {
+			p.written = []assistantInput{{at: time.Now(), queued: true}}
+		}},
+		{"unacknowledged input", func(p *assistantProc) {
+			p.lifecycle = true
+			p.written = []assistantInput{{at: time.Now()}}
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newRestoreEnv(t, rsUser, rsRefusal, rsNotFound)
@@ -625,5 +632,74 @@ func TestRestoreModelReadsAgain(t *testing.T) {
 	}
 	if closes, _ := c.counts(); closes != 0 || e.proc() != p {
 		t.Fatal("closed for a fallback that is over")
+	}
+}
+
+// Active bounded turn recovery refuses restore_model as busy both when a process is registered and while a model
+// switch temporarily leaves n.procs[id] nil; once recovery clears, restore proceeds and releases the switched marker.
+func TestRestoreModelRefusesActiveRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		withProc bool
+	}{
+		{name: "with registered process", withProc: true},
+		{name: "without registered process during switch", withProc: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newRestoreEnv(t, rsUser, rsReplyOld)
+			e.n.state.put(rsID, sessionState{Cwd: identity.AssistantDir(e.n.home), IsMain: true})
+			e.n.putModelRecovery(rsID, &proto.ModelRecovery{
+				From: "configured-model",
+				To:   "fallback-model",
+				At:   time.Now().UTC(),
+			})
+			var p *assistantProc
+			var counter *stopCounter
+			if tc.withProc {
+				p, counter = rsProc(rsID)
+				e.setProc(p)
+			}
+			e.n.mu.Lock()
+			e.n.recoveries = map[string]*assistantTurnRecovery{rsID: {proc: p}}
+			e.n.mu.Unlock()
+
+			if _, err := e.n.restoreModel(context.Background(), rsID); codeOf(err) != restoreBusy {
+				t.Fatalf("err = %v, want %s", err, restoreBusy)
+			}
+			if tc.withProc {
+				if closes, writes := counter.counts(); closes != 0 || writes != 0 {
+					t.Fatalf("closes=%d writes=%d, want 0/0", closes, writes)
+				}
+				if e.proc() != p {
+					t.Fatal("registered process was removed during active recovery")
+				}
+			}
+			if r := e.n.modelRecovery(rsID); !modelRecoverySwitched(r) {
+				t.Fatalf("modelRecovery was cleared during active recovery: %+v", r)
+			}
+			if s := e.view(t); s.ModelRestore != nil {
+				t.Fatalf("unexpected ModelRestore during active recovery: %+v", s.ModelRestore)
+			}
+
+			e.n.mu.Lock()
+			delete(e.n.recoveries, rsID)
+			e.n.mu.Unlock()
+
+			res, err := e.n.restoreModel(context.Background(), rsID)
+			if err != nil {
+				t.Fatalf("restoreModel after recovery cleared: %v", err)
+			}
+			if res["closed"] != tc.withProc || res["restore_to"] != "configured-model" {
+				t.Fatalf("unexpected result after recovery cleared: %v", res)
+			}
+			if tc.withProc {
+				if closes, _ := counter.counts(); closes != 1 {
+					t.Fatalf("closes=%d, want 1", closes)
+				}
+			}
+			if r := e.n.modelRecovery(rsID); r != nil {
+				t.Fatalf("modelRecovery should be cleared once restore succeeds, got %+v", r)
+			}
+		})
 	}
 }
