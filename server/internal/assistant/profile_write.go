@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
 
@@ -34,23 +35,24 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var in struct {
 		Settings
-		ConversationTagFilters       json.RawMessage `json:"conversation_tag_filters"`
-		LeaderOrder                  *[]string       `json:"leader_order"`
-		ExpectedWorkGuide            *bool           `json:"expected_work_guide"`
-		ExpectedTodosV2              *bool           `json:"expected_todos_v2"`
-		ExpectedIntegrationsV2       *bool           `json:"expected_integrations_v2"`
-		ExpectedAgentsHighlights     *bool           `json:"expected_agents_highlights"`
-		ExpectedTimelineHighlights   *bool           `json:"expected_timeline_highlights"`
-		ExpectedVisualAnswersDensity *string         `json:"expected_visual_answers_density"`
-		ExpectedIntelligentUIV1      *bool           `json:"expected_intelligent_ui_v1"`
-		ExpectedVisualAnswersLane2B  *bool           `json:"expected_visual_answers_lane2b"`
-		VisualAnswersDensityRaw      json.RawMessage `json:"visual_answers_density"`
-		WorkspaceRulesPatch          json.RawMessage `json:"workspace_rules"`
-		Permission                   json.RawMessage `json:"default_permission_mode"`
-		Readonly                     json.RawMessage `json:"readonly_mode"`
-		OrchestrationPolicyRaw       json.RawMessage `json:"orchestration_policy"`
-		ConfirmAutonomous            *bool           `json:"confirm_autonomous"`
-		OwnerWordsTriagePatch        json.RawMessage `json:"owner_words_triage_enabled"`
+		ConversationTagFilters       json.RawMessage         `json:"conversation_tag_filters"`
+		LeaderOrder                  *[]string               `json:"leader_order"`
+		ExpectedWorkGuide            *bool                   `json:"expected_work_guide"`
+		ExpectedTodosV2              *bool                   `json:"expected_todos_v2"`
+		ExpectedIntegrationsV2       *bool                   `json:"expected_integrations_v2"`
+		ExpectedAgentsHighlights     *bool                   `json:"expected_agents_highlights"`
+		ExpectedTimelineHighlights   *bool                   `json:"expected_timeline_highlights"`
+		ExpectedVisualAnswersDensity *string                 `json:"expected_visual_answers_density"`
+		ExpectedIntelligentUIV1      *bool                   `json:"expected_intelligent_ui_v1"`
+		ExpectedVisualAnswersLane2B  *bool                   `json:"expected_visual_answers_lane2b"`
+		VisualAnswersDensityRaw      json.RawMessage         `json:"visual_answers_density"`
+		WorkspaceRulesPatch          json.RawMessage         `json:"workspace_rules"`
+		WorkspaceCleanupRetention    taskworkspace.Retention `json:"workspace_cleanup_retention"`
+		Permission                   json.RawMessage         `json:"default_permission_mode"`
+		Readonly                     json.RawMessage         `json:"readonly_mode"`
+		OrchestrationPolicyRaw       json.RawMessage         `json:"orchestration_policy"`
+		ConfirmAutonomous            *bool                   `json:"confirm_autonomous"`
+		OwnerWordsTriagePatch        json.RawMessage         `json:"owner_words_triage_enabled"`
 		// Supervision prompts are saved only after the persona_settings approval. Keep ignoring these keys here.
 		LeaderAcceptancePromptIgnored json.RawMessage `json:"leader_acceptance_prompt"`
 		AutoReviewFocusPromptIgnored  json.RawMessage `json:"auto_review_focus_prompt"`
@@ -173,6 +175,16 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if in.TaskWorkspacePreference != "" && !validWorkspacePreference(in.TaskWorkspacePreference) {
 		apierr.Write(w, http.StatusBadRequest, errors.New("task_workspace_preference must be prefer-existing or prefer-new"))
 		return
+	}
+	retentionTouched := jsonHasKey(raw, "workspace_cleanup_retention")
+	if retentionTouched {
+		if !s.explicitSettingsTarget(w, r) {
+			return
+		}
+		if _, valid := in.WorkspaceCleanupRetention.Grace(); !valid && in.WorkspaceCleanupRetention != taskworkspace.RetentionOff {
+			apierr.WriteCode(w, http.StatusBadRequest, "invalid_workspace_cleanup_retention", i18n.Err("http-status.bad_request"))
+			return
+		}
 	}
 	if len(in.WorkspaceRulesPatch) > 0 {
 		if !s.explicitSettingsTarget(w, r) {
@@ -428,6 +440,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	var save func(context.Context, Store, Settings) error
 	if in.TodosV2DigestWindowMinutes != nil && s.store() != nil {
 		save = saveSettingsWithAttentionDigest
+	}
+	if retentionTouched {
+		save = s.workspaceRetentionWriter(in.WorkspaceCleanupRetention, in.TodosV2DigestWindowMinutes != nil)
 	}
 	saved, err := s.updateSettingsSave(ctx, func(v *Settings) error {
 		beforeTodoSettings = *v
@@ -842,12 +857,15 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if labsSeenChanged {
 		settings.PublishLabsSeen(ctx, settingsHost{s, s}, saved.LabsSeen)
 	}
+	if retentionTouched {
+		s.todos.reclaimWake.Notify()
+	}
 	settingsV2Changed := saved.settingsV2On() != beforeTodoSettings.settingsV2On()
 	todoProjectionChanged := todoRevisionPrefsOf(saved) != todoRevisionPrefsOf(beforeTodoSettings)
 	if todoProjectionChanged {
 		s.todoRevisionChanged()
 	}
-	if todoProjectionChanged || leadersReordered || saved.todosV2AutoSeenMode() != beforeTodoSettings.todosV2AutoSeenMode() ||
+	if retentionTouched || todoProjectionChanged || leadersReordered || saved.todosV2AutoSeenMode() != beforeTodoSettings.todosV2AutoSeenMode() ||
 		saved.todosV2QuietHours() != beforeTodoSettings.todosV2QuietHours() ||
 		saved.todosV2DigestWindowMinutes() != beforeTodoSettings.todosV2DigestWindowMinutes() ||
 		saved.tasksKernelOn() != beforeTodoSettings.tasksKernelOn() ||

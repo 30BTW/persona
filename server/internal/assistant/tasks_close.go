@@ -3,11 +3,9 @@ package assistant
 import (
 	"context"
 	"errors"
-	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/closedtasks"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -67,7 +65,10 @@ type doneSeenAgent struct {
 func (s *Service) taskCloseLoop(ctx context.Context) {
 	// A slow or disconnected node must not delay agent retirement.
 	cleanupDone := make(chan struct{})
-	go func() { defer close(cleanupDone); closedtasks.Run(ctx, closedTasksHost{s}, taskCloseEvery) }() // checkouts, hourly
+	go func() {
+		defer close(cleanupDone)
+		s.managedWorkspace().RunReclaim(ctx, &s.todos.reclaimWake, taskCloseEvery)
+	}()
 	defer func() { <-cleanupDone }()
 	t := time.NewTicker(taskCloseEvery)
 	defer t.Stop()
@@ -93,32 +94,6 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 		if now := time.Now(); now.Sub(archived) >= autoArchiveEvery {
 			archived = now
 			s.archiveClosedSessions(ctx, now) // closed sessions idle for days (agent_archive_auto.go)
-		}
-	}
-}
-
-// closedTasksHost is closedtasks' Host (internal/assistant/closedtasks): the to-dos' Agents and the Service.
-type closedTasksHost struct{ *Service }
-
-func (h closedTasksHost) ManagerIdentity() string { return h.managerIdentity() }
-
-func (h closedTasksHost) CleanupBackendWorkspace(ctx context.Context, id, op string, force, deleteBranch bool, closedBefore ...time.Time) (*taskworkspace.Record, error) {
-	return h.managedWorkspace().Cleanup(ctx, id, op, force, deleteBranch, closedBefore...)
-}
-
-func (h closedTasksHost) EachTaskFolder(fn func(todo string, closed time.Time, machine, folder string)) {
-	if !h.todosLoaded() {
-		return
-	}
-	h.todos.mu.RLock()
-	defer h.todos.mu.RUnlock()
-	for _, t := range h.todos.todos {
-		var closed time.Time
-		if t.DoneAt != nil {
-			closed = *t.DoneAt
-		}
-		for _, a := range t.Agents {
-			fn(t.ID, closed, h.canonical(a.MachineID), a.Cwd)
 		}
 	}
 }

@@ -342,4 +342,23 @@ func testBackendWorkspaceReplacesCancelledHead(t *testing.T, change func(*worksp
 		retired.WorkspaceID != old.WorkspaceID || retired.Plan.Digest != old.Plan.Digest || retired.Cleanup != nil {
 		t.Fatalf("retired workspace lost its receipt: %+v, %v", retired, err)
 	}
+	ready = *next
+	ready.State, ready.NodeOperationID = "ready", next.OperationID
+	if _, err := d.SaveTaskWorkspaceResult(ctx, "backend", next.OperationID, next.Revision, ready); err != nil {
+		t.Fatal(err)
+	}
+	closed := time.Now().UTC()
+	if _, err := d.UpdateTodo(ctx, "backend", nil, nil, new(true), closed); err != nil {
+		t.Fatal(err)
+	}
+	window := taskworkspace.ReclaimWindow{Setting: taskworkspace.RetentionSetting{Since: closed.Add(-time.Hour)}, Cutoff: closed.Add(time.Second)}
+	candidates, err := d.ReclaimCandidates(ctx, "assistant", window)
+	if err != nil || len(candidates) != 2 {
+		t.Fatalf("reclaim lost an independent physical workspace: %+v %v", candidates, err)
+	}
+	first, _ := candidates[0].Snapshot()
+	second, _ := candidates[1].Snapshot()
+	if first.OperationID != next.OperationID || second.OperationID != retired.OperationID {
+		t.Fatalf("reclaim candidates = %s, %s", first.OperationID, second.OperationID)
+	}
 }

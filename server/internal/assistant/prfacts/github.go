@@ -9,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/repositorywire"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
 // Getter decodes a GitHub API path into out.
@@ -103,6 +106,7 @@ func (f GitHubFeedback) Reviews() []CommentReview { return f.reviews }
 type GitHubPRStatus struct {
 	title               string
 	headOID             string
+	mergeProof          *taskworkspace.MergeProof
 	baseOID             string
 	state               string
 	draft               bool
@@ -119,22 +123,23 @@ type GitHubPRStatus struct {
 	failingCheck        FailingCheck
 }
 
-func (s GitHubPRStatus) Title() string                      { return s.title }
-func (s GitHubPRStatus) HeadOID() string                    { return s.headOID }
-func (s GitHubPRStatus) BaseOID() string                    { return s.baseOID }
-func (s GitHubPRStatus) State() string                      { return s.state }
-func (s GitHubPRStatus) Draft() bool                        { return s.draft }
-func (s GitHubPRStatus) Own() bool                          { return s.own }
-func (s GitHubPRStatus) Review() string                     { return s.review }
-func (s GitHubPRStatus) ChangesRequestedAt() *time.Time     { return s.changesRequestedAt }
-func (s GitHubPRStatus) MergedAt() *time.Time               { return s.mergedAt }
-func (s GitHubPRStatus) Checks() string                     { return s.checks }
-func (s GitHubPRStatus) Conflicts() bool                    { return s.conflicts }
-func (s GitHubPRStatus) TerminalAt() time.Time              { return s.terminalAt }
-func (s GitHubPRStatus) CurrentHeadReviewed() *bool         { return s.currentHeadReviewed }
-func (s GitHubPRStatus) SubmittedReview() SubmittedReview   { return s.submittedReview }
-func (s GitHubPRStatus) ActionableReview() ActionableReview { return s.actionableReview }
-func (s GitHubPRStatus) FailingCheck() FailingCheck         { return s.failingCheck }
+func (s GitHubPRStatus) Title() string                         { return s.title }
+func (s GitHubPRStatus) HeadOID() string                       { return s.headOID }
+func (s GitHubPRStatus) MergeProof() *taskworkspace.MergeProof { return s.mergeProof }
+func (s GitHubPRStatus) BaseOID() string                       { return s.baseOID }
+func (s GitHubPRStatus) State() string                         { return s.state }
+func (s GitHubPRStatus) Draft() bool                           { return s.draft }
+func (s GitHubPRStatus) Own() bool                             { return s.own }
+func (s GitHubPRStatus) Review() string                        { return s.review }
+func (s GitHubPRStatus) ChangesRequestedAt() *time.Time        { return s.changesRequestedAt }
+func (s GitHubPRStatus) MergedAt() *time.Time                  { return s.mergedAt }
+func (s GitHubPRStatus) Checks() string                        { return s.checks }
+func (s GitHubPRStatus) Conflicts() bool                       { return s.conflicts }
+func (s GitHubPRStatus) TerminalAt() time.Time                 { return s.terminalAt }
+func (s GitHubPRStatus) CurrentHeadReviewed() *bool            { return s.currentHeadReviewed }
+func (s GitHubPRStatus) SubmittedReview() SubmittedReview      { return s.submittedReview }
+func (s GitHubPRStatus) ActionableReview() ActionableReview    { return s.actionableReview }
+func (s GitHubPRStatus) FailingCheck() FailingCheck            { return s.failingCheck }
 
 // ReadPages reads all pages of a GitHub list endpoint (100 items per page, up to 100 pages).
 func ReadPages[T any](ctx context.Context, get Getter, path string) ([]T, error) {
@@ -180,11 +185,13 @@ type githubReviewRow struct {
 func ReadGitHubPRStatus(ctx context.Context, get Getter, repo string, number int, wantFeedback bool) (GitHubPRStatus, GitHubFeedback, error) {
 	path := fmt.Sprintf("/repos/%s/pulls/%d", repo, number)
 	var pr struct {
+		Number         int       `json:"number"`
 		Title          string    `json:"title"`
 		State          string    `json:"state"`
 		Draft          bool      `json:"draft"`
 		Merged         bool      `json:"merged"`
 		MergedAt       time.Time `json:"merged_at"`
+		MergeCommitSHA string    `json:"merge_commit_sha"`
 		ClosedAt       time.Time `json:"closed_at"`
 		Mergeable      *bool     `json:"mergeable"`
 		MergeableState string    `json:"mergeable_state"`
@@ -192,7 +199,10 @@ func ReadGitHubPRStatus(ctx context.Context, get Getter, repo string, number int
 			SHA string `json:"sha"`
 		} `json:"head"`
 		Base struct {
-			SHA string `json:"sha"`
+			SHA  string `json:"sha"`
+			Repo struct {
+				FullName string `json:"full_name"`
+			} `json:"repo"`
 		} `json:"base"`
 		User struct {
 			Login string `json:"login"`
@@ -219,6 +229,13 @@ func ReadGitHubPRStatus(ctx context.Context, get Getter, repo string, number int
 		if !pr.MergedAt.IsZero() {
 			at := pr.MergedAt.UTC()
 			out.mergedAt = &at
+			if pr.Number == number && strings.EqualFold(pr.Base.Repo.FullName, repo) {
+				id, link, err := repositorywire.ParseTaskLink(fmt.Sprintf("https://github.com/%s/pull/%d", repo, number))
+				proof := taskworkspace.MergeProof{Repository: id, PRURL: link.CanonicalURL, HeadOID: repositorywire.CommitOID(pr.Head.SHA), ResultOID: repositorywire.CommitOID(pr.MergeCommitSHA), MergedAt: at}
+				if err == nil && proof.Valid() {
+					out.mergeProof = &proof
+				}
+			}
 		}
 	} else if pr.State == "closed" {
 		out.terminalAt = pr.ClosedAt

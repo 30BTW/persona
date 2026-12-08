@@ -438,6 +438,9 @@ func (s *Service) drainWorkspaceQueueKey(ctx context.Context, machine, cwd strin
 //   - drains the FIFO workspace queue for every workspace it occupied, and
 //   - wakes any workspace-queued task waiting on it as an after prerequisite when maySatisfyAfter is true.
 func (s *Service) onTodoWorkspaceReleased(ctx context.Context, before Todo, maySatisfyAfter bool) {
+	if current, ok := s.todoNow(before.ID); ok && current.DoneAt != nil {
+		s.todos.reclaimWake.Notify()
+	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 	defer cancel()
 

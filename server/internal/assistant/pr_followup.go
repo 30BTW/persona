@@ -409,6 +409,7 @@ func (s *Service) applyFollowupObservation(ctx context.Context, st prFollowupSto
 
 	switch {
 	case terminal:
+		s.observeWorkspaceMerge(ctx, sub.TodoID, status)
 		// An open observation proves a transition. Forge time can also prove one before the first poll.
 		if (sub.State == repository.ReviewOpen || status.terminalAt.After(sub.CreatedAt)) &&
 			!s.keepPRFollowup(ctx, sub, title, supervisor, status.State, status.HeadOID) {

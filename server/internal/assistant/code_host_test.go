@@ -202,6 +202,11 @@ func TestCodeHostReadsNodeReviewFromCapableComputer(t *testing.T) {
 		status.UpdatedAt.Format("15:04:05Z07:00") != "06:30:00Z" || status.TerminalAt.Format("15:04:05Z07:00") != "06:29:00Z" {
 		t.Fatalf("review status = %+v, %v", status, err)
 	}
+	proof := status.MergeProof
+	if proof == nil || !proof.Valid() || proof.Repository.Provider != adapterProvider || proof.PRURL != adapterTaskLink ||
+		proof.HeadOID != "0123456789abcdef0123456789abcdef01234567" || string(proof.ResultOID) != status.MergeCommit || !proof.MergedAt.Equal(status.TerminalAt) {
+		t.Fatalf("workspace proof from pr.get: %+v", proof)
+	}
 	calls := d.takeCalls()
 	checkReviewAdapterCalls(t, calls, repositorywire.AdapterOpRepoGet, repositorywire.AdapterOpLinkResolve, repositorywire.AdapterOpLinkResolve, repositorywire.AdapterOpPRGet)
 	if last := calls[len(calls)-1]; last.machine != "computer-b" {

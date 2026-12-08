@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
 
@@ -1198,10 +1199,11 @@ func stateDirOn(home, dataDir, name string) string {
 
 type assistantView struct {
 	assistantwire.TodoReadMetadata
-	MachineHandoffs         bool                   `json:"machine_handoffs,omitempty"`
-	WorkspaceNamingVersion  string                 `json:"workspace_naming_version"`
-	EffectiveWorkspaceRules workspacenaming.Rules  `json:"effective_workspace_rules"`
-	SystemDefaults          *workspacenaming.Rules `json:"system_defaults,omitempty"`
+	MachineHandoffs           bool                    `json:"machine_handoffs,omitempty"`
+	WorkspaceNamingVersion    string                  `json:"workspace_naming_version"`
+	EffectiveWorkspaceRules   workspacenaming.Rules   `json:"effective_workspace_rules"`
+	WorkspaceCleanupRetention taskworkspace.Retention `json:"workspace_cleanup_retention,omitempty"`
+	SystemDefaults            *workspacenaming.Rules  `json:"system_defaults,omitempty"`
 	Settings
 	Manager                    string             `json:"manager"`
 	PermissionDefaults         permissionDefaults `json:"permission_defaults"`
@@ -1403,6 +1405,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		MeetingQuietMinutes: meetingQuietMinutesOf(v), MeetingLimitMinutes: meetingLimitMinutesOf(v), MeetingQuietAutoEnd: meetingQuietAutoEndOf(v),
 		DictationTranscriptionMode: dictationModeOf(v), DictationTranscriptionExtension: dictationExtensionOf(v), DictationTranscriptionReady: dictationReady,
 		TaskWorkspacePreference:         s.taskWorkspacePreference(ctx),
+		WorkspaceCleanupRetention:       s.managedWorkspace().Retention(ctx),
 		ReadonlyMode:                    readonlyModeOf(v),
 		OrchestrationPolicy:             orchestrationPolicyOf(v),
 		MaxReworkRounds:                 maxReworkRoundsOf(v),

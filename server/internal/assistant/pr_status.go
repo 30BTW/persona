@@ -16,6 +16,7 @@ import (
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
 // TodoPRStatus keeps forge observations beside the existing stage/delivery. A ready,
@@ -35,11 +36,12 @@ type TodoPRStatus struct {
 	Conflicts          bool       `json:"conflicts"`
 	CheckedAt          time.Time  `json:"checked_at"`
 
-	terminalAt          time.Time          // forge time for a merge or close, when known
-	currentHeadReviewed *bool              // nil when the provider did not verify current-head review facts
-	submittedReview     prSubmittedReview  // consumed by the park in the same pass, separate from the stage's review summary
-	actionableReview    prActionableReview // current-head changes_requested for opt-in Agent routing
-	failingCheck        prFailingCheck     // current-head failing CI summary for opt-in Agent routing
+	terminalAt          time.Time                 // forge time for a merge or close, when known
+	mergeProof          *taskworkspace.MergeProof // kept on matching workspace operations, outside stage facts
+	currentHeadReviewed *bool                     // nil when the provider did not verify current-head review facts
+	submittedReview     prSubmittedReview         // consumed by the park in the same pass, separate from the stage's review summary
+	actionableReview    prActionableReview        // current-head changes_requested for opt-in Agent routing
+	failingCheck        prFailingCheck            // current-head failing CI summary for opt-in Agent routing
 }
 
 // datedMerge dates p's merge against previous saved facts (prfacts.DatedMerge).
@@ -177,7 +179,7 @@ func (g githubForge) readPRStatus(ctx context.Context, repo string, number int, 
 		State: got.State(), Draft: got.Draft(), Own: got.Own(),
 		Review: got.Review(), ChangesRequestedAt: got.ChangesRequestedAt(), MergedAt: got.MergedAt(),
 		Checks: got.Checks(), Conflicts: got.Conflicts(),
-		terminalAt: got.TerminalAt(), currentHeadReviewed: got.CurrentHeadReviewed(),
+		terminalAt: got.TerminalAt(), mergeProof: got.MergeProof(), currentHeadReviewed: got.CurrentHeadReviewed(),
 		submittedReview:  prSubmittedReview{ID: sr.ID(), SubmittedAt: sr.SubmittedAt(), State: sr.State()},
 		actionableReview: prActionableReview{ID: ar.ID(), Author: ar.Author(), State: ar.State(), Body: ar.Body(), URL: ar.URL(), SubmittedAt: ar.SubmittedAt()},
 		failingCheck:     prFailingCheck{ID: fc.ID(), Name: fc.Name(), Conclusion: fc.Conclusion(), URL: fc.URL(), Summary: fc.Summary(), Count: fc.Count(), Digest: fc.Digest()},
@@ -583,6 +585,7 @@ func (s *Service) applyExternalParkOnlyPRStatus(ctx context.Context, current Tod
 }
 
 func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus) error {
+	s.observeWorkspaceMerge(ctx, t.ID, status)
 	// The wait belongs to the snapshot taken before the forge request, not a park created while it was in flight.
 	held := todoParking(t)
 	status.Title = repository.ObservedLinkTitle(status.Title)
@@ -1069,6 +1072,6 @@ func otherPRStatus(ctx context.Context, h codeHost, url string) (TodoPRStatus, e
 	return TodoPRStatus{
 		State: st.State, Title: st.Title, HeadOID: st.HeadSHA, Draft: st.Draft,
 		Own: st.ViewerIsAuthor != nil && *st.ViewerIsAuthor, Conflicts: strings.EqualFold(st.Mergeable, "conflicting"),
-		Review: cmp.Or(string(st.ReviewState), "pending"), Checks: cmp.Or(string(st.CIState), "none"), terminalAt: st.TerminalAt,
+		Review: cmp.Or(string(st.ReviewState), "pending"), Checks: cmp.Or(string(st.CIState), "none"), terminalAt: st.TerminalAt, mergeProof: st.MergeProof,
 	}, nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
 // Deterministic todo.after dependency auto-advance (#12606).
@@ -24,6 +25,23 @@ import (
 // Leader). It never auto-starts unapproved work silently.
 
 const todoReadyWakesKey = "assistant.todo_ready_wakes"
+
+func (s *Service) observeWorkspaceMerge(ctx context.Context, todo string, status TodoPRStatus) {
+	proof := status.mergeProof
+	if status.State != "merged" || proof == nil || (status.URL != proof.PRURL && !(ciPRURL.MatchString(status.URL) && normalizePRKey(status.URL) == proof.PRURL)) {
+		return
+	}
+	if st, ok := s.store().(interface {
+		SaveWorkspaceDeliveryMerge(context.Context, string, string, taskworkspace.MergeProof) (bool, error)
+	}); ok {
+		changed, err := st.SaveWorkspaceDeliveryMerge(ctx, s.managerIdentity(), todo, *proof)
+		if err != nil {
+			s.logf("task %s: save workspace merge evidence: %v", todo, err)
+		} else if changed {
+			s.todos.reclaimWake.Notify()
+		}
+	}
+}
 
 // todoReadyWakeMarker records that dependent to-do TodoID was already woken for canonical prerequisite set Key.
 type todoReadyWakeMarker struct {

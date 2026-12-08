@@ -32,11 +32,12 @@ func TestScheduledBackendWorkspaceCleanupResumesPartialReceipt(t *testing.T) {
 				}
 			}
 			return obs, nil
-		case taskworkspace.MethodPrefix + "cleanup":
+		case taskworkspace.MethodPrefix + taskworkspace.ReclaimMethod:
 			if req.OperationID != receipt.OperationID || req.WorkspaceID != receipt.WorkspaceID || req.Plan.Digest != receipt.Plan.Digest ||
-				machine != receipt.Plan.Source.MachineID || req.Force || req.DeleteBranch {
+				machine != receipt.Plan.Source.MachineID || req.Force || req.DeleteBranch || req.Reclaim == nil || req.Reclaim.Abort {
 				t.Fatalf("cleanup changed the receipt identity or deletion options: %+v", req)
 			}
+			receipt.ReclaimAttempt = req.Reclaim.Attempt
 			firstPass := receipt.Cleanup == nil
 			receipt.Cleanup = &taskworkspace.CleanupResult{}
 			for i := range receipt.Repositories {
@@ -65,20 +66,19 @@ func TestScheduledBackendWorkspaceCleanupResumesPartialReceipt(t *testing.T) {
 	if err != nil || ready.State != "ready" || len(ready.Repositories) != 2 {
 		t.Fatalf("prepare = %+v, %v", ready, err)
 	}
-	cutoff := time.Now().UTC().Add(-7 * 24 * time.Hour)
-	var closed string
-	if err := store.QueryRow(ctx, "UPDATE todos SET done_at=$1 WHERE id=$2 RETURNING id", cutoff.Add(-time.Hour), testTodoID).Scan(&closed); err != nil {
+	now := time.Now().UTC()
+	if err := store.PutSetting(ctx, taskworkspace.RetentionSettingKey, taskworkspace.RetentionSetting{Since: now.Add(-time.Hour), Override: taskworkspace.RetentionImmediate}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateTodo(ctx, testTodoID, nil, nil, new(true), now); err != nil {
 		t.Fatal(err)
 	}
 	pass := func() (*taskworkspace.Record, error) {
-		heads, err := store.ExpiredWorkspaceHeads(ctx, ready.Plan.Source.Manager, cutoff)
-		if err != nil || heads[testTodoID] != ready.OperationID {
-			t.Fatalf("expired heads = %v, %v; want %s", heads, err, ready.OperationID)
-		}
-		return c.Cleanup(ctx, testTodoID, heads[testTodoID], false, false, cutoff)
+		c.ReclaimClosed(ctx, now.Add(time.Second))
+		return store.TaskWorkspace(ctx, testTodoID, ready.OperationID)
 	}
 	partial, err := pass()
-	if err != nil || partial.Error == nil || partial.Error.Code != "cleanup_failed" || partial.Cleanup == nil || partial.Cleanup.Removed ||
+	if err != nil || partial.ReclaimError == nil || partial.ReclaimError.Code != "cleanup_failed" || partial.Cleanup == nil || partial.Cleanup.Removed ||
 		!partial.Repositories[0].Removed || partial.Repositories[1].Removed {
 		t.Fatalf("first pass = %+v, %v; want partial removal", partial, err)
 	}
@@ -86,7 +86,7 @@ func TestScheduledBackendWorkspaceCleanupResumesPartialReceipt(t *testing.T) {
 		t.Fatal("a partial Node receipt was accepted for cross-machine continuation")
 	}
 	removed, err := pass()
-	if err != nil || removed.State != "removed" || removed.Error != nil || removed.Cleanup == nil || !removed.Cleanup.Removed ||
+	if err != nil || removed.State != "removed" || removed.ReclaimError != nil || removed.Cleanup == nil || !removed.Cleanup.Removed ||
 		!removed.Repositories[0].Removed || !removed.Repositories[1].Removed {
 		t.Fatalf("second pass = %+v, %v; want completed removal", removed, err)
 	}

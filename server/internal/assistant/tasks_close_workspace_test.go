@@ -5,98 +5,73 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
-func TestTaskCloseLoopCleansOnlyExpiredCleanWorkspaces(t *testing.T) {
+func TestCoreWorkspaceRetentionSettings(t *testing.T) {
+	s := newServiceOn(t, newFakeHub(), pureCoreStore(t))
+	read := func(method, body string, status int) taskworkspace.Retention {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/v1/assistant", strings.NewReader(body))
+		r.Header.Set(assistantwire.ManagerHeader, s.managerIdentity())
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s settings: %d %s", method, w.Code, w.Body)
+		}
+		return pureCoreJSON[assistantView](t, w.Body.Bytes()).WorkspaceCleanupRetention
+	}
+	if got := read("GET", "", 200); got != "24h" {
+		t.Fatalf("default retention = %s", got)
+	}
+	for _, value := range []taskworkspace.Retention{"off", "immediate", "12h", "24h", "72h", "168h"} {
+		if got := read("PATCH", `{"workspace_cleanup_retention":"`+string(value)+`"}`, 200); got != value {
+			t.Fatalf("retention PATCH = %s, want %s", got, value)
+		}
+	}
+	read("PATCH", `{"workspace_cleanup_retention":"0h"}`, 400)
+	if got := read("PUT", `{"notes":"Keep my policy"}`, 200); got != "168h" {
+		t.Fatalf("an unrelated settings write dropped retention: %s", got)
+	}
+}
+
+func TestCoreWorkspaceImmediateReclaimWakesOnClosure(t *testing.T) {
 	ctx := t.Context()
-	database, err := db.Open(ctx, newMigratedDatabase(t, db.ManagerSet), db.ManagerSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	h := newWorkspaceTestHarness(t, repositorystore.New(database))
-	h.f.answerNode("task.workspace.capabilities", func(string, json.RawMessage) (any, error) {
-		return taskworkspace.Capabilities{Capability: taskworkspace.Capability, Start: true, EmptyRepositories: true}, nil
-	})
+	st := repositorystore.New(taskRecoveryDatabase(t))
+	h := newWorkspaceTestHarness(t, st)
+	const id, op = "todo_reclaim_wake", "op_reclaim_wake"
 	now := time.Now().UTC()
-	old, recent := now.Add(-8*24*time.Hour), now.Add(-time.Hour)
-	cases := map[string]*time.Time{"clean": &old, "dirty": &old, "reopened": &old, "recent": &recent, "open": nil}
-	for id := range cases {
-		if err := database.CreateTodo(ctx, db.TodoRow{ID: id, Title: id, Origin: "chat", CreatedAt: old, UpdatedAt: old}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for id, done := range cases {
-		op := "operation_" + id
-		if err := h.s.managedWorkspace().EnsurePlan(ctx, id, namingRequest{OperationID: op, MachineID: "box", Layout: "container", SelectedRepoIDs: []string{}}.intent()); err != nil {
-			t.Fatal(err)
-		}
-		if r, err := h.s.managedWorkspace().Prepare(ctx, id, op); err != nil || r.State != "ready" {
-			t.Fatalf("prepare %s: %+v %v", id, r, err)
-		}
-		var saved string
-		if err := database.QueryRow(ctx, "UPDATE todos SET done_at=$1 WHERE id=$2 RETURNING id", done, id).Scan(&saved); err != nil {
-			t.Fatal(err)
-		}
-	}
-	h.f.answerNode("task.workspace.inspect", func(_ string, raw json.RawMessage) (any, error) {
-		var req taskworkspace.Request
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return nil, err
-		}
-		r := *h.physical[req.OperationID]
-		r.IdleChecked = req.CheckIdle
-		switch req.Plan.Source.TodoID {
-		case "dirty":
-			r.Error = taskworkspace.Failure("worktree_dirty", "inspect", req.OperationID, "", req.Plan.RootPath)
-		case "reopened":
-			var id string
-			if err := database.QueryRow(ctx, "UPDATE todos SET done_at=NULL WHERE id='reopened' RETURNING id").Scan(&id); err != nil {
-				return nil, err
-			}
-		}
-		return r, nil
+	mustDo(t, st.CreateTodo(ctx, db.TodoRow{ID: id, Title: "Delivered work", Origin: "conv1", CreatedAt: now, UpdatedAt: now}))
+	mustDo(t, st.PutSetting(ctx, taskworkspace.RetentionSettingKey, taskworkspace.RetentionSetting{Since: now, Override: "immediate"}))
+	h.f.answerNode("task.workspace.capabilities", func(string, json.RawMessage) (any, error) {
+		return taskworkspace.Capabilities{Capability: taskworkspace.Capability, EmptyRepositories: true, SafeReclaim: true}, nil
 	})
-	calls := make(chan string, 16)
-	h.f.answerNode("task.workspace.cleanup", func(_ string, raw json.RawMessage) (any, error) {
-		var req taskworkspace.Request
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return nil, err
-		}
-		if req.Force || req.DeleteBranch {
-			t.Error("automatic cleanup requested force or branch deletion")
-		}
-		calls <- req.Plan.Source.TodoID
+	c := h.s.managedWorkspace()
+	_, err := c.PrepareIntent(ctx, id, namingRequest{OperationID: op, MachineID: "box", Layout: "container", SelectedRepoIDs: []string{}}.intent())
+	mustDo(t, err)
+	h.f.answerNode("task.workspace.reclaim", func(_ string, raw json.RawMessage) (any, error) {
+		req := pureCoreJSON[taskworkspace.Request](t, raw)
 		r := *h.physical[req.OperationID]
-		r.State = "removed"
+		r.State, r.ReclaimAttempt = "removed", req.Reclaim.Attempt
 		r.Cleanup = &taskworkspace.CleanupResult{Removed: true}
 		return r, nil
 	})
-	previous := taskCloseEvery
-	taskCloseEvery = 5 * time.Millisecond
-	defer func() { taskCloseEvery = previous }()
-	loopCtx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	h.s.taskCloseLoop(loopCtx)
-	close(calls)
-	var cleaned []string
-	for id := range calls {
-		cleaned = append(cleaned, id)
-	}
-	if len(cleaned) != 1 || cleaned[0] != "clean" {
-		t.Fatalf("cleanup calls = %v, want only expired clean workspace", cleaned)
-	}
-	for id := range cases {
-		r, err := h.st.(managedworkspace.OperationStore).TaskWorkspace(ctx, id, "operation_"+id)
-		if err != nil || (r.State == "removed") != (id == "clean") {
-			t.Fatalf("workspace %s: %+v %v", id, r, err)
-		}
-	}
+	loop, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); c.RunReclaim(loop, &h.s.todos.reclaimWake, time.Hour) }()
+	t.Cleanup(func() { cancel(); <-done })
+	e := &todoEnv{t: t, s: h.s, f: h.f}
+	e.must("PATCH", "/api/v1/todos/"+id, `{"done":true}`)
+	waitFor(t, "the close event to trigger reclaim", func() bool {
+		r, err := st.TaskWorkspace(ctx, id, op)
+		return err == nil && r != nil && r.State == "removed"
+	})
 }

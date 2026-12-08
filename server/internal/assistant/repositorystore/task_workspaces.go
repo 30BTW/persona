@@ -6,7 +6,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/db"
@@ -45,31 +44,6 @@ func readTaskWorkspace(ctx context.Context, q interface {
 }
 func (d *Store) TaskWorkspace(ctx context.Context, todo, op string) (*taskworkspace.Record, error) {
 	return readTaskWorkspace(ctx, d, todo, op)
-}
-
-// ExpiredWorkspaceHeads returns the current workspace of each eligible task.
-func (d *Store) ExpiredWorkspaceHeads(ctx context.Context, manager string, cutoff time.Time) (map[string]string, error) {
-	heads := make(map[string]string)
-	err := d.Transaction(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT h.todo_id, h.operation_id
-			FROM task_workspace_heads h JOIN todos t ON t.id=h.todo_id
-			JOIN task_workspace_operations o ON o.operation_id=h.operation_id AND o.todo_id=h.todo_id
-			WHERE t.done_at <= $1 AND o.record->'plan'->'source'->>'manager'=$2
-			  AND o.record->>'state' IN ('ready','cancelled','failed','cleaning')`, cutoff, manager)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var todo, op string
-			if err := rows.Scan(&todo, &op); err != nil {
-				return err
-			}
-			heads[todo] = op
-		}
-		return rows.Err()
-	})
-	return heads, err
 }
 
 func writeTaskWorkspace(ctx context.Context, tx pgx.Tx, r *taskworkspace.Record) error {
@@ -186,7 +160,7 @@ func (d *Store) BeginTaskWorkspace(ctx context.Context, todo, op, manager string
 
 // MutateTaskWorkspace shares the Todo lock with cancellation/completion and use
 // admission. No transaction is held while a Node is contacted.
-func (d *Store) MutateTaskWorkspace(ctx context.Context, todo, op string, version int64, action, use string, closedBefore ...time.Time) (*taskworkspace.Record, error) {
+func (d *Store) MutateTaskWorkspace(ctx context.Context, todo, op string, version int64, action, use string) (*taskworkspace.Record, error) {
 	var out *taskworkspace.Record
 	err := d.Transaction(ctx, func(tx pgx.Tx) error {
 		done, err := lockWorkspaceTodo(ctx, tx, todo)
@@ -203,23 +177,15 @@ func (d *Store) MutateTaskWorkspace(ctx context.Context, todo, op string, versio
 		if version > 0 && r.Revision != version {
 			return workspaceProblem("revision_conflict", op)
 		}
+		if r.ReclaimClaim != nil {
+			return workspaceProblem("operation_busy", op)
+		}
 		switch action {
 		case "cancel":
 			if r.State != "removed" {
 				r.State = "cancelled"
 			}
 		case "cleanup":
-			if len(closedBefore) > 0 {
-				// The to-do row is locked. A reopen or a new completion during
-				// node inspection invalidates this retention pass.
-				var expired bool
-				if err := tx.QueryRow(ctx, "SELECT COALESCE(done_at <= $2, false) FROM todos WHERE id=$1", todo, closedBefore[0]).Scan(&expired); err != nil {
-					return err
-				}
-				if !expired {
-					return workspaceProblem("not_ready", op)
-				}
-			}
 			if len(r.Uses) > 0 {
 				return workspaceProblem("worktree_in_use", op)
 			}
@@ -271,7 +237,7 @@ func (d *Store) SaveTaskWorkspaceResult(ctx context.Context, todo, op string, ve
 			return workspaceProblem("not_found", op)
 		}
 		// A late response never undoes cancellation, a newer use claim or cleanup.
-		if cur.Revision != version || cur.State == "cancelled" && result.State != "cancelled" || cur.State == "removed" {
+		if cur.Revision != version || cur.ReclaimClaim != nil || cur.State == "cancelled" && result.State != "cancelled" || cur.State == "removed" {
 			out = cur
 			return nil
 		}
@@ -287,6 +253,7 @@ func (d *Store) SaveTaskWorkspaceResult(ctx context.Context, todo, op string, ve
 			result.State = "cancelled"
 		}
 		result.Uses = slices.Clone(cur.Uses)
+		result.DeliveryMerges, result.MergeProbes, result.ReclaimError = cur.DeliveryMerges, cur.MergeProbes, cur.ReclaimError
 		result.Revision = cur.Revision + 1
 		if err = writeTaskWorkspace(ctx, tx, &result); err != nil {
 			return err

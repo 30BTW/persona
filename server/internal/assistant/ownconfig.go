@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/aiwire"
-	"github.com/nwverse/persona/server/internal/assistant/closedtasks"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
 // defaultTrueBool decodes an optional JSON boolean that defaults to true when omitted or null.
@@ -124,8 +124,8 @@ func readOwnConfig(file string) (ownConfig, error) {
 		if a.NodeUpdateHandoffGraceSeconds != nil && (*a.NodeUpdateHandoffGraceSeconds < 0 || *a.NodeUpdateHandoffGraceSeconds > proto.MaxNodeUpdateHandoffGraceSeconds) {
 			return c, fmt.Errorf("assistant.node_update_handoff_grace_seconds must be between 0 and %d", proto.MaxNodeUpdateHandoffGraceSeconds)
 		}
-		if a.ClosedWorktreeTTLHours != nil && (*a.ClosedWorktreeTTLHours < 0 || *a.ClosedWorktreeTTLHours > closedtasks.MaxWorktreeTTLHours) {
-			return c, fmt.Errorf("assistant.closed_worktree_ttl_hours must be between 0 and %d", closedtasks.MaxWorktreeTTLHours)
+		if a.ClosedWorktreeTTLHours != nil && (*a.ClosedWorktreeTTLHours < 0 || *a.ClosedWorktreeTTLHours > taskworkspace.MaxRetentionHours) {
+			return c, fmt.Errorf("assistant.closed_worktree_ttl_hours must be between 0 and %d", taskworkspace.MaxRetentionHours)
 		}
 		if a.AutoFreshSegment != nil {
 			if err := a.AutoFreshSegment.Validate(); err != nil {

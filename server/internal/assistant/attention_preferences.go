@@ -10,7 +10,7 @@ import (
 type attentionPreferenceStore interface {
 	SettingsWithAttentionDigest(ctx context.Context, key string, out any) (*int, error)
 	PutAttentionDigest(ctx context.Context, minutes int) error
-	PutSettingsWithAttentionDigest(ctx context.Context, key string, profile any, minutes int) error
+	PutSettingsWithAttentionDigest(ctx context.Context, profile map[string]any, minutes int) error
 }
 
 var errAttentionPrefsStore = errors.New("attention preferences need the assistant manager database")
@@ -33,7 +33,7 @@ func saveSettingsWithAttentionDigest(ctx context.Context, st Store, v Settings) 
 	if !ok {
 		return errAttentionPrefsStore
 	}
-	return store.PutSettingsWithAttentionDigest(ctx, settingsKey, v, *v.attentionDigest)
+	return store.PutSettingsWithAttentionDigest(ctx, map[string]any{settingsKey: v}, *v.attentionDigest)
 }
 
 func (s *Service) updateAttentionDigest(ctx context.Context, minutes int, workspaceSave bool, expected *int) (Settings, error) {

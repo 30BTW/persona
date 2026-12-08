@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
@@ -31,6 +31,16 @@ type managedWorkspaceHost struct {
 
 func (h managedWorkspaceHost) ManagerIdentity() string       { return h.s.managerIdentity() }
 func (h managedWorkspaceHost) TaskStartOnWay(id string) bool { return h.s.taskStartOnWay(id) }
+
+func (s *Service) workspaceRetentionWriter(value taskworkspace.Retention, digestTouched bool) func(context.Context, Store, Settings) error {
+	return func(ctx context.Context, _ Store, profile Settings) error {
+		var digest *int
+		if digestTouched {
+			digest = profile.attentionDigest
+		}
+		return s.managedWorkspace().SaveRetention(ctx, value, time.Now(), settingsKey, profile, digest)
+	}
+}
 
 func (h managedWorkspaceHost) PrepareEnabledMirrors(ctx context.Context, r *taskworkspace.Record) []string {
 	return h.s.prepareEnabledMirrorsForWorkspace(ctx, r)
@@ -85,7 +95,7 @@ func backendWorkspaceError(w http.ResponseWriter, err error) {
 			status = 404
 		case "node_unavailable", "store_unavailable":
 			status = 503
-		case "operation_conflict", "revision_conflict", "not_ready", "worktree_in_use":
+		case "operation_conflict", "operation_busy", "revision_conflict", "not_ready", "worktree_in_use":
 			status = 409
 		}
 		body := apierr.LocalizedBody(status, "task_workspace_"+p.Code, i18n.Err("task-workspaces.invalid"), i18n.OfWriter(w))
@@ -101,63 +111,11 @@ func backendWorkspaceError(w http.ResponseWriter, err error) {
 }
 func (s *Service) taskWorkspaceRoutes() {
 	s.handle("POST /api/v1/todos/{id}/backend-workspace/start", s.startOwnerBackendPlan)
-	s.handle("GET /api/v1/todos/{id}/backend-workspace", func(w http.ResponseWriter, r *http.Request) {
-		record, err := s.managedWorkspace().TaskWorkspace(r.Context(), r.PathValue("id"), "")
-		if err != nil {
-			backendWorkspaceError(w, err)
-			return
-		}
-		apierr.WriteJSON(w, map[string]any{"workspace": record})
-	})
-	s.handle("GET /api/v1/todos/{id}/backend-workspace/operations/{operation_id}", func(w http.ResponseWriter, r *http.Request) {
-		view, err := s.managedWorkspace().Inspect(r.Context(), r.PathValue("id"), r.PathValue("operation_id"))
-		if err != nil {
-			backendWorkspaceError(w, err)
-			return
-		}
-		apierr.WriteJSON(w, view)
-	})
-	s.handle(assistantwire.RouteBackendWorkspacePrepare, func(w http.ResponseWriter, r *http.Request) {
+	s.managedWorkspace().RegisterRoutes(s.handle, namingBody, func(w http.ResponseWriter, r *http.Request) (managedworkspace.NamingRequest, bool) {
 		var in namingRequest
-		if !namingBody(w, r, &in) {
-			return
-		}
-		id := r.PathValue("id")
-		record, err := s.managedWorkspace().PrepareIntent(r.Context(), id, in.intent())
-		if err != nil {
-			backendWorkspaceError(w, err)
-			return
-		}
-		apierr.WriteJSON(w, record)
-	})
-	for _, action := range []string{"cancel", "cleanup"} {
-		s.handle("POST /api/v1/todos/{id}/backend-workspace/"+action, func(w http.ResponseWriter, r *http.Request) {
-			var in struct {
-				OperationID  string `json:"operation_id"`
-				Force        bool   `json:"force,omitempty"`
-				DeleteBranch bool   `json:"delete_branch,omitempty"`
-			}
-			if !namingBody(w, r, &in) {
-				return
-			}
-			if !workspacenaming.ValidOperationID(in.OperationID) {
-				backendWorkspaceError(w, taskworkspace.Failure("invalid_input", action, in.OperationID, "", ""))
-				return
-			}
-			var record *taskworkspace.Record
-			var err error
-			if action == "cancel" {
-				record, err = s.managedWorkspace().Cancel(r.Context(), r.PathValue("id"), in.OperationID)
-			} else {
-				record, err = s.managedWorkspace().Cleanup(r.Context(), r.PathValue("id"), in.OperationID, in.Force, in.DeleteBranch)
-			}
-			if err != nil {
-				backendWorkspaceError(w, err)
-				return
-			}
-			apierr.WriteJSON(w, record)
-		})
-	}
+		ok := namingBody(w, r, &in)
+		return in.intent(), ok
+	}, backendWorkspaceError)
 }
 
 func (s *Service) toolTodoWorkspace(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {

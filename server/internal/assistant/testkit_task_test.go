@@ -2001,7 +2001,7 @@ func (m *containerWorkspaceMemStore) BeginTaskWorkspace(ctx context.Context, tod
 	return cloneWorkspaceRecord(r), nil
 }
 
-func (m *containerWorkspaceMemStore) MutateTaskWorkspace(_ context.Context, todo, op string, version int64, action, use string, closedBefore ...time.Time) (*taskworkspace.Record, error) {
+func (m *containerWorkspaceMemStore) MutateTaskWorkspace(_ context.Context, todo, op string, version int64, action, use string) (*taskworkspace.Record, error) {
 	m.wmu.Lock()
 	defer m.wmu.Unlock()
 	r, ok := m.workspaces[op]

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/repositorywire"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
 func (r Registry) nodeRepoGet(ctx context.Context, info ProviderInfo, remote string, check bool) (Parsed, error) {
@@ -87,6 +88,12 @@ func (r Registry) NodeReviewStatus(ctx context.Context, repo Identity, url strin
 	status.UpdatedAt, _ = time.Parse(time.RFC3339, detail.UpdatedAt)
 	if status.Merged() {
 		status.TerminalAt, _ = time.Parse(time.RFC3339, detail.MergedAt)
+		if detail.CanonicalURL == link.CanonicalURL && detail.Number == link.Number {
+			proof := taskworkspace.MergeProof{Repository: repo, PRURL: detail.CanonicalURL, HeadOID: repositorywire.CommitOID(detail.HeadSHA), ResultOID: repositorywire.CommitOID(detail.MergeCommit), MergedAt: status.TerminalAt}
+			if proof.Valid() {
+				status.MergeProof = &proof
+			}
+		}
 	}
 	return status, nil
 }

@@ -25,8 +25,8 @@ func (d *DB) PutAttentionDigest(ctx context.Context, minutes int) error {
 }
 
 // PutSettingsWithAttentionDigest keeps a compatibility request that edits several settings atomic.
-func (d *DB) PutSettingsWithAttentionDigest(ctx context.Context, key string, profile any, minutes int) error {
-	keys, values, err := encodeSettings(map[string]any{key: profile})
+func (d *DB) PutSettingsWithAttentionDigest(ctx context.Context, profile map[string]any, minutes int) error {
+	keys, values, err := encodeSettings(profile)
 	if err != nil {
 		return err
 	}

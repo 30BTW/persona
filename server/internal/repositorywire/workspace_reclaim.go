@@ -1,0 +1,44 @@
+package repositorywire
+
+import (
+	"strings"
+	"time"
+)
+
+// WorkspaceMergeProof is one terminal observation from the repository that received
+// the delivery. HeadOID is the source commit and ResultOID is the merge result.
+type WorkspaceMergeProof struct {
+	Repository Identity  `json:"repository"`
+	PRURL      string    `json:"pr_url"`
+	HeadOID    CommitOID `json:"head_oid"`
+	ResultOID  CommitOID `json:"result_oid"`
+	MergedAt   time.Time `json:"merged_at"`
+}
+
+type CommitOID string
+
+func FullOID(value string) bool {
+	if len(value) != 40 && len(value) != 64 {
+		return false
+	}
+	return strings.Trim(value, "0") != "" && strings.IndexFunc(value, func(r rune) bool {
+		return (r < '0' || r > '9') && (r < 'a' || r > 'f')
+	}) == -1
+}
+
+func (p WorkspaceMergeProof) Valid() bool {
+	return p.Repository.Provider != "" && UnderRepository(p.Repository, p.PRURL) &&
+		FullOID(string(p.HeadOID)) && FullOID(string(p.ResultOID)) && len(p.HeadOID) == len(p.ResultOID) && !p.MergedAt.IsZero()
+}
+
+// WorkspaceReclaimClaim fences a closed task until the Node acknowledges this attempt.
+type WorkspaceReclaimClaim struct {
+	Attempt    int64  `json:"attempt"`
+	PriorState string `json:"prior_state"`
+}
+
+type WorkspaceReclaimRequest struct {
+	Attempt int64                 `json:"attempt"`
+	Abort   bool                  `json:"abort,omitempty"`
+	Merges  []WorkspaceMergeProof `json:"delivery_merges,omitempty"`
+}

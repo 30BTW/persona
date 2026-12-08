@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/repositorywire"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
 // ReviewStatus is what a code host says about one review request (a GitHub pull request, a GitLab merge request, a
@@ -27,6 +28,7 @@ type ReviewStatus struct {
 	Mergeable      string
 	ReviewState    repositorywire.AdapterReviewState
 	CIState        repositorywire.AdapterCIState
+	MergeProof     *taskworkspace.MergeProof
 }
 
 var (

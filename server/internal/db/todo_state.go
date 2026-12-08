@@ -14,6 +14,9 @@ import (
 // caller read them. The caller must read again before attempting a new transition.
 var ErrTodoStateConflict = errors.New("todo state changed")
 
+// ErrTodoWorkspaceReclaiming is retryable once the Node accounts for its cleanup attempt.
+var ErrTodoWorkspaceReclaiming = fmt.Errorf("%w: workspace cleanup is in progress", ErrTodoStateConflict)
+
 // ErrTodoRunChanged identifies a dispatch that belongs to an obsolete execution attempt.
 var ErrTodoRunChanged = fmt.Errorf("%w: execution run changed", ErrTodoStateConflict)
 
@@ -169,6 +172,18 @@ func WriteTodoStateTx(ctx context.Context, tx pgx.Tx, prior TodoStateRow, next T
 	}
 	if err := lockTodoState(ctx, tx, prior); err != nil {
 		return err
+	}
+	if prior.Legacy.DoneAt != nil && projection.Todo.DoneAt == nil {
+		// Reclaim claims are installed under the same todo row lock. Keep a
+		// task closed until the Node accounts for an in-flight removal.
+		var reclaiming bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM task_workspace_operations
+			WHERE todo_id=$1 AND record ? 'reclaim_claim')`, prior.id).Scan(&reclaiming); err != nil {
+			return err
+		}
+		if reclaiming {
+			return ErrTodoWorkspaceReclaiming
+		}
 	}
 	if ledger := projection.Supervision; ledger != nil {
 		if ledger.TodoID != prior.id {

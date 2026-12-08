@@ -1,33 +1,15 @@
 package node
 
-// Reclaiming a closed task's own worktree (#23208, docs/assistant/todos.md "Stop Agents of completed tasks"): a task with a
-// new workspace gets a checkout of its own (branch task/<to-do id>) in the node's checkouts folder, and nothing removed
-// it once the task closed, so frequent dispatching filled the disk. When the owner turns on
-// manager.json's assistant.closed_worktree_ttl_hours, the manager asks for each such folder of a task closed for longer
-// than that, and the node removes it only when nothing in it would be lost, checked here, on the node, right before:
-//
-//   - the folder is the top of a linked worktree Persona made (worktree.status's Ours), on the branch the manager named,
-//     which is a task's own (task/…);
-//   - git status is empty: nothing modified, staged or untracked (ignored files, such as cloned caches, don't count);
-//     no merge, rebase, cherry-pick, revert or bisect is under way; the worktree is not locked;
-//   - every commit of HEAD is on a remote-tracking branch (a repository without remotes keeps its worktrees);
-//   - no Agent runs in it and no process has its working directory in it (a terminal the user left there counts).
-//
-// Then the existing worktree.remove (no force; the branch stays) and git worktree prune. Any check that cannot be
-// made is a refusal: the worktree stays.
+// worktree.reclaim is the compatibility RPC for older Managers. A path
+// identifies only an owned, registered checkout on the exact task branch.
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"errors"
-	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/node/managedworkspace"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -58,13 +40,6 @@ type worktreeReclaimParams struct {
 func (n *Node) worktreeReclaimRPC(ctx context.Context, p worktreeReclaimParams) (proto.WorktreeReclaimed, error) {
 	return n.worktreeReclaim(ctx, p.Path, p.Branch)
 }
-
-// processCwdsIn reports whether a process other than the node has its working directory at dir or inside it. An
-// error means the node could not tell, which counts as busy. A variable: tests replace it.
-var processCwdsIn = processCwdInside
-
-// gitOperationFiles are the files git keeps in a worktree's git directory while an operation is under way.
-var gitOperationFiles = []string{"MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"}
 
 // worktreeReclaim removes the closed task's worktree at path when nothing would be lost (see the top of this file).
 func (n *Node) worktreeReclaim(ctx context.Context, path, branch string) (proto.WorktreeReclaimed, error) {
@@ -101,38 +76,29 @@ func (n *Node) reclaimWorktree(ctx context.Context, path, branch string) (proto.
 		return res, refusal(reclaimBranch, "the worktree is on another branch", map[string]any{"branch": st.Branch, "want": branch})
 	}
 	res.Path, res.Branch = st.Path, st.Branch
-	// Everything, untracked files included, whatever the user's status.showUntrackedFiles says.
-	out, err := git(ctx, st.Path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
-	if err != nil {
-		return res, refusal(reclaimFailed, gitFailure(err), nil)
+	common, err := absGit(ctx, st.Path, "--git-common-dir")
+	if err != nil || managedworkspace.NoLinks(st.Path) != nil || managedworkspace.CheckRegistration(ctx, st.Path, common, false) != "" {
+		return res, refusal(reclaimNotOurs, "the worktree registration could not be verified", nil)
 	}
-	if strings.TrimSpace(out) != "" {
-		return res, refusal(reclaimDirty, "the worktree has changes or untracked files", map[string]any{"dirty": len(strings.Split(strings.TrimSpace(out), "\n"))})
-	}
-	gitDir, err := absGit(ctx, st.Path, "--git-dir")
-	if err != nil {
-		return res, refusal(reclaimFailed, gitFailure(err), nil)
-	}
-	for _, name := range gitOperationFiles {
-		if _, err := os.Lstat(filepath.Join(gitDir, name)); err == nil {
-			return res, refusal(reclaimOperation, "a git operation is under way in the worktree", map[string]any{"operation": name})
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return res, refusal(reclaimFailed, err.Error(), nil)
+	if code := managedworkspace.ReclaimProblem(ctx, st.Path, common); code != "" {
+		switch code {
+		case "git_operation_in_progress":
+			return res, refusal(reclaimOperation, "a git operation is under way in the worktree", nil)
+		case "worktree_locked":
+			return res, refusal(reclaimLocked, "the worktree is locked", nil)
+		case "worktree_dirty", "worktree_ignored_files", "worktree_index_unverified":
+			return res, refusal(reclaimDirty, "the worktree has changes or local files", nil)
+		default:
+			return res, refusal(reclaimFailed, "the worktree could not be inspected", nil)
 		}
 	}
-	locked, err := worktreeLocked(ctx, st.Path)
+	head, err := managedworkspace.ReadGit(ctx, st.Path, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
-		return res, refusal(reclaimFailed, gitFailure(err), nil)
+		return res, refusal(reclaimFailed, "the worktree commit could not be inspected", nil)
 	}
-	if locked {
-		return res, refusal(reclaimLocked, "the worktree is locked", nil)
-	}
-	unpushed, err := unpushedCommits(ctx, st.Path)
-	if err != nil {
-		return res, refusal(reclaimFailed, gitFailure(err), nil)
-	}
-	if unpushed > 0 {
-		return res, refusal(reclaimUnpushed, "the worktree has commits that are on no remote", map[string]any{"unpushed": unpushed})
+	listing, err := gitTimed(ctx, common, time.Minute, "ls-remote", "--heads", "--", "origin")
+	if err != nil || managedworkspace.VerifyUpstreamHead(ctx, common, head, listing, nil) != "" {
+		return res, refusal(reclaimUnpushed, "the worktree commit could not be verified on origin", nil)
 	}
 	if n.agentRunsIn(st.Path) {
 		return res, refusal(reclaimInUse, "an agent still runs in this worktree", nil)
@@ -156,114 +122,4 @@ func (n *Node) reclaimWorktree(ctx context.Context, path, branch string) (proto.
 		n.logf("worktree %s: removed, but git worktree prune failed: %s", st.Path, gitFailure(err))
 	}
 	return res, nil
-}
-
-// worktreeLocked: git lists the worktree at path as locked.
-func worktreeLocked(ctx context.Context, path string) (bool, error) {
-	out, err := git(ctx, path, "worktree", "list", "--porcelain")
-	if err != nil {
-		return false, err
-	}
-	want := realPath(filepath.Clean(path))
-	current := ""
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if p, ok := strings.CutPrefix(line, "worktree "); ok {
-			current = realPath(filepath.Clean(filepath.FromSlash(strings.TrimSpace(p))))
-			continue
-		}
-		if current == want && (line == "locked" || strings.HasPrefix(line, "locked ")) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// unpushedCommits counts HEAD's commits that are on no remote-tracking branch. Without any remote, every commit counts.
-func unpushedCommits(ctx context.Context, dir string) (int, error) {
-	out, err := git(ctx, dir, "rev-list", "--count", "HEAD", "--not", "--remotes")
-	if err != nil {
-		return 0, err
-	}
-	return strconv.Atoi(strings.TrimSpace(out))
-}
-
-// processCwdInside: some process other than this one has its working directory at dir or under it. macOS asks lsof,
-// Linux reads /proc; elsewhere the node cannot tell, an error.
-func processCwdInside(ctx context.Context, dir string) (bool, error) {
-	d := realPath(filepath.Clean(dir))
-	var cwds []string
-	var err error
-	switch runtime.GOOS {
-	case "darwin":
-		cwds, err = lsofCwds(ctx)
-	case "linux":
-		cwds, err = procCwds()
-	default:
-		return false, errors.New("no process listing on " + runtime.GOOS)
-	}
-	if err != nil {
-		return false, err
-	}
-	for _, cwd := range cwds {
-		if within(realPath(filepath.Clean(cwd)), d) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// lsofCwds are the working directories lsof lists, but this process's. lsof exits 1 over processes it may not read;
-// a listing with entries still counts, an empty one is an error.
-func lsofCwds(ctx context.Context) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "lsof", "-n", "-w", "-a", "-d", "cwd", "-Fpn")
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	runErr := cmd.Run()
-	cwds := parseLsofCwds(out.Bytes(), os.Getpid())
-	if len(cwds) == 0 {
-		if runErr == nil {
-			runErr = errors.New("lsof listed no working directories")
-		}
-		return nil, runErr
-	}
-	return cwds, nil
-}
-
-// parseLsofCwds reads lsof -Fpn output: p<pid> then n<path> lines; self's are left out.
-func parseLsofCwds(out []byte, self int) []string {
-	var cwds []string
-	pid := 0
-	sc := bufio.NewScanner(bytes.NewReader(out))
-	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for sc.Scan() {
-		line := sc.Text()
-		switch {
-		case strings.HasPrefix(line, "p"):
-			pid, _ = strconv.Atoi(line[1:])
-		case strings.HasPrefix(line, "n") && pid != self && len(line) > 1:
-			cwds = append(cwds, line[1:])
-		}
-	}
-	return cwds
-}
-
-// procCwds are the working directories of the processes /proc shows, but this process's; one the node may not read
-// (another user's, or gone meanwhile) is left out.
-func procCwds() ([]string, error) {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil, err
-	}
-	self := strconv.Itoa(os.Getpid())
-	var cwds []string
-	for _, e := range entries {
-		if _, err := strconv.Atoi(e.Name()); err != nil || e.Name() == self {
-			continue
-		}
-		if cwd, err := os.Readlink(filepath.Join("/proc", e.Name(), "cwd")); err == nil {
-			cwds = append(cwds, cwd)
-		}
-	}
-	return cwds, nil
 }

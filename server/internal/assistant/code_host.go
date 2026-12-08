@@ -37,6 +37,15 @@ var (
 	errNotReviewRequest  = repository.ErrNotReviewRequest
 )
 
+func (h managedWorkspaceHost) ObserveWorkspaceMerge(ctx context.Context, todo, url string) {
+	s := h.s
+	forge, github := s.forge().(prStatusForge)
+	if observed := s.observeFollowupPR(ctx, url, forge, github); observed.outcome == followupObserved {
+		observed.status.URL = url
+		s.observeWorkspaceMerge(ctx, todo, observed.status)
+	}
+}
+
 // codeHostFor finds the review reader for a URL. Node adapters can identify review links with host-specific paths.
 func (s *Service) codeHostFor(ctx context.Context, url string) (codeHost, string) {
 	if ciPRURL.MatchString(url) {

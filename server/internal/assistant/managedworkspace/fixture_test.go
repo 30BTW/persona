@@ -58,13 +58,13 @@ func workspaceFixture(t *testing.T, call platformtest.CallFunc) (Component, *rep
 	}
 	base := platformtest.NewBase(t)
 	base.SetStore(store)
-	base.SetDevices(assistantwire.Device{ID: "box"})
+	base.SetDevices(assistantwire.Device{ID: "box", Reachable: true})
 	base.HandleCalls(func(ctx context.Context, machine, method string, params any) (any, error) {
 		switch method {
 		case "workspace.naming.resolve":
 			return workspacenaming.Resolve(params.(workspacenaming.Source), workspacenaming.NodeContext{Home: "/home/example"}), nil
 		case taskworkspace.MethodPrefix + "capabilities":
-			return taskworkspace.Capabilities{Capability: taskworkspace.Capability, Start: true, EmptyRepositories: true}, nil
+			return taskworkspace.Capabilities{Capability: taskworkspace.Capability, Start: true, EmptyRepositories: true, SafeReclaim: true}, nil
 		default:
 			return call(ctx, machine, method, params)
 		}

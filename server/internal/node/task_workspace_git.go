@@ -185,6 +185,19 @@ func (e *workspaceExecutor) checkRegistration(ctx context.Context, r *taskworksp
 }
 
 func (e *workspaceExecutor) inspect(ctx context.Context, r *taskworkspace.Instance) string {
+	if code := e.inspectCheckout(ctx, r); code != "" {
+		return code
+	}
+	status, err := managedworkspace.ReadGit(ctx, r.Path, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return "inspection_failed"
+	}
+	r.Dirty = status != ""
+	r.Error = nil
+	return ""
+}
+
+func (e *workspaceExecutor) inspectCheckout(ctx context.Context, r *taskworkspace.Instance) string {
 	if code := e.ownershipProblem(e.journal.Plan.RootPath); code != "" {
 		return code
 	}
@@ -202,13 +215,7 @@ func (e *workspaceExecutor) inspect(ctx context.Context, r *taskworkspace.Instan
 	if err != nil {
 		return "workspace_drift"
 	}
-	status, err := managedworkspace.ReadGit(ctx, r.Path, "status", "--porcelain", "--untracked-files=all")
-	if err != nil {
-		return "inspection_failed"
-	}
 	r.CurrentHead, r.CurrentBranch = head, branch
-	r.Dirty = status != ""
-	r.Error = nil
 	return ""
 }
 
