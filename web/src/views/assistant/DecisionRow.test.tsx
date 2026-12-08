@@ -24,6 +24,12 @@ import { conversationID, machineID, sessionID } from "../../lib/ids-wire";
 const opened = () => location.pathname + location.search;
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+if (!(globalThis as typeof globalThis & { ResizeObserver?: unknown }).ResizeObserver) {
+  (globalThis as typeof globalThis & { ResizeObserver: typeof ResizeObserver }).ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+}
 const at = "2026-11-10T08:00:00Z";
 const deadline = "2026-11-11T06:00:00Z";
 const conversation = "decision-demo";
@@ -1128,6 +1134,20 @@ describe("a decision in the Needs you tray", () => {
       if (origClientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientHeight);
       else delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
     }
+  });
+
+  it("renders labeled visual evidence thumbnails and opens the shared full-size viewer", async () => {
+    ask = { ...decision, visual_evidence: { screenshots: [
+      { label: "Desktop light", caption: "Wide layout", preview_url: "https://example.com/desktop-light.png" },
+      { label: "Mobile dark", preview_url: "https://example.com/mobile-dark.png" },
+    ] } };
+    await mount();
+    const evidence = row().querySelector<HTMLElement>("[data-decision-visual-evidence]")!;
+    expect(evidence.textContent).toContain("Desktop light");
+    expect(evidence.querySelectorAll("img")).toHaveLength(2);
+    const opener = evidence.querySelector<HTMLButtonElement>('button[aria-label*="Desktop light"]')!;
+    act(() => opener.click());
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"] img[src="https://example.com/desktop-light.png"]')).not.toBeNull());
   });
 });
 

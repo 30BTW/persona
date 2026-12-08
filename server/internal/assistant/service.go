@@ -458,13 +458,14 @@ type Service struct {
 	repoRootsMu       sync.Mutex              // pr_number_ref.go: one write of the repository roots at a time
 	repoMirrors       repoMirrorSyncState     // repo_mirrors.go: opt-in low-frequency periodic mirror sync
 	// ownerVerifiesAll: every deployed task asks the owner to verify, not only the big ones (ownerVerifies; tests).
-	ownerVerifiesAll   bool
-	visualEvidenceRoot string        // optional contained artifact root for local visual evidence reads (visual_evidence.go)
-	later              laterBook     // later.go: questions that can wait for a briefing
-	reporters          reporterBook  // reporters.go
-	tasks              tasksState    // tasks.go
-	taskSpaces         taskSpaceBook // task_space.go: herdr leader-task placement and ownership
-	questions          questions     // tools.go (ask_user)
+	ownerVerifiesAll    bool
+	visualEvidenceRoot  string        // optional contained artifact root for local visual evidence reads (visual_evidence.go)
+	decisionScratchRoot string        // contained host scratch artifacts used for decision screenshots
+	later               laterBook     // later.go: questions that can wait for a briefing
+	reporters           reporterBook  // reporters.go
+	tasks               tasksState    // tasks.go
+	taskSpaces          taskSpaceBook // task_space.go: herdr leader-task placement and ownership
+	questions           questions     // tools.go (ask_user)
 	// deadlineSweeping: a sweep of the decisions past their deadline is running (decision_deadline.go).
 	deadlineSweeping   atomic.Bool
 	askTodos           askTodoBook                  // ask_todo.go: the questions nobody answered, now to-dos

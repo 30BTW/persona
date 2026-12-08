@@ -10,8 +10,12 @@ import (
 	_ "image/png"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -148,6 +152,9 @@ func (s *Service) todoImageHandler(notFound func(http.ResponseWriter)) http.Hand
 			return
 		}
 		img, err := s.todoImageContent(r.Context(), r.PathValue("id"), r.PathValue("image"))
+		if errors.Is(err, db.ErrTodoImageNotFound) && strings.HasPrefix(r.PathValue("image"), "decision-") {
+			img, err = s.decisionImageContent(r.Context(), r.PathValue("id"), r.PathValue("image"))
+		}
 		if errors.Is(err, db.ErrTodoImageNotFound) {
 			notFound(w)
 			return
@@ -162,6 +169,35 @@ func (s *Service) todoImageHandler(notFound func(http.ResponseWriter)) http.Hand
 		h.Set("Cache-Control", "private, no-store")
 		_, _ = w.Write(img.Data)
 	}
+}
+
+func (s *Service) decisionImageContent(ctx context.Context, todoID, imageID string) (db.TodoImage, error) {
+	key := strings.TrimPrefix(imageID, "decision-")
+	split := strings.LastIndexByte(key, '-')
+	if split < 0 {
+		return db.TodoImage{}, db.ErrTodoImageNotFound
+	}
+	at, atErr := time.Parse(time.RFC3339Nano, key[:split])
+	index, indexErr := strconv.Atoi(key[split+1:])
+	task, ok := s.todoNow(todoID)
+	if !ok || atErr != nil || indexErr != nil || index < 0 {
+		return db.TodoImage{}, db.ErrTodoImageNotFound
+	}
+	for _, round := range s.acceptanceRoundsOf(ctx, false, map[string]bool{todoID: true}, false) {
+		ask := &round.ask
+		if round.todo != todoID || !decideAsk(ask) || !ask.AskedAt.Equal(at) ||
+			ask.VisualEvidence == nil || index >= len(ask.VisualEvidence.Screenshots) || s.askPolicyBlocked(ctx, task, ask) {
+			continue
+		}
+		readCtx, cancel := context.WithTimeout(ctx, visualEvidencePerImageTimeout)
+		shot := ask.VisualEvidence.Screenshots[index]
+		_, data, _, err := s.readVisualScreenshotBytes(readCtx, task, shot)
+		cancel()
+		if mime, _, valid := botcard.DetectImageMIME(data); err == nil && valid {
+			return db.TodoImage{Mime: mime, Data: data}, nil
+		}
+	}
+	return db.TodoImage{}, db.ErrTodoImageNotFound
 }
 
 func (s *Service) todoImageContent(ctx context.Context, todoID, imageID string) (db.TodoImage, error) {

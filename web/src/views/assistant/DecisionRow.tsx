@@ -29,6 +29,7 @@ import { useClamped } from "../../ui/use-clamped";
 import type { MenuItem } from "../../ui/menu-model";
 import { RecommendedTag } from "../../ui/RecommendedTag";
 import { BriefingMark } from "./BriefingMark";
+import { DecisionVisualEvidence } from "./DecisionVisualEvidence";
 
 const SecondOpinionPanel = lazy(() => import("./SecondOpinionPanel"));
 
@@ -263,6 +264,7 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
           <span className="text-label leading-snug whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{followUp}</span>
         </div>
       )}
+      <DecisionVisualEvidence key={ask.asked_at} ask={ask} todo={todo} />
       {(hasLinks || mark || canExpand) && (
         <div data-decision-links className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <EvidenceLinks ask={ask} todoId={todo.id} chip={dock ? "field" : "surface"} />

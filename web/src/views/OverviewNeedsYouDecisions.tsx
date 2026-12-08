@@ -18,6 +18,7 @@ import { ContextView } from "../ui/ContextView";
 import { Button, toast } from "../ui/atoms";
 import { RecommendedTag } from "../ui/RecommendedTag";
 import { StatusMark } from "../ui/StatusMark";
+import { DecisionVisualEvidence } from "./assistant/DecisionVisualEvidence";
 
 function requiresDetailReview(todo: Todo): boolean {
   const ask = openAsk(todo);
@@ -112,6 +113,7 @@ function OverviewDecisionRow({ todo, interactions }: { todo: Todo; interactions:
           </span>
         )}
       </a>
+      {ask?.visual_evidence?.screenshots?.length ? <div className="px-3 pb-2.5"><DecisionVisualEvidence key={ask.asked_at} ask={ask} todo={todo} /></div> : null}
       {runQuestion && evidenceCards}
       <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2 pl-10.5">
         {answered ? (

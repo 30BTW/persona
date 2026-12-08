@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -201,6 +202,15 @@ func (s *Service) todoAsksInZone(ctx context.Context, loc *time.Location, ids ma
 			}
 			if w.ask.VisualEvidence.HasAny() {
 				a.VisualEvidence = w.ask.VisualEvidence.ToTodoView()
+				if task, ok := s.todoNow(w.todo); a.VisualEvidence != nil && ok && !s.askPolicyBlocked(ctx, task, &w.ask) {
+					for i := range a.VisualEvidence.Screenshots {
+						shot := &a.VisualEvidence.Screenshots[i]
+						if shot.FileIndex > 0 {
+							shot.ImageURL = "/api/v1/todos/" + url.PathEscape(w.todo) + "/images/decision-" +
+								w.ask.AskedAt.UTC().Format(time.RFC3339Nano) + "-" + strconv.Itoa(shot.FileIndex-1)
+						}
+					}
+				}
 				if plain := formatVisualEvidencePlain(l, w.ask.VisualEvidence); plain != "" {
 					a.Question = strings.TrimPrefix(a.Question+"\n\n"+plain, "\n\n")
 				}
