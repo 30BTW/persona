@@ -176,3 +176,54 @@ func TestHistoryImageCutShortReusesSavedImageAcrossDriverRestart(t *testing.T) {
 		}
 	}
 }
+
+// TestHistoryImageStagingReleasedForCrossFiledChat covers the ARK P3 on #26643: a chat listed by the connector
+// source but filed under another ArchiveSource (HistoryChat.Source -> plan Chat.FiledAs) stores staging entries
+// keyed by FiledAs; the page's commit must remove them under that same key, not the connector's d.source.
+func TestHistoryImageStagingReleasedForCrossFiledChat(t *testing.T) {
+	msgs := historyConv("a", 12, recentStart(12, time.Hour), time.Hour)
+	msgs[5].Type, msgs[5].Media = "IMAGE", []string{"img-cross-5"}
+	src := &fakeHistory{info: assistantwire.ArchiveSource{ID: testSource, History: true, Media: true},
+		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm", Source: "other-archive"}},
+		convs: map[string][]kb.SourceMessage{"a": msgs},
+		media: func(ref string) (connectorwire.Media, error) {
+			return connectorwire.Media{Mime: "image/png", Data: []byte("png")}, nil
+		}}
+	ht := newHistoryTest(t, src)
+	ht.e.AttachmentDaysBySource = map[string]int{testSource: 3650, "other-archive": 3650}
+	ht.d.notify = func(context.Context, string, historyReason) {}
+	ht.plan(true, nil)
+	ht.run()
+	// The cross-filed chat is stored under its FiledAs source id, not the connector's plan source.
+	chatDir := ht.e.Store.Path(kb.KindChat, kb.ChatID("other-archive", "a"), "messages")
+	entriesMsg, err := os.ReadDir(chatDir)
+	if err != nil {
+		t.Fatalf("cross-filed chat messages dir: %v", err)
+	}
+	var archived strings.Builder
+	for _, e := range entriesMsg {
+		raw, err := os.ReadFile(filepath.Join(chatDir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		archived.Write(raw)
+	}
+	if n := strings.Count(archived.String(), "#"); n < 12 {
+		t.Fatalf("expected 12 archived messages, text:\n%s", archived.String())
+	}
+	if text := archived.String(); strings.Count(text, "[附件](attachments/") != 1 {
+		t.Fatalf("archived:\n%s", text)
+	}
+	entries, err := os.ReadDir(mediaStagingDir(ht.data))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return // cache directory never created: nothing to release
+		}
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), ".") {
+			t.Fatalf("cross-filed staging entry %s survived the committed page (cleanup key mismatch)", e.Name())
+		}
+	}
+}

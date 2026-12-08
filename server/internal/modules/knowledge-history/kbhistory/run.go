@@ -342,7 +342,14 @@ func (d *historyDriver) write(ctx context.Context, e *kb.Engine, w historyWork, 
 		opt.Selection = &view
 	}
 	if d.info.Media {
-		page := newMediaStagingPage(d.data, d.source, w.chat.ID)
+		// The staging key must use the chat's filing source, the same identity the download closure stores and
+		// loads under (w.chat.FiledAs can differ from the connector's d.source for a chat filed under one of the
+		// connector's ArchiveSources, #26643 ARK P3); fall back to the connector source for hand-built work.
+		filing := w.chat.FiledAs
+		if filing == "" {
+			filing = d.source
+		}
+		page := newMediaStagingPage(d.data, filing, w.chat.ID)
 		opt.Download = d.download(ctx, w, page)
 		// The page's day files are merged only when WriteHistory returns nil; an aborted download returns
 		// ErrDownloadAborted and keeps the staging entries for the resume.
@@ -464,6 +471,9 @@ func historyFrom(msgs []kb.SourceMessage, cut time.Time) []kb.SourceMessage {
 // and the entries are released once the page's day files are written.
 func (d *historyDriver) download(ctx context.Context, w historyWork, page *mediaStagingPage) kb.DownloadFunc {
 	filing := w.chat.FiledAs
+	if filing == "" {
+		filing = d.source
+	}
 	_ = pruneMediaStaging(d.data, d.now())
 	abort := func(err error) error {
 		d.halted = err
