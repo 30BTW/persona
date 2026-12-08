@@ -26,6 +26,8 @@ import UIKit
     /// `minutes_state` behind what is shown: `pending` over shown minutes while newer ones are written (Updating), `failed`
     /// when those didn't come (the shown ones stay).
     private(set) var status: String?
+    /// Localized status text for a failed generation or rewrite, resolved when the hub detail arrives.
+    private(set) var failureText = ""
     /// Why the hub holds the recording's in-flight state back (`detail.paused`, #15214); nil when it doesn't.
     private(set) var pause: RecordingPause?
     /// The recording's device as the hub reports it (`detail.meta.device`: `"phone"`, `"watch"`, `"computer"`, `"lark"`).
@@ -53,10 +55,19 @@ import UIKit
         self.recording = recording
     }
 
-    /// `detail.minutes`, and `detail.meta.minutes_state`: pending, ready, failed, or absent for a note.
+    nonisolated enum MinutesFailReason: String, Decodable, Sendable {
+        case truncated, timeout, refused, unusable, unknown
+
+        init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    /// `detail.minutes` and the hub's minutes status and failure reason in `detail.meta`.
     nonisolated struct Answer: Decodable, Sendable {
         struct Meta: Decodable {
             var state: String?
+            var failureReason: MinutesFailReason?
             var device: String?
             var trimmedAt: String?
             var transcription: MeetingTranscriptionView?
@@ -70,12 +81,14 @@ import UIKit
             struct Ref: Decodable { var id: String }
             enum CodingKeys: String, CodingKey {
                 case state = "minutes_state", device, trimmedAt = "trimmed_at", transcription, name, nameSource = "name_source"
+                case failureReason = "minutes_fail_reason"
                 case importedMeeting = "imported_meeting", handoffs
             }
 
             init(from decoder: Decoder) throws {
                 let c = try decoder.container(keyedBy: CodingKeys.self)
                 state = try? c.decodeIfPresent(String.self, forKey: .state)
+                failureReason = try? c.decodeIfPresent(MinutesFailReason.self, forKey: .failureReason)
                 device = try? c.decodeIfPresent(String.self, forKey: .device)
                 trimmedAt = try? c.decodeIfPresent(String.self, forKey: .trimmedAt)
                 name = try? c.decodeIfPresent(String.self, forKey: .name)
@@ -164,6 +177,10 @@ import UIKit
             state = Self.state(minutes: answer.detail.minutes, status: answer.detail.meta?.state, meeting: meeting, synced: synced,
                                pause: answer.detail.paused)
             status = answer.detail.meta?.state
+            let failure = status == "failed"
+                ? Self.failureMessage(for: answer.detail.meta?.failureReason, showingEarlierMinutes: ready != nil)
+                : ""
+            if failureText != failure { failureText = failure }
             if device != answer.detail.meta?.device { device = answer.detail.meta?.device }
             if pause != answer.detail.paused { pause = answer.detail.paused }
             trimmed = answer.detail.meta?.trimmedAt?.isEmpty == false
@@ -202,6 +219,25 @@ import UIKit
         case "pending": return pause?.isModuleOff == true ? .paused : .writing
         default: return meeting ? (synced ? .unsupported : .waitingForSync) : .none
         }
+    }
+
+    nonisolated static func failureMessage(for reason: MinutesFailReason?, showingEarlierMinutes: Bool = false) -> String {
+        let message: String
+        switch reason {
+        case .truncated:
+            message = String(localized: "The minutes couldn't be written because the reply exceeded its length limit. Try regenerating them.")
+        case .timeout:
+            message = String(localized: "The minutes couldn't be written because the model took too long repeatedly. Try regenerating them.")
+        case .refused:
+            message = String(localized: "The minutes couldn't be written because the model declined the request. Try regenerating them.")
+        case .unusable:
+            message = String(localized: "The minutes couldn't be written because the model's reply couldn't be used. Try regenerating them.")
+        case .unknown, nil:
+            return showingEarlierMinutes
+                ? String(localized: "The new minutes couldn't be written. These are the earlier ones.")
+                : String(localized: "The minutes couldn't be written.")
+        }
+        return showingEarlierMinutes ? String(localized: "These are the earlier minutes. \(message)") : message
     }
 
     /// Writes them again (`POST /api/v1/recordings/{id}/minutes`): after a failure, or when they missed something. Minutes
@@ -332,7 +368,7 @@ struct RecordingMinutesSections: View {
             Section("Minutes") { RecordingPausedNote() }
         case .failed:
             Section("Minutes") {
-                Label("The minutes couldn't be written.", systemImage: Theme.Icon.error).foregroundStyle(Theme.danger)
+                Label(model.failureText, systemImage: Theme.Icon.error).foregroundStyle(Theme.danger)
                     .accessibilityIdentifier("minutes-failed")
                 if model.offersWrites {
                     Button { Task { await model.regenerate(entry.id) } } label: {
@@ -575,7 +611,7 @@ struct RecordingMinutesUpdates: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("minutes-updating")
         } else if model.status == "failed" {
-            Text("The new minutes couldn't be written. These are the earlier ones.")
+            Text(model.failureText)
                 .font(Theme.Font.caption).foregroundStyle(Theme.danger)
         }
         if model.trimmed {

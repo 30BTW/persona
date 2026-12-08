@@ -688,7 +688,7 @@ struct MeetingPage: View {
                 .font(Theme.Font.secondaryMedium)
             }
             if minutes.ready != nil || minutesShown {
-                MeetingSummaryCard(summary: minutes.ready.flatMap(MeetingAfterSummary.make)) { minutesLine }
+                MeetingSummaryCard(summary: minutes.ready.flatMap(MeetingAfterSummary.make)) { minutesLine() }
             }
             if let cards = minutesCards, let actions = cards.cards.first(where: { $0.kind == .actions }) {
                 MinutesCard(card: actions, recording: id, offered: cards.offered && minutes.offersWrites, addable: cards.addable, asking: minutes.asking,
@@ -720,7 +720,7 @@ struct MeetingPage: View {
                 .environment(\.minutesBoxed, true)
             } else {
                 Group {
-                    if minutesShown { minutesLine } else { Text("No minutes for this recording.").foregroundStyle(.secondary) }
+                    if minutesShown { minutesLine() } else { Text("No minutes for this recording.").foregroundStyle(.secondary) }
                 }
                 .font(Theme.Font.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -865,7 +865,7 @@ struct MeetingPage: View {
         HStack(spacing: Theme.Space.m) {
             Group {
                 if minutesShown {
-                    minutesLine
+                    minutesLine(compact: true)
                 } else {
                     Text(Self.span(entry)).font(Theme.Font.secondaryMedium).foregroundStyle(.secondary)
                 }
@@ -916,7 +916,7 @@ struct MeetingPage: View {
 
     /// Where the minutes are, in the wrap-up's words: a spinner while they are written (or while the hub checks the
     /// whole recording first, with how far it is: #13461), a check once ready.
-    @ViewBuilder private var minutesLine: some View {
+    @ViewBuilder private func minutesLine(compact: Bool = false) -> some View {
         if minutesAsked {
             Group {
                 switch minutes.state {
@@ -932,7 +932,15 @@ struct MeetingPage: View {
                 case .waitingForSync:
                     Label { Text("Waiting for the hub") } icon: { ThemedIcon(Theme.Icon.time).foregroundStyle(.secondary) }
                 case .failed:
-                    Label { Text("The minutes couldn't be written.") } icon: { ThemedIcon(Theme.Icon.errorFilled).foregroundStyle(Theme.danger) }
+                    Label {
+                        if compact {
+                            Text("The minutes couldn't be written.")
+                        } else {
+                            Text(minutes.failureText)
+                        }
+                    } icon: {
+                        ThemedIcon(Theme.Icon.errorFilled).foregroundStyle(Theme.danger)
+                    }
                 case .paused:
                     // The hub's recording module is off (#15214): a calm line, nothing to tap.
                     Label { Text("Minutes paused") } icon: { ThemedIcon(Theme.Icon.pause).foregroundStyle(.secondary) }

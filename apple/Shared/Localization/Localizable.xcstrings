@@ -234891,6 +234891,98 @@
         }
       }
     },
+    "The minutes couldn't be written because the model declined the request. Try regenerating them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The minutes couldn't be written because the model declined the request. Try regenerating them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルが作成を拒否したため議事録を作成できませんでした。再生成してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纪要生成失败：模型拒绝生成本次纪要，请尝试重新生成。"
+          }
+        }
+      }
+    },
+    "The minutes couldn't be written because the model took too long repeatedly. Try regenerating them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The minutes couldn't be written because the model took too long repeatedly. Try regenerating them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルの応答が繰り返しタイムアウトしたため議事録を作成できませんでした。再生成してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纪要生成失败：模型多次响应超时，请尝试重新生成。"
+          }
+        }
+      }
+    },
+    "The minutes couldn't be written because the model's reply couldn't be used. Try regenerating them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The minutes couldn't be written because the model's reply couldn't be used. Try regenerating them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルの出力を議事録にまとめられませんでした。再生成してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纪要生成失败：模型返回的内容无法整理为纪要，请尝试重新生成。"
+          }
+        }
+      }
+    },
+    "The minutes couldn't be written because the reply exceeded its length limit. Try regenerating them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The minutes couldn't be written because the reply exceeded its length limit. Try regenerating them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルの出力が長さの上限に達したため議事録を作成できませんでした。再生成してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纪要生成失败：模型输出超出长度上限，请尝试重新生成。"
+          }
+        }
+      }
+    },
     "The minutes couldn't be written.": {
       "extractionState": "manual",
       "localizations": {
@@ -239243,6 +239335,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "These are the earlier minutes. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These are the earlier minutes. %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示しているのは前回の議事録です。%1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前显示的是上一次生成的纪要。%1$@"
+          }
+        }
+      }
     },
     "These extensions depend on it and will be turned off too: %@. They're only turned off, not uninstalled; their settings and data stay.": {
       "localizations": {
