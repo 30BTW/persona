@@ -358,3 +358,44 @@ func TestEngineSwitchToRemoteAgyDoesNotResumeLocalConversation(t *testing.T) {
 		t.Fatalf("remote switch typed %v, want a fresh `agy --remote-agent` start", got)
 	}
 }
+
+func TestAgyParkedAndQuitStillOpenUseExtraAccountRoot(t *testing.T) {
+	n, _ := testNode(t)
+	defaultRoot := t.TempDir()
+	extraRoot := t.TempDir()
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", defaultRoot)
+	n.agyRoots.mu.Lock()
+	n.agyRoots.extra = []string{extraRoot}
+	n.agyRoots.mu.Unlock()
+
+	cwd := t.TempDir()
+	const conv = "bbbb1111-2222-4333-8444-555566667777"
+	agyTestFile(t, extraRoot, conv, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"extra account parked"}`+"\n")
+
+	wantLock := filepath.Join(extraRoot, "presence", conv+".lock")
+	held := false
+	oldProbe := agyPresenceLockProbe
+	t.Cleanup(func() { agyPresenceLockProbe = oldProbe })
+	agyPresenceLockProbe = func(path string) agyLockState {
+		if held && path == wantLock {
+			return agyLockHeld
+		}
+		return agyLockMissing
+	}
+
+	gotCwd, why := n.agyParked(t.Context(), agyAgent+"-"+conv, cwd)
+	if why != "" || gotCwd != cwd {
+		t.Fatalf("agyParked(extra root, unlocked) = (%q, %q), want (%q, \"\")", gotCwd, why, cwd)
+	}
+	if err := n.quitStillOpen(agyAgent+"-"+conv, agyAgent); err != nil {
+		t.Fatalf("quitStillOpen(extra root, unlocked) = %v, want nil", err)
+	}
+
+	held = true
+	if _, why := n.agyParked(t.Context(), agyAgent+"-"+conv, cwd); why != "an Antigravity process has it open" {
+		t.Fatalf("agyParked(extra root, locked) why = %q, want open refusal", why)
+	}
+	if err := n.quitStillOpen(agyAgent+"-"+conv, agyAgent); err == nil {
+		t.Fatal("quitStillOpen(extra root, locked) = nil, want open-conversation error")
+	}
+}

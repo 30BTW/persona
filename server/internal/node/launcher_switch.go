@@ -1241,7 +1241,7 @@ func (n *Node) quitStillOpen(id, engine string) error {
 		return nil
 	}
 	if engine == agyAgent {
-		if conv := n.agyHandoffConversation(id); conv != "" && agyPresenceHeld(n.agyDataRoot(), conv) {
+		if conv := n.agyHandoffConversation(id); conv != "" && agyPresenceHeld(n.agyRootFor(conv), conv) {
 			return errors.New("an Antigravity process still has the conversation open")
 		}
 		return nil
