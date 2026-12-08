@@ -548,7 +548,9 @@ func TestPurposeCircuitRoutesToConfiguredHealthyFallbackAndNeverCLI(t *testing.T
 	defer primarySrv.Close()
 
 	backupSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		backupHits.Add(1)
+		if r.URL.Path != "/v1/models" { // the provider list's catalog discovery (#25509) is not a model call
+			backupHits.Add(1)
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"model": "backup-model", "stop_reason": "end_turn",
 			"content": []map[string]string{{"type": "text", "text": "from-backup"}},
@@ -637,11 +639,10 @@ func TestPurposeCircuitRoutesToConfiguredHealthyFallbackAndNeverCLI(t *testing.T
 	}
 
 	// GET /api/v1/model-config must surface the tripped child circuit status on kb category.
-	mcResp := modelRequest(s, "GET", "", "")
 	var mcBody struct {
 		Purposes []models.ModelPurpose `json:"purposes"`
 	}
-	if err := json.Unmarshal(mcResp.Body.Bytes(), &mcBody); err != nil {
+	if err := json.Unmarshal(modelRequest(s, "GET", "", "").Body.Bytes(), &mcBody); err != nil {
 		t.Fatal(err)
 	}
 	foundKB := false
@@ -669,11 +670,10 @@ func TestPurposeCircuitRoutesToConfiguredHealthyFallbackAndNeverCLI(t *testing.T
 	if dec != models.PurposeRouteProbe {
 		t.Fatalf("expected half-open probe, got %v", dec)
 	}
-	mcHalf := modelRequest(s, "GET", "", "")
 	var mcHalfBody struct {
 		Purposes []models.ModelPurpose `json:"purposes"`
 	}
-	if err := json.Unmarshal(mcHalf.Body.Bytes(), &mcHalfBody); err != nil {
+	if err := json.Unmarshal(modelRequest(s, "GET", "", "").Body.Bytes(), &mcHalfBody); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range mcHalfBody.Purposes {
