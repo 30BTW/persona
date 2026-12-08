@@ -1588,7 +1588,16 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
 
       <PageBoundary page="repositories">
         <Suspense fallback={<Group title={t("settings-repositories.title")}><Loading /></Group>}>
-          <Repositories manager={manager} owner={owner} defaultExpanded={settingsHash === "repositories"} />
+          <Repositories
+            manager={manager}
+            owner={owner}
+            defaultExpanded={
+              settingsHash === "repositories" ||
+              settingsHash === "repository-mirror-defaults" ||
+              revealAnchor === "repositories" ||
+              revealAnchor === "repository-mirror-defaults"
+            }
+          />
         </Suspense>
       </PageBoundary>
       {!workspaceSettingsInModule && typeof info?.tasks_kernel === "boolean" && (

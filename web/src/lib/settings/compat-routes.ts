@@ -83,7 +83,7 @@ const ANCHORED_CATEGORIES = {
     "main-compact-window", "idle-auto-compact", "agy-idle-auto-compact", "idle-release",
   ],
   agents: ["settings-claude", "settings-codex", "settings-agy", "settings-omp", "settings-grok", "agent-preferences", "agent-open", "agent-details"],
-  repositories: ["repositories"],
+  repositories: ["repositories", "repository-mirror-defaults", "repository-mirror-default-mode", "repository-mirror-default-interval"],
   skills: ["skills", "cli-skills", "saved-prompts"],
   integrations: ["integrations"],
   modules: ["optional-features"],

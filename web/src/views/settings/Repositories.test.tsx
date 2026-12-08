@@ -22,7 +22,7 @@ const reference = {
   id: "repo_ref", name: "App", verification_status: "unverified",
 };
 // An extension source and a node adapter source on placeholder hosts, plus one switched off.
-const LIST = "/assistant/repositories", CATALOG = LIST + "?include_references=true", PROVIDERS = "/assistant/repositories/providers", PREVIEW = "/assistant/repositories/preview";
+const LIST = "/assistant/repositories", CATALOG = LIST + "?include_references=true", PROVIDERS = "/assistant/repositories/providers", PREVIEW = "/assistant/repositories/preview", MIRROR_DEFAULTS = "/assistant/repositories/mirrors/defaults", MIRRORS = "/assistant/repositories/mirrors";
 const builtins = [
   { id: "github", name: "GitHub", builtin: true, hosts: ["github.com"], state: "available", source_kind: "builtin" },
   { id: "gitlab", name: "GitLab", builtin: true, hosts: ["gitlab.com"], state: "available", source_kind: "builtin" },
@@ -189,15 +189,15 @@ it("replaces the open new-chat composer's draft without adding a history entry",
 it("loads only on demand and previews locally before existence-check/save", async () => {
   await render(); expect(calls).toHaveLength(0);
   await click("Manage repositories"); expect(text()).toContain("Loading");
-  // The list first, its sources beside it.
-  expect(calls.map((c) => c.path)).toEqual([CATALOG, PROVIDERS]);
+  // The list first, its sources and mirror settings beside it.
+  expect(calls.map((c) => c.path)).toEqual([CATALOG, PROVIDERS, MIRROR_DEFAULTS, MIRRORS]);
   await answer(pending(CATALOG), { manager: "assistant", catalog_revision: 0, repositories: [] });
   expect(text()).toContain("No repositories bound");
   await answer(pending(PROVIDERS), { manager: "assistant", providers: builtins });
   await click("Bind repository");
   await input("Repository URL", "git@" + "gitlab.com:team/sub/sample.git");
   expect(button("Check existence and save").disabled).toBe(false);
-  expect(calls).toHaveLength(2);
+  expect(calls).toHaveLength(4);
   expect(text()).toContain(identity.path); expect(text()).toContain("Parsed locally; existence not yet checked");
   await click("Check existence and save");
   expect(text()).toContain("Checking repository existence");
@@ -217,7 +217,7 @@ it("immediately replaces local identity and clears invalid input without preview
   await input("Repository URL", "https://token@" + "github.com/example/other");
   expect(button("Check existence and save").disabled).toBe(true);
   expect(document.querySelector('[data-repository-preview]')).toBeNull();
-  expect(calls.map((c) => c.path)).toEqual([CATALOG, PROVIDERS]);
+  expect(calls.map((c) => c.path)).toEqual([CATALOG, PROVIDERS, MIRROR_DEFAULTS, MIRRORS]);
 });
 
 it("submits the canonical preview and leaves a failed check unsaved with its draft", async () => {

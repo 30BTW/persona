@@ -179,6 +179,18 @@ function installHubFetch(opts?: { failCodex?: boolean }) {
           providers: [{ id: "github", name: "GitHub", builtin: true, hosts: ["github.com"], state: "available" }],
         });
       }
+      if (url.pathname.endsWith("/assistant/repositories/mirrors/defaults")) {
+        return json({
+          manager: manager ?? "assistant",
+          policy: { mode: "auto_sync", sync_interval_minutes: 30 },
+        });
+      }
+      if (url.pathname.endsWith("/assistant/repositories/mirrors")) {
+        return json({
+          manager: manager ?? "assistant",
+          mirrors: [],
+        });
+      }
       return json({});
     }),
   );
@@ -251,8 +263,10 @@ describe("Settings v2 RepositoriesPage", () => {
     expect(host.querySelector("[data-settings-page-title]")?.textContent).toBe("Repositories");
     expect(host.querySelector("[data-sv2-repositories-page]")).not.toBeNull();
     expect(host.querySelector('[data-settings-group="repositories-intro"]')?.textContent).toContain("@repository");
+    expect(host.querySelector('[data-settings-group="repository-mirror-defaults"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="repositories"]')).not.toBeNull();
     expect(host.querySelector('[data-repository="repo_1"]')).not.toBeNull();
+    expect(host.querySelector('[data-repo-mirrors-toggle="repo_1"]')).not.toBeNull();
   });
 });
 
