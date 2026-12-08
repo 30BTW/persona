@@ -19,10 +19,11 @@ var Platforms = []string{"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/a
 // HubOwn are the hub's own packages: persona-manager links none of them. A contract between the hub and a helper of
 // its own (relayproto with the push relay, shareproof with the sharing ingress, passwordpake with the web app's
 // password WASM) is the hub's too, as is a push to a browser (webpush, the hub's Web Push) and the script the hub
-// injects into published pages (pageruntime).
+// injects into published pages (pageruntime). publicpage renders the visitor-facing public share/unavailable HTML
+// pages, their CSP policies and the embedded favicons for the public share surface (#26551); internal/hub serves it.
 var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hubcli", "internal/hubedge", "internal/apns",
 	"internal/lookmedia", "internal/mdns", "internal/operations/recovery", "internal/pageruntime", "internal/passwordpake", "internal/proxyproto", "internal/pushcrypto", "internal/relay",
-	"internal/relayproto", "internal/shareproof", "internal/webasset", "internal/webpush"}
+	"internal/relayproto", "internal/publicpage", "internal/shareproof", "internal/webasset", "internal/webpush"}
 
 // Shared are the packages both programs link (the wire types, the database, the configuration, identity, the update
 // code and its proxy, netproxy): the hub links these and its own, nothing else; a new package the hub needs is put in
