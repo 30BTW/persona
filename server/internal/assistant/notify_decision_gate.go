@@ -57,16 +57,6 @@ func isDecisionGateHeldReason(reason string) bool {
 	}
 }
 
-// isOwnerSubscribedTask reports whether scheduled task t is an owner-subscribed routine, watch, or follow-up
-// reminder rather than a dashboard refresh, supervised to-do progress patrol, device workout report, or
-// internal background/inbox task.
-func isOwnerSubscribedTask(t schedule.Task) bool {
-	if t.PageID != "" || t.TodoID != "" || t.WorkoutID != "" || t.Internal {
-		return false
-	}
-	return t.CreatedBy != "device"
-}
-
 // isInternalScheduleCaller reports whether session is an internal non-owner conversation (Inbox AI twin or
 // dedicated background supervisor) whose scheduled tasks must not be treated as owner-subscribed reminders.
 func (s *Service) isInternalScheduleCaller(ctx context.Context, machine, session string) bool {
@@ -108,21 +98,21 @@ func (s *Service) ownerSubscribedScheduledTask(ctx context.Context, machine, ses
 	// 1. Dedicated task conversation (RunSessionID).
 	for _, t := range sc.Tasks {
 		if t.RunSessionID == session && (machine == "" || t.RunMachineID == "" || t.RunMachineID == machine) {
-			return t, isOwnerSubscribedTask(t)
+			return t, t.OwnerSubscribed()
 		}
 	}
 	// 2. Active scheduled round currently running in this conversation (same-chat follow-up or watch).
 	if hasLiveRound {
 		if i := sc.IndexLocked(round.Task); i >= 0 {
 			t := sc.Tasks[i]
-			return t, isOwnerSubscribedTask(t)
+			return t, t.OwnerSubscribed()
 		}
 	}
 	// 3. FreshEachRun or rotated conversation whose recorded origin is OriginTask.
 	if originTaskID != "" {
 		if i := sc.IndexLocked(originTaskID); i >= 0 {
 			t := sc.Tasks[i]
-			return t, isOwnerSubscribedTask(t)
+			return t, t.OwnerSubscribed()
 		}
 	}
 	// 4. Post-restart fallback for a same-chat follow-up whose liveRound was cleared before turn end.
@@ -154,7 +144,7 @@ func (s *Service) ownerSubscribedScheduledTask(ctx context.Context, machine, ses
 		}
 	}
 	if foundRun {
-		return bestTask, isOwnerSubscribedTask(bestTask)
+		return bestTask, bestTask.OwnerSubscribed()
 	}
 	return schedule.Task{}, false
 }

@@ -497,6 +497,15 @@ func EvaluateRoutineCheck(caller TrustDecision, command string, riskFn func(stri
 	return allowGate(assistantwire.AutonomousActionRoutineCheck, clipRunes(oneLine(cmd), 80), "autonomous_routine_check")
 }
 
+// SanitizeSupervisorApprovalReason keeps a supervisor's approval from posing as an autonomous-tier decision: a reason
+// equal to AutonomousReason gets a "supervisor: " prefix, so IsAutonomousAllowed never mistakes it.
+func SanitizeSupervisorApprovalReason(reason string) string {
+	if strings.EqualFold(strings.TrimSpace(reason), AutonomousReason) {
+		return "supervisor: " + strings.TrimSpace(reason)
+	}
+	return reason
+}
+
 // IsAutonomousAllowed reports whether a resolution is a fresh manager-attributed autonomous Allow.
 func IsAutonomousAllowed(r proto.Resolution) bool {
 	return r.Allow != nil && *r.Allow && !r.Dismiss && !r.Cancel && !r.Late && !r.Remembered &&

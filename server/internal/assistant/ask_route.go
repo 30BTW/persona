@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
@@ -1385,7 +1386,7 @@ func (s *Service) askAnswered(ctx context.Context, todo, self string, ix proto.I
 // and keeps that as the task's decision: the supervisor's call, made by self, never the user's. The agent gets it
 // marked as the assistant's answer (AnsweredBy), with reason.
 func (s *Service) answeredApproval(ctx context.Context, todo, self string, ix proto.Interaction, allow bool, reason string) error {
-	r := proto.Resolution{AnsweredBy: proto.AnsweredByAssistant, Reason: sanitizeSupervisorApprovalReason(reason)}
+	r := proto.Resolution{AnsweredBy: proto.AnsweredByAssistant, Reason: autonomy.SanitizeSupervisorApprovalReason(reason)}
 	if ix.Kind == proto.IxPlan {
 		r.Approve = &allow
 		if allow {

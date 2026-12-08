@@ -24,6 +24,8 @@ type CallerContext struct {
 	isDirectionLeader      bool
 	isBackgroundSupervisor bool
 	supervisedTaskTrusted  bool
+	trustedSchedule        bool
+	ownerConversation      bool
 }
 
 // NewCallerContext starts a fail-closed CallerContext for policy and caller (machineID, sessionID).
@@ -86,6 +88,18 @@ func (c CallerContext) WithRoles(isMain, isDirectionLeader, isBackgroundSupervis
 	return c
 }
 
+// WithTrustedSchedule marks the caller as the server-verified dedicated run conversation of a saved owner schedule task.
+func (c CallerContext) WithTrustedSchedule(v bool) CallerContext {
+	c.trustedSchedule = v
+	return c
+}
+
+// WithOwnerConversation marks the caller as a server-verified ordinary conversation the owner opened in an app.
+func (c CallerContext) WithOwnerConversation(v bool) CallerContext {
+	c.ownerConversation = v
+	return c
+}
+
 // TrustDecision is the fail-closed outcome of EvaluateCaller.
 type TrustDecision struct {
 	allowed   bool
@@ -118,8 +132,10 @@ func (d TrustDecision) SessionID() string { return d.sessionID }
 //   - Missing/unauthenticated session identity, storage read errors, web-bundle review sessions,
 //     guest sessions, external-watch wake turns, external/outward origins (Inbox, Aside, Lark agent,
 //     extension-opened, page routines, meetings), and external-data-tainted turns are unconditionally denied.
-//   - Only explicitly verified internal roles (owner main conversation, standing direction leader,
-//     background supervisor, or supervised internal task chain) are admitted.
+//   - Only explicitly verified roles are admitted, in this order: owner main conversation, standing direction
+//     leader, background supervisor, supervised internal task chain, a saved owner schedule's own run
+//     conversation, and an ordinary owner-opened app conversation. Every taint check above runs first, so a
+//     trusted role never outweighs one.
 func EvaluateCaller(c CallerContext) TrustDecision {
 	deny := func(reason string) TrustDecision {
 		return TrustDecision{
@@ -183,6 +199,22 @@ func EvaluateCaller(c CallerContext) TrustDecision {
 			allowed:   true,
 			role:      assistantwire.AutonomousCallerSupervisedTask,
 			reason:    "trusted_supervised_task_chain",
+			machineID: c.machineID,
+			sessionID: c.sessionID,
+		}
+	case c.trustedSchedule:
+		return TrustDecision{
+			allowed:   true,
+			role:      assistantwire.AutonomousCallerTrustedSchedule,
+			reason:    "trusted_schedule_run",
+			machineID: c.machineID,
+			sessionID: c.sessionID,
+		}
+	case c.ownerConversation:
+		return TrustDecision{
+			allowed:   true,
+			role:      assistantwire.AutonomousCallerOwnerConversation,
+			reason:    "trusted_owner_conversation",
 			machineID: c.machineID,
 			sessionID: c.sessionID,
 		}
