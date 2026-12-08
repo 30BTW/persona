@@ -375,16 +375,6 @@ body {
   line-height: 1.45;
 }
 
-.pick-element-status@media (prefers-reduced-motion: reduce) {
-  .pick-element-cta { transition: none; }
-  .pick-element-cta:active:not(.is-off) { transform: none; }
-  .toggle-row.row-attention { outline: var(--ext-focus); animation: none; }
-}
-
-[hidden] {
-  display: none;
-}
-
 .pick-element-retry {
   align-self: flex-start;
   border: 1px solid var(--ext-danger-line);

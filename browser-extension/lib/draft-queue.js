@@ -58,7 +58,7 @@
   const listeners = new Set();
   function setDestination(value) {
     destination = value || null;
-    for (const render of listeners) render();
+    for (const listener of listeners) listener(destination);
   }
 
   function destinationControl() {

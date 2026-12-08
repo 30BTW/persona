@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import "../lib/destination-picker.js";
 
 const { create, filterGroups } = globalThis.PersonaDestinationPicker;
@@ -222,6 +223,46 @@ test("each opening refreshes, an older response cannot replace a newer one, and 
   assert.match(ui.byRole("option").find((el) => el.getAttribute("aria-selected") === "true").getAttribute("aria-label"), /^Renamed notes/);
   ui.dispose();
   assert.equal(ui.trigger.getAttribute("aria-expanded"), "false");
+});
+
+test("mounted draft and editor pickers reflect choices from an editor and from the toolbar popup", async () => {
+  const launch = target("Launch notes");
+  const research = target("Research notes");
+  const sender = { id: "fixture-extension" };
+  let receive;
+  const page = {
+    document: {},
+    addEventListener() {},
+    PersonaDestinationPicker: { create: fixture },
+    chrome: {
+      i18n: { getMessage: text, getUILanguage: () => "en" },
+      runtime: {
+        id: sender.id,
+        sendMessage: async () => reply([launch, research]),
+        onMessage: { addListener(handler) { receive = handler; } },
+      },
+    },
+  };
+  runInNewContext(readFileSync(new URL("../lib/draft-queue.js", import.meta.url), "utf8"), page);
+  const bar = page.PersonaDrafts.destinationControl();
+  const editor = page.PersonaDrafts.destinationControl();
+
+  editor.trigger.fire("click");
+  await new Promise(setImmediate);
+  editor.byRole("option").find((node) => node.getAttribute("aria-label").startsWith(launch.label)).fire("click");
+  await new Promise(setImmediate);
+  assert.equal(page.PersonaDrafts.destination(), launch);
+  assert.equal(editor.trigger.title, launch.label);
+  assert.equal(bar.trigger.title, launch.label);
+
+  let pageKey;
+  receive({ type: "persona.getDestination" }, sender, (result) => { pageKey = result.pageKey; });
+  for (const [selection, label] of [[research, research.label], [null, "Main conversation"]]) {
+    receive({ type: "persona.setDestination", pageKey, target: selection }, sender, (result) => assert.equal(result.ok, true));
+    assert.equal(page.PersonaDrafts.destination(), selection);
+    assert.equal(bar.trigger.title, label);
+    assert.equal(editor.trigger.title, label);
+  }
 });
 
 test("popup and isolated content scripts package the same picker and tokens", () => {
