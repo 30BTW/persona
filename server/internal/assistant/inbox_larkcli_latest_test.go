@@ -103,6 +103,11 @@ func TestLarkCLIDMTriageSeparatesLatestMessageFromResolvedHistory(t *testing.T) 
 	}
 }
 
+// The Latest boundary is the larkcli DM's bare preview (pinned by the #9124
+// goldens); since #25957 the same boundary also separates the newest message of
+// other connector chats that bundle earlier history in Context (the larkx
+// connector, iMessage), with the newest sender prefixed. Non-chat kinds and
+// connector chats without history stay flat.
 func TestOnlyLarkDMTriageNamesLatestPreview(t *testing.T) {
 	h := newInboxHub(t)
 	for _, tc := range []struct {
@@ -113,7 +118,9 @@ func TestOnlyLarkDMTriageNamesLatestPreview(t *testing.T) {
 		{"Lark DM", "larkcli", KindDM, true, true},
 		{"Lark bot", "larkcli", KindBot, true, false},
 		{"Lark group", "larkcli", KindMention, true, false},
-		{"another connector", "imessage", KindDM, true, false},
+		// #25957: a non-larkcli connector DM whose Context bundles history now
+		// gets the same newest-message boundary (sender prefix is empty here).
+		{"another connector DM with history", "imessage", KindDM, true, true},
 		{"gateway DM", "", KindDM, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

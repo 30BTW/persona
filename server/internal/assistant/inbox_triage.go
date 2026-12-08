@@ -382,13 +382,54 @@ func (b *inboxBook) ruleTier(it *InboxItem) string {
 	return TierNoise
 }
 
-// triagePromptItem separates the latest Lark DM for triage and the no-write preview.
+// triagePromptItem separates the newest message from the older conversation
+// context the triage model sees. The larkcli DM path keeps its established
+// bare-preview boundary (#9124, pinned by goldens); other connector chat items
+// (the larkx chat connector, iMessage, …) bundle earlier history in Context while
+// Preview/Sender name only the newest message, so they get the same Latest
+// boundary with the newest sender prefixed (#25957). Non-chat kinds (bot, doc,
+// moment) and items without a bundled history keep the flat rendering.
 func (b *inboxBook) triagePromptItem(it *InboxItem, language string) prompts.InboxItem {
 	p := b.promptItemIn(it, language)
-	if it.Connector != nil && it.Source == "larkcli" && it.Kind == KindDM {
+	if it.Connector == nil {
+		return p
+	}
+	switch {
+	case it.Source == "larkcli" && it.Kind == KindDM:
 		p.Latest = it.Preview
+	case it.Source != "larkcli" && isConnectorChatKind(it.Kind) && strings.TrimSpace(it.Context) != "":
+		p.Latest = triageConnectorLatestLine(it)
 	}
 	return p
+}
+
+// isConnectorChatKind reports whether a connector item is a person-to-person or
+// group chat whose Context can bundle earlier messages around the newest one.
+func isConnectorChatKind(kind string) bool {
+	switch kind {
+	case KindDM, KindGroup, KindMention:
+		return true
+	default:
+		return false
+	}
+}
+
+// triageConnectorLatestLine renders the newest-message boundary for a non-larkcli
+// connector chat: the item's Preview is the newest message text and Sender is its
+// author (the connector fills both from the latest batch message). Prefix the
+// sender so the model can attribute the current turn separately from the older
+// lines in Context. The preview is already one-line/clipped at ingestion; the
+// rune cap is a defensive bound for connectors that send longer fields.
+func triageConnectorLatestLine(it *InboxItem) string {
+	preview := strings.TrimSpace(oneLine(it.Preview))
+	if preview == "" {
+		return ""
+	}
+	sender := strings.TrimSpace(oneLine(it.Sender))
+	if sender != "" && !strings.HasPrefix(preview, sender) {
+		return clipRunesTo(sender+": "+preview, 400)
+	}
+	return clipRunesTo(preview, 400)
 }
 
 func (b *inboxBook) promptItem(it *InboxItem) prompts.InboxItem {
