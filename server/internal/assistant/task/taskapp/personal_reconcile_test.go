@@ -295,6 +295,10 @@ func (s *memPersonalInboxStore) InboxItems(_ context.Context, _ time.Time, each 
 func (s *memPersonalInboxStore) StoredInboxSources(context.Context) ([]string, error) {
 	return nil, nil
 }
+
+func (s *memPersonalInboxStore) StoredInboxSourceLabels(context.Context) ([]db.InboxSourceLabel, error) {
+	return nil, nil
+}
 func (s *memPersonalInboxStore) DoneInboxItems(context.Context, db.InboxDoneQuery) ([]db.InboxRow, error) {
 	return nil, nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -155,7 +156,7 @@ type inboxScopedResponse struct {
 // writeInboxScoped answers GET /api/v1/inbox?scope=<id>: always the whole scoped list (no cursor: ?since is not
 // read). An unknown scope is 404 not_found; a provider that could not be asked is 503 scope_unavailable, so the apps
 // keep what they show instead of taking an empty or unfiltered list for the scope's.
-func (s *Service) writeInboxScoped(w http.ResponseWriter, r *http.Request, all bool, id string) {
+func (s *Service) writeInboxScoped(w http.ResponseWriter, r *http.Request, all bool, id string, filter db.InboxSourceFilter) {
 	scope, err := s.inboxScopeOf(r.Context(), modapi.InboxScopeID(id))
 	switch {
 	case errors.Is(err, modapi.ErrInboxScopeUnknown):
@@ -170,7 +171,10 @@ func (s *Service) writeInboxScoped(w http.ResponseWriter, r *http.Request, all b
 	if known {
 		presence = &stored
 	}
-	items, asOf := s.inboxListWhere(all, inboxScopeMatch(scope.Channels))
+	matchScope := inboxScopeMatch(scope.Channels)
+	items, asOf := s.inboxListWhere(all, func(it *InboxItem) bool {
+		return matchScope(it) && filter.Matches(it.Source, it.SourceLabel)
+	})
 	if s.projectInboxItems(w, r, items) {
 		apierr.WriteJSON(w, inboxScopedResponse{AsOf: asOf, Items: items, Scope: scope, StoredSources: presence, Triage: s.inboxTriage()})
 	}

@@ -396,6 +396,7 @@ inbox.read           GET /api/v1/inbox/groups
 inbox.read           GET /api/v1/inbox/mutes
 inbox.read           GET /api/v1/inbox/policies
 -                    GET /api/v1/inbox/scopes
+-                    GET /api/v1/inbox/sources
 inbox.read           GET /api/v1/inbox/tree/{kind}/{id...}
 inbox.read           GET /api/v1/inbox/{id}
 -                    GET /api/v1/inbox/{id}/senders

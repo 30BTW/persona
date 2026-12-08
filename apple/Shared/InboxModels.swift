@@ -29,6 +29,8 @@ nonisolated enum MailStoredClipping: Hashable, Sendable, Codable {
 nonisolated struct InboxItem: Codable, Identifiable, Hashable, Sendable {
     var id: String
     var source: String // lark | mail | a connector's id (github…)
+    var sourceLabel: String? = nil
+    var sourceLabelName: String? = nil
     var kind: String   // dm | mention | group | bot | mail
     var account: String
     var accountName: String
@@ -367,6 +369,7 @@ nonisolated struct InboxItem: Codable, Identifiable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case avatarURL = "avatar_url"
+        case sourceLabel = "source_label", sourceLabelName = "source_label_name"
         case id, source, kind, account, title, `where`, sender, avatar, preview, count, tier, summary, body, reason, read, lark, mail, doc, moment, context, agent, translations, connector, mutes, version, parent
         case status, urgent, recap, handling, suggestion, follow, now, chain, related, manager, handoffs
         case mergedFrom = "merged_from"
@@ -423,6 +426,10 @@ nonisolated struct InboxItem: Codable, Identifiable, Hashable, Sendable {
     /// Listed with part of its chain: the rest is read when it opens.
     var chainCut: Bool { (chainCount ?? 0) > (chain?.count ?? 0) }
     var isLark: Bool { source == "lark" }
+    var displaySourceLabel: String? {
+        guard let sourceLabel, !sourceLabel.isEmpty else { return nil }
+        return sourceLabelName ?? sourceLabel
+    }
 
     /// The list's sections of open items, in order: Needs You, In Progress (the AI or an Agent on it, or waiting for the
     /// other side; inbox phase 1), FYI, Collapsed. Items not triaged yet count as Needs You until the AI says otherwise.
@@ -595,6 +602,14 @@ nonisolated struct InboxListing: Decodable, Sendable {
     }
 }
 
+nonisolated struct InboxSourceOptions: Decodable, Sendable {
+    var sourceOptions: [InboxSourceChoice]?
+
+    enum CodingKeys: String, CodingKey {
+        case sourceOptions = "source_options"
+    }
+}
+
 /// A page of the hub's done history (GET /api/v1/inbox/done, #2200): done items older than the list's few days, newest
 /// done first; `next` is where the following page starts, present when this one is full.
 nonisolated struct InboxDonePage: Decodable, Sendable {
@@ -659,6 +674,11 @@ extension APIClient {
 
     /// The tag a client sends before it has one (as the web app does): no answer has it.
     nonisolated static let noInboxTag = #"W/"i1-""#
+
+    func inboxSourceOptions() async throws -> [InboxSourceChoice] {
+        let data = try await request("GET", "/api/v1/inbox/sources")
+        return try JSON.decoder.decode(InboxSourceOptions.self, from: data).sourceOptions ?? []
+    }
 
     /// A page of done items older than the list's (GET /api/v1/inbox/done, #2200), from `after` (nil: the newest).
     /// `before` without a cursor is a moment: the items done before it (a Done group's end, #2969).

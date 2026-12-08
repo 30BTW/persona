@@ -3,9 +3,12 @@ package assistantwire
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"iter"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -26,6 +29,7 @@ var InboxRoutes = []string{
 	"GET /api/v1/inbox/done",
 	"GET /api/v1/inbox/done/days",
 	"GET /api/v1/inbox/scopes",
+	"GET /api/v1/inbox/sources",
 	"GET /api/v1/inbox/{id}",
 	"GET /api/v1/inbox/{id}/senders",
 	"POST /api/v1/inbox/{id}/done",
@@ -571,12 +575,10 @@ type InboxConfig struct {
 	// Extensions are the connectors a plugin provides (installed, or hub.json's), whether or not a round read them:
 	// their items have no fallback tier (a model sorts them, or they wait), from the manager's start on.
 	Extensions []string `json:"extensions,omitempty"`
-	// AgentPrefixes are the active trigger prefixes that start an agent when posted as the user in a connected chat
-	// (the Lark extension's agent_prefix, agent_prefix_aliases and agent_prefix_routes when its Agent trigger is on).
-	// Empty falls back to DefaultAgentPrefix ("/agent"); AgentPrefixesUnreadable means extension settings could not
-	// be read and restricted inbox callers must fail closed.
-	AgentPrefixes           []string `json:"agent_prefixes,omitempty"`
-	AgentPrefixesUnreadable bool     `json:"agent_prefixes_unreadable,omitempty"`
+	AgentPrefixes           []string            `json:"agent_prefixes,omitempty"`
+	AgentPrefixesUnreadable bool                `json:"agent_prefixes_unreadable,omitempty"`
+	// SourceOptions are registered connectors that can feed the Inbox.
+	SourceOptions []InboxSourceChoice `json:"source_options,omitempty"`
 }
 
 // InboxVisibilityConfig quarantines matching stored items from AI handling. Explicit chat ids work for groups and
@@ -724,4 +726,59 @@ type InboxReport struct {
 type InboxItemResult struct {
 	Item json.RawMessage `json:"item,omitempty"`
 	OK   bool            `json:"ok"`
+}
+
+const (
+	// MaxInboxSourceLabel bounds user/extension custom sub-source labels on Inbox items and schedules.
+	MaxInboxSourceLabel = 24
+	inboxFolderMaxDepth = 6
+	inboxFolderMaxSeg   = 40
+	inboxFolderMaxBytes = 200
+)
+
+// CheckInboxSourceLabel validates a trimmed Inbox source label for length and control characters.
+func CheckInboxSourceLabel(label string) error {
+	if utf8.RuneCountInString(label) > MaxInboxSourceLabel || strings.ContainsFunc(label, unicode.IsControl) {
+		return errors.New("inbox source labels must be at most 24 characters and contain no control characters")
+	}
+	return nil
+}
+
+// NormalizeInboxFolder normalizes a slash-delimited folder path (collapsing whitespace, stripping "." / "..",
+// and capping depth, segment runes, and total byte length).
+func NormalizeInboxFolder(s string) string {
+	var segs []string
+	size := 0
+	for _, seg := range strings.Split(strings.ReplaceAll(s, "\\", "/"), "/") {
+		seg = strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return ' '
+			}
+			return r
+		}, seg)
+		seg = strings.Join(strings.Fields(seg), " ")
+		if seg == "" || seg == "." || seg == ".." {
+			continue
+		}
+		if utf8.RuneCountInString(seg) > inboxFolderMaxSeg {
+			seg = strings.TrimSpace(string([]rune(seg)[:inboxFolderMaxSeg]))
+		}
+		if len(segs) == inboxFolderMaxDepth || size+len(seg)+len(segs) > inboxFolderMaxBytes {
+			break
+		}
+		segs = append(segs, seg)
+		size += len(seg)
+	}
+	return strings.Join(segs, "/")
+}
+
+type InboxSourceOptions struct {
+	SourceOptions []InboxSourceChoice `json:"source_options"`
+}
+
+func CompareInboxSourceOptions(a, b InboxSourceChoice) int {
+	if order := strings.Compare(a.Source, b.Source); order != 0 {
+		return order
+	}
+	return strings.Compare(a.SourceLabel, b.SourceLabel)
 }

@@ -7,8 +7,35 @@ import { api } from "./api";
 import { isEnabled, isSignedIn, listConnectors, otherConnectors, signsInHere, storesData, type HubConnector } from "./connectors";
 import { loadMailAccounts, useMailboxEnabled } from "./mail";
 import { integrationHref } from "./settings-href";
-import { otherManager } from "./manager-choice";
-import { larkOn, useStore } from "./store";
+import { itemHeaders, otherManager } from "./manager-choice";
+import { larkOn, onHubEvent, useStore } from "./store";
+import { INBOX_SOURCE_LABELS_FEATURE } from "./routines";
+import type { InboxSourceChoice } from "./inbox-sources-wire";
+
+const noSourceOptions: InboxSourceChoice[] = [];
+
+export function useInboxSourceOptions(manager?: string): InboxSourceChoice[] {
+  const offered = useStore((s) => s.features.includes(INBOX_SOURCE_LABELS_FEATURE));
+  const [answer, setAnswer] = useState<{ manager?: string; options: InboxSourceChoice[] }>();
+  useEffect(() => {
+    if (!offered) return;
+    let live = true;
+    let request = 0;
+    const load = async () => {
+      const seq = ++request;
+      try {
+        const result = await api<{ source_options?: InboxSourceChoice[] }>("/inbox/sources", { headers: itemHeaders(manager) });
+        if (live && seq === request) setAnswer({ manager, options: result.source_options ?? noSourceOptions });
+      } catch {
+        // Older or offline managers still have the source choices from their listed items.
+      }
+    };
+    void load();
+    const off = onHubEvent("assistant_schedule", () => void load());
+    return () => { live = false; off(); };
+  }, [offered, manager]);
+  return offered && answer?.manager === manager ? answer?.options ?? noSourceOptions : noSourceOptions;
+}
 
 /** A source to connect from the empty inbox, and the settings page that does it. */
 export interface SourceOffer {

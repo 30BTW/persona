@@ -732,6 +732,18 @@ func (s *inboxMemStore) StoredInboxSources(ctx context.Context) ([]string, error
 	return out, err
 }
 
+func (s *inboxMemStore) StoredInboxSourceLabels(ctx context.Context) ([]db.InboxSourceLabel, error) {
+	var labels []db.InboxSourceLabel
+	err := s.InboxItems(ctx, time.Time{}, func(raw []byte) error {
+		var it InboxItem
+		if json.Unmarshal(raw, &it) == nil && it.SourceLabel != "" {
+			labels = append(labels, db.InboxSourceLabel{Source: it.Source, Label: it.SourceLabel})
+		}
+		return nil
+	})
+	return labels, err
+}
+
 func (s *inboxMemStore) DeleteInboxSource(_ context.Context, source string, ids []string) ([]string, error) {
 	s.imu.Lock()
 	defer s.imu.Unlock()

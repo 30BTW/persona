@@ -77,6 +77,10 @@ func (m *releaseMemStore) StoredInboxSources(context.Context) ([]string, error) 
 	return out, nil
 }
 
+func (m *releaseMemStore) StoredInboxSourceLabels(context.Context) ([]db.InboxSourceLabel, error) {
+	return nil, nil
+}
+
 func (m *releaseMemStore) DoneInboxItems(context.Context, db.InboxDoneQuery) ([]db.InboxRow, error) {
 	return nil, nil
 }

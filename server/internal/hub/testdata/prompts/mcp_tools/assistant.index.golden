@@ -120,6 +120,8 @@ task_gates
 task_links
 task_decisions
 task_external_run
+review_shares_list
+review_comments_get
 subscription_list
 subscription_get
 subscription_sources

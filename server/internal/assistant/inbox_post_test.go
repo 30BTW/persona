@@ -263,7 +263,8 @@ func TestInboxPostEveryAfterARun(t *testing.T) {
 	}
 	run("run-1", "今天三个会，设计评审改到 15:00", "")
 	got := rows()
-	if len(got) != 1 || got[0].Title != "早报" || got[0].Tier != TierFYI || !strings.Contains(got[0].Context, "15:00") || got[0].Connector.Thread != "server/run-1" {
+	if len(got) != 1 || got[0].Title != "早报" || got[0].Tier != TierFYI || !strings.Contains(got[0].Context, "15:00") ||
+		got[0].Connector.Thread != "server/run-1" || got[0].SourceLabel != "定时任务" {
 		t.Fatalf("rows: %+v", got)
 	}
 }

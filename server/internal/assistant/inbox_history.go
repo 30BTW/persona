@@ -143,7 +143,11 @@ func (b *inboxBook) doneDays(loc *time.Location, connectors bool) []db.InboxDay 
 
 // inboxHistoryQuery reads a history request's page.
 func inboxHistoryQuery(v url.Values) (db.InboxDoneQuery, error) {
-	q := db.InboxDoneQuery{Limit: inboxHistoryLimit, Connectors: v.Get("sources") == "all"}
+	filter, err := inboxSourceFilter(v)
+	q := db.InboxDoneQuery{Limit: inboxHistoryLimit, Connectors: v.Get("sources") == "all" || filter != (db.InboxSourceFilter{}), InboxSourceFilter: filter}
+	if err != nil {
+		return q, err
+	}
 	if raw := v.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > inboxHistoryMax {
@@ -207,7 +211,7 @@ func (s *Service) inboxHistory(ctx context.Context, q db.InboxDoneQuery) (inboxH
 func (b *inboxBook) doneItems(q db.InboxDoneQuery) []*InboxItem {
 	var out []*InboxItem
 	for _, it := range b.items {
-		if it.DoneAt == nil || !q.Connectors && it.Connector != nil {
+		if it.DoneAt == nil || !q.Connectors && it.Connector != nil || !q.Matches(it.Source, it.SourceLabel) {
 			continue
 		}
 		if !q.Before.IsZero() && !doneBefore(*it.DoneAt, it.ID, q.Before, q.BeforeID) {

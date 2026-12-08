@@ -153,6 +153,8 @@ export interface InboxExternalEntity {
 /** `can_reply` / `can_draft` (InboxItemOffers): what its manager offers now (#19151); absent from an older hub, whose
  *  items keep the clients' own rules (lib/inbox-handoff.ts). */
 export interface InboxItem extends InboxItemOffers {
+  source_label?: string;
+  source_label_name?: string;
   id: string;
   /** The manager whose inbox it is, in the hub's merged list (docs/protocol/protocol.md "Per-manager routing"); none: the default.
    *  Two managers may list the same id (one account in both): an item is its id and its manager (itemKey). */
@@ -462,8 +464,12 @@ function hasText(fields: (string | undefined)[], query: string): boolean {
 }
 
 export function matches(it: InboxItem, f: InboxFilter): boolean {
-  if (f.source === "feishu" && !isLarkSource(it)) return false;
-  if (f.source && f.source !== "feishu" && it.account !== f.source && it.mail?.account_id !== f.source) return false;
+  const label = inboxSourceLabelFilter(f.source);
+  if (label) {
+    if (it.source_label !== label) return false;
+  } else if (f.source === "feishu") {
+    if (!isLarkSource(it)) return false;
+  } else if (f.source && it.source !== f.source && it.account !== f.source && it.mail?.account_id !== f.source) return false;
   if (f.kind === "agent") return false; // only the waiting agents
   if (f.folder && !inFolderFilter(it, f.folder)) return false;
   if (f.kind) {
@@ -471,6 +477,10 @@ export function matches(it: InboxItem, f: InboxFilter): boolean {
     if (!ok) return false;
   }
   return hasText([it.title, it.sender, it.preview, it.summary, it.where], f.query);
+}
+
+export function inboxSourceLabelFilter(source: string): string {
+  return source.startsWith("label:") ? source.slice("label:".length) : "";
 }
 
 const byUpdated = (a: InboxItem, b: InboxItem) => byTime(b.updated_at, a.updated_at) || a.id.localeCompare(b.id);

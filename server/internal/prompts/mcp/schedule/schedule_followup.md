@@ -1,8 +1,8 @@
-Wake later with `prompt`; `new_conversation: true` uses its own chat. Wakes reset message hops (<=1/10m). `at`: RFC3339 or 30m/2h/1d. Repeats: `every` (5m-7d, once, never chain) or 5-field `cron` in the user's zone (>=5m; aliases; 0/7=Sun, day OR; check next runs). `until` is never a bare clock time.
+Wake later with `prompt` (`new_conversation: true` opens own chat). Wakes reset hops <=1/10m. `at`: RFC3339 or 30m/2h/1d. Repeat: `every` (5m-7d, once, never chain) or 5-field `cron` in user's zone (>=5m; aliases; 0/7=Sun, day OR; check next runs). `until`: never bare clock time.
 
-Inherits Main launcher/model/effort unless overridden (overrides need their own chat); permission mode stays the user's. `fresh_each_run: true` starts a new chat per run with state note.
+Inherits Main launcher/model/effort (overrides need own chat); keeps permission mode. `fresh_each_run: true` uses new chat per run with state note.
 
-Recurring supervised-to-do work takes `todo_id` (don't guess; omit keeps, "" clears; one-shots refuse). From run 2 progress = new Agent answers/tool calls (not waits/repeats), criterion changes or reports; long stalls ask Change approach / Keep waiting even with `push: asked`; `stall_policy: keep_waiting` holds the ask only while `waiting_kind=external` (quota queue, stock, remote build), max 72h. Recurring paths (`every`, `cron`, promoting a one-off, editing a repeating task) run directly only on an explicit owner request this turn (`user_requested: true`, server-verified); other calls (inferred/unattended/cross-turn) show a phone confirmation card (75s, pending); one-offs need no card.{{template "shared/mcp_language" .}}
+Recurring supervised work takes `todo_id` (omit keeps, "" clears; one-shots refuse). From run 2 progress = new answers/tool calls (not waits/repeats), criterion changes or reports; long stalls ask Change approach / Keep waiting even with `push: asked`; `stall_policy: keep_waiting` holds only while `waiting_kind=external` (quota/stock/remote build, <=72h). Recurring paths (`every`/`cron`/promoting one-off/recurring edit) run directly only on explicit owner request this turn (`user_requested: true`, server-verified); otherwise phone card (75s, pending); one-offs need no card.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -57,21 +57,30 @@ Recurring supervised-to-do work takes `todo_id` (don't guess; omit keeps, "" cle
     "push": {
       "type": "string",
       "enum": ["every", "asked"],
-      "description": "asked = watches only (recurring default); every = push each run (one-shot default; pass for briefings). Omit keeps"
+      "description": "asked = watches only (recurring default); every = push each run (one-shot default); omit keeps"
     },
     "inbox": {
       "type": "string",
       "enum": ["off", "worthy", "every"],
       "description": "off (default)/worthy/every"
     },
+    "inbox_source": {
+      "type": "string",
+      "maxLength": 24,
+      "description": "label (\"\"=Scheduled Tasks; omit=keep)"
+    },
+    "inbox_folder": {
+      "type": "string",
+      "description": "folder, e.g. Work/Briefs (\"\"=default; omit=keep)"
+    },
     "delivery": {
       "type": "object",
-      "description": "Feishu thread anchor for the result (ids from context); omit for DM.",
+      "description": "Feishu thread anchor for result (ids from context); omit=DM",
       "required": ["channel", "chat_id", "thread_id"],
       "properties": {
         "channel": { "type": "string", "enum": ["feishu"] },
         "chat_id": { "type": "string", "description": "oc_ chat id" },
-        "thread_id": { "type": "string", "description": "omt_ thread or root om_ message" }
+        "thread_id": { "type": "string", "description": "omt_ thread or om_ root" }
       }
     },
     "until": {
@@ -81,11 +90,11 @@ Recurring supervised-to-do work takes `todo_id` (don't guess; omit keeps, "" cle
     "tier": { "type": "string", "description": "profile tier; replaces launcher/model/effort" },
     "launcher": {
       "type": "string",
-      "description": "own launcher; empty=Main, omit keeps"
+      "description": "own launcher; \"\"=Main, omit=keep"
     },
     "model": {
       "type": "string",
-      "description": "model id; empty=default, omit keeps"
+      "description": "model id; \"\"=default, omit=keep"
     },
     "effort": {
       "type": "string",

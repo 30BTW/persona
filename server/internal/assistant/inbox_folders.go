@@ -9,8 +9,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -69,29 +67,7 @@ var errBadFolder = i18n.ErrEnglish("inbox-errors.bad_folder")
 // empty / "." / ".." segments dropped, each segment clipped, at most folderMaxDepth levels and folderMaxBytes in all.
 // "" is no folder. Case is kept: the user's names stay as typed.
 func normalizeFolder(s string) string {
-	var segs []string
-	size := 0
-	for _, seg := range strings.Split(strings.ReplaceAll(s, "\\", "/"), "/") {
-		seg = strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return ' '
-			}
-			return r
-		}, seg)
-		seg = strings.Join(strings.Fields(seg), " ")
-		if seg == "" || seg == "." || seg == ".." {
-			continue
-		}
-		if utf8.RuneCountInString(seg) > folderMaxSegment {
-			seg = strings.TrimSpace(string([]rune(seg)[:folderMaxSegment]))
-		}
-		if len(segs) == folderMaxDepth || size+len(seg)+len(segs) > folderMaxBytes {
-			break
-		}
-		segs = append(segs, seg)
-		size += len(seg)
-	}
-	return strings.Join(segs, "/")
+	return assistantwire.NormalizeInboxFolder(s)
 }
 
 // loadInboxFolders reads the folder settings; false when the database could not be read.

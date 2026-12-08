@@ -131,10 +131,12 @@ def conversation_trays():
 
 
 def inbox_sources():
-    """(definition, sample) of every stored-source fact whose visibility rule inbox-sources pins (#17399)."""
+    """Stored-source facts and source filter options."""
     for where, c in domain_cases("inbox-sources"):
         if stored := c["input"].get("stored_sources"):
             yield "InboxStoredSources", f"{where}.input.stored_sources", stored
+        for option in c["input"].get("source_options", []):
+            yield "InboxSourceChoice", f"{where}.input.source_options", option
 
 
 def inbox_offers():

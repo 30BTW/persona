@@ -575,6 +575,10 @@ func (s *failingReconcileStore) InboxItems(_ context.Context, _ time.Time, each 
 func (s *failingReconcileStore) StoredInboxSources(context.Context) ([]string, error) {
 	return nil, nil
 }
+
+func (s *failingReconcileStore) StoredInboxSourceLabels(context.Context) ([]db.InboxSourceLabel, error) {
+	return nil, nil
+}
 func (s *failingReconcileStore) DoneInboxItems(context.Context, db.InboxDoneQuery) ([]db.InboxRow, error) {
 	return nil, nil
 }

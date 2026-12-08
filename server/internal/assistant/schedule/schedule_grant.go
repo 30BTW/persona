@@ -356,6 +356,15 @@ func (c *Component) LiveRound(machine, session string, now time.Time) (schedRoun
 // (liveRound) and what the conversation says (its latest turn began with that task's own scheduled prompt, sent after
 // the round began, and no other message came into it). "" for every other turn.
 func (c *Component) ScheduledRoundOf(ctx context.Context, machine, session string) (task Task, ok bool) {
+	return c.scheduledRoundFor(ctx, machine, session, true)
+}
+
+// ScheduledInboxTask resolves the scheduled task owning the active turn's prompt for inbox destination defaults.
+func (c *Component) ScheduledInboxTask(ctx context.Context, machine, session string) (task Task, ok bool) {
+	return c.scheduledRoundFor(ctx, machine, session, false)
+}
+
+func (c *Component) scheduledRoundFor(ctx context.Context, machine, session string, verifyBasis bool) (task Task, ok bool) {
 	r, ok := c.LiveRound(machine, session, time.Now())
 	if !ok {
 		return Task{}, false
@@ -364,11 +373,13 @@ func (c *Component) ScheduledRoundOf(ctx context.Context, machine, session strin
 	if !ok {
 		return Task{}, false
 	}
-	basis, err := c.TaskGrantBasis(ctx, t)
-	if err != nil || basis != r.basis {
-		return Task{}, false
+	if verifyBasis {
+		basis, err := c.TaskGrantBasis(ctx, t)
+		if err != nil || basis != r.basis {
+			return Task{}, false
+		}
+		t.RunGrantBasis = r.basis
 	}
-	t.RunGrantBasis = r.basis
 	items, read := c.host.LastTurnItems(ctx, machine, session)
 	if !read {
 		return Task{}, false

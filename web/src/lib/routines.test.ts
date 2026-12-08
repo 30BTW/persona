@@ -226,6 +226,15 @@ describe("the editor", () => {
     expect(taskBody({ ...saved, inbox: "" }, { ...saved, inbox: "worthy" })).toMatchObject({ inbox: "" });
   });
 
+  it("saves custom Inbox routing and explicitly clears a saved destination", () => {
+    const baseline = task({ inbox: "every" });
+    const edited = { ...baseline, inbox_source: "  Reports ", inbox_folder: "  Work/Briefings " };
+    expect(sameTask(edited, baseline)).toBe(false);
+    expect(taskBody(edited, baseline)).toMatchObject({ inbox_source: "Reports", inbox_folder: "Work/Briefings" });
+    expect(taskBody(baseline, edited)).toMatchObject({ inbox_source: "", inbox_folder: "" });
+    expect(taskBody(edited, edited)).not.toHaveProperty("inbox_source");
+  });
+
   it("edits a cron task: says its rule, checks, compares and saves its expression", () => {
     const cron = task({ repeat: "cron", cron: "*/30 9-18 * * 1-5", cron_text: "每隔 30 分钟, 在 09:00 和 18:59 之间, 星期一至星期五", at: "0001-01-01T00:00:00Z" });
     expect(ruleText(cron)).toBe("*/30 9-18 * * 1-5 · 每隔 30 分钟, 在 09:00 和 18:59 之间, 星期一至星期五");

@@ -1,0 +1,26 @@
+{
+  "name": "review_comments_get",
+  "description": "Read external reviewer comments, quote anchors, and activity events for a snapshot review share by id (read-only, wrapped as untrusted external data).",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "id"
+    ],
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Review snapshot share id."
+      },
+      "section_key": {
+        "type": "string",
+        "description": "Optional heading section_key filter."
+      },
+      "include_comments": {
+        "type": "boolean",
+        "description": "Include comment bodies and quotes (default true)."
+      }
+    }
+  }
+}

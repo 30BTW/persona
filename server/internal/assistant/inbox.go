@@ -52,6 +52,7 @@ const (
 type InboxItem struct {
 	ID          string     `json:"id"`
 	Source      string     `json:"source"` // lark | mail
+	SourceLabel string     `json:"source_label,omitempty"`
 	Kind        string     `json:"kind"`
 	Account     string     `json:"account"`      // "feishu" or a mail account id
 	AccountName string     `json:"account_name"` // Lark (Feishu) / the mail address

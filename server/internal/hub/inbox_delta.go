@@ -71,7 +71,8 @@ type inboxSinceHead struct {
 
 // sinceAsked says whether r is a merged inbox request with `since`: no manager named, not an extension's, no body.
 func sinceAsked(r *http.Request) bool {
-	if r.Method != http.MethodGet || r.ContentLength != 0 || !r.URL.Query().Has("since") {
+	q := r.URL.Query()
+	if r.Method != http.MethodGet || r.ContentLength != 0 || !q.Has("since") || q.Get("source") != "" || q.Get("source_label") != "" {
 		return false
 	}
 	named, err := impliedManager(r)

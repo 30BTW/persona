@@ -24,6 +24,7 @@ import (
 // list); each item gets "manager". The rest of the answer is the default manager's.
 var mergedLists = map[string]string{
 	"GET /api/v1/inbox":                   "items",
+	"GET /api/v1/inbox/sources":           "source_options",
 	"GET /api/v1/todos":                   "todos",
 	"GET /api/v1/extensions":              "extensions",
 	"GET /api/v1/extensions/-/web-shells": "web_shells",
@@ -243,6 +244,10 @@ func (h *Hub) mergeList(w http.ResponseWriter, r *http.Request, key string, ask 
 	}
 	if key == "web_shells" {
 		writeMergedWebShells(w, answers)
+		return
+	}
+	if key == "source_options" {
+		writeInboxSourceOptions(w, answers)
 		return
 	}
 	writeMerged(w, key, answers)

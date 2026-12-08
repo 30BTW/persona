@@ -18,6 +18,7 @@ export type InboxMode = "" | "worthy" | "every";
 
 /** The hub feature that says it takes Task.inbox; without it the editor leaves the setting out. */
 export const TASK_INBOX_FEATURE = "task_inbox";
+export const INBOX_SOURCE_LABELS_FEATURE = "inbox_source_labels";
 
 /** The hub feature that says it takes Task.push; without it the editor leaves the setting out. */
 export const TASK_PUSH_FEATURE = "task_push";
@@ -95,6 +96,8 @@ export interface Task {
   push?: Push;
   /** "When done, put it in the Inbox" (hubs with the task_inbox feature); independent of push (docs/assistant/assistant.md "Put it in the Inbox when done"). */
   inbox?: InboxMode;
+  inbox_source?: string;
+  inbox_folder?: string;
   /** Optional end time (RFC 3339). After it, a daily or interval task turns itself off. Ignored for once; omitted when unset. */
   until?: string;
   created_by?: string;
@@ -468,6 +471,8 @@ export function sameTask(a: Task, b: Task): boolean {
   if ((a.permission_mode ?? "") !== (b.permission_mode ?? "")) return false;
   if ((a.push ?? "") !== (b.push ?? "")) return false;
   if ((a.inbox ?? "") !== (b.inbox ?? "")) return false;
+  if ((a.inbox_source ?? "").trim() !== (b.inbox_source ?? "").trim() ||
+      (a.inbox_folder ?? "").trim() !== (b.inbox_folder ?? "").trim()) return false;
   if (a.repeat !== "once" && (
     !sameInstant(a.until, b.until) ||
     Boolean(a.fresh_each_run) !== Boolean(b.fresh_each_run) ||
@@ -545,6 +550,10 @@ export function taskBody(d: Task, saved?: Task | null): Record<string, unknown> 
   if (until !== undefined) body.until = until;
   // Only when changed: an older hub never receives the optional setting.
   if ((d.inbox ?? "") !== (saved?.inbox ?? "")) body.inbox = d.inbox ?? "";
+  for (const key of ["inbox_source", "inbox_folder"] as const) {
+    const value = (d[key] ?? "").trim();
+    if (value !== (saved?.[key] ?? "").trim()) body[key] = value;
+  }
   if (d.repeat !== "once") {
     if ((d.state_note?.text ?? "") !== (saved?.state_note?.text ?? "")) {
       body.state_text = d.state_note?.text ?? "";

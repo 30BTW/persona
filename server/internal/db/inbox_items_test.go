@@ -356,8 +356,8 @@ func TestDoneInboxItemsIndexed(t *testing.T) {
 		args  []any
 		index string
 	}{
-		doneInboxItemsSQL:       {[]any{false, 50}, "inbox_items_open"},
-		doneInboxItemsBeforeSQL: {[]any{false, 50, time.Now(), "x"}, "inbox_items_open"},
+		doneInboxItemsSQL:       {[]any{false, 50, "", ""}, "inbox_items_open"},
+		doneInboxItemsBeforeSQL: {[]any{false, 50, time.Now(), "x", "", ""}, "inbox_items_open"},
 		deleteInboxSourceSQL:    {[]any{[]string{"x"}, "github"}, "inbox_items_source"},
 	} {
 		rows, err := tx.Query(ctx, `EXPLAIN `+sql, c.args...)
@@ -376,8 +376,9 @@ func TestDoneInboxItemsIndexed(t *testing.T) {
 	}
 	rows, err := tx.Query(ctx, `SELECT DISTINCT coalesce(a.attname, 'an expression') FROM pg_index i
 		CROSS JOIN unnest(i.indkey::int2[]) k LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k
-		WHERE i.indrelid = 'inbox_items'::regclass
+		WHERE i.indrelid = 'inbox_items'::regclass AND i.indexrelid <> 'inbox_items_source_label'::regclass
 		UNION SELECT 'a predicate' FROM pg_index WHERE indrelid = 'inbox_items'::regclass AND indpred IS NOT NULL
+		AND indexrelid <> 'inbox_items_source_label'::regclass
 		ORDER BY 1`)
 	if err != nil {
 		t.Fatal(err)
@@ -385,6 +386,35 @@ func TestDoneInboxItemsIndexed(t *testing.T) {
 	cols, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if got := strings.Join(cols, ","); err != nil || got != "done_at,id,source" {
 		t.Fatalf("inbox_items indexes read %s (%v), want only done_at, id and source", got, err)
+	}
+}
+
+func TestInboxSourceLabelFiltersHistoryBeforeLimit(t *testing.T) {
+	d, ctx := open(t), context.Background()
+	now := time.Now()
+	for i, data := range []string{
+		`{"source":"assistant"}`,
+		`{"source":"github","source_label":"Reports"}`,
+		`{"source":"assistant","source_label":"Reports"}`,
+		`{"source":"assistant","source_label":"Reports"}`,
+	} {
+		at := now.Add(-time.Duration(i) * time.Minute)
+		if err := d.PutInboxItem(ctx, strconv.Itoa(i), []byte(data), at, &at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := InboxDoneQuery{Connectors: true, Limit: 1, InboxSourceFilter: InboxSourceFilter{Source: "assistant", SourceLabel: "Reports"}}
+	for _, id := range []string{"2", "3"} {
+		rows, err := d.DoneInboxItems(ctx, q)
+		if err != nil || len(rows) != 1 || rows[0].ID != id {
+			t.Fatalf("matching page %q: %+v, %v", id, rows, err)
+		}
+		q.Before, q.BeforeID = *rows[0].DoneAt, rows[0].ID
+	}
+	labels, err := d.StoredInboxSourceLabels(ctx)
+	if err != nil || len(labels) != 2 || !slices.Contains(labels, InboxSourceLabel{Source: "assistant", Label: "Reports"}) ||
+		!slices.Contains(labels, InboxSourceLabel{Source: "github", Label: "Reports"}) {
+		t.Fatalf("retained labels: %+v, %v", labels, err)
 	}
 }
 

@@ -581,6 +581,9 @@ func (m *memWorkbenchStore) InboxItems(_ context.Context, _ time.Time, each func
 	return nil
 }
 func (m *memWorkbenchStore) StoredInboxSources(context.Context) ([]string, error) { return nil, nil }
+func (m *memWorkbenchStore) StoredInboxSourceLabels(context.Context) ([]db.InboxSourceLabel, error) {
+	return nil, nil
+}
 func (m *memWorkbenchStore) DoneInboxItems(context.Context, db.InboxDoneQuery) ([]db.InboxRow, error) {
 	return nil, nil
 }

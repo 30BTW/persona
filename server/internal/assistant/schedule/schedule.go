@@ -111,7 +111,9 @@ type Task struct {
 	// Inbox is what of a run goes into the Inbox (inbox_post.go): "" nothing, "worthy" what the run puts there itself
 	// when it finds something worth a look (inbox_post), "every" a row after every run. Independent of Push. Set where
 	// the request has it; a client that leaves it out keeps it.
-	Inbox string `json:"inbox,omitempty"`
+	Inbox       string `json:"inbox,omitempty"`
+	InboxSource string `json:"inbox_source,omitempty"`
+	InboxFolder string `json:"inbox_folder,omitempty"`
 	// Facts: the run's fixed part is worked out by Persona (briefing.go): what waits for the owner, what happened in the last
 	// 12 hours and what is to be verified, listed in one Lark card and pushed as counts, while the model writes only a
 	// sentence or two on top. On for the default morning and evening routines (a hub set up before gets it with their
@@ -1020,6 +1022,7 @@ func SameText(a, b string) bool {
 
 func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID string, args json.RawMessage) (string, error) {
 	var a struct {
+		taskInboxDestination
 		TodoID          *string         `json:"todo_id"`
 		StallPolicy     *string         `json:"stall_policy"` // nil keeps; "" or "ask" clears (schedule_todo.go)
 		FreshEachRun    *bool           `json:"fresh_each_run"`
@@ -1043,6 +1046,9 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 		WakeOn   json.RawMessage `json:"wake_on"` // a one-off's: also run on a reply in a chat (schedule_wake_on.go)
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
+		return "", err
+	}
+	if err := a.taskInboxDestination.validate(); err != nil {
 		return "", err
 	}
 	tier, err := scheduleToolTier(a.Tier, a.Launcher, a.Model, a.Effort)
@@ -1132,7 +1138,7 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 	needsOwn := hasTaskModel(a.Launcher, a.Model, a.Effort) || nonEmpty(tier)
 	// A one-off ignores until, even a bad one. An interval task takes it; scheduleOwn applies it when this run is
 	// rescheduling its own task (including a one-off this call turns into an interval).
-	if out, ok, err := c.scheduleOwn(ctx, machine, sessionID, a.Title, a.Prompt, prompt, a.At, at, every, rule, a.UserRequested, push, inbox, a.FreshEachRun, a.Until, a.Launcher, a.Model, a.Effort, tier, link, delivery, hasDelivery, wakeOn); ok || err != nil {
+	if out, ok, err := c.scheduleOwn(ctx, machine, sessionID, a.Title, a.Prompt, prompt, a.At, at, every, rule, a.UserRequested, push, inbox, a.taskInboxDestination, a.FreshEachRun, a.Until, a.Launcher, a.Model, a.Effort, tier, link, delivery, hasDelivery, wakeOn); ok || err != nil {
 		return out, err
 	}
 	space, _ := c.host.SelfSpace(ctx, sessionID) // not listed: the assistant's own, as before the health space
@@ -1174,6 +1180,7 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 	if inbox != nil {
 		t.Inbox = *inbox
 	}
+	a.taskInboxDestination.apply(&t)
 	isolateScheduledConversation(&t, c.mayBeMainNow(ctx))
 	if t.SessionID != "" && c.quietConversation(ctx, t.SessionID) {
 		t.SessionID = "" // asked from a quiet task's conversation: it runs in its own, where its runs are pushed (#2396)
@@ -1281,7 +1288,7 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 // told so, nothing is scheduled (#4792), unless this conversation deleted it itself (#9090). A one-off given a cron rule (`cron`, zero spec for none) runs on it from now on (subject to owner consent). ok is false when this conversation's latest run isn't one of the task's
 // (rawPrompt is what was asked, before stripScheduleHeader), or the title and prompt are another task's. A one-off
 // given wakeOn waits for a reply again and stays a one-off; one asked without it no longer waits (schedule_wake_on.go).
-func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title, rawPrompt, prompt, atArg string, at time.Time, every int, cron cronrule.Rule, userRequested bool, push, inbox *string, freshEachRun *bool, untilRaw json.RawMessage, launcher, model, effort, tier *string, link todoLink, delivery *TaskDelivery, hasDelivery bool, wakeOn *TaskWakeOn) (string, bool, error) {
+func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title, rawPrompt, prompt, atArg string, at time.Time, every int, cron cronrule.Rule, userRequested bool, push, inbox *string, destination taskInboxDestination, freshEachRun *bool, untilRaw json.RawMessage, launcher, model, effort, tier *string, link todoLink, delivery *TaskDelivery, hasDelivery bool, wakeOn *TaskWakeOn) (string, bool, error) {
 	if sessionID == "" {
 		return "", false, nil
 	}
@@ -1354,6 +1361,7 @@ func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title, 
 		if inbox != nil { // left out: it keeps its setting
 			t.Inbox = *inbox
 		}
+		destination.apply(&t)
 		if hasDelivery { // left out: it keeps its delivery anchor
 			t.Delivery = delivery
 		}
@@ -1736,6 +1744,7 @@ type RoutinePages interface {
 // ToolScheduleRoutine adds a daily task from a conversation ("give me a morning briefing at 9 every day"), or changes one by id.
 func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
 	var a struct {
+		taskInboxDestination
 		TodoID       *string         `json:"todo_id"`
 		PageID       *string         `json:"page_id"`
 		FreshEachRun *bool           `json:"fresh_each_run"`
@@ -1761,6 +1770,9 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		UserRequested bool            `json:"user_requested"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
+		return "", err
+	}
+	if err := a.taskInboxDestination.validate(); err != nil {
 		return "", err
 	}
 	tier, err := scheduleToolTier(a.Tier, a.Launcher, a.Model, a.Effort)
@@ -1838,7 +1850,8 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 	}
 	needsOwn := hasTaskModel(a.Launcher, a.Model, a.Effort) || nonEmpty(tier)
 	changesRun := needsOwn || a.Tier != nil || a.Time != "" || a.Weekdays != nil || a.Cron != "" || a.Until != nil ||
-		a.FreshEachRun != nil || a.Push != nil || a.Inbox != nil || a.Report != nil || a.RunIf != nil || a.TodoID != nil || a.PageID != nil || hasDelivery
+		a.FreshEachRun != nil || a.Push != nil || a.Inbox != nil || a.taskInboxDestination.present() ||
+		a.Report != nil || a.RunIf != nil || a.TodoID != nil || a.PageID != nil || hasDelivery
 	title := strings.TrimSpace(a.Title)
 	requiresOwner := func(t Task) bool {
 		enables := a.Enabled != nil && *a.Enabled && !t.Enabled
@@ -1890,7 +1903,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 	}
 	isPurePause := a.ID != "" && a.Enabled != nil && !*a.Enabled &&
 		a.Title == "" && a.Prompt == "" && a.Time == "" && a.Weekdays == nil && a.Cron == "" &&
-		a.Report == nil && a.Push == nil && a.Inbox == nil && len(a.Until) == 0 && len(a.RunIf) == 0 &&
+		a.Report == nil && a.Push == nil && a.Inbox == nil && !a.taskInboxDestination.present() && len(a.Until) == 0 && len(a.RunIf) == 0 &&
 		a.FreshEachRun == nil && a.Launcher == nil && a.Model == nil && a.Effort == nil &&
 		a.Tier == nil && a.TodoID == nil && a.PageID == nil && !hasDelivery
 
@@ -1928,6 +1941,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		if inbox != nil {
 			t.Inbox = *inbox
 		}
+		a.taskInboxDestination.apply(&t)
 		if len(a.RunIf) != 0 {
 			t.RunIf = runIf
 		}
@@ -2361,6 +2375,9 @@ func CheckTask(t *Task, now time.Time) error {
 		return err
 	}
 	if err := checkInbox(t.Inbox); err != nil {
+		return err
+	}
+	if err := (taskInboxDestination{InboxSource: &t.InboxSource, InboxFolder: &t.InboxFolder}).validate(); err != nil {
 		return err
 	}
 	if t.PageID != "" && (t.Push != PushAsked || t.Inbox != InboxOff || t.Report || t.Facts || t.TodoID != "" || t.SessionID != "") {
@@ -4338,6 +4355,7 @@ func (c *Component) ScheduleRoutes() {
 			push = defaultNewTaskPush(t.Repeat)
 		}
 		t.SessionID, t.Push, t.Inbox, t.RunIf, t.Delivery = "", push, inbox, runIf, delivery
+		t.InboxSource, t.InboxFolder = in.InboxSource, in.InboxFolder
 		if err := editTaskState(&t, in, raw, now); err != nil {
 			writeTaskStateError(w, err)
 			return
@@ -4466,6 +4484,12 @@ func (c *Component) ScheduleRoutes() {
 			return
 		} else if has { // and its inbox setting
 			t.Inbox = mode
+		}
+		if _, ok := raw["inbox_source"]; ok {
+			t.InboxSource = in.InboxSource
+		}
+		if _, ok := raw["inbox_folder"]; ok {
+			t.InboxFolder = in.InboxFolder
 		}
 		if hasDelivery { // and its thread delivery anchor
 			t.Delivery = delivery

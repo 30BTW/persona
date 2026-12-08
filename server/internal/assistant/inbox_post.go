@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -50,10 +51,22 @@ func (s *Service) inboxPostOn(ctx context.Context) bool {
 
 // inboxPostArgs are inbox_post's arguments.
 type inboxPostArgs struct {
-	Title   string `json:"title"`
-	Summary string `json:"summary"`
-	Tier    string `json:"tier"`
-	Reason  string `json:"reason"`
+	Title       string `json:"title"`
+	Summary     string `json:"summary"`
+	Tier        string `json:"tier"`
+	Reason      string `json:"reason"`
+	SourceLabel string `json:"source_label"`
+	folder      string
+}
+
+func (a *inboxPostArgs) applyTaskDestination(task schedule.Task) {
+	if a.SourceLabel == "" {
+		a.SourceLabel = task.InboxSource
+		if a.SourceLabel == "" {
+			a.SourceLabel = i18n.InboxScheduledSourceLabel
+		}
+	}
+	a.folder = task.InboxFolder
 }
 
 // toolInboxPost puts the conversation the call comes from into the user's Inbox (prompts/mcp/inbox/inbox_post.md).
@@ -80,6 +93,13 @@ func (s *Service) toolInboxPost(ctx context.Context, machine, self string, args 
 	}
 	if !s.inboxPostOn(ctx) {
 		return "The user turned off \"Put assistant results in the Inbox\" (Inbox Sources), so nothing was added. If it matters, say so in this conversation.", nil
+	}
+	a.SourceLabel = strings.TrimSpace(a.SourceLabel)
+	if err := assistantwire.CheckInboxSourceLabel(a.SourceLabel); err != nil {
+		return "", err
+	}
+	if task, ok := s.schedule().ScheduledInboxTask(ctx, machine, self); ok {
+		a.applyTaskDestination(task)
 	}
 	posted, err := s.postToInbox(ctx, machine, self, a, time.Now())
 	if err != nil {
@@ -148,6 +168,12 @@ func (s *Service) postToInbox(ctx context.Context, machine, session string, a in
 	apply := func(row *InboxItem) {
 		prev := seenOf(row)
 		fillConnectorItem(row, thing)
+		if a.SourceLabel != "" {
+			row.SourceLabel = a.SourceLabel
+		}
+		if a.folder != "" {
+			row.Folder, row.FolderBy, row.FolderOf = a.folder, FolderByUser, ""
+		}
 		row.DoneAt, row.DoneBy, row.Read = nil, "", false
 		b.noteReceived(row, prev, said)
 		row.Summary, row.Body, row.TriagedBy, row.Urgent = summary, body, "rules", false
@@ -259,15 +285,31 @@ func (s *Service) inboxPostEvery(ctx context.Context, machine, session string) {
 	if err != nil {
 		return
 	}
-	var task *schedule.Task
+	var task schedule.Task
 	for i := range sc.Tasks {
-		if t := sc.Tasks[i]; t.InboxEvery() && (t.RunSessionID == session || t.SessionID == session) {
-			task = &t
+		t := sc.Tasks[i]
+		if t.InboxEvery() && ((t.RunMachineID == "" || t.RunMachineID == machine) && t.RunSessionID == session ||
+			(t.MachineID == "" || t.MachineID == machine) && t.SessionID == session) {
+			task = t
+			break
+		}
+	}
+	if task.InboxEvery() {
+		// Several one-off tasks can run in one chat. Its most recent run owns the result.
+		for i := len(sc.Runs) - 1; i >= 0; i-- {
+			run := sc.Runs[i]
+			if !scheduleRunEligible(run) || !scheduleRunMatchesSession(run, machine, session) {
+				continue
+			}
+			task = schedule.Task{}
+			if index := sc.IndexLocked(run.RefID); index >= 0 {
+				task = sc.Tasks[index]
+			}
 			break
 		}
 	}
 	sc.Mu.Unlock()
-	if task == nil || !s.inboxPostOn(ctx) {
+	if !task.InboxEvery() || !s.inboxPostOn(ctx) {
 		return
 	}
 	sess, ok := s.session(ctx, machine, session)
@@ -279,8 +321,9 @@ func (s *Service) inboxPostEvery(ctx context.Context, machine, session string) {
 		text = wire.AssistantCardText(answer) // a view block as the words it falls back to, as last_text has it
 	}
 	reason := i18n.T(s.inbox.userLang(), "assistant-inbox_post.every_reason")
-	if _, err := s.postToInbox(ctx, machine, session, inboxPostArgs{Title: task.LabelIn(s.inbox.userLang()),
-		Summary: text, Tier: TierFYI, Reason: reason}, time.Now()); err != nil {
+	a := inboxPostArgs{Title: task.LabelIn(s.inbox.userLang()), Summary: text, Tier: TierFYI, Reason: reason}
+	a.applyTaskDestination(task)
+	if _, err := s.postToInbox(ctx, machine, session, a, time.Now()); err != nil {
 		s.logf("task %s: Inbox row: %v", task.ID, err)
 	}
 }

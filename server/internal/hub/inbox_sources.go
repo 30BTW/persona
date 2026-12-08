@@ -3,9 +3,38 @@ package hub
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
+
+func writeInboxSourceOptions(w http.ResponseWriter, answers []listAnswer) {
+	type key struct{ source, label string }
+	seen := make(map[key]bool)
+	out := assistantwire.InboxSourceOptions{SourceOptions: []assistantwire.InboxSourceChoice{}}
+	answered := false
+	for _, answer := range answers {
+		var options assistantwire.InboxSourceOptions
+		if !answer.ok() || json.Unmarshal(answer.body, &options) != nil || options.SourceOptions == nil {
+			continue
+		}
+		answered = true
+		for _, option := range options.SourceOptions {
+			k := key{option.Source, option.SourceLabel}
+			if !seen[k] {
+				seen[k] = true
+				out.SourceOptions = append(out.SourceOptions, option)
+			}
+		}
+	}
+	if !answered {
+		writeMerged(w, "source_options", answers)
+		return
+	}
+	slices.SortFunc(out.SourceOptions, assistantwire.CompareInboxSourceOptions)
+	writeJSON(w, out)
+}
 
 // inboxStoredSourceMerge combines the managers' Core-computed source-presence facts; it never infers presence from
 // the bounded item list. If any manager is too old, failed, or cannot answer, the merged fact is null (unknown), so a

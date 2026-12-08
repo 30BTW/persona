@@ -22,6 +22,7 @@ type inboxStore interface {
 	InboxItems(ctx context.Context, doneSince time.Time, each func(raw []byte) error) error
 	// StoredInboxSources names every source retained, including completed items older than InboxItems holds.
 	StoredInboxSources(ctx context.Context) ([]string, error)
+	StoredInboxSourceLabels(ctx context.Context) ([]db.InboxSourceLabel, error)
 	DoneInboxItems(ctx context.Context, q db.InboxDoneQuery) ([]db.InboxRow, error)
 	DoneInboxDays(ctx context.Context, zone string, connectors bool) ([]db.InboxDay, error)
 	DoneInboxItemsByID(ctx context.Context, ids []string) ([][]byte, error)

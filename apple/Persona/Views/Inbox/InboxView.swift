@@ -127,11 +127,12 @@ struct InboxPage: View {
     @Binding var path: NavigationPath
     @ObservedObject var accountState: InboxAccountState
     var embedded = false
-    @StoredValue("inbox.source") private var source = "" // "" all, "feishu", or a mail account id
+    @StoredValue("inbox.source") private var source = ""
     @StoredValue("inbox.kind") private var kind = ""     // "" all, agent, dm, mention, group, mail
     @StoredValue("inbox.folder") private var storedFolder = "" // "" all folders, "/" unfiled, or a folder path
     @State private var query = ""
     @State private var itemMemo = InboxProjectionMemo()
+    @State private var sourceOptions: [InboxSourceChoice] = []
     private var accounts: [MailAccount] {
         get { accountState.accounts }
         nonmutating set { accountState.accounts = newValue }
@@ -340,6 +341,7 @@ struct InboxPage: View {
                 }
                 // A plugin enabled or set up since: its sources' items open as it draws them.
                 .task { await InboxItemSlots.shared.reload() }
+                .task(id: "\(model.assistantSwitches)/\(model.hubFeatures.contains("inbox_source_labels"))") { await loadSourceOptions() }
                 // A link to one item (`/inbox/<id>`, #9926, HubPage.inboxItem): it opens once it is listed.
                 .task(id: model.inboxToOpen) { await openLinkedItem() }
                 .task {
@@ -348,7 +350,8 @@ struct InboxPage: View {
                     await foldersStore.load()
                     // A source kept from another time that no chip stands for now (a connector of another assistant's
                     // items): the list would be empty with nothing to turn off.
-                    if !source.isEmpty, source != "feishu", store.listed, !accounts.contains(where: { $0.id == source }),
+                    if !source.isEmpty, source != "feishu", !source.hasPrefix(InboxProjection.Filter.sourceLabelPrefix),
+                       !model.hubFeatures.contains("inbox_source_labels"), store.listed, !accounts.contains(where: { $0.id == source }),
                        !connectorSources.contains(where: { $0.id == source }) { source = "" }
                     #if DEBUG
                     // `-showInboxMutes YES`: the Muted list (screenshots).
@@ -853,6 +856,9 @@ struct InboxPage: View {
             names.append(Self.short(a.email))
         } else if let c = connectorSources.first(where: { $0.id == source }) {
             names.append(c.name)
+        } else if !source.isEmpty {
+            names.append(sourceChoices.first(where: { $0.id == source })?.name
+                         ?? InboxProjection.Filter(source: source).sourceLabel ?? source)
         }
         if let k = Self.kinds.first(where: { $0.0 == kind }) { names.append(k.1) }
         if !activeFolder.isEmpty {
@@ -1109,7 +1115,14 @@ struct InboxPage: View {
                     }
                 } else {
                     Section {
-                        if open { ForEach(done, id: \.key) { row($0) } }
+                        if open {
+                            ForEach(done, id: \.key) { row($0) }
+                            if let nextGroup {
+                                olderRow(loading: store.groupLoading.contains(nextGroup.id)) { store.loadDoneGroup(nextGroup.id, range: nextGroup.range) }
+                            } else if days == nil && store.historyMore && !store.history.isEmpty {
+                                olderRow(loading: store.historyLoading) { store.loadOlderDone() }
+                            }
+                        }
                     } header: {
                         doneHeader(count: count, groups: [], folding: folding, proxy: proxy)
                     }
@@ -1464,6 +1477,44 @@ struct InboxPage: View {
                               mailOffered: MailModule.access.offersMail, stored: store.storedSources)
     }
 
+    private var sourceChoices: [InboxProjection.Source] {
+        var choices: [InboxProjection.Source] = []
+        if sourceVisibility.lark {
+            choices.append(.init(id: "feishu", name: String(localized: "Lark [Inbox Event Views 7e4419]")))
+        }
+        choices += accounts.map { .init(id: $0.id, name: Self.short($0.email)) }
+        choices += connectorSources
+        var seen = Set(choices.map(\.id))
+        for option in sourceOptions {
+            let id: String
+            if let label = option.sourceLabel, !label.isEmpty {
+                id = InboxProjection.Filter.sourceLabelPrefix + label
+            } else {
+                if ["lark", "larkcli", "feishu", "mail"].contains(option.source) { continue }
+                id = option.source
+            }
+            if !id.isEmpty && seen.insert(id).inserted {
+                choices.append(.init(id: id, name: option.name ?? option.sourceLabel ?? option.source))
+            }
+        }
+        choices += itemProjection.labelSources.filter { seen.insert($0.id).inserted }
+        return choices
+    }
+
+    private func sourceMenu(_ choices: [InboxProjection.Source]) -> some View {
+        Menu {
+            Picker("Source", selection: $source) {
+                Text("All").tag("")
+                ForEach(choices) { choice in Text(choice.name).tag(choice.id) }
+            }
+        } label: {
+            Chip(text: choices.first(where: { $0.id == source })?.name ?? String(localized: "Source"),
+                 symbol: Theme.Icon.connectors, look: source.isEmpty ? .neutral : .tint(Theme.accent))
+                .tapTargetHeight()
+        }
+        .accessibilityIdentifier("inbox.sourceFilter")
+    }
+
     private func keepSelectedFilterVisible(_ visibility: InboxSourceVisibility) {
         let selected = visibility.selection(forKind: kind)
         guard selected != kind else { return }
@@ -1478,14 +1529,12 @@ struct InboxPage: View {
         if AppStyle.current.usesBeautifulUI {
             LarkFlowLayout(spacing: Theme.Space.xs, lineSpacing: Theme.Space.sm) {
                 filterChip(String(localized: "All"), on: source.isEmpty && kind.isEmpty) { source = ""; kind = "" }
-                if sourceVisibility.lark {
-                    filterChip(String(localized: "Lark [Inbox Event Views 7e4419]"), on: source == "feishu") { source = source == "feishu" ? "" : "feishu" }
-                }
-                ForEach(accounts) { a in
-                    filterChip(Self.short(a.email), on: source == a.id) { source = source == a.id ? "" : a.id }
-                }
-                ForEach(connectorSources, id: \.id) { c in
-                    filterChip(c.name, on: source == c.id) { source = source == c.id ? "" : c.id }
+                if !sourceOptions.isEmpty || !itemProjection.labelSources.isEmpty {
+                    sourceMenu(sourceChoices)
+                } else {
+                    ForEach(sourceChoices) { choice in
+                        filterChip(choice.name, on: source == choice.id) { source = source == choice.id ? "" : choice.id }
+                    }
                 }
                 ForEach(Self.kinds, id: \.0) { k, title in
                     if sourceVisibility.shows(kind: k) {
@@ -1511,14 +1560,18 @@ struct InboxPage: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Theme.Space.s) {
                 chip(String(localized: "All"), on: source.isEmpty && kind.isEmpty) { source = ""; kind = "" }
-                if sourceVisibility.lark {
-                    chip(String(localized: "Lark [Inbox Event Views 7e4419]"), symbol: Theme.Icon.feishuChats, on: source == "feishu") { source = source == "feishu" ? "" : "feishu" }
-                }
-                ForEach(accounts) { a in
-                    chip(Self.short(a.email), symbol: Theme.Icon.mail, on: source == a.id) { source = source == a.id ? "" : a.id }
-                }
-                ForEach(connectorSources, id: \.id) { c in
-                    chip(c.name, symbol: Theme.Icon.connectors, on: source == c.id) { source = source == c.id ? "" : c.id }
+                if !sourceOptions.isEmpty || !itemProjection.labelSources.isEmpty {
+                    sourceMenu(sourceChoices)
+                } else {
+                    if sourceVisibility.lark {
+                        chip(String(localized: "Lark [Inbox Event Views 7e4419]"), symbol: Theme.Icon.feishuChats, on: source == "feishu") { source = source == "feishu" ? "" : "feishu" }
+                    }
+                    ForEach(accounts) { a in
+                        chip(Self.short(a.email), symbol: Theme.Icon.mail, on: source == a.id) { source = source == a.id ? "" : a.id }
+                    }
+                    ForEach(connectorSources, id: \.id) { c in
+                        chip(c.name, symbol: Theme.Icon.connectors, on: source == c.id) { source = source == c.id ? "" : c.id }
+                    }
                 }
                 Divider().scaledFrame(height: Theme.Size.badge)
                 ForEach(Self.kinds, id: \.0) { k, title in
@@ -1576,6 +1629,13 @@ struct InboxPage: View {
         guard let a = await InboxMailAccounts.read(model) else { return }
         accounts = a
     }
+
+    private func loadSourceOptions() async {
+        sourceOptions = []
+        guard model.hubFeatures.contains("inbox_source_labels"), let owner = model.inboxHistoryOwner else { return }
+        guard let options = try? await owner.api.inboxSourceOptions(), !Task.isCancelled else { return }
+        sourceOptions = options
+    }
 }
 
 // MARK: - Row
@@ -1610,7 +1670,7 @@ struct InboxRow: View {
                         ThemedIcon(Theme.Icon.translate).font(Theme.Font.label).foregroundStyle(.tertiary)
                             .accessibilityLabel("Translated")
                     }
-                    if let label = item.kindLabel {
+                    if let label = item.displaySourceLabel ?? item.kindLabel ?? (item.isAssistantRow ? item.accountName : nil) {
                         Chip(text: label, look: item.kind == "mention" || item.kind == "doc" && label == String(localized: "@Me") ? .tone(StatusPalette.needsYou) : .neutral)
                     }
                     if let threadChip = InboxTaskProgressPresentation.threadStateChip(for: item.connector?.parsedThreadState) {
@@ -1640,7 +1700,8 @@ struct InboxRow: View {
                     InboxDocRowsPreview(item: item).padding(.top, Theme.Space.xxs)
                 }
                 if showAccount && !item.isLark {
-                    Text(item.accountName).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(item.accountName.isEmpty ? item.source : item.accountName)
+                        .font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if let activeFolder, let path = item.folder, !path.isEmpty, path != activeFolder {
                     Chip(text: InboxFolders.folderName(path), symbol: Theme.Icon.folder, look: .neutral, shrinks: true, compact: true)
