@@ -174,6 +174,8 @@ type ExtensionInfo struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
 	Dir     string `json:"dir,omitempty"`
+	// DataDir is the extension's local data directory. See "Backup before an upgrade" in docs/extensions/extensions.md
+	// for how snapshots and rollbacks handle its top-level cache/ directory.
 	DataDir string `json:"data_dir,omitempty"`
 }
 

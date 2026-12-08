@@ -2734,6 +2734,11 @@ A new version may migrate or damage the data it finds; rolling back only the pac
 understands. So before every automatic upgrade the hub keeps a snapshot of the extension's data directory, and a rollback puts it back
 (#15238). Code: `server/internal/extmgr/extension_upgrade_backup.go` (when) and `server/internal/extension/registry_backup.go` (the snapshots).
 
+Use the top-level `cache/` under `data_dir` for content the extension can fetch again or rebuild. Upgrade snapshots skip
+the top-level `cache` entry. On rollback, the hub carries over the current `cache/` directory when the snapshot has no
+entry there and the directory can be moved. Its contents can be newer than the restored data. An older snapshot with its
+own `cache` entry restores that entry. Extensions must handle a missing, empty, or out-of-sync cache.
+
 - **What is kept**: the extension's own data directory (`PERSONA_EXTENSION_DATA`, `<extensions dir>/data/<storage key>`): directories,
   regular files and symbolic links (as links, never followed; sockets and pipes are skipped). Its settings and secrets are not in it and an
   upgrade does not change them. Hub-held business storage (`storage.*`, in Postgres) and the data of programs on computers (`node`) are not
@@ -2752,10 +2757,10 @@ understands. So before every automatic upgrade the hub keeps a snapshot of the e
 - **Health check**: when the new version's manifest has `upgrade.health_check`, the hub calls its `upgrade.health {}` once it is running
   (30 seconds at most; one started by calls is started for it). An error, or `{ok: false, error}`, counts as not coming up. Without it the
   hub's usual checks apply: the program ends in error (exits, fails `initialize`, misses its HTTP `/health`) within the 30 seconds.
-- **Rollback**: the new program is stopped, the data directory is replaced whole by the snapshot (what the new version wrote is gone; a
-  snapshot of an extension that had no data directory removes the one the new version made), then the package goes back to the old
-  version, which starts on its own data. The note is `rolled_back` with the reason, and the version is skipped as for any rollback. A
-  snapshot that cannot be put back is logged and the package still rolls back.
+- **Rollback**: the new program is stopped, the snapshot replaces the data directory with the cache handling above, then the package
+  goes back to the old version, which starts on the restored data. A snapshot taken before the data directory existed causes rollback
+  to remove the directory the new version made. The note is `rolled_back` with the reason, and the version is skipped as for any
+  rollback. A snapshot that cannot be put back is logged and the package still rolls back.
 - **Not covered**: manual upgrades and a rollback the user starts by hand take no snapshot and restore none; the snapshots on disk are
   there to restore by hand (`tar -xzf` into an empty data directory while the extension is off).
 
@@ -5663,6 +5668,9 @@ Extension packages contain only platform executables: the hub does not bundle No
 Networking: use a standard HTTP client honoring `HTTP(S)_PROXY`; for hub-machine local services from the sandbox, use `host.persona.internal:<port>`, not `127.0.0.1` / `localhost` (HTTP libraries bypass proxies for loopback; see "Egress").
 The official SDK is in the main repo's `sdk/`, **self-contained with zero dependencies**;
 extension repos copy a versioned snapshot (the main repo is private, and their CI should not need its token just to fetch the SDK). Generated protocol and View types come from `schema/extension/`.
+
+Use `initialize.extension.data_dir` for local data and reserve its top-level `cache/` for rebuildable content under the
+[upgrade snapshot and rollback convention](#backup-before-an-upgrade).
 
 ### Go: `sdk/go`
 

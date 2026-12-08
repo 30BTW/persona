@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -90,12 +91,169 @@ func TestBackupDataKeepsThreeAndRestores(t *testing.T) {
 		t.Fatalf("restore left %v", left)
 	}
 
-	// A snapshot taken without a data directory removes the one the newer version made.
+	// A snapshot taken without a data directory removes the one the newer version made, including its cache.
+	writeBackupFixtureFile(t, filepath.Join(data, "cache", "media"), "cached")
 	if err := r.RestoreData("example", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(data); !os.IsNotExist(err) {
 		t.Fatalf("data directory stayed: %v", err)
+	}
+}
+
+func TestBackupDataSkipsTopLevelCache(t *testing.T) {
+	cases := []struct {
+		name        string
+		createCache func(t *testing.T, path string)
+	}{
+		{"directory", func(t *testing.T, path string) {
+			writeBackupFixtureFile(t, filepath.Join(path, "media"), "cached")
+			writeBackupFixtureFile(t, filepath.Join(path, "nested", "index"), "cached too")
+		}},
+		{"file", func(t *testing.T, path string) {
+			writeBackupFixtureFile(t, path, "cached")
+		}},
+		{"symlink", func(t *testing.T, path string) {
+			if err := os.Symlink(t.TempDir(), path); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, data, _ := setupBackupRestoreFixture(t)
+			tc.createCache(t, filepath.Join(data, "cache"))
+			writeBackupFixtureFile(t, filepath.Join(data, "sub", "cache", "x"), "nested data")
+			backup, files, err := r.BackupData("example", "1.0.0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if files != 2 {
+				t.Errorf("backup file count = %d, want 2", files)
+			}
+			want := []string{"keep", "sub/", "sub/cache/", "sub/cache/x"}
+			if got := backupEntryNames(t, backup); !slices.Equal(got, want) {
+				t.Errorf("backup entries = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestRestoreDataPreservesCurrentCache(t *testing.T) {
+	r, data, _ := setupBackupRestoreFixture(t)
+	cacheFile := filepath.Join(data, "cache", "media")
+	writeBackupFixtureFile(t, cacheFile, "old cache")
+	backup, _, err := r.BackupData("example", "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeBackupFixtureFile(t, filepath.Join(data, "keep"), "upgraded data")
+	writeBackupFixtureFile(t, cacheFile, "current cache")
+
+	if err := r.RestoreData("example", backup); err != nil {
+		t.Fatal(err)
+	}
+	assertKeepUnchanged(t, data)
+	if got, err := os.ReadFile(cacheFile); err != nil || string(got) != "current cache" {
+		t.Fatalf("restored cache = %q, %v, want current cache", got, err)
+	}
+}
+
+func TestRestoreDataLeavesCacheAbsent(t *testing.T) {
+	for _, name := range []string{"missing", "external_symlink"} {
+		t.Run(name, func(t *testing.T) {
+			r, data, _ := setupBackupRestoreFixture(t)
+			backup, _, err := r.BackupData("example", "1.0.0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeBackupFixtureFile(t, filepath.Join(data, "keep"), "upgraded data")
+			cache := filepath.Join(data, "cache")
+			if name == "external_symlink" {
+				if err := os.Symlink(t.TempDir(), cache); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := r.RestoreData("example", backup); err != nil {
+				t.Fatal(err)
+			}
+			assertKeepUnchanged(t, data)
+			if _, err := os.Lstat(cache); !os.IsNotExist(err) {
+				t.Fatalf("cache entry after restore, want absent: %v", err)
+			}
+		})
+	}
+}
+
+func TestRestoreDataUsesCacheFromLegacyBackup(t *testing.T) {
+	r, data, archive := setupBackupRestoreFixture(t)
+	const snapshotCache = "snapshot cache"
+	writeCustomBackupTarGz(t, archive, func(tw *tar.Writer, _ *gzip.Writer) {
+		if err := tw.WriteHeader(&tar.Header{Name: "cache/", Mode: 0o700, Typeflag: tar.TypeDir}); err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.WriteHeader(&tar.Header{
+			Name: "cache/media", Mode: 0o600, Size: int64(len(snapshotCache)), Typeflag: tar.TypeReg,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(snapshotCache)); err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cacheFile := filepath.Join(data, "cache", "media")
+	currentOnly := filepath.Join(data, "cache", "current-only")
+	writeBackupFixtureFile(t, cacheFile, "current cache")
+	writeBackupFixtureFile(t, currentOnly, "current cache")
+
+	if err := r.RestoreData("example", archive); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(cacheFile); err != nil || string(got) != snapshotCache {
+		t.Fatalf("restored cache = %q, %v, want %q", got, err, snapshotCache)
+	}
+	if _, err := os.Lstat(currentOnly); !os.IsNotExist(err) {
+		t.Fatalf("current-only cache file after restore, want absent: %v", err)
+	}
+}
+
+func writeBackupFixtureFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func backupEntryNames(t *testing.T, path string) []string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	var names []string
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return names
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, hdr.Name)
 	}
 }
 

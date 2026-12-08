@@ -145,6 +145,8 @@ to the same target. `scripts/ci/core-sample.py` does both, and one of its steps 
 
 3. **Write the program.** `ext.Main(ext.Program{…})` with `UI` (the page: `Render` and `Action`), `HTTP` (the route's
    handler) and `Init` (open your store in `init.Info().DataDir`). Draw text in `UIRequest.Locale`'s language.
+   Reserve the top-level `cache/` in that directory for rebuildable content under the
+   [upgrade snapshot and rollback convention](extensions.md#backup-before-an-upgrade).
 
 4. **Test it without a hub.**
 
