@@ -2,7 +2,7 @@
 // open review threads (each handed to the agent as a comment for the next message) and merging, and a form to open
 // one. Opening, merging and setting it to merge when ready all leave the computer, so each is confirmed first; a
 // refusal says what happened in gh's own words. The branch is never deleted.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, isAbort } from "../../lib/api";
 import { addCodeComment, commentKey } from "../../lib/comment-target";
 import { addQuote } from "../../lib/drafts";
@@ -20,64 +20,99 @@ import { t } from "../../i18n";
 
 /** The branch's pull request, read when the panel opens and again when what was pushed changes; and its writes. */
 export function useGitPR(base: string, cwd: string, s: GitStatus | null, on: boolean) {
-  // An answer belongs to the branch it was read (or written) for: after a switch, the previous branch's pull request is
-  // not this one's, while the new one is read or when a write for the old one answers late (#9940).
-  const [answer, setAnswer] = useState<{ branch: string; answer: GitPRAnswer } | null>(null);
-  const [failed, setFailed] = useState<{ code: string; detail: string } | null>(null);
+  // An answer belongs to the repository and branch it was read (or written) for: after switching branches,
+  // repositories, or machines, the previous PR state, error, or in-flight write must not leak into the new one (#9940).
+  const [answer, setAnswer] = useState<{ scope: string; answer: GitPRAnswer } | null>(null);
+  const [failed, setFailed] = useState<{ scope: string; error: { code: string; detail: string } } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [refusal, setRefusal] = useState<GitRefusal | null>(null);
+  const [busyByScope, setBusyByScope] = useState<Record<string, { id: object; what: string }>>({});
+  const [refusal, setRefusal] = useState<{ scope: string; refusal: GitRefusal } | null>(null);
   const [reads, setReads] = useState(0);
   const branch = s?.is_repo && s.branch ? s.branch : "";
-  const checkedOut = useRef(branch);
-  useEffect(() => {
-    checkedOut.current = branch;
-  }, [branch]);
+  const scope = branch ? JSON.stringify([base, cwd, branch]) : "";
+  const currentScope = useRef(scope);
+  const mounted = useRef(true);
+  const busyScopes = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    currentScope.current = scope;
+  }, [scope]);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   // gh asks GitHub each time: read again only when the branch, its upstream or what is on it moved
   const pushed = branch ? `${branch}|${s?.upstream ?? ""}|${s?.gone ? "gone" : ""}|${s?.ahead ?? 0}|${s?.head?.hash ?? ""}` : "";
   useEffect(() => {
-    if (!on || !pushed) return;
+    if (!on || !pushed) {
+      setLoading(false);
+      return;
+    }
     const ac = new AbortController();
     setLoading(true);
     gitPR(base, cwd, ac.signal)
       .then((a) => {
-        setAnswer({ branch, answer: a });
+        if (ac.signal.aborted) return;
+        setAnswer({ scope, answer: a });
         setFailed(null);
       })
       .catch((e) => {
-        if (isAbort(e)) return;
-        setFailed({ code: e instanceof ApiError ? (e.code ?? "") : "", detail: gitRefusal(e).detail });
+        if (ac.signal.aborted || isAbort(e)) return;
+        setFailed({ scope, error: { code: e instanceof ApiError ? (e.code ?? "") : "", detail: gitRefusal(e).detail } });
       })
       .finally(() => !ac.signal.aborted && setLoading(false));
     return () => ac.abort();
-  }, [base, cwd, on, pushed, branch, reads]);
+  }, [base, cwd, on, pushed, scope, reads]);
   const reload = useCallback(() => setReads((n) => n + 1), []);
   const run = async (what: string, call: () => Promise<GitPRAnswer>, done?: string) => {
-    if (busy) return null;
-    setBusy(what);
-    const asked = branch;
+    const asked = currentScope.current;
+    if (!asked || busyScopes.current.has(asked)) return null;
+    const op = {};
+    busyScopes.current.add(asked);
+    setBusyByScope((cur) => ({ ...cur, [asked]: { id: op, what } }));
     try {
       const a = await call();
-      // the branch moved while it ran: the new branch's own read is what the card shows
-      if (checkedOut.current === asked) {
-        setAnswer({ branch: asked, answer: a });
+      // the repository or branch moved while it ran: the new scope's own read is what the card shows
+      if (mounted.current && currentScope.current === asked) {
+        setAnswer({ scope: asked, answer: a });
         setFailed(null);
       }
       if (done) toast(done, "ok");
       return a;
     } catch (e) {
-      setRefusal(gitRefusal(e));
+      if (mounted.current && currentScope.current === asked) {
+        setRefusal({ scope: asked, refusal: gitRefusal(e) });
+      }
       return null;
     } finally {
-      setBusy(null);
+      busyScopes.current.delete(asked);
+      if (mounted.current) {
+        setBusyByScope((cur) => {
+          if (cur[asked]?.id !== op) return cur;
+          const next = { ...cur };
+          delete next[asked];
+          return next;
+        });
+      }
     }
   };
   const create = (body: { title: string; body: string; base?: string; draft?: boolean }) =>
     run("create", () => gitPRCreate(base, { cwd, ...body }), t("session-gitpr.created"));
   const merge = (pr: GitPR, how: { method?: MergeMethod; auto?: boolean; auto_off?: boolean }, done: string) =>
     run(how.auto_off ? "auto_off" : how.auto ? "auto" : "merge", () => gitPRMerge(base, { cwd, number: pr.number, ...how }), done);
-  const dialog = <RefusalDialog refusal={refusal} onClose={() => setRefusal(null)} />;
-  return { answer: on && pushed && answer?.branch === branch ? answer.answer : null, failed: on && pushed ? failed : null, loading, busy, reload, create, merge, dialog };
+  const shownRefusal = on && pushed && refusal?.scope === scope ? refusal.refusal : null;
+  const dialog = <RefusalDialog refusal={shownRefusal} onClose={() => setRefusal(null)} />;
+  return {
+    answer: on && pushed && answer?.scope === scope ? answer.answer : null,
+    failed: on && pushed && failed?.scope === scope ? failed.error : null,
+    loading: on && pushed ? loading : false,
+    busy: on && pushed ? (busyByScope[scope]?.what ?? null) : null,
+    reload,
+    create,
+    merge,
+    dialog,
+  };
 }
 
 export type GitPRState = ReturnType<typeof useGitPR>;
