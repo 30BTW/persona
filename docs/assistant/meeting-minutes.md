@@ -640,7 +640,7 @@ A client decodes `debates` on its own, apart from the rest of the minutes, and s
 
 ## Speakers (#17674)
 
-A meeting the hub transcribes can carry a **speaker timeline**: anonymous numbered speakers (`s1`, `s2`, …) with the times they spoke. A meeting without a speaker timeline looks exactly as before; with one, the transcript and the disagreements show their speakers with no action, and the owner only names them.
+A meeting the hub transcribes can carry a **speaker timeline**: anonymous numbered speakers (`s1`, `s2`, …) with the times they spoke. The same stored timeline and roster are also accepted for an all-day recording (`kind: "day"`), whose transcript usually comes from the phone; there is no automatic separation pass for a day, so one arrives through the import route. A meeting without a speaker timeline looks exactly as before; with one, the transcript and the disagreements show their speakers with no action, and the owner only names them.
 
 - Every transcript line whose time is reliable gets its speaker (or "?" when unsure).
 - Each position of a disagreement in the minutes is attributed to a speaker, worked out by the hub from the line it cites, never by the model.
@@ -768,6 +768,8 @@ Quality is computed under the lock when a timeline is stored (before waking the 
 - under 60 seconds of speech in total, or the timeline covers under half of the recording;
 - the calendar lists more than seven attendees.
 
+An all-day recap keeps low-quality labels visible as `?` rather than hiding them from its prompt: a day's separated audio often covers less than half of the recording, so the meeting's coverage verdict would otherwise remove every attribution. The recap prompts treat those lines as uncertain and never present their potential actions as confirmed commitments.
+
 ### Routes
 
 Feature flag `meeting_speakers` appears in WS `hello.features` and trusted `/health` only while the default manager is connected and names `meeting_speakers` beside `meeting_transcription` in its `manager.hello` capabilities (an extension's report cannot add it). With it the hub serves `detail.speakers`, `segments[].speaker` / `speaker_unsure` and the edit route. Engine selection and enablement settings arrive in the later engine phase under their own keys in `GET /api/v1/assistant`; clients show that settings row only when those keys are present. Speakers from the final pass have no setting: they come with the meeting transcription choice.
@@ -777,7 +779,7 @@ Feature flag `meeting_speakers` appears in WS `hello.features` and trusted `/hea
 | `POST /api/v1/recordings/{id}/speakers` | recording module | Edit: `{rev, ops: […]}` → `200 {speakers, undo: […]}`; `undo` is the inverse the server computed, sent back as is to undo. `rev` mismatch: `409 speakers_stale` |
 | `GET /api/v1/kb/recordings/{id}` (existing) | Core | Adds `detail.speakers` (below); each `detail.segments[]` gains optional `speaker` and `speaker_unsure`. Served with the recording module off too |
 | `meeting_live` event (existing) | | `changed` and `revs` gain `speakers` |
-| `PUT /api/v1/recordings/{id}/speakers/turns` | recording module | **Debug only; no client uses it.** Answers `404` unless the hub machine's `manager.json` enables `kb.speaker_turns_import` (off by default, read at start; no app or `PUT /api/v1/assistant` can change it). Full credentials only. Body `{run, engine, covered, turns, source, signals?}`; the same `run` with the same body gives the same answer, with a different body `409 op_id_reused`; at most 20000 turns and 2 MiB. Imports a timeline into a recorded meeting whose transcript is kept |
+| `PUT /api/v1/recordings/{id}/speakers/turns` | recording module | **Debug only; no client uses it.** Answers `404` unless the hub machine's `manager.json` enables `kb.speaker_turns_import` (off by default, read at start; no app or `PUT /api/v1/assistant` can change it). Full credentials only. Body `{run, engine, covered, turns, source, signals?}`; the same `run` with the same body gives the same answer, with a different body `409 op_id_reused`; at most 20000 turns and 2 MiB. Imports a timeline into a recorded meeting whose transcript is kept, or into a `kind="day"` recording (device transcription included) whose transcript is kept |
 
 `detail.speakers`:
 
@@ -1823,4 +1825,4 @@ The owner answered the questions this contract first left open (#3862):
 6. **Later**: a push that opens the recording; a "meeting starting, record it?" nudge from the knowledge base's calendar; attendees, end and place on connector calendar items.
 7. **Meeting conversation** (#3862): its own phase plan, in "Meeting conversation (#3862)" above.
 
-Out of scope: recognising voices across meetings, storing voice features or profiles, labelling speakers during a meeting, and creating to-dos without confirmation. Uploading audio and transcription off the phone come only with hub mode (#3862, phase 5), and speaker separation applies only to hub-transcribed meetings ("Speakers (#17674)").
+Out of scope: recognising voices across meetings, storing voice features or profiles, labelling speakers during a meeting, and creating to-dos without confirmation. Uploading audio and transcription off the phone come only with hub mode (#3862, phase 5); automatic speaker separation from hub audio still applies to hub-transcribed meetings, while the generic timeline import also accepts all-day recordings ("Speakers (#17674)").

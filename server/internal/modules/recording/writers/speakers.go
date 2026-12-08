@@ -15,6 +15,42 @@ import (
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
+// speakersSupported reports whether the generic speaker layer accepts r: the hub-transcribed meetings it was built
+// for, and all-day recordings, whose transcript usually comes from the phone. Other device-transcribed recordings
+// keep the meeting behavior and its ErrNotMeeting refusal.
+func speakersSupported(r *Recording) bool {
+	return r != nil && (r.Kind == RecordingDay || (r.IsMeeting() && r.HubTranscribed()))
+}
+
+// ownerSpeakerID resolves the roster's "me" person through a merge to the unmerged id alignment returns. It returns
+// "" when no person was marked as the owner.
+func ownerSpeakerID(speakers *MeetingSpeakers) SpeakerID {
+	if speakers == nil {
+		return ""
+	}
+	byID := make(map[SpeakerID]SpeakerPerson, len(speakers.People))
+	for _, p := range speakers.People {
+		byID[p.ID] = p
+	}
+	for _, p := range speakers.People {
+		if !p.Me {
+			continue
+		}
+		id := p.ID
+		seen := map[SpeakerID]bool{}
+		for !seen[id] {
+			seen[id] = true
+			next, ok := byID[id]
+			if !ok || next.MergedInto == "" {
+				return id
+			}
+			id = next.MergedInto
+		}
+		return "" // a malformed merge chain: do not claim an owner id
+	}
+	return ""
+}
+
 // EditSpeakers applies speaker roster edits (name, merge, unmerge, clear) atomically to recording rawID under the
 // store lock order recMu -> meetMu -> recFilesMu (docs/assistant/meeting-minutes.md "Speakers (#17674)"). It bumps
 // PartSpeakers, writes meeting.json (and removes speaker_turns.json on clear), and emits MeetingChanged + ChangeSummary
@@ -52,7 +88,7 @@ func (e *engine) EditSpeakers(rawID string, rev int64, ops []SpeakerEditOp, owne
 		if st.ReadOnly() {
 			return ErrReadOnly
 		}
-		if !r.IsMeeting() || !r.HubTranscribed() {
+		if !speakersSupported(r) {
 			return ErrNotMeeting
 		}
 
@@ -177,6 +213,9 @@ func (e *engine) EditSpeakers(rawID string, rev int64, ops []SpeakerEditOp, owne
 		return nil, err
 	}
 	if changed {
+		if err := e.wakeDayRecapNotes(id); err != nil {
+			return nil, err
+		}
 		e.meetingChanged(id, []string{PartSpeakers})
 		st.notify(KindRecording, id, "summary")
 		e.afterSpeakerEdit(id)
@@ -216,7 +255,7 @@ func (e *engine) ImportSpeakerTurns(rawID string, req SpeakerTurnsImportRequest,
 		if st.ReadOnly() {
 			return ErrReadOnly
 		}
-		if !r.IsMeeting() || !r.HubTranscribed() {
+		if !speakersSupported(r) {
 			return ErrNotMeeting
 		}
 		if r.Trimmed() {
@@ -271,7 +310,7 @@ func (e *engine) ImportSpeakerTurns(rawID string, req SpeakerTurnsImportRequest,
 		if err != nil {
 			return err
 		}
-		record := st.TranscriptOfRecord(true, device, hub.Segments)
+		record := st.TranscriptOfRecord(hubMode(&m), device, hub.Segments)
 
 		var prevTurns []SpeakerTurn
 		if prevTurnsFile != nil {
@@ -347,6 +386,9 @@ func (e *engine) ImportSpeakerTurns(rawID string, req SpeakerTurnsImportRequest,
 		return false, err
 	}
 	if changed {
+		if err := e.wakeDayRecapNotes(id); err != nil {
+			return false, err
+		}
 		e.meetingChanged(id, []string{PartSpeakers})
 		st.notify(KindRecording, id, "summary")
 		e.afterSpeakerTimelineStored(id)
@@ -366,8 +408,11 @@ func (e *engine) recomputeSpeakersLocked(r *Recording, trimTo float64) ([]string
 	defer st.meetMu.Unlock()
 
 	mPtr, err := st.readMeeting(string(r.ID))
-	if err != nil || mPtr == nil || !hubMode(mPtr) || mPtr.Speakers == nil || mPtr.Speakers.State != SpeakerStateReady {
+	if err != nil || mPtr == nil || mPtr.Speakers == nil || mPtr.Speakers.State != SpeakerStateReady {
 		return nil, false, err
+	}
+	if r.Kind != RecordingDay && !hubMode(mPtr) {
+		return nil, false, nil
 	}
 	before := mPtr.Clone()
 	m := before.Clone()
@@ -389,7 +434,7 @@ func (e *engine) recomputeSpeakersLocked(r *Recording, trimTo float64) ([]string
 	if err != nil {
 		return nil, false, err
 	}
-	record := st.TranscriptOfRecord(true, device, hub.Segments)
+	record := st.TranscriptOfRecord(hubMode(&m), device, hub.Segments)
 	attendees := 0
 	if r.Calendar != nil {
 		attendees = len(r.Calendar.Attendees)

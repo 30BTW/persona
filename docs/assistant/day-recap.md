@@ -428,6 +428,13 @@ The recap is `detail.recap`, present once one was written:
   `todo_id` in every later version that has an action with the same `who` and `what` (trimmed, case-folded) and an
   `at` within 15 minutes of it, even after a version that left it out; each confirmed to-do goes to at most one action
   of a version, and one reworded by the model is a new suggestion.
+- When the recording has a speaker timeline ([meeting-minutes.md](meeting-minutes.md) "Speakers (#17674)"), the chunk
+  and merge prompts also receive the aligned anonymous speaker ids of the cited lines, and the owner's existing
+  `me` mapping when there is one. Suggested actions are then limited to what the owner promised or planned, what
+  someone explicitly delegated to the owner without a refusal, and what the owner must follow up; arrangements only
+  between other speakers stay background, obvious media or narration stays out unless the owner comments on it, and
+  an action based on an uncertain (`?`) line must say that its speaker is unconfirmed. A chunk with no labelled line
+  keeps the previous plain transcript and prompt, and a recording with no timeline behaves exactly as before.
 - A day with text but nothing worth noting gets a recap with only its `summary`. Sections with nothing in them are
   omitted.
 

@@ -325,7 +325,7 @@ func (e *engine) putRecording(rawID string, u RecordingUpload, now time.Time) (p
 	if err := st.commitRecording(r, u.Segments); err != nil {
 		return put, false, err
 	}
-	if r.HubTranscribed() && r.Conv != nil && r.Conv.Speakers != nil && r.Conv.Speakers.State == SpeakerStateReady {
+	if (r.HubTranscribed() || r.Kind == RecordingDay) && r.Conv != nil && r.Conv.Speakers != nil && r.Conv.Speakers.State == SpeakerStateReady {
 		trimTo := 0.0
 		if exists && prevDuration > 0 && r.Duration > 0 && r.Duration < prevDuration {
 			trimTo = r.Duration

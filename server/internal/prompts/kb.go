@@ -14,6 +14,7 @@ type KBOwner struct {
 	Owner     string
 	Language  string
 	Speakers  bool
+	MeSpeaker string // anonymous speaker id (for example "S2") marked as the owner, when known
 	Artifacts bool
 	Online    bool
 }
