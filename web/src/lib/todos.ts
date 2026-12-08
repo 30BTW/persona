@@ -4,7 +4,7 @@ import { currentHeaders, noteItemManager, stampedHeaders } from "./manager-choic
 import { acceptanceStands, decisionDismissed, linkedParkInteraction, linkedParkOwnerAsk, parkInteractionID, reviewState, type Supervision } from "./supervision";
 import type { LineageStep, TaskBrief } from "./brief";
 import type { TodoPrimaryWait, TodoWait } from "./todo-wait-wire";
-import type { TodoSummary } from "./todo-view-wire";
+import type { TodoSummary, TodoStillRunning } from "./todo-view-wire";
 import type {
   RepoGate as TodoRepoGate,
   TodoActiveBlocker,
@@ -1261,13 +1261,18 @@ export function confirmedTodoWrite<T extends TodoWriteDelta & { todo?: Todo }>(r
 }
 
 export async function updateTodo(id: string, patch: TodoPatch, manager?: string): Promise<Todo> {
+  return (await updateTodoReply(id, patch, manager)).todo;
+}
+
+/** updateTodo with what the task's Agent still runs when the owner's Done closed it (#25811, lib/still-running.ts). */
+export async function updateTodoReply(id: string, patch: TodoPatch, manager?: string): Promise<{ todo: Todo; stillRunning?: TodoStillRunning | null }> {
   const owner = credentialOwner();
   const r = await api<TodoWriteDelta & { todo: Todo }>(`/todos/${enc(id)}`, {
     method: "PATCH",
     ...(manager && { headers: stampedHeaders(manager) }),
     json: patch,
   });
-  return confirmedTodoWrite(r, owner, manager);
+  return { todo: confirmedTodoWrite(r, owner, manager), stillRunning: r?.still_running };
 }
 
 /** Clears `seen_at` and persists server-side `AutoSeenUndone` anti-rebound protection (#14658, #16100). */

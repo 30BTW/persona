@@ -13,7 +13,8 @@ import type { NeedsYouItem, RunningTask } from "../../lib/assistant-entries";
 import { field, startFailure, startInFlight, useFeed, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { removeTask, retryKey, retryTask } from "../../lib/feed-actions";
 import { backgroundWorkLine, type BackgroundWork } from "../../lib/background-work";
-import { acceptedAtRest, awaitsReview, dockAgents, type DockAgent, isRemovable, mostUrgentAgent, openAsk, orphanedLine, personalVerificationAsk, type SessionLookup, stoppedReason, todoSupervisorLabel, TODO_STATUS_INFO, updateTodo, waitingLine, type Todo, type TodoStatus } from "../../lib/todos";
+import { acceptedAtRest, awaitsReview, dockAgents, type DockAgent, isRemovable, mostUrgentAgent, openAsk, orphanedLine, personalVerificationAsk, type SessionLookup, stoppedReason, todoSupervisorLabel, TODO_STATUS_INFO, updateTodo, waitingLine, type Todo, type TodoStatus, updateTodoReply } from "../../lib/todos";
+import { sayStillRunning } from "../../lib/still-running";
 import { errorText } from "../../lib/api";
 import { usageLimitLabel } from "../../lib/usage-limit";
 import { openAgent, openTask, taskChatAgents } from "../../lib/handoff";
@@ -401,11 +402,14 @@ export function VerifyPassRow({ todo, rowKey, countsOpenAttr, verifyDrawerConten
     if (submitting.current) return;
     submitting.current = true;
     setBusy(true);
-    updateTodo(todo.id, { done: true }, verifyDrawerContent != null ? todo.manager : undefined).then(
-      (updated) => {
+    const manager = verifyDrawerContent != null ? todo.manager : undefined;
+    updateTodoReply(todo.id, { done: true }, manager).then(
+      ({ todo: updated, stillRunning }) => {
         putTodo({ ...updated, ask: updated.ask });
         void refreshTodos();
-        toast(t("assistant-brief.accepted"), "ok");
+        // passed while its Agent still runs something (#25811): say what, with View and Undo (reopen)
+        const undo = () => void updateTodo(todo.id, { done: false }, manager).then(() => refreshTodos(), () => {});
+        if (!sayStillRunning(stillRunning, todo.title, true, undo)) toast(t("assistant-brief.accepted"), "ok");
       },
       (e) => {
         submitting.current = false;

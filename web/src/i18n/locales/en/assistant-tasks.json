@@ -50,6 +50,7 @@
   "accept_all_done_one": "Accepted {count} task",
   "accept_all_done_other": "Accepted {count} tasks",
   "accept_all_partial": "Accepted {count} · {left} left to look at one by one",
+  "accept_all_active": "Accepted {count} · {left} still have an Agent running: pass them one by one",
   "tray_finished": "Finished",
   "tray_summary": "Summary",
   "summary_new": "New",

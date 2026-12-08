@@ -346,7 +346,10 @@ function AcceptAllButton({ conversation, rows }: { conversation: string; rows: r
       const reply = await acceptVerifications(conversation, items, manager);
       const done = reply.accepted + reply.handled;
       const left = reply.skipped + reply.failed;
+      // the tasks whose Agent still runs something are left for their own Pass, which says what runs (#25811)
+      const running = reply.results.filter((r) => r.result === "skipped" && r.code === "active_work").length;
       if (!left) toast(t("assistant-tasks.accept_all_done", { count: done }), "ok");
+      else if (running === left) toast(t("assistant-tasks.accept_all_active", { count: done, left }), "info");
       else toast(t("assistant-tasks.accept_all_partial", { count: done, left }), done ? "info" : "error");
     } catch (e) {
       toast(t("assistant-brief.accept_failed", { error: errorText(e) }), "error");

@@ -31,6 +31,7 @@ import { useTodoLookup } from "../../lib/todo-owner-needs";
 import { askOptions, askTake, openAsk, todoAgentState, type AskResponse, type Todo, type TodoAgent, type TodoImage } from "../../lib/todos";
 import { HandoverDialog } from "../../features/todos/dialogs/lazy-dialogs";
 import { Button, cx, Dialog, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
+import { sayStillRunning } from "../../lib/still-running";
 import { AttachmentTray } from "../../ui/AttachmentTray";
 import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Icon, type IconName } from "../../ui/icons";
@@ -936,7 +937,9 @@ export function TaskDetailView({
     void runAction("done", async () => {
       const reply = await editTask(task.id, { done: nextDone }, targetManager);
       applyTaskWrittenToCache(reply.task);
-      toast(t(nextDone ? "tasks-core.marked_done" : "tasks-core.reopened"), "ok");
+      // closed while its Agent still runs something (#25811): say what, with View and Undo
+      const undo = () => void editTask(task.id, { done: false }, targetManager).then((r) => { applyTaskWrittenToCache(r.task); reload(); }, () => {});
+      if (!nextDone || !sayStillRunning(reply.still_running, task.title, false, undo)) toast(t(nextDone ? "tasks-core.marked_done" : "tasks-core.reopened"), "ok");
       onMutated?.();
       reload();
     });
@@ -1051,8 +1054,9 @@ export function TaskDetailView({
   const acceptCurrentAsk = () => {
     if (!task || !ask || !canWrite) return;
     void runAction("accept", async () => {
-      await acceptTask(task.id, { asked_at: ask.asked_at }, targetManager);
-      toast(t("tasks-core.ask_answered"), "ok");
+      const reply = await acceptTask(task.id, { asked_at: ask.asked_at }, targetManager);
+      const undo = () => void editTask(task.id, { done: false }, targetManager).then((r) => { applyTaskWrittenToCache(r.task); reload(); }, () => {});
+      if (!sayStillRunning(reply?.still_running, task.title, true, undo)) toast(t("tasks-core.ask_answered"), "ok");
       onMutated?.();
       reload();
     });

@@ -6,7 +6,8 @@ import { safeWebURL } from "../../lib/format";
 import { openTask } from "../../lib/handoff";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { putTodo, refreshTodos } from "../../lib/store";
-import { heldDelivery, interruption, updateTodo, type Todo, type TodoStatus } from "../../lib/todos";
+import { heldDelivery, interruption, updateTodo, type Todo, type TodoStatus, updateTodoReply } from "../../lib/todos";
+import { sayStillRunning } from "../../lib/still-running";
 import { cx, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { progressOf, useTaskNow } from "./Tasks";
@@ -48,11 +49,13 @@ export default function WaitingTaskRow({ rowKey, todo, status, countsOpenAttr, h
   const close = async () => {
     setClosing("busy");
     try {
-      const updated = await updateTodo(todo.id, { done: true });
+      const { todo: updated, stillRunning } = await updateTodoReply(todo.id, { done: true });
       if (!updated) throw new Error("?");
       putTodo(updated);
       setClosing("done");
-      toast(t("assistant-tasks.closed_task", { title: todo.title }), "ok", { label: t("assistant-tasks.undo_close"), run: () => void reopen() });
+      // closed while its Agent still runs something (#25811): say what, with View and Undo
+      if (!sayStillRunning(stillRunning, todo.title, false, () => void reopen()))
+        toast(t("assistant-tasks.closed_task", { title: todo.title }), "ok", { label: t("assistant-tasks.undo_close"), run: () => void reopen() });
       void refreshTodos();
     } catch (e) {
       setClosing("armed");

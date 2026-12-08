@@ -49,6 +49,7 @@
   "accept_all_done_one": "已通过 {count} 项任务",
   "accept_all_done_other": "已通过 {count} 项任务",
   "accept_all_partial": "已通过 {count} 项 · 还有 {left} 项需逐项查看",
+  "accept_all_active": "已通过 {count} 项 · {left} 项的 Agent 还在跑，要逐项通过",
   "tray_finished": "已完成",
   "tray_summary": "汇总",
   "summary_new": "有新情况",

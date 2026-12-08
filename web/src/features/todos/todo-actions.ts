@@ -4,7 +4,9 @@ import { api, credentialOwner, enc, errorText } from "../../lib/api";
 import { currentHeaders, noteItemManager, sameManager } from "../../lib/manager-choice";
 import { getState, putTodo, refreshTodos, updateTodoCache } from "../../lib/store";
 import type { TodoActiveBlocker } from "../../lib/todo-board-wire";
-import { updateTodo, type Todo, type TodoPatch } from "../../lib/todos";
+import { updateTodo, updateTodoReply, type Todo, type TodoPatch } from "../../lib/todos";
+import { sayStillRunning } from "../../lib/still-running";
+import type { TodoStillRunning } from "../../lib/todo-view-wire";
 import { toast } from "../../ui/atoms";
 
 /** Takes a confirmed deletion out of the loaded rows. */
@@ -31,8 +33,9 @@ export function useTodoCompletion(owner: string, setReportingConcern?: (todo: To
     if (completing.current.has(key) || owner !== credentialOwner()) return;
     completing.current.add(key);
     let saved: Todo;
+    let stillRunning: TodoStillRunning | null | undefined;
     try {
-      saved = await updateTodo(todo.id, { done: open }, todo.manager);
+      ({ todo: saved, stillRunning } = await updateTodoReply(todo.id, { done: open }, todo.manager));
     } catch (error) {
       if (owner === credentialOwner()) toast(t("todos.action_failed", { error: errorText(error) }), "error");
       return;
@@ -42,13 +45,14 @@ export function useTodoCompletion(owner: string, setReportingConcern?: (todo: To
     if (owner !== credentialOwner()) return;
     if (saved) putTodo({ ...saved, manager: todo.manager, view: saved.view, done_at: saved.done_at ?? null,
       seen_at: saved.seen_at ?? null, cancelled_at: saved.cancelled_at, done_by: saved.done_by, start_error: saved.start_error });
-    if (offerUndo && saved) toast(open ? t("todos.completed") : t("todos.reopened"), "ok", {
-      label: t("lib-agents.undo"), durationMs: 4000,
-      run: () => {
-        const current = getState().todos.find((td) => td.id === todo.id && sameManager(td.manager, todo.manager));
-        if (current && (current.done_at ?? null) === (saved?.done_at ?? null) &&
-            (current.reopened_at ?? null) === (saved?.reopened_at ?? null)) void toggle(current, !open, false);
-      },
+    const undo = () => {
+      const current = getState().todos.find((td) => td.id === todo.id && sameManager(td.manager, todo.manager));
+      if (current && (current.done_at ?? null) === (saved?.done_at ?? null) &&
+          (current.reopened_at ?? null) === (saved?.reopened_at ?? null)) void toggle(current, !open, false);
+    };
+    // closed while its Agent still runs something (#25811): say what, with View and Undo, instead of the plain Done
+    if (offerUndo && saved && !(open && sayStillRunning(stillRunning, todo.title, false, undo))) toast(open ? t("todos.completed") : t("todos.reopened"), "ok", {
+      label: t("lib-agents.undo"), durationMs: 4000, run: undo,
     });
     void refreshTodos().catch(() => {});
   }, [owner, setReportingConcern]);
