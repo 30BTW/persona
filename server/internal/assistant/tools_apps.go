@@ -1,12 +1,10 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,8 +55,7 @@ func (s *Service) toolKB(ctx context.Context, name string, args json.RawMessage)
 		case a.Kind == "":
 			out = e.SearchTieredText(a.Query, messages, limit, skipPath, profileSkip(ctx)...)
 		case knowledge.RPCKind(a.Kind):
-			hits := e.SearchKindFiltered(a.Query, a.Kind, messages, limit, skipPath, profileSkip(ctx)...)
-			out = kb.FormatSearchHits(hits)
+			out = e.SearchKindText(a.Query, a.Kind, messages, limit, skipPath, profileSkip(ctx)...)
 		default:
 			return "", fmt.Errorf("kind %q: one of projects, chats, people, docs, meetings, events, recordings, topics", a.Kind)
 		}
@@ -122,103 +119,47 @@ func (s *Service) toolKB(ctx context.Context, name string, args json.RawMessage)
 		}
 		return b.String(), nil
 	case "kb_get":
-		var a struct{ Kind, ID string }
+		var a struct {
+			Kind        string `json:"kind"`
+			ID          string `json:"id"`
+			Section     string `json:"section"`
+			RecentChars *int   `json:"recent_chars"`
+			Limit       int    `json:"limit"`
+			Offset      int    `json:"offset"`
+		}
 		_ = json.Unmarshal(args, &a)
-		id := a.ID
-		if a.Kind == kb.KindProject { // a project by its name too
-			if p := e.FindProject(id); p != nil {
-				id = p.Slug
+		section, recentChars, err := knowledge.KBGetRecentChars(a.Section, a.RecentChars)
+		if err != nil {
+			return "", err
+		}
+		var allowDoc func(string) bool
+		if a.Kind == kb.KindDoc && isOutwardReader(ctx) {
+			allowDoc = func(docID string) bool {
+				it, ok := e.Store.Item(kb.KindDoc, docID)
+				return !ok || !knowledge.DocSensitive(it.Sensitive, it.Category)
 			}
 		}
+		id, hint := e.ResolveEntityID(a.Kind, a.ID, allowDoc)
 		if a.Kind == kb.KindDoc && isOutwardReader(ctx) {
 			if it, ok := e.Store.Item(kb.KindDoc, id); ok && knowledge.DocSensitive(it.Sensitive, it.Category) {
 				return "", fmt.Errorf("%s/%s: %w", a.Kind, a.ID, kb.ErrNotFound)
 			}
 		}
-		d, err := e.Get(a.Kind, id, 12000)
+		d, err := e.Get(a.Kind, id, recentChars)
 		if err != nil {
+			if hint != "" {
+				return "", fmt.Errorf("%s/%s: %w (%s)", a.Kind, a.ID, err, hint)
+			}
 			return "", fmt.Errorf("%s/%s: %w", a.Kind, a.ID, err)
 		}
-		// The public metadata, with a project's people folded to the first few (kb_get_fit.go).
-		meta, folded := []byte(d.Meta), ""
-		if a.Kind == kb.KindProject {
-			meta, folded = knowledge.FoldPeople(meta, d.Links, filepath.Join(d.Path, "meta.json"))
-		}
-		var indented bytes.Buffer
-		if json.Valid(meta) && json.Indent(&indented, bytes.TrimSpace(meta), "", "  ") == nil {
-			meta = append(indented.Bytes(), '\n')
-		}
-		var b strings.Builder
 		var review strings.Builder
 		writeProjectReview(&review, s.lang(ctx), d.ProjectMode, d.Freshness, d.Sources, false)
-		if review.Len() > 0 && knowledge.EstTokens(d.Summary)+knowledge.EstTokens(string(meta))+knowledge.EstTokens(review.String()) > knowledge.GetMaxTokens/2 {
-			b.WriteString(review.String())
-			b.WriteString("\n\n")
-			review.Reset()
-		}
-		fmt.Fprintf(&b, "Path: %s\n\nmeta.json:\n%s%s\n", d.Path, meta, folded)
-		if a.Kind == kb.KindProject {
-			if t, ok := e.ProjectTreeOf(d.ID); ok {
-				b.WriteString(knowledge.ProjectTreeText(t))
-			}
-		}
-		if d.Summary != "" {
-			fmt.Fprintf(&b, "\nsummary.md:\n%s\n", d.Summary)
-		}
-		if review.Len() > 0 {
-			fmt.Fprintf(&b, "\n%s\n", review.String())
-		}
-		if len(d.Log) > 0 {
-			fmt.Fprintf(&b, "\nlog.md (latest):\n%s\n", strings.Join(d.Log, "\n"))
-		}
-		if len(d.Moments) > 0 {
-			loc := s.location(ctx)
-			b.WriteString("\n公司圈 posts about it (full text: moments/posts/<id>.md):\n")
-			for _, m := range d.Moments {
-				fmt.Fprintf(&b, "- %s %s · %d comments · %s — %s\n", m.ID, m.At.In(loc).Format("2006-01-02"), m.Comments, m.Note, m.Text)
-			}
-		}
-		if len(d.Minutes) > 0 { // a meeting's minutes, before the transcript the 12k cut may end early
-			var m kb.Minutes
-			if json.Unmarshal(d.Minutes, &m) == nil && m.Markdown != "" {
-				fmt.Fprintf(&b, "\nminutes.md:\n%s\n", m.Markdown)
-				b.WriteString(s.minutesActionLines(ctx, d.ID, &m))
-			}
-		}
-		if len(d.Recap) > 0 { // an all-day recording's recap (kb_day.go): a whole day's transcript is far past the cut
-			var rc kb.DayRecap
-			if json.Unmarshal(d.Recap, &rc) == nil && rc.Markdown != "" {
-				fmt.Fprintf(&b, "\nrecap.md:\n%s\n", rc.Markdown)
-				b.WriteString(s.recapActionLines(ctx, d.ID, &rc))
-			}
-		}
-		// A meeting's photos (photos.md) and shared artifacts (artifacts.md): after the minutes' action items, before the transcript.
-		if a.Kind == kb.KindRecording {
-			b.WriteString(e.RecordingMediaMarkdown(d.ID))
-		}
-		if a.Kind == kb.KindMeeting || a.Kind == kb.KindEvent {
-			b.WriteString(s.recordingsAt(ctx, e, a.Kind, d.ID))
-		}
-		var trimmed struct {
-			At   *time.Time                  `json:"trimmed_at"`
-			Kind recordingwire.RecordingKind `json:"kind"`
-		}
-		switch {
-		case a.Kind != kb.KindRecording || json.Unmarshal(d.Meta, &trimmed) != nil || trimmed.At == nil:
-		case trimmed.Kind == kb.RecordingDay:
-			fmt.Fprintf(&b, "\ntranscript.md: expired %s (assistant.recording_text_days); only the recap above is kept, until "+
-				"assistant.minutes_days after the day (0 means forever, the default), and it can't be written again.\n", trimmed.At.In(s.location(ctx)).Format("2006-01-02"))
-		default:
-			fmt.Fprintf(&b, "\ntranscript.md: expired %s (assistant.recording_text_days); only the minutes above are kept, until "+
-				"assistant.minutes_days after the meeting (0 means forever, the default), and they can't be made again.\n", trimmed.At.In(s.location(ctx)).Format("2006-01-02"))
-		}
-		switch {
-		case d.Recent != "" && a.Kind == kb.KindRecording:
-			fmt.Fprintf(&b, "\ntranscript.md:\n%s\n", d.Recent)
-		case d.Recent != "":
-			fmt.Fprintf(&b, "\nMessages, last 7 days:\n%s\n", d.Recent)
-		}
-		return knowledge.FitKBGet(b.String(), d.Path), nil
+		return knowledge.RenderKBGet(
+			e, a.Kind, d, section, a.Limit, a.Offset, s.location(ctx), review.String(),
+			func(id string, m *kb.Minutes) string { return s.minutesActionLines(ctx, id, m) },
+			func(id string, rc *kb.DayRecap) string { return s.recapActionLines(ctx, id, rc) },
+			func(kind, id string) string { return s.recordingsAt(ctx, e, kind, id) },
+		), nil
 	case "kb_update":
 		if e.Store.ReadOnly() {
 			return "", kb.ErrReadOnly

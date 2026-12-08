@@ -114,7 +114,7 @@ func TestSearchSkipsChatIngestBookkeeping(t *testing.T) {
 		"chats/example-group0/" + ingestReceiptLog: false, "chats/example-group0/" + retentionLog: false,
 		"chats/example-group0/messages/" + zoneFile: false, "chats/example-group0/" + retentionFile: false,
 		"chats/example-group0/meta.json": true, "chats/example-group0/summary.md": true,
-		"chats/example-group0/messages/2026-11-12.md": true, "people/p1/" + ingestReceipts: true,
+		"chats/example-group0/messages/2026-11-12.md": true, "people/p1/" + ingestReceipts: false,
 	} {
 		if searchable(rel) != want {
 			t.Errorf("searchable(%s) = %v, want %v", rel, !want, want)
