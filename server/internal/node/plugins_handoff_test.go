@@ -279,7 +279,7 @@ func TestPluginHandoffCallHandoffLockedExpiry(t *testing.T) {
 				default:
 				}
 				// Errors are expected while the lease expires and the package is stopped; the race is the target.
-				_, _, _ = ph.callHandoff(rctx, imessagewire.ID, "connector.list", nil)
+				_, _, _ = ph.callHandoff(rctx, proto.PluginNodeCall{ID: proto.PluginNodeExtensionID(imessagewire.ID), Method: "connector.list"})
 			}
 		}()
 	}

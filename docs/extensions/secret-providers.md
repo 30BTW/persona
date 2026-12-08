@@ -429,12 +429,16 @@ Source calls require a process identity the resident node can verify (currently 
 closed. An attempted commit invalidates the provider's cached launcher values, including references spelled by names,
 so a changed credential is asked for again (quietly) at its next use.
 
-Raw provider/op error text is withheld on the write path; only safe structured error codes (`locked`, `not_signed_in`,
-`op_missing`, `offline`, `not_found`, `rate_limited`, `refused`) are mapped to fixed actionable messages. Both
-`describe` and `commit` verify desktop authorization first via non-prompting `op whoami` inside the resident node so a
-locked 1Password app or lapsed authorization fails fast without opening an unattended desktop approval prompt or
-waiting out a timeout. Audit rows (`secret_stored`, `secret_store_failed`) contain only target metadata, requesting
-machine/session and approving device, never ciphertext, plaintext, paths or templates.
+Raw provider/op error text is withheld on the write path; only safe structured error codes (`authorization_required`,
+`locked`, `not_signed_in`, `op_missing`, `offline`, `not_found`, `rate_limited`, `refused`) are mapped to fixed
+actionable messages. Both `describe` and `commit` verify desktop authorization first via non-prompting `op whoami`
+inside the resident node so a locked 1Password app or lapsed authorization fails fast without opening an unattended
+desktop approval prompt or waiting out a timeout. A cold or lapsed process lease is distinct from a concrete lock: it
+answers top-level `authorization_required` with `data {state, reason, legacy_code: "locked", action: "op.authorize"}`.
+The Hub preserves those fields, keeps the previous `locked` / `not_signed_in` / `op_missing` handling unchanged, and
+tells the owner to open **Settings › Extensions › 1Password › Connection › Check again**, approve there, and retry; it
+never says the store check already opened a desktop prompt. Audit rows (`secret_stored`, `secret_store_failed`) contain
+only target metadata, requesting machine/session and approving device, never ciphertext, plaintext, paths or templates.
 Owned byte buffers are cleared when possible; Go and JSON encoders can retain other memory copies until GC.
 
 Desktop authorization remains subject to 1Password's policy: **10 minutes idle, a hard 12-hour limit, and revocation
@@ -444,6 +448,19 @@ authorizes it only for something new (a first reference, a rotated secret, a ref
 minutes without use, discards its output, stops after a failed refresh, and stops before its locally observed 12-hour
 window. A lock or a session authorized earlier than the node observed can still require authorization. Keepalive never
 changes lock settings or approves a prompt. See [1Password's authorization model](https://developer.1password.com/docs/cli/app-integration-security/).
+
+With `onepassword` 0.4.11 or later, **Check again** is the explicit, owner-initiated recovery path: the Hub-side program
+calls the node's `op.authorize` without `quiet`, and the node returns `state` `absent`, `cold`, `awaiting_approval`,
+`authorized` or `locked` (with optional stable `code`, `reason`, `prompt` and fixed non-secret `message`). The node's
+probe is bounded by `min(25s, within_ms - 500ms)`; the Hub gives this Connection action and its `nodes.call` a 35 s
+budget, while ordinary UI actions and node calls keep their existing deadlines. The Hub also strips `quiet` from
+`op.authorize` parameters and requires package version 0.4.11 or newer. An older Hub-side package is stopped before
+its Check again action can silently take the old quiet refresh path, and an unknown method, missing state or stale
+node revision answers `extension_update_required` instead. For this method only, `plugin.node.call` carries the Hub
+package version and identity revision so a node that understands the fence refuses to route the call to a stale
+program; older nodes ignore those optional fields. Catalog upgrades still reload the Hub program and synchronize the
+selected node program through the ordinary extension-upgrade settle flow. The phone approval for a secret write is a
+separate consent step and is never skipped or replaced by desktop authorization.
 
 ## The CLI in the sessions Persona starts
 

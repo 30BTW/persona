@@ -154,6 +154,7 @@ func TestSecretStorageDescribeSurfacesActionableLockAndOfflineErrors(t *testing.
 		want     string
 		wantKind string
 	}{
+		{"authorization_required", "Check again", proto.ToolErrorUnavailable},
 		{"locked", "locked or op is not authorized", proto.ToolErrorUnavailable},
 		{"not_signed_in", "locked or op is not authorized", proto.ToolErrorUnavailable},
 		{"offline", "offline", proto.ToolErrorUnavailable},
@@ -183,6 +184,24 @@ func TestSecretStorageDescribeSurfacesActionableLockAndOfflineErrors(t *testing.
 				t.Fatalf("%s: fell back to opaque describe error: %q", tc.code, got)
 			}
 		})
+	}
+}
+
+func TestSecretStoreAuthorizationRequiredMessageDoesNotClaimADesktopPrompt(t *testing.T) {
+	msg := secretStoreErrMessage(&extmgr.SecretError{Code: "authorization_required"}, "fallback", false)
+	for _, want := range []string{
+		"Settings › Extensions › 1Password › Connection",
+		"Check again",
+		"approve the 1Password prompt",
+		"no desktop prompt was triggered by the store check",
+		"nothing was written",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("message %q missing %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, "desktop prompt was shown") || strings.Contains(msg, "already prompted") {
+		t.Fatalf("message falsely reports a desktop prompt: %q", msg)
 	}
 }
 

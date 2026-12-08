@@ -411,3 +411,25 @@ func TestPluginNodePayloadJSONEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestPluginNodeCallProgramMatchesOptionalRevisionFence(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		call     PluginNodeCall
+		version  string
+		revision int64
+		want     bool
+	}{
+		{"ordinary call has no fence", PluginNodeCall{Method: "op.vaults"}, "0.4.10", 41, true},
+		{"same release", PluginNodeCall{Method: "op.authorize", Version: "0.4.11", Revision: 42}, "0.4.11", 42, true},
+		{"old version", PluginNodeCall{Method: "op.authorize", Version: "0.4.11"}, "0.4.10", 42, false},
+		{"old revision", PluginNodeCall{Method: "op.authorize", Revision: 42}, "0.4.11", 41, false},
+		{"either field is enough to reject", PluginNodeCall{Method: "op.authorize", Version: "0.4.11", Revision: 42}, "0.4.11", 41, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.call.ProgramMatches(tc.version, tc.revision); got != tc.want {
+				t.Fatalf("ProgramMatches(%q, %d) = %t, want %t", tc.version, tc.revision, got, tc.want)
+			}
+		})
+	}
+}

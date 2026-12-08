@@ -29,8 +29,10 @@ func secretStoreErrMessage(err error, fallback string, committed bool) string {
 		suffix = "; check item metadata before retrying"
 	}
 	switch se.Code {
+	case "authorization_required":
+		return "1Password CLI authorization for the resident extension process is required before this write; no desktop prompt was triggered by the store check. On the configured computer open Settings › Extensions › 1Password › Connection, click Check again and approve the 1Password prompt, then retry the secret store operation" + suffix
 	case "locked", "not_signed_in":
-		return "1Password on the resident computer is locked or op is not authorized; unlock 1Password and re-authorize op in Settings › Extensions › 1Password › Check again before retrying (no desktop prompt was triggered)" + suffix
+		return "1Password on the resident computer is locked or op is not authorized; unlock 1Password and re-authorize op in Settings › Extensions › 1Password › Connection before retrying (no desktop prompt was triggered)" + suffix
 	case "op_missing":
 		return "1Password CLI (op) is not installed on the configured resident computer" + suffix
 	case "offline":
@@ -52,7 +54,7 @@ func secretStoreErrResult(err error, fallback string, committed bool) proto.Tool
 	var se *extmgr.SecretError
 	if errors.As(err, &se) {
 		switch se.Code {
-		case "locked", "not_signed_in", "op_missing", "offline":
+		case "authorization_required", "locked", "not_signed_in", "op_missing", "offline":
 			return proto.ErrorResult(proto.ToolErrorUnavailable, msg, 0)
 		case "rate_limited":
 			return proto.ErrorResult(proto.ToolErrorRateLimited, msg, 0)

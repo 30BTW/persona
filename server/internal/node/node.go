@@ -1802,7 +1802,12 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		// package the built-in reader answers exactly as before (connectors.go). No new method label is added: the
 		// hand-off stays inside this existing branch.
 		if ph := n.pluginHostIfAny(); ph != nil {
-			if out, ok, err := ph.callHandoff(ctx, imessagewire.ID, method, params); ok {
+			call := proto.PluginNodeCall{
+				ID:     proto.PluginNodeExtensionID(imessagewire.ID),
+				Method: method,
+				Params: proto.PluginNodeCallParams(params),
+			}
+			if out, ok, err := ph.callHandoff(ctx, call); ok {
 				return out, err
 			}
 		}

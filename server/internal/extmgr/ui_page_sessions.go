@@ -299,9 +299,12 @@ func (h *Manager) uiStream(ctx context.Context, call extwire.UIStreamCall) (json
 		}()
 		// Reauthorize context/contribution/grants before asking for confirmation and
 		// again after it. No session lock is held over host RPC or the source reader.
-		_, err = h.withUI(ctx, s.extension, s.contribution, uiRequestFromParams(s.params), func(_ *extension.Extension, hp *hubExtension, item extension.UIItem, _ extension.UISlot, _ extension.UIParams) (extension.ActionResult, error) {
+		_, err = h.withUI(ctx, s.extension, s.contribution, uiRequestFromParams(s.params), func(p *extension.Extension, hp *hubExtension, item extension.UIItem, _ extension.UISlot, _ extension.UIParams) (extension.ActionResult, error) {
 			if item.ID != s.contribution || hp.proc != s.process || s.process.Generation() != s.run {
 				return extension.ActionResult{}, pageError("expired")
+			}
+			if err := onePasswordUIActionGate(p.Record.ID, item.ID, event.Action, p.Record.Version); err != nil {
+				return extension.ActionResult{}, err
 			}
 			if action.Confirm != "" {
 				input, _ := json.Marshal(action)
@@ -333,7 +336,7 @@ func (h *Manager) uiStream(ctx context.Context, call extwire.UIStreamCall) (json
 			return nil, pageError("stale")
 		}
 		ps.mu.Unlock()
-		cctx, cancel := context.WithTimeout(ctx, uiTimeout)
+		cctx, cancel := context.WithTimeout(ctx, uiActionCallBudget(s.extension, s.contribution, event.Action))
 		// The native render revision is independent of the emitted wire revision.
 		var result uiPageEventReply
 		result, err = buswire.Call(cctx, s.process, uiPageEventMethod, uiPageEventParams{Session: s.id, Ticket: randomHex(16), Interaction: uiPageInteraction{

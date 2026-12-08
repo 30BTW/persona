@@ -172,11 +172,33 @@ type PluginNodeStates struct {
 	Programs []PluginNodeState `json:"programs"`
 }
 
+// CodeExtensionUpdateRequired says that the Hub and the extension program on a computer do not run the same package
+// revision, or that the program is too old to know the requested method. The owner updates the extension (or waits for
+// an upgrade to reach the computer) and retries; falling back to an older quiet path is never a valid answer.
+const CodeExtensionUpdateRequired = "extension_update_required"
+
 // PluginNodeCall: plugin.node.call, a method of the plugin protocol to the program.
 type PluginNodeCall struct {
 	ID     PluginNodeExtensionID `json:"id"`
 	Method string                `json:"method"`
 	Params PluginNodeCallParams  `json:"params,omitempty"`
+	// Version and Revision are set for calls whose Hub-side caller requires the exact package release it negotiated
+	// (currently op.authorize). A node that knows these fields refuses a stale running program instead of letting it
+	// answer with older behavior. Older nodes ignore them, and ordinary calls leave them empty.
+	Version  string `json:"version,omitempty"`
+	Revision int64  `json:"identity_revision,omitempty"`
+}
+
+// ProgramMatches reports whether the running program's version and identity revision satisfy this call's optional
+// fence. Empty expected fields impose no requirement, so ordinary calls and older Hubs keep their old behavior.
+func (c PluginNodeCall) ProgramMatches(version string, revision int64) bool {
+	if c.Version != "" && c.Version != version {
+		return false
+	}
+	if c.Revision != 0 && c.Revision != revision {
+		return false
+	}
+	return true
 }
 
 // PluginNodeRenew: plugin.node.renew, the hub is still there: the programs it keeps on a lease go on.

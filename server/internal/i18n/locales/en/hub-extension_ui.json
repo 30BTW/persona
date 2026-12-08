@@ -16,5 +16,6 @@
   "no_machine": "No such machine",
   "no_item": "This item isn’t in the inbox",
   "not_its_item": "This item didn’t come from this extension’s connector",
-  "not_served": "This extension doesn’t handle this connector now"
+  "not_served": "This extension doesn’t handle this connector now",
+  "onepassword_update_required": "Extension update required: update 1Password to {version} or later in Settings › Extensions, then click Check again."
 }

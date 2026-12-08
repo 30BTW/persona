@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/quota"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -440,6 +441,12 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 	unsupported := sanitizeUnsupported(in.Context.Unsupported)
 	return h.withUI(ctx, id, uiID, in, func(p *extension.Extension, hp *hubExtension, item extension.UIItem, slot extension.UISlot, params extension.UIParams) (extension.ActionResult, error) {
 		var res extension.ActionResult
+		if in.Action != "" {
+			// Stop an old Hub-side package before Check again can fall back to its quiet metadata refresh.
+			if err := onePasswordUIActionGate(p.Record.ID, item.ID, in.Action, p.Record.Version); err != nil {
+				return res, err
+			}
+		}
 		if result, handled, err := h.pageLegacy(ctx, p, hp, item, slot, params, in); handled {
 			return result, err
 		}
@@ -451,7 +458,11 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 				params.OwnerUIToken = h.ownerUITokenFor(id)
 			}
 		}
-		cctx, cancel := context.WithTimeout(ctx, uiTimeout)
+		budget := uiTimeout
+		if in.Action != "" {
+			budget = uiActionCallBudget(p.Record.ID, item.ID, in.Action)
+		}
+		cctx, cancel := context.WithTimeout(ctx, budget)
 		defer cancel()
 		var out json.RawMessage
 		var err error
@@ -727,6 +738,8 @@ func (h *Manager) extensionUIRoutes(api *http.ServeMux) {
 			writeExtensionResponseError(w, r, http.StatusForbidden, "forbidden", err)
 		case errors.Is(err, errUseWidget):
 			writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", err)
+		case errors.Is(err, errOnePasswordHubTooOld):
+			writeExtensionResponseError(w, r, http.StatusConflict, proto.CodeExtensionUpdateRequired, err)
 		case errors.Is(err, errOffline):
 			writeExtensionResponseError(w, r, http.StatusServiceUnavailable, "offline", err)
 		case err != nil:

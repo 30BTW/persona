@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/extension"
 	pserve "github.com/nwverse/persona/server/internal/extension/serve"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/quota"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -226,6 +227,45 @@ func uiPackage(t *testing.T) string {
 
 // A plugin's declarative UI: listed where it goes, drawn by the plugin and held to what the apps draw, its actions
 // answered; a launcher section reaches its gateway with the key the plugin never sees; events reach it.
+func TestOnePasswordOldHubCheckAgainReportsExtensionUpdateRequired(t *testing.T) {
+	h, _ := extensionTestHub(t)
+	mux := h.routes()
+
+	dir := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Installed programs run with a clean environment, so the test identity must be set in the wrapper itself.
+	wrapper := "#!/bin/sh\nEXAMPLE_UI_ID=" + onepasswordExtensionID + " EXAMPLE_UI_VERSION=0.4.10 PERSONA_TEST_PLUGIN=ui exec " + self + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "bin", "ui"), []byte(wrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{"manifest_version": 1, "id": "onepassword", "name": "1Password", "version": "0.4.10",
+		"engines": {"plugin_protocol": 1}, "runtime": {"command": {%q: "bin/ui"}}, "activation_events": ["on_startup"],
+		"contributes": {"ui": [{"id": "connection", "title": "Connection", "placement": "extension_page"}]}}`,
+		runtime.GOOS+"-"+runtime.GOARCH)
+	if err := os.WriteFile(filepath.Join(dir, extension.ManifestFile), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	installDir(t, mux, h.cfg.Token, dir)
+	waitLong(t, "the old 1Password Hub program", func() bool {
+		hp := h.extensions.get(onepasswordExtensionID)
+		return hp != nil && hp.proc != nil && hp.proc.Ready()
+	})
+
+	code, out := call(t, mux, "POST", "/api/v1/plugins/onepassword/-/ui/connection", h.cfg.Token, `{"action":"refresh"}`)
+	if code != http.StatusConflict || out["code"] != proto.CodeExtensionUpdateRequired {
+		t.Fatalf("old Check again: code=%d out=%v, want 409 %s", code, out, proto.CodeExtensionUpdateRequired)
+	}
+	if _, found := out["view"]; found {
+		t.Fatalf("old Check again fell through to a quiet refresh view: %v", out)
+	}
+}
+
 func TestExtensionUIAndEvents(t *testing.T) {
 	h, _ := extensionTestHub(t)
 	mux := h.routes()

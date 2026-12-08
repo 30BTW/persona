@@ -16,5 +16,6 @@
   "no_machine": "没有这台机器",
   "no_item": "收件箱里没有这一条",
   "not_its_item": "这一条不是这个扩展的连接器收进来的",
-  "not_served": "这个扩展现在不管这个连接器"
+  "not_served": "这个扩展现在不管这个连接器",
+  "onepassword_update_required": "需要更新扩展：请在“设置 › 扩展”中将 1Password 更新到 {version} 或更高版本，然后点击“重新检查”。"
 }

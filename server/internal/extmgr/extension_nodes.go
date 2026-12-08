@@ -1044,6 +1044,10 @@ func (h *Manager) nodesCall(ctx context.Context, id string, params json.RawMessa
 	if pl == nil || pl.Manifest.NodeProgram() == nil {
 		return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: "nodes.call: the plugin has no program on computers"}
 	}
+	authorize := isOpAuthorizeCall(id, p.Method)
+	if authorize && !extensionVersionAtLeast(pl.Record.Version, opAuthorizeMinVersion) {
+		return nil, opAuthorizeUpdateRequiredError()
+	}
 	m := h.machineByID(p.Machine)
 	if m == nil || !h.extensions.nodeRunsOn(ctx, pl, m) {
 		return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: fmt.Sprintf("nodes.call: not switched on for machine %s", p.Machine)}
@@ -1072,8 +1076,35 @@ func (h *Manager) nodesCall(ctx context.Context, id string, params json.RawMessa
 		return nil, &rpc.Error{Code: extensionNodeOffline, Message: "machine " + p.Machine + " is offline"}
 	}
 	var out json.RawMessage
-	if err := m.call(ctx, "plugin.node.call", proto.PluginNodeCall{ID: proto.PluginNodeExtensionID(id), Method: p.Method, Params: proto.PluginNodeCallParams(p.Params)}, &out); err != nil {
+	call := proto.PluginNodeCall{ID: proto.PluginNodeExtensionID(id), Method: p.Method, Params: proto.PluginNodeCallParams(p.Params)}
+	if authorize {
+		cleaned, err := authorizeNodeParams(p.Params)
+		if err != nil {
+			return nil, &rpc.Error{Code: extension.CodeUnsupported, Message: "nodes.call: op.authorize params must be a JSON object"}
+		}
+		call.Params = proto.PluginNodeCallParams(cleaned)
+		// The explicit approval probe may wait for the desktop owner. Ordinary nodes.call keeps the caller's deadline.
+		cctx, cancel := context.WithTimeout(ctx, opAuthorizeCallBudget)
+		defer cancel()
+		ctx = cctx
+		// Refuse a stale node program that predates the Hub's package revision instead of letting it answer with the
+		// old quiet-refresh behavior. Nodes too old for these fields ignore them; unknown_method below covers those.
+		call.Version = pl.Record.Version
+		call.Revision = extensionNodeRevision(pl)
+	}
+	if err := m.call(ctx, "plugin.node.call", call, &out); err != nil {
+		if authorize && isUnknownNodeMethod(err) {
+			return nil, opAuthorizeUpdateRequiredError()
+		}
 		return nil, err
+	}
+	if authorize {
+		if _, err := parseOpAuthorizeAnswer(out); err != nil {
+			if errors.Is(err, errOpAuthorizeStateMissing) {
+				return nil, opAuthorizeUpdateRequiredError()
+			}
+			return nil, &rpc.Error{Code: "invalid_response", Message: "op.authorize returned an unreadable answer; update the 1Password extension and try again"}
+		}
 	}
 	return out, nil
 }

@@ -35,6 +35,20 @@ type SecretError struct {
 	// RetryAfter is the provider's own wait for rate_limited, in seconds (0: unknown).
 	RetryAfter float64
 	err        error
+	// authorization keeps the structured data of secrets.store's authorization_required code. It never contains a
+	// reference, item name, account or secret value.
+	authorization *storeAuthorizationRequired
+}
+
+// StoreAuthorizationRequired reports the structured recovery data of a cold/lapsed resident-process lease. ok is
+// false for every legacy code, including locked with similar-looking data: only the top-level authorization_required
+// code changes the guidance.
+func (e *SecretError) StoreAuthorizationRequired() (state, reason, legacyCode, action string, ok bool) {
+	if e == nil || e.Code != opAuthorizeStoreCode || e.authorization == nil {
+		return "", "", "", "", false
+	}
+	d := e.authorization
+	return d.State, d.Reason, d.LegacyCode, d.Action, true
 }
 
 // Error is the error's words; one made with only a Code (a test's) is its code.
