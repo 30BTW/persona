@@ -315,14 +315,22 @@ func (n *Node) setModel(ctx context.Context, id, model string) error {
 	}
 	n.typing.typed(pane, cmd)
 	var last string
-	recorded := false
+	recorded, confirmed := false, false
 	for range 15 {
-		time.Sleep(modelLook)
+		if ctx.Err() != nil {
+			break
+		}
+		if !sleepCtx(ctx, modelLook) {
+			break
+		}
 		if recorded, _ = modelRecorded(record, recordFrom, model); recorded {
 			break // Claude Code's own word, whatever the screen shows by now
 		}
 		s, err := n.readPane(ctx, pane, "visible", 60)
 		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
 			continue
 		}
 		last = s
@@ -331,10 +339,20 @@ func (n *Node) setModel(ctx context.Context, id, model string) error {
 			return fmt.Errorf("Claude Code 打开了模型选择器而没有直接切换，已取消")
 		}
 		if modelOutcome(s, model) == nil {
+			confirmed = true
 			break
 		}
 	}
-	if !recorded {
+	if !recorded && !confirmed && ctx.Err() != nil {
+		if recorded, _ = modelRecorded(record, recordFrom, model); !recorded {
+			if record != "" {
+				// Typed, and Claude Code may yet run it: its record, when it comes, is taken up (takeAwaitedModel).
+				n.awaitModel(id, awaitedModel{Model: model, From: from, Path: record, Offset: recordFrom, Checked: recordFrom, At: time.Now()})
+			}
+			return ctx.Err()
+		}
+	}
+	if !recorded && !confirmed {
 		if err := modelOutcome(last, model); err != nil {
 			if errors.As(err, &modelUnconfirmed{}) && record != "" {
 				// Typed, and Claude Code may yet run it: its record, when it comes, is taken up (takeAwaitedModel).
@@ -410,6 +428,9 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 				}
 			}
 			if err := validModes("", effort); err != nil {
+				return false, false, "", err
+			}
+			if err := n.switchingRefusal(id); err != nil {
 				return false, false, "", err
 			}
 			if handled, err := n.ccPluginSetSettings(ctx, id, m, effort); handled {

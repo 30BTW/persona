@@ -583,6 +583,9 @@ func (n *Node) ccPluginSetSettings(ctx context.Context, id, model, effort string
 		if !n.ccPlugins.settingsCapable(id, c.pid) {
 			return false, nil
 		}
+		if ctx.Err() != nil {
+			return true, ctx.Err()
+		}
 		upd := ccPluginSettings{
 			ID:     strings.ReplaceAll(newUUID(), "-", ""),
 			Model:  model,
@@ -591,6 +594,9 @@ func (n *Node) ccPluginSetSettings(ctx context.Context, id, model, effort string
 		acks := n.ccPlugins.expect(id, upd.ID)
 		defer n.ccPlugins.settle(id, upd.ID)
 		if !n.ccPlugins.handOver(ctx, id, c.pid, ccPluginDelivery{Messages: []ccPluginMessage{}, Settings: &upd}, ccPluginPickupWait) {
+			if ctx.Err() != nil {
+				return true, ctx.Err()
+			}
 			// Poll is momentarily reconnecting: queue it for the next poll rather than dropping the user's pick.
 			n.ccPlugins.queueSettings(id, model, effort)
 			return true, nil
@@ -610,6 +616,9 @@ func (n *Node) ccPluginSetSettings(ctx context.Context, id, model, effort string
 		}
 	}
 	if claudeDesktopOpens && readClaudeDesktopIndex(n.home).about[id].local != "" && n.desktopPluginReady() {
+		if ctx.Err() != nil {
+			return true, ctx.Err()
+		}
 		n.ccPlugins.queueSettings(id, model, effort)
 		return true, nil
 	}
