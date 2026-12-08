@@ -1010,6 +1010,7 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 			{ID: "ix_block_oauth", MachineID: "server", SessionID: "main-sess", Kind: proto.IxPermission, ToolName: "mcp__github__create_comment", Summary: "Authorize at https://github.com/login/oauth/authorize?client_id=1", CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute)},
 		} {
 			callCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
 			done := make(chan struct{})
 			applied := false
 			go func(ix proto.Interaction) {
@@ -1073,6 +1074,7 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 			{ID: "ix_dev_1pw", MachineID: "server", SessionID: "main-sess", Kind: proto.IxPermission, ToolName: "computer_run", ToolInput: json.RawMessage(`{"app":"1Password"}`), CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute)},
 		} {
 			callCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
 			done := make(chan struct{})
 			go func(ix proto.Interaction) {
 				defer close(done)
