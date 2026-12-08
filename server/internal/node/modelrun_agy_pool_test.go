@@ -2711,3 +2711,145 @@ func TestModelRunAgyWarmPoisonedEmptyAndCLIErrorsEvictWorker(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyWarmWorkerHandleSessionUpdateIsolatesSessionID(t *testing.T) {
+	turn := newAgyTurnCollector()
+	w := &agyWarmWorker{
+		turn:          turn,
+		dynamicCmds:   map[string]struct{}{},
+		commandsReady: make(chan struct{}),
+	}
+	sendUpdate := func(sessionID string, update map[string]any) {
+		raw, err := json.Marshal(map[string]any{
+			"sessionId": sessionID,
+			"update":    update,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.handleSessionUpdate(raw)
+	}
+
+	// Before session/new resolves, stray updates from an earlier session must be ignored.
+	sendUpdate("sess-prev", map[string]any{
+		"sessionUpdate": "agent_message_chunk",
+		"content":       map[string]any{"type": "text", "text": "stale-before-new"},
+	})
+	sendUpdate("sess-prev", map[string]any{
+		"sessionUpdate": "config_option_update",
+		"configOptions": []map[string]any{
+			{"id": "model", "category": "model", "currentValue": "stale-model"},
+			{"id": "thought_level", "category": "thought_level", "currentValue": "max"},
+		},
+	})
+	if got := turn.getText(); got != "" {
+		t.Fatalf("text before sessionID set = %q, want empty", got)
+	}
+	if m, eff := turn.getModel(); m != "" || eff != "" {
+		t.Fatalf("config before sessionID set = (%q, %q), want empty", m, eff)
+	}
+
+	// Once sess-2 is active, updates from sess-1 must still be ignored, while sess-2 and omitted sessionId apply.
+	turn.setSessionID("sess-2")
+	sendUpdate("sess-1", map[string]any{
+		"sessionUpdate": "agent_message_chunk",
+		"content":       map[string]any{"type": "text", "text": "stale-other-session"},
+	})
+	sendUpdate("sess-1", map[string]any{
+		"sessionUpdate": "config_option_update",
+		"configOptions": []map[string]any{
+			{"id": "model", "category": "model", "currentValue": "wrong-model"},
+			{"id": "thought_level", "category": "thought_level", "currentValue": "low"},
+		},
+	})
+	sendUpdate("sess-2", map[string]any{
+		"sessionUpdate": "config_option_update",
+		"configOptions": []map[string]any{
+			{"id": "model", "category": "model", "currentValue": "gemini-4-neon"},
+			{"id": "thought_level", "category": "thought_level", "currentValue": "high"},
+		},
+	})
+	sendUpdate("sess-2", map[string]any{
+		"sessionUpdate": "agent_message_chunk",
+		"content":       map[string]any{"type": "text", "text": "hello "},
+	})
+	sendUpdate("", map[string]any{
+		"sessionUpdate": "agent_message_chunk",
+		"content":       map[string]any{"type": "text", "text": "world"},
+	})
+	if got := turn.getText(); got != "hello world" {
+		t.Fatalf("text = %q, want %q", got, "hello world")
+	}
+	if m, eff := turn.getModel(); m != "gemini-4-neon" || eff != "high" {
+		t.Fatalf("config = (%q, %q), want (%q, %q)", m, eff, "gemini-4-neon", "high")
+	}
+
+	// Unexpected tool_call must remain fail-closed regardless of sessionId.
+	sendUpdate("sess-1", map[string]any{
+		"sessionUpdate": "tool_call",
+		"name":          "run_shell",
+	})
+	if turn.securityErr() == nil {
+		t.Fatal("expected tool_call to trigger securityErr even with mismatched sessionId")
+	}
+}
+
+func TestAgyACPRPCErrorPreservesDataDetail(t *testing.T) {
+	t.Run("replaces generic internal error with string data", func(t *testing.T) {
+		err := agyACPRPCError("agy", &agyRPCError{
+			Code:    -32603,
+			Message: "Internal error",
+			Data:    json.RawMessage(`"RESOURCE_EXHAUSTED (code 429): Individual quota reached"`),
+		})
+		if err == nil || !strings.Contains(err.Error(), "RESOURCE_EXHAUSTED (code 429): Individual quota reached") {
+			t.Fatalf("err = %v, want quota detail from error.data", err)
+		}
+		if strings.Contains(err.Error(), "Internal error") {
+			t.Fatalf("err = %v, should replace generic Internal error", err)
+		}
+	})
+
+	t.Run("appends structured details field", func(t *testing.T) {
+		err := agyACPRPCError("agy", &agyRPCError{
+			Code:    -32603,
+			Message: "Request failed",
+			Data:    json.RawMessage(`{"details":"model gemini-foo unavailable"}`),
+		})
+		if err == nil || !strings.Contains(err.Error(), "Request failed: model gemini-foo unavailable") {
+			t.Fatalf("err = %v, want structured details appended", err)
+		}
+	})
+
+	t.Run("extracts nested error.message", func(t *testing.T) {
+		err := agyACPRPCError("agy", &agyRPCError{
+			Code:    -32603,
+			Message: "Internal error",
+			Data:    json.RawMessage(`{"error":{"message":"upstream overloaded"}}`),
+		})
+		if err == nil || !strings.Contains(err.Error(), "upstream overloaded") {
+			t.Fatalf("err = %v, want nested error.message", err)
+		}
+	})
+
+	t.Run("avoids duplicating identical detail", func(t *testing.T) {
+		err := agyACPRPCError("agy", &agyRPCError{
+			Code:    -32602,
+			Message: "invalid model",
+			Data:    json.RawMessage(`"invalid model"`),
+		})
+		if err == nil || err.Error() != "model.run: invalid model" {
+			t.Fatalf("err = %v, want %q", err, "model.run: invalid model")
+		}
+	})
+
+	t.Run("keeps auth errors mapped to CodeModelRunLoggedOut", func(t *testing.T) {
+		err := agyACPRPCError("agy", &agyRPCError{
+			Code:    -32000,
+			Message: "Internal error",
+			Data:    json.RawMessage(`{"details":"Authentication required"}`),
+		})
+		if runCode(err) != proto.CodeModelRunLoggedOut {
+			t.Fatalf("err = %v, want CodeModelRunLoggedOut", err)
+		}
+	})
+}

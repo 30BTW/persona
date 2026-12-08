@@ -628,9 +628,19 @@ func (c *agyTurnCollector) setSessionID(sid string) {
 	c.mu.Unlock()
 }
 
-func (c *agyTurnCollector) appendText(s string) {
+func (c *agyTurnCollector) matchesSessionLocked(sid string) bool {
+	if c.sessionID == "" {
+		return false
+	}
+	sid = strings.TrimSpace(sid)
+	return sid == "" || sid == c.sessionID
+}
+
+func (c *agyTurnCollector) appendTextFor(sid, s string) {
 	c.mu.Lock()
-	c.text.WriteString(s)
+	if c.matchesSessionLocked(sid) {
+		c.text.WriteString(s)
+	}
 	c.mu.Unlock()
 }
 
@@ -652,6 +662,19 @@ func (c *agyTurnCollector) beginModelSwitch(targetModel string) {
 
 func (c *agyTurnCollector) updateConfig(fallbackModel string, info agyConfigOptionsInfo) {
 	c.mu.Lock()
+	c.updateConfigLocked(fallbackModel, info)
+	c.mu.Unlock()
+}
+
+func (c *agyTurnCollector) updateConfigFor(sid, fallbackModel string, info agyConfigOptionsInfo) {
+	c.mu.Lock()
+	if c.matchesSessionLocked(sid) {
+		c.updateConfigLocked(fallbackModel, info)
+	}
+	c.mu.Unlock()
+}
+
+func (c *agyTurnCollector) updateConfigLocked(fallbackModel string, info agyConfigOptionsInfo) {
 	if info.model != "" {
 		c.activeModel = info.model
 	} else if fallbackModel != "" {
@@ -667,7 +690,6 @@ func (c *agyTurnCollector) updateConfig(fallbackModel string, info agyConfigOpti
 			c.thoughtLevel = ""
 		}
 	}
-	c.mu.Unlock()
 }
 
 func (c *agyTurnCollector) getModel() (model, effort string) {
@@ -1161,7 +1183,7 @@ func (w *agyWarmWorker) handleSessionUpdate(raw json.RawMessage) {
 			turn := w.turn
 			w.mu.Unlock()
 			if turn != nil {
-				turn.appendText(env.Update.Content.Text)
+				turn.appendTextFor(env.SessionID, env.Update.Content.Text)
 			}
 		}
 
@@ -1172,7 +1194,7 @@ func (w *agyWarmWorker) handleSessionUpdate(raw json.RawMessage) {
 			turn := w.turn
 			w.mu.Unlock()
 			if turn != nil {
-				turn.updateConfig("", info)
+				turn.updateConfigFor(env.SessionID, "", info)
 			}
 		}
 
@@ -2001,11 +2023,57 @@ func isAgyACPAuthError(e *agyRPCError) bool {
 	return isAgyLoggedOut(e.Message) || isAgyLoggedOut(string(e.Data))
 }
 
+func agyRPCErrorDetail(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return ""
+	}
+	var str string
+	if json.Unmarshal(raw, &str) == nil {
+		return strings.TrimSpace(str)
+	}
+	var obj struct {
+		Details string          `json:"details"`
+		Message string          `json:"message"`
+		Error   json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(raw, &obj) != nil {
+		return ""
+	}
+	if s := strings.TrimSpace(cmp.Or(obj.Details, obj.Message)); s != "" {
+		return s
+	}
+	if len(obj.Error) > 0 {
+		var errStr string
+		if json.Unmarshal(obj.Error, &errStr) == nil {
+			return strings.TrimSpace(errStr)
+		}
+		var nested struct {
+			Message string `json:"message"`
+			Details string `json:"details"`
+		}
+		if json.Unmarshal(obj.Error, &nested) == nil {
+			return strings.TrimSpace(cmp.Or(nested.Message, nested.Details))
+		}
+	}
+	return ""
+}
+
 func agyACPRPCError(launcher string, e *agyRPCError) error {
 	if isAgyACPAuthError(e) {
 		return &rpc.Error{Code: proto.CodeModelRunLoggedOut, Message: "model.run: " + launcher + " is not logged in here"}
 	}
-	msg := checkOutput(textfmt.StripTerminalEscapes(e.Error()))
+	rawMsg := e.Error()
+	if e != nil {
+		if detail := agyRPCErrorDetail(e.Data); detail != "" && !strings.Contains(strings.ToLower(rawMsg), strings.ToLower(detail)) {
+			if rawMsg == "" || strings.EqualFold(strings.TrimSpace(rawMsg), "internal error") {
+				rawMsg = detail
+			} else {
+				rawMsg = rawMsg + ": " + detail
+			}
+		}
+	}
+	msg := checkOutput(textfmt.StripTerminalEscapes(rawMsg))
 	if msg == "" {
 		msg = fmt.Sprintf("ACP error %d", e.Code)
 	}
