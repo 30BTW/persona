@@ -420,3 +420,8 @@ export function isListShortcutContextActiveForState(
   if (shownName === 'resources') return true;
   return !phoneTop && (section === 1 || section === 2 || section === 5);
 }
+
+/** Whether narrow sidebar menu offers the local Full screen toggle (`#25741`), hidden when wide or computer fullscreen. */
+export function shouldShowNarrowSidebarFullscreen(isWide: boolean, computerFullscreen: boolean): boolean {
+  return !isWide && !computerFullscreen;
+}

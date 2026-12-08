@@ -3,7 +3,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { clientLocale } from '../core/ClientLocale';
 import { interactionIsDelegated } from '../models/InteractionDecision';
 import { briefWaitDuration } from '../core/PhoneBrief';
-import { relativeActivityDate } from '../core/PhoneDate';
+import { phoneWhenText } from '../core/PhoneDate';
 import {
   NeedsYouTimePart,
   NeedsYouTimeStrings,
@@ -421,16 +421,7 @@ export struct AssistantBriefCard {
 
   private cardTimestampLabel(): string {
     const raw = Wire.text(this.item, 'at') || Wire.text(this.item, 'created_at');
-    const ms = Date.parse(raw);
-    if (!Number.isFinite(ms)) return '';
-    return relativeActivityDate(
-      ms,
-      this.needsTimeNow,
-      this.language(),
-      tr('agent_time_just_now'),
-      tr('kb_minutes_ago'),
-      tr('kb_yesterday')
-    );
+    return phoneWhenText(raw, this.needsTimeNow, this.language());
   }
 
   private todayClockTime(raw: string): string {

@@ -1,4 +1,4 @@
-import { phoneDueDate, phoneTodoPlanDate, relativeActivityDate } from '../core/PhoneDate';
+import { phoneDueDate, phoneTodoPlanDate, phoneWhenText } from '../core/PhoneDate';
 import { nativeEnvironment, NativeEnvironment } from '../platform/NativeEnvironment';
 import { nativeSheetInset } from '../platform/NativeInsets';
 import { common } from '@kit.AbilityKit';
@@ -25,7 +25,6 @@ import type { BatchDomainItemMeta, BatchSelectionState, BatchTodoDueTarget, Todo
 import { computeDueBoundaryWaitMs, isTodoItemOverdue, parseDueBoundaryMs } from '../core/TodoDueBuckets';
 import { BatchSelectionBar } from './BatchSelectionBar';
 import type { BatchActionDescriptor } from './BatchSelectionBar';
-import settings from '@ohos.settings';
 import { IconActions } from '../design/IconActions';
 import { Symbols } from '../design/Symbols';
 import { Colors } from '../design/Colors';
@@ -171,7 +170,6 @@ export struct TodoWorkspacePage {
   private dragY:number = 0;
   private ignoreClickUntil:number = 0;
   @Local clock:number = Date.now();
-  @Local listClockStyle:string = 'locale';
   private clockTimer:number = -1;
   private dueBoundaryTimer: number = -1;
   private dueBoundaryTracked: string = '';
@@ -235,7 +233,6 @@ export struct TodoWorkspacePage {
       }).catch(() => {});
     }
     this.applySplitRouteForRow();
-    this.readListClockStyle();
     try { this.weekStart = i18n.System.getFirstDayOfWeek() % 7; } catch (_) {}
     this.clock=Date.now(); this.clockTimer=setInterval(() => { if (this.visible) this.clock=Date.now(); },60000);
     this.lastVisible = this.visible;
@@ -453,7 +450,6 @@ export struct TodoWorkspacePage {
       this.refreshWhenReady();
       this.clock = Date.now();
       this.dueBoundaryTries = 0;
-      this.readListClockStyle();
       this.reconcileDueBoundaryTimer();
     }
   }
@@ -1961,18 +1957,8 @@ export struct TodoWorkspacePage {
         .fontColor(todo.priority === 'high' ? Colors.needs : Colors.secondary).padding({left:5,right:5,top:1,bottom:1}).backgroundColor(Colors.control).borderRadius(Tokens.radiusBadge)
     }.width('100%')
   }
-  private readListClockStyle():void {
-    if (!this.phoneList) return;
-    const context=this.getUIContext().getHostContext();
-    if (!context) return;
-    try {
-      const preference=settings.getValueSync(context,settings.date.TIME_FORMAT,'default');
-      this.listClockStyle=preference==='12' || preference==='24' ? preference : 'locale';
-    } catch (_) { this.listClockStyle='locale'; }
-  }
   private since(todo:TodoWorkspaceItem):string {
-    return relativeActivityDate(Date.parse(todo.updatedAt || todo.createdAt), this.clock, this.dateLocale(),
-      tr('agent_time_just_now'), tr('kb_minutes_ago'), tr('kb_yesterday'), this.phoneList && !this.hubMode() ? this.listClockStyle : '');
+    return phoneWhenText(todo.updatedAt || todo.createdAt, this.clock, this.dateLocale());
   }
   private phoneMeasure(regular:number, largest:number):number {
     return PhoneStyle.formSize(regular,largest,nativeEnvironment.fontScale);
@@ -2268,7 +2254,7 @@ export struct TodoWorkspacePage {
                 .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.ink).layoutWeight(1).maxLines(2)
               if (this.phoneList && !this.hubMode() && this.workspace.showsSeenOnMember(todo)) this.seenChip(():TodoWorkspaceItem=>this.workspace.items.find((item:TodoWorkspaceItem):boolean=>item.id===todo.id && item.manager===todo.manager) || todo)
               SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.secondary])
-            }.constraintSize({minHeight:44}).width('100%').padding({left:57,right:14})
+            }.constraintSize({minHeight:44}).width('100%').padding({left:57,right:this.phoneList && !this.hubMode() ? 20 : 14})
               .accessibilityGroup(!(this.phoneList && !this.hubMode() && this.workspace.showsSeenOnMember(todo)))
               .onClick((event:ClickEvent) => this.openTodoAt(todo,this.workspace.showsSeenOnMember(todo),event)).id('todos.member.'+todo.id)
           },(todo:TodoWorkspaceItem) => todo.id + ':' + todo.title)
@@ -2355,7 +2341,7 @@ export struct TodoWorkspacePage {
       Blank().layoutWeight(1)
       if (this.foldable(binding.value)) SymbolGlyph(this.sectionOpen(binding.value) ? Symbols.down : Symbols.expand)
         .fontSize(Tokens.cappedFontVp('label', nativeEnvironment.fontScale, this.listCompact())).fontColor([Colors.secondary])
-    }.width('100%').constraintSize({minHeight:this.phoneList && !this.hubMode() ? this.phoneMeasure(38.3,45.7) : 40}).padding({left:this.phoneList && !this.hubMode() ? 20 : 5,right:8}).accessibilityGroup(true)
+    }.width('100%').constraintSize({minHeight:this.phoneList && !this.hubMode() ? this.phoneMeasure(38.3,45.7) : 40}).padding({left:this.phoneList && !this.hubMode() ? 20 : 5,right:this.phoneList && !this.hubMode() ? 20 : (this.workspace.effectiveGroup() === 'direction' ? 14 : 8)}).accessibilityGroup(true)
       .onClick(() => {
         if (!this.foldable(binding.value)) return;
         Haptics.tap();

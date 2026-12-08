@@ -104,7 +104,10 @@ import {
   summaryTrayHeaderText,
   summaryTrayTitle
 } from '../core/PinnedProgressModel';
-import { SummaryLine } from './PinnedProgressCard';
+import type { ProgressCardActionSpec } from '../core/PinnedProgressModel';
+import { PinnedProgressActionStrip, SummaryLine } from './PinnedProgressCard';
+import type { ExtensionUIPageActionSlot } from '../core/ExtensionViewTree';
+import { AssistantViewModel } from '../models/AssistantView';
 import {
   AcceptVerificationItem,
   acceptAllItems,
@@ -115,7 +118,19 @@ import {
 } from '../core/AcceptVerifications';
 import { Haptics } from '../platform/Haptics';
 import { toastCenter } from '../models/ToastCenter';
-import { assistantBoardRows, assistantTrayRows, TaskTrayRow, TrayRequest } from '../models/AssistantTrays';
+import type { ConversationTray } from '../models/ConversationTrayWire';
+import {
+  acceptConversationTray,
+  assistantBoardRows,
+  parseConversationTray,
+  projectTrayWithServerEntries,
+  TaskTrayRow,
+  TrayEntryBucketResult,
+  TrayRequest,
+  TraySnapshotProjection,
+  TraySyncDecision,
+  TraySyncSnapshot
+} from '../models/AssistantTrays';
 import { ButtonStyles } from '../design/Controls';
 import { tr } from '../design/Strings';
 import { projectAssistantReceipt, AssistantReceiptProjection, AssistantReceiptCriterion } from '../models/AssistantReceipt';
@@ -201,6 +216,8 @@ export struct AssistantCards {
   @Local private trayVerifyDrawerRow: Record<string, Object> | undefined = undefined;
   @Local private boardBucketFilter: string = '';
   @Local private waveTrayInputFocused: boolean = false;
+  private keptServerTray: TraySyncSnapshot | undefined = undefined;
+  private keptServerTrayScope: string = '';
   @Local private decisionImagePixels: Record<string, image.PixelMap> = {};
   @Local private decisionImageFailed: Record<string, boolean> = {};
   @Local private decisionImageAttempt: Record<string, number> = {};
@@ -338,7 +355,29 @@ export struct AssistantCards {
       this.setWaveTrayInputFocus(false);
       this.hideFailure();
     }
+    if (!this.active || this.trayScope() !== this.keptServerTrayScope) {
+      this.keptServerTray = undefined;
+      this.keptServerTrayScope = this.active ? this.trayScope() : '';
+    }
     this.syncRequests();
+  }
+  @Monitor('feed.serverTrayRevision', 'feed.serverTraySnapshot', 'feed.conversationId', 'model.profile')
+  onServerTrayChanged(): void {
+    const scope = this.trayScope();
+    if (!this.active || scope !== this.keptServerTrayScope) {
+      this.keptServerTray = undefined;
+      this.keptServerTrayScope = this.active ? scope : '';
+    }
+    if (!this.feed.serverTraySnapshot) {
+      this.keptServerTray = undefined;
+      return;
+    }
+    const raw = this.feed.serverTraySnapshot.tray as Object | undefined;
+    const parsed = parseConversationTray(raw);
+    const decision: TraySyncDecision = acceptConversationTray(this.keptServerTray, parsed);
+    if (decision.accepted && decision.snapshot) {
+      this.keptServerTray = decision.snapshot;
+    }
   }
   private summaryProgressView(): PinnedProgressView | null {
     return selectPinnedTopView(this.feed.views, this.feed.conversationId, this.feed.viewBlocks);
@@ -380,16 +419,46 @@ export struct AssistantCards {
       .map((c:AgentDecisionCard) => new TrayRequest(c.machine,c.session,c.request.id,
         c.request.kind==='permission' ? interactionPermissionSubject(c.request) : c.preview,c.since,directUserRequest(c.request),interactionIsDelegated(c.request)));
   }
+  private resolvedServerTray(): ConversationTray | undefined {
+    void this.feed.serverTrayRevision;
+    if (!this.feed.serverTraySnapshot) {
+      this.keptServerTray = undefined;
+      return undefined;
+    }
+    const baseSnapshot = this.keptServerTrayScope === this.trayScope() ? this.keptServerTray : undefined;
+    const raw = this.feed.serverTraySnapshot.tray as Object | undefined;
+    const parsed = parseConversationTray(raw);
+    const decision: TraySyncDecision = acceptConversationTray(baseSnapshot, parsed);
+    return decision.accepted ? decision.snapshot?.tray : baseSnapshot?.tray;
+  }
+  private trayProjectionActive(): boolean {
+    return this.dockOnly && this.active && this.feed.todosReady && this.feed.owner === this.model.profile.manager;
+  }
+  private emptyTrayBucket(): TrayEntryBucketResult {
+    return { n: 0, rows: [], shelved: [], more: 0, fromServer: false };
+  }
+  @Computed get trayProjection(): TraySnapshotProjection {
+    if (!this.trayProjectionActive()) {
+      const empty = this.emptyTrayBucket();
+      return { source: 'fallback', epoch: '', rev: -1, asOf: 0, needsRows: [], running: empty, verify: empty, parked: empty, review: empty, finished: empty, rows: [] };
+    }
+    const serverTray: ConversationTray | undefined = this.resolvedServerTray();
+    const manager = this.feed.owner, session = this.feed.conversationId;
+    const main = !this.model.mainMachineId || this.model.mainMachineId === this.model.selected.machine ? this.model.mainId : '';
+    const requests = this.trayRequests(manager);
+    const openFeed = this.feed.items.filter((i: Record<string, Object>) => Wire.text(i, 'kind') !== 'message' || this.feed.messageState(i) === 'open');
+    return projectTrayWithServerEntries(serverTray, this.feed.directoryTodos, this.model.sessions,
+      openFeed, this.feed.plans, requests, manager, this.model.profile.id, session, main, Date.now());
+  }
   @Computed get trayRows(): TaskTrayRow[] {
-    if (!this.dockOnly || !this.active || !this.feed.todosReady || this.feed.owner!==this.model.profile.manager) return [];
-    const manager=this.feed.owner, session=this.feed.conversationId;
-    const main=!this.model.mainMachineId || this.model.mainMachineId===this.model.selected.machine ? this.model.mainId : '';
-    const requests=this.trayRequests(manager);
-    const feed=this.feed.items.filter((i:Record<string,Object>) => Wire.text(i,'kind')!=='message' || this.feed.messageState(i)==='open');
-    const rows=assistantTrayRows(this.feed.directoryTodos,this.model.sessions,feed,this.feed.plans,requests,manager,this.model.profile.id,session,main,Date.now());
+    if (!this.trayProjectionActive()) return [];
+    const manager = this.feed.owner, session = this.feed.conversationId;
+    const main = !this.model.mainMachineId || this.model.mainMachineId === this.model.selected.machine ? this.model.mainId : '';
+    const requests = this.trayRequests(manager);
+    const rows = this.trayProjection.rows.slice();
     for (const req of requests) {
-      if (req.machine!==this.model.selected.machine || req.session!==session || session===main && !req.direct) continue;
-      rows.unshift(new TaskTrayRow('question',req.id,'needs','needs_you',req.title,'',{}));
+      if (req.machine !== this.model.selected.machine || req.session !== session || session === main && !req.direct) continue;
+      rows.unshift(new TaskTrayRow('question', req.id, 'needs', 'needs_you', req.title, '', {}));
     }
     return rows;
   }
@@ -1076,7 +1145,7 @@ export struct AssistantCards {
   }
 
   private isTrayRowExpandableInPlace(entry: TaskTrayRow): boolean {
-    return (entry.bucket === 'needs' && entry.kind === 'todo' && entry.status !== 'failed') ||
+    return ((entry.bucket === 'needs' || entry.bucket === 'verify') && entry.kind === 'todo' && entry.status !== 'failed') ||
       (entry.bucket === 'progress' && entry.kind === 'todo' && Boolean(this.rowStepsFor(entry)?.opens)) ||
       entry.kind === 'message' ||
       entry.kind === 'plan';
@@ -1272,7 +1341,7 @@ export struct AssistantCards {
       if (actual.resource && this.openFailedTask(actual.resource,false)) return;
     }
     if (actual.kind==='message' || actual.kind==='plan' ||
-      (actual.kind === 'todo' && actual.bucket === 'needs') ||
+      (actual.kind === 'todo' && (actual.bucket === 'needs' || actual.bucket === 'verify')) ||
       (actual.kind === 'todo' && actual.bucket === 'progress' && Boolean(this.rowStepsFor(actual)?.opens))) {
       this.expandedEntry=this.expandedEntry===actual.key() ? '' : actual.key();
       this.markDoneArmedId = '';
@@ -1293,14 +1362,28 @@ export struct AssistantCards {
     if (actual.resource && actual.kind==='todo') this.onOpenTodo(actual.resource);
     if (actual.resource && actual.kind==='agent') this.onOpenSession(actual.resource);
   }
-  private trayLabel(bucket: string): string { return tr(bucket === 'needs' ? 'chat_tray_needs' : bucket === 'done' ? 'done' : 'chat_tray_progress'); }
-  private trayColor(bucket: string): ResourceColor { return bucket === 'needs' ? Colors.needs : bucket === 'done' ? Colors.positive : Colors.working; }
+  private trayLabel(bucket: string): string {
+    if (bucket === 'needs') return tr('chat_tray_needs');
+    if (bucket === 'verify') return tr('chat_tray_verify');
+    if (bucket === 'parked') return tr('chat_tray_parked');
+    if (bucket === 'review') return tr('chat_tray_review');
+    if (bucket === 'done') return tr('done');
+    return tr('chat_tray_progress');
+  }
+  private trayColor(bucket: string): ResourceColor {
+    if (bucket === 'needs') return Colors.needs;
+    if (bucket === 'verify') return Colors.link;
+    if (bucket === 'review') return Colors.ai;
+    if (bucket === 'parked') return Colors.secondary;
+    if (bucket === 'done') return Colors.positive;
+    return Colors.working;
+  }
 
   private acceptAllCandidates(): AcceptVerificationItem[] {
     if (!this.model.mainId || this.feed.conversationId !== this.model.mainId) return [];
     const candidates: VerificationCandidate[] = [];
     for (const row of this.trayRows) {
-      if (row.bucket !== 'needs' || row.kind !== 'todo') continue;
+      if ((row.bucket !== 'needs' && row.bucket !== 'verify') || row.kind !== 'todo') continue;
       const agents = Wire.rows(row.data, 'agents').filter((a: Record<string, Object>) =>
         !Wire.text(a, 'released_at') && !Wire.text(a, 'dismissed_at')
       );
@@ -3308,7 +3391,7 @@ export struct AssistantCards {
       }.width('100%').padding(0).backgroundColor(Color.Transparent)
         .id('chat.tasks.'+entry.kind+'.'+entry.id).accessibilityText([entry.title,this.trayDetail(entry),this.rowNote(entry)].filter((v:string) => !!v).join('、'))
         .onClick(() => { Haptics.tap(); this.activateTray(entry); })
-      if (this.expandedEntry === entry.key() && entry.kind === 'todo' && entry.bucket === 'needs') this.trayTodoExpanded(entry)
+      if (this.expandedEntry === entry.key() && entry.kind === 'todo' && (entry.bucket === 'needs' || entry.bucket === 'verify')) this.trayTodoExpanded(entry)
       if (this.expandedEntry === entry.key() && entry.kind === 'todo' && entry.bucket === 'progress' && this.rowStepsFor(entry)?.opens) this.trayProgressStepsBody(entry, this.rowStepsFor(entry)!)
       if (this.expandedEntry===entry.key() && entry.kind==='message') this.message(entry.data)
       if (this.expandedEntry===entry.key() && entry.kind==='plan') this.planCard(entry.data,this.pinnedTrayPlan?.id===entry.id)
@@ -3425,11 +3508,11 @@ export struct AssistantCards {
       Divider().strokeWidth(Tokens.hairline).color(Colors.divider).padding({left:12,right:12})
       Flex({wrap:FlexWrap.Wrap,alignItems:ItemAlign.Center,alignContent:FlexAlign.Center,space:{main:LengthMetrics.vp(8),cross:LengthMetrics.vp(8)}}) {
         Button(Wire.rows(entry.data,'tasks').length>1 ? tr('tray_plan_start_many').replace('{count}',String(Wire.rows(entry.data,'tasks').length)) : tr('tray_plan_start'))
-          .attributeModifier(ButtonStyles.primary).flexGrow(1).flexShrink(0).id('assistant.plan.start')
+          .attributeModifier(ButtonStyles.primary).flexGrow(1).flexShrink(0).id('tray.plan.start')
           .enabled(this.feed.planCanStart(entry.id) && Wire.rows(entry.data,'tasks').length>0)
           .onClick(() => this.trayPlanAction(entry,owner,'start'))
         Row({space:8}) {
-          Button(tr('tray_plan_edit')).attributeModifier(ButtonStyles.secondary).id('assistant.plan.edit')
+          Button(tr('tray_plan_edit')).attributeModifier(ButtonStyles.secondary).id('tray.plan.edit')
             .enabled(this.feed.planCanEdit(entry.id)).onClick(() => this.trayPlanAction(entry,owner,'edit'))
           Button(tr('tray_plan_dismiss')).attributeModifier(ButtonStyles.secondary).id('assistant.plan.dismiss')
             .enabled(this.feed.planCanDismiss(entry.id)).onClick(() => this.trayPlanAction(entry,owner,'dismiss'))
@@ -3454,9 +3537,11 @@ export struct AssistantCards {
                 summaryTrayTitle(this.summaryProgressView(), tr('summary_entry_title')),
                 summaryEntryCount(this.summaryProgressView())
               )
-            : tr('card_action_section_count')
-                .replace('{title}', this.trayLabel(this.trayBucket))
-                .replace('{count}', String(this.trayCount(this.trayBucket)))
+            : this.trayTitleHasCount(this.trayBucket)
+              ? tr('card_action_section_count')
+                  .replace('{title}', this.trayLabel(this.trayBucket))
+                  .replace('{count}', String(this.trayCount(this.trayBucket)))
+              : this.trayLabel(this.trayBucket)
         )
           .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('caption'))
@@ -3467,7 +3552,7 @@ export struct AssistantCards {
           .flexGrow(1)
           .flexShrink(1)
           .id('action-tray.title')
-        if (this.trayBucket === 'needs' && isAcceptAllEligibleCount(this.acceptAllCandidates().length)) {
+        if ((this.trayBucket === 'needs' || this.trayBucket === 'verify') && isAcceptAllEligibleCount(this.acceptAllCandidates().length)) {
           Button({ type: ButtonType.Capsule }) {
             if (this.feed.acceptingVerifications) {
               LoadingProgress().width(16).height(16).color(Colors.onAction)
@@ -3528,6 +3613,12 @@ export struct AssistantCards {
                     .padding({ left: 12, right: 12, top: 2 })
                     .id('action-tray.summary-status')
                 }
+                PinnedProgressActionStrip({
+                  view: this.summaryProgressView()!,
+                  onTriggerAction: (spec: ProgressCardActionSpec): void => {
+                    void this.runProgressStripAction(this.summaryProgressView()!, spec);
+                  }
+                })
                 AssistantViewCard({
                   model: this.model,
                   feed: this.feed,
@@ -3563,7 +3654,7 @@ export struct AssistantCards {
                 .padding({left:12,top:6,bottom:2}).width('100%').constraintSize({minHeight:24}).id('chat.tasks.group.'+row.groupHeading)
               this.taskRow(row)
             },(row:TaskTrayRow) => row.key() + ':' + row.title + ':' + row.status + ':' + row.note + ':' + row.groupHeading + ':' + String(row.agentCount) + ':' + String(row.waitingForOwner))
-            if (!this.visibleTrayRows(this.trayBucket).length) Text(tr('empty'))
+            if (!this.visibleTrayRows(this.trayBucket).length) Text(this.trayEmptyText(this.trayBucket))
               .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('caption'))
               .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -3704,11 +3795,56 @@ export struct AssistantCards {
   }
   private trayDotColor(bucket: string): ResourceColor {
     if (bucket === 'needs') return Colors.needsMark;
+    if (bucket === 'verify') return Colors.link;
+    if (bucket === 'review') return Colors.ai;
+    if (bucket === 'parked') return Colors.secondary;
     if (bucket === 'done') return Colors.positive;
     return Colors.workingMark;
   }
+  private trayCountBadgeShown(bucket: string): boolean {
+    if (bucket === 'progress') return this.trayProjection.running.fromServer || !this.model.supportsAssistantTray();
+    return true;
+  }
+  private trayTitleHasCount(bucket: string): boolean {
+    return this.trayCountBadgeShown(bucket);
+  }
+  private trayEmptyText(bucket: string): string {
+    if (bucket === 'verify') return tr('chat_tray_empty_verify');
+    if (bucket === 'parked') return tr('chat_tray_empty_parked');
+    if (bucket === 'review') return tr('chat_tray_empty_review');
+    return tr('empty');
+  }
+  private async runProgressStripAction(view: PinnedProgressView, spec: ProgressCardActionSpec): Promise<void> {
+    const item = summaryEnvelopeItem(view);
+    const presentation = AssistantViewModel.acquire(this.model, this.feed, item, view.id, this.active && this.trayOpen);
+    if (!presentation) return;
+    const slots: ExtensionUIPageActionSlot[] = presentation.allActionSlots();
+    const found: ExtensionUIPageActionSlot | undefined = slots.find((slot: ExtensionUIPageActionSlot) => Wire.text(slot.action, 'id') === spec.id);
+    if (!found) return;
+    const confirmText = spec.confirm || Wire.text(found.action, 'confirm');
+    if (confirmText) {
+      this.getUIContext().showAlertDialog({
+        title: confirmText,
+        message: spec.title || tr('progress_undo_action'),
+        primaryButton: { value: tr('cancel'), action: () => {} },
+        secondaryButton: {
+          value: tr('confirm'),
+          action: () => {
+            presentation.performPageAction(found.key, spec.id, found.page, true).catch(() => {});
+          }
+        }
+      });
+      return;
+    }
+    await presentation.performPageAction(found.key, spec.id, found.page, false).catch(() => {});
+  }
   private trayCount(bucket: string): number {
+    if (bucket === 'progress' && this.trayProjection.running.fromServer) return this.trayProjection.running.n;
+    if (bucket === 'verify' && this.trayProjection.verify.fromServer) return this.trayProjection.verify.n;
+    if (bucket === 'parked' && this.trayProjection.parked.fromServer) return this.trayProjection.parked.n;
+    if (bucket === 'review' && this.trayProjection.review.fromServer) return this.trayProjection.review.n;
     if (bucket === 'done') {
+      if (this.trayProjection.finished.fromServer) return this.trayProjection.finished.n;
       return this.trayRows.filter((r: TaskTrayRow) =>
         r.bucket === 'done' && (r.kind !== 'todo' || isFreshFinishedTodo(r.data, r.at))
       ).length;
@@ -3858,8 +3994,8 @@ export struct AssistantCards {
         Scroll() {
           Row({space:8}) {
             if (this.decisionPager && this.decisionIds.length) this.decisionEntry()
-            ForEach(['needs','progress','done'],(bucket:string) => {
-              if (bucket!=='done' || this.trayBucket==='done' && this.trayOpen || this.trayRows.some((r:TaskTrayRow) => r.bucket===bucket)) Button({type:ButtonType.Capsule}) {
+            ForEach(['needs','progress','verify','parked','review','done'],(bucket:string) => {
+              if (bucket==='needs' || bucket==='progress' || this.trayBucket===bucket && this.trayOpen || this.trayRows.some((r:TaskTrayRow) => r.bucket===bucket)) Button({type:ButtonType.Capsule}) {
                 Row({space:6}) {
                   Circle()
                     .width(7.5)
@@ -3873,7 +4009,7 @@ export struct AssistantCards {
                     .maxFontScale(Tokens.typeMaxScale('caption'))
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.trayOpen && this.trayBucket===bucket ? Colors.onAction : this.trayCount(bucket) > 0 ? Colors.ink : Colors.secondary)
-                  Text(String(this.trayCount(bucket)))
+                  if (this.trayCountBadgeShown(bucket)) Text(String(this.trayCount(bucket)))
                     .fontSize(Tokens.typeSize('badge', this.environment.isCompactSlab))
                     .minFontScale(Tokens.typeMinScale('badge'))
                     .maxFontScale(Tokens.typeMaxScale('badge'))
@@ -3907,7 +4043,7 @@ export struct AssistantCards {
                   }
                 })
                 .responseRegion({x:0,y:-6,width:'100%',height:44}).accessibilitySelected(this.trayOpen && this.trayBucket===bucket)
-                .accessibilityText(this.trayLabel(bucket)+'、'+String(this.trayCount(bucket)))
+                .accessibilityText(this.trayCountBadgeShown(bucket) ? this.trayLabel(bucket)+'、'+String(this.trayCount(bucket)) : this.trayLabel(bucket))
                 .onClick(() => { Haptics.tap(); this.openTray(bucket); }).id('chat.tasks.'+bucket)
             },(bucket:string) => bucket)
             if (this.hasSummaryEntry()) this.summaryEntry()

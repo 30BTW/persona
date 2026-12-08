@@ -12,7 +12,7 @@ import { Colors } from '../design/Colors';
 import { Motion } from '../design/Motion';
 import { Haptics } from '../platform/Haptics';
 import { nativeEnvironment } from '../platform/NativeEnvironment';
-import { relativeActivityDate } from '../core/PhoneDate';
+import { phoneWhenText } from '../core/PhoneDate';
 import type { CardDeliverableLink } from '../core/CardLinks';
 import { extractTodoDetailDeliverables } from '../core/CardLinks';
 import { CardLinksView } from './CardLinksView';
@@ -109,9 +109,8 @@ export struct PhoneTodoDetailForm {
     return this.workspace.detailEditable() && !this.workspace.saving && !this.editor.unavailable.includes(field);
   }
   private created(): string {
-    const stamp=Date.parse(this.workspace.selected.createdAt);
-    return Number.isFinite(stamp) ? tr('todo_detail_created').replace('{text}',relativeActivityDate(stamp,this.now,this.locale,
-      tr('agent_time_just_now'),tr('kb_minutes_ago'),tr('kb_yesterday'))) : '';
+    const formatted = phoneWhenText(this.workspace.selected.createdAt, this.now, this.locale);
+    return formatted ? tr('todo_detail_created').replace('{text}', formatted) : '';
   }
   private activeCount(): string {
     const count = this.workspace.selected.agents.filter(a => !a.releasedAt).length;

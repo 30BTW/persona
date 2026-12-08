@@ -63,21 +63,16 @@ export function stripSlotCount(state: AssistantStripState): number {
  */
 export function stripSlotForPlace(layout: AssistantStripLayout, placeCount: number, page: number): number {
   const count = Math.max(1, Math.floor(placeCount));
-  const clamped = clampPageIndex(page, count);
-  if (layout !== 'tabs') return clamped;
-  if (clamped === 0) return count - 1;
-  return clamped - 1;
+  void layout;
+  return clampPageIndex(page, count);
 }
 
-/** Maps a settled visual slot back to its logical page index, or `null` when landing on `More`. */
+/** Maps a settled visual slot back to its logical page index, or `null` when landing on `More` (#26012). */
 export function stripPlaceForSlot(layout: AssistantStripLayout, placeCount: number, slot: number): number | null {
   const count = Math.max(1, Math.floor(placeCount));
   const moreSlot = stripMoreSlot(layout, count);
   if (moreSlot !== null && slot === moreSlot) return null;
-  const clamped = clampPageIndex(slot, count);
-  if (layout !== 'tabs') return clamped;
-  if (clamped === count - 1) return 0;
-  return clamped + 1;
+  return clampPageIndex(slot, count);
 }
 
 /** Slot the pager rests on: `More` when shown in `'tabs'` layout, otherwise the active page's slot. */

@@ -4,7 +4,7 @@
  * Zero ArkUI dependencies so host Node test suites can import directly.
  */
 
-import { relativeActivityDate } from './PhoneDate.ts';
+import { phoneWhenText } from './PhoneDate.ts';
 
 export type HarmonyWatchStatus = 'active' | 'paused' | 'completed' | string;
 export type HarmonyWatchAction = 'notify' | 'wake' | string;
@@ -354,15 +354,10 @@ export function formatWatchLastMatchedLine(
   if (!Number.isFinite(atMs) || atMs <= 946684800000) {
     return translate('assistant_watches_never_matched');
   }
-  const relative = relativeActivityDate(
-    atMs,
-    nowMs,
-    locale,
-    translate('agent_time_just_now'),
-    translate('kb_minutes_ago'),
-    translate('kb_yesterday')
-  );
-  const when = relative || new Date(atMs).toLocaleDateString(locale || undefined);
+  const when = phoneWhenText(atMs, nowMs, locale);
+  if (!when) {
+    return translate('assistant_watches_never_matched');
+  }
   const matched = translate('assistant_watches_last_matched').replace('{when}', when);
   if (watch.trigger_count > 1) {
     return matched + ' · ' + translate('assistant_watches_match_count').replace('{count}', String(watch.trigger_count));

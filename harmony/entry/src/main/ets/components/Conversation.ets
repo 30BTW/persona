@@ -4684,6 +4684,8 @@ export struct Conversation {
               role: 'assistant',
               rawText: reply.botmux.text,
               botmux: reply.botmux,
+              at: reply.at || entry.item.message!.at || 0,
+              locale: this.displayLanguage() || '',
               workspaceRoot: this.markdownWorkspace,
               onOpenFile: (path: string): void => this.onOpenFile(path),
               onLink: (address: string): void => this.handleChatLink(address)
@@ -4761,7 +4763,7 @@ export struct Conversation {
         CardReplyReceiptRow({ item: this.cardReplyReceipt(entry.item.message!.id)!, onJumpToCard: (lineId: string) => this.jumpToCardLine(lineId) })
       } else if (entry.item.message!.role === 'live_activity') {
         Row({ space:6 }) {
-          if (entry.item.message!.providerRetry) ToolGlyph({ name:'wifi', ink:Colors.activity }).id('chat.provider.retry')
+          if (entry.item.message!.providerRetry) ToolGlyph({ name:'wifi', ink:Colors.activity }).id('chat.live.provider.retry')
           Text(entry.item.message!.text).fontSize(Tokens.toolLabel).minFontScale(Tokens.typeMinScaleFor(Tokens.toolLabel)).maxFontScale(Tokens.interfaceScaleFor(Tokens.toolLabel)).fontColor(Colors.activity)
             .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale)).wordBreak(WordBreak.BREAK_WORD).layoutWeight(1)
         }.width('100%').alignItems(VerticalAlign.Center).padding({top:4,bottom:4}).id('chat.live.activity')
@@ -4776,6 +4778,8 @@ export struct Conversation {
           role: entry.item.message!.role,
           rawText: entry.item.message!.text,
           botmux: entry.item.message!.botmux!,
+          at: entry.item.message!.at || 0,
+          locale: this.displayLanguage() || '',
           clipped: entry.item.message!.userTextClipped,
           workspaceRoot: this.markdownWorkspace,
           onReadOriginal: () => this.model.readFullUserText(entry.item.message!),

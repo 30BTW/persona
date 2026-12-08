@@ -29,7 +29,7 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
 import { Haptics } from '../platform/Haptics';
 import { toastCenter } from '../models/ToastCenter';
 import { readerLink } from '../platform/ReaderLink';
-import { relativeActivityDate } from '../core/PhoneDate';
+import { phoneWhenText } from '../core/PhoneDate';
 import { gitMarkBadgeLabel, summarizeUnifiedDiff } from '../core/WorkPresentation';
 import { FileInfoSheet } from './FileInfoSheet';
 import { FileEditSheet } from './FileEditSheet';
@@ -1053,8 +1053,7 @@ export struct SessionTools {
   }
   private fileSubtitle(file:WorkspaceEntry):string {
     const language = this.model.language === 'default' ? i18n.getSystemLanguage() : this.model.language;
-    const modified = relativeActivityDate(new Date(file.mtime).getTime(), Date.now(), language,
-      tr('agent_time_just_now'), tr('kb_minutes_ago'), tr('kb_yesterday'));
+    const modified = phoneWhenText(new Date(file.mtime).getTime(), Date.now(), language);
     const link=file.symlink ? tr('symlink')+(file.linkTarget ? ' → '+file.linkTarget : '') : '';
     return [link,file.ignored ? tr('ignored') : '',file.directory ? '' : this.sizeText(file.size),modified].filter((v:string) => !!v).join('  ');
   }

@@ -331,7 +331,7 @@ test('2. Plain-language formatting never exposes internal IDs and formats fallba
   assert.equal(watchesCore.formatWatchActionLabel(w1, tr), 'Ask Persona to read and follow up');
   assert.equal(watchesCore.formatWatchLifecycleLabel(w1, tr), 'Always on until turned off');
   assert.equal(watchesCore.formatWatchStatusLabel(w1, tr), 'Watching');
-  assert.equal(watchesCore.formatWatchLastMatchedLine(w1, tr, now, 'en'), 'Last matched 10m ago · 4 matches');
+  assert.equal(watchesCore.formatWatchLastMatchedLine(w1, tr, now, 'en'), 'Last matched 10 minutes ago · 4 matches');
   assert.equal(matchLine.includes('watch_internal_9988'), false);
   assert.equal(matchLine.includes('finance'), false);
 

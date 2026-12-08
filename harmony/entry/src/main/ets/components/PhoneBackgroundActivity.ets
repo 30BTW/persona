@@ -4,7 +4,7 @@ import type { BackgroundStallPresentation } from '../core/HomeTerminal';
 import { resolveBackgroundStallPresentation } from '../core/HomeTerminal';
 import type { TranscriptItem } from '../core/Domain';
 import { i18n } from '@kit.LocalizationKit';
-import { relativeActivityDate } from '../core/PhoneDate';
+import { phoneWhenText } from '../core/PhoneDate';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { PersonaSheetHeader } from '../design/NormalizedPrimitives';
 import { PhoneOutlineIcon } from '../design/PhoneOutlineIcon';
@@ -266,9 +266,9 @@ export struct PhoneBackgroundActivity {
   private activityTime(agent: TodoWorkspaceAgent): string {
     const row = this.listed(agent);
     const data = row?.data() || {};
-    const at = Date.parse(Wire.text(data, 'activity_at') || Wire.text(data, 'updated_at'));
+    const at = Wire.text(data, 'activity_at') || Wire.text(data, 'updated_at');
     const locale = this.model.language && this.model.language !== 'default' ? this.model.language : i18n.getSystemLanguage();
-    return relativeActivityDate(at, Date.now(), locale, tr('agent_time_just_now'), tr('kb_minutes_ago'), tr('kb_yesterday')) || tr('activity_no_motion');
+    return phoneWhenText(at, Date.now(), locale) || tr('activity_no_motion');
   }
 
   private isActiveDispatchStage(item: Record<string, Object>): boolean {

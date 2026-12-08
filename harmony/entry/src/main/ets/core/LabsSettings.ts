@@ -1166,3 +1166,16 @@ export function resolveLegacySettingsRedirect(tab: string, anchor: string): Lega
   return null;
 }
 
+/** Resolves Harmony settings route strings (including legacy `task-workspace#workspace-*` links) via `resolveLegacySettingsRedirect`. */
+export function resolveSettingsRouteTarget(rawPage: string): string {
+  const clean = (rawPage || '').trim();
+  if (!clean) return clean;
+  const hashIndex = clean.indexOf('#');
+  const queryTab = clean.startsWith('?tab=') ? clean.slice(5) : clean;
+  const tabPart = hashIndex >= 0 ? queryTab.slice(0, queryTab.indexOf('#')) : queryTab;
+  const anchorPart = hashIndex >= 0 ? clean.slice(hashIndex + 1) : '';
+  const redirect = resolveLegacySettingsRedirect(tabPart, anchorPart);
+  if (redirect && redirect.tab === 'persona') return 'assistant';
+  return clean;
+}
+

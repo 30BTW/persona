@@ -73,7 +73,9 @@ export class AllChatActions {
     const client=target.client, config=Wire.parse(client.sidebarConfig);
     if (target.session===Wire.text(config,'background_supervisor') ||
         target.session===client.mainId && (!client.mainMachineId || client.mainMachineId===target.machine)) return undefined;
-    return client.conversations.find((row: ResourceRow) => this.same(target,row) && !Wire.bool(row.data(),'archived'));
+    return client.conversations.find((row: ResourceRow) =>
+      this.same(target, row) && (!Wire.bool(row.data(), 'archived') || this.hidden.includes(target.key))
+    );
   }
 
   // Pin and archive are keyed only by session in this API. A duplicate on another computer is ambiguous.
@@ -163,11 +165,17 @@ export class AllChatActions {
     const path='/api/v1/assistant/conversations/'+encodeURIComponent(target.session)+'/archive';
     if (!this.canChangeChat(target) || !this.permitted(target,path)) return;
     this.hidden=[...this.hidden,target.key];
+    let archivedOk=false;
+    target.client.setConversationArchived?.(target.machine,target.session,true);
     try {
-      await this.write(target,path,'POST',{},() => this.canChangeChat(target),(result:Record<string,Object>) => {
+      await this.write(target,path,'POST',{},() => this.canChangeChat(target),(_result:Record<string,Object>) => {
+        archivedOk=true;
         target.client.conversations=target.client.conversations.filter((r:ResourceRow) => !this.same(target,r));
         this.notice='phone_chat_archived'; target.client.refresh().catch(() => {});
       });
+      if (!archivedOk && this.current(target)) {
+        target.client.setConversationArchived?.(target.machine,target.session,false);
+      }
     } finally { if (this.current(target)) this.hidden=this.hidden.filter((key:string) => key!==target.key); }
   }
 

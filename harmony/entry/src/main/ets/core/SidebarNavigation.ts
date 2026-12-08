@@ -549,3 +549,24 @@ export function filterSidebarDerivedEntries<T extends SidebarDerivedItem>(
 export function shouldShowDerivedTodoLineage(derivedNavEnabled: boolean, hasOriginOrLineage: boolean): boolean {
   return derivedNavEnabled === true && hasOriginOrLineage === true;
 }
+
+/** Filters arbitrary conversation rows through `filterSidebarDerivedEntries` using the Labs toggle (`#25967`). */
+export function filterSidebarConversationRows<T>(
+  rows: readonly T[],
+  labsFlag: boolean | undefined | null,
+  readDerived: (row: T) => boolean,
+  readKind: (row: T) => string,
+  readId?: (row: T) => string
+): T[] {
+  interface WrappedDerivedEntry extends SidebarDerivedItem {
+    readonly row: T;
+  }
+  const wrapped: WrappedDerivedEntry[] = rows.map((row: T, idx: number): WrappedDerivedEntry => ({
+    id: readId ? readId(row) : String(idx),
+    derived: readDerived(row),
+    kind: readKind(row),
+    row
+  }));
+  const active = resolveSidebarDerivedNavActive(labsFlag);
+  return filterSidebarDerivedEntries(wrapped, active).map((entry: WrappedDerivedEntry): T => entry.row);
+}

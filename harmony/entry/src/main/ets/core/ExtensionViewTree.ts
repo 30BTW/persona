@@ -24,6 +24,10 @@ export interface ExtensionUIActionSlot {
   action: ExtensionViewRecord;
 }
 
+export interface ExtensionUIPageActionSlot extends ExtensionUIActionSlot {
+  page: string;
+}
+
 const FRAME_BYTES: number = 1024 * 1024;
 const REQUEST_BYTES: number = 64 * 1024;
 const MAX_NODES: number = 300;
@@ -257,6 +261,28 @@ export function extensionUIActionSlotsForView(view: ExtensionViewRecord, rootKey
         slotsForNode(text(tile, 'key') || key + ':tile:' + String(ti), tile, result);
       }
     }
+  }
+  return result;
+}
+
+export function extensionUIActionSlotsAcrossPages(
+  rootView: ExtensionViewRecord,
+  rootKey: string,
+  sectionKeyPrefix: string = '@section:',
+  itemKeyPrefix: string = '@item:'
+): ExtensionUIPageActionSlot[] {
+  const result: ExtensionUIPageActionSlot[] = [];
+  const appendForPage = (pageName: string, pageView: ExtensionViewRecord): void => {
+    const slots = extensionUIActionSlotsForView(pageView, rootKey, sectionKeyPrefix, itemKeyPrefix);
+    for (let i = 0; i < slots.length; i++) {
+      result.push({ page: pageName, key: slots[i].key, event: slots[i].event, action: slots[i].action });
+    }
+  };
+  appendForPage('', rootView);
+  const pages = record(rootView['pages']);
+  for (const pageName of Object.keys(pages)) {
+    const pageView = record(pages[pageName]);
+    if (Object.keys(pageView).length > 0) appendForPage(pageName, pageView);
   }
   return result;
 }

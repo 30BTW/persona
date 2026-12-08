@@ -72,7 +72,7 @@ test('a screen reader hears the native drawer title, localized activity and last
   const now=new Date(2026,10,23,2).getTime(),at=new Date(2026,10,21,22).toISOString();
   const my=chat('mine',{title:'帮我约周五和韩梅梅吃饭',state:'idle',updated_at:at,last_text:'已经在日历里加好了。'});
   const history=new ScheduledChatOrigins([],[]);
-  assert.equal(sidebarConversationLabel(my,history,'zh-CN',now,strings('zh_CN')),'帮我约周五和韩梅梅吃饭，星期六，已经在日历里加好了。');
+  assert.equal(sidebarConversationLabel(my,history,'zh-CN',now,strings('zh_CN')),'帮我约周五和韩梅梅吃饭，11月21日，已经在日历里加好了。');
   const old=chat('old',{title:'Claude Code',status:'blocked',last_text:'# **Review**\n> `notes`',updated_at:at});
   assert.equal(sidebarConversationLabel(old,history,'en-US',now,strings('en_US')),'New Chat, Needs You, Review notes');
   const sparse=chat('empty',{title:'',state:'idle',updated_at:'bad'});

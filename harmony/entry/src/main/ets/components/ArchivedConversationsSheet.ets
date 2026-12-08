@@ -188,6 +188,7 @@ export struct ArchivedConversationsSheet {
     const generation = owner.connectionGeneration();
     const scope = owner.scope();
     this.busyKeys = this.busyKeys.concat([busyKey]);
+    owner.setConversationArchived?.(row.machine, id, false);
     let ok = false;
     try {
       await owner.repo().call(path, 'POST', {}, '', () => owner === this.model && owner.owns(generation, scope));
@@ -210,6 +211,7 @@ export struct ArchivedConversationsSheet {
       }
     } catch (error) {
       if (owner === this.model && owner.owns(generation, scope)) {
+        owner.setConversationArchived?.(row.machine, id, true);
         owner.reportError(error as Error);
         Haptics.error();
         toastCenter.error(trError(owner.error || 'failed'));
@@ -237,6 +239,7 @@ export struct ArchivedConversationsSheet {
     const generation = owner.connectionGeneration();
     const scope = owner.scope();
     this.busyKeys = this.busyKeys.concat([busyKey]);
+    owner.setConversationArchived?.(machine, sid, false);
     let ok = false;
     try {
       await owner.repo().call(path, 'POST', {}, '', () => owner === this.model && owner.owns(generation, scope));
@@ -250,6 +253,7 @@ export struct ArchivedConversationsSheet {
       }
     } catch (error) {
       if (owner === this.model && owner.owns(generation, scope)) {
+        owner.setConversationArchived?.(machine, sid, true);
         owner.reportError(error as Error);
         Haptics.error();
         toastCenter.error(trError(owner.error || 'failed'));

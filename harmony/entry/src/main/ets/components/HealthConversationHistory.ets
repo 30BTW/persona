@@ -1,6 +1,6 @@
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { i18n } from '@kit.LocalizationKit';
-import { relativeActivityDate } from '../core/PhoneDate';
+import { phoneWhenText } from '../core/PhoneDate';
 import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { tr } from '../design/Strings';
@@ -52,8 +52,7 @@ export struct HealthConversationHistory {
   }
   private activity(row: ResourceRow): string {
     const locale = this.model.language === 'default' ? i18n.System.getSystemLanguage() : this.model.language;
-    return relativeActivityDate(Date.parse(Wire.text(row.data(), 'updated_at')), this.now, locale,
-      tr('agent_time_just_now'), tr('kb_minutes_ago'), tr('kb_yesterday'), i18n.System.is24HourClock() ? '24' : '12');
+    return phoneWhenText(Wire.text(row.data(), 'updated_at'), this.now, locale);
   }
   private rowHeight(row: ResourceRow): number {
     // The two text lines have a 2vp gap. A single line is shorter than the heart tile.

@@ -3,8 +3,8 @@ import { url, util } from '@kit.ArkTS';
 import { HTML_CARD_MAX_REPLY, HTML_CARD_MAX_URL, HTML_SANDBOX_VERIFIED } from '../core/AssistantHTMLCard';
 import type { HTMLCardRequest } from '../core/AssistantHTMLCard';
 import type { AssistantActionDisplayEntry, ExtensionPresentation } from '../core/ExtensionPresentation';
-import { extensionUIActionSlotsForView } from '../core/ExtensionViewTree';
-import type { ExtensionViewRecord } from '../core/ExtensionViewTree';
+import { extensionUIActionSlotsAcrossPages, extensionUIActionSlotsForView } from '../core/ExtensionViewTree';
+import type { ExtensionUIPageActionSlot, ExtensionViewRecord } from '../core/ExtensionViewTree';
 import {
   resolveBindableActionValues,
   validateDataModel,
@@ -106,6 +106,7 @@ interface AssistantSelection {
   scope: string;
   target: string;
   activityVisit: number;
+  directPage?: boolean;
 }
 
 interface AssistantActionCompletion {
@@ -844,6 +845,7 @@ export class AssistantViewModel implements ExtensionPresentation {
   }
 
   get view(): ExtensionViewRecord { return this.pageView(); }
+  allActionSlots(): ExtensionUIPageActionSlot[] { return extensionUIActionSlotsAcrossPages(this.rootView, '@root'); }
   get currentPage(): string { return this.pageStack.length ? this.pageStack[this.pageStack.length - 1] : ''; }
   get pageTitle(): string { return Wire.text(this.view, 'title', Wire.text(this.rootView, 'title')); }
   get fallbackText(): string { return this.fallback || Wire.text(this.rootView, 'fallback'); }
@@ -934,11 +936,13 @@ export class AssistantViewModel implements ExtensionPresentation {
   }
 
   private selectionIsCurrent(selection: AssistantSelection): boolean {
+    const pageMatches = selection.page === this.currentPage ||
+      (selection.directPage === true && (!selection.page || has(Wire.object(this.rootView, 'pages'), selection.page)));
     return selection.profileID === this.profileID && selection.owner === this.owner &&
       selection.conversation === this.conversation && selection.key === this.key &&
       selection.generation === this.clientGeneration && selection.scope === this.scopeKey &&
       selection.target === this.targetKey && selection.activityVisit === this.activityVisit &&
-      selection.version === this.viewVersion && selection.page === this.currentPage && this.active &&
+      selection.version === this.viewVersion && pageMatches && this.active &&
       this.complete && this.valid && this.registered && this.ownerCurrent(selection.generation, selection.scope, selection.target);
   }
 
@@ -1015,8 +1019,8 @@ export class AssistantViewModel implements ExtensionPresentation {
   lineResultFor(_key: string): ExtensionViewRecord { return {}; }
   async imageBytes(_path: string): Promise<ArrayBuffer> { return new ArrayBuffer(0); }
 
-  private actionFor(key: string, actionID: string): ExtensionViewRecord | undefined {
-    const slots = extensionUIActionSlotsForView(this.view, '@root');
+  private actionFor(key: string, actionID: string, pageName: string = this.currentPage): ExtensionViewRecord | undefined {
+    const slots = extensionUIActionSlotsForView(this.pageView(pageName), '@root');
     const found = slots.find((slot) => slot.key === key && Wire.text(slot.action, 'id') === actionID);
     return found ? found.action : undefined;
   }
@@ -1065,8 +1069,25 @@ export class AssistantViewModel implements ExtensionPresentation {
   }
 
   async performAction(key: string, actionID: string, _event: string = 'press', ownValues: ExtensionViewRecord = {}, _title: string = ''): Promise<void> {
+    await this.dispatchAction(this.currentPage, key, actionID, ownValues, false, false);
+  }
+
+  /** Dispatches a root or nested-page view action (e.g. `undo:<id>` from Summary tray), optionally preconfirmed via native dialog. */
+  async performPageAction(key: string, actionID: string, pageName: string = this.currentPage, preconfirmed: boolean = false): Promise<void> {
+    await this.dispatchAction(pageName, key, actionID, {}, preconfirmed, pageName !== this.currentPage);
+  }
+
+  private async dispatchAction(
+    pageName: string,
+    key: string,
+    actionID: string,
+    ownValues: ExtensionViewRecord,
+    preconfirmed: boolean,
+    directPage: boolean
+  ): Promise<void> {
     if (!this.active || !this.ownerCurrent() || !this.valid) return;
-    const action = this.actionFor(key, actionID);
+    const targetView = this.pageView(pageName);
+    const action = this.actionFor(key, actionID, pageName);
     if (!action) return;
     const mode = actionMode(action);
     if (!mode) { this.error = 'assistant_view_unavailable'; throw new Error('assistant_view_unavailable'); }
@@ -1081,23 +1102,25 @@ export class AssistantViewModel implements ExtensionPresentation {
       throw new Error(this.actionRecord || this.acknowledged || this.locked ? 'already_answered' : 'pending_action');
     const capturedValues: Record<string, string> = {};
     if (mode === 'reply') {
-      this.addFieldValues(this.view, capturedValues, ownValues, Wire.bool(action, 'submit'), actionID);
+      this.addFieldValues(targetView, capturedValues, ownValues, Wire.bool(action, 'submit'), actionID);
       const boundActionValues = resolveBindableActionValues(Wire.object(action, 'values'), this.dataModelStore.snapshot());
       for (const boundKey of Object.keys(boundActionValues)) {
         capturedValues[boundKey] = boundActionValues[boundKey];
       }
+      if (!directPage) {
+        const failure = this.validateValues(action, capturedValues);
+        if (failure) { this.error = failure; this.revision++; throw new Error(failure); }
+      }
     }
-    if (mode === 'reply') {
-      const failure = this.validateValues(action, capturedValues);
-      if (failure) { this.error = failure; this.revision++; throw new Error(failure); }
-    }
+    const actionConfirm = !!Wire.text(action, 'confirm');
     const selection: AssistantSelection = {
-      token: util.generateRandomUUID(), actionKey: key, action: this.cloneRecord(action), page: this.currentPage,
+      token: util.generateRandomUUID(), actionKey: key, action: this.cloneRecord(action), page: pageName,
       values: capturedValues, version: this.viewVersion,
       message: this.selectionMessage(action, capturedValues, mode),
-      needsConfirmation: !!Wire.text(action, 'confirm') || (mode === 'reply' && this.changedNeedsConfirmation),
+      needsConfirmation: !preconfirmed && (actionConfirm || (mode === 'reply' && this.changedNeedsConfirmation)),
       profileID: this.profileID, owner: this.owner, conversation: this.conversation, key: this.key,
-      generation: this.clientGeneration, scope: this.scopeKey, target: this.targetKey, activityVisit: this.activityVisit
+      generation: this.clientGeneration, scope: this.scopeKey, target: this.targetKey, activityVisit: this.activityVisit,
+      directPage: directPage
     };
     if (selection.needsConfirmation) {
       const pending = new Promise<void>((resolve, reject) => {
@@ -1110,7 +1133,7 @@ export class AssistantViewModel implements ExtensionPresentation {
       await pending;
       return;
     }
-    await this.execute(selection, false);
+    await this.execute(selection, preconfirmed && actionConfirm);
   }
 
   private resolvePendingAction(token: string): void {

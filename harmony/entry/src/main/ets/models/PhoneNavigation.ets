@@ -31,10 +31,11 @@ export function phonePanIntent(section: number, atRoot: boolean, drawerOpen: boo
   }
   if (!atRoot || y > height - 88) return '';
   if (hasMoreSlot) {
-    // Strip order in tabs layout: Agents <-> [Messages <->] Assistant <-> More (#25823).
-    if ((section === 1 || section === 4) && dx < 0) return 'persona';
-    if (section === 0 && dx > 0) return options?.isAssistantSlot === false ? '' : 'agents';
-    if (section === 0 && dx < 0) return options?.isAssistantSlot === false ? 'agents' : 'more';
+    // Strip order in tabs layout: Assistant <-> Agents <-> More (#26012).
+    if (section === 0 && dx < 0) return 'agents';
+    if (section === 0 && dx > 0) return '';
+    if ((section === 1 || section === 4) && dx > 0) return 'persona';
+    if ((section === 1 || section === 4) && dx < 0) return 'more';
     return '';
   }
   if (dx > 0 && x < 28) return 'open';
@@ -53,4 +54,15 @@ export function finishesPhonePan(dx: number, vx: number, width: number): boolean
   const velocity = dx < 0 ? -vx : vx;
   if (Math.abs(velocity) > 300) return velocity > 0;
   return Math.abs(dx) + velocity * 0.2 > width / 2;
+}
+
+/**
+ * Ensures a peer pan gesture only completes in the initiated peer direction (`'agents'` requires `dx < 0`,
+ * `'persona'` requires `dx > 0`), preventing dragging back past `dx = 0` with opposite velocity from
+ * falsely switching back to the starting tab (Wave 42C pan review note).
+ */
+export function completesPhonePeerPan(kind: string, dx: number, vx: number, width: number): boolean {
+  if (kind === 'agents') return dx < 0 && finishesPhonePan(dx, vx, width);
+  if (kind === 'persona') return dx > 0 && finishesPhonePan(dx, vx, width);
+  return false;
 }

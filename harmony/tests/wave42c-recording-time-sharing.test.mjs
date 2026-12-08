@@ -508,7 +508,7 @@ test('Wave42C Area 4: AgentSharing enforces exact refusal status checks, fresh p
 // ============================================================================
 
 test('Wave42C Area 5: AssistantStripSwipe, ShellRouteState, PhoneNavigation & Index handle More swipe and bottom bar push room', () => {
-  // #25823: stripMoreSlot, ordering (Agents · [Messages ·] Assistant · More), settling & layout change persistence
+  // #26012: stripMoreSlot, ordering (Assistant · Agents · [Messages ·] More), settling & layout change persistence
   assert.equal(stripSwipe.stripMoreSlot('tabs', 2), 2);
   assert.equal(stripSwipe.stripMoreSlot('tabs', 3), 3);
   assert.equal(stripSwipe.stripMoreSlot('separate', 2), null);
@@ -516,9 +516,9 @@ test('Wave42C Area 5: AssistantStripSwipe, ShellRouteState, PhoneNavigation & In
 
   let s = stripSwipe.createAssistantStripState({ layout: 'tabs', placeCount: 2, page: 0 });
   assert.equal(stripSwipe.stripSlotCount(s), 3);
-  assert.equal(stripSwipe.stripSlotForPlace('tabs', 2, 1), 0); // Agents at slot 0
-  assert.equal(stripSwipe.stripSlotForPlace('tabs', 2, 0), 1); // Assistant at slot 1
-  assert.equal(s.position, 1);
+  assert.equal(stripSwipe.stripSlotForPlace('tabs', 2, 0), 0); // Assistant at slot 0
+  assert.equal(stripSwipe.stripSlotForPlace('tabs', 2, 1), 1); // Agents at slot 1
+  assert.equal(s.position, 0);
 
   // Swipe left onto slot 2 (More): sets moreShown=true without changing underlying page
   s = stripSwipe.stripSettleSlot(s, 2);
@@ -532,23 +532,23 @@ test('Wave42C Area 5: AssistantStripSwipe, ShellRouteState, PhoneNavigation & In
   assert.equal(stripSwipe.stripRestingSlot(s), 3);
   assert.equal(s.position, 3);
 
-  // Choosing Assistant (place 0) clears More before sliding back to slot 2
+  // Choosing Assistant (place 0) clears More before sliding back to slot 0
   s = stripSwipe.stripSelectPlace(s, 0);
   assert.equal(s.moreShown, false);
   assert.equal(s.page, 0);
-  assert.equal(s.position, 2);
+  assert.equal(s.position, 0);
 
-  // Mid-drag overlay exposes both Assistant and More without blocking pages
+  // Mid-drag overlay exposes both Agents/strip and More without blocking pages
   const midDrag = { ...s, moving: true, position: 2.4 };
   assert.equal(stripSwipe.isStripMoreInteractive(midDrag), false);
   assert.equal(stripSwipe.doesStripMoreCoverPages(midDrag), false);
   assert.ok(Math.abs((stripSwipe.stripMoreOffsetVp(midDrag, 400) ?? 0) - 240) < 0.01);
 
-  // PhoneNavigation intent: Agents <-> Assistant <-> More alignment in tabs + Harmony merged/separate More overlay without toggling left drawer
-  assert.equal(phoneNav.phonePanIntent(1, true, false, 200, 200, 390, 840, -18, 0, { navigationMode: 'tabs', moreShown: false }), 'persona');
-  assert.equal(phoneNav.phonePanIntent(1, true, false, 200, 200, 390, 840, 18, 0, { navigationMode: 'tabs', moreShown: false }), '');
-  assert.equal(phoneNav.phonePanIntent(0, true, false, 200, 200, 390, 840, 18, 0, { navigationMode: 'tabs', moreShown: false }), 'agents');
-  assert.equal(phoneNav.phonePanIntent(0, true, false, 280, 200, 390, 840, -18, 0, { navigationMode: 'tabs', moreShown: false }), 'more');
+  // PhoneNavigation intent: Assistant <-> Agents <-> More alignment in tabs (#26012) + Harmony merged/separate More overlay without toggling left drawer
+  assert.equal(phoneNav.phonePanIntent(0, true, false, 200, 200, 390, 840, -18, 0, { navigationMode: 'tabs', moreShown: false }), 'agents');
+  assert.equal(phoneNav.phonePanIntent(0, true, false, 200, 200, 390, 840, 18, 0, { navigationMode: 'tabs', moreShown: false }), '');
+  assert.equal(phoneNav.phonePanIntent(1, true, false, 200, 200, 390, 840, 18, 0, { navigationMode: 'tabs', moreShown: false }), 'persona');
+  assert.equal(phoneNav.phonePanIntent(1, true, false, 280, 200, 390, 840, -18, 0, { navigationMode: 'tabs', moreShown: false }), 'more');
   assert.equal(phoneNav.phonePanIntent(0, true, false, 280, 200, 390, 840, 18, 0, { navigationMode: 'tabs', moreShown: true }), 'leave_more');
   assert.equal(phoneNav.phonePanIntent(0, true, false, 280, 200, 390, 840, -18, 0, { navigationMode: 'tabs', moreShown: true }), '');
   // Harmony live merged (passes -1 from Index.ets) & separate More swipe + legacy 9-arg untouched

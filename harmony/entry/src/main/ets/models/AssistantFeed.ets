@@ -4,6 +4,9 @@ import { receiptWireState } from './AssistantReceipt';
 import { Wire, ResourceRow } from './Wire';
 import type { ClientModel } from './ClientModel';
 import type { HubRepository } from './HubRepository';
+import type { ConversationTray } from './ConversationTrayWire';
+import type { TraySyncDecision, TraySyncSnapshot } from './AssistantTrays';
+import { acceptConversationTrayRecord, parseConversationTrayRecord } from './SessionArchive';
 import {
   SURFACE_STREAM_EVENT_TYPE,
   SurfaceStreamReducer,
@@ -324,6 +327,8 @@ export class AssistantFeedModel {
   private repository: HubRepository | undefined;
   private routeAdmission: (() => boolean) | undefined;
   private routeAdmissionRevision: number = 0;
+  @Trace serverTraySnapshot: TraySyncSnapshot | undefined = undefined;
+  @Trace serverTrayRevision: number = 0;
   private refreshPromise: Promise<void> | undefined;
   private refreshRun: number = -1;
   private offEvents: (() => void) | undefined;
@@ -360,6 +365,7 @@ export class AssistantFeedModel {
     this.tailState = createInitialTailReadState(false); this.tailPendingPlanIds = []; this.tailHasPendingPlanIds = false;
     this.conversationId = ''; this.owner = ''; this.items = []; this.plans = {}; this.freshPlanIds = []; this.loadingPlanIds = []; this.planActionErrors = {}; this.planActionMessages = {}; this.planActionTodoIds = {}; this.taskCards = []; this.todos = []; this.directoryTodos = [];
     this.views = {}; this.viewActions = {}; this.viewBlocks = []; this.surfaceStore.clear(); this.surfaceRevision++; this.nextCursor = ''; this.hasLoaded = false; this.feedUnavailable = false;
+    this.serverTraySnapshot = undefined; this.serverTrayRevision++;
     this.summaryTrayRequestConversation = '';
     this.editing = false; this.editingPlanId = ''; this.editingPlanVersion = ''; this.editTasks = []; this.rememberPlans = [];
     this.busyKeys = []; this.uncertainKeys = []; this.pendingMessageIds = []; this.messageDrafts = {};
@@ -399,9 +405,25 @@ export class AssistantFeedModel {
     this.machineId = row.machine;
     this.conversationId = row.id;
     this.owner = owner;
+    const cachedTray = model.conversationTraySnapshot?.(row.id);
+    if (cachedTray) {
+      this.serverTraySnapshot = cachedTray;
+      this.serverTrayRevision++;
+    }
     if (!this.current(run)) { this.error = 'request_updated'; return; }
     this.offEvents = model.observeEvents((raw: string): void => this.receiveEvent(raw, run));
     if (load) await this.refresh();
+  }
+
+  /** Accepts a parsed server `tray` payload monotonically (`epoch`/`rev`, `#26059`). */
+  acceptServerTray(rawTray: Object | undefined | null): boolean {
+    const viaClient: TraySyncSnapshot | undefined = this.client?.acceptConversationTrayPayload?.(this.conversationId, rawTray);
+    const parsed: ConversationTray | undefined = viaClient ? viaClient.tray : parseConversationTrayRecord(rawTray);
+    const decision: TraySyncDecision = acceptConversationTrayRecord(this.serverTraySnapshot, parsed);
+    if (!decision.accepted || !decision.snapshot) return false;
+    this.serverTraySnapshot = decision.snapshot;
+    this.serverTrayRevision++;
+    return true;
   }
 
   close(): void {
@@ -554,8 +576,21 @@ export class AssistantFeedModel {
       this.refresh().catch(() => undefined);
       return;
     }
-    if (Wire.text(frame,'conversation')!==this.conversationId) return;
-    if (type === 'assistant_view') {
+    const eventConvId = Wire.text(frame, 'conversation') || Wire.text(frame, 'conversation_id') ||
+      (type === 'conversation_deleted' ? Wire.text(frame, 'id') : '');
+    if (eventConvId !== this.conversationId) return;
+    if (type === 'assistant_tray' || type === 'conversation_tray') {
+      const trayPayload = Wire.has(frame, 'tray') ? (frame['tray'] as Object | undefined) : (Wire.has(frame, 'entries') ? frame : undefined);
+      this.acceptServerTray(trayPayload);
+    } else if (type === 'conversation_deleted') {
+      this.serverTraySnapshot = undefined;
+      this.serverTrayRevision++;
+      this.items = [];
+      this.views = {};
+      this.plans = {};
+      this.directoryTodos = [];
+      this.error = 'conversation_deleted';
+    } else if (type === 'assistant_view') {
       const view = Wire.object(frame, 'view'), id = Wire.text(view, 'id'); if (id) this.mergeViews(Wire.payload([id], [view]));
     } else if (type === 'assistant_view_action') {
       const action = Wire.object(frame, 'action'), key = Wire.text(action, 'key'); if (key) this.mergeViewActions(Wire.payload([key], [action]));
@@ -900,6 +935,7 @@ export class AssistantFeedModel {
       );
     }
     if (Wire.has(result, 'task_cards') && Array.isArray(result['task_cards'])) this.mergeTaskCards(Wire.rows(result, 'task_cards'));
+    if (Wire.has(result, 'tray')) this.acceptServerTray(result['tray'] as Object | undefined);
     this.mergeViews(Wire.object(result, 'views'));
     this.mergeViewActions(Wire.object(result, 'view_actions'));
     this.mergeViewBlocks(Wire.strings(result, 'view_blocks'));

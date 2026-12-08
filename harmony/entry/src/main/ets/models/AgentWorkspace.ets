@@ -915,6 +915,7 @@ export class AgentWorkspace {
 
   canDelete(row: ResourceRow): boolean {
     if (!this.canMutateSession(row) || this.history) return false;
+    if (this.client?.canDeleteSessionRow) return this.client.canDeleteSessionRow(row);
     const data = row.data();
     return !Wire.bool(data, 'assistant') && !Wire.bool(data, 'starting') &&
       ['offline', 'done', 'idle', 'unknown', 'interrupted'].includes(Wire.text(data, 'status'));

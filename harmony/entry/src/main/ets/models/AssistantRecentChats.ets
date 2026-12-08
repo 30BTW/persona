@@ -1,6 +1,6 @@
 import type { ClientModel } from './ClientModel';
 import { ResourceRow, Wire } from './Wire';
-import { relativeActivityDate } from '../core/PhoneDate';
+import { phoneWhenText } from '../core/PhoneDate';
 import { sortByConversationOrder } from '../core/ConversationOrder';
 
 export interface CoreRecentSetupRecord {
@@ -334,8 +334,7 @@ export function assistantChatState(row: ResourceRow): string {
 
 function chatActivity(row: ResourceRow, locale: string, now: number, translate: (key: string) => string): string {
   const key = Wire.text(stateKeys, assistantChatState(row));
-  return key ? translate(key) : relativeActivityDate(Date.parse(Wire.text(row.data(), 'updated_at')), now, locale,
-    translate('agent_time_just_now'), translate('kb_minutes_ago'), translate('kb_yesterday'));
+  return key ? translate(key) : phoneWhenText(Wire.text(row.data(), 'updated_at'), now, locale);
 }
 
 export function allChatDetail(row: ResourceRow, source: string, filter: string, locale: string, now: number,

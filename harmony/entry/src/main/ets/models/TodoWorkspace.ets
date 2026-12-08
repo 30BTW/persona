@@ -13,13 +13,16 @@ import {
   matchesPersonalTodoSearch,
   normalizeRememberedTodoFilter,
   PERSONAL_TODOS_CALENDAR_DAY_STORAGE_KEY,
+  PERSONAL_TODOS_DUE_KEYS,
   PERSONAL_TODOS_FILTER_STORAGE_KEY,
   projectDueBuckets,
   projectFallbackDueBuckets,
+  projectPersonalDueSections,
   resolveRememberedCalendarAnchor,
   type DueBucketGroupInput,
   type DueBucketItemMeta,
-  type DueBucketProjectionOutcome
+  type DueBucketProjectionOutcome,
+  type PersonalDueSectionResult
 } from '../core/TodoDueBuckets';
 import { type TodoWait, type TodoWaitContact, type TodoWaitPRBlocker, parseTodoWaitKind, parseTodoWaitPRBlocker } from './TodoWaitWire';
 import type { TodoPhonePlacement } from './TodoPhoneSections';
@@ -2474,30 +2477,62 @@ export class TodoWorkspace {
     return this.projectDueOutcome(visible, now).undatedCount;
   }
 
+  personalDueSections(visible: readonly TodoWorkspaceItem[]): PersonalDueSectionResult<TodoWorkspaceItem>[] {
+    if (!this.boardDue) return [];
+    const narrowed = !!this.search.trim() || this.scopeFilter !== 'all' || this.statusFilter !== 'all' ||
+      this.dueFilter !== 'all' || this.heldDeleteKeys.length > 0;
+    const groups: DueBucketGroupInput[] = (this.boardDue.groups || []).map((group: TodoBoardDueGroup): DueBucketGroupInput => ({
+      key: String(group.key || ''),
+      totalCount: Number.isFinite(group.total_count) ? group.total_count : 0,
+      visibleCount: Number.isFinite(group.visible_count) ? group.visible_count : 0,
+      todoIds: Array.isArray(group.todo_ids) ? group.todo_ids.map((id: TodoID) => String(id)) : []
+    }));
+    return projectPersonalDueSections(groups, visible, narrowed);
+  }
+
   dueSections(visible: TodoWorkspaceItem[], now: number = Date.now()): TodoWorkspaceSection[] {
     const directory = new TodoPhoneSections(this.sessions, now);
     const placements = this.phonePlacements(now, directory);
-    const outcome = this.projectDueOutcome(visible, now);
-    const byId = new Map<string, TodoWorkspaceItem>();
-    for (const item of visible) {
-      if (item.id && !byId.has(item.id)) byId.set(item.id, item);
-    }
-
     const drawn = new Set<string>();
     const sections: TodoWorkspaceSection[] = [];
-    for (const bucket of outcome.buckets) {
-      const rows: TodoWorkspaceGroup[] = [];
-      for (const id of bucket.ids) {
-        const item = byId.get(id);
-        if (!item) continue;
-        drawn.add(id);
-        const identity = JSON.stringify([item.manager || this.managerId, item.id]);
-        const group = new TodoWorkspaceGroup(identity, '', this.state(item), [item]);
-        group.phone = directory.rowContext(item, placements.get(item));
-        rows.push(group);
+    const groups = this.boardDue ? (this.boardDue.groups || []) : [];
+    const hasOnlyPersonalKeys = groups.length > 0 && groups.every((g: TodoBoardDueGroup) =>
+      PERSONAL_TODOS_DUE_KEYS.includes(String(g.key || '')));
+    if (this.boardDue && hasOnlyPersonalKeys) {
+      for (const personal of this.personalDueSections(visible)) {
+        const rows: TodoWorkspaceGroup[] = [];
+        for (const item of personal.items) {
+          drawn.add(item.id);
+          const identity = JSON.stringify([item.manager || this.managerId, item.id]);
+          const group = new TodoWorkspaceGroup(identity, '', this.state(item), [item]);
+          group.phone = directory.rowContext(item, placements.get(item));
+          rows.push(group);
+        }
+        if (rows.length > 0) {
+          sections.push(new TodoWorkspaceSection(personal.key, personal.titleKey, rows, personal.count));
+        }
       }
-      if (rows.length > 0) {
-        sections.push(new TodoWorkspaceSection(bucket.key, bucket.titleKey, rows, bucket.displayCount));
+    } else {
+      const outcome = this.projectDueOutcome(visible, now);
+      const byId = new Map<string, TodoWorkspaceItem>();
+      for (const item of visible) {
+        if (item.id && !byId.has(item.id)) byId.set(item.id, item);
+      }
+
+      for (const bucket of outcome.buckets) {
+        const rows: TodoWorkspaceGroup[] = [];
+        for (const id of bucket.ids) {
+          const item = byId.get(id);
+          if (!item) continue;
+          drawn.add(id);
+          const identity = JSON.stringify([item.manager || this.managerId, item.id]);
+          const group = new TodoWorkspaceGroup(identity, '', this.state(item), [item]);
+          group.phone = directory.rowContext(item, placements.get(item));
+          rows.push(group);
+        }
+        if (rows.length > 0) {
+          sections.push(new TodoWorkspaceSection(bucket.key, bucket.titleKey, rows, bucket.displayCount));
+        }
       }
     }
 

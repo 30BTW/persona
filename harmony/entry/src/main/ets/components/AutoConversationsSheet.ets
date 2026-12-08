@@ -19,7 +19,7 @@ import {
   partitionAutoConversations,
   sourceOfAutoConversation
 } from '../core/AutoConversations';
-import { relativeActivityDate } from '../core/PhoneDate';
+import { phoneWhenText } from '../core/PhoneDate';
 import { assistantChatState, sidebarConversationTitle, SidebarTaskHistory } from '../models/AssistantRecentChats';
 import { ClientModel } from '../models/ClientModel';
 import { segment } from '../models/HubRepository';
@@ -177,14 +177,7 @@ export struct AutoConversationsSheet {
     else if (state === 'unread') activityText = tr('phone_sidebar_unread');
     else {
       const locale = this.model.language === 'default' ? i18n.System.getSystemLanguage() : this.model.language;
-      activityText = relativeActivityDate(
-        Date.parse(item.updated_at || item.created_at || ''),
-        this.clock,
-        locale,
-        tr('agent_time_just_now'),
-        tr('kb_minutes_ago'),
-        tr('kb_yesterday')
-      );
+      activityText = phoneWhenText(item.updated_at || item.created_at || '', this.clock, locale);
     }
     return [sourceText, activityText].filter((part: string) => !!part).join(' · ');
   }
@@ -268,6 +261,7 @@ export struct AutoConversationsSheet {
     const generation = owner.connectionGeneration();
     const scope = owner.scope();
     this.busyKeys = this.busyKeys.concat([busyKey]);
+    owner.setConversationArchived?.(row.machine, sid, true);
     let ok = false;
     try {
       await owner.repo().call(path, 'POST', {}, '', () => owner === this.model && owner.owns(generation, scope));
@@ -280,6 +274,7 @@ export struct AutoConversationsSheet {
       toastCenter.success(tr('phone_chat_archived'));
     } catch (err) {
       if (owner === this.model && owner.owns(generation, scope)) {
+        owner.setConversationArchived?.(row.machine, sid, false);
         Haptics.error();
         toastCenter.error(trError((err as Error).message || 'failed'));
       }
