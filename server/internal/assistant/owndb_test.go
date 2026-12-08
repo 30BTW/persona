@@ -207,10 +207,10 @@ func TestTheBuiltinManagerMovesItsData(t *testing.T) {
 	if err != nil || url != shared || !onShared {
 		t.Fatalf("no own database yet: %q %v %v", url, onShared, err)
 	}
-	// Another manager still runs on the shared database: the move waits for a later start.
+	// Another manager still runs on the shared database: the move waits for a later start (refused at once: no wait).
 	fail = nil
 	wait := moveWait
-	moveWait = 500 * time.Millisecond
+	moveWait = time.Nanosecond
 	t.Cleanup(func() { moveWait = wait })
 	running, err := db.Open(ctx, shared, db.ManagerSet)
 	if err != nil {
@@ -264,7 +264,7 @@ func TestTheBuiltinManagerMovesItsData(t *testing.T) {
 func TestDropSharedTables(t *testing.T) {
 	freshDatabases(t) // drops the shared tables
 	ctx := context.Background()
-	shared, own := newMigratedDatabase(t, db.AllSets), newDatabase(t)
+	shared, own := newMigratedDatabase(t, db.AllSets), newMigratedDatabase(t, db.ManagerSet)
 	hub, err := db.Open(ctx, shared, db.AllSets)
 	if err != nil {
 		t.Fatal(err)
@@ -300,7 +300,7 @@ func TestDropSharedTables(t *testing.T) {
 		t.Fatal("its own database lost a table")
 	}
 	// After the drop, a start that does not know its own database is not taken for a fresh install.
-	other := newDatabase(t)
+	other := newMigratedDatabase(t, db.ManagerSet)
 	if url, _, err := builtinDatabase(ctx, t.TempDir(), shared, providing(other, nil), t.Logf); !errors.Is(err, errMovedElsewhere) {
 		t.Fatalf("after the drop, a start that does not know its own database ran on %q: %v", url, err)
 	}
@@ -309,7 +309,7 @@ func TestDropSharedTables(t *testing.T) {
 func TestDropSharedTablesRequiresBaseline(t *testing.T) {
 	freshDatabases(t)
 	ctx := t.Context()
-	shared, own := newMigratedDatabase(t, db.AllSets), newDatabase(t)
+	shared, own := newMigratedDatabase(t, db.AllSets), newMigratedDatabase(t, db.ManagerSet)
 	home := t.TempDir()
 	if target, _, err := builtinDatabase(ctx, home, shared, providing(own, nil), t.Logf); err != nil || target != own {
 		t.Fatalf("move: %q %v", target, err)
@@ -431,7 +431,7 @@ func providing(url string, created *bool) provisioner {
 func TestAStartThatDoesNotKnowTheMove(t *testing.T) {
 	freshDatabases(t) // moves the manager's tables to a database of its own
 	ctx := context.Background()
-	shared, own := newMigratedDatabase(t, db.AllSets), newDatabase(t)
+	shared, own := newMigratedDatabase(t, db.AllSets), newMigratedDatabase(t, db.ManagerSet)
 	hub, err := db.Open(ctx, shared, db.AllSets)
 	if err != nil {
 		t.Fatal(err)
@@ -455,7 +455,7 @@ func TestAStartThatDoesNotKnowTheMove(t *testing.T) {
 		t.Fatal("its manager.json does not know now")
 	}
 	// Its own database another, empty one: the data left the hub's for one it does not know.
-	other := newDatabase(t)
+	other := newMigratedDatabase(t, db.ManagerSet)
 	if url, _, err := builtinDatabase(ctx, t.TempDir(), shared, providing(other, nil), t.Logf); !errors.Is(err, errMovedElsewhere) {
 		t.Fatalf("started on %q: %v", url, err)
 	}
@@ -465,7 +465,7 @@ func TestAStartThatDoesNotKnowTheMove(t *testing.T) {
 func TestTwoStartsAtOnce(t *testing.T) {
 	freshDatabases(t) // moves the manager's tables to a database of its own
 	ctx := context.Background()
-	shared, own := newMigratedDatabase(t, db.AllSets), newDatabase(t)
+	shared, own := newMigratedDatabase(t, db.AllSets), newMigratedDatabase(t, db.ManagerSet)
 	hub, err := db.Open(ctx, shared, db.AllSets)
 	if err != nil {
 		t.Fatal(err)
@@ -501,7 +501,7 @@ func TestTwoStartsAtOnce(t *testing.T) {
 func TestALostOwnDatabase(t *testing.T) {
 	freshDatabases(t) // moves the manager's tables to a database of its own
 	ctx := context.Background()
-	shared, own := newMigratedDatabase(t, db.AllSets), newDatabase(t)
+	shared, own := newMigratedDatabase(t, db.AllSets), newMigratedDatabase(t, db.ManagerSet)
 	hub, err := db.Open(ctx, shared, db.AllSets)
 	if err != nil {
 		t.Fatal(err)
@@ -516,7 +516,7 @@ func TestALostOwnDatabase(t *testing.T) {
 	if url, _, err := builtinDatabase(ctx, home, shared, providing(own, &created), t.Logf); err != nil || url != own {
 		t.Fatalf("made again over its data: %q %v", url, err)
 	}
-	empty := newDatabase(t) // lost: made again empty
+	empty := newMigratedDatabase(t, db.ManagerSet) // lost: made again empty (as the start migrates it)
 	created = true
 	if url, _, err := builtinDatabase(ctx, home, shared, providing(empty, &created), t.Logf); err == nil {
 		t.Fatalf("started on %q, without its data", url)

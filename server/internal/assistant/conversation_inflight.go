@@ -60,7 +60,7 @@ func (c *conversationInflight) endRotation(r *conversationRotation) {
 
 // conversationDeleteDrain is how long a deletion waits, holding no lock, for the writes out on its conversation to
 // come back before it takes the lock and checks again.
-const conversationDeleteDrain = 2 * time.Second
+var conversationDeleteDrain = 2 * time.Second // a var so tests can compress the drain without sleeping
 
 // enter counts a write out on ids; the func it returns ends it (once).
 func (c *conversationInflight) enter(ids [3]string) (func(), bool) {

@@ -85,7 +85,7 @@ func TestInboxTriageWaitsOutAnExhaustedQuota(t *testing.T) {
 	}
 
 	back.Store(true)
-	time.Sleep(1100 * time.Millisecond) // Retry-After: 1
+	pauseOver(t, h.in.model) // Retry-After: 1
 	for range 3 {
 		if pass(); triaged() == items {
 			break

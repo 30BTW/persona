@@ -159,7 +159,7 @@ func TestInboxHoldsNewItemsWithoutFallback(t *testing.T) {
 
 	// The model is back: the next round sorts it and it comes in, stored once; nothing waits.
 	model.mode.Store("ok")
-	time.Sleep(1100 * time.Millisecond) // Retry-After: 1
+	pauseOver(t, client) // Retry-After: 1
 	before := len(model.asked())
 	collectAndAdmit(h)
 	it := itemOf(h, "example", th.Thread)
@@ -183,9 +183,10 @@ func sevenThings() []connector.InboxThing {
 	return things
 }
 
-// pauseOver waits until the pause on client's connection has run out (it stays held until a request finds out).
+// pauseOver waits out the pause on client's connection (held until a request finds out); a quota pause it ends at once.
 func pauseOver(t *testing.T, client *ai.Client) {
 	t.Helper()
+	ai.EndQuotaPauseForTest(t, client.Config(), time.Second) // a quota pause (Retry-After: 1) is run out, not waited out
 	waitFor(t, "the end of the pause", func() bool {
 		p := ai.Held(client.Config())
 		return p != nil && !time.Now().Before(p.Until)

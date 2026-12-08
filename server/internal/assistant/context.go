@@ -146,13 +146,13 @@ func (s *Service) contextResult(ctx context.Context, p ContextParams, text, back
 
 // contextState is the last snapshot taken for the live context.
 type contextState struct {
-	mu         sync.Mutex
-	snap       *prompts.Snapshot
-	at         time.Time
-	took       time.Duration // how long the read snap came from took
-	snapping   chan struct{} // closed when the snapshot being taken is in
-	rev        contextRevisions
-	turnRecall memrecall.TurnRecallLedger
+	mu                  sync.Mutex
+	snap                *prompts.Snapshot
+	at                  time.Time
+	took, wait, slowest time.Duration // took: how long the read snap came from took; wait, slowest: tests' snapshotWait, snapshotSlowest (0: the consts)
+	snapping            chan struct{} // closed when the snapshot being taken is in
+	rev                 contextRevisions
+	turnRecall          memrecall.TurnRecallLedger
 }
 
 // contextSnapshot is the live snapshot each message to the assistant starts with: the time, which machines are up,
@@ -180,7 +180,7 @@ func (s *Service) contextSnapshotWithSourceSync(ctx context.Context, scope strin
 func (s *Service) contextSnapshotRev(ctx context.Context, scope string, background, main, notified bool, lookup func() string) (string, int64) {
 	cs := &s.live
 	cs.mu.Lock()
-	snap, at, took := cs.snap, cs.at, cs.took
+	snap, at, took, most, slowest := cs.snap, cs.at, cs.took, cmp.Or(cs.wait, snapshotWait), cmp.Or(cs.slowest, snapshotSlowest)
 	var wait chan struct{}
 	if snap == nil || time.Since(at) >= snapshotFresh {
 		if wait = cs.snapping; wait == nil {
@@ -191,11 +191,11 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	}
 	cs.mu.Unlock()
 	if wait != nil {
-		limit := snapshotWait
+		limit := most
 		switch {
 		case snap == nil || time.Since(at) > snapshotStale:
-			limit = snapshotSlowest // nothing usable yet: wait for the sources' own deadlines
-		case took > snapshotWait:
+			limit = slowest // nothing usable yet: wait for the sources' own deadlines
+		case took > most:
 			limit = 0 // the last read came too late for a message: this one goes with the snapshot it read
 		}
 		if limit > 0 {
@@ -459,7 +459,7 @@ func cutSnapshot(text string) string {
 
 // takeSnapshot reads the sources and keeps the result for contextSnapshot; done is closed when it is in.
 func (s *Service) takeSnapshot(done chan struct{}) {
-	ctx, cancel := context.WithTimeout(context.Background(), snapshotSlowest)
+	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(s.live.slowest, snapshotSlowest))
 	defer cancel()
 	start := time.Now()
 	loc := s.location(ctx)
@@ -498,11 +498,11 @@ func (s *Service) takeSnapshot(done chan struct{}) {
 	snap.Followups, snap.FollowupsTotal, snap.Routines, snap.RoutinesTotal, snap.Missed, snap.MissedTotal = s.snapshotSchedule(ctx, loc, now)
 	wg.Wait()
 	took := time.Since(start)
-	if took > snapshotWait {
+	if most := cmp.Or(s.live.wait, snapshotWait); took > most {
 		// Messages go with the snapshot before this one meanwhile (contextSnapshot); the connectors' share says
 		// whether a connector's live state is what is slow.
 		s.logf("assistant: live snapshot: the read took %s (connectors %s), longer than a message waits (%s): messages go with the last one",
-			took.Round(time.Millisecond), connectors.Round(time.Millisecond), snapshotWait)
+			took.Round(time.Millisecond), connectors.Round(time.Millisecond), most)
 	}
 
 	cs := &s.live

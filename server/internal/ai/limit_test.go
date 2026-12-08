@@ -211,6 +211,55 @@ func TestRetryAfterSetsThePause(t *testing.T) {
 	}
 }
 
+// fatals records what EndQuotaPauseForTest fails its test with.
+type fatals struct{ got []string }
+
+func (f *fatals) Helper() {}
+func (f *fatals) Fatalf(format string, args ...any) {
+	f.got = append(f.got, fmt.Sprintf(format, args...))
+}
+
+// EndQuotaPauseForTest runs a short quota pause out at once and nothing else: the next request still goes first to
+// find out. A longer pause fails the test and stays; a busy pause stays.
+func TestEndQuotaPauseForTestEndsOnlyAShortQuotaPause(t *testing.T) {
+	fakeClock(t)
+	u := newUpstream(t, answer(429, quotaBody, "Retry-After", "120"))
+	c := u.client("k")
+	if err := call(c); !IsPaused(err) {
+		t.Fatalf("err = %v", err)
+	}
+	var f fatals
+	EndQuotaPauseForTest(&f, c.Config(), time.Minute)
+	if p := Held(c.Config()); len(f.got) != 1 || p == nil || !p.Until.After(now()) {
+		t.Fatalf("a two-minute pause with a minute at most: failed %q, held %+v", f.got, p)
+	}
+	EndQuotaPauseForTest(t, c.Config(), 2*time.Minute)
+	if p := Held(c.Config()); p == nil || p.Reason != ReasonQuota || !p.Until.Equal(now()) {
+		t.Fatalf("held = %+v, want held until now", p)
+	}
+	u.set(ok)
+	if err := call(c); err != nil {
+		t.Fatalf("the request after the pause: %v", err)
+	}
+	if n := u.sent.Load(); n != 2 || Held(c.Config()) != nil {
+		t.Fatalf("sent %d, held %+v", n, Held(c.Config()))
+	}
+	EndQuotaPauseForTest(t, c.Config(), time.Minute) // not held: nothing
+	if Held(c.Config()) != nil {
+		t.Fatal("held again")
+	}
+
+	busy := newUpstream(t, answer(503, busyBody)).client("k2")
+	if err := call(busy); !IsPaused(err) {
+		t.Fatalf("busy err = %v", err)
+	}
+	before := Held(busy.Config())
+	EndQuotaPauseForTest(t, busy.Config(), time.Hour)
+	if p := Held(busy.Config()); before == nil || p == nil || !p.Until.Equal(before.Until) {
+		t.Fatalf("a busy pause: held %+v, then %+v", before, p)
+	}
+}
+
 func TestBusyBacksOffExponentially(t *testing.T) {
 	clk := fakeClock(t)
 	u := newUpstream(t, answer(503, busyBody))

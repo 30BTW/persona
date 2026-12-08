@@ -739,10 +739,10 @@ func TestInboxWriteRestoreKeepsRecords(t *testing.T) {
 // again next round; with the store back it is triaged anew and comes in, stored.
 func TestInboxAdmitRollsBackFailedRows(t *testing.T) {
 	window, timeout := admitWindow, admitTimeout
-	admitWindow, admitTimeout = 50*time.Millisecond, 5*time.Second
+	admitWindow, admitTimeout = 25*time.Millisecond, 5*time.Second
 	t.Cleanup(func() { admitWindow, admitTimeout = window, timeout })
 	model, client := newTriageModel(t, "slow", `{"tier":"action","summary":"示例","reason":"示例"}`)
-	model.delay = 300 * time.Millisecond
+	model.delay = 150 * time.Millisecond // six times the window, as 300 ms were to 50
 	var things []connector.InboxThing
 	for _, n := range []string{"21", "22", "23", "24", "25", "26"} {
 		things = append(things, genericThing("example-org/example-repo#"+n, "a", "示例 "+n))

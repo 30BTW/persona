@@ -385,7 +385,7 @@ func TestUsageLimitReceipt(t *testing.T) {
 	}
 
 	// The wait ends in a moment and nothing went on: the receipt then says it was interrupted.
-	stop(time.Now().Add(-limitResumeGrace+time.Second), true)
+	stop(time.Now().Add(-limitResumeGrace+300*time.Millisecond), true) // the check below runs well inside the 300ms
 	if n := strings.Count(feedKinds(s, "conv1"), "receipt"); n != 0 {
 		t.Fatalf("%d receipts before the wait was over", n)
 	}

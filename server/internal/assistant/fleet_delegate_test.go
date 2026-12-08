@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -88,31 +89,31 @@ func TestDelegateLeavesItToTheUser(t *testing.T) {
 }
 
 // The assistant not deciding in time, or failing, leaves the question to the user as it came: it never waits on the
-// assistant.
+// assistant. On a bubble's clock (synctest), where its second passes at once; the asks end with the test (t.Context).
 func TestDelegateTimesOut(t *testing.T) {
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	df := newDelegateFleet(t, func(DelegateParams) (DelegateResult, error) {
-		<-release
-		return DelegateResult{}, nil
-	})
-	df.f.setHello(func(h *Hello) { h.Agents.Delegate.TimeoutSeconds = 1 })
-	ix := delegateQuestion("ix_d3")
-	df.ask(ix)
-	time.Sleep(300 * time.Millisecond)
-	if df.pushedFor(ix.ID) != nil {
-		t.Fatal("pushed before the assistant had its time")
-	}
-	waitDelegate(t, "the push after the timeout", func() bool { return df.pushedFor(ix.ID) != nil })
-	if list := df.s.pendingInteractions(); len(list) != 1 || list[0].Delegating || list[0].Delegate != nil {
-		t.Fatalf("pending %+v", list)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		df := newDelegateFleet(t, func(DelegateParams) (DelegateResult, error) {
+			<-t.Context().Done() // the assistant never decides
+			return DelegateResult{}, nil
+		})
+		df.f.setHello(func(h *Hello) { h.Agents.Delegate.TimeoutSeconds = 1 })
+		ix := delegateQuestion("ix_d3")
+		go func() { _, _ = df.s.waitInteraction(t.Context(), ix) }()
+		time.Sleep(300 * time.Millisecond) // sleep-ok: synctest fake clock, instant in real time
+		if df.pushedFor(ix.ID) != nil {
+			t.Fatal("pushed before the assistant had its time")
+		}
+		waitDelegate(t, "the push after the timeout", func() bool { return df.pushedFor(ix.ID) != nil })
+		if list := df.s.pendingInteractions(); len(list) != 1 || list[0].Delegating || list[0].Delegate != nil {
+			t.Fatalf("pending %+v", list)
+		}
 
-	failing := newDelegateFleet(t, func(DelegateParams) (DelegateResult, error) {
-		return DelegateResult{}, context.DeadlineExceeded
+		failing := newDelegateFleet(t, func(DelegateParams) (DelegateResult, error) {
+			return DelegateResult{}, context.DeadlineExceeded
+		})
+		go func() { _, _ = failing.s.waitInteraction(t.Context(), delegateQuestion("ix_d3b")) }()
+		waitDelegate(t, "the push after a failure", func() bool { return failing.pushedFor("ix_d3b") != nil })
 	})
-	failing.ask(delegateQuestion("ix_d3b"))
-	waitDelegate(t, "the push after a failure", func() bool { return failing.pushedFor("ix_d3b") != nil })
 }
 
 // An answer the user gives while the assistant thinks wins: the assistant's comes too late and nothing is pushed.

@@ -105,17 +105,55 @@ func IsPaused(err error) bool {
 
 // Held is the pause on cfg's connection or CLI launcher gate, nil when requests go out.
 func Held(cfg Config) *Pause {
+	key, ok := gateIDOf(cfg)
+	if !ok {
+		return nil
+	}
+	return held(key)
+}
+
+// gateIDOf is the gate cfg's requests go through; false when cfg names no connection.
+func gateIDOf(cfg Config) (gateID, bool) {
 	if cfg.RunLauncher != "" {
-		return held(runKey(cfg))
+		return runKey(cfg), true
 	}
 	if !cfg.Configured() {
-		return nil
+		return gateID{}, false
 	}
 	key, err := New(cfg).key()
 	if err != nil {
-		return nil
+		return gateID{}, false
 	}
-	return held(gateID{httpKey: gateKeyFor(cfg.API, cfg.BaseURL, key)})
+	return gateID{httpKey: gateKeyFor(cfg.API, cfg.BaseURL, key)}, true
+}
+
+// EndQuotaPauseForTest runs a quota pause on cfg's connection out now, as if its time were over, for another package's
+// test of what follows a short Retry-After (whole seconds) without waiting it out; the next request still goes first
+// to find out. t fails when the pause had more than most left. Nothing when the connection is not held for its quota.
+func EndQuotaPauseForTest(t interface {
+	Helper()
+	Fatalf(string, ...any)
+}, cfg Config, most time.Duration) {
+	t.Helper()
+	key, ok := gateIDOf(cfg)
+	if !ok {
+		return
+	}
+	v, ok := gates.Load(key)
+	if !ok {
+		return
+	}
+	g := v.(*gate)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.held || g.pause.Reason != ReasonQuota || !now().Before(g.pause.Until) {
+		return
+	}
+	if left := g.pause.Until.Sub(now()); left > most {
+		t.Fatalf("a quota pause with %s left, want %s at most", left, most)
+		return
+	}
+	g.pause.Until = now()
 }
 
 func held(key gateID) *Pause {

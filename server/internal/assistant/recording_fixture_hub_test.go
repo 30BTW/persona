@@ -45,7 +45,7 @@ func shortHubTimes(t *testing.T) {
 		"fallbackAfter": 300 * time.Millisecond, "jobRetry": 200 * time.Millisecond, "jobReadyWait": 2 * time.Second, "jobIdle": time.Minute,
 		"jobDoneWait": 5 * time.Second, "jobAwayIdle": 10 * time.Second, "echoHoldMost": time.Minute, "hubSegmentsEvery": 50 * time.Millisecond,
 		"hubTick": 10 * time.Millisecond, "interimShown": 10 * time.Second, "finalEvery": time.Hour, "finalGapWait": time.Hour,
-		"askLiveWait": 3 * time.Second, "askLivePoll": 5 * time.Millisecond,
+		"askLiveWait": 3 * time.Second, "askLivePoll": 5 * time.Millisecond, "liveEvery": 20 * time.Millisecond,
 	}, map[string][]time.Duration{"finalRetries": {0, 0}, "finalUnreachableRetries": {0, 0, 0, 0, 0}})
 }
 

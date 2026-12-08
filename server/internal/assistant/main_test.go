@@ -59,10 +59,13 @@ func productionWait(t testing.TB, wait *time.Duration) {
 	t.Cleanup(func() { *wait = old })
 }
 
-// shorten sets *v to short until the test ends.
-func shorten[T any](t *testing.T, v *T, short T) {
+// shorten sets *v to short until the test ends; given the product's value, it first checks *v still is that.
+func shorten[T comparable](t *testing.T, v *T, short T, product ...T) {
 	t.Helper()
 	old := *v
+	if len(product) > 0 && old != product[0] {
+		t.Fatalf("the product's value is %v now, not %v: look at the test's short one again", old, product[0])
+	}
 	*v = short
 	t.Cleanup(func() { *v = old })
 }

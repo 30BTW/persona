@@ -518,7 +518,8 @@ func (s *Recordings) replay(ctx context.Context, e *kb.Engine, id string, held [
 	if err != nil {
 		return err
 	}
-	start := extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: extwire.TranscriptionReplay, Speed: 4,
+	speed := float64(time.Second) / float64(s.tm().replaySecond) // four times real time, the replaySecond timing's default
+	start := extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: extwire.TranscriptionReplay, Speed: speed,
 		Language: recordingLanguage(rec), Glossary: s.transcriptionGlossary(ctx, rec), At: extwire.F(float64(pos) / recordingwire.AudioRate),
 		Speakers: ask}
 	if err := jc.Send(rctx, start); err != nil {

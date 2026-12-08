@@ -216,7 +216,7 @@ func (e *e2eFixture) stream(p *testPhone, s voicetest.Script, total float64, pac
 		}
 		if paceCaptions {
 			want := consumed + int64((end-off)/2)
-			waitLong(e.t, "the caption peer to consume audio", 5*time.Second, func() bool {
+			waitLong(e.t, "the caption peer to consume audio", 5*time.Second, time.Millisecond, func() bool { // within the 10 ms pace
 				heard, ready := e.live.CaptionSamples()
 				return ready && heard >= want
 			})
@@ -225,10 +225,10 @@ func (e *e2eFixture) stream(p *testPhone, s voicetest.Script, total float64, pac
 	p.send(map[string]any{"type": "end", "at": total})
 }
 
-// waitLong is waitFor with a deadline of d.
-func waitLong(t *testing.T, what string, d time.Duration, ok func() bool) {
+// waitLong is waitFor with a deadline of d, looking every every.
+func waitLong(t *testing.T, what string, d, every time.Duration, ok func() bool) {
 	t.Helper()
-	tick := time.NewTicker(20 * time.Millisecond)
+	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for deadline := time.Now().Add(d); time.Now().Before(deadline); <-tick.C {
 		if ok() {
@@ -252,7 +252,7 @@ func TestHubTranscriptionEndToEnd(t *testing.T) {
 		t.Fatalf("ready %v", ready)
 	}
 	e.stream(p, script, e2eLength, true)
-	waitLong(t, "the socket's end", 40*time.Second, func() bool {
+	waitLong(t, "the socket's end", 40*time.Second, 20*time.Millisecond, func() bool {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		return p.closed
@@ -305,8 +305,8 @@ func TestHubTranscriptionEndToEnd(t *testing.T) {
 
 	e.upload(id, 2, map[string]any{"transcription": "hub", "attendance": "listener", "language": "zh-CN", "title": "Design review",
 		"complete": true, "duration": e2eLength, "ended_at": time.Now().UTC().Format(time.RFC3339), "timeline": e2eTimeline})
-	// The final passes' loop, looking every 100 ms (finalEvery): as the manager runs it.
-	recTimings(t, e.s, map[string]time.Duration{"finalEvery": 100 * time.Millisecond}, nil)
+	// The final passes' loop, looking every 100 ms (finalEvery): as the manager runs it; its replay at 40x (replaySecond).
+	recTimings(t, e.s, map[string]time.Duration{"finalEvery": 100 * time.Millisecond, "replaySecond": 25 * time.Millisecond}, nil)
 	fctx, stop := context.WithCancel(context.Background())
 	finalDone := make(chan struct{})
 	go func() {
@@ -318,7 +318,7 @@ func TestHubTranscriptionEndToEnd(t *testing.T) {
 		<-finalDone
 	}
 	t.Cleanup(stopFinal)
-	waitLong(t, "the final pass", time.Minute, func() bool { return e.transcription(id)["state"] == "final" })
+	waitLong(t, "the final pass", time.Minute, 20*time.Millisecond, func() bool { return e.transcription(id)["state"] == "final" })
 	stopFinal()
 	wantFinal := e.sentence // Persona's echo (the fifth) among them, marked
 	d, err := e.engine().Get(kb.KindRecording, id, 0)
@@ -381,7 +381,7 @@ func TestHubTranscriptionEndToEndWithoutCaptions(t *testing.T) {
 	e.upload(meetingRec, 1, map[string]any{"transcription": "hub", "attendance": "listener", "language": "zh-CN"})
 	p, _ := e.open(meetingRec, 0, nil)
 	e.stream(p, script, 10, false)
-	waitLong(t, "the socket's end", 40*time.Second, func() bool {
+	waitLong(t, "the socket's end", 40*time.Second, 20*time.Millisecond, func() bool {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		return p.closed
@@ -405,10 +405,10 @@ func TestHubTranscriptionEndToEndUpstreamFails(t *testing.T) {
 	if err := p.c.Write(context.Background(), websocket.MessageBinary, pcm[:3200]); err != nil {
 		t.Fatal(err)
 	}
-	waitLong(t, "upstream_failed", 40*time.Second, func() bool {
+	waitLong(t, "upstream_failed", 40*time.Second, 20*time.Millisecond, func() bool {
 		return slices.ContainsFunc(p.of("problem"), func(f map[string]any) bool { return f["code"] == problemUpstreamFailed })
 	})
-	waitLong(t, "the fallback", 10*time.Second, func() bool { return e.transcription(meetingRec)["fallback"] == true })
+	waitLong(t, "the fallback", 10*time.Second, 20*time.Millisecond, func() bool { return e.transcription(meetingRec)["fallback"] == true })
 	e.upload(meetingRec, 2, map[string]any{"transcription": "hub", "attendance": "listener", "language": "zh-CN",
 		"segments": phoneSegs(fakeLine{0.5, 3, "Phone text one."}, fakeLine{3.8, 5.6, "Phone text two."})})
 	segs := e.lines(meetingRec)
