@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -76,15 +78,12 @@ func TestTerminalReclaimProtectsTaskAndAttention(t *testing.T) {
 			t.Fatalf("terminal reclaim permission without a session ID = %v after %s", got, body)
 		}
 	}
-	row.State = proto.StateNeedsYou
-	ft.d.setSessions("mac", []proto.Session{row})
-	if allowed() {
-		t.Fatal("needs-you session was eligible")
-	}
-	row.State = proto.StateWorking
-	ft.d.setSessions("mac", []proto.Session{row})
-	if allowed() {
-		t.Fatal("working session was eligible")
+	for _, state := range []string{proto.StateNeedsYou, proto.StateWorking} {
+		row.State = state
+		ft.d.setSessions("mac", []proto.Session{row})
+		if allowed() {
+			t.Fatalf("%s session was eligible", state)
+		}
 	}
 	row.State = proto.StateUnknown
 	ft.d.setSessions("mac", []proto.Session{row})
