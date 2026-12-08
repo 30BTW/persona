@@ -149,8 +149,12 @@ final class PersonaQueueUITests: XCTestCase {
         try shot(app, "restored")
     }
 
+    /// A take-back keeps the hub's photos even past the per-message cap (#13040: the hub's `image_limits`, 20 from a hub
+    /// that publishes none, as this mock), so 20 restored beside the one picked are one too many: Send is refused and
+    /// nothing in the box is lost.
     @MainActor func testOverflowTakeBackCannotBeSentAway() throws {
-        resetQueue(photos: 4)
+        let cap = 20
+        resetQueue(photos: cap)
         let app = launch(["-showComposerPhoto", "YES"])
         let words = "撤回后保留 \(UUID().uuidString.prefix(8))"
         let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
@@ -167,13 +171,13 @@ final class PersonaQueueUITests: XCTestCase {
         XCTAssertTrue(takeBack.waitForExistence(timeout: 5), app.debugDescription)
         takeBack.tap()
 
-        let fifth = app.buttons["移除图片 5"]
-        XCTAssertTrue(fifth.waitForExistence(timeout: 10), "one picked plus four restored photos stay in the composer:\n\(app.debugDescription)")
+        let last = app.buttons["移除图片 \(cap + 1)"]
+        XCTAssertTrue(last.waitForExistence(timeout: 10), "one picked plus \(cap) restored photos stay in the composer:\n\(app.debugDescription)")
         let send = app.buttons["发送"]
         XCTAssertTrue(send.waitForExistence(timeout: 5), app.debugDescription)
         send.tap()
-        XCTAssertTrue(app.staticTexts["一次最多 4 张"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(fifth.exists, "a refused over-limit send must not clear the restored photos:\n\(app.debugDescription)")
+        XCTAssertTrue(app.staticTexts["一次最多 \(cap) 张"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(last.exists, "a refused over-limit send must not clear the restored photos:\n\(app.debugDescription)")
         XCTAssertTrue((field.value as? String)?.contains(words) == true,
                       "a refused over-limit send must not clear the words either:\n\(app.debugDescription)")
         try shot(app, "overflow-send")
@@ -212,7 +216,8 @@ final class PersonaQueueUITests: XCTestCase {
         XCTAssertTrue(fold.waitForExistence(timeout: 5), "the relayed message stays, folded:\n\(app.debugDescription)")
         fold.tap()
         XCTAssertTrue(items.element(boundBy: 0).waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(items.element(boundBy: 0).label.contains("来自「早报"), "only the relayed message remains")
+        // The row names its source as the app reads the hub's relay prefix (`QueuedRelay`, #14667).
+        XCTAssertTrue(items.element(boundBy: 0).label.contains("来自 早报 · 周三"), "only the relayed message remains")
 
         let assistant = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(string: hub + "/api/v1/assistant")!)) as? [String: Any]
         let conversations = assistant?["conversations"] as? [[String: Any]]
