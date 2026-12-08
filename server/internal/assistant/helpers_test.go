@@ -2,10 +2,23 @@ package assistant
 
 import (
 	"context"
+	"errors"
+	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+// assertReadonlyUnsupported asserts err is the coded G19 fail-closed refusal
+// (rpc.Error code "readonly_unsupported") from the unified capability resolve.
+func assertReadonlyUnsupported(t *testing.T, err error) {
+	t.Helper()
+	var re *rpc.Error
+	if !errors.As(err, &re) || re.Code != "readonly_unsupported" {
+		t.Fatalf("want readonly_unsupported, got %v", err)
+	}
+}
 
 // Shortcuts the tests use into the assistant's own code paths, with the defaults a test wants. Production calls the
 // functions underneath (triage, replyInboxFrom, linkTaskFor, acceptTry, inboxAgentFor) with its own arguments.

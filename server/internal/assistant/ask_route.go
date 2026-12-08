@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
+	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1373,11 +1374,13 @@ func (s *Service) answeredApproval(ctx context.Context, todo, self string, ix pr
 			r.Mode = "default"
 		} else {
 			r.Feedback = reason
+			r.ReceiptMessage = cardreceipt.Deny(s.lang(ctx), cardreceipt.KindPlan, s.cardAnswerActor(ctx, ix, self), reason)
 		}
 	} else {
 		r.Allow = &allow
 		if !allow {
 			r.Message = reason
+			r.ReceiptMessage = cardreceipt.Deny(s.lang(ctx), cardreceipt.KindPermission, s.cardAnswerActor(ctx, ix, self), reason)
 		}
 	}
 	if err := s.resolveRemembered(ix.ID, r, false); err != nil {

@@ -2236,6 +2236,9 @@ func ownerAppHeaders(r *http.Request) {
 	r.Header.Set(assistantwire.PersonHeader, "1")
 }
 
+// pendingSuperviseSignal reads one pending supervision signal by its "todoID|kind" key. Shared with the untagged
+// supervisor_follow_up_test.go and the supervise cluster tests; kept in this untagged testkit so every shard
+// build resolves it (TestAssistantShardRefs).
 func pendingSuperviseSignal(s *Service, todoID, kind string) (superviseSignal, bool) {
 	s.supervise.mu.Lock()
 	defer s.supervise.mu.Unlock()

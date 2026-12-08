@@ -431,6 +431,7 @@ func TestA2ALaunchAndDispatchStartExecutable(t *testing.T) {
 		{
 			name:     "runtime launcher in list (Antigravity ACP)",
 			launcher: "agy",
+			mode:     "bypassPermissions",
 			setup: func(_ *testing.T, _ *Service, h *a2aExecTestHub) context.Context {
 				h.launcherList = []proto.Launcher{{Name: "agy", Agent: "agy", Source: "antigravity"}}
 				return t.Context()

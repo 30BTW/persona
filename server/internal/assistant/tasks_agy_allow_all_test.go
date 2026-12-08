@@ -18,11 +18,16 @@ import (
 // the node starts it with --dangerously-skip-permissions (node/workagent.go); on the companion it passes explicit
 // bypassPermissions so runtime.js never falls back to settings.json ("default"). A mode the plan names stays.
 func TestPlannedAgyTaskAllowsAll(t *testing.T) {
-	for _, tc := range []struct{ name, permission, want string }{
-		{"unset", "", "bypassPermissions"},
-		{"named acceptEdits", "acceptEdits", "acceptEdits"},
-		{"named default", "default", "default"},
-		{"named plan", "plan", "plan"},
+	for _, tc := range []struct {
+		name        string
+		permission  string
+		want        string
+		wantRefused bool // G19: an explicit plan is a read-only intent agy cannot enforce
+	}{
+		{"unset", "", "bypassPermissions", false},
+		{"named acceptEdits", "acceptEdits", "acceptEdits", false},
+		{"named default", "default", "default", false},
+		{"named plan", "plan", "plan", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -31,7 +36,11 @@ func TestPlannedAgyTaskAllowsAll(t *testing.T) {
 				setSettings(t, s, func(v *Settings) { v.DefaultPermissionMode = "auto" })
 				task := PlanTask{Title: "Fix login", Prompt: "Fix the login flow and add tests.", Machine: "box", Cwd: "/code/app", Launcher: "agy", Permission: tc.permission}
 				if _, err := s.toolTaskPlan(context.Background(), "agy-chat", readonlyTaskArgs(t, task)); err != nil {
-					t.Fatal(err)
+					if !tc.wantRefused {
+						t.Fatal(err)
+					}
+					assertReadonlyUnsupported(t, err) // G19: permission:"plan" on agy is refused at plan resolution
+					return
 				}
 				synctest.Wait()
 				p := readonlyFeedPlan(t, s, "agy-chat")
@@ -137,8 +146,8 @@ func TestAgyAllowsAllWhenLauncherDiscoveryUnavailable(t *testing.T) {
 		}
 	})
 
-	t.Run("writable default vs readonly agy companion keeps readonly constraint only on readonly", func(t *testing.T) {
-		for _, readonly := range []bool{false, true} {
+	t.Run("writable agy companion keeps bypass and no readonly constraint; readonly agy refusal is covered by TestReadonlyAgyTaskStartsOnCompanion", func(t *testing.T) {
+		for _, readonly := range []bool{false} {
 			name := "writable"
 			if readonly {
 				name = "readonly"

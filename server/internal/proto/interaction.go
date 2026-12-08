@@ -454,8 +454,14 @@ type Resolution struct {
 	Mode     string            `json:"mode,omitempty"`
 	Feedback string            `json:"feedback,omitempty"`
 	Allow    *bool             `json:"allow,omitempty"`
-	Always   bool              `json:"always,omitempty"`
-	Message  string            `json:"message,omitempty"`
+	// ReceiptMessage is the complete, localized, actor-attributed tool-error text the node hook feeds the child
+	// Agent when a plan or permission outcome is a denial: it names the actual settler (owner, dispatching
+	// conversation, upper custody level, or capability policy). The manager renders it through
+	// assistant/cardreceipt; a node that receives it uses it verbatim instead of composing its own prefix.
+	// Absent on resolutions from older managers; newer nodes fall back to their legacy composition.
+	ReceiptMessage string `json:"receipt_message,omitempty"`
+	Always         bool   `json:"always,omitempty"`
+	Message        string `json:"message,omitempty"`
 	// EditedText is the replacement body text on a plain Allow of an editable_text card, and nothing else in the
 	// answer: no route, target, recipients, tool or other arguments can be changed from the card.
 	EditedText string `json:"edited_text,omitempty"`

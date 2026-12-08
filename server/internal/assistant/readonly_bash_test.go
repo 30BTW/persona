@@ -14,13 +14,13 @@ import (
 )
 
 func TestReadonlyTaskSafeBashNoCard(t *testing.T) {
-	t.Run("safe readonly bash on agy readonly task needs no card", func(t *testing.T) {
+	t.Run("safe readonly bash on a strong-readonly claude task needs no card", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s, f := readonlyTaskService(t)
 			f.launcherList = companionLaunchers()
 			setSettings(t, s, func(v *Settings) { v.Main = "readonly-chat" })
 			task := readonlyTestTask("")
-			task.Launcher = "agy"
+			task.Launcher = "claude"
 			if _, err := s.toolTaskPlan(context.Background(), "readonly-chat", readonlyTaskArgs(t, task)); err != nil {
 				t.Fatal(err)
 			}
@@ -86,7 +86,7 @@ func TestReadonlyTaskSafeBashNoCard(t *testing.T) {
 					f.launcherList = companionLaunchers()
 					setSettings(t, s, func(v *Settings) { v.Main = "readonly-chat" })
 					task := readonlyTestTask("")
-					task.Launcher = "agy"
+					task.Launcher = "claude"
 					ctx := context.Background()
 					if _, err := s.toolTaskPlan(ctx, "readonly-chat", readonlyTaskArgs(t, task)); err != nil {
 						t.Fatal(err)

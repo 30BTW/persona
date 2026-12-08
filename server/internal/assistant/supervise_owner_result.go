@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/reviewgate"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -115,6 +116,9 @@ func (s *Service) checkOwnerResultBeforeAccept(ctx context.Context, self string,
 	}
 	if state := t.Supervision.state(t); state == reviewUserCheck || state == reviewNeedsUser {
 		return nil, errOwnerResultNeedsReview
+	}
+	if space, inSpace := s.selfSpace(ctx, self); reviewgate.CanCloseSpaceReadonlyResult(space, inSpace, self == t.Origin, p.Tasks[i].Readonly, in.Reason, in.Note) {
+		return nil, nil
 	}
 	delivery := s.ownerResultDelivery(ctx, self, t, in)
 	if delivery == nil {

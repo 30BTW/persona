@@ -891,7 +891,7 @@ func TestPolicyPresetKeepsAssignmentPermissionForTaskSpawn(t *testing.T) {
 	}{
 		{"unchanged default", "acceptEdits", "", "other", "", "acceptEdits", "acceptEdits"},
 		{"changed default", "plan", "", "other", "", "plan", "plan"},
-		{"explicit caller with Allow all", "acceptEdits", "acceptEdits", "first", "", "acceptEdits", "bypassPermissions"},
+		{"explicit caller mode preserved on Allow all", "acceptEdits", "acceptEdits", "first", "", "acceptEdits", "acceptEdits"},
 		{"explicit plan on Allow all", "acceptEdits", "plan", "first", "plan", "plan", "plan"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

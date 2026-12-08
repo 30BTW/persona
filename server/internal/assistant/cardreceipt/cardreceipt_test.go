@@ -1,0 +1,155 @@
+package cardreceipt
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+func TestDenyNamesTheActualActorInEveryLocale(t *testing.T) {
+	langs := []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja}
+	actors := []string{ActorOwner, ActorDispatcher, ActorChain, ActorPolicy, ActorDefault}
+	kinds := []string{KindPlan, KindPermission}
+	for _, lang := range langs {
+		for _, kind := range kinds {
+			for _, actor := range actors {
+				prefix := Prefix(lang, kind, actor)
+				key := "agent-receipts." + kind + "_prefix_" + actor
+				if prefix == key {
+					t.Errorf("%s/%s/%s: renderer returned the raw key %q (catalog missing)", lang, kind, actor, key)
+				}
+				if strings.TrimSpace(prefix) == "" {
+					t.Errorf("%s/%s/%s: empty prefix", lang, kind, actor)
+				}
+				// The false wording under repair must never appear for policy or supervisor actors.
+				if actor == ActorPolicy || actor == ActorDispatcher || actor == ActorChain {
+					if strings.Contains(prefix, "手机上打回") || strings.Contains(prefix, "手机上拒绝") {
+						t.Errorf("%s/%s/%s: prefix still claims a phone owner action: %q", lang, kind, actor, prefix)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestDenyAppendsFeedbackWithLocalizedLabel(t *testing.T) {
+	got := Deny(i18n.ZhHans, KindPlan, ActorPolicy, "This task is read-only. Stay in plan mode.")
+	if !strings.Contains(got, "能力策略决定") {
+		t.Fatalf("zh policy prefix missing: %q", got)
+	}
+	if !strings.Contains(got, "修改意见：This task is read-only. Stay in plan mode.") {
+		t.Fatalf("zh feedback composition wrong: %q", got)
+	}
+
+	en := Deny(i18n.En, KindPlan, ActorDispatcher, "use the JSON format")
+	if !strings.Contains(en, "your supervising conversation") || !strings.Contains(en, "Feedback: use the JSON format") {
+		t.Fatalf("en dispatcher receipt wrong: %q", en)
+	}
+
+	ja := Deny(i18n.Ja, KindPermission, ActorChain, "allow only this directory")
+	if !strings.Contains(ja, "一段上の監督会話") || !strings.Contains(ja, "フィードバック：allow only this directory") {
+		t.Fatalf("ja chain receipt wrong: %q", ja)
+	}
+}
+
+func TestDenyWithoutFeedbackOmitsLabel(t *testing.T) {
+	got := Deny(i18n.En, KindPermission, ActorOwner, "   ")
+	if strings.Contains(got, "Feedback") {
+		t.Fatalf("feedback label must be omitted for empty feedback: %q", got)
+	}
+	if !strings.Contains(got, "owner rejected this tool call") {
+		t.Fatalf("owner prefix missing: %q", got)
+	}
+}
+
+func TestPolicyReceiptDoesNotClaimOwner(t *testing.T) {
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		got := Deny(lang, KindPlan, ActorPolicy, "readonly")
+		// Every locale's policy wording must state it is automatic and not an owner action.
+		switch lang {
+		case i18n.En:
+			if !strings.Contains(got, "automatically rejected") || !strings.Contains(got, "not an action by the owner") {
+				t.Errorf("en policy receipt: %q", got)
+			}
+		case i18n.ZhHans:
+			if !strings.Contains(got, "自动拒绝") || !strings.Contains(got, "不是用户本人的操作") {
+				t.Errorf("zh policy receipt: %q", got)
+			}
+		case i18n.Ja:
+			if !strings.Contains(got, "自動的に拒否") || !strings.Contains(got, "オーナーの操作ではありません") {
+				t.Errorf("ja policy receipt: %q", got)
+			}
+		}
+	}
+}
+
+func TestActorFromAnsweredBy(t *testing.T) {
+	cases := []struct {
+		name              string
+		answeredBy        string
+		dispatcher, chain bool
+		want              string
+	}{
+		{"owner app answer", "", false, false, ActorOwner},
+		{"owner terminal", "terminal", false, false, ActorOwner},
+		{"supervisor is dispatcher", "assistant", true, false, ActorDispatcher},
+		{"supervisor is upper chain", "assistant", false, true, ActorChain},
+		{"assistant unknown position defaults dispatcher side", "assistant", false, false, ActorDispatcher},
+		{"deadline default", "default", false, false, ActorDefault},
+		{"timeout assumption", "timeout", false, false, ActorDefault},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ActorFromAnsweredBy(tc.answeredBy, tc.dispatcher, tc.chain); got != tc.want {
+				t.Fatalf("ActorFromAnsweredBy(%q,%v,%v) = %q, want %q", tc.answeredBy, tc.dispatcher, tc.chain, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestActorForCard(t *testing.T) {
+	kinds := []string{"agent", "session", "lead", "main"}
+	sessions := []string{"researcher", "research", "lead", "main"}
+	cases := []struct {
+		name            string
+		self            string
+		ok              bool
+		kinds, sessions []string
+		want            string
+	}{
+		{"empty self is owner", "", true, kinds, sessions, ActorOwner},
+		{"missing chain defaults dispatcher", "research", false, nil, nil, ActorDispatcher},
+		{"direct dispatcher rung", "research", true, kinds, sessions, ActorDispatcher},
+		{"upper chain rung", "lead", true, kinds, sessions, ActorChain},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ActorForCard(tc.self, tc.ok, tc.kinds, tc.sessions); got != tc.want {
+				t.Fatalf("ActorForCard(%q,%v) = %q, want %q", tc.self, tc.ok, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStampDenyResolution(t *testing.T) {
+	deny := false
+	denied := &proto.Resolution{Approve: &deny, Feedback: "stay readonly"}
+	StampDenyResolution(i18n.En, KindPlan, denied, nil)
+	if denied.ReceiptMessage == "" {
+		t.Fatal("successful denied interaction must stamp a receipt")
+	}
+	failed := &proto.Resolution{Approve: &deny, Feedback: "stay readonly"}
+	StampDenyResolution(i18n.En, KindPlan, failed, errors.New("rpc failed"))
+	if failed.ReceiptMessage != "" {
+		t.Fatalf("failed interaction must not stamp a receipt, got %q", failed.ReceiptMessage)
+	}
+	allow := true
+	allowed := &proto.Resolution{Approve: &allow}
+	StampDenyResolution(i18n.En, KindPlan, allowed, nil)
+	if allowed.ReceiptMessage != "" {
+		t.Fatalf("allowed resolution must not stamp a receipt, got %q", allowed.ReceiptMessage)
+	}
+}

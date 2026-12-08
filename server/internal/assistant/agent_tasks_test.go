@@ -170,7 +170,8 @@ func TestAgentStartIsATaskFromAnyConversation(t *testing.T) {
 	}
 	const mainTold = ": session s1, a task of this conversation (its card is in the conversation; " +
 		"you are told here when it is done or waits for the user, nothing else notifies the user)."
-	if !strings.HasPrefix(res, "Started on ") || !strings.HasSuffix(res, mainTold) {
+	if !strings.HasPrefix(res, "Started on ") || !strings.Contains(res, mainTold) ||
+		!strings.Contains(res, "[capability=") {
 		t.Fatalf("main: %q", res)
 	}
 	res, err = s.runTool(ctx, "server", "conv2", "agent_start", args)

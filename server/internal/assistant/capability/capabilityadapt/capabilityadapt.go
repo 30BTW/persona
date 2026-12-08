@@ -46,6 +46,17 @@ func Level(readonly bool, permissionMode string) Record {
 	return Record{}
 }
 
+// ResolvedLevel is the single capability truth a dispatch persisted on its custody record (the launch resolver's
+// canonical Capability, "readonly", "workspace" or "full"). A snapshot without a parseable canonical capability (a
+// legacy record) falls back to the session's legacy permission mode through Level, so older custody rows and
+// owner-started sessions keep the derivation they had.
+func ResolvedLevel(capabilityRaw, legacyMode string) Record {
+	if _, f := outcome.Unpack(capability.ParseLevel(capabilityRaw)); f == nil {
+		return Record{Level: capabilityRaw}
+	}
+	return Level(false, legacyMode)
+}
+
 // Rule is capability.Decide for a card of kind and tool that a session at level raised, as a Record. persona says tool
 // is one of Persona's own MCP tools, named by its identity without the MCP prefix; otherwise it is the agent's own tool
 // (Bash, Read, WebFetch...). A report counts only from Persona's tools and a built-in tool only when it is not one, so

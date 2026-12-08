@@ -184,6 +184,12 @@ type LaunchResolveReq struct {
 	OutAgent      *StartAgent
 
 	SkipModelDefaults, IgnorePresetPermission, AllowUnlistedMachine, AllowUnlistedExplicitLauncher, AllowManagedAgyReadonly, RequireLauncher, LauncherDefaultEffort, SkipPresenceCheck bool
+	// FailClosedReadonly is the unified capability-closure gate for dispatch entries: a readonly intent on a
+	// runtime that cannot enforce it strongly (the prompt-only class, e.g. native/managed Antigravity) is refused
+	// with readonly_unsupported and the machine's enforceable alternatives, instead of being allowed through the
+	// soft prompt-only escape and silently started writable. Strong-enforcing runtimes (Claude plan/sandbox,
+	// Codex sandbox) are unaffected.
+	FailClosedReadonly bool
 }
 
 func (c *Component) modelStartDefaults(ctx context.Context, skipModel bool) assistantwire.LaunchDefaultsInput {
@@ -654,7 +660,10 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 	caller.Ceiling = cmp.Or(strings.TrimSpace(caller.Ceiling), "full")
 	caller.PromptReadonly = caller.PromptReadonly || hostRuntime
 	_, shellChannel := proto.ShellChannelLauncher(strings.TrimSpace(draftIn.Channel))
-	if !caller.PromptReadonly && !shellChannel && targetMachine != "" && !proto.IsEngineHost(strings.TrimSpace(draftIn.Host)) {
+	// FailClosedReadonly (G19) skips the Antigravity companion/managed prompt-only soft grant for the dispatch
+	// entries; the resolver then refuses a prompt-only readonly pair with readonly_unsupported and the machine's
+	// alternatives. The hostRuntime engine-bridge allowance above is kept because that bridge enforces readonly.
+	if !req.FailClosedReadonly && !caller.PromptReadonly && !shellChannel && targetMachine != "" && !proto.IsEngineHost(strings.TrimSpace(draftIn.Host)) {
 		exp := cmp.Or(strings.TrimSpace(draftIn.Launcher), presetLauncher, spaceDefs.Launcher, modelDefs.Launcher, strings.TrimSpace(draftIn.Runtime))
 		managed := c.managedAgy(ctx, targetMachine, exp)
 		caller.PromptReadonly = companionRuns(nodeLaunchers, exp, managed) ||

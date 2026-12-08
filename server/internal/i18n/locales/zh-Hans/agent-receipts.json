@@ -1,0 +1,13 @@
+{
+  "plan_prefix_owner": "用户本人在 Persona 客户端上打回了这个计划。",
+  "plan_prefix_dispatcher": "派出你的对话（你的督办方）打回了这个计划。",
+  "plan_prefix_chain": "在归属链上，派出你的对话的上一级督办对话打回了这个计划。",
+  "plan_prefix_policy": "你的只读能力等级在生成卡片之前自动拒绝了这个计划；这是能力策略决定，不是用户本人的操作。",
+  "plan_prefix_default": "这个计划超时未获回答，已按配置的默认规则处理。",
+  "perm_prefix_owner": "用户本人在 Persona 客户端上拒绝了这次工具调用。",
+  "perm_prefix_dispatcher": "派出你的对话（你的督办方）拒绝了这次工具调用。",
+  "perm_prefix_chain": "在归属链上，派出你的对话的上一级督办对话拒绝了这次工具调用。",
+  "perm_prefix_policy": "你解析出的能力等级在生成卡片之前自动拒绝了这次工具调用；这是能力策略决定，不是用户本人的操作。",
+  "perm_prefix_default": "这次权限请求超时未获回答，已按配置的默认规则处理。",
+  "feedback_label": "修改意见："
+}

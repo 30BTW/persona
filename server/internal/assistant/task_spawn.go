@@ -99,16 +99,9 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 		parentDefaults.Model = ""
 	}
 	resolved, _, rerr := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
-		Draft: assistantwire.LaunchDraftInput{
-			Machine: machine, Workdir: parent.Cwd, Todo: t.ID,
-			LegacyPermissionMode: mode, ReadonlyWork: mode == "plan",
-		},
-		DraftFn:       launchadapt.DraftFromTaskSpawn,
-		SpaceDefaults: &parentDefaults,
-		Caller: assistantwire.LaunchCallerInput{
-			Ceiling: mode, ParentMachine: machine, ParentSession: session, Outbound: "allowed",
-		},
-		SkipModelDefaults: launcherDefault,
+		Draft:   assistantwire.LaunchDraftInput{Machine: machine, Workdir: parent.Cwd, Todo: t.ID, LegacyPermissionMode: mode, ReadonlyWork: mode == "plan"},
+		DraftFn: launchadapt.DraftFromTaskSpawn, SpaceDefaults: &parentDefaults,
+		FailClosedReadonly: true, Caller: assistantwire.LaunchCallerInput{Ceiling: mode, ParentMachine: machine, ParentSession: session, Outbound: "allowed"}, SkipModelDefaults: launcherDefault,
 	})
 	child := PlanTask{TodoID: t.ID, Project: project, Supervisor: t.Supervision.Supervisor,
 		Title: a.Title, Prompt: a.Prompt, Machine: machine, Cwd: parent.Cwd,

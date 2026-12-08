@@ -5134,6 +5134,8 @@ func createdCard(s *Service, ix proto.Interaction) proto.Interaction {
 	return s.bindInteractionTodo(context.Background(), ix)
 }
 
+// Agent-send wake helpers shared with the untagged supervisor_follow_up_test.go and the fleet cluster tests.
+// They live in this untagged testkit file so every shard build can resolve them (TestAssistantShardRefs).
 func pendingAgentSendWakes(s *Service) []superviseSignal {
 	s.supervise.mu.Lock()
 	defer s.supervise.mu.Unlock()

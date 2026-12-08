@@ -588,9 +588,13 @@ func (n *Node) askCCPluginPermission(ctx context.Context, claude claudeProc, in 
 			return nil, false
 		}
 		if !*res.Approve {
-			msg := "用户在手机上打回了这个计划。"
-			if strings.TrimSpace(res.Feedback) != "" {
-				msg += "修改意见：" + res.Feedback
+			msg := res.ReceiptMessage
+			if msg == "" {
+				// Older manager: keep the legacy composition; current managers send the unified actor-attributed receipt.
+				msg = "用户在手机上打回了这个计划。"
+				if strings.TrimSpace(res.Feedback) != "" {
+					msg += "修改意见：" + res.Feedback
+				}
 			}
 			return map[string]any{"behavior": "deny", "message": msg}, false
 		}
@@ -673,9 +677,12 @@ func (n *Node) askCCPluginPermission(ctx context.Context, claude claudeProc, in 
 			return nil, false
 		}
 		if !*res.Allow {
-			msg := res.Message
+			msg := res.ReceiptMessage
 			if msg == "" {
-				msg = "用户在手机上拒绝了这次调用。"
+				msg = res.Message
+				if msg == "" {
+					msg = "用户在手机上拒绝了这次调用。"
+				}
 			}
 			return map[string]any{"behavior": "deny", "message": msg}, false
 		}

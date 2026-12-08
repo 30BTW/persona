@@ -123,16 +123,16 @@ func TestStartDefaultsAgyModeRouteValidationAndMerge(t *testing.T) {
 		t.Fatalf("task.AgyMode = %v, want goal", task.AgyMode)
 	}
 
-	// Read-only task matches rule 0 (boost) instead of rule 1 (goal) or rule 2 (teamwork).
 	ro := agyDefaultsTask()
 	ro.Readonly = true
 	ro.DoneWhen = nil
-	if _, _, err := s.startTaskAgent(ctx, &ro, false); err != nil {
-		t.Fatal(err)
+	if _, _, err := s.startTaskAgent(ctx, &ro, false); err == nil {
+		t.Fatal("read-only agy task started; want readonly_unsupported")
+	} else {
+		assertReadonlyUnsupported(t, err)
 	}
-	roPrompt, _ := startsOf(f)[1]["prompt"].(string)
-	if !strings.HasPrefix(roPrompt, "/boost Split sync layer") {
-		t.Fatalf("read-only rule did not win: prompt=%q", roPrompt)
+	if starts := startsOf(f); len(starts) != 1 {
+		t.Fatalf("refused read-only agy added a start: %v", starts)
 	}
 }
 
@@ -167,19 +167,21 @@ func TestStartDefaultsPreviewAgyModeAndGuardrails(t *testing.T) {
 		}
 	}
 
-	// Engine isolation & guardrail ignore reasons.
-	for _, tc := range []struct{ name, body, wantReason string }{
-		{"non-agy claude launcher", `{"task":{"machine":"box"},"caller":{"launcher":"claude"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, agyModeIgnoredNonAgy},
-		{"non-agy codex launcher", `{"task":{"machine":"box"},"caller":{"launcher":"cx"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredNonAgy},
-		{"origin:inbox blocked for teamwork", `{"task":{"machine":"box","origin":"inbox"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredOriginInbox},
-		{"origin:inbox blocked for boost", `{"task":{"machine":"box","origin":"inbox"},"caller":{"launcher":"agy","agy_mode":"goal"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, agyModeIgnoredOriginInbox},
-		{"guest session blocked", `{"task":{"machine":"box","guest":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, agyModeIgnoredGuestSession},
-		{"readonly task blocks teamwork", `{"task":{"machine":"box","readonly":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredReadonly},
-		{"plan permission blocks teamwork", `{"task":{"machine":"box","permission":"plan"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredReadonly},
-		{"tier-resolved plan permission blocks teamwork in preview", `{"task":{"machine":"box"},"caller":{"tier":"agy-plan"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredReadonly},
-		{"candidate-resolved plan permission blocks teamwork in preview", `{"task":{"machine":"box"},"start_defaults":{"rules":[{"when":{},"then":{"candidates":[{"name":"agy-plan"}],"agy_mode":"teamwork"}}]}}`, agyModeIgnoredReadonly},
-		{"research work_mode blocks teamwork", `{"task":{"machine":"box","work_mode":"research"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredReadonly},
-		{"lightweight workload blocks teamwork", `{"task":{"machine":"box","workload":"light"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredLightweight},
+	// Engine isolation & guardrail ignore reasons. The read-only/plan-on-agy cases now fail closed at the
+	// unified resolve (G19) and are asserted with the readonly_unsupported payload in
+	// TestStartDefaultsPreviewReadonlyAgyFailsClosed; this table keeps the non-readonly guardrails.
+	for _, tc := range []struct {
+		name       string
+		body       string
+		wantReason string
+	}{
+		{name: "non-agy claude launcher", body: `{"task":{"machine":"box"},"caller":{"launcher":"claude"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, wantReason: agyModeIgnoredNonAgy},
+		{name: "non-agy codex launcher", body: `{"task":{"machine":"box"},"caller":{"launcher":"cx"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, wantReason: agyModeIgnoredNonAgy},
+		{name: "origin:inbox blocked for teamwork", body: `{"task":{"machine":"box","origin":"inbox"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, wantReason: agyModeIgnoredOriginInbox},
+		{name: "origin:inbox blocked for boost", body: `{"task":{"machine":"box","origin":"inbox"},"caller":{"launcher":"agy","agy_mode":"goal"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, wantReason: agyModeIgnoredOriginInbox},
+		{name: "guest session blocked", body: `{"task":{"machine":"box","guest":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, wantReason: agyModeIgnoredGuestSession},
+		{name: "research work_mode blocks teamwork", body: `{"task":{"machine":"box","work_mode":"research"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, wantReason: agyModeIgnoredReadonly},
+		{name: "lightweight workload blocks teamwork", body: `{"task":{"machine":"box","workload":"light"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, wantReason: agyModeIgnoredLightweight},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, out := postAgyPreview(t, s, tc.body)
@@ -198,25 +200,11 @@ func TestStartDefaultsPreviewAgyModeAndGuardrails(t *testing.T) {
 		})
 	}
 
-	// Read-only research task still allows boost/goal on agy, and heavy/standard allows teamwork.
 	for _, tc := range []struct {
 		name, body, want string
 	}{
-		{
-			name: "readonly allows boost",
-			body: `{"task":{"machine":"box","readonly":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`,
-			want: "boost",
-		},
-		{
-			name: "research allows goal",
-			body: `{"task":{"machine":"box","work_mode":"research"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"goal"}}]}}`,
-			want: "goal",
-		},
-		{
-			name: "heavy writable allows teamwork",
-			body: `{"task":{"machine":"box","workload":"heavy"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
-			want: "teamwork",
-		},
+		{name: "research allows goal", body: `{"task":{"machine":"box","work_mode":"research"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"goal"}}]}}`, want: "goal"},
+		{name: "heavy writable allows teamwork", body: `{"task":{"machine":"box","workload":"heavy"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, want: "teamwork"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, out := postAgyPreview(t, s, tc.body)
@@ -237,6 +225,34 @@ func TestStartDefaultsPreviewAgyModeAndGuardrails(t *testing.T) {
 		if code, out := postAgyPreview(t, s, body); code != http.StatusBadRequest {
 			t.Fatalf("invalid preview %s: status=%d out=%v", body, code, out)
 		}
+	}
+}
+
+func TestStartDefaultsPreviewReadonlyAgyFailsClosed(t *testing.T) {
+	s, _ := agyDefaultsHub(t)
+	for _, tc := range []struct{ name, body string }{
+		{name: "readonly flag with explicit agy and teamwork rule", body: `{"task":{"machine":"box","readonly":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`},
+		{name: "permission plan with explicit agy", body: `{"task":{"machine":"box","permission":"plan"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`},
+		{name: "caller tier agy-plan", body: `{"task":{"machine":"box"},"caller":{"tier":"agy-plan"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`},
+		{name: "rule candidate agy-plan", body: `{"task":{"machine":"box"},"start_defaults":{"rules":[{"when":{},"then":{"candidates":[{"name":"agy-plan"}],"agy_mode":"teamwork"}}]}}`},
+		{name: "readonly flag with boost rule", body: `{"task":{"machine":"box","readonly":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out := postAgyPreview(t, s, tc.body)
+			if code != http.StatusBadRequest || out["code"] != "readonly_unsupported" {
+				t.Fatalf("preview = status %d body %v, want 400 readonly_unsupported", code, out)
+			}
+			if out["launcher"] != "agy" || out["delivered"] != "none" {
+				t.Fatalf("readonly refusal payload = %v, want launcher=agy delivered=none", out)
+			}
+			launchers, _ := out["launchers"].(string)
+			if !strings.Contains(launchers, "claude") {
+				t.Fatalf("readonly refusal alternatives = %q, want a strong-readonly claude choice", launchers)
+			}
+			if _, hasMode := out["agy_mode"]; hasMode {
+				t.Fatalf("refused preview must not advertise agy_mode: %v", out)
+			}
+		})
 	}
 }
 
@@ -403,46 +419,12 @@ func TestAgyModeByteZeroInjectionMultilineDedupAndAgentStart(t *testing.T) {
 		wantPrefix string
 		forbid     []string
 	}{
-		{
-			name:       "multiline boost preserves exact body at byte 0",
-			mode:       "boost",
-			prompt:     multiline,
-			wantPrefix: "/boost " + multiline,
-		},
-		{
-			name:       "multiline teamwork preserves exact body at byte 0",
-			mode:       "teamwork",
-			prompt:     multiline,
-			wantPrefix: "/teamwork " + multiline,
-		},
-		{
-			name:       "already starts with /boost no duplicate",
-			mode:       "boost",
-			prompt:     "/boost existing instructions\nline 2",
-			wantPrefix: "/boost existing instructions\nline 2",
-			forbid:     []string{"/boost /boost"},
-		},
-		{
-			name:       "already starts with leading spaces + /goal no duplicate by teamwork",
-			mode:       "teamwork",
-			prompt:     "  \t/goal keep going\nline 2",
-			wantPrefix: "/goal keep going\nline 2",
-			forbid:     []string{"/teamwork /goal", "/teamwork  "},
-		},
-		{
-			name:       "already starts with another slash command /plan no duplicate",
-			mode:       "boost",
-			prompt:     "/plan outline first\nline 2",
-			wantPrefix: "/plan outline first\nline 2",
-			forbid:     []string{"/boost /plan"},
-		},
-		{
-			name:       "empty prompt never builds bare /boost",
-			mode:       "boost",
-			prompt:     "   \n\t ",
-			wantPrefix: "",
-			forbid:     []string{"/boost"},
-		},
+		{name: "multiline boost preserves exact body at byte 0", mode: "boost", prompt: multiline, wantPrefix: "/boost " + multiline},
+		{name: "multiline teamwork preserves exact body at byte 0", mode: "teamwork", prompt: multiline, wantPrefix: "/teamwork " + multiline},
+		{name: "already starts with /boost no duplicate", mode: "boost", prompt: "/boost existing instructions\nline 2", wantPrefix: "/boost existing instructions\nline 2", forbid: []string{"/boost /boost"}},
+		{name: "already starts with leading spaces + /goal no duplicate by teamwork", mode: "teamwork", prompt: "  \t/goal keep going\nline 2", wantPrefix: "/goal keep going\nline 2", forbid: []string{"/teamwork /goal", "/teamwork  "}},
+		{name: "already starts with another slash command /plan no duplicate", mode: "boost", prompt: "/plan outline first\nline 2", wantPrefix: "/plan outline first\nline 2", forbid: []string{"/boost /plan"}},
+		{name: "empty prompt never builds bare /boost", mode: "boost", prompt: "   \n\t ", wantPrefix: "", forbid: []string{"/boost"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := agyDefaultsHub(t)
@@ -889,11 +871,12 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 
 	t.Run("start_defaults blocks teamwork on readonly and lightweight tasks", func(t *testing.T) {
 		for _, tc := range []struct {
-			name string
-			edit func(*PlanTask)
+			name        string
+			edit        func(*PlanTask)
+			wantRefused bool // G19: readonly intent on agy is refused before agy_mode injection
 		}{
-			{name: "readonly=true", edit: func(p *PlanTask) { p.Readonly = true; p.DoneWhen = nil }},
-			{name: "permission=plan", edit: func(p *PlanTask) { p.Permission = "plan" }},
+			{name: "readonly=true", edit: func(p *PlanTask) { p.Readonly = true; p.DoneWhen = nil }, wantRefused: true},
+			{name: "permission=plan", edit: func(p *PlanTask) { p.Permission = "plan" }, wantRefused: true},
 			{name: "work_mode=research", edit: func(p *PlanTask) { p.Brief = &TaskBrief{WorkModeNow: assistantwire.WorkModeResearch} }},
 			{name: "workload=light", edit: func(p *PlanTask) { p.PlacementConstraints = &assistantwire.PlacementConstraints{Workload: "light"} }},
 		} {
@@ -905,7 +888,17 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 				task := agyDefaultsTask()
 				tc.edit(&task)
 				if _, _, err := s.startTaskAgent(ctx, &task, false); err != nil {
-					t.Fatal(err)
+					if !tc.wantRefused {
+						t.Fatal(err)
+					}
+					assertReadonlyUnsupported(t, err)
+					if n := len(startsOf(f)); n != 0 {
+						t.Fatalf("%s G19 refusal started %d agent(s): %v", tc.name, n, startsOf(f))
+					}
+					return
+				}
+				if tc.wantRefused {
+					t.Fatalf("%s read-only agy task started; want readonly_unsupported", tc.name)
 				}
 				if got, _ := startsOf(f)[0]["prompt"].(string); strings.HasPrefix(got, "/teamwork") {
 					t.Fatalf("%s auto-enabled /teamwork: %q", tc.name, got)
@@ -916,7 +909,6 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 			})
 		}
 
-		// Boost still works on a read-only non-inbox/non-guest agy task via start_defaults.
 		s, f := agyDefaultsHub(t)
 		stubStartDefaults(s, func(StartFacts) (StartDefaults, bool) {
 			return StartDefaults{AgyMode: "boost", By: "Policy"}, true
@@ -924,11 +916,13 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 		ro := agyDefaultsTask()
 		ro.Readonly = true
 		ro.DoneWhen = nil
-		if _, _, err := s.startTaskAgent(ctx, &ro, false); err != nil {
-			t.Fatal(err)
+		if _, _, err := s.startTaskAgent(ctx, &ro, false); err == nil {
+			t.Fatal("read-only agy boost task started; want readonly_unsupported")
+		} else {
+			assertReadonlyUnsupported(t, err)
 		}
-		if got, _ := startsOf(f)[0]["prompt"].(string); !strings.HasPrefix(got, "/boost Split sync layer") {
-			t.Fatalf("read-only agy task did not receive boost: %q", got)
+		if starts := startsOf(f); len(starts) != 0 {
+			t.Fatalf("refused read-only agy boost added a start: %v", starts)
 		}
 	})
 }

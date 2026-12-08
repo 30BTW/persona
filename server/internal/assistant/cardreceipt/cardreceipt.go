@@ -1,0 +1,212 @@
+// Package cardreceipt renders the one truthful receipt a dispatched Agent receives when a plan or permission card is
+// denied or otherwise settled: the message names the party that actually settled it — the owner, the conversation that
+// dispatched the Agent, a higher level on the custody chain, or the capability policy that decided before a card
+// existed — in the hub language. The node hook uses the rendered message verbatim; it must never describe a policy
+// denial or a supervisor answer as an owner rejection on the phone.
+//
+// The actor and kind values are plain wire strings (the same vocabulary as proto.Resolution.AnsweredBy and the card
+// kinds), shared by the Claude hook paths and any other runtime that surfaces a card resolution as a tool error.
+//
+//persona:layer library
+package cardreceipt
+
+import (
+	"strings"
+
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// Actors that settle a card outcome. They are plain strings so the package adds no named primitive type; callers
+// pass them as the actor argument.
+const (
+	// ActorOwner is the human owner, answering from an app, a channel or the local terminal dialog.
+	ActorOwner = "owner"
+	// ActorDispatcher is the conversation that dispatched the Agent (its direct custody parent / supervisor).
+	ActorDispatcher = "dispatcher"
+	// ActorChain is a supervising conversation above the dispatcher on the custody chain (a space lead or main).
+	ActorChain = "chain"
+	// ActorPolicy is the capability rule that settled the card before it was created (for example a readonly
+	// level denying ExitPlanMode or a write).
+	ActorPolicy = "policy"
+	// ActorDefault is a deadline default or timeout assumption, not a live answer.
+	ActorDefault = "default"
+)
+
+// Card kinds whose denial receipt is rendered, matching proto.Interaction kinds.
+const (
+	// KindPlan is an ExitPlanMode plan card.
+	KindPlan = "plan"
+	// KindPermission is a tool permission card.
+	KindPermission = "permission"
+)
+
+// Deny renders the complete tool-error message for a denied plan or permission outcome. kind and actor are the
+// Kind* and Actor* constants. feedback is the answerer's note or the policy's instruction; when it is empty the
+// feedback label is omitted. The returned text is plain text for the runtime's hook decision message.
+func Deny(lang i18n.Lang, kind, actor, feedback string) string {
+	prefix := Prefix(lang, kind, actor)
+	feedback = strings.TrimSpace(feedback)
+	if feedback == "" {
+		return prefix
+	}
+	var b strings.Builder
+	b.WriteString(prefix)
+	b.WriteString(i18n.T(lang, "agent-receipts.feedback_label"))
+	b.WriteString(feedback)
+	return b.String()
+}
+
+// Prefix renders only the actor-attributed prefix for a denied outcome, without the feedback note. Each branch
+// calls i18n.T with a full literal catalog key so the i18n call-site and key-usage checks see every shipped string.
+func Prefix(lang i18n.Lang, kind, actor string) string {
+	if kind == KindPlan {
+		switch actor {
+		case ActorOwner:
+			return i18n.T(lang, "agent-receipts.plan_prefix_owner")
+		case ActorDispatcher:
+			return i18n.T(lang, "agent-receipts.plan_prefix_dispatcher")
+		case ActorChain:
+			return i18n.T(lang, "agent-receipts.plan_prefix_chain")
+		case ActorPolicy:
+			return i18n.T(lang, "agent-receipts.plan_prefix_policy")
+		default:
+			return i18n.T(lang, "agent-receipts.plan_prefix_default")
+		}
+	}
+	switch actor {
+	case ActorOwner:
+		return i18n.T(lang, "agent-receipts.perm_prefix_owner")
+	case ActorDispatcher:
+		return i18n.T(lang, "agent-receipts.perm_prefix_dispatcher")
+	case ActorChain:
+		return i18n.T(lang, "agent-receipts.perm_prefix_chain")
+	case ActorPolicy:
+		return i18n.T(lang, "agent-receipts.perm_prefix_policy")
+	default:
+		return i18n.T(lang, "agent-receipts.perm_prefix_default")
+	}
+}
+
+// ActorFromAnsweredBy maps proto.Resolution.AnsweredBy plus the hub's custody comparison to a receipt actor string.
+// assistantIsDispatcher says the assistant that answered is the Agent's direct dispatching conversation;
+// assistantIsChain says it is a higher custody level. Terminal decisions are the owner's own local action; an empty
+// AnsweredBy is an owner answer from an app or channel.
+func ActorFromAnsweredBy(answeredBy string, assistantIsDispatcher, assistantIsChain bool) string {
+	switch answeredBy {
+	case proto.AnsweredByAssistant:
+		switch {
+		case assistantIsDispatcher:
+			return ActorDispatcher
+		case assistantIsChain:
+			return ActorChain
+		default:
+			// An assistant answer whose custody position could not be proven is attributed to the dispatching
+			// supervision side rather than to the owner's phone.
+			return ActorDispatcher
+		}
+	case proto.AnsweredByTerminal:
+		return ActorOwner
+	case proto.AnsweredByDefault, proto.AnsweredByTimeout:
+		return ActorDefault
+	default:
+		return ActorOwner
+	}
+}
+
+// ActorFromChain classifies the conversation self that settled a card from the custody chain levels, nearest the
+// child first. kinds and sessions are the parallel Kind/Session slices of custodyadapt.Levels; the kinds use the
+// chain vocabulary "agent", "session", "lead", "main". The nearest conversation level matching self is the
+// dispatcher; a later matching conversation rung is an upper chain level; an agent-parent match is the dispatcher.
+// It returns ActorDispatcher when the chain cannot place self (an assistant answer is never the owner's phone).
+func ActorFromChain(self string, kinds, sessions []string) string {
+	if self == "" {
+		return ActorOwner
+	}
+	convLevelSeen := false
+	for i, kind := range kinds {
+		var session string
+		if i < len(sessions) {
+			session = sessions[i]
+		}
+		switch kind {
+		case "session", "lead", "main":
+			if session == self {
+				if !convLevelSeen {
+					return ActorDispatcher
+				}
+				return ActorChain
+			}
+			convLevelSeen = true
+		case "agent":
+			if session == self {
+				return ActorDispatcher
+			}
+		}
+	}
+	return ActorDispatcher
+}
+
+// ActorForCard is the root card-route composition over a projected custody chain: an empty self is the owner; a
+// failed chain lookup (chainOK false) attributes an assistant answer to the dispatching side; otherwise the chain
+// classification applies. kinds and sessions are custodyadapt's parallel projection (nil when the lookup failed).
+func ActorForCard(self string, chainOK bool, kinds, sessions []string) string {
+	if self == "" {
+		return ActorOwner
+	}
+	if !chainOK {
+		return ActorDispatcher
+	}
+	return ActorFromChain(self, kinds, sessions)
+}
+
+// DenyResolution renders the unified receipt for a plan/permission denial carried by r for card kind. It returns ""
+// when r already carries a hub-rendered ReceiptMessage (the precise policy/supervisor paths stamped it), when the
+// resolution is not a denial of kind, or when there is nothing to render. It is the pure boundary helper the
+// interaction.create RPC uses so the root package needs no receipt-composition method.
+func DenyResolution(lang i18n.Lang, kind string, r *proto.Resolution) string {
+	if r == nil || r.ReceiptMessage != "" {
+		return ""
+	}
+	var actor, note string
+	denied := false
+	switch kind {
+	case KindPlan:
+		if r.Approve != nil && !*r.Approve {
+			actor, note, denied = ActorFromAnsweredBy(r.AnsweredBy, false, false), r.Feedback, true
+		}
+	case KindPermission:
+		if r.Allow != nil && !*r.Allow {
+			actor, note, denied = ActorFromAnsweredBy(r.AnsweredBy, false, false), r.Message, true
+		}
+	}
+	if !denied {
+		return ""
+	}
+	return Deny(lang, kind, actor, note)
+}
+
+// PolicyDenyResolution builds the pre-card capability-policy denial for kind (KindPlan or KindPermission): the card
+// is refused before it is created, carries the policy instruction as the feedback/message, and stamps the
+// policy-attributed receipt the node hook renders verbatim. Keeping the proto.Resolution construction here keeps
+// the root card route to a single call per verdict.
+func PolicyDenyResolution(lang i18n.Lang, kind, policyText string) proto.Resolution {
+	receipt := Deny(lang, kind, ActorPolicy, policyText)
+	deny := false
+	if kind == KindPlan {
+		return proto.Resolution{Approve: &deny, Feedback: policyText, ReceiptMessage: receipt}
+	}
+	return proto.Resolution{Allow: &deny, Message: policyText, ReceiptMessage: receipt}
+}
+
+// StampDenyResolution stamps r.ReceiptMessage with the rendered denial receipt for kind when the interaction call
+// succeeded (err is nil); a failed call leaves r untouched. It is the boundary helper the node interaction route
+// calls so the root keeps one statement per interaction.
+func StampDenyResolution(lang i18n.Lang, kind string, r *proto.Resolution, err error) {
+	if err != nil {
+		return
+	}
+	if msg := DenyResolution(lang, kind, r); msg != "" {
+		r.ReceiptMessage = msg
+	}
+}

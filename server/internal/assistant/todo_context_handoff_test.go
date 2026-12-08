@@ -1731,6 +1731,13 @@ func TestTodoContextHandoffAuthorizedLauncherSwitches(t *testing.T) {
 						t.Fatal(err)
 					}
 					res, err := e.s.toolTaskPlan(ctx, "m1", raw)
+					if tc.readonly && tc.target == "agy" {
+						assertReadonlyUnsupported(t, err)
+						if starts := e.f.started(); len(starts) != 0 {
+							t.Fatalf("G19-refused readonly agy retry started %d agent(s)", len(starts))
+						}
+						return
+					}
 					if err != nil || !strings.Contains(res, "without asking") {
 						t.Fatalf("authorized switch did not auto-start: %s %v", res, err)
 					}
