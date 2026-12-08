@@ -338,7 +338,10 @@ function QueuePanelBody({
       try {
         const result = targetEdit
           ? ((await targetEdit(keep)) ?? undefined)
-          : await api<QueueEditResult>(`${sessionPath(targetMid, targetSid)}/queue`, { method: "POST", json: { keep } });
+          : await api<QueueEditResult>(`${sessionPath(targetMid, targetSid)}/queue`, {
+              method: "POST",
+              json: { keep, ...(session.agent === "codex" ? { expected_queue: ownRows.map((row) => row.raw) } : {}) },
+            });
         // Return the accepted edit result even if a queue-emptying push unmounted QueuePanel before HTTP resolved.
         matched = result?.queue !== undefined
           ? result.queue.length === own && result.queue.every((raw, i) => raw === ownRows[i].raw)

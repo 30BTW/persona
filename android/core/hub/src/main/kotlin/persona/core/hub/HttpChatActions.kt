@@ -4,6 +4,7 @@ import persona.core.contracts.CoreText.Key
 import persona.core.contracts.CoreText
 import persona.core.contracts.*
 import persona.core.contracts.api.*
+import persona.core.domain.sort.ownQueued
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -133,7 +134,12 @@ class HttpChatActions internal constructor(
 
     override suspend fun editQueue(session: Session, keep: List<Int>): QueueEdit {
         // An empty keep list is meaningful (delete the only queued message), so the body is written out explicitly.
-        val body = buildJsonObject { put("keep", JsonArray(keep.map(::JsonPrimitive))) }
+        val body = buildJsonObject {
+            put("keep", JsonArray(keep.map(::JsonPrimitive)))
+            if (session.agent == "codex") {
+                put("expected_queue", JsonArray(session.queued.orEmpty().take(session.ownQueued).map(::JsonPrimitive)))
+            }
+        }
         return request(api("sessions", session.machineId, session.sessionId, "queue"), "POST",
             body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).use {
             if (!it.isSuccessful) throw HubFailure.from(it)

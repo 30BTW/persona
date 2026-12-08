@@ -1927,7 +1927,10 @@ nonisolated struct APIClient: Sendable {
         try await post(sp(k) + "/modes", body: ModesBody(permissionMode: nil, effort: nil, ultracodeDismissLost: true), timeout: 60)
     }
 
-    struct QueueEdit: Encodable { var keep: [Int] }
+    struct QueueEdit: Encodable {
+        var keep: [Int]
+        var expected_queue: [String]? = nil
+    }
     struct QueueResponse: Decodable {
         var queue: [String]
         /// Photos for each returned queue item; a Persona chat includes them so take-back can restore the composer.
@@ -1945,8 +1948,8 @@ nonisolated struct APIClient: Sendable {
         }
     }
     /// Pulls the queued input back out of claude and re-queues the indexes in `keep`; returns what was queued.
-    func editQueue(_ k: SessionKey, keep: [Int]) async throws -> QueueResponse {
-        try await post(sp(k) + "/queue", body: QueueEdit(keep: keep), as: QueueResponse.self)
+    func editQueue(_ k: SessionKey, keep: [Int], expectedQueue: [String]? = nil) async throws -> QueueResponse {
+        try await post(sp(k) + "/queue", body: QueueEdit(keep: keep, expected_queue: expectedQueue), as: QueueResponse.self)
     }
 
     /// Gives the agent what waits in its queue now (#6088, Claude Code's own send-now: a command it runs moves to the

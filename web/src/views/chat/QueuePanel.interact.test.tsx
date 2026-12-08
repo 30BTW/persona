@@ -180,6 +180,15 @@ describe("QueuePanel row actions", () => {
     expect(Boolean(rows()[0].querySelector("[data-send-now]"))).toBe(queue_send_now);
   });
 
+  it.each(["edit", "delete"])("sends the visible Codex queue when choosing %s", async (action) => {
+    const queued = ["First Codex note", "Second Codex note"];
+    vi.mocked(api).mockResolvedValue({ queue: queued });
+    render(<QueuePanel session={{ ...session, agent: "codex", source_kind: "codex_app_server", queued }} draftKey="qp-codex-edit" canEdit />);
+    click(within(1, `[data-queue-${action}]`));
+    await settle();
+    expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [0], expected_queue: queued }]]);
+  });
+
   it("offers Send now for a pane Codex session whose node advertises no explicit queue capability (#21867)", async () => {
     vi.mocked(api).mockResolvedValue({});
     const codex: Session = { ...session, agent: "codex", source_kind: undefined, capabilities: undefined, queued: ["First queued Codex note"] } as unknown as Session;

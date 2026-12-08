@@ -1324,7 +1324,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 		if c, t, err := n.codexOwner(id); err == nil {
 			elsewhere = true
 			s.SourceKind, s.SourceInstanceID, s.Status, s.Attached = "codex_app_server", c.spec.ID, t.status, t.joined
-			s.Capabilities.QueueEdit, s.Capabilities.QueueSendNow = proto.Bool(false), proto.Bool(false)
+			s.Capabilities.QueueEdit, s.Capabilities.QueueSendNow = proto.Bool(c.wire != nil && t.parent == ""), proto.Bool(false)
 			if t.failure != "" { // turn/completed said it failed: before the rollout read has it
 				reported(t.failure, t.failureKind, m.turnErr).set(&s)
 			}

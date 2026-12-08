@@ -5401,7 +5401,10 @@ final class AppModel {
         guard allowSend(key), let api = api(key.group), let session = session(key), let queue = session.queued,
               queue.indices.contains(index), index < session.ownQueuedCount else { return }
         do {
-            let response = try await api.editQueue(key, keep: queue.indices.filter { $0 < session.ownQueuedCount && $0 != index })
+            let response = try await api.editQueue(
+                key, keep: queue.indices.filter { $0 < session.ownQueuedCount && $0 != index },
+                expectedQueue: session.isCodex ? Array(queue.prefix(session.ownQueuedCount)) : nil
+            )
             let pulled = response.queue
             let taken = pulled.indices.contains(index) ? pulled[index] : nil
             // A Persona hub returns its photos with the queue. An Agent queue has only text, so use this phone's outbox.
