@@ -42,6 +42,10 @@ const exitAuditPerTurn = "per_turn"
 // applicability import uses, so the audit reads the log as it was written.
 var exitAuditGroupOf = applicabilityImportGroupOf
 
+// exitAuditDefaultWireHubCaps is the default comma-separated Hub capability
+// list assumed by offline exit-audit wire evaluation.
+const exitAuditDefaultWireHubCaps = memsrc.HubCapMemoryApplicability + "," + memsrc.HubCapMemoryApplicabilityReincluded
+
 // exitAuditOpts are the command's options.
 type exitAuditOpts struct {
 	State         string
@@ -50,10 +54,11 @@ type exitAuditOpts struct {
 	ResidentBytes int
 	List          string
 	LineStats     string
+	WireHubCaps   string
 }
 
 // exitAuditCmd: enkeep-memory exit-audit -state <state dir|state.json> [-today YYYY-MM-DD] [-lang zh-Hans|en]
-// [-resident-bytes N] [-list legacy|core15] [-line-stats <file>]
+// [-resident-bytes N] [-list legacy|core15] [-line-stats <file>] [-wire-hub-caps <caps|none>]
 func exitAuditCmd(args []string) error {
 	fs := flag.NewFlagSet("exit-audit", flag.ContinueOnError)
 	var o exitAuditOpts
@@ -63,6 +68,7 @@ func exitAuditCmd(args []string) error {
 	fs.IntVar(&o.ResidentBytes, "resident-bytes", 0, "per-turn budget in bytes as configured on the hub (required with -list legacy; core15 defaults to its own total budget)")
 	fs.StringVar(&o.List, "list", memsrc.StandingProfileLegacy, "which per-turn list to audit: legacy (the live default) or core15")
 	fs.StringVar(&o.LineStats, "line-stats", "", "optional JSON file with the unified line formatter's counts")
+	fs.StringVar(&o.WireHubCaps, "wire-hub-caps", exitAuditDefaultWireHubCaps, "comma-separated hub capabilities assumed for offline wire-applicability audit (memory_applicability,memory_applicability_reincluded, or none)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -141,12 +147,132 @@ func exitAuditNotSeenFor(stats *exitline.AuditStats, unifiedLine bool) []string 
 	return out
 }
 
+// exitAuditExtras assembles the shared offline per-turn extras once so both
+// per-turn candidate auditing and offline wire-applicability auditing read the
+// exact same projection.
+func exitAuditExtras(st *store.State, src offlineExitSources, today, lang string) []memsrc.Extra {
+	return offlineExitExtras(st, src, offlinePersonPortraits(st, nil, today, lang), today, ledger.DefaultPolicy())
+}
+
+func exitAuditCandidatesWithExtras(st *store.State, extras []memsrc.Extra, today string, room int, mode string) []memsrc.Candidate {
+	cands, _ := memsrc.CompileResidentWithOptions(st, extras, room, memsrc.CompileOptions{AsOfDay: today, AllocMode: mode})
+	return cands
+}
+
 // exitAuditCandidates compiles the per-turn list the audit reads: the
 // extras every offline command shares, at the given room and list.
 func exitAuditCandidates(st *store.State, src offlineExitSources, today, lang string, room int, mode string) []memsrc.Candidate {
-	extras := offlineExitExtras(st, src, offlinePersonPortraits(st, nil, today, lang), today, ledger.DefaultPolicy())
-	cands, _ := memsrc.CompileResidentWithOptions(st, extras, room, memsrc.CompileOptions{AsOfDay: today, AllocMode: mode})
-	return cands
+	return exitAuditCandidatesWithExtras(st, exitAuditExtras(st, src, today, lang), today, room, mode)
+}
+
+// parseExitAuditWireHubCaps parses -wire-hub-caps into a canonical capability
+// list. Empty input defaults to both memory_applicability and
+// memory_applicability_reincluded; "none" means an empty capability set.
+func parseExitAuditWireHubCaps(raw string) ([]string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return []string{memsrc.HubCapMemoryApplicability, memsrc.HubCapMemoryApplicabilityReincluded}, nil
+	}
+	if strings.EqualFold(s, "none") {
+		return []string{}, nil
+	}
+	var hasApp, hasReinc bool
+	for _, part := range strings.Split(s, ",") {
+		tok := strings.TrimSpace(part)
+		switch tok {
+		case "":
+			return nil, fmt.Errorf("-wire-hub-caps %q: empty capability token", raw)
+		case memsrc.HubCapMemoryApplicability:
+			hasApp = true
+		case memsrc.HubCapMemoryApplicabilityReincluded:
+			hasReinc = true
+		default:
+			return nil, fmt.Errorf("-wire-hub-caps %q: unknown capability %q (want %s, %s, or none)",
+				raw, tok, memsrc.HubCapMemoryApplicability, memsrc.HubCapMemoryApplicabilityReincluded)
+		}
+	}
+	caps := make([]string, 0, 2)
+	if hasApp {
+		caps = append(caps, memsrc.HubCapMemoryApplicability)
+	}
+	if hasReinc {
+		caps = append(caps, memsrc.HubCapMemoryApplicabilityReincluded)
+	}
+	return caps, nil
+}
+
+// exitAuditWireHubPage calls memsrc.HubPageWith for offline wire-boundary
+// evaluation (overridable in tests to simulate page evaluation errors).
+var exitAuditWireHubPage = func(st *store.State, extras []memsrc.Extra, p memsrc.Params) (memsrc.Result, memsrc.Counts, error) {
+	return memsrc.HubPageWith(st, nil, extras, p)
+}
+
+// exitAuditWireApplicability recomputes wire-applicability omission, degradation,
+// and fold self-check violation counts offline through the exact same
+// memsrc.HubPageWith wire-boundary function used on the service path, reusing
+// the shared offline extras, the applicability correction log, and the assumed
+// Hub capability list.
+func exitAuditWireApplicability(st *store.State, extras []memsrc.Extra, today string, room int, mode string, log []settle.ApplicabilityLogEvent, groupOf func(string) string, hubCaps []string) (*exitaudit.WireAssumptions, *memsrc.WireApplicabilityAudit) {
+	if !memsrc.HubSupportsWireApplicability(hubCaps) {
+		assumptions, audit, _ := exitaudit.ResolveWireEvaluation(hubCaps, nil, nil)
+		return assumptions, audit
+	}
+	hubReincluded := memsrc.HubSupportsWireReincluded(hubCaps)
+	selectCorrs := func(id string) []settle.ClaimsCorrection {
+		sel, _ := settle.SelectApplicabilityCorrections(log, id, groupOf)
+		if len(sel) == 0 {
+			return nil
+		}
+		out := make([]settle.ClaimsCorrection, 0, len(sel))
+		for _, c := range sel {
+			out = append(out, settle.ClaimsCorrection{Event: c, Reading: !c.DirectUser})
+		}
+		return out
+	}
+	reader := func(_ *exitline.ClaimsSource, id string, backing []*entry.Entry, base settle.ClaimsContext) exitline.ResolvedReading {
+		var corrs []settle.ClaimsCorrection
+		if len(backing) == 1 && backing[0] != nil {
+			corrs = selectCorrs(backing[0].ID)
+			if id != "" && id != backing[0].ID {
+				seen := make(map[string]bool, len(corrs))
+				for _, c := range corrs {
+					if c.Event.ID != "" {
+						seen[c.Event.ID] = true
+					}
+				}
+				for _, c := range selectCorrs(id) {
+					if c.Event.ID != "" && seen[c.Event.ID] {
+						continue
+					}
+					corrs = append(corrs, c)
+				}
+			}
+		} else {
+			corrs = selectCorrs(id)
+		}
+		ctx := base
+		ctx.Corrections = corrs
+		return exitline.ResolvedReading{
+			Reading:             exitline.ReadingFromEntries(id, backing, ctx),
+			Corrections:         corrs,
+			PerEntryCorrections: true,
+		}
+	}
+	_, counts, err := exitAuditWireHubPage(st, extras, memsrc.Params{
+		Contribution:      memorySourceID,
+		Limit:             1,
+		ResidentBytes:     room,
+		AsOfDay:           today,
+		StandingProfile:   mode,
+		WireApplicability: true,
+		WireHubReincluded: hubReincluded,
+		WireBase: memsrc.WireReadingBase{
+			KnownProjects: exitAuditKnownProjects(st),
+		},
+		WireReader: reader,
+	})
+	assumptions, audit, _ := exitaudit.ResolveWireEvaluation(hubCaps, counts.WireAudit, err)
+	return assumptions, audit
 }
 
 // runExitAudit loads the state read-only, compiles the per-turn standing set,
@@ -157,6 +283,10 @@ func runExitAudit(o exitAuditOpts) (*exitaudit.Report, error) {
 		return nil, err
 	}
 	room, err := exitAuditRoom(mode, o.ResidentBytes)
+	if err != nil {
+		return nil, err
+	}
+	wireHubCaps, err := parseExitAuditWireHubCaps(o.WireHubCaps)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +322,8 @@ func runExitAudit(o exitAuditOpts) (*exitaudit.Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	cands := exitAuditCandidates(st, src, today, lang, room, mode)
+	extras := exitAuditExtras(st, src, today, lang)
+	cands := exitAuditCandidatesWithExtras(st, extras, today, room, mode)
 
 	log, issues, err := store.LoadApplicabilityCorrections(dir)
 	if err != nil {
@@ -203,6 +334,7 @@ func runExitAudit(o exitAuditOpts) (*exitaudit.Report, error) {
 		return nil, err
 	}
 	entries := exitAuditEntries(st, cands, files, log)
+	wireAssumptions, wireAudit := exitAuditWireApplicability(st, extras, today, room, mode, log, exitAuditGroupOf, wireHubCaps)
 	facts := settle.SessionFacts{
 		Place:            settle.Place{System: settle.SystemPersona},
 		MainConversation: true,
@@ -215,17 +347,19 @@ func runExitAudit(o exitAuditOpts) (*exitaudit.Report, error) {
 		list = memsrc.StandingProfileLegacy
 	}
 	rep := exitaudit.Run(exitaudit.Input{
-		Today:     today,
-		Exits:     append([]exitaudit.Exit{perTurn}, files...),
-		Entries:   entries,
-		Base:      settle.ClaimsContext{KnownProjects: exitAuditKnownProjects(st)},
-		Log:       log,
-		LogIssues: issues,
-		GroupOf:   exitAuditGroupOf,
-		LineStats: stats,
-		Skipped:   skipped,
-		PerTurn:   exitaudit.PerTurn{List: list, Room: room},
-		NotSeen:   exitAuditNotSeenFor(stats, false),
+		Today:           today,
+		Exits:           append([]exitaudit.Exit{perTurn}, files...),
+		Entries:         entries,
+		Base:            settle.ClaimsContext{KnownProjects: exitAuditKnownProjects(st)},
+		Log:             log,
+		LogIssues:       issues,
+		GroupOf:         exitAuditGroupOf,
+		LineStats:       stats,
+		Skipped:         skipped,
+		PerTurn:         exitaudit.PerTurn{List: list, Room: room},
+		NotSeen:         exitAuditNotSeenFor(stats, false),
+		WireAssumptions: wireAssumptions,
+		WireAudit:       wireAudit,
 	})
 	return &rep, nil
 }
