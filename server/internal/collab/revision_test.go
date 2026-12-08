@@ -59,6 +59,9 @@ func TestRequestAuthorRevisionSendsTheAnnotatedRevisionToItsAuthorOnly(t *testin
 	f.mu.Lock()
 	f.answers["codex"] = "Second draft with the rollback kept."
 	f.mu.Unlock()
+	// Hold the revision turn open so the second request demonstrably arrives while the run is in flight instead of
+	// racing the fake transport's immediate answer.
+	f.block["codex"] = true
 	res, err := eng.RequestAuthorRevision(ctx, collabwire.AuthorRevisionRequest{GroupID: groupID, MessageID: draft.ID, ActorID: "owner",
 		Text: "@codex please revise this following the notes."})
 	if err != nil {
@@ -70,11 +73,14 @@ func TestRequestAuthorRevisionSendsTheAnnotatedRevisionToItsAuthorOnly(t *testin
 	if len(res.Message.EvidenceRefs) != 1 || res.Message.EvidenceRefs[0] != string(draft.ID)+"@2" {
 		t.Fatalf("revision request evidence = %v, want %s@2", res.Message.EvidenceRefs, draft.ID)
 	}
+	waitStarted(t, f, "codex")
 	// While that run is in flight, another request is refused.
 	if _, err := eng.RequestAuthorRevision(ctx, collabwire.AuthorRevisionRequest{GroupID: groupID, MessageID: draft.ID, ActorID: "owner", Text: "@codex again"}); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("a second request during the run: %v", err)
 	}
-	waitStarted(t, f, "codex")
+	if _, _, err := eng.EndRun(ctx, groupID, res.Run.ID, "owner", "revision test done"); err != nil {
+		t.Fatal(err)
+	}
 	x.Wait()
 
 	f.mu.Lock()

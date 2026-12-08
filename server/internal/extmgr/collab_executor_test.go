@@ -23,11 +23,15 @@ func TestCollabA2APauseQuarantinesLateReply(t *testing.T) {
 	tok := deviceToken("phone-collab-e2e", roleFull)
 
 	sent := make(chan struct{})
+	sendReturn := make(chan struct{})
 	var once sync.Once
+	var releaseOnce sync.Once
+	releaseSend := func() { releaseOnce.Do(func() { close(sendReturn) }) }
+	t.Cleanup(releaseSend)
 	var mu sync.Mutex
 	var calls []string
 	cancelled := false
-	h.opts.Assistant = func(_ context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
+	h.opts.Assistant = func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
 		if method != assistantwire.MethodTool {
 			return json.RawMessage(`{}`), nil
 		}
@@ -48,6 +52,12 @@ func TestCollabA2APauseQuarantinesLateReply(t *testing.T) {
 				t.Errorf("a2a_send args = %v", args)
 			}
 			once.Do(func() { close(sent) })
+			// Keep a2a_send in flight until the owner has paused: cancellation then arrives before the task ID is
+			// known, the race this test must cover deterministically.
+			select {
+			case <-sendReturn:
+			case <-ctx.Done():
+			}
 			return answer(`{"task_id":"task-1","state":"working","events":[{"kind":"message","text":"prompt"}]}`)
 		case "a2a_cancel":
 			mu.Lock()
@@ -96,6 +106,7 @@ func TestCollabA2APauseQuarantinesLateReply(t *testing.T) {
 	if code, out := call(t, mux, http.MethodPost, "/api/v1/collab/groups/"+groupID+"/runs/"+run["id"].(string)+"/pause", tok, `{"reason":"hold on"}`); code != http.StatusOK {
 		t.Fatalf("pause: %d %v", code, out)
 	}
+	releaseSend()
 	h.collab.executor.Wait()
 
 	mu.Lock()

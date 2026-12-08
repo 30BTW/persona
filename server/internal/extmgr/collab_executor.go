@@ -31,7 +31,8 @@ func (h *Manager) newCollabTransport() collab.TurnTransport {
 	}
 	return collab.NewEndpointMux(
 		&collabConversationTransport{h: h, poll: poll},
-		&collabA2ATransport{h: h, poll: poll, tasks: map[collabwire.GroupTurnID]string{}},
+		&collabA2ATransport{h: h, poll: poll, tasks: map[collabwire.GroupTurnID]string{},
+			sending: map[collabwire.GroupTurnID]bool{}, cancelPending: map[collabwire.GroupTurnID]bool{}},
 		&collabEnsembleTransport{h: h, poll: poll},
 	)
 }
@@ -138,8 +139,10 @@ type collabA2ATransport struct {
 	h    *Manager
 	poll time.Duration
 
-	mu    sync.Mutex
-	tasks map[collabwire.GroupTurnID]string // turn → A2A task
+	mu            sync.Mutex
+	tasks         map[collabwire.GroupTurnID]string // turn → A2A task
+	sending       map[collabwire.GroupTurnID]bool   // a2a_send is in flight and has no task ID yet
+	cancelPending map[collabwire.GroupTurnID]bool   // cancel arrived before a2a_send returned the task ID
 }
 
 // a2aTaskView is what a2a_send and a2a_get answer, as far as a turn needs it.
@@ -158,6 +161,19 @@ func (t *collabA2ATransport) DispatchTurn(ctx context.Context, req collabwire.Tu
 		return collabwire.TurnDispatchOutput{}, errors.New("this member has no Agent session")
 	}
 	p := req.Permit
+	t.mu.Lock()
+	if t.sending == nil {
+		t.sending = map[collabwire.GroupTurnID]bool{}
+	}
+	t.sending[p.TurnID] = true
+	t.mu.Unlock()
+	defer func() {
+		t.mu.Lock()
+		delete(t.sending, p.TurnID)
+		delete(t.tasks, p.TurnID)
+		delete(t.cancelPending, p.TurnID)
+		t.mu.Unlock()
+	}()
 	text, err := t.h.collabToolCall(ctx, "a2a_send", map[string]any{
 		"machine_id": string(ref.Machine),
 		"session_id": string(ref.Session),
@@ -175,12 +191,19 @@ func (t *collabA2ATransport) DispatchTurn(ctx context.Context, req collabwire.Tu
 	}
 	t.mu.Lock()
 	t.tasks[p.TurnID] = task.TaskID
+	cancelPending := t.cancelPending[p.TurnID]
+	delete(t.cancelPending, p.TurnID)
 	t.mu.Unlock()
-	defer func() {
-		t.mu.Lock()
-		delete(t.tasks, p.TurnID)
-		t.mu.Unlock()
-	}()
+	if cancelPending {
+		// The owner paused while a2a_send was still in flight and no task ID existed yet. Cancel the task as soon as
+		// its ID is known instead of leaving it running remotely. The turn context is already canceled, so use a
+		// detached context for this last control call.
+		cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		if _, err := t.cancelTask(cancelCtx, task.TaskID); err != nil {
+			t.h.logf("collab: cancelling A2A task %s after send: %v", task.TaskID, err)
+		}
+		cancel()
+	}
 	tick := time.NewTicker(t.poll)
 	defer tick.Stop()
 	for {
@@ -217,12 +240,22 @@ func (t *collabA2ATransport) DispatchTurn(ctx context.Context, req collabwire.Tu
 func (t *collabA2ATransport) CancelTurn(ctx context.Context, _ collabwire.GroupMember, permit collabwire.TurnPermit) error {
 	t.mu.Lock()
 	id := t.tasks[permit.TurnID]
+	if id == "" && t.sending[permit.TurnID] {
+		if t.cancelPending == nil {
+			t.cancelPending = map[collabwire.GroupTurnID]bool{}
+		}
+		t.cancelPending[permit.TurnID] = true
+	}
 	t.mu.Unlock()
 	if id == "" {
-		return nil
+		return nil // DispatchTurn sends the cancel once a2a_send has returned the task ID.
 	}
-	_, err := t.h.collabToolCall(ctx, "a2a_cancel", map[string]any{"task_id": id})
+	_, err := t.cancelTask(ctx, id)
 	return err
+}
+
+func (t *collabA2ATransport) cancelTask(ctx context.Context, id string) (string, error) {
+	return t.h.collabToolCall(ctx, "a2a_cancel", map[string]any{"task_id": id})
 }
 
 // a2aTurnAnswer reads a task: the target's latest report (any event that is not the sender's own message) once the

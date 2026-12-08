@@ -150,13 +150,14 @@ func TestProgramHistory(t *testing.T) {
 // A read that times out is "result unknown": the caller gets the timeout and the program got the read once, never
 // again on the caller's own (a source that paces would count a retry against the account).
 func TestProgramHistoryTimeoutNotRetried(t *testing.T) {
-	shortCalls(t)
 	count := filepath.Join(t.TempDir(), "count")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	conn := New(program(t, &memSecrets{}, "PERSONA_PROC_KIND=history", "PERSONA_PROC_COUNT="+count))
 	go conn.Run(ctx)
 	waitUntil(t, "the program's status", func() bool { return conn.Status(ctx).State == connector.StateNotSignedIn })
+	// shortCalls also covers process initialization, so shorten it only once the child is ready.
+	shortCalls(t)
 	if _, err := conn.History(ctx, connectorwire.HistoryQuery{Chat: "slow"}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a read past the call timeout: %v, want the timeout", err)
 	}
