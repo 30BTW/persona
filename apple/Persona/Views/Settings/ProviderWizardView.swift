@@ -833,8 +833,9 @@ struct ProviderWizard: View {
             } footer: { Text("Used when no model is chosen. Choose per use in Model Configuration.") }
         }
         Section {
-            DisclosureSection(isExpanded: $showAdvanced) { advancedFields } label: { Text("Advanced").lineLimit(1) }
-                .accessibilityIdentifier("wizard.advanced")
+            DisclosureSection(isExpanded: $showAdvanced) { advancedFields } label: {
+                Text("Advanced").lineLimit(1).accessibilityIdentifier("wizard.advanced")
+            }
         }
         if let e = wizard.error {
             Section { LoadProblem(text: e) }

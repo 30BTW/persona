@@ -190,6 +190,7 @@ struct AutoReviewSection: View {
                     Text("Independent review")
                         .font(Theme.Font.captionStrong)
                         .foregroundStyle(.primary)
+                        .accessibilityIdentifier("auto-review.section")
                     Chip(text: outcomeLabel, look: outcomeLook, compact: true)
                     if review.dedupJoined == true {
                         Chip(text: String(localized: "Shared review"), look: .neutral, compact: true)
@@ -206,7 +207,6 @@ struct AutoReviewSection: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.top, Theme.Space.xs)
-        .accessibilityIdentifier("auto-review.section")
     }
 
     static func label(for outcome: AutoReviewOutcome) -> String {
