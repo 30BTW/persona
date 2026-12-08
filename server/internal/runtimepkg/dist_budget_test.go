@@ -294,7 +294,9 @@ func TestDistBudget(t *testing.T) {
 	// Classifying Antigravity `Verification Required` streamed/native errors, preserving owner `prompt_notice.error`
 	// across intermediate tool calls in `map.js`/`transcriptStateEvidence`, and rotating stale ACP workers on
 	// `Verification Required` in `runtime.js` (issue #25726) adds 393 B (433,298 B -> 433,691 B).
-	const budget = 433_691
+	// Gating refreshUsageWindows and launchers.check quota refresh on isNativeOAuthChannel in
+	// antigravity/lib/runtime.js (#25755) adds 19 B (433,691 B -> 433,710 B).
+	const budget = 433_710
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
