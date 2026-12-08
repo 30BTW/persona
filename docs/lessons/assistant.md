@@ -1586,3 +1586,29 @@ dropped the alias Model Settings names when no model was picked.
   `modelMatchesCandidates` only when it decides whether the place already chosen can take the model.
 - A longer catalog made the name fit worse: with one Opus listed the prefix was unique and everything worked. Test a
   short name against a list with several models of its family.
+
+## Moving a client's sorting to the manager (2026-12-08, #25810)
+
+The Assistant's tray (which entry each task goes to, its group and each entry's number) moved from the web's
+`assistantEntries` to `server/internal/assistant/tray`, rule for rule, with the helpers it calls.
+
+- The shared cases are not enough to prove a port. All 55 cases of `spec/fixtures/entries` passed on the first run. A
+  temporary capture then recorded every `assistantEntries` call the web tests made (172 of them, with the web's
+  answer) and replayed them through Go; that is what showed the port covers the paths the fixtures never reach. Keep the
+  fixtures as the contract and use a capture like this once, when the rules move.
+- An unknown number is not zero. Against a hub without trays the web has no In progress number, and drawing "no number"
+  with the quiet look of an empty entry told the owner nothing was running while tasks were. The owner chose to drop
+  only the number and keep the mark while a row is at work. Decide what "unknown" looks like before a count moves to
+  the hub.
+- A live round sorts every conversation, so take the round's sessions as pointers into its own lists and decode the
+  to-do rows once per list read (`tray.SortWith`, `traytell`). With 300 to-dos the main conversation sorts in about
+  1.5 ms and another conversation in about 0.3 ms.
+- A new application or library package may not export records (`TestDomainLayers`, `app-exported-record`): hand its
+  inputs and outputs over as contract types (`assistantwire.TrayInput`, `ConversationTrayEvent`) instead of structs of
+  its own.
+- The hub's `TestBroadcastTypes` finds a manager's message by the typed literal at the `conversationEvent` call site;
+  passing a variable there fails the scan.
+- A generated wire type's name must not match a hand-written one in a language the schema only guards: Android's
+  `AssistantTray` made the Kotlin guard refuse `AssistantTray`, so the type is `ConversationTray`.
+- The assistant root package may not grow, so the wiring paid for itself by moving a self-contained file out
+  (`deploy_github_error.go` became `githubdiag`), call sites edited in place, in the same PR.
