@@ -4,5 +4,6 @@
   "text_too_long": "The question is too long for a side chat.",
   "unsupported": "This conversation can't have a side chat.",
   "node_outdated": "personad on this computer is too old for assistant side chats. Update its node.",
-  "engine_unsupported": "Side chats aren't available yet for conversations on this engine."
+  "engine_unsupported": "Side chats aren't available yet for conversations on this engine.",
+  "source_unverified": "This conversation's source could not be verified, so the tool was not run. Try again in a moment."
 }

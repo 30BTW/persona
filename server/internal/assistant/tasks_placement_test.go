@@ -245,9 +245,7 @@ func TestFixedTaskExplicitRetryRechecksTheOriginalTerminal(t *testing.T) {
 	}
 	// A login-shell check cannot establish that the terminal shell was fixed.
 	s.models().RecordHealth(ctx, "l4", "work", models.HealthResult{Ok: true, Source: models.HealthSourceCheck})
-	f.mu.Lock()
-	f.failStart = nil
-	f.mu.Unlock()
+	f.setFailStart(nil)
 	if _, err := s.retryTask(ctx, onlyTodo(s).ID); err != nil {
 		t.Fatal(err)
 	}

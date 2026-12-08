@@ -208,7 +208,7 @@ func TestSpaceToolsDiscoveryKeepsListAndCursorOnSameSnapshot(t *testing.T) {
 
 // home_terminal_read (hometerm) wired: the first discovery, while Start waits on assistant.send, lists it under the
 // revision it keeps once the origin is noted (an aside's list drops it, under a new one); through OwnerSentTurn the
-// first message and a vouched send read the shell, another session's message and a wake-up read nothing.
+// first message and a vouched send read the shell, another session's message, a wake-up and the aside read nothing.
 func TestHomeTerminalReadListingAndGate(t *testing.T) {
 	ctx := context.Background()
 	s, hub, _ := spaceMDService(t)
@@ -258,22 +258,23 @@ func TestHomeTerminalReadListingAndGate(t *testing.T) {
 			"panes": []any{map[string]any{"pane": "p1", "tab_id": "t1", "workspace_id": "h"}}}}}, nil
 	})
 	hub.answerNode("session.screen", func(string, json.RawMessage) (any, error) { return map[string]any{"text": "make: Error 2"}, nil })
-	read := func(want bool) {
+	read := func(session string, want bool) {
 		t.Helper()
 		before := reads
-		res := privacyRequest(t, s, "server", "mcp.call", map[string]any{"session_id": sid, "assistant": true,
+		res := privacyRequest(t, s, "server", "mcp.call", map[string]any{"session_id": session, "assistant": true,
 			"name": hometerm.ToolName, "args": map[string]any{"machine": "server"}}).(proto.ToolResult)
 		if got := !res.IsError && strings.Contains(toolText(res), "make: Error 2"); got != want || !want && reads != before {
 			t.Fatalf("read %v, want %v (%d terminal lists): %s", got, want, reads-before, toolText(res))
 		}
 	}
 	hub.setItems(proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: text})
-	read(true)
+	read(sid, true)
 	for _, it := range []proto.Item{{ID: "u2", From: "other-session"}, {ID: "u3", Wake: true}} {
 		it.Role, it.Kind, it.Text = "user", proto.KindText, "read my terminal"
 		hub.setItems(it)
-		read(false)
+		read(sid, false)
 	}
 	attestScheduleOwnerTurn(t, s, hub, "server", sid, "and now?")
-	read(true)
+	read(sid, true)
+	read("aside-1", false) // on its source's vouched turn: the aside's own is what counts, and #24424 serves no aside
 }

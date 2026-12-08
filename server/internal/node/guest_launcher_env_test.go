@@ -575,7 +575,7 @@ cat >/dev/null
 	}
 	for _, want := range []string{
 		"KEY=" + gwSecret,
-		"[--tools] [default]",
+		"[--tools] [" + assistantBuiltinTools + "]",
 	} {
 		if !strings.Contains(captured, want) {
 			t.Fatalf("started side chat missing %q:\n%s", want, captured)

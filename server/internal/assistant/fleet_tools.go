@@ -141,11 +141,11 @@ func (s *Service) homeTerminalTools(ctx context.Context, machine, session string
 	return localizedMCPTools(toolsNamed([]string{hometerm.ToolName}), s.toolLanguage(ctx))
 }
 
-// homeTerminalListed: never a guest's conversation; one the user opened, or one still starting on machine whose origin
-// is not noted yet (its first discovery comes while Start waits on assistant.send, startConversationOn), so the
-// first message's list has it. The discovery cursor follows this (guardDiscoveryCursor).
+// homeTerminalListed: never a guest's conversation or a side chat listing its source's tools (#24424); one the user
+// opened, or one still starting on machine whose origin is not noted yet (its first discovery comes while Start waits
+// on assistant.send, startConversationOn), so the first message's list has it. The discovery cursor follows this.
 func (s *Service) homeTerminalListed(ctx context.Context, machine, session string) bool {
-	if session == "" || s.isGuest(ctx, machine, session) {
+	if session == "" || s.isGuest(ctx, machine, session) || ctx.Value(asideCallerKey{}) != nil {
 		return false
 	}
 	_, starting, several := s.startingSpace(machine, "")
@@ -166,9 +166,9 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		if err != nil {
 			return nil, err
 		}
-		if aside {
+		if aside { // listed as its source, but as a side chat for home_terminal_read (homeTerminalListed)
+			ctx = context.WithValue(context.WithValue(ctx, toolSetKey{}, ""), asideCallerKey{}, asideCallerRef{session: session, source: parent})
 			session = parent
-			ctx = context.WithValue(ctx, toolSetKey{}, "")
 		}
 	}
 	defer func() {
@@ -317,7 +317,7 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 
 	if assistant || origin == OriginAside {
 		if parent, aside, err := s.asideAuthority(ctx, machine, session, origin); err != nil {
-			return proto.TextResult(err.Error(), true)
+			return proto.TextResult(i18n.Localize(err, s.lang(ctx)), true)
 		} else if aside {
 			return s.mcpCall(asideSourceContext(ctx, session, parent, name, args), machine, parent, name, args, true)
 		}

@@ -113,7 +113,7 @@ func (s *Service) tool(ctx context.Context, call ToolCall) proto.ToolResult {
 	}
 
 	if parent, aside, err := s.asideAuthority(ctx, call.MachineID, call.SessionID, ""); err != nil {
-		return proto.TextResult(err.Error(), true)
+		return proto.TextResult(i18n.Localize(err, s.lang(ctx)), true)
 	} else if aside {
 		ctx = asideSourceContext(ctx, call.SessionID, parent, call.Name, call.Arguments)
 		call.SessionID = parent

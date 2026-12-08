@@ -4,5 +4,6 @@
   "text_too_long": "这个问题太长，分支会话放不下。",
   "unsupported": "这个对话不能开分支会话。",
   "node_outdated": "这台电脑上的 personad 版本太旧，还不支持助手的分支会话。请先更新节点。",
-  "engine_unsupported": "这个引擎上的对话暂时还不能开分支会话。"
+  "engine_unsupported": "这个引擎上的对话暂时还不能开分支会话。",
+  "source_unverified": "没能核实这段对话的来源，这次没有执行工具。请稍后再试。"
 }

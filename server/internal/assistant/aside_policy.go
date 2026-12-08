@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // Side chats keep their own history and use their source conversation's authority for Persona tools. Task origins,
@@ -17,15 +18,8 @@ func (s *Service) isAsideModelCall(ctx context.Context, machine, session, origin
 	if originHint == OriginAside || toolSetOf(ctx) == "aside" {
 		return true
 	}
-	aside, known := s.asideOrigin(ctx, machine, session)
+	_, aside, known := s.asideParent(ctx, machine, session)
 	return aside || !known
-}
-
-// asideOrigin reads whether conversation id on machine is a side chat from the origin book, and its parent's public
-// id. known is false only while the book cannot be read.
-func (s *Service) asideOrigin(ctx context.Context, machine, id string) (aside, known bool) {
-	_, aside, known = s.asideParent(ctx, machine, id)
-	return aside, known
 }
 
 // asideParent is the conversation side chat id was opened from (its origin_ref), when id is one.
@@ -61,7 +55,7 @@ func (s *Service) isAside(ctx context.Context, id string) bool {
 func (s *Service) asideAuthority(ctx context.Context, machine, session, originHint string) (string, bool, error) {
 	parent, aside, known := s.asideParent(ctx, machine, session)
 	if !known || !aside && (originHint == OriginAside || toolSetOf(ctx) == "aside") {
-		return "", false, errors.New("the side chat's source could not be verified")
+		return "", false, i18n.Err("assistant-aside.source_unverified") // any conversation's: none can be told from a side chat
 	}
 	if !aside {
 		return session, false, nil

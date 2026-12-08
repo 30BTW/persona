@@ -46,7 +46,7 @@ func (s *Service) liveSideSupervisor(ctx context.Context, id string) bool {
 	if !known || inbox {
 		return false
 	}
-	if aside, known := s.asideOrigin(ctx, machine, id); !known || aside {
+	if _, aside, known := s.asideParent(ctx, machine, id); !known || aside {
 		return false // a side chat never supervises anything (aside_policy.go)
 	}
 	c, ok := s.session(ctx, machine, id)
