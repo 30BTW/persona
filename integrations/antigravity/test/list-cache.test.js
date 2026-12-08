@@ -155,6 +155,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     return originalExistsSync.call(this, path, ...args)
   }
   fs.statSync = function (path, ...args) {
+    if (raceVersion && String(path) === raceFile) {
+      raceVersion = false
+      const err = new Error('ENOENT')
+      err.code = 'ENOENT'
+      throw err
+    }
     const result = originalStatSync.call(this, path, ...args)
     if (raceAfterStat && String(path) === raceFile) {
       raceAfterStat = false

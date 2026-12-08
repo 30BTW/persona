@@ -173,8 +173,29 @@ export function summaryFileSignature(target: string): string {
   }
 }
 
+interface SummaryDbStat {
+  id: string;
+  exists: boolean;
+  stamp: string;
+}
+
+function statSummaryDb(dbPath: string): SummaryDbStat {
+  let id = "";
+  let exists = false;
+  let dbSig = "-";
+  try {
+    const s = statSync(dbPath, { bigint: true });
+    id = `${s.dev}:${s.ino}`;
+    exists = true;
+    dbSig = `${id}:${s.size}:${s.mtimeNs}`;
+  } catch {
+    // Missing or unreadable DB keeps default sentinel signature.
+  }
+  return { id, exists, stamp: `${dbSig}|wal:${summaryFileSignature(`${dbPath}-wal`)}` };
+}
+
 export function summaryStamp(dbPath: string): string {
-  return `${summaryFileSignature(dbPath)}|wal:${summaryFileSignature(`${dbPath}-wal`)}`;
+  return statSummaryDb(dbPath).stamp;
 }
 
 function shapedRow(row: RawSummaryRow): SummaryStateRow {
@@ -241,8 +262,8 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
     identity = undefined;
   }
 
-  function connection(): DatabaseSync | undefined {
-    const { id, exists } = fileIdentity();
+  function connection(prefetched?: { id: string; exists: boolean }): DatabaseSync | undefined {
+    const { id, exists } = prefetched ?? fileIdentity();
     if (!exists) {
       closeConnection();
       return undefined;
@@ -283,14 +304,15 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
     }
   }
 
-  function states(): Map<string, SummaryStateRow> {
-    const stamp = summaryStamp(dbPath);
+  function states(prefetched?: SummaryDbStat): Map<string, SummaryStateRow> {
+    const info = prefetched ?? statSummaryDb(dbPath);
+    const stamp = info.stamp;
     if (snapshot && stamp === snapshotStamp) {
       stats.cacheHits++;
       return snapshot;
     }
     try {
-      const conn = connection();
+      const conn = connection(info);
       if (!conn || !allStmt) {
         snapshot = new Map();
         snapshotStamp = stamp;
@@ -316,9 +338,9 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
     return undefined;
   }
 
-  function probe(): void {
+  function probe(prefetched?: { id: string; exists: boolean }): void {
     try {
-      const conn = connection();
+      const conn = connection(prefetched);
       if (conn && probeStmt) {
         probeStmt.get();
         stats.probes++;
@@ -330,8 +352,9 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
   }
 
   function checkedStates(): Map<string, SummaryStateRow> {
-    const map = states();
-    probe();
+    const info = statSummaryDb(dbPath);
+    const map = states(info);
+    probe(info);
     return map;
   }
 

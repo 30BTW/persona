@@ -138,7 +138,11 @@ for (const [assistant, features] of [[true, []], [false, ['assistant_pids']]]) {
 test('a list carries the transcripts the runtime names as its own though it does not list them', async (t) => {
   const n = await startFakeNode(t)
   let past = ['aaaaaaaa-0000-4000-8000-0000000000a1']
-  const rt = createRuntime(minimal({ unlistedTranscripts: async () => past }), { runtime: 'toy', socketPath: n.path, retryMs: 20, pushDelayMs: 5, refreshMs: 0 })
+  let title
+  const rt = createRuntime(minimal({
+    listSessions: async () => [{ session_id: 's1', status: 'idle', ...(title ? { title } : {}) }],
+    unlistedTranscripts: async () => past,
+  }), { runtime: 'toy', socketPath: n.path, retryMs: 20, pushDelayMs: 5, refreshMs: 0 })
   t.after(() => rt.stop())
   rt.start()
   await n.ready
@@ -149,6 +153,7 @@ test('a list carries the transcripts the runtime names as its own though it does
   await until('none any more: the list says so', () => n.all('runtime.sessions').length >= 2 && n.last('runtime.sessions').unlisted_transcripts?.length === 0)
   // It cannot say now (its archive is being read again): the field is left out, and the node keeps what it was told.
   past = undefined
+  title = 'rechecking'
   rt.sessionsChanged()
   await until('listed again', () => n.all('runtime.sessions').length >= 3)
   assert.deepEqual(n.last('runtime.sessions').unlisted_transcripts, [], 'what it named last')
@@ -172,21 +177,26 @@ test('a driver that cannot name its transcripts now still lists its sessions, wi
   const n = await startFakeNode(t)
   const past = ['aaaaaaaa-0000-4000-8000-0000000000a1']
   let fail = false
+  let rev = 1
   const logs = []
   const unlistedTranscripts = () => {
     if (fail) throw new Error('boom')
     return [...past, '', 7] // only ids go out
   }
-  const rt = createRuntime(minimal({ unlistedTranscripts }), { runtime: 'toy', socketPath: n.path, retryMs: 20, pushDelayMs: 5, refreshMs: 0, log: (m) => logs.push(m) })
+  const rt = createRuntime(minimal({
+    listSessions: async () => [{ session_id: 's1', status: 'idle', rev }],
+    unlistedTranscripts,
+  }), { runtime: 'toy', socketPath: n.path, retryMs: 20, pushDelayMs: 5, refreshMs: 0, log: (m) => logs.push(m) })
   t.after(() => rt.stop())
   rt.start()
   await n.ready
   await until('the list', () => n.last('runtime.sessions'))
   assert.deepEqual(n.last('runtime.sessions').unlisted_transcripts, past)
   fail = true
+  rev = 2
   rt.sessionsChanged()
   await until('listed again', () => n.all('runtime.sessions').length >= 2)
-  assert.deepEqual(n.last('runtime.sessions'), { sessions: [{ session_id: 's1', status: 'idle' }], unlisted_transcripts: past })
+  assert.deepEqual(n.last('runtime.sessions'), { sessions: [{ session_id: 's1', status: 'idle', rev: 2 }], unlisted_transcripts: past })
   assert.ok(logs.some((l) => /unlisted transcripts: boom/.test(l)), 'and the log says why')
 })
 
@@ -1921,8 +1931,10 @@ test('append reports whether items were accepted and unwatched append does not p
   const n = await startFakeNode(t)
   let releaseCatchup
   let inCatchup = false
+  let rev = 1
   const catchup = new Promise((resolve) => { releaseCatchup = resolve })
   const rt = createRuntime(minimal({
+    listSessions: async () => [{ session_id: 's1', status: 'idle', rev }],
     cursor: async () => {
       inCatchup = true
       await catchup
@@ -1938,6 +1950,7 @@ test('append reports whether items were accepted and unwatched append does not p
 
   // Unwatched append must not postpone an already-scheduled urgent sessionsChanged(0) push.
   const beforeLists = n.all('runtime.sessions').length
+  rev++
   rt.sessionsChanged(0)
   assert.equal(rt.append('s1', { items: [{ id: 'i1', seq: 1 }], fromSeq: 0, toSeq: 1, history: 'h1' }), false)
   await until('urgent sessions push arrives promptly', () => n.all('runtime.sessions').length > beforeLists, 500)
@@ -2155,4 +2168,45 @@ test('recent: node keep_sessions via hello and runtime.keep survive age and max 
     n.last('runtime.sessions').sessions.map((r) => r.session_id),
     ['s1', 's2', 's3'],
   )
+})
+
+test('runtime.sessions skips byte-identical socket writes and resets dedup on hub reconnect and pushNow', async (t) => {
+  const n = await startFakeNode(t)
+  let listCalls = 0
+  let rev = 1
+  const rt = createRuntime(minimal({
+    listSessions: async () => {
+      listCalls++
+      return [{ session_id: 's1', status: 'idle', rev }]
+    },
+  }), { runtime: 'toy', socketPath: n.path, retryMs: 20, pushDelayMs: 5, refreshMs: 0 })
+  t.after(() => rt.stop())
+  rt.start()
+  await n.ready
+  await until('initial list pushed', () => n.all('runtime.sessions').length === 1)
+
+  // Repeated unchanged refreshes listSessions() but write 0 duplicate runtime.sessions frames.
+  const callsBefore = listCalls
+  rt.sessionsChanged(0)
+  await until('unchanged list ran', () => listCalls > callsBefore)
+  const callsMid = listCalls
+  rt.sessionsChanged(0)
+  await until('second unchanged list ran', () => listCalls > callsMid)
+  assert.equal(n.all('runtime.sessions').length, 1, 'byte-identical runtime.sessions payload must not be re-written to runtime.sock')
+
+  // A genuine change writes immediately.
+  rev = 2
+  rt.sessionsChanged(0)
+  await until('changed list pushed', () => n.all('runtime.sessions').length === 2)
+  assert.equal(n.last('runtime.sessions').sessions[0].rev, 2)
+
+  // Explicit pushNow() resets dedup and writes once even if unchanged.
+  await rt.pushNow()
+  await until('pushNow forced write', () => n.all('runtime.sessions').length === 3)
+
+  // Hub disconnect -> reconnect resets dedup so the refreshed hub gets the current snapshot.
+  n.peer.notify('runtime.hub', { connected: false })
+  n.peer.notify('runtime.hub', { connected: true })
+  rt.sessionsChanged(0)
+  await until('hub reconnect pushed snapshot', () => n.all('runtime.sessions').length === 4)
 })

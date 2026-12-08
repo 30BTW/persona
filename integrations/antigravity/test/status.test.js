@@ -95,9 +95,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   runtime.start()
   await node.ready
   await until('native conversation listed', () => options.expectEmpty ? node.last('runtime.sessions')?.sessions.length === 0 : node.last('runtime.sessions')?.sessions.length)
+  let refreshes = 0
   const refresh = async () => {
     const before = node.all('runtime.sessions').length
-    await node.peer.call('session.rename', { session_id: SESSION, title: 'Renamed' })
+    await node.peer.call('session.rename', { session_id: SESSION, title: `Renamed ${++refreshes}` })
     await until('inventory refreshed', () => node.all('runtime.sessions').length > before)
     return node.last('runtime.sessions').sessions[0]?.status
   }

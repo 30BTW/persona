@@ -420,3 +420,65 @@ test('an empty older page reports the generation without changing incremental pa
   t.diagnostic('incremental page: ' + jsonBytes(after) + ' bytes, empty older page: ' + jsonBytes(probe) + ' bytes')
   assert.ok(jsonBytes(probe) <= 4096)
 })
+
+test('page(turns > 0) caps returned items at maxItems, preserves same-seq groups, and handles automated sessions', () => {
+  // 1. Default 2000-item ceiling when a single early human prompt sits far behind 3000 automated items.
+  const huge = [{ id: '1#0', seq: 1, role: 'user', kind: 'text', text: 'Initial prompt' }]
+  for (let seq = 2; seq <= 3005; seq++) {
+    huge.push({ id: `${seq}#0`, seq, role: 'assistant', kind: 'text', text: `step ${seq}` })
+  }
+  const cappedDefault = page(huge, { turns: 1 }, { history: 'h', toSeq: 3005 })
+  assert.equal(cappedDefault.items.length, 2000)
+  assert.equal(cappedDefault.items[0].seq, 1006)
+  assert.equal(cappedDefault.items.at(-1).seq, 3005)
+  assert.equal(cappedDefault.has_more, true)
+
+  // 2. Explicit params.limit caps turns > 0 paging and clamps values above 2000.
+  const capped50 = page(huge, { turns: 2, limit: 50 }, { history: 'h', toSeq: 3005 })
+  assert.equal(capped50.items.length, 50)
+  assert.equal(capped50.items[0].seq, 2956)
+  assert.equal(capped50.has_more, true)
+
+  const clamped = page(huge, { turns: 2, limit: 99999 }, { history: 'h', toSeq: 3005 })
+  assert.equal(clamped.items.length, 2000)
+  assert.equal(clamped.has_more, true)
+
+  // 3. Same-seq group at the cap boundary is kept intact (never split mid-seq).
+  const grouped = []
+  for (let seq = 1; seq <= 20; seq++) {
+    grouped.push({ id: `${seq}#0`, seq, role: 'assistant', kind: 'tool_use', text: `call ${seq}` })
+    grouped.push({ id: `${seq}#1`, seq, role: 'user', kind: 'tool_result', text: `res ${seq}` })
+    grouped.push({ id: `${seq}#2`, seq, role: 'assistant', kind: 'text', text: `out ${seq}` })
+  }
+  const groupPage = page(grouped, { turns: 1, limit: 5 }, { history: 'h', toSeq: 20 })
+  assert.equal(groupPage.items[0].seq, 19)
+  assert.equal(groupPage.items.length, 6)
+  assert.equal(groupPage.has_more, true)
+
+  // 4. Automated session with wake user turn within maxItems still starts at lastUser with accurate has_more.
+  const autoItems = [
+    { id: '1#0', seq: 1, role: 'user', kind: 'text', text: 'early human' },
+    ...Array.from({ length: 2100 }, (_, i) => ({ id: `${i + 2}#0`, seq: i + 2, role: 'assistant', kind: 'text', text: `work ${i}` })),
+    { id: '2102#0', seq: 2102, role: 'user', kind: 'text', wake: true, text: 'wake tick' },
+    { id: '2103#0', seq: 2103, role: 'assistant', kind: 'text', text: 'wake reply' },
+  ]
+  const autoPage = page(autoItems, { turns: 1 }, { history: 'h', toSeq: 2103 })
+  assert.deepEqual(autoPage.items.map((it) => it.seq), [2102, 2103])
+  assert.equal(autoPage.has_more, true)
+})
+
+test('light() avoids Buffer.from allocation on already-truncated and short items', (t) => {
+  const already = [
+    light({ id: '1#0', seq: 1, role: 'user', kind: 'tool_result', text: 'a'.repeat(PAGE_OUTPUT + 5000) }),
+    light({ id: '2#0', seq: 2, role: 'user', kind: 'tool_result', text: '界'.repeat(2000) }),
+    light({ id: '3#0', seq: 3, role: 'assistant', kind: 'text', text: 'b'.repeat(PAGE_REPLY + 5000) }),
+    { id: '4#0', seq: 4, role: 'assistant', kind: 'text', text: 'short reply' },
+  ]
+  const bufFrom = t.mock.method(Buffer, 'from')
+  for (const it of already) {
+    assert.strictEqual(light(it), it)
+  }
+  const paged = page(already, { limit: 10 }, { history: 'h', toSeq: 4 })
+  assert.equal(paged.items.length, 4)
+  assert.equal(bufFrom.mock.calls.length, 0, 're-lightening already-lightened and short items must not allocate via Buffer.from')
+})

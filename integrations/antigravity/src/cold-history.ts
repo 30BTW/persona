@@ -23,6 +23,8 @@ export interface ColdHistoryEntry {
   toSeq: number;
   minSeq?: number;
   prefixMaxSeq?: number;
+  prefixPagePrompts?: number;
+  prefixPromptDistance?: number;
   item?: RuntimeItem;
   [key: string]: unknown;
 }
@@ -38,22 +40,27 @@ function retainedSize(json: string): number {
   return 256 + json.length * 3;
 }
 
-function countPagePrompts(items: readonly RuntimeItem[]): number {
+function isUserTurnBoundary(items: readonly RuntimeItem[], i: number): boolean {
+  const it = items[i];
+  if (!it || it.role !== "user" || (it.kind !== "text" && it.kind !== "image")) return false;
+  const prev = items[i - 1];
+  return !(prev?.role === "user" && (prev?.kind === "text" || prev?.kind === "image") && prev?.seq === it.seq);
+}
+
+function countPagePrompts(items: readonly RuntimeItem[], end = items.length): number {
   let turns = 0;
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i];
-    if (!it) continue;
-    const prev = items[i - 1];
-    if (
-      it.role === "user" &&
-      (it.kind === "text" || it.kind === "image") &&
-      !(prev?.role === "user" && (prev?.kind === "text" || prev?.kind === "image") && prev?.seq === it.seq) &&
-      isPagePrompt(it)
-    ) {
-      turns++;
-    }
+  for (let i = end - 1; i >= 0; i--) {
+    if (isUserTurnBoundary(items, i) && isPagePrompt(items[i]!)) turns++;
   }
   return turns;
+}
+
+function hasUserTurnItem(items: readonly RuntimeItem[], end = items.length): boolean {
+  for (let i = end - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it && it.role === "user" && (it.kind === "text" || it.kind === "image")) return true;
+  }
+  return false;
 }
 
 export interface ColdHistoryTip {
@@ -180,12 +187,18 @@ export function createColdHistoryCache(): ColdHistoryCache {
       if (tail.length || !first) {
         let minSeq = Infinity;
         let prefixMaxSeq = 0;
+        let prefixPagePrompts = 0;
+        let lastPrefixPrompt = -1;
         for (let i = 0; i < first; i++) {
           const item = items[i];
           if (!item) continue;
           const s = item.seq;
           if (s < minSeq) minSeq = s;
           if (s > prefixMaxSeq) prefixMaxSeq = s;
+          if (isUserTurnBoundary(items, i) && isPagePrompt(item)) {
+            prefixPagePrompts++;
+            lastPrefixPrompt = i;
+          }
         }
         tail.reverse();
         for (const tailItem of tail) {
@@ -200,6 +213,8 @@ export function createColdHistoryCache(): ColdHistoryCache {
           toSeq,
           minSeq: Number.isFinite(minSeq) ? minSeq : 0,
           prefixMaxSeq,
+          prefixPagePrompts,
+          prefixPromptDistance: lastPrefixPrompt >= 0 ? first - lastPrefixPrompt : 0,
         });
       }
     },
@@ -240,21 +255,41 @@ export function coldTailPage(
     }
     return undefined;
   }
-  if (typeof params.before_seq === "number" && params.before_seq > 0) {
+  const beforeSeq = typeof params.before_seq === "number" && params.before_seq > 0 ? params.before_seq : 0;
+  if (beforeSeq > 0) {
     if (entry.complete) return page(entry.tail, params, entry);
-    if (params.before_seq === 1 && typeof entry.minSeq === "number" && entry.minSeq >= 1) {
+    if (beforeSeq === 1 && typeof entry.minSeq === "number" && entry.minSeq >= 1) {
       return { items: [], has_more: false, history: entry.history, to_seq: 0 };
     }
-    return undefined;
+    if (typeof entry.prefixMaxSeq !== "number" || beforeSeq <= entry.prefixMaxSeq) return undefined;
   }
+  if (entry.complete) return page(entry.tail, params, entry);
+  if (typeof entry.prefixMaxSeq !== "number") return undefined;
+  const tailBefore = beforeSeq > 0 ? entry.tail.filter((it) => it.seq < beforeSeq) : entry.tail;
+  if (!tailBefore.length || tailBefore[0]!.seq <= entry.prefixMaxSeq) return undefined;
   const result = page(entry.tail, params, entry);
-  // A partial tail can answer only when page() finds its start inside the retained suffix.
-  if (entry.complete) return result;
+  // A partial tail can answer only when page() over the full history is proven to stay within tailBefore.
   if (!(typeof params.turns === "number" && params.turns > 0)) {
-    return result.has_more ? result : undefined;
+    const limit = typeof params.limit === "number" && params.limit > 0 ? Math.min(params.limit, 500) : 80;
+    if (result.has_more) return result;
+    return tailBefore.length >= limit ? { ...result, has_more: true } : undefined;
   }
-  const want = Math.min(params.turns, 10);
-  if (result.has_more && countPagePrompts(result.items) >= want) return result;
+  const want = Math.min(Math.max(1, Math.floor(params.turns)), 10);
+  const maxItems =
+    typeof params.limit === "number" && params.limit > 0
+      ? Math.min(Math.max(1, Math.floor(params.limit)), 2000)
+      : 2000;
+  if (countPagePrompts(result.items) >= want || tailBefore.length >= maxItems) {
+    return result.has_more ? result : { ...result, has_more: true };
+  }
+  const noReachablePrefixPrompt =
+    entry.prefixPagePrompts === 0 ||
+    (typeof entry.prefixPromptDistance === "number" &&
+      entry.prefixPromptDistance > 0 &&
+      entry.prefixPromptDistance + tailBefore.length > maxItems);
+  if (noReachablePrefixPrompt && countPagePrompts(tailBefore) === 0 && hasUserTurnItem(tailBefore)) {
+    return result.has_more ? result : { ...result, has_more: true };
+  }
   return undefined;
 }
 

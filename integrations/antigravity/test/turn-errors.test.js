@@ -226,9 +226,10 @@ async function fixture(t, options = {}) {
   await until('session listed', row)
   const calls = () => readFileSync(join(home, 'calls.jsonl'), 'utf8').split('\n').filter(Boolean).map(JSON.parse)
   const items = () => node.peer.call('session.items', { session_id: SESSION })
+  let refreshes = 0
   const refresh = async () => {
     const before = node.all('runtime.sessions').length
-    await node.peer.call('session.rename', { session_id: SESSION, title: 'Refreshed' })
+    await node.peer.call('session.rename', { session_id: SESSION, title: `Refreshed ${++refreshes}` })
     await until('inventory refreshed', () => node.all('runtime.sessions').length > before)
   }
   const restart = async () => {
