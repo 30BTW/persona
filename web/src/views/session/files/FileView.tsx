@@ -32,7 +32,7 @@ import { MarkdownFileLinks } from "../../../ui/markdown-context";
 import { scrollBehavior } from "../../../ui/stream/motion";
 import { ImageViewer, type ViewerImage } from "../../chat/ImageViewer";
 import { useImagePinch, viewTransform } from "./image-pinch";
-import { PanelHeader } from "../../../ui/PanelHeader";
+import { PanelHeader, type PanelHeaderTitleButton } from "../../../ui/PanelHeader";
 import { TOKEN_CLASS } from "./file-data";
 import { GutterNumber, LineBox, useLinePick, type LinePick } from "./LineComment";
 import { BackHeader, Empty, FileGlyph, Segmented, useWindow } from "./parts";
@@ -226,6 +226,13 @@ type Mode = "rendered" | "source";
  * One file (or folder) with its header: back (in a stack) or the file's icon, the name and path, the Markdown / JSON
  * switch, copy path, download. `onOpenPath` opens another path it links to (a folder's entry, a Markdown link).
  */
+export interface FileViewTitleTrigger {
+  onClick: () => void;
+  expanded: boolean;
+  controls: string;
+  buttonRef?: React.Ref<HTMLButtonElement>;
+}
+
 export function FileView({
   mid,
   sid,
@@ -235,6 +242,7 @@ export function FileView({
   lineTo,
   markdown,
   leading,
+  titleTrigger,
   readOnly,
   onBack,
   onClose,
@@ -253,6 +261,8 @@ export function FileView({
   markdown?: MarkdownAnchor;
   /** Optional leading control in the header (e.g. directory tree toggle in the File Workbench). */
   leading?: React.ReactNode;
+  /** Optional interactive trigger on the file name/path title area (e.g. header file-tree popover). */
+  titleTrigger?: FileViewTitleTrigger;
   /** Suppresses edit, Show in Files, and line comments while keeping reads and downloads available. */
   readOnly?: boolean;
   onBack?: () => void;
@@ -547,12 +557,21 @@ export function FileView({
     );
   }
 
+  const headerTitleButton: PanelHeaderTitleButton | undefined = titleTrigger
+    ? {
+        ...titleTrigger,
+        label: t("files-tree.switchFileHint", { name }),
+        title: t("files-tree.switchFile"),
+        testId: "file-header-tree-trigger",
+      }
+    : undefined;
+
   return (
     <>
       {onBack ? (
-        <BackHeader title={name} subtitle={where} leading={leading} actions={actions} onBack={onBack} onClose={onClose} />
+        <BackHeader title={name} subtitle={where} leading={leading} titleButton={headerTitleButton} actions={actions} onBack={onBack} onClose={onClose} />
       ) : (
-        <PanelHeader icon={kind === "directory" ? "folder" : kind === "image" ? "image" : isArchive ? "archive" : "read"} title={name} subtitle={where} leading={leading} actions={actions} onClose={onClose} />
+        <PanelHeader icon={kind === "directory" ? "folder" : kind === "image" ? "image" : isArchive ? "archive" : "read"} title={name} subtitle={where} leading={leading} titleButton={headerTitleButton} actions={actions} onClose={onClose} />
       )}
       <div className="flex min-h-0 flex-1 flex-col" key={path}>
         {kind === "markdown" && matchedReview && matchedReview.comment_count > 0 && (

@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import { gitTone } from "../../../lib/files";
 import { cx, IconButton } from "../../../ui/atoms";
+import { PanelHeaderTitle, type PanelHeaderTitleButton } from "../../../ui/PanelHeader";
 import { t } from "../../../i18n";
 import { onSegmentKey, SegmentedTrack } from "../../../ui/Segmented";
 
@@ -16,6 +17,7 @@ export function BackHeader({
   title,
   subtitle,
   leading,
+  titleButton,
   actions,
   onBack,
   onClose,
@@ -23,6 +25,7 @@ export function BackHeader({
   title: React.ReactNode;
   subtitle?: React.ReactNode;
   leading?: React.ReactNode;
+  titleButton?: PanelHeaderTitleButton;
   actions?: React.ReactNode;
   onBack: () => void;
   onClose: () => void;
@@ -31,10 +34,7 @@ export function BackHeader({
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
       {leading}
       <IconButton icon="chevronLeft" label={t("session-files-parts.back")} onClick={onBack} iconSize={16} />
-      <div className="min-w-0 flex-1" data-header-title>
-        <div className="truncate text-[13.5px] font-semibold text-ink">{title}</div>
-        {subtitle && <div className="truncate text-[11.5px] text-ink-3">{subtitle}</div>}
-      </div>
+      <PanelHeaderTitle title={title} subtitle={subtitle} titleButton={titleButton} />
       {actions}
       <IconButton icon="x" label={t("session-files-parts.close_panel")} onClick={onClose} />
     </header>

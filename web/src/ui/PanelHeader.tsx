@@ -2,8 +2,74 @@
 // never imports the module that imports it.
 import { t } from "../i18n";
 import { useSidePanelBack } from "../lib/panel";
-import { IconButton } from "./atoms";
+import { cx, IconButton } from "./atoms";
 import { Icon, type IconName } from "./icons";
+
+export interface PanelHeaderTitleButton {
+  onClick: () => void;
+  expanded: boolean;
+  controls: string;
+  label: string;
+  title?: string;
+  testId?: string;
+  buttonRef?: React.Ref<HTMLButtonElement>;
+}
+
+/** Shared title + subtitle slot for PanelHeader and BackHeader; renders a quiet interactive trigger when `titleButton` is provided. */
+export function PanelHeaderTitle({
+  title,
+  subtitle,
+  titleButton,
+}: {
+  title: React.ReactNode;
+  subtitle?: React.ReactNode;
+  titleButton?: PanelHeaderTitleButton;
+}) {
+  const content = (
+    <>
+      <span className="flex max-w-full min-w-0 items-center gap-1">
+        <span className="min-w-0 truncate text-[13.5px] leading-tight font-semibold text-ink">{title}</span>
+        {titleButton && (
+          <Icon
+            name="chevron"
+            size={12}
+            stroke={2.1}
+            className={cx(
+              "shrink-0 text-ink-3 transition-transform duration-150 group-hover/title:text-ink-2 motion-reduce:transition-none",
+              titleButton.expanded && "rotate-180 text-ink-2",
+            )}
+          />
+        )}
+      </span>
+      {subtitle && <span className="block max-w-full truncate text-submeta leading-tight text-ink-3">{subtitle}</span>}
+    </>
+  );
+  return (
+    <div className="min-w-0 flex-1" data-header-title>
+      {titleButton ? (
+        <button
+          ref={titleButton.buttonRef}
+          type="button"
+          onClick={titleButton.onClick}
+          aria-expanded={titleButton.expanded}
+          aria-haspopup="dialog"
+          aria-controls={titleButton.controls}
+          aria-label={titleButton.label}
+          title={titleButton.title ?? titleButton.label}
+          data-testid={titleButton.testId}
+          className={cx(
+            "group/title touch-hit -ml-1.5 flex w-fit max-w-full flex-col items-start rounded-control px-1.5 py-1 text-left transition-colors duration-150",
+            titleButton.expanded ? "bg-accent-tint" : "hover:bg-hover",
+          )}
+        >
+          {content}
+        </button>
+      ) : (
+        content
+      )}
+    </div>
+  );
+}
 
 // The panel's header: an optional Back button when drilled in, an icon, a title (and a quieter line under it), actions, and ×.
 export function PanelHeader({
@@ -11,6 +77,7 @@ export function PanelHeader({
   title,
   subtitle,
   leading,
+  titleButton,
   actions,
   onBack,
   onClose,
@@ -19,6 +86,7 @@ export function PanelHeader({
   title: React.ReactNode;
   subtitle?: React.ReactNode;
   leading?: React.ReactNode;
+  titleButton?: PanelHeaderTitleButton;
   actions?: React.ReactNode;
   onBack?: () => void;
   onClose: () => void;
@@ -32,10 +100,7 @@ export function PanelHeader({
       <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-field text-ink-2">
         <Icon name={icon} size={14} />
       </span>
-      <div className="min-w-0 flex-1" data-header-title>
-        <div className="truncate text-[13.5px] font-semibold text-ink">{title}</div>
-        {subtitle && <div className="truncate text-[11.5px] text-ink-3">{subtitle}</div>}
-      </div>
+      <PanelHeaderTitle title={title} subtitle={subtitle} titleButton={titleButton} />
       {actions}
       <IconButton icon="x" label={t("sidepanel.close")} onClick={onClose} />
     </header>
