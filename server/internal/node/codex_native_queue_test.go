@@ -41,8 +41,10 @@ func TestCodexNativeQueueProjection(t *testing.T) {
 			if !reflect.DeepEqual(row.Queued, want) {
 				t.Fatalf("queue = %v, want %v", row.Queued, want)
 			}
-			if (row.Capabilities.QueueEdit != nil && *row.Capabilities.QueueEdit) || (row.Capabilities.QueueSendNow != nil && *row.Capabilities.QueueSendNow) {
-				t.Fatal("projection invented queue control capabilities")
+			// Edit and Delete go through the connected app-server owner (#25130); the projection adds no control of its
+			// own, and Send now stays off.
+			if caps := row.Capabilities; caps.QueueEdit == nil || !*caps.QueueEdit || (caps.QueueSendNow != nil && *caps.QueueSendNow) {
+				t.Fatal("queue controls are not the app-server owner's")
 			}
 			return
 		}
@@ -105,8 +107,9 @@ func TestCodexNativeQueueSurvivesUnavailableHomeAndRefresh(t *testing.T) {
 			if !reflect.DeepEqual(restored.Queued, want) {
 				t.Fatalf("refresh queue = %v, want %v", restored.Queued, want)
 			}
-			if caps := restored.Capabilities; caps == nil || caps.QueueEdit == nil || *caps.QueueEdit || caps.QueueSendNow == nil || *caps.QueueSendNow {
-				t.Fatal("refresh restored unsupported native queue controls")
+			// The owner's Edit / Delete (#25130) survive the refresh; Send now stays unsupported.
+			if caps := restored.Capabilities; caps == nil || caps.QueueEdit == nil || !*caps.QueueEdit || caps.QueueSendNow == nil || *caps.QueueSendNow {
+				t.Fatal("refresh changed the native queue controls")
 			}
 			return
 		}

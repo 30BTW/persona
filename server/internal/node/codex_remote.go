@@ -922,6 +922,12 @@ func (c *codexRemote) readOrder(reads []string) {
 	})
 }
 
+// ownerQueueControls are a thread's queue controls under its connected app-server owner: Edit and Delete withdraw a
+// queued submission through it for a top-level thread (#25130); Send now never goes through it.
+func ownerQueueControls(c *codexRemote, t remoteThread) (edit, sendNow *bool) {
+	return proto.Bool(c.wire != nil && t.parent == ""), proto.Bool(false)
+}
+
 func (n *Node) codexOwner(id string) (*codexRemote, remoteThread, error) {
 	if n.codexBlocked(id) {
 		return nil, remoteThread{}, errors.New("会话 ID 与另一来源重复，不能判断操作目标")

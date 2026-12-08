@@ -715,6 +715,7 @@ func (n *Node) unavailableCodexRow(s proto.Session) proto.Session {
 		row.Capabilities = &proto.SessionCapabilities{Read: true,
 			Send: thread.parent == "", Attach: thread.parent == "",
 			Approve: thread.joined, Interrupt: thread.turn != "" && thread.parent == ""}
+		row.Capabilities.QueueEdit, row.Capabilities.QueueSendNow = ownerQueueControls(owner, thread)
 		if agent, pane := n.agent(s.SessionID); thread.parent == "" && (!pane || agent.Agent != "codex" || thread.joined) {
 			row.Capabilities.Model = proto.Bool(true)
 		}
