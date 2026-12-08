@@ -3,7 +3,15 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
 
-if (process.argv.includes('models')) { console.log('test-model\tTest Model'); process.exit(0) }
+if (process.argv.includes('models')) {
+  const directory = process.argv[2]
+  if (existsSync(`${directory}/models-error`)) {
+    process.stderr.write(readFileSync(`${directory}/models-error`, 'utf8'))
+    process.exit(1)
+  }
+  console.log(process.env.FAKE_AGY_MODELS || 'test-model\tTest Model')
+  process.exit(0)
+}
 if (process.argv[3] === 'usage') {
   // `agy usage --json`: usage-cli.json holds the answer; without it, answer like an agy before 1.5.22.
   const directory = process.argv[2]

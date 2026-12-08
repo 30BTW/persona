@@ -316,7 +316,9 @@ func TestDistBudget(t *testing.T) {
 	// and media via `allow_once` only (`isInboxOwnStepsReadAllowed` with fail-closed structured-name, prototype/own-prop,
 	// non-read-key, expanded path-key, absolute/trimmed path, and strict field/location checks in
 	// `antigravity/lib/{inbox-policy,runtime}.js`) adds 1,007 B (454,624 B -> 455,631 B, measured with Go 1.27.1).
-	const budget = 455_631
+	// Clearing model-discovery backoffs, channel catalogs, and the 24h `usage --json` blacklist on
+	// `runtime.binary_update` in `antigravity/lib/runtime.js` (#26007) adds 127 B (455,631 B -> 455,758 B).
+	const budget = 455_758
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

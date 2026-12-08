@@ -579,3 +579,53 @@ test('in-flight usage window response from a retired account is discarded after 
   assert.equal(node.last('usage.windows')?.name, 'b@example.com')
   assert.equal(node.last('usage.windows')?.windows?.[0]?.used_percent, 25)
 })
+
+test('runtime.binary_update clears model-discovery backoffs, channel catalogs, and usage --json 24h blacklist', async (t) => {
+  const { home, node, starts, cliCalls, clock } = await knownAccount(t, { catalogEveryMs: 60_000 })
+
+  // 1. Trigger v1 usage --json unsupported refusal (sets 24h usageCliRetryAt blacklist) via idle reconnect.
+  clock.advanceMs = 16 * 60_000
+  const reports1 = node.all('usage.windows').length
+  await refreshOnHubReconnect(node)
+  await until('v1 falls back from usage --json to ACP', () => node.all('usage.windows').length > reports1)
+  assert.equal(cliCalls().length, 1)
+  assert.equal(starts().length, 2)
+  await waitForWorkerExit(starts()[1])
+
+  // 2. Make v1 `agy models` fail so both defaultCatalog and a non-default OAuth channel catalog enter backoff.
+  const wrapperChannel = { id: 'agy-work', auth_mode: 'oauth', rev: 'rev-1', env: { AGY_ACCOUNT: 'work' } }
+  writeFileSync(join(home, 'models-error'), 'v1 binary models failed\n')
+  await assert.rejects(
+    () => node.peer.call('launchers.models', { refresh: true }),
+    /v1 binary models failed/,
+  )
+  await assert.rejects(
+    () => node.peer.call('launchers.models', { refresh: true, channel: wrapperChannel }),
+    /v1 binary models failed/,
+  )
+
+  // 3. Upgrade live via runtime.binary_update to v2 which succeeds on models and supports `usage --json`.
+  rmSync(join(home, 'models-error'), { force: true })
+  writeFileSync(join(home, 'usage-cli.json'), CLI_ANSWER)
+  const binaryV2 = join(home, 'fake-agy-v2')
+  writeFileSync(binaryV2, `#!/bin/sh\nFAKE_AGY_MODELS='v2-model\tV2 Model' exec '${process.execPath}' '${FAKE}' '${home}' "$@"\n`)
+  chmodSync(binaryV2, 0o700)
+
+  const updated = await node.peer.call('runtime.binary_update', { path: binaryV2 })
+  assert.equal(updated.ok, true)
+
+  // 4. Non-forced launchers.models on both default and channel catalogs must immediately discover v2 models.
+  const defModels = await node.peer.call('launchers.models', {})
+  assert.equal(defModels.models.some((m) => m.id === 'v2-model'), true, `expected v2-model in default catalog, got ${JSON.stringify(defModels.models)}`)
+  const chModels = await node.peer.call('launchers.models', { channel: wrapperChannel })
+  assert.equal(chModels.models.some((m) => m.id === 'v2-model'), true, `expected v2-model in channel catalog, got ${JSON.stringify(chModels.models)}`)
+
+  // 5. After 16m TTL (still well inside 24h usageCliRetryMs), quota refresh must use v2's `agy usage --json` without spawning an ACP worker.
+  clock.advanceMs += 16 * 60_000
+  writeNativeTranscript(home, new Date(Date.now()))
+  await refreshOnHubReconnect(node)
+  const report2 = await until('v2 quota via usage --json', () => node.last('usage.windows')?.windows?.[0]?.used_percent === 60 && node.last('usage.windows'))
+  assert.equal(report2.windows[0].used_percent, 60)
+  assert.ok(cliCalls().length >= 2, `v2 usage --json should be retried immediately after binary_update, calls=${cliCalls().length}`)
+  assert.equal(starts().length, 2, 'v2 usage --json should avoid spawning a cold ACP worker')
+})
