@@ -442,12 +442,6 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 			return nil, speedRefusal("agent_speed_unsupported", "Claude Code fast mode settings could not be prepared without replacing the launcher's settings; nothing started")
 		}
 	}
-	// X10: redirect this Claude terminal agent's plan files to a per-session directory under its cwd
-	// (<cwd>/.persona/plans/<id>) via a merged per-session settings file, so plan files no longer pile up in the
-	// shared global ~/.claude/plans. Best effort: on failure the launch keeps its previous settings.
-	if plansSettings := n.prepareClaudePlansIsolation(cwd, id, lineSpec.Settings); plansSettings != "" {
-		lineSpec.Settings = plansSettings
-	}
 	// Refresh the shared mcp.json from the same hub-capability snapshot the --allowedTools line below reads
 	// (agentAllowedToolsWith): the file this command passes with --mcp-config then registers exactly the
 	// namespace set the permission list names — one persona namespace after persona_contracts_v1 is announced,

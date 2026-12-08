@@ -90,7 +90,7 @@ func (n *Node) retire(ctx context.Context, id string, closeTerminal, afterExit b
 			return n.closeRuntimeWithCause(ctx, h, id, cause)
 		}
 	}
-	unlock, agentRow, ok, err := n.stoppable(id, true)
+	unlock, _, ok, err := n.stoppable(id, true)
 	if err != nil {
 		return false, err
 	}
@@ -98,17 +98,7 @@ func (n *Node) retire(ctx context.Context, id string, closeTerminal, afterExit b
 		if !afterExit || guard.Active {
 			return false, nil
 		}
-		closed, err := n.closeExited(ctx, id)
-		if err != nil {
-			return false, err
-		}
-		// X10: the agent already exited on its own and retire(afterExit=true) reclaimed its kept shell, so remove
-		// this session's isolated plan directory and merged settings file exactly as the still-running close path
-		// does above. The live agent row is gone in this branch; the durable session record carries the cwd.
-		if closed {
-			n.cleanupClaudePlansIsolation(id, n.plansIsolationCwd(id))
-		}
-		return closed, nil
+		return n.closeExited(ctx, id)
 	}
 	defer unlock()
 	if guard.Active {
@@ -123,9 +113,6 @@ func (n *Node) retire(ctx context.Context, id string, closeTerminal, afterExit b
 	if err := n.closeWithCause(ctx, id, cause); err != nil {
 		return false, err
 	}
-	// X10: remove this Claude session's isolated per-session plan directory (<cwd>/.persona/plans/<id>) and its
-	// merged plan-settings file. Precise by session id; other sessions' plan dirs and the global plans folder stay.
-	n.cleanupClaudePlansIsolation(id, agentRow.Cwd)
 	return true, nil
 }
 
