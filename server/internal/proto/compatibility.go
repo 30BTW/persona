@@ -152,6 +152,10 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 // extension source strings do not pass through this adapter.
 const legacyLauncherSource = "jarvis"
 
+// legacyMCPServer is the Persona MCP server's former name: a tool an older node or Agent still calls through it is
+// mcp__<legacyMCPServer>__<tool> (compat.MCPServer is the same name; proto cannot import compat).
+const legacyMCPServer = "jarvis"
+
 // Managed launcher source is a wire enum, independent of the MCP namespace.
 func CanonicalLauncherSource(value string) string {
 	if value == legacyLauncherSource {

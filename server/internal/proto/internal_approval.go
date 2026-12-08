@@ -36,7 +36,7 @@ func AutonomousApprovalEligible(ix Interaction) bool {
 		return false
 	}
 	tool := strings.TrimSpace(ix.ToolName)
-	for _, prefix := range []string{"mcp__persona__", "mcp__jarvis__"} {
+	for _, prefix := range []string{"mcp__persona__", "mcp__" + legacyMCPServer + "__"} {
 		if rest, ok := strings.CutPrefix(tool, prefix); ok {
 			tool = rest
 			break

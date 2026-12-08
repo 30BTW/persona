@@ -42,7 +42,7 @@ func TestAutonomousApprovalEligible(t *testing.T) {
 		{"decision_in_person", Interaction{Kind: IxPermission, ToolName: "computer_run", DecisionClass: DecisionInPerson}},
 		{"secret_run", Interaction{Kind: IxPermission, ToolName: SecretRunTool}},
 		{"mcp_secret_run", Interaction{Kind: IxPermission, ToolName: "mcp__persona__" + SecretRunTool}},
-		{"legacy_mcp_secret_run", Interaction{Kind: IxPermission, ToolName: "mcp__jarvis__" + SecretRunTool}},
+		{"legacy_mcp_secret_run", Interaction{Kind: IxPermission, ToolName: "mcp__" + legacyMCPServer + "__" + SecretRunTool}},
 		{"secret_handoff", Interaction{Kind: IxPermission, ToolName: SecretHandoffTool}},
 		{"command_input", Interaction{Kind: IxPermission, ToolName: CommandInputTool}},
 		{"secret_store", Interaction{Kind: IxPermission, ToolName: "secret_store"}},
