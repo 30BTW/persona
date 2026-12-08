@@ -14,6 +14,7 @@ import { applyAssistantDictationConfig, type DictationMode } from "../../lib/dic
 import type { HubExtension } from "../../lib/extensions";
 import { MANAGER_HEADER, useKnownDefault } from "../../lib/manager-choice";
 import { useInboxSourcesShown } from "../../lib/subscriptions";
+import { WORKSPACE_NAMING_VERSION } from "../../lib/workspace-naming";
 import { mainRuntimeDetails, type MainExecution } from "../../lib/main-runtime";
 import { PERMISSION_MODES } from "../../lib/session-actions";
 import { ASSISTANT_PAGES_FEATURE } from "../../lib/extension-ui";
@@ -1109,7 +1110,20 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
         <TaskTrust manager={manager} machineName={(id) => machines.find((machine) => machine.id === id)?.name || id} />
       </Group>
 
-      {workspaceSettingsInModule ? (
+      {info?.manager === manager && info.workspace_naming_version === WORKSPACE_NAMING_VERSION && (
+        <PageBoundary page="workspace-naming">
+          <Suspense fallback={<Group anchor="workspace-naming"><Loading /></Group>}>
+            <WorkspaceNaming
+              manager={manager}
+              owner={owner}
+              version={info.workspace_naming_version}
+              anchor="workspace-naming"
+            />
+          </Suspense>
+        </PageBoundary>
+      )}
+
+      {workspaceSettingsInModule && (
         <Group anchor="task-workspace-settings" title={t("settings-assistantsettings.task_workspace_moved_title")}>
           <a
             data-settings-row="task-workspace-moved"
@@ -1129,14 +1143,6 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
             <Icon name="chevronRight" size={12} stroke={2} className="shrink-0 text-ink-3" />
           </a>
         </Group>
-      ) : info?.manager === manager && info.workspace_naming_version && (
-        <div data-settings-group="workspace-naming">
-          <PageBoundary page="workspace-naming">
-            <Suspense fallback={<Loading />}>
-              <WorkspaceNaming manager={manager} owner={owner} version={info.workspace_naming_version} />
-            </Suspense>
-          </PageBoundary>
-        </div>
       )}
 
       {/* Everyday Agent follow-up and retention. Internal supervision and orchestration controls live below in Advanced automation. */}

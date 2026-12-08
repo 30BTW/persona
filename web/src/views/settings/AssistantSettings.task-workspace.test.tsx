@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Legacy Assistant Settings owns Repositories with Task Workspace on or off.
-// Workspace naming and direction notes move to Task Workspace when it is active.
+// Legacy Assistant Settings owns Repositories, workspace preference, and Workspace Naming
+// with Task Workspace on or off. Direction notes move to Task Workspace when it is active.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -162,7 +162,7 @@ function stubAssistantFetch(opts: { tasks_kernel?: boolean; manager?: string } =
 }
 
 describe("AssistantSettings transitional convergence for task-workspace", () => {
-  it("opens repositories in Assistant Settings when Task Workspace is active", async () => {
+  it("keeps Workspace Naming and Repositories in Assistant Settings when Task Workspace is active", async () => {
     const { writes } = stubAssistantFetch({ tasks_kernel: true });
     Object.assign(getState(), {
       loaded: true,
@@ -173,7 +173,8 @@ describe("AssistantSettings transitional convergence for task-workspace", () => 
     act(() => root.render(<AssistantSettings />));
     await flush();
 
-    expect(host.querySelector('[data-settings-group="workspace-naming"]')).toBeNull();
+    expect(host.querySelector('[data-settings-group="workspace-naming"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-group="workspace-naming"] .workspace-naming-toggle')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="direction-notes"]')).toBeNull();
     expect(host.querySelector('[data-settings-group="repositories"] [data-repository="repo_1"]')).not.toBeNull();
     expect(host.querySelector('[data-task-workspace-enable-cta]')).toBeNull();

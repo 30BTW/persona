@@ -200,6 +200,9 @@ export function redirectLegacySettings(
   } else if (currentTab === "advanced" && hashAnchor === "outward-confirmation") {
     changed = true;
     q.set("tab", "general");
+  } else if (currentTab === "task-workspace" && (hashAnchor === "workspace-naming" || hashAnchor === "workspace-preference")) {
+    changed = true;
+    q.set("tab", "persona");
   }
 
   if (!changed) return null;

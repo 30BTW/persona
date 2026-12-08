@@ -22,13 +22,13 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ["general", { category: "hub" }, ["hubs", "about-persona"]],
   ["general", { category: "safety" }, ["outward-confirmation"]],
   ["appearance", { category: "appearance" }, [
-    "appearance", "theme", "surface-style", "theme-color", "extension-theme", "typography", "text-size", "font",
+    "appearance", "theme", "surface-style", "theme-color", "extension-theme", "typography", "text-size", "tray-height", "font",
     "icons-nav", "agent-icon-backdrop", "agent-engine-badge", "sidebar-icons", "phone-nav", "turn-loading",
     "turn-loading-icon", "turn-loading-surface", "conversation-topics-bar", "nav-rail-side",
   ]],
   ["persona", { category: "automation" }, [
     "inbox-twin", "routines", "watches", "quiet-tasks", "background-folded", "follow-up-behavior", "relay-replies",
-    "recent-task-chats", "next-suggestions", "dashboards", "start-requested", "workspace-preference", "task-trust",
+    "recent-task-chats", "next-suggestions", "dashboards", "start-requested", "workspace-preference", "workspace-naming", "task-trust",
     "agents", "inbox-todo-forward", "advanced-automation", "main-supervises", "auto-supervision-mode", "supervision-triage",
     "delivery-gate", "orchestration-policy", "claude-interactive", "main-auto-rotate", "triage", "triage-decide",
     "triage-auto-continue", "triage-wake", "triage-tool-loop", "triage-closeout", "triage-closeout-ask", "triage-reply-reminder",
@@ -138,6 +138,12 @@ describe("Settings v2 search destinations", () => {
 
     const directions = SEARCH_INDEX.find(({ anchor }) => anchor === "direction-notes")!;
     verifyResult(directions, { category: "modules", subpage: "task-workspace" }, false, true);
+
+    for (const anchor of ["workspace-preference", "workspace-naming"]) {
+      const entry = SEARCH_INDEX.find((item) => item.anchor === anchor)!;
+      verifyResult(entry, { category: "automation" }, false, false);
+      verifyResult(entry, { category: "automation" }, false, true);
+    }
 
     const switches = MODULES.length
       ? [["modules", t("settings-features.features_group")], ...MODULES.map((module) => [module.id, module.title()])]

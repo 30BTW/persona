@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// Task Workspace settings cover workspace naming, direction notes with notes_at concurrency,
-// and attention preferences, including manager scoping and recovery on 404/503.
+// Task Workspace settings cover message task creation, direction notes with notes_at concurrency,
+// and attention preferences without depending on workspace-profiles, including manager scoping
+// and recovery on 404/503.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,7 +35,6 @@ import { initI18n, t } from "../../i18n";
 import { resetTodosV2StateForTest } from "../../lib/labs-todos-v2";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { getState, reset as resetStore } from "../../lib/store";
-import { WORKSPACE_NAMING_VERSION } from "../../lib/workspace-naming";
 import { clearWorkspaceCache } from "./api";
 import { TaskWorkspaceSettings } from "./TaskWorkspaceSettings";
 import enTaskWorkspace from "./locales/en/task-workspace.json";
@@ -107,11 +107,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("TaskWorkspaceSettings (P4-8)", () => {
-  it("loads and updates workspace naming, direction notes, and attention preferences", async () => {
+describe("TaskWorkspaceSettings (P4-8 / #25963)", () => {
+  it("renders without requesting workspace-profiles, omits duplicate workspace controls, and updates directions and attention preferences", async () => {
     const calls: { method: string; path: string; manager: string | null; body?: unknown }[] = [];
-    let preference: "prefer-existing" | "prefer-new" = "prefer-existing";
-    let baseDir = "~/work";
     let notes = "Ship clean slices";
     let notesAt = "2026-12-01T10:00:00Z";
     let digestMinutes = 30;
@@ -123,24 +121,7 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
       calls.push({ method, path: url.pathname, manager, body });
 
       if (url.pathname === "/api/v1/modules/task-workspace/workspace-profiles") {
-        if (method === "PUT") {
-          if (body.task_workspace_preference) preference = body.task_workspace_preference;
-          if (body.workspace_rules && "base_directory" in body.workspace_rules) {
-            baseDir = body.workspace_rules.base_directory ?? "";
-          }
-        }
-        return json({
-          manager: manager ?? "assistant",
-          workspace_naming_version: WORKSPACE_NAMING_VERSION,
-          workspace_rules: baseDir ? { base_directory: baseDir } : {},
-          effective_workspace_rules: { base_directory: baseDir || "~/workspace" },
-          system_defaults: {
-            base_directory: "~/workspace",
-            task_directory_template: "task-{id}",
-            branch_template: "persona/{id}",
-          },
-          task_workspace_preference: preference,
-        });
+        throw new Error("TaskWorkspaceSettings must not call workspace-profiles");
       }
       if (url.pathname === "/api/v1/modules/task-workspace/directions") {
         return json({
@@ -174,6 +155,7 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
           manager: manager ?? "assistant",
           machine_id: "m-dev",
           todos_v2: true,
+          owner_words_triage_enabled: false,
           todos_v2_auto_seen: "all_autonomous",
           todos_v2_pending_review_sla_hours: 24,
           todos_v2_can_wait_sla_hours: 48,
@@ -188,47 +170,18 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
     act(() => root.render(<TaskWorkspaceSettings tab="task-workspace" />));
     await flush();
 
-    // 1. Workspace preference write goes to /workspace-profiles
-    const prefSelect = host.querySelector<HTMLSelectElement>(
-      `select[aria-label="${t("settings-assistantsettings.workspace_preference")}"]`,
-    )!;
-    const prefClasses = prefSelect.className.split(/\s+/);
-    expect(prefClasses).not.toContain("w-full");
-    expect(prefClasses).toContain("w-auto");
-    expect(prefClasses).toContain("max-sm:w-full");
-    expect(prefSelect.value).toBe("prefer-existing");
-    await act(async () => setControlValue(prefSelect, "prefer-new"));
-    await flush();
-    expect(prefSelect.value).toBe("prefer-new");
-    expect(calls).toContainEqual(expect.objectContaining({
-      method: "PUT",
-      path: "/api/v1/modules/task-workspace/workspace-profiles",
-      manager: "assistant",
-      body: { task_workspace_preference: "prefer-new" },
-    }));
+    // 1. No workspace-profiles request and no duplicate preference/naming controls
+    expect(calls.some((c) => c.path.includes("workspace-profiles"))).toBe(false);
+    expect(host.querySelector('[data-settings-row="workspace-preference"]')).toBeNull();
+    expect(host.querySelector("[data-workspace-naming]")).toBeNull();
+    expect(host.querySelector(`select[aria-label="${t("settings-assistantsettings.workspace_preference")}"]`)).toBeNull();
 
-    // 1b. Workspace naming rules editor opens and saves via /workspace-profiles
-    const namingToggle = host.querySelector<HTMLButtonElement>(".workspace-naming-toggle")!;
-    act(() => namingToggle.click());
-    await flush();
-    const baseDirInput = host.querySelector<HTMLInputElement>('input[value="~/work"]')!;
-    act(() => setControlValue(baseDirInput, "~/projects"));
-    await flush();
-    const saveNamingBtn = [...host.querySelectorAll<HTMLButtonElement>("[data-workspace-naming] button")]
-      .find((b) => b.textContent === t("common.save"))!;
-    act(() => saveNamingBtn.click());
-    await flush();
-    expect(calls).toContainEqual(expect.objectContaining({
-      method: "PUT",
-      path: "/api/v1/modules/task-workspace/workspace-profiles",
-      body: {
-        workspace_rules: {
-          base_directory: "~/projects",
-          task_directory_template: null,
-          branch_template: null,
-        },
-      },
-    }));
+    // 1b. Clean link navigates directly to Core workspace settings
+    const coreLink = host.querySelector<HTMLButtonElement>('[data-settings-row="core-workspace-settings"]')!;
+    expect(coreLink).not.toBeNull();
+    expect(coreLink.textContent).toContain(enTaskWorkspace.settings_core_workspace_label);
+    act(() => coreLink.click());
+    expect(location.pathname + location.search + location.hash).toBe("/settings?tab=persona#workspace-preference");
 
     // 2. Directions list filters out ended directions and sends notes_at on save
     expect(host.querySelector('[data-direction="dir_1"]')).not.toBeNull();
@@ -272,27 +225,37 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
     }));
   });
 
+  it("preserves explicit manager when jumping to Core workspace settings", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://hub.example.com");
+      const manager = new Headers(init?.headers).get(MANAGER_HEADER) ?? "work";
+      if (url.pathname === "/api/v1/modules/task-workspace/directions") {
+        return json({ manager, directions: [] });
+      }
+      if (url.pathname === "/api/v1/modules/task-workspace/attention-prefs") {
+        return json({ manager, digest_window_minutes: 0 });
+      }
+      if (url.pathname === "/api/v1/assistant") {
+        return json({ manager, todos_v2: true, owner_words_triage_enabled: false });
+      }
+      return json({});
+    }));
+
+    act(() => root.render(<TaskWorkspaceSettings tab="task-workspace" manager="work" />));
+    await flush();
+
+    const coreLink = host.querySelector<HTMLButtonElement>('[data-settings-row="core-workspace-settings"]')!;
+    act(() => coreLink.click());
+    expect(location.pathname + location.search + location.hash).toBe("/settings?tab=persona&manager=work#workspace-preference");
+  });
+
   it("isolates state across Manager switches without cross-manager bleed", async () => {
-    let resolveAssistantProfile: ((r: Response) => void) | undefined;
+    let resolveAssistantRead: ((r: Response) => void) | undefined;
 
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://hub.example.com");
       const manager = new Headers(init?.headers).get(MANAGER_HEADER);
 
-      if (url.pathname === "/api/v1/modules/task-workspace/workspace-profiles") {
-        if (manager === "assistant") {
-          return new Promise<Response>((resolve) => {
-            resolveAssistantProfile = resolve;
-          });
-        }
-        return json({
-          manager: "work",
-          workspace_naming_version: WORKSPACE_NAMING_VERSION,
-          task_workspace_preference: "prefer-new",
-          workspace_rules: {},
-          system_defaults: {},
-        });
-      }
       if (url.pathname === "/api/v1/modules/task-workspace/directions") {
         return json({
           manager,
@@ -300,10 +263,19 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
         });
       }
       if (url.pathname === "/api/v1/modules/task-workspace/attention-prefs") {
+        if (manager === "assistant") {
+          return new Promise<Response>((resolve) => {
+            resolveAssistantRead = resolve;
+          });
+        }
         return json({ manager, digest_window_minutes: manager === "work" ? 120 : 0 });
       }
       if (url.pathname === "/api/v1/assistant") {
-        return json({ manager, todos_v2: true });
+        return json({
+          manager,
+          todos_v2: true,
+          owner_words_triage_enabled: manager === "work",
+        });
       }
       return json({});
     }));
@@ -317,19 +289,16 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
 
     // Late response from `assistant` must not overwrite `work`
     await act(async () => {
-      resolveAssistantProfile?.(new Response(JSON.stringify({
+      resolveAssistantRead?.(new Response(JSON.stringify({
         manager: "assistant",
-        workspace_naming_version: WORKSPACE_NAMING_VERSION,
-        task_workspace_preference: "prefer-existing",
+        digest_window_minutes: 0,
       })));
     });
     await flush();
 
     expect(host.querySelector('[data-task-workspace-settings]')?.getAttribute("data-manager")).toBe("work");
-    const prefSelect = host.querySelector<HTMLSelectElement>(
-      `select[aria-label="${t("settings-assistantsettings.workspace_preference")}"]`,
-    )!;
-    expect(prefSelect.value).toBe("prefer-new");
+    const toggle = host.querySelector<HTMLButtonElement>('[data-settings-row="owner-words-triage"] button[role="switch"]')!;
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
     expect(host.querySelector('[data-direction="dir_work"]')).not.toBeNull();
     expect(host.querySelector('[data-direction="dir_assistant"]')).toBeNull();
   });
@@ -338,7 +307,7 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
     let status = 404;
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = new URL(String(input), "http://hub.example.com");
-      if (url.pathname === "/api/v1/modules/task-workspace/workspace-profiles") {
+      if (url.pathname === "/api/v1/modules/task-workspace/attention-prefs") {
         return json({ error: status === 404 ? "not_found" : "offline" }, status);
       }
       return json({});
@@ -370,15 +339,6 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       calls.push({ method, path: url.pathname, manager, body });
 
-      if (url.pathname === "/api/v1/modules/task-workspace/workspace-profiles") {
-        return json({
-          manager: manager ?? "assistant",
-          workspace_naming_version: WORKSPACE_NAMING_VERSION,
-          workspace_rules: {},
-          system_defaults: {},
-          task_workspace_preference: "prefer-existing",
-        });
-      }
       if (url.pathname === "/api/v1/modules/task-workspace/directions") {
         return json({ manager: manager ?? "assistant", directions: [] });
       }
@@ -471,17 +431,8 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
       const url = new URL(String(input), "http://hub.example.com");
       const manager = new Headers(init?.headers).get(MANAGER_HEADER);
 
-      if (url.pathname === "/api/v1/modules/task-workspace/workspace-profiles") {
-        return json({
-          manager: manager ?? "assistant",
-          workspace_naming_version: WORKSPACE_NAMING_VERSION,
-          workspace_rules: {},
-          system_defaults: {},
-          task_workspace_preference: "prefer-existing",
-        });
-      }
       if (url.pathname === "/api/v1/modules/task-workspace/directions") {
-        return json({ manager: manager ?? "assistant", directions: [] });
+        return json({ manager: manager ?? "assistant", directions: [{ id: "dir_1", name: "Core" }] });
       }
       if (url.pathname === "/api/v1/modules/task-workspace/attention-prefs") {
         return json({ manager: manager ?? "assistant", digest_window_minutes: 0 });
@@ -502,8 +453,9 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
       `[data-settings-row="owner-words-triage"] button[role="switch"]`,
     )!;
     expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(toggle.disabled).toBe(false);
 
-    // Failed GET /assistant also safely defaults to off
+    // Failed GET /assistant safely defaults to off and keeps directions & attention prefs usable
     failAssistantGet = true;
     act(() => root.render(<TaskWorkspaceSettings tab="task-workspace" manager="work" />));
     await flush();
@@ -511,6 +463,9 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
       `[data-settings-row="owner-words-triage"] button[role="switch"]`,
     )!;
     expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(toggle.disabled).toBe(true);
+    expect(host.querySelector('[data-direction="dir_1"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-group="attention-prefs"]')).not.toBeNull();
   });
 
   it("rolls back owner_words_triage_enabled and shows an error toast when PATCH /assistant fails", async () => {
@@ -519,15 +474,6 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
       const method = init?.method ?? "GET";
       const manager = new Headers(init?.headers).get(MANAGER_HEADER);
 
-      if (url.pathname === "/api/v1/modules/task-workspace/workspace-profiles") {
-        return json({
-          manager: manager ?? "assistant",
-          workspace_naming_version: WORKSPACE_NAMING_VERSION,
-          workspace_rules: {},
-          system_defaults: {},
-          task_workspace_preference: "prefer-existing",
-        });
-      }
       if (url.pathname === "/api/v1/modules/task-workspace/directions") {
         return json({ manager: manager ?? "assistant", directions: [] });
       }
@@ -580,15 +526,6 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       calls.push({ method, path: url.pathname, manager, body });
 
-      if (url.pathname === "/api/v1/modules/task-workspace/workspace-profiles") {
-        return json({
-          manager,
-          workspace_naming_version: WORKSPACE_NAMING_VERSION,
-          workspace_rules: {},
-          system_defaults: {},
-          task_workspace_preference: "prefer-existing",
-        });
-      }
       if (url.pathname === "/api/v1/modules/task-workspace/directions") {
         return json({ manager, directions: [] });
       }
@@ -656,15 +593,6 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
       const manager = new Headers(init?.headers).get(MANAGER_HEADER) ?? "assistant";
       calls.push(url.pathname);
 
-      if (url.pathname === "/api/v1/modules/task-workspace/workspace-profiles") {
-        return json({
-          manager,
-          workspace_naming_version: WORKSPACE_NAMING_VERSION,
-          workspace_rules: {},
-          system_defaults: {},
-          task_workspace_preference: "prefer-existing",
-        });
-      }
       if (url.pathname === "/api/v1/modules/task-workspace/directions") {
         return json({ manager, directions: [{ id: "dir_1", name: "Tasks Architecture" }] });
       }
@@ -681,13 +609,13 @@ describe("TaskWorkspaceSettings (P4-8)", () => {
     act(() => root.render(<TaskWorkspaceSettings tab="task-workspace" />));
     await flush();
 
-    // Workspace naming, Directions, and Attention Preferences stay rendered
-    expect(host.querySelector('[data-settings-group="workspace-naming"]')).not.toBeNull();
+    // Task capture, Directions, and Attention Preferences stay rendered; workspace-profiles is never called
+    expect(host.querySelector('[data-settings-group="task-capture"]')).not.toBeNull();
     expect(host.querySelector('[data-direction="dir_1"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="attention-prefs"]')).not.toBeNull();
 
     expect(host.querySelector('[data-settings-chapter="repositories"]')).toBeNull();
     expect(host.querySelector('[data-settings-group="repositories"]')).toBeNull();
-    expect(calls).not.toContainEqual(expect.stringMatching(/\/repositories(?:\/|$)/));
+    expect(calls).not.toContainEqual(expect.stringMatching(/\/(?:repositories|workspace-profiles)(?:\/|$)/));
   });
 });

@@ -127,6 +127,16 @@ const SHARED_INDEX: SearchGroup[] = [
   { tab: "persona", group: t("settings-assistantsettings.dashboards"), anchor: "dashboards" },
   { tab: "persona", group: t("settings-assistantsettings.start_requested"), hint: t("settings-assistantsettings.start_title"), anchor: "start-requested" },
   { tab: "persona", group: t("settings-assistantsettings.workspace_preference"), anchor: "workspace-preference" },
+  {
+    tab: "persona",
+    group: t("workspace-naming.title"),
+    hint: words(
+      t("workspace-naming.base_directory"),
+      t("workspace-naming.task_directory_template"),
+      t("workspace-naming.branch_template"),
+    ),
+    anchor: "workspace-naming",
+  },
   { tab: "persona", group: t("settings-assistantsettings.trust_title"), anchor: "task-trust" },
   {
     tab: "persona",

@@ -15,6 +15,7 @@ import { momentLabel, upcoming, type Task } from "../../lib/routines";
 import { integrationHref } from "../../lib/settings-href";
 import { refreshAssistant, useStore } from "../../lib/store";
 import { useInboxSourcesShown } from "../../lib/subscriptions";
+import { WORKSPACE_NAMING_VERSION } from "../../lib/workspace-naming";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
 import { PageBoundary } from "../PageBoundary";
 import { AgentAutoNaming, supportsAgentAutoNaming, type AgentAutoNamingState } from "../settings/AgentAutoNaming";
@@ -664,14 +665,24 @@ function AutomationPageInner({
         </Group>
       )}
 
-      {info && !(info.tasks_kernel === true && moduleOn("task-workspace")) && info.manager === manager && info.workspace_naming_version && (
-        <div data-settings-group="workspace-naming">
-          <PageBoundary page="workspace-naming">
-            <Suspense fallback={<Loading />}>
-              <WorkspaceNaming manager={manager} owner={owner} version={info.workspace_naming_version} />
-            </Suspense>
-          </PageBoundary>
-        </div>
+      {info && info.manager === manager && info.workspace_naming_version === WORKSPACE_NAMING_VERSION && (
+        <PageBoundary page="workspace-naming">
+          <Suspense
+            fallback={(
+              <Group anchor="workspace-naming" title={t("workspace-naming.title")}>
+                <div className="px-4 py-3"><Loading /></div>
+              </Group>
+            )}
+          >
+            <WorkspaceNaming
+              manager={manager}
+              owner={owner}
+              version={info.workspace_naming_version}
+              title={t("workspace-naming.title")}
+              anchor="workspace-naming"
+            />
+          </Suspense>
+        </PageBoundary>
       )}
 
       {/* 4. Agent follow-up & lifecycle */}
