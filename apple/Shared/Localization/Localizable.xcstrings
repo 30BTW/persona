@@ -137483,6 +137483,29 @@
         }
       }
     },
+    "New replies appear word by word. Off when the system's Reduce Motion is on.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New replies appear word by word. Off when the system's Reduce Motion is on."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい返信を単語ごとに表示します。システムの「視差効果を減らす」がオンのときはオフになります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新回复逐词显示；系统开启「减弱动态效果」时自动关闭。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "New Scheduled Task": {
       "localizations": {
         "en": {
@@ -179991,6 +180014,29 @@
           }
         }
       }
+    },
+    "Reply Animation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reply Animation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信のアニメーション"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回复动效"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Repository Address [Settings Repositories]": {
       "extractionState": "manual",

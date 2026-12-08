@@ -1622,6 +1622,16 @@ the web's (`web/src/lib/live-text.ts`, `docs/web/web.md`).
   list see the deltas as before. A first text over 80 characters (a chat opened mid-stream) shows at once; when the stream ends
   (`ChatStore.liveDone`), or the user holds the list, or the reply's item replaces it, the whole text shows at once. The Mac shows text as
   it comes. Measured with `PerfAssistantTests/testStreamingTrace*` (recorded model streams, `scripts/mock/stream_trace.py`).
+- **Whole words, as the web** (#26224, step 1 of the web's streaming motion; the per-word fade is step 2): what is shown ends between words
+  (`StreamWords`: a run of letters and digits is one word, also across `'`, `.` or `_` inside it and `,` between digits; each Chinese or
+  Japanese character, punctuation mark and emoji is one on its own; the whitespace after a word goes with it, as in the web's `splitWords`).
+  A step that would end inside a word goes on to its end. The word the arrived text ends in may still grow, so it waits for the next burst,
+  at most 1 s (`wordWait`), then shows as it is; a word over 32 characters (a URL, a hash) may be cut. A reply over 32,000 UTF-16 units
+  shows as it arrives (`revealUpTo`: past it the web draws a stream at most every 175 ms, about the `DeltaPacer`'s 200). With
+  **Reply Animation** off or the system's Reduce Motion on, a streaming reply shows as it arrives. Its finished blocks are cut by the
+  web's rules (`StreamChunks`, `web/src/ui/stream/chunks.ts`): not before a list item or a quote that continues the block above, nor
+  before a last line that may still become a list item; not inside a `$$` or `\[ … \]` block; a reference definition or an HTML block
+  keeps the whole text one piece, except inside a code fence or a formula (the web looks at every line).
 - **What it shows** (`ChatStore.agentStreamed`, `Shared/LiveText.swift`, a port of `live-text.ts`, compiled for the watch too): the delta as it
   came (`agentLive`) is never drawn as it is, only what of it the newest items lack (`liveText`): the agent's latest message only (its words at
   the end of the transcript, nothing after them), only where a word ends, a cut item counting as its whole block (`full_size`); a late whole copy
@@ -1912,6 +1922,9 @@ iOS, Mac, visionOS, watch and extensions support Simplified Chinese, English and
   at full frame rate under it. Colors `Theme.Shell.composerGlow`, width `Theme.Size.rule`, shape `Theme.Shell.composerRadius`.
   Reduce Motion keeps it still. Mac and Vision compile the same sources without the package (`#if os(iOS) && canImport`), so the switch is hidden there.
   The glow is applied inside `ShellComposerBar` (`glows`), before its animations, so it follows the surface when the line grows into the card.
+- **Reply Animation** (#26224): a switch in Settings › Appearance after Glow While Replying, on by default (`ReplyMotion`, `ui.replyMotion`;
+  the web's Reply animation, kept per device on both). On, a streaming reply appears word by word ("Whole words,
+  as the web" above); off, or with the system's Reduce Motion on, it shows as it arrives.
 - **Return Key Sends** (#8178): a switch in Settings › Appearance & Display, beside Glow While Replying, off by default (`ReturnSends`,
   `ui.returnSends`, iOS only: the Mac always sends on Return). Off, Return is a new line and the composer is unchanged. On, in the main
   conversation and Agent conversations (`ShellComposerBar`, the iOS `ComposerRow`, BeautifulUI's `PromptComposer`): the software

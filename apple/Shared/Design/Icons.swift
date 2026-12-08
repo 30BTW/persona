@@ -395,6 +395,8 @@ extension Theme {
         static let ai = "sparkles"
         /// The composer's glow while a reply is generating (Settings › Appearance › Glow While Replying).
         static let composerGlow = "wand.and.rays"
+        /// A streaming reply shown word by word (Settings › Appearance › Reply Animation, #26224).
+        static let replyMotion = "text.word.spacing"
         /// A chat's screenshot with the assistant's banner at its top (Settings › Appearance › Persona Banner in
         /// Screenshots, #9508).
         static let screenshotBanner = "menubar.rectangle"

@@ -1660,22 +1660,33 @@ struct RecapDrawer: View {
     }
 }
 
+/// Settings › Appearance › Reply Animation (#26224), on by default: the web's "Reply animation" (`web/src/ui/stream/motion.ts`).
+/// A streaming reply is revealed word by word while it is on and the system's Reduce Motion is off; otherwise it shows
+/// as it arrives (docs/lessons/ios.md: Reduce Motion means still, not slower).
+nonisolated enum ReplyMotion {
+    static let enabledKey = "ui.replyMotion"
+}
+
 /// The assistant's answer while it is still being generated, with a caret after its words (`StreamTail`).
 struct StreamingText: View {
     var text: String
     /// The stream is over (`ChatStore.liveDone`): the whole text at once.
     var done = false
-    /// What of `text` is shown, a few characters a frame (`StreamReveal`, #6651): read only by this view, so the frames
+    /// What of `text` is shown, a few words a frame (`StreamReveal`, #6651): read only by this view, so the frames
     /// redraw the reply and nothing around it.
     @State private var reveal = StreamRevealClock()
+    @StoredValue(ReplyMotion.enabledKey) private var replyMotion = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
         let _ = PerfTrace.body("StreamingText")
         #endif
-        StreamingMarkdown(text: done ? text : reveal.shown(of: text))
-            .onChange(of: text, initial: true) { _, new in reveal.receive(new) }
+        let reveals = replyMotion && !reduceMotion
+        StreamingMarkdown(text: done || !reveals ? text : reveal.shown(of: text))
+            .onChange(of: text, initial: true) { _, new in reveal.receive(new, revealing: reveals) }
             .onChange(of: done) { _, done in if done { reveal.finish() } }
+            .onChange(of: reveals) { _, on in if !on { reveal.finish() } }
             .onAppear { reveal.resume() }
             .onDisappear { reveal.stop() }
     }
@@ -1729,7 +1740,14 @@ final class StreamRevealClock {
         return text.hasPrefix(shown) ? String(shown) : text
     }
 
-    func receive(_ text: String) {
+    /// `revealing` false (Reply Animation off, Reduce Motion): the text shows as it arrives; the reveal is kept caught
+    /// up with it, so one turned on mid-reply goes on from there.
+    func receive(_ text: String, revealing: Bool = true) {
+        guard revealing else {
+            reveal = StreamReveal(text)
+            reveal?.finish()
+            return stop()
+        }
         let now = CACurrentMediaTime()
         if reveal == nil { reveal = StreamReveal(text) } else { reveal?.receive(text, at: now) }
         revision &+= 1
