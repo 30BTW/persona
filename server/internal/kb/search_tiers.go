@@ -58,10 +58,11 @@ type tieredHit struct {
 
 // searchReport is the result of searchTiered; FormatSearchReport renders it for the kb_search tool.
 type searchReport struct {
-	Query    string
-	Words    []string
-	Hits     []tieredHit
-	Fallback bool
+	Query            string
+	Words            []string
+	Hits             []tieredHit
+	Fallback         bool
+	SkippedExtraDirs int
 }
 
 // searchLayerOf classifies a slash-form path relative to the data dir (or an absolute ExtraDir path) into the
@@ -137,7 +138,7 @@ func lineSkipped(l string, skips []func(line string) bool) bool {
 // fold per hit line. Once both layer buckets are full the remaining file walk stops entirely (a large archive has
 // tens of thousands of day files).
 func (e *Engine) collectTiered(ws []string, match func(string) bool, fileKeeps func(string) bool,
-	messages bool, perLayerCap int, needRankMeta bool, skipPath func(rel string) bool, skips []func(line string) bool,
+	extraDirs []string, messages bool, perLayerCap int, needRankMeta bool, skipPath func(rel string) bool, skips []func(line string) bool,
 ) []tieredHit {
 	recording := e.Store.recordingSearchView()
 	gen := e.find.begin()
@@ -197,7 +198,7 @@ func (e *Engine) collectTiered(ws []string, match func(string) bool, fileKeeps f
 		}
 		scanFile(d.path)
 	}
-	for _, dir := range e.ExtraDirs {
+	for _, dir := range extraDirs {
 		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
 				return nil
@@ -329,8 +330,20 @@ func (e *Engine) searchTiered(query string, messages bool, limit int, skipPath f
 		return report
 	}
 
+	// Both match modes use the same directory probes for this search.
+	var extraDirs []string
+	for _, dir := range e.ExtraDirs {
+		readable, unanswered := e.extraDirAnswers(dir)
+		if readable {
+			extraDirs = append(extraDirs, dir)
+		}
+		if unanswered {
+			report.SkippedExtraDirs++
+		}
+	}
+
 	andHits := e.collectTiered(ws, matcher(query), func(lowered string) bool { return hasAll(lowered, ws) },
-		messages, limit, false, skipPath, skip)
+		extraDirs, messages, limit, false, skipPath, skip)
 	if len(andHits) > 0 {
 		report.Hits = selectTiered(andHits, limit, false)
 		return report
@@ -344,7 +357,7 @@ func (e *Engine) searchTiered(query string, messages bool, limit int, skipPath f
 	// final cap; the pool stays bounded to keep the degraded path cheap.
 	pool := max(limit*6, 120)
 	orHits := e.collectTiered(ws, orLineMatcher(ws), func(lowered string) bool { return hasAny(lowered, ws) },
-		messages, pool, true, skipPath, skip)
+		extraDirs, messages, pool, true, skipPath, skip)
 	if len(orHits) == 0 {
 		return report
 	}
@@ -354,8 +367,8 @@ func (e *Engine) searchTiered(query string, messages bool, limit int, skipPath f
 }
 
 // SearchTieredText runs the tiered search and returns the rendered kb_search tool output. It is the root-package
-// entry point: the report types stay inside kb. An empty string means no hits, so the caller owns the localized
-// empty-result message.
+// entry point: the report types stay inside kb. The caller supplies the localized empty-result message when
+// there are neither hits nor notices.
 func (e *Engine) SearchTieredText(query string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,
 ) string {
@@ -363,9 +376,17 @@ func (e *Engine) SearchTieredText(query string, messages bool, limit int, skipPa
 }
 
 // FormatSearchReport renders a tiered report in the kb_search tool's existing "path: line" style, with a stable
-// source-layer tag on every hit and an explicit fallback notice when the relaxed match was used.
+// source-layer tag on every hit and notices for unanswered extra directories and relaxed matching.
 func FormatSearchReport(report searchReport) string {
 	var b strings.Builder
+	switch report.SkippedExtraDirs {
+	case 0:
+	case 1:
+		fmt.Fprintf(&b, "[skipped] 1 extra notes folder did not answer within %s; its notes were not searched.\n", extraDirProbeBudget)
+	default:
+		fmt.Fprintf(&b, "[skipped] %d extra notes folders did not answer within %s; their notes were not searched.\n",
+			report.SkippedExtraDirs, extraDirProbeBudget)
+	}
 	if report.Fallback {
 		fmt.Fprintf(&b, "[fallback] no line matched all %d query word(s) (%s); relaxed to any-word match, ordered by matched-word count then recency.\n",
 			len(report.Words), strings.Join(report.Words, " "))

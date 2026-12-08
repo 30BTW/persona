@@ -352,6 +352,9 @@ func (e *Engine) SearchFiltered(query string, messages bool, limit int, skipPath
 		if s.full() {
 			break
 		}
+		if readable, _ := e.extraDirAnswers(dir); !readable {
+			continue
+		}
 		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
 				return nil
@@ -395,6 +398,9 @@ func (e *Engine) SearchRankedFiltered(query string, messages bool, limit int, sk
 	for _, dir := range e.ExtraDirs {
 		if s.full() {
 			break
+		}
+		if readable, _ := e.extraDirAnswers(dir); !readable {
+			continue
 		}
 		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 			if err != nil {

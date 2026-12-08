@@ -176,7 +176,7 @@ func (c *Component) kbOpenLocked(ctx context.Context, set assistantwire.KBSettin
 		if err != nil {
 			return nil, err
 		}
-		e := &kb.Engine{Store: st, TextDays: set.TextDays, AttachmentDays: set.AttachmentDays, AttachmentDaysBySource: set.AttachmentDaysBySource, RecordingDaysFunc: c.host.RecordingTextDaysNow, AudioDaysFunc: c.host.RecordingAudioDaysNow, MinutesDaysFunc: c.host.MinutesDaysNow, ExtraDirs: kbReadDirs(set.ExtraDirs),
+		e := &kb.Engine{Store: st, Logf: c.host.Logf, TextDays: set.TextDays, AttachmentDays: set.AttachmentDays, AttachmentDaysBySource: set.AttachmentDaysBySource, RecordingDaysFunc: c.host.RecordingTextDaysNow, AudioDaysFunc: c.host.RecordingAudioDaysNow, MinutesDaysFunc: c.host.MinutesDaysNow, ExtraDirs: kbReadDirs(set.ExtraDirs),
 			Selection: c.kbSelectionNow, TopicsOn: c.host.TopicsNow}
 		k.cur.Store(&Opened{eng: e, set: set})
 		return e, nil

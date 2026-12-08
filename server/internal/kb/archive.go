@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -123,6 +124,9 @@ type Engine struct {
 	failed atomic.Int32
 
 	find findCache // what Find read last time, kept while the files are unchanged (find_cache.go)
+
+	extraDirProbeMu sync.Mutex
+	extraDirProbes  map[string]*extraDirProbe // probes still reading, keyed by directory path
 
 	// Retries are the steps' backoffs, shared by the engines a caller builds over the same store one after another (the
 	// hub's settings changed), so they carry over (#4247); nil: the engine's own.
