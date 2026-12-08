@@ -65,6 +65,37 @@ func TestItemsOfStartingSession(t *testing.T) {
 	}
 }
 
+func TestStartAsyncReportsRequestedModelBeforeProcessStarts(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		requested string
+	}{
+		{name: "explicit model", requested: "relay/ark/kuka-t[1m]"},
+		{name: "launcher default", requested: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, _ := testNode(t)
+			n.modes = map[string]sessionModes{}
+			id := "11111111-2222-3333-4444-555555555556"
+			s, err := n.startAsync(id, "", "claude", "", "", "", "", "", modelExecution{Model: tc.requested})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.RequestedModel == nil || *s.RequestedModel != tc.requested {
+				t.Fatalf("starting session requested_model = %v, want %q", s.RequestedModel, tc.requested)
+			}
+			st, ok := n.state.get(id)
+			if !ok || st.Model != tc.requested {
+				t.Fatalf("initial start state = %+v, ok=%v; want Model %q", st, ok, tc.requested)
+			}
+			r := n.starts.get(id)
+			if r != nil {
+				<-r.done // no terminal host in this fixture: let the expected start failure finish before cleanup
+			}
+		})
+	}
+}
+
 // A start that fails at once (here: no terminal host) can finish before startAsync answers. The answer is the session
 // as it was when the start began, never one the start goroutine is updating (go test -race caught the read of the
 // record racing finish).

@@ -305,7 +305,9 @@ func (n *Node) startAsyncIn(kind, id, cwd, launcher, prompt, workspaceID, mode, 
 		return nil, err
 	}
 	// Known from now on: its chat loads empty while it starts (startingSession) and its watch waits for the transcript.
-	initial := sessionState{Launcher: launcher, Cwd: cwd, StartedAt: now}
+	// Record the requested model before process creation: decorateState publishes it as requested_model, and an empty
+	// string there would tell clients that this explicit start follows the launcher default.
+	initial := sessionState{Launcher: launcher, Cwd: cwd, StartedAt: now, Model: execution.Model}
 	if execution.taskSpace != nil {
 		if cmp.Or(kind, n.defaultKind()) == host.Orca {
 			initial.WorkspaceHost = host.Orca

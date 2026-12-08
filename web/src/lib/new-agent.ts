@@ -109,13 +109,14 @@ export function launchDisplayEngine(launch: Pick<AgentLaunch, "launcher" | "runt
 
 /**
  * The advertised start model for a newly launched session before its first transcript turn reports `session.model`.
- * Returns undefined as soon as the session reports its own model or if the launched launcher changed.
+ * Returns undefined as soon as the server reports a requested or running model (including "" for launcher default),
+ * or if the launched launcher changed.
  */
 export function launchModelForSession(
   launches: Record<string, AgentLaunch> | undefined,
-  session: Pick<Session, "machine_id" | "session_id" | "launcher" | "model">,
+  session: Pick<Session, "machine_id" | "session_id" | "launcher" | "model" | "requested_model">,
 ): string | undefined {
-  if (!launches || session.model) return undefined;
+  if (!launches || session.model || session.requested_model !== undefined) return undefined;
   for (const launch of Object.values(launches)) {
     const launchMid = launch.session?.machine_id || launch.machineId;
     if (launchMid !== session.machine_id || launch.session?.session_id !== session.session_id) continue;

@@ -101,9 +101,9 @@ describe("the providers of an Agent's chat", () => {
     expect(sonnet.models!.at(-1)).toEqual({ id: "claude-sonnet-4-9", name: "Sonnet 4.9", efforts: ALL, context: 200000 });
     // an older hub has no list: the model still has its row
     expect(own(session(), { list: null }).models).toEqual([{ id: "claude-opus-5-5", name: "Opus 5.5", efforts: ALL, context: 200000 }]);
-    // no reply yet: the default entry is what runs
-    expect(sessionPanel(session({ model: undefined }), [], lists({ gateway: { list: claudeList } })).state.current?.model).toBe("default");
-    expect(sessionPanel(session({ model: undefined }), [], lists({})).state.current).toBeNull();
+    // no reply and no requested model yet: no row is claimed to be the running one, even when the catalog has a default
+    expect(sessionPanel(session({ model: undefined, requested_model: undefined }), [], lists({ gateway: { list: claudeList } })).state.current).toBeNull();
+    expect(sessionPanel(session({ model: undefined, requested_model: undefined }), [], lists({})).state.current).toBeNull();
   });
 
   it("says why when the launcher fixes its model, and takes no typed ID then", () => {
@@ -157,10 +157,13 @@ describe("what a pick sends", () => {
     expect(pickPlan(session(), { provider: "gateway", model: "haiku", effort: "low" }, () => claudeList)).toEqual([{ model: "haiku" }, { effort: "low" }]);
     expect(pickPlan(session(), { provider: "gateway", model: "opus", effort: "max" }, () => claudeList)).toEqual([{ effort: "max" }]);
     expect(pickPlan(session(), { provider: "gateway", model: "opus", effort: "high" }, () => claudeList)).toEqual([]);
-    // the default entry goes by its id, as the popover sent it; while nothing is reported it is what runs
+    // the default entry goes by its id, as the popover sent it; without a reported or requested model it is a change
     expect(pickPlan(session(), { provider: "gateway", model: "default" }, () => claudeList)).toEqual([]);
     expect(pickPlan(session({ model: "claude-haiku-5-5" }), { provider: "gateway", model: "default" }, () => claudeList)).toEqual([{ model: "default" }]);
-    expect(pickPlan(session({ model: undefined }), { provider: "gateway", model: "default" }, () => claudeList)).toEqual([]);
+    expect(pickPlan(session({ model: undefined, requested_model: undefined }), { provider: "gateway", model: "default" }, () => claudeList)).toEqual([{ model: "default" }]);
+    // the requested start model avoids sending the same pick again before the transcript confirms it
+    expect(pickPlan(session({ model: undefined, requested_model: "claude-opus-5-5" }), { provider: "gateway", model: "opus" }, () => claudeList)).toEqual([]);
+    expect(pickPlan(session({ model: undefined, requested_model: "relay/ark/kuka-t[1m]" }), { provider: "gateway", model: "relay/ark/kuka-t[1m]" }, () => claudeList)).toEqual([]);
   });
 
   it("a model ID typed by hand goes as it is (#1644); one the hub would refuse doesn't go", () => {
@@ -260,15 +263,46 @@ describe("what the pill says", () => {
     expect(currentModelRow(list.models, "gemini-4-neon-low")?.id).toBe("gemini-4-neon");
   });
 
-  it("loading or failed only while there is no list; no model before one is known, the model the default entry runs once read", () => {
-    expect(pillView(session({ model: undefined }), { loading: true })).toMatchObject({ loading: true, failed: false });
-    expect(pillView(session({ model: undefined }), { loading: true }).model).toBeUndefined();
+  it("does not impersonate the catalog default before any model is known; requested and launch-advertised models still show", () => {
+    const unreported = { model: undefined, requested_model: undefined };
+    expect(pillView(session(unreported), { loading: true })).toMatchObject({ loading: true, failed: false });
+    expect(pillView(session(unreported), { loading: true }).model).toBeUndefined();
     expect(pillView(session(), { list: claudeList, loading: true }).loading).toBe(false);
-    expect(pillView(session(), { error: "x" })).toMatchObject({ failed: true, model: "Opus 5.5" });
-    // never Claude Code's "Default (recommended)": the list's name for the model it runs
-    expect(pillView(session({ model: undefined }), { list: claudeList })).toMatchObject({ model: "Opus 5.5", effort: "high" });
-    // nothing says what the entry runs: its own name still
-    expect(pillView(session({ model: undefined }), { list: { agent: "claude", models: [{ id: "default", name: "Default (recommended)", default: true }] } }).model).toBe("Default (recommended)");
+    expect(pillView(session(unreported), { error: "x" })).toMatchObject({ failed: true });
+    expect(pillView(session(unreported), { error: "x" }).model).toBeUndefined();
+    // no transcript model, no requested model: no catalog default claim
+    expect(pillView(session(unreported), { list: claudeList }).model).toBeUndefined();
+    expect(pillView(session(unreported), { list: claudeList }).effort).toBe("high");
+    expect(pillView(session(unreported), { list: { agent: "claude", models: [{ id: "default", name: "Default (recommended)", default: true }] } }).model).toBeUndefined();
+
+    const requested = session({ ...unreported, requested_model: "relay/ark/kuka-t[1m]" });
+    expect(pillView(requested, { list: claudeList }, "stale-local-model")).toMatchObject({ model: "relay/ark/kuka-t[1m]" });
+    expect(pillView(requested, {}).model).toBe("relay/ark/kuka-t[1m]");
+    expect(pillView(session({ model: "relay/ark/kuka-t", requested_model: "relay/ark/kuka-t[1m]" }), {})).toMatchObject({ model: "relay/ark/kuka-t" });
+
+    // An absent field is an older node / not observed yet, so this browser's optimistic launch value may fill in.
+    expect(pillView(session(unreported), { list: claudeList }, "relay/ark/kuka-t[1m]").model).toBe("relay/ark/kuka-t[1m]");
+    // An explicit empty string means launcher default and is authoritative over a stale local launch value.
+    const defaultRequested = session({ ...unreported, requested_model: "" });
+    expect(pillView(defaultRequested, { list: claudeList }, "stale-model")).toMatchObject({ model: "Opus 5.5", effort: "high" });
+    expect(pillView(defaultRequested, {}).model).toBeUndefined();
+    expect(pillView(defaultRequested, { list: { agent: "claude", models: [{ id: "default", name: "Default (recommended)", default: true }] } }).model).toBe("Default (recommended)");
+    // A reported model wins over both the request and the local launch value.
+    expect(pillView(session({ model: "claude-haiku-5-5", requested_model: "relay/ark/kuka-t[1m]" }), { list: claudeList }, "stale-model").model).toBe("Haiku 5.5");
+  });
+
+  it("shows the requested model as the panel's current row without treating it as transcript-confirmed", () => {
+    const requested = session({ model: undefined, requested_model: "relay/ark/kuka-t[1m]" });
+    const panel = sessionPanel(requested, [], lists({ gateway: { list: claudeList } }));
+    expect(panel.state.current).toMatchObject({ provider: "gateway", model: "relay/ark/kuka-t[1m]" });
+    expect(panel.providers[0].models!.at(-1)).toMatchObject({ id: "relay/ark/kuka-t[1m]", name: "relay/ark/kuka-t[1m]" });
+    expect(pickPlan(requested, { provider: "gateway", model: "relay/ark/kuka-t[1m]", effort: "high" }, () => claudeList)).toEqual([]);
+
+    const absent = session({ model: undefined, requested_model: undefined });
+    expect(sessionPanel(absent, [], lists({ gateway: { list: claudeList } }), { displayModel: "relay/ark/kuka-t[1m]" }).state.current?.model).toBe("relay/ark/kuka-t[1m]");
+    const explicitDefault = session({ model: undefined, requested_model: "" });
+    expect(sessionPanel(explicitDefault, [], lists({ gateway: { list: claudeList } }), { displayModel: "stale-model" }).state.current?.model).toBe("default");
+    expect(sessionPanel(explicitDefault, [], lists({}), { displayModel: "stale-model" }).state.current).toBeNull();
   });
 
   it("names what a start with no model runs: the list's name for the default entry's model, else a short form of its id", () => {

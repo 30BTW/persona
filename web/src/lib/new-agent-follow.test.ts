@@ -117,6 +117,13 @@ describe("launchDisplayEngine & launchModelForSession", () => {
     expect(
       launchModelForSession(launches, { machine_id: "mac", session_id: "s-1", launcher: "claude", model: "sonnet" }),
     ).toBeUndefined();
+    // A requested start value is authoritative, including the explicit empty string for launcher default.
+    expect(
+      launchModelForSession(launches, { machine_id: "mac", session_id: "s-1", launcher: "claude", model: undefined, requested_model: "haiku" }),
+    ).toBeUndefined();
+    expect(
+      launchModelForSession(launches, { machine_id: "mac", session_id: "s-1", launcher: "claude", model: undefined, requested_model: "" }),
+    ).toBeUndefined();
     // If the launched session actually ran a different launcher, do not force the old model label.
     expect(
       launchModelForSession(launches, { machine_id: "mac", session_id: "s-1", launcher: "agy", model: undefined }),
