@@ -1,6 +1,7 @@
 // API client and pure helpers for the Personal To-dos module (/api/v1/modules/personal-todos/*).
 // Kept inside src/modules/personal-todos so zero bytes load on the first screen when the module is off.
 import { api, enc } from "../../lib/api";
+import type { TodoBoardDue } from "../../lib/todo-board-wire";
 import { contextBody } from "../../lib/context-body";
 import { uuid } from "../../lib/format";
 import type { InboxHandoffOffers } from "../../lib/inbox-offers-wire";
@@ -135,8 +136,17 @@ export const PERSONAL_TODO_SECTION_MAX = 64;
 const headersFor = (manager?: string) => manager ? ownerHeaders(manager) : currentHeaders();
 
 export async function listPersonalTodos(signal?: AbortSignal, manager?: string): Promise<PersonalTodo[]> {
-  const res = await api<{ items?: PersonalTodo[] }>(`${PREFIX}/items`, { headers: headersFor(manager), signal });
-  return Array.isArray(res.items) ? res.items : [];
+  return (await listPersonalTodosPage(signal, manager)).items;
+}
+
+/** The list and, from a module that sends it (#25804), its active items by when they are due: the To-dos board's due
+ *  buckets in the same shape, worked out by the module in the owner's time zone. */
+export async function listPersonalTodosPage(
+  signal?: AbortSignal,
+  manager?: string,
+): Promise<{ items: PersonalTodo[]; due?: TodoBoardDue }> {
+  const res = await api<{ items?: PersonalTodo[]; due?: TodoBoardDue }>(`${PREFIX}/items`, { headers: headersFor(manager), signal });
+  return { items: Array.isArray(res.items) ? res.items : [], ...(res.due && Array.isArray(res.due.groups) ? { due: res.due } : {}) };
 }
 
 export async function getPersonalTodo(id: string, signal?: AbortSignal, manager?: string): Promise<PersonalTodo> {

@@ -1,6 +1,7 @@
 // Pure helpers for Personal To-dos views (List / Board / Calendar) and custom section ordering,
 // validation (64-rune backend cap), and lightweight local persistence of empty custom sections (#19908 P4-15d).
 import { parseDayKey, startOfDay, type CalendarMode } from "../../lib/todo-calendar";
+import { TODO_BOARD_DUE_KEYS, type TodoBoardDue, type TodoBoardDueKey } from "../../lib/todo-board-wire";
 import { PERSONAL_TODO_SECTION_MAX, type PersonalTodo } from "./api";
 
 export type PersonalTodoViewMode = "list" | "board" | "calendar";
@@ -309,4 +310,39 @@ export function saveCalendarMode(mode: CalendarMode): void {
   } catch {
     // the level is only a preference
   }
+}
+
+/** One of the module's due buckets (#25804) as the list draws it: its items shown, in the module's order, and the
+ *  number its title shows. */
+export interface PersonalDueGroup {
+  key: TodoBoardDueKey;
+  items: PersonalTodo[];
+  count: number;
+}
+
+/**
+ * The module's due buckets joined to the items the list shows (`shown`, in its filter and search), as the To-dos page
+ * joins the board's (`consumeBoardDue`): in the module's order, an item not shown or already drawn skipped, a bucket
+ * this app does not know and one left empty dropped; its number is the module's count, or the items shown while a
+ * search narrows the list. Nothing is bucketed here. `rest` are the shown items no bucket names yet (one just added or
+ * moved, until the module's next read), drawn after the buckets as they are.
+ */
+export function buildDueGroups(
+  due: TodoBoardDue,
+  shown: readonly PersonalTodo[],
+  narrowed: boolean,
+): { groups: PersonalDueGroup[]; rest: PersonalTodo[] } {
+  const byId = new Map(shown.map((item) => [item.id, item] as const));
+  const drawn = new Set<string>();
+  const groups = due.groups.flatMap((group) => {
+    if (!TODO_BOARD_DUE_KEYS.includes(group.key)) return [];
+    const items = group.todo_ids.flatMap((id) => {
+      const item = byId.get(id);
+      if (!item || drawn.has(id)) return [];
+      drawn.add(id);
+      return [item];
+    });
+    return items.length ? [{ key: group.key, items, count: narrowed ? items.length : group.total_count }] : [];
+  });
+  return { groups, rest: shown.filter((item) => !drawn.has(item.id)) };
 }

@@ -175,6 +175,43 @@ describe("PersonalTodosPage", () => {
     expect(shown()).toContain("Book the dentist");
   });
 
+  // #25804: Active in the module's due buckets, in its order, Overdue in red; a module without `due` keeps the list.
+  it("draws Active in the module's due buckets, and keeps the list without them", async () => {
+    const items = [
+      makeItem({ id: "todo_late", title: "Dentist appointment", notes: "", section: "Health" }),
+      makeItem({ id: "todo_today", title: "Buy groceries", notes: "" }),
+      makeItem({ id: "todo_later", title: "Renew the passport", notes: "" }),
+      makeItem({ id: "todo_new", title: "Just added", notes: "" }),
+    ];
+    const due = {
+      groups: [
+        { key: "overdue", total_count: 1, visible_count: 1, todo_ids: ["todo_late"] },
+        { key: "due_today", total_count: 1, visible_count: 1, todo_ids: ["todo_today"] },
+        { key: "later", total_count: 1, visible_count: 1, todo_ids: ["todo_later"] },
+      ],
+      next_boundary: "2999-01-01T00:00:00Z",
+    };
+    let withDue = true;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(withDue ? { items, due } : { items }));
+    await act(async () => root.render(<PersonalTodosPage path={[]} />));
+    await settle();
+    const keys = () => [...host.querySelectorAll('[data-testid="personal-todos-due-section"]')].map((el) => el.getAttribute("data-due"));
+    expect(keys()).toEqual(["overdue", "due_today", "later"]);
+    const overdue = host.querySelector('[data-due="overdue"]')!;
+    expect(overdue.textContent).toContain(t("personal-todos.due_group_overdue"));
+    expect(overdue.textContent).toContain("Dentist appointment");
+    expect(overdue.querySelector("h2")?.className).toContain("text-red");
+    expect(host.querySelector('[data-due="later"]')?.textContent).toContain("Renew the passport");
+    // An item no bucket names yet (just added) stays visible after the buckets until the module reads it.
+    expect(host.querySelector('[data-testid="personal-todos-due-rest"]')?.textContent).toContain("Just added");
+    // A module without `due` keeps the list as it was (grouped by the user's sections when there are any).
+    withDue = false;
+    await act(async () => root.render(<PersonalTodosPage key="without-due" path={[]} />));
+    await settle();
+    expect(keys()).toEqual([]);
+    expect(host.querySelector('[data-testid="personal-todos-list-section"][data-section="Health"]')?.textContent).toContain("Dentist appointment");
+  });
+
   it("shows a Settings action when a direct visit reaches an assistant without the collection route", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("404 page not found", { status: 404 }));
     await act(async () => root.render(<PersonalTodosPage path={[]} />));

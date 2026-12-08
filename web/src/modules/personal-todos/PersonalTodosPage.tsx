@@ -12,6 +12,8 @@ import { href, navigate, onLinkClick } from "../../lib/router";
 import { Button, Dialog, IconButton, Loading, Menu, Pill, cx, toast, useMenu, useNow, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { dayKey, type CalendarMode, type DuePatch } from "../../lib/todo-calendar";
+import type { TodoBoardDue } from "../../lib/todo-board-wire";
+import { useDueBoundary } from "../../features/todos/due-groups";
 import type { CalendarSlot } from "../../views/TodoCalendar";
 import { SearchField } from "../../ui/SearchField";
 import { Empty, Field, Segmented, fieldClass, inputClass, textareaClass } from "../../views/assistant/parts";
@@ -31,7 +33,7 @@ import {
   isItemReminding,
   isItemSomeday,
   linkedTaskPhaseTone,
-  listPersonalTodos,
+  listPersonalTodosPage,
   markPersonalTodoSomeday,
   parseRemindersImportInput,
   restorePersonalTodo,
@@ -47,6 +49,7 @@ import { PersonalTodoBoardView } from "./PersonalTodoBoardView";
 import { PersonalTodoDrawer } from "./PersonalTodoDrawer";
 import { PersonalTodoHandOffToasts } from "./PersonalTodoHandOff";
 import {
+  buildDueGroups,
   buildListSectionGroups,
   buildSectionColumns,
   dedupeSections,
@@ -106,6 +109,8 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
   // The search (D2, #24893): kept on this page only, never saved, as the other search fields
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<PersonalTodo[]>([]);
+  /** Active by when it is due (#25804), from the read that gave `items`; absent from a module without it. */
+  const [due, setDue] = useState<TodoBoardDue | undefined>(undefined);
   const [savedSections, setSavedSections] = useState<string[]>(() => readSavedSections(manager));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -174,20 +179,25 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
     [manager],
   );
 
-  const load = useCallback(async () => {
+  /** Reads the list (and its due buckets) again. `quiet`: no loading state and no error shown, for the read after a
+   *  write moved an item between buckets or the module's next due boundary came. */
+  const load = useCallback(async (quiet = false) => {
     loadAbort.current?.abort();
     const controller = new AbortController();
     loadAbort.current = controller;
     const seq = ++loadSeq.current;
-    setLoading(true);
-    setError("");
-    setUnavailable(false);
+    if (!quiet) {
+      setLoading(true);
+      setError("");
+      setUnavailable(false);
+    }
     try {
-      const list = await listPersonalTodos(controller.signal, manager);
+      const page = await listPersonalTodosPage(controller.signal, manager);
       if (seq !== loadSeq.current || controller.signal.aborted) return;
-      setItems(list);
+      setItems(page.items);
+      setDue(page.due);
     } catch (e) {
-      if (seq !== loadSeq.current || controller.signal.aborted) return;
+      if (seq !== loadSeq.current || controller.signal.aborted || quiet) return;
       // A direct visit can reach the collection before the roster arrives.
       if (e instanceof ApiError && e.status === 404 && !e.isJson) setUnavailable(true);
       else setError(errorText(e));
@@ -198,6 +208,7 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
 
   useEffect(() => {
     setItems([]);
+    setDue(undefined);
     setSavedSections(readSavedSections(manager));
     setError("");
     setConfirmDeleteId(null);
@@ -229,18 +240,36 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
     bumpRefresh();
   };
 
+  // A write that changes where an item is due (its due, done or Someday) reads the list again quietly, so the module
+  // buckets it (#25804); several in a row make one read.
+  const dueReadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const readDueAgain = useCallback(() => {
+    clearTimeout(dueReadTimer.current);
+    dueReadTimer.current = setTimeout(() => void load(true), 400);
+  }, [load]);
+  useEffect(() => () => clearTimeout(dueReadTimer.current), []);
+
   const upsertItem = useCallback((updated: PersonalTodo) => {
+    let moved = false;
     setItems((prev) => {
       const idx = prev.findIndex((x) => x.id === updated.id);
       if (idx < 0) {
+        moved = !updated.schedule_only;
         return updated.schedule_only ? prev : [updated, ...prev];
       }
+      const was = prev[idx];
+      moved =
+        was.due_at !== updated.due_at ||
+        was.due_date !== updated.due_date ||
+        Boolean(was.done_at) !== Boolean(updated.done_at) ||
+        was.someday_until !== updated.someday_until;
       const next = [...prev];
       next[idx] = updated;
       return next;
     });
     setFetchedSelected((cur) => (cur?.id === updated.id ? updated : cur));
-  }, []);
+    if (moved) readDueAgain();
+  }, [readDueAgain]);
 
   const currentScopeGen = scopeGen.current;
 
@@ -313,6 +342,15 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
     () => buildListSectionGroups(visibleItems, existingSections, defaultSectionLabel),
     [visibleItems, existingSections, defaultSectionLabel],
   );
+
+  // Active by when it is due (#25804), the iPhone's sections: the module's buckets as it sends them, nothing bucketed
+  // here. A list they leave nothing of stays as it was.
+  const dueGroups = useMemo(() => {
+    if (filter !== "active" || !due) return null;
+    const joined = buildDueGroups(due, visibleItems, query.trim() !== "");
+    return joined.groups.length ? joined : null;
+  }, [filter, due, visibleItems, query]);
+  useDueBoundary(dueGroups ? due?.next_boundary : undefined, readDueAgain);
 
   const openDrawerFor = useCallback((item: PersonalTodo, focusHandoff = false) => {
     setSelectedId(item.id);
@@ -1045,6 +1083,66 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
                           : t("personal-todos.empty_active_body")}
                     </Empty>
                   </div>
+                ) : dueGroups ? (
+                  <div className="flex flex-col gap-3.5" data-testid="personal-todos-list">
+                    {dueGroups.groups.map((group) => (
+                      <section key={group.key} data-testid="personal-todos-due-section" data-due={group.key} className="flex flex-col gap-1.5">
+                        <div className="flex items-center gap-1.5 px-1">
+                          <h2 className={cx("truncate text-label font-semibold", group.key === "overdue" ? "text-red" : "text-ink-2")}>
+                            {t(`personal-todos.due_group_${group.key}`)}
+                          </h2>
+                          <span className={cx("text-submeta tabular-nums", group.key === "overdue" ? "text-red" : "text-ink-3")}>
+                            {group.count}
+                          </span>
+                        </div>
+                        <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
+                          {group.items.map((item) => (
+                            <PersonalTodoRow
+                              key={item.id}
+                              item={item}
+                              overdue={group.key === "overdue"}
+                              now={now}
+                              manager={manager}
+                              selected={selectedItem?.id === item.id}
+                              confirmingDelete={confirmDeleteId === item.id}
+                              deleting={deletingId === item.id}
+                              onToggleDone={() => void handleToggleDone(item)}
+                              onOpenDetails={() => openDrawerFor(item, false)}
+                              onOpenHandOff={() => openDrawerFor(item, true)}
+                              onSomedayToggle={() => void handleSomedayToggle(item)}
+                              onRestore={() => void handleRestore(item)}
+                              onRequestDelete={() => setConfirmDeleteId(item.id)}
+                              onCancelDelete={() => setConfirmDeleteId(null)}
+                              onConfirmDelete={() => void handleDelete(item)}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    ))}
+                    {dueGroups.rest.length > 0 && (
+                      <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card" data-testid="personal-todos-due-rest">
+                        {dueGroups.rest.map((item) => (
+                          <PersonalTodoRow
+                            key={item.id}
+                            item={item}
+                            now={now}
+                            manager={manager}
+                            selected={selectedItem?.id === item.id}
+                            confirmingDelete={confirmDeleteId === item.id}
+                            deleting={deletingId === item.id}
+                            onToggleDone={() => void handleToggleDone(item)}
+                            onOpenDetails={() => openDrawerFor(item, false)}
+                            onOpenHandOff={() => openDrawerFor(item, true)}
+                            onSomedayToggle={() => void handleSomedayToggle(item)}
+                            onRestore={() => void handleRestore(item)}
+                            onRequestDelete={() => setConfirmDeleteId(item.id)}
+                            onCancelDelete={() => setConfirmDeleteId(null)}
+                            onConfirmDelete={() => void handleDelete(item)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 ) : listGroups ? (
                   <div className="flex flex-col gap-3.5" data-testid="personal-todos-list">
                     {listGroups.map((group) => (
@@ -1173,6 +1271,7 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
 function PersonalTodoRow({
   item,
   now,
+  overdue: overdueBucket,
   manager,
   selected,
   confirmingDelete,
@@ -1188,6 +1287,8 @@ function PersonalTodoRow({
 }: {
   item: PersonalTodo;
   now: number;
+  /** In the module's overdue bucket (#25804); undefined without the module's buckets, which reads its own due. */
+  overdue?: boolean;
   manager: string;
   selected: boolean;
   confirmingDelete: boolean;
@@ -1204,7 +1305,7 @@ function PersonalTodoRow({
   const menu = useMenu();
   const done = isItemDone(item);
   const someday = isItemSomeday(item, now);
-  const overdue = isItemOverdue(item, now);
+  const overdue = overdueBucket ?? isItemOverdue(item, now);
   const reminding = isItemReminding(item);
   const dueText = formatDueBadge(item);
   const progress = checklistProgress(item.checklist);
