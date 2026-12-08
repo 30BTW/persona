@@ -164,6 +164,19 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
         #endif
     }
 
+    /// The field takes a press as a hold (`ComposerFieldHoldCatcher`, iOS): unfocused, and neither the dictation bar nor
+    /// capsule mode holds the bar. A draft or attachments too: a hold adds to them, a cancel leaves them as they were.
+    private var holdCatches: Bool {
+        #if os(iOS)
+        !focused.wrappedValue && !barOn && !talkMode
+        #else
+        false
+        #endif
+    }
+
+    /// The unfocused, empty field reads "Hold to transcribe" in a well (`ComposerHoldHint`) instead of the placeholder.
+    private var showsHoldHint: Bool { holdCatches && text.isEmpty }
+
     /// Persistent WeChat-style hold-to-transcribe capsule mode is active on iOS.
     private var talkMode: Bool {
         #if os(iOS)
@@ -301,7 +314,13 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
                 // controls inside the field (e.g. `PasteButton` in `ComposerPastePlaceholder`).
                 Color.clear
                     .contentShape(.rect(cornerRadius: Theme.Shell.composerRadius))
-                    .onTapGesture { if !barOn && !talkMode { focused.wrappedValue = true } }
+                    .onTapGesture {
+                        #if os(iOS)
+                        // A hold on the field ends as the finger lifts: that lift is not a tap that raises the keyboard.
+                        guard !talkCapsule.isActive else { return }
+                        #endif
+                        if !barOn && !talkMode { focused.wrappedValue = true }
+                    }
             }
         VStack(alignment: .leading, spacing: 0) {
             top()
@@ -413,6 +432,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
             // first (#8002).
             .accessibilityLabel(placeholder)
             .accessibilityIdentifier("shell-composer-field")
+            .accessibilityHint(holdCatches ? String(localized: "Tap to type, or touch and hold to transcribe.") : "")
             .readingContent() // what is typed grows past the interface's cap, as in Messages
             .font(Theme.Font.body)
             .overlay(alignment: .leading) {
@@ -420,7 +440,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
                 // text and shrunk before truncation ("Ask Per…"). While focused and empty with unconsumed clipboard
                 // content, `ComposerPastePlaceholder` adds a trailing paste capsule inside `fieldRightInset`, staying
                 // clear of the top-trailing expand button.
-                if text.isEmpty {
+                if text.isEmpty, !showsHoldHint {
                     ComposerPastePlaceholder(
                         placeholder: placeholder,
                         focused: focused.wrappedValue && !barOn && !talkMode,
@@ -457,16 +477,20 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
             .background(alignment: .topLeading) {
                 if !enlarged { measuring }
             }
-            .overlay(alignment: .topTrailing) {
-                if offersEnlarge {
-                    enlargeButton
-                        .padding(.trailing, Theme.Space.s)
-                        .padding(.top, Theme.Space.xs)
+            // Unfocused and empty: a well with "Hold to transcribe" centered in it, across the field's whole box.
+            .overlay {
+                if showsHoldHint {
+                    ComposerHoldHint(model: talkCapsule, queued: stop != nil)
+                        .padding(.top, expanded ? Theme.Space.s : 0)
+                        .padding(.horizontal, expanded ? Theme.Space.s : 0)
+                        .transition(.opacity)
                 }
             }
+            // The whole field, its padding included, takes the press while unfocused, a draft or attachments too; the
+            // outer padding of the line is the bar's, so the catcher reaches over it to the box's edge.
             .overlay {
                 ComposerFieldHoldCatcher(
-                    enabled: !expanded && !barOn && !talkMode,
+                    enabled: holdCatches,
                     model: talkCapsule,
                     dictation: dictation,
                     text: $text,
@@ -475,6 +499,15 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
                     send: sendDictated,
                     edit: focusForEditedTranscript
                 )
+                .padding(.vertical, expanded ? 0 : -Theme.Space.xxs)
+            }
+            // Over the catcher: a long unfocused draft's expand button stays a button.
+            .overlay(alignment: .topTrailing) {
+                if offersEnlarge {
+                    enlargeButton
+                        .padding(.trailing, Theme.Space.s)
+                        .padding(.top, Theme.Space.xs)
+                }
             }
             #endif
     }

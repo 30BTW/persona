@@ -12,11 +12,17 @@ nonisolated extension Theme {
         /// Rightward offset while lifted that selects fill-and-edit instead of cancel.
         static let editOffset: CGFloat = 44
         /// Maximum finger drift while waiting for a field press to become a hold (or count as a tap).
-        static let tapSlop: CGFloat = 14
+        static let tapSlop: CGFloat = 16
+        /// How long a press on the collapsed, unfocused field waits before it turns into a hold (`ComposerFieldPress`):
+        /// shorter than the mic's `Theme.Hold.delay`, as the field's whole width is the target and a tap only focuses it.
+        static let fieldHoldDelay: Duration = .milliseconds(220)
         /// Compact waveform width inside the active capsule bar.
         static let waveWidth: CGFloat = 72
         /// Maximum visible lines in the floating real-time speech-to-text preview bubble.
         static let previewMaxLines = 3
+        /// The floating preview's anchor frame on the bar's top edge (`ComposerTalkHoldFloatingOverlay`): a zero-height
+        /// frame the stack's bottom rests on, so the bubble and release targets rise above the bar.
+        static let overlayAnchorHeight: CGFloat = 0
         /// Scale emphasis on the hovered cancel or edit pill above the bar.
         static let targetScale: CGFloat = 1.08
         /// Active capsule border strength in the current zone's ink.
@@ -71,6 +77,97 @@ nonisolated enum ComposerTalkHold {
     }
 }
 
+/// One touch on the unfocused field (`ComposerFieldHoldCatcher`), as pure rules: pressed on touch-down, a hold once
+/// `Theme.TalkCapsule.fieldHoldDelay` passes inside the tap slop, a tap when it lifts sooner inside the slop, and
+/// nothing once it drifted out of the slop first (or the hold was refused). Translations are from the touch-down point.
+nonisolated struct ComposerFieldPress: Equatable, Sendable {
+    enum Stage: Equatable, Sendable {
+        case idle
+        /// Down and still inside the slop: shown pressed, waiting for the hold delay.
+        case pressed
+        /// Past the delay: the capsule is listening and follows the finger.
+        case holding
+        /// Drifted out of the slop before the delay, or the hold was refused: lifting does nothing.
+        case spent
+    }
+
+    /// What lifting (or losing) the finger does.
+    enum Outcome: Equatable, Sendable {
+        case none
+        /// Focus the field: a short press that stayed put.
+        case tap
+        /// End the hold where the finger is, relative to where the hold began.
+        case release(CGSize)
+        /// The system took the touch mid-hold: keep what was heard, send nothing.
+        case abandon
+    }
+
+    static let idle = ComposerFieldPress(stage: .idle, translation: .zero, origin: .zero)
+
+    private(set) var stage: Stage
+    private(set) var translation: CGSize
+    /// Where the finger was when the hold began: the release zones count from there.
+    private(set) var origin: CGSize
+
+    /// Drawn pressed (the field's well darkens) from touch-down until the touch lifts, drifts or the hold ends.
+    var isPressed: Bool { stage == .pressed || stage == .holding }
+    /// A touch is down: the catcher keeps taking it even if the field's state changes under the finger.
+    var isTracking: Bool { stage != .idle }
+
+    mutating func down() {
+        self = Self.idle
+        stage = .pressed
+    }
+
+    /// The finger moved; returns the hold's translation while holding, for the capsule's release zones.
+    mutating func move(_ to: CGSize) -> CGSize? {
+        translation = to
+        switch stage {
+        case .pressed:
+            if !ComposerTalkHold.withinTapSlop(to) { stage = .spent }
+            return nil
+        case .holding:
+            return holdTranslation
+        case .idle, .spent:
+            return nil
+        }
+    }
+
+    /// The hold delay passed: true when the press should start a hold now.
+    mutating func holdDue() -> Bool {
+        guard stage == .pressed, ComposerTalkHold.withinTapSlop(translation) else { return false }
+        origin = translation
+        return true
+    }
+
+    /// Whether the capsule took the hold (it refuses during a phone call, or while another take runs).
+    mutating func began(_ ok: Bool) {
+        guard stage == .pressed else { return }
+        stage = ok ? .holding : .spent
+    }
+
+    mutating func up(_ at: CGSize) -> Outcome {
+        translation = at
+        let outcome: Outcome = switch stage {
+        case .pressed: ComposerTalkHold.withinTapSlop(at) ? .tap : .none
+        case .holding: .release(holdTranslation)
+        case .idle, .spent: .none
+        }
+        self = Self.idle
+        return outcome
+    }
+
+    mutating func cancel() -> Outcome {
+        let outcome: Outcome = stage == .holding ? .abandon : .none
+        self = Self.idle
+        return outcome
+    }
+
+    private var holdTranslation: CGSize {
+        CGSize(width: translation.width - origin.width, height: translation.height - origin.height)
+    }
+}
+
 /// State machine for the WeChat-style "Hold to Transcribe" composer capsule (`ShellComposerBar`).
 /// Supports both persistent capsule mode (`modeOn`, toggled from the leading mode button) and transient one-gesture
 /// holds started by long-pressing the collapsed composer input field directly.
@@ -90,6 +187,8 @@ final class ComposerTalkCapsuleModel {
     private(set) var heard = ""
     /// Final transcription has waited past `Theme.DictationBar.spinnerAfter`: show a progress spinner.
     private(set) var slow = false
+    /// A finger is down on the unfocused field (`ComposerFieldHoldCatcher`): its well draws pressed (`ComposerHoldWell`).
+    private(set) var fieldPressed = false
 
     @ObservationIgnored private(set) var draft = ""
     @ObservationIgnored private var wordsCommitted = false
@@ -117,6 +216,11 @@ final class ComposerTalkCapsuleModel {
     func warm() {
         if haptic == nil { haptic = UIImpactFeedbackGenerator(style: .light) }
         haptic?.prepare()
+    }
+
+    /// The field's pressed look follows the finger; written only when it changes, so a move redraws nothing.
+    func setFieldPressed(_ pressed: Bool) {
+        if fieldPressed != pressed { fieldPressed = pressed }
     }
 
     private func feel() {
@@ -303,6 +407,7 @@ final class ComposerTalkCapsuleModel {
         translation = .zero
         activeZone = .send
         slow = false
+        fieldPressed = false
     }
 
     private func close(reduceMotion: Bool) {
@@ -446,9 +551,12 @@ struct ComposerTalkCapsuleButton: View {
     }
 }
 
-/// Transparent gesture catcher over the collapsed, unfocused text field (`!expanded && !barOn && !talkMode`):
-/// a tap focuses the field and raises the keyboard as usual, while holding past `Theme.Hold.delay` seamlessly morphs
-/// the bar into the WeChat-style hold-to-transcribe capsule for that touch (including when queued while the agent works).
+/// The touch layer over the unfocused field (`!focused && !barOn && !talkMode`, a draft or attachments too): a tap
+/// focuses the field and raises the keyboard; a press held `Theme.TalkCapsule.fieldHoldDelay` turns the bar into the
+/// hold-to-transcribe capsule for that touch (release sends or queues, up cancels, up-right edits). A UIKit view
+/// (`ComposerFieldTouchView`) takes the touch, not a SwiftUI drag over the text view: the vertical `TextField`'s
+/// `UITextView` and the recognizers around it took the press from a `DragGesture` now and then. While the field has
+/// the keyboard it lets every touch through, so selection, the caret and the paste menu are the text view's alone.
 struct ComposerFieldHoldCatcher: View {
     var enabled: Bool
     let model: ComposerTalkCapsuleModel
@@ -460,24 +568,10 @@ struct ComposerFieldHoldCatcher: View {
     var edit: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @GestureState private var touching = false
-    @State private var pending: Task<Void, Never>?
-    @State private var inTouch = false
-    @State private var held = false
-    @State private var holding = false
-    @State private var latest: CGSize = .zero
-    @State private var origin: CGSize = .zero
 
     var body: some View {
-        Color.clear
-            .contentShape(.rect)
-            .allowsHitTesting(enabled || holding || model.isTransientHolding)
+        ComposerFieldTouchLayer(enabled: enabled, events: events)
             .accessibilityHidden(true)
-            .gesture(press)
-            .onChange(of: touching) { _, down in
-                if !down { abandonTouch() }
-            }
-            .onDisappear { abandonTouch() }
             #if DEBUG
             .task {
                 guard let zone = UserDefaults.standard.string(forKey: "showTalkCapsuleHold"), !zone.isEmpty else { return }
@@ -487,61 +581,183 @@ struct ComposerFieldHoldCatcher: View {
             #endif
     }
 
-    private var press: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .global)
-            .updating($touching) { _, down, _ in down = true }
-            .onChanged { value in
-                latest = value.translation
-                if !inTouch {
-                    inTouch = true
-                    held = false
-                    if enabled, model.phase == .idle { startHoldTimer() }
-                }
-                if !holding, !ComposerTalkHold.withinTapSlop(value.translation) {
-                    pending?.cancel()
-                    pending = nil
-                }
-                guard holding else { return }
-                model.move(CGSize(width: value.translation.width - origin.width,
-                                  height: value.translation.height - origin.height))
-            }
-            .onEnded { value in
-                inTouch = false
-                pending?.cancel()
-                pending = nil
-                if holding {
-                    holding = false
-                    model.move(CGSize(width: value.translation.width - origin.width,
-                                      height: value.translation.height - origin.height))
-                    model.release(dictation, text: $text, reduceMotion: reduceMotion, send: send, edit: edit)
-                } else if !held, ComposerTalkHold.withinTapSlop(value.translation) {
-                    tap()
-                }
-            }
+    /// What the touch view reports, bound to this composer's capsule and draft.
+    private var events: ComposerFieldTouchView.Events {
+        let model = model, dictation = dictation, text = $text, hints = hints, reduceMotion = reduceMotion
+        let send = send, edit = edit, tap = tap
+        return ComposerFieldTouchView.Events(
+            pressed: { model.setFieldPressed($0) },
+            begin: { model.begin(dictation, text: text, hints: hints(), transient: true, reduceMotion: reduceMotion) },
+            move: { model.move($0) },
+            release: { translation in
+                model.move(translation)
+                model.release(dictation, text: text, reduceMotion: reduceMotion, send: send, edit: edit)
+            },
+            abandon: { model.abandon(dictation, text: text, reduceMotion: reduceMotion) },
+            tap: tap
+        )
+    }
+}
+
+/// `ComposerFieldTouchView` in SwiftUI: on only while the field is unfocused, or while its touch is still down.
+private struct ComposerFieldTouchLayer: UIViewRepresentable {
+    var enabled: Bool
+    var events: ComposerFieldTouchView.Events
+
+    func makeUIView(context: Context) -> ComposerFieldTouchView {
+        ComposerFieldTouchView(frame: .zero)
     }
 
-    private func startHoldTimer() {
-        pending?.cancel()
-        pending = Task {
-            try? await Task.sleep(for: Theme.Hold.delay)
-            guard !Task.isCancelled, inTouch, ComposerTalkHold.withinTapSlop(latest) else { return }
-            pending = nil
-            held = true
-            origin = latest
-            if model.begin(dictation, text: $text, hints: hints(), transient: true, reduceMotion: reduceMotion) {
-                holding = true
-            }
+    func updateUIView(_ view: ComposerFieldTouchView, context: Context) {
+        view.events = events
+        view.enabled = enabled
+    }
+
+    static func dismantleUIView(_ view: ComposerFieldTouchView, coordinator: ()) {
+        view.cancelTouch()
+    }
+}
+
+/// A clear view that takes one touch at a time (`ComposerFieldPress`) and reports a tap, the pressed look, and a hold
+/// that begins, moves, ends or is lost. Touches it takes go nowhere else, so nothing under it (the text view, the
+/// card's focus tap) answers the same press.
+final class ComposerFieldTouchView: UIView {
+    struct Events {
+        var pressed: (Bool) -> Void = { _ in }
+        /// Start the take; false when the capsule refused it.
+        var begin: () -> Bool = { false }
+        var move: (CGSize) -> Void = { _ in }
+        var release: (CGSize) -> Void = { _ in }
+        var abandon: () -> Void = {}
+        var tap: () -> Void = {}
+    }
+
+    var events = Events()
+    /// The field is unfocused and nothing else holds the bar: new touches are taken. Turned off mid-touch (the hold's
+    /// own state changes under it), the touch already down still runs to its end.
+    var enabled = false {
+        didSet { syncInteraction() }
+    }
+
+    private var press = ComposerFieldPress.idle
+    private weak var touch: UITouch?
+    private var start: CGPoint = .zero
+    private var timer: Task<Void, Never>?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        isMultipleTouchEnabled = false
+        isAccessibilityElement = false
+        syncInteraction()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard touch == nil, let first = touches.first else { return }
+        touch = first
+        start = first.location(in: nil)
+        press.down()
+        events.pressed(true)
+        syncInteraction()
+        let delay = Theme.TalkCapsule.fieldHoldDelay
+        timer?.cancel()
+        timer = Task { @MainActor [weak self] in
+            guard (try? await Task.sleep(for: delay)) != nil else { return }
+            self?.holdDue()
         }
     }
 
-    private func abandonTouch() {
-        pending?.cancel()
-        pending = nil
-        inTouch = false
-        if holding {
-            holding = false
-            model.abandon(dictation, text: $text, reduceMotion: reduceMotion)
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch, touches.contains(touch) else { return }
+        let wasPressed = press.isPressed
+        if let hold = press.move(translation(of: touch)) { events.move(hold) }
+        if wasPressed, !press.isPressed {
+            timer?.cancel()
+            events.pressed(false)
         }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch, touches.contains(touch) else { return }
+        finish(press.up(translation(of: touch)))
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch, touches.contains(touch) else { return }
+        finish(press.cancel())
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { cancelTouch() }
+    }
+
+    /// The view is going away under a touch: a hold keeps what it heard, nothing is sent.
+    func cancelTouch() {
+        guard touch != nil else { return }
+        finish(press.cancel())
+    }
+
+    private func holdDue() {
+        guard touch != nil, press.holdDue() else { return }
+        press.began(events.begin())
+        if !press.isPressed { events.pressed(false) }
+    }
+
+    private func finish(_ outcome: ComposerFieldPress.Outcome) {
+        timer?.cancel()
+        timer = nil
+        touch = nil
+        events.pressed(false)
+        syncInteraction()
+        switch outcome {
+        case .none: break
+        case .tap: events.tap()
+        case .release(let translation): events.release(translation)
+        case .abandon: events.abandon()
+        }
+    }
+
+    private func translation(of touch: UITouch) -> CGSize {
+        let at = touch.location(in: nil)
+        return CGSize(width: at.x - start.x, height: at.y - start.y)
+    }
+
+    private func syncInteraction() {
+        isUserInteractionEnabled = enabled || press.isTracking
+    }
+}
+
+/// The unfocused, empty field's look (`ShellComposerBar`): a soft well with the hint centered in it, WeChat's
+/// 「按住 说话」 strip. It darkens under the finger (`ComposerTalkCapsuleModel.fieldPressed`) the moment it is touched.
+/// Drawn only: the field and its catcher take the touches, VoiceOver reads the field's own label and hint.
+struct ComposerHoldHint: View {
+    let model: ComposerTalkCapsuleModel
+    /// The agent works: a hold adds a note to the queue.
+    var queued: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Text(queued ? String(localized: "Hold to add note") : String(localized: "Hold to transcribe"))
+            .font(Theme.Font.body)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .padding(.horizontal, Theme.Space.m)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                Capsule()
+                    .fill(model.fieldPressed ? Theme.Fill.pressed : Theme.Fill.well)
+                    .scaledFrame(minHeight: Theme.Size.wellL)
+                    .padding(.vertical, Theme.Space.xs)
+                    .animation(reduceMotion ? nil : Theme.Motion.state, value: model.fieldPressed)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -659,7 +875,11 @@ struct ComposerTalkHoldFloatingOverlay: View {
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
-                    .alignmentGuide(.top) { d in d[.bottom] + Theme.Space.m }
+                    // A zero-height frame on the bar's top edge with the stack's bottom on it, so the stack rises above
+                    // the bar. An alignment guide on the stack (`d[.bottom]`) was not honored here: the bubble and the
+                    // targets were drawn over the bar, hiding its wave and status.
+                    .frame(height: Theme.TalkCapsule.overlayAnchorHeight, alignment: .bottom)
+                    .offset(y: -Theme.Space.m)
                     .transition(.opacity)
                 }
             }

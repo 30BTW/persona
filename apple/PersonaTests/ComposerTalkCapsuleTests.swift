@@ -32,11 +32,107 @@ struct ComposerTalkHoldTests {
         #expect(!ComposerTalkHold.withinTapSlop(CGSize(width: 0, height: -24)))
     }
 
+    @Test func fieldHoldDelayIsSnappierThanTheMicHold() {
+        #expect(Theme.TalkCapsule.fieldHoldDelay == .milliseconds(220))
+        #expect(Theme.TalkCapsule.fieldHoldDelay < Theme.Hold.delay)
+        #expect(ComposerTalkHold.withinTapSlop(CGSize(width: Theme.TalkCapsule.tapSlop, height: 0)))
+        #expect(!ComposerTalkHold.withinTapSlop(CGSize(width: Theme.TalkCapsule.tapSlop + 1, height: 0)))
+    }
+
     @Test func joinedAppendsTranscribedWordsCleanly() {
         #expect(ComposerTalkHold.joined("", "帮我总结会议") == "帮我总结会议")
         #expect(ComposerTalkHold.joined("补充：", "先跑单测") == "补充： 先跑单测")
         #expect(ComposerTalkHold.joined("补充： ", "先跑单测") == "补充： 先跑单测")
         #expect(ComposerTalkHold.joined("已有草稿", "") == "已有草稿")
+    }
+}
+
+/// One touch on the unfocused field (`ComposerFieldPress`): pressed at once, tap, hold, drift and system cancel.
+struct ComposerFieldPressTests {
+    @Test func touchDownIsPressedAtOnceAndAQuickStillLiftIsATap() {
+        var press = ComposerFieldPress.idle
+        #expect(!press.isPressed && !press.isTracking)
+        press.down()
+        #expect(press.isPressed && press.isTracking)
+        let r1 = press.move(CGSize(width: 5, height: -4))
+        #expect(r1 == nil)
+        #expect(press.isPressed)
+        let r2 = press.up(CGSize(width: 6, height: -4))
+        #expect(r2 == .tap)
+        #expect(press == .idle)
+    }
+
+    @Test func driftingOutOfTheSlopBeforeTheDelayIsNeitherTapNorHold() {
+        var press = ComposerFieldPress.idle
+        press.down()
+        _ = press.move(CGSize(width: 0, height: -24))
+        #expect(!press.isPressed)
+        #expect(press.isTracking)
+        let r3 = press.holdDue()
+        #expect(!r3)
+        // Back inside the slop: still spent, lifting does not focus the field.
+        _ = press.move(.zero)
+        let r4 = press.up(.zero)
+        #expect(r4 == .none)
+    }
+
+    @Test func holdBeginsAfterTheDelayAndReleaseCountsFromWhereItBegan() {
+        var press = ComposerFieldPress.idle
+        press.down()
+        _ = press.move(CGSize(width: 4, height: 3))
+        let r5 = press.holdDue()
+        #expect(r5)
+        press.began(true)
+        #expect(press.stage == .holding)
+        #expect(press.isPressed)
+        // Translations during the hold are from the hold's start, not the touch-down.
+        let r6 = press.move(CGSize(width: 4 + 90, height: 3 - 120))
+        #expect(r6 == CGSize(width: 90, height: -120))
+        let outcome = press.up(CGSize(width: 4 + 90, height: 3 - 120))
+        #expect(outcome == .release(CGSize(width: 90, height: -120)))
+        if case .release(let t) = outcome { #expect(ComposerTalkHold.zone(for: t) == .edit) }
+        #expect(press == .idle)
+    }
+
+    @Test func refusedHoldLiftsToNothing() {
+        var press = ComposerFieldPress.idle
+        press.down()
+        let r7 = press.holdDue()
+        #expect(r7)
+        press.began(false)
+        #expect(press.stage == .spent)
+        #expect(!press.isPressed)
+        let r8 = press.up(.zero)
+        #expect(r8 == .none)
+    }
+
+    @Test func systemCancelAbandonsOnlyAHold() {
+        var pressed = ComposerFieldPress.idle
+        pressed.down()
+        let r9 = pressed.cancel()
+        #expect(r9 == .none)
+
+        var holding = ComposerFieldPress.idle
+        holding.down()
+        let r10 = holding.holdDue()
+        #expect(r10)
+        holding.began(true)
+        let r11 = holding.cancel()
+        #expect(r11 == .abandon)
+        #expect(holding == .idle)
+    }
+
+    @Test func holdDueOnlyFromAPressInsideTheSlop() {
+        var idle = ComposerFieldPress.idle
+        let r12 = idle.holdDue()
+        #expect(!r12)
+        var holding = ComposerFieldPress.idle
+        holding.down()
+        let r13 = holding.holdDue()
+        #expect(r13)
+        holding.began(true)
+        let again = holding.holdDue() // the timer firing again starts nothing new
+        #expect(!again)
     }
 }
 
@@ -245,6 +341,74 @@ struct ComposerTalkCapsuleModelTests {
         capsule.listeningEnded(dictation, text: text, reduceMotion: true)
         #expect(draft == "前文 超时前的语音")
         #expect(!capsule.modeOn)
+        #expect(!capsule.isActive)
+        #expect(dictation.stops == [true])
+    }
+
+    @Test func fieldPressedFollowsTheFingerAndResetClearsIt() {
+        let dictation = StandInDictation()
+        let capsule = ComposerTalkCapsuleModel()
+        var draft = ""
+        let text = Binding(get: { draft }, set: { draft = $0 })
+
+        #expect(!capsule.fieldPressed)
+        capsule.setFieldPressed(true)
+        #expect(capsule.fieldPressed)
+        capsule.setFieldPressed(false)
+        #expect(!capsule.fieldPressed)
+        capsule.setFieldPressed(true)
+        capsule.reset(dictation, text: text)
+        #expect(!capsule.fieldPressed)
+    }
+
+    @Test func unfocusedDraftTransientHoldAppendsAndSends() async {
+        let dictation = StandInDictation(streamed: "再补一句", settled: "再补一句")
+        let capsule = ComposerTalkCapsuleModel()
+        var draft = "已有草稿"
+        var sent: [String] = []
+        let text = Binding(get: { draft }, set: { draft = $0 })
+
+        #expect(capsule.begin(dictation, text: text, transient: true, reduceMotion: true))
+        #expect(dictation.lastHints == ["已有草稿"])
+        capsule.release(dictation, text: text, reduceMotion: true, send: {
+            sent.append(draft)
+            draft = ""
+            return true
+        }, edit: {})
+
+        await Self.waitUntil { !capsule.isActive }
+        #expect(sent == ["已有草稿 再补一句"])
+        #expect(!capsule.modeOn)
+    }
+
+    @Test func unfocusedDraftTransientHoldCancelKeepsDraftAndAttachmentsUntouched() {
+        let dictation = StandInDictation(streamed: "不要了", settled: "不要了")
+        let capsule = ComposerTalkCapsuleModel()
+        var draft = "原稿不动"
+        var sends = 0
+        let text = Binding(get: { draft }, set: { draft = $0 })
+
+        #expect(capsule.begin(dictation, text: text, transient: true, reduceMotion: true))
+        capsule.move(CGSize(width: -10, height: -(Theme.TalkCapsule.liftDistance + 8)))
+        capsule.release(dictation, text: text, reduceMotion: true, send: {
+            sends += 1
+            return true
+        }, edit: {})
+
+        #expect(draft == "原稿不动")
+        #expect(sends == 0)
+        #expect(!capsule.isActive)
+    }
+
+    @Test func transientHoldAbandonedBySystemKeepsHeardWordsAfterDraft() {
+        let dictation = StandInDictation(streamed: "被来电打断", settled: "被来电打断")
+        let capsule = ComposerTalkCapsuleModel()
+        var draft = "草稿"
+        let text = Binding(get: { draft }, set: { draft = $0 })
+
+        #expect(capsule.begin(dictation, text: text, transient: true, reduceMotion: true))
+        capsule.abandon(dictation, text: text, reduceMotion: true)
+        #expect(draft == "草稿 被来电打断")
         #expect(!capsule.isActive)
         #expect(dictation.stops == [true])
     }
