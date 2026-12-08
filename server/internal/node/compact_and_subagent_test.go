@@ -2,9 +2,11 @@ package node
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -451,6 +453,7 @@ func TestAgyDesktopA2ACallerVerification(t *testing.T) {
 }
 
 func TestReadAgyDesktopHubPIDsValidation(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
 	home := t.TempDir()
 	daemonDir := filepath.Join(home, ".gemini", "antigravity", "daemon")
 	if err := os.MkdirAll(daemonDir, 0o700); err != nil {
@@ -479,4 +482,60 @@ func TestReadAgyDesktopHubPIDsValidation(t *testing.T) {
 	if len(pids) != 1 || pids[0] != 7777 {
 		t.Fatalf("readAgyDesktopHubPIDs = %v, want [7777]", pids)
 	}
+}
+
+func TestReadAgyDesktopHubPIDsIDEAndEnvDir(t *testing.T) {
+	writeHub := func(t *testing.T, root string, port, pid int) {
+		t.Helper()
+		daemonDir := filepath.Join(root, "daemon")
+		if err := os.MkdirAll(daemonDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(daemonDir, fmt.Sprintf("hub_%d.json", port))
+		raw := fmt.Sprintf(`{"pid":%d,"httpPort":%d,"csrfToken":"tok"}`, pid, port)
+		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("discovers antigravity-ide descriptor when default antigravity dir is absent", func(t *testing.T) {
+		t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
+		home := t.TempDir()
+		writeHub(t, filepath.Join(home, ".gemini", "antigravity-ide"), 52001, 4100)
+
+		pids := readAgyDesktopHubPIDs(home)
+		if !slices.Equal(pids, []int{4100}) {
+			t.Fatalf("readAgyDesktopHubPIDs(ide only) = %v, want [4100]", pids)
+		}
+	})
+
+	t.Run("merges both antigravity and antigravity-ide descriptors", func(t *testing.T) {
+		t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
+		home := t.TempDir()
+		writeHub(t, filepath.Join(home, ".gemini", "antigravity"), 52001, 4100)
+		writeHub(t, filepath.Join(home, ".gemini", "antigravity-ide"), 52002, 4200)
+
+		pids := readAgyDesktopHubPIDs(home)
+		if !slices.Equal(pids, []int{4100, 4200}) {
+			t.Fatalf("readAgyDesktopHubPIDs(both) = %v, want [4100 4200]", pids)
+		}
+	})
+
+	t.Run("scopes strictly to ANTIGRAVITY_APP_DATA_DIR when set", func(t *testing.T) {
+		home := t.TempDir()
+		customDir := filepath.Join(t.TempDir(), "custom-agy-desktop")
+		writeHub(t, filepath.Join(home, ".gemini", "antigravity"), 52001, 4100)
+		writeHub(t, customDir, 52003, 4300)
+		t.Setenv("ANTIGRAVITY_APP_DATA_DIR", customDir)
+
+		pids := readAgyDesktopHubPIDs(home)
+		if !slices.Equal(pids, []int{4300}) {
+			t.Fatalf("readAgyDesktopHubPIDs(env) = %v, want [4300]", pids)
+		}
+		// agyDesktopHostPIDs also honors ANTIGRAVITY_APP_DATA_DIR when n.home is empty.
+		n := &Node{}
+		if got := n.agyDesktopHostPIDs(); !slices.Equal(got, []int{4300}) {
+			t.Fatalf("agyDesktopHostPIDs(empty home, env set) = %v, want [4300]", got)
+		}
+	})
 }
