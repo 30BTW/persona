@@ -243,7 +243,7 @@ func TestParkedPREventsResumeBoundAgent(t *testing.T) {
 				_, event := pendingPREventSignal(s, task.ID, task.PRURL, kind)
 				_, conflict := pendingPRConflict(s, task.ID)
 				fallback := event || conflict || pendingReviewSignal(s, task.ID)
-				if reachable && (starts != 1 || fallback) || !reachable && (starts != 0 || !fallback) {
+				if toAgent := reachable && kind != "pr_merged" && kind != "pr_closed"; toAgent && (starts != 1 || fallback) || !toAgent && (starts != 0 || !fallback) { // a merge or close wakes the supervisor (the owner, 2026-12-08)
 					t.Fatalf("starts=%d supervisor fallback=%v", starts, fallback)
 				}
 			})

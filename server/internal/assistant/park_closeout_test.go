@@ -520,9 +520,9 @@ func TestAutomaticCloseoutPassivePRUsesExistingWake(t *testing.T) {
 			if err := s.applyPRStatus(ctx, current, fact); err != nil {
 				t.Fatal(err)
 			}
-			current = todoNow(s, task.ID)
-			if current.Supervision.State != reviewPending || !pendingReviewSignal(s, task.ID) || current.DoneAt != nil {
-				t.Fatalf("existing PR observer lost the automatic source wait or accepted it: %+v", current.Supervision)
+			current, toAgent := todoNow(s, task.ID), state == "changes_requested" // a change request goes to the Agent (#25098); a merge or close wakes the supervisor (the owner, 2026-12-08)
+			if want := map[bool]string{false: reviewPending, true: reviewParked}[toAgent]; current.Supervision.State != want || pendingReviewSignal(s, task.ID) == toAgent || current.DoneAt != nil || (len(hub.sentToAgents()) == 1) != toAgent {
+				t.Fatalf("existing PR observer lost the automatic source wait or accepted it: %+v; to Agents: %q", current.Supervision, hub.sentToAgents())
 			}
 		})
 	}

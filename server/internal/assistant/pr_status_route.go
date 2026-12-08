@@ -96,21 +96,12 @@ func prEventDedupeKey(ev prRoutedEvent) string {
 
 // extractPREvents returns actionable PR events observed on an open to-do for the current status pass.
 func extractPREvents(t Todo, cur todoStage, held *TaskReview, status TodoPRStatus) []prRoutedEvent {
-	if !taskOpen(t) {
+	// A parked PR's merge or close wakes the supervisor to accept, not the Agent that already reported (the owner,
+	// 2026-12-08); pr_merged / pr_closed envelopes #25098 queued still deliver.
+	if !taskOpen(t) || status.State != "open" || status.HeadOID == "" {
 		return nil
 	}
 	parked := parkedPREvent(held, status)
-	if parked && (status.State == "merged" || status.State == "closed") {
-		kind := prEventKindClosed
-		if status.State == "merged" {
-			kind = prEventKindMerged
-		}
-		return []prRoutedEvent{{TodoID: t.ID, PRURL: status.URL, HeadSHA: status.HeadOID,
-			Kind: kind, EventID: status.State, CheckedAt: status.CheckedAt, ParkAt: held.At}}
-	}
-	if status.State != "open" || status.HeadOID == "" {
-		return nil
-	}
 	var events []prRoutedEvent
 	followed := status.URL == cur.PR || slices.Contains(cur.PRs, status.URL)
 	externalBound := externalParkPRURL(held) != "" && externalParkPRURL(held) == triageNormalizePRURL(status.URL)
