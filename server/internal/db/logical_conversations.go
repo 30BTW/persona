@@ -19,7 +19,29 @@ import (
 var (
 	ErrConversationEpoch      = errors.New("conversation activation changed")
 	ErrConversationSwitchBusy = errors.New("conversation switch is unfinished")
+	// ErrConversationRowLocked is a lock conflict, not an unfinished switch: another transaction held a row this one
+	// needed (SQLSTATE 55P03, a NOWAIT lock or a bounded lock wait that ran out). It is a kind of
+	// ErrConversationSwitchBusy, so every caller that retries or reconciles on busy does so here too; only its text says
+	// what happened.
+	ErrConversationRowLocked error = conversationRowLocked{}
 )
+
+type conversationRowLocked struct{}
+
+func (conversationRowLocked) Error() string {
+	return "conversation row is locked by another transaction (a short lock conflict, not an unfinished switch)"
+}
+
+func (conversationRowLocked) Is(target error) bool { return target == ErrConversationSwitchBusy }
+
+// rowLockedOr is ErrConversationRowLocked for a lock conflict (SQLSTATE 55P03) and err otherwise.
+func rowLockedOr(err error) error {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "55P03" {
+		return ErrConversationRowLocked
+	}
+	return err
+}
 
 type ConversationSwitch struct {
 	OperationID   string          `json:"operation_id"`
@@ -420,12 +442,7 @@ func (d *DB) AdoptConversationAliases(ctx context.Context, machine, session, seg
 }
 
 func (d *DB) BeginConversationSwitch(ctx context.Context, machine, session string, op ConversationSwitch) (result error) {
-	defer func() {
-		var pe *pgconn.PgError
-		if errors.As(result, &pe) && pe.Code == "55P03" {
-			result = ErrConversationSwitchBusy
-		}
-	}()
+	defer func() { result = rowLockedOr(result) }()
 	if op.OperationID == "" || len(op.OperationID) > 128 || !json.Valid(op.Request) || len(op.Request) > 65536 {
 		return errors.New("invalid switch operation")
 	}
@@ -959,6 +976,9 @@ func (d *DB) ClaimConversationInput(ctx context.Context, machine, session string
 	}
 	var out *ConversationInput
 	err = conversationTransaction(ctx, d, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockConversationRootForDelivery(ctx, tx, machine, session); err != nil {
+			return err
+		}
 		var current int64
 		if err := tx.QueryRow(ctx, `SELECT epoch FROM logical_conversations WHERE machine_id=$1 AND session_id=$2 AND deleted_at IS NULL FOR UPDATE NOWAIT`, machine, session).Scan(&current); err != nil {
 			return err
@@ -1055,6 +1075,9 @@ func (d *DB) ResolveConversationDelivery(ctx context.Context, machine, session, 
 
 func (d *DB) ResolveClaimedConversationDelivery(ctx context.Context, machine, session string, epoch int64, input ConversationInput, operation, outcome string) error {
 	return conversationTransaction(ctx, d, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockConversationRootForDelivery(ctx, tx, machine, session); err != nil {
+			return err
+		}
 		if err := lockConversationDelivery(ctx, tx, machine, session, epoch, input); err != nil {
 			return err
 		}
@@ -1328,12 +1351,7 @@ func (d *DB) FinishConversationInteraction(ctx context.Context, id string) error
 // conversationTransaction runs fn in one transaction; fn's ctx is the transaction's, so a query through d on it is
 // counted as a re-entrant acquire (guardedpool.go).
 func conversationTransaction(ctx context.Context, d *DB, fn func(context.Context, pgx.Tx) error) error {
-	err := d.pool.txFunc(ctx, pgx.TxOptions{}, fn)
-	var pe *pgconn.PgError
-	if errors.As(err, &pe) && pe.Code == "55P03" {
-		return ErrConversationSwitchBusy
-	}
-	return err
+	return rowLockedOr(d.pool.txFunc(ctx, pgx.TxOptions{}, fn))
 }
 
 // ConversationPick is what a logical conversation's active segment is set to run on: the spec (runtime, channel, model,

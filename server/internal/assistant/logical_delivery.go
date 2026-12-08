@@ -126,7 +126,7 @@ func (s *Service) logicalDeliveryRoutes() {
 		}
 		actor, _ := json.Marshal(models.RequestActor(r))
 		if err := delivery.ResolveConversationInputManually(r.Context(), machine, session, string(actor), p); err != nil {
-			if err == db.ErrConversationEpoch || err == db.ErrConversationSwitchBusy {
+			if err == db.ErrConversationEpoch || err == db.ErrConversationSwitchBusy || err == db.ErrConversationRowLocked {
 				apierr.Write(w, 409, err)
 			} else {
 				apierr.Write(w, 400, err)
