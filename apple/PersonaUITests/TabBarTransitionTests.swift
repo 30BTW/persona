@@ -59,10 +59,10 @@ final class TabBarTransitionTests: XCTestCase {
         return nil
     }
 
-    /// The strip's order is the bar's order. The bar reads Agents · Assistant · (Messages), so the slot Agents rests
-    /// in must lie to the left of Assistant's: the slot is what decides which way a switch slides and which way a
-    /// drag goes, so this is the direction itself, not a picture of it. On a real phone the strip kept the old
-    /// Assistant-then-Agents order, so tapping Agents — the leftmost place — brought it in from the right (beta 343).
+    /// The strip's order is the bar's order. The bar reads Assistant · Agents · (Messages) · More (the owner's order,
+    /// 2026-12-08, #25980), so the slot Agents rests in must lie to the right of Assistant's: the slot is what decides
+    /// which way a switch slides and which way a drag goes, so this is the direction itself, not a picture of it. When
+    /// the two disagreed on a real phone, tapping the leftmost place brought it in from the right (beta 343).
     @MainActor func testTheStripIsOrderedAsTheBarIs() throws {
         launch(["-tab", "assistant"])
         XCTAssertTrue(element("shell-tab-bar").waitForExistence(timeout: 20), "no tab bar:\n\(app.debugDescription)")
@@ -71,9 +71,9 @@ final class TabBarTransitionTests: XCTestCase {
         element("shell-tab-agents").tap()
         guard let agents = restingPosition() else { return XCTFail("the strip never came to rest on Agents:\n\(app.shellTrace)") }
         XCTAssertEqual(app.shellShown?.selected, "agents", "the Agents place did not come up:\n\(app.shellTrace)")
-        XCTAssertLessThan(agents, assistant,
-                          "Agents is the leftmost place on the bar but sits to the right of Assistant on the strip, "
-                          + "so switching to it slides the wrong way:\n\(app.shellTrace)")
+        XCTAssertGreaterThan(agents, assistant,
+                             "Agents is to the right of Assistant on the bar but sits to its left on the strip, so "
+                             + "switching to it slides the wrong way:\n\(app.shellTrace)")
 
         element("shell-tab-assistant").tap()
         guard let back = restingPosition() else { return XCTFail("the strip never came back:\n\(app.shellTrace)") }
@@ -95,24 +95,24 @@ final class TabBarTransitionTests: XCTestCase {
         XCTAssertEqual(app.shellShown?.selected, "assistant", "an edge drag changed the place too:\n\(app.shellTrace)")
     }
 
-    /// A drag across the middle of the page changes place, the way the bar reads: on Assistant a drag to the right
-    /// goes to Agents, which lies to its left on the bar.
+    /// A drag across the middle of the page changes place, the way the bar reads: on Assistant a drag to the left
+    /// goes to Agents, which lies to its right on the bar — the habit of the old Assistant | Agents switch (#25980).
     @MainActor func testADragAcrossTheMiddleChangesPlace() throws {
         launch(["-tab", "assistant"])
         XCTAssertTrue(element("shell-tab-bar").waitForExistence(timeout: 20), "no tab bar:\n\(app.debugDescription)")
         _ = restingPosition()
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.45))
-        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.45)))
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.45))
+        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.45)))
         _ = restingPosition()
         XCTAssertEqual(app.shellShown?.drawerOpen, false, "a drag across the middle opened the drawer:\n\(app.shellTrace)")
         XCTAssertEqual(app.shellShown?.selected, "agents",
-                       "a drag to the right did not go to Agents, which the bar puts on the left:\n\(app.shellTrace)")
+                       "a drag to the left did not go to Agents, which the bar puts on the right:\n\(app.shellTrace)")
     }
 
-    /// Agents is the leftmost place: a drag to the right across its middle has nowhere to go, and does not open the
+    /// Assistant is the leftmost place: a drag to the right across its middle has nowhere to go, and does not open the
     /// drawer either (the owner's call, 2026-12-07) — the edge is the only way in, which makes the rule one sentence.
     @MainActor func testTheLeftmostPlaceDoesNothingOnARightwardDragInTheMiddle() throws {
-        launch(["-tab", "dev", "-openAgentsFresh", "YES"])
+        launch(["-tab", "assistant"])
         XCTAssertTrue(element("shell-tab-bar").waitForExistence(timeout: 20), "no tab bar:\n\(app.debugDescription)")
         _ = restingPosition()
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.45))
@@ -120,7 +120,7 @@ final class TabBarTransitionTests: XCTestCase {
         settle()
         XCTAssertEqual(app.shellShown?.drawerOpen, false,
                        "a drag across the middle of the leftmost place opened the drawer:\n\(app.shellTrace)")
-        XCTAssertEqual(app.shellShown?.selected, "agents", "the leftmost place did not stay put:\n\(app.shellTrace)")
+        XCTAssertEqual(app.shellShown?.selected, "assistant", "the leftmost place did not stay put:\n\(app.shellTrace)")
     }
 
     /// A page pushed over a place keeps the system's own back gesture: the drawer must not take the left edge there.

@@ -286752,19 +286752,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agents, Assistant and More along the bottom of the phone, with the pages you pin beside them. Your chats are in the drawer. iPad keeps its sidebar."
+            "value": "Assistant, Agents and More along the bottom of the phone, with the pages you pin beside them. Your chats are in the drawer. iPad keeps its sidebar."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agents、助手和「更多」排在手机底部，你置顶的页面也在那里。对话在抽屉里。iPad 仍是侧栏。"
+            "value": "助手、Agents 和「更多」排在手机底部，你置顶的页面也在那里。对话在抽屉里。iPad 仍是侧栏。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agents、アシスタント、その他が画面下部に並び、ピン留めしたページもそこに入ります。チャットはドロワーにあります。iPad はサイドバーのままです。"
+            "value": "アシスタント、Agents、その他が画面下部に並び、ピン留めしたページもそこに入ります。チャットはドロワーにあります。iPad はサイドバーのままです。"
           }
         }
       }

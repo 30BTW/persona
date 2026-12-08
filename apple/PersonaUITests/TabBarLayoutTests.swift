@@ -64,10 +64,11 @@ final class TabBarLayoutTests: XCTestCase {
         for id in ["shell-tab-agents", "shell-tab-assistant", "shell-tab-more"] {
             XCTAssertTrue(element(id).exists, "\(id) is not on the bar:\n\(app.debugDescription)")
         }
-        // Agents first, then Assistant, then More (the owner, 12-06).
-        let order = ["shell-tab-agents", "shell-tab-assistant", "shell-tab-more"].map { element($0).frame.minX }
-        XCTAssertEqual(order, order.sorted(), "the places are out of order: \(order)")
+        // Photographed before the order is asserted, so a run against an older build still takes the before frame.
         shot("assistant")
+        // Assistant first, then Agents, then More (the owner, 2026-12-08, #25980; Agents came first from 12-06).
+        let order = ["shell-tab-assistant", "shell-tab-agents", "shell-tab-more"].map { element($0).frame.minX }
+        XCTAssertEqual(order, order.sorted(), "the places are out of order: \(order)")
 
         element("shell-tab-agents").tap()
         settle()

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The phone's tab bar in the Tab Bar layout (#24480, `NavigationLayout.tabs`): the places flat along the foot, Agents,
-/// Assistant, Messages when it is on, then More, each its symbol only, the chosen one in the text color and the others in
+/// The phone's tab bar in the Tab Bar layout (#24480, `NavigationLayout.tabs`): the places flat along the foot, Assistant,
+/// Agents, Messages when it is on, then More, each its symbol only, the chosen one in the text color and the others in
 /// the quiet one, with no capsule and no box round the chosen one (docs/apple/ios.md "Tab Bar layout"). The chosen
 /// Assistant shows the persona's face, as the iPhone Duo's tab bar does. Counts rest at the symbol's top trailing corner
 /// (`TabBarCount`): the Agents that need the user and Persona's own; More shows a dot while a page under it waits on the
@@ -13,10 +13,12 @@ struct ShellTabBar: View {
     enum Item: Hashable, CaseIterable {
         case agents, assistant, messages, more
 
-        /// The places, in the owner's order (2026-12-06): Agents, Assistant, Messages while it is on, then More.
+        /// The places, in the owner's order (2026-12-08, #25980): Assistant, Agents, Messages while it is on, then
+        /// More — the Persona conversation on the left and Agents beside it, the habit of the old Assistant | Agents
+        /// switch. It replaced 2026-12-06's Agents first. Pinned pages go between Agents and More.
         /// One list, because the drawer shows the same places over its chats and the two must not drift (#24480).
         static func places(messages: Bool) -> [Item] {
-            messages ? [.agents, .assistant, .messages, .more] : [.agents, .assistant, .more]
+            messages ? [.assistant, .agents, .messages, .more] : [.assistant, .agents, .more]
         }
     }
 

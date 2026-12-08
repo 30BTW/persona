@@ -124,19 +124,19 @@ import SwiftUI
         return tab == .chats ? 1 : 0
     }
 
-    /// Where a page lies on the strip. The strip is ordered the way the navigation reads: the Separate layout's switch
-    /// reads Assistant | Agents, the Tab Bar layout's bar reads Agents · Assistant · Messages (the owner's order,
-    /// 2026-12-06), so the two leftmost places trade places with it. Everything that slides, drags or measures the
-    /// strip works in slots; `page`, `AppTab` and the routes stay as they are.
+    /// Where a page lies on the strip. The strip is ordered the way the navigation reads, so a slide goes the way the
+    /// bar or the switch it was asked from reads. Both layouts read Assistant, Agents, Messages now — the Separate
+    /// layout's switch Assistant | Agents and the Tab Bar layout's bar Assistant · Agents · Messages · More (the
+    /// owner's order, 2026-12-08, #25980) — so a page's slot is its number. Everything that slides, drags or measures
+    /// the strip still asks here and works in slots (More has one of its own, `moreSlot`); `page`, `AppTab` and the
+    /// routes stay as they are.
     ///
-    /// Without this the Tab Bar layout kept the switch's order, and a tap on Agents — the leftmost place on the bar —
-    /// brought it in from the right, against the bar it was tapped on (beta 343).
-    func slot(for page: Int) -> Int { tabBar ? Self.traded(page) : page }
+    /// The bar read Agents first from 2026-12-06 until then, and the two leftmost places traded slots in that layout:
+    /// keeping the switch's order there brought Agents, the leftmost place on the bar, in from the right (beta 343).
+    func slot(for page: Int) -> Int { page }
 
-    /// The page resting in a slot of the strip (`slot(for:)` the other way round; it is its own inverse).
-    func page(atSlot slot: Int) -> Int { tabBar ? Self.traded(slot) : slot }
-
-    private static func traded(_ i: Int) -> Int { i == 0 ? 1 : i == 1 ? 0 : i }
+    /// The page resting in a slot of the strip (`slot(for:)` the other way round).
+    func page(atSlot slot: Int) -> Int { slot }
 
     /// The More tab (#24480): its cards over the place in front. Choosing it again, while it is in front, takes its
     /// own stack back to the cards, as a tab bar does.

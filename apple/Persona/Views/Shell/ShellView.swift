@@ -146,8 +146,8 @@ struct ShellView: View {
     }
 
     /// More over the strip. In the Tab Bar layout it is also a place *of* the strip (`ShellState.moreSlot`, #25697):
-    /// it slides with the pager as a page does, so a drag across the middle of the Assistant page reaches it and one
-    /// the other way comes back — the bar reads Agents · Assistant · More and the strip now moves the same way.
+    /// it slides with the pager as a page does, so a drag across the middle of the place before it reaches it and one
+    /// the other way comes back — the bar reads Assistant · Agents · More and the strip moves the same way.
     ///
     /// Drawn over the strip rather than in it all the same: as a page of the stack it drew under the Agents list,
     /// which is UIKit's, and the list's rows took the cards' taps (#24480).

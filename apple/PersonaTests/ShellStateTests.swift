@@ -222,9 +222,10 @@ struct ShellStateTests {
     }
 }
 
-/// The strip is ordered the way the navigation reads (#24480, beta 343): the Separate layout's switch is Assistant |
-/// Agents and the Tab Bar layout's bar is Agents · Assistant · Messages, so a place's slot on the strip — what decides
-/// which way a tap slides and which way a drag goes — differs between them while `page` and the app's tab do not.
+/// The strip is ordered the way the navigation reads (#24480): a place's slot on the strip decides which way a tap
+/// slides and which way a drag goes. The Separate layout's switch reads Assistant | Agents and, since the owner's order
+/// of 2026-12-08 (#25980), the Tab Bar layout's bar reads Assistant · Agents · Messages · More, so both layouts give a
+/// page the slot of its number; More has a slot of its own after the last page, in the Tab Bar layout only.
 @MainActor
 struct ShellStripOrderTests {
     @Test func theStripKeepsTheSwitchsOrderWithoutTheBar() {
@@ -233,12 +234,15 @@ struct ShellStripOrderTests {
         for slot in 0..<3 { #expect(shell.page(atSlot: slot) == slot) }
     }
 
-    @Test func theBarPutsAgentsLeftOfAssistant() {
+    @Test func theBarReadsAssistantThenAgentsThenMore() {
+        #expect(ShellTabBar.Item.places(messages: false) == [.assistant, .agents, .more])
+        #expect(ShellTabBar.Item.places(messages: true) == [.assistant, .agents, .messages, .more],
+                "Messages sits where the pinned pages go, between Agents and More")
         let shell = ShellState(pageCount: 3)
         shell.tabBar = true
-        #expect(shell.slot(for: 1) == 0, "Agents is the leftmost place on the bar")
-        #expect(shell.slot(for: 0) == 1, "Assistant sits beside it")
-        #expect(shell.slot(for: 2) == 2, "Messages stays at the far end")
+        #expect(shell.slot(for: 0) == 0, "Assistant is the leftmost place on the bar")
+        #expect(shell.slot(for: 1) == 1, "Agents sits beside it")
+        #expect(shell.slot(for: 2) == 2, "Messages comes after Agents")
         // Slot and page say the same thing from either side, so a drag that settles lands on the place it stopped at.
         for page in 0..<3 { #expect(shell.page(atSlot: shell.slot(for: page)) == page) }
     }
@@ -248,27 +252,27 @@ struct ShellStripOrderTests {
         shell.tabBar = true
         shell.select(1, animated: false)
         #expect(shell.page == 1)
-        #expect(shell.pager.page == 0, "tapping Agents must slide to the leftmost slot, so it comes in from the left")
+        #expect(shell.pager.page == 1, "Agents is to the right of Assistant on the bar, so it comes in from the right")
         shell.select(0, animated: false)
-        #expect(shell.pager.page == 1)
+        #expect(shell.pager.page == 0)
         shell.select(2, animated: false)
         #expect(shell.pager.page == 2)
     }
 
-    @Test func theOrderChangesUnderThePlaceInFront() {
+    @Test func theLayoutLeavesThePlaceInFrontWhereItWas() {
         let shell = ShellState(pageCount: 3)
         shell.select(1, animated: false)
         #expect(shell.pager.page == 1, "Agents is to the right on the switch")
         shell.tabBar = true
         #expect(shell.page == 1, "the place in front does not change with the layout")
-        #expect(shell.pager.page == 0, "it is the leftmost place on the bar, and the strip rests there")
+        #expect(shell.pager.page == 1, "and both layouts put it in the same slot")
         shell.tabBar = false
         #expect(shell.pager.page == 1)
     }
 
-    /// A drag that settles reports the slot it stopped at: the shell selects the place resting there, not the page
-    /// with that number. Agents' slot is 0 on the bar, and taking that for a page would have landed on Assistant.
-    @Test func aDragThatSettlesSelectsThePlaceInThatSlot() {
+    /// The direction, as numbers: a drag to the left across the conversation settles on Agents, beside it on the bar,
+    /// and one to the right comes back — the habit of the old Assistant | Agents switch (#25980).
+    @Test func aDragToTheLeftOfTheConversationSettlesOnAgents() {
         let model = AppModel()
         let shell = ShellState(pageCount: 3)
         shell.tabBar = true
@@ -276,9 +280,13 @@ struct ShellStripOrderTests {
         defer { shell.detach(from: model) }
         shell.select(0, animated: false)
         shell.pager.dragBegan()
-        shell.pager.letGo(velocity: 600) // to the right: the slot to the left, where Agents rests
-        #expect(shell.page == 1, "a drag to the right went to the place the bar puts on the left")
+        shell.pager.letGo(velocity: -600) // to the left: the slot to the right, where Agents rests
+        #expect(shell.page == 1, "a drag to the left off the conversation went to the place the bar puts after it")
         #expect(model.selectedTab == .chats)
+        shell.pager.dragBegan()
+        shell.pager.letGo(velocity: 600) // and back
+        #expect(shell.page == 0)
+        #expect(model.selectedTab == .assistant)
     }
 
     // MARK: More as the last place of the strip (#25697)
@@ -288,7 +296,7 @@ struct ShellStripOrderTests {
         #expect(shell.moreSlot == nil, "the Separate layout has no More place")
         #expect(shell.slotCount == 2)
         shell.tabBar = true
-        #expect(shell.moreSlot == 2, "Agents · Assistant · More")
+        #expect(shell.moreSlot == 2, "Assistant · Agents · More")
         #expect(shell.slotCount == 3)
         shell.setPageCount(3)
         #expect(shell.moreSlot == 3, "Messages takes the slot before it")
@@ -298,12 +306,12 @@ struct ShellStripOrderTests {
     @Test func choosingMoreSlidesTheStripToItsSlot() async {
         let shell = ShellState(pageCount: 2)
         shell.tabBar = true
-        shell.select(0, animated: false)
-        #expect(shell.pager.page == 1, "Assistant sits beside Agents on the bar")
+        shell.select(1, animated: false)
+        #expect(shell.pager.page == 1, "Agents sits beside Assistant on the bar")
         shell.showMore()
         #expect(shell.moreShown)
         await nextMainQueueTurn()
-        #expect(shell.pager.page == 2, "More rests to the right of the Assistant page, as the bar reads")
+        #expect(shell.pager.page == 2, "More rests to the right of the Agents page, as the bar reads")
         shell.leaveMore()
         #expect(!shell.moreShown)
         // The same turn again: whether this slide settles at once depends on the strip still moving, and the first
@@ -312,35 +320,35 @@ struct ShellStripOrderTests {
         #expect(shell.pager.page == 1, "and comes off it back to the place the strip was on")
     }
 
-    /// The direction, as a number: a drag to the left from the Assistant page settles on More, and one to the right
-    /// on More comes back to the conversation. The bar reads Agents · Assistant · More and the strip goes the same way.
-    @Test func aDragToTheLeftOfTheConversationSettlesOnMore() {
+    /// The direction, as a number: a drag to the left from the Agents page settles on More, and one to the right on
+    /// More comes back to Agents. The bar reads Assistant · Agents · More and the strip goes the same way.
+    @Test func aDragToTheLeftOfAgentsSettlesOnMore() {
         let model = AppModel()
         let shell = ShellState(pageCount: 2)
         shell.tabBar = true
         shell.attach(to: model)
         defer { shell.detach(from: model) }
-        shell.select(0, animated: false)
+        shell.select(1, animated: false)
         shell.pager.dragBegan()
         shell.pager.letGo(velocity: -600) // to the left: the slot to the right, where More rests
-        #expect(shell.moreShown, "a drag to the left off the conversation goes to More")
+        #expect(shell.moreShown, "a drag to the left off Agents goes to More")
         #expect(shell.pager.page == 2)
 
         shell.pager.dragBegan()
         shell.pager.letGo(velocity: 600) // and back
         #expect(!shell.moreShown)
-        #expect(shell.page == 0, "the conversation is in front again")
+        #expect(shell.page == 1, "Agents is in front again")
         #expect(shell.pager.page == 1)
     }
 
     @Test func theLeftmostPlaceStillHasNothingToItsLeft() {
         let shell = ShellState(pageCount: 2)
         shell.tabBar = true
-        shell.select(1, animated: false)
+        shell.select(0, animated: false)
         #expect(shell.pager.page == 0)
         shell.pager.dragBegan()
         shell.pager.letGo(velocity: 600)
-        #expect(shell.page == 1, "Agents stays put")
+        #expect(shell.page == 0, "the conversation, now the leftmost place, stays put")
         #expect(!shell.moreShown)
     }
 
