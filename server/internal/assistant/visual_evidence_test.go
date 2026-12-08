@@ -25,6 +25,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -1507,5 +1508,252 @@ func TestVisualEvidenceM2bBatchCompatibilityAndLegacyIdentity(t *testing.T) {
 	}
 	if utf8.RuneCountInString(legacyAsk.Headline) == 0 {
 		t.Fatal("sanity check")
+	}
+}
+
+// todoImageReadStore counts private image reads on the supervised fixture's in-memory store.
+type todoImageReadStore struct {
+	*memRepoStore
+	reads  atomic.Int32
+	images map[string][]byte
+}
+
+func (s *todoImageReadStore) TodoImageContent(_ context.Context, todoID, imageID string) (db.TodoImage, error) {
+	s.reads.Add(1)
+	data, ok := s.images[imageID]
+	if !ok {
+		return db.TodoImage{}, db.ErrTodoImageNotFound
+	}
+	return db.TodoImage{TodoID: todoID, ID: imageID, Mime: "image/png", Data: data}, nil
+}
+
+func (s *todoImageReadStore) TodoImageContents(_ context.Context, todoID string) ([]db.TodoImage, error) {
+	s.reads.Add(1)
+	var out []db.TodoImage
+	for id, data := range s.images {
+		out = append(out, db.TodoImage{TodoID: todoID, ID: id, Mime: "image/png", Data: data})
+	}
+	return out, nil
+}
+
+// attachTodoImages puts privately stored bytes on the fixture's to-do, as CreateTodo does.
+func attachTodoImages(s *Service, todoID string, png []byte, count int) {
+	s.todos.mu.Lock()
+	defer s.todos.mu.Unlock()
+	cur := s.todos.todos[todoID]
+	if cur == nil {
+		return
+	}
+	cur.Images = nil
+	cur.imageData = map[string][]byte{}
+	for i := 0; i < count; i++ {
+		id := "todo-img-" + string(rune('a'+i))
+		cur.Images = append(cur.Images, TodoImage{ID: id, Mime: "image/png", Name: "capture-" + string(rune('a'+i)) + ".png", Size: len(png)})
+		cur.imageData[id] = png
+	}
+}
+
+func todoImageDecisionAsk() acceptAsk {
+	return acceptAsk{
+		Conclusion: true,
+		Outcome:    outcomeDecide,
+		WhyOwner:   whyIrreversible,
+		Headline:   "Choose the release path",
+		Reason:     "Choose the release path",
+		Recommend:  "Approve",
+		AskedAt:    time.Now().UTC(),
+		MachineID:  "box",
+		SessionID:  "s1",
+		Options: []DecisionOption{
+			{Label: "Approve", LeadsTo: "Ships."},
+			{Label: "Hold", LeadsTo: "Waits."},
+		},
+	}
+}
+
+func TestDecisionTodoImagesUploadAndRender(t *testing.T) {
+	needsLarkLayer(t)
+	png := visualTestPNG(t)
+	st := &todoImageReadStore{memRepoStore: newMemRepoStore(), images: map[string][]byte{}}
+	for i := 0; i < visualEvidenceMaxScreenshots+2; i++ {
+		st.images["todo-img-"+string(rune('a'+i))] = png
+	}
+	s, f, todo, posts, _ := conclusionServiceOn(t, st, true)
+	attachTodoImages(s, todo.ID, png, visualEvidenceMaxScreenshots+2)
+
+	var uploads atomic.Int32
+	f.answerApp(AppFeishu, FeishuUploadImage, func(raw json.RawMessage) (any, error) {
+		var in struct {
+			Data []byte `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &in); err != nil || string(in.Data) != string(png) {
+			t.Errorf("upload did not receive the stored to-do PNG")
+		}
+		n := uploads.Add(1)
+		return map[string]any{"image_key": "img_v3_todo_capture_" + string(rune('a'+n-1))}, nil
+	})
+
+	a := todoImageDecisionAsk()
+	s.accept.mu.Lock()
+	if s.accept.asks == nil {
+		s.accept.asks = map[string]*acceptAsk{}
+	}
+	s.accept.asks[todo.ID] = &acceptAsk{}
+	s.accept.loaded = true
+	s.accept.mu.Unlock()
+	if !s.postAsk(context.Background(), todoNow(s, todo.ID), a) {
+		t.Fatal("decision card did not post")
+	}
+	if got := uploads.Load(); got != visualEvidenceMaxScreenshots {
+		t.Fatalf("uploads = %d, want the first %d to-do images", got, visualEvidenceMaxScreenshots)
+	}
+	if got := f.appParams(AppFeishu, FeishuPost); len(got) != 1 {
+		t.Fatalf("FeishuPost calls = %d, want 1", len(got))
+	}
+	got := posts()
+	if len(got) != 1 {
+		t.Fatalf("posts = %d, want 1", len(got))
+	}
+	card := got[0]
+	for _, want := range []string{
+		"img_v3_todo_capture_a", "img_v3_todo_capture_d",
+		"capture-a.png", "capture-d.png", "Approve", "Hold",
+	} {
+		if !strings.Contains(card, want) {
+			t.Errorf("decision card missing %q:\n%s", want, card)
+		}
+	}
+	if strings.Contains(card, "todo-img-") {
+		t.Fatalf("decision card leaked a private to-do image id:\n%s", card)
+	}
+	var root struct {
+		Body struct {
+			Elements []map[string]any `json:"elements"`
+		} `json:"body"`
+	}
+	if err := json.Unmarshal([]byte(card), &root); err != nil {
+		t.Fatal(err)
+	}
+	buttonRow := -1
+	for i, el := range root.Body.Elements {
+		if el["tag"] == "column_set" {
+			buttonRow = i
+			break
+		}
+	}
+	openImageGroup := false
+	for i, el := range root.Body.Elements {
+		if el["tag"] != "collapsible_panel" || buttonRow < 0 || i <= buttonRow || el["expanded"] != true {
+			continue
+		}
+		kids, _ := el["elements"].([]any)
+		for _, raw := range kids {
+			if kid, _ := raw.(map[string]any); kid["tag"] == "img" && kid["img_key"] == "img_v3_todo_capture_a" {
+				openImageGroup = true
+			}
+		}
+	}
+	if !openImageGroup {
+		t.Fatalf("to-do screenshots are not in an open group below the action row:\n%s", card)
+	}
+	assertStyledDecisionPanelAndCardLimits(t, card, true)
+}
+
+func TestDecisionTodoImageUploadFailureStillPostsCard(t *testing.T) {
+	needsLarkLayer(t)
+	png := visualTestPNG(t)
+	s, f, todo, posts, _ := conclusionService(t, true)
+	attachTodoImages(s, todo.ID, png, 1)
+	f.answerApp(AppFeishu, FeishuUploadImage, func(json.RawMessage) (any, error) {
+		return nil, errors.New("feishu upload unavailable")
+	})
+
+	a := todoImageDecisionAsk()
+	s.accept.mu.Lock()
+	if s.accept.asks == nil {
+		s.accept.asks = map[string]*acceptAsk{}
+	}
+	s.accept.asks[todo.ID] = &acceptAsk{}
+	s.accept.loaded = true
+	s.accept.mu.Unlock()
+	if !s.postAsk(context.Background(), todoNow(s, todo.ID), a) {
+		t.Fatal("decision card did not post")
+	}
+	if got := f.appParams(AppFeishu, FeishuPost); len(got) != 1 {
+		t.Fatalf("FeishuPost calls = %d, want 1", len(got))
+	}
+	got := posts()
+	if len(got) != 1 {
+		t.Fatalf("posts = %d, want 1", len(got))
+	}
+	card := got[0]
+	for _, want := range []string{"capture-a.png", "Approve", "Hold"} {
+		if !strings.Contains(card, want) {
+			t.Errorf("degraded decision card missing %q:\n%s", want, card)
+		}
+	}
+	if strings.Contains(card, `"tag":"img"`) || strings.Contains(card, "feishu upload unavailable") || strings.Contains(card, "todo-img-a") {
+		t.Fatalf("failed upload leaked an image, error or private id:\n%s", card)
+	}
+}
+
+func TestDecisionTodoImagesPrivacyGateReadsAndUploadsNothing(t *testing.T) {
+	needsLarkLayer(t)
+	png := visualTestPNG(t)
+	st := &todoImageReadStore{memRepoStore: newMemRepoStore(), images: map[string][]byte{"todo-img-a": png}}
+	s, f, todo, posts, _ := conclusionServiceOn(t, st, true)
+	attachTodoImages(s, todo.ID, png, 1)
+	var uploads atomic.Int32
+	f.answerApp(AppFeishu, FeishuUploadImage, func(json.RawMessage) (any, error) {
+		uploads.Add(1)
+		return map[string]any{"image_key": "img_v3_must_not_upload"}, nil
+	})
+	s.justMeSent("box", "s1")
+	s.justMeStarted("box", "s1", true, false)
+
+	a := todoImageDecisionAsk()
+	s.accept.mu.Lock()
+	if s.accept.asks == nil {
+		s.accept.asks = map[string]*acceptAsk{}
+	}
+	s.accept.asks[todo.ID] = &acceptAsk{}
+	s.accept.loaded = true
+	s.accept.mu.Unlock()
+	if !s.postAsk(context.Background(), todoNow(s, todo.ID), a) {
+		t.Fatal("decision card did not post")
+	}
+	if uploads.Load() != 0 || st.reads.Load() != 0 {
+		t.Fatalf("privacy-blocked to-do images: uploads=%d reads=%d, want 0/0", uploads.Load(), st.reads.Load())
+	}
+	card := posts()[0]
+	if strings.Contains(card, "capture-a.png") || strings.Contains(card, "img_v3_must_not_upload") {
+		t.Fatalf("privacy-blocked card carried to-do image evidence:\n%s", card)
+	}
+}
+
+// TestPrepareDecisionTodoImagesKeepsWireViewClean covers the Web projection: stored attachments
+// already have their own Todo.images entry, so the decision's visual_evidence must not duplicate
+// them or turn an unuploaded manager reference into an "unavailable" screenshot.
+func TestPrepareDecisionTodoImagesKeepsWireViewClean(t *testing.T) {
+	png := visualTestPNG(t)
+	s, _, todo, _, _ := conclusionService(t, true)
+	attachTodoImages(s, todo.ID, png, 1)
+	s.todos.mu.Lock()
+	s.todos.todos[todo.ID].Images[0].Name = "/home/owner/private/capture.png"
+	s.todos.mu.Unlock()
+	a := todoImageDecisionAsk()
+	s.prepareDecisionTodoImages(todoNow(s, todo.ID), &a)
+	if got := a.VisualEvidence.Screenshots[0].Label; got != "capture.png" {
+		t.Fatalf("to-do image label = %q, want its basename only", got)
+	}
+	view := a.VisualEvidence.ToTodoView()
+	if view != nil {
+		t.Fatalf("to-do-only images must stay in Todo.images, got visual_evidence %+v", view)
+	}
+	if plain := formatVisualEvidencePlain(i18n.En, a.VisualEvidence); plain != "" {
+		t.Fatalf("to-do-only images produced a plain push summary: %q", plain)
+	}
+	if risk := askRisk(&a, nil); risk != assistantwire.OwnerAskRiskOpen {
+		t.Fatalf("to-do images must require individual inspection, risk = %q", risk)
 	}
 }

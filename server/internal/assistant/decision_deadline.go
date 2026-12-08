@@ -201,14 +201,28 @@ func (s *Service) remindOverdue(ctx context.Context, id string, asked time.Time)
 	if !ok || acceptAskEnded(a, t) || acceptAskStale(a, t) || ownerDecisionReturned(t.Supervision) {
 		return
 	}
+	s.prepareDecisionTodoImages(t, a)
+	visualUpdated := s.prepareVisualEvidence(ctx, t, a)
 	mid, err := s.chat().Post(ctx, larkhost.Target{}, "", s.acceptCard(ctx, t, *a, true), askSummary(s.botLang(ctx), a), "")
 	if err != nil {
+		if visualUpdated {
+			b := &s.accept
+			b.mu.Lock()
+			if cur := b.asks[id]; cur != nil && cur.AskedAt.Equal(a.AskedAt) {
+				cur.VisualEvidence = a.VisualEvidence.Clone()
+				s.saveAcceptLocked(ctx)
+			}
+			b.mu.Unlock()
+		}
 		s.logf("task %s: deadline reminder: %v", id, err)
 		return
 	}
 	b := &s.accept
 	b.mu.Lock()
 	if cur := b.asks[id]; cur != nil && cur.AskedAt.Equal(a.AskedAt) {
+		if visualUpdated {
+			cur.VisualEvidence = a.VisualEvidence.Clone()
+		}
 		cur.Messages = append(cur.Messages, mid)
 		s.saveAcceptLocked(ctx)
 	}

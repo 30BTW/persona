@@ -199,6 +199,7 @@ func (s *Service) retryAcceptance(now time.Time) {
 		}
 		cp := copyAcceptAsk(a)
 		b.mu.Unlock()
+		s.prepareDecisionTodoImages(t, &cp)
 		visualUpdated := s.prepareVisualEvidence(ctx, t, &cp)
 		mid, err := s.chat().Post(ctx, larkhost.Target{}, "", s.acceptCard(ctx, t, cp, false), askSummary(s.botLang(ctx), &cp), acceptCardKey(id, cp.AskedAt))
 		if err != nil {

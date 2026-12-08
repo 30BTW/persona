@@ -611,8 +611,14 @@ func assertStyledDecisionPanelAndCardLimits(t *testing.T, cardJSON string, expec
 			continue
 		}
 		panelCount++
-		if exp, ok := el["expanded"].(bool); !ok || exp {
-			t.Errorf("collapsible_panel expanded = %v, want false", el["expanded"])
+		hdr, _ := el["header"].(map[string]any)
+		titleObj, _ := hdr["title"].(map[string]any)
+		hdrTitle, _ := titleObj["content"].(string)
+		// The standalone screenshot group is open; a budget-driven fallback can keep images in
+		// the collapsed details panel, whose title is the details title instead.
+		isShots := hdrTitle == "Visual captures" || hdrTitle == "可视化截图" || hdrTitle == "スクリーンショット"
+		if exp, ok := el["expanded"].(bool); !ok || exp != isShots {
+			t.Errorf("collapsible_panel %q expanded = %v, want %v", hdrTitle, el["expanded"], isShots)
 		}
 		border, _ := el["border"].(map[string]any)
 		if border["color"] != "grey" || border["corner_radius"] != "6px" {
@@ -621,7 +627,6 @@ func assertStyledDecisionPanelAndCardLimits(t *testing.T, cardJSON string, expec
 		if pad, _ := el["padding"].(string); pad == "" {
 			t.Errorf("collapsible_panel missing padding:\n%s", cardJSON)
 		}
-		hdr, _ := el["header"].(map[string]any)
 		icon, _ := hdr["icon"].(map[string]any)
 		if icon["tag"] != "standard_icon" || icon["token"] != "down-small-ccm_outlined" {
 			t.Errorf("collapsible_panel header.icon = %v, want standard_icon down-small-ccm_outlined", hdr["icon"])
