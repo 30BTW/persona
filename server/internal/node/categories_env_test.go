@@ -229,42 +229,43 @@ func TestAssistantProcCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 		t.Fatal("unchanged categories needlessly restarted the live Claude process")
 	}
 
-	// categories_unknown (e.g. Turn 1 waiting to be tagged or store unreadable) restarts idle process without PERSONA_CATEGORIES.
-	f.n.setSessionCategories(id, nil, true)
+	// Sensitive tags (emotion,finance) restart idle process with PERSONA_CATEGORIES=emotion,finance.
+	sensitive := []string{"finance", "emotion"}
+	f.n.setSessionCategories(id, &sensitive, false)
 	if _, err := f.n.assistantSend(ctx, id, cwd, "claude", "turn 3", nil, "", "", cliExec()); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
 	p3 := f.proc(id)
 	if p3 == p1 {
-		t.Fatal("categories_unknown reused the live process that still had PERSONA_CATEGORIES=")
+		t.Fatal("sensitive categories reused the live process without them")
 	}
-	if val, ok := envCategories(p3.cmd.Env); ok {
-		t.Fatalf("unknown turn 3 env: got %s=%q, want absent", categoriesEnv, val)
+	if val, ok := envCategories(p3.cmd.Env); !ok || val != "emotion,finance" {
+		t.Fatalf("sensitive turn 3 env: ok=%v val=%q, want emotion,finance", ok, val)
 	}
 
-	// Sensitive tags (emotion,finance) restart idle process with PERSONA_CATEGORIES=emotion,finance.
-	sensitive := []string{"finance", "emotion"}
-	f.n.setSessionCategories(id, &sensitive, false)
+	// Same sensitive categories reuse p3.
 	if _, err := f.n.assistantSend(ctx, id, cwd, "claude", "turn 4", nil, "", "", cliExec()); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	p4 := f.proc(id)
-	if p4 == p3 {
-		t.Fatal("sensitive categories reused the live process without them")
-	}
-	if val, ok := envCategories(p4.cmd.Env); !ok || val != "emotion,finance" {
-		t.Fatalf("sensitive turn 4 env: ok=%v val=%q, want emotion,finance", ok, val)
+	if f.proc(id) != p3 {
+		t.Fatal("unchanged sensitive categories needlessly restarted the live Claude process")
 	}
 
-	// Same sensitive categories reuse p4.
+	// categories_unknown (e.g. the last turn waiting to be tagged or store unreadable) restarts idle process without
+	// PERSONA_CATEGORIES.
+	f.n.setSessionCategories(id, nil, true)
 	if _, err := f.n.assistantSend(ctx, id, cwd, "claude", "turn 5", nil, "", "", cliExec()); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	if f.proc(id) != p4 {
-		t.Fatal("unchanged sensitive categories needlessly restarted the live Claude process")
+	p5 := f.proc(id)
+	if p5 == p3 {
+		t.Fatal("categories_unknown reused the live process that still had PERSONA_CATEGORIES=emotion,finance")
+	}
+	if val, ok := envCategories(p5.cmd.Env); ok {
+		t.Fatalf("unknown turn 5 env: got %s=%q, want absent", categoriesEnv, val)
 	}
 
 	// Active process protection: a working process (turn, compaction, background task, queued input) refuses stricter
@@ -319,7 +320,7 @@ func TestAssistantProcCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 	}
 
 	// An active process already running fail-closed (PERSONA_CATEGORIES absent) does not refuse a known-general follow-up;
-	// once idle, the next send restarts it with PERSONA_CATEGORIES=.
+	// once idle it is kept too: it already runs on the stricter side.
 	t.Run("active/fail-closed-allows-general", func(t *testing.T) {
 		g := cliTest(t)
 		gcwd := prepareCategoriesDir(t, g.n, ".persona/assistant", nil) // unknown at start
@@ -348,12 +349,74 @@ func TestAssistantProcCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 			t.Fatal(err)
 		}
 		g.idle(t, gid)
-		gp2 := g.proc(gid)
-		if gp2 == gp {
-			t.Fatal("idle fail-closed process did not restart once general categories became known")
+		if g.proc(gid) != gp {
+			t.Fatal("idle fail-closed process was restarted once general categories became known: a relaxing change needs no cold start")
 		}
-		if val, ok := envCategories(gp2.cmd.Env); !ok || val != "" {
-			t.Fatalf("restarted env: ok=%v val=%q, want general empty string", ok, val)
+		if _, ok := envCategories(gp.cmd.Env); ok {
+			t.Fatal("kept fail-closed process unexpectedly has PERSONA_CATEGORIES")
+		}
+	})
+
+	// A tag that is late makes one send carry categories_unknown and the next the known categories again. Only the
+	// stricter step restarts the idle process; the relaxing step back keeps it, and so does a category the user took
+	// away. A later stricter step (a category the kept process lacks) restarts it again.
+	t.Run("idle/relaxing-change-keeps-process", func(t *testing.T) {
+		g := cliTest(t)
+		gcwd := prepareCategoriesDir(t, g.n, ".persona/assistant", []string{})
+		gid, err := g.n.assistantSend(ctx, "", gcwd, "claude", "start", nil, "", "", cliExec())
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.idle(t, gid)
+		general := g.proc(gid)
+		send := func(text string) *assistantProc {
+			t.Helper()
+			if _, err := g.n.assistantSend(ctx, gid, gcwd, "claude", text, nil, "", "", cliExec()); err != nil {
+				t.Fatal(err)
+			}
+			g.idle(t, gid)
+			return g.proc(gid)
+		}
+
+		g.n.setSessionCategories(gid, nil, true)
+		unknown := send("tag late")
+		if unknown == general {
+			t.Fatal("categories_unknown kept a process that has PERSONA_CATEGORIES=")
+		}
+		gen := []string{}
+		g.n.setSessionCategories(gid, &gen, false)
+		if send("tag in time") != unknown {
+			t.Fatal("unknown -> general restarted the idle process")
+		}
+
+		cats := []string{"emotion", "finance"}
+		g.n.setSessionCategories(gid, &cats, false)
+		if send("sensitive, fail-closed") != unknown {
+			t.Fatal("a fail-closed process was restarted for known categories: unknown already covers every category")
+		}
+
+		// From a known start, a category the process lacks restarts it; one the user took away does not.
+		g.n.setSessionCategories(gid, &gen, false)
+		g.n.stopAssistantProcessAndForgetTasks(gid)
+		if p := send("general again"); p == unknown {
+			t.Fatal("a stopped process was reused")
+		}
+		g.n.setSessionCategories(gid, &cats, false)
+		sensitive := send("sensitive")
+		if val, ok := envCategories(sensitive.cmd.Env); !ok || val != "emotion,finance" {
+			t.Fatalf("sensitive env: ok=%v val=%q, want emotion,finance", ok, val)
+		}
+		fewer := []string{"finance"}
+		g.n.setSessionCategories(gid, &fewer, false)
+		if send("user took one away") != sensitive {
+			t.Fatal("a category the user took away restarted the idle process")
+		}
+		more := []string{"finance", "health"}
+		g.n.setSessionCategories(gid, &more, false)
+		if p := send("grew"); p == sensitive {
+			t.Fatal("a category the process lacks did not restart the idle process")
+		} else if val, ok := envCategories(p.cmd.Env); !ok || val != "finance,health" {
+			t.Fatalf("grown env: ok=%v val=%q, want finance,health", ok, val)
 		}
 	})
 }

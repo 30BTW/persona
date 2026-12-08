@@ -1063,7 +1063,7 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 
 		cats := []string{"finance", "emotion"}
 		node.setSessionCategories(id, &cats, false)
-		if !node.categoriesStale(first, cwd) || !node.categoriesStricterFor(first, cwd) {
+		if !node.categoriesStale(first, cwd) {
 			t.Fatal("expected stricter stale categories before role change")
 		}
 		if _, err := nodeCall(t, node, "session.send", map[string]any{
