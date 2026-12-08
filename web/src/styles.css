@@ -1161,7 +1161,11 @@ select:not([multiple], [size], .appearance-none) {
 :root.dark[data-surface-style="liquid-glass"] {
   --canvas: color-mix(in srgb, var(--tone-canvas, #0b0b0c) calc(max(var(--glass-floor, 0), 1 - var(--glass-t) * 0.62) * 100%), transparent);
   --page: color-mix(in srgb, var(--tone-page, #111113) calc(100% - var(--glass-t) * 6%), transparent);
-  --glass-backdrop-base: linear-gradient(135deg, #0b1120 0%, #141c2f 55%, #0e1526 100%);
+  /* Tone-derived dark base: a subtle diagonal lift/deepen of the active dark tone's canvas/page, never a fixed navy tint (#25991). */
+  --glass-backdrop-base: linear-gradient(135deg,
+    color-mix(in srgb, var(--tone-canvas, #0b0b0c) 88%, #ffffff) 0%,
+    var(--tone-page, #111113) 55%,
+    color-mix(in srgb, var(--tone-canvas, #0b0b0c) 92%, #000000) 100%);
   --glass-main-border: rgba(255, 255, 255, 0.065);
   --glass-main-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
   --glass-sidebar-shadow: 0 1px 2px rgba(0, 0, 0, calc(var(--glass-t) * 0.48));
@@ -1179,12 +1183,16 @@ select:not([multiple], [size], .appearance-none) {
   backdrop-filter: none;
 }
 /* Browser and PWA panes tint this softly graded, static backdrop via --canvas and --page. Full-pane filters would
-   resample it while the app animates (#24677). */
+   resample it while the app animates (#24677). The ambient glows and base stops are derived from the active tone's
+   --tone-canvas / --tone-page so the glass keeps the tone's hue in every theme instead of a fixed cool blue (#25991). */
 :root[data-surface-style="liquid-glass"]:where(:not([data-desktop-glass="1"])) {
   --glass-backdrop:
-    radial-gradient(circle at 16% 18%, rgba(56, 189, 248, 0.23), transparent 50%),
-    radial-gradient(circle at 86% 14%, rgba(167, 139, 250, 0.20), transparent 52%),
-    var(--glass-backdrop-base, linear-gradient(135deg, #e5eaf4 0%, #edf1f8 55%, #e2e8f4 100%));
+    radial-gradient(circle at 16% 18%, color-mix(in srgb, var(--tone-page, #f7f7f9) 55%, transparent), transparent 50%),
+    radial-gradient(circle at 86% 14%, color-mix(in srgb, var(--tone-canvas, #f1f1f4) 70%, transparent), transparent 52%),
+    var(--glass-backdrop-base, linear-gradient(135deg,
+      color-mix(in srgb, var(--tone-canvas, #f1f1f4) 94%, #ffffff) 0%,
+      var(--tone-page, #f7f7f9) 55%,
+      color-mix(in srgb, var(--tone-canvas, #f1f1f4) 96%, #000000) 100%));
 }
 :root[data-surface-style="liquid-glass"] [data-app-shell] :is([data-sidebar-root], [data-sidebar-rail], [data-sidebar-sticky]) {
   background: transparent;

@@ -618,6 +618,60 @@ describe("compiled CSS Frosted Glass rules (#17761, #17793, #24677)", () => {
     }
   });
 
+  it("derives the browser Web Glass backdrop from the active tone tokens instead of fixed cool tints (#25991)", () => {
+    renderShellWithOverlays();
+    act(() => setSurfaceStyle("liquid-glass"));
+    const root = document.documentElement;
+
+    // The browser/PWA backdrop (no native desktop glass) must be tone-derived:
+    // radial glows + base gradient reference the active tone's canvas/page tokens.
+    const backdrop = resolvePropCascade(root, "--glass-backdrop", cssRules);
+    expect(backdrop).toContain("radial-gradient(");
+    expect(backdrop).toContain("var(--tone-canvas");
+    expect(backdrop).toContain("var(--tone-page");
+    // The old hardcoded sky/violet glows and cool-blue base stops must be gone.
+    for (const stale of [
+      "56, 189, 248",
+      "167, 139, 250",
+      "#e5eaf4",
+      "#edf1f8",
+      "#e2e8f4",
+      "#0b1120",
+      "#141c2f",
+      "#0e1526",
+    ]) {
+      expect(backdrop, `stale fixed cool literal ${stale} in --glass-backdrop`).not.toContain(stale);
+    }
+
+    // Every selectable non-default tone in both schemes still supplies the
+    // canvas/page tokens the backdrop derives from, and the glass declaration
+    // stays tone-derived under each of them (warm must not render icy blue).
+    const toneCases: Array<{ attr: "data-light-theme" | "data-dark-theme"; value: string; dark: boolean; canvas: string; page: string }> = [
+      { attr: "data-light-theme", value: "graphite", dark: false, canvas: "#e8e8eb", page: "#f1f1f3" },
+      { attr: "data-light-theme", value: "dimmed", dark: false, canvas: "#ebeff4", page: "#f5f7fa" },
+      { attr: "data-light-theme", value: "warm", dark: false, canvas: "#f0ede4", page: "#f9f8f4" },
+      { attr: "data-light-theme", value: "midnight", dark: false, canvas: "#eceef8", page: "#f6f7fc" },
+      { attr: "data-dark-theme", value: "graphite", dark: true, canvas: "#171719", page: "#202023" },
+      { attr: "data-dark-theme", value: "dimmed", dark: true, canvas: "#1c2128", page: "#22272e" },
+      { attr: "data-dark-theme", value: "warm", dark: true, canvas: "#1d1c1a", page: "#252422" },
+      { attr: "data-dark-theme", value: "midnight", dark: true, canvas: "#0c0f1a", page: "#121626" },
+    ];
+    for (const tc of toneCases) {
+      root.classList.toggle("dark", tc.dark);
+      root.setAttribute(tc.attr, tc.value);
+      expect(resolvePropCascade(root, "--tone-canvas", cssRules), `${tc.attr}=${tc.value} --tone-canvas`).toBe(tc.canvas);
+      expect(resolvePropCascade(root, "--tone-page", cssRules), `${tc.attr}=${tc.value} --tone-page`).toBe(tc.page);
+      const toneBackdrop = resolvePropCascade(root, "--glass-backdrop", cssRules);
+      expect(toneBackdrop, `${tc.attr}=${tc.value} backdrop`).toContain("var(--tone-canvas");
+      expect(toneBackdrop, `${tc.attr}=${tc.value} backdrop`).not.toContain("56, 189, 248");
+      expect(toneBackdrop, `${tc.attr}=${tc.value} backdrop`).not.toContain("#0b1120");
+    }
+
+    root.classList.remove("dark");
+    root.removeAttribute("data-light-theme");
+    root.removeAttribute("data-dark-theme");
+  });
+
   it("keeps Default appearance without glass backdrop-filter", () => {
     renderShellWithOverlays();
     act(() => setSurfaceStyle("default"));
