@@ -123,6 +123,7 @@ go server/internal/assistant/channelimages core
 go server/internal/assistant/chatsearch core
 go server/internal/assistant/closedtasks core
 go server/internal/assistant/codereview core
+go server/internal/assistant/codexq core
 go server/internal/assistant/commandgate core
 go server/internal/assistant/conversationhistory core
 go server/internal/assistant/conversationtopics core
@@ -410,6 +411,7 @@ go server/internal/node/imessageport core
 go server/internal/node/iphoneport core
 go server/internal/node/larkgateport core
 go server/internal/node/machdiag core
+go server/internal/node/managedworkspace core
 go server/internal/node/nodekit core
 go server/internal/node/screenport core
 go server/internal/node/transcripttail core
