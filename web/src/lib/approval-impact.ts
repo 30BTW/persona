@@ -169,7 +169,8 @@ export function approvalImpact(ix: Interaction): Impact {
   if (/(^|_)(push|push_files)($|_)/.test(name)) return "push";
   if (/(^|_)deploy($|_)/.test(name)) return "deploy";
   if (/(^|_)publish($|_)/.test(name)) return "publish";
-  if (/(^|_)(send|reply|forward|comment|post_message)($|_)/.test(name)) return "send";
+  const localTerminalInput = /^(send_command_input|send_input)$/i.test(tool.trim());
+  if (!localTerminalInput && /(^|_)(send|reply|forward|comment|post_message)($|_)/.test(name)) return "send";
   if (ix.gated_command) return "unknown";
   // Trusted server-stamped decision classes classify built-in approvals; node and runtime ingress strips this field.
   return decisionClassImpact(ix);

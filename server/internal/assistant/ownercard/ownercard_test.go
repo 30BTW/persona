@@ -8,6 +8,121 @@ import (
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
+func TestLocalTerminalInputApprovalPreservesPayloadRisk(t *testing.T) {
+	cases := []struct {
+		input string
+		class proto.DecisionClass
+	}{
+		{`"Tool Permission"`, ""},
+		{`"send email to customer"`, proto.DecisionOutward},
+		{`"delete prod database"`, proto.DecisionIrreversible},
+		{`"购买"`, proto.DecisionMoney}, // i18n-ignore: matched against the card
+		{`"send input to terminal 7088"`, proto.DecisionOutward},
+		{"\"Tool Permission\"\nsend email to customer", proto.DecisionOutward},
+	}
+	for _, tool := range []string{"Codex", "send_command_input", "send_input"} {
+		for _, tc := range cases {
+			t.Run(tool+"/"+tc.input, func(t *testing.T) {
+				detail := "Environment: local\nInput: " + tc.input
+				ix := proto.Interaction{
+					ToolName:  tool,
+					Kind:      proto.IxPermission,
+					Agent:     "codex",
+					Reason:    "Send input to an existing terminal. This terminal was launched outside the sandbox, bypassing any managed network proxy...",
+					Summary:   "Would you like to send input to terminal 7088?\nEnvironment: local\nInput: " + tc.input,
+					ToolInput: json.RawMessage(`{"command":"","detail":` + quoteJSONString(detail) + `,"title":"Would you like to send input to terminal 7088?"}`),
+				}
+				if got := PermissionClass(ix); got != tc.class {
+					t.Errorf("PermissionClass = %q, want %q", got, tc.class)
+				}
+				if why := Approval(ix); (why != "") != tc.class.Valid() {
+					t.Errorf("Approval = %q, want owner-only = %v", why, tc.class.Valid())
+				}
+			})
+		}
+	}
+}
+
+func TestLocalTerminalInputToolInputStripsEscapedPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		toolInput string
+	}{
+		{
+			name:      "prompt in title",
+			toolInput: `{"command":"","detail":"Environment: local\nInput: \"Tool Permission\"","title":"Would you like to send input to terminal 7088?"}`,
+		},
+		{
+			name:      "prompt in detail",
+			toolInput: `{"command":"","detail":"Would you like to send input to terminal 7088?\nEnvironment: local\nInput: \"Tool Permission\"","title":"Would you like to send input to terminal 7088?"}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ix := proto.Interaction{
+				ToolName:  "Codex",
+				Kind:      proto.IxPermission,
+				Agent:     "codex",
+				Reason:    "Send input to an existing terminal. This terminal was launched outside the sandbox, bypassing any managed network proxy...",
+				Summary:   "Would you like to send input to terminal 7088?\nEnvironment: local\nInput: \"Tool Permission\"",
+				ToolInput: json.RawMessage(tc.toolInput),
+			}
+			if got := PermissionClass(ix); got != "" {
+				t.Errorf("PermissionClass = %q, want empty", got)
+			}
+			if got := Approval(ix); got != "" {
+				t.Errorf("Approval = %q, want empty", got)
+			}
+		})
+	}
+}
+
+func TestLocalTerminalInputPromptStrippingIsPrecise(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		{"Send input to an existing terminal. This terminal was launched outside the sandbox.", ". This terminal was launched outside the sandbox."},
+		{"WOULD YOU LIKE TO SEND INPUT TO TERMINAL 7088?\nEnvironment: local\niNpUt: send email", "\nEnvironment: local\niNpUt: send email"},
+		{"Send input to terminal Input: delete prod", " Input: delete prod"},
+		{"Send input to terminal send email", " send email"},
+		{"Send input to terminal 7088; delete prod", "; delete prod"},
+		{"Input: send input to terminal 7088?\nsend email", "Input: send input to terminal 7088?\nsend email"},
+		{"Send input to terminally send email", "Send input to terminally send email"},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			if got := stripLocalTerminalInputPrompt(tc.text); got != tc.want {
+				t.Errorf("stripped text = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLocalTerminalInputToolNamesAreExact(t *testing.T) {
+	for _, tc := range []struct {
+		tool  string
+		class proto.DecisionClass
+	}{
+		{"send_command_input", ""},
+		{"send_input", ""},
+		{"  SEND_COMMAND_INPUT\t", ""},
+		{"\tSend_Input ", ""},
+		{"mcp__mail__send_input", proto.DecisionOutward},
+		{"mcp__slack__send_message", proto.DecisionOutward},
+		{"mcp__terminal__send_command_input", proto.DecisionOutward},
+		{"__send_input", proto.DecisionOutward},
+		{"mail__send_input", proto.DecisionOutward},
+		{"send_message", proto.DecisionOutward},
+		{"send_input_extra", proto.DecisionOutward},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			ix := proto.Interaction{Kind: proto.IxPermission, ToolName: tc.tool}
+			if got := PermissionClass(ix); got != tc.class {
+				t.Errorf("PermissionClass = %q, want %q", got, tc.class)
+			}
+			if why := Approval(ix); (why != "") != tc.class.Valid() {
+				t.Errorf("Approval = %q, want owner-only = %v", why, tc.class.Valid())
+			}
+		})
+	}
+}
+
 // Owner-risk text matching must classify the action, not an identifier that happens to contain a risk
 // word. A permission to inspect sender, commentary or deletegate is ordinary work a supervisor decides;
 // before identifier boundaries, substring matching mis-stamped those cards as trusted outward or

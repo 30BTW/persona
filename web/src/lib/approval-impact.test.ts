@@ -88,6 +88,32 @@ describe("the effect of a tool approval", () => {
     expect(approvalImpact(card("mcp__custom__Read"))).toBe("unknown");
   });
 
+  it.each([
+    ["send_command_input", "unknown"],
+    ["send_input", "unknown"],
+    ["  SEND_COMMAND_INPUT\t", "unknown"],
+    ["\tSend_Input ", "unknown"],
+    ["mcp__mail__send_input", "send"],
+    ["mcp__slack__send_message", "send"],
+    ["mcp__terminal__send_command_input", "send"],
+    ["__send_input", "send"],
+    ["mail__send_input", "send"],
+    ["send_message", "send"],
+    ["send_input_extra", "send"],
+  ] as const)("distinguishes the exact bare terminal input tool %s", (tool, expected) => {
+    expect(approvalImpact(card(tool))).toBe(expected);
+  });
+
+  it("preserves trusted risk and outward fields on bare terminal input tools", () => {
+    for (const tool of ["send_command_input", "send_input"]) {
+      expect(approvalImpact({ ...card(tool), decision_class: "outward" })).toBe("external");
+      expect(approvalImpact({ ...card(tool), decision_class: "irreversible" })).toBe("irreversible");
+      expect(approvalImpact({ ...card(tool), decision_class: "money" })).toBe("money");
+      expect(approvalImpact({ ...card(tool), outward_write: true })).toBe("external");
+      expect(approvalImpact({ ...card(tool), editable_text: "Hello" })).toBe("send");
+    }
+  });
+
   const serverTools = [
     "persona_settings",
     "schedule_routine",

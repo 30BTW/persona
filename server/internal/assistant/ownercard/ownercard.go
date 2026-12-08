@@ -9,6 +9,7 @@ package ownercard
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -188,6 +189,62 @@ func nonASCIIOnly(s string) string {
 	return string(b)
 }
 
+var localTerminalInputPrompt = regexp.MustCompile(`(?i)\b(?:would you like to )?send input to (?:an existing )?terminal\b(?:[ \t]+[0-9]+\b)?\??`)
+var terminalInputMarker = regexp.MustCompile(`(?i)\binput:`)
+
+// stripLocalTerminalInputPrompt removes only the local input prompt, preserving the payload from Input: onward.
+// Only numeric terminal IDs are consumed, so adjacent action words cannot disappear with the prompt.
+func stripLocalTerminalInputPrompt(text string) string {
+	end := len(text)
+	if marker := terminalInputMarker.FindStringIndex(text); marker != nil {
+		end = marker[0]
+	}
+	return localTerminalInputPrompt.ReplaceAllString(text[:end], "") + text[end:]
+}
+
+// stripLocalTerminalInputToolInput decodes the fields produced by Codex's approvalCard before stripping the local
+// terminal-input prompt. Scanning the serialized JSON would leave escaped newlines in place and could expose the
+// prompt's "send" as risk text instead of preserving the actual payload from "Input:" onward.
+func stripLocalTerminalInputToolInput(raw json.RawMessage) string {
+	rawText := string(raw)
+	if !strings.HasPrefix(strings.TrimSpace(rawText), "{") {
+		return rawText
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return rawText
+	}
+	changed := false
+	for _, key := range []string{"title", "detail"} {
+		value, ok := fields[key]
+		if !ok {
+			continue
+		}
+		var text string
+		if err := json.Unmarshal(value, &text); err != nil {
+			continue
+		}
+		stripped := stripLocalTerminalInputPrompt(text)
+		if stripped == text {
+			continue
+		}
+		encoded, err := json.Marshal(stripped)
+		if err != nil {
+			return rawText
+		}
+		fields[key] = encoded
+		changed = true
+	}
+	if !changed {
+		return rawText
+	}
+	normalized, err := json.Marshal(fields)
+	if err != nil {
+		return rawText
+	}
+	return string(normalized)
+}
+
 // permissionRiskTextContext is shared verbatim by Approval and PermissionClass so routing and the
 // trusted DecisionClass cannot disagree about either the matched text or its boundary policy. Text preserves
 // original casing so command-execution contexts (!allowSourceFilename) can detect camelCase action boundaries
@@ -195,7 +252,8 @@ func nonASCIIOnly(s string) string {
 // than fed into English inflected-word matching, keeping plural read-only tools such as list_comments and
 // get_comments with the supervisor while preserving non-ASCII tool-name matching.
 func permissionRiskTextContext(ix proto.Interaction) (text string, allowSourceFilename bool) {
-	parts := []string{ix.ToolTitle, ix.Summary, ix.Reason, ix.Plan, ix.EditableText, string(ix.ToolInput)}
+	parts := []string{stripLocalTerminalInputPrompt(ix.ToolTitle), stripLocalTerminalInputPrompt(ix.Summary),
+		stripLocalTerminalInputPrompt(ix.Reason), ix.Plan, ix.EditableText, stripLocalTerminalInputToolInput(ix.ToolInput)}
 	if nonASCII := nonASCIIOnly(ix.ToolName); nonASCII != "" {
 		parts = append([]string{nonASCII}, parts...)
 	}
@@ -366,6 +424,11 @@ func toolApprovalActionVerbClass(word string) proto.DecisionClass {
 // list_comments, get_comments and list_sent_items do not match; a read-only prefix never suppresses a later
 // imperative risk verb (for example get_and_delete or get_comment), matching connector.WriteVerb's fail-closed rule.
 func toolApprovalAction(toolName string) (string, proto.DecisionClass) {
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "send_command_input", "send_input":
+		// Bare local terminal input tools are not outward sends; namespaced tools still use the risk gate.
+		return "", ""
+	}
 	var bestVerb string
 	var bestClass proto.DecisionClass
 	consider := func(word string) {
