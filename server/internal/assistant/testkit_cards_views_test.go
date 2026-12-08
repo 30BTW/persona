@@ -115,8 +115,7 @@ func unattendedPermissionEnv(t *testing.T, origin string) (*routeEnv, proto.Inte
 		{SessionID: "scheduled-run", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusWorking},
 	}
 	e.f.known["scheduled-run"] = true
-	e.sessions("server", convs...)
-	e.f.setSessions("server", convs...)
+	e.listed("server", convs...)
 	e.f.mu.Lock()
 	e.f.items = []proto.Item{{ID: "scheduled-input", Role: "user", Kind: proto.KindText, Text: "Inspect the daily report",
 		Source: &proto.MessageSource{Kind: proto.SourcePatrol}}}

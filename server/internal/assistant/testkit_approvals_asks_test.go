@@ -418,13 +418,11 @@ func newRouteEnvBuilt(t *testing.T, st Store, leaders bool, server func(convs []
 	if server != nil {
 		server(convs)
 	}
-	ft.sessions("server", convs...)
-	f.setSessions("server", convs...)
+	ft.listed("server", convs...)
 	agents := []proto.Session{
 		{SessionID: "worker-1", MachineID: "mac", Title: "修登录", Cwd: "/code/app", Status: proto.StatusBlocked, UpdatedAt: time.Now().UTC()},
 		{SessionID: "worker-2", MachineID: "mac", Title: "补测试", Cwd: "/code/app", Status: proto.StatusBlocked, UpdatedAt: time.Now().UTC()}}
-	ft.sessions("mac", agents...)
-	f.setSessions("mac", agents...)
+	ft.listed("mac", agents...)
 	supervisor := "conv1"
 	setSettings(t, s, func(v *Settings) {
 		v.Main, v.MachineID = "conv1", "server"
@@ -593,8 +591,7 @@ func (e *routeEnv) supervisorState(main, lead string) {
 	convs := []proto.Session{
 		{SessionID: "conv1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: main},
 		{SessionID: "lead1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: lead}}
-	e.sessions("server", convs...)
-	e.f.setSessions("server", convs...)
+	e.listed("server", convs...)
 }
 
 const askUserArgs = `{"why_owner":"priority","questions":[{"question":"Push it to beta?","options":[{"label":"Yes"},{"label":"No"}]}]}`

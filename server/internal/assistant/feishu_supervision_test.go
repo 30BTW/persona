@@ -125,6 +125,8 @@ func TestLarkSupervisedTerminalDialog(t *testing.T) {
 func TestLarkTerminalRoutingWithoutLeaders(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	e := newRouteEnv(t, nil, false)
+	// The ordinary question's terminal is listed blocked, as an asking one is; a screen card whose session is not is ended.
+	e.listed("mac", append(e.agents[:len(e.agents):len(e.agents)], proto.Session{SessionID: "unrelated-session", MachineID: "mac", Title: "Other work", Cwd: "/code/other", Status: proto.StatusBlocked, UpdatedAt: time.Now().UTC()})...)
 	screenAsk := func(id, session string) proto.Interaction {
 		ix := askQuestion(id, session)
 		ix.Kind, ix.Questions = proto.IxScreen, nil
