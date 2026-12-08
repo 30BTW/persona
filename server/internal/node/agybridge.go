@@ -497,7 +497,7 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 	instance := c.instance
 	dataDir := agyCompanionDataDir(rh)
 	rh.agy.mu.Lock()
-	rh.agy.instance, rh.agy.pid, rh.agy.bin, rh.agy.expected = instance, c.pid(), c.bin.path, ""
+	rh.agy.instance, rh.agy.pid, rh.agy.bin, rh.agy.expected = instance, c.pid(), c.binPath(), ""
 	rh.agy.mu.Unlock()
 	defer rh.clearAgyCompanion(instance)
 	c.supervise(dataDir, rh.dialPath())
@@ -572,6 +572,12 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 							rh.logger.Printf("agy runtime: %s; switched companion live to new binary while active sessions finish", change.describe(bin))
 							bin = now
 							change = agyChange{}
+							c.updateBin(now)
+							rh.agy.mu.Lock()
+							if rh.agy.instance == instance {
+								rh.agy.bin = now.path
+							}
+							rh.agy.mu.Unlock()
 							continue
 						}
 						rh.logger.Printf("agy runtime: live binary cutover failed (%v); restarting once idle", err)

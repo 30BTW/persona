@@ -1620,6 +1620,125 @@ func TestAgyBridgeLiveBinaryCutoverWhileBusy(t *testing.T) {
 	}
 }
 
+// When findAgyExecutable resolves to a relocated binary path during a live cutover, builtinAgyExecutable and the
+// companion's handover state must advance to the new path rather than staying pinned to the old/removed binary.
+func TestAgyBridgeLiveBinaryCutoverUpdatesPathAndHandoverState(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script fixture")
+	}
+	dir := t.TempDir()
+	binV1 := filepath.Join(dir, "v1", "agy")
+	binV2 := filepath.Join(dir, "v2", "agy")
+	marks := filepath.Join(dir, "marks")
+	if err := os.MkdirAll(filepath.Dir(binV1), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(binV2), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeAgy(t, binV1, "v1")
+	writeAgy(t, binV2, "v2")
+
+	oldFind, oldCmd, oldProbe := findAgyExecutable, agyBridgeCommand, agyBridgeProbeEvery
+	t.Cleanup(func() { findAgyExecutable, agyBridgeCommand, agyBridgeProbeEvery = oldFind, oldCmd, oldProbe })
+	agyBridgeProbeEvery = 10 * time.Millisecond
+	var currentBin atomic.Value
+	currentBin.Store(binV1)
+	findAgyExecutable = func() string { return currentBin.Load().(string) }
+	agyBridgeCommand = func(context.Context, *RuntimeHost, string, string) (*exec.Cmd, error) {
+		script := fmt.Sprintf("echo start >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", marks, marks)
+		return exec.Command("/bin/sh", "-c", script), nil
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	host := NewRuntimeHost("test", filepath.Join(dir, "runtime.sock"))
+	logs := &syncBuffer{}
+	host.logger = log.New(logs, "", 0)
+	host.setAgyBridge(true)
+	defer host.setAgyBridge(false)
+	waitFor(t, "the companion started", func() bool { return slices.Equal(starts(marks), []string{"start"}) })
+
+	instance := host.builtinAgyInstance()
+	if got := host.builtinAgyExecutable(); got != binV1 {
+		t.Fatalf("initial builtinAgyExecutable = %q, want %q", got, binV1)
+	}
+
+	server, client := net.Pipe()
+	t.Cleanup(func() { _ = client.Close() })
+	go host.serve(ctx, server)
+	peer := rpc.New("test", client)
+	updatedPaths := make(chan string, 2)
+	peer.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+		if method == "runtime.binary_update" {
+			var p struct {
+				Path string `json:"path"`
+			}
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+			updatedPaths <- p.Path
+			return map[string]any{"ok": true, "binary_gen": 1}, nil
+		}
+		return nil, &rpc.Error{Code: "unsupported", Message: method}
+	}
+	go peer.Serve(ctx, client)
+	helloParams := map[string]any{
+		"runtime":  "agy",
+		"instance": instance,
+		"caps":     map[string]any{"start": true, "binary_update": true},
+	}
+	if pkg, _ := runtimepkg.Load(agyPackage); pkg != nil {
+		helloParams["companion_hash"] = pkg.Hash
+	}
+	if err := peer.Call(ctx, "runtime.hello", helloParams, nil); err != nil {
+		t.Fatal(err)
+	}
+	var builtin *runtimeConn
+	waitFor(t, "the companion registered", func() bool { builtin, _ = host.agyPeers(instance); return builtin != nil })
+	builtin.mu.Lock()
+	builtin.sessions = []proto.Session{{SessionID: "s1", Status: proto.StatusWorking}}
+	builtin.mu.Unlock()
+
+	if err := os.Remove(binV1); err != nil {
+		t.Fatal(err)
+	}
+	currentBin.Store(binV2)
+
+	select {
+	case got := <-updatedPaths:
+		if got != binV2 {
+			t.Fatalf("runtime.binary_update path = %q, want %q", got, binV2)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("live binary cutover was not sent while busy; log:\n%s", logs.String())
+	}
+
+	waitFor(t, "builtinAgyExecutable and handover state updated to relocated binary", func() bool {
+		if host.builtinAgyExecutable() != binV2 {
+			return false
+		}
+		var handoverBin string
+		liveCompanions.Range(func(_, v any) bool {
+			hc := v.(*hostedCompanion)
+			raw, err := hc.state()
+			if err != nil {
+				return true
+			}
+			st, err := decodeAgyCompanionState(raw)
+			if err != nil || st.Instance != instance {
+				return true
+			}
+			handoverBin = st.AgyBin
+			return false
+		})
+		return handoverBin == binV2
+	})
+	if got := starts(marks); !slices.Equal(got, []string{"start"}) {
+		t.Fatalf("live binary cutover restarted the companion process: %v", got)
+	}
+}
+
 // A legacy companion without live binary cutover restarts once agyBridgeDrainMax elapses instead of stalling
 // indefinitely behind long sessions (#21106). Meanwhile new starts are not refused: the companion keeps serving them
 // on the old binary until the restart, with no draining state on the node.

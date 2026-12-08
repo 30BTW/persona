@@ -360,8 +360,30 @@ func decodeAgyCompanionState(blob []byte) (agyCompanionState, error) {
 type agyCompanion struct {
 	runner   *runnerProcess
 	instance string
+	mu       sync.Mutex
 	bin      agyBinary
 	pkgHash  string // the runtime package it runs (builtinAgyPackageHash when this node launched it)
+}
+
+func (c *agyCompanion) binPath() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bin.path
+}
+
+func (c *agyCompanion) updateBin(bin agyBinary) {
+	c.mu.Lock()
+	changed := c.bin.path != bin.path
+	c.bin = bin
+	c.mu.Unlock()
+	if !changed || c.runner == nil || !runnerHandoverPossible() {
+		return
+	}
+	if v, ok := liveCompanions.Load(c.runner.conv); ok {
+		if err := recordCompanion(v.(*hostedCompanion)); err != nil {
+			log.Printf("node: companion %s: handover record: %v", c.runner.conv, err)
+		}
+	}
 }
 
 // pid is the companion process itself (the one that dials runtime.sock), not its runner.
@@ -404,7 +426,7 @@ func (c *agyCompanion) stop(dataDir string) {
 // and records it at once for a node killed before its first periodic record (recordRunners).
 func (c *agyCompanion) supervise(dataDir, socket string) {
 	hc := &hostedCompanion{runner: c.runner, dataDir: dataDir, state: func() ([]byte, error) {
-		return agyCompanionState{Instance: c.instance, Socket: socket, AgyBin: c.bin.path, PackageHash: c.pkgHash}.encode()
+		return agyCompanionState{Instance: c.instance, Socket: socket, AgyBin: c.binPath(), PackageHash: c.pkgHash}.encode()
 	}}
 	liveCompanions.Store(c.runner.conv, hc)
 	if runnerHandoverPossible() {
