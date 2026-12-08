@@ -129,7 +129,8 @@ final class AgentsTodoGroupsUITests: XCTestCase {
         // the header may sit at the screen's foot: its row opens below it
         if !empty.waitForExistence(timeout: 2) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(empty.waitForExistence(timeout: 5), "an open, empty group says what it would hold")
-        XCTAssertTrue(empty.label.contains("终端") || empty.label.contains("terminal"))
+        // What it would hold, in the words #19337 gave it: the Agents you opened yourself on your computer.
+        XCTAssertTrue(empty.label.contains("电脑上开的") || empty.label.contains("on your computer"), "says what it would hold: \(empty.label)")
         save("todo-groups-empty")
     }
 }
