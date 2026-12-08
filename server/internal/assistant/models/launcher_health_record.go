@@ -286,7 +286,19 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 			stale = rec == nil && !o.CheckedAt.IsZero() || rec != nil && (!rec.CheckedAt.Equal(o.CheckedAt) || rec.Rev != o.Rev)
 		}
 		if stale {
-			return keep(limited && kind == ErrKindUsageLimit && FoldLimit(rec, families, LimitResetOf(r, now)))
+			if !limited || kind != ErrKindUsageLimit {
+				return keep(false)
+			}
+			changed := FoldLimit(rec, families, LimitResetOf(r, at))
+			if rec.AgyQuota() && !r.Ok && r.Model != "" {
+				key := "model:" + strings.ToLower(r.Model)
+				existing, hasCooldown := rec.ModelCooldowns[key]
+				if slices.Contains(rec.LimitModels, key) && (!hasCooldown || at.After(existing.CheckedAt)) {
+					rec.recordModelCooldown(r, at)
+					changed = true
+				}
+			}
+			return keep(changed)
 		}
 	}
 	if limited && !r.Ok && kind != ErrKindUsageLimit {

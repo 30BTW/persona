@@ -134,6 +134,13 @@ func (c modelQuotaCooldown) Delay() time.Duration {
 	return min(delay, agyQuotaCooldownMax)
 }
 
+func (r LauncherHealth) agyModelCooldown(key string) modelQuotaCooldown {
+	if cooldown, ok := r.ModelCooldowns[key]; ok {
+		return cooldown
+	}
+	return modelQuotaCooldown{Failures: 1, CheckedAt: r.CheckedAt}
+}
+
 // A reset is only an estimate. Only a real successful call clears a model's quota failure.
 func (r LauncherHealth) AgyQuotaProbe(now time.Time) (model string, due bool) {
 	var earliest time.Time
@@ -141,10 +148,7 @@ func (r LauncherHealth) AgyQuotaProbe(now time.Time) (model string, due bool) {
 		if !strings.HasPrefix(key, "model:") {
 			continue
 		}
-		cooldown, ok := r.ModelCooldowns[key]
-		if !ok {
-			cooldown = modelQuotaCooldown{Failures: 1, CheckedAt: r.CheckedAt}
-		}
+		cooldown := r.agyModelCooldown(key)
 		next := cooldown.CheckedAt.Add(cooldown.Delay())
 		if model == "" || next.Before(earliest) {
 			model = strings.TrimPrefix(key, "model:")
@@ -204,16 +208,17 @@ func (s *Component) HealthRoundDelay(now time.Time, interval time.Duration) time
 		if !h.AgyQuota() || h.State == HealthOK {
 			continue
 		}
-		if len(h.ModelCooldowns) == 0 {
-			failures := h.Fails
-			if len(h.LimitFamilies()) > 0 {
-				failures = 1
+		hasModel := false
+		for _, key := range h.LimitFamilies() {
+			if !strings.HasPrefix(key, "model:") {
+				continue
 			}
-			consider(h.CheckedAt.Add((modelQuotaCooldown{Failures: failures}).Delay()))
-		} else {
-			for _, c := range h.ModelCooldowns {
-				consider(c.CheckedAt.Add(c.Delay()))
-			}
+			hasModel = true
+			cooldown := h.agyModelCooldown(key)
+			consider(cooldown.CheckedAt.Add(cooldown.Delay()))
+		}
+		if !hasModel {
+			consider(h.CheckedAt.Add((modelQuotaCooldown{Failures: h.Fails}).Delay()))
 		}
 	}
 	return delay
