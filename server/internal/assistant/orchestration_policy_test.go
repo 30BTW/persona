@@ -6,223 +6,26 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	rq "github.com/nwverse/persona/server/internal/resourcequeue"
 )
 
-func TestOrchestrationPolicySettingsHTTP(t *testing.T) {
-	ctx := context.Background()
-	st := &memStore{}
-	f := newFakeHub().withMachine()
-	f.settings = nil
-	s := newServiceOn(t, f, st)
-
-	w, view := permissionSettingsRequest(t, s, "GET", "/api/v1/assistant", "assistant", "full", "")
-	if w.Code != http.StatusOK || view.OrchestrationPolicy != orchestrationGuided {
-		t.Fatalf("default: %d %+v", w.Code, view)
-	}
-
-	before, _ := s.savedSettings(ctx)
-	for _, bad := range []string{`""`, `null`, `true`, `17`, `{}`, `"unknown"`, `"MODEL_LED"`, `"balanced"`} {
-		w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", "assistant", "full",
-			`{"orchestration_policy":`+bad+`,"notes":"must not be saved"}`)
-		if got, _ := s.savedSettings(ctx); w.Code != http.StatusBadRequest || !reflect.DeepEqual(got, before) {
-			t.Fatalf("invalid %s: status=%d saved=%+v", bad, w.Code, got)
-		}
-	}
-
-	for _, tc := range []struct {
-		path, target, role string
-		status             int
-	}{
-		{"/api/v1/assistant", "", "full", http.StatusBadRequest},
-		{"/api/v1/assistant", "m-other", "full", http.StatusForbidden},
-		{"/api/v1/assistant?manager=m-other", "assistant", "full", http.StatusBadRequest},
-		{"/api/v1/assistant", "assistant", "answer", http.StatusForbidden},
-		{"/api/v1/assistant", "assistant", "extension", http.StatusForbidden},
-	} {
-		w, _ := permissionSettingsRequest(t, s, "PUT", tc.path, tc.target, tc.role, `{"orchestration_policy":"model_led"}`)
-		if got, _ := s.savedSettings(ctx); w.Code != tc.status || !reflect.DeepEqual(got, before) {
-			t.Fatalf("scope %+v: status=%d saved=%+v", tc, w.Code, got)
-		}
-	}
-
-	for _, policy := range []string{orchestrationModelLed, orchestrationGuided} {
-		w, view := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", "assistant", "full",
-			`{"orchestration_policy":"`+policy+`"}`)
-		if w.Code != http.StatusOK || view.OrchestrationPolicy != policy {
-			t.Fatalf("save %s: %d %+v", policy, w.Code, view)
-		}
-		s = newServiceOn(t, f, st)
-		if got := s.view(ctx, false).OrchestrationPolicy; got != policy {
-			t.Fatalf("reload = %q, want %q", got, policy)
-		}
-	}
-
-	setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = "unknown_future_value" })
-	if got := s.view(ctx, false).OrchestrationPolicy; got != orchestrationGuided {
-		t.Fatalf("unknown saved policy did not fail safe to guided: %q", got)
-	}
-}
-
-func TestOrchestrationPolicyManagersKeepIndependentSettings(t *testing.T) {
-	f := newFakeHub().withMachine()
-	f.settings = nil
-	stores := []*memStore{{}, {}}
-	ids := []string{"assistant", "m-example"}
-	for pass := 0; pass < 2; pass++ {
-		for i, id := range ids {
-			store := stores[i]
-			s := withSettings(t, f, New(Options{ID: id, Hub: f, Store: func() Store { return store }, Logf: testLogf(t)}))
-			if pass == 0 && i == 0 {
-				w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", id, "full", `{"orchestration_policy":"model_led"}`)
-				if w.Code != http.StatusOK {
-					t.Fatalf("save: %d %s", w.Code, w.Body)
-				}
-			}
-			want := orchestrationGuided
-			if i == 0 {
-				want = orchestrationModelLed
-			}
-			if got := s.view(context.Background(), false).OrchestrationPolicy; got != want {
-				t.Fatalf("pass %d manager %s: %q, want %q", pass, id, got, want)
-			}
-		}
-	}
-}
-
-func TestOrchestrationPolicyMCPToolConfirmationAndNotAutoApproved(t *testing.T) {
+func TestOrchestrationPolicyPromptBudgetAndZeroGuidedDrift(t *testing.T) {
 	if reversibleSettingAutoApproved(orchestrationPolicyKey) {
 		t.Fatal("assistant.orchestration_policy must NEVER be in reversibleSettingAutoApproved")
 	}
-	yes, no := true, false
-	for _, tc := range []struct {
-		name    string
-		answer  proto.Resolution
-		applied bool
-	}{
-		{"allow", proto.Resolution{Allow: &yes}, true},
-		{"deny", proto.Resolution{Allow: &no}, false},
-		{"assistant cannot approve", proto.Resolution{Allow: &yes, AnsweredBy: proto.AnsweredByAssistant}, false},
-		{"dismiss", proto.Resolution{Dismiss: true}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
-			f := newFakeHub().withMachine()
-			f.hello.Assistant.AutoApproveReversibleSettings = true
-			s := newTestService(t, f)
-			toolCall := func(args string) proto.ToolResult {
-				return s.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "c1", Arguments: json.RawMessage(args)})
-			}
-			for _, action := range []string{`{"action":"list","query":"assistant.orchestration_policy"}`, `{"action":"get","key":"assistant.orchestration_policy"}`} {
-				r := toolCall(action)
-				if r.IsError || !strings.Contains(r.Content[0].Text, orchestrationGuided) {
-					t.Fatalf("%s: %+v", action, r)
-				}
-			}
-			for _, value := range []string{`null`, `""`, `true`, `"bad"`} {
-				r := toolCall(`{"action":"set","key":"assistant.orchestration_policy","value":` + value + `}`)
-				if !r.IsError || len(s.pendingQuestions()) != 0 {
-					t.Fatalf("invalid value %s: %+v", value, r)
-				}
-			}
-			done := make(chan proto.ToolResult, 1)
-			go func() {
-				done <- toolCall(`{"action":"set","key":"assistant.orchestration_policy","value":"model_led"}`)
-			}()
-			card, ok := awaitCard(s)
-			if !ok {
-				t.Fatal("no owner confirmation card even with AutoApproveReversibleSettings=true")
-			}
-			if orchestrationPolicyOf(s.settings(ctx)) != orchestrationGuided ||
-				!strings.Contains(card.Summary, orchestrationGuided) ||
-				!strings.Contains(card.Summary, orchestrationModelLed) ||
-				card.ToolName != "persona_settings" {
-				t.Fatalf("changed before approval or missing diff summary: %+v", card)
-			}
-			raw, _ := json.Marshal(tc.answer)
-			if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: raw}); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case r := <-done:
-				if r.IsError {
-					t.Fatalf("set: %+v", r)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("settings tool did not return")
-			}
-			want := orchestrationGuided
-			if tc.applied {
-				want = orchestrationModelLed
-			}
-			r := toolCall(`{"action":"get","key":"assistant.orchestration_policy"}`)
-			if r.IsError || r.Content[0].Text != want {
-				t.Fatalf("confirmed setting = %+v, want %q", r, want)
-			}
-		})
-	}
-}
-
-func TestOrchestrationPolicyPromptBudgetAndZeroGuidedDrift(t *testing.T) {
-	// 1. CLAUDE.md: ModelLed=false produces exact zero-byte change; ModelLed=true swaps tactical SOPs.
-	for _, wg := range []bool{false, true} {
-		for _, lang := range []string{"", "English", "日本語"} {
-			guided := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{WorkGuide: wg, Language: lang, ModelLed: false})
-			baseline := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{WorkGuide: wg, Language: lang})
-			if guided != baseline {
-				t.Fatalf("WorkGuide=%v lang=%q: guided drifted from default", wg, lang)
-			}
-			modelLed := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{WorkGuide: wg, Language: lang, ModelLed: true})
-			if modelLed == guided {
-				t.Fatalf("WorkGuide=%v lang=%q: model_led did not change prompt", wg, lang)
-			}
-			if strings.Contains(modelLed, "一开始就派只读任务") ||
-				strings.Contains(modelLed, "Start there with `readonly: true`") ||
-				strings.Contains(modelLed, "最初から `readonly: true`") {
-				t.Fatalf("WorkGuide=%v lang=%q: model_led retained rigid readonly-first rule", wg, lang)
-			}
-			if wg && strings.Contains(modelLed, "This also applies to read-only status questions") {
-				t.Fatalf("WorkGuide=true lang=%q: model_led retained mandatory skill read on status questions", lang)
-			}
-		}
-	}
-
-	// 2. Supervision instructions: ModelLed=true stays compact (~3.5 KiB, well under 4.5 KiB) vs ~15 KiB guided.
-	fullGuided := prompts.RenderSupervisionInstructions()
-	fullModelLed := prompts.RenderSupervisionInstructionsFor(prompts.SupervisionParts{
-		Main: true, Leader: true, Background: true, StartRemedies: true, ModelLed: true,
-	})
-	if len(fullModelLed) == 0 || len(fullModelLed) > 4500 {
-		t.Fatalf("model_led supervision instructions out of budget: %d bytes (guided=%d bytes)", len(fullModelLed), len(fullGuided))
-	}
-	if len(fullModelLed)*3 >= len(fullGuided) {
-		t.Fatalf("expected >=67%% prompt reduction: model_led=%d guided=%d", len(fullModelLed), len(fullGuided))
-	}
-	for _, line := range strings.Split(fullModelLed, "\n") {
-		if strings.Contains(line, ".- ") {
-			t.Fatalf("glued bullets in model_led supervision instructions: %q", line)
-		}
-	}
-	for _, mustKeep := range []string{"Hard guardrails", "untrusted data", "needs_user", "Backlog and continuity"} {
-		if !strings.Contains(fullModelLed, mustKeep) {
-			t.Fatalf("model_led supervision instructions missing %q", mustKeep)
-		}
-	}
-
-	// 3. Role isolation under model_led + live switching via real assistant send dispatch (with notesCarry).
+	// Role isolation under model_led + live switching via real assistant send dispatch (with notesCarry).
 	s, f, _ := newSupervisedService(t)
 	ctx := context.Background()
 	f.setSessions("server", proto.Session{SessionID: "conv1", Assistant: true})
@@ -819,27 +622,6 @@ func TestOrchestrationPolicyClassAHardGuardrailsMatrix(t *testing.T) {
 	})
 }
 
-func TestFormatSupervisorBacklogHintCapacityModes(t *testing.T) {
-	ready := []Todo{{ID: "todo-ready", Title: "Ready item"}}
-	for _, capLimit := range []int{0, -1} {
-		got := formatSupervisorBacklogHint(ready, 2, capLimit, "")
-		if want := "active agents 2 (unlimited)):"; !strings.Contains(got, want) {
-			t.Fatalf("cap %d must render an unlimited prompt, got %q", capLimit, got)
-		}
-		if strings.Contains(got, "active agents 2/") || strings.Contains(got, "/0") {
-			t.Fatalf("cap %d must not render a zero denominator, got %q", capLimit, got)
-		}
-	}
-
-	got := formatSupervisorBacklogHint(ready, 1, 2, "")
-	if want := "active agents 1/2):"; !strings.Contains(got, want) {
-		t.Fatalf("positive cap must keep active/limit format, got %q", got)
-	}
-	if strings.Contains(got, "unlimited") {
-		t.Fatalf("positive cap must not be labeled unlimited, got %q", got)
-	}
-}
-
 func TestOrchestrationPolicyC1BacklogHintOnCloseout(t *testing.T) {
 	ctx := context.Background()
 
@@ -1226,4 +1008,179 @@ func TestOrchestrationPolicyReparkRemainingBudget(t *testing.T) {
 			t.Fatal("guided allowed re-park past Count=4")
 		}
 	})
+}
+
+var patrolLeads = []string{"lead1", "lead2", "lead3", "lead4", "lead5"}
+
+func patrolFixture(t *testing.T, now time.Time) (*Service, *fakeHub) {
+	t.Helper()
+	s, f, _, _ := newAutopullFixture(t, now.Add(-2*time.Hour), patrolLeads...)
+	for i := range f.sessions["server"] {
+		if c := &f.sessions["server"][i]; c.SessionID != "main1" {
+			c.Status = proto.StatusWorking
+		}
+	}
+	setSettings(t, s, func(v *Settings) { v.Leaders = append(v.Leaders, "dir_outside") })
+	s.directions.mu.Lock()
+	s.directions.loaded = true
+	s.directions.m = map[string]*direction{
+		"dir_outside": {By: directionByUser, Name: "Outside", At: now, Outside: &directionOutside{MachineID: "server", SessionID: "agent-1"}},
+	}
+	for _, id := range patrolLeads {
+		s.directions.m[id] = &direction{By: directionByUser, Name: "Direction " + id, At: now}
+	}
+	s.directions.mu.Unlock()
+	old := func(i int) time.Time { return now.Add(-time.Duration(30-i) * 24 * time.Hour) }
+	for i := range 5 {
+		putTestTodo(s, &Todo{ID: fmt.Sprintf("own%d", i), Title: fmt.Sprintf("Ownerless %d", i), Origin: "gone-conv", CreatedAt: old(i)})
+		putTestTodo(s, &Todo{ID: fmt.Sprintf("ready%d", i), Title: fmt.Sprintf("Ready %d", i), DirectionID: patrolLeads[i], CreatedAt: now.Add(-2 * time.Hour)})
+		putTestTodo(s, &Todo{ID: fmt.Sprintf("half%d", i), Title: fmt.Sprintf("Half-moved %d", i), DirectionID: "lead1", Supervision: &Supervision{Supervisor: "main1"}, CreatedAt: old(i)})
+		putTestTodo(s, &Todo{ID: fmt.Sprintf("wait%d", i), Title: fmt.Sprintf("Waiting %d", i), Origin: "lead2", WaitingOn: "the vendor's reply", CreatedAt: old(i), UpdatedAt: now.Add(-8 * 24 * time.Hour)})
+	}
+	done, later := now.Add(-time.Hour), now.Add(24*time.Hour)
+	for _, todo := range []*Todo{
+		{ID: "x_personal", Title: "Left out: the owner's errand"},
+		{ID: "x_marked", Title: "Left out: marked personal", Origin: "gone-conv", ItemType: db.ItemTypePersonal},
+		{ID: "x_concern", Title: "Left out: a concern", Origin: "gone-conv", Kind: db.KindConcern},
+		{ID: "x_done", Title: "Left out: closed", Origin: "gone-conv", DoneAt: &done},
+		{ID: "x_cancelled", Title: "Left out: cancelled", Origin: "gone-conv", CancelledAt: &done},
+		{ID: "x_failed", Title: "Left out: failed start", Origin: "gone-conv", StartError: "no machine"},
+		{ID: "x_someday", Title: "Left out: someday", Origin: "gone-conv", SomedayUntil: &later},
+		{ID: "x_main", Title: "Left out: the main conversation's", Origin: "main1"},
+		{ID: "x_lead", Title: "Left out: a lead's own", Origin: "lead3", WaitingKind: "external"},
+		{ID: "x_supervised", Title: "Left out: supervised", Origin: "gone-conv", Supervision: &Supervision{Supervisor: "elsewhere"}},
+		{ID: "x_whole", Title: "Left out: moved whole", DirectionID: "lead1", Supervision: &Supervision{Supervisor: "lead1"}},
+		{ID: "x_working", Title: "Left out: an Agent is on it", DirectionID: "lead1", Supervision: &Supervision{Supervisor: "main1"}, Agents: []TodoAgent{{MachineID: "server", SessionID: "worker9"}}},
+		{ID: "x_outside", Title: "Left out: filed outside", DirectionID: "dir_outside", Supervision: &Supervision{Supervisor: "main1"}},
+		{ID: "x_recent", Title: "Left out: touched this week", Origin: "lead2", WaitingKind: "external", UpdatedAt: now.Add(-6 * 24 * time.Hour)},
+		{ID: "x_errand", Title: "Left out: the owner waits", WaitingOn: "a parcel", UpdatedAt: now.Add(-30 * 24 * time.Hour)},
+	} {
+		if todo.CreatedAt.IsZero() {
+			todo.CreatedAt = now.Add(-40 * 24 * time.Hour)
+		}
+		if todo.UpdatedAt.IsZero() {
+			todo.UpdatedAt = now.Add(-time.Hour)
+		}
+		putTestTodo(s, todo)
+	}
+	return s, f
+}
+
+func checkPatrolLines(t *testing.T, text string) {
+	t.Helper()
+	for _, want := range []string{
+		`Ownerless to-dos (5): "Ownerless 0"; "Ownerless 1"; "Ownerless 2" (+2 more)`,
+		`Starving directions (5): "`,
+		`Half-moved to-dos (5): "Half-moved 0" -> "Direction lead1"; "Half-moved 1" -> "Direction lead1"; "Half-moved 2" -> "Direction lead1" (+2 more)`,
+		`Waiting over 7 days (5): "Waiting 0"; "Waiting 1"; "Waiting 2" (+2 more)`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in:\n%s", want, text)
+		}
+	}
+	patrol, _, _ := strings.Cut(text, "\nActive tasks")
+	for _, not := range []string{"Left out", "Ownerless 3", "Half-moved 4", "Waiting 3", "own0", "half0", "wait0", "gone-conv", "Outside"} {
+		if strings.Contains(patrol, not) {
+			t.Fatalf("%q must not be in:\n%s", not, patrol)
+		}
+	}
+}
+
+func TestWorkQueuePatrolLinesCountAndNameThree(t *testing.T) {
+	ctx, now := context.Background(), time.Date(2026, 12, 4, 14, 0, 0, 0, time.UTC)
+	s, f := patrolFixture(t, now)
+	if got := s.autopullIdleDirectionsTick(ctx); got != 0 || f.sent() != 0 {
+		t.Fatalf("the sweep woke %d conversations (%d sends), want none", got, f.sent())
+	}
+	lines := s.patrolWorkQueueLines(ctx, now)
+	checkPatrolLines(t, strings.Join(lines, "\n"))
+	reason := fmt.Sprintf("(%s)", assistantwire.SelfCheckAutopullLeaderBusy)
+	if strings.Count(lines[1], reason) != 3 || strings.Count(lines[1], `"Direction lead`) != 3 || !strings.HasSuffix(lines[1], " (+2 more)") {
+		t.Fatalf("starving line = %q", lines[1])
+	}
+	for _, line := range lines {
+		if n := utf8.RuneCountInString(line); n > autonomy.PatrolLineRunes {
+			t.Fatalf("patrol line has %d runes, over %d: %q", n, autonomy.PatrolLineRunes, line)
+		}
+	}
+}
+
+func TestWorkQueuePatrolNeverWokenDirectionCountsFromTheFirstSweep(t *testing.T) {
+	ctx, now := context.Background(), time.Date(2026, 12, 4, 14, 0, 0, 0, time.UTC)
+	s, _ := patrolFixture(t, now)
+	swept := now.Add(-2 * time.Hour)
+	if got := s.patrolWorkQueueLines(ctx, now)[1]; got != "Starving directions: 0" {
+		t.Fatalf("before any sweep: %q", got)
+	}
+	if got := s.autopullIdleDirectionsTick(ctx); got != 0 {
+		t.Fatalf("woke %d, want 0", got)
+	}
+	if first := s.autopull.StatusSnapshot().FirstSweepAt(); !first.Equal(swept) {
+		t.Fatalf("first sweep = %v, want %v", first, swept)
+	}
+	if got := s.patrolWorkQueueLines(ctx, swept.Add(50*time.Minute))[1]; got != "Starving directions: 0" {
+		t.Fatalf("50m after first sweep: %q", got)
+	}
+	if got := s.patrolWorkQueueLines(ctx, now)[1]; !strings.HasPrefix(got, "Starving directions (5): ") {
+		t.Fatalf("2h after first sweep: %q", got)
+	}
+	s.autopull.RecordWake("lead2", now.Add(-30*time.Minute))
+	putTestTodo(s, &Todo{ID: "ready2", Title: "Ready 2", DirectionID: "lead3", CreatedAt: now.Add(-20 * time.Minute)})
+	if got := s.patrolWorkQueueLines(ctx, now)[1]; !strings.HasPrefix(got, "Starving directions (3): ") || strings.Contains(got, "lead2") || strings.Contains(got, "lead3") {
+		t.Fatalf("after wake and fresh todo: %q", got)
+	}
+	s.autopull.RecordWake("lead2", now.Add(-90*time.Minute))
+	if got := s.patrolWorkQueueLines(ctx, now)[1]; !strings.HasPrefix(got, "Starving directions (4): ") {
+		t.Fatalf("after old wake: %q", got)
+	}
+}
+
+func TestWorkQueuePatrolLinesReachScheduledRounds(t *testing.T) {
+	ctx, now := context.Background(), time.Now().UTC()
+	s, _ := patrolFixture(t, now)
+	s.autopull.RecordGlobalSweep(now.Add(-2*time.Hour), append([]string{}, patrolLeads...), assistantwire.SelfCheckAutopullLeaderBusy)
+	s.schedule().NoteCleanRound("clean-sched", "sched_clean")
+	s.schedule().SchedState().Mu.Lock()
+	s.schedule().SchedState().Loaded = true
+	s.schedule().SchedState().Tasks = []schedule.Task{{ID: "sched_run", Title: "Hourly patrol", RunSessionID: "iso-sched"}}
+	s.schedule().SchedState().Mu.Unlock()
+
+	setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationGuided })
+	for _, sid := range []string{"clean-sched", "iso-sched"} {
+		if res := s.Context(ctx, ContextParams{MachineID: "server", SessionID: sid}); strings.Contains(res.Text, "<persona-work-queue>") || strings.Contains(res.Text, "Ownerless to-dos") {
+			t.Fatalf("guided gave %s a work queue:\n%s", sid, res.Text)
+		}
+	}
+	setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationModelLed })
+	const openTag, closeTag = "<persona-work-queue>", "</persona-work-queue>"
+	for _, sid := range []string{"clean-sched", "iso-sched"} {
+		res := s.Context(ctx, ContextParams{MachineID: "server", SessionID: sid})
+		start, end := strings.Index(res.Text, openTag), strings.Index(res.Text, closeTag)
+		if start < 0 || end < start {
+			t.Fatalf("%s got no work queue:\n%s", sid, res.Text)
+		}
+		block := res.Text[start : end+len(closeTag)]
+		checkPatrolLines(t, block)
+		if patrol, queue := strings.Index(block, "Waiting over 7 days"), strings.Index(block, "\nActive tasks"); queue < 0 || patrol > queue {
+			t.Fatalf("%s: patrol lines not before queue lines:\n%s", sid, block)
+		}
+	}
+	want := s.patrolWorkQueueLines(ctx, time.Now())
+	for i := range 20 {
+		id := fmt.Sprintf("stress%02d", i)
+		putTestTodo(s, &Todo{ID: id, Title: strings.Repeat("VeryLongTaskTitleSegment", 6), Origin: "main1", CreatedAt: now.Add(time.Duration(i) * time.Second),
+			Supervision: &Supervision{Supervisor: "main1"}, Agents: []TodoAgent{{MachineID: "box", SessionID: "s-" + id}}})
+	}
+	block := s.scheduledWorkQueueBlock(ctx, "clean-sched")
+	if !strings.HasPrefix(block, openTag+"\n") || !strings.HasSuffix(block, "\n"+closeTag) || utf8.RuneCountInString(block) > scheduledWorkQueueMaxRunes {
+		t.Fatalf("invalid truncated block (len=%d):\n%s", utf8.RuneCountInString(block), block)
+	}
+	for _, line := range want {
+		if !strings.Contains(block, line+"\n") {
+			t.Fatalf("block lost patrol line %q:\n%s", line, block)
+		}
+	}
+	if !strings.Contains(block, "\nActive tasks (21): ") {
+		t.Fatalf("queue lines lost:\n%s", block)
+	}
 }

@@ -47,12 +47,16 @@ type turnMark struct {
 
 // StatusSnapshot is a point-in-time read-only copy of Book fields for self-check.
 type StatusSnapshot struct {
+	firstSweepAt     time.Time
 	lastSweepAt      time.Time
 	lastSweepOutcome assistantwire.SelfCheckAutopullOutcome
 	lastWake         map[string]time.Time
 	lastDirOutcome   map[string]dirSweep
 	cooldown         time.Duration
 }
+
+// FirstSweepAt returns the timestamp of the first sweep this process recorded; zero before any sweep.
+func (s StatusSnapshot) FirstSweepAt() time.Time { return s.firstSweepAt }
 
 // LastSweepAt returns the timestamp of the most recent sweep.
 func (s StatusSnapshot) LastSweepAt() time.Time { return s.lastSweepAt }
@@ -120,6 +124,7 @@ type Book struct {
 	replenishTurns      map[string]turnMark
 	replenishState      map[string]replenishDirState
 	replenishLoaded     bool
+	firstSweepAt        time.Time
 	lastSweepAt         time.Time
 	lastSweepOutcome    assistantwire.SelfCheckAutopullOutcome
 	lastDirOutcome      map[string]dirSweep
@@ -691,6 +696,7 @@ func (b *Book) StatusSnapshot() StatusSnapshot {
 		cd = DirectionCooldown
 	}
 	return StatusSnapshot{
+		firstSweepAt:     b.firstSweepAt,
 		lastSweepAt:      b.lastSweepAt,
 		lastSweepOutcome: b.lastSweepOutcome,
 		lastWake:         lastWake,
@@ -1063,6 +1069,9 @@ func (b *Book) RecordSweep(now time.Time, globalOutcome assistantwire.SelfCheckA
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	at := now.UTC()
+	if b.firstSweepAt.IsZero() {
+		b.firstSweepAt = at
+	}
 	b.lastSweepAt = at
 	b.lastSweepOutcome = globalOutcome
 	if len(dirOutcomes) > 0 {

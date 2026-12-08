@@ -2377,6 +2377,29 @@ history remain available. To-do creation and reassignment store direction owners
 rows with unset ownership retain their previous attribution. Moving a to-do in the hierarchy leaves its saved
 direction and execution dependencies in place. Critical-path ranking follows active to-do prerequisite edges.
 
+- **A scheduled round is told what nothing will pick up.** Under `model_led` and `autonomous`, the
+  `<persona-work-queue>` block of a scheduled round carries four patrol lines ahead of its queue lines
+  (`assistant/autonomy/patrol.go`), each a count and at most three entries, with titles cut to 30 characters and
+  direction names to 24:
+  - **Ownerless to-dos**: open tasks with no supervisor that neither a current direction nor the main conversation
+    would pull by autopull's ownership rule. A cancelled task, a failed start, one put off to Someday and the owner's
+    personal items are left out.
+  - **Starving directions**: a direction with ready to-dos and room under its cap, whose oldest ready to-do is more
+    than an hour old and which was not woken in the past hour, with the latest autopull outcome as the reason. A
+    direction never woken since the hub started counts from the hub's first autopull sweep, so a restart neither
+    makes every direction starving nor hides one for good; with autopull off no direction is listed. When the
+    autopull reading is not available the line says `unknown`.
+  - **Half-moved to-dos**: labelled for a current direction that has a conversation, still supervised by another
+    conversation, with no Agent working on it.
+  - **Waiting over 7 days**: an open task that carries `waiting_kind` or `waiting_on` and has not changed for seven
+    days. Autopull never pulls a waiting to-do, and the mark has no expiry of its own.
+
+  The lines are the same for every session that gets the block, and the block's bound grew by 950 characters to
+  hold them, so the queue lines keep the room they had. The daily list of handed-out tasks nothing works on
+  (`assistant/card_ledger_unattended.go`) is split the same way, into the ownerless ones and those queued in a
+  direction or with a supervisor, and the self-check's stalled summary counts the first part as optional
+  `unassigned`.
+
 ### Direction label and supervisor
 
 A to-do's `direction_id` says which direction it is filed under; its supervision ledger says which conversation

@@ -433,7 +433,9 @@ func (s *Service) collectSelfCheckStalled(ctx context.Context, now time.Time) as
 	s.todos.mu.RUnlock()
 
 	summary.Total = summary.Parked + summary.NeedsUser
-	summary.Unattended = len(s.unattendedHandedOut())
+	unattended := s.unattendedHandedOut()
+	ownerless, _ := unattendedOwnerless(unattended, s.settings(ctx))
+	summary.Unattended, summary.Unassigned = len(unattended), len(ownerless)
 	slices.SortFunc(summary.Samples, func(a, b assistantwire.SelfCheckStalledTask) int {
 		return cmp.Or(b.AgeHours-a.AgeHours, strings.Compare(string(a.TodoID), string(b.TodoID)))
 	})

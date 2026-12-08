@@ -767,7 +767,7 @@ func (s *Service) reportCardLedger(ctx context.Context, now time.Time) {
 	rows := slices.Clone(b.days[day])
 	b.mu.Unlock()
 	text := cardLedgerReport(day, rows)
-	if u := unattendedReport(s.unattendedHandedOut()); u != "" {
+	if u := unattendedReport(unattendedOwnerless(s.unattendedHandedOut(), s.settings(ctx))); u != "" {
 		text = strings.TrimSpace(text + "\n\n" + u)
 	}
 	if sc := s.selfCheckReportText(ctx, now); sc != "" {

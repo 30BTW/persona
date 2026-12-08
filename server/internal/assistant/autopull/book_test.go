@@ -260,3 +260,18 @@ func TestBookDeletedTodoPreservesOriginalCancelTime(t *testing.T) {
 		t.Fatalf("expected original cancel time %v, got %+v", cancelAt, evs)
 	}
 }
+
+// The first sweep this process recorded stays the first, whatever is swept later; before any sweep there is none.
+func TestBookKeepsTheFirstSweepTime(t *testing.T) {
+	base := time.Date(2026, 12, 4, 14, 0, 0, 0, time.UTC)
+	var b Book
+	if at := b.StatusSnapshot().FirstSweepAt(); !at.IsZero() {
+		t.Fatalf("first sweep before any sweep = %v", at)
+	}
+	b.RecordSweep(base, assistantwire.SelfCheckAutopullNoReadyTodos, nil)
+	b.RecordGlobalSweep(base.Add(30*time.Minute), []string{"lead1"}, assistantwire.SelfCheckAutopullLeaderBusy)
+	snap := b.StatusSnapshot()
+	if !snap.FirstSweepAt().Equal(base) || !snap.LastSweepAt().Equal(base.Add(30*time.Minute)) {
+		t.Fatalf("first sweep %v, last sweep %v, want %v and half an hour later", snap.FirstSweepAt(), snap.LastSweepAt(), base)
+	}
+}

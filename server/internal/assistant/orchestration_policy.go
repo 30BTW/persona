@@ -31,8 +31,8 @@ const (
 	orchestrationAutonomous = settings.OrchestrationAutonomous
 
 	supervisorBacklogLimit = 5
-	// 800 for the queue lines, ~600 for the launcher-group usage lines, and ~50 for the merged-PR line.
-	scheduledWorkQueueMaxRunes = 1500
+	// 800 for the queue lines, ~600 for the launcher-group usage lines, ~50 for the merged-PR line, and ~950 for the patrol lines.
+	scheduledWorkQueueMaxRunes = 2450
 
 	backlogHintTaskCooldown = 15 * time.Minute
 	backlogHintDirCooldown  = 2 * time.Minute
@@ -668,6 +668,7 @@ func (s *Service) scheduledWorkQueueBlock(ctx context.Context, sessionID string)
 	now := time.Now()
 	prefix := []string{fmt.Sprintf("PRs merged in the past hour: %d", s.mergedPRsSince(now.Add(-time.Hour), now))}
 	prefix = append(prefix, s.launcherGroupUsageLines(ctx, now)...)
+	prefix = append(prefix, s.patrolWorkQueueLines(ctx, now)...)
 	return autonomy.FormatScheduledWorkQueueWithPrefix(prefix, active, queued, resLines, scheduledWorkQueueMaxRunes)
 }
 
@@ -694,4 +695,42 @@ func (s *Service) launcherGroupUsageLines(ctx context.Context, now time.Time) []
 		}
 		return out, nil
 	})
+}
+
+func (s *Service) patrolWorkQueueLines(ctx context.Context, now time.Time) []string {
+	cfg := s.settings(ctx)
+	_, names := s.currentLeaders(ctx, cfg)
+	type target struct {
+		ok   bool
+		name string
+	}
+	targets := map[string]target{}
+	var todos []Todo
+	s.todos.mu.RLock()
+	for _, todo := range s.todos.todos {
+		if todo != nil && todo.DoneAt == nil && !todo.Cancelled() && !todo.isConcern() && !isAskTodo(todo.ID) &&
+			strings.TrimSpace(todo.MergedInto) == "" && effectiveTodoItemType(*todo, false) != db.ItemTypePersonal {
+			todos = append(todos, *todo)
+		}
+	}
+	s.todos.mu.RUnlock()
+	candidates := make([]autonomy.PatrolCandidate, 0, len(todos))
+	for _, t := range todos {
+		ownerless := t.StartError == "" && (t.SomedayUntil == nil || !t.SomedayUntil.After(now)) && !todoHeld(t, cfg)
+		halfMoved, dirName := false, ""
+		if dir, sup := t.DirectionID, supervisorOf(t); dir != "" && dir != cfg.Main && slices.Contains(cfg.Leaders, dir) && sup != "" && sup != dir && !todoHasActiveAgent(t) {
+			to, seen := targets[dir]
+			if !seen {
+				d, known, loaded := s.directionSnapshot(ctx, dir)
+				to = target{ok: loaded && !(known && (d.Outside != nil || d.EndedAt != nil)), name: cmp.Or(strings.TrimSpace(names[dir]), strings.TrimSpace(d.Name), short(dir))}
+				targets[dir] = to
+			}
+			halfMoved, dirName = to.ok, to.name
+		}
+		waiting := strings.TrimSpace(t.WaitingKind) != "" || strings.TrimSpace(t.WaitingOn) != ""
+		candidates = append(candidates, autonomy.NewPatrolCandidate(t.ID, t.Title, dirName, ownerless, halfMoved, waiting, t.CreatedAt, cmp.Or(t.UpdatedAt, t.CreatedAt)))
+	}
+	oldest := map[string]time.Time{}
+	status := s.autopullStatusWithOldestReady(ctx, now, oldest)
+	return autonomy.BuildPatrolLines(candidates, status, oldest, s.autopull.StatusSnapshot().FirstSweepAt(), now)
 }

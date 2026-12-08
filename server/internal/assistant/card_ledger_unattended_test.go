@@ -41,13 +41,13 @@ func TestUnattendedHandedOutTasksGoToTheMainConversation(t *testing.T) {
 	if len(list) != 2 || list[0].ID != "older" || list[1].ID != "lone" {
 		t.Fatalf("unattended = %+v, want older then lone", list)
 	}
-	report := unattendedReport(list)
+	report := unattendedReport(unattendedOwnerless(list, s.settings(ctx)))
 	for _, want := range []string{"Handed-out tasks nothing works on: 2.", `older "Rename the module" (from conv2)`, `lone "Fix the flaky test" (from lead1)`} {
 		if !strings.Contains(report, want) {
 			t.Errorf("the report lacks %q:\n%s", want, report)
 		}
 	}
-	if unattendedReport(nil) != "" {
+	if unattendedReport(nil, nil) != "" {
 		t.Error("no unattended tasks: a report")
 	}
 
@@ -71,9 +71,50 @@ func TestUnattendedReportNamesTheFirstTen(t *testing.T) {
 	for i := range unattendedListed + 3 {
 		list = append(list, Todo{ID: fmt.Sprintf("t%d", i), Title: "task", Origin: "lead1"})
 	}
-	r := unattendedReport(list)
+	r := unattendedReport(list, nil)
 	if !strings.Contains(r, "\n- and 3 more") || strings.Contains(r, "t10 ") {
 		t.Fatalf("report:\n%s", r)
+	}
+}
+
+func TestUnattendedReportSplitsOwnerlessFromQueued(t *testing.T) {
+	s, _ := newQuietService(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead1"} })
+	s.todos.mu.Lock()
+	s.todos.loaded = true
+	s.todos.todos = map[string]*Todo{}
+	for i, todo := range []Todo{
+		{ID: "stray", Title: "Rename the module", Origin: "conv2"},
+		{ID: "opened", Title: "Fix the flaky test", Origin: "lead1"},
+		{ID: "filed", Title: "Write the notes", Origin: "conv2", DirectionID: "lead1"},
+		{ID: "followed", Title: "Ship it", Origin: "conv2", Supervision: &Supervision{Supervisor: "conv3"}},
+	} {
+		todo.CreatedAt = now.Add(time.Duration(i-10) * time.Hour)
+		s.todos.todos[todo.ID] = &todo
+	}
+	s.todos.mu.Unlock()
+
+	ownerless, queued := unattendedOwnerless(s.unattendedHandedOut(), s.settings(ctx))
+	if len(ownerless) != 1 || ownerless[0].ID != "stray" || len(queued) != 3 {
+		t.Fatalf("ownerless = %+v, queued = %+v", ownerless, queued)
+	}
+	report := unattendedReport(ownerless, queued)
+	for _, want := range []string{"Handed-out tasks nothing works on: 4.", "\nOwnerless, nothing will pick these up (1):\n- stray \"Rename the module\" (from conv2)", "\nQueued in a direction or with a supervisor (3):\n- opened \"Fix the flaky test\" (from lead1)\n- filed "} {
+		if !strings.Contains(report, want) {
+			t.Errorf("the report lacks %q:\n%s", want, report)
+		}
+	}
+	if summary := s.collectSelfCheckStalled(ctx, now); summary.Unattended != 4 || summary.Unassigned != 1 {
+		t.Errorf("self-check counts unattended %d, unassigned %d, want 4 and 1", summary.Unattended, summary.Unassigned)
+	}
+	var many []Todo
+	for i := range unattendedListed {
+		many = append(many, Todo{ID: fmt.Sprintf("o%d", i), Title: "task", Origin: "conv2"})
+	}
+	if r := unattendedReport(many, queued); !strings.Contains(r, "\n- o9 ") || !strings.HasSuffix(r, "(3):\n- and 3 more") {
+		t.Errorf("report past the listed bound:\n%s", r)
 	}
 }
 

@@ -122,6 +122,7 @@ type SelfCheckStalledSummary struct {
 	NeedsUser     int                    `json:"needs_user"`
 	PendingReview int                    `json:"pending_review"`
 	Unattended    int                    `json:"unattended"`
+	Unassigned    int                    `json:"unassigned,omitempty"`
 	Samples       []SelfCheckStalledTask `json:"samples"`
 }
 
