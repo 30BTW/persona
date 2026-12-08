@@ -13,12 +13,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -42,7 +42,7 @@ type targetCacheMeta struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-var cargoHashSuffixRE = regexp.MustCompile(`-([0-9a-f]{16})$`)
+var cargoHashSuffixRE = lazyre.New(`-([0-9a-f]{16})$`)
 
 // seedWorktreeTargetCache populates dest/target from a warm per-repository cache under <commonGitDir>
 // (or directly from src/target on a cold CoW/non-CoW miss) when worktree_build_cache is enabled.
