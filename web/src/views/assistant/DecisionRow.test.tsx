@@ -590,26 +590,41 @@ describe("a decision in the Needs you tray", () => {
     toast.mockRestore();
   });
 
-  it("says a recorded answer the terminal refused is recorded and not reached, and keeps the options to send it again", async () => {
+  it("says a recorded answer the terminal refused is recorded and not reached, and offers only to send it again", async () => {
     setAgentOpenMode("page");
     status = 423;
     refusal = { code: "dialog_open", delivered: "none", recorded: true, retryable: false, error: "a dialog is open", dialog: "Approaching rate limits", machine_id: "demo", session_id: "worker" };
     const toast = vi.spyOn(atoms, "toast");
     await mount();
-    act(() => optionButtons()[0].click());
+    const chosen = decision.options![1].label;
+    act(() => optionButtons()[1].click());
     await flush();
     expect(posts).toHaveLength(1);
-    // not settled as delivered or on its way (#25289): the card says it is kept and did not reach the Agent
+    // not settled as delivered or on its way (#25289): the card says what it kept and that it did not reach the Agent
     expect(row().querySelector("[data-decision-done]")).toBeNull();
-    expect(row().querySelector("[data-decision-recorded]")?.textContent).toBe(t("assistant-brief.recorded_refused"));
-    expect(row().querySelector("[data-decision-blocked]")?.textContent).toContain("Approaching rate limits");
+    const kept = row().querySelector("[data-decision-kept]")!;
+    expect(kept.textContent).toContain(t("todos.ask_blocked", { option: chosen }));
+    expect(kept.textContent).toContain("Approaching rate limits");
     expect(toast).not.toHaveBeenCalled();
-    // choosing again sends the same round once more
-    expect(optionButtons().length).toBeGreaterThan(0);
-    act(() => optionButtons()[0].click());
+    // only the recorded answer, sent again (#25534): no options and no answer of one's own
+    expect(optionButtons()).toEqual([]);
+    expect(row().querySelector("[data-decision-write]")).toBeNull();
+    const resend = [...kept.querySelectorAll("button")].find((b) => b.textContent === t("todos.ask_resend"))!;
+    act(() => resend.click());
     await flush();
     expect(posts).toHaveLength(2);
+    expect(posts[1].body).toEqual({ asked_at: at, option: chosen });
     toast.mockRestore();
+  });
+
+  it("draws a blocked round as its recorded answer, and hands it to the supervisor on Don't handle", async () => {
+    ask = { ...decision, delivery: "blocked", chosen: decision.options![1].label, card: { card_class: "answer", actions: [{ key: "later" }, { key: "dismiss" }] } };
+    await mount();
+    expect(row().querySelector("[data-decision-kept]")?.textContent).toContain(t("todos.ask_blocked", { option: decision.options![1].label }));
+    expect(optionButtons()).toEqual([]);
+    { const press = aside(1); expect(press.textContent).toContain(t("assistant-task-actions.dismiss_blocked_detail", { option: decision.options![1].label })); await act(async () => press.click()); }
+    await flush();
+    expect(posts).toEqual([{ path: expect.stringContaining(`/todos/decision-task/asks/${encodeURIComponent(`todo:decision@${at}`)}/answer`), body: { outcome: "decline" } }]);
   });
 
   it("answers in own words directly inline, keeping an unrelated conversation draft route intact", async () => {

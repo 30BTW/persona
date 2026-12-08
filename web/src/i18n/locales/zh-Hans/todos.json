@@ -293,6 +293,7 @@
   "ask_ok": "采纳",
   "ask_answer": "前往对话回答",
   "ask_failed": "操作失败：{error}",
+  "ask_blocked": "已记下「{option}」，没送到",
   "ask_resend": "重新发送",
   "ask_held": "随下次简报送达",
   "ask_held_hint": "此项决定暂不紧急，未发送推送提醒。它将在下次简报中汇总送达，你也可以随时在此直接回复。",

@@ -30,6 +30,7 @@
   "use_launcher_instead": "{launcher} で開始",
   "later_detail": "ここでいったん隠します。何も送信しません",
   "dismiss_decision_detail": "タスクは開いたまま、どれも選びません。元に戻せます",
+  "dismiss_blocked_detail": "代わりに監督役が「{option}」を引き継いで伝えます。元に戻せません",
   "dismiss_draft_detail": "この返信は送らず、タスクは開いたままにします",
   "more_actions": "その他の操作"
 }

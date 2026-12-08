@@ -30,6 +30,7 @@
   "use_launcher_instead": "Use {launcher} instead",
   "later_detail": "Hide it here for now; nothing is sent",
   "dismiss_decision_detail": "Keep the task open and choose nothing; you can undo it",
+  "dismiss_blocked_detail": "The supervisor passes on “{option}” instead; this can't be undone",
   "dismiss_draft_detail": "Don't send this reply; the task stays open",
   "more_actions": "More actions"
 }

@@ -6,7 +6,7 @@ import { errorText } from "../lib/api";
 import { conversationTitle } from "../lib/conversations";
 import { useCachedDirectionNames } from "../lib/direction-names";
 import { acceptBrief } from "../lib/accept-brief";
-import { recordedRefusal } from "../lib/answer-taken";
+import { blockedChoice, recordedRefusal } from "../lib/answer-taken";
 import { linkedDecisionEvidence } from "../lib/home-needs-you";
 import { defaultManager } from "../lib/manager-choice";
 import { href, navigate, onLinkClick, type Route } from "../lib/router";
@@ -52,6 +52,8 @@ function OverviewDecisionRow({ todo, interactions }: { todo: Todo; interactions:
   const conversations = useStore((s) => s.assistant?.conversations);
   const [sending, setSending] = useState<string | null>(null);
   const [answered, setAnswered] = useState<string | null>(null);
+  // the answer a refusal kept (#25289), until the row says its round is blocked (#25490)
+  const [refused, setRefused] = useState<{ round: string; choice: string } | null>(null);
 
   const ask = openAsk(todo);
   const review = latestReview(todo.supervision);
@@ -62,6 +64,7 @@ function OverviewDecisionRow({ todo, interactions }: { todo: Todo; interactions:
     ? evidence[0]?.label
     : ask?.question?.trim() || ask?.verdict?.trim() || review?.reason?.trim() || review?.note?.trim();
   const options = ask ? askOptions(ask) : [];
+  const kept = blockedChoice(ask) || (refused && refused.round === ask?.asked_at ? refused.choice : "");
   const canQuickPick = !runQuestion && Boolean(ask?.asked_at && options.length > 0 && !requiresDetailReview(todo));
   const to: Route = { name: "todos", id: todo.id, ...(todo.manager ? { manager: todo.manager } : {}) };
   const evidenceCards = evidence.map(({ id, label, raw }) => (
@@ -79,7 +82,7 @@ function OverviewDecisionRow({ todo, interactions }: { todo: Todo; interactions:
       setAnswered(res === "handled" ? t("assistant-brief.handled") : res === "recorded" ? t("assistant-brief.recorded_not_delivered") : res === "pending" ? t("assistant-brief.recorded_pending_delivery") : t("assistant-decisionrow.chosen", { option }));
       if (res === "handled") void refreshTodos();
     } catch (e) {
-      if (recordedRefusal(e)) toast(t("assistant-brief.recorded_refused")); // kept; choosing again sends it (#25289)
+      if (recordedRefusal(e)) setRefused({ round: ask.asked_at, choice: option }); // kept: the row offers to send it again (#25289)
       else toast(t("assistant-brief.accept_failed", { error: errorText(e) }), "error");
     } finally {
       setSending(null);
@@ -115,6 +118,17 @@ function OverviewDecisionRow({ todo, interactions }: { todo: Todo; interactions:
           <span className="inline-flex items-center gap-1 text-label text-green">
             {answered}
           </span>
+        ) : kept && !runQuestion ? (
+          // a blocked round takes only its recorded answer again (#25534)
+          <>
+            <span data-overview-kept className="basis-full text-label text-orange [overflow-wrap:anywhere]">{t("todos.ask_blocked", { option: kept })}</span>
+            <Button tone="primary" icon="send" busy={sending === kept} disabled={sending !== null} onClick={() => void pick(kept)}>
+              {t("todos.ask_resend")}
+            </Button>
+            <Button tone="quiet" disabled={sending !== null} onClick={() => navigate(to)}>
+              {t("assistant-brief.open")}
+            </Button>
+          </>
         ) : canQuickPick ? (
           <>
             {options.map((opt) => {

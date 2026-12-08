@@ -7,6 +7,7 @@ import { t } from "../../i18n";
 import { api, credentialOwner, enc, errorText } from "../../lib/api";
 import { decisionLaterKey, decisionRound } from "../../lib/assistant-entries";
 import { askRow } from "../../lib/brief-rows";
+import { blockedChoice } from "../../lib/answer-taken";
 import { later } from "../../lib/feed";
 import { defaultManager, MANAGER_HEADER, shownManager } from "../../lib/manager-choice";
 import { getState, hubHas, putTodo, refreshTodos, useStore } from "../../lib/store";
@@ -36,6 +37,7 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
   const detail = useTodoDetail(ask ? undefined : todo.id, todo.manager);
   const review = latestReview(todoWithDetail(todo, detail).supervision);
   const round = decisionRound(todo);
+  const kept = blockedChoice(ask);
   const admission = useRef(false);
   const [busy, setBusy] = useState(false);
   const [dismissing, setDismissing] = useState(false);
@@ -60,13 +62,25 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
     headers: { [MANAGER_HEADER]: manager }, isAuthContextCurrent: current,
   });
   const dismiss = async () => {
-    if (admission.current || !round || dismissBlocked || !current()) return;
+    if (admission.current || (!kept && (!round || dismissBlocked)) || !current()) return;
     admission.current = true;
     setBusy(true);
     setDismissing(true);
     const deferredKey = decisionLaterKey(todo);
     later(deferredKey);
     try {
+      if (kept && ask) {
+        // Don't handle on a blocked round hands its recorded answer to the supervisor to pass on (#25534): the asks
+        // route's decline, not a dismissal of the decision, so nothing to undo
+        await api(`/todos/${enc(todo.id)}/asks/${enc(`todo:decision@${ask.asked_at}`)}/answer`, {
+          method: "POST", json: { outcome: "decline" }, headers: { [MANAGER_HEADER]: manager }, isAuthContextCurrent: current,
+        });
+        if (!current()) return;
+        later(deferredKey, false);
+        toast(t("assistant-brief.recorded_not_delivered"), "ok");
+        void refreshTodos();
+        return;
+      }
       const state = await write();
       if (!current()) return;
       apply(state);
@@ -103,7 +117,7 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
   const offersLater = aside && cardOffer(ask?.card, "later", true).offered;
   const dismissOffer = cardOffer(ask?.card, "dismiss", true);
   const offersDismiss = aside && dismissOffer.offered;
-  const dismissBlocked = declaresActions(ask?.card) ? dismissOffer.disabled : !round;
+  const dismissBlocked = !kept && (declaresActions(ask?.card) ? dismissOffer.disabled : !round);
   const buttons = (offersLater || offersDismiss) && <>
     {offersLater && <Button className="min-h-11" disabled={busy} onClick={defer} testId="decision-later">{t("assistant-task-actions.later")}</Button>}
     {offersDismiss && <Button className="min-h-11" disabled={busy || dismissBlocked} busy={dismissing} onClick={dismiss} testId="decision-dismiss">{t("assistant-task-actions.dismiss_draft")}</Button>}
@@ -117,7 +131,7 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
   const moreItems: { aside: MenuItem[]; another: MenuItem[] } = {
     aside: [
       ...(offersLater ? [{ key: "later", label: t("assistant-task-actions.later"), detail: t("assistant-task-actions.later_detail"), disabled: busy, onSelect: defer }] : []),
-      ...(offersDismiss ? [{ key: "dismiss", label: t("assistant-task-actions.dismiss_draft"), detail: t("assistant-task-actions.dismiss_decision_detail"), disabled: busy || dismissBlocked, onSelect: () => void dismiss() }] : []),
+      ...(offersDismiss ? [{ key: "dismiss", label: t("assistant-task-actions.dismiss_draft"), detail: kept ? t("assistant-task-actions.dismiss_blocked_detail", { option: kept }) : t("assistant-task-actions.dismiss_decision_detail"), disabled: busy || dismissBlocked, onSelect: () => void dismiss() }] : []),
     ],
     another: cardOffer(ask?.card, "ask_in_main", askInMain.available).offered
       ? [{ key: "ask-main", label: t("assistant-decisionrow.ask_in_main_chat"), detail: t("assistant-decisionrow.ask_in_main_detail"), disabled: busy || askInMain.busy, onSelect: askInMain.run }]

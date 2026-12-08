@@ -10,7 +10,7 @@ import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { TaskDetailSlot } from "../../core/TasksSlots";
 import { formatDate, t } from "../../i18n";
 import { ApiError, credentialOwner, errorText, getToken, subscribeCredentialOwner } from "../../lib/api";
-import { answerTaken, recordedRefusal } from "../../lib/answer-taken";
+import { answerTaken, blockedChoice, recordedRefusal } from "../../lib/answer-taken";
 import { ago, safeWebURL } from "../../lib/format";
 import { openFromPage } from "../../lib/handoff";
 import { lazyPage } from "../../lib/lazy-page";
@@ -997,6 +997,8 @@ export function TaskDetailView({
   const options = visibleAsk ? askOptions(visibleAsk) : [];
   const takeKind = visibleAsk ? askTake(visibleAsk) : undefined;
   const decisionAskId = visibleAsk?.asked_at ? `todo:decision@${visibleAsk.asked_at}` : undefined;
+  // a blocked round (#25490) takes only its recorded answer again; Don't handle hands it to the supervisor (#25534)
+  const kept = blockedChoice(visibleAsk);
 
   // What an answer the hub took says (#25289): on its way while recorded and not yet with the Agent, recorded for the
   // supervisor when no Agent could take it, answered once the Agent has it.
@@ -1140,6 +1142,16 @@ export function TaskDetailView({
             }
           : cur,
       );
+      onMutated?.();
+      reload();
+    });
+  };
+
+  const handBlockedAnswer = () => {
+    if (!task || !decisionAskId || !canWrite) return;
+    void runAction("dismiss", async () => {
+      const res = await answerTaskAsk(task.id, decisionAskId, { outcome: "decline" }, targetManager);
+      answeredToast(res?.delivered);
       onMutated?.();
       reload();
     });
@@ -1954,7 +1966,24 @@ export function TaskDetailView({
                   <>
                     <p className="text-sm font-medium text-ink [overflow-wrap:anywhere]">{visibleAsk.verdict}</p>
 
-                    {options.length > 0 ? (
+                    {kept ? (
+                      <div data-ask-kept className="flex flex-col gap-2">
+                        <p role="status" className="text-sm text-orange [overflow-wrap:anywhere]">{t("todos.ask_blocked", { option: kept })}</p>
+                        {canWrite && (
+                          <div className="flex flex-wrap gap-1.5">
+                            <Button tone="primary" size="sm" icon="send" busy={busyAction === `opt:${kept}`} onClick={() => answerAskOption(kept)}>
+                              {t("todos.ask_resend")}
+                            </Button>
+                            <Button tone="quiet" size="sm" busy={busyAction === "ask-later"} onClick={handleAskLater}>
+                              {t("tasks-core.ask_later")}
+                            </Button>
+                            <Button tone="quiet" size="sm" busy={busyAction === "dismiss"} onClick={handBlockedAnswer}>
+                              {t("tasks-core.ask_dismiss")}
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    ) : options.length > 0 ? (
                       <div className="flex flex-wrap gap-2">
                         {options.map((opt) => {
                           const isRec = Boolean(visibleAsk.recommend && opt.label === visibleAsk.recommend);
@@ -1987,7 +2016,7 @@ export function TaskDetailView({
                       </div>
                     ) : null}
 
-                    {visibleAsk.outcome === "decide" && canWrite && (
+                    {visibleAsk.outcome === "decide" && canWrite && !kept && (
                       <>
                         <div className="flex flex-wrap gap-1.5">
                           <Button tone="quiet" size="sm" busy={busyAction === "resp:decide_yourself"} onClick={() => answerAskResponse("decide_yourself")}>

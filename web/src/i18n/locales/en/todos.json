@@ -296,6 +296,7 @@
   "ask_ok": "OK",
   "ask_answer": "Answer in chat",
   "ask_failed": "Not done: {error}",
+  "ask_blocked": "Recorded “{option}”, but it didn't reach the Agent",
   "ask_resend": "Send again",
   "ask_held": "With the next briefing",
   "ask_held_hint": "This decision can wait, so nothing was pushed for it. It comes with your next briefing, and you can answer it here any time.",

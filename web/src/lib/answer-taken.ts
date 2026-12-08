@@ -14,3 +14,9 @@ export function recordedRefusal(e: unknown): boolean {
 export function answerTaken(delivered: unknown): "accepted" | "recorded" | "pending" {
   return delivered === "pending" ? "pending" : delivered === "none" ? "recorded" : "accepted";
 }
+
+/** The answer a blocked round keeps (#25490): recorded, refused by the Agent's computer before anything was typed, and
+ *  all the round takes again (#25534); "" for any other ask. Such a round offers Send again, not its options. */
+export function blockedChoice(ask: { delivery?: string; chosen?: string } | undefined): string {
+  return ask?.delivery === "blocked" ? (ask.chosen?.trim() ?? "") : "";
+}

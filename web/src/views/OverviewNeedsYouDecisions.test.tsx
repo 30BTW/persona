@@ -75,6 +75,43 @@ describe("OverviewNeedsYouDecisions", () => {
     expect(card.textContent).toContain(t("assistant-decisionrow.chosen", { option: "Hold at 10%" }));
   });
 
+  it("offers a refused recorded answer only to send again, as it does a blocked round (#25490, #25534)", async () => {
+    const calls: { url: string; body?: unknown }[] = [];
+    let refuse = true;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        calls.push({ url: String(url), body: JSON.parse(String(init.body)) });
+        if (refuse) return Response.json({ error: "a dialog is open", code: "dialog_open", delivered: "none", recorded: true }, { status: 423 });
+      }
+      return Response.json({ todos: [] });
+    }));
+    const toast = vi.spyOn(atoms, "toast");
+    const decision: Todo = {
+      id: "todo_safe_2", title: "Roll out canary build", created_at: at, updated_at: at,
+      supervision: { supervisor: "dir-search", state: "needs_user", reviews: [{ at, verdict: "needs_user" }] },
+      ask: { outcome: "decide", asked_at: at, verdict: "Needs decision", question: "Proceed with 50% rollout?", recommend: "Roll out 50%",
+        options: [{ label: "Roll out 50%", leads_to: "" }, { label: "Hold at 10%", leads_to: "" }] },
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+    };
+    act(() => root.render(<OverviewNeedsYouDecisions todos={[decision]} />));
+    const card = () => host.querySelector('[data-overview-decision="todo_safe_2"]')!;
+    const buttons = () => [...card().querySelectorAll<HTMLButtonElement>("button")];
+    await act(async () => buttons().find((b) => b.textContent?.includes("Hold at 10%"))!.click());
+    expect(toast).not.toHaveBeenCalled();
+    expect(card().querySelector("[data-overview-kept]")?.textContent).toBe(t("todos.ask_blocked", { option: "Hold at 10%" }));
+    expect(buttons().some((b) => b.textContent?.includes("Roll out 50%"))).toBe(false);
+    refuse = false;
+    await act(async () => buttons().find((b) => b.textContent === t("todos.ask_resend"))!.click());
+    expect(calls.map((c) => c.body)).toEqual([{ asked_at: at, option: "Hold at 10%" }, { asked_at: at, option: "Hold at 10%" }]);
+    expect(card().textContent).toContain(t("assistant-decisionrow.chosen", { option: "Hold at 10%" }));
+
+    act(() => root.render(<OverviewNeedsYouDecisions todos={[{ ...decision, id: "todo_safe_3", ask: { ...decision.ask!, delivery: "blocked", chosen: "Roll out 50%" } }]} />));
+    const blocked = host.querySelector('[data-overview-decision="todo_safe_3"]')!;
+    expect(blocked.querySelector("[data-overview-kept]")?.textContent).toBe(t("todos.ask_blocked", { option: "Roll out 50%" }));
+    expect([...blocked.querySelectorAll("button")].map((b) => b.textContent)).toEqual([t("todos.ask_resend"), t("assistant-brief.open")]);
+    toast.mockRestore();
+  });
+
   it("opens detail for review on irreversible or card-less review-only needs_user tasks instead of one-tap submit", async () => {
     const fetchMock = vi.fn(async () => Response.json({}));
     vi.stubGlobal("fetch", fetchMock);

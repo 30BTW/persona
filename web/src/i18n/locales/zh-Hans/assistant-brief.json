@@ -42,7 +42,7 @@
   "setup_open": "打开设置",
   "supervision_deferred": "留到早晚报查看的跟进",
   "recorded_pending_delivery": "选择已记录，正在转交 Agent…",
-  "recorded_refused": "选择已记录，但没能送到 Agent。再选一次即可重新发送",
+  "recorded_refused": "选择已记下，但没送到 Agent",
   "sec_accept": "待验收",
   "sec_later": "可稍后处理",
   "sec_progress": "进行中"}
