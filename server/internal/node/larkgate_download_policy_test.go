@@ -504,7 +504,8 @@ func TestLarkDownloadTargetHardening(t *testing.T) {
 	})
 
 	t.Run("case-folded startup paths and macOS LaunchAgents are rejected", func(t *testing.T) {
-		n, fh, home, work := newDownloadPolicyTestNode(t, proto.CommandGatePolicy{AllowLocalDownloadPaths: true}, proto.ModeBypass)
+		// Default mode: Full access lets even these downloads through without a card (#25228).
+		n, fh, home, work := newDownloadPolicyTestNode(t, proto.CommandGatePolicy{AllowLocalDownloadPaths: true}, proto.ModeDefault)
 		for _, tc := range []struct {
 			name string
 			out  string
