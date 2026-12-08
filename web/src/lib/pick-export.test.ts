@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { ForwardPick } from "./forward";
 import { FORWARD_MOST, INCLUDE_KEY, messagePick, questionsOf } from "./message-pick";
-import { copiedText, exportSubtitle, pageHeight, pagePlan, pickQuestions, type ExportMessage } from "./pick-export";
+import { copiedText, exportSubtitle, pageHeight, pagePlan, pickQuestions, singleMessagePicks, type ExportMessage } from "./pick-export";
 import type { Item } from "./types";
 import { t } from "../i18n";
 
@@ -39,6 +39,21 @@ describe("Include questions: what each reply brings (pickQuestions)", () => {
     const questions = new Map([["a1", [p("q1")]], ["a2", [p("q1"), p("q2")]]]);
     expect(questionsOf([p("a1"), p("a2")], questions).map((q) => q.itemId)).toEqual(["q1", "q2"]);
     expect(questionsOf([p("a2"), p("q2")], questions).map((q) => q.itemId)).toEqual(["q1"]);
+  });
+
+  it("computes single-message share picks with preceding questions for replies and without for user messages", () => {
+    const items = [item("user", "Why is it slow?"), item("assistant", "Because of polling.")];
+    const chat = { mid: "m", sid: "s", assistant: true, title: "Perf", items };
+    const reply: ForwardPick = { itemId: items[1].id, text: items[1].text!, isUser: false };
+    const user: ForwardPick = { itemId: items[0].id, text: items[0].text!, isUser: true };
+
+    const fromReply = singleMessagePicks(chat, reply);
+    expect(fromReply.without.map((x) => x.itemId)).toEqual([items[1].id]);
+    expect(fromReply.with.map((x) => x.itemId)).toEqual([items[0].id, items[1].id]);
+
+    const fromUser = singleMessagePicks(chat, user);
+    expect(fromUser.without.map((x) => x.itemId)).toEqual([items[0].id]);
+    expect(fromUser.with.map((x) => x.itemId)).toEqual([items[0].id]);
   });
 });
 

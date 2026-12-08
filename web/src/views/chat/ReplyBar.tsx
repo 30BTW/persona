@@ -143,6 +143,21 @@ export function savePromptActions(text: string): Action[] {
   }];
 }
 
+/** "Share as image" (#26108): opens the unified share-image preview for a single assistant reply or user message. */
+export function shareImageActions(chat: ChatActions | null, pick: ForwardPick | undefined, text: string, imageOnly?: boolean): Action[] {
+  const share = chat?.shareImage;
+  if (!share || !pick || imageOnly || !text.trim()) return [];
+  return [{ key: "share-image", label: t("chat-messageactions.share_image"), icon: "image", onSelect: () => share(pick) }];
+}
+
+function insertShareImage(items: Action[], share: Action[]): Action[] {
+  if (!share.length) return items;
+  const forwardIdx = items.findIndex((a) => a.key === "forward");
+  return forwardIdx >= 0
+    ? [...items.slice(0, forwardIdx + 1), ...share, ...items.slice(forwardIdx + 1)]
+    : [...items, ...share];
+}
+
 /** "Delete", last and in red, on a message only on this device (#4626, the apps' long press): in the right-click / long-press
  *  menu, and for your own bubbles in ⋯. */
 export function deleteActions(onDelete: (() => void) | undefined): Action[] {
@@ -367,11 +382,12 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
   const liveBlock = useWhileOpen(rewind?.block, true, "");
   const rewindBlock = retiredSegment ? "retired_segment" : beforeCompact ? "before_compact" : liveBlock;
   const liveBlockText = liveBlock ? rewindBlockReasonText(liveBlock) : "";
-  const primary = (more ? actions.filter((a) => a.key === "forward" || a.key === "context") : [...actions]).map((a) =>
+  const basePrimary = (more ? actions.filter((a) => a.key === "forward" || a.key === "context") : [...actions]).map((a) =>
     a.key === "edit" && inPlaceEdit && liveBlockText
       ? { ...a, disabled: true, hint: liveBlockText }
       : a,
   );
+  const primary = insertShareImage(basePrimary, shareImageActions(chat, pick, text, imageOnly));
   if (!more && !imageOnly && isNoHover()) primary.splice(1, 0, {
     key: "select", label: t("chat-messageactions.select_text"), icon: "read", onSelect: onSelectText,
   });
@@ -418,14 +434,14 @@ async function copyQuietly(text: string): Promise<boolean> {
  *  Select have their own controls); no ⋯ without any others. `pinned`: show the bar at rest on the latest finished reply.
  *  `usage`: what the exchange used (lib/turn-usage.ts
  *  usageKey), `usageMs` its work time, `persona` a Persona conversation's plain cost. */
-export function ReplyBar({ text, copy, ts, itemId, more: actions, pinned, usage, usageMs, ttftMs, persona, translation, star, pin, loadStar }: { star?: StarOrigin; pin?: MessagePinSource; loadStar?: () => Promise<string>; text: string; copy?: () => string | Promise<string>; ts?: string; itemId?: string; more: Action[]; pinned?: boolean; usage?: string; usageMs?: number; ttftMs?: number; persona?: boolean; translation?: ReplyTranslation }) {
+export function ReplyBar({ text, copy, ts, itemId, pick, more: actions, pinned, usage, usageMs, ttftMs, persona, translation, star, pin, loadStar }: { star?: StarOrigin; pin?: MessagePinSource; loadStar?: () => Promise<string>; text: string; copy?: () => string | Promise<string>; ts?: string; itemId?: string; pick?: ForwardPick; more: Action[]; pinned?: boolean; usage?: string; usageMs?: number; ttftMs?: number; persona?: boolean; translation?: ReplyTranslation }) {
   const chat = useChatActions();
   const branch = moreActions(itemId, chat?.fork, chat?.assistant)[0];
   const pinControl = usePinControl(pin, text, loadStar);
   const sideReadAction = useSideReadAction(pin, text, ts, loadStar, chat);
   const starActions = useStarAction(star, text, ts, false, loadStar);
   const parentActions = sendToParentActions(text, chat, copy);
-  const more = [...actions.filter((a) => a.key !== "copy" && a.key !== "select"), ...(sideReadAction ? [sideReadAction] : []), ...parentActions,
+  const more = [...insertShareImage(actions.filter((a) => a.key !== "copy" && a.key !== "select"), shareImageActions(chat, pick, text)), ...(sideReadAction ? [sideReadAction] : []), ...parentActions,
     ...(chat?.promoteSideQuestion ? [{ key: "promote-side", label: t("side-question.promote"), icon: "fork" as const, onSelect: chat.promoteSideQuestion }] : []), ...publishReviewActions(text, chat, copy, itemId), ...starActions];
   const ref = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);

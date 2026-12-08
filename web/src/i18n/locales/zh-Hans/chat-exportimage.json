@@ -9,5 +9,14 @@
   "page_of": "第 {n} 张，共 {count} 张",
   "page_alt": "第 {n} 张",
   "include_detail": "将每条回答对应的提问一并包含在内",
-  "title_and_date": "标题和日期"
+  "title_and_date": "标题和日期",
+  "theme": "主题",
+  "theme_auto": "跟随页面",
+  "theme_light": "浅色",
+  "theme_dark": "深色",
+  "width": "宽度",
+  "width_narrow": "窄卡",
+  "width_wide": "宽卡",
+  "card_frame": "卡片外框",
+  "brand_footer": "显示品牌页脚"
 }

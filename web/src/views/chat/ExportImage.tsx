@@ -1,46 +1,90 @@
-// Export image (#9469; iOS ChatExportSheet / ChatExportRenderer): the picked messages drawn as the chat shows them into a
-// picture as wide as a phone (390 px) at 2× or 3×, in the page's theme, at the standard text size: the chat's title, the
-// day and who answers on top (Title and Date turns it off; never the computer or the project), your messages as bubbles
-// with their pictures, each reply under its author with the chat's own Markdown (code, tables, formulas, diagrams, cards),
-// its pictures through the hub only (ReplyPicturesExport), and Persona's mark at the foot. The messages are drawn out of
-// sight, measured, and cut into pages of at most MAX_PIXELS (and MAX_BYTES), between messages where they can be
-// (lib/pick-export.ts pagePlan); each page is drawn into a PNG by html-to-image, which this chunk loads with itself on the
-// first Export image, never before (FIRST_SCREEN_BUDGET). One page: Copy image and Download PNG; several: Download N.
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+// Share as image (#9469, #26108; iOS ChatExportSheet / ChatExportRenderer): renders picked messages into crisp 2×/3×
+// PNGs with optional card framing, 390px compact or 640px wide width, follow/light/dark theme, and a restrained Persona
+// brand footer (app icon + Persona + github.com/nwverse/persona). Decoupled from Picking/MessagePick via ShareImageSource
+// (lib/share-image.ts) and loaded lazily on first user intent with html-to-image (FIRST_SCREEN_BUDGET).
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
 import { t } from "../../i18n";
 import { errorText, imageURL } from "../../lib/api";
+import { BASE } from "../../lib/base";
 import type { ForwardChat, ForwardPick } from "../../lib/forward";
 import { forwardDraftOf } from "../../lib/forward-draft";
 import { managerOf, useRoster } from "../../lib/managers";
-import type { MessagePick } from "../../lib/message-pick";
-import { exportMessages, exportSubtitle, pageHeight, pagePlan, type ExportMessage, type Slice } from "../../lib/pick-export";
-import { getSession } from "../../lib/store";
 import { agentLabel } from "../../lib/mentions";
-import { Button, Dialog, Spinner, Switch, toast } from "../../ui/atoms";
+import { exportMessages, exportSubtitle, pageHeight, pagePlan, type ExportMessage, type Slice } from "../../lib/pick-export";
+import type { ShareImageSource } from "../../lib/share-image";
+import { getSession } from "../../lib/store";
+import { SCHEME_ATTR } from "../../lib/terminal-scheme-attr";
 import { SessionMark } from "../../ui/AgentMark";
 import { CardConversation, CardExportMode, CardItem } from "../../ui/AssistantCard";
+import { Button, Dialog, Spinner, Switch, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { ReplyPicturesExport } from "../../ui/ReplyImages";
+import { useDark } from "../../ui/use-dark";
+import { Segmented } from "../assistant/parts";
 import { PersonaAvatar, usePersona } from "../assistant/Persona";
 import { ViewMarkdownRenderer } from "../extensions/ViewBody";
 import { ViewMarkdown } from "../extensions/ViewMarkdown";
-import type { ExportRequest } from "./Picking";
 
-/** The picture's width, a phone's, in CSS px. */
-export const WIDTH = 390;
-/** Around the words: the sides, the top, the foot. */
-const PAD = 16;
-const TOP = 24;
-const FOOT_GAP = 20;
-const BOTTOM = 16;
-/** Between messages. */
+export type ShareWidthMode = "narrow" | "wide";
+export type ShareThemeMode = "auto" | "light" | "dark";
+
+/** Canvas widths (CSS px): phone-width compact card (390) and wide card (640) for code/tables. */
+export const WIDTH_PRESETS: Record<ShareWidthMode, number> = { narrow: 390, wide: 640 };
+/** Default phone-width picture, in CSS px. */
+export const WIDTH = WIDTH_PRESETS.narrow;
+
+const REPO_URL_TEXT = "github.com/nwverse/persona";
 const GAP = 16;
+const FOOT_GAP = 18;
+const EXIT_UNMOUNT_MS = 400;
 
 interface Page {
   url: string;
   blob: Blob;
+}
+
+interface SheetLayout {
+  canvasWidth: number;
+  contentWidth: number;
+  outerPad: number;
+  cardPadX: number;
+  cardPadTop: number;
+  cardPadBottom: number;
+  verticalChrome: number;
+}
+
+function sheetLayout(widthMode: ShareWidthMode, framed: boolean): SheetLayout {
+  const canvasWidth = WIDTH_PRESETS[widthMode];
+  if (framed) {
+    const outerPad = widthMode === "wide" ? 24 : 16;
+    const cardPadX = widthMode === "wide" ? 24 : 18;
+    const cardPadTop = widthMode === "wide" ? 24 : 18;
+    const cardPadBottom = widthMode === "wide" ? 20 : 16;
+    return {
+      canvasWidth,
+      contentWidth: canvasWidth - outerPad * 2 - cardPadX * 2,
+      outerPad,
+      cardPadX,
+      cardPadTop,
+      cardPadBottom,
+      verticalChrome: outerPad * 2 + cardPadTop + cardPadBottom,
+    };
+  }
+  const padX = widthMode === "wide" ? 28 : 16;
+  const padTop = widthMode === "wide" ? 28 : 24;
+  const padBottom = widthMode === "wide" ? 20 : 16;
+  return {
+    canvasWidth,
+    contentWidth: canvasWidth - padX * 2,
+    outerPad: 0,
+    cardPadX: padX,
+    cardPadTop: padTop,
+    cardPadBottom: padBottom,
+    verticalChrome: padTop + padBottom,
+  };
 }
 
 /** Sharp on every screen: 2× or 3×. */
@@ -48,11 +92,30 @@ function scaleNow(): number {
   return Math.min(3, Math.max(2, Math.round(typeof devicePixelRatio === "number" ? devicePixelRatio : 2)));
 }
 
-export default function ExportImage({ request, pick, onClose }: { request: ExportRequest; pick: MessagePick; onClose: () => void }) {
-  const include = useSyncExternalStore(pick.subscribe, pick.include, pick.include);
-  const offered = request.with.length > request.without.length;
+export interface ExportImageProps {
+  open?: boolean;
+  source: ShareImageSource;
+  onClose: () => void;
+}
+
+export function ExportImage({ open = true, source, onClose }: ExportImageProps) {
+  const [include, setIncludeState] = useState(() => source.initialInclude ?? true);
   const [heading, setHeading] = useState(true);
-  const picks = offered && include ? request.with : request.without;
+  const [footer, setFooter] = useState(true);
+  const [framed, setFramed] = useState(true);
+  const [widthMode, setWidthMode] = useState<ShareWidthMode>("narrow");
+  const [themeMode, setThemeMode] = useState<ShareThemeMode>("auto");
+
+  const pageDark = useDark();
+  const resolvedScheme: "light" | "dark" = themeMode === "auto" ? (pageDark ? "dark" : "light") : themeMode;
+  const isDark = resolvedScheme === "dark";
+  const schemeAttr = themeMode === "auto" ? undefined : resolvedScheme;
+  const layout = useMemo(() => sheetLayout(widthMode, framed), [widthMode, framed]);
+
+  const offered = source.with.length > source.without.length;
+  const picks = offered && include ? source.with : source.without;
+  const chat = source.chat;
+
   const [messages, setMessages] = useState<ExportMessage[] | null>(null);
   const [pages, setPages] = useState<Page[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -63,12 +126,17 @@ export default function ExportImage({ request, pick, onClose }: { request: Expor
   const roster = useRoster();
   const persona = usePersona();
   const brand = (roster ? managerOf(roster, roster.default)?.name : "") || persona.name;
-  const chat = request.chat;
   const agent = chat.assistant ? brand : chat.session ? agentLabel(chat.session) : "";
   const scale = useMemo(scaleNow, []);
 
-  // 1. the messages, read whole
+  const setInclude = (on: boolean) => {
+    if (source.onIncludeChange?.(on) === false) return;
+    setIncludeState(on);
+  };
+
+  // 1. Read full message bodies (resolving any hub-paged items).
   useEffect(() => {
+    if (!open) return;
     let live = true;
     setMessages(null);
     setPages(null);
@@ -81,36 +149,37 @@ export default function ExportImage({ request, pick, onClose }: { request: Expor
     return () => {
       live = false;
     };
-  }, [picks, chat, attempt]);
+  }, [open, picks, chat, attempt]);
 
-  // 2. drawn out of sight, settled, measured: the pages planned
+  // 2. Render offscreen, settle fonts/images/diagrams, measure blocks and plan pages for the active width & chrome.
   useEffect(() => {
     const box = measure.current;
-    if (!messages || !box || plan) return;
+    if (!open || !messages || !box || plan) return;
     let live = true;
     void settle(box).then(() => {
       if (!live) return;
       const blocks = [...box.querySelectorAll<HTMLElement>(":scope > [data-export-block]")];
       const heights = blocks.map((b) => b.offsetHeight);
-      const foot = box.querySelector<HTMLElement>("[data-export-foot]")?.offsetHeight ?? 0;
-      const room = pageHeight(WIDTH, scale) - TOP - BOTTOM - FOOT_GAP - foot;
+      const footHeight = footer ? (box.querySelector<HTMLElement>("[data-export-foot]")?.offsetHeight ?? 0) + FOOT_GAP : 0;
+      const room = Math.max(120, pageHeight(layout.canvasWidth, scale) - layout.verticalChrome - footHeight);
       const gaps = blocks.map((_, i) => (i === 0 ? 0 : GAP));
       setPlan({ slices: pagePlan(heights, gaps, room), heights });
     });
     return () => {
       live = false;
     };
-  }, [messages, heading, plan, scale]);
+  }, [open, messages, heading, footer, layout, plan, scale]);
 
-  // a switch changed: measured again
+  // Any visual option change triggers a fresh measurement and render pass.
   useEffect(() => {
     setPlan(null);
     setPages(null);
-  }, [heading]);
+    setFailed(null);
+  }, [heading, footer, framed, widthMode, themeMode, pageDark]);
 
-  // 3. each page drawn into a PNG
+  // 3. Rasterize each planned page into a PNG via html-to-image, using the page node's own resolved theme background.
   useEffect(() => {
-    if (!plan) return;
+    if (!open || !plan) return;
     let live = true;
     const urls: string[] = [];
     void (async () => {
@@ -118,10 +187,10 @@ export default function ExportImage({ request, pick, onClose }: { request: Expor
         const { toBlob, getFontEmbedCSS } = await import("html-to-image");
         const nodes = pageRefs.current.slice(0, plan.slices.length).filter((n): n is HTMLDivElement => Boolean(n));
         await Promise.all(nodes.map(settle));
-        const background = getComputedStyle(document.body).backgroundColor;
         const fontEmbedCSS = nodes[0] ? await getFontEmbedCSS(nodes[0]) : "";
         const out: Page[] = [];
         for (const node of nodes) {
+          const background = getComputedStyle(node).backgroundColor || getComputedStyle(document.body).backgroundColor;
           const blob = await toBlob(node, { pixelRatio: scale, backgroundColor: background, fontEmbedCSS, filter: keep });
           if (!blob) throw new Error(t("chat-exportimage.failed"));
           const url = URL.createObjectURL(blob);
@@ -138,7 +207,7 @@ export default function ExportImage({ request, pick, onClose }: { request: Expor
       live = false;
       urls.forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [plan, scale]);
+  }, [open, plan, scale, resolvedScheme, framed, widthMode, footer, heading]);
 
   const working = !failed && !pages;
   const copy = async () => {
@@ -162,38 +231,80 @@ export default function ExportImage({ request, pick, onClose }: { request: Expor
     });
   };
 
-  // What is drawn: the heading, each message, the foot; once measured, the pages built from them.
+  // Offscreen sheet: scoped with data-terminal-scheme when forcing light or dark so semantic tokens resolve accurately
+  // regardless of the host browser's active scheme.
   const blocks = messages ? exportBlocks(messages, chat, heading, exportSubtitle(messages, agent)) : [];
-  const foot = (n: number, of: number) => <ExportFoot name={brand} page={of > 1 ? `${n}/${of}` : undefined} />;
-  const sheet = (
-    <div aria-hidden className="pointer-events-none fixed top-0" style={{ left: -10000 }} data-export-sheet>
+  const foot = (n: number, of: number) => <ExportFoot name={brand} dark={isDark} page={of > 1 ? `${n}/${of}` : undefined} />;
+  const pageBg = framed ? "var(--canvas)" : "var(--page)";
+  const sheetAttrs = schemeAttr ? { [SCHEME_ATTR]: schemeAttr } : {};
+  const sheetClass = themeMode === "dark" ? "dark" : undefined;
+
+  const sheet = open ? (
+    <div aria-hidden className="pointer-events-none fixed top-0" style={{ left: -10000 }} data-export-sheet data-export-theme={resolvedScheme}>
       {!plan && messages && (
-        <div ref={measure} style={{ width: WIDTH, padding: `0 ${PAD}px`, display: "flex", flexDirection: "column", gap: GAP, "--text-scale": 1 } as React.CSSProperties}>
-          {blocks}
-          <div data-export-foot>{foot(1, 1)}</div>
+        <div
+          {...sheetAttrs}
+          className={sheetClass}
+          style={{ width: layout.contentWidth, color: "var(--ink)", "--text-scale": 1 } as React.CSSProperties}
+        >
+          <div ref={measure} style={{ width: layout.contentWidth, display: "flex", flexDirection: "column", gap: GAP }}>
+            {blocks}
+            {footer && <div data-export-foot>{foot(1, 1)}</div>}
+          </div>
         </div>
       )}
       {plan &&
         plan.slices.map((slices, n) => (
-          <div key={n} ref={(el) => void (pageRefs.current[n] = el)}
-            style={{ width: WIDTH, padding: `${TOP}px ${PAD}px ${BOTTOM}px`, display: "flex", flexDirection: "column", background: "var(--page)", "--text-scale": 1 } as React.CSSProperties}>
-            {slices.map((s, i) => (
-              <div key={i} style={{ marginTop: i === 0 ? 0 : GAP, height: s.to - s.from, overflow: "hidden" }}>
-                <div style={{ marginTop: -s.from }}>{blocks[s.block]}</div>
-              </div>
-            ))}
-            <div style={{ marginTop: FOOT_GAP }}>{foot(n + 1, plan.slices.length)}</div>
+          <div
+            key={n}
+            ref={(el) => void (pageRefs.current[n] = el)}
+            {...sheetAttrs}
+            className={sheetClass}
+            data-export-page-node={n + 1}
+            data-export-theme={resolvedScheme}
+            data-export-framed={framed ? "true" : "false"}
+            data-export-width={layout.canvasWidth}
+            style={{
+              width: layout.canvasWidth,
+              padding: layout.outerPad,
+              background: pageBg,
+              color: "var(--ink)",
+              "--text-scale": 1,
+            } as React.CSSProperties}
+          >
+            <div
+              data-export-card={framed ? "framed" : "plain"}
+              style={{
+                padding: `${layout.cardPadTop}px ${layout.cardPadX}px ${layout.cardPadBottom}px`,
+                display: "flex",
+                flexDirection: "column",
+                ...(framed
+                  ? {
+                    background: "var(--surface)",
+                    borderRadius: "var(--radius-card)",
+                    boxShadow: "var(--shadow-raised)",
+                  }
+                  : {}),
+              }}
+            >
+              {slices.map((s, i) => (
+                <div key={i} style={{ marginTop: i === 0 ? 0 : GAP, height: s.to - s.from, overflow: "hidden" }}>
+                  <div style={{ marginTop: -s.from }}>{blocks[s.block]}</div>
+                </div>
+              ))}
+              {footer && <div style={{ marginTop: FOOT_GAP }}>{foot(n + 1, plan.slices.length)}</div>}
+            </div>
           </div>
         ))}
     </div>
-  );
+  ) : null;
 
   return (
     <Dialog
-      open
+      open={open}
       onClose={onClose}
       title={t("chat-forwardto.export_image")}
-      width={480}
+      width={520}
       footer={
         <>
           {pages?.length === 1 && (
@@ -208,7 +319,11 @@ export default function ExportImage({ request, pick, onClose }: { request: Expor
       }
     >
       <div className="flex flex-col gap-3" data-export-dialog>
-        <div className="flex max-h-[52vh] flex-col items-center gap-2 overflow-y-auto rounded-control bg-field p-3" style={{ minHeight: 160 }} data-export-preview>
+        <div
+          className="flex max-h-[46vh] flex-col items-center gap-2 overflow-y-auto rounded-control bg-field p-3"
+          style={{ minHeight: 168 }}
+          data-export-preview
+        >
           {working && <Spinner />}
           {failed && (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
@@ -220,33 +335,164 @@ export default function ExportImage({ request, pick, onClose }: { request: Expor
           {pages?.map((p, i) => (
             <Fragment key={p.url}>
               {pages.length > 1 && <span className="text-submeta text-ink-3">{t("chat-exportimage.page_of", { n: i + 1, count: pages.length })}</span>}
-              <img src={p.url} alt={t("chat-exportimage.page_alt", { n: i + 1 })} className="w-full rounded-control shadow-card" data-export-page={i + 1} />
+              <img
+                src={p.url}
+                alt={t("chat-exportimage.page_alt", { n: i + 1 })}
+                className="w-full rounded-control shadow-card"
+                style={{ maxWidth: widthMode === "narrow" ? WIDTH_PRESETS.narrow : undefined }}
+                data-export-page={i + 1}
+              />
             </Fragment>
           ))}
         </div>
-        {offered && (
-          <label className="flex items-center gap-3">
-            <span className="min-w-0 flex-1">
-              <span className="block text-meta">{t("chat-forwardto.include_questions")}</span>
-              <span className="block text-submeta text-ink-3">{t("chat-exportimage.include_detail")}</span>
-            </span>
-            <Switch on={include} onChange={(on) => void pick.setInclude(on)} label={t("chat-forwardto.include_questions")} />
-          </label>
-        )}
-        <label className="flex items-center gap-3">
-          <span className="min-w-0 flex-1 text-meta">{t("chat-exportimage.title_and_date")}</span>
-          <Switch on={heading} onChange={setHeading} label={t("chat-exportimage.title_and_date")} />
-        </label>
+
+        <div className="flex flex-col gap-2.5" data-export-controls>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-meta text-ink-2">{t("chat-exportimage.theme")}</span>
+            <Segmented
+              compact
+              label={t("chat-exportimage.theme")}
+              value={themeMode}
+              onChange={setThemeMode}
+              options={[
+                { v: "auto", label: t("chat-exportimage.theme_auto") },
+                { v: "light", label: t("chat-exportimage.theme_light") },
+                { v: "dark", label: t("chat-exportimage.theme_dark") },
+              ]}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-meta text-ink-2">{t("chat-exportimage.width")}</span>
+            <Segmented
+              compact
+              label={t("chat-exportimage.width")}
+              value={widthMode}
+              onChange={setWidthMode}
+              options={[
+                { v: "narrow", label: t("chat-exportimage.width_narrow") },
+                { v: "wide", label: t("chat-exportimage.width_wide") },
+              ]}
+            />
+          </div>
+          <div className="border-t border-line pt-2.5 flex flex-col gap-2.5">
+            {offered && (
+              <label className="flex items-center gap-3">
+                <span className="min-w-0 flex-1">
+                  <span className="block text-meta">{t("chat-forwardto.include_questions")}</span>
+                  <span className="block text-submeta text-ink-3">{t("chat-exportimage.include_detail")}</span>
+                </span>
+                <Switch on={include} onChange={setInclude} label={t("chat-forwardto.include_questions")} />
+              </label>
+            )}
+            <label className="flex items-center gap-3">
+              <span className="min-w-0 flex-1 text-meta">{t("chat-exportimage.card_frame")}</span>
+              <Switch on={framed} onChange={setFramed} label={t("chat-exportimage.card_frame")} />
+            </label>
+            <label className="flex items-center gap-3">
+              <span className="min-w-0 flex-1 text-meta">{t("chat-exportimage.title_and_date")}</span>
+              <Switch on={heading} onChange={setHeading} label={t("chat-exportimage.title_and_date")} />
+            </label>
+            <label className="flex items-center gap-3">
+              <span className="min-w-0 flex-1 text-meta">{t("chat-exportimage.brand_footer")}</span>
+              <Switch on={footer} onChange={setFooter} label={t("chat-exportimage.brand_footer")} />
+            </label>
+          </div>
+        </div>
       </div>
-      {createPortal(<ViewMarkdownRenderer.Provider value={ViewMarkdown}>{sheet}</ViewMarkdownRenderer.Provider>, document.body)}
+      {sheet && createPortal(<ViewMarkdownRenderer.Provider value={ViewMarkdown}>{sheet}</ViewMarkdownRenderer.Provider>, document.body)}
     </Dialog>
   );
 }
 
-/** What html-to-image draws: not a code block's Copy (ReplyBlocks CodeBar, its language stays) nor a diagram's tools
- *  (Mermaid, always shown on a touch screen); a card's controls are drawn as they look elsewhere. */
-function keep(node: HTMLElement): boolean {
-  if (node instanceof HTMLElement && node.closest("[data-html-card-actions]")) return false;
+export default ExportImage;
+
+// ── Singleton lazy mount host (used by lib/share-image.ts openShareImage) ──
+
+interface MountedHost {
+  host: HTMLDivElement;
+  root: Root;
+  open: (source: ShareImageSource) => void;
+}
+
+let mounted: MountedHost | null = null;
+
+function ShareImageHost({
+  initial,
+  onReady,
+  onDispose,
+}: {
+  initial: ShareImageSource;
+  onReady: (open: (source: ShareImageSource) => void) => void;
+  onDispose: () => void;
+}) {
+  const [state, setState] = useState<{ source: ShareImageSource; seq: number; open: boolean }>({ source: initial, seq: 1, open: true });
+
+  useEffect(() => {
+    onReady((next) => setState((prev) => ({ source: next, seq: prev.seq + 1, open: true })));
+  }, [onReady]);
+
+  useEffect(() => {
+    if (state.open) return;
+    const timer = window.setTimeout(onDispose, EXIT_UNMOUNT_MS);
+    return () => window.clearTimeout(timer);
+  }, [state.open, onDispose]);
+
+  return (
+    <ExportImage
+      key={state.seq}
+      open={state.open}
+      source={state.source}
+      onClose={() => setState((prev) => ({ ...prev, open: false }))}
+    />
+  );
+}
+
+/** Mounts (or reuses) the singleton share-image dialog over the page; tears itself down after exit. */
+export function mountShareImage(source: ShareImageSource): void {
+  if (mounted) {
+    mounted.open(source);
+    return;
+  }
+  const host = document.createElement("div");
+  host.dataset.shareImageHost = "";
+  document.body.append(host);
+  const root = createRoot(host);
+  let pending: ShareImageSource | null = null;
+  let opener: ((next: ShareImageSource) => void) | null = null;
+  const entry: MountedHost = {
+    host,
+    root,
+    open(next) {
+      if (opener) opener(next);
+      else pending = next;
+    },
+  };
+  mounted = entry;
+  const dispose = () => {
+    if (mounted === entry) mounted = null;
+    root.unmount();
+    host.remove();
+  };
+  root.render(
+    <ShareImageHost
+      initial={source}
+      onReady={(fn) => {
+        opener = fn;
+        if (pending) {
+          const next = pending;
+          pending = null;
+          fn(next);
+        }
+      }}
+      onDispose={dispose}
+    />,
+  );
+}
+
+/** What html-to-image draws: strips floating HTML bars, table copy controls, code block Copy/Wrap buttons (keeping
+ *  the language label), and Mermaid toolbars; card controls render as elsewhere. */
+export function keep(node: HTMLElement): boolean {
+  if (node instanceof HTMLElement && node.closest("[data-html-card-actions], [data-table-copy]")) return false;
   return !(node instanceof HTMLButtonElement && node.closest("pre, [data-code-bar], [data-mermaid]"));
 }
 
@@ -269,7 +515,7 @@ function exportBlocks(messages: ExportMessage[], chat: ForwardChat, heading: boo
   if (heading) {
     out.push(
       <div key="heading" data-export-block className="flex flex-col gap-1 border-b border-line pb-3">
-        {chat.title && <span className="text-card-title font-semibold">{chat.title}</span>}
+        {chat.title && <span className="text-card-title font-semibold text-ink">{chat.title}</span>}
         <span className="text-label text-ink-3">{subtitle}</span>
       </div>,
     );
@@ -281,7 +527,7 @@ function exportBlocks(messages: ExportMessage[], chat: ForwardChat, heading: boo
 function ExportMessageView({ message: m, chat }: { message: ExportMessage; chat: ForwardChat }) {
   if (m.role === "user") {
     return (
-      <div data-export-block className="ml-auto flex flex-col items-end gap-1.5" style={{ maxWidth: "80%" }}>
+      <div data-export-block className="ml-auto flex flex-col items-end gap-1.5" style={{ maxWidth: "82%" }}>
         {m.images.length > 0 && (
           <div className="flex flex-wrap justify-end gap-1">
             {m.images.map((im) => (
@@ -304,7 +550,7 @@ function ExportMessageView({ message: m, chat }: { message: ExportMessage; chat:
         <CardConversation.Provider value={chat.sid}>
           <CardItem.Provider value={{ id: m.id, text: m.text }}>
             <ReplyPicturesExport.Provider value>
-              <div className="[&_.prose-j]:text-[length:var(--chat-body)]! [&_.prose-j]:leading-[1.6]!">
+              <div className="[&_.prose-j]:text-[length:var(--chat-body)]! [&_.prose-j]:leading-[1.6]! [&_.prose-j_pre]:overflow-x-hidden! [&_.prose-j_pre]:whitespace-pre-wrap! [&_.prose-j_pre]:[overflow-wrap:anywhere]!">
                 <Markdown text={m.text} mid={chat.mid} cwd={session?.cwd} lineBreaks />
               </div>
             </ReplyPicturesExport.Provider>
@@ -315,14 +561,30 @@ function ExportMessageView({ message: m, chat }: { message: ExportMessage; chat:
   );
 }
 
-/** The foot of each page: Persona's mark (the assistant's face and name, "(Persona)" after it), and which page. */
-function ExportFoot({ name, page }: { name: string; page?: string }) {
+/** Restrained brand footer: Persona app icon matching the export theme, Persona name, github.com/nwverse/persona,
+ *  and lightweight page indicator (1/N) on multi-page exports. */
+function ExportFoot({ name, dark, page }: { name: string; dark: boolean; page?: string }) {
+  const iconSrc = `${BASE}/${dark ? "app-icon-dark-128" : "app-icon-128"}.png`;
+  const trimmed = name.trim();
+  const customName = trimmed && trimmed.toLowerCase() !== "persona" ? trimmed : "";
   return (
-    <div className="flex items-center justify-center gap-1.5 text-label text-ink-3">
-      <PersonaAvatar size={16} />
-      <span className="font-semibold">{name}</span>
-      {name.trim().toLowerCase() !== "persona" && <span className="opacity-70">(Persona)</span>}
-      {page && <span className="tabular-nums">· {page}</span>}
+    <div className="flex items-center justify-between gap-3 border-t border-line pt-3 text-label text-ink-3" data-export-brand-footer>
+      <span className="flex min-w-0 items-center gap-2">
+        <img
+          src={iconSrc}
+          alt=""
+          width={20}
+          height={20}
+          className="size-5 shrink-0 rounded-[5px] object-cover"
+          data-export-brand-icon={dark ? "dark" : "light"}
+        />
+        <span className="truncate font-semibold text-ink-2">Persona</span>
+        {customName && <span className="truncate text-ink-3">· {customName}</span>}
+      </span>
+      <span className="flex shrink-0 items-center gap-1.5 text-submeta text-ink-3">
+        <span>{REPO_URL_TEXT}</span>
+        {page && <span className="tabular-nums">· {page}</span>}
+      </span>
     </div>
   );
 }

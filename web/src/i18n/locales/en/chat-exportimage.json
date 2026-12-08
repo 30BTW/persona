@@ -10,5 +10,14 @@
   "page_of": "Page {n} of {count}",
   "page_alt": "Page {n}",
   "include_detail": "Each answer brings the question before it",
-  "title_and_date": "Title and date"
+  "title_and_date": "Title and date",
+  "theme": "Theme",
+  "theme_auto": "Auto",
+  "theme_light": "Light",
+  "theme_dark": "Dark",
+  "width": "Width",
+  "width_narrow": "Compact",
+  "width_wide": "Wide",
+  "card_frame": "Card frame",
+  "brand_footer": "Show brand footer"
 }

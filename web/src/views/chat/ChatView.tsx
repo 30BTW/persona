@@ -1123,6 +1123,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       sideQuestion: canSideQuestion ? openSelectionSide : undefined,
       // `now`: the message menu's Select messages (#9469), Forward to's chunk starts picking with it, showing nothing
       forward: (p: ForwardPick, now?: boolean) => openForward({ from: { chat: forwardFrom(), picks: [p] }, select: { first: p, start: setPicker }, now }),
+      shareImage: (p: ForwardPick) => void import("../../lib/share-image").then(
+        (m) => m.openShareMessage(forwardFrom(), p),
+        (e: unknown) => toast(errorText(e), "error"),
+      ),
       pick: picker,
       speaker: assistant ? persona.name : "Agent",
       images: () => items.current.filter((i) => i.kind === "image"),

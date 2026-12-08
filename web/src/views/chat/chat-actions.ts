@@ -25,6 +25,8 @@ export interface ChatActions {
   images: () => Item[];
   /** "Forward" (#3899): opens Forward to for a message of this chat, including when this chat is read-only. */
   forward?: (pick: ForwardPick, now?: boolean) => void;
+  /** "Share as image" (#26108): opens the unified share-image dialog for a single message (including read-only chats). */
+  shareImage?: (pick: ForwardPick) => void;
   /** Picking messages to forward at once (#3838), set with `forward`: while it is on, each message with a Forward is a
    *  checkbox instead of its actions. */
   pick?: MessagePick;
