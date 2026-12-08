@@ -32,7 +32,7 @@ func canonicalInnerTool(toolName string) string {
 	if inner, ok := compat.PersonaMCPTool(tool); ok {
 		tool = strings.ToLower(strings.TrimSpace(inner))
 	} else {
-		for _, prefix := range []string{"persona.", "jarvis."} {
+		for _, prefix := range []string{"persona.", compat.MCPServer + "."} {
 			if rest, ok := strings.CutPrefix(tool, prefix); ok && rest != "" {
 				tool = strings.TrimSpace(rest)
 				break

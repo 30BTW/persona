@@ -1,3 +1,5 @@
+import { canonicalPersonaLink } from './WireCompatibility.ts';
+
 export interface AssistantCardSpan {
   key: string;
   start: number;
@@ -707,7 +709,7 @@ export function resolveSupersededSummary(input: {
 export function parseTodoUrlId(rawUrl: string): string {
   const clean = (rawUrl || '').trim();
   if (!clean) return '';
-  const m = /^(?:persona|jarvis):\/\/task\/([^/?#]+)/i.exec(clean);
+  const m = /^persona:\/\/task\/([^/?#]+)/i.exec(canonicalPersonaLink(clean));
   if (!m) return '';
   try {
     return decodeURIComponent(m[1]).trim();

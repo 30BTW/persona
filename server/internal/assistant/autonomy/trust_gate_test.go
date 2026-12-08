@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -894,7 +895,7 @@ func TestAutonomyGatesFailClosedHardening(t *testing.T) {
 		}
 	}
 
-	// Hybrid single+batch settings payloads, unknown orchestration_policy actions, bare jarvis_settings, and dot-qualified names fail closed.
+	// Hybrid single+batch settings payloads, unknown orchestration_policy actions, the bare legacy settings tool, and dot-qualified names fail closed.
 	for _, tc := range []struct {
 		name string
 		ix   proto.Interaction
@@ -902,9 +903,9 @@ func TestAutonomyGatesFailClosedHardening(t *testing.T) {
 		{"hybrid_single_and_batch_sensitive", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"set","key":"mail.accounts","value":"x","changes":[{"action":"set","key":"assistant.task_lessons","value":true}]}`)}},
 		{"hybrid_single_and_batch_escalation", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"key":"assistant.orchestration_policy","value":"autonomous","changes":[{"action":"set","key":"assistant.task_lessons","value":true}]}`)}},
 		{"unknown_action_policy_missing_target", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"update","key":"assistant.orchestration_policy"}`)}},
-		{"bare_jarvis_settings_escalation", proto.Interaction{Kind: proto.IxPermission, ToolName: "jarvis_settings", ToolInput: json.RawMessage(`{"action":"set","key":"assistant.orchestration_policy","value":"autonomous"}`)}},
+		{"bare_legacy_settings_escalation", proto.Interaction{Kind: proto.IxPermission, ToolName: compat.SettingsTool, ToolInput: json.RawMessage(`{"action":"set","key":"assistant.orchestration_policy","value":"autonomous"}`)}},
 		{"dot_persona_secret_run", proto.Interaction{Kind: proto.IxPermission, ToolName: "persona.secret_run", ToolInput: json.RawMessage(`{}`)}},
-		{"dot_jarvis_settings_escalation", proto.Interaction{Kind: proto.IxPermission, ToolName: "jarvis.persona_settings", ToolInput: json.RawMessage(`{"action":"set","key":"assistant.orchestration_policy","value":"autonomous"}`)}},
+		{"dot_legacy_settings_escalation", proto.Interaction{Kind: proto.IxPermission, ToolName: compat.MCPServer + ".persona_settings", ToolInput: json.RawMessage(`{"action":"set","key":"assistant.orchestration_policy","value":"autonomous"}`)}},
 		{"dot_persona_phone_lock", proto.Interaction{Kind: proto.IxPermission, ToolName: "persona.phone_home_control", ToolInput: json.RawMessage(`{"accessory_id":"front","control":"lock"}`)}},
 		{"list_with_redacted", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"list","redacted":true}`)}},
 		{"list_with_sensitive_key", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"list","key":"mail.accounts"}`)}},
