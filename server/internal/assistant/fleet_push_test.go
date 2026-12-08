@@ -706,3 +706,32 @@ func TestPendingReminderKeepsDerivedCardPushLevel(t *testing.T) {
 		}
 	})
 }
+
+func TestDecorateInventoryOriginsAndSpawnFromLineage(t *testing.T) {
+	ft := newFleetTestNoStore(t)
+	ft.d.setSessions("mac", []proto.Session{
+		{SessionID: "task-custom", Cwd: "/code/app", Title: "Own title"}, {SessionID: "ext-empty-mid", Cwd: "/code/app", Title: "Ext own"},
+		{SessionID: "other-host", Cwd: "/code/app", Title: "Other own"}, {SessionID: "plain", Cwd: "/code/app", Title: "Plain"},
+		{SessionID: "sp-same", SpawnFrom: "td1@mac/lead", Chat: "c", Topic: "t", Dispatched: []string{"t1"}},
+		{SessionID: "sp-cross", SpawnFrom: "td1@box/lead"}, {SessionID: "sp-self", SpawnFrom: "td1@mac/sp-self"},
+		{SessionID: "sp-node", ParentSessionID: "node-p", SpawnFrom: "td1@box/lead"}, {SessionID: "sp-sub", SpawnFrom: "td1@box/wrong"},
+	})
+	ft.s.fleet.subagentsMu.Lock()
+	ft.s.fleet.subagents = map[[2]string]subagentLink{{"mac", "sp-sub"}: {ParentMachine: "hub", ParentSession: "sub-p", Origin: proto.SubagentOriginA2A}}
+	ft.s.fleet.subagentsMu.Unlock()
+	views := []SessionView{
+		{MachineID: "mac", SessionID: "task-custom", Title: "View title", Origin: OriginTask, OriginRef: "sched-1", OpenedBy: "ext-a"},
+		{SessionID: "ext-empty-mid", Origin: OriginExtension, OriginRef: "ref-2", OpenedBy: "ext-b"},
+		{MachineID: "box", SessionID: "other-host", Origin: OriginTask, OriginRef: "sched-9", OpenedBy: "ext-other"},
+	}
+	ft.s.fleetTakeSnapshot(Snapshot{Sessions: views})
+	n := len(ft.toldOf(assistantwire.EventFleetSessions))
+	views[0].OpenedBy = "ext-a2"
+	ft.s.fleetTakeSnapshot(Snapshot{Sessions: views})
+	r := func(id string) proto.Session { return listed(t, ft.s, "mac", id) }
+	raw, _ := json.Marshal([]proto.Session{r("other-host"), r("plain")})
+	a, b, c, d, e, x, y := r("sp-same"), r("sp-cross"), r("sp-self"), r("sp-node"), r("sp-sub"), r("task-custom"), r("ext-empty-mid")
+	if got := len(ft.toldOf(assistantwire.EventFleetSessions)); got != n+1 || x.Assistant || x.Title != "Own title" || x.Origin != OriginTask || x.OriginRef != "sched-1" || x.OpenedBy != "ext-a2" || y.Assistant || y.Title != "Ext own" || y.Origin != OriginExtension || y.OriginRef != "ref-2" || y.OpenedBy != "ext-b" || strings.Contains(string(raw), `"origin"`) || strings.Contains(string(raw), `"opened_by"`) || a.ParentSessionID != "lead" || a.ParentMachineID() != "" || a.SpawnFrom != "" || a.Chat != "" || a.Topic != "" || a.Dispatched != nil || b.ParentSessionID != "lead" || b.ParentMachineID() != "box" || b.SpawnFrom != "" || c.ParentSessionID != "" || c.ParentMachineID() != "" || c.SpawnFrom != "" || d.ParentSessionID != "node-p" || d.ParentMachineID() != "" || d.SpawnFrom != "" || e.ParentSessionID != "sub-p" || e.ParentMachineID() != "hub" || e.SpawnFrom != "" {
+		t.Fatalf("lineage mismatch: pub=%d task=%+v ext=%+v empty=%s same=%+v cross=%+v(%q) self=%+v node=%+v sub=%+v(%q)", got-n, x, y, raw, a, b, b.ParentMachineID(), c, d, e, e.ParentMachineID())
+	}
+}

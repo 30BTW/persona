@@ -434,3 +434,52 @@ func TestSessionTopicSummaryRoundTrip(t *testing.T) {
 		t.Fatalf("clearing TopicSummary should release empty Hierarchy: %+v", decoded.Hierarchy)
 	}
 }
+
+func TestSessionLineageWireRoundTrip(t *testing.T) {
+	plain := Session{SessionID: "plain-1", Title: "Own title"}
+	pb, err := json.Marshal(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, omitted := range []string{`"origin"`, `"origin_ref"`, `"opened_by"`, `"parent_session_id"`, `"parent_machine_id"`, `"spawn_from"`} {
+		if bytes.Contains(pb, []byte(omitted)) {
+			t.Fatalf("plain session unexpectedly emitted %s: %s", omitted, pb)
+		}
+	}
+
+	row := Session{
+		SessionID:       "worker-1",
+		Title:           "Own title",
+		Origin:          "task",
+		OriginRef:       "sched-42",
+		OpenedBy:        "ext-alpha",
+		ParentSessionID: "lead-1",
+	}
+	row.SetParentMachineID("box")
+	checkWire(t, "non-assistant lineage session", row)
+	b, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"origin":"task"`,
+		`"origin_ref":"sched-42"`,
+		`"opened_by":"ext-alpha"`,
+		`"parent_session_id":"lead-1"`,
+		`"parent_machine_id":"box"`,
+	} {
+		if !bytes.Contains(b, []byte(want)) {
+			t.Fatalf("marshaled lineage session missing %s: %s", want, b)
+		}
+	}
+	if bytes.Contains(b, []byte(`"assistant":true`)) || bytes.Contains(b, []byte(`"spawn_from"`)) {
+		t.Fatalf("marshaled non-assistant lineage session had unexpected keys: %s", b)
+	}
+	var decoded Session
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Assistant || decoded.Title != "Own title" || decoded.Origin != "task" || decoded.OriginRef != "sched-42" || decoded.OpenedBy != "ext-alpha" || decoded.ParentSessionID != "lead-1" || decoded.ParentMachineID() != "box" || decoded.SpawnFrom != "" {
+		t.Fatalf("decoded lineage session = %+v (pm=%q)", decoded, decoded.ParentMachineID())
+	}
+}
