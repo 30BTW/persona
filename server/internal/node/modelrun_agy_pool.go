@@ -93,11 +93,12 @@ type agyWarmKey struct {
 	realDataRoot string
 }
 
-// agyWarmLaunch is how a worker for a key is started: its isolated settings.json and, for a managed launcher, the
-// channel environment its process gets (nil for a native launcher).
+// agyWarmLaunch is how a worker for a key is started: its isolated settings.json, source home (for macOS keychains),
+// and, for a managed launcher, the channel environment its process gets (nil for a native launcher).
 type agyWarmLaunch struct {
 	settingsJSON []byte
 	managedEnv   []string
+	sourceHome   string
 }
 
 // agyWarmSlot is one process key's place in the pool: its worker (nil while one is starting), whether a request holds
@@ -474,11 +475,15 @@ func (n *Node) agyWarmKeyFor(ctx context.Context, p proto.ModelRunParams, builti
 		proc = agyProcKey{launcherKey: "shell:" + n.launcherForScript(p.Launcher)}
 	}
 
-	launch.settingsJSON, err = n.agyModelRunSettings(provider, nil, nil)
+	realDataRoot, sourceHome := n.agyDataRoot(), n.home
+	if launch.managedEnv != nil {
+		realDataRoot, sourceHome = n.agyDataRootForEnv(launch.managedEnv)
+	}
+	launch.sourceHome = sourceHome
+	launch.settingsJSON, err = n.agyModelRunSettingsFrom(realDataRoot, provider, nil, nil)
 	if err != nil {
 		return agyWarmKey{}, agyWarmLaunch{}, p, false, err
 	}
-	realDataRoot := n.agyDataRoot()
 	key = agyWarmKey{
 		proc:         proc,
 		provider:     provider,
@@ -1283,7 +1288,7 @@ func (n *Node) startAgyWarmWorker(
 		return nil, agyWarmStartError, err
 	}
 
-	isoHome, err := n.prepareAgyIsolatedHome(workerDir, false)
+	isoHome, err := n.prepareAgyIsolatedHomeFrom(workerDir, key.realDataRoot, launch.sourceHome, false)
 	if err != nil {
 		return nil, agyWarmStartError, err
 	}
@@ -1514,7 +1519,7 @@ func agyWarmProcessEnv(base []string, isoHome string) []string {
 		if strings.EqualFold(k, "ANTIGRAVITY_CLI_CONFIG_DIR") ||
 			strings.EqualFold(k, "AGY_CLI_DISABLE_AUTO_UPDATE") ||
 			k == "HOME" ||
-			(runtime.GOOS == "windows" && strings.EqualFold(k, "USERPROFILE")) {
+			(runtime.GOOS == "windows" && (strings.EqualFold(k, "HOME") || strings.EqualFold(k, "USERPROFILE"))) {
 			continue
 		}
 		out = append(out, kv)

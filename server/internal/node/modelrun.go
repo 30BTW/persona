@@ -612,6 +612,10 @@ func agyModelRunAgentMarkdown(system string) string {
 // read from the user's settings.json, so one launcher's channel cannot leak into another's run; only customModelsConfig
 // is kept from it. Permissions, hooks, statusLine, title, and trustedWorkspaces are never inherited.
 func (n *Node) agyModelRunSettings(provider string, orch *proto.OrchestratorConfig, catalog []proto.AgentModel) ([]byte, error) {
+	return n.agyModelRunSettingsFrom(n.agyDataRoot(), provider, orch, catalog)
+}
+
+func (n *Node) agyModelRunSettingsFrom(dataRoot, provider string, orch *proto.OrchestratorConfig, catalog []proto.AgentModel) ([]byte, error) {
 	cfg := map[string]any{
 		// agentMode "": forces default non-auto mode so auto/accept-edits cannot auto-approve any action.
 		"agentMode": "",
@@ -648,42 +652,107 @@ func (n *Node) agyModelRunSettings(provider string, orch *proto.OrchestratorConf
 	if om := agyOrchestratorSettingsMap(orch, catalog); len(om) > 0 {
 		cfg["orchestrator"] = om
 	}
-	if existing, err := readSettingsFile(n.agyConfigPath()); err == nil {
-		if cm, ok := existing["customModelsConfig"]; ok && cm != nil {
-			cfg["customModelsConfig"] = cm
+	if dataRoot != "" {
+		cfgPath := filepath.Join(dataRoot, "settings.json")
+		if real, err := filepath.EvalSymlinks(cfgPath); err == nil {
+			cfgPath = real
+		}
+		if existing, err := readSettingsFile(cfgPath); err == nil {
+			if cm, ok := existing["customModelsConfig"]; ok && cm != nil {
+				cfg["customModelsConfig"] = cm
+			}
 		}
 	}
 	return json.Marshal(cfg)
+}
+
+func lookupEnvOverride(env []string, key string) (val string, ok bool) {
+	for _, kv := range env {
+		k, v, hasEq := strings.Cut(kv, "=")
+		if !hasEq {
+			continue
+		}
+		if k == key || (runtime.GOOS == "windows" && strings.EqualFold(k, key)) {
+			val, ok = v, true
+		}
+	}
+	return val, ok
+}
+
+// agyDataRootForEnv resolves the effective Antigravity data directory and home directory for a managed launcher's
+// environment overrides, matching `personad launch` and agy's own precedence: ANTIGRAVITY_CLI_CONFIG_DIR (from env,
+// or from the process environment unless env explicitly clears it), then HOME (or USERPROFILE on Windows), falling
+// back to n.agyDataRoot() and n.home.
+func (n *Node) agyDataRootForEnv(env []string) (dataRoot, sourceHome string) {
+	sourceHome = n.home
+	if v, ok := lookupEnvOverride(env, "HOME"); ok && strings.TrimSpace(v) != "" {
+		sourceHome = filepath.Clean(strings.TrimSpace(v))
+	} else if runtime.GOOS == "windows" {
+		if v, ok := lookupEnvOverride(env, "USERPROFILE"); ok && strings.TrimSpace(v) != "" {
+			sourceHome = filepath.Clean(strings.TrimSpace(v))
+		}
+	}
+	if sourceHome != "" && !filepath.IsAbs(sourceHome) {
+		if abs, err := filepath.Abs(sourceHome); err == nil {
+			sourceHome = abs
+		}
+	}
+
+	if v, ok := lookupEnvOverride(env, "ANTIGRAVITY_CLI_CONFIG_DIR"); ok {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			dataRoot = filepath.Clean(trimmed)
+		} else if sourceHome != "" {
+			dataRoot = filepath.Join(sourceHome, ".gemini", "antigravity-cli")
+		}
+	} else if dir := strings.TrimSpace(os.Getenv("ANTIGRAVITY_CLI_CONFIG_DIR")); dir != "" {
+		dataRoot = filepath.Clean(dir)
+	} else if sourceHome != "" {
+		dataRoot = filepath.Join(sourceHome, ".gemini", "antigravity-cli")
+	} else {
+		dataRoot = n.agyDataRoot()
+	}
+
+	if dataRoot != "" && !filepath.IsAbs(dataRoot) {
+		if abs, err := filepath.Abs(dataRoot); err == nil {
+			dataRoot = abs
+		}
+	}
+	return dataRoot, sourceHome
 }
 
 // prepareAgyIsolatedHome creates an ephemeral HOME inside dir so agy writes brain/, conversations/, presence/, and
 // conversation_summaries.db strictly inside dir (deleted on exit) and never loads user global hooks or MCP configs
 // from ~/.gemini/config/. Only auth and runtime assets are brought over from the real agy data root.
 func (n *Node) prepareAgyIsolatedHome(dir string, copyToken bool) (string, error) {
+	return n.prepareAgyIsolatedHomeFrom(dir, n.agyDataRoot(), n.home, copyToken)
+}
+
+func (n *Node) prepareAgyIsolatedHomeFrom(dir, realData, sourceHome string, copyToken bool) (string, error) {
 	isoHome := filepath.Join(dir, "agy-home")
 	isoData := filepath.Join(isoHome, ".gemini", "antigravity-cli")
 	if err := os.MkdirAll(isoData, 0o700); err != nil {
 		return "", err
 	}
-	realData := n.agyDataRoot()
-	for _, entry := range []string{"antigravity-oauth-token", "installation_id", "bin", "builtin"} {
-		src := filepath.Join(realData, entry)
-		if st, err := os.Stat(src); err == nil {
-			dst := filepath.Join(isoData, entry)
-			if copyToken && entry == "antigravity-oauth-token" {
-				if err := copyAgyIsolatedEntry(src, dst, st); err != nil {
-					return "", err
+	if realData != "" {
+		for _, entry := range []string{"antigravity-oauth-token", "installation_id", "bin", "builtin"} {
+			src := filepath.Join(realData, entry)
+			if st, err := os.Stat(src); err == nil {
+				dst := filepath.Join(isoData, entry)
+				if copyToken && entry == "antigravity-oauth-token" {
+					if err := copyAgyIsolatedEntry(src, dst, st); err != nil {
+						return "", err
+					}
+					continue
 				}
-				continue
-			}
-			if err := os.Symlink(src, dst); err != nil && runtime.GOOS == "windows" {
-				_ = copyAgyIsolatedEntry(src, dst, st)
+				if err := os.Symlink(src, dst); err != nil && runtime.GOOS == "windows" {
+					_ = copyAgyIsolatedEntry(src, dst, st)
+				}
 			}
 		}
 	}
-	if runtime.GOOS == "darwin" && n.home != "" {
+	if runtime.GOOS == "darwin" && sourceHome != "" {
 		// On macOS, Security.framework locates login.keychain-db under $HOME/Library/Keychains.
-		srcKeychains := filepath.Join(n.home, "Library", "Keychains")
+		srcKeychains := filepath.Join(sourceHome, "Library", "Keychains")
 		if _, err := os.Stat(srcKeychains); err == nil {
 			if err := os.MkdirAll(filepath.Join(isoHome, "Library"), 0o700); err == nil {
 				_ = os.Symlink(srcKeychains, filepath.Join(isoHome, "Library", "Keychains"))
@@ -756,6 +825,10 @@ func (n *Node) modelRunAgy(ctx context.Context, p proto.ModelRunParams, builtinA
 }
 
 func (n *Node) writeAgyModelRunFiles(dir, system, provider string, orch *proto.OrchestratorConfig, catalog []proto.AgentModel) (string, error) {
+	return n.writeAgyModelRunFilesFrom(dir, n.agyDataRoot(), system, provider, orch, catalog)
+}
+
+func (n *Node) writeAgyModelRunFilesFrom(dir, dataRoot, system, provider string, orch *proto.OrchestratorConfig, catalog []proto.AgentModel) (string, error) {
 	// Write the workspace-scoped zero-tool custom agent definition (system prompt lives in its Markdown body).
 	agentDir := filepath.Join(dir, ".agents", "agents", agyModelRunAgentName)
 	if err := os.MkdirAll(agentDir, 0o700); err != nil {
@@ -764,7 +837,7 @@ func (n *Node) writeAgyModelRunFiles(dir, system, provider string, orch *proto.O
 	if _, err := writeTempFile(agentDir, "agent.md", agyModelRunAgentMarkdown(system)); err != nil {
 		return "", err
 	}
-	settingsJSON, err := n.agyModelRunSettings(provider, orch, catalog)
+	settingsJSON, err := n.agyModelRunSettingsFrom(dataRoot, provider, orch, catalog)
 	if err != nil {
 		return "", err
 	}
@@ -797,7 +870,11 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 	defer os.RemoveAll(dir)
 
 	// A managed launcher with a Gemini key runs `personad launch`, whose own provider --settings this file replaces.
-	_, _, provider, _ := n.agyManagedChannel(ctx, p.Launcher)
+	_, managedEnv, provider, managed := n.agyManagedChannel(ctx, p.Launcher)
+	realDataRoot, sourceHome := n.agyDataRoot(), n.home
+	if managed {
+		realDataRoot, sourceHome = n.agyDataRootForEnv(managedEnv)
+	}
 	var agyCatalog []proto.AgentModel
 	if !p.Orchestrator.Empty() {
 		if c, err := n.launcherModels(ctx, p.Launcher, agyAgent, false); err == nil {
@@ -806,11 +883,11 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 			agyCatalog = c.Models
 		}
 	}
-	settingsPath, err := n.writeAgyModelRunFiles(dir, p.System, provider, p.Orchestrator, agyCatalog)
+	settingsPath, err := n.writeAgyModelRunFilesFrom(dir, realDataRoot, p.System, provider, p.Orchestrator, agyCatalog)
 	if err != nil {
 		return proto.ModelRunAnswer{}, err
 	}
-	isoHome, err := n.prepareAgyIsolatedHome(dir, false)
+	isoHome, err := n.prepareAgyIsolatedHomeFrom(dir, realDataRoot, sourceHome, false)
 	if err != nil {
 		return proto.ModelRunAnswer{}, err
 	}
