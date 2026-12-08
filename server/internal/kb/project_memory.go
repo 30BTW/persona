@@ -3,13 +3,18 @@ package kb
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -281,7 +286,7 @@ func (e *Engine) ProjectMemoryForDispatch(slug string, outcomesMost, decisionsMo
 		switch record.Type {
 		case "", ProjectMemoryOutcome:
 			ok = true
-			if len(out.Outcomes) < outcomesMost {
+			if len(out.Outcomes) < outcomesMost && !superseded[record.ID] {
 				out.Outcomes = append(out.Outcomes, record)
 			}
 			// M1 stored one decision on its outcome row instead of a separate typed record.
@@ -302,7 +307,7 @@ func (e *Engine) ProjectMemoryForDispatch(slug string, outcomesMost, decisionsMo
 			}
 		case ProjectMemoryPitfall:
 			ok = true
-			if len(out.Pitfalls) < pitfallsMost {
+			if len(out.Pitfalls) < pitfallsMost && !superseded[record.ID] {
 				out.Pitfalls = append(out.Pitfalls, record)
 			}
 		}
@@ -354,4 +359,407 @@ func (s *Store) ProjectSummary(slug string, limit int) string {
 	}
 	text := []rune(b.String())
 	return strings.TrimSpace(string(text[:limit-1])) + "…"
+}
+
+// AcceptedProjectMemoryDecision is one extracted decision recorded on supervisor acceptance.
+type AcceptedProjectMemoryDecision struct {
+	Question string
+	Choice   string
+	Reason   string
+}
+
+// AcceptedProjectMemoryInput carries a supervisor-accepted task's outcome for append-only settlement into a project's
+// memory.jsonl.
+type AcceptedProjectMemoryInput struct {
+	TodoID     string
+	Agent      string
+	DoneAt     time.Time
+	Outcome    string
+	Links      []string
+	Decisions  []AcceptedProjectMemoryDecision
+	Pitfalls   []string
+	RecordedAt time.Time
+}
+
+// SettleAcceptedProjectMemory appends supervisor-accepted settlement records to a project's memory.jsonl, keyed
+// idempotently by accepted:<todo_id>:<done_at>. Existing unsuperseded agent_reported outcome, decision, and pitfall
+// records for the same todo are promoted via supersedes_id with verification="accepted"; when no worker records exist
+// for a kind, the accepted outcome/decisions/pitfalls from in are written directly. Existing lines are never rewritten.
+func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemoryInput) error {
+	if in.TodoID == "" || in.DoneAt.IsZero() {
+		return nil
+	}
+	s := e.Store
+	if s.readOnly {
+		return ErrReadOnly
+	}
+	baseID := "accepted:" + in.TodoID + ":" + in.DoneAt.UTC().Format(time.RFC3339Nano)
+	recorded := in.RecordedAt
+	if recorded.IsZero() {
+		recorded = time.Now().UTC()
+	}
+	recordedAt := recorded.UTC().Format(time.RFC3339Nano)
+
+	s.metaMu.Lock()
+	defer s.metaMu.Unlock()
+	if err := s.checkProjectDetailWrite(slug, "project memory"); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	all, existingIDs, err := s.projectMemoryRecordsLocked(slug)
+	if err != nil {
+		return err
+	}
+	if existingIDs[baseID] {
+		return nil
+	}
+	superseded := map[string]bool{}
+	for _, r := range all {
+		if r.SupersedesID != "" {
+			superseded[r.SupersedesID] = true
+		}
+	}
+	isAgentReported := func(v string) bool {
+		return v == "" || v == ProjectMemoryAgentReported
+	}
+	var promoteOutcomes, promoteDecisions, promotePitfalls []ProjectMemoryRecord
+	var hasDecisionForTodo, hasPitfallForTodo bool
+	for _, r := range all {
+		if r.TodoID != in.TodoID || superseded[r.ID] {
+			continue
+		}
+		switch r.Type {
+		case "", ProjectMemoryOutcome:
+			if isAgentReported(r.Verification) {
+				promoteOutcomes = append(promoteOutcomes, r)
+			}
+			// Legacy M1 outcome row with inline decision.
+			if r.Decision != "" {
+				legacyID := r.ID + ":legacy-decision"
+				if !superseded[legacyID] {
+					hasDecisionForTodo = true
+					if isAgentReported(r.Verification) {
+						d := r
+						d.ID = legacyID
+						d.Type = ProjectMemoryDecision
+						d.Conclusion = ""
+						d.Links = nil
+						promoteDecisions = append(promoteDecisions, d)
+					}
+				}
+			}
+		case ProjectMemoryDecision:
+			hasDecisionForTodo = true
+			if isAgentReported(r.Verification) {
+				promoteDecisions = append(promoteDecisions, r)
+			}
+		case ProjectMemoryPitfall:
+			hasPitfallForTodo = true
+			if isAgentReported(r.Verification) {
+				promotePitfalls = append(promotePitfalls, r)
+			}
+		}
+	}
+
+	outcomeText := strings.TrimSpace(in.Outcome)
+	if len(promoteOutcomes) == 0 && len(promoteDecisions) == 0 && len(promotePitfalls) == 0 &&
+		outcomeText == "" && len(in.Decisions) == 0 && len(in.Pitfalls) == 0 {
+		return nil
+	}
+
+	var batch []ProjectMemoryRecord
+	for i, orig := range promoteDecisions {
+		batch = append(batch, ProjectMemoryRecord{
+			ID:           fmt.Sprintf("%s/promote/decision/%d", baseID, i+1),
+			TodoID:       in.TodoID,
+			Agent:        cmp.Or(orig.Agent, in.Agent),
+			Turn:         orig.Turn,
+			ItemIndex:    orig.ItemIndex,
+			Type:         ProjectMemoryDecision,
+			Question:     orig.Question,
+			Decision:     orig.Decision,
+			Reason:       orig.Reason,
+			Verification: ProjectMemoryAccepted,
+			RecordedAt:   recordedAt,
+			SupersedesID: orig.ID,
+		})
+	}
+	if !hasDecisionForTodo {
+		for i, d := range in.Decisions {
+			if strings.TrimSpace(d.Question) == "" && strings.TrimSpace(d.Choice) == "" {
+				continue
+			}
+			batch = append(batch, ProjectMemoryRecord{
+				ID:           fmt.Sprintf("%s/decision/%d", baseID, i+1),
+				TodoID:       in.TodoID,
+				Agent:        in.Agent,
+				Type:         ProjectMemoryDecision,
+				Question:     strings.TrimSpace(d.Question),
+				Decision:     strings.TrimSpace(d.Choice),
+				Reason:       strings.TrimSpace(d.Reason),
+				Verification: ProjectMemoryAccepted,
+				RecordedAt:   recordedAt,
+			})
+		}
+	}
+	for i, orig := range promotePitfalls {
+		batch = append(batch, ProjectMemoryRecord{
+			ID:           fmt.Sprintf("%s/promote/pitfall/%d", baseID, i+1),
+			TodoID:       in.TodoID,
+			Agent:        cmp.Or(orig.Agent, in.Agent),
+			Turn:         orig.Turn,
+			ItemIndex:    orig.ItemIndex,
+			Type:         ProjectMemoryPitfall,
+			Conclusion:   orig.Conclusion,
+			Verification: ProjectMemoryAccepted,
+			RecordedAt:   recordedAt,
+			SupersedesID: orig.ID,
+		})
+	}
+	if !hasPitfallForTodo {
+		for i, p := range in.Pitfalls {
+			p = strings.TrimSpace(p)
+			if p == "" {
+				continue
+			}
+			batch = append(batch, ProjectMemoryRecord{
+				ID:           fmt.Sprintf("%s/pitfall/%d", baseID, i+1),
+				TodoID:       in.TodoID,
+				Agent:        in.Agent,
+				Type:         ProjectMemoryPitfall,
+				Conclusion:   p,
+				Verification: ProjectMemoryAccepted,
+				RecordedAt:   recordedAt,
+			})
+		}
+	}
+
+	// Seal the batch with baseID as the final outcome record so retries and restarts are idempotent.
+	seal := ProjectMemoryRecord{
+		ID:           baseID,
+		TodoID:       in.TodoID,
+		Agent:        in.Agent,
+		Type:         ProjectMemoryOutcome,
+		Conclusion:   outcomeText,
+		Links:        mergeUniqueMemoryLinks(in.Links, nil),
+		Verification: ProjectMemoryAccepted,
+		RecordedAt:   recordedAt,
+	}
+	if n := len(promoteOutcomes); n > 0 {
+		for i := 0; i < n-1; i++ {
+			orig := promoteOutcomes[i]
+			batch = append(batch, ProjectMemoryRecord{
+				ID:           fmt.Sprintf("%s/promote/outcome/%d", baseID, i+1),
+				TodoID:       in.TodoID,
+				Agent:        cmp.Or(orig.Agent, in.Agent),
+				Turn:         orig.Turn,
+				ItemIndex:    orig.ItemIndex,
+				Type:         ProjectMemoryOutcome,
+				Conclusion:   orig.Conclusion,
+				Links:        slices.Clone(orig.Links),
+				Verification: ProjectMemoryAccepted,
+				RecordedAt:   recordedAt,
+				SupersedesID: orig.ID,
+			})
+		}
+		last := promoteOutcomes[n-1]
+		seal.Agent = cmp.Or(in.Agent, last.Agent)
+		seal.Turn = last.Turn
+		seal.ItemIndex = last.ItemIndex
+		seal.Conclusion = cmp.Or(outcomeText, last.Conclusion)
+		seal.Links = mergeUniqueMemoryLinks(in.Links, last.Links)
+		seal.SupersedesID = last.ID
+	}
+	batch = append(batch, seal)
+
+	var payload bytes.Buffer
+	for _, r := range batch {
+		if existingIDs[r.ID] {
+			continue
+		}
+		encoded, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		payload.Write(encoded)
+		payload.WriteByte('\n')
+		existingIDs[r.ID] = true
+	}
+	if payload.Len() == 0 {
+		return nil
+	}
+	return appendProjectMemoryFile(s.path(KindProject, slug, "memory.jsonl"), payload.Bytes())
+}
+
+// projectMemoryRecordsLocked reads every valid JSONL record in chronological order along with the set of IDs.
+// Callers hold s.mu.
+func (s *Store) projectMemoryRecordsLocked(slug string) ([]ProjectMemoryRecord, map[string]bool, error) {
+	ids := map[string]bool{}
+	f, err := os.Open(s.path(KindProject, slug, "memory.jsonl"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ids, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	var out []ProjectMemoryRecord
+	r := bufio.NewReader(f)
+	for {
+		line, readErr := r.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 {
+			var rec ProjectMemoryRecord
+			if json.Unmarshal(line, &rec) == nil && rec.ID != "" {
+				out = append(out, rec)
+				ids[rec.ID] = true
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return nil, nil, readErr
+		}
+	}
+	return out, ids, nil
+}
+
+func mergeUniqueMemoryLinks(primary, fallback []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, list := range [][]string{primary, fallback} {
+		for _, link := range list {
+			link = strings.TrimSpace(link)
+			if link != "" && !seen[link] {
+				seen[link] = true
+				out = append(out, link)
+			}
+		}
+	}
+	return out
+}
+
+// LeaderKBMemoryEntry is one deterministic, single-line memory.jsonl decision, pitfall, or lesson entry formatted for
+// a direction leader's snapshot and compaction recovery.
+type LeaderKBMemoryEntry struct {
+	Source string
+	Text   string
+}
+
+// FormatLeaderKBMemory formats a project's bounded memory.jsonl effective decisions, pitfalls, and optional fresh
+// lessons into deterministic single-line entries capped at maxBytes UTF-8 bytes. Output never embeds wall-clock time so
+// unchanged project memory produces byte-identical leader snapshot sections.
+func FormatLeaderKBMemory(slug string, mem ProjectMemoryDispatch, lessons []ProjectMemoryRecord, maxBytes int) []LeaderKBMemoryEntry {
+	if maxBytes <= 0 {
+		return nil
+	}
+	left := maxBytes
+	seen := map[string]bool{}
+	var out []LeaderKBMemoryEntry
+	add := func(id, raw string) bool {
+		line := collapseMemoryLine(raw)
+		if line == "" || left <= 0 {
+			return false
+		}
+		norm := strings.ToLower(line)
+		if seen[norm] {
+			return false
+		}
+		if len(line) > left {
+			if left < 32 {
+				return false
+			}
+			line = clipUTF8MemoryBytes(line, left)
+			if line == "" {
+				return false
+			}
+		}
+		seen[norm] = true
+		left -= len(line)
+		out = append(out, LeaderKBMemoryEntry{
+			Source: "project/" + slug + "/memory.jsonl#" + id,
+			Text:   line,
+		})
+		return true
+	}
+	verOf := func(v string) string {
+		if v == "" {
+			return ProjectMemoryAgentReported
+		}
+		return v
+	}
+	for _, d := range mem.Decisions {
+		q, c, reason := collapseMemoryLine(d.Question), collapseMemoryLine(d.Decision), collapseMemoryLine(d.Reason)
+		if q == "" && c == "" {
+			continue
+		}
+		body := c
+		if q != "" && c != "" {
+			body = q + " -> " + c
+		} else if q != "" {
+			body = q
+		}
+		if reason != "" {
+			body += " (reason: " + reason + ")"
+		}
+		if !add(d.ID, fmt.Sprintf("[decision|%s] %s", verOf(d.Verification), body)) && left < 32 {
+			return out
+		}
+	}
+	for _, p := range mem.Pitfalls {
+		text := collapseMemoryLine(p.Conclusion)
+		if text == "" {
+			continue
+		}
+		if !add(p.ID, fmt.Sprintf("[pitfall|%s] %s", verOf(p.Verification), text)) && left < 32 {
+			return out
+		}
+	}
+	for _, l := range lessons {
+		text := collapseMemoryLine(l.Conclusion)
+		if text == "" {
+			continue
+		}
+		tag := "lesson"
+		if l.Kind != "" {
+			tag += ":" + l.Kind
+		}
+		line := fmt.Sprintf("[%s] %s", tag, text)
+		if l.Seen > 1 {
+			line += fmt.Sprintf(" (seen %dx)", l.Seen)
+		}
+		if !add(l.ID, line) && left < 32 {
+			return out
+		}
+	}
+	return out
+}
+
+func collapseMemoryLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func clipUTF8MemoryBytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	const ellipsis = "..."
+	if maxBytes <= len(ellipsis) {
+		return ""
+	}
+	limit := maxBytes - len(ellipsis)
+	cut := 0
+	for i, r := range s {
+		w := utf8.RuneLen(r)
+		if i+w > limit {
+			break
+		}
+		cut = i + w
+	}
+	if cut == 0 {
+		return ""
+	}
+	return strings.TrimRightFunc(s[:cut], unicode.IsSpace) + ellipsis
 }

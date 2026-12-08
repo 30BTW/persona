@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -106,5 +107,33 @@ func TestLeaderMemoryInjectsProjectExtensionAndUserDecisions(t *testing.T) {
 	// Wrong machine gets neither leader memory section nor recovery.
 	if wrong := s.Context(ctx, ContextParams{MachineID: "wrong", SessionID: "conv_lead", RecoveryID: "leader-compact-2"}); strings.Contains(wrong.Text, "Weather release branch") || wrong.Recovery != "" {
 		t.Fatalf("wrong machine received leader memory: %+v", wrong)
+	}
+}
+
+func TestLeaderKBMemoryAndLessonsSnapshotAndPrivacy(t *testing.T) {
+	ctx, now := context.Background(), time.Now().UTC().Format(time.RFC3339Nano)
+	s, f := notesEnv(t)
+	if b1, b2 := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "conv_lead"}).Text, s.Context(ctx, ContextParams{MachineID: "server", SessionID: "conv_lead"}).Text; b1 != b2 || strings.Contains(b1, "本方向项目的决策") {
+		t.Fatalf("legacy leader snapshot drifted or leaked empty section:\n%s", b1)
+	}
+	_ = kbEng(t, s).AppendProjectMemoryBatch("天气-app", []kb.ProjectMemoryRecord{
+		{ID: "d1", TodoID: "t1", Type: kb.ProjectMemoryDecision, Question: "SDK cache", Decision: "Memory LRU", Reason: "Low latency", Verification: kb.ProjectMemoryAccepted, RecordedAt: now},
+		{ID: "p1", TodoID: "t1", Type: kb.ProjectMemoryPitfall, Conclusion: "Guard nil map on cold start", Verification: kb.ProjectMemoryAccepted, RecordedAt: now},
+		{ID: "l1", TodoID: "t1", Type: kb.ProjectMemoryLesson, Kind: kb.LessonRepeatedMistake, Conclusion: "Run -race before merge", Verification: kb.ProjectMemoryAccepted, Seen: 2, FirstSeenAt: now, LastSeenAt: now, RecordedAt: now},
+	})
+	if s1, s2 := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "conv_lead"}).Text, s.Context(ctx, ContextParams{MachineID: "server", SessionID: "conv_lead"}).Text; s1 != s2 || !strings.Contains(s1, "Memory LRU") || !strings.Contains(s1, "Guard nil map on cold start") || strings.Contains(s1, "Run -race before merge") {
+		t.Fatalf("leader KB memory (task_lessons=off) mismatch:\n%s", s1)
+	}
+	yes := true
+	setSettings(t, s, func(v *Settings) { v.TaskLessons = &yes })
+	snapOn := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "conv_lead", RecoveryID: "lead-kb-rec-1"})
+	for _, want := range []string{"Memory LRU", "Guard nil map on cold start", "Run -race before merge"} {
+		if !strings.Contains(snapOn.Text, want) || !strings.Contains(snapOn.Recovery, want) {
+			t.Fatalf("leader KB memory (task_lessons=on) missing %q\ntext=%s\nrec=%s", want, snapOn.Text, snapOn.Recovery)
+		}
+	}
+	f.setSessions("server", proto.Session{MachineID: "server", SessionID: "conv_lead", Assistant: true, Space: SpaceHealth})
+	if blocked := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "conv_lead", RecoveryID: "lead-kb-rec-2"}); strings.Contains(blocked.Text, "Memory LRU") || strings.Contains(blocked.Recovery, "Memory LRU") {
+		t.Fatalf("protected leader space leaked KB memory:\ntext=%s\nrec=%s", blocked.Text, blocked.Recovery)
 	}
 }

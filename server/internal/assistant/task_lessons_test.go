@@ -93,7 +93,8 @@ func TestTaskLessonsLearnedFromAReworkedTask(t *testing.T) {
 	got := s.projectContext(context.Background(), "box", "/code/weather")
 	block := `<persona-context kind="context" title="项目 · 天气 App · 经验" url="">`
 	at := strings.Index(got, block)
-	if at < 0 || !strings.HasPrefix(got, `<persona-context kind="context" title="项目 · 天气 App · 背景"`) ||
+	if at < 0 || !strings.HasPrefix(got, `<persona-context kind="context" title="项目 · 天气 App · 方向记忆"`) ||
+		!strings.Contains(got[:at], "· accepted") ||
 		!strings.Contains(got[at:], "- 该知道的背景：登录页要在 iPad 原版模拟器上复现，瘦身的复现不了。") ||
 		!strings.Contains(got[at:], "- 反复出现的错误：改完布局先跑横屏截图测试再交。") {
 		t.Fatalf("project context = %q", got)
@@ -230,91 +231,7 @@ func TestTaskLessonsWithoutAModelInventNothing(t *testing.T) {
 	}
 }
 
-// A lesson the project has is taught again, not stored twice: the one the model named, else one with the same text.
-// Its count goes up, the to-do joins its sources and the owner's text is kept. The same to-do never counts twice, a
-// lesson the owner deleted is not learned again, and a completion already learned from writes nothing.
-func TestPlanLessonsMergesAndHonoursDeletions(t *testing.T) {
-	now := time.Date(2026, 11, 21, 8, 0, 0, 0, time.UTC)
-	old := kb.ProjectMemoryRecord{ID: "lesson-a", Type: kb.ProjectMemoryLesson, Kind: kb.LessonMissingContext,
-		Conclusion: "The staging hub needs its own token (owner's words).", Verification: kb.ProjectMemoryOwner, Seen: 2,
-		RecordedAt: "2026-11-01T00:00:00Z", FirstSeenAt: "2026-10-01T00:00:00Z", LastSeenAt: "2026-11-01T00:00:00Z",
-		Sources: []string{"todo-1", "todo-2"}}
-	same := kb.ProjectMemoryRecord{ID: "lesson-b", Type: kb.ProjectMemoryLesson, Kind: kb.LessonWastedStep,
-		Conclusion: "Run the focused test before the whole suite.", Seen: 1, RecordedAt: "2026-11-02T00:00:00Z", Sources: []string{"todo-3"}}
-	cur := kb.ProjectLessons{Live: []kb.ProjectMemoryRecord{same, old},
-		RetiredTextByID: map[string]string{"lesson-x": "Always rebuild everything.", "lesson-c": "Always rebuild everything."},
-		IDs:             map[string]bool{"lesson-a": true, "lesson-b": true, "lesson-c": true, "lesson-x": true}}
-	key := lessonKey("todo-9", now)
-	got := planLessons(cur, "todo-9", key, now, []foundLesson{
-		{Kind: kb.LessonMissingContext, Text: "Staging needs a separate token.", SameAs: "lesson-a"},
-		{Kind: kb.LessonImprovement, Text: "run the focused test, before the whole suite", SameAs: ""},
-		{Kind: kb.LessonImprovement, Text: "ALWAYS rebuild everything", SameAs: ""},
-		{Kind: kb.LessonRepeatedMistake, Text: "Check the landscape layout before handing in.", SameAs: "lesson-gone"},
-	})
-	if len(got) != 3 {
-		t.Fatalf("plan = %+v, want two merges and one new lesson", got)
-	}
-	a, b, n := got[0], got[1], got[2]
-	if a.SupersedesID != "lesson-a" || a.Seen != 3 || a.Conclusion != old.Conclusion || a.Verification != kb.ProjectMemoryOwner ||
-		a.FirstSeenAt != old.FirstSeenAt || !slices.Equal(a.Sources, []string{"todo-1", "todo-2", "todo-9"}) || a.TodoID != "todo-9" ||
-		!strings.HasPrefix(a.ID, key+"-") || a.LastSeenAt != now.Format(time.RFC3339Nano) {
-		t.Fatalf("merge by same_as = %+v", a)
-	}
-	if b.SupersedesID != "lesson-b" || b.Seen != 2 || b.Kind != kb.LessonWastedStep || b.FirstSeenAt != same.RecordedAt {
-		t.Fatalf("merge by text = %+v", b)
-	}
-	if n.SupersedesID != "" || n.Seen != 1 || n.Kind != kb.LessonRepeatedMistake || n.Verification != kb.ProjectMemoryAccepted ||
-		!slices.Equal(n.Sources, []string{"todo-9"}) {
-		t.Fatalf("new lesson = %+v", n)
-	}
-	// Written, the completion is learned: planning it again writes nothing.
-	for _, r := range got {
-		cur.IDs[r.ID] = true
-	}
-	if again := planLessons(cur, "todo-9", key, now, []foundLesson{{Kind: kb.LessonWastedStep, Text: "Something new."}}); again != nil {
-		t.Fatalf("a completion learned from twice: %+v", again)
-	}
-	// A to-do already among a lesson's sources does not count it again.
-	cur2 := kb.ProjectLessons{Live: []kb.ProjectMemoryRecord{old}, IDs: map[string]bool{"lesson-a": true}}
-	if again := planLessons(cur2, "todo-2", lessonKey("todo-2", now.Add(time.Hour)), now, []foundLesson{{Kind: kb.LessonMissingContext, Text: "x", SameAs: "lesson-a"}}); again != nil {
-		t.Fatalf("the same to-do taught a lesson twice: %+v", again)
-	}
-}
-
-// A new Agent gets the fresh lessons, the most repeated first, then the newest; at most two of one kind, five in all
-// and within the runes; a lesson not taught for 90 days is left out.
-func TestLessonsToShowOrderAndBounds(t *testing.T) {
-	now := time.Date(2026, 11, 21, 8, 0, 0, 0, time.UTC)
-	lesson := func(id, kind string, seen int, ago time.Duration, text string) kb.ProjectMemoryRecord {
-		at := now.Add(-ago).Format(time.RFC3339Nano)
-		return kb.ProjectMemoryRecord{ID: id, Type: kb.ProjectMemoryLesson, Kind: kind, Conclusion: text, Seen: seen, LastSeenAt: at, RecordedAt: at}
-	}
-	day := 24 * time.Hour
-	live := []kb.ProjectMemoryRecord{
-		lesson("new-once", kb.LessonImprovement, 1, day, "a"),
-		lesson("old-thrice", kb.LessonImprovement, 3, 30*day, "b"),
-		lesson("stale-many", kb.LessonMissingContext, 9, 91*day, "c"),
-		lesson("third-improvement", kb.LessonImprovement, 2, 2*day, "d"),
-		lesson("mistake", kb.LessonRepeatedMistake, 1, 3*day, "e"),
-		lesson("waste", kb.LessonWastedStep, 1, 4*day, "f"),
-		lesson("context", kb.LessonMissingContext, 1, 5*day, "g"),
-		lesson("mistake-2", kb.LessonRepeatedMistake, 1, 6*day, "h"),
-	}
-	var ids []string
-	for _, r := range lessonsToShow(live, now) {
-		ids = append(ids, r.ID)
-	}
-	want := []string{"old-thrice", "third-improvement", "mistake", "waste", "context"}
-	if !slices.Equal(ids, want) {
-		t.Fatalf("shown = %v, want %v", ids, want)
-	}
-	long := strings.Repeat("长", 700)
-	if got := lessonsToShow([]kb.ProjectMemoryRecord{lesson("long-1", kb.LessonImprovement, 2, day, long),
-		lesson("long-2", kb.LessonWastedStep, 1, day, long), lesson("short", kb.LessonMissingContext, 1, day, "short")}, now); len(got) != 2 ||
-		got[0].ID != "long-1" || got[1].ID != "short" {
-		t.Fatalf("runes bound = %+v", got)
-	}
-}
+// Pure lesson planning/ordering/staleness/bounds checks live in server/internal/kb/project_lessons_test.go.
 
 // Only a lesson of a known kind with text is kept, each text once, at most three; one that would carry a credential is
 // dropped rather than stored.
@@ -332,7 +249,7 @@ func TestTidyLessons(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := tidyLessons(r)
-	if len(got) != 3 || got[0] != (foundLesson{Kind: "improvement", Text: "Run the focused test first.", SameAs: "lesson-a"}) ||
+	if len(got) != 3 || got[0] != (kb.FoundLesson{Kind: "improvement", Text: "Run the focused test first.", SameAs: "lesson-a"}) ||
 		got[1].Text != "Skip the full rebuild." || got[2].Text != "Check the landscape layout." {
 		t.Fatalf("tidy = %+v", got)
 	}
@@ -441,8 +358,8 @@ func TestProjectLessonRoutes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Now()
-			found := []foundLesson{{Kind: kb.LessonMissingContext, Text: tc.text, SameAs: tc.sameAs}}
-			if again := planLessons(cur, "todo-new", lessonKey("todo-new", now), now, found); len(again) > 0 {
+			found := []kb.FoundLesson{{Kind: kb.LessonMissingContext, Text: tc.text, SameAs: tc.sameAs}}
+			if again := kb.PlanLessons(cur, "todo-new", kb.LessonKeyForCompletion("todo-new", now), now, found); len(again) > 0 {
 				t.Fatalf("a deleted lesson came back: %+v", again)
 			}
 		})

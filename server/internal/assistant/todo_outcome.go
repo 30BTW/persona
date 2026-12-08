@@ -141,6 +141,9 @@ func (s *Service) recordTaskOutcome(t Todo, doneAt time.Time) {
 	if len(located) > 0 {
 		by = located[0]
 	}
+	if s.outcomeKBVerdict(rctx, t, located) == todoHidden {
+		return
+	}
 	mctx, mcancel := context.WithTimeout(context.Background(), outcomeModelTimeout)
 	defer mcancel()
 	out, err := s.pullOutcome(mctx, t, agents, closing)
@@ -173,7 +176,7 @@ func (s *Service) recordTaskOutcome(t Todo, doneAt time.Time) {
 	if !s.outcomeDecisions(ctx, t, key, by, out) {
 		return // recorded by another assistant on the same store, or the todo is gone
 	}
-	s.outcomeLog(ctx, t, located, out)
+	s.outcomeLog(ctx, t, located, out, doneAt, closing.Accepted, by.SessionID)
 }
 
 // goRecordTaskOutcome records task t's outcome in the background (recordTaskOutcome), counted in tasks.outcomeRuns.
@@ -303,9 +306,10 @@ func leadsIn(text string) bool {
 // each criterion's evidence, and the done report its agent sent its supervisor (report_to_supervisor): its one-line
 // Text, as the supervision messages carry it, never its Detail.
 type outcomeClose struct {
-	Note   string
-	Checks []prompts.TodoOutcomeCheck
-	Report string
+	Accepted bool
+	Note     string
+	Checks   []prompts.TodoOutcomeCheck
+	Report   string
 }
 
 func (c outcomeClose) empty() bool { return c.Note == "" && len(c.Checks) == 0 && c.Report == "" }
@@ -334,6 +338,7 @@ func (s *Service) outcomeClose(t Todo, doneAt time.Time) outcomeClose {
 	if r.Verdict != reviewAccepted || !current(r.At) {
 		return out
 	}
+	out.Accepted = true
 	out.Note = clipMiddle(strings.TrimSpace(r.Note), 1500)
 	add := func(criterion, evidence string) {
 		if evidence = clip(oneLine(evidence), 500); evidence != "" {
@@ -477,28 +482,38 @@ func (s *Service) outcomeDecisions(ctx context.Context, t Todo, key string, by o
 	return true
 }
 
-// outcomeLog appends "Outcome: …" (in Chinese) to the timeline of the project t was put in (todo_project.go), or, when it has
-// none (or it is gone), of each project an agent of t worked in (kb.ProjectsForWork), once a project: «to-do · <title>», not
-// bounded like an agent's turns (kb_bus.go). Nothing of a to-do whose history holds the health space's words
-// (todoVerdicts' todoHidden, #10941): its outcome is read off its runs' last replies, and a project's timeline is
-// outside the space, where kb.read reads it. Nor yet of one whose verdict cannot be told now (todoUntold): its line
-// waits (holdOutcomeLine), and is written once the verdict is told shown.
-func (s *Service) outcomeLog(ctx context.Context, t Todo, agents []outcomeAgent, o taskOutcome) {
+func (s *Service) outcomeAgentsStaticHidden(ctx context.Context, t Todo, agents []outcomeAgent) bool {
+	if len(agents) == 0 {
+		return s.workerOutcomeStaticHidden(ctx, t, "")
+	}
+	return slices.ContainsFunc(agents, func(a outcomeAgent) bool { return s.workerOutcomeStaticHidden(ctx, t, a.Cwd) })
+}
+
+func (s *Service) outcomeKBVerdict(ctx context.Context, t Todo, agents []outcomeAgent) todoVerdict {
+	if s.outcomeAgentsStaticHidden(ctx, t, agents) {
+		return todoHidden
+	}
+	return s.todoVerdictsFor(ctx, []string{t.ID}, map[string]Todo{t.ID: t}, nil, workerOutcomeBlocked)[t.ID]
+}
+
+// outcomeLog appends "Outcome: …" to the timeline of t's resolved project(s) and, on supervisor acceptance, settles
+// project memory.jsonl. Fails closed for health/protected spaces and NoKBWrite/HideFromExtensions tracks.
+func (s *Service) outcomeLog(ctx context.Context, t Todo, agents []outcomeAgent, o taskOutcome, doneAt time.Time, accepted bool, bySession string) {
 	if !s.knowledge.Writable(ctx) {
 		return
 	}
-	switch s.todoVerdicts(ctx, []string{t.ID}, map[string]Todo{t.ID: t}, nil)[t.ID] {
+	switch s.outcomeKBVerdict(ctx, t, agents) {
 	case todoHidden:
 		return
 	case todoUntold:
-		s.holdOutcomeLine(heldOutcomeLine{t: t, agents: agents, o: o})
+		s.holdOutcomeLine(heldOutcomeLine{t: t, agents: agents, o: o, doneAt: doneAt, accepted: accepted, bySession: bySession})
 		return
 	}
-	s.writeOutcomeLine(ctx, t, agents, o)
+	s.writeOutcomeLine(ctx, t, agents, o, doneAt, accepted, bySession)
 }
 
 // writeOutcomeLine is outcomeLog's write, its verdict told shown.
-func (s *Service) writeOutcomeLine(ctx context.Context, t Todo, agents []outcomeAgent, o taskOutcome) {
+func (s *Service) writeOutcomeLine(ctx context.Context, t Todo, agents []outcomeAgent, o taskOutcome, doneAt time.Time, accepted bool, bySession string) {
 	e, err := s.knowledge.Get(ctx)
 	if errors.Is(err, knowledge.ErrKBNotOpen) {
 		select { // it opens once the hub's hello came and the archive's zone is read: one more try
@@ -512,9 +527,21 @@ func (s *Service) writeOutcomeLine(ctx context.Context, t Todo, agents []outcome
 	}
 	line := outcomeLogLine(o)
 	source := kb.TodoLogSource + kb.TodoLogTitle(t.Title)
-	for _, p := range outcomeProjects(e, t, agents) {
+	var settleIn kb.AcceptedProjectMemoryInput
+	if accepted && !doneAt.IsZero() {
+		settleIn = kb.AcceptedProjectMemoryInput{TodoID: t.ID, Agent: bySession, DoneAt: doneAt, Outcome: o.Outcome, Links: o.Links, Pitfalls: o.Pitfalls}
+		for _, d := range o.Decisions {
+			settleIn.Decisions = append(settleIn.Decisions, kb.AcceptedProjectMemoryDecision{Question: d.Question, Choice: d.Choice, Reason: d.Reason})
+		}
+	}
+	for _, p := range s.outcomeProjects(ctx, e, t, agents) {
 		if _, err := e.Apply(kb.KindProject, p.Slug, kb.Update{Log: line, Source: source}); err != nil {
 			s.logf("task %s: outcome log %s: %v", t.ID, p.Slug, err)
+		}
+		if accepted && !doneAt.IsZero() {
+			if err := e.SettleAcceptedProjectMemory(p.Slug, settleIn); err != nil {
+				s.logf("task %s: outcome memory %s: %v", t.ID, p.Slug, err)
+			}
 		}
 	}
 }
@@ -525,15 +552,21 @@ const outcomeLinesHeldKey = "assistant.outcome_lines_held"
 // heldOutcomeLine is an outcome line whose to-do's verdict could not be told when its task closed: the to-do as it was
 // then, its agents and what it came to.
 type heldOutcomeLine struct {
-	t      Todo
-	agents []outcomeAgent
-	o      taskOutcome
+	t         Todo
+	agents    []outcomeAgent
+	o         taskOutcome
+	doneAt    time.Time
+	accepted  bool
+	bySession string
 }
 
 type savedOutcomeLine struct {
-	Todo    Todo           `json:"todo"`
-	Agents  []outcomeAgent `json:"agents,omitempty"`
-	Outcome taskOutcome    `json:"outcome"`
+	Todo      Todo           `json:"todo"`
+	Agents    []outcomeAgent `json:"agents,omitempty"`
+	Outcome   taskOutcome    `json:"outcome"`
+	DoneAt    time.Time      `json:"done_at,omitempty"`
+	Accepted  bool           `json:"accepted,omitempty"`
+	BySession string         `json:"by_session,omitempty"`
 }
 
 // outcomeLines are the outcome lines that wait for their to-do's verdict (holdOutcomeLine), in order; armed: a judgement
@@ -597,7 +630,7 @@ func (s *Service) saveHeldOutcomeLines() {
 	}
 	snap := make([]savedOutcomeLine, len(combined))
 	for i, l := range combined {
-		snap[i] = savedOutcomeLine{Todo: l.t, Agents: l.agents, Outcome: l.o}
+		snap[i] = savedOutcomeLine{Todo: l.t, Agents: l.agents, Outcome: l.o, DoneAt: l.doneAt, Accepted: l.accepted, BySession: l.bySession}
 	}
 	ctx, cancel := context.WithTimeout(s.runCtx(), todoNoticeTimeout)
 	defer cancel()
@@ -641,7 +674,7 @@ func (s *Service) loadHeldOutcomeLines(ctx context.Context) bool {
 			if sl.Todo.ID == "" {
 				continue
 			}
-			restored = append(restored, heldOutcomeLine{t: sl.Todo, agents: sl.Agents, o: sl.Outcome})
+			restored = append(restored, heldOutcomeLine{t: sl.Todo, agents: sl.Agents, o: sl.Outcome, doneAt: sl.DoneAt, accepted: sl.Accepted, bySession: sl.BySession})
 		}
 	}
 	h.mu.Lock()
@@ -706,7 +739,7 @@ func (s *Service) retryOutcomeLines() {
 	loadErr := s.ensureTodosLoaded(ctx)
 	var verdicts map[string]todoVerdict
 	if loadErr == nil {
-		verdicts = s.todoVerdicts(ctx, ids, gone, nil)
+		verdicts = s.todoVerdictsFor(ctx, ids, gone, nil, workerOutcomeBlocked)
 	}
 	cancel()
 	var again []heldOutcomeLine
@@ -714,11 +747,15 @@ func (s *Service) retryOutcomeLines() {
 		again = held
 	} else {
 		for _, l := range held {
-			switch verdicts[l.t.ID] {
+			v := verdicts[l.t.ID]
+			if v != todoHidden && s.outcomeAgentsStaticHidden(s.runCtx(), l.t, l.agents) {
+				v = todoHidden
+			}
+			switch v {
 			case todoShown:
 				wctx, wcancel := context.WithTimeout(s.runCtx(), outcomeWriteTimeout)
 				if s.knowledge.Writable(wctx) {
-					s.writeOutcomeLine(wctx, l.t, l.agents, l.o)
+					s.writeOutcomeLine(wctx, l.t, l.agents, l.o, l.doneAt, l.accepted, l.bySession)
 				}
 				wcancel()
 			case todoUntold:
@@ -753,11 +790,16 @@ func (s *Service) retryOutcomeLines() {
 	after(delay, s.retryOutcomeLines)
 }
 
-// outcomeProjects are the projects whose timelines get t's outcome: the one it was put in, else those its agents worked
-// in, each once.
-func outcomeProjects(e *kb.Engine, t Todo, agents []outcomeAgent) []*kb.Project {
+// outcomeProjects resolves t's KB projects using the same ownership chain as projectsForTask: live todo.Project,
+// then live project of t's unique direction, then each agent's working directory (deduplicated).
+func (s *Service) outcomeProjects(ctx context.Context, e *kb.Engine, t Todo, agents []outcomeAgent) []*kb.Project {
 	if p := ownProject(e, t); p != nil {
 		return []*kb.Project{p}
+	}
+	if _, d, ok := s.directionForTodo(ctx, t); ok && d.Project != "" {
+		if p := ownProject(e, Todo{Project: d.Project}); p != nil {
+			return []*kb.Project{p}
+		}
 	}
 	var out []*kb.Project
 	done := map[string]bool{}

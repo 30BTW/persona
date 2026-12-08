@@ -264,6 +264,9 @@ func (s *Service) compactRecoverySource(ctx context.Context, p ContextParams) co
 		if _, projectEntries := s.leaderProjectMemoryEntries(ctx, p.MachineID, p.SessionID); len(projectEntries) > 0 {
 			out.State = append(out.State, projectEntries...)
 		}
+		if _, kbEntries := s.leaderKBMemoryEntries(ctx, p.MachineID, p.SessionID); len(kbEntries) > 0 {
+			out.State = append(out.State, kbEntries...)
+		}
 	}
 	if e, err := s.knowledge.Get(ctx); err == nil && e != nil {
 		for _, slug := range slugs {

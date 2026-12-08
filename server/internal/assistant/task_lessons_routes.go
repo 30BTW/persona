@@ -51,11 +51,11 @@ type lessonSource struct {
 // the fresh ones in lessonsInOrder, then the stale ones in the same order.
 func (s *Service) lessonsView(r *http.Request, e *kb.Engine, slug string) map[string]any {
 	now := time.Now()
-	ordered := lessonsInOrder(e.ProjectLessons(slug).Live)
+	ordered := kb.LessonsInOrder(e.ProjectLessons(slug).Live)
 	var fresh, stale []lessonView
 	for _, l := range ordered {
 		v := lessonView{ID: l.ID, Kind: l.Kind, Text: l.Conclusion, Seen: max(l.Seen, 1), FirstSeenAt: l.FirstSeenAt,
-			LastSeenAt: l.LastSeenAt, Stale: lessonStale(l, now), Edited: l.Verification == kb.ProjectMemoryOwner,
+			LastSeenAt: l.LastSeenAt, Stale: kb.LessonStale(l, now), Edited: l.Verification == kb.ProjectMemoryOwner,
 			Sources: []lessonSource{}}
 		for i := len(l.Sources) - 1; i >= 0; i-- {
 			src := lessonSource{TodoID: l.Sources[i]}

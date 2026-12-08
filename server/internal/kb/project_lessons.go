@@ -2,12 +2,17 @@ package kb
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"os"
+	"slices"
+	"sort"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -223,4 +228,146 @@ func (e *Engine) UpdateProjectLessons(slug string, plan func(ProjectLessons) ([]
 		return nil, err
 	}
 	return records, nil
+}
+
+// Lesson selection bounds shared by worker dispatch and direction leader snapshots.
+const (
+	LessonFresh         = 90 * 24 * time.Hour // a lesson not taught again for this long is no longer handed out
+	LessonsShownMost    = 5                   // lessons a new Agent or leader gets
+	LessonsShownPerKind = 2
+	LessonsShownRunes   = 1200
+	LessonSourcesMost   = 5 // to-dos a lesson keeps as the ones that taught it
+)
+
+// FoundLesson is one tidied lesson returned by the retrospective model.
+type FoundLesson struct {
+	Kind   string
+	Text   string
+	SameAs string
+}
+
+// LessonKeyForCompletion deterministically keys one completion of a to-do among lesson IDs.
+func LessonKeyForCompletion(todoID string, doneAt time.Time) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(todoID + "@" + doneAt.UTC().Format(time.RFC3339Nano)))
+	return fmt.Sprintf("lesson-%016x", h.Sum64())
+}
+
+// LessonsLearned reports whether l already contains any record written for completion key.
+func LessonsLearned(l ProjectLessons, key string) bool {
+	for id := range l.IDs {
+		if strings.HasPrefix(id, key+"-") {
+			return true
+		}
+	}
+	return false
+}
+
+// PlanLessons computes the append-only lesson records for one completion (key, todoID) against cur: merging
+// repeats by SameAs or normalized text while honoring deletions and preserving owner-edited text.
+func PlanLessons(cur ProjectLessons, todoID, key string, now time.Time, found []FoundLesson) []ProjectMemoryRecord {
+	if LessonsLearned(cur, key) {
+		return nil
+	}
+	retiredKeys := map[string]bool{}
+	for _, text := range cur.RetiredTextByID {
+		if k := LessonKey(text); k != "" {
+			retiredKeys[k] = true
+		}
+	}
+	live := slices.Clone(cur.Live)
+	byKey := map[string]int{}
+	for i := len(live) - 1; i >= 0; i-- {
+		byKey[LessonKey(live[i].Conclusion)] = i
+	}
+	at := now.UTC().Format(time.RFC3339Nano)
+	var out []ProjectMemoryRecord
+	for i, l := range found {
+		k := LessonKey(l.Text)
+		if _, retired := cur.RetiredTextByID[l.SameAs]; retired || retiredKeys[k] {
+			continue
+		}
+		target := -1
+		if l.SameAs != "" {
+			target = slices.IndexFunc(live, func(r ProjectMemoryRecord) bool { return r.ID == l.SameAs })
+		}
+		if j, ok := byKey[k]; target < 0 && ok {
+			target = j
+		}
+		id := fmt.Sprintf("%s-%d", key, i+1)
+		if target >= 0 {
+			old := live[target]
+			if slices.Contains(old.Sources, todoID) {
+				continue
+			}
+			r := old
+			r.ID, r.SupersedesID, r.TodoID, r.RecordedAt, r.LastSeenAt = id, old.ID, todoID, at, at
+			r.Seen = max(old.Seen, 1) + 1
+			r.FirstSeenAt = cmp.Or(old.FirstSeenAt, old.RecordedAt, at)
+			r.Sources = append(slices.Clone(old.Sources), todoID)
+			if len(r.Sources) > LessonSourcesMost {
+				r.Sources = r.Sources[len(r.Sources)-LessonSourcesMost:]
+			}
+			live[target] = r
+			out = append(out, r)
+			continue
+		}
+		r := ProjectMemoryRecord{ID: id, Type: ProjectMemoryLesson, Kind: l.Kind, Conclusion: l.Text, TodoID: todoID,
+			Verification: ProjectMemoryAccepted, RecordedAt: at, Seen: 1, FirstSeenAt: at, LastSeenAt: at, Sources: []string{todoID}}
+		byKey[k] = len(live)
+		live = append(live, r)
+		out = append(out, r)
+	}
+	return out
+}
+
+// LessonLastSeen reports when a lesson record was last taught or corrected.
+func LessonLastSeen(r ProjectMemoryRecord) (time.Time, bool) {
+	for _, v := range []string{r.LastSeenAt, r.RecordedAt} {
+		if at, err := time.Parse(time.RFC3339Nano, v); err == nil {
+			return at, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// LessonStale reports whether r has not been taught again within LessonFresh (or lacks a valid timestamp).
+func LessonStale(r ProjectMemoryRecord, now time.Time) bool {
+	at, ok := LessonLastSeen(r)
+	return !ok || now.Sub(at) > LessonFresh
+}
+
+// LessonsInOrder orders lessons by repetition count descending, then most recently taught.
+func LessonsInOrder(list []ProjectMemoryRecord) []ProjectMemoryRecord {
+	list = slices.Clone(list)
+	sort.SliceStable(list, func(i, j int) bool {
+		if a, b := max(list[i].Seen, 1), max(list[j].Seen, 1); a != b {
+			return a > b
+		}
+		a, _ := LessonLastSeen(list[i])
+		b, _ := LessonLastSeen(list[j])
+		return a.After(b)
+	})
+	return list
+}
+
+// LessonsToShow selects bounded fresh live lessons in LessonsInOrder, at most LessonsShownPerKind per kind,
+// LessonsShownMost total, and LessonsShownRunes of text.
+func LessonsToShow(live []ProjectMemoryRecord, now time.Time) []ProjectMemoryRecord {
+	var out []ProjectMemoryRecord
+	perKind := map[string]int{}
+	runes := 0
+	for _, r := range LessonsInOrder(live) {
+		n := len([]rune(r.Conclusion))
+		if LessonStale(r, now) || perKind[r.Kind] >= LessonsShownPerKind || runes+n > LessonsShownRunes {
+			continue
+		}
+		perKind[r.Kind]++
+		runes += n
+		out = append(out, r)
+		if len(out) == LessonsShownMost {
+			break
+		}
+	}
+	return out
 }

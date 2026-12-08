@@ -1,12 +1,8 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
-	"fmt"
-	"hash/fnv"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -41,12 +37,7 @@ const (
 	lessonsReplyMax     = 2000 // runes of the Agent's last reply
 	lessonsRequestMax   = 1500 // runes of the owner's request
 	lessonFieldMax      = 300  // runes of a note, an evidence or a scope change
-	lessonSourcesMost   = 5    // to-dos a lesson keeps as the ones that taught it
 	lessonOverrun       = 2    // taking this many times the estimate is friction
-	lessonsShownMost    = 5    // lessons a new Agent gets
-	lessonsShownPerKind = 2
-	lessonsShownRunes   = 1200
-	lessonFresh         = 90 * 24 * time.Hour // a lesson not taught again for this long is no longer handed out
 )
 
 // taskLessons is assistant.task_lessons in effect: off unless the owner turned it on.
@@ -83,9 +74,9 @@ func (s *Service) learnTaskLessons(ctx context.Context, t Todo, doneAt time.Time
 	if !lessonFriction(reviews, briefRef, since, len(answers)) || !s.knowledge.Writable(ctx) {
 		return
 	}
-	// The health space's words never become lessons, and neither do those of a to-do whose conversations cannot be
-	// told now (todo_scope.go): a lesson is never held back to be written later.
-	if s.todoVerdicts(ctx, []string{t.ID}, map[string]Todo{t.ID: t}, nil)[t.ID] != todoShown {
+	// The health space's words and NoKBWrite tracks never become lessons, and neither do those of a to-do whose
+	// conversations cannot be told now (todo_scope.go): a lesson is never held back to be written later.
+	if s.outcomeKBVerdict(ctx, t, nil) != todoShown {
 		return
 	}
 	e, err := s.knowledge.Get(ctx)
@@ -98,9 +89,9 @@ func (s *Service) learnTaskLessons(ctx context.Context, t Todo, doneAt time.Time
 	if len(projects) == 0 {
 		return // no project owns the task: nothing to learn for
 	}
-	key := lessonKey(t.ID, doneAt)
+	key := kb.LessonKeyForCompletion(t.ID, doneAt)
 	known := e.ProjectLessons(projects[0].Slug)
-	if lessonsLearned(known, key) {
+	if kb.LessonsLearned(known, key) {
 		return
 	}
 	rctx, cancel := context.WithTimeout(ctx, lessonsReadTimeout)
@@ -126,7 +117,7 @@ func (s *Service) learnTaskLessons(ctx context.Context, t Todo, doneAt time.Time
 	now := time.Now()
 	for _, p := range projects {
 		if _, err := e.UpdateProjectLessons(p.Slug, func(cur kb.ProjectLessons) ([]kb.ProjectMemoryRecord, error) {
-			return planLessons(cur, t.ID, key, now, found), nil
+			return kb.PlanLessons(cur, t.ID, key, now, found), nil
 		}); err != nil {
 			s.logf("task %s: lessons for project %s: %v", t.ID, p.Slug, err)
 		}
@@ -280,17 +271,10 @@ type lessonsReply struct {
 	} `json:"lessons"`
 }
 
-// foundLesson is one lesson the model answered, tidied: a known kind, one line within lessonTextMax, and the ID of the
-// project's lesson it repeats ("" none).
-type foundLesson struct {
-	Kind, Text, SameAs string
-}
-
 // tidyLessons keeps what the model answered that can be a lesson: a known kind, text that is not empty, at most
-// lessonsPerTask, each text once. One that looks like it holds a credential (a key, a token, a password) is dropped,
-// not shortened: a lesson is never stored with a secret in it.
-func tidyLessons(r lessonsReply) []foundLesson {
-	var out []foundLesson
+// lessonsPerTask, each text once. One that looks like it holds a credential is dropped rather than shortened.
+func tidyLessons(r lessonsReply) []kb.FoundLesson {
+	var out []kb.FoundLesson
 	seen := map[string]bool{}
 	for _, l := range r.Lessons {
 		kind, text := strings.TrimSpace(l.Kind), clip(oneLine(l.Text), lessonTextMax)
@@ -299,7 +283,7 @@ func tidyLessons(r lessonsReply) []foundLesson {
 			continue
 		}
 		seen[key] = true
-		out = append(out, foundLesson{Kind: kind, Text: text, SameAs: strings.TrimSpace(l.SameAs)})
+		out = append(out, kb.FoundLesson{Kind: kind, Text: text, SameAs: strings.TrimSpace(l.SameAs)})
 		if len(out) == lessonsPerTask {
 			break
 		}
@@ -314,143 +298,13 @@ func lessonHasSecret(text string) bool {
 	return err != nil || strings.Contains(clean, "[REDACTED")
 }
 
-// lessonKey names one completion of a to-do among lesson IDs: every record it writes starts with it and a dash, so a
-// completion is learned from once (lessonsLearned).
-func lessonKey(todoID string, doneAt time.Time) string {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(todoID + "@" + doneAt.UTC().Format(time.RFC3339Nano)))
-	return fmt.Sprintf("lesson-%016x", h.Sum64())
-}
-
-// lessonsLearned: the project already has a record of the completion key names.
-func lessonsLearned(l kb.ProjectLessons, key string) bool {
-	for id := range l.IDs {
-		if strings.HasPrefix(id, key+"-") {
-			return true
-		}
-	}
-	return false
-}
-
-// planLessons is what one completion (key, of to-do todoID) writes to a project whose lessons are cur. A lesson found
-// either teaches a live one again (the one the model named, else one with the same text: a record that supersedes it
-// with its count up and the to-do among its sources) or is new. Nothing for a completion already learned from, for a
-// lesson the to-do taught already, or for one the owner deleted. The text of a lesson taught again is kept: the owner
-// may have corrected it.
-func planLessons(cur kb.ProjectLessons, todoID, key string, now time.Time, found []foundLesson) []kb.ProjectMemoryRecord {
-	if lessonsLearned(cur, key) {
-		return nil
-	}
-	retiredKeys := map[string]bool{}
-	for _, text := range cur.RetiredTextByID {
-		if key := kb.LessonKey(text); key != "" {
-			retiredKeys[key] = true
-		}
-	}
-	live := slices.Clone(cur.Live)
-	byKey := map[string]int{}
-	for i := len(live) - 1; i >= 0; i-- { // the newest of two with the same text wins
-		byKey[kb.LessonKey(live[i].Conclusion)] = i
-	}
-	at := now.UTC().Format(time.RFC3339Nano)
-	var out []kb.ProjectMemoryRecord
-	for i, l := range found {
-		k := kb.LessonKey(l.Text)
-		if _, retired := cur.RetiredTextByID[l.SameAs]; retired || retiredKeys[k] {
-			continue
-		}
-		target := -1
-		if l.SameAs != "" {
-			target = slices.IndexFunc(live, func(r kb.ProjectMemoryRecord) bool { return r.ID == l.SameAs })
-		}
-		if j, ok := byKey[k]; target < 0 && ok {
-			target = j
-		}
-		id := fmt.Sprintf("%s-%d", key, i+1)
-		if target >= 0 {
-			old := live[target]
-			if slices.Contains(old.Sources, todoID) {
-				continue
-			}
-			r := old
-			r.ID, r.SupersedesID, r.TodoID, r.RecordedAt, r.LastSeenAt = id, old.ID, todoID, at, at
-			r.Seen = max(old.Seen, 1) + 1
-			r.FirstSeenAt = cmp.Or(old.FirstSeenAt, old.RecordedAt, at)
-			r.Sources = append(slices.Clone(old.Sources), todoID)
-			if len(r.Sources) > lessonSourcesMost {
-				r.Sources = r.Sources[len(r.Sources)-lessonSourcesMost:]
-			}
-			live[target] = r
-			out = append(out, r)
-			continue
-		}
-		r := kb.ProjectMemoryRecord{ID: id, Type: kb.ProjectMemoryLesson, Kind: l.Kind, Conclusion: l.Text, TodoID: todoID,
-			Verification: kb.ProjectMemoryAccepted, RecordedAt: at, Seen: 1, FirstSeenAt: at, LastSeenAt: at, Sources: []string{todoID}}
-		byKey[k] = len(live)
-		live = append(live, r)
-		out = append(out, r)
-	}
-	return out
-}
-
-// lessonLastSeen is when a lesson was last taught or corrected.
-func lessonLastSeen(r kb.ProjectMemoryRecord) (time.Time, bool) {
-	for _, v := range []string{r.LastSeenAt, r.RecordedAt} {
-		if at, err := time.Parse(time.RFC3339Nano, v); err == nil {
-			return at, true
-		}
-	}
-	return time.Time{}, false
-}
-
-// lessonStale: not taught again for lessonFresh (or with no time at all), so no longer handed out.
-func lessonStale(r kb.ProjectMemoryRecord, now time.Time) bool {
-	at, ok := lessonLastSeen(r)
-	return !ok || now.Sub(at) > lessonFresh
-}
-
-// lessonsInOrder are lessons the most repeated first, then the most recently taught.
-func lessonsInOrder(list []kb.ProjectMemoryRecord) []kb.ProjectMemoryRecord {
-	list = slices.Clone(list)
-	sort.SliceStable(list, func(i, j int) bool {
-		if a, b := max(list[i].Seen, 1), max(list[j].Seen, 1); a != b {
-			return a > b
-		}
-		a, _ := lessonLastSeen(list[i])
-		b, _ := lessonLastSeen(list[j])
-		return a.After(b)
-	})
-	return list
-}
-
-// lessonsToShow is what a new Agent of a project gets of its live lessons: the fresh ones in lessonsInOrder, at most
-// lessonsShownPerKind of one kind, lessonsShownMost in all and lessonsShownRunes of text.
-func lessonsToShow(live []kb.ProjectMemoryRecord, now time.Time) []kb.ProjectMemoryRecord {
-	var out []kb.ProjectMemoryRecord
-	perKind := map[string]int{}
-	runes := 0
-	for _, r := range lessonsInOrder(live) {
-		n := len([]rune(r.Conclusion))
-		if lessonStale(r, now) || perKind[r.Kind] >= lessonsShownPerKind || runes+n > lessonsShownRunes {
-			continue
-		}
-		perKind[r.Kind]++
-		runes += n
-		out = append(out, r)
-		if len(out) == lessonsShownMost {
-			break
-		}
-	}
-	return out
-}
-
 // renderProjectLessons is the lessons block (todo/project_lessons) a new Agent of project p gets after the project's
 // own block: "" while assistant.task_lessons is off or no lesson is fresh, so the prompt is as before.
 func (s *Service) renderProjectLessons(ctx context.Context, e *kb.Engine, p *kb.Project, language string) string {
 	if !s.taskLessons(ctx) {
 		return ""
 	}
-	shown := lessonsToShow(e.ProjectLessons(p.Slug).Live, time.Now())
+	shown := kb.LessonsToShow(e.ProjectLessons(p.Slug).Live, time.Now())
 	if len(shown) == 0 {
 		return ""
 	}
@@ -458,7 +312,7 @@ func (s *Service) renderProjectLessons(ctx context.Context, e *kb.Engine, p *kb.
 	loc := s.location(ctx)
 	for _, r := range shown {
 		when := ""
-		if at, ok := lessonLastSeen(r); ok {
+		if at, ok := kb.LessonLastSeen(r); ok {
 			when = at.In(loc).Format(time.DateOnly)
 		}
 		d.Lessons = append(d.Lessons, prompts.TodoProjectLesson{Kind: r.Kind, Text: contextText(r.Conclusion), When: when, Seen: max(r.Seen, 1)})
