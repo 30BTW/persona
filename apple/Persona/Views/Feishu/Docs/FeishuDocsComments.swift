@@ -164,7 +164,7 @@ struct FeishuDocsThreadCard: View {
                     VStack(alignment: .leading, spacing: Theme.Space.xs) {
                         HStack(spacing: Theme.Space.sm) {
                             Text(r.author.name).font(Theme.Font.captionStrong).lineLimit(1)
-                            Text(FeishuTime.short(r.created)).font(Theme.Font.label).foregroundStyle(.tertiary).lineLimit(1)
+                            Text(WhenText.text(of: r.created)).font(Theme.Font.label).foregroundStyle(.tertiary).lineLimit(1)
                             if r.edited == true { Text("Edited").font(Theme.Font.label).foregroundStyle(.tertiary) }
                         }
                         Text(replyText(r)).font(Theme.Font.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)

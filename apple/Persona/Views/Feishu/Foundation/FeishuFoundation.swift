@@ -171,7 +171,4 @@ nonisolated enum FeishuTime {
         guard let n = v.double, n > 0 else { return nil }
         return Date(timeIntervalSince1970: n > 1e11 ? n / 1000 : n)
     }
-
-    /// Compact relative time used in Feishu lists: Just now / 5 min ago / 14:05 / Yesterday / Oct 21.
-    static func short(_ d: Date?) -> String { LarkTime.short(d) }
 }

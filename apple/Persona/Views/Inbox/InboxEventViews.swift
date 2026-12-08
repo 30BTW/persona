@@ -463,7 +463,7 @@ struct InboxSuggestionCard: View {
                     .font(Theme.Font.labelStrong).foregroundStyle(Theme.ai).lineLimit(1)
                 Spacer(minLength: 0)
                 if let at = s.at {
-                    Text(LarkTime.short(at)).font(Theme.Font.caption).foregroundStyle(.secondary).fixedSize()
+                    Text(WhenText.text(of: at)).font(Theme.Font.caption).foregroundStyle(.secondary).fixedSize()
                 }
             }
             if let notice = model.notice {

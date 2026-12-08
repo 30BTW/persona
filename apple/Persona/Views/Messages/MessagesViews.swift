@@ -215,7 +215,7 @@ struct MessagesChatRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
                     Text(chat.name).font(Theme.Font.bodyStrong).lineLimit(1)
                     Spacer(minLength: Theme.Space.xs)
-                    Text(LarkTime.short(chat.last)).font(Theme.Font.caption).foregroundStyle(.secondary).fixedSize()
+                    Text(WhenText.text(of: chat.last)).font(Theme.Font.caption).foregroundStyle(.secondary).fixedSize()
                 }
                 HStack(alignment: .top, spacing: Theme.Space.sm) {
                     Text(preview).font(Theme.Font.secondary).lineHeight(.secondary).foregroundStyle(.secondary).lineLimit(2)

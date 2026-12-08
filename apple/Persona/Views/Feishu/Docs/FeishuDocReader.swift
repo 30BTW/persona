@@ -269,7 +269,7 @@ struct FeishuDocReader: View {
     private var editedLine: String? {
         let when = model.header?.editedAt.flatMap(JSON.parseDate) ?? model.info?.updatedAt.flatMap(JSON.parseDate)
         guard let when else { return nil }
-        let t = FeishuTime.short(when)
+        let t = WhenText.text(of: when)
         let owner = (model.info?.owner ?? treeOwner)?.name
         if let who = model.header?.editorName, !who.isEmpty, who != owner { return String(localized: "Updated by \(who) \(t)") }
         return String(localized: "Updated \(t)")

@@ -131,7 +131,7 @@ struct InboxDocDetailView: View {
                     if let doc { InboxDocIcon(doc: doc) }
                     VStack(alignment: .leading, spacing: Theme.Space.xs) {
                         Text(item.title).font(Theme.Font.heading).lineLimit(2)
-                        Text([doc?.typeName, item.preview, LarkTime.short(item.updatedAt)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                        Text([doc?.typeName, item.preview, WhenText.text(of: item.updatedAt)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
