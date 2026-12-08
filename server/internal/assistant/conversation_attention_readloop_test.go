@@ -178,35 +178,6 @@ func TestMainConversationAttentionClassifiesEachRevision(t *testing.T) {
 	}
 }
 
-// The bookkeeping that keeps the scan off the read loop: at most one run per conversation, for the newest revision
-// asked for; a run that has ended lets the next revision start one; a revision whose verdict is cached starts nothing.
-// The run looks the verdict up before it reads, so no read or published row tells the last case apart: it is checked
-// here (#16214 review).
-func TestAttentionScansStartEachRevisionOnce(t *testing.T) {
-	var a attentionScans
-	key := conversationAttentionCacheKey("server", "conv1")
-	rev := func(r int64) attentionScan { return attentionScan{machine: "server", session: "conv1", rev: r} }
-	if !a.want(key, rev(1)) {
-		t.Fatal("the first revision started no run")
-	}
-	if a.want(key, rev(2)) {
-		t.Fatal("a second run started while one ran")
-	}
-	if got, ok := a.take(key); !ok || got.rev != 2 {
-		t.Fatalf("take = %+v, %v; want the newest revision asked for, 2", got, ok)
-	}
-	a.settle(key, 2)
-	if got, ok := a.take(key); ok {
-		t.Fatalf("take = %+v after the newest revision was taken; want none, and the run's end", got)
-	}
-	if a.want(key, rev(2)) {
-		t.Fatal("a revision whose verdict is cached started a run")
-	}
-	if !a.want(key, rev(3)) {
-		t.Fatal("a new revision started no run after the last run ended")
-	}
-}
-
 // listedRow is session's row in list (zero when it is not there).
 func listedRow(list []proto.Session, session string) proto.Session {
 	for _, row := range list {

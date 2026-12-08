@@ -314,6 +314,7 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 		}
 		segCtx := logicalSegmentContext(ctx, seg, p.Strict)
 		stopSegments := false
+		var pager histguard.BackwardPager
 		for inner := 0; inner < histguard.MaxSegmentBackwardPages; inner++ {
 			reqBefore, _ := params["before_seq"].(int)
 			segMeta := &historyPageMeta{}
@@ -364,6 +365,7 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 			strictQueried++
 			allStrict = allStrict && source.StrictRead
 			// A fold must be built after combining segments, never imported as source data.
+			prevItems := len(page.Items)
 			for _, it := range source.Items {
 				if !forward && inner > 0 && reqBefore > 0 && it.Seq >= reqBefore {
 					continue
@@ -433,22 +435,9 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 				}
 				break
 			}
-			firstSeq := 0
-			if len(source.Items) > 0 {
-				firstSeq = source.Items[0].Seq
-			}
-			nextBefore, continueInner, segMoreOlder, stop := histguard.BackwardPageStep(
-				len(page.Items), limit, p.Turns,
-				func() int {
-					seen := 0
-					for _, it := range page.Items {
-						if transcript.IsPagePrompt(it) {
-							seen++
-						}
-					}
-					return seen
-				},
-				inner, reqBefore, firstSeq, sourceHasMore, from, index+1 < len(segs),
+			nextBefore, continueInner, segMoreOlder, stop := pager.Step(
+				page.Items, page.Items[prevItems:], limit, p.Turns,
+				inner, reqBefore, source.Items, sourceHasMore, from, index+1 < len(segs),
 			)
 			moreOlder = moreOlder || segMoreOlder
 			if continueInner {

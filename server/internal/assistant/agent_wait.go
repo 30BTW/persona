@@ -39,26 +39,49 @@ func (s *Service) waitAgentReplyWithOutcome(ctx context.Context, receipt, inputI
 	if wait <= 0 || inputID == "" {
 		return receipt, nil
 	}
-	wctx, cancel := context.WithTimeout(ctx, min(wait, agentwait.MaxWait))
-	defer cancel()
 	result := agentWaitResult{State: "timeout", InputID: inputID}
 	loggedListErr := false
-	decided := false // the loop ended on an outcome, not on the deadline or cancellation
-	ticker := time.NewTicker(agentWaitPoll)
-	defer ticker.Stop()
-	// pollOnce runs one bounded observation round against the node. It reports true when the
-	// round settled a terminal outcome (completed reply, question, failure or unavailable read).
-	pollOnce := func(pollCtx context.Context) bool {
+	var gate agentwait.PollGate
+	var lastInputTS time.Time
+	fallback := agentwait.FallbackPollMultiplier * agentWaitPoll
+	matchQuestion := func(pollCtx context.Context, machine, session string, since time.Time) (proto.Interaction, bool) {
+		if since.IsZero() {
+			return proto.Interaction{}, false
+		}
+		var pending struct {
+			Interactions []proto.Interaction `json:"interactions"`
+		}
+		if err := s.call(pollCtx, DeviceAll, DeviceInteractionsList, map[string]any{}, &pending); err != nil {
+			if !loggedListErr && pollCtx.Err() == nil {
+				loggedListErr = true
+				s.logf("assistant: agent_wait %s/%s: %s: %v", machine, session, DeviceInteractionsList, err)
+			}
+			return proto.Interaction{}, false
+		}
+		return agentwait.MatchQuestion(pending.Interactions, machine, session, since)
+	}
+	// pollOnce runs one bounded observation round against the node and reports (decided, stop).
+	pollOnce := func(pollCtx context.Context, force bool) (bool, bool) {
 		machine, session, failure := target(pollCtx)
 		if failure != nil {
-			result.State, result.Detail, decided = "failed", failure.Error(), pollCtx.Err() == nil
-			return true
+			result.State, result.Detail = "failed", failure.Error()
+			return pollCtx.Err() == nil, true
 		}
 		if machine == "" || session == "" {
-			return false
+			return false, false
 		}
 		result.Machine, result.Session = machine, session
 		result.Link = sessionLink(s.webBase(pollCtx), machine, session, false)
+		if !force && gate.HasRead() {
+			if pre, ok := s.session(pollCtx, machine, session); ok {
+				result.AgentState = pre.Status
+				if !gate.ShouldRead(machine, session, time.Now(), fallback, pre) {
+					if _, matched := matchQuestion(pollCtx, machine, session, lastInputTS); !matched {
+						return false, false
+					}
+				}
+			}
+		}
 		var page struct {
 			Items []proto.Item `json:"items"`
 		}
@@ -68,8 +91,7 @@ func (s *Service) waitAgentReplyWithOutcome(ctx context.Context, receipt, inputI
 		err := s.call(pollCtx, machine, DeviceSessionItems, map[string]any{"session_id": session, "turns": 10, "lazy_images": true}, &page)
 		if err != nil {
 			result.State, result.Detail = "unavailable", "The dispatched input was not resent; read the agent before trying again."
-			decided = pollCtx.Err() == nil
-			return true
+			return pollCtx.Err() == nil, true
 		}
 		c, ok := s.session(pollCtx, machine, session)
 		if ok {
@@ -77,65 +99,29 @@ func (s *Service) waitAgentReplyWithOutcome(ctx context.Context, receipt, inputI
 			if observed, found := agentWaitObservation(page.Items, inputID, c); found {
 				observed.InputID, observed.Machine, observed.Session, observed.Link = inputID, machine, session, result.Link
 				observed.AgentState = c.Status
-				result, decided = observed, true
-				return true
+				result = observed
+				return true, true
 			}
 			// Only this input's transcript line can open the question path. A question
 			// from the previous turn must not satisfy a send still in the runtime queue.
 			if at, found := agentWaitInput(page.Items, inputID); found {
-				var pending struct {
-					Interactions []proto.Interaction `json:"interactions"`
-				}
-				if err := s.call(pollCtx, DeviceAll, DeviceInteractionsList, map[string]any{}, &pending); err == nil {
-					for _, ix := range pending.Interactions {
-						if ix.SessionID == session && (ix.MachineID == "" || ix.MachineID == machine) &&
-							(ix.Kind == proto.IxQuestion || ix.Kind == proto.IxElicitation) && !ix.Private &&
-							!at.TS.IsZero() && !ix.CreatedAt.Before(at.TS) {
-							result.State, result.Question, result.Interaction = "question", questionSummary(ix), ix.ID
-							if result.Question == "" {
-								result.Question = ix.Summary
-							}
-							break
-						}
+				lastInputTS = at.TS
+				if ix, matched := matchQuestion(pollCtx, machine, session, at.TS); matched {
+					result.State, result.Question, result.Interaction = "question", questionSummary(ix), ix.ID
+					if result.Question == "" {
+						result.Question = ix.Summary
 					}
-					if result.State == "question" {
-						decided = true
-						return true
-					}
-				} else if !loggedListErr && pollCtx.Err() == nil {
-					loggedListErr = true
-					s.logf("assistant: agent_wait %s/%s: %s: %v", machine, session, DeviceInteractionsList, err)
+					return true, true
 				}
+			} else {
+				lastInputTS = time.Time{}
 			}
 		}
-		return false
+		gate.Record(machine, session, time.Now(), c, ok)
+		return false, false
 	}
-	for {
-		if wctx.Err() != nil {
-			break
-		}
-		if pollOnce(wctx) {
-			break
-		}
-		select {
-		case <-wctx.Done():
-		case <-ticker.C:
-		}
-	}
-	// The last regular poll can read before the reply lands and the deadline then fires in
-	// the final wait window. Give that arrival one fresh bounded read before declaring timeout,
-	// so an already-arrived reply is returned (the observed wait_seconds=30 false timeout).
-	if !decided && ctx.Err() == nil && wctx.Err() != nil {
-		finalCtx, finalCancel := context.WithTimeout(context.WithoutCancel(ctx), agentwait.FinalReadBudget)
-		defer finalCancel()
-		pollOnce(finalCtx)
-	}
-	switch {
-	case decided: // an outcome found before the deadline stands even when the deadline has passed by now
-	case ctx.Err() != nil:
-		result.State = "cancelled"
-	case wctx.Err() != nil:
-		result.State = "timeout"
+	if endState := agentwait.RunLoop(ctx, wait, agentWaitPoll, pollOnce); endState != "" {
+		result.State = endState
 	}
 	raw, _ := json.Marshal(result)
 	return receipt + "\n\nInline observation (normal supervision and task_review still apply):\n" + string(raw), &result

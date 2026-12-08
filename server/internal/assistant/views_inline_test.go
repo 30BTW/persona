@@ -1313,8 +1313,11 @@ func TestFleetWorkingToWorkingQueuedTurnsReconcilePriorInlineViewAndCoalesce(t *
 			t.Fatalf("broadcast count = %d, want 2 (%+v)", got, h.viewBlocks())
 		}
 
+		// Drain Poll 2's +20s retry and working cooldown before testing burst throttling.
+		elapse(31 * time.Second)
+
 		// Burst of 20 rapid Working->Working Rev ticks while one reconcile RPC is blocked on a deterministic barrier
-		// must coalesce to 2 RPCs (1 in-flight + 1 dirty rerun) and emit zero duplicate broadcasts.
+		// must wait for cooldown (1 in-flight + 1 trailing scan) and not re-arm speculative AGY retries.
 		readsBefore := itemReads.Load()
 		entered := make(chan struct{})
 		release := make(chan struct{})
@@ -1334,26 +1337,31 @@ func TestFleetWorkingToWorkingQueuedTurnsReconcilePriorInlineViewAndCoalesce(t *
 				Status: proto.StatusWorking, Rev: int64(200 + i), LastText: "Options", UpdatedAt: t0.Add(time.Duration(5+i) * time.Second),
 			})
 		}
-		// Wait for s.fleet.q to drain all 20 queued inOrder closures into ir.dirty[r] while the first
-		// reconcile RPC remains durably blocked on the barrier.
 		synctest.Wait()
 		close(release)
 		synctest.Wait()
-
+		if delta := itemReads.Load() - readsBefore; delta != 1 {
+			t.Fatalf("reads right after burst release = %d, want 1", delta)
+		}
+		elapse(10 * time.Second)
+		ft.sessions("mac", proto.Session{
+			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+			Status: proto.StatusWorking, Rev: 221, LastText: "Options", UpdatedAt: t0.Add(30 * time.Second),
+		})
+		synctest.Wait()
+		if delta := itemReads.Load() - readsBefore; delta != 1 {
+			t.Fatalf("reads inside cooldown = %d, want 1", delta)
+		}
+		elapse(5 * time.Second)
 		if delta := itemReads.Load() - readsBefore; delta != 2 {
-			t.Fatalf("coalesced reads during 20-tick burst = %d, want 2 (1 in-flight + 1 dirty rerun)", delta)
+			t.Fatalf("reads after working cooldown = %d, want 2", delta)
 		}
-		if got := len(h.viewBlocks()); got != 2 {
-			t.Fatalf("burst emitted duplicate broadcasts: %+v", h.viewBlocks())
-		}
-
-		// Drain armed +4s/+20s delayed retry timers cleanly before exiting the synctest bubble.
 		elapse(20 * time.Second)
-		if got := len(h.viewBlocks()); got != 2 {
-			t.Fatalf("post-burst delayed retries emitted duplicate broadcasts: %+v", h.viewBlocks())
+		if delta := itemReads.Load() - readsBefore; delta != 2 {
+			t.Fatalf("post-burst reads after 20s = %d, want 2", delta)
 		}
-		if st.errorWrites != 0 {
-			t.Fatalf("post-burst delayed retries wrote view errors %d times", st.errorWrites)
+		if got := len(h.viewBlocks()); got != 2 || st.errorWrites != 0 {
+			t.Fatalf("post-burst broadcasts=%d errors=%d", got, st.errorWrites)
 		}
 	})
 }

@@ -9,6 +9,7 @@
 package agentwait
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -44,6 +45,141 @@ const PollInterval = time.Second
 // regular poll did not settle an outcome: a reply landing in the final window must be
 // returned, not reported as a timeout.
 const FinalReadBudget = time.Second
+
+// FallbackPollMultiplier scales the fallback item-read cadence from the poll interval so
+// unchanged or still-working sessions only re-read transcripts periodically (8s at 1s polls).
+const FallbackPollMultiplier = 8
+
+type sessionSnapshot struct {
+	status              string
+	rev                 int64
+	updatedAt           int64
+	lastText            string
+	pendingInteractions int
+}
+
+func snapshotOf(c proto.Session) sessionSnapshot {
+	var updated int64
+	if !c.UpdatedAt.IsZero() {
+		updated = c.UpdatedAt.UnixNano()
+	}
+	return sessionSnapshot{
+		status:              c.Status,
+		rev:                 c.Rev,
+		updatedAt:           updated,
+		lastText:            c.LastText,
+		pendingInteractions: c.PendingInteractions,
+	}
+}
+
+// PollGate skips redundant session.items RPCs while waiting on a child session whose live snapshot
+// cannot yet produce a completed reply, while always reading on the first poll, target change,
+// state/metadata transitions, one immediate retry after a non-working read (covering single-tick
+// Working->Done transcript flush races), periodic fallback, or final deadline recheck.
+type PollGate struct {
+	hasRead             bool
+	machine             string
+	session             string
+	lastReadAt          time.Time
+	lastSnap            sessionSnapshot
+	nonWorkingUnchanged int
+}
+
+// HasRead reports whether at least one transcript read with a live session snapshot has completed.
+func (g *PollGate) HasRead() bool { return g.hasRead }
+
+// ShouldRead reports whether pollOnce should issue a session.items RPC at now.
+func (g *PollGate) ShouldRead(machine, session string, now time.Time, fallback time.Duration, c proto.Session) bool {
+	if !g.hasRead || machine != g.machine || session != g.session {
+		return true
+	}
+	if fallback <= 0 || now.Sub(g.lastReadAt) >= fallback {
+		return true
+	}
+	snap := snapshotOf(c)
+	if snap.status == proto.StatusWorking {
+		return g.lastSnap.status != proto.StatusWorking || snap.pendingInteractions != g.lastSnap.pendingInteractions
+	}
+	if snap != g.lastSnap {
+		return true
+	}
+	return g.nonWorkingUnchanged < 1
+}
+
+// Record notes a completed session.items read and its observed live session snapshot.
+func (g *PollGate) Record(machine, session string, now time.Time, c proto.Session, hasSnap bool) {
+	if !hasSnap {
+		g.hasRead = false
+		g.nonWorkingUnchanged = 0
+		return
+	}
+	snap := snapshotOf(c)
+	if g.hasRead && machine == g.machine && session == g.session && snap == g.lastSnap && snap.status != proto.StatusWorking {
+		g.nonWorkingUnchanged++
+	} else {
+		g.nonWorkingUnchanged = 0
+	}
+	g.hasRead = true
+	g.machine = machine
+	g.session = session
+	g.lastReadAt = now
+	g.lastSnap = snap
+}
+
+// RunLoop polls until pollOnce settles a terminal outcome, ctx is cancelled, or wait expires.
+// When wait expires while ctx is still alive without a decision, it runs one forced final read
+// bounded by FinalReadBudget. Returns "" when pollOnce decided, otherwise "cancelled" or "timeout".
+func RunLoop(ctx context.Context, wait, pollInterval time.Duration, pollOnce func(pollCtx context.Context, force bool) (decided, stop bool)) string {
+	wctx, cancel := context.WithTimeout(ctx, min(wait, MaxWait))
+	defer cancel()
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	decided := false
+	for wctx.Err() == nil {
+		d, stop := pollOnce(wctx, false)
+		if d {
+			decided = true
+		}
+		if stop {
+			break
+		}
+		select {
+		case <-wctx.Done():
+		case <-ticker.C:
+		}
+	}
+	if !decided && ctx.Err() == nil && wctx.Err() != nil {
+		finalCtx, finalCancel := context.WithTimeout(context.WithoutCancel(ctx), FinalReadBudget)
+		defer finalCancel()
+		if d, _ := pollOnce(finalCtx, true); d {
+			decided = true
+		}
+	}
+	switch {
+	case decided:
+		return ""
+	case ctx.Err() != nil:
+		return "cancelled"
+	default:
+		return "timeout"
+	}
+}
+
+// MatchQuestion returns the first non-private pending question or elicitation for machine/session
+// created at or after inputTS.
+func MatchQuestion(interactions []proto.Interaction, machine, session string, inputTS time.Time) (proto.Interaction, bool) {
+	if inputTS.IsZero() {
+		return proto.Interaction{}, false
+	}
+	for _, ix := range interactions {
+		if ix.SessionID == session && (ix.MachineID == "" || ix.MachineID == machine) &&
+			(ix.Kind == proto.IxQuestion || ix.Kind == proto.IxElicitation) && !ix.Private &&
+			!ix.CreatedAt.Before(inputTS) {
+			return ix, true
+		}
+	}
+	return proto.Interaction{}, false
+}
 
 // FindInput returns the user item carrying the exact input correlator. A later plain user
 // text without the correlator makes attribution ambiguous and reports not found, so the

@@ -3,6 +3,9 @@ package histguard
 import (
 	"errors"
 	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestLogicalPageLimit(t *testing.T) {
@@ -131,6 +134,196 @@ func TestBackwardPageStep(t *testing.T) {
 			t.Fatalf("got cont=%v moreOlder=%v stop=%v, want false false true", cont, moreOlder, stop)
 		}
 	})
+}
+
+func TestBackwardPagerAutomatedShortCircuitAndHumanPaging(t *testing.T) {
+	t.Run("modern runtime-sdk automated fallback stops on first page when want >= 2", func(t *testing.T) {
+		var pager BackwardPager
+		page1 := []proto.Item{
+			{ID: "auto1", Seq: 90, Role: "user", Kind: proto.KindText, Text: "<scheduled-task>check build</scheduled-task>"},
+			{ID: "r1", Seq: 91, Role: "assistant", Kind: proto.KindText, Text: "all green"},
+		}
+		next, cont, moreOlder, stop := pager.Step(page1, page1, 2000, 5, 0, 0, page1, true, 89, true)
+		if cont || next != 0 || !moreOlder || !stop {
+			t.Fatalf("got next=%d cont=%v moreOlder=%v stop=%v, want 0 false true true", next, cont, moreOlder, stop)
+		}
+	})
+
+	t.Run("supervision-only fallback with Injected stops on first page when want >= 2", func(t *testing.T) {
+		var pager BackwardPager
+		page1 := []proto.Item{
+			{ID: "sup1", Seq: 50, Role: "user", Kind: proto.KindText, Text: "supervise", Injected: &proto.Injected{Kind: proto.InjectedSystem, State: "supervise"}},
+			{ID: "r1", Seq: 51, Role: "assistant", Kind: proto.KindText, Text: "ok"},
+		}
+		next, cont, moreOlder, stop := pager.Step(page1, page1, 2000, 5, 0, 0, page1, true, 49, false)
+		if cont || next != 0 || !moreOlder || !stop {
+			t.Fatalf("got next=%d cont=%v moreOlder=%v stop=%v, want 0 false true true", next, cont, moreOlder, stop)
+		}
+	})
+
+	t.Run("older runtime returning want automated turns retries once then stops at MaxZeroPromptAutoPages", func(t *testing.T) {
+		var pager BackwardPager
+		page1 := []proto.Item{
+			{ID: "sup1", Seq: 20, Role: "user", Kind: proto.KindText, Wake: true, Text: "wake 1"},
+			{ID: "sup2", Seq: 22, Role: "user", Kind: proto.KindText, Wake: true, Text: "wake 2"},
+		}
+		next, cont, moreOlder, stop := pager.Step(page1, page1, 2000, 2, 0, 0, page1, true, 19, false)
+		if !cont || next != 20 || moreOlder || stop {
+			t.Fatalf("first auto page: got next=%d cont=%v moreOlder=%v stop=%v, want 20 true false false", next, cont, moreOlder, stop)
+		}
+		page2 := []proto.Item{
+			{ID: "sup3", Seq: 10, Role: "user", Kind: proto.KindText, Wake: true, Text: "wake 3"},
+			{ID: "sup4", Seq: 12, Role: "user", Kind: proto.KindText, Wake: true, Text: "wake 4"},
+		}
+		all := append(append([]proto.Item(nil), page1...), page2...)
+		next, cont, moreOlder, stop = pager.Step(all, page2, 2000, 2, 1, 20, page2, true, 9, false)
+		if cont || next != 0 || !moreOlder || !stop {
+			t.Fatalf("second auto page: got next=%d cont=%v moreOlder=%v stop=%v, want 0 false true true", next, cont, moreOlder, stop)
+		}
+	})
+
+	t.Run("single huge human turn with zero user boundaries keeps paging past MaxZeroPromptAutoPages", func(t *testing.T) {
+		var pager BackwardPager
+		var all []proto.Item
+		for inner := 0; inner < MaxZeroPromptAutoPages+1; inner++ {
+			base := 100 - inner*10
+			chunk := []proto.Item{
+				{ID: "tool", Seq: base, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash"},
+				{ID: "res", Seq: base + 1, Role: "user", Kind: proto.KindToolResult, ToolUseID: "t1", Text: "ok"},
+			}
+			all = append(all, chunk...)
+			reqBefore := 0
+			if inner > 0 {
+				reqBefore = base + 10
+			}
+			next, cont, moreOlder, stop := pager.Step(all, chunk, 2000, 2, inner, reqBefore, chunk, true, base-1, false)
+			if !cont || next != base || moreOlder || stop {
+				t.Fatalf("inner=%d tool-only chunk stopped early: next=%d cont=%v moreOlder=%v stop=%v", inner, next, cont, moreOlder, stop)
+			}
+		}
+	})
+
+	t.Run("agypane page with Queued or Task user turn does not short-circuit on page 0", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			extra proto.Item
+		}{
+			{"queued", proto.Item{ID: "q1", Seq: 92, Role: "user", Kind: proto.KindText, Queued: true, Text: "queued followup"}},
+			{"task", proto.Item{ID: "t1", Seq: 92, Role: "user", Kind: proto.KindText, Task: &proto.TaskNote{TaskID: "bg-1"}, Text: "task done"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var pager BackwardPager
+				page1 := []proto.Item{
+					{ID: "auto1", Seq: 90, Role: "user", Kind: proto.KindText, Text: "<scheduled-task>tick</scheduled-task>"},
+					{ID: "r1", Seq: 91, Role: "assistant", Kind: proto.KindText, Text: "ok"},
+					tc.extra,
+				}
+				next, cont, moreOlder, stop := pager.Step(page1, page1, 2000, 5, 0, 0, page1, true, 89, false)
+				if !cont || next != 90 || moreOlder || stop {
+					t.Fatalf("page 0 (%s): got next=%d cont=%v moreOlder=%v stop=%v, want 90 true false false", tc.name, next, cont, moreOlder, stop)
+				}
+				page2 := []proto.Item{
+					{ID: "auto0", Seq: 80, Role: "user", Kind: proto.KindText, Text: "<scheduled-task>prev</scheduled-task>"},
+				}
+				all := append(append([]proto.Item(nil), page1...), page2...)
+				next, cont, moreOlder, stop = pager.Step(all, page2, 2000, 5, 1, 90, page2, true, 79, false)
+				if cont || next != 0 || !moreOlder || !stop {
+					t.Fatalf("page 1 (%s): got next=%d cont=%v moreOlder=%v stop=%v, want 0 false true true", tc.name, next, cont, moreOlder, stop)
+				}
+			})
+		}
+	})
+
+	t.Run("orcabridge 200-item automated page does not short-circuit on page 0", func(t *testing.T) {
+		var pager BackwardPager
+		page1 := make([]proto.Item, 0, 200)
+		page1 = append(page1, proto.Item{ID: "auto1", Seq: 300, Role: "user", Kind: proto.KindText, Text: "<scheduled-task>tick</scheduled-task>"})
+		for i := 1; i < 200; i++ {
+			page1 = append(page1, proto.Item{ID: "tool", Seq: 300 + i, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash"})
+		}
+		next, cont, moreOlder, stop := pager.Step(page1, page1, 2000, 5, 0, 0, page1, true, 299, false)
+		if !cont || next != 300 || moreOlder || stop {
+			t.Fatalf("200-item page 0: got next=%d cont=%v moreOlder=%v stop=%v, want 300 true false false", next, cont, moreOlder, stop)
+		}
+		page2 := []proto.Item{
+			{ID: "auto0", Seq: 100, Role: "user", Kind: proto.KindText, Text: "<scheduled-task>prev</scheduled-task>"},
+		}
+		all := append(append([]proto.Item(nil), page1...), page2...)
+		next, cont, moreOlder, stop = pager.Step(all, page2, 2000, 5, 1, 300, page2, true, 99, false)
+		if cont || next != 0 || !moreOlder || !stop {
+			t.Fatalf("page 1 cap: got next=%d cont=%v moreOlder=%v stop=%v, want 0 false true true", next, cont, moreOlder, stop)
+		}
+	})
+
+	t.Run("pure image-only user message counts as human prompt and resets zero-prompt streak", func(t *testing.T) {
+		var pager BackwardPager
+		page1 := []proto.Item{
+			{ID: "img1", Seq: 50, Role: "user", Kind: proto.KindImage},
+			{ID: "auto1", Seq: 51, Role: "user", Kind: proto.KindText, Text: "<scheduled-task>tick</scheduled-task>"},
+		}
+		next, cont, moreOlder, stop := pager.Step(page1, page1, 2000, 5, 0, 0, page1, true, 49, false)
+		if !cont || next != 50 || moreOlder || stop {
+			t.Fatalf("image human turn must keep paging: got next=%d cont=%v moreOlder=%v stop=%v", next, cont, moreOlder, stop)
+		}
+	})
+
+	t.Run("user-initiated scheduled-task, image, LEAD_RES_RE, supervise, and strict user_initiated regex", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: `<scheduled-task user_initiated="true">run now</scheduled-task>`},
+			{ID: "u2", Seq: 2, Role: "user", Kind: proto.KindText, ClientMsgID: "c1", Text: "<scheduled-task>quoted</scheduled-task>"},
+			{ID: "u3", Seq: 3, Role: "user", Kind: proto.KindImage},
+			{ID: "u4", Seq: 4, Role: "user", Kind: proto.KindText, Text: `<scheduled-task user_initiated=true>unquoted</scheduled-task>`},
+			{ID: "a1", Seq: 5, Role: "user", Kind: proto.KindText, Source: &proto.MessageSource{Kind: proto.SourceScheduledTask}, Text: "cron tick"},
+			{ID: "a2", Seq: 6, Role: "user", Kind: proto.KindText, Source: &proto.MessageSource{Kind: "SUPERVISE"}, Text: "check agent"},
+			{ID: "a3", Seq: 7, Role: "user", Kind: proto.KindText, Text: "<persona-context kind=\"supervise\">meta</persona-context>\ncheck now"},
+			{ID: "a4", Seq: 8, Role: "user", Kind: proto.KindText, Text: "Content of persona-context://tasks/1:\n<persona-view-errors>none</persona-view-errors>\n<scheduled-task>tick</scheduled-task>"},
+			{ID: "a5", Seq: 9, Role: "user", Kind: proto.KindText, Text: `<scheduled-task user_initiated="false" enabled="true">tick</scheduled-task>`},
+		}
+		prompts, human, auto, raw := CountBackwardPageTurns(items)
+		if prompts != 9 || human != 4 || auto != 5 || raw != 9 {
+			t.Fatalf("CountBackwardPageTurns = (%d,%d,%d,%d), want (9,4,5,9)", prompts, human, auto, raw)
+		}
+	})
+}
+
+func TestOpenBackoffScheduleAndReset(t *testing.T) {
+	var b OpenBackoff[string]
+	t0 := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+
+	if !b.Allow("k", "sig1", t0) {
+		t.Fatal("initial allow must be true")
+	}
+	// First unsettled scan permits one immediate retry.
+	if backedOff := b.Note("k", "sig1", t0); backedOff {
+		t.Fatal("first note must allow immediate retry")
+	}
+	if !b.Allow("k", "sig1", t0) {
+		t.Fatal("immediate retry must be allowed")
+	}
+	// Second unsettled scan with identical signature enters 30s backoff.
+	if backedOff := b.Note("k", "sig1", t0); !backedOff {
+		t.Fatal("second note must arm backoff")
+	}
+	if b.Allow("k", "sig1", t0.Add(29*time.Second)) {
+		t.Fatal("must stay blocked inside 30s backoff")
+	}
+	if !b.Allow("k", "sig1", t0.Add(OpenScanBaseBackoff)) {
+		t.Fatal("must allow recheck once 30s elapsed")
+	}
+	// Third unsettled scan doubles to 60s.
+	b.Note("k", "sig1", t0.Add(OpenScanBaseBackoff))
+	if b.Allow("k", "sig1", t0.Add(OpenScanBaseBackoff+59*time.Second)) {
+		t.Fatal("must stay blocked inside 60s backoff")
+	}
+	// A changed signature bypasses backoff immediately.
+	if !b.Allow("k", "sig2", t0.Add(OpenScanBaseBackoff+time.Second)) {
+		t.Fatal("changed signature must bypass backoff")
+	}
+	// Clear resets backoff for the original signature too.
+	b.Clear("k")
+	if !b.Allow("k", "sig1", t0.Add(OpenScanBaseBackoff+time.Second)) {
+		t.Fatal("cleared key must allow immediately")
+	}
 }
 
 func TestPersistWithRetry(t *testing.T) {

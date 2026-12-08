@@ -128,10 +128,11 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 				inlineUpdates = append(inlineUpdates, SessionRef{MachineID: machine, SessionID: sess.SessionID})
 			} else if sess.Status == proto.StatusWorking &&
 				(wasWorking || prev == proto.StatusDone || prev == proto.StatusIdle) &&
-				(sess.Rev != was.Rev || sess.LastText != was.LastText || !sess.UpdatedAt.Equal(was.UpdatedAt) || (sess.WokeByTask && !was.WokeByTask)) {
+				(sess.Rev != was.Rev || sess.LastText != was.LastText || (sess.Rev == 0 && !sess.UpdatedAt.Equal(was.UpdatedAt)) || (sess.WokeByTask && !was.WokeByTask)) {
 				workingInlineUpdates = append(workingInlineUpdates, views.WorkingInlineUpdate{
-					Ref: SessionRef{MachineID: machine, SessionID: sess.SessionID},
-					Agy: views.IsAntigravityInlineSession(sess.SessionID, sess),
+					Ref:          SessionRef{MachineID: machine, SessionID: sess.SessionID},
+					Agy:          views.IsAntigravityInlineSession(sess.SessionID, sess),
+					TurnBoundary: prev == proto.StatusDone || prev == proto.StatusIdle || (sess.WokeByTask && !was.WokeByTask),
 				})
 			}
 		}
@@ -176,7 +177,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 		s.inOrder(func() { go s.viewsComp().RegisterInlineTurn(context.Background(), ref) })
 	}
 	for _, u := range workingInlineUpdates {
-		s.inOrder(func() { s.viewsComp().ReconcileWorkingInlineTurn(s.runCtx(), u.Ref, u.Agy) })
+		s.inOrder(func() { s.viewsComp().ReconcileWorkingInlineTurn(s.runCtx(), u.Ref, u.Agy, u.TurnBoundary) })
 	}
 	for _, sess := range unsure {
 		go s.reconnectedTurnEnd(machine, sess, now)

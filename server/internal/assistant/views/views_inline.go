@@ -80,13 +80,14 @@ func (c *Component) RegisterInlineViews(parent context.Context, p assistantwire.
 	c.registerInlineViewItems(ctx, st, p, true, nil)
 }
 
-func (c *Component) registerInlineViewItems(ctx context.Context, st InlineViewStore, p assistantwire.SessionItems, reportErrors bool, knownKeys map[string]struct{}) {
+func (c *Component) registerInlineViewItems(ctx context.Context, st InlineViewStore, p assistantwire.SessionItems, reportErrors bool, knownKeys map[string]struct{}) bool {
+	createdAny := false
 	// Walk newest-first so the latest reply always gets first claim on the 15s context budget (especially when
 	// older turns have FullSize > 0 and require session.item round trips), and newer valid replies advance the
 	// pass watermark before older turns are scanned.
 	for i := len(p.Items) - 1; i >= 0; i-- {
 		if ctx.Err() != nil {
-			return
+			return createdAny
 		}
 		it := p.Items[i]
 		if it.ID == "" || it.Role != "assistant" || it.Kind != proto.KindText {
@@ -150,6 +151,7 @@ func (c *Component) registerInlineViewItems(ctx context.Context, st InlineViewSt
 			}
 			valid++
 			if created {
+				createdAny = true
 				c.host.Event(ctx, map[string]any{"type": "assistant_view_block", "conversation": p.SessionID, "key": row.Key})
 			}
 		}
@@ -173,6 +175,7 @@ func (c *Component) registerInlineViewItems(ctx context.Context, st InlineViewSt
 			c.inlineFull.mark(fullKey)
 		}
 	}
+	return createdAny
 }
 
 // InlineViewTurns is the bounded recent-turn window scanned by RegisterInlineTurn / RegisterInlineTurnSettled.
@@ -181,26 +184,107 @@ func (c *Component) registerInlineViewItems(ctx context.Context, st InlineViewSt
 // still registers its final persona-view blocks when a background task, reminder, relay, or quick follow-up starts
 // another turn before settle. All node and runtime session.items implementations cap turns at 10 (and items at 2000),
 // and RegisterInlineViews is idempotent on already-registered blocks and timestamp-watermarked view errors.
-const InlineViewTurns = 5
+const (
+	InlineViewTurns = 5
+
+	// workingInlineCooldown bounds how frequently continuous Working->Working session list ticks
+	// trigger full settled-turn scans for the same session. Queued-turn transitions still run
+	// immediately on the first tick after cooldown and coalesce burst ticks into one trailing check.
+	workingInlineCooldown  = 15 * time.Second
+	inlineStatePruneLimit  = 1024
+	inlineStatePruneMaxAge = 10 * time.Minute
+)
 
 type WorkingInlineUpdate struct {
-	Ref assistantwire.SessionRef `json:"-"`
-	Agy bool                     `json:"-"`
+	Ref          assistantwire.SessionRef `json:"-"`
+	Agy          bool                     `json:"-"`
+	TurnBoundary bool                     `json:"-"`
 }
 
 // inlineReconcileState coalesces concurrent inline-view reconciles per session (working-session ticks,
-// active-turn settle scans, and bounded +4s/+20s Antigravity retries) and deduplicates armed retry timers
-// so rapid Rev/LastText ticks during queued turns never pile up or overlap.
+// active-turn settle scans, and bounded +4s/+20s Antigravity retries), rate-limits continuous working
+// ticks with a trailing cooldown, and suppresses speculative AGY retry re-arming when no new settled
+// inline-view candidate is observed.
 type inlineReconcileState struct {
-	mu           sync.Mutex
-	running      map[assistantwire.SessionRef]bool
-	dirty        map[assistantwire.SessionRef]bool
-	delayedEarly map[assistantwire.SessionRef]bool
-	delayedLate  map[assistantwire.SessionRef]bool
+	mu                  sync.Mutex
+	running             map[assistantwire.SessionRef]bool
+	dirty               map[assistantwire.SessionRef]bool
+	delayedEarly        map[assistantwire.SessionRef]bool
+	delayedLate         map[assistantwire.SessionRef]bool
+	lastWorkingDone     map[assistantwire.SessionRef]time.Time
+	workingPending      map[assistantwire.SessionRef]bool
+	workingPendingAgy   map[assistantwire.SessionRef]bool
+	workingPendingBound map[assistantwire.SessionRef]bool
+	workingTimer        map[assistantwire.SessionRef]*time.Timer
+	workingTimerStop    map[assistantwire.SessionRef]func() bool
+	settledClean        map[assistantwire.SessionRef]bool
+	seenSettledCand     map[assistantwire.SessionRef]map[string]struct{}
+}
+
+func (ir *inlineReconcileState) initLocked() {
+	if ir.running == nil {
+		ir.running = map[assistantwire.SessionRef]bool{}
+		ir.dirty = map[assistantwire.SessionRef]bool{}
+		ir.lastWorkingDone = map[assistantwire.SessionRef]time.Time{}
+		ir.workingPending = map[assistantwire.SessionRef]bool{}
+		ir.workingPendingAgy = map[assistantwire.SessionRef]bool{}
+		ir.workingPendingBound = map[assistantwire.SessionRef]bool{}
+		ir.workingTimer = map[assistantwire.SessionRef]*time.Timer{}
+		ir.workingTimerStop = map[assistantwire.SessionRef]func() bool{}
+		ir.settledClean = map[assistantwire.SessionRef]bool{}
+		ir.seenSettledCand = map[assistantwire.SessionRef]map[string]struct{}{}
+	}
+}
+
+func (ir *inlineReconcileState) pruneLocked(now time.Time) {
+	if len(ir.lastWorkingDone) <= inlineStatePruneLimit {
+		return
+	}
+	for k, at := range ir.lastWorkingDone {
+		if now.Sub(at) > inlineStatePruneMaxAge && !ir.running[k] && ir.workingTimer[k] == nil {
+			delete(ir.lastWorkingDone, k)
+			delete(ir.settledClean, k)
+			delete(ir.seenSettledCand, k)
+			delete(ir.workingPending, k)
+			delete(ir.workingPendingAgy, k)
+			delete(ir.workingPendingBound, k)
+		}
+	}
+}
+
+func (ir *inlineReconcileState) stopWorkingTimerLocked(r assistantwire.SessionRef) func() bool {
+	if t := ir.workingTimer[r]; t != nil {
+		t.Stop()
+		delete(ir.workingTimer, r)
+	}
+	stopCancel := ir.workingTimerStop[r]
+	delete(ir.workingTimerStop, r)
+	return stopCancel
+}
+
+func (c *Component) clearWorkingInlineState(r assistantwire.SessionRef) {
+	ir := &c.inlineReconcile
+	ir.mu.Lock()
+	stopCancel := ir.stopWorkingTimerLocked(r)
+	delete(ir.lastWorkingDone, r)
+	delete(ir.settledClean, r)
+	delete(ir.seenSettledCand, r)
+	delete(ir.workingPending, r)
+	delete(ir.workingPendingAgy, r)
+	delete(ir.workingPendingBound, r)
+	ir.mu.Unlock()
+	if stopCancel != nil {
+		stopCancel()
+	}
 }
 
 func IsAntigravityInlineSession(sid string, sess proto.Session) bool {
-	return strings.HasPrefix(sid, "agy-") || sess.Agent == "agy" || sess.Launcher == "agy"
+	return strings.HasPrefix(sid, "agy-") ||
+		strings.HasPrefix(sid, "desktop-agy-") ||
+		sess.Agent == "agy" ||
+		sess.Launcher == "agy" ||
+		sess.Agent == "antigravity-desktop" ||
+		sess.Launcher == "antigravity-desktop"
 }
 
 func isInlineViewActiveStatus(status string) bool {
@@ -291,6 +375,7 @@ func (c *Component) registerInlineTurnRun(parent context.Context, r assistantwir
 		c.runCoalescedInlineReconcile(parent, r, false)
 		return
 	}
+	c.clearWorkingInlineState(r)
 	var result struct {
 		Items []proto.Item `json:"items"`
 	}
@@ -341,14 +426,111 @@ func (c *Component) scheduleInlineReconcileRetries(ctx context.Context, r assist
 	}
 }
 
-func (c *Component) ReconcileWorkingInlineTurn(ctx context.Context, r assistantwire.SessionRef, agy bool) {
+func (c *Component) ReconcileWorkingInlineTurn(ctx context.Context, r assistantwire.SessionRef, agy, turnBoundary bool) {
+	if ctx.Err() != nil {
+		return
+	}
 	if _, ok := c.host.Store().(InlineViewStore); !ok {
 		return
 	}
-	if agy {
+	ir := &c.inlineReconcile
+	ir.mu.Lock()
+	ir.initLocked()
+	if turnBoundary {
+		delete(ir.settledClean, r)
+	}
+	if ir.running[r] {
+		ir.workingPending[r] = true
+		if agy {
+			ir.workingPendingAgy[r] = true
+		}
+		if turnBoundary {
+			ir.workingPendingBound[r] = true
+		}
+		ir.mu.Unlock()
+		if turnBoundary && agy {
+			c.scheduleInlineReconcileRetries(ctx, r)
+		}
+		return
+	}
+	now := time.Now()
+	if !turnBoundary {
+		if last := ir.lastWorkingDone[r]; !last.IsZero() {
+			elapsed := max(now.Sub(last), 0)
+			if elapsed < workingInlineCooldown {
+				if agy {
+					ir.workingPendingAgy[r] = true
+				}
+				c.armWorkingInlineTimerLocked(ctx, r, workingInlineCooldown-elapsed)
+				ir.mu.Unlock()
+				return
+			}
+		}
+	}
+	stopCancel := ir.stopWorkingTimerLocked(r)
+	ir.running[r] = true
+	delete(ir.workingPending, r)
+	delete(ir.workingPendingAgy, r)
+	delete(ir.workingPendingBound, r)
+	preArmRetries := agy && (turnBoundary || !ir.settledClean[r])
+	ir.mu.Unlock()
+	if stopCancel != nil {
+		stopCancel()
+	}
+
+	if preArmRetries {
 		c.scheduleInlineReconcileRetries(ctx, r)
 	}
-	c.runCoalescedInlineReconcile(ctx, r, true)
+	go c.runInlineReconcileLoop(ctx, r, true, preArmRetries)
+}
+
+func (c *Component) armWorkingInlineTimerLocked(ctx context.Context, r assistantwire.SessionRef, wait time.Duration) {
+	ir := &c.inlineReconcile
+	if ir.workingTimer[r] != nil {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(wait, func() {
+		ir.mu.Lock()
+		if ir.workingTimer[r] != timer {
+			ir.mu.Unlock()
+			return
+		}
+		delete(ir.workingTimer, r)
+		stopCancel := ir.workingTimerStop[r]
+		delete(ir.workingTimerStop, r)
+		agy := ir.workingPendingAgy[r]
+		boundary := ir.workingPendingBound[r]
+		delete(ir.workingPendingAgy, r)
+		delete(ir.workingPendingBound, r)
+		ir.mu.Unlock()
+		if stopCancel != nil {
+			stopCancel()
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		sess, known := c.host.Session(checkCtx, r.MachineID, r.SessionID)
+		cancel()
+		if !known || !sess.Assistant || !isInlineViewActiveStatus(sess.Status) {
+			return
+		}
+		c.ReconcileWorkingInlineTurn(ctx, r, agy || IsAntigravityInlineSession(r.SessionID, sess), boundary)
+	})
+	ir.workingTimer[r] = timer
+	ir.workingTimerStop[r] = context.AfterFunc(ctx, func() {
+		ir.mu.Lock()
+		if ir.workingTimer[r] == timer {
+			delete(ir.workingTimer, r)
+			delete(ir.workingTimerStop, r)
+			delete(ir.workingPending, r)
+			delete(ir.workingPendingAgy, r)
+			delete(ir.workingPendingBound, r)
+			timer.Stop()
+		}
+		ir.mu.Unlock()
+	})
 }
 
 func (c *Component) runCoalescedInlineReconcile(ctx context.Context, r assistantwire.SessionRef, async bool) {
@@ -357,10 +539,7 @@ func (c *Component) runCoalescedInlineReconcile(ctx context.Context, r assistant
 	}
 	ir := &c.inlineReconcile
 	ir.mu.Lock()
-	if ir.running == nil {
-		ir.running = map[assistantwire.SessionRef]bool{}
-		ir.dirty = map[assistantwire.SessionRef]bool{}
-	}
+	ir.initLocked()
 	if ir.running[r] {
 		ir.dirty[r] = true
 		ir.mu.Unlock()
@@ -369,55 +548,149 @@ func (c *Component) runCoalescedInlineReconcile(ctx context.Context, r assistant
 	ir.running[r] = true
 	ir.mu.Unlock()
 
-	run := func() {
-		for {
-			c.ReconcileInlineTurn(ctx, r)
-			ir.mu.Lock()
-			if !ir.dirty[r] || ctx.Err() != nil {
-				delete(ir.running, r)
-				delete(ir.dirty, r)
-				ir.mu.Unlock()
-				return
-			}
-			delete(ir.dirty, r)
-			ir.mu.Unlock()
-		}
-	}
 	if async {
-		go run()
+		go c.runInlineReconcileLoop(ctx, r, false, false)
 		return
 	}
-	run()
+	c.runInlineReconcileLoop(ctx, r, false, false)
+}
+
+func (ir *inlineReconcileState) observeSettledCandidatesLocked(r assistantwire.SessionRef, activeTurn bool, candIDs []string) bool {
+	if !activeTurn || len(candIDs) == 0 {
+		delete(ir.seenSettledCand, r)
+		return false
+	}
+	prev := ir.seenSettledCand[r]
+	sawNew := false
+	next := make(map[string]struct{}, len(candIDs))
+	for _, id := range candIDs {
+		next[id] = struct{}{}
+		if _, seen := prev[id]; !seen {
+			sawNew = true
+		}
+	}
+	ir.seenSettledCand[r] = next
+	return sawNew
+}
+
+func (c *Component) runInlineReconcileLoop(ctx context.Context, r assistantwire.SessionRef, fromWorking, preArmed bool) {
+	ir := &c.inlineReconcile
+	armedRetries := preArmed
+	for {
+		activeTurn, agy, createdNew, candIDs, ok := c.reconcileInlineTurn(ctx, r)
+		ir.mu.Lock()
+		ir.initLocked()
+		sawNewCand := false
+		if ok {
+			sawNewCand = ir.observeSettledCandidatesLocked(r, activeTurn, candIDs)
+			if activeTurn && !createdNew && !sawNewCand {
+				ir.settledClean[r] = true
+			} else {
+				delete(ir.settledClean, r)
+			}
+		}
+		shouldArm := fromWorking && !armedRetries && ok && activeTurn && agy && (createdNew || sawNewCand)
+		if shouldArm {
+			armedRetries = true
+		}
+		if ir.dirty[r] && ctx.Err() == nil {
+			delete(ir.dirty, r)
+			ir.mu.Unlock()
+			if shouldArm {
+				c.scheduleInlineReconcileRetries(ctx, r)
+			}
+			continue
+		}
+		if ir.workingPendingBound[r] && ctx.Err() == nil {
+			delete(ir.workingPendingBound, r)
+			delete(ir.workingPending, r)
+			delete(ir.workingPendingAgy, r)
+			delete(ir.settledClean, r)
+			ir.mu.Unlock()
+			if shouldArm {
+				c.scheduleInlineReconcileRetries(ctx, r)
+			}
+			continue
+		}
+		delete(ir.running, r)
+		delete(ir.dirty, r)
+		if (ok && activeTurn) || (!ok && fromWorking) {
+			now := time.Now()
+			ir.pruneLocked(now)
+			ir.lastWorkingDone[r] = now
+		} else if ok && !activeTurn {
+			delete(ir.lastWorkingDone, r)
+		}
+		if ir.workingPending[r] && (!ok || activeTurn) && ctx.Err() == nil {
+			delete(ir.workingPending, r)
+			c.armWorkingInlineTimerLocked(ctx, r, workingInlineCooldown)
+		} else {
+			delete(ir.workingPending, r)
+			if ir.workingTimer[r] == nil || ctx.Err() != nil {
+				delete(ir.workingPendingAgy, r)
+				delete(ir.workingPendingBound, r)
+			}
+		}
+		ir.mu.Unlock()
+		if shouldArm {
+			c.scheduleInlineReconcileRetries(ctx, r)
+		}
+		return
+	}
 }
 
 func (c *Component) ReconcileInlineTurn(parent context.Context, r assistantwire.SessionRef) {
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
-	defer cancel()
-	st, activeTurn, ok := c.inlineViewRepairStore(ctx, r)
-	if !ok {
-		return
-	}
-	c.reconcileInlineTurnWithStore(ctx, st, r, activeTurn)
+	c.reconcileInlineTurn(parent, r)
 }
 
-func (c *Component) reconcileInlineTurnWithStore(ctx context.Context, st InlineViewStore, r assistantwire.SessionRef, activeTurn bool) {
-	ctx = context.WithValue(ctx, InlineViewSourceKey{}, true)
+func (c *Component) reconcileInlineTurn(parent context.Context, r assistantwire.SessionRef) (activeTurn, agy, createdNew bool, candIDs []string, ok bool) {
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	defer cancel()
+	st, activeTurn, agy, ok := c.inlineViewRepairStore(ctx, r)
+	if !ok {
+		return false, false, false, nil, false
+	}
+	createdNew, candIDs, readOK := c.reconcileInlineTurnWithStore(ctx, st, r, activeTurn, agy)
+	return activeTurn, agy, createdNew, candIDs, readOK
+}
+
+func settledCandidateIDs(items []proto.Item) []string {
+	var ids []string
+	for _, it := range items {
+		if !isInlineViewCandidate(it) {
+			continue
+		}
+		if it.FullSize > 0 {
+			ids = append(ids, fmt.Sprintf("%s#%d", it.ID, it.FullSize))
+		} else {
+			ids = append(ids, it.ID)
+		}
+	}
+	return ids
+}
+
+func (c *Component) reconcileInlineTurnWithStore(ctx context.Context, st InlineViewStore, r assistantwire.SessionRef, activeTurn, agy bool) (createdNew bool, candIDs []string, readOK bool) {
+	if agy {
+		ctx = context.WithValue(ctx, InlineViewSourceKey{}, true)
+	}
 	var result struct {
 		Items []proto.Item `json:"items"`
 	}
 	params := map[string]any{"session_id": r.SessionID, "turns": InlineViewTurns, "lazy_images": true}
 	if err := c.host.Call(ctx, r.MachineID, assistantwire.DeviceSessionItems, params, &result); err != nil {
-		return
+		return false, nil, false
 	}
 	items := result.Items
 	if activeTurn {
 		items = transcript.SettledTurnItems(items)
 	}
-	if !hasInlineViewCandidates(items) {
-		return
+	candIDs = settledCandidateIDs(items)
+	if len(candIDs) == 0 {
+		return false, nil, true
 	}
 	knownKeys := loadKnownInlineViewKeys(ctx, st, r.SessionID)
-	c.registerInlineViewItems(ctx, st, assistantwire.SessionItems{MachineID: r.MachineID, SessionID: r.SessionID, Items: items}, false, knownKeys)
+	createdNew = c.registerInlineViewItems(ctx, st, assistantwire.SessionItems{MachineID: r.MachineID, SessionID: r.SessionID, Items: items}, false, knownKeys)
+	return createdNew, candIDs, true
 }
 
 func (c *Component) activeInlineTurnBoundary(ctx context.Context, r assistantwire.SessionRef, wantHistory string) (beforeSeq int, throughSeq int, ok bool) {
@@ -439,7 +712,7 @@ func (c *Component) activeInlineTurnBoundary(ctx context.Context, r assistantwir
 func (c *Component) RepairInlineViewPage(parent context.Context, p assistantwire.SessionItems) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
-	st, activeTurn, ok := c.inlineViewRepairStore(ctx, assistantwire.SessionRef{MachineID: p.MachineID, SessionID: p.SessionID})
+	st, activeTurn, _, ok := c.inlineViewRepairStore(ctx, assistantwire.SessionRef{MachineID: p.MachineID, SessionID: p.SessionID})
 	if !ok {
 		return
 	}
@@ -483,22 +756,23 @@ func (c *Component) RepairInlineViewPage(parent context.Context, p assistantwire
 	c.registerInlineViewItems(ctx, st, assistantwire.SessionItems{MachineID: p.MachineID, SessionID: p.SessionID, Items: settled}, false, knownKeys)
 }
 
-func (c *Component) inlineViewRepairStore(ctx context.Context, r assistantwire.SessionRef) (InlineViewStore, bool, bool) {
+func (c *Component) inlineViewRepairStore(ctx context.Context, r assistantwire.SessionRef) (InlineViewStore, bool, bool, bool) {
 	st, ok := c.host.Store().(InlineViewStore)
 	if !ok || c.host.ConversationAvailable(ctx, r.MachineID, r.SessionID) != nil {
-		return nil, false, false
+		return nil, false, false, false
 	}
 	sess, known := c.host.Session(ctx, r.MachineID, r.SessionID)
 	if !known || !sess.Assistant {
-		return nil, false, false
+		return nil, false, false, false
 	}
+	agy := IsAntigravityInlineSession(r.SessionID, sess)
 	switch sess.Status {
 	case proto.StatusDone, proto.StatusIdle, proto.StatusOffline, proto.StatusInterrupted:
-		return st, false, true
+		return st, false, agy, true
 	case proto.StatusWorking, proto.StatusBlocked:
-		return st, true, true
+		return st, true, agy, true
 	}
-	return nil, false, false
+	return nil, false, false, false
 }
 
 func (c *Component) ConversationViewBlockKeys(ctx context.Context, conversation string) ([]string, error) {

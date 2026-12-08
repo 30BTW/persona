@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -37,64 +38,7 @@ type conversationAttentionBook struct {
 
 	// scans are the classifications refreshMainConversationAttention runs off the node's read loop. They have a lock
 	// of their own: the list handler takes it on that loop, and mu is held across a store write.
-	scans attentionScans
-}
-
-// attentionScan is one revision of a conversation to classify.
-type attentionScan struct {
-	machine, session string
-	rev              int64
-}
-
-// attentionScans runs at most one classification of each conversation at a time, for the newest revision asked for: a
-// list that arrives while one runs only moves its target, and the running one takes it up when it is done. settled
-// is the newest revision whose verdict is cached, so a list that changes nothing starts nothing.
-type attentionScans struct {
-	mu      sync.Mutex
-	next    map[string]attentionScan // by conversation (conversationAttentionCacheKey)
-	running map[string]bool
-	settled map[string]int64
-}
-
-// want asks for scan; true: no classification of its conversation runs, so the caller starts one (run).
-func (a *attentionScans) want(key string, scan attentionScan) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.settled[key] == scan.rev {
-		return false
-	}
-	if a.next == nil {
-		a.next, a.running, a.settled = map[string]attentionScan{}, map[string]bool{}, map[string]int64{}
-	}
-	a.next[key] = scan
-	if a.running[key] {
-		return false
-	}
-	a.running[key] = true
-	return true
-}
-
-// take is the revision to classify next; false: none, and the conversation's run ends.
-func (a *attentionScans) take(key string) (attentionScan, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	scan, ok := a.next[key]
-	if !ok {
-		delete(a.running, key)
-		return attentionScan{}, false
-	}
-	delete(a.next, key)
-	return scan, true
-}
-
-// settle records that rev's verdict is cached.
-func (a *attentionScans) settle(key string, rev int64) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.settled == nil {
-		a.settled = map[string]int64{}
-	}
-	a.settled[key] = rev
+	scans histguard.AttentionScans
 }
 
 // conversationAttentionCacheKey is safe as a Postgres JSONB object key and collision-free even if a legacy
@@ -338,7 +282,8 @@ func (s *Service) refreshMainConversationAttention(sess proto.Session, mainSessi
 		return
 	}
 	key := conversationAttentionCacheKey(sess.MachineID, sess.SessionID)
-	if s.convAttention.scans.want(key, attentionScan{machine: sess.MachineID, session: sess.SessionID, rev: sess.Rev}) {
+	scan := histguard.NewAttentionScan(sess.MachineID, sess.SessionID, sess.Rev, sess.Status, sess.LastText, sess.UpdatedAt)
+	if s.convAttention.scans.Want(key, scan) {
 		go s.runConversationAttention(key)
 	}
 }
@@ -349,17 +294,19 @@ func (s *Service) refreshMainConversationAttention(sess proto.Session, mainSessi
 // the closed store once, within those 15 s.
 func (s *Service) runConversationAttention(key string) {
 	for {
-		scan, ok := s.convAttention.scans.take(key)
+		scan, ok := s.convAttention.scans.Take(key)
 		if !ok {
 			return
 		}
-		if _, cached := s.conversationAttentionCached(scan.machine, scan.session, scan.rev); !cached {
-			if _, ok := s.mainConversationAttention(context.Background(), scan.machine, scan.session, scan.rev); ok {
-				s.publishSessions(scan.machine) // the row reads the verdict (applyMainConversationAttention)
+		if _, cached := s.conversationAttentionCached(scan.Machine(), scan.Session(), scan.Rev()); !cached {
+			if _, ok := s.mainConversationAttention(context.Background(), scan.Machine(), scan.Session(), scan.Rev()); ok {
+				s.publishSessions(scan.Machine()) // the row reads the verdict (applyMainConversationAttention)
 			}
 		}
-		if _, cached := s.conversationAttentionCached(scan.machine, scan.session, scan.rev); cached {
-			s.convAttention.scans.settle(key, scan.rev)
+		if _, cached := s.conversationAttentionCached(scan.Machine(), scan.Session(), scan.Rev()); cached {
+			s.convAttention.scans.Settle(key, scan.Rev())
+		} else {
+			s.convAttention.scans.NoteUnsettled(key, scan)
 		}
 	}
 }

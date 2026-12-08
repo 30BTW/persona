@@ -1,8 +1,10 @@
 package agentwait
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -95,5 +97,140 @@ func TestWaitDurationCaps(t *testing.T) {
 		if got != tc.want || (err != nil) != tc.bad {
 			t.Fatalf("%s: %v %v", tc.raw, got, err)
 		}
+	}
+}
+
+func TestPollGateSkipsRedundantReadsAndWakesOnTransitions(t *testing.T) {
+	var gate PollGate
+	t0 := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	const fallback = 8 * time.Second
+
+	working1 := proto.Session{Status: proto.StatusWorking, Rev: 10, UpdatedAt: t0, LastText: "step 1"}
+	if !gate.ShouldRead("box", "s1", t0, fallback, working1) {
+		t.Fatal("first poll must always read")
+	}
+	gate.Record("box", "s1", t0, working1, true)
+
+	// While still StatusWorking, Rev/UpdatedAt/LastText ticks skip redundant session.items RPCs.
+	working2 := proto.Session{Status: proto.StatusWorking, Rev: 11, UpdatedAt: t0.Add(time.Second), LastText: "step 2"}
+	if gate.ShouldRead("box", "s1", t0.Add(time.Second), fallback, working2) {
+		t.Fatal("active working Rev/UpdatedAt tick must skip redundant read inside fallback window")
+	}
+	// PendingInteractions increase wakes immediately.
+	workingPending := working2
+	workingPending.PendingInteractions = 1
+	if !gate.ShouldRead("box", "s1", t0.Add(time.Second), fallback, workingPending) {
+		t.Fatal("PendingInteractions change must wake immediately")
+	}
+	// Transition out of StatusWorking (Done/Idle/Blocked/Interrupted) wakes immediately.
+	done := proto.Session{Status: proto.StatusDone, Rev: 12, UpdatedAt: t0.Add(2 * time.Second)}
+	if !gate.ShouldRead("box", "s1", t0.Add(2*time.Second), fallback, done) {
+		t.Fatal("Working->Done transition must wake immediately")
+	}
+	// Periodic fallback still runs after fallback duration elapses.
+	if !gate.ShouldRead("box", "s1", t0.Add(fallback), fallback, working2) {
+		t.Fatal("fallback interval must trigger periodic read")
+	}
+
+	// Non-working state allows 1 immediate retry (covering Working->Done single-tick flush race),
+	// then throttles unchanged snapshots to the fallback interval.
+	gate.Record("box", "s1", t0.Add(2*time.Second), done, true)
+	if !gate.ShouldRead("box", "s1", t0.Add(3*time.Second), fallback, done) {
+		t.Fatal("first unchanged Done poll must allow 1 immediate flush retry")
+	}
+	gate.Record("box", "s1", t0.Add(3*time.Second), done, true)
+	if gate.ShouldRead("box", "s1", t0.Add(4*time.Second), fallback, done) {
+		t.Fatal("second unchanged Done poll must throttle inside fallback window")
+	}
+	if !gate.ShouldRead("box", "s1", t0.Add(3*time.Second+fallback), fallback, done) {
+		t.Fatal("fallback interval must still allow periodic Done recheck")
+	}
+	// After fallback read with same unchanged Done snapshot, immediate next tick remains throttled.
+	gate.Record("box", "s1", t0.Add(3*time.Second+fallback), done, true)
+	if gate.ShouldRead("box", "s1", t0.Add(4*time.Second+fallback), fallback, done) {
+		t.Fatal("long-idle unchanged snapshot must not get extra immediate retries after fallback")
+	}
+	// Metadata change on Done resets immediate retry budget and wakes immediately.
+	doneRev := done
+	doneRev.Rev = 13
+	if !gate.ShouldRead("box", "s1", t0.Add(4*time.Second+fallback), fallback, doneRev) {
+		t.Fatal("Done Rev change must wake immediately")
+	}
+	gate.Record("box", "s1", t0.Add(4*time.Second+fallback), doneRev, true)
+	if !gate.ShouldRead("box", "s1", t0.Add(5*time.Second+fallback), fallback, doneRev) {
+		t.Fatal("fresh non-working snapshot must receive 1 immediate retry again")
+	}
+	// Target change wakes immediately.
+	if !gate.ShouldRead("box", "s2", t0.Add(5*time.Second+fallback), fallback, doneRev) {
+		t.Fatal("session target change must wake immediately")
+	}
+}
+
+func TestRunLoopSkipsWorkingTicksAndCatchesSingleTickDoneFlushRace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var gate PollGate
+		const poll = time.Second
+		const fallback = FallbackPollMultiplier * poll
+		t0 := time.Now()
+		snap := proto.Session{Status: proto.StatusWorking, Rev: 1, UpdatedAt: t0}
+		ticks := 0
+		reads := 0
+		doneFlushed := false
+
+		endState := RunLoop(context.Background(), 20*time.Second, poll, func(_ context.Context, force bool) (bool, bool) {
+			ticks++
+			switch ticks {
+			case 2, 3, 4:
+				snap.Rev = int64(ticks)
+				snap.UpdatedAt = time.Now()
+			case 5:
+				// Working -> Done before transcript reply has flushed (single-tick race).
+				snap.Status = proto.StatusDone
+				snap.Rev = 10
+				snap.UpdatedAt = time.Now().Add(time.Second)
+			case 6:
+				// Reply flushes on the next tick with unchanged Done snapshot.
+				doneFlushed = true
+			}
+			if !force && gate.HasRead() && !gate.ShouldRead("box", "s1", time.Now(), fallback, snap) {
+				return false, false
+			}
+			reads++
+			items := inlineItems("mine", t0)[:2]
+			if doneFlushed {
+				items = inlineItems("mine", t0)
+			}
+			if state, _, _, ok := Observe(items, "mine", snap); ok && state == "completed" {
+				return true, true
+			}
+			gate.Record("box", "s1", time.Now(), snap, true)
+			return false, false
+		})
+		if endState != "" {
+			t.Fatalf("endState = %q, want decided", endState)
+		}
+		if ticks != 6 {
+			t.Fatalf("ticks = %d, want 6 (must catch Done flush race on next tick without 8s delay)", ticks)
+		}
+		if reads != 3 {
+			t.Fatalf("reads = %d, want 3 (initial + Working->Done transition + 1 immediate flush retry)", reads)
+		}
+	})
+}
+
+func TestMatchQuestionBounds(t *testing.T) {
+	t0 := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	cards := []proto.Interaction{
+		{ID: "old", MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion, CreatedAt: t0.Add(-time.Second)},
+		{ID: "priv", MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion, Private: true, CreatedAt: t0},
+		{ID: "other", MachineID: "box", SessionID: "s2", Kind: proto.IxQuestion, CreatedAt: t0},
+		{ID: "match", MachineID: "box", SessionID: "s1", Kind: proto.IxElicitation, CreatedAt: t0.Add(time.Millisecond)},
+	}
+	if _, ok := MatchQuestion(cards, "box", "s1", time.Time{}); ok {
+		t.Fatal("zero inputTS must never match")
+	}
+	ix, ok := MatchQuestion(cards, "box", "s1", t0)
+	if !ok || ix.ID != "match" {
+		t.Fatalf("MatchQuestion = %+v %v, want match", ix, ok)
 	}
 }

@@ -935,3 +935,95 @@ func TestHistoryRememberRetriesSameGenerationRevisionCollision(t *testing.T) {
 		t.Fatalf("unexpected persist history page log after successful retry:\n%s", joined)
 	}
 }
+
+func TestLogicalBackwardPagingShortCircuitsAutomatedOnlySession(t *testing.T) {
+	// Build 12 automated scheduled-task turns in active seg2 (zero human prompts).
+	var seg2Items []proto.Item
+	for turn := 1; turn <= 12; turn++ {
+		base := (turn - 1) * 2
+		seg2Items = append(seg2Items,
+			proto.Item{ID: fmt.Sprintf("u%d#0", turn), Seq: base + 1, Role: "user", Kind: proto.KindText,
+				Source: &proto.MessageSource{Kind: proto.SourceScheduledTask}, Text: fmt.Sprintf("<scheduled-task>tick %d</scheduled-task>", turn)},
+			proto.Item{ID: fmt.Sprintf("a%d#0", turn), Seq: base + 2, Role: "assistant", Kind: proto.KindText, Text: fmt.Sprintf("handled %d", turn)},
+		)
+	}
+	var seg2Calls atomic.Int32
+	var seg1Calls atomic.Int32
+
+	h := newHistoryTestHarness(t, func(_ string, method string, raw json.RawMessage) (json.RawMessage, error) {
+		if method != assistant.DeviceSessionItems {
+			return nil, fmt.Errorf("unexpected method %s", method)
+		}
+		var p struct {
+			SessionID string `json:"session_id"`
+			Before    *int   `json:"before_seq"`
+			Turns     int    `json:"turns"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		if p.SessionID == "cron-chat" {
+			seg1Calls.Add(1)
+			return nil, errors.New("must not jump into retired seg1 while seg2 has unread items")
+		}
+		seg2Calls.Add(1)
+		// Mimic runtime-sdk/lib/items.js: 0 human prompts found -> fall back to last automated user turn only.
+		var before []proto.Item
+		for _, it := range seg2Items {
+			if p.Before != nil && *p.Before > 0 && it.Seq >= *p.Before {
+				continue
+			}
+			before = append(before, it)
+		}
+		start := 0
+		for i := len(before) - 1; i >= 0; i-- {
+			if before[i].Role == "user" && before[i].Kind == proto.KindText {
+				start = i
+				break
+			}
+		}
+		out := append([]proto.Item(nil), before[start:]...)
+		to := 0
+		if len(out) > 0 {
+			to = out[len(out)-1].Seq
+		}
+		return json.Marshal(map[string]any{
+			"items":    out,
+			"has_more": start > 0,
+			"history":  "h2",
+			"to_seq":   to,
+		})
+	})
+
+	frozenEnd := 4
+	h.store.addConversation(&db.LogicalConversation{
+		MachineID: "server",
+		SessionID: "cron-chat",
+		Epoch:     2,
+		Revision:  100,
+		History:   "logical-cron",
+		Segments: []conversationlog.Segment{
+			makeSegment("seg-1", 1, "server", "cron-chat", "agy", "h1", 0, &frozenEnd, "retired"),
+			makeSegment("seg-2", 2, "server", "cron-seg2", "agy", "h2", 4, nil, "active"),
+		},
+	})
+	h.devs.setSessions("server", []proto.Session{
+		{SessionID: "cron-seg2", Cwd: "/home/u/.persona/assistant", Assistant: true, Rev: 100},
+	})
+
+	var page struct {
+		Items   []proto.Item `json:"items"`
+		HasMore *bool        `json:"has_more"`
+	}
+	h.callNode(t, "server", assistant.DeviceSessionItems, map[string]any{
+		"session_id": "cron-chat", "turns": 5, "lazy_images": true,
+	}, &page)
+
+	if got := seg2Calls.Load(); got != 1 {
+		t.Fatalf("automated-only session issued %d backward RPCs, want 1 (must not fan out 8x)", got)
+	}
+	if got := seg1Calls.Load(); got != 0 {
+		t.Fatalf("automated-only session jumped into retired seg1 %d times, want 0", got)
+	}
+	if len(page.Items) != 2 || page.HasMore == nil || !*page.HasMore {
+		t.Fatalf("unexpected page: len=%d has_more=%v", len(page.Items), page.HasMore)
+	}
+}
