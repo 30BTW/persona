@@ -120,14 +120,17 @@ function CliSkillsCard({ manager }: { manager: string }) {
   const machines = useStore((s) => s.machines);
   const [info, setInfo] = useState<SkillsAssistantInfo | null>(null);
   const [infoLoaded, setInfoLoaded] = useState(false);
+  const [infoLoading, setInfoLoading] = useState(true);
   const [infoError, setInfoError] = useState("");
   const [launchers, setLaunchers] = useState<LauncherOption[]>([]);
+  const [launchersLoading, setLaunchersLoading] = useState(false);
   const [defaultLauncher, setDefaultLauncher] = useState("");
   const [activeLauncher, setActiveLauncher] = useState("");
   const [catalog, setCatalog] = useState<CliSkillCatalog | null>(null);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [launcherReloadTick, setLauncherReloadTick] = useState(0);
   const [reloadTick, setReloadTick] = useState(0);
   const infoAbort = useRef<AbortController | null>(null);
   const launchersAbort = useRef<AbortController | null>(null);
@@ -147,17 +150,20 @@ function CliSkillsCard({ manager }: { manager: string }) {
     infoAbort.current?.abort();
     const ac = new AbortController();
     infoAbort.current = ac;
+    setInfoLoading(true);
     setInfoError("");
     scopedApi<SkillsAssistantInfo>("/assistant", { signal: ac.signal }).then(
       (r) => {
         if (ac.signal.aborted) return;
         setInfo(r);
         setInfoLoaded(true);
+        setInfoLoading(false);
       },
       (e) => {
         if (ac.signal.aborted || isAbort(e)) return;
         setInfoError(errorText(e));
         setInfoLoaded(true);
+        setInfoLoading(false);
       },
     );
   }, [scopedApi]);
@@ -175,18 +181,20 @@ function CliSkillsCard({ manager }: { manager: string }) {
 
   // 2. Discover available CLI launchers on the assistant's machine.
   useEffect(() => {
-    if (!infoLoaded) return;
+    if (!infoLoaded || infoLoading) return;
     launchersAbort.current?.abort();
-    if (!machineId) {
-      const fallbackName = infoDefaultLauncher || "claude";
-      setLaunchers([{ name: fallbackName }]);
-      setDefaultLauncher(fallbackName);
-      setActiveLauncher((cur) => cur || fallbackName);
+    if (!machineId || machineOffline) {
+      setLaunchers([]);
+      setDefaultLauncher("");
+      setActiveLauncher("");
+      setCatalog(null);
+      setLaunchersLoading(false);
       return;
     }
 
     const ac = new AbortController();
     launchersAbort.current = ac;
+    setLaunchersLoading(true);
 
     machineLaunchers(machineId, { purpose: "assistant", manager, signal: ac.signal }).then(
       (res) => {
@@ -210,6 +218,7 @@ function CliSkillsCard({ manager }: { manager: string }) {
         setLaunchers(opts);
         setDefaultLauncher(initial);
         setActiveLauncher((cur) => (cur && opts.some((o) => o.name === cur) ? cur : initial));
+        setLaunchersLoading(false);
       },
       (e) => {
         if (ac.signal.aborted || isAbort(e)) return;
@@ -217,16 +226,17 @@ function CliSkillsCard({ manager }: { manager: string }) {
         setLaunchers([{ name: fallbackName }]);
         setDefaultLauncher(fallbackName);
         setActiveLauncher((cur) => cur || fallbackName);
+        setLaunchersLoading(false);
       },
     );
 
     return () => ac.abort();
-  }, [infoLoaded, infoDefaultLauncher, machineId, manager]);
+  }, [infoLoaded, infoLoading, infoDefaultLauncher, launcherReloadTick, machineId, machineOffline, manager]);
 
   // 3. Query GET /api/v1/assistant/skills?machine_id=<machine>&launcher=<launcher>.
   useEffect(() => {
-    if (!infoLoaded || !machineId || !activeLauncher) return;
-    if (machineOffline) {
+    if (!infoLoaded || infoLoading) return;
+    if (!machineId || machineOffline || !activeLauncher) {
       skillsAbort.current?.abort();
       setCatalog(null);
       setSkillsLoading(false);
@@ -237,6 +247,7 @@ function CliSkillsCard({ manager }: { manager: string }) {
     skillsAbort.current?.abort();
     const ac = new AbortController();
     skillsAbort.current = ac;
+    setCatalog(null);
     setSkillsLoading(true);
     setSkillsError("");
     setExpandedId(null);
@@ -263,7 +274,22 @@ function CliSkillsCard({ manager }: { manager: string }) {
     );
 
     return () => ac.abort();
-  }, [activeLauncher, infoLoaded, machineId, machineOffline, reloadTick, scopedApi]);
+  }, [activeLauncher, infoLoaded, infoLoading, machineId, machineOffline, reloadTick, scopedApi]);
+
+  const refreshAll = useCallback(() => {
+    setLauncherReloadTick((n) => n + 1);
+    setReloadTick((n) => n + 1);
+  }, []);
+
+  const selectLauncher = useCallback(
+    (next: string) => {
+      if (next !== activeLauncher) {
+        setCatalog(null);
+        setActiveLauncher(next);
+      }
+    },
+    [activeLauncher],
+  );
 
   const activeOption = useMemo(
     () => launchers.find((l) => l.name === activeLauncher) ?? (activeLauncher ? { name: activeLauncher } : null),
@@ -302,13 +328,13 @@ function CliSkillsCard({ manager }: { manager: string }) {
         </span>
       }
       right={
-        machineId && activeLauncher ? (
+        machineId && activeLauncher && !machineOffline ? (
           <Button
             tone="quiet"
             icon="retry"
             size="sm"
-            disabled={skillsLoading}
-            onClick={() => setReloadTick((n) => n + 1)}
+            disabled={launchersLoading || skillsLoading}
+            onClick={refreshAll}
           >
             {t("settings-v2.skills_cli_refresh")}
           </Button>
@@ -325,7 +351,7 @@ function CliSkillsCard({ manager }: { manager: string }) {
           <Tabs
             label={t("settings-v2.skills_cli_tablist")}
             value={activeLauncher}
-            onChange={setActiveLauncher}
+            onChange={selectLauncher}
             elementIds={SKILLS_IDS}
             items={launchers.map((opt) => ({
               id: opt.name,
@@ -350,7 +376,7 @@ function CliSkillsCard({ manager }: { manager: string }) {
         aria-labelledby={activeLauncher ? `skills-cli-tab-${activeLauncher}` : undefined}
         data-skills-cli-panel={activeLauncher || undefined}
       >
-        {!infoLoaded ? (
+        {!infoLoaded || infoLoading ? (
           <div className="px-4 py-4">
             <Loading />
           </div>
@@ -362,9 +388,9 @@ function CliSkillsCard({ manager }: { manager: string }) {
           <RowFailed
             text={t("settings-v2.skills_cli_offline", { machine: machineName })}
             retry={t("settings-skills.retry")}
-            onRetry={() => setReloadTick((n) => n + 1)}
+            onRetry={loadInfo}
           />
-        ) : skillsLoading ? (
+        ) : launchersLoading || skillsLoading || !activeLauncher ? (
           <div className="px-4 py-4">
             <Loading />
           </div>

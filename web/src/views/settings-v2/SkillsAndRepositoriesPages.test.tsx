@@ -73,8 +73,25 @@ function installMockObservers(scrollerWidth = 1052) {
   vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
 }
 
-function installHubFetch(opts?: { failCodex?: boolean }) {
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function installHubFetch(opts?: {
+  failCodex?: boolean;
+  onAssistant?: (count: number, manager: string | null) => Promise<Response> | Response | undefined;
+  onLaunchers?: (count: number, machineId: string) => Promise<Response> | Response | undefined;
+  onSkills?: (launcher: string | null, machineId: string | null) => Promise<Response> | Response | undefined;
+}) {
   const requests: { method: string; path: string; manager: string | null }[] = [];
+  let assistantCalls = 0;
+  let launcherCalls = 0;
 
   vi.stubGlobal(
     "fetch",
@@ -85,6 +102,9 @@ function installHubFetch(opts?: { failCodex?: boolean }) {
       requests.push({ method, path: url.pathname + url.search, manager });
 
       if (url.pathname.endsWith("/assistant")) {
+        assistantCalls++;
+        const custom = await opts?.onAssistant?.(assistantCalls, manager);
+        if (custom) return custom;
         return json({
           manager: manager ?? "assistant",
           machine_id: "mac-studio",
@@ -92,7 +112,11 @@ function installHubFetch(opts?: { failCodex?: boolean }) {
           cwd: "/workspace/persona",
         });
       }
-      if (url.pathname.includes("/machines/mac-studio/launchers")) {
+      const launcherMatch = url.pathname.match(/\/machines\/([^/]+)\/launchers/);
+      if (launcherMatch) {
+        launcherCalls++;
+        const custom = await opts?.onLaunchers?.(launcherCalls, decodeURIComponent(launcherMatch[1]));
+        if (custom) return custom;
         return json({
           default: { provider: "launcher.agy" },
           launchers: [
@@ -104,6 +128,9 @@ function installHubFetch(opts?: { failCodex?: boolean }) {
       }
       if (url.pathname.endsWith("/assistant/skills")) {
         const launcher = url.searchParams.get("launcher");
+        const machineId = url.searchParams.get("machine_id");
+        const custom = await opts?.onSkills?.(launcher, machineId);
+        if (custom) return custom;
         if (launcher === "agy") {
           return json({
             catalog_version: 1,
@@ -374,5 +401,196 @@ describe("Settings v2 SkillsPage", () => {
     const panel = host.querySelector('[data-skills-cli-panel="codex"]')!;
     expect(panel.textContent).toContain("codex runtime offline");
     expect(panel.querySelector("button")?.textContent).toContain("Try again");
+  });
+
+  it("clears stale skill count and partial footer from the previous engine while switching tabs", async () => {
+    const codexFetch = deferred<Response>();
+    installHubFetch({
+      onSkills: (launcher) => (launcher === "codex" ? codexFetch.promise : undefined),
+    });
+    history.replaceState(null, "", "/settings?tab=skills");
+
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    const group = host.querySelector('[data-settings-group="cli-skills"]')!;
+    expect(group.textContent).toContain("3");
+    expect(group.textContent).toContain("Showing local skill directories discovered by this CLI");
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="skills-cli-tab-codex"]')!.click());
+    await flush();
+
+    expect(group.querySelector('[role="status"]')).not.toBeNull();
+    expect(group.textContent).not.toContain("Showing local skill directories discovered by this CLI");
+    const heading = group.querySelector("h2, [data-settings-group-title]") ?? group;
+    expect(heading.textContent).not.toMatch(/\b3\b/);
+
+    codexFetch.resolve(
+      json({
+        catalog_version: 1,
+        complete: true,
+        skills: [{ id: "x1", name: "codex-refactor", description: "Structured refactor workflow.", source: "user" }],
+      }),
+    );
+    await flush();
+
+    expect(host.querySelector('[data-cli-skill="codex-refactor"]')).not.toBeNull();
+  });
+
+  it("shows loading instead of an empty-skills flash while machine launchers are still loading", async () => {
+    const launchersFetch = deferred<Response>();
+    installHubFetch({
+      onLaunchers: () => launchersFetch.promise,
+    });
+    history.replaceState(null, "", "/settings?tab=skills");
+
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    const group = host.querySelector('[data-settings-group="cli-skills"]')!;
+    expect(group.querySelector('[role="status"]')).not.toBeNull();
+    expect(group.textContent).not.toContain("No local skills discovered");
+
+    launchersFetch.resolve(
+      json({
+        default: { provider: "launcher.agy" },
+        launchers: [{ name: "agy", agent: "agy", assistant: true, display_name: "Antigravity" }],
+      }),
+    );
+    await flush();
+
+    expect(host.querySelector('[data-cli-skill="frontend-motion"]')).not.toBeNull();
+  });
+
+  it("does not show a fallback Claude tab bar on /assistant error and renders loading while retrying", async () => {
+    const retryFetch = deferred<Response>();
+    installHubFetch({
+      onAssistant: (count) => {
+        if (count === 1) return json({ error: "assistant unavailable" }, 503);
+        return retryFetch.promise;
+      },
+    });
+    history.replaceState(null, "", "/settings?tab=skills");
+
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    const group = host.querySelector('[data-settings-group="cli-skills"]')!;
+    expect(group.textContent).toContain("assistant unavailable");
+    expect(group.querySelectorAll('[data-testid^="skills-cli-tab-"]')).toHaveLength(0);
+
+    const retryBtn = [...group.querySelectorAll("button")].find((b) => b.textContent?.includes("Try again"))!;
+    await act(async () => retryBtn.click());
+    await flush();
+
+    expect(group.querySelector('[role="status"]')).not.toBeNull();
+    expect(group.textContent).not.toContain("No computer is assigned");
+
+    retryFetch.resolve(
+      json({
+        manager: "assistant",
+        machine_id: "mac-studio",
+        launcher: "agy",
+        cwd: "/workspace/persona",
+      }),
+    );
+    await flush();
+
+    expect(host.querySelector('[data-cli-skill="frontend-motion"]')).not.toBeNull();
+  });
+
+  it("reloads assistant info when retrying an offline machine", async () => {
+    Object.assign(getState(), {
+      loaded: true,
+      machines: [
+        { id: "mac-studio", name: "Mac Studio", online: false },
+        { id: "mac-mini", name: "Mac Mini", online: true },
+      ],
+    });
+    const { requests } = installHubFetch({
+      onAssistant: (count, manager) =>
+        json({
+          manager: manager ?? "assistant",
+          machine_id: count === 1 ? "mac-studio" : "mac-mini",
+          launcher: "agy",
+          cwd: "/workspace/persona",
+        }),
+    });
+    history.replaceState(null, "", "/settings?tab=skills");
+
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    const group = host.querySelector('[data-settings-group="cli-skills"]')!;
+    expect(group.textContent).toContain("Mac Studio is offline");
+
+    const retryBtn = [...group.querySelectorAll("button")].find((b) => b.textContent?.includes("Try again"))!;
+    await act(async () => retryBtn.click());
+    await flush();
+
+    expect(requests.filter((r) => r.path.endsWith("/assistant"))).toHaveLength(2);
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/assistant/skills?machine_id=mac-mini&launcher=agy",
+      }),
+    );
+    expect(host.querySelector('[data-cli-skill="frontend-motion"]')).not.toBeNull();
+  });
+
+  it("rediscovers launchers when clicking Refresh after a transient launcher-list failure", async () => {
+    installHubFetch({
+      onLaunchers: (count) => {
+        if (count === 1) return json({ error: "launcher discovery timed out" }, 503);
+        return undefined;
+      },
+    });
+    history.replaceState(null, "", "/settings?tab=skills");
+
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    const group = host.querySelector('[data-settings-group="cli-skills"]')!;
+    expect([...group.querySelectorAll<HTMLButtonElement>('[data-testid^="skills-cli-tab-"]')].map((b) => b.dataset.tab)).toEqual(["agy"]);
+
+    const refreshBtn = [...group.querySelectorAll("button")].find((b) => b.textContent?.includes("Refresh"))!;
+    await act(async () => refreshBtn.click());
+    await flush();
+
+    expect([...group.querySelectorAll<HTMLButtonElement>('[data-testid^="skills-cli-tab-"]')].map((b) => b.dataset.tab)).toEqual([
+      "agy",
+      "claude",
+      "codex",
+    ]);
   });
 });
