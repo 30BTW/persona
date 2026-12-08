@@ -1,8 +1,10 @@
 import XCTest
 
 /// Messages Persona typed in for the model in the main conversation (#2358, docs/protocol/protocol.md「Messages injected by Persona」): a
-/// task's notice and a scheduled run are each one centered line, never a bubble with the model's instructions; the
-/// notice opens its task, the run's line opens to what the task asks. Against scripts/mock/mock_hub.py with
+/// task's notice and a scheduled run are each one line, never a bubble with the model's instructions; the notice opens
+/// its task, and the run's source block says only which task ran: while background rounds fold (on unless turned off,
+/// #4314) its prompt is never shown in the main conversation (docs/assistant/assistant.md "Background rounds"). Against
+/// scripts/mock/mock_hub.py with
 /// MOCK_TASKS=1 MOCK_INJECTED=1 MOCK_TASKS_NO_ASKS=1 MOCK_TASKS_AT=14 (the lines at the bottom) (PERSONA_MOCK_HUB). With
 /// PERSONA_SHOTS set it writes the lines and the opened run there (PERSONA_SHOTS_APPEARANCE names the appearance).
 final class InjectedLineTests: XCTestCase {
@@ -47,8 +49,11 @@ final class InjectedLineTests: XCTestCase {
         sleep(1) // the list settles at the newest
         try shot(app, "lines")
 
-        // A short scheduled request is already visible in its source row; only long requests need folding.
-        XCTAssertTrue(any.matching(NSPredicate(format: "label CONTAINS %@", "看看上午的邮件和飞书")).firstMatch.exists)
+        // The scheduled run's source block says which task ran, and never shows what the task asks (#4314).
+        XCTAssertTrue(any.matching(NSPredicate(format: "label CONTAINS %@", "定时任务「午间整理」开始运行")).firstMatch.exists,
+                      "no line for the scheduled run")
+        XCTAssertFalse(any.matching(NSPredicate(format: "label CONTAINS %@", "看看上午的邮件和飞书")).firstMatch.exists,
+                       "the scheduled task's prompt is shown")
         try shot(app, "scheduled-source")
 
         // The notice opens its task's detail.
