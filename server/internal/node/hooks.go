@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -1199,6 +1200,11 @@ func hookEventParams(in hookInput, stopSig string, reportOnly bool) map[string]a
 // (meeting, conversation, task…), "notification" for a background task reporting back, "side_conversation" for an
 // unrelated agent_send wrapped by RenderSideConversation, else "user".
 func promptSource(prompt string) string {
+	if inner, ok := transcript.WholePaste(prompt); ok {
+		// A long prompt reaches the hook as Claude Code's paste: a script's or a relay's send is all paste, so its
+		// source block is read inside it (#26605). Never past words typed around a paste: those stay the owner's.
+		prompt = inner
+	}
 	if src := prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: prompt}); src != nil && src.Kind != "" {
 		return src.Kind
 	}

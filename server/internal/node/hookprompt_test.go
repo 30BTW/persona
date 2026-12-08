@@ -1,6 +1,7 @@
 package node
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -13,7 +14,18 @@ import (
 func TestHookEventPromptSource(t *testing.T) {
 	batch := prompts.MessageSourceText("New lines", &proto.MessageSource{Kind: proto.SourceMeeting, Title: "Design review"})
 	relay := prompts.MessageSourceText("Look at this", &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "c2", Title: "Plans"})
+	// A long prompt arrives as Claude Code's paste: a script's is all paste, its source read inside (#26605); the owner's
+	// long paste, a paste the owner typed around and the owner's protected paste stay the user's.
+	paste := func(s string) string {
+		return "\n\n<pasted_content id=\"e157\">\n" + s + "\n</pasted_content id=\"e157\">\n"
+	}
+	script := prompts.MessageSourceText(strings.Repeat("canary: main is red. ", 40), &proto.MessageSource{Kind: proto.SourceScheduledTask, Title: "canary"})
 	for prompt, want := range map[string]string{
+		paste(script):                             proto.SourceScheduledTask,
+		paste(relay):                              "conversation",
+		paste(strings.Repeat("日志 ", 300)):         "user",
+		"看看这个：" + paste(script):                   "user",
+		paste(prompts.ProtectUserMessage(script)): "user",
 		batch:                             "meeting",
 		relay:                             "conversation",
 		"also open a todo for the cap":    "user",

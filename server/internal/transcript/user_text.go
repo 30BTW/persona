@@ -85,6 +85,18 @@ var teammateIDRe = lazyre.New(`teammate_id="([^"]*)"`)
 
 // dropTagged removes re's matches from s, every one of which holds lit. A replacement copies s even when nothing
 // matches, and every user line comes through here: a line without lit is given back as it is.
+// WholePaste is the text of a prompt that is one paste and nothing else, as Claude Code writes a long one
+// (<pasted_content id="…">…</pasted_content id="…">). false when words were typed around the paste, or there is none.
+func WholePaste(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	tags := pastedRe.FindAllStringIndex(s, -1)
+	if len(tags) != 2 || tags[0][0] != 0 || tags[1][1] != len(s) || strings.ContainsAny(s[:tags[0][1]], `/\`) ||
+		!strings.HasPrefix(s[tags[1][0]:], "</") {
+		return "", false
+	}
+	return strings.TrimSpace(s[tags[0][1]:tags[1][0]]), true
+}
+
 func dropTagged(re *lazyre.Regexp, lit, s string) string {
 	if !strings.Contains(s, lit) {
 		return s
