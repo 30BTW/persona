@@ -1536,3 +1536,32 @@ Three more things the pictures of channel answers ran into:
   open it through `os.Root`, which keeps a link swapped in meanwhile from leading out.
 - `strings.TrimSpace` on an answer turns indented code on its first line into text, and a Markdown picture in it into
   one to send: answers are trimmed with `channel.TrimAnswer`, which keeps that indent.
+
+## An answer's shape belongs in the call's structured output, not only in the prompt (#25964)
+
+The owner-words triage asked for its answer's JSON in the prompt only. Through a Responses gateway, a reasoning model
+wrote 10 to 18 lines of each two-week replay (about 400 lines) as an attach row with no `reason` and the reason's words
+in `task`; the checks rightly made each one a "not sure" line on the owner's confirm page, and rewording the prompt had
+not stopped it. A strict JSON Schema sent with the call (`ai.Request.Schema`: Responses `text.format`, Chat Completions
+`response_format`) leaves the model no way to write such a row. What the first schema got wrong, and what to keep:
+
+- A choice that depends on the line needs the line's own list. One list of joins (`new:<line>`) shared by every line
+  let the model join a line to its own id where it meant to open a task (4 of 25 lines in the first probe); each line
+  now has its own attach with the other lines only.
+- The gateway wrote each object's properties in alphabetical order, not the schema's. With `anyOf` branches that is
+  a trap: the model's first key picks the branch, and the "new" branch's first key was `lane`, not `outcome`, so a
+  model that began with `"outcome"` could never answer "new" (none in 240 replayed lines; it left those lines not sure
+  or joined two of them to each other). Name the field that picks the branch so it sorts first in every branch
+  (`decision`) and test that it does; "the reason before the decision" cannot be had by ordering a schema either.
+- Keep checking what a schema cannot say (a join to a line that opens nothing, a title's length), and measure the
+  change with the same-window replay, not with tests alone: a schema only shows its effect on the model's real answers.
+- What it bought, measured (one fixed window, 163 labelled lines, the arms run one after another the same evening):
+  "answer did not hold" went to 0 in every run with the final schema, 1,036 lines (prompt v6 alone: 5 to 41 lines a
+  run, more the worse the gateway's day, and nearly all of them labelled attach lines the schema run then got right). Accuracy on the
+  lines that did hold did not move beyond noise: two runs of the same v6 build differed by 11 points (83.7% of lines
+  the same kind), more than v6 against the schema (83.5%). So a single replay per arm cannot show a few points either
+  way, and a per-line sign test overstates one run pair: lines of one matter flip together.
+- Three prompt rules written against the largest miss (a line attached to a task it only shares a subject with)
+  shrank that miss and "wrong task", but moved 23% of the lines and sent 17 more lines that belong on a task to "not a
+  task" (by kind 11 points under v6). They were dropped; a rule aimed at one error class needs the whole confusion
+  table, not that class alone.

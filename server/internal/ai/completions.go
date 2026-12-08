@@ -48,8 +48,11 @@ func (c *Client) chatCompletionsWithBreakdown(ctx context.Context, hc *http.Clie
 	if droppedEffort {
 		delete(body, "reasoning_effort")
 	}
+	if r.Schema.set() {
+		body["response_format"] = r.Schema.chatFormat()
+	}
 	// Each rejected field is changed at most once, so independent compatibility retries stay bounded.
-	renamedTokens, droppedStreamOptions := false, false
+	renamedTokens, droppedStreamOptions, unstructured := false, false, false
 	for {
 		encoded, _ := json.Marshal(body)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiEndpoint(c.cfg.BaseURL, "chat/completions"), bytes.NewReader(encoded))
@@ -97,9 +100,17 @@ func (c *Client) chatCompletionsWithBreakdown(ctx context.Context, hc *http.Clie
 				delete(body, "stream_options")
 				continue
 			}
+			if !unstructured && body["response_format"] != nil &&
+				(resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity) && rejectsSchema(raw) {
+				unstructured = true
+				delete(body, "response_format")
+				logf("ai: chat/completions: the upstream refused response_format (structured output); asking once more without it")
+				continue
+			}
 			return Reply{}, outputBreakdown{}, false, c.newHTTPError(resp, raw, key)
 		}
 		reply, bd, err := readCompletionsWithBreakdown(resp.Body, r.OnText)
+		reply.Unstructured = unstructured
 		resp.Body.Close()
 		var limit *streamLimit
 		return reply, bd, !errors.As(err, &limit), err

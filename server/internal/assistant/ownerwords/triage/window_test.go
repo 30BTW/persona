@@ -59,7 +59,7 @@ func each(outcome func(i int, l prompts.OwnerWordsTriageLine) string) func(promp
 }
 
 func notTask(_ int, l prompts.OwnerWordsTriageLine) string {
-	return `{"id":"` + l.ID + `","outcome":"not_task","reason":"Chat."}`
+	return `{"id":"` + l.ID + `","decision":"not_task","reason":"Chat."}`
 }
 
 func lineID(id int64) string { return strconv.FormatInt(id, 10) }
@@ -74,9 +74,9 @@ func TestAWindowRunSortsOnlyItsWindowOldestFirst(t *testing.T) {
 		for i, l := range in.Lines {
 			switch {
 			case len(in.Tasks) == 0 && i == 0:
-				out = append(out, `{"id":"`+l.ID+`","outcome":"new","title":"Plan the coast trip","project":"","reason":"New work."}`)
+				out = append(out, `{"id":"`+l.ID+`","decision":"new","title":"Plan the coast trip","project":"","reason":"New work."}`)
 			case len(in.Tasks) > 0 && i == 0:
-				out = append(out, `{"id":"`+l.ID+`","outcome":"attach","task":"`+in.Tasks[0].ID+`","reason":"The trip again."}`)
+				out = append(out, `{"id":"`+l.ID+`","decision":"attach","task":"`+in.Tasks[0].ID+`","reason":"The trip again."}`)
 			default:
 				out = append(out, notTask(i, l))
 			}
@@ -167,7 +167,7 @@ func TestAWindowRunSortsOnlyItsWindowOldestFirst(t *testing.T) {
 // and no task is opened twice.
 func TestAWindowRunIsIdempotent(t *testing.T) {
 	w := newWorld(t, each(func(i int, l prompts.OwnerWordsTriageLine) string {
-		return `{"id":"` + l.ID + `","outcome":"new","title":"Task ` + l.ID + `","reason":"New."}`
+		return `{"id":"` + l.ID + `","decision":"new","title":"Task ` + l.ID + `","reason":"New."}`
 	}))
 	w.run(t)
 	for i := range 3 {
@@ -196,7 +196,7 @@ func TestAWindowRunStopsBeforeOneTaskTooMany(t *testing.T) {
 		if i%2 == 1 {
 			return notTask(i, l)
 		}
-		return `{"id":"` + l.ID + `","outcome":"new","title":"Task ` + l.ID + `","reason":"New."}`
+		return `{"id":"` + l.ID + `","decision":"new","title":"Task ` + l.ID + `","reason":"New."}`
 	}))
 	w.run(t)
 	var ids []int64

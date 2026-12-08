@@ -25,3 +25,6 @@ func WindowDone(t *Triage) <-chan struct{} {
 
 // Retryable says whether a failed model call is made again.
 var Retryable = retryable
+
+// AnswerSchema is the JSON Schema a batch's answer must match, as sent to the model.
+var AnswerSchema = answerSchemaBody

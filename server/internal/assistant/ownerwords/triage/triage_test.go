@@ -103,8 +103,20 @@ func taskShown(in prompts.OwnerWordsTriageInput, title string) string {
 	return ""
 }
 
-// rows is an answer of the given rows: {"lines":[…]}.
-func rows(lines ...string) string { return `{"lines":[` + strings.Join(lines, ",") + `]}` }
+// rows is an answer of the given rows, each written {"id":"m1",…}: {"lines":{"m1":{…},…}}, the rows in order and each
+// keyed by its id.
+func rows(lines ...string) string {
+	keyed := make([]string, len(lines))
+	for i, l := range lines {
+		rest, ok := strings.CutPrefix(l, `{"id":"`)
+		id, fields, cut := strings.Cut(rest, `",`)
+		if !ok || !cut {
+			panic("a row that does not start with its id: " + l)
+		}
+		keyed[i] = strconv.Quote(id) + `:{` + fields
+	}
+	return `{"lines":{` + strings.Join(keyed, ",") + `}}`
+}
 
 // world is a manager with a queue and its triage, its loop running (as the Task Workspace's job runs it).
 type world struct {
@@ -171,10 +183,10 @@ const (
 func TestARoundSortsEachLineIntoTheWorkspace(t *testing.T) {
 	w := newWorld(t, func(in prompts.OwnerWordsTriageInput) string {
 		return rows(
-			`{"id":"`+in.Lines[0].ID+`","outcome":"attach","task":"`+taskShown(in, "Fix the login page")+`","reason":"The login fix again."}`,
-			`{"id":"`+in.Lines[1].ID+`","outcome":"new","title":"Write the release notes","project":"web","lane":"`+in.Lines[1].Lane+`","reason":"New work."}`,
-			`{"id":"`+in.Lines[2].ID+`","outcome":"attach","task":"new:`+in.Lines[1].ID+`","reason":"More of the notes."}`,
-			`{"id":"`+in.Lines[3].ID+`","outcome":"not_task","reason":"Thanks only."}`)
+			`{"id":"`+in.Lines[0].ID+`","decision":"attach","task":"`+taskShown(in, "Fix the login page")+`","reason":"The login fix again."}`,
+			`{"id":"`+in.Lines[1].ID+`","decision":"new","title":"Write the release notes","project":"web","lane":"`+in.Lines[1].Lane+`","reason":"New work."}`,
+			`{"id":"`+in.Lines[2].ID+`","decision":"attach","task":"new:`+in.Lines[1].ID+`","reason":"More of the notes."}`,
+			`{"id":"`+in.Lines[3].ID+`","decision":"not_task","reason":"Thanks only."}`)
 	})
 	w.st.Tasks = []db.TriageTask{{ID: "todo_login", Title: "Fix the login page", Project: "web", UpdatedAt: time.Now()}}
 	w.run(t)
@@ -211,8 +223,10 @@ func TestARoundSortsEachLineIntoTheWorkspace(t *testing.T) {
 }
 
 // Whatever of the model's answer does not hold makes its line not sure, with a reason in the owner's language, never
-// dropped: a row with a field it should not have, an unknown outcome, a task not offered, a line the answer forgets;
-// and an answer that is not the expected object at all makes every line of the batch not sure.
+// dropped: a row with a field it should not have, an unknown outcome, a task not offered, a line the answer forgets, a
+// line answered twice, an attach with no reason and words where the task's id goes (what a model without the answer's
+// schema wrote for 10 to 18 lines a run in v6); and an answer that is not the expected object at all (the list v6
+// asked for among them) makes every line of the batch not sure.
 func TestAnAnswerThatDoesNotHoldMakesItsLinesNotSure(t *testing.T) {
 	doubt := func(key string) string { return i18n.T(i18n.En, "assistant-owner_words.doubt_"+key) }
 	for _, tc := range []struct {
@@ -222,10 +236,18 @@ func TestAnAnswerThatDoesNotHoldMakesItsLinesNotSure(t *testing.T) {
 	}{
 		{"rows that do not hold", func(in prompts.OwnerWordsTriageInput) string {
 			return rows(
-				`{"id":"`+in.Lines[0].ID+`","outcome":"not_task","reason":"x","confidence":0.9}`,
-				`{"id":"`+in.Lines[1].ID+`","outcome":"maybe","reason":"x"}`,
-				`{"id":"`+in.Lines[2].ID+`","outcome":"attach","task":"todo_gone","reason":"x"}`)
+				`{"id":"`+in.Lines[0].ID+`","decision":"not_task","reason":"x","confidence":0.9}`,
+				`{"id":"`+in.Lines[1].ID+`","decision":"maybe","reason":"x"}`,
+				`{"id":"`+in.Lines[2].ID+`","decision":"attach","task":"todo_gone","reason":"x"}`)
 		}, []string{doubt("invalid"), doubt("invalid"), doubt("task_not_offered"), doubt("missing")}},
+		{"a line twice, words for a task", func(in prompts.OwnerWordsTriageInput) string {
+			return `{"lines":{"` + in.Lines[0].ID + `":{"reason":"x","decision":"not_task"},"` + in.Lines[0].ID +
+				`":{"reason":"y","decision":"not_task"},"` + in.Lines[1].ID + `":{"decision":"attach","task":"the login fix again"},"` +
+				in.Lines[2].ID + `":{"reason":"x","decision":"attach","task":"the login fix again"}}}`
+		}, []string{doubt("repeated"), doubt("invalid"), doubt("task_not_offered"), doubt("missing")}},
+		{"the list v6 asked for", func(in prompts.OwnerWordsTriageInput) string {
+			return `{"lines":[{"id":"` + in.Lines[0].ID + `","decision":"not_task","reason":"x"}]}`
+		}, []string{doubt("invalid"), doubt("invalid"), doubt("invalid"), doubt("invalid")}},
 		{"no JSON", func(prompts.OwnerWordsTriageInput) string { return "I would put these into a few tasks." },
 			[]string{doubt("invalid"), doubt("invalid"), doubt("invalid"), doubt("invalid")}},
 		{"another object", func(prompts.OwnerWordsTriageInput) string { return `{"answers":[]}` },
@@ -271,7 +293,7 @@ func TestAFailedCallLeavesTheLinesPending(t *testing.T) {
 // (#24292): one such failure no longer leaves a round's lines, or a window run, unsorted.
 func TestACallThatMaySucceedIsTriedAgain(t *testing.T) {
 	w := newWorld(t, func(in prompts.OwnerWordsTriageInput) string {
-		return rows(`{"id":"` + in.Lines[0].ID + `","outcome":"not_task","reason":"Thanks."}`)
+		return rows(`{"id":"` + in.Lines[0].ID + `","decision":"not_task","reason":"Thanks."}`)
 	})
 	w.run(t)
 	w.model.mu.Lock()
@@ -341,7 +363,7 @@ func TestTriageRequiresOptIn(t *testing.T) {
 	for name, saved := range map[string]string{"unset": "", "false": "false", "null": "null", "invalid": `"true"`} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t, func(in prompts.OwnerWordsTriageInput) string {
-				return rows(fmt.Sprintf(`{"id":%q,"outcome":"new","title":"Plan the trip","reason":"New request."}`, in.Lines[0].ID))
+				return rows(fmt.Sprintf(`{"id":%q,"decision":"new","title":"Plan the trip","reason":"New request."}`, in.Lines[0].ID))
 			})
 			w.run(t)
 			w.host.SetTriageSetting(saved)
@@ -379,7 +401,7 @@ func TestTheLoopSortsTheBacklogNewestFirstWithinItsBound(t *testing.T) {
 	w := newWorld(t, func(in prompts.OwnerWordsTriageInput) string {
 		var out []string
 		for _, l := range in.Lines {
-			out = append(out, `{"id":"`+l.ID+`","outcome":"not_task","reason":"Chat."}`)
+			out = append(out, `{"id":"`+l.ID+`","decision":"not_task","reason":"Chat."}`)
 		}
 		return rows(out...)
 	})
@@ -433,7 +455,7 @@ func TestTheModelReadsTheBatchAsData(t *testing.T) {
 	w := newWorld(t, func(in prompts.OwnerWordsTriageInput) string {
 		var out []string
 		for _, l := range in.Lines {
-			out = append(out, `{"id":"`+l.ID+`","outcome":"attach","task":"`+taskShown(in, "Fix the login page")+`","reason":"Same matter."}`)
+			out = append(out, `{"id":"`+l.ID+`","decision":"attach","task":"`+taskShown(in, "Fix the login page")+`","reason":"Same matter."}`)
 		}
 		return rows(out...)
 	})
@@ -506,7 +528,7 @@ func TestARoundRenewsItsLeaseWhileItRuns(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Error("the lease was not renewed during the round")
 		}
-		return rows(`{"id":"` + in.Lines[0].ID + `","outcome":"not_task","reason":"Thanks only."}`)
+		return rows(`{"id":"` + in.Lines[0].ID + `","decision":"not_task","reason":"Thanks only."}`)
 	})
 	w.st.OnRenew = func() error {
 		select {
@@ -532,7 +554,7 @@ func TestARoundEndsWhenItsLeaseIsLost(t *testing.T) {
 	answered := make(chan struct{})
 	w := newWorld(t, func(in prompts.OwnerWordsTriageInput) string {
 		<-answered // the model has not answered when the lease is lost
-		return rows(`{"id":"` + in.Lines[0].ID + `","outcome":"new","title":"Never opened","reason":"New work."}`)
+		return rows(`{"id":"` + in.Lines[0].ID + `","decision":"new","title":"Never opened","reason":"New work."}`)
 	})
 	t.Cleanup(func() { close(answered) })
 	w.st.OnRenew = func() error { return db.ErrConversationLeaseLost }

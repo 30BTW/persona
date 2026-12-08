@@ -132,6 +132,7 @@ func DryRun(ctx context.Context, st DryStore, model *ai.Client, lang i18n.Lang, 
 		}
 		spent.calls += r.spent.calls
 		spent.usage = spent.usage.Add(r.spent.usage)
+		spent.unstructured += r.spent.unstructured
 	}
 	sortOne := func(i int, g *dryGround) {
 		part := batches[i]
@@ -198,6 +199,7 @@ func DryRun(ctx context.Context, st DryStore, model *ai.Client, lang i18n.Lang, 
 	fmt.Fprintf(out, "failed model calls: %d\n", failures)
 	fmt.Fprintf(out, "model calls: %d, input tokens %d (cache read %d), output tokens %d\n", spent.calls,
 		spent.usage.InputTokens, spent.usage.CacheReadInputTokens, spent.usage.OutputTokens)
+	fmt.Fprintf(out, "answer schema refused by the upstream: %d calls (their answers followed the prompt alone)\n", spent.unstructured)
 	if !rows {
 		return cut
 	}

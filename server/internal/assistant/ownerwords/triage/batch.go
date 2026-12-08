@@ -92,10 +92,12 @@ type newLimit struct {
 	reached bool
 }
 
-// spending is how many model calls a dry run made and what they spent.
+// spending is how many model calls a dry run made, what they spent, and on how many the upstream refused the answer's
+// schema (ai.Reply.Unstructured: the answer then followed the prompt alone).
 type spending struct {
-	calls int
-	usage ai.Usage
+	calls        int
+	usage        ai.Usage
+	unstructured int
 }
 
 // sortBatch sorts lines with one call to j's model and writes what each became through g. A failed call (no answer)
@@ -113,7 +115,7 @@ func sortBatch(ctx context.Context, g ground, j judge, lines []db.OwnerUtterance
 	if err := enc.Encode(b.in); err != nil {
 		return report, err
 	}
-	answer, model, err := ask(ctx, j, system, strings.TrimSuffix(user.String(), "\n"))
+	answer, model, err := ask(ctx, j, system, strings.TrimSuffix(user.String(), "\n"), answerSchema(b.in))
 	if err != nil {
 		return report, err
 	}
@@ -370,10 +372,12 @@ func count(r *modapi.OwnerUtteranceTriageReport, rec sortingadapt.Record) {
 	}
 }
 
-// ask asks j's model once (twice when the answer is cut off) and is the JSON object it answered ("" for none) and the
-// model's name. Only a failed call is an error: an answer that holds no object is an answer that does not hold.
-func ask(ctx context.Context, j judge, system, user string) (string, string, error) {
-	req := ai.Request{System: system, Messages: []ai.Message{{Role: ai.RoleUser, Content: user}}, MaxTokens: maxTokens}
+// ask asks j's model once (twice when the answer is cut off), its answer held to schema where the model's protocol
+// enforces one (ai.Request.Schema), and is the JSON object it answered ("" for none) and the model's name. Only a
+// failed call is an error: an answer that holds no object is an answer that does not hold.
+func ask(ctx context.Context, j judge, system, user string, schema *ai.Schema) (string, string, error) {
+	req := ai.Request{System: system, Messages: []ai.Message{{Role: ai.RoleUser, Content: user}}, MaxTokens: maxTokens,
+		Schema: schema}
 	for attempt, tries := 0, 1; ; {
 		cctx, cancel := context.WithTimeout(ctx, callTimeout)
 		r, err := j.model.Chat(cctx, req)
@@ -381,6 +385,7 @@ func ask(ctx context.Context, j judge, system, user string) (string, string, err
 		if j.spent != nil {
 			j.spent.calls++
 			j.spent.usage = j.spent.usage.Add(r.Usage)
+			j.spent.unstructured += boolInt(r.Unstructured)
 		}
 		if err != nil {
 			if !retryable(err) || tries == callTries {
@@ -419,28 +424,33 @@ func retryable(err error) bool {
 	return ai.Transient(err) && !errors.Is(err, context.DeadlineExceeded)
 }
 
-// answerRow is one row of the model's answer, decoded strictly. New is a join written the other way round: an attach
-// row naming the line whose new task it joins in a field of its own ({"new":"m12"} for "task":"new:m12"), which the
-// model wrote for most joins on a real hub.
+// answerRow is one line's answer in the model's answer, decoded strictly. New is a join written the other way round:
+// an attach naming the line whose new task it joins in a field of its own ({"new":"m12"} for "task":"new:m12"), which
+// a model wrote for most joins on a real hub before the answer had a schema (it still may where none is sent).
 type answerRow struct {
-	ID      string `json:"id"`
-	Outcome string `json:"outcome"`
+	Reason  string `json:"reason"`
+	Outcome string `json:"decision"`
 	Task    string `json:"task"`
 	New     string `json:"new"`
 	Title   string `json:"title"`
 	Project string `json:"project"`
 	Lane    string `json:"lane"`
-	Reason  string `json:"reason"`
 }
 
-// rowsOf is the model's answer as rows for the adapter. An answer that is not {"lines":[…]} with nothing else is one
-// that does not hold for any line; a row with a field it should not have, or one of the wrong kind, does not hold for
-// its line (its outcome left empty).
+// rowsOf is the model's answer as rows for the adapter, in the order written. An answer that is not
+// {"lines":{<line id>:{…}}} with nothing else is one that does not hold for any line; an answer with a field it should
+// not have, or one of the wrong kind, does not hold for its line (its outcome left empty), and a line written twice
+// has two rows.
 func rowsOf(answer string, lines []prompts.OwnerWordsTriageLine) []sortingadapt.Record {
 	var top struct {
-		Lines []json.RawMessage `json:"lines"`
+		Lines json.RawMessage `json:"lines"`
 	}
-	if strict(answer, &top) != nil {
+	var answered []rawMember
+	err := strict(answer, &top)
+	if err == nil {
+		answered, err = members(top.Lines)
+	}
+	if err != nil {
 		out := make([]sortingadapt.Record, len(lines))
 		for i, l := range lines {
 			out[i] = sortingadapt.Record{Line: l.ID}
@@ -451,18 +461,14 @@ func rowsOf(answer string, lines []prompts.OwnerWordsTriageLine) []sortingadapt.
 	for _, l := range lines {
 		shown[l.ID] = true
 	}
-	out := make([]sortingadapt.Record, 0, len(top.Lines))
-	for _, raw := range top.Lines {
+	out := make([]sortingadapt.Record, 0, len(answered))
+	for _, m := range answered {
 		var r answerRow
-		if strict(string(raw), &r) != nil {
-			var named struct {
-				ID string `json:"id"`
-			}
-			_ = json.Unmarshal(raw, &named)
-			out = append(out, sortingadapt.Record{Line: named.ID})
+		if strict(string(m.value), &r) != nil {
+			out = append(out, sortingadapt.Record{Line: m.key})
 			continue
 		}
-		out = append(out, sortingadapt.Record{Line: r.ID, Outcome: r.Outcome, Task: joinOf(r, shown), Title: textfmt.OneLine(r.Title),
+		out = append(out, sortingadapt.Record{Line: m.key, Outcome: r.Outcome, Task: joinOf(r, shown), Title: textfmt.OneLine(r.Title),
 			Project: r.Project, Lane: r.Lane, Reason: strings.TrimSpace(r.Reason)})
 	}
 	return out
@@ -498,33 +504,32 @@ type answerKeeper interface {
 	keepAnswer(id int64, doubt, raw string)
 }
 
-// answerRows is a model's answer read loosely, for a hand check: each row as it was written, by the line it names.
+// answerRows is a model's answer read loosely, for a hand check: each line's answer as it was written, by the line.
 type answerRows struct {
 	whole string
 	rows  map[string][]string
 }
 
-// rawRows is answer's rows as written; an answer that is not {"lines":[…]} keeps the whole of it instead.
+// rawRows is answer's rows as written; an answer that is not {"lines":{…}} keeps the whole of it instead.
 func rawRows(answer string) answerRows {
 	var top struct {
-		Lines []json.RawMessage `json:"lines"`
+		Lines json.RawMessage `json:"lines"`
 	}
 	if json.Unmarshal([]byte(answer), &top) != nil {
 		return answerRows{whole: answer}
 	}
+	answered, err := members(top.Lines)
+	if err != nil {
+		return answerRows{whole: answer}
+	}
 	out := answerRows{rows: map[string][]string{}}
-	for _, raw := range top.Lines {
-		var named struct {
-			ID string `json:"id"`
-		}
-		_ = json.Unmarshal(raw, &named)
-		id := strings.TrimSpace(named.ID)
-		out.rows[id] = append(out.rows[id], string(raw))
+	for _, m := range answered {
+		out.rows[m.key] = append(out.rows[m.key], string(m.value))
 	}
 	return out
 }
 
-// of is what the answer wrote for line: its rows, or the whole answer when it held no rows, or "" for none.
+// of is what the answer wrote for line: its answers, or the whole answer when it held none, or "" for none.
 func (a answerRows) of(line string) string {
 	if a.rows == nil {
 		return textfmt.Cut(a.whole, answerKeptMax)
@@ -532,7 +537,7 @@ func (a answerRows) of(line string) string {
 	return strings.Join(a.rows[line], "\n")
 }
 
-// answerKeptMax is how much of an answer that is not {"lines":[…]} a hand check keeps, in characters.
+// answerKeptMax is how much of an answer that is not {"lines":{…}} a hand check keeps, in characters.
 const answerKeptMax = 4000
 
 // strict decodes s into v, refusing a field v does not have and anything after the object.

@@ -265,6 +265,9 @@ type Request struct {
 	// as text can leak cut-off monologue fragments into the answer. It wins over Config.ReasoningEffort for this
 	// request only; protocols and models that cannot express "off" keep ApplyReasoningEffort's compatibility rules.
 	DisableThinking bool
+	// Schema, when set, is the JSON Schema the answer must match, sent as the protocol's strict structured output where
+	// it has one (Responses, Chat Completions; schema.go). Elsewhere the answer follows the prompt alone.
+	Schema *Schema
 	// OnText, when set, is told each piece of the answer's text as the stream brings it, in order: the Messages
 	// API's text deltas, the Responses API's output_text deltas, Chat Completions' content. Thinking and refusals are
 	// never told. A reply that arrives whole (a server that ignores "stream", a launcher's CLI) tells nothing: the
@@ -324,12 +327,14 @@ func effortForRequest(configured string, r Request) string {
 type Usage = aiwire.Usage
 
 // Reply is the model's answer: its text, whether it stopped at MaxTokens, the model the upstream says answered
-// (the one asked for when it does not say) and what it spent.
+// (the one asked for when it does not say) and what it spent. Unstructured: the request had a Schema the upstream
+// refused, so the answer was asked for without it and follows the prompt alone.
 type Reply struct {
-	Text      string
-	Truncated bool
-	Model     string
-	Usage     Usage
+	Text         string
+	Truncated    bool
+	Model        string
+	Usage        Usage
+	Unstructured bool
 }
 
 // Chat sends a conversation and returns the reply. A context with a deadline bounds the request by it instead of the
@@ -1028,6 +1033,11 @@ func (c *Client) respond(ctx context.Context, hc *http.Client, key string, r Req
 		effort = ConnectionReasoningEffort(c.cfg.BaseURL, "responses", c.cfg.Model, effortForRequest(c.cfg.ReasoningEffort, r))
 		ApplyReasoningEffort(req, "responses", c.cfg.Model, effort)
 	}
+	unstructured := false // the upstream refused r.Schema: the answer is asked for without it
+	if r.Schema.set() {
+		req["text"] = r.Schema.responsesFormat()
+		defer func() { reply.Unstructured = unstructured }()
+	}
 	var resp *http.Response
 	for {
 		body, _ := json.Marshal(req)
@@ -1052,6 +1062,13 @@ func (c *Client) respond(ctx context.Context, hc *http.Client, key string, r Req
 		if readErr == nil && ctx.Err() == nil && resp.StatusCode == http.StatusBadRequest && ResponsesRejectsOff(raw, effort) {
 			delete(req, "reasoning")
 			effort = "" // a second rejection is final
+			continue
+		}
+		if readErr == nil && ctx.Err() == nil && resp.StatusCode == http.StatusBadRequest && !unstructured && req["text"] != nil &&
+			rejectsSchema(raw) {
+			delete(req, "text")
+			unstructured = true // a second rejection is final
+			logf("ai: responses: the upstream refused text.format (structured output); asking once more without it")
 			continue
 		}
 		return reply, false, c.newHTTPError(resp, raw, key)
