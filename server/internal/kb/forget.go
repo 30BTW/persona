@@ -274,6 +274,12 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 	if err := e.Store.forgetSelect(source); err != nil {
 		return out, err
 	}
+	if len(out.Chats) > 0 {
+		e.Store.sweepAttachmentPoolFromAllChatsLocked()
+	}
+	if len(out.Projects) > 0 || len(out.Items[KindTopic]) > 0 {
+		e.Store.syncIndexIfExists()
+	}
 	return out, nil
 }
 

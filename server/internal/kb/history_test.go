@@ -169,16 +169,24 @@ func TestWriteHistoryAttachments(t *testing.T) {
 		t.Fatalf("downloaded %v", got)
 	}
 	text := dayText(t, st, "wx-g", old)
-	day := old.Format("2006-01-02")
+	links := attachmentLinks(st, "wx-g")
+	if len(links) != 2 || links[0] != links[1] {
+		t.Fatalf("identical history image payloads should deduplicate to one blob: %v", links)
+	}
+	rel, err := filepath.Rel(st.Dir, links[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel = filepath.ToSlash(rel)
 	for _, want := range []string{
-		"甲: [附件](attachments/" + day + "/messages/" + attachmentName("i", 0, "pic.png", "IMAGE") + ")\n", "甲: 图文 [附件](attachments/" + day + "/messages/" + attachmentName("p", 0, "inline", "POST") + ")\n",
+		"甲: [附件](" + rel + ")\n", "甲: 图文 [附件](" + rel + ")\n",
 		"甲: [视频]\n", "甲: 报告 [文件]\n", "甲: [语音]\n", "甲: [附件]\n", "甲: [附件]\n", "甲: [语音]\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in:\n%s", want, text)
 		}
 	}
-	if _, err := os.Stat(st.Path(KindChat, "wx-g", "attachments", day, "messages", attachmentName("i", 0, "pic.png", "IMAGE"))); err != nil {
+	if _, err := os.Stat(links[0]); err != nil {
 		t.Fatal(err)
 	}
 	// A source without its own days keeps the global 30: a two-year-old image is not downloaded.

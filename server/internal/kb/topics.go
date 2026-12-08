@@ -129,6 +129,11 @@ func (s *Store) writeTopic(t *Topic, f topicFile, now time.Time) error {
 	if t.Created.IsZero() {
 		t.Created = now
 	}
+	if !t.Locked {
+		if imp, rel, ok := s.deriveTopicTagging(t); ok {
+			t.Importance, t.Relevance, t.TaggedAt = imp, rel, now
+		}
+	}
 	return s.putEntity(KindTopic, t.Slug, t, &t.Tagging, false)
 }
 
@@ -329,7 +334,13 @@ func (e *Engine) listTopics(has func([]string) bool) []Entry {
 	})
 	out := make([]Entry, 0, len(topics))
 	for _, t := range topics {
-		out = append(out, topicEntry(t))
+		entry := topicEntry(t)
+		if entry.Importance == "" && entry.Relevance == 0 && !t.Locked {
+			if imp, rel, ok := e.Store.deriveTopicTagging(t); ok {
+				entry.Importance, entry.Relevance = imp, rel
+			}
+		}
+		out = append(out, entry)
 	}
 	return out
 }

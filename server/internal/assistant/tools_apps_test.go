@@ -147,6 +147,15 @@ func TestKBToolsFormatTheData(t *testing.T) {
 		out != "知识库里还没有内容。" || strings.Contains(out, dir) {
 		t.Fatalf("list, empty: %q %v", out, err)
 	}
+	// Unscored people omit the misleading "[- 相关0]" badge while scored people display their importance/relevance.
+	_ = e.Store.PutPerson(&kb.Person{ID: "lark-u-unscored", Name: "Unscored Person"})
+	_ = e.Store.PutPerson(&kb.Person{ID: "lark-u-scored", Name: "Scored Person", Tagging: kb.Tagging{Importance: "P1", Relevance: 80}})
+	if out, err := runTool(s, "c1", "kb_list", map[string]any{"kind": "people"}); err != nil ||
+		!strings.Contains(out, "- lark-u-scored · Scored Person [P1 相关80]") ||
+		!strings.Contains(out, "- lark-u-unscored · Unscored Person ") ||
+		strings.Contains(out, "Unscored Person [- 相关0]") {
+		t.Fatalf("list people: %q %v", out, err)
+	}
 
 	// A project's Moments (company feed) posts, dated in the user's zone (20:00 UTC is the next day in Shanghai).
 	if err := e.Store.PutMomentPost(&kb.MomentPost{ID: "p1", Author: "王五", Text: "发布了", CommentCount: 2,

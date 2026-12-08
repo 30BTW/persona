@@ -269,13 +269,15 @@ func (s *Store) PruneSelected(now time.Time, sel *Selection, ret Retention) (rem
 	}
 	zone := s.zoneLocked()
 	cut := func(days int) string { return now.AddDate(0, 0, -days).In(zone).Format("2006-01-02") }
+	livePool := map[string]bool{}
 	for _, id := range s.IDs(KindChat) {
-		removed += s.pruneChatLocked(id, sel, ret, cut)
+		removed += s.pruneChatLocked(id, sel, ret, cut, livePool)
 	}
+	removed += s.sweepAttachmentPoolLocked(livePool)
 	return removed
 }
 
-func (s *Store) pruneChatLocked(id string, sel *Selection, ret Retention, cut func(int) string) (removed int) {
+func (s *Store) pruneChatLocked(id string, sel *Selection, ret Retention, cut func(int) string, livePool map[string]bool) (removed int) {
 	var source, sourceID, rule string
 	selected := true
 	if c, ok := s.Chat(id); ok {
@@ -390,6 +392,32 @@ func (s *Store) pruneChatLocked(id string, sel *Selection, ret Retention, cut fu
 		}
 	}
 	_ = s.pruneReceipts(id, cut(minText), zone)
+
+	// Mark content-addressed pool blobs still referenced by any retained message line within attachment retention.
+	for _, d := range s.Days(id) {
+		switch {
+		case d < cut(maxAtt):
+			continue
+		case d >= cut(minAtt):
+			if raw, err := os.ReadFile(s.path(KindChat, id, "messages", d+".md")); err == nil {
+				collectPoolRefs(string(raw), livePool)
+			}
+		default:
+			byLine, ok := linked[d]
+			if !ok {
+				raw, err := os.ReadFile(s.path(KindChat, id, "messages", d+".md"))
+				if err != nil {
+					continue
+				}
+				byLine = links(d, string(raw))
+			}
+			for rel, att := range byLine {
+				if isPoolAttachmentRef(rel) && d >= cut(att) {
+					livePool[rel] = true
+				}
+			}
+		}
+	}
 
 	entries, _ := os.ReadDir(s.path(KindChat, id, "attachments"))
 	for _, e := range entries {

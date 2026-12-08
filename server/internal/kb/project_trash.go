@@ -20,7 +20,11 @@ import (
 // ErrConflict: a restore whose slug a newer project took meanwhile.
 var ErrConflict = errors.New("conflict")
 
-const trashDirName = ".trash"
+const (
+	trashDirName = ".trash"
+	// DefaultTrashDays is how long soft-deleted project batches stay in .trash/ before PruneTrash removes them.
+	DefaultTrashDays = 30
+)
 
 // TrashEntry is one deleted project, as kb-trash lists it.
 type TrashEntry struct {
@@ -136,6 +140,7 @@ func (e *Engine) DeleteProject(slug string, now time.Time) (TrashEntry, error) {
 	}
 	e.unindex(KindProject, append([]string{p.Slug}, entry.Merged...))
 	st.notify(KindProject, p.Slug, "metadata")
+	st.syncIndexIfRelevant()
 	return entry, nil
 }
 
@@ -246,6 +251,7 @@ func (e *Engine) RestoreProject(id string) (TrashEntry, error) {
 	}
 	e.index(KindProject, p.Slug, p.Name, p.Tagging, p.OneLine, p.Updated)
 	st.notify(KindProject, p.Slug, "metadata")
+	st.syncIndexIfRelevant()
 	return entry, nil
 }
 
@@ -290,4 +296,47 @@ func (e *Engine) forgetTrash(chats, people, posts []string, items map[string]boo
 		}
 	}
 	return nil
+}
+
+// PruneTrash permanently removes soft-deleted project batches in .trash/ older than retentionDays (DefaultTrashDays
+// when <= 0). Entries with a valid trash.json are judged by DeletedAt; incomplete remnants without a valid manifest
+// fall back to their directory modification time. Returns how many batches were removed.
+func (s *Store) PruneTrash(now time.Time, retentionDays int) (removed int) {
+	if s.readOnly {
+		return 0
+	}
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+	days := or(retentionDays, DefaultTrashDays)
+	cutoff := now.AddDate(0, 0, -days)
+	root := filepath.Join(s.Dir, trashDirName)
+	dirs, err := os.ReadDir(root)
+	if err != nil {
+		return 0
+	}
+	for _, d := range dirs {
+		if !d.IsDir() || d.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		dirPath := filepath.Join(root, d.Name())
+		var expired bool
+		var entry TrashEntry
+		if ok, err := readJSON(filepath.Join(dirPath, "trash.json"), &entry); ok && err == nil && !entry.DeletedAt.IsZero() {
+			expired = entry.DeletedAt.Before(cutoff)
+		} else if info, err := d.Info(); err == nil {
+			expired = info.ModTime().Before(cutoff)
+		}
+		if !expired {
+			continue
+		}
+		if os.RemoveAll(dirPath) == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+// PruneTrash removes expired soft-deleted project batches using Engine.TrashDays (default DefaultTrashDays).
+func (e *Engine) PruneTrash(now time.Time) int {
+	return e.Store.PruneTrash(now, e.TrashDays)
 }

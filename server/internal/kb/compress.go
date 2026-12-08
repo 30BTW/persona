@@ -276,7 +276,8 @@ func (e *Engine) Compress(ctx context.Context, c *Chat) error {
 		}
 	}
 	c.OneLine = oneLine(d.OneLine)
-	applyTags(&c.Tagging, d.Importance, int(d.Relevance), d.Tags, now)
+	imp, rel := calibrateChatScore(c, d.Importance, int(d.Relevance), now)
+	applyTags(&c.Tagging, imp, rel, d.Tags, now)
 	if HasPeople(c) {
 		for _, p := range d.Projects {
 			slug := e.evolveProject(p.Name, p.Kind, p.Aliases, p.MyRole, c, link, p.Update, now)
@@ -307,23 +308,54 @@ func (e *Engine) Compress(ctx context.Context, c *Chat) error {
 		return err
 	}
 	e.index(KindChat, c.ID, c.Name, c.Tagging, c.OneLine, c.LastAt)
-	// A DM is mostly about the other person: their profile follows it.
+	// A DM is mostly about the other person: their profile follows it. Group-only contacts inherit a bounded derived
+	// signal from their scored chats and live projects so they do not stay at relevance=0 indefinitely.
 	if c.Kind == "dm" || c.Kind == "mail" {
 		for _, pid := range c.People {
-			_, _, _ = e.Store.updatePerson(pid, false, nil, func(p *Person) bool {
-				if p.Locked {
+			p, written, _ := e.Store.updatePerson(pid, false, nil, func(p *Person) bool {
+				if p.Locked || p.Status == "ignored" {
 					return false
 				}
 				p.Importance, p.Relevance = c.Importance, c.Relevance
 				p.Tags = c.Tags
+				p.TaggedAt = now
 				return true
 			})
+			if written && p != nil {
+				e.index(KindPerson, p.ID, p.Name, p.Tagging, p.Note, p.LastSeen)
+			}
+		}
+	} else if c.Importance != "" || c.Relevance > 0 {
+		for _, pid := range c.People {
+			e.syncDerivedPersonScore(pid, now)
 		}
 	}
 	for _, pid := range c.People {
 		e.WritePersonSummary(pid)
 	}
 	return nil
+}
+
+// syncDerivedPersonScore updates an unlocked group-only person's importance/relevance from their linked scored chats
+// and live projects when no direct DM/mail chat sets their score.
+func (e *Engine) syncDerivedPersonScore(pid string, now time.Time) {
+	p, written, _ := e.Store.updatePerson(pid, false, nil, func(p *Person) bool {
+		if p.Locked || p.Status == "ignored" {
+			return false
+		}
+		imp, rel, fromDirect, ok := e.Store.derivePersonTagging(p)
+		if !ok || fromDirect {
+			return false
+		}
+		if p.Importance == imp && p.Relevance == rel && !p.TaggedAt.IsZero() {
+			return false
+		}
+		p.Importance, p.Relevance, p.TaggedAt = imp, rel, now
+		return true
+	})
+	if written && p != nil {
+		e.index(KindPerson, p.ID, p.Name, p.Tagging, p.Note, p.LastSeen)
+	}
 }
 
 // automatedSender matches mail addresses of notifications and newsletters (only the inbox is read, so a reply of

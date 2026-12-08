@@ -230,6 +230,7 @@ func (e *Engine) unmergeProject(drop *Project) error {
 	if found { // last, so a retry after a failed write does not note the unmerge twice
 		_ = e.Store.AppendLog(keep.Slug, now, "Persona", fmt.Sprintf("拆开了项目「%s」", drop.Name))
 	}
+	e.Store.syncIndexIfRelevant()
 	return nil
 }
 

@@ -64,6 +64,8 @@ type ownConfig struct {
 		Enabled        *bool                          `json:"enabled"`
 		TextDays       int                            `json:"text_days"`
 		AttachmentDays int                            `json:"attachment_days"`
+		TrashDays      int                            `json:"trash_days"`
+		SelectDays     int                            `json:"select_days"`
 		AI             *aiwire.Config                 `json:"ai"`
 		ExtraDirs      []string                       `json:"extra_dirs"`
 		RemoteFolders  []assistantwire.KBRemoteFolder `json:"remote_folders"`
@@ -180,7 +182,7 @@ func (c ownConfig) over(h Hello) Hello {
 	}
 	if k := c.KB; k != nil {
 		h.KB = &assistantwire.KBSettings{Off: k.Enabled != nil && !*k.Enabled, ReadOnly: k.ReadOnly, TextDays: k.TextDays,
-			AttachmentDays: k.AttachmentDays, ExtraDirs: k.ExtraDirs, RemoteFolders: k.RemoteFolders, AttachmentDaysBySource: positiveDays(k.AttachmentDaysBySource), History: k.History,
+			AttachmentDays: k.AttachmentDays, TrashDays: k.TrashDays, SelectDays: k.SelectDays, ExtraDirs: k.ExtraDirs, RemoteFolders: k.RemoteFolders, AttachmentDaysBySource: positiveDays(k.AttachmentDaysBySource), History: k.History,
 			LarkMinutes: k.LarkMinutes, ImportProvider: k.ImportProvider, ProjectsExistingOnly: k.ProjectsExistingOnly}
 		h.Models.KBAI = k.AI
 	}

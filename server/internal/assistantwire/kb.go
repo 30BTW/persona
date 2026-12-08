@@ -199,6 +199,8 @@ type KBSettings struct {
 	Off            bool              `json:"off,omitempty"`             // kb.enabled false: no knowledge base at all
 	TextDays       int               `json:"text_days,omitempty"`       // 0: 365
 	AttachmentDays int               `json:"attachment_days,omitempty"` // 0: 30
+	TrashDays      int               `json:"trash_days,omitempty"`      // 0: 30 (.trash/ retention)
+	SelectDays     int               `json:"select_days,omitempty"`     // 0: 14 (select/ staging TTL)
 	ExtraDirs      []string          `json:"extra_dirs,omitempty"`      // as written; "~/" is the assistant's home
 	RemoteFolders  []KBRemoteFolder  `json:"remote_folders,omitempty"`
 	// AttachmentDaysBySource: attachment_days for the chats of one source (kb.attachment_days_by_source); the sources

@@ -339,10 +339,10 @@ func TestKBRouteProjectAgents(t *testing.T) {
 // retention and the user's other notes; a change opens it again with the new one; off, it is off.
 func TestKBKeptAsTheHubSays(t *testing.T) {
 	f := newFakeHub()
-	f.hello.KB = &assistantwire.KBSettings{TextDays: 30, AttachmentDays: 7, ExtraDirs: []string{"/notes"}}
+	f.hello.KB = &assistantwire.KBSettings{TextDays: 30, AttachmentDays: 7, TrashDays: 15, SelectDays: 5, ExtraDirs: []string{"/notes"}}
 	s := newKBService(t, f)
 	e := kbEng(t, s)
-	if e.TextDays != 30 || e.AttachmentDays != 7 || len(e.ExtraDirs) != 1 || e.ExtraDirs[0] != "/notes" {
+	if e.TextDays != 30 || e.AttachmentDays != 7 || e.TrashDays != 15 || e.SelectDays != 5 || len(e.ExtraDirs) != 1 || e.ExtraDirs[0] != "/notes" {
 		t.Fatalf("engine %+v", e)
 	}
 	if d := s.ExtraDirs(context.Background()); len(d) != 1 {
@@ -363,8 +363,10 @@ func TestKBKeptAsTheHubSays(t *testing.T) {
 		t.Fatalf("attachment days by source %+v", e3)
 	}
 	if !sameKBSettings(assistantwire.KBSettings{}, assistantwire.KBSettings{AttachmentDaysBySource: map[string]int{}}) ||
-		sameKBSettings(assistantwire.KBSettings{AttachmentDaysBySource: map[string]int{"a": 1}}, assistantwire.KBSettings{AttachmentDaysBySource: map[string]int{"a": 2}}) {
-		t.Fatal("sameKBSettings and attachment days by source")
+		sameKBSettings(assistantwire.KBSettings{AttachmentDaysBySource: map[string]int{"a": 1}}, assistantwire.KBSettings{AttachmentDaysBySource: map[string]int{"a": 2}}) ||
+		sameKBSettings(assistantwire.KBSettings{TrashDays: 10}, assistantwire.KBSettings{TrashDays: 20}) ||
+		sameKBSettings(assistantwire.KBSettings{SelectDays: 7}, assistantwire.KBSettings{SelectDays: 14}) {
+		t.Fatal("sameKBSettings and attachment/gc days")
 	}
 	f.mu.Lock()
 	f.hello.KB = &assistantwire.KBSettings{Off: true}

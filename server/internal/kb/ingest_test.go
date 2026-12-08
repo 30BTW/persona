@@ -221,7 +221,11 @@ func TestIngestReplayKeepsAttachmentsAndSurvivesRezone(t *testing.T) {
 	if n, err := e.Ingest(context.Background(), src, chat, []SourceMessage{m}); n != 1 || err != nil {
 		t.Fatalf("image ingest: %d, %v", n, err)
 	}
-	path := s.path(KindChat, "example-thread", "attachments", at.UTC().Format("2006-01-02"), "messages", attachmentName("image", 0, "image.png", "IMAGE"))
+	links := attachmentLinks(s, "example-thread")
+	if len(links) != 1 {
+		t.Fatalf("attachment links: %v", links)
+	}
+	path := links[0]
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != "synthetic attachment" {
 		t.Fatalf("attachment lost: %q, %v", raw, err)
 	}
@@ -235,8 +239,8 @@ func TestIngestReplayKeepsAttachmentsAndSurvivesRezone(t *testing.T) {
 		t.Fatalf("replayed attachment downloaded %d times", src.downloads)
 	}
 	text := assertArchiveCounts(t, s, "example-thread", 1, 1)
-	rel, _ := filepath.Rel(s.path(KindChat, "example-thread"), path)
-	if !strings.Contains(text, rel) {
+	rel, _ := filepath.Rel(s.Dir, path)
+	if !strings.Contains(text, filepath.ToSlash(rel)) {
 		t.Fatalf("attachment link changed after rezone: %q", text)
 	}
 	if _, err := os.Stat(path); err != nil {
