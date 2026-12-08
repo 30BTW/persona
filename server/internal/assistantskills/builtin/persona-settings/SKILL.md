@@ -5,7 +5,7 @@ description: Use when asked to find, read, change, copy, or reset any Persona se
 
 # Persona settings
 
-Read only the one reference that matches the request.
+Read only the matching reference.
 
 | Intent | Reference |
 | --- | --- |
@@ -15,9 +15,13 @@ Read only the one reference that matches the request.
 | Modules, Devices, Hub, Labs | [System](references/system.md) |
 | Copy between assistants, change a device preference, recover the Web UI, or reset a key | [Assistants and devices](references/multi-assistant-and-device.md) |
 
-Use `persona_settings` on demand. Call it directly when exposed or find it by name with the runtime's tool search.
-Start with `action=list` and a narrow `query`, optionally using a catalog `category`. Use `action=get` with the exact returned `key`.
-Change only what the user requested and use the actions and values advertised for that key.
-For one confirmation covering several settings (including `tasks.trust`), use `action=batch` and `changes`. Put the individual actions in `changes` and omit the single-item fields.
+Call `persona_settings` on demand. If it isn't exposed, use the runtime's tool search by name.
+Start with `action=list`, a narrow `query`, and an optional catalog `category`. Pass the exact returned `key` to `action=get`.
+Change only what the user asks. Use the key's listed actions and values.
+Use `action=batch` for one confirmation of several settings, including `tasks.trust`. Put actions in `changes` and omit single-item fields.
 
-Never ask for passwords, keys, or tokens in chat. Outward-facing, credential, irreversible, and reset changes require the owner's phone confirmation card, except where the `autonomous` orchestration tier runs a non-sensitive change cardless with an audit entry; credentials and escalation to `autonomous` always stay on the phone. Wait for the result before reporting a change.
+Never ask for passwords, keys, or tokens in chat.
+Require the owner's phone confirmation card for outward-facing, credential, irreversible, and reset changes.
+The `autonomous` tier can skip cards for non-sensitive changes with an audit entry for each.
+Credentials and escalation to `autonomous` always need phone confirmation.
+Wait for the result before reporting a change.
