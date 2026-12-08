@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/connector"
@@ -18,32 +19,35 @@ import (
 // The snapshot goes with every message now: it says the time of the message, and a slow source doesn't hold the
 // message up once there is an earlier snapshot to go on.
 func TestSnapshotIsNowAndDoesNotWait(t *testing.T) {
-	if snapshotWait != 1500*time.Millisecond || snapshotSlowest != 5*time.Second { // what the tests' shorter waits stand for
-		t.Fatalf("snapshotWait %s, snapshotSlowest %s, want 1.5s and 5s", snapshotWait, snapshotSlowest)
-	}
-	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
-	f.slowSnapshots = 4 * time.Second
-	s := newStorelessService(t, f)
-	s.live.wait = testSnapshotWait // the slow source still comes far later than the bound below
-	ctx := context.Background()
-	loc := s.location(ctx)
-	old := time.Now().Add(-10 * time.Minute).In(loc)
-	s.live.snap = &prompts.Snapshot{Now: old, Zone: loc.String(), Chats: &prompts.SnapshotChats{AtMe: []prompts.SnapshotChat{{Name: "发布群", Unread: 2}}}}
-	s.live.at = time.Now().Add(-10 * time.Minute)
+	synctest.Test(t, func(t *testing.T) { // the waits below pass on the bubble's clock
+		if snapshotWait != 1500*time.Millisecond || snapshotSlowest != 5*time.Second { // what the tests' shorter waits stand for
+			t.Fatalf("snapshotWait %s, snapshotSlowest %s, want 1.5s and 5s", snapshotWait, snapshotSlowest)
+		}
+		f := newFakeHub()
+		f.settings, f.ownModels = &Settings{Timezone: "Asia/Shanghai"}, true // no model server: its accept loop would hold a bubble's clock
+		f.slowSnapshots = 4 * time.Second
+		s := newStorelessService(t, f)
+		s.live.wait = testSnapshotWait // the slow source still comes far later than the bound below
+		ctx := context.Background()
+		loc := s.location(ctx)
+		old := time.Now().Add(-10 * time.Minute).In(loc)
+		s.live.snap = &prompts.Snapshot{Now: old, Zone: loc.String(), Chats: &prompts.SnapshotChats{AtMe: []prompts.SnapshotChat{{Name: "发布群", Unread: 2}}}}
+		s.live.at = time.Now().Add(-10 * time.Minute)
 
-	start := time.Now()
-	got := s.contextSnapshot(ctx, "", false, nil)
-	if d := time.Since(start); d > s.live.wait+time.Second {
-		t.Fatalf("waited %v for a slow source", d)
-	}
-	now := time.Now().In(loc)
-	if !strings.Contains(got, "- 现在："+now.Format("2006-01-02")+" ") || !strings.Contains(got, now.Format("15:04")+"（"+loc.String()+"）") {
-		t.Fatalf("not the time now (%s):\n%s", now.Format("15:04"), got)
-	}
-	if !strings.Contains(got, "发布群（2 条）") {
-		t.Fatalf("the earlier snapshot's chats are gone:\n%s", got)
-	}
+		start := time.Now()
+		got := s.contextSnapshot(ctx, "", false, nil)
+		if d := time.Since(start); d > s.live.wait+time.Second {
+			t.Fatalf("waited %v for a slow source", d)
+		}
+		now := time.Now().In(loc)
+		if !strings.Contains(got, "- 现在："+now.Format("2006-01-02")+" ") || !strings.Contains(got, now.Format("15:04")+"（"+loc.String()+"）") {
+			t.Fatalf("not the time now (%s):\n%s", now.Format("15:04"), got)
+		}
+		if !strings.Contains(got, "发布群（2 条）") {
+			t.Fatalf("the earlier snapshot's chats are gone:\n%s", got)
+		}
+		readIn(t, s) // the slow read ends in the bubble, after its source's 4 s
+	})
 }
 
 func TestSnapshotTaskListHintFollowsTaskKernel(t *testing.T) {
@@ -474,7 +478,7 @@ const testSnapshotWait, testSnapshotSlowest = 500 * time.Millisecond, 2 * time.S
 func snapshotWaitTest(t *testing.T, took, lastRead, delay time.Duration, chat string) (*Service, *fakeHub) {
 	t.Helper()
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings, f.ownModels = &Settings{Timezone: "Asia/Shanghai"}, true // no model server: its accept loop would hold a bubble's clock
 	f.liveStates = []any{connector.SnapshotData{Chats: &connector.SnapshotChats{AtMe: []connector.SnapshotChat{{Name: chat, Unread: 1}}}}}
 	f.liveDelay = delay
 	s := newStorelessService(t, f)
@@ -506,21 +510,23 @@ func readIn(t *testing.T, s *Service) {
 // While reads take longer than a message waits, a message no longer waits for one: it would wait the whole
 // snapshotWait and still go with the last snapshot (#8948). The read it starts is there for the next message.
 func TestSnapshotSlowReadsDoNotHoldTheMessage(t *testing.T) {
-	slow := testSnapshotWait + testSnapshotWait/5
-	s, _ := snapshotWaitTest(t, slow, 10*time.Minute, slow, "fresh-chat")
-	ctx := context.Background()
-	start := time.Now()
-	got := s.contextSnapshot(ctx, "", false, nil)
-	if d := time.Since(start); d > testSnapshotWait/3 {
-		t.Fatalf("waited %v for a read slower than snapshotWait", d)
-	}
-	if !strings.Contains(got, "earlier-chat") {
-		t.Fatalf("the message did not go with the last snapshot:\n%s", got)
-	}
-	readIn(t, s)
-	if got := s.contextSnapshot(ctx, "", false, nil); !strings.Contains(got, "fresh-chat") {
-		t.Fatalf("the read the message started was not there for the next one:\n%s", got)
-	}
+	synctest.Test(t, func(t *testing.T) { // the slow read comes in on the bubble's clock
+		slow := testSnapshotWait + testSnapshotWait/5
+		s, _ := snapshotWaitTest(t, slow, 10*time.Minute, slow, "fresh-chat")
+		ctx := context.Background()
+		start := time.Now()
+		got := s.contextSnapshot(ctx, "", false, nil)
+		if d := time.Since(start); d > testSnapshotWait/3 {
+			t.Fatalf("waited %v for a read slower than snapshotWait", d)
+		}
+		if !strings.Contains(got, "earlier-chat") {
+			t.Fatalf("the message did not go with the last snapshot:\n%s", got)
+		}
+		readIn(t, s)
+		if got := s.contextSnapshot(ctx, "", false, nil); !strings.Contains(got, "fresh-chat") {
+			t.Fatalf("the read the message started was not there for the next one:\n%s", got)
+		}
+	})
 }
 
 // A message still waits for fresh data when the last read was quick, and with no usable snapshot (none yet, or one
@@ -534,14 +540,16 @@ func TestSnapshotStillWaitsWhenItShould(t *testing.T) {
 		}
 	})
 	t.Run("nothing usable", func(t *testing.T) {
-		for name, lastRead := range map[string]time.Duration{"stale": snapshotStale + time.Minute, "none": 0} {
-			s, _ := snapshotWaitTest(t, testSnapshotSlowest, lastRead, testSnapshotWait+testSnapshotWait/5, "fresh-chat")
-			if name == "none" {
-				s.live.snap = nil
+		synctest.Test(t, func(t *testing.T) { // the waits pass on the bubble's clock
+			for name, lastRead := range map[string]time.Duration{"stale": snapshotStale + time.Minute, "none": 0} {
+				s, _ := snapshotWaitTest(t, testSnapshotSlowest, lastRead, testSnapshotWait+testSnapshotWait/5, "fresh-chat")
+				if name == "none" {
+					s.live.snap = nil
+				}
+				if got := s.contextSnapshot(ctx, "", false, nil); !strings.Contains(got, "fresh-chat") {
+					t.Fatalf("%s: a message went without waiting for the only usable snapshot:\n%s", name, got)
+				}
 			}
-			if got := s.contextSnapshot(ctx, "", false, nil); !strings.Contains(got, "fresh-chat") {
-				t.Fatalf("%s: a message went without waiting for the only usable snapshot:\n%s", name, got)
-			}
-		}
+		})
 	})
 }

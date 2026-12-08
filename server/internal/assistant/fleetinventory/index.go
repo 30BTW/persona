@@ -4,6 +4,7 @@
 package fleetinventory
 
 import (
+	"cmp"
 	"context"
 	"sync"
 	"time"
@@ -26,6 +27,15 @@ type Index struct {
 	readFailed  bool
 	rows        []db.LogicalConversation
 	index       map[[2]string]*db.LogicalConversation
+	timeout     time.Duration // a read's bound (zero: readTimeout); SetReadTimeout
+}
+
+// SetReadTimeout bounds the reads from now on by d instead of readTimeout, for a test whose foreground pool is held
+// and whose subject is not how long this read waits for it.
+func (b *Index) SetReadTimeout(d time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.timeout = d
 }
 
 // Read uses the fresh cache or loads from the store. Display callers can use the
@@ -37,7 +47,7 @@ func (b *Index) Read(useLastGood bool, load func(context.Context) ([]db.LogicalC
 		return b.rows, b.index, nil
 	}
 	// With no pool role on its context, this read borrows from the foreground pool.
-	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(b.timeout, readTimeout))
 	defer cancel()
 	started := time.Now()
 	rows, err := load(ctx)

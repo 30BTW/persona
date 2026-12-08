@@ -60,5 +60,6 @@ func init() {
 			}
 			return voice.New(cfg, hubURL, hubToken, logger).Handler(), nil
 		},
+		ShortenTranscriptionWaits: voice.ShortenTranscriptionWaits,
 	})
 }

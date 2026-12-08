@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
@@ -117,6 +118,10 @@ type Voice struct {
 	// Handler serves the extension's HTTP side in this process on a configuration as hub.json gives it, reaching
 	// the hub at hubURL with hubToken: the manager's end-to-end tests of meeting transcription run it so.
 	Handler func(config json.RawMessage, hubURL, hubToken string, logger *log.Logger) (http.Handler, error)
+	// ShortenTranscriptionWaits shortens, for the rest of the process, how long the transcription jobs Handler runs
+	// wait in wall-clock time for a live window's last replies (settle) and a replay window's (quiet): those tests'
+	// stand-in answers at once. Called before any job runs.
+	ShortenTranscriptionWaits func(settle, quiet time.Duration)
 }
 
 // VoiceSources are where the voice extension's settings come from (the extension's own Sources).

@@ -314,6 +314,7 @@ func TestDictationCancelWhileStarting(t *testing.T) {
 }
 
 func TestDictationStopTimeout(t *testing.T) {
+	shorten(t, &dictationStopWait, 600*time.Millisecond, 3*time.Second) // a fifth; the bound below keeps the same 2 s of slack
 	s := newTestService(t, newFakeHub().withMachine())
 	f := newFakeTranscriber(t)
 	s.trans = f
@@ -342,7 +343,7 @@ func TestDictationStopTimeout(t *testing.T) {
 	if _, _, err := c.Read(ctx); err == nil {
 		t.Fatal("expected closed connection")
 	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
+	if elapsed := time.Since(start); elapsed > dictationStopWait+2*time.Second {
 		t.Fatalf("stop took %v", elapsed)
 	}
 }

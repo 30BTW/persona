@@ -15,6 +15,8 @@ import (
 const dictationFrameLimit = 64 << 10
 const dictationAudioLimit = 5 * 60 * 16000 * 2
 
+var dictationStopWait = 3 * time.Second // how long a stop waits for the job's last text: a var so tests can compress it
+
 type dictationMessage struct {
 	Type string `json:"type"`
 	Lang string `json:"lang,omitempty"`
@@ -192,7 +194,7 @@ func (s *Service) dictationSocket(w http.ResponseWriter, r *http.Request) {
 		case "cancel":
 			return
 		case "stop":
-			stopCtx, stopCancel := context.WithTimeout(ctx, 3*time.Second)
+			stopCtx, stopCancel := context.WithTimeout(ctx, dictationStopWait)
 			defer stopCancel()
 			if jc.Send(stopCtx, extwire.TranscriptionFrame{Type: extwire.TFEnd}) != nil {
 				return

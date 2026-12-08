@@ -83,6 +83,13 @@ var (
 	trPreviousMost     = 3 // sentences of the previous window a replay window's sessions are told
 )
 
+// ShortenTranscriptionWaits has this process's jobs take a live window's text settle after they got its end instead of
+// trSettleWall, and close a replay window once its sessions were quiet for quiet instead of trReplayQuiet: for another
+// package's end-to-end test against a stand-in that answers at once. Called before any job runs, as it is not locked.
+func ShortenTranscriptionWaits(settle, quiet time.Duration) {
+	trSettleWall, trReplayQuiet = settle, quiet
+}
+
 // The glossary's limits (docs/assistant/meeting-minutes.md "The `transcription` extension point").
 const (
 	trGlossaryMost     = 256

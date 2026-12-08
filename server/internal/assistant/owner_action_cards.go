@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -532,17 +533,10 @@ func (s *Service) reconcileOwnerProposalClaim(ix proto.Interaction, p *pending, 
 			s.releaseOwnerProposalClaim(p, reconcileErr, true)
 			return
 		}
-		timer := time.NewTimer(200 * time.Millisecond)
 		select {
 		case <-runCtx.Done():
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
 			return
-		case <-timer.C:
+		case <-time.After(cmp.Or(s.fleet.proposalRetry, 200*time.Millisecond)):
 		}
 	}
 }

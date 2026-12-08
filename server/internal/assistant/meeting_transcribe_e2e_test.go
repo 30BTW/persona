@@ -29,8 +29,8 @@ import (
 // Hub transcription end to end (docs/assistant/meeting-minutes.md "Phase 5: hub transcription"): the phone's audio
 // socket, the manager, the built-in voice extension's real adapter (its gpt-live contribution) and a scripted stand-in
 // for the GPT-Live-compatible upstream (voicetest), then the final pass, the minutes and the audio's deletion. The
-// adapter's own times are its defaults (its windows of about 15 s), so this runs for some seconds. Names and texts are
-// placeholders; the sentences mix Chinese and English as people say them, and must come out as said.
+// adapter's windows are its defaults (about 15 s), so this runs for some seconds; only its waits for a window's last
+// replies are shorter (e2eWaits). Names and texts are placeholders; the sentences mix Chinese and English as said.
 
 // e2eScript is the meeting: Chinese, English and both in one sentence.
 var e2eScript = []voicetest.Line{
@@ -52,6 +52,7 @@ var e2eTimeline = map[string]any{
 	"roles":    []map[string]any{{"at": 0, "attendance": "listener"}, {"at": 10.2, "attendance": "off"}, {"at": 12.8, "attendance": "listener"}},
 	"speaking": []map[string]any{{"start": 13.0, "end": 16.2, "text": e2eAnswer}},
 }
+var e2eWaits sync.Once // newE2EFixture shortens the adapter's waits for the stand-in's replies once: they come at once
 
 // adapterTranscribers reaches the voice extension's transcription contribution over HTTP, as the extensions layer
 // does over the extension's socket.
@@ -137,6 +138,7 @@ func newE2EFixture(t *testing.T, s voicetest.Script) *e2eFixture {
 	if !ok {
 		t.Skip("the voice module, the built-in transcription these tests run, is not in this build")
 	}
+	e2eWaits.Do(func() { voice.ShortenTranscriptionWaits(300*time.Millisecond, 500*time.Millisecond) }) // from 1.5 s and 3 s
 	live := voicetest.NewLive(t, s)
 	adapterLog := &lockedBuf{}
 	cfg, _ := json.Marshal(map[string]any{"providers": []map[string]any{{"id": "t", "url": live.URL(), "dialect": "live", "key": "k",
@@ -154,6 +156,9 @@ func newE2EFixture(t *testing.T, s voicetest.Script) *e2eFixture {
 		fmt.Fprintf(managerLog, format+"\n", args...)
 	})
 	needsRecordingModule(t)
+	minutes := &minutesCapture{reply: `{"title":"Design review","decisions":[{"text":"Keep the export cap","line":1}]}`}
+	eng := kbEng(t, s2) // the minutes model from the start: set later, it races the module's goroutines reading the engine
+	eng.Model, eng.ModelFor = minutes, func(string) kb.Model { return minutes }
 	applyShortRec(t, s2)
 	recTimings(t, s2, map[string]time.Duration{"jobReadyWait": 20 * time.Second, "audioEndWait": 25 * time.Second, "jobDoneWait": time.Minute}, nil)
 	setSettings(t, s2, func(v *Settings) { v.Main = "c-main" })
@@ -173,8 +178,7 @@ func newE2EFixture(t *testing.T, s voicetest.Script) *e2eFixture {
 		sockets.Close()
 		h.stopRuns()
 	})
-	e := &e2eFixture{hubFixture: h, live: live, adapter: adapterLog, manager: managerLog,
-		minutes: &minutesCapture{reply: `{"title":"Design review","decisions":[{"text":"Keep the export cap","line":1}]}`}}
+	e := &e2eFixture{hubFixture: h, live: live, adapter: adapterLog, manager: managerLog, minutes: minutes}
 	for _, l := range s.Sentences {
 		e.sentence = append(e.sentence, l.Text)
 	}
@@ -347,9 +351,7 @@ func TestHubTranscriptionEndToEnd(t *testing.T) {
 		t.Fatalf("meeting_live events %v", e.f.liveEventsOf(id))
 	}
 
-	eng := e.engine()
-	eng.Model, eng.ModelFor = e.minutes, func(string) kb.Model { return e.minutes }
-	if n := eng.RecordingProvider().WriteMinutes(context.Background(), 5); n < 1 {
+	if n := e.engine().RecordingProvider().WriteMinutes(context.Background(), 5); n < 1 { // with the fixture's minutes model
 		t.Fatal("no minutes")
 	}
 	e.minutes.mu.Lock()
