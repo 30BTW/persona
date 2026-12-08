@@ -190,13 +190,23 @@ func (n *Node) assistantEditQueue(ctx context.Context, id string, keep []int) (a
 	}
 	cancelled := map[int]bool{}
 	taken := false
+	mutated := false
+	var cancelErr, writeErr error
+	defer func() {
+		if mutated || (cancelErr == nil && writeErr == nil) {
+			n.notifySessions()
+		}
+	}()
 	for _, i := range drop {
 		ok, err := p.cancelQueued(ctx, queue[i].id)
 		if err != nil {
-			return answer, err
+			cancelErr = err
+			break
 		}
 		cancelled[i] = ok
-		if !ok && !seen[i] {
+		if ok {
+			mutated = true
+		} else if !seen[i] {
 			taken = true
 		}
 	}
@@ -205,10 +215,17 @@ func (n *Node) assistantEditQueue(ctx context.Context, id string, keep []int) (a
 			continue // it went in already: never twice
 		}
 		if err := n.writeQueuedAgain(p, queue[i]); err != nil {
-			return answer, err
+			writeErr = err
+			break
 		}
+		mutated = true
 	}
-	n.notifySessions()
+	if cancelErr != nil {
+		return answer, cancelErr
+	}
+	if writeErr != nil {
+		return answer, writeErr
+	}
 	if taken {
 		return answer, refusal("queue_taken", "Persona has taken that message in already", nil)
 	}
@@ -235,10 +252,19 @@ func (p *assistantProc) cancelQueued(ctx context.Context, id string) (bool, erro
 // then starts the next one, as any message to an idle conversation does.
 func (n *Node) writeQueuedAgain(p *assistantProc, w assistantInput) error {
 	p.mu.Lock()
+	wasBusy := p.busy
 	p.busy = true
 	p.lastActive = time.Now()
 	p.mu.Unlock()
-	return p.writeInput(w)
+	if err := p.writeInput(w); err != nil {
+		p.mu.Lock()
+		if !wasBusy {
+			p.busy = false
+		}
+		p.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 type cancelSupervisionParams struct {
@@ -274,6 +300,11 @@ func (n *Node) assistantCancelSupervision(ctx context.Context, id string) (int, 
 	}
 	p.mu.Unlock()
 	cancelled := 0
+	defer func() {
+		if cancelled > 0 {
+			n.notifySessions()
+		}
+	}()
 	for _, w := range waiting {
 		ok, err := p.cancelQueued(ctx, w.id)
 		if err != nil {
@@ -282,9 +313,6 @@ func (n *Node) assistantCancelSupervision(ctx context.Context, id string) (int, 
 		if ok {
 			cancelled++
 		}
-	}
-	if cancelled > 0 {
-		n.notifySessions()
 	}
 	return cancelled, nil
 }
