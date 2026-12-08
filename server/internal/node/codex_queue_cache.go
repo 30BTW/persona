@@ -18,20 +18,33 @@ type codexQueueCacheEntry struct {
 	texts []string
 }
 
+type codexQueueRefreshState struct {
+	repoll bool
+	remote *codexRemote
+	done   chan struct{}
+}
+
 // codexQueueCache keeps the latest `thread/queue/list` texts per Codex thread for projection
 // into proto.Session.Queued. Node restarts start empty; the next add/changed/list repopulates.
 type codexQueueCache struct {
-	mu sync.Mutex
-	m  map[string]codexQueueCacheEntry
+	initOnce   sync.Once
+	mu         sync.Mutex
+	m          map[string]codexQueueCacheEntry
+	gens       map[string]uint64
+	refreshing map[string]*codexQueueRefreshState
+}
+
+func (q *codexQueueCache) init() {
+	q.initOnce.Do(func() {
+		q.m = map[string]codexQueueCacheEntry{}
+		q.gens = map[string]uint64{}
+		q.refreshing = map[string]*codexQueueRefreshState{}
+	})
 }
 
 func (n *Node) codexQueueStore() *codexQueueCache {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.codexQueues == nil {
-		n.codexQueues = &codexQueueCache{m: map[string]codexQueueCacheEntry{}}
-	}
-	return n.codexQueues
+	n.codexQueues.init()
+	return &n.codexQueues
 }
 
 // rememberCodexQueueTexts replaces the projected queue texts for a thread. A nil/empty slice
@@ -44,6 +57,7 @@ func (n *Node) rememberCodexQueueTexts(threadID string, texts []string) {
 	q := n.codexQueueStore()
 	q.mu.Lock()
 	q.m[threadID] = codexQueueCacheEntry{at: time.Now(), texts: cp}
+	q.gens[threadID]++
 	q.mu.Unlock()
 }
 
@@ -53,12 +67,17 @@ func (n *Node) appendCodexQueueText(threadID, text string) {
 	if threadID == "" || text == "" {
 		return
 	}
+	now := time.Now()
 	q := n.codexQueueStore()
 	q.mu.Lock()
 	e := q.m[threadID]
-	e.at = time.Now()
-	e.texts = append(e.texts, text)
+	if e.at.IsZero() || now.Sub(e.at) > codexQueueCacheTTL {
+		e.texts = nil
+	}
+	e.at = now
+	e.texts = append(append([]string(nil), e.texts...), text)
 	q.m[threadID] = e
+	q.gens[threadID]++
 	q.mu.Unlock()
 }
 
@@ -115,26 +134,76 @@ func (n *Node) sendCodexQueuedAppServer(ctx context.Context, id, text string, im
 }
 
 // refreshCodexQueueFromWire lists every queue page for one live remote and replaces the
-// cached projection. Called from the queue/changed notification and after a queue/add; it
-// never blocks session listing.
+// cached projection. Called from the queue/changed notification and after queue mutations; it
+// coalesces per-thread refreshes and fences stale responses against newer writes/triggers
+// without blocking session listing.
 func (n *Node) refreshCodexQueueFromWire(c *codexRemote, threadID string) {
 	if c == nil || c.wire == nil || threadID == "" {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		_, entries, err := codexQueueListAll(ctx, c, threadID)
-		if err != nil {
+	q := n.codexQueueStore()
+	q.mu.Lock()
+	if st, active := q.refreshing[threadID]; active {
+		st.repoll = true
+		st.remote = c
+		q.mu.Unlock()
+		return
+	}
+	st := &codexQueueRefreshState{remote: c, done: make(chan struct{})}
+	q.refreshing[threadID] = st
+	startGen := q.gens[threadID]
+	q.mu.Unlock()
+
+	go n.runCodexQueueRefresh(q, threadID, st, c, startGen)
+}
+
+func listCodexQueueTexts(c *codexRemote, threadID string) ([]string, error) {
+	if c == nil || c.wire == nil {
+		return nil, context.Canceled
+	}
+	baseCtx := c.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 8*time.Second)
+	defer cancel()
+	_, entries, err := codexQueueListAll(ctx, c, threadID)
+	if err != nil {
+		return nil, err
+	}
+	texts := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if tx := e.text(); tx != "" {
+			texts = append(texts, tx)
+		}
+	}
+	return texts, nil
+}
+
+func (n *Node) runCodexQueueRefresh(q *codexQueueCache, threadID string, st *codexQueueRefreshState, curRemote *codexRemote, startGen uint64) {
+	defer close(st.done)
+	for {
+		texts, err := listCodexQueueTexts(curRemote, threadID)
+
+		q.mu.Lock()
+		stale := q.gens[threadID] != startGen || st.repoll
+		if err == nil && !stale {
+			q.m[threadID] = codexQueueCacheEntry{at: time.Now(), texts: texts}
+			q.gens[threadID]++
+			delete(q.refreshing, threadID)
+			q.mu.Unlock()
+			n.notifySessionsSoon()
 			return
 		}
-		texts := make([]string, 0, len(entries))
-		for _, e := range entries {
-			if tx := e.text(); tx != "" {
-				texts = append(texts, tx)
-			}
+		if st.repoll {
+			st.repoll = false
+			curRemote = st.remote
+			startGen = q.gens[threadID]
+			q.mu.Unlock()
+			continue
 		}
-		n.rememberCodexQueueTexts(threadID, texts)
-		n.notifySessionsSoon()
-	}()
+		delete(q.refreshing, threadID)
+		q.mu.Unlock()
+		return
+	}
 }
