@@ -1,6 +1,6 @@
 // Tool approval is not part of the chat's first screen: load the complete card with the first permission interaction,
 // as CommandScreenCard does. Its optional question editor is a further chunk loaded only when that action opens.
-import { Suspense, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { formatList, t } from "../../i18n";
 import { useApprovalReview } from "./ApprovalReview";
 import { offersHandBack } from "../../lib/card-actions";
@@ -11,7 +11,7 @@ import { lazyPage } from "../../lib/lazy-page";
 import { ownerApprovalAttempt, replyOwnerApproval } from "../../lib/owner-approval";
 import { cardToolName } from "../../lib/turns";
 import type { Interaction } from "../../lib/types";
-import { Button, cx, Kbd, toast } from "../../ui/atoms";
+import { Button, cx, Kbd, SECRET_INPUT, toast } from "../../ui/atoms";
 import { Disclosure } from "../../ui/Disclosure";
 import { ErrorDetailsText } from "../../ui/ErrorNotice";
 import { isCommandInput, permissionDetail, permissionReason, summaryExtra } from "../../lib/tool-detail";
@@ -42,6 +42,13 @@ type SourceLink = { sourceLabel?: string; sourceHref?: string; onOpenSource?: ()
 function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix: Interaction } & SourceLink) {
   const [busy, setBusy] = useState<"allow" | "always" | "deny" | "deny-inline" | "dismiss" | null>(null);
   const [replyBusy, setReplyBusy] = useState(false);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const fieldInputs = useRef(new Map<string, HTMLInputElement>());
+  useLayoutEffect(() => {
+    const inputs = fieldInputs.current;
+    setValues({});
+    return () => { for (const input of inputs.values()) input.value = ""; };
+  }, [ix.id, ix.created_at]);
   const question = useDecisionEditor(ix.created_at ?? "");
   const questionOpen = Boolean(ix.can_clarify && question.value.open);
   const closeQuestion = () => question.change();
@@ -57,6 +64,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     if (sending.current) return;
     sending.current = true;
     setBusy(kind);
+    setValues({});
     try {
       await resolve(ix, body);
     } finally {
@@ -78,7 +86,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     manager: ix.manager,
     disabled: anyBusy || confirming,
   });
-  const canAllow = editable.canAllow && sender.canAllow && !tone.converting;
+  const canAllow = editable.canAllow && sender.canAllow && !tone.converting && !(ix.fields ?? []).some((field) => !field.optional && !(values[field.key] ?? "").trim());
   const { cancel: cancelReview } = review;
   useEffect(() => {
     if (confirming && !canAllow) cancelReview();
@@ -88,7 +96,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     const body = editable.allow();
     const senderBody = sender.payload();
     if (!body || !senderBody) return null;
-    return { ...body, ...senderBody };
+    return { ...body, ...senderBody, ...(ix.fields?.length ? { values: Object.fromEntries(ix.fields.map((field) => [field.key, values[field.key] ?? ""])) } : {}) };
   };
   const replyPhrase = ix.owner_proposal ? ix.owner_approval_phrases?.[0] : undefined;
   const canReply = Boolean(replyPhrase) && canAllow && (!sender.hasOptions || sender.selectedKey === ix.default_sender);
@@ -121,7 +129,8 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
   const allowAlways = () => {
     if (anyBusy || sending.current || !canAllow || editable.changed || sender.hasOptions) return;
     if (review.request("allow")) return;
-    void go({ allow: true, always: true }, "always");
+    const body = allowResolution();
+    if (body) void go({ ...body, always: true }, "always");
   };
   const confirm = () => {
     if (!confirming || anyBusy || sending.current || !canAllow) return;
@@ -215,6 +224,26 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     >
       <PermissionBody ix={ix} complex={action.complex} sourceLabel={sourceLabel} sourceHref={sourceHref} onOpenSource={onOpenSource} />
       {sender.renderPicker(tone)}
+      {ix.fields?.map((field) => (
+        <label key={field.key} className="mt-2 flex flex-col gap-1 text-meta font-medium text-ink">
+          {field.label}
+          <input
+            ref={(input) => { if (input) fieldInputs.current.set(field.key, input); else fieldInputs.current.delete(field.key); }}
+            type={field.secret ? "password" : "text"}
+            value={values[field.key] ?? ""}
+            onChange={(event) => setValues((current) => ({ ...current, [field.key]: event.target.value }))}
+            onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); event.currentTarget.blur(); } }}
+            placeholder={field.placeholder}
+            disabled={anyBusy}
+            required={!field.optional}
+            autoComplete={field.secret ? "one-time-code" : "off"}
+            autoCapitalize={field.secret ? "off" : undefined}
+            autoCorrect={field.secret ? "off" : undefined}
+            {...(field.secret ? SECRET_INPUT : {})}
+            className="h-8 w-full min-w-0 rounded-control bg-surface px-2.5 text-meta text-ink shadow-btn outline-none placeholder:text-ink-3"
+          />
+        </label>
+      ))}
       {editable.editor}
       {questionOpen && <Suspense fallback={null}><ApprovalQuestion ix={ix} busy={anyBusy} onClose={closeQuestion} editor={question} /></Suspense>}
       {!review.impact && !sender.hasOptions && alwaysScope(ix) && <p className="mt-2 text-label leading-relaxed text-ink-3">{alwaysScope(ix)}</p>}

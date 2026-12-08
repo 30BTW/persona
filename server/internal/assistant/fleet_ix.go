@@ -1446,6 +1446,8 @@ func validateInteractionDecision(ix proto.Interaction, r proto.Resolution) error
 	return nil
 }
 
+var errMissingInteractionField = errors.New("a required interaction field is missing")
+
 var errInvalidEditedAnswer = errors.New("edited_text requires an editable permission card and a plain allow")
 var errInvalidSenderSelection = errors.New("selected_sender is invalid or unavailable for this card")
 
@@ -1686,7 +1688,7 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 		for _, f := range p.ix.Fields {
 			if !f.Optional && strings.TrimSpace(r.Values[f.Key]) == "" {
 				s.fleet.mu.Unlock()
-				return i18n.Err("hub-hub.fill_in", i18n.Args{"field": f.Label})
+				return fmt.Errorf("%w: %w", errMissingInteractionField, i18n.Err("hub-hub.fill_in", i18n.Args{"field": f.Label}))
 			}
 		}
 	}
