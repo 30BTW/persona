@@ -53,12 +53,6 @@ type autopullDirection struct {
 	boundMachine string
 }
 
-type autopullPendingSnapshot struct {
-	sessions map[string]bool
-	todos    map[string]bool
-	cards    []proto.Interaction
-}
-
 func autopullIdleDirectionsOf(v Settings) bool {
 	return v.AutopullIdleDirections != nil && *v.AutopullIdleDirections
 }
@@ -855,66 +849,43 @@ func (s *Service) autopullDirectionActive(ctx context.Context, dirID string, ses
 	return live + claims
 }
 
-func (s *Service) autopullPendingCards() autopullPendingSnapshot {
-	snap := autopullPendingSnapshot{sessions: map[string]bool{}, todos: map[string]bool{}}
-	addCard := func(ix proto.Interaction) {
-		snap.cards = append(snap.cards, ix)
-		if ix.SessionID != "" {
-			snap.sessions[ix.SessionID] = true
-		}
-	}
+func (s *Service) autopullPendingCards() autopull.PendingSnapshot {
+	snap := autopull.NewPendingSnapshot()
 	for _, ix := range s.pendingQuestions() {
-		addCard(ix)
+		snap.AddInteraction(ix)
 	}
 	s.fleet.mu.Lock()
 	for _, p := range s.fleet.interactions {
 		if p != nil && (!p.claimed || p.prepared != nil) {
-			addCard(p.ix)
+			snap.AddInteraction(p.ix)
 		}
 	}
 	s.fleet.mu.Unlock()
 	for _, ix := range s.workCards() {
-		addCard(ix)
+		snap.AddInteraction(ix)
 	}
 	s.ownerWaits.mu.Lock()
 	for _, w := range s.ownerWaits.cards {
-		if w.SessionID != "" {
-			snap.sessions[w.SessionID] = true
-		}
-		if w.Supervisor != "" {
-			snap.sessions[w.Supervisor] = true
-		}
-		if w.TodoID != "" {
-			snap.todos[w.TodoID] = true
-		}
+		snap.AddOwnerWait(w.SessionID, w.Supervisor, w.TodoID)
 	}
 	s.ownerWaits.mu.Unlock()
 	return snap
 }
 
-func (p autopullPendingSnapshot) hasTodoCard(t Todo) bool {
-	if p.todos[t.ID] {
+func autopullPendingHasTodoCard(p autopull.PendingSnapshot, t Todo) bool {
+	if p.HasTodoCard(t.ID, t.PlanID) {
 		return true
 	}
 	for _, a := range t.Agents {
-		if a.active() && p.sessions[a.SessionID] {
-			return true
-		}
-	}
-	for _, ix := range p.cards {
-		if len(ix.ToolInput) == 0 {
-			continue
-		}
-		raw := string(ix.ToolInput)
-		if (t.ID != "" && strings.Contains(raw, t.ID)) || (t.PlanID != "" && strings.Contains(raw, t.PlanID)) {
+		if a.active() && p.HasSession(a.SessionID) {
 			return true
 		}
 	}
 	return false
 }
 
-func (s *Service) autopullLeaderStatus(ctx context.Context, machine, dirID string, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool, pending autopullPendingSnapshot, present map[string]time.Time) assistantwire.SelfCheckAutopullOutcome {
-	if pending.sessions[dirID] {
+func (s *Service) autopullLeaderStatus(ctx context.Context, machine, dirID string, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool, pending autopull.PendingSnapshot, present map[string]time.Time) assistantwire.SelfCheckAutopullOutcome {
+	if pending.HasSession(dirID) {
 		return assistantwire.SelfCheckAutopullPendingDecision
 	}
 	if _, ownerHere := present[dirID]; ownerHere {
@@ -968,7 +939,7 @@ func (s *Service) autopullLeaderPolicyBlocked(ctx context.Context, machine, dirI
 	return noted[dirID] != "" && driftTrackPolicyBlocked(s.trackPolicy(ctx, noted[dirID]))
 }
 
-func (s *Service) classifyAutopullDirectionTodos(ctx context.Context, cfg Settings, admCfg AdmissionSettings, dir autopullDirection, dirActive int, dirPick models.ModelPick, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool, headroomByMachine map[string]bool, pending autopullPendingSnapshot, now time.Time) autopullDirectionTodos {
+func (s *Service) classifyAutopullDirectionTodos(ctx context.Context, cfg Settings, admCfg AdmissionSettings, dir autopullDirection, dirActive int, dirPick models.ModelPick, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool, headroomByMachine map[string]bool, pending autopull.PendingSnapshot, now time.Time) autopullDirectionTodos {
 	var out autopullDirectionTodos
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return out
@@ -1006,13 +977,13 @@ func (s *Service) classifyAutopullDirectionTodos(ctx context.Context, cfg Settin
 		return out
 	}
 	for _, todo := range nonReadyIDs {
-		if pending.hasTodoCard(todo) {
+		if autopullPendingHasTodoCard(pending, todo) {
 			out.hasPendingDecision = true
 			break
 		}
 	}
 	for _, todo := range candidates {
-		if pending.hasTodoCard(todo) {
+		if autopullPendingHasTodoCard(pending, todo) {
 			out.hasPendingDecision = true
 		}
 		if s.autopullTodoEligible(ctx, cfg, admCfg, dir, dirActive, dirPick, todo, sessionsByMachine, sessionReadOK, headroomByMachine, pending, now) {
@@ -1105,7 +1076,7 @@ func (s *Service) autopullTodoPolicyOrSpacesBlocked(ctx context.Context, machine
 	return false
 }
 
-func (s *Service) autopullAncestorsBlocked(ctx context.Context, machine string, todo Todo, pending autopullPendingSnapshot, now time.Time) bool {
+func (s *Service) autopullAncestorsBlocked(ctx context.Context, machine string, todo Todo, pending autopull.PendingSnapshot, now time.Time) bool {
 	parentID := strings.TrimSpace(todo.PartOf)
 	if parentID == "" {
 		return false
@@ -1128,7 +1099,7 @@ func (s *Service) autopullAncestorsBlocked(ctx context.Context, machine string, 
 			(anc.WaitState != nil && (anc.WaitState.WaitingOn != "" || strings.TrimSpace(anc.WaitState.Reason) != "" || (!anc.WaitState.Until.IsZero() && anc.WaitState.Until.After(now)))) ||
 			(anc.Supervision != nil && (anc.Supervision.parking() != nil || anc.Supervision.Waits != nil || strings.TrimSpace(anc.Supervision.State) != "")) ||
 			(anc.Delivery != nil && anc.Delivery.held()) ||
-			pending.hasTodoCard(anc) || autopullTodoCategoryOrTextBlocked(anc) || s.autopullTodoPolicyOrSpacesBlocked(ctx, machine, anc) {
+			autopullPendingHasTodoCard(pending, anc) || autopullTodoCategoryOrTextBlocked(anc) || s.autopullTodoPolicyOrSpacesBlocked(ctx, machine, anc) {
 			return true
 		}
 		parentID = strings.TrimSpace(anc.PartOf)
@@ -1136,8 +1107,8 @@ func (s *Service) autopullAncestorsBlocked(ctx context.Context, machine string, 
 	return false
 }
 
-func (s *Service) autopullTodoEligible(ctx context.Context, cfg Settings, admCfg AdmissionSettings, dir autopullDirection, dirActive int, dirPick models.ModelPick, todo Todo, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool, headroomByMachine map[string]bool, pending autopullPendingSnapshot, now time.Time) bool {
-	if pending.hasTodoCard(todo) || s.autopullAncestorsBlocked(ctx, dir.machine, todo, pending, now) || s.autopullTodoPolicyOrSpacesBlocked(ctx, dir.machine, todo) {
+func (s *Service) autopullTodoEligible(ctx context.Context, cfg Settings, admCfg AdmissionSettings, dir autopullDirection, dirActive int, dirPick models.ModelPick, todo Todo, sessionsByMachine map[string]map[string]proto.Session, sessionReadOK map[string]bool, headroomByMachine map[string]bool, pending autopull.PendingSnapshot, now time.Time) bool {
+	if autopullPendingHasTodoCard(pending, todo) || s.autopullAncestorsBlocked(ctx, dir.machine, todo, pending, now) || s.autopullTodoPolicyOrSpacesBlocked(ctx, dir.machine, todo) {
 		return false
 	}
 	if proj := strings.TrimSpace(todo.Project); proj != "" {

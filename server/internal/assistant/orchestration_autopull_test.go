@@ -162,6 +162,26 @@ func putTestTodo(s *Service, todo *Todo) {
 	s.todos.mu.Unlock()
 }
 
+func putOwnerWait(s *Service, key string, w ownerActionWait) {
+	s.ownerWaits.mu.Lock()
+	s.ownerWaits.initLocked()
+	s.ownerWaits.cards[key] = w
+	s.ownerWaits.mu.Unlock()
+}
+
+func assertZeroPushesAndAppCalls(t *testing.T, f *fakeHub, label string) {
+	t.Helper()
+	if len(f.pushed()) != 0 {
+		t.Fatalf("%s: expected 0 pushes, got %+v", label, f.pushed())
+	}
+	f.mu.Lock()
+	apps := len(f.appCalls)
+	f.mu.Unlock()
+	if apps != 0 {
+		t.Fatalf("%s: expected 0 external/app calls, got %d", label, apps)
+	}
+}
+
 func TestAutopullSettingsHTTPAndMCPConfirmation(t *testing.T) {
 	ctx := context.Background()
 	toggles := []struct {
@@ -405,7 +425,7 @@ func TestAutopullIdleDirectionWakeCooldownAndRoundRobin(t *testing.T) {
 		}
 		sent := f.lastSend(t)
 		if sent["session_id"] != "lead1" || sent[holdPushesParam] != true {
-			t.Fatalf("sent=%v, want session_id=lead1 hold_pushes=true", sent)
+			t.Fatalf("unexpected send target/hold: %+v", sent)
 		}
 		if src, _ := sent["message_source"].(map[string]any); src["kind"] != proto.SourceSupervision {
 			t.Fatalf("message_source = %v, want supervision", src)
@@ -414,15 +434,10 @@ func TestAutopullIdleDirectionWakeCooldownAndRoundRobin(t *testing.T) {
 		if !strings.Contains(text, "[t_ready_high]") || !strings.Contains(text, "1/2") || strings.Index(text, "[t_ready_high]") > strings.Index(text, "[t_ready_low]") {
 			t.Fatalf("unexpected wake text:\n%s", text)
 		}
-		if !slices.Contains(s.heldConversations(), "lead1") || len(f.pushed()) != 0 {
-			t.Fatalf("held=%v pushed=%+v", s.heldConversations(), f.pushed())
+		if !slices.Contains(s.heldConversations(), "lead1") {
+			t.Fatalf("lead1 not in heldConversations: %v", s.heldConversations())
 		}
-		f.mu.Lock()
-		appCalls := len(f.appCalls)
-		f.mu.Unlock()
-		if appCalls != 0 {
-			t.Fatalf("expected zero external channel/app calls, got %d", appCalls)
-		}
+		assertZeroPushesAndAppCalls(t, f, "active_below_cap")
 
 		// Within 30m cooldown: no duplicate wake.
 		*now = base.Add(15 * time.Minute)
@@ -557,6 +572,65 @@ func TestAutopullDirectionCapAndLeaderBusyOrPendingCard(t *testing.T) {
 					t.Fatalf("%s: woken=%d sends=%d", tc.name, got, f.sent())
 				}
 			})
+		}
+	})
+}
+
+// An owner-only card that expired unanswered holds back the to-do it belongs to, not every other to-do its supervisor
+// leads; a card the leader itself asked still pauses the leader's direction.
+func TestAutopullExpiredOwnerCardHoldsOnlyItsTodo(t *testing.T) {
+	ctx, base := context.Background(), time.Date(2026, 12, 4, 15, 30, 0, 0, time.UTC)
+	lastOutcome := func(s *Service) assistantwire.SelfCheckAutopullOutcome {
+		for _, d := range s.collectSelfCheckAutopullStatus(ctx, base).Directions {
+			if string(d.DirectionID) == "lead1" {
+				return d.LastOutcome
+			}
+		}
+		return ""
+	}
+	t.Run("worker_card_on_a_todo_leaves_the_direction_pullable", func(t *testing.T) {
+		s, f, st, _ := newAutopullFixture(t, base, "lead1")
+		capVal := 2
+		if err := st.PutSetting(ctx, admissionSettingsKey, AdmissionSettings{DirectionCap: &capVal}); err != nil {
+			t.Fatal(err)
+		}
+		f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: "worker1", MachineID: "server", Status: proto.StatusIdle, Launcher: "claude"})
+		putTestTodo(s, &Todo{ID: "t_card", Title: "Rotate the staging certificate", DirectionID: "lead1", Supervision: &Supervision{Supervisor: "lead1"}, Agents: []TodoAgent{{MachineID: "server", SessionID: "worker1"}}, CreatedAt: base.Add(-time.Hour)})
+		putTestTodo(s, &Todo{ID: "t_other", Title: "Add parser tests", DirectionID: "lead1", CreatedAt: base})
+		putOwnerWait(s, "todo:t_card:card:Bash", ownerActionWait{MatterKey: "todo:t_card:card:Bash", TodoID: "t_card", Supervisor: "lead1", MachineID: "server", SessionID: "worker1", ToolName: "Bash", ExpiredAt: base.Add(-20 * time.Minute)})
+		pending := s.autopullPendingCards()
+		if pending.HasSession("lead1") || !pending.HasSession("worker1") || !pending.HasTodo("t_card") {
+			t.Fatalf("pending snapshot held lead1=%v worker1=%v t_card=%v, want only worker1 and t_card", pending.HasSession("lead1"), pending.HasSession("worker1"), pending.HasTodo("t_card"))
+		}
+		if got := s.autopullIdleDirectionsTick(ctx); got != 1 || f.sent() != 1 {
+			t.Fatalf("woken=%d sends=%d, want the direction woken for its other ready to-do", got, f.sent())
+		}
+		sent := f.lastSend(t)
+		text, _ := sent["text"].(string)
+		if sent["session_id"] != "lead1" || !strings.Contains(text, "[t_other]") || strings.Contains(text, "t_card") {
+			t.Fatalf("wake to %v must list only the other to-do:\n%s", sent["session_id"], text)
+		}
+	})
+	t.Run("card_on_a_ready_todo_keeps_that_todo_out", func(t *testing.T) {
+		s, f, _, _ := newAutopullFixture(t, base, "lead1")
+		putTestTodo(s, &Todo{ID: "t_card", Title: "Rotate the staging certificate", DirectionID: "lead1", Supervision: &Supervision{Supervisor: "lead1"}, CreatedAt: base})
+		putOwnerWait(s, "todo:t_card:card:Bash", ownerActionWait{MatterKey: "todo:t_card:card:Bash", TodoID: "t_card", Supervisor: "lead1", MachineID: "server", SessionID: "worker1", ToolName: "Bash"})
+		if got := s.autopullIdleDirectionsTick(ctx); got != 0 || f.sent() != 0 {
+			t.Fatalf("woken=%d sends=%d, want the held to-do never pulled", got, f.sent())
+		}
+		if got := lastOutcome(s); got == assistantwire.SelfCheckAutopullPendingDecision {
+			t.Fatalf("last outcome = %q, a to-do's card must not mark the whole direction as waiting for a decision", got)
+		}
+	})
+	t.Run("leaders_own_card_still_pauses_the_direction", func(t *testing.T) {
+		s, f, _, _ := newAutopullFixture(t, base, "lead1")
+		putTestTodo(s, &Todo{ID: "t_other", Title: "Add parser tests", DirectionID: "lead1", CreatedAt: base})
+		putOwnerWait(s, "conv:lead1:card:Bash", ownerActionWait{MatterKey: "conv:lead1:card:Bash", Supervisor: "lead1", MachineID: "server", SessionID: "lead1", ToolName: "Bash"})
+		if got := s.autopullIdleDirectionsTick(ctx); got != 0 || f.sent() != 0 {
+			t.Fatalf("woken=%d sends=%d, want the leader's own wait to pause its direction", got, f.sent())
+		}
+		if got := lastOutcome(s); got != assistantwire.SelfCheckAutopullPendingDecision {
+			t.Fatalf("last outcome = %q, want %q", got, assistantwire.SelfCheckAutopullPendingDecision)
 		}
 	})
 }
@@ -744,10 +818,7 @@ func TestAutopullTodoFilterNegativeCases(t *testing.T) {
 			{ID: "t_owner_wait_card", Title: "Expired owner card", DirectionID: "lead1", CreatedAt: base},
 		}, func(s *Service, st *autopullTestStore) {
 			st.plans = append(st.plans, db.TaskPlanRow{ID: "p_open", Conversation: "other", State: planOpen, CreatedAt: base, UpdatedAt: base})
-			s.ownerWaits.mu.Lock()
-			s.ownerWaits.initLocked()
-			s.ownerWaits.cards["m1"] = ownerActionWait{MatterKey: "m1", TodoID: "t_owner_wait_card", Supervisor: "other"}
-			s.ownerWaits.mu.Unlock()
+			putOwnerWait(s, "m1", ownerActionWait{MatterKey: "m1", TodoID: "t_owner_wait_card", Supervisor: "other"})
 		}},
 		{"external_collab_responsible_audience_thread_source_inbox", []*Todo{
 			{ID: "t_resp", Title: "Owned by partner", DirectionID: "lead1", Responsible: &TodoResponsible{Kind: db.ResponsiblePerson, Name: "Alex"}, CreatedAt: base},
@@ -828,15 +899,7 @@ func TestAutopullQuietHoursSilentAndZeroP0Bypass(t *testing.T) {
 	if !strings.Contains(text, "Quiet hours (22:00-08:00) are active") {
 		t.Fatalf("missing quiet-hours directive in wake text:\n%s", text)
 	}
-	if len(f.pushed()) != 0 {
-		t.Fatalf("quiet hours autopull must emit zero pushes, got %+v", f.pushed())
-	}
-	f.mu.Lock()
-	appCalls := len(f.appCalls)
-	f.mu.Unlock()
-	if appCalls != 0 {
-		t.Fatalf("quiet hours autopull must emit zero external channel calls, got %d", appCalls)
-	}
+	assertZeroPushesAndAppCalls(t, f, "quiet_hours")
 	if !slices.Contains(s.heldConversations(), "lead1") {
 		t.Fatalf("lead1 push hold not registered during quiet hours: %v", s.heldConversations())
 	}
@@ -1018,15 +1081,7 @@ func TestAutopullQuietHoursHardPushSuppressionEndToEnd(t *testing.T) {
 			SessionID: "lead1", MachineID: "server", Assistant: true, Agent: "claude",
 			Status: proto.StatusDone, Launcher: "claude", LastText: "Checked queue and started nothing.",
 		}, night.Add(time.Minute))
-		if len(f.pushed()) != 0 {
-			t.Fatalf("expected 0 pushes on normal quiet-hours finish, got %+v", f.pushed())
-		}
-		f.mu.Lock()
-		apps := len(f.appCalls)
-		f.mu.Unlock()
-		if apps != 0 {
-			t.Fatalf("expected 0 chat channel calls, got %d", apps)
-		}
+		assertZeroPushesAndAppCalls(t, f, "normal_quiet_finish")
 		if s.autopullQuietTurnActive("server", "lead1") {
 			t.Fatal("quiet turn mark must be consumed after turn finishes")
 		}
@@ -1050,15 +1105,7 @@ func TestAutopullQuietHoursHardPushSuppressionEndToEnd(t *testing.T) {
 			SessionID: "lead1", MachineID: "server", Assistant: true, Agent: "claude",
 			Status: proto.StatusDone, Launcher: "claude", LastText: "Completed silent triage.",
 		}, night.Add(time.Minute))
-		if len(f.pushed()) != 0 {
-			t.Fatalf("unconfirmed relay quiet-hours finish must emit 0 pushes, got %+v", f.pushed())
-		}
-		f.mu.Lock()
-		apps := len(f.appCalls)
-		f.mu.Unlock()
-		if apps != 0 {
-			t.Fatalf("expected 0 chat channel calls, got %d", apps)
-		}
+		assertZeroPushesAndAppCalls(t, f, "unconfirmed_relay_quiet_finish")
 	})
 
 	t.Run("failed_cutoff_turn_suppressed_despite_non_normal_finish", func(t *testing.T) {
@@ -1073,15 +1120,7 @@ func TestAutopullQuietHoursHardPushSuppressionEndToEnd(t *testing.T) {
 			Status: proto.StatusDone, Launcher: "claude",
 			TurnError: "provider timeout", FailureReason: "error", LastText: "",
 		}, night.Add(time.Minute))
-		if len(f.pushed()) != 0 {
-			t.Fatalf("failed quiet-hours autopull turn must emit 0 pushes, got %+v", f.pushed())
-		}
-		f.mu.Lock()
-		apps := len(f.appCalls)
-		f.mu.Unlock()
-		if apps != 0 {
-			t.Fatalf("expected 0 chat channel calls, got %d", apps)
-		}
+		assertZeroPushesAndAppCalls(t, f, "failed_cutoff_turn")
 	})
 
 	t.Run("non_reports_turn_errors_runtime_skipped", func(t *testing.T) {
@@ -1123,15 +1162,7 @@ func TestAutopullQuietHoursHardPushSuppressionEndToEnd(t *testing.T) {
 				t.Fatalf("expected quiet-hours suppression message, got %q", res.Content[0].Text)
 			}
 		}
-		if len(f.pushed()) != 0 {
-			t.Fatalf("notify_user during quiet-hours autopull must emit 0 pushes, got %+v", f.pushed())
-		}
-		f.mu.Lock()
-		apps := len(f.appCalls)
-		f.mu.Unlock()
-		if apps != 0 {
-			t.Fatalf("notify_user during quiet-hours autopull must emit 0 chat copies, got %d", apps)
-		}
+		assertZeroPushesAndAppCalls(t, f, "notify_user_quiet")
 		// Supervision hold must remain unpromoted (Visible == false).
 		s.supervise.mu.Lock()
 		hold := s.supervise.holds["lead1"]
