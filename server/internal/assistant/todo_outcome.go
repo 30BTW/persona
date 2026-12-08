@@ -141,9 +141,6 @@ func (s *Service) recordTaskOutcome(t Todo, doneAt time.Time) {
 	if len(located) > 0 {
 		by = located[0]
 	}
-	if s.outcomeKBVerdict(rctx, t, located) == todoHidden {
-		return
-	}
 	mctx, mcancel := context.WithTimeout(context.Background(), outcomeModelTimeout)
 	defer mcancel()
 	out, err := s.pullOutcome(mctx, t, agents, closing)
