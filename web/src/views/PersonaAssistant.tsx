@@ -19,7 +19,8 @@ import { sendLinkText } from "../lib/drafts";
 import { LINK_TEXT_MAX, LINK_TEXT_PAGE, linkTextParam, readLinkText, withoutLinkText } from "../lib/link-text";
 import { hubHas, refreshAssistant, useStore } from "../lib/store";
 import { effectiveLauncher, NEW_CONVERSATION, pickedExecutionRoute, pickedEffort, pickedLauncher, pickedModel, pickedServiceTier, pickedStartMachine, pickEffort, pickLauncher, pickServiceTier, pickStartMachine, usePickedLauncher, usePickedStartMachine } from "../lib/assistant-chat";
-import { ASSISTANT_START_SERVICE_TIER_FEATURE } from "../lib/assistant-models";
+import { ASSISTANT_START_SERVICE_TIER_FEATURE, canonicalLauncher, findAssistantLauncher } from "../lib/assistant-models";
+import { assistantLaunchers } from "../lib/session-models";
 import { adoptedConversation, noteSent, outboxMessage } from "../lib/outbox";
 import { CLEAR_MAIN_FEATURE, isClearCommand, mainCommands, useMainCleared } from "../lib/main-clear";
 import { cx, EASE, IconButton, Loading, toast } from "../ui/atoms";
@@ -350,9 +351,16 @@ function Starter({ main, cleared, onToggleSidebar }: { main?: boolean; cleared?:
 
   const startOnce = async (out: Outgoing): Promise<boolean> => {
     // what the model pill picked for this new chat (#5033): launcher, model, effort and native speed stay independent
-    const launcher = pickedLauncher(NEW_CONVERSATION);
+    const selected = pickedLauncher(NEW_CONVERSATION);
     const route = pickedExecutionRoute(NEW_CONVERSATION);
     const targetMachine = !main ? pickedStartMachine() : undefined;
+    const { info } = assistantLaunchers(targetMachine || assistant?.machine_id || "");
+    const offered = findAssistantLauncher(info, selected);
+    if (selected && info && !offered && canonicalLauncher(selected) !== "claude") {
+      setFailure({ code: "", error: t("chat-modelpill.draft_launcher_unavailable", { launcher: selected }) });
+      return false;
+    }
+    const launcher = offered?.name ?? (selected && canonicalLauncher(selected));
     const machine_id = targetMachine && targetMachine !== assistant?.machine_id ? targetMachine : undefined;
     // written for the manager shown now: its retries go there even if the switcher moves meanwhile
     const chosen = chosenManager() ?? undefined;

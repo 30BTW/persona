@@ -10,6 +10,7 @@ import { sendDraft } from "../lib/drafts";
 import { dropPick, NEW_CONVERSATION, pickExecutionRoute, pickedExecutionRoute, pickEffort, pickLauncher, pickModel, pickedServiceTier, pickServiceTier, pickedStartMachine, pickStartMachine } from "../lib/assistant-chat";
 import { ASSISTANT_START_SERVICE_TIER_FEATURE } from "../lib/assistant-models";
 import { chooseManager } from "../lib/manager-choice";
+import { readAssistantLaunchers } from "../lib/session-models";
 import type { Session } from "../lib/types";
 import { panelStoreKey } from "../ui/model-panel/store";
 import { PersonaAssistant, SLOW_START_MS } from "./PersonaAssistant";
@@ -204,6 +205,53 @@ describe("新对话页：第一条消息发出、会话还没开起来 (#1697)",
     await flush();
     await send();
     expect(sentBody()).toMatchObject({ launcher: "codex", model: "gpt-fast", effort: "low", service_tier: "priority" });
+  });
+
+  it.each([true, false])("keeps a selected non-default model when launcher availability is %s", async (available) => {
+    const model = "gateway/vendor/alternate[1m]";
+    const machine = `test-model-${available}`;
+    Object.assign(getState(), {
+      assistant: { machine_id: machine, main: "c1", conversations: [] },
+    });
+    localStorage.setItem(panelStoreKey("assistant", "recent"), JSON.stringify([{ provider: "relay", model }]));
+    let offered = true;
+    const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/launchers?purpose=assistant")) return json({
+        launchers: [
+          { name: "claude", source: "builtin" },
+          ...(offered ? [{ name: "relay", source: "builtin" }] : []),
+        ],
+        default: { provider: "claude", model: "claude/claude-opus-5-5" },
+      });
+      if (url.includes("/claude/models")) return json({ agent: "claude", models: [] });
+      if (url.includes("/relay/models")) return json({ agent: "claude", models: [{ id: model, name: "Alternate Model" }] });
+      return json({ ok: true });
+    }));
+    await act(async () => root.render(<PersonaAssistant fresh onToggleSidebar={() => {}} />));
+    await flush();
+    const pill = host.querySelector<HTMLButtonElement>("[data-new-conversation] button[data-model-pill]")!;
+    expect(pill.textContent).toContain("claude/claude-opus-5-5");
+    await act(async () => pill.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    const recent = document.querySelector<HTMLElement>('[data-panel-row="recent:0"]')!;
+    expect(recent).not.toBeNull();
+    await act(async () => recent.click());
+    await flush();
+    expect(pill.textContent).toContain("Alternate Model");
+    offered = available;
+    await act(async () => readAssistantLaunchers(machine, { again: true }));
+    expect(pill.textContent).toMatch(/Alternate Model|gateway\/vendor\/alternate/);
+    await send();
+    if (available) {
+      expect(sentBody()).toMatchObject({ launcher: "relay", model });
+    } else {
+      expect(starts).toHaveLength(0);
+      expect(host.textContent).toContain("「relay」无法运行所选模型");
+      expect(host.querySelector("textarea")!.value).toBe(WORDS);
+    }
   });
 
   it("an untouched first request has no service_tier", async () => {

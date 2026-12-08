@@ -420,18 +420,13 @@ describe("an older hub and the new-conversation page", () => {
     expect(toast).toHaveBeenCalledWith(t("chat-modelpill.pick_dropped", { launcher: "gone-gw" }), "info");
   });
 
-  it("the new-conversation page drops such a pick whole, its model and effort too, so none of it goes with the start", async () => {
+  it("the new-conversation page keeps the selected model when its launcher is gone", async () => {
     pickLauncher(NEW_CONVERSATION, "gone-gw");
     pickModel(NEW_CONVERSATION, "glm-5");
     pickEffort(NEW_CONVERSATION, "max");
     await show(undefined);
-    expect([pickedLauncher(NEW_CONVERSATION), pickedModel(NEW_CONVERSATION), pickedEffort(NEW_CONVERSATION)]).toEqual([undefined, undefined, undefined]);
-    expect(toast).toHaveBeenCalledWith(t("chat-modelpill.pick_dropped", { launcher: "gone-gw" }), "info");
-    // what it says now is the default's, effort included
-    expect(pill().textContent).toContain("Opus 5.5");
-    await open();
-    expect(strip()!.textContent).toBe(t("chat-modelpill.header_new", { setup: "Claude Code · Opus 5.5" }));
-    expect(panel.props!.state.current).toEqual({ provider: "claude", model: "opus", effort: "high" });
+    expect([pickedLauncher(NEW_CONVERSATION), pickedModel(NEW_CONVERSATION), pickedEffort(NEW_CONVERSATION)]).toEqual(["gone-gw", "glm-5", "max"]);
+    expect(pill().textContent).toContain("glm-5");
   });
 
   it("the new-conversation page offers Fast only for a model whose catalog advertises it, independently of effort", async () => {

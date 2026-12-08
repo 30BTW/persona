@@ -105,6 +105,7 @@
   "chat-modelpill.aria",
   "chat-modelpill.current_and_next",
   "chat-modelpill.default_model",
+  "chat-modelpill.draft_launcher_unavailable",
   "chat-modelpill.failed",
   "chat-modelpill.follow_default",
   "chat-modelpill.loading",

@@ -377,10 +377,9 @@ export const AssistantModelPill = memo(function AssistantModelPill({ session, ma
       active = false;
     };
   });
-  // a pick of this page's that the list no longer offers (gone, or it can't run the assistant) goes back to the default,
-  // its model and effort with it: on the new-conversation page they would otherwise go with the start
+  // Older hubs keep existing-chat picks on the page. New drafts retain their explicit pick and check it at send time.
   useEffect(() => {
-    if (!picked || (session && kept) || launcherOffered(info?.launchers ?? null, picked)) return;
+    if (!session || !picked || kept || launcherOffered(info?.launchers ?? null, picked)) return;
     dropPick(key);
     toast(t("chat-modelpill.pick_dropped", { launcher: picked }), "info");
   }, [key, picked, info, session, kept]);
