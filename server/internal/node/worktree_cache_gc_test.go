@@ -76,14 +76,10 @@ func TestWorktreeCacheGCPurgeOnToggleOff(t *testing.T) {
 		t.Fatalf("node.configure false: %v", err)
 	}
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(cacheRoot); errors.Is(err, os.ErrNotExist) {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatalf("expected cacheRoot %s purged after disabling worktree_build_cache", cacheRoot)
+	waitWithin(t, 3*time.Second, "cacheRoot purged after disabling worktree_build_cache", func() bool {
+		_, err := os.Stat(cacheRoot)
+		return errors.Is(err, os.ErrNotExist)
+	})
 }
 
 func TestWorktreeCacheGCOrphanCleanupOnLastWorktreeRemoval(t *testing.T) {
