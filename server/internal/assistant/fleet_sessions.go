@@ -692,6 +692,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 				list[i].IsSubagent, list[i].Origin = true, ""
 				list[i].SetAgentIntroduced(true)
 			}
+			restoreAsideParent(&list[i])
 			list[i].ModelPick = v.ModelPick // what its next messages run on (model_pick.go)
 			reconcileFoldedEffort(&list[i])
 			// Messages from other conversations wait in the assistant while it runs: shown like typed-ahead input, after

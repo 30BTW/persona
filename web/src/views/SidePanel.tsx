@@ -33,7 +33,7 @@ const AgentPanel = lazy(() => import("./assistant/TaskPanel").then((m) => ({ def
 // a lead's Team (#5180): only on a lead's page, outside the first screen
 const TeamPanel = lazy(() => import("./chat/TeamPanel").then((m) => ({ default: m.TeamPanel })));
 // a session's Side sessions (#7944): the Team panel's layout, in the same chunk
-const SidesPanel = lazy(() => import("./chat/TeamPanel").then((m) => ({ default: m.SidesPanel })));
+const SidesPanel = lazy(() => import("./chat/SideQuestionPanel").then((m) => ({ default: m.SidesPanel })));
 // an Agent's Background tasks (#5421): opened by hand, outside the first screen
 const BackgroundPanel = lazy(() => import("./chat/BackgroundPanel").then((m) => ({ default: m.BackgroundPanel })));
 // a subagent's full conversation (#14323): shares SessionOverview's lazy chunk so overview -> detail needs no extra load

@@ -85,6 +85,8 @@ export interface CommentBarProps {
   shortcutHint?: string;
   /** Exact text to copy from a text selection. Omitted for line picks and existing comments. */
   selectionText?: string;
+  onQuoteSelection?: () => void;
+  onSideQuestion?: () => void;
   /** An available translation of this selection. Defer the request until invoked and abandon it if the preview closes. */
   onTranslateSelection?: (active: () => boolean) => Promise<string | undefined>;
   /** Optional portal target; defaults to `document.body`. */
@@ -212,6 +214,8 @@ export function CommentBar({
   captureEscape = false,
   shortcutHint,
   selectionText,
+  onQuoteSelection,
+  onSideQuestion,
   onTranslateSelection,
   portal,
 }: CommentBarProps) {
@@ -494,6 +498,16 @@ export function CommentBar({
               <Icon name="x" size={11} stroke={2.4} />
             </button>
           )}
+        </div>
+      )}
+      {showSelectionActions && onQuoteSelection && (
+        <div className="flex items-center gap-1 border-b border-line pb-1" onPointerDown={keepSelection} onMouseDown={keepSelection}>
+          <Button tone="quiet" size="sm" onClick={onQuoteSelection}>
+            {t("chat-messageactions.quote")}{window.personaDesktop && <kbd className="ml-1 text-submeta text-ink-3">{navigator.platform.includes("Mac") ? "⌘L" : "Ctrl+L"}</kbd>}
+          </Button>
+          {onSideQuestion && <Button tone="quiet" size="sm" onClick={onSideQuestion}>
+            {t("side-question.action")}{window.personaDesktop && <kbd className="ml-1 text-submeta text-ink-3">{navigator.platform.includes("Mac") ? "⌘E" : "Ctrl+E"}</kbd>}
+          </Button>}
         </div>
       )}
       <div className="flex min-w-0 shrink-0 items-center gap-1.5">

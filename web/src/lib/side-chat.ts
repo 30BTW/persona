@@ -11,6 +11,17 @@ import { isBackgroundSupervisor } from "./background-supervisor";
 import { ASIDE_ORIGIN, isAside } from "./conversation-origins";
 import { hubHas } from "./store";
 import type { AssistantInfo, Session } from "./types";
+import type { DraftQuote } from "./drafts";
+
+/** Load draft tabs only when an entry is used. */
+export async function openSideQuestion(session: Session, quote?: DraftQuote, question?: string) {
+  return (await import("./side-question-tabs")).openSideQuestion(session, quote, question);
+}
+
+export function btwQuestion(text: string): string | undefined {
+  const match = /^\/btw(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  return match ? (match[1] ?? "").trim() : undefined;
+}
 
 /** The hub takes `side` on POST …/fork (server/internal/proto/features_session_side.go). */
 export const SIDE_CHAT_FEATURE = "session_side";
@@ -48,9 +59,9 @@ export function sideChatPath(s: Pick<Session, "machine_id" | "session_id" | "ass
 }
 
 /** Opens a side chat of `s` with `text` as its question; `lang` is the interface language the note's title is in. */
-export function askOnTheSide(s: Session, text: string, lang: string): Promise<SideChatResult> {
+export function askOnTheSide(s: Session, text: string, lang: string, requestId?: string): Promise<SideChatResult> {
   const id = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `side-${Date.now()}`;
-  const body = { text: text.trim(), lang, client_msg_id: id };
+  const body = { text: text.trim(), lang, client_msg_id: requestId ?? id };
   return api<SideChatResult>(sideChatPath(s), { method: "POST", json: s.assistant ? body : { side: true, ...body } });
 }
 

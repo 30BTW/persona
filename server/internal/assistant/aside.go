@@ -82,6 +82,7 @@ func asideRefused(status int, code, key string) error {
 }
 
 func (s *Service) asideRoutes() {
+	s.asidePromoteRoute()
 	s.handle("POST /api/v1/assistant/conversations/{id}/aside", func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("only a full device can open a side chat"))
@@ -225,6 +226,14 @@ func (s *Service) asideEligible(ctx context.Context, machine, id string) error {
 
 // asideTitle is a side chat's name: its question on one line, cut.
 func asideTitle(text string) string {
+	// Composer quote blocks carry source links before the question; titles name the question itself.
+	lines := strings.Split(text, "\n")
+	for len(lines) > 0 && (strings.TrimSpace(lines[0]) == "" || strings.HasPrefix(strings.TrimSpace(lines[0]), ">")) {
+		lines = lines[1:]
+	}
+	if question := strings.TrimSpace(strings.Join(lines, "\n")); question != "" {
+		text = question
+	}
 	t := strings.Join(strings.Fields(text), " ")
 	if r := []rune(t); len(r) > asideTitleCap {
 		t = string(r[:asideTitleCap]) + "…"

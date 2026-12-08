@@ -133,6 +133,8 @@
   "chat-sessiondialogs.header_mode",
   "chat-sessiondialogs.leave_bypass_",
   "chat-sessiondialogs.permission_mode",
+  "chat-sessiondialogs.side_failed",
+  "chat-sessiondialogs.side_not_sent",
   "chat-sessiondialogs.speed_fast",
   "chat-steps",
   "chat-subagentcard.group_title",

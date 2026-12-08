@@ -27,7 +27,7 @@ export function QuoteBar({ quote, onRemove }: { quote: DraftQuote; onRemove: () 
       <div className="flex min-w-0 flex-1 flex-col gap-0.5 py-px">
         <span className="flex min-w-0 items-center gap-1 text-submeta font-medium whitespace-nowrap text-ink-3">
           <Icon name={quote.task ? "check" : "quote"} size={12} className="shrink-0" />
-          <span className="min-w-0 truncate">{quoteSource(quote)}</span>
+          {quote.source?.url.startsWith("/") ? <a href={quote.source.url} className="min-w-0 truncate hover:underline">{quote.source.label}</a> : <span className="min-w-0 truncate">{quoteSource(quote)}</span>}
         </span>
         {summary && <span className="line-clamp-2 text-tree-row leading-[1.5] text-ink-2 [overflow-wrap:anywhere]">{summary}</span>}
       </div>

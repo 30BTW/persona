@@ -100,6 +100,13 @@ describe("a link to a side session", () => {
     expect(linked).toBe(childCall("kid"));
   });
 
+  it("keeps an explicitly promoted side on its own page while cached side links catch up", async () => {
+    setSideFold(true);
+    await open("/s/mac/btw?standalone=1");
+    expect(location.pathname + location.search).toBe("/s/mac/btw?standalone=1");
+    expect(drawn.chatSid).toBe("btw");
+  });
+
   it("opens the side itself on a hub that does not fold sides", async () => {
     await open("/s/mac/btw");
     expect(location.pathname).toBe("/s/mac/btw");

@@ -101,6 +101,8 @@ type sessionState struct {
 	// SideOf: this session is a side chat opened from that session (fork_side.go, #19005); the list names it as the
 	// row's parent_agent_id while both are listed, so it folds under it.
 	SideOf string `json:"side_of,omitempty"`
+	// SidePromoted makes an explicit owner promotion retryable without accepting arbitrary ordinary sessions.
+	SidePromoted bool `json:"side_promoted,omitempty"`
 	// Explicit subagent provenance supplied on session.start (e.g. POST /api/v1/sessions with is_subagent=true).
 	IsSubagent      bool   `json:"is_subagent,omitempty"`
 	ParentSessionID string `json:"parent_session_id,omitempty"`
@@ -303,6 +305,12 @@ func (s *stateFile) merge(m map[string]sessionState) {
 			s.Sessions[id] = v
 		} else {
 			cur.keepLaunchMetadata(v)
+			cur.SidePromoted = cur.SidePromoted || v.SidePromoted
+			if cur.SidePromoted {
+				cur.SideOf = ""
+			} else {
+				cur.SideOf = cmp.Or(cur.SideOf, v.SideOf)
+			}
 			if cur.CodexGoalPause == nil {
 				cur.CodexGoalPause = v.CodexGoalPause
 			}

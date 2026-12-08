@@ -720,6 +720,7 @@ agents.control       POST /api/v1/agents/sessions/{id}/read
 assistant.ask        POST /api/v1/assistant/conversations
 -                    POST /api/v1/assistant/conversations/{id}/archive
 -                    POST /api/v1/assistant/conversations/{id}/aside
+-                    POST /api/v1/assistant/conversations/{id}/aside/promote
 -                    POST /api/v1/assistant/conversations/{id}/clear
 -                    POST /api/v1/assistant/conversations/{id}/compact
 -                    POST /api/v1/assistant/conversations/{id}/inputs/resolve

@@ -9020,3 +9020,9 @@ The node's `launchers.check` optionally accepts `refresh_quota: true`, forwarded
 ## Criterion evidence
 
 Criterion artifacts and their server-projected observations are defined in `schema/wire/criterion-evidence.schema.json`. Criteria are read-only evidence; whole-task Accept and verification feedback use their existing task routes. The manager does not publish `todo_criterion_review` or `POST /api/v1/todos/{id}/criteria/review` as a current capability. Older peers may retain decoding compatibility for historical criterion review fields, but must not offer per-criterion decisions based on a capability this hub no longer announces.
+
+### Promoting a side question (#24882)
+
+An owner may explicitly turn an idle side question into an ordinary conversation. Agent clients post `{"promote_side":true}` to the existing session fork endpoint. The hub relays the distinct `session.side_promote` node method; an old node refuses that method and never interprets promotion as a fork. Assistant clients post to `POST /api/v1/assistant/conversations/{id}/aside/promote`, which requires a full device and calls `assistant.aside_promote`. The response is `{"session_id":"<same conversation id>"}`. Promotion preserves the transcript, clears the node's side-parent link and records a durable retry marker. A working or blocked side is refused with `conversation_busy`. An Assistant's idle process is retired before its origin changes to `user`; the manager persists the ordinary origin before acknowledging. Until explicit promotion, existing read-only Assistant aside policy is unchanged.
+
+The existing node-state settings persist `side_of` and the monotonic `side_promoted` marker, without a schema migration. Loading state restores saved membership after an early process observation; a stored or fresh promotion cannot be reattached by stale writes. Assistant list decoration can also recover pre-upgrade side membership from its manager-recorded `origin_ref`.

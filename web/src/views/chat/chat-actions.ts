@@ -6,6 +6,7 @@ import type { MessagePick } from "../../lib/message-pick";
 import type { RewindRestore } from "../../lib/rewind";
 import type { UserMessage } from "../../lib/turns";
 import type { Item } from "../../lib/types";
+import type { DraftQuote } from "../../lib/drafts";
 
 export interface ChatActions {
   draftKey: string;
@@ -15,6 +16,9 @@ export interface ChatActions {
   sourceManager?: string;
   /** The composer can send here: "Quote" / "Use as context" / "Edit" / "Edit image" are offered only then. */
   canCompose: boolean;
+  source?: { mid: string; sid: string };
+  sideQuestion?: (quote: DraftQuote) => void;
+  promoteSideQuestion?: () => void;
   /** Who the replies are from, for "Quote"'s "Quote Persona · 16:45" (the assistant's name, or the agent). */
   speaker: string;
   /** Every image of the loaded conversation, oldest first. A function: read when the viewer opens, not on every push. */

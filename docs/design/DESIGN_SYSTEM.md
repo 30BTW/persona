@@ -3960,6 +3960,10 @@ Who it serves: everyday readers of English text; nothing changes for anyone with
 - **Tokens** (`apple/Shared/Design/TextLookupTokens.swift`): `Theme.TextLookup.tapLimit`, `senseLimit`, `minimumScale`,
   `underline`, `underlineInset`, `underlineInk`.
 
+## Desktop text-selection side questions (#24882)
+
+Audience: people asking a related question while their main conversation continues. Reuse the transcript's one comment toolbar, the composer QuoteBar, the existing side panel, buttons, surfaces and text tokens. With a fine pointer the selection toolbar adds Quote and Side question above its existing comment field. The source-message link travels with the quote. Side question opens a draft immediately; sending creates the saved conversation. The right panel has named, closable tabs, a + action and a saved-question list that can reopen closed tabs. Closing preserves the conversation and draft. Arrow keys, Home/End select tabs; Delete closes one. Browser-reserved address-bar shortcuts are not intercepted; the desktop shell alone binds Ctrl/Cmd+L and Ctrl/Cmd+E while transcript text is selected. Side answers can be quoted into the main composer for the user to send. Promotion preserves the transcript, requires explicit confirmation and waits for an idle side. No new theme, model, permission default or native-mobile interaction is introduced.
+
 ## UI change self-check
 
 Run this before opening a PR that adds or changes UI or an interaction, and paste the list into the PR with each item marked

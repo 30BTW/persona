@@ -30,6 +30,8 @@ export type CommentImagePicker = (target: string | (() => string | undefined), f
 /** What "Quote" holds above the input: the quoted words, who said them, when; for a task's card, which task. */
 export interface DraftQuote {
   text: string;
+  /** Internal link to the message the selection came from. */
+  source?: { url: string; label: string };
   from?: string;
   ts?: string;
   task?: QuotedTask;
@@ -87,7 +89,7 @@ export function withQuote(draft: string, text: string): string {
 
 /** One quote's words as they go into the message (a task's first line, then the words). */
 function quoteBody(q: DraftQuote): string {
-  const words = q.text.trim();
+  const words = [q.source?.url.startsWith("/") ? `[${q.source.label.replace(/[\[\]]/g, "")}](${q.source.url})` : "", q.text.trim()].filter(Boolean).join("\n\n");
   return q.task ? [taskQuoteLine(q.task), words].filter(Boolean).join("\n\n") : words;
 }
 

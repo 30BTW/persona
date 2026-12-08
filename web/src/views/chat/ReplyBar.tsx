@@ -18,7 +18,6 @@ import { Icon } from "../../ui/icons";
 import { REPLY_BAR_FADE_MS, REPLY_BAR_LINGER_MS } from "../../ui/motion";
 import { isNoHover } from "../../ui/media-query";
 import { mediaMatches, NARROW } from "../../lib/viewport";
-import { addContext, newContext } from "../../lib/links";
 import { getPanel, openPanel } from "../../lib/panel";
 import type { ForwardPick } from "../../lib/forward";
 import type { Action } from "./MessageActions";
@@ -32,6 +31,8 @@ import { makePinExcerpt, toggleMessagePin, updatePinnedMessageText, useIsMessage
 import { starUserText } from "./star-user-text";
 import type { RewindRestore } from "../../lib/rewind";
 import { rewindBlockReasonText } from "../../lib/rewind-edit";
+import { addQuote } from "../../lib/drafts";
+import { whenComposer } from "../../lib/links";
 
 export { TurnUsage };
 
@@ -66,15 +67,14 @@ export function moreActions(itemId: string | undefined, fork: ((itemId: string) 
 export function sendToParentActions(text: string, chat: ChatActions | null, load?: () => string | Promise<string>): Action[] {
   const parent = chat?.parent;
   if (!chat || !parent || !text.trim()) return [];
-  const label = parent.main ? t("chat-teampanel.send_to_main")
-    : parent.title ? t("chat-teampanel.send_to_chat", { title: parent.title }) : t("chat-teampanel.send_to_parent");
-  const title = t("chat-messageactions.context_title", { title: chat.title });
+  const label = t("side-question.insert");
   return [{
     key: "send-parent", label, icon: "forward",
     onSelect: () => {
       void Promise.resolve(load ? load() : text).catch(() => text).then((value) => {
-        addContext(parent.draftKey, newContext("context", title, "", value || text));
+        addQuote(parent.draftKey, { text: value || text, from: chat.title }, false);
         if (mediaMatches(NARROW)) openPanel(null);
+        whenComposer(parent.draftKey, (composer) => composer.focus());
         toast(t("chat-teampanel.sent_to_parent"), "ok");
       });
     },
@@ -403,7 +403,9 @@ export function ReplyBar({ text, copy, ts, itemId, more: actions, pinned, usage,
   const pinControl = usePinControl(pin, text, loadStar);
   const sideReadAction = useSideReadAction(pin, text, ts, loadStar, chat);
   const starActions = useStarAction(star, text, ts, false, loadStar);
-  const more = [...actions.filter((a) => a.key !== "copy" && a.key !== "select"), ...(sideReadAction ? [sideReadAction] : []), ...sendToParentActions(text, chat, copy), ...starActions];
+  const parentActions = sendToParentActions(text, chat, copy);
+  const more = [...actions.filter((a) => a.key !== "copy" && a.key !== "select"), ...(sideReadAction ? [sideReadAction] : []), ...parentActions,
+    ...(chat?.promoteSideQuestion ? [{ key: "promote-side", label: t("side-question.promote"), icon: "fork" as const, onSelect: chat.promoteSideQuestion }] : []), ...starActions];
   const ref = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -495,6 +497,8 @@ export function ReplyBar({ text, copy, ts, itemId, more: actions, pinned, usage,
           <Icon name="pin" size={14} className={pinControl.pinned ? "fill-current" : undefined} />
         </button>
       )}
+      {parentActions.map((action) => <button key={action.key} type="button" title={action.label} aria-label={action.label} onClick={() => void action.onSelect()} className={cx(BUTTON, "whitespace-nowrap hover:text-ink")}><Icon name="quote" size={14} /></button>)}
+      {chat?.promoteSideQuestion && <button type="button" title={t("side-question.promote")} aria-label={t("side-question.promote")} onClick={chat.promoteSideQuestion} className={cx(BUTTON, "hover:text-ink")}><Icon name="fork" size={14} /></button>}
       {more.length > 0 && (
         <button
           type="button"
