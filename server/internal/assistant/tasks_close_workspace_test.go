@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
@@ -34,10 +35,10 @@ func TestTaskCloseLoopCleansOnlyExpiredCleanWorkspaces(t *testing.T) {
 	}
 	for id, done := range cases {
 		op := "operation_" + id
-		if err := h.s.ensureBackendWorkspacePlan(ctx, id, namingRequest{OperationID: op, MachineID: "box", Layout: "container", SelectedRepoIDs: []string{}}); err != nil {
+		if err := h.s.managedWorkspace().EnsurePlan(ctx, id, namingRequest{OperationID: op, MachineID: "box", Layout: "container", SelectedRepoIDs: []string{}}.intent()); err != nil {
 			t.Fatal(err)
 		}
-		if r, err := h.s.PrepareBackendWorkspace(ctx, id, op); err != nil || r.State != "ready" {
+		if r, err := h.s.managedWorkspace().Prepare(ctx, id, op); err != nil || r.State != "ready" {
 			t.Fatalf("prepare %s: %+v %v", id, r, err)
 		}
 		var saved string
@@ -93,7 +94,7 @@ func TestTaskCloseLoopCleansOnlyExpiredCleanWorkspaces(t *testing.T) {
 		t.Fatalf("cleanup calls = %v, want only expired clean workspace", cleaned)
 	}
 	for id := range cases {
-		r, err := h.st.(taskWorkspaceStore).TaskWorkspace(ctx, id, "operation_"+id)
+		r, err := h.st.(managedworkspace.OperationStore).TaskWorkspace(ctx, id, "operation_"+id)
 		if err != nil || (r.State == "removed") != (id == "clean") {
 			t.Fatalf("workspace %s: %+v %v", id, r, err)
 		}

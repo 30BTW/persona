@@ -294,15 +294,15 @@ func TestTaskPlanContainerExistingPreparedAndExistingTodoMerge(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := h.s.ensureBackendWorkspacePlan(ctx, todo.ID, namingRequest{
+		if err := h.s.managedWorkspace().EnsurePlan(ctx, todo.ID, namingRequest{
 			OperationID:     "op_prepared_container",
 			MachineID:       "box",
 			Layout:          repository.LayoutContainer,
 			SelectedRepoIDs: []string{"repo_web", "repo_api"},
-		}); err != nil {
+		}.intent()); err != nil {
 			t.Fatal(err)
 		}
-		rec, err := h.s.PrepareBackendWorkspace(ctx, todo.ID, "op_prepared_container")
+		rec, err := h.s.managedWorkspace().Prepare(ctx, todo.ID, "op_prepared_container")
 		if err != nil || rec.State != "ready" {
 			t.Fatalf("pre-prepare failed: rec=%+v err=%v", rec, err)
 		}
@@ -441,12 +441,12 @@ func TestTaskPlanContainerValidationAndErrors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := h.s.ensureBackendWorkspacePlan(ctx, todo.ID, namingRequest{
+		if err := h.s.managedWorkspace().EnsurePlan(ctx, todo.ID, namingRequest{
 			OperationID:     "op_root_only",
 			MachineID:       "box",
 			Layout:          repository.LayoutRoot,
 			SelectedRepoIDs: []string{"repo_web"},
-		}); err != nil {
+		}.intent()); err != nil {
 			t.Fatal(err)
 		}
 		args := fmt.Sprintf(`{"tasks":[{"todo_id":%q,"title":"Wrong layout","prompt":"Do work","role":"worker","machine":"box","readonly":false,"user_requested":false,"why":"test","done_when":["done"],"workspace":{"container":{"operation_id":"op_root_only"}}}]}`, todo.ID)
@@ -463,12 +463,12 @@ func TestTaskPlanContainerValidationAndErrors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := h.s.ensureBackendWorkspacePlan(ctx, other.ID, namingRequest{
+		if err := h.s.managedWorkspace().EnsurePlan(ctx, other.ID, namingRequest{
 			OperationID:     "op_taken",
 			MachineID:       "box",
 			Layout:          repository.LayoutContainer,
 			SelectedRepoIDs: []string{"repo_web"},
-		}); err != nil {
+		}.intent()); err != nil {
 			t.Fatal(err)
 		}
 		args := `{"tasks":[{"title":"Conflict","prompt":"Do work","role":"worker","machine":"box","readonly":false,"user_requested":false,"why":"test","done_when":["done"],"workspace":{"container":{"selected_repo_ids":["repo_web"],"operation_id":"op_taken"}}}]}`
@@ -487,12 +487,12 @@ func TestTaskPlanContainerValidationAndErrors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := h.s.ensureBackendWorkspacePlan(ctx, todo.ID, namingRequest{
+		if err := h.s.managedWorkspace().EnsurePlan(ctx, todo.ID, namingRequest{
 			OperationID:     "op_on_box",
 			MachineID:       "box",
 			Layout:          repository.LayoutContainer,
 			SelectedRepoIDs: []string{"repo_web"},
-		}); err != nil {
+		}.intent()); err != nil {
 			t.Fatal(err)
 		}
 		args := fmt.Sprintf(`{"tasks":[{"todo_id":%q,"title":"Wrong machine","prompt":"Do work","role":"worker","machine":"other-box","readonly":false,"user_requested":false,"why":"test","done_when":["done"],"workspace":{"container":{"operation_id":"op_on_box"}}}]}`, todo.ID)

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
@@ -2105,7 +2106,7 @@ type containerTestHarness struct {
 
 type workspaceFixtureStore interface {
 	Store
-	workspaceNamingStore
+	managedworkspace.PlanStore
 	todoRepositoryStore
 }
 

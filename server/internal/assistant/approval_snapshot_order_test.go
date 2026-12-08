@@ -88,6 +88,9 @@ func TestApprovalSnapshotOrderPreservesPreparedCard(t *testing.T) {
 		var applies atomic.Int32
 		originalDone := startPreparedInteractionAtSnapshotGate(t, ft, proto.Interaction{
 			ID: id, MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission,
+			// An explicit privacy track lets the confirmation policy resolve
+			// before a decorated session read can contend for the snapshot gate.
+			Cwd:      "/home/example/.persona/health",
 			ToolName: "persona_settings", Summary: "Change the example setting",
 			ExpiresAt: time.Now().Add(time.Hour),
 		}, approvalops.Operation{Apply: func(context.Context, proto.Resolution) (string, error) {

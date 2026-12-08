@@ -21,6 +21,16 @@ import (
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
 
+type workspaceCallDeadlineHub struct {
+	Hub
+	observe func(context.Context, DeviceCall)
+}
+
+func (h workspaceCallDeadlineHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+	h.observe(ctx, call)
+	return h.Hub.DeviceCall(ctx, call)
+}
+
 func TestTaskDispatchPreparesWorkspaceOnNode(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -491,11 +501,11 @@ func TestDriftedDispatchReplacesWorkspaceOnRetryAndContinuation(t *testing.T) {
 			if err := h.s.savePlan(ctx, p); err != nil {
 				t.Fatal(err)
 			}
-			prepared, err := h.s.PrepareBackendWorkspace(ctx, todo.ID, op)
+			prepared, err := h.s.managedWorkspace().Prepare(ctx, todo.ID, op)
 			if err != nil || prepared.State != "ready" {
 				t.Fatal("prepare old workspace", prepared, err)
 			}
-			use, err := h.s.AcquireBackendWorkspace(ctx, todo.ID, op, oldUse)
+			use, err := h.s.managedWorkspace().Acquire(ctx, todo.ID, op, oldUse)
 			if err != nil {
 				t.Fatal(err)
 			}

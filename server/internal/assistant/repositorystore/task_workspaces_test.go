@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
@@ -164,6 +165,18 @@ func TestBackendWorkspaceUseCleanupCompletionAndReprepare(t *testing.T) {
 	r, err = d.SaveTaskWorkspaceResult(ctx, "backend", r.OperationID, r.Revision, ready)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if r.Repositories[0].Origin != repositorywire.WorkspaceOriginLegacyPrivate {
+		t.Fatalf("old Node receipt lost its private store provenance: %+v", r.Repositories[0])
+	}
+	// Read a row written by an earlier Manager, which never wrote an origin.
+	var storedOp string
+	if err := d.QueryRow(ctx, `UPDATE task_workspace_operations SET record=record #- '{repositories,0,origin}' WHERE operation_id=$1 RETURNING operation_id`, r.OperationID).Scan(&storedOp); err != nil {
+		t.Fatal(err)
+	}
+	prior, err := d.TaskWorkspace(ctx, "backend", storedOp)
+	if err != nil || prior == nil || prior.Repositories[0].Origin != repositorywire.WorkspaceOriginLegacyPrivate || prior.InputDigest != r.InputDigest {
+		t.Fatalf("legacy operation = %+v, %v; want origin and the original input digest", prior, err)
 	}
 	r, err = d.MutateTaskWorkspace(ctx, "backend", r.OperationID, r.Revision, "acquire", "session_example")
 	if err != nil {

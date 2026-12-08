@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
@@ -140,7 +141,7 @@ func (s *Service) collectBoundReviewRepos(ctx context.Context, t Todo, run AutoR
 	}
 
 	var taskWorkspaces []*taskworkspace.Record
-	if st, ok := s.store().(taskWorkspaceStore); ok {
+	if st, ok := s.store().(managedworkspace.OperationStore); ok {
 		ops := []string{""}
 		if planOpID != "" {
 			ops = append(ops, planOpID)

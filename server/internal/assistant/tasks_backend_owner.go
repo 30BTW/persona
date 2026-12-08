@@ -57,16 +57,9 @@ func (s *Service) ownerBackendPlan(ctx context.Context, id string, in backendSta
 		if !ok {
 			return nil, taskworkspace.Failure("not_found", "plan", in.OperationID, "", "")
 		}
-		st, ok := s.store().(workspaceNamingStore)
-		if !ok {
-			return nil, taskworkspace.Failure("store_unavailable", "plan", in.OperationID, "", "")
-		}
-		named, err := st.WorkspaceNamingPlan(ctx, id, in.OperationID)
+		named, err := s.managedWorkspace().Plan(ctx, id, in.OperationID)
 		if err != nil {
 			return nil, err
-		}
-		if named == nil {
-			return nil, taskworkspace.Failure("not_found", "plan", in.OperationID, "", "")
 		}
 		conversation := firstNonEmpty(supervisorOf(todo), todo.Origin, s.settings(ctx).Main)
 		if _, err = s.reusableTodo(ctx, conversation, id, false); err != nil {

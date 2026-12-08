@@ -22,6 +22,31 @@ func TestBackendWorkspaceCapabilityFieldsAreAdditive(t *testing.T) {
 	}
 }
 
+func TestWorkspaceOriginReadsLegacyAndVersionedReceipts(t *testing.T) {
+	var r Record
+	if err := json.Unmarshal([]byte(`{"repositories":[
+		{"repo_id":"remote","input":{}},
+		{"repo_id":"local","input":{"local":{"common_dir":"/example/repo/.git"}}},
+		{"repo_id":"shared","origin":"shared_store","input":{}},
+		{"repo_id":"future","origin":"future_origin","input":{}}
+	]}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	want := []repositorywire.WorkspaceOrigin{
+		repositorywire.WorkspaceOriginLegacyPrivate, repositorywire.WorkspaceOriginManaged,
+		repositorywire.WorkspaceOriginSharedStore, repositorywire.WorkspaceOriginUnknown,
+	}
+	for i, instance := range r.Repositories {
+		if got := instance.WorkspaceOrigin(); got != want[i] {
+			t.Errorf("%s origin = %s, want %s", instance.RepoID, got, want[i])
+		}
+	}
+	r.InferLegacyOrigins()
+	if r.Repositories[0].Origin != want[0] || r.Repositories[1].Origin != want[1] || r.Repositories[3].Origin != "future_origin" {
+		t.Fatalf("filling legacy origins changed or lost provenance: %+v", r.Repositories)
+	}
+}
+
 func TestReadyLocalRepositoryMustMatchFrozenSource(t *testing.T) {
 	local := &repositorywire.LocalCheckout{CommonDir: "/example/repository/.git", Commit: strings.Repeat("a", 40)}
 	repo := repositorywire.PreparationRepository{RepoID: "local", Local: local}

@@ -584,6 +584,18 @@ func CatalogState(row TaskRepository, catalog Catalog) string {
 	return "removed"
 }
 
+// WorkspaceOrigin describes the checkout and its Git backing store. The Node's
+// receipt and filesystem checks establish ownership for any removal.
+type WorkspaceOrigin string
+
+const (
+	WorkspaceOriginUnknown       WorkspaceOrigin = "unknown"
+	WorkspaceOriginManaged       WorkspaceOrigin = "managed"
+	WorkspaceOriginBorrowedLocal WorkspaceOrigin = "borrowed_local"
+	WorkspaceOriginLegacyPrivate WorkspaceOrigin = "legacy_private"
+	WorkspaceOriginSharedStore   WorkspaceOrigin = "shared_store" // reserved for the per-repository managed work store
+)
+
 type PreparationRepository struct {
 	RepoID         string         `json:"repo_id"`
 	DirectoryAlias string         `json:"directory_alias,omitempty"`

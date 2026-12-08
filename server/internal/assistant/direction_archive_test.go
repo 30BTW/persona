@@ -128,8 +128,8 @@ func TestArchiveHandsDirectionTasksToMain(t *testing.T) {
 	}
 	e.handedBack(e.s)
 	e.delivered()
-	if got := todoNow(e.s, reminder.ID); got.Supervision != nil || got.RemindAt == nil || !got.RemindAt.Equal(at) || got.DirectionID != direction || got.Origin != "lead1" {
-		t.Fatalf("archiving changed a personal reminder: %+v", got)
+	if got := todoNow(e.s, reminder.ID); got.Supervision != nil || got.RemindAt == nil || !got.RemindAt.Equal(at) || got.DirectionID != "" || got.Origin != "lead1" {
+		t.Fatalf("archiving must clear the ended direction label and preserve the reminder: %+v", got)
 	}
 	if w := serve(e.s, "POST", "/api/v1/assistant/conversations/lead1/unarchive", ""); w.Code != 200 {
 		t.Fatalf("restore: %d %s", w.Code, w.Body)

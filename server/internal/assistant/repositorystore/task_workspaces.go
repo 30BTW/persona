@@ -39,6 +39,7 @@ func readTaskWorkspace(ctx context.Context, q interface {
 	if err = json.Unmarshal(raw, &r); err != nil {
 		return nil, err
 	}
+	r.InferLegacyOrigins()
 	r.Revision = version
 	return &r, nil
 }
@@ -280,6 +281,8 @@ func (d *Store) SaveTaskWorkspaceResult(ctx context.Context, todo, op string, ve
 		if err = taskworkspace.ValidateReady(result); err != nil {
 			return err
 		}
+		result.Repositories = slices.Clone(result.Repositories)
+		result.InferLegacyOrigins()
 		if done && result.State != "removed" {
 			result.State = "cancelled"
 		}

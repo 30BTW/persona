@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"strings"
 	"time"
 
@@ -100,6 +101,10 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 type closedTasksHost struct{ *Service }
 
 func (h closedTasksHost) ManagerIdentity() string { return h.managerIdentity() }
+
+func (h closedTasksHost) CleanupBackendWorkspace(ctx context.Context, id, op string, force, deleteBranch bool, closedBefore ...time.Time) (*taskworkspace.Record, error) {
+	return h.managedWorkspace().Cleanup(ctx, id, op, force, deleteBranch, closedBefore...)
+}
 
 func (h closedTasksHost) EachTaskFolder(fn func(todo string, closed time.Time, machine, folder string)) {
 	if !h.todosLoaded() {

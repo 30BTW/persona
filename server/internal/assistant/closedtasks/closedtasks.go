@@ -43,7 +43,7 @@ type Host interface {
 	// EachTaskFolder calls fn for every Agent of every to-do: the to-do's id, when it closed (zero while it is open),
 	// the Agent's computer (its canonical id) and the folder it works in ("" when unknown). fn must not call back.
 	EachTaskFolder(fn func(todo string, closed time.Time, machine, folder string))
-	// CleanupBackendWorkspace cleans one backend workspace (assistant/task_workspaces.go).
+	// CleanupBackendWorkspace cleans one backend workspace through assistant/managedworkspace.
 	CleanupBackendWorkspace(ctx context.Context, id, op string, force, deleteBranch bool, closedBefore ...time.Time) (*taskworkspace.Record, error)
 }
 

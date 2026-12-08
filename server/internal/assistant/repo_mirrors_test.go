@@ -543,7 +543,7 @@ func TestPrepareBackendWorkspaceUsesEnabledMirrorAndFallsBackCleanly(t *testing.
 
 		s := New(Options{Hub: hub, Store: func() Store { return st }})
 		s.repoMirrors.now = func() time.Time { return now }
-		rec, err := s.PrepareBackendWorkspace(t.Context(), "todo_1", "op_mirror_1")
+		rec, err := s.managedWorkspace().Prepare(t.Context(), "todo_1", "op_mirror_1")
 		if err != nil || rec == nil || rec.State != "ready" {
 			t.Fatalf("PrepareBackendWorkspace did not return a ready workspace: %+v, %v", rec, err)
 		}
@@ -677,9 +677,9 @@ func TestSavedBackendTaskColdMirrorTimeoutFallsBackAndLaunches(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := h.s.ensureBackendWorkspacePlan(ctx, todo.ID, namingRequest{
+		if err := h.s.managedWorkspace().EnsurePlan(ctx, todo.ID, namingRequest{
 			OperationID: operationID, MachineID: "box", Layout: repository.LayoutRoot, SelectedRepoIDs: repos,
-		}); err != nil {
+		}.intent()); err != nil {
 			t.Fatal(err)
 		}
 		// The saved operation can be admitted even if the task plan has no workspace preview.
