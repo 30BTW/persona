@@ -3703,3 +3703,38 @@ the closure's single expression is the `Task` itself, and Swift tries to match t
 - Name a fold on its label (`label: { Text("Advanced").accessibilityIdentifier(…) }`), as the purpose editor does; the
   header's button takes it from there. A UI test that finds a row inside an identified section only by its words (as
   `ProviderKeyReferencesUITests` does under the provider wizard's Advanced) is a sign of the same override.
+
+## An empty view in front of the pages hides them from VoiceOver (2026-12-09, #26471)
+
+Pinning pages to the tab bar added two views to the shell's page chain in `ShellView`: an overlay holding a
+`ForEach` of the pins' pages, and a `.background { Color.clear.onChange(…).accessibilityHidden(true) }` that told the
+shell which pins to show. With nothing pinned both drew nothing, and both still stood in front of the pages for
+accessibility: XCUI reported every Agents row and every More card `isHittable == false`, while a tap at the same
+coordinates still landed. That is VoiceOver's view too — a person using it could no longer reach the rows — so it is a
+broken page, not a fussy test.
+
+- **Follow state with a modifier, not a view.** `.onChange(of: …, initial: true)` on the chain adds no element; a view
+  that exists only to run `onChange` does.
+- **An overlay that has nothing to draw must produce nothing.** Compute what is on screen first and emit the
+  `ForEach` only `if !drawn.isEmpty` — the rule More's overlay already kept (`ShellView.moreOverlay`), which is why it
+  never caused this.
+- **Never "fix" it in the test** by tapping coordinates: `isHittable` is the assertion that caught it.
+- Find it by bisecting, not by reading the tree: run the same tests on a clean `origin/main` build (they passed), then
+  one build with only the new views taken out (they passed again).
+
+## A before/after swap script restores from HEAD: commit first (2026-12-08, #25697)
+
+The "before" half of a before/after pair swaps the touched files back to the merge base
+(`git checkout <base> -- <files>`) and restores them on exit with `git checkout HEAD -- <files>`. Run with the change
+still uncommitted, the restore wrote HEAD — the branch without the change — over the working tree and the work was
+gone. Commit before starting such a script, and give the script a guard of its own: refuse to start while
+`git status --porcelain -- <files>` is not empty. Swap every file that names the change's new API, tests included: a
+test left behind fails the merge base's build (`has no member 'moreSlot'`).
+
+## A probe field added for a feature must decode from a build without it (2026-12-08, #25697)
+
+The UI tests' mirror of `probe.shell` (`ShellShown`) gained `var more = false`. A non-optional field with a default is
+still required by the synthesized `Decodable`, so against the merge base's app — which sends no `more` — the whole read
+failed, `app.shellShown` was nil, and the before half of a before/after pair stopped at its first assertion with no
+frames. Make such a field optional behind a computed accessor (`private var more: Bool?`, `var isMore: Bool`), and take
+a burst's first picture before its first assertion, so one test file takes the frames for both halves.
