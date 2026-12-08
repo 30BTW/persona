@@ -363,9 +363,7 @@ func TestPlacementLifecycleRetryAndReroute(t *testing.T) {
 			return err == nil && pl.Tasks[0].Placement != nil && pl.Tasks[0].Placement.Status == placementStatusFailed
 		})
 
-		e.f.mu.Lock()
-		e.f.failStart = nil
-		e.f.mu.Unlock()
+		e.f.setFailStart(nil)
 		e.s.models().RecordHealth(ctx, "linux-heavy", "codex", models.HealthResult{
 			Err: "launcher missing in terminal", Source: models.HealthSourceStart, Kind: models.ErrKindNotInTerminal,
 		})

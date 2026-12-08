@@ -261,6 +261,8 @@ func TestScheduledRunWaitsForTheOwner(t *testing.T) {
 	if next := s.schedule().NextDue(ctx, now); !next.After(now) || next.After(now.Add(300*time.Millisecond)) {
 		t.Fatalf("looked at again %s after now, want when the hold ends", next.Sub(now))
 	}
+	s.ownerRoundsSeen([]proto.Session{{SessionID: "conv1", Status: proto.StatusWorking}}) // a running round holds it too (#25748)
+	s.ownerRoundsSeen([]proto.Session{{SessionID: "conv1", Status: proto.StatusIdle}})    // until the node shows it ended
 	waitFor(t, "the owner's hold to end", func() bool { return len(s.ownersPresent(time.Now())) == 0 })
 	s.schedule().RunDue(ctx, time.Now())
 	s.schedule().SchedState().Inflight.Wait()
