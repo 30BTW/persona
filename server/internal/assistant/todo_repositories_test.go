@@ -283,17 +283,17 @@ func TestTodoRepositoryReportsNotifyWithoutChangingLegacyProgress(t *testing.T) 
 	reply := artifactReportProof(f, todo, first, first)
 	s.advanceTaskReplyAt(t.Context(), todo, machine, session, first, reply.TS)
 	todo = todoNow(s, todo.ID)
-	todosTold(t, s)
+	todosToldNow(t, s)
 	before := strings.Count(f.eventTypes(), "todos")
 	reply = artifactReportProof(f, todo, "https://github.com/example/web/pull/8 "+first, first, "https://github.com/example/web/pull/8")
 	s.advanceTaskReplyAt(t.Context(), todo, machine, session, reply.Text, reply.TS)
-	todosTold(t, s)
+	todosToldNow(t, s)
 	after := strings.Count(f.eventTypes(), "todos")
 	if after <= before {
 		t.Fatal("new association with unchanged legacy stage/PR sent no update")
 	}
 	s.advanceTaskReplyAt(t.Context(), todo, machine, session, reply.Text, reply.TS)
-	todosTold(t, s)
+	todosToldNow(t, s)
 	if got := strings.Count(f.eventTypes(), "todos"); got != after {
 		t.Fatal("replayed links emitted another update", after, got)
 	}
@@ -309,7 +309,7 @@ func TestTodoRepositoryReportsNotifyWithoutChangingLegacyProgress(t *testing.T) 
 	if got := todoNow(s, todo.ID); got.Stage != "merge" || got.DoneAt != nil {
 		t.Fatal("metadata limit changed legacy progress", got)
 	}
-	todosTold(t, s)
+	todosToldNow(t, s)
 }
 
 func TestTodoRepositoryLegacyPRsImportOnceBeforeFirstEdit(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -104,27 +105,29 @@ func TestWorkspaceCatalogCachedRequestsDoNotWaitForDiscovery(t *testing.T) {
 }
 
 func TestWorkspaceCatalogColdSlowNodeDoesNotExhaustThreeSecondBudget(t *testing.T) {
-	d := newBoardDevs()
-	d.add("slow", func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
-		<-ctx.Done()
-		return nil, ctx.Err()
+	synctest.Test(t, func(t *testing.T) { // the stalled node's one-second budget passes on the bubble's clock
+		d := newBoardDevs()
+		d.add("slow", func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		d.add("fast", directoryNode)
+		s, _ := newBoardService(t, newMemoryBoardStore(), d)
+		r := httptest.NewRequest("GET", "/api/v1/workspaces", nil)
+		ctx, cancel := context.WithTimeout(r.Context(), 2500*time.Millisecond)
+		defer cancel()
+		r = r.WithContext(ctx)
+		r.Header.Set(RoleHeader, roleFull)
+		w := httptest.NewRecorder()
+		started := time.Now()
+		s.ServeHTTP(w, r)
+		elapsed := time.Since(started)
+		t.Logf("cold catalog with healthy and stalled nodes: %s", elapsed)
+		if elapsed >= 1800*time.Millisecond {
+			t.Fatalf("stalled node exceeded its one-second discovery budget: %s", elapsed)
+		}
+		if ctx.Err() != nil || w.Code != 200 || !strings.Contains(w.Body.String(), "/work/weather") || !strings.Contains(w.Body.String(), "slow") || !strings.Contains(w.Body.String(), "deadline") {
+			t.Fatalf("slow node exhausted caller budget or lost healthy catalog/error: ctx=%v HTTP %d %s", ctx.Err(), w.Code, w.Body)
+		}
 	})
-	d.add("fast", directoryNode)
-	s, _ := newBoardService(t, newMemoryBoardStore(), d)
-	r := httptest.NewRequest("GET", "/api/v1/workspaces", nil)
-	ctx, cancel := context.WithTimeout(r.Context(), 2500*time.Millisecond)
-	defer cancel()
-	r = r.WithContext(ctx)
-	r.Header.Set(RoleHeader, roleFull)
-	w := httptest.NewRecorder()
-	started := time.Now()
-	s.ServeHTTP(w, r)
-	elapsed := time.Since(started)
-	t.Logf("cold catalog with healthy and stalled nodes: %s", elapsed)
-	if elapsed >= 1800*time.Millisecond {
-		t.Fatalf("stalled node exceeded its one-second discovery budget: %s", elapsed)
-	}
-	if ctx.Err() != nil || w.Code != 200 || !strings.Contains(w.Body.String(), "/work/weather") || !strings.Contains(w.Body.String(), "slow") || !strings.Contains(w.Body.String(), "deadline") {
-		t.Fatalf("slow node exhausted caller budget or lost healthy catalog/error: ctx=%v HTTP %d %s", ctx.Err(), w.Code, w.Body)
-	}
 }

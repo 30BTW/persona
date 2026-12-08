@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -105,24 +106,26 @@ func TestWorkspaceCatalogFreshDoesNotReusePreMutationFlight(t *testing.T) {
 }
 
 func TestWorkspaceCatalogFreshTimeoutReturnsStaleSnapshot(t *testing.T) {
-	store := newMemoryBoardStore()
-	raw, _ := json.Marshal([]proto.Workspace{{Source: "herdr", SourceID: "old", Cwd: "/work/weather", Available: true}})
-	if err := store.SaveWorkspaceSnapshot(context.Background(), "slow", raw); err != nil {
-		t.Fatal(err)
-	}
-	release := make(chan struct{})
-	defer close(release)
-	d := newBoardDevs()
-	d.add("slow", func(context.Context, string, json.RawMessage) (any, error) {
-		<-release
-		return proto.WorkspacesResponse{}, nil
+	synctest.Test(t, func(t *testing.T) { // the fresh read's 1.5 s bound passes on the bubble's clock
+		store := newMemoryBoardStore()
+		raw, _ := json.Marshal([]proto.Workspace{{Source: "herdr", SourceID: "old", Cwd: "/work/weather", Available: true}})
+		if err := store.SaveWorkspaceSnapshot(context.Background(), "slow", raw); err != nil {
+			t.Fatal(err)
+		}
+		release := make(chan struct{})
+		defer close(release)
+		d := newBoardDevs()
+		d.add("slow", func(context.Context, string, json.RawMessage) (any, error) {
+			<-release
+			return proto.WorkspacesResponse{}, nil
+		})
+		s, _ := newBoardService(t, store, d)
+		start := time.Now()
+		w := boardCall(s, "GET", "/api/v1/workspaces?fresh=1", "", roleFull)
+		elapsed := time.Since(start)
+		t.Logf("bounded fresh fallback: %s", elapsed)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "/work/weather") || !strings.Contains(w.Body.String(), `"stale":true`) || elapsed < 1200*time.Millisecond || elapsed >= 1800*time.Millisecond {
+			t.Fatalf("unbounded or unmarked fallback: %s HTTP%d %s", elapsed, w.Code, w.Body)
+		}
 	})
-	s, _ := newBoardService(t, store, d)
-	start := time.Now()
-	w := boardCall(s, "GET", "/api/v1/workspaces?fresh=1", "", roleFull)
-	elapsed := time.Since(start)
-	t.Logf("bounded fresh fallback: %s", elapsed)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "/work/weather") || !strings.Contains(w.Body.String(), `"stale":true`) || elapsed < 1200*time.Millisecond || elapsed >= 1800*time.Millisecond {
-		t.Fatalf("unbounded or unmarked fallback: %s HTTP%d %s", elapsed, w.Code, w.Body)
-	}
 }

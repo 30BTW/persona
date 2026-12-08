@@ -188,7 +188,7 @@ func TestDirectCompletionEndsDecisionWithoutSending(t *testing.T) {
 						t.Fatal("the completed task is still on the pending board")
 					}
 				}
-				todosTold(t, e.s)
+				todosToldNow(t, e.s)
 				if e.todoOf("box", "s1") != "" || !strings.Contains(e.f.eventTypes(), "todos") {
 					t.Fatal("completion did not clear session decoration and notify clients")
 				}
@@ -246,29 +246,18 @@ func TestDirectCompletionEndsDecisionWithoutSending(t *testing.T) {
 func TestTodoAskChangesTellTheApps(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "查了，做不了")
-	todosEvents := func() int {
-		todosTold(t, s)
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		n := 0
-		for _, e := range f.events {
-			if e == "todos" {
-				n++
-			}
-		}
-		return n
-	}
-	before := todosEvents()
+	e := &todoEnv{t: t, s: s, f: f}
+	before := todosEvents(e)
 	s.askConclusion(t.Context(), todoNow(s, todo.ID), conclusionInput{Outcome: outcomeCannot, Reason: "对方接口不对外开放"})
-	if todosEvents() == before {
+	if todosEvents(e) == before {
 		t.Fatal("no todos event once the ask is kept")
 	}
 	at, _ := listedAsk(t, s, todo.ID)["asked_at"].(string)
-	before = todosEvents()
+	before = todosEvents(e)
 	if rec := acceptAt(s, todo.ID, at); rec.Code != http.StatusOK {
 		t.Fatalf("OK: %d %s", rec.Code, rec.Body.String())
 	}
-	if todosEvents() == before {
+	if todosEvents(e) == before {
 		t.Fatal("no todos event once the ask is taken")
 	}
 }

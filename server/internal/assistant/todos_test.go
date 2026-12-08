@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,7 +55,7 @@ func TestTodosCRUDAndPatch(t *testing.T) {
 		if patched.Todo.DoneAt != nil || patched.Todo.ReopenedAt == nil {
 			t.Fatalf("reopened = %+v", patched.Todo)
 		}
-		todosTold(t, e.s)
+		todosToldNow(t, e.s)
 		if got := e.f.eventTypes(); !strings.Contains(got, "todos") {
 			t.Fatalf("the apps were not told: %q", got)
 		}
@@ -356,21 +357,26 @@ func (g *gatedTodoStore) hold() {
 	}
 }
 
-// raceTodoWrites runs first, held by g once its write committed, against second, which starts only then. Without
-// the ordering second lands in memory before first does; with it, second waits for first. first is let go once
-// second finished or had a second to (the wait only bounds how long the ordering is given to show; the result
-// asserted does not depend on it).
-func raceTodoWrites(g *gatedTodoStore, first, second func()) {
+func raceTodoWrites(s *Service, g *gatedTodoStore, first, second func()) {
 	g.armed.Store(true)
-	firstDone, secondDone := make(chan struct{}), make(chan struct{})
+	raceHeld(s, g.committed, g.release, first, second)
+}
+
+// raceHeld runs first, held by its store once its write committed, against second, which starts only then. Without
+// the ordering second lands in memory before first does; with it, second waits for first, on the to-do write lock
+// first holds (todoBook.writing). first is let go (release) once second finished or waits on that lock, or had a
+// second to (the wait only bounds how long the ordering is given to show; the result asserted does not depend on it).
+func raceHeld(s *Service, committed <-chan struct{}, release chan struct{}, first, second func()) {
+	firstDone, secondDone := make(chan struct{}), make(chan struct{}, 1) // secondDone holds one once second finished
 	go func() { defer close(firstDone); first() }()
-	<-g.committed
-	go func() { defer close(secondDone); second() }()
-	select {
-	case <-secondDone:
-	case <-time.After(time.Second):
+	<-committed
+	go func() { defer func() { secondDone <- struct{}{} }(); second() }()
+	lock := fmt.Sprintf("lockSlow(%p)", &s.todos.writing) // what second's goroutine, made here, waits on
+	waits := func(g string) bool { return strings.Contains(g, lock) && strings.Contains(g, ".raceHeld in ") }
+	for end := time.Now().Add(time.Second); len(secondDone) == 0 && time.Now().Before(end) && !slices.ContainsFunc(goroutineStacks(), waits); {
+		time.Sleep(time.Millisecond) // sleep-ok: polls second's goroutine, for at most the second above
 	}
-	close(g.release)
+	close(release)
 	<-firstDone
 	<-secondDone
 }
@@ -402,7 +408,7 @@ func TestTodoPatchOrder(t *testing.T) {
 	e := newTodoEnv(t, g)
 	todo := e.create("two devices")
 	var a, b int
-	raceTodoWrites(g,
+	raceTodoWrites(e.s, g,
 		func() { a = e.do("PATCH", "/api/v1/todos/"+todo.ID, `{"done":true}`).Code },
 		func() { b = e.do("PATCH", "/api/v1/todos/"+todo.ID, `{"done":false}`).Code })
 	if a != http.StatusOK || b != http.StatusOK {
@@ -421,7 +427,7 @@ func TestTodoReopenOrder(t *testing.T) {
 	e.must("PATCH", "/api/v1/todos/"+todo.ID, `{"done":true}`)
 	var reopenErr error
 	var b int
-	raceTodoWrites(g,
+	raceTodoWrites(e.s, g,
 		func() { reopenErr = e.s.reopenTodo(context.Background(), todo.ID) },
 		func() { b = e.do("PATCH", "/api/v1/todos/"+todo.ID, `{"done":true}`).Code })
 	if reopenErr != nil || b != http.StatusOK {
@@ -450,7 +456,7 @@ func TestUserCompletionWinsLateSupervisorAcceptance(t *testing.T) {
 	var status int
 	var closed bool
 	var reviewErr error
-	raceTodoWrites(g,
+	raceTodoWrites(e.s, g,
 		func() { status = e.do("PATCH", "/api/v1/todos/"+todo.ID, `{"done":true}`).Code },
 		func() { closed, reviewErr = e.s.reviewDoneTodo(ctx, todo.ID, "Accepted later", true) })
 	if status != http.StatusOK || closed || reviewErr != nil {
@@ -822,30 +828,18 @@ func TestAutoDoneRefusedByTheStoreLeavesItOpen(t *testing.T) {
 	}
 }
 
-// raceAutoDone holds autoDoneTodo once its store write committed and runs other meanwhile (given a second to finish),
-// then lets the judgment reach memory: a writer that committed after it must not be undone by its older row.
+// raceAutoDone holds autoDoneTodo once its store write committed and runs other meanwhile (raceHeld), then lets the
+// judgment reach memory: a writer that committed after it must not be undone by its older row.
 func raceAutoDone(t *testing.T, e *todoEnv, st *pausingAutoDoneStore, id string, other func()) {
 	t.Helper()
-	done := make(chan error, 1)
-	go func() {
-		ok, err := e.s.autoDoneTodo(context.Background(), id, "做完了", time.Now().Add(-time.Minute))
-		if err == nil && !ok {
-			err = errors.New("autoDoneTodo did not close it")
-		}
-		done <- err
-	}()
-	<-st.stored
-	otherDone := make(chan struct{})
-	go func() { defer close(otherDone); other() }()
-	select {
-	case <-otherDone:
-	case <-time.After(time.Second):
+	var ok bool
+	var err error
+	raceHeld(e.s, st.stored, st.release, func() {
+		ok, err = e.s.autoDoneTodo(context.Background(), id, "做完了", time.Now().Add(-time.Minute))
+	}, other)
+	if err != nil || !ok {
+		t.Fatalf("autoDoneTodo = %v %v, want it closed", ok, err)
 	}
-	close(st.release)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	<-otherDone
 }
 
 // A retitle committed after the judgment's close: memory keeps the new title, as the store has it.

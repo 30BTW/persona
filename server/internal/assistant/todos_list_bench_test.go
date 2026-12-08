@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
@@ -454,33 +455,35 @@ func TestTodosListLineageAsEachHasIt(t *testing.T) {
 
 // ---- one task's {"type":"todos"} events ----
 
-// taskStepEvents runs one supervised task through the real tools (task_plan with a brief, the agent's turns, one
-// rework round, accepted) and answers how many {"type":"todos"} events the apps got for each step, each counted once
-// the step's events stopped coming.
-func taskStepEvents(tb testing.TB) (steps []string, events []int) {
+// taskStepHub is taskStepEvents' hub with its fake model's server, which a synctest bubble's test starts outside the
+// bubble: there its accept loop does not hold the bubble's clock; its calls close their connections, whose reads would.
+func taskStepHub(tb testing.TB) *fakeHub {
+	f := newFakeHub()
+	f.sessions["box"], f.settings = nil, &Settings{Timezone: "Asia/Shanghai"}
+	f.fakeModel(tb)
+	f.hello.Models.AI.Headers = map[string]string{"Connection": "close"}
+	return f
+}
+
+// taskStepEvents runs one supervised task on hub f (taskStepHub) through the real tools (task_plan with a brief, the
+// agent's turns, one rework round, accepted) and answers how many {"type":"todos"} events the apps got for each step,
+// each counted once the step's events stopped coming.
+func taskStepEvents(tb testing.TB, f *fakeHub) (s *Service, steps []string, events []int) {
 	tb.Helper()
-	s, f, _ := briefService(tb, "the login page crashes in landscape on the iPad, please fix it and add a test")
+	s = newQuietServiceOnHub(tb, f, nil, shortSuperviseTimings, Options{}) // briefService's, on f
+	s.briefsOptional = false
+	f.setItems(proto.Item{ID: "m1", Seq: 1, TS: time.Now().Add(-time.Hour), Role: "user", Kind: proto.KindText,
+		Text: "the login page crashes in landscape on the iPad, please fix it and add a test"})
 	presenceTimes(tb, 0, 0)
 	f.judge = `{"verdict":"done","reason":"PR merged, test added"}`
-	todosSent := func() int {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		n := 0
-		for _, e := range f.events {
-			if e == "todos" {
-				n++
-			}
-		}
-		return n
-	}
-	last := 0
+	e, last := &todoEnv{f: f}, 0
 	step := func(name string) {
 		// The step's writes go on in the background (the leader's link, the judge's answer): its events are in once
 		// none came for a while.
-		n, quiet := todosSent(), time.Now()
+		n, quiet := todosSent(e), time.Now()
 		for time.Since(quiet) < 400*time.Millisecond {
 			time.Sleep(10 * time.Millisecond) // sleep-ok: an event count is final only after a quiet stretch
-			if m := todosSent(); m != n {
+			if m := todosSent(e); m != n {
 				n, quiet = m, time.Now()
 			}
 		}
@@ -518,7 +521,7 @@ func taskStepEvents(tb testing.TB) (steps []string, events []int) {
 	if todoNow(s, todo.ID).DoneAt == nil {
 		tb.Fatal("the task did not close")
 	}
-	return steps, events
+	return s, steps, events
 }
 
 // BenchmarkTodosEventsOneTask: the {"type":"todos"} events one supervised task sends every app (each one a full read
@@ -526,7 +529,7 @@ func taskStepEvents(tb testing.TB) (steps []string, events []int) {
 func BenchmarkTodosEventsOneTask(b *testing.B) {
 	total := 0
 	for b.Loop() {
-		_, events := taskStepEvents(b)
+		_, _, events := taskStepEvents(b, taskStepHub(b))
 		for _, n := range events {
 			total += n
 		}
@@ -537,13 +540,20 @@ func BenchmarkTodosEventsOneTask(b *testing.B) {
 // Each step of a task changes the list once as the apps see it, and sends them one {"type":"todos"} event: the writes
 // of a step (the to-do, its report, its check, its supervision, its leader) are told together.
 func TestTodosEventsOnePerTaskStep(t *testing.T) {
-	steps, events := taskStepEvents(t)
-	for i, n := range events {
-		t.Logf("  %-48s %d", steps[i], n)
-		if n != 1 {
-			t.Errorf("%s: %d todos events, want 1", steps[i], n)
-		}
+	if todosSettle < 100*time.Millisecond { // what a step's writes, spread over real time, go out together within
+		t.Fatalf("todosSettle %s, want at least 100ms", todosSettle)
 	}
+	f := taskStepHub(t)
+	synctest.Test(t, func(t *testing.T) { // a quiet stretch ends once nothing in the bubble can run before its end
+		s, steps, events := taskStepEvents(t, f)
+		endFleetQueue(t, s)
+		for i, n := range events {
+			t.Logf("  %-48s %d", steps[i], n)
+			if n != 1 {
+				t.Errorf("%s: %d todos events, want 1", steps[i], n)
+			}
+		}
+	})
 }
 
 // The {"type":"todos"} of a write waits todosSettle for the rest of it; a change from the moment it goes out, even
@@ -553,17 +563,7 @@ func TestTodosEventWaitsForTheRestOfTheWrite(t *testing.T) {
 	s := New(Options{Hub: f, Logf: testLogf(t)})
 	clock := newFakeClock()
 	s.tpush.after = clock.After
-	sent := func() int {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		n := 0
-		for _, e := range f.events {
-			if e == "todos" {
-				n++
-			}
-		}
-		return n
-	}
+	sent := func() int { return todosSent(&todoEnv{f: f}) }
 	ctx := context.Background()
 	for range 5 {
 		s.todosChanged(ctx)

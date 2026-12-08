@@ -7,12 +7,28 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// todosToldNow is todosTold sending each {"type":"todos"} still settling at once, as a cleanup's todosTold does,
+// instead of waiting out todosSettle for it: the apps are told the same events, only sooner.
+func todosToldNow(t testing.TB, s *Service) {
+	waitFor(t, "no todos event settling", func() bool {
+		if last, ok := todosFlush.Load(s); ok {
+			if run, ok := last.(*sync.Map).LoadAndDelete(0); ok {
+				run.(func())() // the send's own 30 s bounds a stuck one
+			}
+		}
+		s.tpush.mu.Lock()
+		defer s.tpush.mu.Unlock()
+		return s.tpush.sending == 0
+	})
+}
 
 // A todo's chat thread (todo_thread.go, #5279): bound, rebound, unbound; one per todo and one todo per thread; the
 // apps get it with the todo and are told when it changes.
@@ -27,14 +43,8 @@ func threadOf(t *testing.T, e *todoEnv, id string) *TodoThread {
 }
 
 func todosEvents(e *todoEnv) int {
-	todosTold(e.t, e.s)
-	n := 0
-	for _, ev := range strings.Fields(e.f.eventTypes()) {
-		if ev == "todos" {
-			n++
-		}
-	}
-	return n
+	todosToldNow(e.t, e.s)
+	return todosSent(e)
 }
 
 func TestTodoThreadBinding(t *testing.T) {
