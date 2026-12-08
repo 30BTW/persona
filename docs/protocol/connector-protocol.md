@@ -132,7 +132,8 @@ A connector that declares `outbound_send` implements `connector.OutboundSender` 
 
 Since 2026-11-04, assistant-manager process groups / sorts Inbox (`docs/assistant/inbox.md` “Ownership: the manager owns the Inbox (2026-11-04)”). Connectors still talk only to hub; hub forwards `inbox.collect` unchanged and proxies `inbox.reply`, `inbox.settle`, `group.*` for manager. **Protocol unchanged**.
 
-Each messages entry: id, position, `sender_id`, `sender_name`, mine, mentioned, `mentioned_all`, type, text, at, media, `sender_handles: [{kind, value}]` (raw identity clues; hub stores HMAC only, `docs/assistant/knowledge.md` “Identity hints”).
+Each messages entry: id, position, `sender_id`, `sender_name`, `sender_type`, mine, mentioned, `mentioned_all`, type, text, at, media, `sender_handles: [{kind, value}]` (raw identity clues; hub stores HMAC only, `docs/assistant/knowledge.md` “Identity hints”).
+`sender_type` is optional and is `"user"` for a person, `"bot"` for a bot/app account or `"agent"` for an AI agent; omit it (or send `""`) when the source does not report the class. The hub treats an unreported class as a human sender (fail open); the knowledge base selection's `mentions` rule can set `ignore_bot_senders` to drop bot/agent @-mentions and their context windows (`docs/assistant/knowledge.md` “Ignoring bot/agent mention senders”).
 For `archive.changes`, nonempty `id` is stable within the batch source and chat: live ingestion keeps its first durable version and ignores replay, including edited
 bodies with that ID. Distinct IDs remain distinct even when their text is identical. `position` is pagination only. Missing IDs retain legacy append behavior
 without replay protection; existing Markdown cannot reconstruct old IDs (`docs/assistant/knowledge.md` "Connector replay and recovery").
@@ -248,7 +249,9 @@ one leaves it out, and its chats or documents never match that rule; a hub that 
   name in it (the program decides: an @-mention of the owner or, for a source without mention data, a match of the
   owner's display names in the text); `mentioned_all` says it mentions everyone in the chat (an @all / @everyone). A
   message can carry both. Report an @all as `mentioned_all` alone: whether it counts as a mention is the selection's
-  `include_all`, decided by the hub.
+  `include_all`, decided by the hub. `sender_type` (above) tells the hub whether the sender is a person, a bot/app or
+  an AI agent; report it on archive batches and history pages when the source knows it, and leave it absent for
+  search-anchor hits that only carry position and flags.
 - **A document** (`items.list`): `signals` are why it concerns the owner, each at most once: `mentions` (the document
   mentions the owner), `comment_mentions` (a comment or reply on it does), `authored` (the owner owns it), `viewed`
   (the owner opened it recently). Only what the program can list read-only; no other value.

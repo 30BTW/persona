@@ -440,6 +440,21 @@ func (d *historyDriver) stepPositional(ctx context.Context, e *kb.Engine, w hist
 	// The spans are the approved read plan's (the source's history view, resolved per the chat's filing source):
 	// mine context for owner anchors, mention context for mention-only anchors.
 	mineSpan, mentionSpan := w.need.Context, w.need.MentionContext
+	// The mention predicate is the Selection's single rule for this chat's history view — the same
+	// MentionOwns the backward AnchorFilter and WriteHistory's Evaluate use, so include_all and
+	// IgnoreBotSenders cannot diverge between the positional and backward paths. The search anchors
+	// gathered earlier carry no sender_type, so the bot filter for a search hit is applied only after
+	// an around page returns the full message (the anchor re-judgement after the page parse below).
+	sel, _ := Selection(e)
+	hsel := sel.HistoryView(d.source)
+	filing := w.chat.FiledAs
+	mentionPred := func(m kb.SourceMessage) bool {
+		return hsel.MentionOwns(filing, kb.MessageFactsOf(m))
+	}
+	ignoreBotMentions := false
+	if r := hsel.EffectiveMessageRule(filing, kb.RuleMentions); r.IgnoreBotSenders != nil && *r.IgnoreBotSenders {
+		ignoreBotMentions = true
+	}
 	windows := historyWindows(ps.Anchors, mineSpan, mentionSpan)
 	var a, b int64
 	found := false
@@ -479,15 +494,17 @@ func (d *historyDriver) stepPositional(ctx context.Context, e *kb.Engine, w hist
 	lo, hi := int64(math.MaxInt64), int64(-1)
 	var parsed []kb.SourceMessage
 	var pos []int64
+	msgByPos := map[int64]kb.SourceMessage{}
 	for _, m := range page.Messages {
 		p, err := strconv.ParseInt(m.Position, 10, 64)
 		if err != nil || p < 0 {
 			continue
 		}
 		parsed, pos = append(parsed, m), append(pos, p)
+		msgByPos[p] = m
 		lo, hi = min(lo, p), max(hi, p)
 		mine := w.need.Mine && m.Mine
-		if !mine && !(w.need.Mentions && historyMention(m)) {
+		if !mine && !(w.need.Mentions && mentionPred(m)) {
 			continue
 		}
 		if i := slices.IndexFunc(ps.Anchors, func(x kb.PositionAnchor) bool { return x.Pos == p }); i >= 0 {
@@ -497,6 +514,31 @@ func (d *historyDriver) stepPositional(ctx context.Context, e *kb.Engine, w hist
 		}
 	}
 	sort.Slice(ps.Anchors, func(i, j int) bool { return ps.Anchors[i].Pos < ps.Anchors[j].Pos })
+	// A search-found mention anchor has no sender class of its own (history.anchors returns position,
+	// time and the mine/mention flags; the around page is the first place the full SourceMessage with
+	// sender_type arrives). When that page proves a mention-class anchor is a bot/agent sender the
+	// effective mentions rule ignores, the anchor is not a valid mention: drop it before windows are
+	// rebuilt, so it opens no NearMention window and is not written as a mention. A same-position owner
+	// anchor (Mine merged from a mine hit or from m.Mine above) keeps its mine window; human senders and
+	// pages that omit sender_type stay (SenderIsBot false: fail open, matching the protocol default).
+	// droppedBotAnchors are mention-class search anchors this around page proved to be filtered
+	// bot/agent senders and removed. It is read again by the gap give-up block below.
+	var droppedBotAnchors []int64
+	if ignoreBotMentions {
+		for _, a := range ps.Anchors {
+			if a.Mine {
+				continue
+			}
+			if m, ok := msgByPos[a.Pos]; ok && kb.SenderIsBot(m.SenderType) {
+				droppedBotAnchors = append(droppedBotAnchors, a.Pos)
+			}
+		}
+		if len(droppedBotAnchors) > 0 {
+			ps.Anchors = slices.DeleteFunc(ps.Anchors, func(x kb.PositionAnchor) bool {
+				return !x.Mine && slices.Contains(droppedBotAnchors, x.Pos)
+			})
+		}
+	}
 	for i, p := range pos {
 		if p == 0 {
 			ps.Start = parsed[i].At
@@ -522,7 +564,13 @@ func (d *historyDriver) stepPositional(ctx context.Context, e *kb.Engine, w hist
 	case hi < 0 && q.After != "": // nothing newer than a-1
 		ps.Have = historyCover(ps.Have, a, math.MaxInt64)
 	}
-	if slices.Equal(before, ps.Have) { // nothing new came: the gap is given up, not asked for forever
+	// Nothing new came: give the gap up so the scan does not ask for it forever. When this step dropped
+	// at least one bot anchor, ps.Anchors shrank strictly (monotonic progress) and the rebuilt windows
+	// already decide what remains; covering [a,b] here — blanket or intersected with rebuilt windows —
+	// could mark a still-active overlapping neighbor window (for example a coexisting real human anchor
+	// whose ±span overlaps the dropped bot's) as read and lose messages. A later step against the
+	// remaining windows with no new coverage drops nothing and takes this give-up branch normally.
+	if slices.Equal(before, ps.Have) && len(droppedBotAnchors) == 0 {
 		ps.Have = historyCover(ps.Have, a, b)
 	}
 	edges := map[int64]bool{}
@@ -773,8 +821,11 @@ func (d *historyDriver) stepFallback(ctx context.Context, e *kb.Engine, w histor
 	}
 	sel, _ := Selection(e)
 	hsel := sel.HistoryView(d.source)
+	mentionPred := func(m kb.SourceMessage) bool {
+		return hsel.MentionOwns(w.chat.FiledAs, kb.MessageFactsOf(m))
+	}
 	yearDone := older || atStart
-	out, nearMine, nearMention := d.pick(w, hsel.MineContext(w.chat.FiledAs), hsel.MentionContext(w.chat.FiledAs), st, in, yearDone)
+	out, nearMine, nearMention := d.pick(w, hsel.MineContext(w.chat.FiledAs), hsel.MentionContext(w.chat.FiledAs), mentionPred, st, in, yearDone)
 	switch {
 	case yearDone: // the year is read; the next one starts from this page again (or nothing is older)
 		ps.Year, st.Filter = 0, nil

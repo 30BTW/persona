@@ -254,11 +254,11 @@ func currentReads(rec Plan, sel *kb.Selection, ret kb.Retention) historyconsent.
 		need := Need(sel, ret, rec.Source, c)
 		items = append(items, historyconsent.NewChatRead(
 			historyconsentadapt.ChatID(c.ID),
-			historyconsentadapt.ReadOf(need.Read, need.Whole, need.Personal, need.Mine, need.Mentions, need.Context, need.MentionContext, need.Days),
+			historyconsentadapt.ReadOf(need.Read, need.Whole, need.Personal, need.Mine, need.Mentions, need.Context, need.MentionContext, need.Days, need.IgnoreBotSenders),
 		))
 	}
 	u := unlistedNeed(sel, ret, rec.Source)
-	unlisted := historyconsentadapt.ReadOf(u.Read, u.Whole, u.Personal, u.Mine, u.Mentions, u.Context, u.MentionContext, u.Days)
+	unlisted := historyconsentadapt.ReadOf(u.Read, u.Whole, u.Personal, u.Mine, u.Mentions, u.Context, u.MentionContext, u.Days, u.IgnoreBotSenders)
 	return historyconsent.NewCurrentReads(items, unlisted)
 }
 

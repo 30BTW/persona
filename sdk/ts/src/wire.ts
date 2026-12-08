@@ -6663,6 +6663,13 @@ export interface ConnectorArchiveMessage {
   position?: string;
   sender_id?: string;
   sender_name?: string;
+  /**
+   * Sender class as the source reports it: "user" is a person, "bot" is a bot/app account and "agent" is an AI agent.
+   * Omit it or send an empty string when the source does not report the class; the hub treats an unreported class as
+   * a human sender (fail open). The knowledge base mentions rule can ignore bot/agent senders (selection rule
+   * ignore_bot_senders).
+   */
+  sender_type?: string;
   mine?: boolean;
   /**
    * The owner is mentioned by name in it (an @-mention of the owner, or the owner's display names): the program

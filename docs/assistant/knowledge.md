@@ -398,8 +398,8 @@ its entire chat directories, including receipts and any completed recovery state
 Which chats and documents the knowledge base keeps is decided by one selection config with priority rules (the issue has the design). The rules read only what the
 connector reports (`docs/protocol/connector-protocol.md` "Chat flags and document signals"): a chat's kind (dm, group, bot, official, system; a non-chat source's other kinds such as mail, issue, pr or subscription match no kind rule) and the
 owner's flags `bot` (the other side is a bot/app/agent regardless of kind), `muted`, `collapsed` and `done` (`kbwire.SourceChat` on every `archive.changes` batch, `connectorwire.HistoryChat` on every `history.chats` entry; both carry `bot`), a message's
-`mine`, `mentioned` (the owner by name) and `mentioned_all` (an @all, which counts only with the mentions rule's `include_all`), daily batches and history pages alike; a document's `signals` (`mentions`, `comment_mentions`, `authored`, `viewed`; `kbwire.Item.Signals`, kept with the item as the source last reported them). A connector that does
-not report one never matches its rule.
+`mine`, `mentioned` (the owner by name) and `mentioned_all` (an @all, which counts only with the mentions rule's `include_all`), and its `sender_type` (`"user"` / `"bot"` / `"agent"`; empty when the source does not report the class, `kbwire.SourceMessage.SenderType` on archive batches and history pages), daily batches and history pages alike; a document's `signals` (`mentions`, `comment_mentions`, `authored`, `viewed`; `kbwire.Item.Signals`, kept with the item as the source last reported them). A connector that does
+not report one never matches its rule; an unreported `sender_type` is treated as a human sender (fail open) so a source that has not adopted the field can never drop a real person's mention.
 
 ### Selection (#1523)
 
@@ -407,7 +407,7 @@ not report one never matches its rule.
 (`selection_validate.go`) and its evaluator for messages and documents (`selection_messages.go`, `selection_docs.go`), pure and table-tested (`selection_test.go`
 covers every example of the issue). `kb.Defaults()` is what a missing document means; `Validate` / `ParseSelection` refuse
 unknown fields and rule names, an `order` that does not hold every rule exactly once, `days` / `attachment_days` / `back_days` outside 1…36500 (null is fine),
-`context` outside 0…200 on `mine` or `mentions` (it is refused on every other rule), `include_all` on a rule other than `mentions`, per-source overrides
+`context` outside 0…200 on `mine` or `mentions` (it is refused on every other rule), `include_all` and `ignore_bot_senders` on a rule other than `mentions`, per-source overrides
 (`messages.sources`, and any `sources` nested inside a `history.<source>.messages` document) with an illegal/empty source key, an unknown rule name or a rule field out of bounds, and items without a source, a kind (`chat` / `doc`) or an id, twice, or stored without being read.
 Each `history.<source>.messages`, when present, is a complete `messages` document validated by the same shared `validateMessageRules` as the top level, including its nested per-source overrides.
 The manager hands the document to the engine (`Engine.Selection`); an engine without one keeps everything as before.
@@ -439,7 +439,7 @@ The manager hands the document to the engine (`Engine.Selection`); an engine wit
   | Priority | Rule | Matches |
   | --- | --- | --- |
   | 0 (not movable) | per-item setting | every message of that chat |
-  | 1 | `mentions` | a message that mentions the owner (an @all too with `include_all`) |
+  | 1 | `mentions` | a message that mentions the owner (an @all too with `include_all`); bot/agent senders are not mentions when `ignore_bot_senders` is on |
   | 1 | `mine` | a message the owner sent, and the `context` messages before and after it |
   | 2 | `dm` | a direct chat with a person |
   | 3 | `group` | a group that is not muted, collapsed or done |
@@ -462,6 +462,29 @@ The manager hands the document to the engine (`Engine.Selection`); an engine wit
   plan record's `mention_context`, expand-only): growing it is a widening (`ReadPlan.Wider` / `Read.Wider`) that revokes the source plan's approval and asks the owner
   to confirm again, symmetric to growing `mine` context. `kb_history_plan`'s `back_days` edit updates only the horizon and preserves the entry's `messages`.
 
+- **Ignoring bot/agent mention senders (`ignore_bot_senders`, #24855)**: the `mentions` rule carries an optional
+  `IgnoreBotSenders *bool` (JSON `ignore_bot_senders,omitempty`; nil or false keeps every sender and every older
+  document's behavior). When true, a mention whose `sender_type` is `bot` or `agent` (matched case- and
+  surrounding-space-insensitively by `kb.SenderIsBot`; `kb.MessageFacts.SenderBot` is set from `MessageFactsOf`) is
+  not a valid mention: it neither matches `RuleMentions` (named @-mention and @all alike, the latter still subject
+  to `include_all`) nor opens a `NearMention` context window. Empty/unreported `sender_type` and `"user"` are false,
+  so the hub fails open and never drops a real person's mention. The single predicate `Selection.MentionOwns(source,
+  MessageFacts)` — resolving the effective rule through `EffectiveMessageRule`, so global rules, `messages.sources`
+  overrides and a `history.<source>.messages` view all share it — serves `matches(RuleMentions)` in daily ingestion
+  and `WriteHistory`, the backward `AnchorFilter` seed predicates, and the positional around-page re-judgement;
+  there is no parallel mention implementation. The filter changes only the mentions anchor class: bot messages inside
+  a `mine` window (or a valid human-mention window) are still kept as context through `NearMine` / `NearMention`.
+  The resolved flag is part of the read fingerprint (`ReadPlan.ignore_bot_senders` and the `historyconsent.Read`
+  field / plan record `ignore_bot_senders`, expand-only with old records restoring false): enabling the filter is a
+  narrowing and never revokes an approval or restarts a state, while turning it off again (bot/agent mentions read
+  again) is a widening under `ReadPlan.Wider` / `Read.Wider` and takes the source plan's approval back exactly like
+  a larger context. The positional search path cannot see `sender_type` on `history.anchors` hits; after an around
+  page returns the full messages, a mention-class search anchor proved to be a filtered bot/agent sender is dropped
+  before its window is built (no `NearMention`, no standalone write). When an unreadable chat falls back to the
+  search hits' thin anchor messages (`keepAnchorHits`), those anchors carry no sender class, so the same fail-open
+  behavior applies: a bot hit the search returned without a full message is kept and re-judged by `WriteHistory` with
+  an empty sender type.
+
 - **Evaluation** (`Evaluate`): a per-item setting first (`read: false` stores nothing; `read, store` everything, with the item's days or else the rule that would
   otherwise decide; `read` alone only what `mentions` and `mine` keep), then the levels of `messages.order`: the first level with a matching rule decides, stored when
   one of its matching rules is on (days: the most of theirs), not stored when all are off; no match is not stored. `Decision.Rule` names what decided (a rule,
@@ -470,8 +493,9 @@ The manager hands the document to the engine (`Engine.Selection`); an engine wit
   `EffectiveMessageRule` so `messages.sources` overrides apply (the history view resolves the same way inside a `history.<source>.messages` document); a non-chat
   source's kind no rule knows (mail, issues, pull requests, subscriptions) is outside the selection and archived as before, while an unknown/empty kind of a
   chat-domain source normalizes to group (see "Kinds and the chat-domain boundary").
-  `ReadChat` is the read plan (not read / whole / only around the owner's messages and mention anchors, with the mine and mention context widths and how far
-  back); `ReadPlan.Wider` says a changed plan reads more, including a larger `mention_context`. `EvaluateDoc` does the same for documents by their signals (Documents below).
+  `ReadChat` is the read plan (not read / whole / only around the owner's messages and mention anchors, with the mine and mention context widths, the resolved
+  `ignore_bot_senders` filter and how far back); `ReadPlan.Wider` says a changed plan reads more, including a larger `mention_context` or re-enabling bot/agent
+  mention senders. `EvaluateDoc` does the same for documents by their signals (Documents below).
 - **Daily ingestion** (`Engine.Ingest`): every batch goes through the evaluator; only what it stores is written, with its rule's days (a line past them is not
   written). For `mine.context` each chat keeps the last N messages in `select/<chat id>.json` (whole while not stored, the id alone once stored; no identity hints)
   and how many of the next still follow one of the owner's, saved after the commit, so a restart or a replayed batch loses and doubles nothing. Context messages
@@ -588,7 +612,10 @@ assistant's `kb_history_*` tools control it. It is **off by default**.
 - **Personal reads** (`AnchorFilter`): for a chat read backwards, keep each anchor with its class's context on either side: the owner's own message with the `mine`
   rule's `context` (`Span`; a negative span keeps the anchor alone), and a message that mentions the owner with the `mentions` rule's `context` (`MentionSpan`; zero
   means the mentioned message alone, in which case `Keep` picks it on its own), splitting the gap it falls in; overlapping windows merge, everything else is counted
-  and dropped. Window-kept messages are reported to the writer as `NearMine` / `NearMention` by the anchor class that kept them. Each gap next to a kept window becomes one line `[……此处省略 N 条]` ("N messages left out
+  and dropped. The mention seed predicate is `Selection.MentionOwns` over the chat's resolved history view (the same predicate `WriteHistory` evaluates with), so
+  `include_all` and `ignore_bot_senders` apply here exactly as in daily ingestion: a bot/agent @-mention the rule ignores is neither an anchor nor a `NearMention`
+  window seed. Window-kept messages are reported to the writer as `NearMine` / `NearMention` by the anchor class that kept them; a bot message inside a `mine` window
+  is still reported `NearMine` and kept as context. Each gap next to a kept window becomes one line `[……此处省略 N 条]` ("N messages left out
   here", sender `·`). The design first said a line before and after every window; one line per gap says the same without two lines for one gap between close windows. The line
   is stamped with the oldest message it stands for, not the window's edge: that time is in the gap, so the line sorts between the two windows in the day files (written in the
   same batch after the older window), and it lands on the right day when a gap spans days. The filter buffers at most the largest configured span, and its state is saved with the chat's
@@ -643,10 +670,10 @@ have (often one the account left) is added as `unlisted` and judged as a group, 
 
 Approving (`kb_history_resume`) records `approved`, the read plan of every chat that is read, and `approved_unlisted`, that of a chat outside the list: a
 fingerprint of what the owner saw. Before every call the driver compares what the selection reads now: a chat read more (one that was not read, a whole chat that
-was read personally, a kind of personal message not looked for, a larger `mine` or `mentions` context, further back: `ReadPlan.Wider` and the consent `Read.Wider`
-on the same fields), a new chat in a refreshed list that is read, or an unlisted chat
-added by the search takes the approval back; the run ends and the owner gets a push, and nothing more is read until the plan is approved again. A change that
-reads less needs no approval and applies from the next page.
+was read personally, a kind of personal message not looked for, a larger `mine` or `mentions` context, bot/agent mention senders the approval excluded, further back:
+`ReadPlan.Wider` and the consent `Read.Wider` on the same fields, including the expand-only `ignore_bot_senders` record field), a new chat in a refreshed list that
+is read, or an unlisted chat added by the search takes the approval back; the run ends and the owner gets a push, and nothing more is read until the plan is approved
+again. A change that reads less needs no approval and applies from the next page (enabling `ignore_bot_senders` is such a narrowing).
 
 #### What is read
 
@@ -655,16 +682,20 @@ reads less needs no approval and applies from the next page.
   `error` (`cursor_stuck`). When a personal rule reads context, the filter around that class's anchors runs too, so those lines keep the rule's days.
 - **personal**, from a source that cannot search: the same backward read through `AnchorFilter`: the owner's messages with the `mine` rule's `context` on each
   side, and messages that mention the owner (`mentioned`, `mentioned_all`) with the `mentions` rule's `context` on each side (zero: the mentioned message alone,
-  kept by `Keep`). For such chats the import pages through the whole conversation to find
+  kept by `Keep`). Both mention seed predicates are the selection's unified `MentionOwns`, so `ignore_bot_senders` filters bot/agent senders before any window opens.
+  For such chats the import pages through the whole conversation to find
   them; the plan shows the estimate so the owner can exclude big chats per item.
 - **personal**, from a source with `history_anchors`, whose positions are consecutive numbers:
   1. The owner's messages are gathered for the whole account, one calendar year at a time from this year back as far as a personal read goes
      (`connectors.history_anchors`, paged), into `history/anchors-<source>.json` (resumable; identity hints never written; a selection that goes further back
-     later adds the years before), then grouped by chat.
+     later adds the years before), then grouped by chat. Search hits carry the mine/mention flags and position but no `sender_type`.
   2. In each chat, the window around every anchor is read: the `mine` context positions on each side of the owner's own message and the `mentions` context
      positions on each side of one that only mentions the owner (zero leaves that anchor at its own position). Around the anchor first (`around`), then `before` or `after` until covered. Windows that overlap or touch merge, and positions already
      kept are never asked for again (the state keeps the ranges covered). A message read that is the owner's or mentions the owner becomes an anchor too, since a
-     search can miss one. Covered means kept: a position a page returned outside every window is not covered, so when a later anchor widens a window over it, it
+     search can miss one. Because the around page returns the full `SourceMessage`, it is also the first place a search mention anchor's `sender_type` is known:
+     when `ignore_bot_senders` is on and the page proves a mention-class anchor is a `bot`/`agent` sender, that anchor is removed before the windows are rebuilt, so
+     it opens no `NearMention` window and is not written as a mention; a same-page human mention or owner window is unaffected, and bot messages inside a `mine`
+     window still keep their context. A page that omits `sender_type` leaves the search anchor in place (fail open). Covered means kept: a position a page returned outside every window is not covered, so when a later anchor widens a window over it, it
      is read again there (otherwise it would be missing with no omission line for it).
   3. Once every window is read, each gap between two windows gets one omission line with the number of positions it leaves out, stamped with the older window's newest
      message (its time is all that is known of the gap); the gap below the oldest window gets one stamped a minute before it. None is written above the newest window: those

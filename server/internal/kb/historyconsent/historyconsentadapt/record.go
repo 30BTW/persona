@@ -69,14 +69,15 @@ type chatRecord struct {
 
 // readRecord is the stored kb.ReadPlan shape (the selection's read of a chat).
 type readRecord struct {
-	Read           bool `json:"read,omitempty"`
-	Whole          bool `json:"whole,omitempty"`
-	Personal       bool `json:"personal,omitempty"`
-	Mine           bool `json:"mine,omitempty"`
-	Mentions       bool `json:"mentions,omitempty"`
-	Context        int  `json:"context,omitempty"`
-	MentionContext int  `json:"mention_context,omitempty"`
-	Days           int  `json:"days,omitempty"`
+	Read             bool `json:"read,omitempty"`
+	Whole            bool `json:"whole,omitempty"`
+	Personal         bool `json:"personal,omitempty"`
+	Mine             bool `json:"mine,omitempty"`
+	Mentions         bool `json:"mentions,omitempty"`
+	Context          int  `json:"context,omitempty"`
+	MentionContext   int  `json:"mention_context,omitempty"`
+	IgnoreBotSenders bool `json:"ignore_bot_senders,omitempty"`
+	Days             int  `json:"days,omitempty"`
 }
 
 // stopRecord is the stored STOP shape: the at field plus the embedded reason's inline fields.

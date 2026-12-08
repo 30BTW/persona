@@ -54,6 +54,12 @@ type SourceMessage struct {
 	Position   string `json:"position,omitempty"`
 	SenderID   string `json:"sender_id,omitempty"`
 	SenderName string `json:"sender_name,omitempty"`
+	// SenderType is the sender's class as the source reports it: "user" for a person, "bot" for a
+	// bot/app account and "agent" for an AI agent; "" when the source does not report the class (older
+	// connectors and search-anchor hits). The selection's mentions rule can ignore bot/agent senders
+	// (kb.MessageRule.IgnoreBotSenders); an empty value is treated as a human sender (fail open), so a
+	// source that has not adopted the field can never cause a real person's mention to be dropped.
+	SenderType string `json:"sender_type,omitempty"`
 	Mine       bool   `json:"mine,omitempty"`
 	// Mentioned: the owner is mentioned by name in it. The connector decides (an @-mention of the owner, or a match
 	// of the owner's display names), on archive.changes batches and history pages alike; the selection's mentions

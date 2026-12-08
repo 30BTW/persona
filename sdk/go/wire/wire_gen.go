@@ -6485,6 +6485,11 @@ type ConnectorArchiveMessage struct {
 	Position   string `json:"position,omitempty"`
 	SenderID   string `json:"sender_id,omitempty"`
 	SenderName string `json:"sender_name,omitempty"`
+	// Sender class as the source reports it: "user" is a person, "bot" is a bot/app account and "agent" is an AI agent.
+	// Omit it or send an empty string when the source does not report the class; the hub treats an unreported class as a
+	// human sender (fail open). The knowledge base mentions rule can ignore bot/agent senders (selection rule
+	// ignore_bot_senders).
+	SenderType string `json:"sender_type,omitempty"`
 	Mine       bool   `json:"mine,omitempty"`
 	// The owner is mentioned by name in it (an @-mention of the owner, or the owner's display names): the program
 	// decides, on archive.changes batches and history pages alike. An @all alone is mentioned_all.

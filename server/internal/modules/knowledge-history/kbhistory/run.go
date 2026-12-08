@@ -123,6 +123,9 @@ func historyKey(m kb.SourceMessage) string {
 // pick is what a backward read hands to WriteHistory of msgs (oldest first, within the chat's days), and which of
 // them are within the personal rules' context of an anchor (nearMine for the owner's messages, nearMention for the
 // ones that mention the owner; the maps feed HistoryWrite's NearMine/NearMention). flush: the read reached its end.
+// mentionPred is the Selection's single mention-anchor predicate for the chat's resolved history view
+// (Selection.MentionOwns over MessageFactsOf): it applies include_all and IgnoreBotSenders exactly as Evaluate does,
+// so a bot/agent @-mention the rule ignores neither becomes a kept anchor nor opens a NearMention window.
 //
 //   - whole: every message. When a personal rule reads context, the filter around that class's anchors runs too, so
 //     the lines around them keep that rule's days: those it brings from newer pages are handed again, and
@@ -136,7 +139,7 @@ func historyKey(m kb.SourceMessage) string {
 // is reported to both and WriteHistory keeps it as long as the longer of both rules, never shorter than either. One
 // kept on its own (a mention outside every window with no mention context) is not near, as daily ingestion would
 // judge it.
-func (d *historyDriver) pick(w historyWork, mineSpan, mentionSpan int, st *kb.HistoryState, msgs []kb.SourceMessage, flush bool) ([]kb.SourceMessage, map[string]bool, map[string]bool) {
+func (d *historyDriver) pick(w historyWork, mineSpan, mentionSpan int, mentionPred func(kb.SourceMessage) bool, st *kb.HistoryState, msgs []kb.SourceMessage, flush bool) ([]kb.SourceMessage, map[string]bool, map[string]bool) {
 	whole := w.need.Whole
 	var out []kb.SourceMessage
 	nearMine := map[string]bool{}
@@ -172,11 +175,11 @@ func (d *historyDriver) pick(w historyWork, mineSpan, mentionSpan int, st *kb.Hi
 	switch {
 	case w.need.Mentions && !whole && mentionSpan == 0:
 		// Mention anchors without a context window: the mentioned message alone, kept by Keep (the filter tells no
-		// near callback for it, so WriteHistory judges it by its own Mentioned fact).
-		f.Keep = historyMention
+		// near callback for it, so WriteHistory judges it by its own facts through the same selection predicate).
+		f.Keep = mentionPred
 	case mentionSpan > 0 && (w.need.Mentions || whole):
 		// Mention anchors with their own ±context window, as first-class window anchors.
-		f.MentionAnchor = historyMention
+		f.MentionAnchor = mentionPred
 		f.MentionSpan = mentionSpan
 	}
 	f.NearMine = func(m kb.SourceMessage) { nearMine[historyKey(m)] = true }
@@ -382,7 +385,12 @@ func (d *historyDriver) stepBackwards(ctx context.Context, e *kb.Engine, w histo
 	}
 	sel, _ := Selection(e)
 	hsel := sel.HistoryView(d.source)
-	out, nearMine, nearMention := d.pick(w, hsel.MineContext(w.chat.FiledAs), hsel.MentionContext(w.chat.FiledAs), st, historyFrom(msgs, cut), reached)
+	// The anchor predicate is the Selection's single mention rule for this chat's filing source, so the
+	// backward filter and WriteHistory's Evaluate apply include_all and IgnoreBotSenders identically.
+	mentionPred := func(m kb.SourceMessage) bool {
+		return hsel.MentionOwns(w.chat.FiledAs, kb.MessageFactsOf(m))
+	}
+	out, nearMine, nearMention := d.pick(w, hsel.MineContext(w.chat.FiledAs), hsel.MentionContext(w.chat.FiledAs), mentionPred, st, historyFrom(msgs, cut), reached)
 	added, err := d.write(ctx, e, w, out, nearMine, nearMention)
 	if err != nil {
 		return false, err

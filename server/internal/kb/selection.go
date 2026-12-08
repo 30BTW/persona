@@ -117,6 +117,13 @@ type MessageRule struct {
 	AttachmentDays *int `json:"attachment_days"`
 	// IncludeAll (mentions only): an @all counts as a mention (nil: true).
 	IncludeAll *bool `json:"include_all,omitempty"`
+	// IgnoreBotSenders (mentions only): when true, a mention whose sender is a bot/app or an AI agent
+	// (MessageFacts.SenderBot from kbwire.SourceMessage.SenderType "bot"/"agent") is not a valid mention:
+	// it neither matches RuleMentions nor opens a NearMention context window, for daily evaluation and
+	// the history import alike. Nil or false keeps every sender (the default and every older document);
+	// an unreported/empty sender type fails open as a human. The shared validator refuses this field on
+	// any rule other than mentions, including per-source and history overrides.
+	IgnoreBotSenders *bool `json:"ignore_bot_senders,omitempty"`
 	// Context is the messages before and after each anchor that count with the rule, bounded 0..SelectionMostContext.
 	// For mine (the owner's own messages) nil means defaultMineContext (50). For mentions (a message that mentions the
 	// owner) nil means 0: only the mentioned message itself, as before mention context existed.

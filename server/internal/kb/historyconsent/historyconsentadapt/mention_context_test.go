@@ -36,7 +36,7 @@ const oldMentionPlanJSON = `{
 
 func currentGroupReads(t *testing.T, mentionCtx int) historyconsent.CurrentReads {
 	t.Helper()
-	read := historyconsentadapt.ReadOf(true, false, true, true, true, 50, mentionCtx, 3650)
+	read := historyconsentadapt.ReadOf(true, false, true, true, true, 50, mentionCtx, 3650, false)
 	return historyconsent.NewCurrentReads(
 		[]historyconsent.ChatRead{historyconsent.NewChatRead(historyconsentadapt.ChatID("g1"), read)},
 		read,
@@ -66,7 +66,7 @@ func TestMentionContextWidensOldApprovalThroughAdapter(t *testing.T) {
 
 // A new approval records mention_context in the plan JSON and restores it, so the fingerprint survives a restart.
 func TestMentionContextRecordRoundTrip(t *testing.T) {
-	read := historyconsentadapt.ReadOf(true, false, true, true, true, 50, 12, 3650)
+	read := historyconsentadapt.ReadOf(true, false, true, true, true, 50, 12, 3650, false)
 	reads := historyconsent.NewCurrentReads(
 		[]historyconsent.ChatRead{historyconsent.NewChatRead(historyconsentadapt.ChatID("g1"), read)}, read)
 

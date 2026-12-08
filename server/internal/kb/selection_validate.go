@@ -149,6 +149,9 @@ func checkMessageRule(where, name string, r MessageRule) error {
 	if r.IncludeAll != nil && name != RuleMentions {
 		return selErr("%s: include_all is only for mentions", where)
 	}
+	if r.IgnoreBotSenders != nil && name != RuleMentions {
+		return selErr("%s: ignore_bot_senders is only for mentions", where)
+	}
 	if r.Context != nil {
 		if name != RuleMine && name != RuleMentions {
 			return selErr("%s: context is only for mine and mentions", where)

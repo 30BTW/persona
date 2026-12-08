@@ -14,19 +14,22 @@ import (
 )
 
 // ReadOf builds the core Read of a selection read plan's plain parts (the kb.ReadPlan fields the host computed).
-// mentionContext is the mentions rule's window on each side of a mention anchor (zero: the anchor alone).
-func ReadOf(read, whole, personal, mine, mentions bool, context, mentionContext, days int) historyconsent.Read {
+// mentionContext is the mentions rule's window on each side of a mention anchor (zero: the anchor alone);
+// ignoreBotSenders is the mentions rule's bot/agent sender filter (false: every reported mention counts, the
+// historical and old-record default).
+func ReadOf(read, whole, personal, mine, mentions bool, context, mentionContext, days int, ignoreBotSenders bool) historyconsent.Read {
 	present := mustValue(historyconsent.ParseFlag(read))
 	isWhole := mustValue(historyconsent.ParseFlag(whole))
 	isPersonal := mustValue(historyconsent.ParseFlag(personal))
 	isMine := mustValue(historyconsent.ParseFlag(mine))
 	isMentions := mustValue(historyconsent.ParseFlag(mentions))
+	ignoreBots := mustValue(historyconsent.ParseFlag(ignoreBotSenders))
 	ctx := mustValue(historyconsent.ParseCount(context))
 	mentionCtx := mustValue(historyconsent.ParseCount(mentionContext))
 	horizon := mustValue(historyconsent.ParseDays(days))
 	readOut := historyconsent.NewReadBuilder().
 		Present(present).Whole(isWhole).Personal(isPersonal).Mine(isMine).Mentions(isMentions).
-		Context(ctx).MentionContext(mentionCtx).Days(horizon).Build()
+		Context(ctx).MentionContext(mentionCtx).IgnoreBotSenders(ignoreBots).Days(horizon).Build()
 	r := mustValue(readOut)
 	return r
 }

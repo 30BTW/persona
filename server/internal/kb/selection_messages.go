@@ -79,13 +79,64 @@ type MessageFacts struct {
 	Mine         bool
 	Mentioned    bool // the owner by name
 	MentionedAll bool // an @all: a mention only with include_all
-	NearMine     bool // within Selection.MineContext messages of one the owner sent
-	NearMention  bool // within Selection.MentionContext messages of one that mentions the owner
+	// SenderBot: the message's sender is a bot/app or an AI agent as the source reported it
+	// (kbwire.SourceMessage.SenderType "bot" or "agent"). Empty/unreported and "user" are false: the
+	// selection fails open so a source that does not report the class never drops a real person.
+	SenderBot   bool
+	NearMine    bool // within Selection.MineContext messages of one the owner sent
+	NearMention bool // within Selection.MentionContext messages of one that mentions the owner
+}
+
+// SenderIsBot reports whether the source-reported sender class is an automated sender: the standard
+// vocabulary is "bot" (a bot/app account) and "agent" (an AI agent), matched case- and
+// surrounding-space-insensitively. Any other value — including "" (the source did not report it) and
+// "user" — is false. This is the one normalization every SenderBot fact and history anchor
+// re-judgement goes through.
+func SenderIsBot(senderType string) bool {
+	switch strings.ToLower(strings.TrimSpace(senderType)) {
+	case "bot", "agent":
+		return true
+	default:
+		return false
+	}
 }
 
 // MessageFactsOf are a message's own facts (NearMine is the caller's: it knows the neighbours).
 func MessageFactsOf(m SourceMessage) MessageFacts {
-	return MessageFacts{Mine: m.Mine, Mentioned: m.Mentioned, MentionedAll: m.MentionedAll}
+	return MessageFacts{
+		Mine:         m.Mine,
+		Mentioned:    m.Mentioned,
+		MentionedAll: m.MentionedAll,
+		SenderBot:    SenderIsBot(m.SenderType),
+	}
+}
+
+// MentionOwns is the single mention-anchor predicate of the selection: whether a message's own facts
+// make it a valid mention of the owner under the source's effective mentions rule. It counts a named
+// mention (Mentioned) or an @all when the rule's IncludeAll is on (nil defaults to on), and rejects
+// bot/agent senders when the rule sets IgnoreBotSenders to true. It is shared by matches(RuleMentions)
+// (daily ingestion and WriteHistory evaluation) and by every history anchor decision — the backward
+// AnchorFilter seed predicates and the positional around-page re-judgement — so per-source overrides
+// and HistoryView rules can never grow a parallel mention interpretation.
+//
+// It judges only the message itself: a NearMention context neighbour is not an anchor and is matched
+// separately by matches. The rule's On switch is not read here; callers gate anchor selection on the
+// read plan (ReadChat / HistoryReadChat), which already encodes whether the mentions rule stores.
+// With IgnoreBotSenders nil or false the result is exactly the historical
+// `Mentioned || (MentionedAll && include_all)` test.
+func (s *Selection) MentionOwns(source string, m MessageFacts) bool {
+	r := s.EffectiveMessageRule(source, RuleMentions)
+	mention := m.Mentioned
+	if !mention && m.MentionedAll && (r.IncludeAll == nil || *r.IncludeAll) {
+		mention = true
+	}
+	if !mention {
+		return false
+	}
+	if r.IgnoreBotSenders != nil && *r.IgnoreBotSenders && m.SenderBot {
+		return false
+	}
+	return true
 }
 
 // ruleDays are a message rule's days, resolved: its own, else text_days; attachments its own, else the source's,
@@ -115,8 +166,10 @@ func (s *Selection) matches(name string, c ChatFacts, m MessageFacts) bool {
 	kind := c.EffectiveKind()
 	switch name {
 	case RuleMentions:
-		r := s.EffectiveMessageRule(c.Source, RuleMentions)
-		return m.Mentioned || (m.MentionedAll && (r.IncludeAll == nil || *r.IncludeAll)) || m.NearMention
+		// The message's own mention claim goes through the one MentionOwns predicate (include_all and
+		// IgnoreBotSenders included); a NearMention context neighbour matches regardless of its own
+		// sender class because it is kept as the context of a valid anchor.
+		return s.MentionOwns(c.Source, m) || m.NearMention
 	case RuleMine:
 		return m.Mine || m.NearMine
 	case RuleDM:
@@ -295,13 +348,19 @@ type ReadPlan struct {
 	// MentionContext is how many messages are read on each side of one that mentions the owner (the mentions rule's
 	// context, with Mentions); zero means only the mentioned message itself.
 	MentionContext int `json:"mention_context,omitempty"`
+	// IgnoreBotSenders is the mentions rule's sender filter as the plan resolves it for the chat's source: true when
+	// the effective mentions rule excludes bot/agent senders. It is part of the read fingerprint: turning the filter
+	// off again (bot/agent mentions back in) grows the mention anchor set and its windows, so Wider reports it. Old
+	// plans and history states omit the field and restore false (the historical behavior: every reported mention
+	// counts); enabling the filter is a narrowing and never widens.
+	IgnoreBotSenders bool `json:"ignore_bot_senders,omitempty"`
 	// Days is how far back anything of it can be stored (the most days of the rules that can store its messages).
 	Days int `json:"days,omitempty"`
 }
 
 // Wider says p reads something q does not: a chat q left unread, a whole chat q read only around the owner's
 // messages, a kind of personal message q did not look for, more around the owner's or a mention anchor's messages,
-// or further back.
+// bot/agent mention senders q excluded, or further back.
 func (p ReadPlan) Wider(q ReadPlan) bool {
 	switch {
 	case !p.Read:
@@ -315,6 +374,12 @@ func (p ReadPlan) Wider(q ReadPlan) bool {
 		p.Mentions && !q.Mentions ||
 		p.Mine && p.Context > q.Context ||
 		p.Mentions && p.MentionContext > q.MentionContext ||
+		// q's plan ignored bot/agent senders and p reads them again: the mention anchor set grows. This
+		// bit belongs to the mentions read only: a plan with Mentions=false (for example a chat read only
+		// by the mine rule) never filtered mention senders, so toggling the flag there must not widen.
+		// The reverse (p enables the filter and narrows) is not wider; the zero value on old records means
+		// "no filter".
+		p.Mentions && !p.IgnoreBotSenders && q.IgnoreBotSenders ||
 		p.Days > q.Days
 }
 
@@ -346,6 +411,13 @@ func (s *Selection) ReadChat(ret Retention, c ChatFacts) ReadPlan {
 	}
 	if p.Mentions {
 		p.MentionContext = s.MentionContext(c.Source)
+		// The sender filter is part of the mentions fingerprint only. Whole reads return earlier via the
+		// plain rule and mine-only plans have no mention anchors, so the bit stays false for them; this
+		// keeps toggling the filter from falsely widening those plans' approval/state comparison. Resolve
+		// through EffectiveMessageRule so per-source and history views apply.
+		if r := s.EffectiveMessageRule(c.Source, RuleMentions); r.IgnoreBotSenders != nil && *r.IgnoreBotSenders {
+			p.IgnoreBotSenders = true
+		}
 	}
 	p.Read = p.Mine || p.Mentions
 	p.Personal = p.Read
