@@ -402,7 +402,7 @@ func (s *Service) autopullIdleDirectionsTick(ctx context.Context) int {
 				OnceID:    autopull.OnceID(dir.id, now, previews),
 			}
 			c, listed := s.session(ctx, dir.machine, dir.id)
-			if !listed || !autopull.SessionIdle(c) || !assistantwire.ReportsTurnErrors(c.Agent) || s.directRelayBlocked(ctx, dir.machine, c, listed, dir.id, msg) {
+			if !listed || !autopull.SessionWakeable(c) || !assistantwire.ReportsTurnErrors(c.Agent) || s.directRelayBlocked(ctx, dir.machine, c, listed, dir.id, msg) {
 				recordSkip(dir.id, assistantwire.SelfCheckAutopullLeaderBusy)
 				continue
 			}
@@ -479,7 +479,7 @@ func (s *Service) autopullIdleDirectionsTick(ctx context.Context) int {
 			OnceID:    autopull.ReplenishOnceID(dir.id, now),
 		}
 		c, listed := s.session(ctx, dir.machine, dir.id)
-		if !listed || !autopull.SessionIdle(c) || !assistantwire.ReportsTurnErrors(c.Agent) || s.directRelayBlocked(ctx, dir.machine, c, listed, dir.id, msg) {
+		if !listed || !autopull.SessionWakeable(c) || !assistantwire.ReportsTurnErrors(c.Agent) || s.directRelayBlocked(ctx, dir.machine, c, listed, dir.id, msg) {
 			recordSkip(dir.id, assistantwire.SelfCheckAutopullLeaderBusy)
 			continue
 		}
@@ -900,13 +900,10 @@ func (s *Service) autopullLeaderStatus(ctx context.Context, machine, dirID strin
 	if !ok {
 		c, ok = s.session(ctx, machine, dirID)
 	}
-	if !ok || c.Status == proto.StatusOffline {
-		return assistantwire.SelfCheckAutopullLeaderOffline
+	if outcome := autopull.LeaderSessionStatus(c, ok); outcome != "" {
+		return outcome
 	}
-	if c.PendingInteractions > 0 || c.State == proto.StateNeedsYou {
-		return assistantwire.SelfCheckAutopullPendingDecision
-	}
-	if !autopull.SessionIdle(c) || !assistantwire.ReportsTurnErrors(c.Agent) || s.runtimeWithoutSupervisionPolicy(ctx, machine, dirID) {
+	if s.runtimeWithoutSupervisionPolicy(ctx, machine, dirID) {
 		return assistantwire.SelfCheckAutopullLeaderBusy
 	}
 	if waiting, ok := s.relayWaitingFor(dirID); !ok || waiting {

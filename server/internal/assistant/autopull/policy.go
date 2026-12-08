@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -574,6 +575,58 @@ func SessionIdle(c proto.Session) bool {
 		return false
 	}
 	return true
+}
+
+// StopBarsWake reports whether the way c stopped rules out starting it again for a wake: the stop causes a cold start
+// for a message refuses (the user's stop or quit, a failed resume or compaction), or a turn Persona's own Stop
+// interrupted. Those wait for a person.
+func StopBarsWake(c proto.Session) bool {
+	if c.TurnErrorKind == proto.TurnErrorStopped {
+		return true
+	}
+	if c.Capabilities == nil {
+		return false
+	}
+	switch c.Capabilities.StopCause {
+	case proto.StopUser, proto.StopExit, proto.StopResumeFailed, proto.StopCompactFailed:
+		return true
+	}
+	return false
+}
+
+// SessionWakeable reports whether a wake may be sent to a leader session: it is cleanly idle (SessionIdle), or it is
+// resting, its process released after a quiet spell, with nothing queued or pending and no stop that waits for a person
+// (StopBarsWake). A resting conversation resumes on its next message, so the wake is what brings it back.
+func SessionWakeable(c proto.Session) bool {
+	if SessionIdle(c) {
+		return true
+	}
+	if !c.Assistant || c.Archived || c.IsDeleted() || c.Status != proto.StatusOffline {
+		return false
+	}
+	if c.Starting || len(c.Queued) != 0 || c.BackgroundWorking || len(c.Background) > 0 || c.PendingInteractions > 0 || c.AwaitsReply {
+		return false
+	}
+	if c.State == proto.StateWorking || c.State == proto.StateNeedsYou {
+		return false
+	}
+	return !StopBarsWake(c)
+}
+
+// LeaderSessionStatus classifies a leader session for autopull self-check before checking service-level relay or plan
+// holds: a missing session or an offline session whose stop bars wake is leader_offline, pending user interactions are
+// pending_decision, and an un-wakeable or non-ReportsTurnErrors session is leader_busy.
+func LeaderSessionStatus(c proto.Session, ok bool) assistantwire.SelfCheckAutopullOutcome {
+	if !ok || (c.Status == proto.StatusOffline && StopBarsWake(c)) {
+		return assistantwire.SelfCheckAutopullLeaderOffline
+	}
+	if c.PendingInteractions > 0 || c.State == proto.StateNeedsYou {
+		return assistantwire.SelfCheckAutopullPendingDecision
+	}
+	if !SessionWakeable(c) || !assistantwire.ReportsTurnErrors(c.Agent) {
+		return assistantwire.SelfCheckAutopullLeaderBusy
+	}
+	return ""
 }
 
 // BuildThroughputUsageBounds constructs strictly increasing microsecond-aligned span boundaries over

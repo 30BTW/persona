@@ -635,6 +635,98 @@ func TestAutopullExpiredOwnerCardHoldsOnlyItsTodo(t *testing.T) {
 	})
 }
 
+// A leader whose process was released after a quiet spell is listed as offline and resumes on its next message, so
+// autopull wakes it for a ready to-do. One whose stop waits for a person stays down, and one with input still queued
+// is busy, not offline.
+func TestAutopullWakesRestingLeader(t *testing.T) {
+	ctx, base := context.Background(), time.Date(2026, 12, 4, 15, 30, 0, 0, time.UTC)
+	lastOutcome := func(s *Service) assistantwire.SelfCheckAutopullOutcome {
+		for _, d := range s.collectSelfCheckAutopullStatus(ctx, base).Directions {
+			if string(d.DirectionID) == "lead1" {
+				return d.LastOutcome
+			}
+		}
+		return ""
+	}
+	rest := func(f *fakeHub, edit func(*proto.Session)) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for i := range f.sessions["server"] {
+			if c := &f.sessions["server"][i]; c.SessionID == "lead1" {
+				c.Status, c.State = proto.StatusOffline, proto.StateOffline
+				if edit != nil {
+					edit(c)
+				}
+			}
+		}
+	}
+	for name, edit := range map[string]func(*proto.Session){
+		"resting_leader_with_a_ready_todo_is_woken":     func(c *proto.Session) { c.Capabilities = &proto.SessionCapabilities{StopCause: proto.StopIdle} },
+		"resting_leader_with_no_recorded_stop_is_woken": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, f, _, _ := newAutopullFixture(t, base, "lead1")
+			putTestTodo(s, &Todo{ID: "t_ready", Title: "Add parser tests", DirectionID: "lead1", CreatedAt: base})
+			rest(f, edit)
+			if got := s.autopullIdleDirectionsTick(ctx); got != 1 || f.sent() != 1 {
+				t.Fatalf("woken=%d sends=%d, want the resting leader woken once", got, f.sent())
+			}
+			sent := f.lastSend(t)
+			if text, _ := sent["text"].(string); sent["session_id"] != "lead1" || !strings.Contains(text, "[t_ready]") {
+				t.Fatalf("wake to %v must list the ready to-do:\n%s", sent["session_id"], text)
+			}
+		})
+	}
+	for name, tc := range map[string]struct {
+		mutate func(*fakeHub)
+		want   assistantwire.SelfCheckAutopullOutcome
+	}{
+		"stopped_by_the_user_stays_down": {func(f *fakeHub) {
+			rest(f, func(c *proto.Session) { c.Capabilities = &proto.SessionCapabilities{StopCause: proto.StopUser} })
+		}, assistantwire.SelfCheckAutopullLeaderOffline},
+		"turn_interrupted_by_stop_stays_down":  {func(f *fakeHub) { rest(f, func(c *proto.Session) { c.TurnErrorKind = proto.TurnErrorStopped }) }, assistantwire.SelfCheckAutopullLeaderOffline},
+		"queued_input_is_busy":                 {func(f *fakeHub) { rest(f, func(c *proto.Session) { c.Queued = []string{"finish the review first"} }) }, assistantwire.SelfCheckAutopullLeaderBusy},
+		"unlisted_leader_is_offline":           {func(f *fakeHub) { f.mu.Lock(); f.sessions["server"] = f.sessions["server"][:1]; f.mu.Unlock() }, assistantwire.SelfCheckAutopullLeaderOffline},
+		"unreachable_machine_is_still_offline": {func(f *fakeHub) { rest(f, nil); f.devices = []Device{{ID: "server", Name: "Server", Reachable: false}} }, assistantwire.SelfCheckAutopullLeaderOffline},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, f, _, _ := newAutopullFixture(t, base, "lead1")
+			putTestTodo(s, &Todo{ID: "t_ready", Title: "Add parser tests", DirectionID: "lead1", CreatedAt: base})
+			tc.mutate(f)
+			if got := s.autopullIdleDirectionsTick(ctx); got != 0 || f.sent() != 0 {
+				t.Fatalf("woken=%d sends=%d, want no wake", got, f.sent())
+			}
+			if got := lastOutcome(s); got != tc.want {
+				t.Fatalf("last outcome = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Autopull keeps its own copy of the stop causes a cold start for a message refuses (the autopull package cannot
+// import this one). Whatever a2aStopped refuses, autopull must refuse too.
+func TestAutopullWakeRefusesEveryStopA2ARefuses(t *testing.T) {
+	causes := []proto.StopCause{
+		proto.StopUnknown, proto.StopUser, proto.StopIdle, proto.StopTaskCompleted, proto.StopRestart, proto.StopExit,
+		proto.StopResumeFailed, proto.StopCompactFailed, proto.StopUsageLimit, proto.StopTransientError, proto.StopTimeout,
+	}
+	refused := 0
+	for _, cause := range causes {
+		c := proto.Session{SessionID: "lead1", Assistant: true, Agent: "claude", Status: proto.StatusOffline, State: proto.StateOffline,
+			Capabilities: &proto.SessionCapabilities{StopCause: cause}}
+		if !a2aStopped(c) {
+			continue
+		}
+		refused++
+		if autopull.SessionWakeable(c) || !autopull.StopBarsWake(c) {
+			t.Errorf("stop cause %q: a2aStopped refuses it, so autopull must not wake it", cause)
+		}
+	}
+	if refused != 4 {
+		t.Fatalf("a2aStopped refused %d stop causes, want the four this test was written against", refused)
+	}
+}
+
 func TestAutopullQuotaUsageLimitAndHeadroomFailClosed(t *testing.T) {
 	ctx := context.Background()
 	base := time.Date(2026, 12, 4, 16, 0, 0, 0, time.UTC)
@@ -643,16 +735,7 @@ func TestAutopullQuotaUsageLimitAndHeadroomFailClosed(t *testing.T) {
 		s, f, _, now := newAutopullFixture(t, base, "lead1")
 		putTestTodo(s, &Todo{ID: "t_ready", Title: "Add parser tests", DirectionID: "lead1", CreatedAt: base})
 		resetAt := base.Add(20 * time.Minute)
-		f.sessions["server"] = append(f.sessions["server"], proto.Session{
-			SessionID:         "other_sess",
-			MachineID:         "server",
-			Status:            proto.StatusIdle,
-			Launcher:          "claude",
-			TurnError:         "You've hit your session limit",
-			TurnErrorKind:     proto.TurnErrorUsageLimit,
-			TurnErrorResetsAt: &resetAt,
-			UpdatedAt:         base.Add(-2 * time.Minute),
-		})
+		f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: "other_sess", MachineID: "server", Status: proto.StatusIdle, Launcher: "claude", TurnError: "You've hit your session limit", TurnErrorKind: proto.TurnErrorUsageLimit, TurnErrorResetsAt: &resetAt, UpdatedAt: base.Add(-2 * time.Minute)})
 		if got := s.autopullIdleDirectionsTick(ctx); got != 0 || f.sent() != 0 {
 			t.Fatalf("during usage-limit reset wait: woken=%d sends=%d", got, f.sent())
 		}
@@ -666,15 +749,7 @@ func TestAutopullQuotaUsageLimitAndHeadroomFailClosed(t *testing.T) {
 	t.Run("session_usage_limit_without_reset_uses_bounded_window", func(t *testing.T) {
 		s, f, _, now := newAutopullFixture(t, base, "lead1")
 		putTestTodo(s, &Todo{ID: "t_ready", Title: "Add parser tests", DirectionID: "lead1", CreatedAt: base})
-		f.sessions["server"] = append(f.sessions["server"], proto.Session{
-			SessionID:     "other_sess",
-			MachineID:     "server",
-			Status:        proto.StatusIdle,
-			Launcher:      "claude",
-			TurnError:     "usage limit reached",
-			TurnErrorKind: proto.TurnErrorUsageLimit,
-			UpdatedAt:     base.Add(-10 * time.Minute),
-		})
+		f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: "other_sess", MachineID: "server", Status: proto.StatusIdle, Launcher: "claude", TurnError: "usage limit reached", TurnErrorKind: proto.TurnErrorUsageLimit, UpdatedAt: base.Add(-10 * time.Minute)})
 		if got := s.autopullIdleDirectionsTick(ctx); got != 0 || f.sent() != 0 {
 			t.Fatalf("inside 30m fallback window: woken=%d sends=%d", got, f.sent())
 		}
@@ -691,15 +766,7 @@ func TestAutopullQuotaUsageLimitAndHeadroomFailClosed(t *testing.T) {
 		s.models().HealthState().Mu.Lock()
 		s.models().HealthState().Loaded = true
 		s.models().HealthState().Recs = map[string]*models.LauncherHealth{
-			models.ChannelHealthKey("server", proto.NativeChannel("claude")): {
-				Machine:   "server",
-				Launcher:  "claude",
-				Channel:   proto.NativeChannel("claude"),
-				State:     models.HealthFailing,
-				Kind:      models.ErrKindUsageLimit,
-				CheckedAt: base.Add(-1 * time.Minute),
-				ResetsAt:  &resetAt,
-			},
+			models.ChannelHealthKey("server", proto.NativeChannel("claude")): {Machine: "server", Launcher: "claude", Channel: proto.NativeChannel("claude"), State: models.HealthFailing, Kind: models.ErrKindUsageLimit, CheckedAt: base.Add(-1 * time.Minute), ResetsAt: &resetAt},
 		}
 		s.models().HealthState().Mu.Unlock()
 		if got := s.autopullIdleDirectionsTick(ctx); got != 0 || f.sent() != 0 {
@@ -874,16 +941,8 @@ func TestAutopullQuietHoursSilentAndZeroP0Bypass(t *testing.T) {
 	// 23:30 UTC is inside overnight quiet hours 22:00-08:00 UTC.
 	night := time.Date(2026, 12, 4, 23, 30, 0, 0, time.UTC)
 	s, f, _, _ := newAutopullFixture(t, night, "lead1")
-	setSettings(t, s, func(v *Settings) {
-		v.TodosV2QuietHours = "22:00-08:00"
-		v.Timezone = "UTC"
-	})
-	putTestTodo(s, &Todo{
-		ID:          "t_night",
-		Title:       "Run nightly lint cleanup",
-		DirectionID: "lead1",
-		CreatedAt:   night.Add(-time.Hour),
-	})
+	setSettings(t, s, func(v *Settings) { v.TodosV2QuietHours, v.Timezone = "22:00-08:00", "UTC" })
+	putTestTodo(s, &Todo{ID: "t_night", Title: "Run nightly lint cleanup", DirectionID: "lead1", CreatedAt: night.Add(-time.Hour)})
 
 	if got := s.autopullIdleDirectionsTick(ctx); got != 1 {
 		t.Fatalf("night-shift woken = %d, want 1", got)

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/repositorywire"
@@ -255,5 +256,69 @@ func TestSupervisionAllowsIdleAndReplenish(t *testing.T) {
 		if got := SupervisionAllowsReplenish(tc.mode); got != tc.wantReplenish {
 			t.Errorf("SupervisionAllowsReplenish(%q) = %v, want %v", tc.mode, got, tc.wantReplenish)
 		}
+	}
+}
+
+func TestSessionWakeableRestingLeader(t *testing.T) {
+	resting := func(edit func(*proto.Session)) proto.Session {
+		c := proto.Session{SessionID: "lead1", Assistant: true, Agent: "claude", Status: proto.StatusOffline, State: proto.StateOffline}
+		if edit != nil {
+			edit(&c)
+		}
+		return c
+	}
+	if !SessionWakeable(resting(nil)) {
+		t.Fatal("a resting leader with nothing pending must be wakeable")
+	}
+	if SessionIdle(resting(nil)) {
+		t.Fatal("a resting leader is not idle: only SessionWakeable admits it")
+	}
+	if idle := (proto.Session{Assistant: true, Status: proto.StatusIdle}); !SessionWakeable(idle) {
+		t.Fatal("an idle leader stays wakeable")
+	}
+	for _, cause := range []proto.StopCause{proto.StopIdle, proto.StopTaskCompleted, proto.StopRestart, proto.StopUsageLimit, proto.StopTransientError, proto.StopTimeout} {
+		if c := resting(func(c *proto.Session) { c.Capabilities = &proto.SessionCapabilities{StopCause: cause} }); !SessionWakeable(c) || StopBarsWake(c) {
+			t.Errorf("stop cause %q must leave a resting leader wakeable", cause)
+		}
+	}
+	// The stop causes a cold start for a message refuses, one at a time.
+	for _, cause := range []proto.StopCause{proto.StopUser, proto.StopExit, proto.StopResumeFailed, proto.StopCompactFailed} {
+		if c := resting(func(c *proto.Session) { c.Capabilities = &proto.SessionCapabilities{StopCause: cause} }); SessionWakeable(c) || !StopBarsWake(c) {
+			t.Errorf("stop cause %q must keep a resting leader down", cause)
+		}
+	}
+	for name, edit := range map[string]func(*proto.Session){
+		"turn_stopped":        func(c *proto.Session) { c.TurnErrorKind = proto.TurnErrorStopped },
+		"queued_input":        func(c *proto.Session) { c.Queued = []string{"next"} },
+		"starting":            func(c *proto.Session) { c.Starting = true },
+		"background_working":  func(c *proto.Session) { c.BackgroundWorking = true },
+		"pending_interaction": func(c *proto.Session) { c.PendingInteractions = 1 },
+		"awaits_reply":        func(c *proto.Session) { c.AwaitsReply = true },
+		"needs_you":           func(c *proto.Session) { c.State = proto.StateNeedsYou },
+		"state_working":       func(c *proto.Session) { c.State = proto.StateWorking },
+		"not_assistant":       func(c *proto.Session) { c.Assistant = false },
+		"archived":            func(c *proto.Session) { c.Archived = true },
+	} {
+		if SessionWakeable(resting(edit)) {
+			t.Errorf("%s: a resting leader must not be wakeable", name)
+		}
+	}
+	if busy := (proto.Session{Assistant: true, Status: proto.StatusWorking}); SessionWakeable(busy) {
+		t.Fatal("a working leader is not wakeable")
+	}
+	if got := LeaderSessionStatus(proto.Session{}, false); got != assistantwire.SelfCheckAutopullLeaderOffline {
+		t.Fatalf("unlisted leader status = %q, want leader_offline", got)
+	}
+	if got := LeaderSessionStatus(resting(nil), true); got != "" {
+		t.Fatalf("resting leader status = %q, want empty (wakeable)", got)
+	}
+	if got := LeaderSessionStatus(resting(func(c *proto.Session) { c.Capabilities = &proto.SessionCapabilities{StopCause: proto.StopUser} }), true); got != assistantwire.SelfCheckAutopullLeaderOffline {
+		t.Fatalf("user-stopped leader status = %q, want leader_offline", got)
+	}
+	if got := LeaderSessionStatus(resting(func(c *proto.Session) { c.Queued = []string{"next"} }), true); got != assistantwire.SelfCheckAutopullLeaderBusy {
+		t.Fatalf("queued resting leader status = %q, want leader_busy", got)
+	}
+	if got := LeaderSessionStatus(resting(func(c *proto.Session) { c.PendingInteractions = 1 }), true); got != assistantwire.SelfCheckAutopullPendingDecision {
+		t.Fatalf("pending-interaction leader status = %q, want pending_decision", got)
 	}
 }
