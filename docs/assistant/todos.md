@@ -2030,7 +2030,7 @@ Routes under `/api/v1/modules/personal-todos`:
 
 | Request | Input and response |
 | --- | --- |
-| `GET /items` | Personal checklist items in newest-first order, as `{"items": [...]}`. |
+| `GET /items` | Personal checklist items in newest-first order, as `{"items": [...], "due": {...}}`. `due` splits the active items (not done, not set aside for Someday) into overdue, due today and later in the owner's time zone, the To-dos board's due buckets in the same shape and by the same rule (`docs/protocol/protocol.md` "Due buckets on the to-do board (#19376)"). The assistant's `personal_todo_list` tool returns the items without it. |
 | `POST /items` | Title, optional notes, section and checklist, plus the legacy `due_at`, `due_date`, `remind_at` and `priority` fields. Returns 201 with `{"item": ...}`. |
 | `GET /items/{id}` | One item by its original to-do ID. |
 | `PATCH /items/{id}` | Edit supported fields, including `done`. Omitted fields keep their values. To clear a due date or reminder, send null. |

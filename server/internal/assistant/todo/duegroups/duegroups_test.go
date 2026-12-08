@@ -2,6 +2,7 @@ package duegroups_test
 
 import (
 	"encoding/json"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -47,78 +48,67 @@ func ids(s ...string) []wireids.TodoID {
 	return out
 }
 
-// The same to-dos at the same moment in two zones: 2026-12-05 20:00 UTC is already 2026-12-06 04:00 in Shanghai.
-func TestBucketsInTwoZones(t *testing.T) {
-	shanghai, err := time.LoadLocation("Asia/Shanghai")
+// The cases spec/fixtures/due-groups/cases.json holds, which Personal To-dos' buckets pass too
+// (modules/personal-todos, due.go): the same items at the same moment land in the same bucket in both.
+func TestSharedDueCases(t *testing.T) {
+	raw, err := os.ReadFile("../../../../../spec/fixtures/due-groups/cases.json")
 	if err != nil {
-		t.Skip("no zone data:", err)
+		t.Fatal(err)
 	}
-	now := *at(t, "2026-12-05T20:00:00Z")
-	rows := func(loc *time.Location) []projection.Facts {
-		return []projection.Facts{
-			{ID: "undated-new", Loc: loc},
-			{ID: "day-dec5", DueDate: "2026-12-05", Loc: loc},                // UTC: today; Shanghai: its day ended, overdue
-			{ID: "day-dec6", DueDate: "2026-12-06", Loc: loc},                // UTC: later; Shanghai: today
-			{ID: "at-2200z", DueAt: at(t, "2026-12-05T22:00:00Z"), Loc: loc}, // both: later today (Shanghai 06:00)
-			{ID: "at-0100z", DueAt: at(t, "2026-12-06T01:00:00Z"), Loc: loc}, // UTC: tomorrow; Shanghai: today 09:00
-			{ID: "at-1000z", DueAt: at(t, "2026-12-05T10:00:00Z"), Loc: loc}, // both: passed, overdue
-			{ID: "day-dec3", DueDate: "2026-12-03", Loc: loc},                // both: overdue, the longest ago
-			{ID: "closed-dec5", DueDate: "2026-12-05", Loc: loc},             // not open: in no bucket
-			{ID: "day-dec9", DueDate: "2026-12-09", Loc: loc},                // both: later
-			{ID: "undated-old", Loc: loc},
-		}
+	var file struct {
+		Cases []struct {
+			Name  string `json:"name"`
+			Now   string `json:"now"`
+			Zone  string `json:"zone"`
+			Items []struct {
+				ID      string `json:"id"`
+				DueAt   string `json:"due_at"`
+				DueDate string `json:"due_date"`
+				Open    *bool  `json:"open"`
+			} `json:"items"`
+			Overdue      []string `json:"overdue"`
+			DueToday     []string `json:"due_today"`
+			Later        []string `json:"later"`
+			NextBoundary string   `json:"next_boundary"`
+			OutZone      string   `json:"out_zone"`
+			JSON         string   `json:"json"`
+		} `json:"cases"`
 	}
-	open := func(list []projection.Facts) func(int) bool {
-		return func(i int) bool { return list[i].ID != "closed-dec5" }
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
 	}
-	cases := []struct {
-		name                     string
-		loc                      *time.Location
-		overdue, dueToday, later []wireids.TodoID
-		next, zone               string
-	}{
-		{
-			name:     "UTC",
-			loc:      time.UTC,
-			overdue:  ids("at-1000z", "day-dec3"),
-			dueToday: ids("day-dec5", "at-2200z"),
-			// A day before its timed to-do on the same day, then the undated in the list's order.
-			later: ids("day-dec6", "at-0100z", "day-dec9", "undated-new", "undated-old"),
-			next:  "2026-12-05T22:00:00Z",
-			zone:  "UTC",
-		},
-		{
-			name:     "Shanghai",
-			loc:      shanghai,
-			overdue:  ids("day-dec5", "at-1000z", "day-dec3"),
-			dueToday: ids("day-dec6", "at-2200z", "at-0100z"),
-			later:    ids("day-dec9", "undated-new", "undated-old"),
-			next:     "2026-12-06T06:00:00+08:00",
-			zone:     "Asia/Shanghai",
-		},
+	if len(file.Cases) == 0 {
+		t.Fatal("no cases")
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			list := rows(c.loc)
-			due := duegroups.Board(list, open(list), now, c.loc)
+	for _, c := range file.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			loc := time.FixedZone("Local", 0) // what the manager reads days in while the owner's zone is unknown
+			if c.Zone != "Local" {
+				if loc, err = time.LoadLocation(c.Zone); err != nil {
+					t.Skip("no zone data:", err)
+				}
+			}
+			list := make([]projection.Facts, len(c.Items))
+			closed := map[int]bool{}
+			for i, it := range c.Items {
+				list[i] = projection.Facts{ID: it.ID, DueDate: it.DueDate, Loc: loc}
+				if it.DueAt != "" {
+					list[i].DueAt = at(t, it.DueAt)
+				}
+				closed[i] = it.Open != nil && !*it.Open
+			}
+			due := duegroups.Board(list, func(i int) bool { return !closed[i] }, *at(t, c.Now), loc)
 			got := buckets(t, due)
-			for key, want := range map[assistantwire.TodoBoardDueKey][]wireids.TodoID{
-				assistantwire.TodoBoardDueKeyOverdue:  c.overdue,
-				assistantwire.TodoBoardDueKeyDueToday: c.dueToday,
-				assistantwire.TodoBoardDueKeyLater:    c.later,
+			for key, want := range map[assistantwire.TodoBoardDueKey][]string{
+				assistantwire.TodoBoardDueKeyOverdue:  c.Overdue,
+				assistantwire.TodoBoardDueKeyDueToday: c.DueToday,
+				assistantwire.TodoBoardDueKeyLater:    c.Later,
 			} {
-				if !slices.Equal(got[key], want) {
+				if !slices.Equal(got[key], ids(want...)) {
 					t.Errorf("%s = %v, want %v", key, got[key], want)
 				}
 			}
-			total := 0
-			for _, g := range due.Groups {
-				total += g.TotalCount
-			}
-			if total != len(list)-1 {
-				t.Errorf("buckets hold %d to-dos, want every open one (%d)", total, len(list)-1)
-			}
-			raw, err := json.Marshal(due)
+			out, err := json.Marshal(due)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -126,11 +116,14 @@ func TestBucketsInTwoZones(t *testing.T) {
 				NextBoundary string `json:"next_boundary"`
 				Zone         string `json:"zone"`
 			}
-			if err := json.Unmarshal(raw, &wire); err != nil {
+			if err := json.Unmarshal(out, &wire); err != nil {
 				t.Fatal(err)
 			}
-			if wire.NextBoundary != c.next || wire.Zone != c.zone {
-				t.Errorf("next_boundary %q zone %q, want %q %q", wire.NextBoundary, wire.Zone, c.next, c.zone)
+			if wire.NextBoundary != c.NextBoundary || wire.Zone != c.OutZone {
+				t.Errorf("next_boundary %q zone %q, want %q %q", wire.NextBoundary, wire.Zone, c.NextBoundary, c.OutZone)
+			}
+			if c.JSON != "" && string(out) != c.JSON {
+				t.Errorf("answer\n got %s\nwant %s", out, c.JSON)
 			}
 		})
 	}
@@ -167,29 +160,5 @@ func TestBoundaryMovesTheTodo(t *testing.T) {
 	// The list's cache expires at the start of a due day too, or a cached answer would keep the old buckets.
 	if got := projection.NextReadBoundary(&list[1], *at(t, "2026-12-05T20:00:00Z")); !got.Equal(*at(t, "2026-12-06T00:00:00Z")) {
 		t.Errorf("NextReadBoundary = %v, want the start of the due day", got)
-	}
-}
-
-// Nothing dated left to move: no boundary, every bucket still listed, the undated in later, and no zone for the
-// machine's own.
-func TestUndatedAndEmpty(t *testing.T) {
-	list := []projection.Facts{{ID: "b"}, {ID: "a"}, {ID: "old", DueDate: "2026-01-01"}}
-	machine := time.FixedZone("Local", 0) // what the manager reads days in while the owner's zone is unknown
-	due := duegroups.Board(list, func(int) bool { return true }, *at(t, "2026-12-05T20:00:00Z"), machine)
-	got := buckets(t, due)
-	if !slices.Equal(got[assistantwire.TodoBoardDueKeyLater], ids("b", "a")) || len(got[assistantwire.TodoBoardDueKeyDueToday]) != 0 ||
-		!slices.Equal(got[assistantwire.TodoBoardDueKeyOverdue], ids("old")) {
-		t.Errorf("buckets %v", got)
-	}
-	if !due.NextBoundary.IsZero() || due.Zone != "" {
-		t.Errorf("next_boundary %v zone %q, want neither", due.NextBoundary, due.Zone)
-	}
-	empty := duegroups.Board(nil, func(int) bool { return true }, *at(t, "2026-12-05T20:00:00Z"), time.UTC)
-	raw, err := json.Marshal(empty)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := `{"groups":[{"key":"overdue","total_count":0,"visible_count":0,"todo_ids":[]},{"key":"due_today","total_count":0,"visible_count":0,"todo_ids":[]},{"key":"later","total_count":0,"visible_count":0,"todo_ids":[]}],"zone":"UTC"}`; string(raw) != want {
-		t.Errorf("empty board\n got %s\nwant %s", raw, want)
 	}
 }

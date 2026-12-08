@@ -2967,6 +2967,13 @@ members, takes the earliest `next_boundary`, and keeps `zone` only when every ma
 contributing board lacks `due`, the merged board omits it. An older manager omits `due`; clients then keep the status
 sections and do not offer the due grouping.
 
+**Personal To-dos (#24893).** `GET /api/v1/modules/personal-todos/items` carries `due` in the same shape and by the
+same rule for its active items (not done, and not set aside for Someday past now): `todo_ids` are the items' IDs in
+the list. The module computes it in the owner's time zone (`server/internal/modules/personal-todos/due.go`); the
+board's buckets and the module's pass the same cases (`spec/fixtures/due-groups/cases.json`). The module has no list
+cache, so a read at `next_boundary` sees the moved buckets. A module from before it omits `due`, and clients keep the
+plain list.
+
 ### Moving work between computers (#18021)
 
 A manager that returns `machine_handoffs: true` from `GET /api/v1/assistant` accepts an owner-only
