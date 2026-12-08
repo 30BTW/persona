@@ -120,6 +120,16 @@ def counts_views():
             yield "CountsView", f"{where}.when.view", c["when"]["view"]
 
 
+def conversation_trays():
+    """(definition, sample) of every tray spec/fixtures/entries expects (#25810), and of every whole tray in
+    entries/tray/views.json."""
+    for name in ("entries/cases.json", "entries/tray/cases.json"):
+        for c in cases(name):
+            yield "ConversationTrayEntries", f"{name} {c['name']}.expected.tray", c["expected"]["tray"]
+    for c in cases("entries/tray/views.json"):
+        yield "ConversationTray", f"entries/tray/views.json {c['name']}.view", c["view"]
+
+
 def inbox_sources():
     """(definition, sample) of every stored-source fact whose visibility rule inbox-sources pins (#17399)."""
     for where, c in domain_cases("inbox-sources"):
@@ -334,7 +344,8 @@ SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "device-prefs.schema.json": device_pref_frames,
            "extension-notifications.schema.json": extension_notifications,
            "extension-schedules.schema.json": extension_schedules,
-           "agent-view.schema.json": agent_views, "collab.schema.json": collab_values, "counts.schema.json": counts_views, "ids.schema.json": wire_ids,
+           "agent-view.schema.json": agent_views, "collab.schema.json": collab_values, "conversation-tray.schema.json": conversation_trays,
+           "counts.schema.json": counts_views, "ids.schema.json": wire_ids,
            "hub-upgrade.schema.json": hub_upgrade_statuses,
            "inbox-offers.schema.json": inbox_offers, "inbox-sources.schema.json": inbox_sources,
            "integrations-projection.schema.json": integrations_projections, "live-calls.schema.json": live_calls_values,

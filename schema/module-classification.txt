@@ -266,6 +266,7 @@ go server/internal/assistant/todocategory core
 go server/internal/assistant/todohandoff core
 go server/internal/assistant/todolist core
 go server/internal/assistant/topicsnapshot core
+go server/internal/assistant/tray core
 go server/internal/assistant/turnchanges core
 go server/internal/assistant/undeliveredbg core
 go server/internal/assistant/usagelimit core

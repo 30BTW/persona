@@ -106,7 +106,7 @@
               },
               {
                 "key": "task:t-plants",
-                "counted": false
+                "uncounted": true
               },
               {
                 "key": "agent:mac/m-free"
@@ -441,7 +441,7 @@
               },
               {
                 "key": "task:t-move",
-                "counted": false
+                "uncounted": true
               }
             ]
           },
@@ -1060,12 +1060,12 @@
             "rows": [
               {
                 "key": "task:t-garden",
-                "counted": false
+                "uncounted": true
               },
               {
                 "key": "task:t-seeds",
                 "root": "task:t-garden",
-                "counted": false
+                "uncounted": true
               }
             ]
           },

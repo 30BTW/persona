@@ -62,9 +62,10 @@ same input the same way. Rows and wording are each platform's own; the split and
 
 ## The tray (#25810)
 
-`expected.tray` pins the tray the web draws, in the shape the hub is to send it once it sorts each conversation's
-entries itself (#25810). For now the web replays it (`web/src/lib/assistant-tray-fixture.test.ts`); the hub's replay
-comes with the hub's sorting. Apple and Android ignore the field.
+`expected.tray` pins each conversation's tray: the entries the web draws, in the shape of the manager's
+`ConversationTrayEntries` (`schema/wire/conversation-tray.schema.json`, #25810). The manager's sorting
+(`server/internal/assistant/tray`, `TestTheTrayIsTheWebsTray`) and the web (`web/src/lib/assistant-tray-fixture.test.ts`)
+replay it; Apple and Android ignore the field.
 
 - One object per entry: `running` (In progress), `verify` (To verify), `parked` (Parked), `review` (Persona reviewing)
   and `finished` (Finished), each `{n, rows?, shelved?}`. `rows` and `shelved` are absent when empty. Needs you is not
@@ -76,12 +77,12 @@ comes with the hub's sorting. Apple and Android ignore the field.
   - `review`: its rows the To-dos page counts open;
   - `verify`: its rows;
   - `finished`: its rows nobody has opened since they finished.
-- A row is `{key, root?, counted?, fresh?}`, in the order the tray lists it:
+- A row is `{key, root?, uncounted?, fresh?}`, in the order the tray lists it:
   - `key` uses the keys above.
   - `root` is the key of the top-level row it folds under, absent for a top-level row. Tasks fold by `part_of`, through
     tasks the tray does not list; the members of a cycle are listed on their own, and a task below a cycle joins the
     first member it reaches (`trayTaskRoots`).
-  - `counted: false` marks a listed row that does not count: a task nobody started, or one the To-dos page does not
+  - `uncounted: true` marks a listed row that does not count: a task nobody started, or one the To-dos page does not
     count open.
   - `fresh: true` marks a Finished row nobody has opened since it finished.
 - `shelved` (In progress only) lists the folded rows nobody worked on for 48 hours. They are never counted, but a
@@ -91,3 +92,6 @@ comes with the hub's sorting. Apple and Android ignore the field.
   task's idle steps, another conversation's own tasks, and a group with nothing started. It sits in a folder of its own
   so that Android's `FixtureReader`, which reads every JSON file in `entries/`, and Apple do not replay it until they
   fold steps under their parents.
+- `tray/views.json` holds whole trays as the manager sends them (`ConversationTray`: `epoch`, `rev`, `as_of` and the
+  entries), the wire schema's samples (`scripts/test/test_wire_schema.py`). An entry the manager does not sort is
+  absent, never empty.
