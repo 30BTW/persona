@@ -45,11 +45,19 @@ var webDist embed.FS
 // dir's files revalidate by their Last-Modified; the built-in copy's have no modification time, so they carry an ETag
 // of their content (rootTags).
 func webApp(dir string) http.Handler {
+	return webAppWithIdentity(dir, nil)
+}
+
+func webAppWithIdentity(dir string, identity func(*http.Request) *indexSignInMeta) http.Handler {
 	embedded, _ := fs.Sub(webDist, "webdist")
-	return webFrom(dir, embedded)
+	return webFromWithIdentity(dir, embedded, identity)
 }
 
 func webFrom(dir string, embedded fs.FS) http.Handler {
+	return webFromWithIdentity(dir, embedded, nil)
+}
+
+func webFromWithIdentity(dir string, embedded fs.FS, identity func(*http.Request) *indexSignInMeta) http.Handler {
 	tags := &rootTags{}
 	var hasEmbedded bool
 	var embeddedAt time.Time
@@ -123,7 +131,7 @@ func webFrom(dir string, embedded fs.FS) http.Handler {
 			w.Header().Set("Content-Security-Policy", htmlRuntimeWorkerCSP)
 		}
 		if file == "index.html" {
-			serveIndex(w, r, site, builtIn, tags)
+			serveIndex(w, r, site, builtIn, tags, identity)
 			return
 		}
 		if builtIn && asset && brotliWanted(r) && serveBrotli(w, r, site, name) {
@@ -394,7 +402,7 @@ func htmlRuntimeWorker(name string) bool {
 	return strings.HasPrefix(name, "assets/html-runtime.worker-") && strings.HasSuffix(name, ".js") && !strings.Contains(strings.TrimPrefix(name, "assets/"), "/")
 }
 
-func serveIndex(w http.ResponseWriter, r *http.Request, site fs.FS, builtIn bool, tags *rootTags) {
+func serveIndex(w http.ResponseWriter, r *http.Request, site fs.FS, builtIn bool, tags *rootTags, identity func(*http.Request) *indexSignInMeta) {
 	b, err := fs.ReadFile(site, "index.html")
 	if err != nil {
 		http.NotFound(w, r)
@@ -407,7 +415,16 @@ func serveIndex(w http.ResponseWriter, r *http.Request, site fs.FS, builtIn bool
 	w.Header().Add("Vary", "X-Forwarded-Prefix")
 	prefix := forwardedPrefix(r)
 	body := withBase(b, prefix)
-	if builtIn {
+	if identity != nil {
+		w.Header().Add("Vary", "Accept-Language")
+		if meta := identity(r); meta != nil {
+			body = withSignInIdentity(body, meta)
+		}
+		// Dynamic sign-in identity can change without changing index.html's disk mtime: key revalidation
+		// on the rendered content ETag so look/name updates never receive a stale 304.
+		mod = time.Time{}
+		setETag(w, r, contentTag(body), int64(len(body)), "index.html")
+	} else if builtIn {
 		tag, ok := contentTag(body), true
 		if prefix == "" {
 			tag, ok = tags.of(site, "index.html")

@@ -80,6 +80,20 @@ export function setFaviconBase(icon: { light: string; dark: string } | null): vo
   setFaviconBadge(faviconNeeds);
 }
 
+function setIconHref(link: HTMLLinkElement, href: string) {
+  let same = link.getAttribute("href") === href;
+  if (!same && typeof document !== "undefined") {
+    try {
+      same = new URL(link.getAttribute("href") ?? "", document.baseURI).href === new URL(href, document.baseURI).href;
+    } catch {
+      same = false;
+    }
+  }
+  if (!same) link.setAttribute("href", href);
+  if (href.startsWith("data:image/png") || /\.png(?:$|\?)/i.test(href)) link.setAttribute("type", "image/png");
+  else if (!same) link.removeAttribute("type");
+}
+
 /** Swaps the page's icon links (index.html has a light and a dark one, chosen by the browser's media query) for the
  *  badged copy of each, or back to the originals at 0. The files themselves come through the service worker like any
  *  other icon (lib/sw-routes.ts "static": the hub's, else the cached one), so this also works offline; the drawn
@@ -93,12 +107,12 @@ export function setFaviconBadge(needs: number): void {
     link.dataset.original ??= link.getAttribute("href") ?? "";
     const original = link.dataset.original;
     if (!text) {
-      link.setAttribute("href", original);
+      setIconHref(link, original);
       continue;
     }
     badged(original, text).then(
-      (url) => seq === faviconSeq && link.setAttribute("href", url),
-      () => seq === faviconSeq && link.setAttribute("href", original), // the icon can't be read: leave it as it is
+      (url) => seq === faviconSeq && setIconHref(link, url),
+      () => seq === faviconSeq && setIconHref(link, original), // the icon can't be read: leave it as it is
     );
   }
 }

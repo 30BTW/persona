@@ -103,4 +103,20 @@ export function useLookIcon(): LookIcon | null {
 }
 
 // The page starts with the last look's icon in the tab (index.html names the app icon's files).
-if (typeof document !== "undefined" && icon) setFaviconBase({ light: icon.light, dark: icon.dark });
+// When the hub already injected the current sign-in identity into index.html, keep the server-rendered
+// favicon unless the cached look icon matches that exact look and revision.
+if (typeof document !== "undefined" && icon) {
+  let apply = true;
+  const bootEl = document.getElementById("persona-signin-identity");
+  if (bootEl?.textContent) {
+    try {
+      const boot = JSON.parse(bootEl.textContent) as { look_id?: unknown; look_rev?: unknown };
+      if (typeof boot?.look_id === "string") {
+        apply = boot.look_id !== BUILTIN_PERSONA && typeof boot.look_rev === "string" && icon.key === `${boot.look_id}@${boot.look_rev}`;
+      }
+    } catch {
+      // malformed bootstrap JSON: keep cached fallback
+    }
+  }
+  if (apply) setFaviconBase({ light: icon.light, dark: icon.dark });
+}

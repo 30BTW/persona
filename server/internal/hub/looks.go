@@ -269,6 +269,7 @@ func (h *Hub) chooseLook(ctx context.Context, id string, looks []lookView) (look
 	}
 	cur := lookCurrentOf(c, looks)
 	h.broadcast(map[string]any{"type": "look", "id": id, "effective": cur.Effective})
+	h.meshTouch()
 	return cur, nil
 }
 
@@ -284,6 +285,7 @@ func (h *Hub) looksReported(old, now []extwire.LookPackage) {
 	}
 	if !slices.Equal(key(old), key(now)) {
 		h.broadcast(map[string]any{"type": "personas"})
+		h.meshTouch()
 	}
 }
 

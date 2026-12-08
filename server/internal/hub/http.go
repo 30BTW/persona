@@ -105,7 +105,7 @@ func (h *Hub) routes() http.Handler {
 	// Members check ingress before forwarding to the center's shared API.
 	authedAPI := h.quiesceGate(h.extensionAPIs(jsonRouteErrors(api), api))
 	h.mesh.localAuthedAPI.Store(authedAPI)
-	centerAPI := h.centerArtifacts(h.centerSharing(h.auth(authedAPI)))
+	centerAPI := h.centerSignInIdentity(h.centerArtifacts(h.centerSharing(h.auth(authedAPI))))
 	h.mesh.centerAPI.Store(centerAPI)
 	appAPI := h.gate(h.memberForward(centerAPI))
 	h.busRoutes(mux)

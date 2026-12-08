@@ -266,6 +266,7 @@ func (h *Hub) builtinManager(id string) bool {
 func (h *Hub) managersChanged() {
 	h.ownersChanged() // the default may be another one now (ownership.go)
 	h.tellManagers()
+	h.meshTouch()
 }
 
 // tellManagers is managersChanged's push alone: what the roster says of a manager moved (its inbox's "Needs you"

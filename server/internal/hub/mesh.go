@@ -271,6 +271,9 @@ func (h *Hub) buildRecord() *hubRecord {
 			rec.ArtifactsAliasOrigins = h.localArtifactsAliasOrigins()
 			rec.ArtifactsAllowIndexing = h.cfg != nil && h.cfg.Artifacts != nil && h.cfg.Artifacts.AllowIndexing
 		}
+		ctx, cancel := context.WithTimeout(context.Background(), meshSignInTimeout)
+		rec.SignIn = h.meshSignInIdentity(ctx)
+		cancel()
 	}
 	return rec
 }

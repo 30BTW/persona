@@ -39,6 +39,10 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  document.getElementById("persona-signin-identity")?.remove();
+  document.head.querySelectorAll('link[rel="icon"]').forEach((el) => el.remove());
+  document.title = "";
+  localStorage.clear();
 });
 
 const input = (label: string) => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
@@ -301,5 +305,179 @@ describe("scanning a code with Persona on a phone (#10291, G4 QR-first)", () => 
     expect(steps.hidden).toBe(false);
     expect(qrPanel.hidden).toBe(true);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("personalized signed-out identity", () => {
+  function setHeadFavicons() {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      '<link rel="icon" href="app-icon-64.png" type="image/png" media="(prefers-color-scheme: light)" />' +
+      '<link rel="icon" href="app-icon-dark-64.png" type="image/png" media="(prefers-color-scheme: dark)" />',
+    );
+    document.title = "Persona";
+  }
+
+  function injectBoot(payload: Record<string, unknown>) {
+    const script = document.createElement("script");
+    script.id = "persona-signin-identity";
+    script.type = "application/json";
+    script.textContent = JSON.stringify(payload);
+    document.head.append(script);
+  }
+
+  it("renders server-injected custom look and assistant name on first paint with tab title, favicon, and accent", async () => {
+    setHeadFavicons();
+    injectBoot({
+      assistant_name: "Nova",
+      look_id: "pebble",
+      look_rev: "rev7",
+      avatar_light: "/api/v1/auth/identity/avatar/light?rev=rev7",
+      avatar_dark: "/api/v1/auth/identity/avatar/dark?rev=rev7",
+      accent: { light: "#1b6ef3", dark: "#7fb0ff" },
+    });
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/auth/identity")) {
+        return new Response(
+          JSON.stringify({
+            assistant_name: "Nova",
+            look_id: "pebble",
+            look_rev: "rev7",
+            avatar_light: "/api/v1/auth/identity/avatar/light?rev=rev7",
+            avatar_dark: "/api/v1/auth/identity/avatar/dark?rev=rev7",
+            accent: { light: "#1b6ef3", dark: "#7fb0ff" },
+          }),
+          { headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ enabled: false, hub_id: "hub-1", hub_name: "Studio Hub", suite: "v1" }),
+        { headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      // First synchronous paint already shows Nova and the look avatar — zero Persona flash.
+      act(() => root.render(<Login onDone={() => {}} />));
+      expect(host.querySelector("#login-title")?.textContent).toBe(t("login.title_named", { name: "Nova" }));
+      expect(host.querySelector("header img")?.getAttribute("src")).toBe("/api/v1/auth/identity/avatar/light?rev=rev7");
+      expect(host.querySelector("[data-signin-placeholder]")).toBeNull();
+      expect(document.title).toBe("Nova");
+      const icons = [...document.head.querySelectorAll<HTMLLinkElement>('link[rel="icon"]')];
+      expect(icons.map((el) => el.getAttribute("href"))).toEqual([
+        "/api/v1/auth/identity/avatar/light?rev=rev7",
+        "/api/v1/auth/identity/avatar/dark?rev=rev7",
+      ]);
+      const shell = host.firstElementChild as HTMLElement;
+      expect(shell.style.getPropertyValue("--accent")).not.toBe("");
+      expect(host.querySelector('form button[type="submit"]')?.className).toContain("bg-accent-ink");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("holds neutral placeholders instead of flashing Persona when index.html has no boot tag on a fresh browser", async () => {
+    setHeadFavicons();
+    let resolveIdentity!: (resp: Response) => void;
+    const identityPromise = new Promise<Response>((res) => {
+      resolveIdentity = res;
+    });
+    const fetchMock = vi.fn((url: string) => {
+      if (String(url).includes("/auth/identity")) return identityPromise;
+      return Promise.resolve(
+        new Response(JSON.stringify({ enabled: false, hub_id: "hub-1", hub_name: "Home Hub", suite: "v1" }), {
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      act(() => root.render(<Login onDone={() => {}} />));
+      expect(host.querySelector('[data-signin-placeholder="mark"]')).not.toBeNull();
+      expect(host.querySelector('[data-signin-placeholder="title"]')).not.toBeNull();
+      expect(host.querySelector("#login-title")?.textContent).toBe("");
+      expect(host.querySelector("header img")).toBeNull();
+
+      await act(async () => {
+        resolveIdentity(
+          new Response(
+            JSON.stringify({
+              assistant_name: "Nova",
+              look_id: "pebble",
+              look_rev: "rev8",
+              avatar_light: "/api/v1/auth/identity/avatar/light?rev=rev8",
+              avatar_dark: "/api/v1/auth/identity/avatar/dark?rev=rev8",
+            }),
+            { headers: { "Content-Type": "application/json" } },
+          ),
+        );
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+      expect(host.querySelector("[data-signin-placeholder]")).toBeNull();
+      expect(host.querySelector("#login-title")?.textContent).toBe(t("login.title_named", { name: "Nova" }));
+      expect(host.querySelector("header img")?.getAttribute("src")).toBe("/api/v1/auth/identity/avatar/light?rev=rev8");
+      expect(document.title).toBe("Nova");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps default Persona branding when the hub uses built-in look with no custom name", () => {
+    setHeadFavicons();
+    injectBoot({ assistant_name: "Persona", look_id: "persona" });
+    act(() => root.render(<Login onDone={() => {}} />));
+    expect(host.querySelector("#login-title")?.textContent).toBe(t("login.title"));
+    expect(host.querySelector("header img")?.getAttribute("src")).toBe("/app-icon.png");
+    expect(document.title).toBe("Persona");
+  });
+
+  it("shows the same personalized header, hub name, and host in password-login mode", async () => {
+    setHeadFavicons();
+    injectBoot({
+      assistant_name: "Nova",
+      look_id: "pebble",
+      look_rev: "rev9",
+      avatar_light: "/api/v1/auth/identity/avatar/light?rev=rev9",
+      avatar_dark: "/api/v1/auth/identity/avatar/dark?rev=rev9",
+      accent: { light: "#1b6ef3", dark: "#7fb0ff" },
+    });
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/auth/password/state")) {
+        return new Response(
+          JSON.stringify({ enabled: true, hub_id: "hub-1", hub_name: "Studio Hub", suite: "v1" }),
+          { headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          assistant_name: "Nova",
+          look_id: "pebble",
+          look_rev: "rev9",
+          avatar_light: "/api/v1/auth/identity/avatar/light?rev=rev9",
+          avatar_dark: "/api/v1/auth/identity/avatar/dark?rev=rev9",
+          accent: { light: "#1b6ef3", dark: "#7fb0ff" },
+        }),
+        { headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      act(() => root.render(<Login onDone={() => {}} />));
+      await vi.waitFor(async () => {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 15));
+        });
+        expect(host.querySelector(`input[aria-label="${t("password.connection_password")}"]`)).not.toBeNull();
+      }, { timeout: 5000 });
+      const title = host.querySelector("#login-title")!;
+      expect(title.textContent).toBe(t("login.title_named", { name: "Nova" }));
+      expect(host.querySelector("header img")?.getAttribute("src")).toBe("/api/v1/auth/identity/avatar/light?rev=rev9");
+      const identity = title.nextElementSibling!;
+      expect(identity.textContent).toContain("Studio Hub");
+      expect(identity.textContent).toContain("localhost");
+      expect(host.textContent).toContain(t("login.password_pairing"));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

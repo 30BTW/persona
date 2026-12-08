@@ -4,13 +4,13 @@ import { pair } from "../lib/auth";
 import { checkSignInInput } from "../lib/login-link";
 import { here, rememberHub } from "../lib/hubs";
 import { Button, cx, Spinner } from "../ui/atoms";
-import { AppMark } from "../ui/AppMark";
 import { DisclosureSection } from "../ui/DisclosureSection";
 import { Icon } from "../ui/icons";
 import { OtherHubs } from "./Hubs";
 import { t } from "../i18n";
-import { tRich } from "../i18n/rich";
+import { useSignInIdentity } from "../lib/signin-identity";
 import type { PasswordState } from "../lib/password";
+import { SignInHeader, useSignInAccentStyle } from "./SignInHeader";
 
 import { BrowserLoginQR } from "./BrowserLoginQR";
 
@@ -43,6 +43,8 @@ export function Login({ onDone, error: linkError = "" }: { onDone: () => void; e
   // The authoritative address includes the reverse-proxy sub-path (BASE); the bare host alone would not distinguish
   // two hubs on one origin under different prefixes (round-2 finding 2).
   const address = here();
+  const signIn = useSignInIdentity();
+  const accent = useSignInAccentStyle(signIn.identity);
   useEffect(() => {
     let live = true;
     import("../lib/password")
@@ -122,43 +124,18 @@ export function Login({ onDone, error: linkError = "" }: { onDone: () => void; e
   // Sans for the pasted link/key: the value and the placeholder use one typeface (UX review G3 noted the mono/sans mix).
   const input = "min-w-0 flex-1 bg-transparent text-meta text-ink outline-none placeholder:text-ink-3";
 
-  const identityName = hubName || host;
-
   return (
     // Top-anchored rather than vertically centered: opening a panel changes the column's height, and centering the
     // whole column moved the logo by ~200px (UX review D2). The brand header and the link field stay at one y in both
     // the link/QR modes and the connection-password mode (round-2 finding 3).
-    <div className="flex min-h-full justify-center bg-page px-5 py-10 sm:py-14">
+    <div className="flex min-h-full justify-center bg-page px-5 py-10 sm:py-14" style={accent.style}>
       <div className="w-full max-w-[400px]" style={{ animation: "fade-up 450ms cubic-bezier(0.23,1,0.32,1) both" }}>
-        <header className="mb-6 flex flex-col items-center gap-3 text-center">
-          <AppMark size={80} radius={20} className="shadow-raised" />
-          <h1 id="login-title" className="text-2xl font-semibold tracking-tight text-ink">
-            {t("login.title")}
-          </h1>
-          {/* D3: which hub/site this page signs in to. The name is the hub's self-reported one; the authoritative
-              address (origin + reverse-proxy BASE) is its own wrapping line and is never truncated, so a deceptive
-              long suffix cannot be clipped away (round-2 finding 2). */}
-          <div className="flex w-full max-w-full flex-col items-center gap-0.5">
-            <p className="max-w-full text-center text-meta leading-relaxed text-ink-2">
-              <Icon name="hub" size={14} className="mr-1 inline-block align-[-2px] text-ink-3" />
-              {tRich("login.sign_into", {
-                hub: (
-                  <span dir="ltr" className="font-semibold text-ink [overflow-wrap:anywhere]">
-                    {identityName}
-                  </span>
-                ),
-              })}
-            </p>
-            <p dir="ltr" className="max-w-full break-words font-mono text-submeta leading-relaxed text-ink-3 [overflow-wrap:anywhere]">
-              {address}
-            </p>
-          </div>
-        </header>
+        <SignInHeader identity={signIn.identity} ready={signIn.ready} hubName={hubName} host={host} address={address} />
 
         {passwordMode ? (
           <>
-            <Suspense fallback={<Spinner />}>
-              <PasswordLogin onDone={onDone} error={linkError} embedded />
+            <Suspense fallback={<div className="flex justify-center py-6"><Spinner /></div>}>
+              <PasswordLogin onDone={onDone} error={linkError} embedded hasAccent={accent.hasAccent} />
             </Suspense>
             <button
               type="button"
@@ -196,11 +173,14 @@ export function Login({ onDone, error: linkError = "" }: { onDone: () => void; e
                   </label>
                   <Button
                     type="submit"
-                    tone="primary"
+                    tone={accent.hasAccent ? "accent" : "primary"}
                     disabled={!link.trim() || busy !== ""}
                     aria-label={t("login.sign_in")}
                     title={t("login.sign_in")}
-                    className="min-h-11 w-11 shrink-0 !p-0"
+                    className={cx(
+                      "min-h-11 w-11 shrink-0 !p-0",
+                      accent.hasAccent && "dark:disabled:bg-hover-2 dark:disabled:text-ink-3 dark:disabled:shadow-hairline dark:disabled:opacity-70",
+                    )}
                   >
                     {busy === "link" ? <Spinner /> : <Icon name="arrowRight" size={20} />}
                   </Button>

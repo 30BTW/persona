@@ -65,4 +65,22 @@ describe("look icons after bundled look removal", () => {
     await Promise.resolve();
     expect(localStorage.getItem(KEY)).toBeNull();
   });
+
+  it("does not overwrite a server-injected sign-in favicon with a stale cached look icon", async () => {
+    const { setFaviconBase } = await import("./attention-signals");
+    vi.mocked(setFaviconBase).mockClear();
+    localStorage.setItem("persona.persona", "nwverse");
+    localStorage.setItem(KEY, cached("nwverse"));
+    const script = document.createElement("script");
+    script.id = "persona-signin-identity";
+    script.type = "application/json";
+    script.textContent = JSON.stringify({ assistant_name: "Persona", look_id: "persona" });
+    document.head.append(script);
+    try {
+      await import("./look-icon");
+      expect(setFaviconBase).not.toHaveBeenCalled();
+    } finally {
+      script.remove();
+    }
+  });
 });

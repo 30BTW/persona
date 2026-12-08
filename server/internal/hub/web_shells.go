@@ -53,7 +53,7 @@ var extWebShells = struct {
 
 // webHandler wraps the built-in webApp with opt-in Web Shell serving and its recovery URLs.
 func (h *Hub) webHandler(dir string) http.Handler {
-	return webWithShells(webApp(dir), h.findWebShell)
+	return webWithShells(webAppWithIdentity(dir, h.indexSignInIdentity), h.findWebShell)
 }
 
 func webWithShells(builtin http.Handler, lookup func(ctx context.Context, ext, id string) (*cachedWebShell, bool)) http.Handler {
@@ -266,7 +266,7 @@ func serveWebShell(w http.ResponseWriter, r *http.Request, shell *cachedWebShell
 	w.Header().Set("Referrer-Policy", "no-referrer")
 
 	if file == "index.html" {
-		serveIndex(w, r, site, true, shell.tags)
+		serveIndex(w, r, site, true, shell.tags, nil)
 		return
 	}
 
