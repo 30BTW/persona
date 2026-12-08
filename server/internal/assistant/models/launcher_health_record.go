@@ -333,14 +333,20 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		}
 	}
 	otherUsageLimited := false
+	var keepEndpoints []assistantwire.EndpointHealth
 	if target.multiProto && target.protocol != "" {
+		keepEndpoints = make([]assistantwire.EndpointHealth, 0, len(old.Endpoints))
 		for _, existing := range old.Endpoints {
 			if existing.Protocol != target.protocol &&
-				existing.Kind == assistantwire.LauncherErrorKind(ErrKindUsageLimit) &&
-				old.withEndpoint(existing, "").Failing() {
-				otherUsageLimited = true
-				break
+				existing.Kind == assistantwire.LauncherErrorKind(ErrKindUsageLimit) {
+				if old.withEndpoint(existing, "").Failing() {
+					otherUsageLimited = true
+				} else {
+					// Drop expired sibling usage-limit endpoints so clearing or replacing shared reset metadata cannot resurrect them.
+					continue
+				}
 			}
+			keepEndpoints = append(keepEndpoints, existing)
 		}
 	}
 	rec.CheckedAt, rec.Source, rec.Millis, rec.QuotaScope = at, r.Source, r.Millis, r.Scope
@@ -408,7 +414,7 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		if (r.Ok || kind != ErrKindUsageLimit) && otherUsageLimited {
 			rec.LimitModels, rec.LimitResets, rec.ResetsAt = old.LimitModels, old.LimitResets, old.ResetsAt
 		}
-		rec.Endpoints = upsertEndpointHealth(rec.Endpoints, ep)
+		rec.Endpoints = upsertEndpointHealth(keepEndpoints, ep)
 		aggregateEndpoints(rec, launcher)
 	} else if r.Ok {
 		rec.State, rec.Kind, rec.Error, rec.Fails, rec.Repairs, rec.BlockedReason = HealthOK, "", "", 0, 0, ""
