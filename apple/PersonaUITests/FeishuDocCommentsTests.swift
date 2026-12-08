@@ -57,7 +57,19 @@ final class FeishuDocCommentsTests: XCTestCase {
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "@ found no one; the box holds \(box.value ?? "nil")")
         try shot(app, "mention")
         app.buttons["@李雷"].tap()
-        XCTAssertTrue(picker.waitForNonExistence(timeout: 3))
+        try shot(app, "mention-picked")
+        // A name typed in Chinese: the picker closes once it is picked (#25865), another @ opens it again, and so does
+        // the name deleted and typed again.
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 3), "the picker stayed open after the pick; the box holds \(box.value ?? "nil")")
+        box.typeText("@")
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "another @ found no one; the box holds \(box.value ?? "nil")")
+        box.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 3), "the picker stayed with the @ deleted; the box holds \(box.value ?? "nil")")
+        box.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4)) // 「@李雷 」
+        box.typeText("@李")
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "the name typed again found no one; the box holds \(box.value ?? "nil")")
+        app.buttons["@李雷"].tap()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 3), "the picker stayed open after the second pick")
         box.typeText("看一下深色模式")
         app.buttons["docComments.send"].tap()
         XCTAssertTrue(app.staticTexts["@李雷 看一下深色模式"].waitForExistence(timeout: 10), "the new comment did not show:\n\(app.debugDescription)")
