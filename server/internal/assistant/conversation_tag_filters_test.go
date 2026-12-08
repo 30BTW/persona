@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/convtags"
 )
 
 func TestConversationTagFilterSetting(t *testing.T) {
@@ -59,26 +61,8 @@ func TestConversationTagFilterSetting(t *testing.T) {
 		t.Fatalf("filter labels are not conversation ids: %d", code)
 	}
 	before := s.settings(t.Context()).ConversationTagFilters
-	code, _ = put(roleFull, `{"conversation_tag_filters":["replacement",`+strconv.Quote(strings.Repeat("好", conversationTagMaxRunes+1))+`]}`)
+	code, _ = put(roleFull, `{"conversation_tag_filters":["replacement",`+strconv.Quote(strings.Repeat("好", convtags.TagMaxRunes+1))+`]}`)
 	if code != http.StatusBadRequest || !reflect.DeepEqual(s.settings(t.Context()).ConversationTagFilters, before) {
 		t.Fatalf("invalid write must be atomic: %d", code)
-	}
-}
-
-func TestNormalizeConversationTagFilters(t *testing.T) {
-	got, err := normalizeConversationTagFilters([]string{" planning ", "", "planning", "trip"})
-	if err != nil || !reflect.DeepEqual(got, []string{"planning", "trip"}) {
-		t.Fatalf("normalize: %v %v", got, err)
-	}
-	eleven := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"}
-	if got, err = normalizeConversationTagFilters(eleven); err != nil || len(got) != len(eleven) {
-		t.Fatalf("filter entries do not use the per-conversation tag cap: %v %v", got, err)
-	}
-	tooMany := make([]string, conversationTagFiltersMax+1)
-	for i := range tooMany {
-		tooMany[i] = strings.Repeat("x", i+1)
-	}
-	if _, err = normalizeConversationTagFilters(tooMany); err == nil {
-		t.Fatal("oversized filter set accepted")
 	}
 }

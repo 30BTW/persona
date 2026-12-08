@@ -6,16 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/assistant/convtags"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // User-defined tags of assistant conversations (issue #9719): zero or more short labels per conversation, editable by
@@ -23,13 +20,6 @@ import (
 // in its settings store, keyed by conversation id, with the machine id and who changed it; the hub only forwards the
 // routes. No database table or migration.
 const conversationTagsKey = "assistant.conversation_tags"
-
-const (
-	// conversationTagMaxRunes is the most runes a tag keeps after trimming.
-	conversationTagMaxRunes = 32
-	// conversationTagsMax is the most tags one conversation can carry.
-	conversationTagsMax = 10
-)
 
 // conversationTags is one conversation's current tag set and the provenance of its last change.
 type conversationTags struct {
@@ -92,39 +82,6 @@ func (s *Service) conversationTagsRecords() (map[string]*conversationTags, bool)
 	return maps.Clone(b.m), true
 }
 
-var (
-	errTagTooLong = i18n.Err("assistant-conversation_tags.tag_too_long", i18n.Args{"max": conversationTagMaxRunes})
-	errTagTooMany = i18n.Err("assistant-conversation_tags.too_many", i18n.Args{"max": conversationTagsMax})
-)
-
-// normalizeConversationTags applies every write's rules: surrounding whitespace is trimmed, empty entries are
-// dropped, duplicates after trimming collapse to the first occurrence, and the length and count limits are enforced.
-// The returned slice is never nil when no error occurs.
-func normalizeConversationTags(in []string) ([]string, error) {
-	return normalizeTagList(in, conversationTagsMax, errTagTooMany)
-}
-
-// normalizeTagList is the shared normalization for a conversation's tags and the user's filter entries.
-func normalizeTagList(in []string, max int, tooMany error) ([]string, error) {
-	out := make([]string, 0, len(in))
-	for _, raw := range in {
-		tag := strings.TrimSpace(raw)
-		if tag == "" {
-			continue
-		}
-		if utf8.RuneCountInString(tag) > conversationTagMaxRunes {
-			return nil, errTagTooLong
-		}
-		if !slices.Contains(out, tag) {
-			out = append(out, tag)
-		}
-	}
-	if len(out) > max {
-		return nil, tooMany
-	}
-	return out, nil
-}
-
 // setConversationTags replaces conversation id's tags after normalization; by is who asked (user | assistant). It
 // reports whether anything changed. A conversation that cannot be read (deleted, unknown) is refused.
 func (s *Service) setConversationTags(ctx context.Context, machine, id string, tags []string, by string) (bool, error) {
@@ -134,7 +91,7 @@ func (s *Service) setConversationTags(ctx context.Context, machine, id string, t
 	if err := s.conversationAvailable(ctx, machine, id); err != nil {
 		return false, err
 	}
-	normalized, err := normalizeConversationTags(tags)
+	normalized, err := convtags.NormalizeTags(tags)
 	if err != nil {
 		return false, err
 	}
@@ -142,13 +99,20 @@ func (s *Service) setConversationTags(ctx context.Context, machine, id string, t
 	if st == nil {
 		return false, errors.New("no database")
 	}
+	groups := s.settings(ctx).ConversationGroups // read before the book's lock
 	b := &s.tags
 	b.mu.Lock()
 	if !s.tagsLocked(ctx) {
 		b.mu.Unlock()
 		return false, errors.New("conversation tags could not be read")
 	}
-	if cur := b.m[id]; cur != nil && slices.Equal(cur.Tags, normalized) {
+	cur := b.m[id]
+	var prev []string
+	if cur != nil {
+		prev = cur.Tags
+	}
+	// a chat is in one group (#25940): every write that tags it keeps one group tag
+	if normalized = convtags.OneGroup(prev, normalized, groups); cur != nil && slices.Equal(prev, normalized) {
 		b.mu.Unlock()
 		return false, nil
 	}
@@ -193,56 +157,69 @@ func (s *Service) dropConversationTags(ctx context.Context, id string) error {
 	return nil
 }
 
-// conversationTagRoutes: PUT /api/v1/assistant/conversations/{id}/tags replaces one conversation's tags.
-func (s *Service) conversationTagRoutes() {
-	s.handle("PUT /api/v1/assistant/conversations/{id}/tags", func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
-			apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-model_pick.err_role"))
-			return
+// renameConversationTag replaces tag from with to on every conversation carrying it, archived ones too, as one save
+// recorded as the user's change (a group's rename, convtags).
+func (s *Service) renameConversationTag(ctx context.Context, from, to string) error {
+	st := s.store()
+	if st == nil {
+		return errors.New("no database")
+	}
+	b := &s.tags
+	b.mu.Lock()
+	if !s.tagsLocked(ctx) {
+		b.mu.Unlock()
+		return errors.New("conversation tags could not be read")
+	}
+	next := maps.Clone(b.m)
+	for id, rec := range b.m {
+		if tags, ok := convtags.Renamed(rec.Tags, from, to); ok {
+			next[id] = &conversationTags{MachineID: rec.MachineID, Tags: tags, At: time.Now().UTC(), By: titleByUser}
 		}
-		id := r.PathValue("id")
-		if !validSessionID(id) {
-			apierr.Write(w, http.StatusBadRequest, errors.New("invalid conversation id"))
-			return
-		}
-		var in struct {
-			Tags []string `json:"tags"`
-		}
-		if err := decodeBody(w, r, &in, 1<<16); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		machine := s.directionMachine(r.Context(), s.settings(r.Context()), id)
-		changed, err := s.setConversationTags(r.Context(), machine, id, in.Tags, titleByUser)
-		if err != nil {
-			switch {
-			case errors.Is(err, errTagTooLong), errors.Is(err, errTagTooMany):
-				apierr.Write(w, http.StatusBadRequest, err)
-			default:
-				apierr.Write(w, http.StatusInternalServerError, err)
-			}
-			return
-		}
-		apierr.WriteJSON(w, map[string]any{"ok": true, "changed": changed})
+	}
+	if err := st.PutSetting(ctx, conversationTagsKey, next); err != nil {
+		b.loaded = false
+		b.mu.Unlock()
+		return err
+	}
+	b.m = next
+	b.mu.Unlock()
+	s.publish(ctx)
+	return nil
+}
+
+// tagsHost gives convtags' routes the tag book and the settings.
+type tagsHost struct{ *Service }
+
+func (h tagsHost) ConversationMachine(ctx context.Context, id string) (string, bool) {
+	return h.directionMachine(ctx, h.settings(ctx), id), validSessionID(id)
+}
+
+func (h tagsHost) ConversationTags(_ context.Context, id string) ([]string, bool) {
+	tags, ok := h.conversationTagsSet()
+	return tags[id], ok
+}
+
+func (h tagsHost) SetConversationTags(ctx context.Context, machine, id string, tags []string) (bool, error) {
+	return h.setConversationTags(ctx, machine, id, tags, titleByUser)
+}
+
+func (h tagsHost) RenameConversationTag(ctx context.Context, from, to string) error {
+	return h.renameConversationTag(ctx, from, to)
+}
+
+func (h tagsHost) Groups(ctx context.Context) []assistantwire.ConversationGroup {
+	return h.settings(ctx).ConversationGroups
+}
+
+func (h tagsHost) UpdateGroups(ctx context.Context, fn func([]assistantwire.ConversationGroup, []string) ([]assistantwire.ConversationGroup, []string, error)) error {
+	_, err := h.updateSettings(ctx, func(v *Settings) (err error) {
+		v.ConversationGroups, v.ConversationTagFilters, err = fn(convtags.Groups(v.ConversationGroups, v.ConversationTagFilters), v.ConversationTagFilters)
+		return err
 	})
-}
-
-// rowTagsOf gives a row its optional Tags pointer: nil for an empty list so the wire omits it; otherwise a copy the
-// row may keep after the next snapshot replaces the book.
-func rowTagsOf(tags []string) *[]string {
-	if len(tags) == 0 {
-		return nil
+	if err == nil {
+		h.settingsChanged(ctx)
 	}
-	t := slices.Clone(tags)
-	return &t
-}
-
-// hasTag reports whether row carries tag (exact match).
-func hasTag(row proto.Session, tag string) bool {
-	if row.Tags == nil {
-		return false
-	}
-	return slices.Contains(*row.Tags, tag)
+	return err
 }
 
 // toolConversationTagsSet is the conversation_tags_set MCP tool. It reaches accessible conversations across spaces
@@ -262,15 +239,22 @@ func (s *Service) toolConversationTagsSet(ctx context.Context, self string, args
 	}
 	// Validate before writing so an over-long or too-many call changes nothing; setConversationTags normalizes again
 	// (the same rules the PUT route and the web app go through).
-	normalized, err := normalizeConversationTags(a.Tags)
+	normalized, err := convtags.NormalizeTags(a.Tags)
 	if err != nil {
 		return "", err
 	}
 	name := conversationName(c, s.settings(ctx).Main)
+	// the tags it will carry (setConversationTags keeps one group tag), so what is confirmed and told is what is saved
+	book, _ := s.conversationTagsSet()
+	kept, oneGroup := convtags.OneGroup(book[c.SessionID], normalized, s.settings(ctx).ConversationGroups), ""
+	if len(kept) < len(normalized) {
+		oneGroup = " A conversation is in one group at a time, so it keeps only the group it moves to: " + convtags.GroupOf(kept, s.settings(ctx).ConversationGroups) + "."
+	}
+	normalized = kept
 	if err := s.confirmCrossSpaceMutation(ctx, self, c, "conversation_tags_set", strings.Join(normalized, ", "), "tag "+name, args, "nothing changed"); err != nil {
 		return "", err
 	}
-	changed, err := s.setConversationTags(ctx, c.MachineID, c.SessionID, a.Tags, titleByAssistant)
+	changed, err := s.setConversationTags(ctx, c.MachineID, c.SessionID, normalized, titleByAssistant)
 	if err != nil {
 		return "", err
 	}
@@ -284,11 +268,11 @@ func (s *Service) toolConversationTagsSet(ctx context.Context, self string, args
 		return fmt.Sprintf("「%s」 has no tags already.", name), nil
 	case !changed:
 		// i18n-ignore: MCP tool output for the model; 「」 quotes conversation names like the neighboring conversation tools
-		return fmt.Sprintf("「%s」 already carries exactly these tags: %s.", name, strings.Join(normalized, ", ")), nil
+		return fmt.Sprintf("「%s」 already carries exactly these tags: %s.%s", name, strings.Join(normalized, ", "), oneGroup), nil
 	case c.SessionID == self:
-		return fmt.Sprintf("Tagged this conversation with: %s.", strings.Join(normalized, ", ")), nil
+		return fmt.Sprintf("Tagged this conversation with: %s.%s", strings.Join(normalized, ", "), oneGroup), nil
 	default:
 		// i18n-ignore: MCP tool output for the model; 「」 quotes conversation names like the neighboring conversation tools
-		return fmt.Sprintf("Set the tags of 「%s」 (%s) to: %s.", name, c.SessionID, strings.Join(normalized, ", ")), nil
+		return fmt.Sprintf("Set the tags of 「%s」 (%s) to: %s.%s", name, c.SessionID, strings.Join(normalized, ", "), oneGroup), nil
 	}
 }

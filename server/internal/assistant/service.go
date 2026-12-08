@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/asktimeout"
 	"github.com/nwverse/persona/server/internal/assistant/autopull"
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
+	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/handoffstats"
@@ -618,7 +619,7 @@ func New(o Options) *Service {
 	// The kept old keys too while a rotation keeps them (keyrotate.go).
 	s.models().SetModelsSecret(secretkey.NewWithFallback(o.SecretKey))
 	s.archiveRoutes()
-	s.conversationTagRoutes()
+	convtags.Routes(s.handle, tagsHost{s})
 	s.conversationTopicRoutes()
 	s.conversationDeleteRoutes()
 	s.logicalSwitchRoutes()

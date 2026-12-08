@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -233,14 +235,15 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var err error
-		conversationTagFilters, err = normalizeConversationTagFilters(conversationTagFilters)
+		conversationTagFilters, err = convtags.NormalizeFilters(conversationTagFilters)
 		if err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
 	}
+	conversationGroups, groupsErr := convtags.NormalizeGroups(in.ConversationGroups)
 	conversationOrder, orderErr := normalizeConversationOrder(in.ConversationOrder)
-	if orderErr != nil {
+	if orderErr = cmp.Or(groupsErr, orderErr); orderErr != nil {
 		apierr.Write(w, http.StatusBadRequest, orderErr)
 		return
 	}
@@ -657,6 +660,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.ConversationOrder != nil {
 			v.ConversationOrder = conversationOrder
+		}
+		if in.ConversationGroups != nil {
+			v.ConversationGroups = conversationGroups
 		}
 		if in.LeaderOrder != nil {
 			reordered := reorderLeaders(v.Leaders, leaderOrder)

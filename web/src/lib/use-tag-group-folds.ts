@@ -1,7 +1,7 @@
 // Per-browser persisted fold state for dynamic pinned tag groups in the sidebar (`fold:tag-group:<encoded-tag>`).
 // Uses the same storage, fold-all, and active-row reveal rules as useFolded without calling hooks in a dynamic loop.
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { tagGroupFoldKey, type ConversationTagGroup } from "./conversation-tag-groups";
+import { tagGroupFoldKey, type ConversationTagGroup } from "./conversation-groups";
 import { foldedNow } from "./fold";
 import { foldDecided, FoldMissed, missedFoldAll } from "./fold-all";
 import { onFoldAll } from "./sidebar-api";

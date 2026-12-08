@@ -8,14 +8,5 @@
   "empty": "No tag filters",
   "too_long": "A tag can be at most {max} characters.",
   "count_limit": "You can keep at most {max} tag filters.",
-  "save_failed": "Couldn't save tag filters: {error}",
-  "sidebar_title": "Pinned tag groups",
-  "sidebar_hint": "Chats with multiple tags appear in the first matching group.",
-  "sidebar_available": "In-use tags",
-  "move_up": "Move {tag} up",
-  "move_down": "Move {tag} down",
-  "pin_tag": "Pin tag {tag}",
-  "tag_group_count_one": "{tag}: {count} chat",
-  "tag_group_count_other": "{tag}: {count} chats",
-  "tag_group_empty": "No chats with this tag"
+  "save_failed": "Couldn't save tag filters: {error}"
 }

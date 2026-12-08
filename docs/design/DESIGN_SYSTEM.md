@@ -4362,6 +4362,36 @@ All chats keeps its automatic row of one chip per tag in use until the user choo
 
 The filter bar is a controlled component: its caller owns the entries, order, selection and editing state, and the bar owns only its draft and pending action. It can therefore move into another pane without moving conversation-list state with it. Default chips have no persistent editing controls, a fresh install with no tags has no empty row, and no sidebar structure, navigation pattern, token or dialog is added.
 
+## Conversation groups in the sidebar (web, #25940)
+
+Who it serves: anyone who keeps several Persona chats about the same thing and wants them together in the sidebar. The
+groups work like a browser's tab groups (the owner, 2026-12-08: no tag button on the rows; right-click a chat to make a
+group, drag chats in, or move them from the menu). A group **is a tag**: a chat is in "planning" exactly when it carries
+the tag "planning". A chat is in one group at a time, which the hub keeps on every tag write (`docs/assistant/assistant.md`,
+"Conversation tags"): moving it replaces its group tag and keeps its other tags. The list, its order and its colors are the hub's
+`conversation_groups`, separate from All chats' filter entries (#12018), which stand in until it is set.
+
+- **A group** is a capsule (`rounded-full`, the group's `--hue-*` at 18 % over the sidebar, `text-label` semibold in
+  `--ink`) that folds the group, followed by its count and, folded, the same state tally as the other groups. Its chats
+  sit a level in with a 2 px bar of its color on their left; the rows are Recent's rows. An empty group stays, saying
+  "Drag chats here". The colors are eight of the existing `--hue-*` (gray, blue, green, amber, orange, pink, purple,
+  teal); red is left for errors, and white text on a solid color would be under 4.5:1 for seven of them.
+- **On a group**: ✎ at the end of its row on hover (always on a touch screen) edits its name and color in place; a right
+  click (a long press) opens Edit group…, Move up, Move down and Ungroup. Ungroup removes only the group: its chats keep
+  the tag and go back to Recent, and the toast's Undo puts it back. A capsule is dragged to reorder the groups, with the
+  pinned directions' 2 px accent drop line.
+- **On a chat** (Recent's or a group's; not the main chat, a pinned direction or the built-in supervisor): its menu starts
+  with **New group…**, **Move to group ›** (each group with its color dot, the current one checked, New group… last) and
+  **Remove from group** while it is in one. A held chat (300 ms, as in "Arranging conversations in place") lands in a
+  group when dropped on its capsule (a 2 px accent ring) or among its rows, and leaves its group when dropped on Recent.
+- **New group / Edit group** is a small card beside what opened it, a bottom sheet on a phone: a name field (the search
+  field's look), the eight colors as a radio group, and for a new group the in-use tags that are not groups yet as one-click
+  names; a name ungrouped chats already carry says they join too (one already in a group stays there). Enter creates; a color applies at once; a rename reaches
+  every chat carrying the old name. The row hover card closes while it is open.
+- Every change shows at once and is put back with a toast when the hub refuses it. Without groups the sidebar is as before
+  apart from the menu items; a hub without groups draws its filter entries as groups without editing them. No token,
+  color or component is added; the tag icon and "Pinned tag groups" panel of #20349 are gone.
+
 ## Values a form fills in by itself (#4975)
 
 Where a form can work out a value from what the user already gave it (the web provider wizard's Claude Code tiers, read

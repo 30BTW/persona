@@ -17,3 +17,8 @@ html[data-arranging] * {
 [data-arrange-over="after"] {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
+
+/* a group's capsule it would join (#25940) */
+[data-arrange-over="into"] {
+  box-shadow: 0 0 0 2px var(--accent);
+}

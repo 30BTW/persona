@@ -13,12 +13,13 @@ export function preloadHoldArrange() {
   if (!loaded) void load().catch(() => {});
 }
 
-/** The list's pointerdown: arms the hold on the row pressed. `rows` gives the order the list is drawn from. */
-export function holdArrangeDown(e: React.PointerEvent<HTMLElement>, rows: () => readonly Session[]) {
+/** The list's pointerdown: arms the hold on the row pressed. `rows` gives the order the list is drawn from; `onGroup`
+ *  moves a chat dropped into another of the sidebar's groups (hold-arrange.ts). */
+export function holdArrangeDown(e: React.PointerEvent<HTMLElement>, rows: () => readonly Session[], onGroup?: (id: string, group: string) => void) {
   if (e.button !== 0 || (e.pointerType !== "mouse" && e.pointerType !== "pen") || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   const row = (e.target as Element).closest<HTMLElement>("[data-arrange-row]");
   if (!row || !e.currentTarget.contains(row)) return;
   // the drag comes with the pointer over the list (preloadHoldArrange): a press before it is in stays a press
-  if (loaded) loaded.armHold(e.currentTarget, row, e.nativeEvent, rows);
+  if (loaded) loaded.armHold(e.currentTarget, row, e.nativeEvent, rows, onGroup);
   else preloadHoldArrange();
 }

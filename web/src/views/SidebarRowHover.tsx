@@ -24,6 +24,11 @@ function subscribe(listener: () => void) {
 }
 const snapshot = () => open;
 
+/** Closes the card (and one about to open): an overlay opening beside the rows (ConversationGroupEditor). */
+export function dismissRowHover() {
+  dismiss();
+}
+
 function dismiss() {
   stop?.();
   stop = undefined;
@@ -56,7 +61,8 @@ export function sidebarRowHover(read: () => RowHoverDetail) {
       media.addEventListener("change", dismiss, { signal });
       const unroute = subscribeRoute(dismiss);
       const timer = window.setTimeout(() => {
-        if (!row.isConnected || !media.matches) return dismiss();
+        // not over a group's editor beside the rows (#25940), which may have opened after the pointer came in
+        if (!row.isConnected || !media.matches || document.querySelector("[data-conversation-group-editor]")) return dismiss();
         open = { row, sidebar, detail: read() };
         listeners.forEach((listener) => listener());
       }, 250);

@@ -1,4 +1,8 @@
 {
   "tag_too_long": "A tag can be at most {max} characters.",
-  "too_many": "A conversation can carry at most {max} tags."
+  "too_many": "A conversation can carry at most {max} tags.",
+  "groups_too_many": "You can keep at most {max} groups.",
+  "group_name_empty": "A group needs a name.",
+  "group_exists": "There is already a group with that name.",
+  "no_group": "That group no longer exists."
 }

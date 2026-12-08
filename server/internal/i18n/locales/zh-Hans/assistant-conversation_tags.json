@@ -1,4 +1,8 @@
 {
   "tag_too_long": "单个标签最多 {max} 个字符。",
-  "too_many": "一段对话最多加 {max} 个标签。"
+  "too_many": "一段对话最多加 {max} 个标签。",
+  "groups_too_many": "最多只能保留 {max} 个分组。",
+  "group_name_empty": "分组需要一个名字。",
+  "group_exists": "已经有同名的分组了。",
+  "no_group": "这个分组已经不存在了。"
 }

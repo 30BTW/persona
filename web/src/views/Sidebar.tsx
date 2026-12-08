@@ -47,7 +47,7 @@ import { agentKey, isSpacePinned, pinnedSessions } from "../lib/pins";
 import { firstAndCurrent } from "../lib/persona-nav";
 import { isAside, recentConversations } from "../lib/conversation-origins";
 import { availableConversation } from "../lib/conversation-deleted";
-import { groupConversationsByPinnedTags } from "../lib/conversation-tag-groups";
+import { conversationGroups, groupConversations, groupOf, groupsSupported, moveGroupTo, usePendingTags, withPendingTags } from "../lib/conversation-groups";
 import { isBackgroundSupervisor } from "../lib/background-supervisor";
 import { useRecentCount } from "../lib/sidebar-recent";
 import { useTagGroupFolds } from "../lib/use-tag-group-folds";
@@ -175,7 +175,8 @@ function PinnedAgentsButton({ onNavigate, sessions }: { onNavigate?: () => void;
 const ConversationRowMenu = lazyPage(() => import("./ConversationRowMenu").then((m) => m.default));
 const preloadRowMenu = () => void ConversationRowMenu.preload().catch(() => {});
 const SidebarTagGroups = lazy(() => import("./SidebarTagGroups"));
-const SidebarTagGroupsEditor = lazy(() => import("./assistant/SidebarTagGroupsEditor"));
+const ConversationGroupEditor = lazy(() => import("./ConversationGroupEditor"));
+const groupWrites = () => import("../lib/conversation-groups-save");
 const ClearSeenButton = lazy(() => import("./agents/ClearSeenButton"));
 const MarkSeenDialog = memo(MarkSeenDialogContent);
 
@@ -506,16 +507,24 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const recentCount = useRecentCount();
   const ownChats = recentConversations(allConversations, assistant?.main, leaders, assistant?.background_supervisor, assistant?.recent_task_chats === true, assistant?.conversation_order);
   // a press and hold on a Recent row moves it (hold-arrange-trigger.ts), in the order the list is drawn from
-  const arrangeDown = (e: React.PointerEvent<HTMLElement>) => holdArrangeDown(e, () => ownChats);
-  const tagFiltersSupported = assistant?.conversation_tag_filters !== undefined;
-  const tagFiltersCustomized = Array.isArray(assistant?.conversation_tag_filters);
-  const [editingTagGroups, setEditingTagGroups] = useState(false);
+  // the sidebar's groups (#25940): the hub's list (an older hub: the filter entries, drawn but not edited), with the
+  // tags this page just wrote drawn at once (lib/conversation-groups.ts)
+  const canGroup = groupsSupported(assistant);
+  const groupList = useMemo(() => conversationGroups(assistant), [assistant]);
+  const pendingTags = usePendingTags();
+  const shownChats = withPendingTags(ownChats, pendingTags);
+  const [groupEditor, setGroupEditor] = useState<{ anchor: HTMLElement; chat?: Session; tag?: string } | null>(null);
+  const moveToGroup = (id: string, group: string) => {
+    const chat = shownChats.find((c) => c.session_id === id);
+    if (chat) void groupWrites().then((m) => m.moveToGroup(chat, group));
+  };
+  const arrangeDown = (e: React.PointerEvent<HTMLElement>) => holdArrangeDown(e, () => ownChats, canGroup ? moveToGroup : undefined);
   // the newest few (the setting's count); the rest are one click away under All chats, with its count: no Show more
   // row repeating what that row says. When pinned tag groups are on, pinned-tag chats render in their groups while
   // ungrouped chats stay capped to recentCount, so header counts only see rows actually drawn in the sidebar.
   const { groups: pinnedTagGroups, ungrouped: ungroupedChats } = useMemo(
-    () => groupConversationsByPinnedTags(ownChats, assistant?.conversation_tag_filters),
-    [ownChats, assistant?.conversation_tag_filters],
+    () => groupConversations(shownChats, groupList),
+    [shownChats, groupList],
   );
   const hasPinnedTags = pinnedTagGroups.length > 0;
   const codeProjectsLabs = useCodeProjectsEnabled();
@@ -660,7 +669,8 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
       {allChatsFooter}
     </>
   );
-  const arrangeRecent = hasPinnedTags ? {} : { onPointerDown: arrangeDown, onPointerEnter: preloadHoldArrange };
+  // a held row moves within and between the groups and Recent: one list for the drag (hold-arrange.ts)
+  const arrange = { onPointerDown: arrangeDown, onPointerEnter: preloadHoldArrange };
 
   const mainChat = { active: activeKey === "persona", go, main: assistant?.main ? (conversationOf(assistant.main) ?? mainConversation) : mainConversation, chord: bindings.persona, waiting: mainWaiting.count, onMenu: onMainMenu };
   return (
@@ -758,18 +768,6 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                   </span>
                 )}
                 {personaFolded && <UnreadTally n={unreadDrawn} />}
-                {tagFiltersSupported && (
-                  <SectionAdd
-                    icon="tag"
-                    label={t("sidebar.tag_groups_customize")}
-                    active={editingTagGroups}
-                    className={!hasPinnedTags && !editingTagGroups ? "opacity-0 group-hover/sec:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100" : undefined}
-                    onClick={() => {
-                      if (personaFolded) togglePersona();
-                      setEditingTagGroups((v) => !v);
-                    }}
-                  />
-                )}
                 <SectionAdd icon="compose" label={t("sidebar.new_chat")} to={{ name: "persona-new" }} go={go} active={activeKey === "j:new"} />
               </>
             }
@@ -777,44 +775,47 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
             {/* A flat list starts at the title's edge. Pinned directions, tags and Recent sit a level in. */}
             <div className={hasSubgroups ? "sidebar-indent" : undefined}>
               <SidebarDirectionsSection directions={directions} nameOf={directionName} renderRow={directionRow} reg={reg} hover={hover} go={go} onNavigate={onNavigate} onReorder={onReorderDirections} />
-              {editingTagGroups && tagFiltersSupported && (
-                <Suspense fallback={null}>
-                  <SidebarTagGroupsEditor filters={assistant?.conversation_tag_filters} chats={ownChats} customized={tagFiltersCustomized} onClose={() => setEditingTagGroups(false)} />
-                </Suspense>
-              )}
-              {hasPinnedTags ? (
-                <Suspense fallback={null}>
-                  <SidebarTagGroups
-                    groups={pinnedTagGroups}
-                    isGroupFolded={isTagGroupFolded}
-                    onToggleGroup={toggleTagGroup}
-                    counts={counts}
-                    renderRow={recentRow}
-                  />
-                </Suspense>
-              ) : null}
-              {hasRecentGroup ? (
-                <>
-                  <SubHeading
-                    label={t("sidebar.recent_chats")}
-                    folded={recentFolded}
-                    onToggle={toggleRecent}
-                    help={t("sidebar.recent_chats_help")}
-                    tally={recentFolded && <UnreadTally n={unreadRecent} />}
-                  />
-                  <Collapse open={!recentFolded} sidebarFold>
-                    <div className="sidebar-indent" inert={recentFolded || undefined} {...arrangeRecent}>
+              <div {...arrange}>
+                {hasPinnedTags ? (
+                  <Suspense fallback={null}>
+                    <SidebarTagGroups
+                      groups={pinnedTagGroups}
+                      isGroupFolded={isTagGroupFolded}
+                      onToggleGroup={toggleTagGroup}
+                      counts={counts}
+                      renderRow={recentRow}
+                      editable={canGroup}
+                      onEdit={(tag, anchor) => setGroupEditor({ tag, anchor })}
+                      onReorder={(next) => void groupWrites().then((m) => m.saveGroups(next))}
+                      onUngroup={(tag) => void groupWrites().then((m) => m.ungroup(tag))}
+                    />
+                  </Suspense>
+                ) : null}
+                {hasRecentGroup ? (
+                  <>
+                    <div data-arrange-group-head={hasPinnedTags && canGroup ? "" : undefined} className="rounded-control">
+                      <SubHeading
+                        label={t("sidebar.recent_chats")}
+                        folded={recentFolded}
+                        onToggle={toggleRecent}
+                        help={t("sidebar.recent_chats_help")}
+                        tally={recentFolded && <UnreadTally n={unreadRecent} />}
+                      />
+                    </div>
+                    <Collapse open={!recentFolded} sidebarFold>
+                      <div className="sidebar-indent" inert={recentFolded || undefined} data-arrange-group="">
+                        {recentContent}
+                      </div>
+                    </Collapse>
+                  </>
+                ) : recent.length > 0 ? (
+                  <InGroupFill.Provider value>
+                    <div className={GROUP_FILL} data-arrange-group="">
                       {recentContent}
                     </div>
-                  </Collapse>
-                </>
-              ) : recent.length > 0 ? (
-                <InGroupFill.Provider value>
-                  <div className={GROUP_FILL} {...arrangeRecent}>
-                    {recentContent}
-                  </div>
-                </InGroupFill.Provider>
-              ) : allChatsFooter}
+                  </InGroupFill.Provider>
+                ) : allChatsFooter}
+              </div>
             </div>
           </Section>
           </div>
@@ -848,7 +849,36 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
               onNavigate={onNavigate}
               order={activeSession.session_id !== activeOffWindowId && ownChats.includes(activeSession) ? ownChats : undefined}
               leaderOrder={isLeader(activeSession.session_id) && directionIds.length > 1 ? directionIds : undefined}
-              onEditTagGroups={tagFiltersSupported ? () => { if (personaFolded) togglePersona(); setEditingTagGroups(true); } : undefined}
+              {...(canGroup && ownChats.includes(activeSession) ? {
+                groups: groupList,
+                group: groupOf(shownChats.find((c) => c.session_id === activeSession.session_id)?.tags ?? activeSession.tags, groupList),
+                onGroup: (action: { kind: "new" } | { kind: "move"; tag: string }) => {
+                  if (action.kind === "new") setGroupEditor({ anchor: convMenu.anchor, chat: activeSession });
+                  else moveToGroup(activeSession.session_id, action.tag);
+                },
+              } : {})}
+            />
+          </Suspense>
+        );
+      })()}
+      {groupEditor && (groupEditor.chat || groupList.some((g) => g.tag === groupEditor.tag)) && (() => {
+        const { chat, tag, anchor } = groupEditor;
+        const index = groupList.findIndex((g) => g.tag === tag);
+        return (
+          <Suspense fallback={null}>
+            <ConversationGroupEditor
+              mode={chat ? "new" : "edit"}
+              anchor={anchor}
+              group={groupList[index]}
+              groups={groupList}
+              conversations={shownChats}
+              chatId={chat?.session_id}
+              onCreate={(name, color) => chat && void groupWrites().then((m) => m.moveToGroup(shownChats.find((c) => c.session_id === chat.session_id) ?? chat, name, color))}
+              onRename={(to) => tag && void groupWrites().then((m) => m.renameGroup(tag, to))}
+              onColor={(color) => void groupWrites().then((m) => m.saveGroups(groupList.map((g) => (g.tag === tag ? { ...g, color } : g))))}
+              onMove={(by) => tag && void groupWrites().then((m) => m.saveGroups(moveGroupTo(groupList, tag, index + by)))}
+              onUngroup={() => tag && void groupWrites().then((m) => m.ungroup(tag))}
+              onClose={() => setGroupEditor(null)}
             />
           </Suspense>
         );

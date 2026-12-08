@@ -5,12 +5,12 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -48,28 +48,6 @@ func rowByID(list []proto.Session, id string) proto.Session {
 		}
 	}
 	return proto.Session{}
-}
-
-// The write rules every path shares: trim, drop empties, de-duplicate to the first occurrence, then enforce the
-// per-tag length and per-conversation count limits.
-func TestNormalizeConversationTags(t *testing.T) {
-	got, err := normalizeConversationTags([]string{"  planning ", "", "planning", "trip"})
-	if err != nil || len(got) != 2 || got[0] != "planning" || got[1] != "trip" {
-		t.Fatalf("normalize: %v %v", got, err)
-	}
-	if got, err = normalizeConversationTags(nil); err != nil || got == nil || len(got) != 0 {
-		t.Fatalf("empty input must be a non-nil empty list: %v %v", got, err)
-	}
-	if _, err = normalizeConversationTags([]string{strings.Repeat("好", conversationTagMaxRunes+1)}); !errors.Is(err, errTagTooLong) {
-		t.Fatalf("over-long tag: %v", err)
-	}
-	eleven := make([]string, conversationTagsMax+1)
-	for i := range eleven {
-		eleven[i] = "tag" + string(rune('a'+i))
-	}
-	if _, err = normalizeConversationTags(eleven); !errors.Is(err, errTagTooMany) {
-		t.Fatalf("over-count: %v", err)
-	}
 }
 
 // The PUT route writes through the settings store, the decorated list shows the new tags, a second manager on the
@@ -133,7 +111,7 @@ func TestConversationTagsRouteGuards(t *testing.T) {
 	if w := tagRequest(ft.s, roleFull, "conv-a-0001", `{not json`); w.Code != http.StatusBadRequest {
 		t.Fatalf("body guard: %d", w.Code)
 	}
-	if w := tagRequest(ft.s, roleFull, "conv-a-0001", `{"tags":["`+strings.Repeat("好", conversationTagMaxRunes+1)+`"]}`); w.Code != http.StatusBadRequest {
+	if w := tagRequest(ft.s, roleFull, "conv-a-0001", `{"tags":["`+strings.Repeat("好", convtags.TagMaxRunes+1)+`"]}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("length guard: %d %s", w.Code, w.Body)
 	}
 	eleven := `{"tags":["t01","t02","t03","t04","t05","t06","t07","t08","t09","t10","t11"]}`
@@ -328,5 +306,34 @@ func TestConversationNewWithTags(t *testing.T) {
 	}
 	if len(h.f.sessions["server"]) != before {
 		t.Fatal("a refused call started a conversation")
+	}
+}
+
+// Groups through the root's book and settings (convtags' Host): the filter entries stand in until a move saves the
+// list, and a rename reaches every chat carrying the tag and the list.
+func TestConversationGroupsThroughTheBook(t *testing.T) {
+	ft := tagsFleet(t)
+	setSettings(t, ft.s, func(v *Settings) { v.ConversationTagFilters = []string{"planning"} })
+	tagRequest(ft.s, roleFull, "conv-a-0001", `{"tags":["planning","misc"]}`)
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		ft.s.ServeHTTP(w, httptest.NewRequest(method, "/api/v1/assistant/"+path, strings.NewReader(body)))
+		return w
+	}
+	w := do(http.MethodPut, "conversations/conv-b-0002/group", `{"group":"trip"}`)
+	groups := ft.s.settings(t.Context()).ConversationGroups
+	if w.Code != http.StatusOK || len(groups) != 2 || groups[0].Tag != "planning" || groups[1].Tag != "trip" || groups[1].Color != "green" {
+		t.Fatalf("move: %d %s %v", w.Code, w.Body, groups)
+	}
+	// a second group tag through the tags route moves the chat there: it keeps one group tag
+	if w = tagRequest(ft.s, roleFull, "conv-b-0002", `{"tags":["trip","planning","misc"]}`); w.Code != http.StatusOK || strings.Join(*rowByID(ft.s.decorated("mac"), "conv-b-0002").Tags, ",") != "planning,misc" {
+		t.Fatalf("one group: %d %+v", w.Code, rowByID(ft.s.decorated("mac"), "conv-b-0002").Tags)
+	}
+	tagRequest(ft.s, roleFull, "conv-b-0002", `{"tags":["trip"]}`)
+	w = do(http.MethodPost, "conversation-groups/rename", `{"from":"planning","to":"plans"}`)
+	a, b := rowByID(ft.s.decorated("mac"), "conv-a-0001"), rowByID(ft.s.decorated("mac"), "conv-b-0002")
+	if w.Code != http.StatusOK || a.Tags == nil || strings.Join(*a.Tags, ",") != "plans,misc" || b.Tags == nil || strings.Join(*b.Tags, ",") != "trip" ||
+		ft.s.settings(t.Context()).ConversationGroups[0].Tag != "plans" || ft.s.settings(t.Context()).ConversationTagFilters[0] != "plans" {
+		t.Fatalf("rename: %d %s %+v %+v", w.Code, w.Body, a.Tags, b.Tags)
 	}
 }

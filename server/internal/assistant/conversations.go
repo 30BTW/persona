@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
@@ -2258,7 +2259,7 @@ func (s *Service) toolConversationsList(ctx context.Context, self string, args j
 		if q != "" && !strings.Contains(strings.ToLower(name+"\n"+c.LastText), q) {
 			continue
 		}
-		if tag != "" && !hasTag(c, tag) {
+		if tag != "" && !convtags.HasTag(c, tag) {
 			continue
 		}
 		if n >= a.Limit {
@@ -2479,7 +2480,7 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 	}
 	// Validate the tags before anything is started: an over-long or over-count call must not leave a conversation
 	// behind it.
-	tags, err := normalizeConversationTags(a.Tags)
+	tags, err := convtags.NormalizeTags(a.Tags)
 	if err != nil {
 		return "", err
 	}

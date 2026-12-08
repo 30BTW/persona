@@ -8,14 +8,5 @@
   "empty": "タグフィルターはありません",
   "too_long": "タグは{max}文字以内で入力してください。",
   "count_limit": "タグフィルターは{max}個まで保存できます。",
-  "save_failed": "タグフィルターを保存できませんでした：{error}",
-  "sidebar_title": "固定したタググループ",
-  "sidebar_hint": "複数のタグが付いたチャットは最初に一致したグループに入ります。",
-  "sidebar_available": "使用中のタグ",
-  "move_up": "「{tag}」を上に移動",
-  "move_down": "「{tag}」を下に移動",
-  "pin_tag": "タグ「{tag}」を固定",
-  "tag_group_count_one": "「{tag}」：{count}件のチャット",
-  "tag_group_count_other": "「{tag}」：{count}件のチャット",
-  "tag_group_empty": "このタグのチャットはありません"
+  "save_failed": "タグフィルターを保存できませんでした：{error}"
 }

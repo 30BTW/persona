@@ -8,14 +8,5 @@
   "empty": "暂无标签过滤项",
   "too_long": "标签最多 {max} 个字符。",
   "count_limit": "最多保留 {max} 个标签过滤项。",
-  "save_failed": "无法保存标签过滤设置：{error}",
-  "sidebar_title": "钉选标签分组",
-  "sidebar_hint": "带多个标签的对话会归入第一个匹配的分组。",
-  "sidebar_available": "已有标签",
-  "move_up": "上移「{tag}」",
-  "move_down": "下移「{tag}」",
-  "pin_tag": "钉选标签「{tag}」",
-  "tag_group_count_one": "「{tag}」：{count} 个对话",
-  "tag_group_count_other": "「{tag}」：{count} 个对话",
-  "tag_group_empty": "暂无该标签对话"
+  "save_failed": "无法保存标签过滤设置：{error}"
 }
