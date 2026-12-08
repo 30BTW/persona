@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // SlowEnv turns the slow tests on when it is "1". Release builds set it (scripts/release/build_hub_release.py) and so
@@ -27,4 +28,14 @@ func Slow(t testing.TB, reason string) {
 		return
 	}
 	t.Skipf("slow, %s: runs per release and on the test machine (%s=1 runs it here)", reason, SlowEnv)
+}
+
+// Scale is n in an everyday run and 1 with PERSONA_SLOW_TESTS=1. A test whose real-time budgets are what it checks
+// divides them by Scale(n): every run checks their proportions in 1/n of the time, and the release build and the test
+// machine still run them at full size, where a fixed cap anywhere below the real budget fails.
+func Scale(n time.Duration) time.Duration {
+	if os.Getenv(SlowEnv) == "1" {
+		return 1
+	}
+	return n
 }

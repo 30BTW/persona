@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/testkit"
 )
@@ -38,6 +39,16 @@ func TestSlowWantsAOneLineReason(t *testing.T) {
 			if r.fatal == "" || r.skip != "" {
 				t.Errorf("%s=%q reason %q: fatal %q skip %q, want a failure and no skip", testkit.SlowEnv, value, reason, r.fatal, r.skip)
 			}
+		}
+	}
+}
+
+// A scaled test runs at 1/n of its real-time budgets in an everyday run and at full size only when the slow tests are on.
+func TestScaleIsFullSizeOnlyWhenTurnedOn(t *testing.T) {
+	for value, want := range map[string]int{"": 5, "0": 5, "true": 5, "1": 1} {
+		t.Setenv(testkit.SlowEnv, value)
+		if got := testkit.Scale(5); got != time.Duration(want) {
+			t.Errorf("%s=%q: Scale(5) = %d, want %d", testkit.SlowEnv, value, got, want)
 		}
 	}
 }

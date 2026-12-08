@@ -463,6 +463,10 @@ The test skips unless `PERSONA_SLOW_TESTS=1`, and the skip message carries the r
   a change to what a marked test covers.
 - **What stays in every run**: tests of a never-allowed failure (leaks, lost data, double sends, approval bypass) and
   the tests listed for each everyday path. Make those fast instead (fake time, smaller inputs).
+- **A test of a real-time budget** (a deadline longer than an old one, a stream slower than a limit) need not leave
+  the per-run suite: make the budget a package variable and divide it, and the test's own times, by
+  `testkit.Scale(n)`. Every run checks the proportions in 1/n of the time; with `PERSONA_SLOW_TESTS=1` the scale is 1
+  and the test runs at full size (`TestInfoTagSettledTurnWaitsForSlowResponse`, #26136).
 
 ## Bounded server package verification
 
