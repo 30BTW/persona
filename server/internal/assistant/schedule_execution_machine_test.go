@@ -114,7 +114,7 @@ func TestRecurringTaskKeepsItsConversationDuringLauncherDiscoveryFailure(t *test
 }
 
 func TestTaskExecutionInheritsOnItsComputer(t *testing.T) {
-	fastLauncherRecovery(t)
+	fastLauncherBudget(t)
 	for _, name := range []string{"remote-agent", "shared"} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeHub().withMachine()
@@ -204,7 +204,7 @@ func TestTaskExecutionRuntimeReusesScheduledAndManualRuns(t *testing.T) {
 }
 
 func TestTaskExecutionMovingComputersKeepsInheritanceSparse(t *testing.T) {
-	fastLauncherRecovery(t)
+	fastLauncherBudget(t)
 	f := newFakeHub().withMachine()
 	f.sessions["first"], f.sessions["second"] = nil, nil
 	f.zshrc = map[string][]proto.Launcher{

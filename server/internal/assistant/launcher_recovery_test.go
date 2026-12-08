@@ -147,10 +147,10 @@ func TestMainChatLauncherIncompleteRefreshDoesNotCountAsRecovery(t *testing.T) {
 }
 
 func TestMainChatLauncherUsesCatalogFromWithinRecoveryBudget(t *testing.T) {
-	productionWait(t, launcherRecoverySecond)
-	old := *launcherRecoveryPoll
-	*launcherRecoveryPoll = 2 * time.Second
-	t.Cleanup(func() { *launcherRecoveryPoll = old })
+	// A 250 ms second makes WaitSeconds 2 a 500 ms budget; a poll longer than that leaves one fresh read in it.
+	shorten(t, launcherRecoverySecond, 250*time.Millisecond)
+	budget := 2 * *launcherRecoverySecond
+	shorten(t, launcherRecoveryPoll, 2*time.Second)
 	s, f := kindFixture(t)
 	setLauncherRecovery(f, 2, map[string][]string{"wrap": {"claude"}})
 	f.launcherList = []proto.Launcher{{Name: "cx", Agent: "codex"}}
@@ -193,7 +193,7 @@ func TestMainChatLauncherUsesCatalogFromWithinRecoveryBudget(t *testing.T) {
 		if got.err != nil || params["launcher"] != "claude" || !strings.Contains(got.note, "claude") {
 			t.Fatalf("post-budget discovery displaced the in-budget catalog: params %v, note %q, err %v", params, got.note, got.err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(budget + time.Second):
 		t.Fatal("recovery did not finish within its budget")
 	}
 }
@@ -336,7 +336,7 @@ func TestMainChatLauncherAllowsExplicitDefaultFallback(t *testing.T) {
 }
 
 func TestTaskBaselineUsesOnlyConfiguredRemoteFallback(t *testing.T) {
-	fastLauncherRecovery(t)
+	fastLauncherBudget(t)
 	f := newFakeHub().withMachine()
 	f.sessions["remote"] = nil
 	f.zshrc = map[string][]proto.Launcher{

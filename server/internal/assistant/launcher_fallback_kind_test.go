@@ -53,7 +53,7 @@ func TestMainChatFallbackKeepsTheAgentKind(t *testing.T) {
 	}
 
 	// Gone from the computer: the explicitly approved plain claude is the same kind and keeps the model; the note says so.
-	fastLauncherRecovery(t)
+	fastLauncherBudget(t)
 	f.hello.Models.LauncherRecovery = map[string]LauncherRecovery{"server": {WaitSeconds: 1, Fallbacks: map[string][]string{"wrap": {"claude"}}}}
 	f.launcherList = []proto.Launcher{{Name: "cx", Agent: "codex"}}
 	s.models().InvalidateLauncherListCache("server")

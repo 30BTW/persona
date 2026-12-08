@@ -261,6 +261,14 @@ func fastLauncherRecovery(t *testing.T) {
 	t.Cleanup(func() { *launcherRecoveryPoll = old })
 }
 
+// fastLauncherBudget is fastLauncherRecovery with a 100 ms second, for a run that waits out a missing launcher's whole
+// budget. Not much less: the budget also bounds the first fresh discovery read, and one it cuts off fails the run.
+func fastLauncherBudget(t *testing.T) {
+	t.Helper()
+	fastLauncherRecovery(t)
+	shorten(t, launcherRecoverySecond, 100*time.Millisecond)
+}
+
 func setLauncherRecovery(f *fakeHub, waitSeconds int, fallbacks map[string][]string) {
 	f.hello.Models.LauncherRecovery = map[string]LauncherRecovery{
 		"server": {WaitSeconds: waitSeconds, Fallbacks: fallbacks},

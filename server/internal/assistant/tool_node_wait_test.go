@@ -53,11 +53,8 @@ func TestToolNodeCallsToASilentNodeEnd(t *testing.T) {
 	h := &silentNodeHub{fakeHub: f, peer: connectedSilentNode(t),
 		silent: map[string]bool{DeviceSessionItems: true, DeviceSessionSend: true, "session.interrupt": true}}
 	s := newQuietServiceOnHub(t, f, nil, shortSuperviseTimings, Options{Hub: h})
-	s.toolNodeWait = map[string]time.Duration{
-		DeviceSessionItems:  200 * time.Millisecond,
-		DeviceSessionSend:   200 * time.Millisecond,
-		"session.interrupt": 200 * time.Millisecond,
-	}
+	const bound = 100 * time.Millisecond // covers the pipe write: a send or interrupt not sent at all has another error
+	s.toolNodeWait = map[string]time.Duration{DeviceSessionItems: bound / 2, DeviceSessionSend: bound, "session.interrupt": bound}
 	const sid = "ebcd53b3aa"
 	f.setSessions("mini", proto.Session{SessionID: sid, MachineID: "mini", Cwd: "/code/app", Agent: "claude",
 		Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()})

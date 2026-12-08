@@ -17,7 +17,7 @@ import (
 // policy as Main chat: a launcher missing from one discovery snapshot gets a bounded fresh read, and only a substitute
 // listed in that computer's launcher_recovery may replace it. The saved default never changes.
 func TestScheduledTaskRecoversInheritedDefaultLauncher(t *testing.T) {
-	fastLauncherRecovery(t)
+	fastLauncherBudget(t)
 	for _, tc := range []struct {
 		name         string
 		recovers     bool

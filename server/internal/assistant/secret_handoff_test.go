@@ -394,9 +394,7 @@ func TestHandoffNotApprovedStartsNothing(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newHandoffRig(t)
 			if c.answer == nil {
-				old := handoffCardWait
-				handoffCardWait = 300 * time.Millisecond
-				t.Cleanup(func() { handoffCardWait = old })
+				shorten(t, &handoffCardWait, 20*time.Millisecond)
 			}
 			done := r.start(handoffArgs)
 			ix := r.card()
@@ -448,9 +446,7 @@ func TestHandoffExpiredExplainsWaitAndPushOutcome(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newHandoffRig(t)
-			old := handoffCardWait
-			handoffCardWait = 300 * time.Millisecond
-			t.Cleanup(func() { handoffCardWait = old })
+			shorten(t, &handoffCardWait, 20*time.Millisecond)
 			r.f.mu.Lock()
 			r.f.notifyResult, r.f.refuseNotify = c.res, c.err
 			r.f.mu.Unlock()

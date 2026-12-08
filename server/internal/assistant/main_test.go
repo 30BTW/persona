@@ -59,6 +59,14 @@ func productionWait(t testing.TB, wait *time.Duration) {
 	t.Cleanup(func() { *wait = old })
 }
 
+// shorten sets *v to short until the test ends.
+func shorten[T any](t *testing.T, v *T, short T) {
+	t.Helper()
+	old := *v
+	*v = short
+	t.Cleanup(func() { *v = old })
+}
+
 // staleListedCheck fails a run in which a GET listed an item from bytes that were not its encoding any more.
 func staleListedCheck(code int) int {
 	notes := inboxMemoStale.taken()

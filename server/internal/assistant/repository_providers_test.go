@@ -863,14 +863,6 @@ func providersRestarting(s *Service, f *acmeProvider) chan struct{} {
 	return started
 }
 
-// shorten sets *v to short until the test ends.
-func shorten[T any](t *testing.T, v *T, short T) {
-	t.Helper()
-	old := *v
-	*v = short
-	t.Cleanup(func() { *v = old })
-}
-
 // Right after a restart the catalog waits, within its budget, for the providers; still not listed, it says they are
 // starting (409), never that the provider is missing or the address is no repository's.
 func TestRepositoryCatalogWaitsForTheProviders(t *testing.T) {
@@ -896,8 +888,8 @@ func TestRepositoryCatalogWaitsForTheProviders(t *testing.T) {
 		t.Fatalf("providers after the start: %d %s", w.Code, w.Body)
 	}
 
-	shorten(t, &providerBudget, 100*time.Millisecond)
-	shorten(t, &providersListWait, 50*time.Millisecond)
+	shorten(t, &providerBudget, 30*time.Millisecond)
+	shorten(t, &providersListWait, 15*time.Millisecond)
 	providersRestarting(s, f)
 	f.asked()
 	for _, req := range []struct{ method, path, body string }{

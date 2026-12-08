@@ -362,9 +362,7 @@ func TestSecretRunKeepsNoPasswordInPostgres(t *testing.T) {
 
 // Not filled in in time after being viewed: expired, and the node never runs anything.
 func TestSecretRunExpiresWithoutRunning(t *testing.T) {
-	old := secretRunCardWait
-	secretRunCardWait = 250 * time.Millisecond
-	t.Cleanup(func() { secretRunCardWait = old })
+	shorten(t, &secretRunCardWait, 25*time.Millisecond)
 	r := newSecretRig(t, nil)
 	done := r.call(secretArgs)
 	ix := r.card()

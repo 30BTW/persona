@@ -113,7 +113,7 @@ func TestRepositoryAddReferenceWithoutApprovalOrAfterDuplicate(t *testing.T) {
 			s, checks := repositoryService(t, ruleStore{&memStore{}})
 			limit := 5 * time.Second
 			if scenario == "timeout" {
-				limit = 500 * time.Millisecond
+				limit = 250 * time.Millisecond
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), limit)
 			defer cancel()
