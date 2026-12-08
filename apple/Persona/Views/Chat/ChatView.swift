@@ -6711,7 +6711,9 @@ struct ChatView: View {
         case .thinking(let i):
             if style == .dev && live { ThinkingRow(item: i) }
         case .tools(let steps):
-            if style == .dev && live { ToolGroupView(steps: steps) } else { AssistantToolsRow(steps: steps) }
+            // Only a linked message's rows (`linkedDirectionMessage`, never live) reach here with tools: a chat's tool
+            // rows are always in a turn's work line (`ChatBlock.build`).
+            AssistantToolsRow(steps: steps)
         case .notice(let i): NoticeRow(item: i)
         case .recap(let i): RecapCard(item: i)
         case .image(let i):
