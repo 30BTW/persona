@@ -63,7 +63,7 @@ func (s *Service) toolTaskList(ctx context.Context, args json.RawMessage) (strin
 	case "all":
 		filter = assistantwire.TaskListFilterAll
 	}
-	q := url.Values{"filter": {string(filter)}}
+	q := url.Values{"filter": {string(filter)}, "q": {in.Query}}
 	if in.Limit != nil {
 		q.Set("limit", strconv.Itoa(*in.Limit))
 	}
@@ -82,17 +82,12 @@ func (s *Service) toolTaskList(ctx context.Context, args json.RawMessage) (strin
 	}
 
 	result := assistantwire.TaskList{Tasks: make([]assistantwire.TaskSummary, 0, len(rows))}
-	query := strings.ToLower(strings.TrimSpace(in.Query))
 	for _, row := range rows {
 		summary := *row.taskSummary
 		taskview.Count(&result.Counts, summary.Phase)
-		if !page.Matches(summary.Phase) {
-			continue
+		if page.Shows(summary.Phase, row.Title, row.Notes) {
+			result.Tasks = append(result.Tasks, summary)
 		}
-		if query != "" && !strings.Contains(strings.ToLower(row.Title), query) && !strings.Contains(strings.ToLower(row.Notes), query) {
-			continue
-		}
-		result.Tasks = append(result.Tasks, summary)
 	}
 	result.Tasks, result.NextCursor = page.Slice(result.Tasks, false)
 	return taskToolJSON(result, nil)

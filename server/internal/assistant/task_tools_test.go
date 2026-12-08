@@ -123,26 +123,31 @@ func TestCoreTaskMCPListMatchesTaskPages(t *testing.T) {
 			return taskMCPReply[assistantwire.TaskList](t, call(string(body)))
 		}
 		counts := assistantwire.TaskListCounts{Open: 3, NeedsYou: 1, Closed: 1}
+		var found []assistantwire.TaskID
 		for _, tc := range []struct {
-			filter, httpFilter string
-			rows               int
+			filter, httpFilter, query string
+			rows                      int
 		}{
-			{"", "active", 3},
-			{"active", "active", 3},
-			{"needs_you", "needs_you", 1},
-			{"closed", "closed", 1},
-			{"all", "", 4},
+			{"", "active", "", 3},
+			{"active", "active", "", 3},
+			{"needs_you", "needs_you", "", 1},
+			{"closed", "closed", "", 1},
+			{"all", "", "", 4},
+			{"", "active", " rElEaSe ", 2}, // the tool's search is the list's `q` (#24893): a title and a notes match
 		} {
-			args := map[string]any{"limit": 1}
+			args := map[string]any{"limit": 1, "query": tc.query}
 			if tc.filter != "" {
 				args["filter"] = tc.filter
 			}
-			q := url.Values{"filter": {tc.httpFilter}, "limit": {"1"}}
+			q := url.Values{"filter": {tc.httpFilter}, "limit": {"1"}, "q": {tc.query}}
 			for i := range tc.rows {
 				got := list(args)
 				want := decodeTaskReply[assistantwire.TaskList](t, e.must(http.MethodGet, "/api/v1/tasks?"+q.Encode(), ""))
 				if len(got.Tasks) != 1 || got.Counts != counts || !reflect.DeepEqual(got, want) {
 					t.Fatalf("filter %q page %d: MCP %+v, HTTP %+v, counts want %+v", tc.filter, i, got, want, counts)
+				}
+				if tc.query != "" {
+					found = append(found, got.Tasks[0].ID)
 				}
 				if (got.NextCursor != "") != (i+1 < tc.rows) {
 					t.Fatalf("filter %q page %d: unexpected cursor %q", tc.filter, i, got.NextCursor)
@@ -152,19 +157,8 @@ func TestCoreTaskMCPListMatchesTaskPages(t *testing.T) {
 			}
 		}
 
-		args := map[string]any{"query": " rElEaSe ", "limit": 1}
-		first := list(args)
-		if len(first.Tasks) != 1 || first.NextCursor == "" || first.Counts != counts {
-			t.Fatalf("first search page: %+v", first)
-		}
-		args["cursor"] = first.NextCursor
-		second := list(args)
-		if len(second.Tasks) != 1 || second.NextCursor != "" || second.Counts != counts {
-			t.Fatalf("last search page: %+v", second)
-		}
-		ids := []assistantwire.TaskID{first.Tasks[0].ID, second.Tasks[0].ID}
-		if !slices.Contains(ids, titleMatch) || !slices.Contains(ids, notesMatch) {
-			t.Fatalf("search IDs = %v, want %s and %s", ids, titleMatch, notesMatch)
+		if !slices.Contains(found, titleMatch) || !slices.Contains(found, notesMatch) {
+			t.Fatalf("search IDs = %v, want %s and %s", found, titleMatch, notesMatch)
 		}
 		if got := list(map[string]any{"filter": "needs_you", "query": "release"}); len(got.Tasks) != 1 || got.Tasks[0].ID != notesMatch {
 			t.Fatalf("search restricted to needs_you: %+v", got)
@@ -178,6 +172,7 @@ func TestCoreTaskMCPListMatchesTaskPages(t *testing.T) {
 			{`{"limit":201}`, "invalid_task_limit"},
 			{`{"cursor":""}`, "invalid_task_cursor"},
 			{`{"cursor":"bogus!"}`, "invalid_task_cursor"},
+			{`{"query":"` + strings.Repeat("x", 201) + `"}`, "invalid_task_search"},
 		} {
 			if got := call(tc.args); !got.IsError || !strings.Contains(got.Content[0].Text, tc.code) {
 				t.Errorf("task_list %s: %+v, want %s", tc.args, got, tc.code)

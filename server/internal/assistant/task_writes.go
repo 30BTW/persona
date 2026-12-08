@@ -172,5 +172,5 @@ func (s *Service) TaskInboxChanged(ctx context.Context, forward bool) {
 
 func taskCapabilities() []string {
 	return []string{assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskReadRoutes,
-		assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskInbox}
+		assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskInbox, assistantwire.CapabilityTaskSearch}
 }

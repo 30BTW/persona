@@ -97,7 +97,7 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		summary := *row.taskSummary
 		taskview.Count(&counts, summary.Phase)
-		if page.Matches(summary.Phase) {
+		if page.Shows(summary.Phase, row.Title, row.Notes) {
 			tasks = append(tasks, summary)
 		}
 	}

@@ -22,6 +22,11 @@ func (p busPresence) offersTaskInbox() bool {
 	return p.offersTaskWrites() && slices.Contains(p.Capabilities, assistantwire.CapabilityTaskInbox)
 }
 
+// offersTaskSearch: the manager's Task list takes `q` (assistantwire.CapabilityTaskSearch).
+func (p busPresence) offersTaskSearch() bool {
+	return p.offersTaskContracts() && slices.Contains(p.Capabilities, assistantwire.CapabilityTaskSearch)
+}
+
 // updateManagerTasksKernel runs while the accepted snapshot's ordering lock is held. Only the current connection
 // can change the roster, and it changes only when the manager's advertised support changes.
 func (h *Hub) updateManagerTasksKernel(c *busConn, enabled bool) bool {
@@ -49,7 +54,7 @@ func (h *Hub) taskContractsFeatures() []string {
 	if c := h.bus.current[defaultID]; c == nil || c.ident.Role != bus.RoleManager {
 		return nil
 	}
-	writes := true
+	writes, search := true, true
 	for _, c := range h.bus.current {
 		if c.ident.Role != bus.RoleManager {
 			continue
@@ -58,9 +63,16 @@ func (h *Hub) taskContractsFeatures() []string {
 			return nil
 		}
 		writes = writes && c.presence.offersTaskWrites()
+		search = search && c.presence.offersTaskSearch()
 	}
+	out := []string{assistantwire.CapabilityTaskContracts}
 	if writes {
-		return []string{assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes}
+		out = append(out, assistantwire.CapabilityTaskWriteRoutes)
 	}
-	return []string{assistantwire.CapabilityTaskContracts}
+	// A merged list is searched only when every manager in it searches its own: the hub passes `q` on and filters
+	// nothing itself (it has no notes to match).
+	if search {
+		out = append(out, assistantwire.CapabilityTaskSearch)
+	}
+	return out
 }
