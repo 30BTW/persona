@@ -220,8 +220,7 @@ function validateTree(s: UIStreamSnapshot) {
     }
   }
 }
-function apply(s: UIStreamSnapshot, op: UIStreamOperation): UIStreamSnapshot {
-  const nodes = indexTree(s);
+function apply(s: UIStreamSnapshot, op: UIStreamOperation, nodes: ReadonlyMap<string, Node>): UIStreamSnapshot {
   const node = (k: string) => nodes.get(k) ?? fail("Missing node");
   let view = s.view;
   const sections = [...view.sections];
@@ -267,11 +266,7 @@ function apply(s: UIStreamSnapshot, op: UIStreamOperation): UIStreamSnapshot {
       });
     }
   }
-  const next = { ...s, view: view !== s.view ? view : { ...view, sections } };
-  // Operation payloads were schema-checked once at the frame boundary. Check staged topology after
-  // each operation, but walk all native payload fields only once for the final atomic materialization.
-  indexTree(next);
-  return next;
+  return { ...s, view: view !== s.view ? view : { ...view, sections } };
 }
 
 export interface StreamReduction { snapshot: UIStreamSnapshot | null; recover: boolean; reason?: string }
@@ -295,7 +290,12 @@ export function reduceUIStream(current: UIStreamSnapshot | null, kind: "snapshot
     if (d.operations.length === 0 ? d.version !== d.base_version && d.version !== d.base_version + 1 : d.version !== d.base_version + 1) fail("Invalid delta version ordering");
     if (d.operations.length === 0) return { snapshot: d.version === current.version ? current : freeze({ ...current, version: d.version }), recover: false };
     let staged = current;
-    for (const op of d.operations) staged = apply(staged, op);
+    let nodes = indexTree(staged);
+    for (const op of d.operations) {
+      staged = apply(staged, op, nodes);
+      // Validate each staged tree before the next operation uses its index.
+      nodes = indexTree(staged);
+    }
     const next = { ...staged, version: d.version };
     validateTree(next);
     if (bytes(JSON.stringify(next)) > STREAM_LIMITS.frame) fail("Materialized frame byte limit");

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import snapshotTrace from "../../../schema/extension/examples/UIStreamSnapshot.keyed.json?raw";
 import deltaTrace from "../../../schema/extension/examples/UIStreamDelta.operations.json?raw";
@@ -7,12 +8,12 @@ import {
   ExtensionUIStreamPages, ExtensionUIStreamSession, reduceUIStream, streamPageKey, STREAM_LIMITS,
   type StreamPageOptions,
 } from "./extension-ui-stream";
-import type { Component, UIStreamDelta, UIStreamRequest, UIStreamSnapshot } from "./extension-wire";
+import type { ButtonComponent, Component, UIStreamDelta, UIStreamRequest, UIStreamSnapshot } from "./extension-wire";
 
 const snap = (items: Component[] = []): UIStreamSnapshot => ({ protocol: 1, session: "session-a", epoch: "epoch-a", version: 1, root_key: "root", view: { title: "Example", sections: [{ key: "main", items }, { key: "other", items: [] }] } });
 const delta = (operations: UIStreamDelta["operations"], base = 1): UIStreamDelta => ({ protocol: 1, session: "session-a", epoch: "epoch-a", base_version: base, version: base + (operations.length ? 1 : 0), operations });
 const start = (s = snap()) => reduceUIStream(null, "snapshot", s).snapshot!;
-const button = (key = "button", action = "callback"): Component => ({ type: "button", key, title: "Run", action: { id: action } });
+const button = (key = "button", action = "callback"): ButtonComponent => ({ type: "button", key, title: "Run", action: { id: action } });
 const field: Component = { type: "field", key: "field", kind: "text", label: "Draft", name: "text", value: "initial" };
 const tick = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 function setup(send?: (r: UIStreamRequest) => Promise<void>) {
@@ -73,6 +74,43 @@ describe("native stream atomic reducer", () => {
     expect(before.recover).toBe(false);
     const after = reduceUIStream(before.snapshot, "delta", deltaTrace);
     expect(after).toEqual({ snapshot: JSON.parse(expectedTrace), recover: false });
+  });
+  it("indexes each staged tree once in a 32-operation batch before final validation", () => {
+    const before = start({ ...snap(), session: "s", epoch: "e", view: {
+      title: "Demo",
+      sections: Array.from({ length: 10 }, (_, s) => ({
+        key: `s${s}`,
+        items: Array.from({ length: 9 }, (_, i) => ({ ...button(`s${s}i${i}`, "cb"), title: `b${i}` })),
+      })),
+    } });
+    const input = JSON.stringify({ ...delta(Array.from({ length: 32 }, (_, i) => ({
+      op: "replace", key: "s0i0", item: { ...button("s0i0", "cb"), title: `b${i}` },
+    }))), session: before.session, epoch: before.epoch });
+
+    // The reducer registers the root first in each index. Count the real maps without exporting a test hook.
+    const indexes = new Set<Map<unknown, unknown>>();
+    let registrations = 0;
+    const mapSet = Map.prototype.set;
+    const spy = vi.spyOn(Map.prototype, "set").mockImplementation(function (this: Map<unknown, unknown>, key, value) {
+      if (key === before.root_key) indexes.add(this);
+      if (indexes.has(this)) registrations++;
+      return mapSet.call(this, key, value);
+    });
+    let result: ReturnType<typeof reduceUIStream>;
+    try {
+      result = reduceUIStream(before, "delta", input);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(result.recover).toBe(false);
+    const next = result.snapshot!;
+    // SHA-256 of the baseline reducer's serialized snapshot for this fixture.
+    expect(createHash("sha256").update(JSON.stringify(next)).digest("hex")).toBe("2bd230c37cf75649389e89f5b7b81a4965c52168c58690b8ff13a900c97d1752");
+    expect(next.view.sections[0].items[0]).not.toBe(before.view.sections[0].items[0]);
+    for (let i = 1; i < 9; i++) expect(next.view.sections[0].items[i]).toBe(before.view.sections[0].items[i]);
+    for (let i = 1; i < 10; i++) expect(next.view.sections[i]).toBe(before.view.sections[i]);
+    expect([indexes.size, registrations]).toEqual([34, 3434]);
   });
   it("keeps schema-required empty native fields through the production JSON codec", () => {
     const result = reduceUIStream(null, "snapshot", emptyNative);
@@ -291,6 +329,26 @@ describe("injected native page sessions (not real Deno E2E)", () => {
     await tick();
     expect(sent.filter((r) => r.request === "snapshot")).toHaveLength(1);
     expect(sent.filter((r) => r.request === "event")).toHaveLength(1);
+  });
+  it("rejects a temporary duplicate key before a later operation can remove it", async () => {
+    const initial = snap([button(), field]);
+    const { session, sent } = opened(undefined, initial);
+    await session.event("button", "callback", "press", null);
+    const before = session.getState();
+    const batch = delta([
+      { op: "replace", key: "button", item: { ...button(), title: "Staged" } },
+      { op: "insert", parent: "other", item: button() },
+      { op: "remove", key: "other" },
+    ]);
+    expect(session.receiveDelta(batch)).toBe(false);
+    expect(session.getState()).toMatchObject({ phase: "recovering", error: "Duplicate key or node limit" });
+    expect(session.getState().snapshot).toBe(before.snapshot);
+    expect(session.getState().display).toBe(before.display);
+
+    await tick();
+    expect(session.receiveSnapshot(initial)).toBe(true);
+    await tick();
+    expect(sent.map((r) => r.request)).toEqual(["open", "event", "snapshot"]);
   });
   it("suspends hidden sends, resumes and reconnects with a fresh snapshot, rejects stale epochs", async () => {
     const { session, sent } = opened(); await tick();
