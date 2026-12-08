@@ -16,10 +16,7 @@ it("loads reusable scope/revoke UI only when opened and passes the exact task co
   try {
     await act(async () => root.render(<AgentCommunicationScopes manager="example-manager" todoId="example-todo" />));
     expect(scopeView).not.toHaveBeenCalled();
-    await act(async () => {
-      host.querySelector("details")!.open = true;
-      host.querySelector("details")!.dispatchEvent(new Event("toggle"));
-    });
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-agent-communication-scopes] button[aria-expanded]")!.click());
     expect(scopeView).toHaveBeenCalledWith({ manager: "example-manager", context: { todoId: "example-todo" } });
     expect(host.textContent).toContain("Scoped permissions");
   } finally {
