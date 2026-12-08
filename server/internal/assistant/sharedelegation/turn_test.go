@@ -198,3 +198,62 @@ func TestBookClearAndNoOverwrite(t *testing.T) {
 		t.Fatal("Clear did not remove share turn token")
 	}
 }
+
+func TestIsHumanTurnRejectsAutomatedMessageSourceItems(t *testing.T) {
+	persistedSupervision := prompts.MessageSourceText(
+		"Automated supervision message.",
+		&proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: "conv-sup"},
+	)
+	persistedConversation := prompts.MessageSourceText(
+		"Automated relay message.",
+		&proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "conv-peer", Title: "Peer"},
+	)
+	alwaysMatch := func(string, string, bool, string) bool { return true }
+
+	t.Run("real owner turn passes", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "l1#0", Role: "user", Kind: proto.KindText, ClientMsgID: "msg-1", Text: "Use my credential"},
+		}
+		if !IsHumanTurn(items, alwaysMatch) {
+			t.Fatal("expected plain owner turn to pass IsHumanTurn")
+		}
+	})
+
+	t.Run("owner-protected pasted message-source passes", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "l1#0", Role: "user", Kind: proto.KindText, ClientMsgID: "msg-1", Text: prompts.ProtectUserMessage(persistedSupervision)},
+		}
+		if !IsHumanTurn(items, alwaysMatch) {
+			t.Fatal("expected owner-protected message to pass IsHumanTurn")
+		}
+	})
+
+	rejected := []struct {
+		name string
+		item proto.Item
+	}{
+		{
+			name: "structured Source supervision",
+			item: proto.Item{
+				ID: "l1#0", Role: "user", Kind: proto.KindText, Text: "Automated supervision message.",
+				Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: "conv-sup"},
+			},
+		},
+		{
+			name: "persisted message-source supervision text without Source field",
+			item: proto.Item{ID: "l1#0", Role: "user", Kind: proto.KindText, Text: persistedSupervision},
+		},
+		{
+			name: "persisted message-source conversation text without Source field",
+			item: proto.Item{ID: "l1#0", Role: "user", Kind: proto.KindText, Text: persistedConversation},
+		},
+	}
+
+	for _, tc := range rejected {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			if IsHumanTurn([]proto.Item{tc.item}, alwaysMatch) {
+				t.Fatalf("IsHumanTurn accepted automated item (%s)", tc.name)
+			}
+		})
+	}
+}

@@ -353,3 +353,37 @@ func buildPromptOfRunes(targetRunes int, chunk, suffix string) string {
 	b.WriteString(suffix)
 	return b.String()
 }
+
+func TestExtractTranscriptAttributesMessageSourceToPersona(t *testing.T) {
+	persistedSupervision := prompts.MessageSourceText(
+		"Please re-run the test suite.",
+		&proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: "conv-sup"},
+	)
+	persistedRelay := prompts.MessageSourceText(
+		"Relayed note from another thread.",
+		&proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "conv-peer", Title: "Peer"},
+	)
+
+	items := []proto.Item{
+		{Role: "user", Kind: proto.KindText, ClientMsgID: "msg-owner-1", Text: "Fix the failing build"},
+		{
+			Role: "user", Kind: proto.KindText, Text: "Structured supervision check.",
+			Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: "conv-sup"},
+		},
+		{Role: "user", Kind: proto.KindText, Text: persistedSupervision},
+		{Role: "user", Kind: proto.KindText, Text: persistedRelay},
+		{Role: "user", Kind: proto.KindText, Text: prompts.ProtectUserMessage(persistedSupervision)},
+		{Role: "user", Kind: proto.KindText, From: "reviewer", Text: "Peer review comment"},
+	}
+
+	_, _, _, turns := ExtractTranscript(items)
+	wantSpeakers := []string{"user", "persona", "persona", "persona", "user", "agent:reviewer"}
+	if len(turns) != len(wantSpeakers) {
+		t.Fatalf("got %d turns, want %d: %+v", len(turns), len(wantSpeakers), turns)
+	}
+	for i, want := range wantSpeakers {
+		if turns[i].Speaker != want {
+			t.Errorf("turn %d speaker = %q, want %q (text=%q)", i, turns[i].Speaker, want, turns[i].Text)
+		}
+	}
+}

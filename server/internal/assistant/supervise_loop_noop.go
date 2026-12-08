@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -32,22 +33,7 @@ type nativeLoopNoopStreak struct {
 }
 
 func nativeLoopStart(items []proto.Item) proto.Item {
-	sawEnd := false
-	for i := len(items) - 1; i >= 0; i-- {
-		it := items[i]
-		switch {
-		case it.Kind == "turn_duration":
-			if sawEnd {
-				return proto.Item{}
-			}
-			sawEnd = true
-		case it.NativeLoopID != "":
-			return it
-		case it.Wake, it.Kind == proto.KindText && it.Role == "user":
-			return proto.Item{} // a different wake or input superseded the scheduled check
-		}
-	}
-	return proto.Item{}
+	return schedulewatch.NativeLoopStart(items)
 }
 
 // The first line may give the reason that a check had no new result.

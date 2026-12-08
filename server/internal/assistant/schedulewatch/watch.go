@@ -9,6 +9,7 @@ package schedulewatch
 import (
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -184,4 +185,28 @@ func TaskEnded(status string) bool {
 		return true
 	}
 	return false
+}
+
+// NativeLoopStart returns the native scheduled-loop wake item that started the latest turn in items,
+// or the zero item if another wake or real user input superseded the scheduled check.
+// Automated role="user" deliveries carrying MessageSource provenance (structured Source or persisted
+// <persona-context kind="message-source"> metadata) are ignored so relays, supervision messages, and
+// notices do not falsely supersede a scheduled check.
+func NativeLoopStart(items []proto.Item) proto.Item {
+	sawEnd := false
+	for i := len(items) - 1; i >= 0; i-- {
+		it := items[i]
+		switch {
+		case it.Kind == "turn_duration":
+			if sawEnd {
+				return proto.Item{}
+			}
+			sawEnd = true
+		case it.NativeLoopID != "":
+			return it
+		case it.Wake, it.Kind == proto.KindText && it.Role == "user" && prompts.ItemSource(it) == nil:
+			return proto.Item{} // a different wake or real user input superseded the scheduled check
+		}
+	}
+	return proto.Item{}
 }

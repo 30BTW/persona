@@ -100,3 +100,67 @@ func TestRestoreOrigins(t *testing.T) {
 		t.Fatalf("restored origins %v and checked markers %v", origins, checked)
 	}
 }
+
+func TestIsRewindSnapshotUserItemIgnoresAutomatedMessageSource(t *testing.T) {
+	persistedSupervision := prompts.MessageSourceText(
+		"Review round reminder.",
+		&proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: "conv-sup"},
+	)
+	persistedConversation := prompts.MessageSourceText(
+		"Cross-session relay.",
+		&proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "conv-peer", Title: "Peer"},
+	)
+
+	cases := []struct {
+		name string
+		item proto.Item
+		want bool
+	}{
+		{
+			name: "plain owner prompt",
+			item: proto.Item{Role: "user", Kind: proto.KindText, Text: "Fix the build"},
+			want: true,
+		},
+		{
+			name: "app owner prompt with ClientMsgID pasting message-source block",
+			item: proto.Item{Role: "user", Kind: proto.KindText, ClientMsgID: "msg-owner-1", Text: persistedSupervision},
+			want: true,
+		},
+		{
+			name: "owner-protected pasted message-source block",
+			item: proto.Item{Role: "user", Kind: proto.KindText, Text: prompts.ProtectUserMessage(persistedSupervision)},
+			want: true,
+		},
+		{
+			name: "structured Source supervision",
+			item: proto.Item{
+				Role: "user", Kind: proto.KindText, Text: "Review round reminder.",
+				Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: "conv-sup"},
+			},
+			want: false,
+		},
+		{
+			name: "persisted message-source supervision text without Source field",
+			item: proto.Item{Role: "user", Kind: proto.KindText, Text: persistedSupervision},
+			want: false,
+		},
+		{
+			name: "persisted message-source conversation text without Source field",
+			item: proto.Item{Role: "user", Kind: proto.KindText, Text: persistedConversation},
+			want: false,
+		},
+		{
+			name: "queued user message",
+			item: proto.Item{Role: "user", Kind: proto.KindText, Queued: true, Text: "queued"},
+			want: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsRewindSnapshotUserItem(tc.item); got != tc.want {
+				t.Fatalf("IsRewindSnapshotUserItem(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}

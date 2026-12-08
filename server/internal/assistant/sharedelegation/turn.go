@@ -268,7 +268,7 @@ func IsHumanTurn(items []proto.Item, match func(id, words string, picture bool, 
 		if it.Role != "user" || it.Kind == proto.KindToolResult || it.ToolUseID != "" {
 			continue
 		}
-		if it.Source != nil || it.Injected != nil || it.From != "" || it.Task != nil || it.Wake {
+		if isExternalTurnItem(it) {
 			return false
 		}
 		words := it.Text

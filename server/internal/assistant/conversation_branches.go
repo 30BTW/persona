@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -458,16 +459,7 @@ func (s *Service) readRewindSnapshotItems(ctx context.Context, machine, sid stri
 }
 
 func isRewindSnapshotUserItem(it proto.Item) bool {
-	if it.Role != "user" || it.Kind != proto.KindText {
-		return false
-	}
-	if it.Queued || it.Wake || it.From != "" || it.Injected != nil || it.Task != nil {
-		return false
-	}
-	if it.Source != nil {
-		return false
-	}
-	return true
+	return conversationhistory.IsRewindSnapshotUserItem(it)
 }
 
 func locateRewindTargetIndex(items []proto.Item, req rewindCallParams) int {

@@ -311,7 +311,7 @@ func ExtractTranscript(items []proto.Item) (files, commands, failed []string, tu
 			speaker := "user"
 			if it.From != "" {
 				speaker = "agent:" + textfmt.Clip(textfmt.OneLine(it.From), 40)
-			} else if prompts.ParseInjected(it.Text) != nil {
+			} else if prompts.ItemSource(it) != nil || prompts.ParseInjected(it.Text) != nil {
 				speaker = "persona"
 			}
 			turns = append(turns, prompts.TodoContextTurn{Speaker: speaker, Text: txt})

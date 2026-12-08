@@ -3,6 +3,7 @@ package schedulewatch
 import (
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -166,5 +167,130 @@ func TestRunBackground(t *testing.T) {
 		if got := RunBackground(tc.items, tc.start); got != tc.want {
 			t.Errorf("%s: got %d, want %d", name, got, tc.want)
 		}
+	}
+}
+
+func TestNativeLoopStartIgnoresAutomatedMessageSourceItems(t *testing.T) {
+	fire := proto.Item{ID: "fire-1", Role: "system", Kind: proto.KindNotice, Wake: true, NativeLoopID: "job-1"}
+	reply := proto.Item{ID: "a-1", Role: "assistant", Kind: proto.KindText, Text: "noop"}
+	end := proto.Item{ID: "end-1", Kind: testTurnDurationKind}
+
+	persistedSupervision := prompts.MessageSourceText(
+		"Please verify the remaining checks.",
+		&proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: "conv-sup"},
+	)
+	persistedConversation := prompts.MessageSourceText(
+		"Relayed status note from another conversation.",
+		&proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "conv-peer", Title: "Peer"},
+	)
+	persistedNotice := prompts.MessageSourceText(
+		"Automated hub notice.",
+		&proto.MessageSource{Kind: proto.SourceNotice, Title: "System"},
+	)
+	ownerPastedEnvelope := prompts.ProtectUserMessage(persistedSupervision)
+
+	automatedCases := []struct {
+		name string
+		item proto.Item
+	}{
+		{
+			name: "structured supervision source",
+			item: proto.Item{
+				ID: "u-sup", Role: "user", Kind: proto.KindText, Text: "Status check",
+				Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: "conv-sup"},
+			},
+		},
+		{
+			name: "structured conversation relay source",
+			item: proto.Item{
+				ID: "u-conv", Role: "user", Kind: proto.KindText, Text: "Relayed update",
+				Source: &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "conv-peer"},
+			},
+		},
+		{
+			name: "structured notice source",
+			item: proto.Item{
+				ID: "u-notice", Role: "user", Kind: proto.KindText, Text: "Background notice",
+				Source: &proto.MessageSource{Kind: proto.SourceNotice, Title: "Notice"},
+			},
+		},
+		{
+			name: "persisted message-source supervision text without Source field",
+			item: proto.Item{ID: "u-hist-sup", Role: "user", Kind: proto.KindText, Text: persistedSupervision},
+		},
+		{
+			name: "persisted message-source conversation text without Source field",
+			item: proto.Item{ID: "u-hist-conv", Role: "user", Kind: proto.KindText, Text: persistedConversation},
+		},
+		{
+			name: "persisted message-source notice text without Source field",
+			item: proto.Item{ID: "u-hist-notice", Role: "user", Kind: proto.KindText, Text: persistedNotice},
+		},
+	}
+
+	for _, tc := range automatedCases {
+		t.Run("ignores "+tc.name, func(t *testing.T) {
+			got := NativeLoopStart([]proto.Item{fire, tc.item, reply, end})
+			if got.NativeLoopID != fire.NativeLoopID || got.ID != fire.ID {
+				t.Fatalf("NativeLoopStart superseded by %s: got %+v, want %+v", tc.name, got, fire)
+			}
+		})
+	}
+
+	supersedingCases := []struct {
+		name  string
+		items []proto.Item
+	}{
+		{
+			name: "real owner text",
+			items: []proto.Item{
+				fire,
+				{ID: "u-owner", Role: "user", Kind: proto.KindText, Text: "Actually stop and fix the tests."},
+				reply, end,
+			},
+		},
+		{
+			name: "real owner text with ClientMsgID pasting message-source block",
+			items: []proto.Item{
+				fire,
+				{ID: "u-app", Role: "user", Kind: proto.KindText, ClientMsgID: "msg-owner-1", Text: persistedSupervision},
+				reply, end,
+			},
+		},
+		{
+			name: "owner-protected pasted message-source block",
+			items: []proto.Item{
+				fire,
+				{ID: "u-prot", Role: "user", Kind: proto.KindText, Text: ownerPastedEnvelope},
+				reply, end,
+			},
+		},
+		{
+			name: "other non-loop wake",
+			items: []proto.Item{
+				fire,
+				{ID: "w-other", Role: "system", Kind: proto.KindNotice, Wake: true, Text: "background task completed"},
+				reply, end,
+			},
+		},
+		{
+			name: "native loop in previous closed turn",
+			items: []proto.Item{
+				fire,
+				reply,
+				{ID: "end-prev", Kind: testTurnDurationKind},
+				{ID: "u-next", Role: "user", Kind: proto.KindText, Text: persistedSupervision},
+				reply,
+				end,
+			},
+		},
+	}
+
+	for _, tc := range supersedingCases {
+		t.Run("supersedes on "+tc.name, func(t *testing.T) {
+			if got := NativeLoopStart(tc.items); got.NativeLoopID != "" {
+				t.Fatalf("NativeLoopStart did not supersede on %s: got %+v", tc.name, got)
+			}
+		})
 	}
 }

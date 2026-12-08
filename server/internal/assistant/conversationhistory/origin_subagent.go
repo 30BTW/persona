@@ -11,6 +11,21 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// IsRewindSnapshotUserItem reports whether it is a real, non-automated user text item
+// eligible as a conversation rewind/edit target or prompt-count boundary.
+func IsRewindSnapshotUserItem(it proto.Item) bool {
+	if it.Role != "user" || it.Kind != proto.KindText {
+		return false
+	}
+	if it.Queued || it.Wake || it.From != "" || it.Injected != nil || it.Task != nil {
+		return false
+	}
+	if it.Source != nil || prompts.ItemSource(it) != nil {
+		return false
+	}
+	return true
+}
+
 // IsSubagentNotice reports whether an item is a leading internal subagent notice from runtime adapters.
 func IsSubagentNotice(it proto.Item) bool {
 	if it.Role != "system" || it.Kind != proto.KindNotice {
