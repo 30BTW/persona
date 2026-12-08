@@ -42,9 +42,17 @@ import (
 //      reports `rate_limits_available: true` with no windows (for example `rate_limits: null` in a fresh process),
 //      reading `usage_report.rate_limits` first and falling back to `/usage`'s printed text.
 //
+// Each probe's claude signs in the way one started in that directory does: the settings it passes carry that
+// directory's own sign-in vocabulary (`guestSettingsKeys` of its `settings.json`: the `env` a launcher keeps its
+// gateway, proxy and certificates in, its login keys and model), because `--setting-sources ""` leaves them out
+// (#25907). A directory that keeps its routing there otherwise answered no windows and fell back to the default
+// credential store while a live session of that launcher used the same directory.
+//
 // Each config directory is probed at most once per claudeUsageMinInterval, and after the first poll only when Claude
-// Code was active in that directory or a previously observed window has reset. A fresh status-line file
-// (`usage/claude*.json`) still wins over a CLI reading for the same account.
+// Code was active in that directory or a previously observed window has reset. A directory that answered no windows is
+// re-read only at claudeUsageIdleBackoff even while it is active: activity there cannot make a probe that cannot sign
+// in succeed, and a round costs one process per directory. A fresh status-line file (`usage/claude*.json`) still wins
+// over a CLI reading for the same account.
 
 const (
 	claudeUsagePollParallel = 4
@@ -55,7 +63,6 @@ const (
 	claudeUsageStatusFresh  = 15 * time.Minute // status-line drop newer than this wins over a CLI probe
 	claudeResetSlack        = 2 * time.Hour    // clock skew slack when inferring year/day for text reset times
 	claudeUsagePrefix       = "claude-cli:"
-	claudeUsageSettingsJSON = `{"disableAllHooks":true}`
 	claudeUsageBeginMarker  = "__PERSONA_CLAUDE_USAGE_BEGIN__"
 	claudeUsageEndMarker    = "__PERSONA_CLAUDE_USAGE_END__"
 )
@@ -153,7 +160,10 @@ func (n *Node) collectClaudeCLIUsage(ctx context.Context, dirs []string, prevPro
 				configDir = t.dir
 			}
 			env := claudeUsageEnv(configDir)
-			acct, ok, modelTurn := readClaudeCLIUsage(ctx, configDir, env, !t.noPrintFallback)
+			// The directory's own settings, not the env's: a default ~/.claude probed with CLAUDE_CONFIG_DIR unset is
+			// still read from its own settings.json.
+			settings := claudeUsageSettings(t.dir, n.home)
+			acct, ok, modelTurn := readClaudeCLIUsage(ctx, configDir, env, settings, !t.noPrintFallback)
 			if ctx.Err() != nil {
 				return nil // canceled by disable/shutdown; do not record a probe timestamp
 			}
@@ -204,7 +214,10 @@ func shouldProbeClaudeDir(now time.Time, prev claudeUsageProbe, seen, active, si
 	if now.Sub(prev.at) < claudeUsageMinInterval {
 		return false
 	}
-	if active {
+	if active && prev.hasWindows {
+		// Activity re-reads a directory that has windows. One that answered none keeps that answer for
+		// claudeUsageIdleBackoff below, however active it is: activity there cannot make a probe that cannot sign in
+		// succeed, and each round costs one process per directory (#25907).
 		return true
 	}
 	if !prev.nextReset.IsZero() && !now.Before(prev.nextReset) {
@@ -304,6 +317,27 @@ func claudeUsageEnv(configDir string) []string {
 	return env
 }
 
+// claudeUsageSettings is the --settings JSON the probe's claude gets for the config directory dir: hooks off, since a
+// background poll runs none, plus the sign-in vocabulary of that directory's own settings.json (guestSettingsKeys: its
+// env, login keys and model, env merged by name). `--setting-sources ""` keeps the rest of that file out and always
+// leaves flag settings in, so what a launcher keeps its routing in reaches this claude without its hooks, plugins,
+// permissions or status line reaching the poll (#25907, #3862, docs/lessons/agents.md). A missing or malformed file
+// changes nothing beyond hooks off, the way Claude Code starts without it too. The caller writes the result 0600 and
+// never into argv: that env can hold a launcher's token.
+func claudeUsageSettings(dir, home string) []byte {
+	s := map[string]any{"disableAllHooks": true}
+	if dir != "" {
+		if own, err := readLauncherSettings(filepath.Join(dir, "settings.json"), dir, home); err == nil {
+			keepGuestSettings(s, own)
+		}
+	}
+	b, err := json.Marshal(s)
+	if err != nil { // only a value json cannot render: hooks off alone then
+		return []byte(`{"disableAllHooks":true}`)
+	}
+	return b
+}
+
 // claudeUsageShellScript builds the interactive login-shell command that runs the built-in `claude` launcher (matching
 // shell functions, aliases, and PATH wrappers) with explicit CLAUDE_CONFIG_DIR handling and output framing markers.
 func claudeUsageShellScript(configDir string, withEndMarker bool) string {
@@ -343,10 +377,10 @@ func defaultClaudeUsageCommand(ctx context.Context, configDir string, env []stri
 // request, falling back to `claude -p /usage --output-format json --verbose` when the CLI rejects `get_usage` as
 // unsupported or reports `rate_limits_available: true` with no windows (for example `rate_limits: null` in a fresh
 // process). Each subprocess step gets its own claudeUsagePollTimeout derived from ctx so slow wrappers can complete
-// both steps while disable/shutdown cancels immediately.
-func readClaudeCLIUsage(ctx context.Context, configDir string, env []string, allowPrintFallback bool) (proto.UsageAccount, bool, bool) {
+// both steps while disable/shutdown cancels immediately. settings is claudeUsageSettings of that directory.
+func readClaudeCLIUsage(ctx context.Context, configDir string, env []string, settings []byte, allowPrintFallback bool) (proto.UsageAccount, bool, bool) {
 	ctrlCtx, cancelCtrl := context.WithTimeout(ctx, claudeUsagePollTimeout)
-	acct, available, err := readClaudeControlUsage(ctrlCtx, configDir, env)
+	acct, available, err := readClaudeControlUsage(ctrlCtx, configDir, env, settings)
 	cancelCtrl()
 	fallbackPlan := acct.Plan
 	if err == nil {
@@ -364,7 +398,7 @@ func readClaudeCLIUsage(ctx context.Context, configDir string, env []string, all
 	}
 	printCtx, cancelPrint := context.WithTimeout(ctx, claudeUsagePollTimeout)
 	defer cancelPrint()
-	printAcct, ok, modelTurn := readClaudePrintUsage(printCtx, configDir, env)
+	printAcct, ok, modelTurn := readClaudePrintUsage(printCtx, configDir, env, settings)
 	if ok && printAcct.Plan == "" && fallbackPlan != "" {
 		printAcct.Plan = fallbackPlan
 		printAcct.Name = claudeAccountName(fallbackPlan)
@@ -372,12 +406,16 @@ func readClaudeCLIUsage(ctx context.Context, configDir string, env []string, all
 	return printAcct, ok, modelTurn
 }
 
-func readClaudeControlUsage(ctx context.Context, configDir string, env []string) (proto.UsageAccount, bool, error) {
+func readClaudeControlUsage(ctx context.Context, configDir string, env []string, settings []byte) (proto.UsageAccount, bool, error) {
 	tmp, err := os.MkdirTemp("", "persona-claude-usage-")
 	if err != nil {
 		return proto.UsageAccount{}, false, err
 	}
 	defer os.RemoveAll(tmp)
+	settingsPath, err := writeTempFile(tmp, "settings.json", string(settings))
+	if err != nil {
+		return proto.UsageAccount{}, false, err
+	}
 
 	cmd, err := claudeUsageCommand(ctx, configDir, env, []string{
 		"-p",
@@ -387,7 +425,7 @@ func readClaudeControlUsage(ctx context.Context, configDir string, env []string)
 		"--tools", "",
 		"--strict-mcp-config",
 		"--setting-sources", "",
-		"--settings", claudeUsageSettingsJSON,
+		"--settings", settingsPath,
 		"--no-session-persistence",
 	}, false)
 	if err != nil {
@@ -661,12 +699,16 @@ func claudeAccountName(plan string) string {
 	return "Claude " + strings.ToUpper(plan[:1]) + plan[1:]
 }
 
-func readClaudePrintUsage(ctx context.Context, configDir string, env []string) (proto.UsageAccount, bool, bool) {
+func readClaudePrintUsage(ctx context.Context, configDir string, env []string, settings []byte) (proto.UsageAccount, bool, bool) {
 	tmp, err := os.MkdirTemp("", "persona-claude-usage-")
 	if err != nil {
 		return proto.UsageAccount{}, false, false
 	}
 	defer os.RemoveAll(tmp)
+	settingsPath, err := writeTempFile(tmp, "settings.json", string(settings))
+	if err != nil {
+		return proto.UsageAccount{}, false, false
+	}
 
 	cmd, err := claudeUsageCommand(ctx, configDir, env, []string{
 		"-p", "/usage",
@@ -675,7 +717,7 @@ func readClaudePrintUsage(ctx context.Context, configDir string, env []string) (
 		"--tools", "",
 		"--strict-mcp-config",
 		"--setting-sources", "",
-		"--settings", claudeUsageSettingsJSON,
+		"--settings", settingsPath,
 		"--no-session-persistence",
 	}, true)
 	if err != nil {

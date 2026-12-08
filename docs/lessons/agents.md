@@ -44,6 +44,22 @@ result as its error and kept the launcher failing (#24079), and the PR watch scr
 take its last `"type":"result"` element (`claudeResult`), since a launcher alias or a configured command can add
 `--verbose` itself. `stream-json` callers already pass `--verbose` and read line by line, so they are unaffected.
 
+## A background probe that limits the setting sources must carry the directory's own sign-in keys (2026-12-08, #25907)
+
+The Claude Code usage probe polls every config directory with `--setting-sources ""` so none of the owner's setup reaches
+it (hooks, plugins, permissions, status line), and passed one constant `{"disableAllHooks":true}` as `--settings`. On a
+machine whose launcher keeps its routing in `<config dir>/settings.json`'s `env` (a gateway, a proxy,
+`NODE_EXTRA_CA_CERTS`, a placeholder credential) that probe therefore signed in on the default credential path: it
+answered no windows for a directory the person uses every day, and that fallback rewrote the credential store of a
+directory a live session was using, which then reported its login expired. Flag settings always load whatever the
+sources say, so the fix carries that vocabulary in the probe's own `--settings` — `guestSettingsKeys` of the directory's
+`settings.json` (its `env`, login keys and model) through `keepGuestSettings`, written 0600 inside the probe's own
+temporary directory and never inline in argv, since that `env` can hold a token — read from the real directory even where
+the child's `CLAUDE_CONFIG_DIR` stays unset to reach the default Keychain item. Whenever a probe limits the setting
+sources, ask which keys decide "signed in" for the directory it runs in and carry those. Its cadence followed: a
+directory that answered no windows now waits for the idle interval however active it is, because activity there cannot
+make a probe that cannot sign in succeed.
+
 ## A cache the session list sweeps must hold the whole sweep (Antigravity metadata, 2026-12-04)
 
 Every list rebuild, once a second, looks up the transcript metadata (`agyTranscriptMeta`) of every Antigravity row:

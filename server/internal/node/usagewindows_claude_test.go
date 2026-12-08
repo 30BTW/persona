@@ -605,7 +605,9 @@ func TestClaudeCLIUsageInitializeFailureDoesNotFallbackAndModelTurnDisablesPrint
 	if err := os.Chtimes(hist, now.Add(time.Second), now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	now = now.Add(10 * time.Minute)
+	// Past the idle backoff as well: a directory with no windows waits for it however active it is (#25907), and the
+	// control step running again is what shows the print fallback stays off.
+	now = now.Add(claudeUsageIdleBackoff + time.Minute)
 	n.refreshUsageWindows(t.Context())
 	if got := readProbeCount(t, fallbackDir); got != 3 {
 		t.Fatalf("expected no second print fallback after modelTurn, got %d total spawns", got)
@@ -894,6 +896,220 @@ func TestClaudeUsageProbeLeavesNoRegistrationAndIsNotItsOwnActivity(t *testing.T
 	}
 }
 
+// probeSettingsRecord is one claude invocation's --settings, as the fake CLI saw it.
+type probeSettingsRecord struct {
+	Path     string
+	Mode     string
+	Settings map[string]any
+}
+
+func readProbeSettings(t *testing.T, dir string) []probeSettingsRecord {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "fixture-settings"))
+	if err != nil {
+		t.Fatalf("no probe settings recorded in %s: %v", dir, err)
+	}
+	var out []probeSettingsRecord
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var rec struct {
+			Path     string         `json:"path"`
+			Mode     string         `json:"mode"`
+			Settings map[string]any `json:"settings"`
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("probe settings record %q: %v", line, err)
+		}
+		out = append(out, probeSettingsRecord{Path: rec.Path, Mode: rec.Mode, Settings: rec.Settings})
+	}
+	return out
+}
+
+// A config directory that keeps its routing in its own settings.json must be probed with it (#25907): without it the
+// probe signed in on the default credential path, answered no windows, and that fallback disturbed a live session of
+// the launcher using the same directory. Each directory gets its own file's sign-in keys, and none of the rest of it.
+func TestClaudeUsageProbeCarriesEachConfigDirsSignInSettings(t *testing.T) {
+	useFakeClaudeUsageCLI(t)
+	// Keep Codex CLI out of this test so only Claude is probed.
+	prevCodex := codexUsageCLI
+	codexUsageCLI = func() (string, error) { return "", os.ErrNotExist }
+	t.Cleanup(func() { codexUsageCLI = prevCodex })
+
+	home := t.TempDir()
+	defaultDir := filepath.Join(home, ".claude")
+	customDir := filepath.Join(home, ".claude-work")
+	for _, d := range []string{defaultDir, customDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("PERSONA_TEST_CLAUDE_DEFAULT_DIR", defaultDir)
+
+	n := &Node{home: home, dir: t.TempDir(), cdirs: newClaudeDirs()}
+	n.cdirs.scan = func() map[int]procEnv { return nil }
+	n.cdirs.known = []string{customDir}
+
+	reset := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	for _, d := range []string{defaultDir, customDir} {
+		writeClaudeUsageFixture(t, d, "control", fmt.Sprintf(`{
+			"subscription_type":"pro",
+			"rate_limits_available":true,
+			"rate_limits":{"five_hour":{"utilization":44,"resets_at":%q}}
+		}`, reset))
+	}
+	if err := os.WriteFile(filepath.Join(defaultDir, "settings.json"), []byte(`{
+		"env":{"ANTHROPIC_BASE_URL":"http://default.example","HTTPS_PROXY":"http://proxy.example:8080"},
+		"model":"claude-opus-5-5",
+		"apiKeyHelper":"/usr/local/bin/key-helper",
+		"hooks":{"PreToolUse":[{"hooks":[]}]},
+		"statusLine":{"type":"command","command":"npx statusline"},
+		"permissions":{"allow":["Bash(ls:*)"]},
+		"outputStyle":"Explanatory",
+		"enableAllProjectMcpServers":true
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(customDir, "settings.json"), []byte(`{
+		"env":{"ANTHROPIC_BASE_URL":"http://work.example","ANTHROPIC_AUTH_TOKEN":"placeholder"},
+		"model":"claude-opus-5-5",
+		"enabledPlugins":{"someone@marketplace":true}
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	n.refreshUsageWindows(t.Context())
+
+	for _, tc := range []struct {
+		dir   string
+		env   map[string]any
+		extra map[string]any
+	}{
+		{
+			dir:   defaultDir,
+			env:   map[string]any{"ANTHROPIC_BASE_URL": "http://default.example", "HTTPS_PROXY": "http://proxy.example:8080"},
+			extra: map[string]any{"apiKeyHelper": "/usr/local/bin/key-helper"},
+		},
+		{
+			dir: customDir,
+			env: map[string]any{"ANTHROPIC_BASE_URL": "http://work.example", "ANTHROPIC_AUTH_TOKEN": "placeholder"},
+		},
+	} {
+		got := readProbeSettings(t, tc.dir)
+		if len(got) != 1 {
+			t.Fatalf("%s: %d probes recorded, want 1: %+v", tc.dir, len(got), got)
+		}
+		if got[0].Mode != "-rw-------" {
+			t.Errorf("%s: settings file mode %q, want -rw------- (it can hold a launcher's token)", tc.dir, got[0].Mode)
+		}
+		if _, err := os.Stat(got[0].Path); !os.IsNotExist(err) {
+			t.Errorf("%s: the settings file outlived the probe (%v), want it removed with the probe's temp dir", tc.dir, err)
+		}
+		s := got[0].Settings
+		if s["disableAllHooks"] != true {
+			t.Errorf("%s: disableAllHooks = %v, want true", tc.dir, s["disableAllHooks"])
+		}
+		if s["model"] != "claude-opus-5-5" {
+			t.Errorf("%s: model = %v, want the directory's own", tc.dir, s["model"])
+		}
+		env, _ := s["env"].(map[string]any)
+		for name, want := range tc.env {
+			if env[name] != want {
+				t.Errorf("%s: env %s = %v, want %q", tc.dir, name, env[name], want)
+			}
+		}
+		for name, want := range tc.extra {
+			if s[name] != want {
+				t.Errorf("%s: %s = %v, want %v", tc.dir, name, s[name], want)
+			}
+		}
+		for _, name := range []string{"hooks", "statusLine", "permissions", "outputStyle", "enableAllProjectMcpServers", "enabledPlugins"} {
+			if _, ok := s[name]; ok {
+				t.Errorf("%s: %s reached the probe's settings, want the file's non-sign-in keys out of a background poll", tc.dir, name)
+			}
+		}
+	}
+}
+
+// A directory with no settings.json, or one Claude Code could not read, is probed exactly as before: hooks off alone.
+func TestClaudeUsageProbeSettingsWithoutUsableDirFile(t *testing.T) {
+	useFakeClaudeUsageCLI(t)
+	prevCodex := codexUsageCLI
+	codexUsageCLI = func() (string, error) { return "", os.ErrNotExist }
+	t.Cleanup(func() { codexUsageCLI = prevCodex })
+
+	home := t.TempDir()
+	defaultDir := filepath.Join(home, ".claude")
+	customDir := filepath.Join(home, ".claude-work")
+	for _, d := range []string{defaultDir, customDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("PERSONA_TEST_CLAUDE_DEFAULT_DIR", defaultDir)
+
+	n := &Node{home: home, dir: t.TempDir(), cdirs: newClaudeDirs()}
+	n.cdirs.scan = func() map[int]procEnv { return nil }
+	n.cdirs.known = []string{customDir}
+
+	reset := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	for _, d := range []string{defaultDir, customDir} {
+		writeClaudeUsageFixture(t, d, "control", fmt.Sprintf(`{
+			"subscription_type":"pro",
+			"rate_limits_available":true,
+			"rate_limits":{"five_hour":{"utilization":44,"resets_at":%q}}
+		}`, reset))
+	}
+	// defaultDir: no settings.json at all. customDir: one Claude Code could not read.
+	if err := os.WriteFile(filepath.Join(customDir, "settings.json"), []byte(`{"env":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	n.refreshUsageWindows(t.Context())
+
+	for _, dir := range []string{defaultDir, customDir} {
+		got := readProbeSettings(t, dir)
+		if len(got) != 1 {
+			t.Fatalf("%s: %d probes recorded, want 1: %+v", dir, len(got), got)
+		}
+		if len(got[0].Settings) != 1 || got[0].Settings["disableAllHooks"] != true {
+			t.Errorf("%s: settings = %v, want hooks off alone", dir, got[0].Settings)
+		}
+	}
+}
+
+// A directory that answered no windows waits for the idle backoff however active it is: activity there cannot make a
+// probe that cannot sign in succeed, and a round costs one process per directory (#25907).
+func TestShouldProbeClaudeDirActiveWithoutWindowsWaitsForBackoff(t *testing.T) {
+	now := time.Now().UTC()
+	// active, no windows, well inside the idle backoff: not probed.
+	if shouldProbeClaudeDir(now, claudeUsageProbe{at: now.Add(-10 * time.Minute)}, true, true, false) {
+		t.Error("an active directory with no windows was probed at the minimum interval")
+	}
+	// active, no windows, past the idle backoff: probed.
+	if !shouldProbeClaudeDir(now, claudeUsageProbe{at: now.Add(-claudeUsageIdleBackoff - time.Minute)}, true, true, false) {
+		t.Error("an active directory with no windows was never probed again")
+	}
+	// active with windows, past the minimum interval: probed, as before.
+	if !shouldProbeClaudeDir(now, claudeUsageProbe{at: now.Add(-10 * time.Minute), hasWindows: true}, true, true, false) {
+		t.Error("an active directory with windows was not re-read at the minimum interval")
+	}
+	// idle with windows: not probed (it was already: no activity, no reset).
+	if shouldProbeClaudeDir(now, claudeUsageProbe{at: now.Add(-10 * time.Minute), hasWindows: true}, true, false, false) {
+		t.Error("an idle directory with windows was probed with no activity and no reset")
+	}
+	// inside the minimum interval: never probed, active or not.
+	if shouldProbeClaudeDir(now, claudeUsageProbe{at: now.Add(-time.Minute), hasWindows: true}, true, true, false) {
+		t.Error("a directory was probed inside the minimum interval")
+	}
+	// a fresh status-line reading of the only directory: not probed.
+	if shouldProbeClaudeDir(now, claudeUsageProbe{}, false, false, true) {
+		t.Error("a directory covered by a fresh status line was probed")
+	}
+}
+
 func useFakeClaudeUsageCLI(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -963,6 +1179,26 @@ func runFakeClaudeUsageCLI() {
 	}
 
 	args := os.Args
+	// The --settings this invocation got, so a test can read what a directory's claude is started with. The file itself
+	// lives in the probe's own temporary directory and is gone by the time the test looks.
+	if i := slices.Index(args, "--settings"); i >= 0 && i+1 < len(args) {
+		rec := map[string]any{"path": args[i+1]}
+		if st, err := os.Stat(args[i+1]); err == nil {
+			rec["mode"] = st.Mode().Perm().String()
+		}
+		if b, err := os.ReadFile(args[i+1]); err == nil {
+			var s map[string]any
+			if json.Unmarshal(b, &s) == nil {
+				rec["settings"] = s
+			}
+		}
+		if b, err := json.Marshal(rec); err == nil {
+			if f, err := os.OpenFile(filepath.Join(dir, "fixture-settings"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+				_, _ = f.Write(append(b, '\n'))
+				_ = f.Close()
+			}
+		}
+	}
 	if slices.Contains(args, "/usage") {
 		body, _ := os.ReadFile(filepath.Join(dir, "fixture-print"))
 		_, _ = os.Stdout.Write(body)
