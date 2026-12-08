@@ -625,7 +625,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	}
 	from = len(out)
 	out = n.appendOffline(out, seen)
-	n.markInterrupted(out[from:], seen) // the restart cut these off (#1917)
+	n.markInterruptedIn(out[from:], seen, pass) // the restart cut these off (#1917)
 	// The offline JSONL scan is the last real Claude source. Register its rows in the dedup ledger only after
 	// markInterrupted (which reads seen as "ids covered by live sources") has run: the last-resort fileless
 	// compaction snapshot below must then skip an id that has a real transcript row instead of appending a stale

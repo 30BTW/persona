@@ -220,6 +220,9 @@ func TestRestartStatusDoesNotAuthorizeUnknownStopCause(t *testing.T) {
 			n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", AppMode: "plan",
 				StartedAt: n.bootAt.Add(-time.Hour), StopCause: cause})
 			rows := []proto.Session{{SessionID: sidA, Agent: "claude", Host: proto.EngineHerdr, Status: proto.StatusOffline}}
+			if err := n.refreshHosts(context.Background()); err != nil { // herdr has answered: the pane is gone (#25955)
+				t.Fatal(err)
+			}
 			n.markInterrupted(rows, map[string]bool{})
 			n.markStopped(&rows[0])
 			if rows[0].Status != proto.StatusInterrupted || rows[0].Capabilities == nil || rows[0].Capabilities.StopCause != cause {
