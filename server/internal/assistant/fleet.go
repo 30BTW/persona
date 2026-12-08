@@ -180,15 +180,14 @@ type fleetBook struct {
 
 	live liveState // the Live Activity's content as last told (fleet_live.go)
 
-	started sync.Once
-	// The first reconnect and the first arriving card both wait for prior-process cleanup.
-	restored sync.Once
+	started  sync.Once
+	loops    sync.WaitGroup // expireLoop and liveLoop (fleetStart)
+	restored sync.Once      // the first reconnect and the first arriving card both wait for prior-process cleanup
 
-	q        fleetQueue // what the nodes' events start for the assistant, in order (fleet_follow.go)
-	followMu sync.Mutex
-	follows  map[[2]string]bool // the conversations the channels follow (fleet_follow.go)
-	// unsettled: follows the devices did not take (fleet_follow.go): the next follow asks them again
-	unsettled map[[2]string]bool
+	q         fleetQueue // what the nodes' events start for the assistant, in order (fleet_follow.go)
+	followMu  sync.Mutex
+	follows   map[[2]string]bool // the conversations the channels follow (fleet_follow.go)
+	unsettled map[[2]string]bool // follows the devices did not take (fleet_follow.go): the next follow asks them again
 	mcpOps    mcpdedup.Deduper
 }
 
@@ -406,9 +405,8 @@ func (s *Service) fleetOn() bool { return s.devs != nil }
 // database that failed while the manager started does not leave every session the user had looked at unread.
 // restoreInteractions stays once: expiring the stale rows later would cancel the ones created since.
 //
-// ctx is the manager run's: the loops end with it. They used to run on with its cancellation taken off, so a run that
-// ended (a revoked token, a restart in place for a new binary) left them reading its closed store every 15 s and
-// telling the hub an old fleet (#16215). The one-time reads still finish when the run ends meanwhile.
+// The loops end with ctx or the service's run, whichever is first (#16215: run on, they read an ended run's closed store
+// and told the hub an old fleet), and fleet.loops waits for them. The one-time reads still finish if the run ends.
 func (s *Service) fleetStart(ctx context.Context) {
 	if !s.fleetOn() {
 		return
@@ -416,8 +414,10 @@ func (s *Service) fleetStart(ctx context.Context) {
 	once := context.WithoutCancel(ctx)
 	s.fleet.started.Do(func() {
 		s.restoreInteractions(once)
-		go s.expireLoop(ctx)
-		go s.liveLoop(ctx)
+		loops, stop := context.WithCancel(ctx)
+		context.AfterFunc(s.runCtx(), stop)
+		s.fleet.loops.Go(func() { s.expireLoop(loops) })
+		s.fleet.loops.Go(func() { s.liveLoop(loops) })
 	})
 	s.loadSeen(once)
 	s.loadEngagement(once)

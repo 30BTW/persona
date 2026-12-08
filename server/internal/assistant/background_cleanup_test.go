@@ -16,7 +16,6 @@ import (
 func drainFleetBackground(t *testing.T, s *Service, cancel context.CancelFunc) {
 	t.Helper()
 	cancel()
-
 	// A retry callback may still be restoring todos before it takes dedupMu. Mark timers stopped, wait for the whole
 	// callback, and disarm anything left; a callback that already fired observes the stop before any I/O.
 	s.stopSuperviseTimers()
@@ -68,6 +67,7 @@ func drainFleetBackground(t *testing.T, s *Service, cancel context.CancelFunc) {
 	s.work.mu.Lock()
 	s.work.mu.Unlock()
 
+	waitFleetBackground(t, "fleet loops", &s.fleet.loops) // they end with the run cancel() ended
 	waitFleetBackground(t, "turn completions", &s.fleet.completionRuns)
 	waitFleetBackground(t, "agent naming", &names.runs)
 	waitFleetBackground(t, "direction tree", &tree.runs)
