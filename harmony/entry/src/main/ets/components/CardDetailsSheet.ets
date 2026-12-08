@@ -29,6 +29,7 @@ export struct CardDetailsSheet {
   @Param outwardWrite: boolean = false;
   @Param explanationLabel: string = '';
   @Param explanationText: string = '';
+  @Param referencesText: string = '';
   @Param rawLabel: string = '';
   @Param rawText: string = '';
   @Param requestKey: string = '';
@@ -139,6 +140,18 @@ export struct CardDetailsSheet {
             .width('100%')
             .alignItems(HorizontalAlign.Start)
             .id('card.details.explanation')
+          }
+
+          if (this.referencesText) {
+            Text(this.referencesText)
+              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+              .fontColor(Colors.secondary)
+              .wordBreak(WordBreak.BREAK_WORD)
+              .width('100%')
+              .id('card.details.references')
           }
 
           if (this.bodyText) {

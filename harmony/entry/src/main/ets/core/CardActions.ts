@@ -76,6 +76,8 @@ export interface DecisionCardInput {
   readonly canApprove?: boolean;
   readonly delivery?: string;
   readonly chosen?: string;
+  readonly blockerRecorded?: boolean;
+  readonly blockerChoice?: string;
 }
 
 export interface ReplyDraftCardInput {
@@ -285,7 +287,12 @@ export function resolveAgentCardActions(input: AgentCardInput): AgentCardActions
 
 /** Resolve secondary actions for a task decision ask (`todo.ask`). */
 export function resolveDecisionCardActions(input: DecisionCardInput): DecisionCardActions {
-  const blockedInfo = resolveBlockedDecisionRound(input.delivery, input.chosen);
+  const blockedInfo = resolveBlockedDecisionRound(
+    input.delivery,
+    input.chosen,
+    input.blockerRecorded,
+    input.blockerChoice
+  );
   if (input.isWithoutAsk) {
     return {
       later: undefined,
@@ -425,14 +432,40 @@ export function resolveWriteBackCardActions(input: WriteBackCardInput): WriteBac
   };
 }
 
-/** Inspect whether a task decision round is in `delivery: 'blocked'` state with a recorded `chosen` answer. */
-export function resolveBlockedDecisionRound(delivery?: string, chosen?: string): BlockedDecisionInfo {
+/** Inspect whether a task decision round is in `delivery: 'blocked'` state with a recorded `chosen` answer, or just received a recorded refusal. */
+export function resolveBlockedDecisionRound(
+  delivery?: string,
+  chosen?: string,
+  blockerRecorded?: boolean,
+  blockerChoice?: string
+): BlockedDecisionInfo {
   const d = (delivery || '').trim();
   const c = (chosen || '').trim();
+  if (d === 'blocked' && c.length > 0) {
+    return { blocked: true, chosen: c };
+  }
+  const kept = blockerRecorded === true ? (blockerChoice || '').trim() : '';
   return {
-    blocked: d === 'blocked' && c.length > 0,
-    chosen: c
+    blocked: kept.length > 0,
+    chosen: kept || c
   };
+}
+
+/** Extract the kept option on a blocked decision round (persisted `delivery === 'blocked' + chosen`, or immediate 423/409 refusal). */
+export function blockedDecisionChoice(
+  ask: Object | null | undefined,
+  blocker?: { readonly recorded?: boolean; readonly choice?: string; readonly round?: string },
+  currentRound?: string
+): string {
+  const rec = ask && typeof ask === 'object' && !Array.isArray(ask) ? (ask as Record<string, Object>) : null;
+  const delivery = typeof rec?.['delivery'] === 'string' ? (rec['delivery'] as string).trim() : '';
+  const chosen = typeof rec?.['chosen'] === 'string' ? (rec['chosen'] as string).trim() : '';
+  if (delivery === 'blocked' && chosen) return chosen;
+  if (!blocker?.recorded) return '';
+  const askRound = typeof rec?.['asked_at'] === 'string' ? (rec['asked_at'] as string).trim() : '';
+  const targetRound = (currentRound ?? askRound).trim();
+  if (blocker.round && targetRound && blocker.round !== targetRound) return '';
+  return (blocker.choice || '').trim();
 }
 
 /** Classify the Hub's `delivered` field from a taken decision answer (#25289). */

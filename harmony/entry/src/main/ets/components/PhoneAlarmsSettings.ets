@@ -1,7 +1,9 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
+import { i18n } from '@kit.LocalizationKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { reminderAgentManager } from '@kit.BackgroundTasksKit';
+import { formatCardClockTime, formatCardTime } from '../core/NeedsYouTime';
 import { Colors } from '../design/Colors';
 import { PhoneStyle, PhoneSectionTitle } from '../design/PhoneStyle';
 import { tr, trError } from '../design/Strings';
@@ -105,10 +107,14 @@ export struct PhoneAlarmsSettings {
     } catch (_) {if(this.visible && this.active)this.error='phone_alarm_changed';}
     finally {this.busy=false;}
   }
+  private systemLanguageTag():string {
+    try { return i18n.System.getSystemLanguage() || 'en'; } catch (_) { return 'en'; }
+  }
   private value(row:PhoneAlarm):string {
-    if (row.kind==='alarm') return row.time.includes('T') ? new Date(row.time).toLocaleString() : row.time+
+    const sys=this.systemLanguageTag();
+    if (row.kind==='alarm') return row.time.includes('T') ? formatCardTime(row.time,{systemLanguage:sys}) : row.time+
       (row.days.length ? ' · '+row.days.map((day:string)=>tr('phone_alarm_day_'+day)).join(' ') : '');
-    return row.endsAt && Number.isFinite(Date.parse(row.endsAt)) ? new Date(row.endsAt).toLocaleTimeString() :
+    return row.endsAt && Number.isFinite(Date.parse(row.endsAt)) ? formatCardClockTime(row.endsAt,{systemLanguage:sys}) :
       tr('phone_timer_seconds').replace('{seconds}',String(row.seconds));
   }
   @Builder group(title:string,items:PhoneAlarm[]) {

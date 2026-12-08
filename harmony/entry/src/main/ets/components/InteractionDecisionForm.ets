@@ -35,15 +35,19 @@ import {
 } from '../core/OutboundSenders';
 import { delegateContextDisplay } from '../core/DelegateDecisions';
 import {
+  ApprovalCommandPreview,
   approvalAction,
+  approvalCommandPreview,
   approvalExplanationCreatedAt,
   approvalExplanationHeaders,
   approvalExplanationId,
   approvalExplanationPath,
+  approvalExplanationPreview,
   formatApprovalActionSentence,
   parseApprovalExplanationResponse,
   parseApprovalPlainExplainConfig,
-  shouldFetchAiApprovalExplanation
+  shouldFetchAiApprovalExplanation,
+  shouldShowApprovalGatedReferences
 } from '../core/ApprovalExplanation';
 import { describeAnsweredBy, describeAnsweredVia, extractCardProvenance } from '../core/SupervisionFleet';
 import type { SessionReviewCardInput, SessionReviewCardView } from '../core/CrossModelReview';
@@ -163,6 +167,7 @@ export struct InteractionDecisionForm {
     this.skipReasonOpen = false;
     this.denyExplaining = false;
     this.detailsOpen = false;
+    this.detailsReferences = '';
   }
 
   private cardActions(): AgentCardActions {
@@ -207,7 +212,8 @@ export struct InteractionDecisionForm {
     explainLabel: string = '',
     explainText: string = '',
     rawLabel: string = '',
-    rawText: string = ''
+    rawText: string = '',
+    referencesText: string = ''
   ): void {
     this.detailsTitle = title || tr('disclosure_details');
     this.detailsSubtitle = this.request.kind === 'permission' ? interactionPermissionTool(this.request) : '';
@@ -216,6 +222,7 @@ export struct InteractionDecisionForm {
     this.detailsOutward = outward;
     this.detailsExplainLabel = explainLabel;
     this.detailsExplainText = explainText;
+    this.detailsReferences = referencesText;
     this.detailsRawLabel = rawLabel;
     this.detailsRawText = rawText || this.originalPayloadText();
     this.detailsOpen = true;
@@ -230,6 +237,7 @@ export struct InteractionDecisionForm {
       outwardWrite: this.detailsOutward,
       explanationLabel: this.detailsExplainLabel,
       explanationText: this.detailsExplainText,
+      referencesText: this.detailsReferences,
       rawLabel: this.detailsRawLabel,
       rawText: this.detailsRawText,
       requestKey: this.request.id + ':' + this.request.raw,
@@ -430,6 +438,7 @@ export struct InteractionDecisionForm {
   @Local private detailsExplainText: string = '';
   @Local private detailsRawLabel: string = '';
   @Local private detailsRawText: string = '';
+  @Local private detailsReferences: string = '';
   private explainMounted: boolean = false;
   private aiExplanationSeq: number = 0;
   private cachedDiffKey: string = '';
@@ -458,7 +467,7 @@ export struct InteractionDecisionForm {
   }
 
   private resetForm(): void {
-    this.cardFolded = false; this.questionPage=0; this.reviewingQuestions=false; this.otherQuestion=''; this.detailsOpen=false;
+    this.cardFolded = false; this.questionPage=0; this.reviewingQuestions=false; this.otherQuestion=''; this.detailsOpen=false; this.detailsReferences='';
     this.denyExplaining = false;
     this.fullPlan = false;
     this.selected = '';
@@ -1744,15 +1753,24 @@ export struct InteractionDecisionForm {
               .fontWeight(FontWeight.Medium)
               .fontColor(Colors.secondary)
               .width('100%')
-            Text(foldCardText(this.currentAiExplanationText(), { maxLines: 4 }).text)
+            Text(approvalExplanationPreview(this.currentAiExplanationText(), 2).text)
               .fontSize(Tokens.typeSize('secondary', this.headerEnvironment.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('secondary'))
               .maxFontScale(Tokens.typeMaxScale('secondary'))
               .lineHeight(Tokens.typeLineHeightVp('secondary', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab))
               .fontColor(Colors.ink)
-              .maxLines(4)
+              .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
+            if (approvalExplanationPreview(this.currentAiExplanationText(), 2).truncated) {
+              Disclosure({
+                open: false,
+                kind: 'details',
+                label: tr('disclosure_details'),
+                viewId: 'interaction.permission.ai_details',
+                onToggle: () => { this.openPermissionDetails(); }
+              })
+            }
           }
           .width('100%')
           .padding(Tokens.spaceS)
@@ -2571,13 +2589,20 @@ export struct InteractionDecisionForm {
     else this.reviewingQuestions=true;
   }
   @Computed get permissionSubject():string { return interactionPermissionSubject(this.request); }
+  private permissionCommandPreview(): ApprovalCommandPreview | undefined {
+    if (this.request.kind !== 'permission' || this.isSecretCard()) return undefined;
+    const raw = interactionRawData(this.request);
+    return approvalCommandPreview(raw, 4, this.permissionSubject);
+  }
   private permissionDetailNeeded(subject: string): boolean {
     const fold = foldCardText(subject, { maxLines: 4 });
-    const aiFold = foldCardText(this.currentAiExplanationText(), { maxLines: 4 });
+    const aiFold = approvalExplanationPreview(this.currentAiExplanationText(), 2);
     const plainFold = foldCardText(this.plainApprovalSummaryText(), { maxLines: 4 });
+    const preview = this.permissionCommandPreview();
     return fold.truncated || subject.length > 240 ||
       aiFold.truncated || this.currentAiExplanationText().length > 240 ||
       plainFold.truncated || this.plainApprovalSummaryText().length > 240 ||
+      Boolean(preview && (preview.truncated || preview.distinctFromSubject || preview.showGatedReferences)) ||
       Object.keys(interactionToolInput(this.request)).length > 0;
   }
 
@@ -2586,7 +2611,9 @@ export struct InteractionDecisionForm {
     Haptics.selection();
     const raw = interactionRawData(this.request);
     const fmt: CardDetailsFormat = Wire.text(raw, 'format') === 'markdown' ? 'markdown' : 'code';
-    const body = this.permissionSubject || this.plainApprovalSummaryText();
+    const preview = this.permissionCommandPreview();
+    const body = (preview && preview.commandText) ? preview.commandText : (this.permissionSubject || this.plainApprovalSummaryText());
+    const refs = shouldShowApprovalGatedReferences(raw) ? (preview?.gatedReferences.join(' · ') || '') : '';
     this.openCardDetails(
       interactionPermissionTool(this.request) || this.cardHeading(),
       body,
@@ -2595,7 +2622,8 @@ export struct InteractionDecisionForm {
       this.currentAiExplanationText() ? tr('approval_explain_ai_label') : '',
       this.currentAiExplanationText(),
       tr('disclosure_original'),
-      this.originalPayloadText()
+      this.originalPayloadText(),
+      refs
     );
   }
 
@@ -2615,28 +2643,68 @@ export struct InteractionDecisionForm {
       this.permissionPlainExplanationSection()
       if (this.permissionDiff()) {
         PermissionDiffView({ diff: this.permissionDiff()!, requestKey: this.request.id + ':' + this.request.raw })
-      } else if (this.permissionSubject) {
-        if (this.isOutwardApproval() && Wire.text(interactionRawData(this.request), 'format') === 'markdown') {
-          Column() {
-            MarkdownText({
-              text: foldCardText(this.renderOutwardMarkdown(this.permissionSubject), { maxLines: 5 }).text,
-              chatReply: true,
-              onLink: (address: string) => this.openDeliverableLink(address)
-            })
+      } else {
+        if (this.permissionSubject) {
+          if (this.isOutwardApproval() && Wire.text(interactionRawData(this.request), 'format') === 'markdown') {
+            Column() {
+              MarkdownText({
+                text: foldCardText(this.renderOutwardMarkdown(this.permissionSubject), { maxLines: 5 }).text,
+                chatReply: true,
+                onLink: (address: string) => this.openDeliverableLink(address)
+              })
+            }
+            .width('100%').padding(12).backgroundColor(Colors.subtle).borderRadius(10)
+            .alignItems(HorizontalAlign.Start).id('interaction.permission.command')
+          } else {
+            Text(foldCardText(this.isOutwardApproval() ? this.renderOutwardPlain(this.permissionSubject) : this.permissionSubject, { maxLines: 4 }).text)
+              .fontFamily('monospace')
+              .fontSize(Tokens.typeSize('codeBlock', this.headerEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('codeBlock'))
+              .maxFontScale(Tokens.typeMaxScale('codeBlock'))
+              .fontColor(Colors.ink)
+              .letterSpacing(String(this.agentFontSize(13)/80)+'vp')
+              .lineHeight(Tokens.typeLineHeightVp('codeBlock', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab))
+              .maxLines(4).textOverflow({overflow:TextOverflow.Ellipsis})
+              .width('100%').padding(12).backgroundColor(Colors.subtle).borderRadius(10).id('interaction.permission.command')
           }
-          .width('100%').padding(12).backgroundColor(Colors.subtle).borderRadius(10)
-          .alignItems(HorizontalAlign.Start).id('interaction.permission.command')
-        } else {
-          Text(foldCardText(this.isOutwardApproval() ? this.renderOutwardPlain(this.permissionSubject) : this.permissionSubject, { maxLines: 4 }).text)
-            .fontFamily('monospace')
-            .fontSize(Tokens.typeSize('codeBlock', this.headerEnvironment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('codeBlock'))
-            .maxFontScale(Tokens.typeMaxScale('codeBlock'))
-            .fontColor(Colors.ink)
-            .letterSpacing(String(this.agentFontSize(13)/80)+'vp')
-            .lineHeight(Tokens.typeLineHeightVp('codeBlock', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab))
-            .maxLines(4).textOverflow({overflow:TextOverflow.Ellipsis})
-            .width('100%').padding(12).backgroundColor(Colors.subtle).borderRadius(10).id('interaction.permission.command')
+        }
+        if (this.permissionCommandPreview() && this.permissionCommandPreview()!.distinctFromSubject && this.permissionCommandPreview()!.previewText) {
+          Column({ space: Tokens.spaceXs }) {
+            Text(tr('w42b2_approval_command_preview'))
+              .fontSize(Tokens.typeSize('caption', this.headerEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.secondary)
+              .width('100%')
+            Text(this.permissionCommandPreview()!.previewText)
+              .fontFamily('monospace')
+              .fontSize(Tokens.typeSize('codeBlock', this.headerEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('codeBlock'))
+              .maxFontScale(Tokens.typeMaxScale('codeBlock'))
+              .lineHeight(Tokens.typeLineHeightVp('codeBlock', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab))
+              .fontColor(Colors.ink)
+              .maxLines(4)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+              .padding(Tokens.spaceM)
+              .backgroundColor(Colors.subtle)
+              .borderRadius(Tokens.radiusControl)
+              .id('interaction.permission.command_preview')
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        }
+        if (shouldShowApprovalGatedReferences(interactionRawData(this.request)) &&
+          this.permissionCommandPreview()?.gatedReferences.length) {
+          Text(this.permissionCommandPreview()!.gatedReferences.join(' · '))
+            .fontSize(Tokens.typeSize('caption', this.headerEnvironment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontColor(Colors.secondary)
+            .wordBreak(WordBreak.BREAK_WORD)
+            .width('100%')
+            .id('interaction.permission.command_refs')
         }
       }
       if (this.permissionDetailNeeded(this.permissionSubject)) {

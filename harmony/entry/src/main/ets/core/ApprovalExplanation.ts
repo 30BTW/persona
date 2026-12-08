@@ -6,6 +6,8 @@
  * Zero ArkUI dependencies so host `node --test` suites can import directly.
  */
 import { supportedInterfaceLocale } from './ClientLocale';
+import { foldCardText } from './CardActions';
+import type { FoldCardResult } from './CardActions';
 import { legacyProduct } from './WireCompatibility';
 
 export type ApprovalImpact =
@@ -669,4 +671,86 @@ export function verifyApprovalPlainExplainResponse(
   const manager = readTrimmed(rec, 'manager');
   if (expected && manager !== expected) return false;
   return rec['approval_plain_explain'] === expectedValue;
+}
+
+export interface ApprovalCommandPreview {
+  readonly commandText: string;
+  readonly previewText: string;
+  readonly truncated: boolean;
+  readonly omittedLines: number;
+  readonly isArray: boolean;
+  readonly isGated: boolean;
+  readonly gatedRisk: string;
+  readonly gatedReferences: readonly string[];
+  readonly showGatedReferences: boolean;
+  readonly distinctFromSubject: boolean;
+}
+
+/**
+ * Complete shell command or array argv text for approval cards (`#25863`).
+ * Strings stay intact (including trailing line breaks); array commands serialize via JSON so argument boundaries remain visible.
+ */
+export function approvalCommandText(raw: Object | undefined | null): string | undefined {
+  const command = approvalCommand(raw);
+  if (command === undefined) return undefined;
+  return Array.isArray(command) ? JSON.stringify(command) : command;
+}
+
+/** Folds AI explanation into a compact card preview before Details opens (2 lines by default, matching `#25863`). */
+export function approvalExplanationPreview(explanation: string, maxLines: number = 2): FoldCardResult {
+  return foldCardText(explanation || '', { maxLines });
+}
+
+/** Whether `gated_command.references` should be rendered inside Details (`gated.script || !command`, `#25863`). */
+export function shouldShowApprovalGatedReferences(raw: Object | undefined | null): boolean {
+  const ix = unwrapInteraction(raw);
+  const gated = asRecord(ix['gated_command']);
+  if (!gated) return false;
+  const refs = Array.isArray(gated['references']) ? (gated['references'] as Object[]) : [];
+  const hasRefs = refs.some((v: Object) => typeof v === 'string' && v.trim().length > 0);
+  if (!hasRefs) return false;
+  return gated['script'] === true || approvalCommand(ix) === undefined;
+}
+
+/**
+ * Extracts a bounded 4-line command preview and gated metadata for approval cards (`#25863`),
+ * while preserving the complete `commandText` (including trailing line breaks) for Details.
+ */
+export function approvalCommandPreview(
+  raw: Object | undefined | null,
+  maxLines: number = 4,
+  shownSubject: string = ''
+): ApprovalCommandPreview | undefined {
+  const ix = unwrapInteraction(raw);
+  const rawCommand = approvalCommand(ix);
+  const commandText = rawCommand === undefined ? undefined : (Array.isArray(rawCommand) ? JSON.stringify(rawCommand) : rawCommand);
+  const gated = asRecord(ix['gated_command']);
+  const gatedRisk = readTrimmed(gated, 'risk');
+  const rawRefs = Array.isArray(gated?.['references']) ? (gated?.['references'] as Object[]) : [];
+  const gatedReferences: string[] = [];
+  for (let i = 0; i < rawRefs.length; i++) {
+    const val = rawRefs[i];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      gatedReferences.push(val.trim());
+    }
+  }
+  const showGatedReferences = gatedReferences.length > 0 && (gated?.['script'] === true || rawCommand === undefined);
+  if (commandText === undefined && !gated) return undefined;
+  const effectiveText = commandText ?? '';
+  const folded = foldCardText(effectiveText, { maxLines });
+  const isArray = Array.isArray(rawCommand);
+  const cleanShown = (shownSubject || '').trim();
+  const distinctFromSubject = effectiveText.trim().length > 0 && cleanShown !== effectiveText.trim();
+  return {
+    commandText: effectiveText,
+    previewText: folded.text,
+    truncated: folded.truncated,
+    omittedLines: folded.omittedLines,
+    isArray,
+    isGated: Boolean(gated),
+    gatedRisk,
+    gatedReferences,
+    showGatedReferences,
+    distinctFromSubject
+  };
 }
