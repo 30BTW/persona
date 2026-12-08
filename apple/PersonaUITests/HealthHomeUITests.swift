@@ -92,8 +92,8 @@ final class HealthHomeUITests: XCTestCase {
     }
 
     @MainActor func testOldHubShowsUpdateHint() throws {
-        // No scripts/mock switch makes a hub without health_intake (MOCK_HEALTH_ITEMS=off still shows today), so this
-        // hub is not declared: the nightly run leaves this test out.
+        // hub-undeclared: PERSONA_HEALTH_OLD_HUB no scripts/mock switch makes a hub without health_intake
+        // (MOCK_HEALTH_ITEMS=off still shows today), so the nightly UI run leaves this test out.
         guard let hub = env["PERSONA_HEALTH_OLD_HUB"] else { throw XCTSkip("needs a local mock without health_intake") }
         let app = XCUIApplication()
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"

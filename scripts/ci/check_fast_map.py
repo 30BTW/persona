@@ -217,6 +217,10 @@ TABLE = (
     (
         (("apple/*",), ("scripts/test/test_apple_l10n.py",)),
     ),
+    # A UI test class that reads two or more hub variables of its own declares each one's mock flags (#26548).
+    (
+        (("apple/PersonaUITests/*",), ("scripts/test/test_apple_ui_hub_flags.py",)),
+    ),
     # Every Apple source and build file, and the xcconfig persona_config.py writes, against CallKit (#9290).
     (
         (("apple/*", "scripts/persona_config.py"), ("scripts/test/test_apple_no_callkit.py",)),

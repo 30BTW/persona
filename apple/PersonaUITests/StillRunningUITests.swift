@@ -74,9 +74,7 @@ final class StillRunningUITests: XCTestCase {
     /// Ticking a to-do Persona works on closes it with no question first; ticking one whose Agent still runs something
     /// says what, and View opens that Agent's background tasks.
     @MainActor func testATickClosesAtOnceAndSaysWhatStillRuns() throws {
-        guard let hub = env["PERSONA_STILL_RUNNING_TODOS_HUB"] else {
-            throw XCTSkip("needs scripts/mock/mock_hub.py with MOCK_TODO_VIEW=1 MOCK_STILL_RUNNING=1 (PERSONA_STILL_RUNNING_TODOS_HUB)")
-        }
+        let hub = try UITestHub.url("PERSONA_STILL_RUNNING_TODOS_HUB", flags: "MOCK_TODO_VIEW=1 MOCK_STILL_RUNNING=1")
         continueAfterFailure = false
         reset(hub)
         defer { reset(hub) }
@@ -110,9 +108,8 @@ final class StillRunningUITests: XCTestCase {
 
     /// Passing a finished task whose Agent still runs something says so, as passed; Undo opens it again.
     @MainActor func testAPassSaysWhatStillRunsAndUndoReopens() throws {
-        guard let hub = env["PERSONA_STILL_RUNNING_HUB"] else {
-            throw XCTSkip("needs scripts/mock/mock_hub.py with MOCK_TASKS=1 MOCK_MANAGERS=0 MOCK_TASKS_NO_ASKS=1 MOCK_STILL_RUNNING=1 (PERSONA_STILL_RUNNING_HUB)")
-        }
+        let hub = try UITestHub.url("PERSONA_STILL_RUNNING_HUB",
+                                    flags: "MOCK_TASKS=1 MOCK_MANAGERS=0 MOCK_TASKS_NO_ASKS=1 MOCK_STILL_RUNNING=1")
         continueAfterFailure = false
         reset(hub)
         defer { reset(hub) }

@@ -278,6 +278,10 @@ class's own in older classes) and skips every test without it, while `xcodebuild
 run with `python3 scripts/ci/apple_ui_result.py <bundle.xcresult> [--allow-skip Class/test …]`: it passes only when every test
 ran and passed, and names each skipped one. Classes that read their hub through `UITestHub` (`apple/PersonaUITests/UITestHub.swift`)
 fail instead of skipping under `TEST_RUNNER_PERSONA_UI_STRICT=1`, for runs that must not pass on skips (a nightly run).
+A class that reads two or more hub variables of its own (each a mock with its own `MOCK_*` flags) declares each one's flags,
+through `UITestHub.url("<VAR>", flags: "…")` or a `"<VAR>": "<flags>"` table its helper reads, so a run that starts the mocks
+itself can serve it; `scripts/test/test_apple_ui_hub_flags.py` fails one that does not (#26548). A variable no mock can serve says
+so in its file: `// hub-undeclared: <VAR> <why>`.
 On Linux, `test_hub_restart_mac.py` skips its three Mac-only cases; `test_persona_cutover.py` has six optional database/container cases
 without dedicated cutover inputs. The complete manual Python lane still discovers and runs every suite; no failing suite is excluded.
 Manual server CI's Postgres does run ordinary database tests (unlike the old database-free workflow). Specialized offline cutover fixtures requiring extra
