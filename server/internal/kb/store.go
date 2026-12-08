@@ -266,6 +266,11 @@ type Store struct {
 	// topicMu: a topic's points.json read-modify-write (the distill and merge steps, forgetting a source) and the
 	// sources' distill marks (topic_distill.go). Acquire before metaMu.
 	topicMu sync.Mutex
+	// topicMarks, distillHashes and distillLogCounts cache source marks, chat summary hashes and project timeline
+	// line counts (topic_distill_cache.go, #26351). Each cache has its own leaf lock.
+	topicMarks       distillFileCache[topicMark]
+	distillHashes    distillFileCache[string]
+	distillLogCounts distillFileCache[distillLogCount]
 	// docMu serializes controlled document read-compare-write (doc_write.go). Acquire before metaMu.
 	docMu    sync.Mutex
 	ingestMu sync.Mutex // live identity filtering through attachment preparation and commit
@@ -747,7 +752,12 @@ func (s *Store) scanLog(slug string, f func(line []byte) bool) {
 	if err != nil {
 		return
 	}
-	_ = linesBack(file, info.Size(), logChunk, func(l []byte) bool {
+	_ = scanLogFile(file, info.Size(), f)
+}
+
+// scanLogFile visits the timeline entries in the first size bytes of the open file, newest first.
+func scanLogFile(file *os.File, size int64, f func(line []byte) bool) error {
+	return linesBack(file, size, logChunk, func(l []byte) bool {
 		return !bytes.HasPrefix(l, []byte("- ")) || f(l)
 	})
 }

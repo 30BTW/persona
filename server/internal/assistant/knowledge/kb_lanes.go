@@ -24,7 +24,7 @@ import (
 //     project rewrites see what this run's compression made due. The sources are read at every run; compression,
 //     project rewrites and finished projects look at every chat or project, so not at every kick (kbScanEvery);
 //   - topics: knowledge points' distill and merge (topics and their sources' marks, under the store's topicMu); not at
-//     every kick either (kbScanEvery): finding what to distill reads every chat's and project's files;
+//     every kick either (kbScanEvery): finding what to distill lists all chats and projects and checks file stamps;
 //   - minutes: meeting minutes from recordings (the recordings' minutes, under recMu);
 //   - titles: the live titles of recordings still recording (their meta.json, under recMu), so one never waits for a
 //     long meeting's minutes;
@@ -150,9 +150,9 @@ const (
 const kbTopicCallsMax = 2
 
 // kbTopicsLane is one run of the topics lane: knowledge points by topic (kb/topics.go; assistant.kb_topics), a couple
-// of distill calls, then a couple of merges, topic workers at a time. Finding what to distill reads every chat's and
-// project's files, so it runs at most every kbScanEvery, or at the next round when either step used all its calls (the
-// sources and topics past them wait for it). It reports whether it ran.
+// of distill calls, then a couple of merges, topic workers at a time. Finding what to distill lists all chats and
+// projects and checks file stamps, so it runs at most every kbScanEvery, or at the next round when either step used
+// all its calls (the sources and topics past them wait for it). It reports whether it ran.
 func (c *Component) kbTopicsLane(ctx context.Context, e *kb.Engine, r *kbScans) bool {
 	now := time.Now()
 	if !r.due(now) {

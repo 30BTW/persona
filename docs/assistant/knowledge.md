@@ -261,7 +261,8 @@ so no two write the same files at once:
   New messages are archived at once; a chat's summary, a project's rewrite or its finished state may come up to a minute later.
 - **topics**: knowledge points (step 3b), two distill calls then two merges, two at a time (topics and their sources' marks, under
   the store's topic lock, a merge applied only while its topic is as it was asked about). Like the archive lane's scans, at most
-  once a minute, sooner while a step used all its calls: finding what to distill reads every chat's and project's files.
+  once a minute, sooner while a step used all its calls. The scan checks file metadata before reusing source marks, chat
+  summary hashes, or project timeline entry counts, and skips checking a chat's summary during its 12-hour cooldown.
 - **minutes**: meeting minutes from recordings ([meeting-minutes.md](meeting-minutes.md)), whose calls can take many minutes.
 - **index**: the search index ("Search index" below; `.search/`, which only this lane writes). A run reads the files changed since the
   last one and calls no model; its first run on an existing archive reads every file, which is why it does not share a lane.

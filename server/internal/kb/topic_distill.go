@@ -106,16 +106,6 @@ type distillSource struct {
 // topicsOn: the curation runs (assistant.kb_topics, on unless turned off).
 func (e *Engine) topicsOn() bool { return e.TopicsOn == nil || e.TopicsOn() }
 
-func (s *Store) topicMark(kind, id string) topicMark {
-	var m topicMark
-	_, _ = readJSON(s.path(kind, id, topicMarkFile), &m)
-	return m
-}
-
-func (s *Store) putTopicMark(kind, id string, m topicMark) error {
-	return writeJSON(s.path(kind, id, topicMarkFile), m)
-}
-
 // timeline is a project's timeline lines, oldest first.
 func (s *Store) timeline(slug string) []string {
 	var lines []string
@@ -137,38 +127,48 @@ func summaryHash(s string) string {
 // dueForDistill are the sources with something new, most relevant first.
 func (e *Engine) dueForDistill(now time.Time) []distillSource {
 	var out []distillSource
-	for _, p := range e.Store.Projects() {
+	s := e.Store
+	projects := s.Projects()
+	for _, p := range projects {
 		if !p.Live() || p.Status == "ignored" {
 			continue
 		}
-		mark := e.Store.topicMark(KindProject, p.Slug)
-		info, err := os.Stat(e.Store.path(KindProject, p.Slug, "log.md"))
-		if err != nil || (mark.Size > 0 && info.Size() == mark.Size) {
+		mark := s.topicMark(KindProject, p.Slug)
+		path := s.path(KindProject, p.Slug, "log.md")
+		info, err := os.Stat(path)
+		if err != nil {
+			s.distillLogCounts.discard(distillSourceKey{KindProject, p.Slug})
 			continue
 		}
-		fresh := len(e.Store.timeline(p.Slug)) - mark.Lines
+		if mark.Size > 0 && info.Size() == mark.Size {
+			continue
+		}
+		fresh := s.distillLogLines(p.Slug, path, info) - mark.Lines
 		if fresh <= 0 {
 			continue
 		}
+		// Use the scan's original mtime even if counting the lines settled the timeline into a new zone.
 		quiet := now.Sub(info.ModTime()) >= distillQuiet
 		if fresh >= distillBatch || quiet || mark.At.IsZero() {
 			out = append(out, distillSource{KindProject, p.Slug, p.Relevance})
 		}
 	}
-	for _, c := range e.Store.Chats() {
+	chats := s.Chats()
+	for _, c := range chats {
 		if c.Importance == "P3" || !HasPeople(c) {
 			continue // notifications and bots hold no knowledge of the owner's
 		}
-		sum := strings.TrimSpace(e.Store.Summary(KindChat, c.ID))
-		if sum == "" {
+		mark := s.topicMark(KindChat, c.ID)
+		if !mark.At.IsZero() && now.Sub(mark.At) < distillChatEvery {
 			continue
 		}
-		mark := e.Store.topicMark(KindChat, c.ID)
-		if mark.Summary == summaryHash(sum) || (!mark.At.IsZero() && now.Sub(mark.At) < distillChatEvery) {
+		hash := s.distillSummaryHash(c.ID)
+		if hash == "" || hash == mark.Summary {
 			continue
 		}
 		out = append(out, distillSource{KindChat, c.ID, c.Relevance})
 	}
+	s.pruneDistillFiles(projects, chats)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].relevance > out[j].relevance })
 	return out
 }
