@@ -56,6 +56,7 @@ type Store interface {
 	TaskOwnerUtterances(ctx context.Context, task string) ([]db.OwnerUtteranceRow, error)
 	SeeTaskWordsTask(ctx context.Context, task string, at time.Time) error
 	ConversationOrigins(ctx context.Context) (map[string]db.ConversationOrigin, error)
+	GuestConversations(ctx context.Context) (map[string]string, error)
 }
 
 var _ Store = (*db.DB)(nil)
@@ -158,10 +159,10 @@ func (w Words) ConversationLines(ctx context.Context, c proto.Session, title fun
 			continue
 		}
 		if sent == nil {
-			// Who opened it, from the origins book (the index's conversation list carries no origin), read once a page
-			// has a line to keep; a book that cannot be read keeps nothing of the page, as a write that failed.
-			origins, err := st.ConversationOrigins(ctx)
-			if o := origins[c.SessionID]; err != nil || source.ExtensionOpened(o.Origin, o.Ext) {
+			// Who opened it and whether it is a guest, from the origins and guests books (the index's conversation list
+			// carries neither), read once a page has a line to keep; a book that cannot be read keeps nothing of the
+			// page, as a write that failed.
+			if someoneElses, err := heldBySomeoneElse(ctx, st, c.SessionID); err != nil || someoneElses {
 				return
 			}
 			name = title()
@@ -177,6 +178,27 @@ func (w Words) ConversationLines(ctx context.Context, c proto.Session, title fun
 			Machine: c.MachineID, Session: c.SessionID, Item: r.ItemID, ConversationTitle: name, Text: text,
 		}, modapi.OwnerUtteranceEvidence{Rule: modapi.OwnerUtteranceRuleChatSearch, ClientMsgID: wireids.ClientMsgID(sent[r.ItemID])})
 	}
+}
+
+// heldBySomeoneElse says whether conversation session holds someone else's words, from the origins and guests books:
+// one an extension opened (source.ExtensionOpened), or a guest that answers someone else (source.AnswersSomeoneElse).
+func heldBySomeoneElse(ctx context.Context, st Store, session string) (bool, error) {
+	origins, err := st.ConversationOrigins(ctx)
+	if err != nil {
+		return false, err
+	}
+	guests, err := st.GuestConversations(ctx)
+	if err != nil {
+		return false, err
+	}
+	return conversationOfSomeoneElse(origins, guests, session), nil
+}
+
+// conversationOfSomeoneElse is heldBySomeoneElse on books already read.
+func conversationOfSomeoneElse(origins map[string]db.ConversationOrigin, guests map[string]string, session string) bool {
+	o := origins[session]
+	kind, guest := guests[session]
+	return source.ExtensionOpened(o.Origin, o.Ext) || guest && source.AnswersSomeoneElse(kind)
 }
 
 // AgentSend keeps a message the owner's app sent an Agent, as the owner-input record kept it (source.OwnerInput), within

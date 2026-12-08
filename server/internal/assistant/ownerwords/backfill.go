@@ -40,6 +40,7 @@ const backfillMax = 200_000
 type BackfillStore interface {
 	SearchUserItemsBetween(ctx context.Context, from, to time.Time, limit int) ([]db.SearchHitRow, error)
 	ConversationOrigins(ctx context.Context) (map[string]db.ConversationOrigin, error)
+	GuestConversations(ctx context.Context) (map[string]string, error)
 	OwnerInputEventsBetween(ctx context.Context, kind string, from, to time.Time) ([]db.WorkEvent, error)
 	PutOwnerUtterance(ctx context.Context, r db.OwnerUtteranceRow) (bool, error)
 	Tables(ctx context.Context) ([]string, error)
@@ -167,11 +168,16 @@ func readWindow(ctx context.Context, st BackfillStore, since, until time.Time) (
 	if err != nil {
 		return w, fmt.Errorf("read the conversations' origins: %w", err)
 	}
+	guests, err := st.GuestConversations(ctx)
+	if err != nil {
+		return w, fmt.Errorf("read the guest conversations: %w", err)
+	}
 	for _, l := range lines {
 		w.count(chatKey).read++
 		text, ok := ownerWordsLine(l.Body)
-		// A conversation an extension opened holds its words, not the owner's, as the writer at arrival leaves it out.
-		if o := origins[l.SessionID]; !ok || l.TS.IsZero() || source.ExtensionOpened(o.Origin, o.Ext) {
+		// A conversation an extension opened, or a guest answering someone else, holds their words, not the owner's,
+		// as the writer at arrival leaves it out.
+		if !ok || l.TS.IsZero() || conversationOfSomeoneElse(origins, guests, l.SessionID) {
 			w.count(chatKey).refused++
 			continue
 		}

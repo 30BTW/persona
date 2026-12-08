@@ -137,6 +137,15 @@ func ExtensionOpened(origin, openedBy string) bool {
 	return origin == "extension" || origin == "lark_agent" || openedBy != ""
 }
 
+// AnswersSomeoneElse says whether a guest conversation of this kind (db.GuestConversations) answers someone else for
+// the owner: one opened with guest tools (kind ""), a proxy reply (bot_handoff) or a teammate's question (bot_group).
+// Its user lines are that person's words or its opener's script, never the owner's, whichever token opened it (#25203:
+// an extension's live check that a full token opened as a guest was sorted as the owner's requests). A meeting's room
+// is no such guest: the owner asks in it.
+func AnswersSomeoneElse(kind string) bool {
+	return kind != "meeting"
+}
+
 // NotOwnerWords: words the chat search index keeps that are still not the owner's to read back: a command, Persona's
 // words for the model that came with an app's id, or the request the progress card's sort button sends the main chat
 // for them (sortRequests). The weekly review's OwnerWords leaves them out with it.

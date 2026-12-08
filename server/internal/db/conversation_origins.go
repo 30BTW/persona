@@ -24,6 +24,24 @@ func (d *DB) ConversationOrigins(ctx context.Context) (map[string]ConversationOr
 	return m, nil
 }
 
+// GuestConversations are the assistant's guest conversations by session id, each with its kind (settings
+// assistant.guests, assistant/guest.go): "" for one opened with guest tools to answer someone else (an extension's auto
+// replies, or anyone's start with guest tools), else meeting, bot_handoff or bot_group. A guest other than a meeting's
+// room is forgotten 30 days after it started, as the search index's retention forgets its lines.
+func (d *DB) GuestConversations(ctx context.Context) (map[string]string, error) {
+	var m map[string]struct {
+		Kind string `json:"kind"`
+	}
+	if _, err := d.Setting(ctx, "assistant.guests", &m); err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(m))
+	for id, g := range m {
+		out[id] = g.Kind
+	}
+	return out, nil
+}
+
 // SearchLastActivity is each conversation's latest message the chat search index holds, by session id: when a
 // conversation was last active, for one no computer lists any more.
 func (d *DB) SearchLastActivity(ctx context.Context) (map[string]time.Time, error) {

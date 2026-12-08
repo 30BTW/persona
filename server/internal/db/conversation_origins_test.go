@@ -26,6 +26,21 @@ func TestConversationOrigins(t *testing.T) {
 		got["mine"] != (ConversationOrigin{MachineID: "server", Origin: "user"}) {
 		t.Fatalf("the book: %+v %v", got, err)
 	}
+	if got, err := d.GuestConversations(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("no guest noted: %v %v", got, err)
+	}
+	guests := map[string]any{ // as assistant/guest.go writes the book (#25203)
+		"check": map[string]any{"machine_id": "server", "tools": []string{"example_search"}, "at": "2026-12-03T11:36:21Z"},
+		"room":  map[string]any{"machine_id": "server", "tools": []string{"meeting_lines"}, "kind": "meeting", "recording": "r1"},
+	}
+	if err := d.PutSetting(ctx, "assistant.guests", guests); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := d.GuestConversations(ctx); err != nil || len(got) != 2 || got["room"] != "meeting" {
+		t.Fatalf("the guests: %v %v", got, err)
+	} else if kind, ok := got["check"]; !ok || kind != "" {
+		t.Fatalf("a guest opened with guest tools: %q %v", kind, ok)
+	}
 	titles := map[string]any{"mine": map[string]any{"machine_id": "server", "title": "Find a flat", "by": "model"}, "none": map[string]any{"machine_id": "server", "by": "model"}}
 	if err := d.PutSetting(ctx, "assistant.titles", titles); err != nil {
 		t.Fatal(err)

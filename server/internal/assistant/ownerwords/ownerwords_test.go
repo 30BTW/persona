@@ -123,6 +123,23 @@ func TestConversationLinesKeepOnlyTheOwnersWords(t *testing.T) {
 	if got := len(st.Rows()); got != 2 {
 		t.Fatalf("the queue holds %d lines after conversations extensions opened, want the owner's two", got)
 	}
+
+	// A guest that answers someone else holds that person's words or its opener's script (#25203): an extension's live
+	// check a full device's token opened with guest tools has origin user and no opener, and still adds nothing. A
+	// meeting's room is the owner's to ask in.
+	st.Origins["check"], st.Origins["room"] = db.ConversationOrigin{Origin: "user"}, db.ConversationOrigin{Origin: "meeting"}
+	st.Guests = map[string]string{"check": "", "teammate": "bot_group", "proxy": "bot_handoff", "room": "meeting"}
+	ask := []proto.Item{line(31, "user", "Run one search with the example tool and reply only Done.")}
+	for _, guest := range []string{"check", "teammate", "proxy"} {
+		w.ConversationLines(context.Background(), proto.Session{MachineID: "server", SessionID: guest}, title, indexRows(ask), ask, since)
+	}
+	if got := len(st.Rows()); got != 2 {
+		t.Fatalf("the queue holds %d lines after guests that answer someone else, want the owner's two", got)
+	}
+	w.ConversationLines(context.Background(), proto.Session{MachineID: "server", SessionID: "room", Origin: "meeting"}, title, indexRows(ask), ask, since)
+	if got := st.Rows(); len(got) != 3 || got[2].SessionID != "room" {
+		t.Fatalf("the owner's question in a meeting's room was not kept: %+v", got)
+	}
 }
 
 // An app send joins the queue named by its client message id, else the hub's time, with the route and principal that
@@ -285,8 +302,11 @@ func TestBackfill(t *testing.T) {
 			{MachineID: "hub", SessionID: "main", ItemID: "i4", Role: "user", TS: until, Body: "After the window."},
 			// an extension's opening prompt in the conversation it opened (#24949): not the owner's
 			{MachineID: "hub", SessionID: "duty", ItemID: "d1", Role: "user", TS: in, Body: "Example duty has an event to handle."},
+			// a live check a full token opened as a guest (#25203): not the owner's either
+			{MachineID: "hub", SessionID: "check", ItemID: "g1", Role: "user", TS: in, Body: "Run one search and reply only Done."},
 		},
-		Origins: map[string]db.ConversationOrigin{"duty": {Origin: "extension", Ext: "example-duty"}, "main": {Origin: "user"}},
+		Origins: map[string]db.ConversationOrigin{"duty": {Origin: "extension", Ext: "example-duty"}, "main": {Origin: "user"}, "check": {Origin: "user"}},
+		Guests:  map[string]string{"check": ""},
 		Events: []db.WorkEvent{
 			{At: in, MachineID: "mbp", SessionID: "a-1", Kind: source.OwnerInputEvent, Detail: ownerwords.WithClientMsgID(map[string]any{"text": "Ship it."}, "c-1")},
 			{At: in.Add(time.Hour), MachineID: "mbp", SessionID: "a-1", Kind: source.OwnerInputEvent, Detail: map[string]any{"text": "Before the queue."}},
@@ -303,7 +323,7 @@ func TestBackfill(t *testing.T) {
 	}
 	text := out.String()
 	// read, kept, left out, same place, stored, already there
-	if got := reportRow(text, "chat_search_index"); !slices.Equal(got, []string{"3", "1", "2", "0", "-", "-"}) {
+	if got := reportRow(text, "chat_search_index"); !slices.Equal(got, []string{"4", "1", "3", "0", "-", "-"}) {
 		t.Fatalf("the index's row %q:\n%s", got, text)
 	}
 	if got := reportRow(text, "owner_input"); !slices.Equal(got, []string{"2", "2", "0", "0", "-", "-"}) {
@@ -336,7 +356,7 @@ func TestBackfill(t *testing.T) {
 	if err := ownerwords.Backfill(ctx, st, since, until, false, 0, &out); err != nil {
 		t.Fatal(err)
 	}
-	if got := reportRow(out.String(), "total"); len(st.Rows()) != 3 || !slices.Equal(got, []string{"5", "3", "2", "0", "0", "3"}) {
+	if got := reportRow(out.String(), "total"); len(st.Rows()) != 3 || !slices.Equal(got, []string{"6", "3", "3", "0", "0", "3"}) {
 		t.Fatalf("a second run (%q):\n%s", got, out.String())
 	}
 }
