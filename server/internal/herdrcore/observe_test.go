@@ -49,6 +49,32 @@ func TestObservedScreenNormalizesPTY(t *testing.T) {
 	}
 }
 
+func TestObservedScreenIgnoresWindowTitles(t *testing.T) {
+	for _, tt := range []struct{ name, title string }{
+		{"first paint", "\x1b]2;看海\x1b\\"},   // i18n-ignore
+		{"bell terminator", "\x1b]0;看海\x07"}, // i18n-ignore
+		{"C1 controls", "\x9d1;看海\x9c"},      // i18n-ignore
+		{"canceled title", "\x1b]2;看海\x18"},  // i18n-ignore
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newObservedScreen(16, 3)
+			defer s.close()
+			s.write([]byte("\x1b[H❯ \x1b[1;3H"))
+			for _, b := range []byte(tt.title) {
+				s.write([]byte{b})
+			}
+			s.write([]byte("\x1b[?9001l"))
+			if !s.ready || strings.Contains(s.ansi(), "海") { // i18n-ignore
+				t.Fatalf("window title changed the input box: %q ready=%v", s.ansi(), s.ready)
+			}
+			s.write([]byte("\x1b[32m板\x1b[0m"))           // i18n-ignore
+			if !strings.Contains(s.ansi(), "\x1b[32m板") { // i18n-ignore
+				t.Fatalf("lost actual input or its color: %q", s.ansi())
+			}
+		})
+	}
+}
+
 func TestObserveFramedCreditsResizeAndClose(t *testing.T) {
 	client, server := net.Pipe()
 	defer client.Close()
