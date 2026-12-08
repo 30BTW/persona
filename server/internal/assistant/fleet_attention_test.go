@@ -344,8 +344,9 @@ func newAttentionFlow(t *testing.T, delegate bool) *attentionFlow {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go s.liveLoop(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); s.liveLoop(ctx) }()
+	t.Cleanup(func() { cancel(); <-done }) // the loop ends with the test: a bubble may leave none running
 	return af
 }
 
@@ -394,34 +395,38 @@ func (af *attentionFlow) notifiedBy(t *testing.T, from int) {
 // start but notifies it only once it is the user's, as the phone is pushed only then. Before announce decided (the
 // database write is slow) and while the assistant decides, it does not notify.
 func TestLinkAttentionNotifiesOnlyOnceTheQuestionIsTheUsers(t *testing.T) {
-	af := newAttentionFlow(t, true)
-	af.raise(t, delegateQuestion("q1"))
-	if it := af.now(t, "q1"); it.Notify {
-		t.Fatalf("notifies before announce decided on it: %+v", it)
-	}
-	close(af.gate) // the write goes through: announce hands the question to the assistant
-	waitUntil(t, func() bool { ix, ok := af.s.pendingIx("q1"); return ok && ix.Delegating })
-	if it := af.now(t, "q1"); it.Notify {
-		t.Fatalf("notifies while the assistant decides: %+v", it)
-	}
-	from := len(af.d.handedAttention())
-	af.decided <- DelegateResult{} // the assistant leaves it to the user: tell pushes it
-	af.notifiedBy(t, from)
+	synctest.Test(t, func(t *testing.T) { // liveLoop's coalescing passes on the bubble's clock
+		af := newAttentionFlow(t, true)
+		af.raise(t, delegateQuestion("q1"))
+		if it := af.now(t, "q1"); it.Notify {
+			t.Fatalf("notifies before announce decided on it: %+v", it)
+		}
+		close(af.gate) // the write goes through: announce hands the question to the assistant
+		waitUntil(t, func() bool { ix, ok := af.s.pendingIx("q1"); return ok && ix.Delegating })
+		if it := af.now(t, "q1"); it.Notify {
+			t.Fatalf("notifies while the assistant decides: %+v", it)
+		}
+		from := len(af.d.handedAttention())
+		af.decided <- DelegateResult{} // the assistant leaves it to the user: tell pushes it
+		af.notifiedBy(t, from)
+	})
 }
 
 // A permission card is not the assistant's to decide: it notifies as soon as announce tells the apps of it (and the
 // phone is pushed), not while it is still being recorded.
 func TestLinkAttentionNotifiesACardOnceAnnounced(t *testing.T) {
-	af := newAttentionFlow(t, false)
-	ix := proto.Interaction{ID: "p1", MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission, OutwardWrite: true, ToolName: "Bash", Summary: "npm test",
-		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC()}
-	af.raise(t, ix)
-	if it := af.now(t, "p1"); it.Notify {
-		t.Fatalf("notifies before announce decided on it: %+v", it)
-	}
-	from := len(af.d.handedAttention())
-	close(af.gate)
-	af.notifiedBy(t, from)
+	synctest.Test(t, func(t *testing.T) { // liveLoop's coalescing passes on the bubble's clock
+		af := newAttentionFlow(t, false)
+		ix := proto.Interaction{ID: "p1", MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission, OutwardWrite: true, ToolName: "Bash", Summary: "npm test",
+			CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC()}
+		af.raise(t, ix)
+		if it := af.now(t, "p1"); it.Notify {
+			t.Fatalf("notifies before announce decided on it: %+v", it)
+		}
+		from := len(af.d.handedAttention())
+		close(af.gate)
+		af.notifiedBy(t, from)
+	})
 }
 
 // lookAt has s's liveLoop look twice and returns how the second summary handed to d lists session sid (false: not
@@ -543,64 +548,60 @@ func TestLinkAttentionScreenCardBackAfterItRang(t *testing.T) {
 func TestLinkAttentionCodexCardListedAgain(t *testing.T) {
 	codexQ := proto.Interaction{ID: "cxq_1", MachineID: "mac", SessionID: "s1", Kind: proto.IxQuestion, Agent: "codex",
 		Questions: []proto.Question{{Question: "用哪个分支？"}}}
-	t.Run("pushed before", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			q := codexQ // a copy: its expiry is on the subtest's synctest clock
-			q.ExpiresAt = time.Now().Add(time.Hour)
-			ft, _ := newCardFleet(t, false)
-			s := ft.s
-			ft.d.setSessions("mac", []proto.Session{{SessionID: "s1", Agent: "codex", Status: proto.StatusBlocked}})
-			startAttentionIn(t, s)
-			listCodex(s, q)
-			if n := len(ft.pushesOf(assistantwire.NotifyInput, 1, time.Second)); n != 1 {
-				t.Fatalf("%d pushes", n)
-			}
-			waitUntil(t, func() bool { it, ok := lookAt(t, s, ft.d, "s1"); return ok && it.Notify })
-			s.NodeDetached("mac")
-			listCodex(s, q)
-			if it, ok := lookAt(t, s, ft.d, "s1"); !ok || it.InteractionID != "cxq_1" || it.Notify {
-				t.Fatalf("listed again %+v (listed %v)", it, ok)
-			}
-			if n := len(ft.pushesOf(assistantwire.NotifyInput, 2, 300*time.Millisecond)); n != 1 {
-				t.Fatalf("pushed %d times", n)
-			}
-		})
+	runBubble(t, "pushed before", func(t *testing.T) {
+		q := codexQ // a copy: its expiry is on the subtest's synctest clock
+		q.ExpiresAt = time.Now().Add(time.Hour)
+		ft, _ := newCardFleet(t, false)
+		s := ft.s
+		ft.d.setSessions("mac", []proto.Session{{SessionID: "s1", Agent: "codex", Status: proto.StatusBlocked}})
+		startAttentionIn(t, s)
+		listCodex(s, q)
+		if n := len(ft.pushesOf(assistantwire.NotifyInput, 1, time.Second)); n != 1 {
+			t.Fatalf("%d pushes", n)
+		}
+		waitUntil(t, func() bool { it, ok := lookAt(t, s, ft.d, "s1"); return ok && it.Notify })
+		s.NodeDetached("mac")
+		listCodex(s, q)
+		if it, ok := lookAt(t, s, ft.d, "s1"); !ok || it.InteractionID != "cxq_1" || it.Notify {
+			t.Fatalf("listed again %+v (listed %v)", it, ok)
+		}
+		if n := len(ft.pushesOf(assistantwire.NotifyInput, 2, 300*time.Millisecond)); n != 1 {
+			t.Fatalf("pushed %d times", n)
+		}
 	})
-	t.Run("before the assistant", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			q := codexQ // a copy: its expiry is on the subtest's synctest clock
-			q.ExpiresAt = time.Now().Add(time.Hour)
-			ft, _ := newCardFleet(t, false)
-			s := ft.s
-			on := true
-			ft.f.hello.Agents.Delegate.Enabled = &on
-			decided := make(chan DelegateResult)
-			s.delegateHook = func(ctx context.Context, _ DelegateParams) (DelegateResult, error) {
-				select {
-				case r := <-decided:
-					return r, nil
-				case <-ctx.Done():
-					return DelegateResult{}, ctx.Err()
-				}
+	runBubble(t, "before the assistant", func(t *testing.T) {
+		q := codexQ // a copy: its expiry is on the subtest's synctest clock
+		q.ExpiresAt = time.Now().Add(time.Hour)
+		ft, _ := newCardFleet(t, false)
+		s := ft.s
+		on := true
+		ft.f.hello.Agents.Delegate.Enabled = &on
+		decided := make(chan DelegateResult)
+		s.delegateHook = func(ctx context.Context, _ DelegateParams) (DelegateResult, error) {
+			select {
+			case r := <-decided:
+				return r, nil
+			case <-ctx.Done():
+				return DelegateResult{}, ctx.Err()
 			}
-			ft.d.setSessions("mac", []proto.Session{{SessionID: "s1", Agent: "codex", Status: proto.StatusBlocked}})
-			startAttentionIn(t, s)
-			listCodex(s, q)
-			waitUntil(t, func() bool { ix, ok := s.pendingIx("cxq_1"); return ok && ix.Delegating })
-			s.NodeDetached("mac")
-			listCodex(s, q)
-			if it, ok := lookAt(t, s, ft.d, "s1"); !ok || it.InteractionID != "cxq_1" || it.Notify {
-				t.Fatalf("listed again while the assistant decides %+v (listed %v)", it, ok)
-			}
-			if n := pushCount(ft.f); n != 0 || notifiedSoFar(ft.d, "s1") {
-				t.Fatalf("before the user's: %d pushes, notified %v", n, notifiedSoFar(ft.d, "s1"))
-			}
-			decided <- DelegateResult{} // left to the user: tell pushes it
-			if n := len(ft.pushesOf(assistantwire.NotifyInput, 1, 2*time.Second)); n != 1 {
-				t.Fatalf("%d pushes once the user's", n)
-			}
-			waitUntil(t, func() bool { it, ok := lookAt(t, s, ft.d, "s1"); return ok && it.Notify })
-		})
+		}
+		ft.d.setSessions("mac", []proto.Session{{SessionID: "s1", Agent: "codex", Status: proto.StatusBlocked}})
+		startAttentionIn(t, s)
+		listCodex(s, q)
+		waitUntil(t, func() bool { ix, ok := s.pendingIx("cxq_1"); return ok && ix.Delegating })
+		s.NodeDetached("mac")
+		listCodex(s, q)
+		if it, ok := lookAt(t, s, ft.d, "s1"); !ok || it.InteractionID != "cxq_1" || it.Notify {
+			t.Fatalf("listed again while the assistant decides %+v (listed %v)", it, ok)
+		}
+		if n := pushCount(ft.f); n != 0 || notifiedSoFar(ft.d, "s1") {
+			t.Fatalf("before the user's: %d pushes, notified %v", n, notifiedSoFar(ft.d, "s1"))
+		}
+		decided <- DelegateResult{} // left to the user: tell pushes it
+		if n := len(ft.pushesOf(assistantwire.NotifyInput, 1, 2*time.Second)); n != 1 {
+			t.Fatalf("%d pushes once the user's", n)
+		}
+		waitUntil(t, func() bool { it, ok := lookAt(t, s, ft.d, "s1"); return ok && it.Notify })
 	})
 }
 

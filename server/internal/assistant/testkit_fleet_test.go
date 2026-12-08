@@ -988,6 +988,11 @@ func runFleetBubble(t *testing.T, name string, fn func(t *testing.T, ft *fleetTe
 	t.Run(name, func(t *testing.T) { fleetBubble(t, fn) })
 }
 
+// runBubble runs fn as t's subtest name in a synctest bubble of its own.
+func runBubble(t *testing.T, name string, fn func(t *testing.T)) {
+	t.Run(name, func(t *testing.T) { synctest.Test(t, fn) })
+}
+
 // ids are the pending interactions' ids, sorted.
 func ids(list []proto.Interaction) []string {
 	out := []string{}
@@ -3138,12 +3143,10 @@ func (d *aliasDevs) Summary(id string) (devices.Summary, bool) {
 // runSupervisedBubble is runFleetBubble on newSupervisedEnv(t, background). finishNow's wait for a push or card the
 // decision started passes on the bubble's clock, and ends only once every such push and card has landed.
 func runSupervisedBubble(t *testing.T, name string, background bool, fn func(t *testing.T, e *supervisedEnv)) {
-	t.Run(name, func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			e := newSupervisedEnv(t, background)
-			endFleetQueue(t, e.s)
-			fn(t, e)
-		})
+	runBubble(t, name, func(t *testing.T) {
+		e := newSupervisedEnv(t, background)
+		endFleetQueue(t, e.s)
+		fn(t, e)
 	})
 }
 

@@ -221,31 +221,29 @@ func TestDetachedWaitingRestartPostgres(t *testing.T) {
 
 func TestUnjournaledNodeDismissalWithUnreadableHistory(t *testing.T) {
 	for _, target := range []string{"original", "replacement"} {
-		t.Run(target, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				ft := newFleetTest(t)
-				ix := detachedTestCard("ix_deferred_dismissal")
-				ix.CreatedAt = time.Now().Add(-time.Hour)
+		runBubble(t, target, func(t *testing.T) {
+			ft := newFleetTest(t)
+			ix := detachedTestCard("ix_deferred_dismissal")
+			ix.CreatedAt = time.Now().Add(-time.Hour)
+			ft.s.record(ix)
+			st := &restoreReadFailStore{restoreMem: &restoreMem{fleetMem: ft.st}, id: ix.ID}
+			restarted := newRestartedService(t, Options{Hub: ft.f, Devices: ft.d, Store: func() Store { return st }, Logf: testLogf(t)})
+			st.fail.Store(true)
+			restarted.endNodeInteraction(nodeInteractionEnd{ID: ix.ID}, "dismissed", "", nil)
+			elapse(time.Minute)
+			want := "dismissed"
+			if target == "replacement" {
+				// A later occurrence from a device whose clock lags the manager.
+				ix.CreatedAt = ix.CreatedAt.Add(time.Second)
 				ft.s.record(ix)
-				st := &restoreReadFailStore{restoreMem: &restoreMem{fleetMem: ft.st}, id: ix.ID}
-				restarted := newRestartedService(t, Options{Hub: ft.f, Devices: ft.d, Store: func() Store { return st }, Logf: testLogf(t)})
-				st.fail.Store(true)
-				restarted.endNodeInteraction(nodeInteractionEnd{ID: ix.ID}, "dismissed", "", nil)
-				elapse(time.Minute)
-				want := "dismissed"
-				if target == "replacement" {
-					// A later occurrence from a device whose clock lags the manager.
-					ix.CreatedAt = ix.CreatedAt.Add(time.Second)
-					ft.s.record(ix)
-					want = "pending"
-				}
-				st.fail.Store(false)
-				elapse(time.Minute)
-				got, _, err := st.InteractionOutcome(context.Background(), ix.ID)
-				if err != nil || got != want {
-					t.Fatalf("deferred ID-only dismissal: status=%s want=%s err=%v", got, want, err)
-				}
-			})
+				want = "pending"
+			}
+			st.fail.Store(false)
+			elapse(time.Minute)
+			got, _, err := st.InteractionOutcome(context.Background(), ix.ID)
+			if err != nil || got != want {
+				t.Fatalf("deferred ID-only dismissal: status=%s want=%s err=%v", got, want, err)
+			}
 		})
 	}
 }
@@ -288,30 +286,28 @@ func TestDetachedRecoveryRetryUsesLatestBatch(t *testing.T) {
 
 func TestContendedLegacyNodeEndPinsLiveCardWithoutTimestamp(t *testing.T) {
 	for _, target := range []string{"original", "replacement"} {
-		t.Run(target, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				ft := newFleetTest(t)
-				ix := permission("ix_legacy_no_created_at")
-				original := &pending{ix: ix, done: make(chan proto.Resolution, 1)}
-				ft.s.record(ix)
-				release := ft.s.lockInteractionAdmission(ix.ID)
+		runBubble(t, target, func(t *testing.T) {
+			ft := newFleetTest(t)
+			ix := permission("ix_legacy_no_created_at")
+			original := &pending{ix: ix, done: make(chan proto.Resolution, 1)}
+			ft.s.record(ix)
+			release := ft.s.lockInteractionAdmission(ix.ID)
+			ft.s.fleet.mu.Lock()
+			ft.s.ixMapLocked()[ix.ID] = original
+			ft.s.fleet.mu.Unlock()
+			ft.s.endNodeInteraction(nodeInteractionEnd{ID: ix.ID}, "dismissed", "", nil)
+			want := 0
+			if target == "replacement" {
 				ft.s.fleet.mu.Lock()
-				ft.s.ixMapLocked()[ix.ID] = original
+				ft.s.fleet.interactions[ix.ID] = &pending{ix: ix, done: make(chan proto.Resolution, 1)}
 				ft.s.fleet.mu.Unlock()
-				ft.s.endNodeInteraction(nodeInteractionEnd{ID: ix.ID}, "dismissed", "", nil)
-				want := 0
-				if target == "replacement" {
-					ft.s.fleet.mu.Lock()
-					ft.s.fleet.interactions[ix.ID] = &pending{ix: ix, done: make(chan proto.Resolution, 1)}
-					ft.s.fleet.mu.Unlock()
-					want = 1
-				}
-				release()
-				synctest.Wait()
-				if got := len(ft.s.pendingInteractions()); got != want {
-					t.Fatalf("pending = %d, want %d", got, want)
-				}
-			})
+				want = 1
+			}
+			release()
+			synctest.Wait()
+			if got := len(ft.s.pendingInteractions()); got != want {
+				t.Fatalf("pending = %d, want %d", got, want)
+			}
 		})
 	}
 }

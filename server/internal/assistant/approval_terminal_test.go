@@ -89,8 +89,7 @@ func TestPreparedSnapshotWaiterCannotStealOriginalResult(t *testing.T) {
 }
 
 func TestPreparedSnapshotAfterOriginalWaitsSharesResult(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ft := newFleetTestNoStore(t)
+	fleetBubble(t, func(t *testing.T, ft *fleetTest) {
 		preparedTestConversation(ft)
 		id := "ix_snapshot_after_original"
 		var applies atomic.Int32
@@ -117,8 +116,7 @@ func TestPreparedSnapshotAfterOriginalWaitsSharesResult(t *testing.T) {
 }
 
 func TestPreparedSnapshotWithdrawalDoesNotCancelOriginal(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ft := newFleetTestNoStore(t)
+	fleetBubble(t, func(t *testing.T, ft *fleetTest) {
 		preparedTestConversation(ft)
 		id := "ix_snapshot_withdrawn"
 		ix := proto.Interaction{ID: id, MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission,

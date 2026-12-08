@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -172,32 +173,35 @@ func TestWorkViewReadsOneSession(t *testing.T) {
 // The per-minute passes do not list a machine for a task done long ago whose agent's session is gone (a lookup), and
 // read what runs without the archive's rows; a done task's agent still listed is read and closed as before.
 func TestIdlePassesReadWhatRuns(t *testing.T) {
-	s := readsFleet(t, 50, 300)
-	ctx := context.Background()
-	d := countLists(s)
-	doneTaskOnGoneAgent(t, s)
-	d.settle() // the fixture's own passes list in the background too; wait them out before counting (#6121)
-	before := d.lists()
-	refused := taskCloseRefused{}
-	s.closeDoneTaskAgents(ctx, refused, doneSeen{})
-	if n := d.lists() - before; n != 0 {
-		t.Errorf("closeDoneTaskAgents listed the machine %d times for an agent no longer there", n)
-	}
-	list, err := s.listedSessions(ctx, "mac")
-	if err != nil || len(list) != 50 {
-		t.Fatalf("listedSessions: %d rows, %v (want the node's 50)", len(list), err)
-	}
-	if slices.ContainsFunc(list, func(c proto.Session) bool { return c.Status == proto.StatusOffline }) {
-		t.Errorf("an archive row among the rows the node lists")
-	}
-	if c, ok := s.doneTaskAgentRow(ctx, nil, doneTaskAgent{machine: "mac", session: "session-00002"}); !ok ||
-		c.SessionID != "session-00002" || c.State == "" || c.MachineID != "mac" {
-		t.Errorf("a done task's agent still listed: %v %+v", ok, c)
-	}
-	if _, ok := s.doneTaskAgentRow(ctx, nil, doneTaskAgent{machine: "mac", session: "gone-00001"}); ok {
-		t.Errorf("an archive row read as a running agent")
-	}
-	if _, ok := s.doneTaskAgentRow(ctx, nil, doneTaskAgent{machine: "nowhere", session: "x"}); ok {
-		t.Errorf("a row on an unknown machine")
-	}
+	synctest.Test(t, func(t *testing.T) { // settle's quiet windows pass on the bubble's clock, once all else is blocked
+		s := readsFleet(t, 50, 300)
+		endFleetQueue(t, s)
+		ctx := context.Background()
+		d := countLists(s)
+		doneTaskOnGoneAgent(t, s)
+		d.settle() // the fixture's own passes list in the background too; wait them out before counting (#6121)
+		before := d.lists()
+		refused := taskCloseRefused{}
+		s.closeDoneTaskAgents(ctx, refused, doneSeen{})
+		if n := d.lists() - before; n != 0 {
+			t.Errorf("closeDoneTaskAgents listed the machine %d times for an agent no longer there", n)
+		}
+		list, err := s.listedSessions(ctx, "mac")
+		if err != nil || len(list) != 50 {
+			t.Fatalf("listedSessions: %d rows, %v (want the node's 50)", len(list), err)
+		}
+		if slices.ContainsFunc(list, func(c proto.Session) bool { return c.Status == proto.StatusOffline }) {
+			t.Errorf("an archive row among the rows the node lists")
+		}
+		if c, ok := s.doneTaskAgentRow(ctx, nil, doneTaskAgent{machine: "mac", session: "session-00002"}); !ok ||
+			c.SessionID != "session-00002" || c.State == "" || c.MachineID != "mac" {
+			t.Errorf("a done task's agent still listed: %v %+v", ok, c)
+		}
+		if _, ok := s.doneTaskAgentRow(ctx, nil, doneTaskAgent{machine: "mac", session: "gone-00001"}); ok {
+			t.Errorf("an archive row read as a running agent")
+		}
+		if _, ok := s.doneTaskAgentRow(ctx, nil, doneTaskAgent{machine: "nowhere", session: "x"}); ok {
+			t.Errorf("a row on an unknown machine")
+		}
+	})
 }

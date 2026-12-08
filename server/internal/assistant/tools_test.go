@@ -856,6 +856,7 @@ func TestAgentStartUnknownLinksDelayedCreationIDAfterTaskClosed(t *testing.T) {
 func TestAgentStartDelayedCreationKeepsOriginalRun(t *testing.T) {
 	for _, retry := range []bool{false, true} {
 		t.Run(fmt.Sprintf("retried=%t", retry), func(t *testing.T) {
+			agentStartTimeoutOf(t, agentStartTimeout) // the start's own wait; the pause before adopting's second list 5 ms
 			ctx := t.Context()
 			database := taskRecoveryDatabase(t)
 			s, f := newQuietServiceOn(t, database)
@@ -1340,6 +1341,7 @@ func TestSendDeadlineBeforeDispatch(t *testing.T) {
 
 // The adoption filter: new, hub-started, non-assistant, same launcher and directory, fresh sign of life.
 func TestAdoptStartedSessionFilters(t *testing.T) {
+	shortAgentStartTimeout(t) // each session it does not adopt waits out the pause before a second list
 	s, f := newTaskService(t)
 	now := time.Now().UTC()
 	mk := func(id string, fn func(*proto.Session)) proto.Session {

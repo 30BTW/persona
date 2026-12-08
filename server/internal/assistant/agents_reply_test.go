@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -130,67 +131,70 @@ func TestAwaitsReplyDecisionLeftToOthers(t *testing.T) {
 }
 
 func TestReplyReminder(t *testing.T) {
-	ft := newFleetTest(t)
-	ended := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
-	asks := func(id string) proto.Session {
-		return proto.Session{SessionID: id, Title: "修登录", Cwd: "/code/app", Status: proto.StatusDone, UpdatedAt: ended,
-			LastText: "改好了，要推到 beta 吗？", Asks: "要推到 beta 吗？"}
-	}
-	done := asks("s3")
-	done.Asks, done.LastText = "", "改好了，测试都过了。很长很长……" // asks nothing
-	ft.sessions("mac", asks("s1"), asks("s2"), done)
-	ctx := context.Background()
-	seenAgo := func(id string, ago time.Duration) {
-		ft.s.markSeen(ctx, "mac", id)
-		ft.s.fleet.mu.Lock()
-		ft.s.fleet.seen[[2]string{"mac", id}] = time.Now().Add(-ago)
-		ft.s.fleet.mu.Unlock()
-	}
-	// s1 was looked at long ago: the first look after a start takes it as reminded (no burst after a restart).
-	seenAgo("s1", 40*time.Minute)
-	seenAgo("s3", 40*time.Minute)
-	ft.s.replyTick(time.Now(), replyAfter)
-	if got := ft.pushesOf(assistantwire.NotifyReply, 1, 50*time.Millisecond); len(got) != 0 {
-		t.Fatalf("first look pushed %d", len(got))
-	}
-	// s2 is looked at now: nothing before its 30 minutes, one reminder after them.
-	seenAgo("s2", time.Minute)
-	ft.s.replyTick(time.Now(), replyAfter)
-	if got := ft.pushesOf(assistantwire.NotifyReply, 1, 50*time.Millisecond); len(got) != 0 {
-		t.Fatalf("reminded before the time: %d", len(got))
-	}
-	seenAgo("s2", 31*time.Minute)
-	ft.s.replyTick(time.Now(), replyAfter)
-	got := ft.pushesOf(assistantwire.NotifyReply, 1, time.Second)
-	if len(got) != 1 || got[0].SessionID != "s2" || got[0].Body != "要推到 beta 吗？" || got[0].DeviceID != "mac" {
-		t.Fatalf("reminders = %+v, want one for s2 with its question", got)
-	}
-	if got[0].Title != "修登录 还在等你回复" {
-		t.Fatalf("title = %q", got[0].Title)
-	}
+	synctest.Test(t, func(t *testing.T) { // the windows that see no reminder pass on the bubble's clock
+		ft := newFleetTest(t)
+		endFleetQueue(t, ft.s)
+		ended := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
+		asks := func(id string) proto.Session {
+			return proto.Session{SessionID: id, Title: "修登录", Cwd: "/code/app", Status: proto.StatusDone, UpdatedAt: ended,
+				LastText: "改好了，要推到 beta 吗？", Asks: "要推到 beta 吗？"}
+		}
+		done := asks("s3")
+		done.Asks, done.LastText = "", "改好了，测试都过了。很长很长……" // asks nothing
+		ft.sessions("mac", asks("s1"), asks("s2"), done)
+		ctx := context.Background()
+		seenAgo := func(id string, ago time.Duration) {
+			ft.s.markSeen(ctx, "mac", id)
+			ft.s.fleet.mu.Lock()
+			ft.s.fleet.seen[[2]string{"mac", id}] = time.Now().Add(-ago)
+			ft.s.fleet.mu.Unlock()
+		}
+		// s1 was looked at long ago: the first look after a start takes it as reminded (no burst after a restart).
+		seenAgo("s1", 40*time.Minute)
+		seenAgo("s3", 40*time.Minute)
+		ft.s.replyTick(time.Now(), replyAfter)
+		if got := ft.pushesOf(assistantwire.NotifyReply, 1, 50*time.Millisecond); len(got) != 0 {
+			t.Fatalf("first look pushed %d", len(got))
+		}
+		// s2 is looked at now: nothing before its 30 minutes, one reminder after them.
+		seenAgo("s2", time.Minute)
+		ft.s.replyTick(time.Now(), replyAfter)
+		if got := ft.pushesOf(assistantwire.NotifyReply, 1, 50*time.Millisecond); len(got) != 0 {
+			t.Fatalf("reminded before the time: %d", len(got))
+		}
+		seenAgo("s2", 31*time.Minute)
+		ft.s.replyTick(time.Now(), replyAfter)
+		got := ft.pushesOf(assistantwire.NotifyReply, 1, time.Second)
+		if len(got) != 1 || got[0].SessionID != "s2" || got[0].Body != "要推到 beta 吗？" || got[0].DeviceID != "mac" {
+			t.Fatalf("reminders = %+v, want one for s2 with its question", got)
+		}
+		if got[0].Title != "修登录 还在等你回复" {
+			t.Fatalf("title = %q", got[0].Title)
+		}
 
-	// Once per question: also when its transcript was touched after the turn (UpdatedAt moved, the same words).
-	ft.s.replyTick(time.Now(), replyAfter)
-	touched := asks("s2")
-	touched.UpdatedAt = ended.Add(30 * time.Second)
-	ft.sessions("mac", asks("s1"), touched, done)
-	seenAgo("s2", 31*time.Minute)
-	ft.s.replyTick(time.Now(), replyAfter)
-	if got := ft.pushesOf(assistantwire.NotifyReply, 2, 100*time.Millisecond); len(got) != 1 {
-		t.Fatalf("reminded again: %d", len(got))
-	}
-	// Muted: no reminder, even of a new turn.
-	s1 := asks("s1")
-	s1.UpdatedAt = ended.Add(time.Minute)
-	ft.sessions("mac", s1, asks("s2"), done)
-	seenAgo("s1", 31*time.Minute)
-	ft.s.fleet.mutesMu.Lock()
-	ft.s.fleet.mutes = &Pins{Sessions: []string{"mac/s1"}}
-	ft.s.fleet.mutesMu.Unlock()
-	ft.s.replyTick(time.Now(), replyAfter)
-	if got := ft.pushesOf(assistantwire.NotifyReply, 2, 100*time.Millisecond); len(got) != 1 {
-		t.Fatalf("a muted agent was reminded of: %d", len(got))
-	}
+		// Once per question: also when its transcript was touched after the turn (UpdatedAt moved, the same words).
+		ft.s.replyTick(time.Now(), replyAfter)
+		touched := asks("s2")
+		touched.UpdatedAt = ended.Add(30 * time.Second)
+		ft.sessions("mac", asks("s1"), touched, done)
+		seenAgo("s2", 31*time.Minute)
+		ft.s.replyTick(time.Now(), replyAfter)
+		if got := ft.pushesOf(assistantwire.NotifyReply, 2, 100*time.Millisecond); len(got) != 1 {
+			t.Fatalf("reminded again: %d", len(got))
+		}
+		// Muted: no reminder, even of a new turn.
+		s1 := asks("s1")
+		s1.UpdatedAt = ended.Add(time.Minute)
+		ft.sessions("mac", s1, asks("s2"), done)
+		seenAgo("s1", 31*time.Minute)
+		ft.s.fleet.mutesMu.Lock()
+		ft.s.fleet.mutes = &Pins{Sessions: []string{"mac/s1"}}
+		ft.s.fleet.mutesMu.Unlock()
+		ft.s.replyTick(time.Now(), replyAfter)
+		if got := ft.pushesOf(assistantwire.NotifyReply, 2, 100*time.Millisecond); len(got) != 1 {
+			t.Fatalf("a muted agent was reminded of: %d", len(got))
+		}
+	})
 }
 
 func TestReplyReminderSwitch(t *testing.T) {

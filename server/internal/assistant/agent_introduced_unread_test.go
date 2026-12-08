@@ -77,8 +77,7 @@ func TestFinishedPushQuietAgentIntroducedUnread(t *testing.T) {
 		{"off", "", false, true, false, true}, {"quiet", "", true, true, false, false},
 		{"user", "", true, false, false, true}, {"err", "rate limited", true, true, false, true}, {"asks", "", true, true, true, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ft := newFleetTestNoStore(t)
+		runFleetBubble(t, tc.name, func(t *testing.T, ft *fleetTest) { // the push's delay and the 150 ms that see none pass on its clock
 			fastDone(ft)
 			ft.s.setHideAgentIntroducedUnreadCached(tc.hide)
 			w := proto.Session{SessionID: "s1", Title: "T", Cwd: "/app", Agent: "codex", Status: proto.StatusWorking, PaneID: "p1", UpdatedAt: time.Now()}

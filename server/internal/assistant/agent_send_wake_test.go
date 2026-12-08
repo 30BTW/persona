@@ -207,8 +207,10 @@ func TestAgentSendReplySweepUsesCachedOfflineRow(t *testing.T) {
 
 func TestAgentSendReplyWakeUsesInlineObservation(t *testing.T) {
 	for _, state := range []string{"completed", "timeout"} {
-		t.Run(state, func(t *testing.T) {
-			s, f := newQuietService(t)
+		runBubble(t, state, func(t *testing.T) { // the inline wait's second passes on the bubble's clock
+			f := newFakeHub() // newQuietService's, with no fake model: its server's listener would hold the bubble's clock
+			f.ownModels, f.sessions["box"], f.settings = true, nil, &Settings{Timezone: "Asia/Shanghai"}
+			s := newQuietServiceOnHub(t, f, nil, shortSuperviseTimings, Options{})
 			s.stopSuperviseTimers()
 			row := agentSendWakeSession("agent-a", "Auditor")
 			f.setSessions("box", row)

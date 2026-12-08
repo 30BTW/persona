@@ -118,25 +118,27 @@ func TestDelegateTimesOut(t *testing.T) {
 
 // An answer the user gives while the assistant thinks wins: the assistant's comes too late and nothing is pushed.
 func TestDelegateUserAnswersFirst(t *testing.T) {
-	release := make(chan struct{})
-	df := newDelegateFleet(t, func(DelegateParams) (DelegateResult, error) {
-		<-release
-		return DelegateResult{Answer: true, Answers: map[string]string{"用哪个分支？": "feat/x"}}, nil
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		df := newDelegateFleet(t, func(DelegateParams) (DelegateResult, error) {
+			<-release
+			return DelegateResult{Answer: true, Answers: map[string]string{"用哪个分支？": "feat/x"}}, nil
+		})
+		ix := delegateQuestion("ix_d4")
+		answered := df.ask(ix)
+		waitDelegate(t, "the assistant asked", func() bool { return df.delegateCalls() == 1 })
+		if err := df.s.resolve(ix.ID, proto.Resolution{Answers: map[string]string{"用哪个分支？": "main"}}); err != nil {
+			t.Fatal(err)
+		}
+		if res := answerOf(t, answered); res.Answers["用哪个分支？"] != "main" || res.AnsweredBy != "" {
+			t.Fatalf("resolution %+v", res)
+		}
+		close(release)
+		time.Sleep(300 * time.Millisecond) // sleep-ok: on the bubble's clock, it ends once the late answer was handled
+		if df.pushedFor(ix.ID) != nil {
+			t.Fatal("pushed a question the user answered")
+		}
 	})
-	ix := delegateQuestion("ix_d4")
-	answered := df.ask(ix)
-	waitDelegate(t, "the assistant asked", func() bool { return df.delegateCalls() == 1 })
-	if err := df.s.resolve(ix.ID, proto.Resolution{Answers: map[string]string{"用哪个分支？": "main"}}); err != nil {
-		t.Fatal(err)
-	}
-	if res := answerOf(t, answered); res.Answers["用哪个分支？"] != "main" || res.AnsweredBy != "" {
-		t.Fatalf("resolution %+v", res)
-	}
-	close(release)
-	time.Sleep(300 * time.Millisecond)
-	if df.pushedFor(ix.ID) != nil {
-		t.Fatal("pushed a question the user answered")
-	}
 }
 
 // Permissions, plans, the assistant's own ask_user and forms are not the assistant's to answer: pushed at once, the
