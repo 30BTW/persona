@@ -71,7 +71,9 @@ import { BackgroundStallHint } from "../../ui/BackgroundStallHint";
 import { Icon } from "../../ui/icons";
 import { warmMarkdown } from "../../ui/MarkdownOnDemand";
 import { CodeTerminal } from "../../ui/code-terminal";
+import { useSidebarDerivedNav } from "../../lib/labs";
 import { HOME_FEATURE } from "../../lib/shell-entry";
+const SessionRelationBar = lazy(() => import("./SessionRelationBar").then((m) => ({ default: m.SessionRelationBar })));
 const ArchivedNotice = lazy(() => import("../../ui/ArchivedNotice"));
 const TakeoverAction = lazy(() => import("./TakeoverAction"));
 const ClosedTaskNotice = lazy(() => import("./ClosedTaskNotice"));
@@ -559,6 +561,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const decisionDeferred = useFeed((s) => decisionTodo ? Boolean(s.later[decisionLaterKey(decisionTodo)]) : false);
   // The main conversation is always Persona (#1313): not its first message, the node's title for it.
   const assistantInfo = useStore((s) => s.assistant);
+  const derivedNav = useSidebarDerivedNav();
   const readOnlySession = useStore((s) => s.readOnlySession);
   // a card waiting anywhere: its chunk comes now, so the chat it is in draws it at once
   const anyCard = useStore((s) => s.interactions.length > 0);
@@ -4141,6 +4144,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         onContinueTakeover={footerTakeover && (!claudeTakeover || session?.can_fork) ? triggerContinueTakeover : undefined}
         takeoverBusy={takeoverPending}
       />}
+      {derivedNav && !embedded && !isMain && !notFound && session && (
+        <Suspense fallback={null}>
+          <SessionRelationBar session={session} assistant={assistantInfo} />
+        </Suspense>
+      )}
       {isMain && !embedded && <MainRuntimeSlot sid={sid} />}
       {isMain && !embedded && <MainRotationNotice sid={sid} manager={session?.manager ?? assistantManager} />}
       {isAssistant && !embedded && <AssistantUpdateSlot mid={mid} manager={session?.manager ?? assistantManager} />}

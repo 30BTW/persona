@@ -1,13 +1,17 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { ExternalSourcesEntry } from "../../features/external-sources/ExternalSourcesEntry";
 import { useTodoCompletion } from "../../features/todos/todo-actions";
 import { t } from "../../i18n";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
+import { useSidebarDerivedNav } from "../../lib/labs";
 import { defaultManager } from "../../lib/manager-choice";
-import { href } from "../../lib/router";
+import { href, onLinkClick } from "../../lib/router";
+import { resolveTodoOriginConversation, sessionRelationRoute } from "../../lib/session-relations";
+import { useStore } from "../../lib/store";
 import { openMergePRs, triage, checksAsOpen } from "../../lib/todo-triage";
 import { isOverdue, todoDueText, type Todo } from "../../lib/todos";
 import { Button } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { TodoRepositoryBindings } from "../../ui/TaskRepositoryBindingsEditor";
 import { prLink } from "../TodoStageBar";
@@ -16,7 +20,28 @@ import { TaskBriefPanel } from "./TaskBrief";
 import { TaskWaitInfo } from "./TaskWaitInfo";
 import { useTaskLookup } from "./Tasks";
 
-export default function TaskPanelDetails({ todo, verification = false }: { todo: Todo; verification?: boolean }) {
+export default function TaskPanelDetails({ todo, verification = false, hideOrigin = false }: { todo: Todo; verification?: boolean; hideOrigin?: boolean }) {
+  const derivedNav = useSidebarDerivedNav();
+  const allTodos = useStore((s) => s.todos);
+  const assistant = useStore((s) => s.assistant);
+  const sessionMap = useStore((s) => s.sessions);
+  const sessionSummaries = useStore((s) => s.sessionSummaries);
+  const originConversation = useMemo(
+    () =>
+      derivedNav && !hideOrigin
+        ? resolveTodoOriginConversation({
+            todo,
+            todos: allTodos,
+            conversations: assistant?.conversations ?? [],
+            sessions: [...Object.values(sessionMap).flat(), ...sessionSummaries],
+            main: assistant?.main
+              ? { sid: assistant.main, mid: assistant.main_machine_id || assistant.machine_id, manager: assistant.manager }
+              : undefined,
+          })
+        : null,
+    [derivedNav, hideOrigin, todo, allTodos, assistant, sessionMap, sessionSummaries],
+  );
+  const originRoute = sessionRelationRoute(originConversation);
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const manager = todo.manager ?? defaultManager();
   const lookup = useTaskLookup();
@@ -32,6 +57,19 @@ export default function TaskPanelDetails({ todo, verification = false }: { todo:
 
   return (
     <div className="min-w-0 space-y-3 p-4" data-testid="task-panel-details">
+      {originConversation && originRoute && (
+        <a
+          href={href(originRoute)}
+          data-testid="task-panel-origin-link"
+          onClick={(e) => onLinkClick(e, originRoute)}
+          title={t("todos.detail_origin_label", { title: originConversation.label })}
+          className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs font-medium text-accent-ink hover:underline"
+        >
+          <Icon name="chat" size={12} stroke={2} className="shrink-0" />
+          <span className="truncate">{t("todos.detail_origin_label", { title: originConversation.label })}</span>
+          <Icon name="arrowUpRight" size={11} stroke={2.2} className="shrink-0 opacity-75" />
+        </a>
+      )}
       {notes && (
         <section>
           <h3 className="text-meta font-semibold text-ink">{t("todos.notes_label")}</h3>

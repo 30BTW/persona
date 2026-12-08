@@ -12,5 +12,7 @@
   "switch_agent": "切换 Agent",
   "report": "任务汇报",
   "raw_session": "查看原始 Agent 会话",
-  "follow_up": "在对话中回复"
+  "follow_up": "在对话中回复",
+  "open_todo_detail": "查看待办详情",
+  "subtasks_empty_hint": "此父任务由子任务推进，可前往待办详情查看完整进度。"
 }

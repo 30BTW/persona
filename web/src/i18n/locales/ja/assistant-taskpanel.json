@@ -12,5 +12,7 @@
   "switch_agent": "Agent を切り替え",
   "report": "タスクの報告",
   "raw_session": "エージェントの実行履歴を見る",
-  "follow_up": "元の会話で返信"
+  "follow_up": "元の会話で返信",
+  "open_todo_detail": "タスク詳細を開く",
+  "subtasks_empty_hint": "この目標はサブタスクで進行しています。詳細ページで全体の進捗を確認できます。"
 }

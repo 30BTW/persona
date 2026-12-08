@@ -1,3 +1,9 @@
+import { useSidebarDerivedNav } from "../lib/labs";
+import {
+  resetHighlightsUnsupportedForTest as resetAgentChunkHighlightsUnsupported,
+  setAgentReposLoaderForTest as setAgentChunkReposLoader,
+  setHighlightsLoaderForTest as setAgentChunkHighlightsLoader,
+} from "./agents/agent-chunk-loaders";
 import { pendingPlanCounts } from "../lib/pending-plan-counts";
 import { loadFeed, useFeed } from "../lib/feed";
 import { chooseAgentRowStyle, chooseAgentSort, useAgentRowStyle, type AgentRowStyle, shareGrouping, useAgentSort, useAgentsDisplay, useBotmuxHidden, useHideAgentIntroducedUnread, useHubGrouping, type AgentSort, type AgentsDisplay } from "../lib/agents-display";
@@ -411,7 +417,23 @@ const PENDING_GROUPING_ITEM = {
   short: t("work-entry.pending"),
 };
 
-export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActions, active = true, hideCollapse = false }: { route: Route; onSearch: () => void; onNewAgent: () => void; onNavigate?: () => void; workspaceActions?: WorkspaceTreeActions; active?: boolean; hideCollapse?: boolean }) {
+const LazySidebarDerived = lazy(() => import("./SidebarDerived").then((m) => ({ default: m.SidebarDerived })));
+const LazyAgentsListDerived = lazy(() => import("./SidebarDerived").then((m) => ({ default: m.AgentsListDerived })));
+
+type SidebarProps = { route: Route; onSearch: () => void; onNewAgent: () => void; onNavigate?: () => void; workspaceActions?: WorkspaceTreeActions; active?: boolean; hideCollapse?: boolean };
+type AgentsListProps = { route: Route; onNewAgent: () => void; workspaceActions?: WorkspaceTreeActions };
+
+export function Sidebar(props: SidebarProps) {
+  const derivedNav = useSidebarDerivedNav();
+  if (!derivedNav) return <SidebarDefault {...props} />;
+  return (
+    <Suspense fallback={<SidebarDefault {...props} />}>
+      <LazySidebarDerived {...props} />
+    </Suspense>
+  );
+}
+
+function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActions, active = true, hideCollapse = false }: SidebarProps) {
   const bindings = useBindings();
   const searchHint = jumpHint(bindings);
   const assistant = useStore((s) => s.assistant);
@@ -885,7 +907,17 @@ function PendingAgents({ route, reg, hover, go, onNewAgent, onNavigate, onShowAg
 }
 
 /** The phone's "Agents" page (#1996): the sidebar's Agents block, the same components, filling the page. */
-export function AgentsList({ route, onNewAgent, workspaceActions }: { route: Route; onNewAgent: () => void; workspaceActions?: WorkspaceTreeActions }) {
+export function AgentsList(props: AgentsListProps) {
+  const derivedNav = useSidebarDerivedNav();
+  if (!derivedNav) return <AgentsListDefault {...props} />;
+  return (
+    <Suspense fallback={<AgentsListDefault {...props} />}>
+      <LazyAgentsListDerived {...props} />
+    </Suspense>
+  );
+}
+
+function AgentsListDefault({ route, onNewAgent, workspaceActions }: AgentsListProps) {
   const activeKey = useActiveKey(route);
   const { nav, reg, hover, hoverOver, highlight } = useGlide(activeKey);
   const go = useGo();
@@ -1025,6 +1057,7 @@ onCredentialChange(() => {
 export function resetHighlightsUnsupportedForTest() {
   highlightsUnsupported = false;
   highlightsSupportListeners.forEach((f) => f());
+  resetAgentChunkHighlightsUnsupported();
 }
 function useHighlightsEnabled(): boolean {
   const on = useStore((s) => s.assistant?.agents_highlights === true);
@@ -1041,6 +1074,7 @@ export function setHighlightsLoaderForTest(loader: (() => Promise<HighlightsMod>
   highlightsLoader = loader ?? (() => import("./agents/HighlightsList"));
   loadedHighlights = null;
   loadingHighlights = null;
+  setAgentChunkHighlightsLoader(loader);
 }
 function useHighlightsModule(enabled: boolean): { mod: HighlightsMod | null; error: { message: string; chunk: boolean } | null; retry: () => void } {
   const [mod, setMod] = useState<HighlightsMod | null>(() => loadedHighlights);
@@ -1740,6 +1774,7 @@ export function setAgentReposLoaderForTest(loader: (() => Promise<AgentReposMod>
   agentReposLoader = loader ?? (() => import("../lib/agent-repos"));
   loadedAgentRepos = null;
   loadingAgentRepos = null;
+  setAgentChunkReposLoader(loader);
 }
 function useAgentReposModule(enabled: boolean): { mod: AgentReposMod | null; error: { message: string; chunk: boolean } | null; retry: () => void } {
   const [mod, setMod] = useState<AgentReposMod | null>(() => loadedAgentRepos);

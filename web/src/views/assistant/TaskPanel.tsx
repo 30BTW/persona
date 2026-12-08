@@ -2,30 +2,35 @@
 // agent's own chat — everything the Agents page does works here — and, with several agents, a switch between them. Opened
 // while Agents open in the side panel (lib/agent-open.ts, #5424); loaded with the first one (SidePanel).
 
-import { lazy, Suspense, useId, useState, useSyncExternalStore } from "react";
-import { isRemovable, isSupersededFailedStart, mostUrgentAgent, openAsk, todoStatusLabel } from "../../lib/todos";
+import { lazy, Suspense, useId, useMemo, useState, useSyncExternalStore } from "react";
+import { isCancelled, isClosedForHistory, isRemovable, isSupersededFailedStart, mostUrgentAgent, openAsk, TODO_STATUS_INFO, todoStatus, todoStatusLabel, type Todo } from "../../lib/todos";
 import { openTask, taskChatAgents } from "../../lib/handoff";
 import { supersededSummary } from "../../lib/todo-details";
 import { supersededFailedStartTargets } from "../../lib/todo-triage";
-import { reviewReportLab, subscribeReviewReportLab } from "../../lib/labs";
+import { reviewReportLab, subscribeReviewReportLab, useSidebarDerivedNav } from "../../lib/labs";
 import { decisionLaterKey } from "../../lib/assistant-entries";
 import { statusWord } from "../../lib/todo-wait-reason";
 import { TodoAskLine } from "../TodoAsk";
-import { decisionDismissed, reportText, reviewState } from "../../lib/supervision";
+import { decisionDismissed, progressLine, reportText, reviewState } from "../../lib/supervision";
 import { VerificationReport } from "./VerificationReport";
 import { openPanel, type TaskPanelAgent } from "../../lib/panel";
 import { TaskWaitInfo } from "./TaskWaitInfo";
 import { LatestReport } from "./Supervision";
 import { taskSessionLookup, useStore } from "../../lib/store";
-import { Button, IconButton, Loading, Menu, useMenu, type MenuItem } from "../../ui/atoms";
+import { Button, cx, IconButton, Loading, Menu, useMenu, type MenuItem } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
+import { StatusMark } from "../../ui/StatusMark";
 import { ChatView } from "../chat/ChatView";
 import { PanelHeader } from "../../ui/PanelHeader";
-import { place, useTodo } from "./Tasks";
-import { NeedsYouBody, removeTaskNow, retryTaskNow, useRetrying, useTaskState } from "./TaskRows";
+import { place, TaskMark, useTaskLookup, useTaskNow, useTodo } from "./Tasks";
+import { NeedsYouBody, removeTaskNow, retryTaskNow, taskMeterLabel, useRetrying, useTaskState } from "./TaskRows";
 import { retryOnLauncherNow, useFailedStart } from "./FailedTaskRow";
 import { stateOf } from "../../lib/format";
+import { agentRowKey, agentRowLabel, agentRowMark, agentRowTone } from "../../lib/task-row-status";
+import { taskSubtaskMeter } from "../../lib/task-cards";
 import { usageLimitLabel } from "../../lib/usage-limit";
 import { href, navigate, type Route } from "../../lib/router";
+import { resolveTodoOriginConversation, sessionRelationRoute } from "../../lib/session-relations";
 import { t } from "../../i18n";
 import { startInFlight, useFeed } from "../../lib/feed";
 import { TaskWorkspaceLine } from "./TaskWorkspace";
@@ -47,7 +52,12 @@ export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string;
   const todo = todoWithDetail(listed, detail);
   const st = useTaskState(todo);
   const sessions = useStore((s) => s.sessions);
+  const derivedNav = useSidebarDerivedNav();
   const todos = useStore((s) => s.todos);
+  const subtasks = useMemo(
+    () => (derivedNav ? todos.filter((x) => x.id !== todoId && x.part_of?.trim() === todoId && !isCancelled(x)) : []),
+    [derivedNav, todos, todoId],
+  );
   const retrying = useRetrying(todoId);
   const { task: failedTask, instead } = useFailedStart(todo);
   const [showDetails, setShowDetails] = useState(false);
@@ -116,7 +126,9 @@ export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string;
       st.supervisorLabel ?? (st.wait ? statusWord(effectiveStatus, st.wait) : todoStatusLabel(todo, effectiveStatus));
   const subtitle = [head, chosen ? place({ ...todo, agents: [chosen] }, shown ?? lead) : place(todo, shown ?? lead)].filter(Boolean).join(" · ");
   const page: Route | undefined = target && { name: "session", mid: target.mid, sid: target.sid };
+  const hasSubtasks = derivedNav && (subtasks.length > 0 || (todo.child_summary?.total ?? 0) > 0);
   const taskItems: MenuItem[] = [
+    ...(derivedNav && !chosen ? [{ key: "todo-detail", label: t("assistant-taskpanel.open_todo_detail"), icon: "todo" as const, onSelect: () => navigate({ name: "todos", id: todo.id, manager: todo.manager }) }] : []),
     openInWindow(page ?? { name: "todos", id: todo.id, manager: todo.manager }),
     ...(isRemovable(st.status) ? [{ key: "remove", label: t("assistant-taskpanel.remove_ellipsis"), icon: "trash" as const, danger: true, onSelect: () => removeTaskNow(todo) }] : []),
   ];
@@ -212,9 +224,130 @@ export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string;
             </div>
           </div>
         )}
-        <Suspense fallback={<Loading />}><TaskPanelDetails todo={todo} /></Suspense>
+        {derivedNav && !supersededInfo && !failure && !starting && hasSubtasks && (
+          <ParentSubtasksBody todo={todo} subtasks={subtasks} />
+        )}
+        <Suspense fallback={<Loading />}><TaskPanelDetails todo={todo} hideOrigin={hasSubtasks} /></Suspense>
       </div>
     </>
+  );
+}
+
+function subtaskRank(child: Todo, status: string): number {
+  if (isClosedForHistory(child) || status === "done") return 3;
+  if (status === "needs_you" || status === "interrupted" || status === "failed" || status === "usage_limit") return 0;
+  if (status === "working" || status === "waiting" || status === "unread") return 1;
+  return 2;
+}
+
+function ParentSubtasksBody({ todo, subtasks }: { todo: Todo; subtasks: readonly Todo[] }) {
+  const lookup = useTaskLookup();
+  const allTodos = useStore((s) => s.todos);
+  const assistant = useStore((s) => s.assistant);
+  const sessionMap = useStore((s) => s.sessions);
+  const sessionSummaries = useStore((s) => s.sessionSummaries);
+  const originConversation = useMemo(
+    () =>
+      resolveTodoOriginConversation({
+        todo,
+        todos: allTodos,
+        conversations: assistant?.conversations ?? [],
+        sessions: [...Object.values(sessionMap).flat(), ...sessionSummaries],
+        main: assistant?.main
+          ? { sid: assistant.main, mid: assistant.main_machine_id || assistant.machine_id, manager: assistant.manager }
+          : undefined,
+      }),
+    [todo, allTodos, assistant, sessionMap, sessionSummaries],
+  );
+  const originRoute = sessionRelationRoute(originConversation);
+  const meter = taskSubtaskMeter(todo, subtasks);
+  const sorted = useMemo(() => [...subtasks].sort((a, b) => {
+    const rankDiff = subtaskRank(a, todoStatus(a, lookup)) - subtaskRank(b, todoStatus(b, lookup));
+    if (rankDiff !== 0) return rankDiff;
+    const tb = Date.parse(b.updated_at || b.created_at || "") || 0;
+    const ta = Date.parse(a.updated_at || a.created_at || "") || 0;
+    return tb - ta;
+  }), [subtasks, lookup]);
+
+  return (
+    <div className="min-h-0 space-y-3 border-b border-line px-4 py-3" data-testid="task-panel-subtasks">
+      <div className="flex items-center gap-3">
+        {meter && (
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="task-count-meter min-w-0 flex-1 overflow-hidden rounded-full bg-field">
+              <span className="block h-full origin-left rounded-full bg-accent" style={{ width: `${(meter.value / meter.total) * 100}%` }} />
+            </div>
+            <span className="shrink-0 text-xs text-ink-2 tabular-nums">{taskMeterLabel("children", meter.value, meter.total)}</span>
+          </div>
+        )}
+        <button
+          type="button"
+          data-testid="task-panel-open-detail"
+          onClick={() => navigate({ name: "todos", id: todo.id, manager: todo.manager })}
+          className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs font-medium text-accent hover:underline"
+        >
+          {t("assistant-taskpanel.open_todo_detail")}
+          <Icon name="chevronRight" size={12} />
+        </button>
+      </div>
+      {originConversation && originRoute && (
+        <a
+          href={href(originRoute)}
+          data-testid="task-panel-origin-link"
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+            e.preventDefault();
+            navigate(originRoute);
+          }}
+          title={t("todos.detail_origin_label", { title: originConversation.label })}
+          className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs font-medium text-accent-ink hover:underline"
+        >
+          <Icon name="chat" size={12} stroke={2} className="shrink-0" />
+          <span className="truncate">{t("todos.detail_origin_label", { title: originConversation.label })}</span>
+          <Icon name="arrowUpRight" size={11} stroke={2.2} className="shrink-0 opacity-75" />
+        </a>
+      )}
+      {sorted.length > 0 ? (
+        <div className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface">
+          {sorted.map((child) => <SubtaskPanelRow key={child.id} child={child} />)}
+        </div>
+      ) : (
+        <div className="flex flex-col items-start gap-3 rounded-card border border-line bg-surface p-4 text-[13px] text-ink-2">
+          <span>{t("assistant-taskpanel.subtasks_empty_hint")}</span>
+          <Button icon="todo" onClick={() => navigate({ name: "todos", id: todo.id, manager: todo.manager })}>
+            {t("assistant-taskpanel.open_todo_detail")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SubtaskPanelRow({ child }: { child: Todo }) {
+  const task = useTaskNow(child);
+  const status = task?.status ?? "not_started";
+  const finished = isClosedForHistory(child) || status === "done";
+  const rowKey = agentRowKey({ live: false, status, lead: task?.lead, todo: true, starting: false });
+  const subline = progressLine(child.supervision) || task?.lead?.plan?.current || place(child, task?.lead) || child.done_reason?.trim();
+  return (
+    <button
+      type="button"
+      data-task-panel-subtask={child.id}
+      onClick={() => openPanel({ kind: "task", todo: child.id }, { push: true })}
+      className="flex w-full min-w-0 items-center gap-2.5 px-3 py-2.5 text-left hover:bg-hover"
+    >
+      <span className="flex w-4 shrink-0 justify-center">
+        {finished ? <TaskMark status="done" size={8} /> : <StatusMark state={agentRowMark(rowKey)} size="sm" />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13px] font-medium text-ink">{child.title}</span>
+        {subline && <span className="block truncate text-xs text-ink-2">{subline}</span>}
+      </span>
+      <span className={cx("shrink-0 text-xs", finished ? "text-ink-3" : agentRowTone(rowKey, task?.wait))}>
+        {finished ? TODO_STATUS_INFO.done.label : task?.supervisorLabel ?? agentRowLabel(rowKey, task?.wait)}
+      </span>
+      <Icon name="chevronRight" size={14} className="shrink-0 text-ink-3" />
+    </button>
   );
 }
 

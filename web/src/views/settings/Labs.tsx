@@ -16,6 +16,7 @@ import { getTasksKernelState, subscribeTasksKernelState, tasksKernelLabsSource }
 import { SIDEBAR_KEEP_PLACE_ID, sidebarKeepPlaceLabsSource } from "../../lib/labs-sidebar-keep-place";
 import { CODE_PROJECTS_LABS_ID, codeProjectsLabsSource } from "../../lib/labs-code-projects";
 import { SIDEBAR_MAIN_TASKS_ID, sidebarMainTasksLabsSource } from "../../lib/labs-sidebar-main-tasks";
+import { SIDEBAR_DERIVED_NAV_ID, sidebarDerivedNavLabsSource } from "../../lib/labs-sidebar-derived-nav";
 import { VERIFY_DRAWER_LABS_ID, verifyDrawerLabsSource } from "../../lib/labs-verify-drawer";
 import { todoDetailLayoutLabsSource } from "../../lib/labs-todo-detail-layout";
 import { reviewReportLabsSource } from "../../lib/labs-review-report";
@@ -45,6 +46,7 @@ const terminal = terminalLabsSource();
 const keepPlace = sidebarKeepPlaceLabsSource();
 const codeProjects = codeProjectsLabsSource();
 const mainTasks = sidebarMainTasksLabsSource();
+const derivedNav = sidebarDerivedNavLabsSource();
 const verifyDrawer = verifyDrawerLabsSource();
 const todoDetail = todoDetailLayoutLabsSource();
 const reviewReport = reviewReportLabsSource();
@@ -144,6 +146,7 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
       <div key={SIDEBAR_KEEP_PLACE_ID} className="mb-6"><ConfigurationForm source={keepPlace} tocTitle={labTocTitle} /></div>
       <div key={CODE_PROJECTS_LABS_ID} className="mb-6"><ConfigurationForm source={codeProjects} tocTitle={labTocTitle} /></div>
       <div key={SIDEBAR_MAIN_TASKS_ID} className="mb-6"><ConfigurationForm source={mainTasks} tocTitle={labTocTitle} /></div>
+      <div key={SIDEBAR_DERIVED_NAV_ID} className="mb-6"><ConfigurationForm source={derivedNav} tocTitle={labTocTitle} /></div>
       <div key={VERIFY_DRAWER_LABS_ID} data-settings-group="verify-drawer-lab" className="mb-6"><ConfigurationForm source={verifyDrawer} tocTitle={labTocTitle} /></div>
       <div key={reviewReport.key} data-settings-group="review-report-lab" className="mb-6"><ConfigurationForm source={reviewReport} tocTitle={labTocTitle} /></div>
     </>

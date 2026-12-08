@@ -55,7 +55,11 @@ export function machineStops(tree: HerdrMachine): { sids: string[]; to: Route }[
     ...sp.loose.map((s) => ({ sids: [s.session_id], to: paneRoute(s) })),
     ...sp.children.flatMap(walk),
   ];
-  return [...tree.spaces.flatMap(walk), ...tree.other.map((s) => ({ sids: [s.session_id], to: paneRoute(s) }))];
+  return [
+    ...tree.ats.map((s) => ({ sids: [s.session_id], to: { name: "session", mid: s.machine_id, sid: s.session_id } as Route })),
+    ...tree.spaces.flatMap(walk),
+    ...tree.other.map((s) => ({ sids: [s.session_id], to: paneRoute(s) })),
+  ];
 }
 
 /** ⌘⌥← / →: the tab before / after the one on the page, on the same machine, wrapping round; undefined when there is none to go to. */

@@ -174,6 +174,8 @@ export interface Todo {
   parent_title?: string;
   /** The direction (leader conversation) this to-do is grouped under (#14704); unset for none. */
   direction_id?: string;
+  /** Optional originating conversation linked to this to-do (1:N, supporting cross-direction rooms). */
+  conversation_id?: string;
   /** Server-resolved effective direction ID under todos_v2 (#16939); unset when ungrouped or on older hubs. */
   effective_direction_id?: string;
   /** Server-resolved effective direction display name under todos_v2 (#16939); unset when ungrouped or on older hubs. */

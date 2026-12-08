@@ -131,7 +131,7 @@ export interface State {
   /** Per-manager cursors for closed rows older than the bounded default list (#15683). */
   closedCursors: Record<string, TodoClosedCursor>;
   closedLoading: boolean;
-  closedError: string | null;
+  closedErrors: Partial<Record<string, { cursor: string; message: string }>>;
   /** Optional server-computed `board` projection tree from GET /todos under todos_v2 (#15800). */
   todoBoard: TodoBoardProjection | null;
   /** Per-assistant boards from the same response as the rows and the merged board. */
@@ -167,7 +167,7 @@ function emptyTodoRead(supported = true, loaded = false) {
     sharedBlockers: [],
     closedCursors: {},
     closedLoading: false,
-    closedError: null,
+    closedErrors: {},
     todoBoard: null,
     boardsByManager: undefined,
     scopedTodoBoard: undefined,
@@ -2096,9 +2096,9 @@ function applyTodos({ answer, owner, etag, revision, notModified, boardReady }: 
     boardsByManager,
     todoRead: { settings_revision, settings_revisions_by_manager, todo_contract, count_revision, count_revisions_by_manager },
     scopedTodoBoard: board && !boardsByManager ? scopedTodoBoard : undefined,
+    // A full refresh invalidates in-flight history reads but preserves the cursors and their failures.
     closedCursors: { ...answer.closed_cursors, ...state.closedCursors },
     closedLoading: false,
-    closedError: null,
     todosSupported: true,
     todosLoaded: true,
     todosError: null,
@@ -2184,8 +2184,8 @@ export function putTodo(todo: Todo, insert = false) {
   publishTodoCache(replaceTodo(cache, before, { ...before, ...todo, primary_wait: todo.primary_wait, wait: todo.wait }));
 }
 
-export function setClosedHistoryLoading(closedLoading: boolean, closedError: string | null) {
-  set({ closedLoading, closedError });
+export function setClosedHistoryLoading(closedLoading: boolean) {
+  set({ closedLoading });
 }
 
 export function updateTodoCache(

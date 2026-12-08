@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+
 // Settings › Labs' terminal renderer as this browser keeps it (#9877, docs/web/web.md "Labs"). The Labs page shows it
 // through the generic configuration form (lib/labs-terminal.ts turns it into a Document); Single pane terminals read it
 // here, once, when they open (views/session/terminal/feed.ts).
@@ -254,4 +256,46 @@ export function subscribeTodoDetailLayout(listener: () => void): () => void {
     todoDetailLayoutListeners.delete(listener);
     window.removeEventListener("storage", storage);
   };
+}
+
+export const SIDEBAR_DERIVED_NAV_KEY = "persona.labs.sidebar_derived_nav";
+
+const sidebarDerivedNavListeners = new Set<() => void>();
+
+/** Whether the 3-tab Assistant sidebar & derived work navigation lab is enabled in this browser (#25221). */
+export function sidebarDerivedNav(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_DERIVED_NAV_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeSidebarDerivedNav(on: boolean): boolean {
+  const raw = on ? "1" : null;
+  try {
+    if (raw === null) localStorage.removeItem(SIDEBAR_DERIVED_NAV_KEY);
+    else localStorage.setItem(SIDEBAR_DERIVED_NAV_KEY, raw);
+    if (localStorage.getItem(SIDEBAR_DERIVED_NAV_KEY) !== raw) return false;
+  } catch {
+    return false;
+  }
+  sidebarDerivedNavListeners.forEach((l) => l());
+  return true;
+}
+
+export function subscribeSidebarDerivedNav(l: () => void): () => void {
+  sidebarDerivedNavListeners.add(l);
+  const storage = (e: StorageEvent) => {
+    if (e.key === null || e.key === SIDEBAR_DERIVED_NAV_KEY) l();
+  };
+  if (typeof window !== "undefined") window.addEventListener("storage", storage);
+  return () => {
+    sidebarDerivedNavListeners.delete(l);
+    if (typeof window !== "undefined") window.removeEventListener("storage", storage);
+  };
+}
+
+export function useSidebarDerivedNav(): boolean {
+  return useSyncExternalStore(subscribeSidebarDerivedNav, sidebarDerivedNav, () => false);
 }

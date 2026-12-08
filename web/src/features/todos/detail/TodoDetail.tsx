@@ -7,11 +7,13 @@ import { useFeed } from "../../../lib/feed";
 import { retryKey, retryTask } from "../../../lib/feed-actions";
 import { activityOf, ago, clock, shortPath, tabLabel } from "../../../lib/format";
 import { openFromPage } from "../../../lib/handoff";
-import { subscribeTodoDetailLayout, todoDetailLayout } from "../../../lib/labs";
+import { subscribeTodoDetailLayout, todoDetailLayout, useSidebarDerivedNav } from "../../../lib/labs";
 import { lazyPage } from "../../../lib/lazy-page";
 import { defaultManager, MANAGER_HEADER, sameManager } from "../../../lib/manager-choice";
 import { plainMarkdown } from "../../../lib/plain-markdown";
+import { href, onLinkClick } from "../../../lib/router";
 import { composing } from "../../../lib/send-history";
+import { resolveTodoOriginConversation, sessionRelationRoute } from "../../../lib/session-relations";
 import { useAgentSessions } from "../../../lib/sessions";
 import { planTaskOf, retryLauncher, retryOnLauncher } from "../../../lib/start-retry";
 import { getState, putTodo, refresh, refreshTodos, useStore } from "../../../lib/store";
@@ -447,6 +449,40 @@ export function TodoDetail({
     () => new Map(allTodos.map((td) => [td.id, td] as const)),
     [allTodos],
   );
+  const derivedNav = useSidebarDerivedNav();
+  const assistant = useStore((s) => s.assistant);
+  const sessionMap = useStore((s) => s.sessions);
+  const sessionSummaries = useStore((s) => s.sessionSummaries);
+  const originConversation = useMemo(
+    () =>
+      derivedNav
+        ? resolveTodoOriginConversation({
+            todo,
+            todos: allTodos,
+            conversations: assistant?.conversations ?? [],
+            sessions: [...Object.values(sessionMap).flat(), ...sessionSummaries],
+            main: assistant?.main
+              ? { sid: assistant.main, mid: assistant.main_machine_id || assistant.machine_id, manager: assistant.manager }
+              : undefined,
+          })
+        : null,
+    [derivedNav, todo, allTodos, assistant, sessionMap, sessionSummaries],
+  );
+  const originRoute = sessionRelationRoute(originConversation);
+  const originNode = originConversation && originRoute ? (
+    <a
+      key="origin-conversation"
+      href={href(originRoute)}
+      onClick={(e) => onLinkClick(e, originRoute)}
+      data-testid="todo-detail-origin-link"
+      title={t("todos.detail_origin_label", { title: originConversation.label })}
+      className="touch-hit inline-flex min-w-0 max-w-[260px] items-center gap-1 font-medium text-accent-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+    >
+      <Icon name="chat" size={12} stroke={2} className="shrink-0" />
+      <span className="truncate">{t("todos.detail_origin_label", { title: originConversation.label })}</span>
+      <Icon name="arrowUpRight" size={11} stroke={2.2} className="shrink-0 opacity-75" />
+    </a>
+  ) : null;
   const supersededInfo = !failedStart
     ? supersededSummary(todo, {
       superseded: Boolean(supersededTarget),
@@ -505,12 +541,16 @@ export function TodoDetail({
   const hasChildSummary = Boolean(todo.child_summary && todo.child_summary.total > 0);
   const hasOwnershipData =
     todosV2 === true &&
-    (Boolean(effectiveDirectionId) ||
+    (Boolean(originNode) ||
+      Boolean(effectiveDirectionId) ||
       Boolean(todo.part_of) ||
       childTodos.length > 0 ||
       hasChildSummary);
   const overviewItems: ReactNode[] = [];
   if (hasOwnershipData) {
+    if (originNode) {
+      overviewItems.push(originNode);
+    }
     const dirLabel = effectiveDirectionId ? (resolvedDirectionLabel || effectiveDirectionId) : undefined;
     const parentTitle = parentTodo?.title || todo.parent_title;
     const parentNode = todo.part_of ? (
@@ -917,6 +957,12 @@ export function TodoDetail({
                 </>
               )}
               {!detailLayout && <span>{t("todos.created_at", { time: clock(todo.created_at) })}</span>}
+              {!detailLayout && originNode && (
+                <>
+                  <span aria-hidden>·</span>
+                  {originNode}
+                </>
+              )}
             </div>
           </div>
           <IconButton icon="more" label={t("todos.more_options")} onClick={menu.open} active={Boolean(menu.anchor)} />

@@ -279,14 +279,14 @@ describe("待办 store 与 404 兼容 (C2)", () => {
     expect(getState().todos.map((t) => t.id)).toEqual(["older-a"]);
     expect(getState().closedCursors.a).toEqual({ next_cursor: "", has_more: false });
     expect(getState().closedCursors.b).toEqual({ next_cursor: "b1", has_more: true });
-    expect(getState().closedError).not.toBeNull();
+    expect(getState().closedErrors).toEqual({ b: { cursor: "b1", message: expect.any(String) } });
 
     failB = false;
     await loadOlderClosed();
     expect(getState().todos.map((t) => t.id)).toEqual(["older-a", "older-b"]);
     expect(getState().closedCursors.a).toEqual({ next_cursor: "", has_more: false });
     expect(getState().closedCursors.b).toEqual({ next_cursor: "", has_more: false });
-    expect(getState().closedError).toBeNull();
+    expect(getState().closedErrors).toEqual({});
   });
 
   it("continues with healthy managers when an earlier manager's history read fails", async () => {
@@ -321,12 +321,12 @@ describe("待办 store 与 404 兼容 (C2)", () => {
     expect(getState().todos.map((todo) => todo.id)).toEqual(["older-b"]);
     expect(getState().closedCursors.a).toEqual({ next_cursor: "a1", has_more: true });
     expect(getState().closedCursors.b).toEqual({ next_cursor: "", has_more: false });
-    expect(getState().closedError).not.toBeNull();
+    expect(getState().closedErrors).toEqual({ a: { cursor: "a1", message: expect.any(String) } });
 
     failA = false;
     await loadOlderClosed();
     expect(getState().todos.map((todo) => todo.id)).toEqual(["older-b", "older-a"]);
-    expect(getState().closedError).toBeNull();
+    expect(getState().closedErrors).toEqual({});
   });
 
   it("advances one closed history page at a time when each page contains rows", async () => {

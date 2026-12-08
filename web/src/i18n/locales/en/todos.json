@@ -667,5 +667,7 @@
   "bulk_delete_title_other": "Delete {count} to-dos?",
   "bulk_delete_body_one": "It can't be restored. Linked agents aren't affected.",
   "bulk_delete_body_other": "They can't be restored. Linked agents aren't affected.",
-  "bulk_concern": "Open it to report the concern"
+  "bulk_concern": "Open it to report the concern",
+  "detail_origin_label": "From chat: {title}",
+  "detail_origin_fallback": "Origin chat"
 }

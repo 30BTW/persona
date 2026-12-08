@@ -644,5 +644,7 @@
   "bulk_deleted_other": "已删除 {count} 项待办",
   "bulk_delete_title_other": "删除 {count} 项待办？",
   "bulk_delete_body_other": "删除后无法恢复，已关联的 Agent 不受影响。",
-  "bulk_concern": "关注点要打开后汇报"
+  "bulk_concern": "关注点要打开后汇报",
+  "detail_origin_label": "来源对话：{title}",
+  "detail_origin_fallback": "来源对话"
 }

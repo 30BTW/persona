@@ -78,7 +78,7 @@ beforeEach(async () => {
   apiMock.mockReset();
   apiMock.mockResolvedValue({});
   tree.current = TREE;
-  seed({ todos: TODOS, todoBoard: null, closedCursors: {}, closedLoading: false, closedError: null, todosLoaded: true, todosError: null, todosSupported: true, machines: [], sessions: {} });
+  seed({ todos: TODOS, todoBoard: null, closedCursors: {}, closedLoading: false, closedErrors: {}, todosLoaded: true, todosError: null, todosSupported: true, machines: [], sessions: {} });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);

@@ -644,5 +644,7 @@
   "bulk_deleted_other": "{count} 件のToDoを削除しました",
   "bulk_delete_title_other": "{count} 件のToDoを削除しますか？",
   "bulk_delete_body_other": "削除すると元に戻せません。関連付けられたエージェントには影響しません。",
-  "bulk_concern": "関心事は開いて報告してください"
+  "bulk_concern": "関心事は開いて報告してください",
+  "detail_origin_label": "派生元チャット：{title}",
+  "detail_origin_fallback": "派生元チャット"
 }

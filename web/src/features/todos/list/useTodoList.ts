@@ -44,7 +44,7 @@ import { scrollBehavior } from "../../../ui/stream/motion";
 import { consumeBoardDirectionGroups, consumeBoardStatusGroups, isBoardOpen } from "../board-consumer";
 import { consumeBoardDue, useDueBoundary, type TodoDueSection } from "../due-groups";
 import { categoryLabel, groupTodoCategories, type TodoCategory, type TodoCategorySettings } from "../categories/todo-categories";
-import { loadOlderClosed } from "../closed-history";
+import { closedHistoryError, loadOlderClosed } from "../closed-history";
 import { drawnFromView, openAsDrawn } from "../model/view-triage";
 import { pref, setPref, useTodoPreference } from "../preferences";
 import { consumeBoardProjectGroups, groupTodosByProject, type TodoProjectGroup } from "../project-groups";
@@ -161,7 +161,7 @@ export function useTodoList({
   );
   const closedCursors = useStore((s) => s.closedCursors);
   const closedLoading = useStore((s) => s.closedLoading);
-  const closedError = useStore((s) => s.closedError);
+  const closedError = useStore((s) => closedHistoryError(s, repositoryManager));
   const hasOlderClosed = useMemo(
     () => Object.entries(closedCursors).some(([manager, cursor]) => cursor.has_more && sameManager(manager, repositoryManager)),
     [closedCursors, repositoryManager],

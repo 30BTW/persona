@@ -41,6 +41,19 @@ export function autoOrigin(s: Pick<Session, "origin"> & { session_id?: string },
 
 export const isAutoConversation = (s: Pick<Session, "origin"> & { session_id?: string }, background?: string) => autoOrigin(s, background) !== undefined;
 
+export function isContinuation(s: Pick<Session, "continued_from" | "title">): boolean {
+  // Older hubs only identify these chats by their generated titles.
+  return Boolean(s.continued_from) || /^(接上旧主对话|旧主对话(?:\s*·|$))/.test(s.title?.trim() ?? ""); // i18n-ignore
+}
+
+export const PRIMARY_ORIGIN_FILTERS = ["mine", "task", "all"] as const;
+
+export function primaryOriginLabel(filter: (typeof PRIMARY_ORIGIN_FILTERS)[number]): string {
+  if (filter === "mine") return t("assistant-conversations.origin_mine");
+  if (filter === "task") return t("assistant-conversations.origin_task");
+  return t("assistant-conversations.origin_all");
+}
+
 export function originLabel(o: AutoOrigin): string {
   return t(`assistant-conversations.origin_${o}`);
 }
@@ -101,11 +114,11 @@ export function parseOriginFilter(v: string | undefined): OriginFilter {
   return v === "mine" || v === "external" || (AUTO_ORIGINS as readonly string[]).includes(v ?? "") ? (v as OriginFilter) : "all";
 }
 
-export function matchesOrigin(s: Pick<Session, "origin"> & { session_id?: string }, filter: OriginFilter, background?: string): boolean {
+export function matchesOrigin(s: Pick<Session, "origin"> & Partial<Pick<Session, "session_id" | "title" | "continued_from">>, filter: OriginFilter, background?: string): boolean {
   if (filter === "all") return true;
   const o = autoOrigin(s, background);
   if (filter === "external") return (EXTERNAL_ORIGINS as readonly string[]).includes(o ?? "");
-  return filter === "mine" ? o === undefined : o === filter;
+  return filter === "mine" ? o === undefined && !isContinuation({ title: s.title ?? "", continued_from: s.continued_from }) : o === filter;
 }
 
 const working = (s: Session) => s.state === "working" || s.status === "working" || !!s.starting;

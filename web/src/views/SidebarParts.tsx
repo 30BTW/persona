@@ -315,5 +315,14 @@ export type NodeMenuFn = (node: MenuNode, at: MenuAt, header?: string, toggle?: 
 
 export const BADGE_CLASS = { attention: "bg-field text-status-needs-ink", neutral: "bg-field text-ink-2", red: "bg-red-tint text-red", orange: "bg-orange-tint text-orange", green: "bg-green-tint text-green", accent: "bg-accent-tint text-accent-ink" } as const;
 
+/** Section title and Agents title typography + touch hit targets shared with lazy agent tabs. */
+export const SECTION_TITLE = "text-base font-semibold text-ink";
+export const AGENTS_TITLE = `min-w-0 flex-1 ${SECTION_TITLE}`;
+export const TITLE_ICON_TOUCH = "size-7 before:absolute before:-inset-0.5 before:content-[''] [@media(pointer:coarse)]:size-11";
+export const TITLE_ROW_TOUCH = "[@media(pointer:coarse)]:pr-0";
+
+/** A group's rows on one rounded fill a step off the sidebar, concentric with row corners. */
+export const GROUP_FILL = "mt-1 flex flex-col gap-px rounded-[11px] bg-surface p-1";
+
 /** The badge of a folded page, as a dot on its icon. */
 export const DOT_CLASS = { attention: "bg-status-needs", neutral: "bg-ink-3", red: "bg-red", orange: "bg-orange", green: "bg-green", accent: "bg-accent" } as const;

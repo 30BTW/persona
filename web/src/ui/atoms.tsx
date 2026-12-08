@@ -987,6 +987,7 @@ function MenuRow({ item: it, asking, working, refCb, onHover, onChoose }: { item
       aria-keyshortcuts={it.accel}
       aria-checked={it.radio ? Boolean(it.checked) : undefined}
       aria-current={it.current ? "page" : undefined}
+      aria-expanded={it.expanded}
       aria-describedby={detail ? detailId : undefined}
       onMouseEnter={onHover}
       onClick={onChoose}

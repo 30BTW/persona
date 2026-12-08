@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { useCloseOnBack } from "../../lib/back-close";
-import { autoOrigin } from "../../lib/conversation-origins";
+import { autoOrigin, matchesOrigin, PRIMARY_ORIGIN_FILTERS, primaryOriginLabel, type OriginFilter } from "../../lib/conversation-origins";
 import { conversationTitle, groupByDay } from "../../lib/conversations";
 import { activityOf, shortTime } from "../../lib/format";
 import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../lib/mesh";
@@ -15,6 +15,7 @@ import type { Session } from "../../lib/types";
 import { cx, useExit } from "../../ui/atoms";
 import { OriginMark } from "../../ui/ChannelMark";
 import { Icon } from "../../ui/icons";
+import { Chip } from "../inbox/InboxParts";
 import { useEscapeClose } from "../../ui/overlay";
 import { StatusMark } from "../../ui/StatusMark";
 
@@ -26,21 +27,24 @@ const ENTER = "pop-in 180ms var(--ease-out-strong) both";
 const OUT_MS = 140;
 const OUT: Keyframe[] = [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-2px) scale(0.96)" }];
 
-export function AllChatsPopover({ open, onClose, anchor, chats, activeKey, routeOf }: {
+export function AllChatsPopover({ open, onClose, anchor, chats, background, activeKey, routeOf, originFilters = false }: {
   open: boolean;
   onClose: () => void;
   /** The sidebar row it opens from: the panel sits right of the sidebar, level with it. */
   anchor: HTMLElement | null;
   chats: Session[];
+  background?: string;
   /** The sidebar's open row (`j:<session id>` for a chat), drawn lit. */
   activeKey: string;
   routeOf: (s: Session) => Route;
+  originFilters?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const machines = useStore((st) => st.machines);
   const assistantMachine = useStore((st) => st.assistant?.machine_id);
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<OriginFilter>("all");
   const [at, setAt] = useState(0);
   const [place, setPlace] = useState<{ left: number; top: number; maxHeight: number; origin: string } | null>(null);
   useCloseOnBack(open, onClose);
@@ -57,9 +61,10 @@ export function AllChatsPopover({ open, onClose, anchor, chats, activeKey, route
   // what the words match (the title or the latest message), newest first, by day as All chats lists them
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const shown = q ? chats.filter((s) => `${conversationTitle(s)}\n${s.last_text ?? ""}`.toLowerCase().includes(q)) : chats;
+    const shown = chats.filter((s) => (!originFilters || matchesOrigin(s, filter, background))
+      && (!q || `${conversationTitle(s)}\n${s.last_text ?? ""}`.toLowerCase().includes(q)));
     return groupByDay(shown, new Date());
-  }, [chats, query]);
+  }, [chats, query, originFilters, filter, background]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
 
   useLayoutEffect(() => {
@@ -95,6 +100,7 @@ export function AllChatsPopover({ open, onClose, anchor, chats, activeKey, route
     onClose();
   };
   const onKey = (e: React.KeyboardEvent) => {
+    if ((e.target as HTMLElement).closest("button")) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       setAt((i) => Math.max(0, Math.min(flat.length - 1, i + (e.key === "ArrowDown" ? 1 : -1))));
@@ -104,6 +110,7 @@ export function AllChatsPopover({ open, onClose, anchor, chats, activeKey, route
     }
   };
   let index = -1;
+  const history: Route = { name: "history", origin: originFilters && filter !== "all" ? filter : undefined };
   return createPortal(
     <div
       ref={panel}
@@ -136,6 +143,11 @@ export function AllChatsPopover({ open, onClose, anchor, chats, activeKey, route
           />
         </label>
       </div>
+      {originFilters && (
+        <div role="group" aria-label={t("assistant-conversations.origin_filter")} className="flex flex-wrap gap-1.5 px-2 pb-1">
+          {PRIMARY_ORIGIN_FILTERS.map((f) => <Chip key={f} on={f === filter} onClick={() => { setFilter(f); setAt(0); }}>{primaryOriginLabel(f)}</Chip>)}
+        </div>
+      )}
       <div role="listbox" aria-label={t("sidebar.all_chats")} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-1.5">
         {groups.map((g) => (
           <div key={g.title} role="group" aria-label={g.title}>
@@ -188,11 +200,11 @@ export function AllChatsPopover({ open, onClose, anchor, chats, activeKey, route
         {flat.length === 0 && <p className="px-2 py-6 text-center text-meta text-ink-3">{t("sidebar.no_match")}</p>}
       </div>
       <a
-        href={href({ name: "history" })}
+        href={href(history)}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey) return;
           e.preventDefault();
-          navigate({ name: "history" });
+          navigate(history);
           onClose();
         }}
         className="flex h-10 shrink-0 items-center gap-2 border-t border-line px-3.5 text-meta text-ink-2 hover:text-ink"
