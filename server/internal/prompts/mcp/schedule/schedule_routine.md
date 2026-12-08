@@ -1,6 +1,6 @@
 Create/edit routine (`id`: list_followups). `time` (+`weekdays`) or 5-field `cron` in user's zone (>=5m; aliases; 0/7=Sun, Vixie OR; no seconds/@every/TZ=; check next runs).
 
-Inherits Main launcher/model/effort (or `tier`); keeps permission mode. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (""=clear; checks progress from run 2, asks on stalls). `page_id`: dashboard page (1/page, immutable, >=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit run directly on explicit owner request this turn (`user_requested: true`, server-verified) or audited in `autonomous`; else phone card (75s, pending); pause (`enabled: false` alone)/`delete_routine`: no card.{{template "shared/mcp_language" .}}
+Inherits Main launcher/model/effort (or `tier`); keeps permission mode. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (""=clear; checks progress from run 2, asks on stalls). `page_id`: dashboard page (1/page, immutable, >=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit needs a phone card (75s, pending) unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; pause (`enabled: false` alone)/`delete_routine`: no card.{{template "shared/mcp_language" .}}
 
 ```json
 {
