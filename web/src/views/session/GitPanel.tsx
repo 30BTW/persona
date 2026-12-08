@@ -59,6 +59,9 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
   const [reloads, setReloads] = useState(0);
   const lastReload = useRef(reloads);
   const head = useRef<string | undefined>(undefined);
+  const scope = JSON.stringify([base, cwd]);
+  const prevScope = useRef(scope);
+  const loadMoreAc = useRef<AbortController | null>(null);
   // The status changed on the computer (lib/fs-live.ts): read it again without the panel showing a spinner.
   const [live, setLive] = useState(0);
   // Whether a status is on screen: the status read's failure then cannot replace it, so it is said in a toast.
@@ -66,6 +69,12 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
   useEffect(() => {
     shown.current = status !== null;
   }, [status]);
+  useEffect(() => {
+    return () => {
+      loadMoreAc.current?.abort();
+      loadMoreAc.current = null;
+    };
+  }, []);
 
   useFsLive(mid, cwd, [], true, (c) => c.git && setLive((n) => n + 1));
   // The writes (#6121), on a hub that has them: each answers the status as it is after it.
@@ -76,6 +85,9 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
     cwd,
     (s) => {
       if (head.current !== s.head?.hash) {
+        loadMoreAc.current?.abort();
+        loadMoreAc.current = null;
+        setLoadingMore(false);
         setOlder([]);
         setNoMore(false);
       }
@@ -89,16 +101,43 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
   const pr = useGitPR(base, cwd, status, writable);
 
   useEffect(() => {
-    if (!cwd) return;
+    const scopeChanged = prevScope.current !== scope;
+    if (scopeChanged) {
+      prevScope.current = scope;
+      loadMoreAc.current?.abort();
+      loadMoreAc.current = null;
+      setLoadingMore(false);
+      setStatus(null);
+      setError("");
+      setOlder([]);
+      setNoMore(false);
+      setViews([]);
+      head.current = undefined;
+      shown.current = false;
+      opened.current = undefined;
+    }
+    if (!cwd) {
+      setLoading(false);
+      return;
+    }
     const ac = new AbortController();
-    const silent = live > 0 && reloads === lastReload.current;
+    const silent = !scopeChanged && live > 0 && reloads === lastReload.current;
     lastReload.current = reloads;
-    if (!silent) setLoading(true);
+    if (!silent) {
+      loadMoreAc.current?.abort();
+      loadMoreAc.current = null;
+      setLoadingMore(false);
+      setLoading(true);
+    }
     api<GitStatus>(`${base}/status?cwd=${enc(cwd)}`, { signal: ac.signal })
       .then((s) => {
+        if (ac.signal.aborted) return;
         setStatus(s);
         // a silent read keeps the older pages the reader loaded, unless a commit moved the history under them
         if (!silent || head.current !== s.head?.hash) {
+          loadMoreAc.current?.abort();
+          loadMoreAc.current = null;
+          setLoadingMore(false);
           setOlder([]);
           setNoMore(false);
         }
@@ -106,7 +145,7 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
         setError("");
       })
       .catch((e) => {
-        if (isAbort(e)) return;
+        if (ac.signal.aborted || isAbort(e)) return;
         setError(errorText(e));
         // A reader's reload over a status already shown says it failed; a silent fs-live read stays quiet (the next
         // change reads again, and a toast per background hiccup would be noise).
@@ -114,22 +153,30 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
       })
       .finally(() => !ac.signal.aborted && setLoading(false));
     return () => ac.abort();
-  }, [base, cwd, reloads, live]);
+  }, [base, cwd, scope, reloads, live]);
 
   const loadMore = async () => {
-    if (!status) return;
+    if (!status || loadMoreAc.current) return;
+    const ac = new AbortController();
+    loadMoreAc.current = ac;
     const requestedHead = head.current;
     setLoadingMore(true);
     try {
-      const r = await api<{ commits: GitCommit[]; has_more?: boolean }>(`${base}/log?cwd=${enc(cwd)}&skip=${status.commits.length + older.length}&limit=${PAGE}`);
-      if (head.current !== requestedHead) return;
+      const r = await api<{ commits: GitCommit[]; has_more?: boolean }>(
+        `${base}/log?cwd=${enc(cwd)}&skip=${status.commits.length + older.length}&limit=${PAGE}`,
+        { signal: ac.signal },
+      );
+      if (ac.signal.aborted || head.current !== requestedHead) return;
       setOlder((o) => [...o, ...r.commits]);
       setNoMore(r.has_more === false || r.commits.length < PAGE);
     } catch (e) {
       // The status is on screen, so the error state would never show: say it, unless HEAD moved under the page.
-      if (!isAbort(e) && head.current === requestedHead) toast(errorText(e), "error");
+      if (!ac.signal.aborted && !isAbort(e) && head.current === requestedHead) toast(errorText(e), "error");
     } finally {
-      setLoadingMore(false);
+      if (loadMoreAc.current === ac) {
+        loadMoreAc.current = null;
+        setLoadingMore(false);
+      }
     }
   };
 
@@ -201,11 +248,11 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
             <Empty icon="info" title={t("session-gitpanel.status_failed")} detail={error} action={<Button icon="retry" onClick={reload}>{t("session-gitpanel.retry")}</Button>} />
           ) : status && !status.is_repo ? (
             <Empty icon="git" title={t("session-gitpanel.not_repo")} detail={shortPath(cwd)} />
-          ) : (
+          ) : loading ? (
             <div className="flex h-40 items-center justify-center">
               <Loading label={t("session-gitpanel.reading")} />
             </div>
-          )}
+          ) : null}
         </div>
       </div>
       {top?.kind === "diff" && (
@@ -217,7 +264,24 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
       {top?.kind === "prCreate" && status && <PRCreateView s={status} pr={pr} onBack={back} onClose={onClose} onDone={() => setViews((vs) => [...vs.slice(0, -1), { kind: "pr" }])} />}
       {!top && writer.dialog}
       {pr.dialog}
-      {top?.kind === "commit" && <CommitView key={top.commit.hash} base={base} cwd={cwd} commit={top.commit} at={top.at} onOpen={push} onBack={back} onClose={onClose} />}
+      {top?.kind === "commit" && (
+        <CommitView
+          key={top.commit.hash}
+          base={base}
+          cwd={cwd}
+          commit={top.commit}
+          at={top.at}
+          onOpen={(next) =>
+            setViews((vs) => [
+              ...vs.slice(0, -1),
+              { ...top, commit: next.kind === "commitFile" ? next.commit : top.commit, at: undefined },
+              next,
+            ])
+          }
+          onBack={back}
+          onClose={onClose}
+        />
+      )}
       {top?.kind === "commitFile" && (
         <>
           <BackHeader title={fileName(top.file.path)} subtitle={`${top.commit.short} · ${dirName(top.file.path) || t("session-gitpanel.repo_root")}`} onBack={back} onClose={onClose} actions={<IconButton icon="copy" label={t("session-gitpanel.copy_diff")} onClick={() => copyText(top.diff)} />} />
@@ -419,29 +483,38 @@ function DiffView({
 }) {
   const [diff, setDiff] = useState<GitDiff | null>(null);
   const [error, setError] = useState("");
+  const activeAc = useRef<AbortController | null>(null);
   const load = useCallback(
-    (signal?: AbortSignal, silent = false) => {
+    (silent = false) => {
+      activeAc.current?.abort();
+      activeAc.current = null;
       if (!silent) setDiff(null);
       setError("");
       if (compareKind(file.path)) return; // compared as versions, not as text
-      api<GitDiff>(`${base}/diff?cwd=${enc(cwd)}&path=${enc(file.path)}&staged=${staged ? 1 : 0}`, { signal })
-        .then(setDiff)
-        .catch((e) => !isAbort(e) && setError(errorText(e)));
+      const ac = new AbortController();
+      activeAc.current = ac;
+      api<GitDiff>(`${base}/diff?cwd=${enc(cwd)}&path=${enc(file.path)}&staged=${staged ? 1 : 0}`, { signal: ac.signal })
+        .then((d) => {
+          if (!ac.signal.aborted) setDiff(d);
+        })
+        .catch((e) => {
+          if (!ac.signal.aborted && !isAbort(e)) setError(errorText(e));
+        });
     },
     [base, cwd, file.path, staged],
   );
   useEffect(() => {
-    const ac = new AbortController();
-    load(ac.signal);
-    return () => ac.abort();
+    load();
+    return () => {
+      activeAc.current?.abort();
+      activeAc.current = null;
+    };
   }, [load]);
   const seen = useRef(refreshed);
   useEffect(() => {
     if (seen.current === refreshed) return;
     seen.current = refreshed;
-    const ac = new AbortController();
-    load(ac.signal, true);
-    return () => ac.abort();
+    load(true);
   }, [refreshed, load]);
   const both = isStaged(file) && hasUnstaged(file);
   return (
@@ -479,9 +552,15 @@ function CommitView({ base, cwd, commit, at, onOpen, onBack, onClose }: { base: 
   const [error, setError] = useState("");
   useEffect(() => {
     const ac = new AbortController();
+    setShow(null);
+    setError("");
     api<GitShow>(`${base}/show?cwd=${enc(cwd)}&hash=${enc(commit.hash)}`, { signal: ac.signal })
-      .then(setShow)
-      .catch((e) => !isAbort(e) && setError(errorText(e)));
+      .then((r) => {
+        if (!ac.signal.aborted) setShow(r);
+      })
+      .catch((e) => {
+        if (!ac.signal.aborted && !isAbort(e)) setError(errorText(e));
+      });
     return () => ac.abort();
   }, [base, cwd, commit.hash]);
   const chunks = show ? splitDiff(show.diff) : {};
@@ -499,29 +578,40 @@ function CommitView({ base, cwd, commit, at, onOpen, onBack, onClose }: { base: 
     onOpen({ kind: "commitFile", commit: show.commit, file: f, diff: d ?? "", truncated: show.truncated && d === undefined, at });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [show]);
-  const body = show?.commit.body ?? commit.body;
-  const when = commit.date ? new Date(commit.date) : null;
+  const info: GitCommit = show?.commit
+    ? {
+        ...commit,
+        ...show.commit,
+        short: show.commit.short || commit.short,
+        subject: show.commit.subject || commit.subject,
+        author: show.commit.author || commit.author,
+        date: show.commit.date || commit.date,
+        body: show.commit.body ?? commit.body,
+      }
+    : commit;
+  const body = info.body;
+  const when = info.date ? new Date(info.date) : null;
   return (
     <>
-      <BackHeader title={commit.short} subtitle={commit.subject} onBack={onBack} onClose={onClose} />
+      <BackHeader title={info.short} subtitle={info.subject} onBack={onBack} onClose={onClose} />
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-6 sm:px-4">
         <div className="rounded-card bg-surface px-4 py-3 shadow-card">
-          <h3 className="text-[14px] leading-snug font-semibold text-ink">{commit.subject}</h3>
+          <h3 className="text-[14px] leading-snug font-semibold text-ink">{info.subject}</h3>
           {body && <p className="mt-1.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-ink-2 select-text">{body}</p>}
           <div className="mt-2 text-[11.5px] text-ink-3">
-            {commit.author}
+            {info.author}
             {when && !Number.isNaN(when.getTime()) && ` · ${formatDate(when, { dateStyle: "medium", timeStyle: "short" })}`}
           </div>
-          <button type="button" onClick={() => copyText(commit.hash)} title={t("session-gitpanel.copy_hash")} className="mt-1.5 -ml-1 flex max-w-full items-center gap-1.5 rounded-[6px] px-1 py-0.5 font-mono text-[11px] text-accent-ink hover:bg-hover">
+          <button type="button" onClick={() => copyText(info.hash)} title={t("session-gitpanel.copy_hash")} className="mt-1.5 -ml-1 flex max-w-full items-center gap-1.5 rounded-[6px] px-1 py-0.5 font-mono text-[11px] text-accent-ink hover:bg-hover">
             <Icon name="copy" size={12} className="shrink-0" />
-            <span className="truncate">{commit.hash}</span>
+            <span className="truncate">{info.hash}</span>
           </button>
         </div>
         {show ? (
           <Section title={t("session-gitpanel.file_count", { count: show.files.length })}>
             {show.files.map((f) => {
               const d = chunks[f.path];
-              return <FileRow key={f.path} f={f} onOpen={() => onOpen({ kind: "commitFile", commit, file: f, diff: d ?? "", truncated: show.truncated && d === undefined })} />;
+              return <FileRow key={f.path} f={f} onOpen={() => onOpen({ kind: "commitFile", commit: info, file: f, diff: d ?? "", truncated: show.truncated && d === undefined })} />;
             })}
           </Section>
         ) : error ? (
