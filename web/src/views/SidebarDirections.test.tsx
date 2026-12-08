@@ -2,6 +2,8 @@
 // A 常驻 row's disclosure (#4352): each leader row (#4610's, with "Doing N · Needs you N") folds open to the tasks the
 // hub's direction tree lists under it, each task to its agents and theirs; folded by default, kept per leader. The
 // secretary's group has no row of its own (the main chat's row is it). A hub without the tree keeps the plain rows.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +23,7 @@ import { refresh, reset } from "../lib/store";
 import type { Session } from "../lib/types";
 import { Sidebar } from "./Sidebar";
 import { SidebarDirectionsSection } from "./SidebarDirections";
+import { SessionRow } from "./SidebarRows";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -399,5 +402,156 @@ describe("the main chat's task disclosure in Labs (#22401)", () => {
     expect(treeReads()).toBe(reads);
     act(() => { writeSidebarMainTasks(false); });
     expectPlainMainChat();
+  });
+});
+
+describe("pinned direction trailing-edge alignment (#25978)", () => {
+  const stylesCss = readFileSync(join(__dirname, "../styles.css"), "utf8");
+  const ruleSelector = (trailing: "plain" | "menu") => {
+    const match = stylesCss.match(
+      new RegExp(`(\\.sidebar-direction:has\\([^)]*\\[data-sidebar-trailing="${trailing}"\\][^)]*\\))\\s*\\{([^}]*)\\}`),
+    );
+    expect(match, `missing .sidebar-direction:has rule for ${trailing}`).not.toBeNull();
+    return { selector: match![1]!, body: match![2]! };
+  };
+
+  it("matches .sidebar-direction:has(...) for both unwrapped and drag-wrapped pinned directions without matching Collapse descendants", async () => {
+    const plainRule = ruleSelector("plain");
+    const menuRule = ruleSelector("menu");
+    expect(plainRule.body).toContain("--sidebar-direction-end: --spacing(3);");
+    expect(menuRule.body).toContain("--sidebar-direction-end: calc(--spacing(2.5) + var(--sidebar-inline-menu-size));");
+
+    const extLeader = { id: "ext-dir", name: "External", external: true, machine_id: "mac", session_id: "ext-sess" };
+    const extTree: DirectionTree = {
+      directions: [
+        TREE.directions[0],
+        { id: "ext-dir", name: "External", external: true, machine_id: "mac", session_id: "ext-sess", counts: counts(1, 0), running: true, tasks: [{ id: "t-ext", title: "Ext task", state: "working", agents: [] }] },
+      ],
+    };
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      const path = new URL(url, "http://x").pathname;
+      const body = path === "/api/v1/assistant"
+        ? { machine_id: "hub", main: "main", leaders, conversations: [conversation("main", "Persona"), conversation("lead-a", "Growth")] }
+        : path === "/api/v1/assistant/directions/tree" ? extTree
+        : path === "/api/v1/assistant/leaders" ? { leaders: [{ id: "lead-a", name: "Product" }, extLeader] }
+        : path === "/api/v1/machines" ? { machines: [{ id: "hub", name: "Hub", online: true }] } : {};
+      return Promise.resolve(new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
+    }));
+
+    // 1. Single pinned conversation direction: direct child [data-sidebar-trailing="menu"], no drag handle.
+    leaders = ["lead-a"];
+    await renderSidebar();
+    const singleMenu = direction("lead-a")!;
+    expect(singleMenu.querySelector(":scope > [data-direction-drag-handle]")).toBeNull();
+    expect(singleMenu.querySelector(':scope > [data-sidebar-trailing="menu"]')).not.toBeNull();
+    expect(singleMenu.matches(menuRule.selector)).toBe(true);
+    expect(singleMenu.matches(plainRule.selector)).toBe(false);
+
+    // 2. Single pinned external direction: direct child [data-sidebar-trailing="plain"], no drag handle.
+    reset();
+    resetDirectionNames();
+    resetDirectionTree();
+    leaders = ["ext-dir"];
+    await renderSidebar();
+    const singlePlain = direction("ext-dir")!;
+    expect(singlePlain.querySelector(":scope > [data-direction-drag-handle]")).toBeNull();
+    expect(singlePlain.querySelector(':scope > [data-sidebar-trailing="plain"]')).not.toBeNull();
+    expect(singlePlain.matches(plainRule.selector)).toBe(true);
+    expect(singlePlain.matches(menuRule.selector)).toBe(false);
+
+    // 3. Multiple pinned directions (reorderable): wrapped in [data-direction-drag-handle], still matches identically.
+    reset();
+    resetDirectionNames();
+    resetDirectionTree();
+    leaders = ["lead-a", "ext-dir"];
+    await renderSidebar();
+    const wrappedMenu = direction("lead-a")!;
+    const wrappedPlain = direction("ext-dir")!;
+    expect(wrappedMenu.querySelector(':scope > [data-direction-drag-handle="lead-a"] > [data-sidebar-trailing="menu"]')).not.toBeNull();
+    expect(wrappedPlain.querySelector(':scope > [data-direction-drag-handle="ext-dir"] > [data-sidebar-trailing="plain"]')).not.toBeNull();
+    expect(wrappedMenu.matches(menuRule.selector)).toBe(true);
+    expect(wrappedMenu.matches(plainRule.selector)).toBe(false);
+    expect(wrappedPlain.matches(plainRule.selector)).toBe(true);
+    expect(wrappedPlain.matches(menuRule.selector)).toBe(false);
+
+    // Expanded task rows carry sidebar-direction-end so they align with the parent row's trailing edge.
+    act(() => disclosure("lead-a").click());
+    await flush();
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const taskRow = wrappedMenu.querySelector<HTMLElement>("[data-tree-branch-row]")!;
+    expect(taskRow.className.split(/\s+/)).toContain("sidebar-direction-end");
+  });
+
+  it("aligns filed session rows on drag-wrapped directions and ignores nested trailing markers inside Collapse", async () => {
+    const plainRule = ruleSelector("plain");
+    const menuRule = ruleSelector("menu");
+    const treeWithFiled: DirectionTree = {
+      directions: [
+        {
+          ...TREE.directions[0],
+          sessions: [{ machine_id: "mac", session_id: "ext-1", title: "Filed check", source: "owner", at: "2026-12-04T08:00:00Z", state: "working" }],
+        },
+        { ...TREE.directions[1], id: "plain-header", name: "Plain header", tasks: [{ id: "t-p", title: "Nested task", state: "working", agents: [] }] },
+      ],
+    };
+    const convs = [conversation("lead-a", "Product"), conversation("plain-header", "Plain header")];
+
+    act(() => {
+      root.render(
+        <SidebarDirectionsSection
+          directions={convs.map((c) => ({ id: c.session_id, conversation: c }))}
+          nameOf={(d) => d.conversation?.title ?? d.id}
+          renderRow={(d) => (leading) => (
+            d.id === "lead-a" ? (
+              <SessionRow
+                s={d.conversation!}
+                k={`j:${d.id}`}
+                reg={() => () => {}}
+                hover={() => {}}
+                active={false}
+                to={{ name: "persona", sid: d.id }}
+                go={() => () => {}}
+                keepTrailing
+                leading={leading}
+                onMenu={() => {}}
+              />
+            ) : (
+              // Header without [data-sidebar-trailing]; nested child tasks must not trigger header trailing rules.
+              <div className="flex items-center">
+                {leading}
+                <span>{d.conversation?.title}</span>
+              </div>
+            )
+          )}
+          reg={() => () => {}}
+          hover={() => {}}
+          go={() => (e) => e.preventDefault()}
+          directionTree={treeWithFiled}
+          agentSessions={[]}
+          features={[DIRECTION_SESSIONS_FEATURE]}
+          onReorder={vi.fn()}
+        />,
+      );
+    });
+    await flush();
+
+    const dirA = direction("lead-a")!;
+    expect(dirA.querySelector(':scope > [data-direction-drag-handle="lead-a"] > [data-sidebar-trailing="menu"]')).not.toBeNull();
+    expect(dirA.matches(menuRule.selector)).toBe(true);
+
+    act(() => disclosure("lead-a").click());
+    await vi.waitFor(() => expect(dirA.querySelector("[data-direction-filed]")).not.toBeNull());
+    expect(dirA.querySelector("[data-tree-branch-row]")!.className.split(/\s+/)).toContain("sidebar-direction-end");
+    expect(dirA.querySelector("[data-direction-filed]")!.className.split(/\s+/)).toContain("sidebar-direction-end");
+
+    const plainHeaderDir = direction("plain-header")!;
+    act(() => disclosure("plain-header").click());
+    await vi.waitFor(() => expect(plainHeaderDir.querySelector("[data-tree-branch-row]")).not.toBeNull());
+    // Simulate a nested descendant inside <Collapse> carrying [data-sidebar-trailing="menu"] (must never match).
+    const nestedSlot = document.createElement("div");
+    nestedSlot.setAttribute("data-sidebar-trailing", "menu");
+    plainHeaderDir.querySelector("[data-tree-branch-row]")!.append(nestedSlot);
+    expect(plainHeaderDir.matches(menuRule.selector)).toBe(false);
+    expect(plainHeaderDir.matches(plainRule.selector)).toBe(false);
   });
 });
