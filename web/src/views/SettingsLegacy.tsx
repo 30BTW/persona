@@ -25,7 +25,7 @@ import { Group, Row, Pill, RowConfirm, SettingsHint, Switch, SettingMetaBadge } 
 import { SettingsChapter, SettingsTocLayout } from "./settings/SettingsToc";
 import { LanguageRow } from "./settings/LanguageRow";
 import { AccountLanguageRow } from "./settings/AccountLanguageRow";
-import { AgentIconStyleRows, ConversationTopicsBarRow, FontRows, NavRailSideRow, PhoneNavRow, RecentChatsRow, SidebarIconsRow, SidebarUsageRow, SurfaceStyleRow, TextSizeRow, ThemeColorPicker, ToneRow, TurnLoadingStyleRows } from "./settings/LookSettings";
+import { AgentIconStyleRows, ConversationTopicsBarRow, FontRows, NavRailSideRow, PhoneNavRow, RecentChatsRow, SidebarIconsRow, SidebarUsageRow, SurfaceStyleRow, TextSizeRow, ThemeColorPicker, ToneRow, TrayHeightRow, TurnLoadingStyleRows } from "./settings/LookSettings";
 import { UsageSettingsRow } from "./settings/UsageSettingsRow";
 import { showTurnedOnPage } from "../lib/sidebar-pages";
 import { setStarredEnabled, useStarredSetting } from "../lib/starred-summary";
@@ -1008,6 +1008,7 @@ function Appearance() {
       <SettingsChapter id="appearance-typography" title={t("ui-look.typography")} showHeading={false}>
         <Group title={t("ui-look.typography")} anchor="typography">
           <TextSizeRow />
+          <TrayHeightRow />
           <FontRows />
         </Group>
       </SettingsChapter>

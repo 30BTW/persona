@@ -23,6 +23,7 @@
   "lark_sub": "飞书",
   "extension_over": "扩展主题「{name}」当前覆盖了主题色，将扩展主题切换为「默认」后即可看到主题色效果。",
   "text_size": "字号",
+  "tray_height": "任务浮层最大高度",
   "text_size_hint": "统一放大或缩小页面中的所有文字，仍可与浏览器缩放叠加生效。",
   "recent_chats": "侧栏最近对话",
   "recent_chats_hint": "设置侧栏「最近」分组默认显示的 Persona 对话条数，点击「再显示」时每次按相同数量递增。仅保存在当前浏览器。",

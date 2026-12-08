@@ -543,7 +543,7 @@ export function AssistantTrayContents({ tray, id, label, count, openBoard, close
   };
   return (
     // The header stays visible while the list and its sticky actions scroll below it.
-    <section ref={panel} id={id} aria-label={label} data-verify-drawer-preview={verifyPreview || undefined} className={cx("assistant-action-tray flex min-h-0 flex-col overflow-hidden rounded-card bg-surface shadow-card", verifyPreview && "border border-line")}>
+    <section ref={panel} id={id} aria-label={label} data-assistant-tray={tray} data-verify-drawer-preview={verifyPreview || undefined} className={cx("assistant-action-tray flex min-h-0 flex-col overflow-hidden rounded-card bg-surface shadow-card", verifyPreview && "border border-line")}>
       {/* One header for every tray (#24551): the title and its count, at most this tray's own action, then All tasks ›
           and × in the rows' end columns: × centred on the rows' ›, All tasks › ending at their status column. */}
       <div data-tray-header className={cx("flex shrink-0 items-center gap-1 bg-surface py-1 pr-1.5 pl-3 text-sm", verifyPreview && "border-b border-line")}>

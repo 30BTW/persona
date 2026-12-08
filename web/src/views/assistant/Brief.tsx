@@ -225,7 +225,7 @@ export function AcceptRow({ row, handled = false, manager, verification, stacked
     </div>
   );
   return (
-    <div className="@container" data-brief-row="accept">
+    <div className="@container" data-brief-row="accept" data-tray-accept={stacked && !!verification && !settled || undefined}>
     {/* Narrow (the tray, a phone's chat column; `stacked` always): the words take the whole width, the secondary buttons
         one row under them and the primary its own full-width line, so the words are never a four-letter column (#5569). */}
     <div className={cx("flex items-center", stacked ? "flex-wrap gap-x-2 gap-y-3 py-0.5" : "gap-3 py-1.5 @max-md:flex-wrap @max-md:gap-y-2")}>
@@ -252,7 +252,7 @@ export function AcceptRow({ row, handled = false, manager, verification, stacked
           {t("assistant-brief.finish")}
         </Button>
       )}
-      <div data-acceptance-footer={acceptance || undefined} className={acceptance ? "mt-2 flex w-full justify-end gap-2 border-t border-line pt-3" : "contents"}>
+      <div data-acceptance-footer={acceptance || undefined} data-tray-accept-actions={stacked && !!verification && !settled || undefined} className={cx(acceptance ? "mt-2 flex w-full flex-wrap justify-end gap-2 border-t border-line py-2" : "contents", stacked && verification && !settled && "[[data-assistant-tray]_&]:flex [[data-assistant-tray]_&]:w-full [[data-assistant-tray]_&]:flex-wrap [[data-assistant-tray]_&]:justify-end [[data-assistant-tray]_&]:gap-2 [[data-assistant-tray]_&]:py-2")}>
       {actions}
       </div>
     </div>

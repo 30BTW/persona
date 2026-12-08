@@ -95,6 +95,16 @@ export function accentCSS(choice: AccentChoice, persona: Pair | null, extension 
 /** "Small" / "Standard" / "Large": every font size in the page times --text-scale (styles.css, vite.config.ts's textScale). */
 export const TEXT_SIZES = ["small", "standard", "large"] as const;
 export type TextSize = (typeof TEXT_SIZES)[number];
+export const TRAY_HEIGHTS = ["50", "60", "70", "80", "90"] as const;
+export type TrayHeight = (typeof TRAY_HEIGHTS)[number];
+export const TRAY_HEIGHT_KEY = "persona.tray-height";
+const DEFAULT_TRAY_HEIGHT: TrayHeight = "70";
+
+export function trayHeight(): TrayHeight {
+  const value = read(TRAY_HEIGHT_KEY);
+  const saved = TRAY_HEIGHTS.find((height) => height === value);
+  return saved ?? DEFAULT_TRAY_HEIGHT;
+}
 
 /** Window material style (#16607): "default" keeps the opaque surface intact; "liquid-glass" is opt-in under Appearance. */
 export const SURFACE_STYLES = ["default", "liquid-glass"] as const;
@@ -232,6 +242,7 @@ export function applyLook(doc: Document = document) {
   const size = textSize();
   if (size === "standard") delete root.dataset.textSize;
   else root.dataset.textSize = size;
+  root.style.setProperty("--assistant-dock-ratio", String(Number(trayHeight()) / 100));
   const style = surfaceStyle();
   if (style === "default") {
     delete root.dataset.surfaceStyle;
@@ -261,7 +272,7 @@ export function applyLook(doc: Document = document) {
 // (views/theme.ts), and its Settings show the choice it shows.
 if (typeof window !== "undefined")
   addEventListener("storage", (e) => {
-    if (e.key !== null && e.key !== ACCENT_KEY && e.key !== PERSONA_ACCENT_KEY && e.key !== TEXT_SIZE_KEY && e.key !== SURFACE_STYLE_KEY && e.key !== GLASS_TRANSLUCENCY_KEY && e.key !== UI_PRESET_KEY) return;
+    if (e.key !== null && e.key !== ACCENT_KEY && e.key !== PERSONA_ACCENT_KEY && e.key !== TEXT_SIZE_KEY && e.key !== SURFACE_STYLE_KEY && e.key !== GLASS_TRANSLUCENCY_KEY && e.key !== UI_PRESET_KEY && e.key !== TRAY_HEIGHT_KEY) return;
     applyLook();
     notify();
   });
@@ -309,6 +320,13 @@ export function setUiPreset(id: UiPreset) {
 
 export const useAccentChoice = () => useSyncExternalStore(subscribe, accentChoice);
 export const useTextSize = () => useSyncExternalStore(subscribe, textSize);
+export const useTrayHeight = () => useSyncExternalStore(subscribe, trayHeight);
+
+export function setTrayHeight(height: TrayHeight) {
+  write(TRAY_HEIGHT_KEY, height === DEFAULT_TRAY_HEIGHT ? null : height);
+  applyLook();
+  notify();
+}
 export const useSurfaceStyle = () => useSyncExternalStore(subscribe, surfaceStyle);
 export const useGlassTranslucency = () => useSyncExternalStore(subscribe, glassTranslucency);
 export const useUiPreset = () => useSyncExternalStore(subscribe, uiPreset);

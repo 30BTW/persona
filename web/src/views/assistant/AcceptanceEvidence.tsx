@@ -65,7 +65,7 @@ export function AcceptanceEvidence({ todo, entry, preview }: { todo: Todo; entry
           <span>{t(`criterion-review.acceptance_${state}`)}</span>
           {!shortLinks && <>
             {!known && <span className="text-submeta text-ink-3">{t("criterion-review.acceptance_observation_old")}</span>}
-            <time dateTime={observedAt}>{t("criterion-review.acceptance_observed", { time: formatDate(observedAt, { dateStyle: "short", timeStyle: "short" }) })}</time>
+            <time className="basis-full text-submeta text-ink-3" dateTime={observedAt}>{t("criterion-review.acceptance_observed", { time: formatDate(observedAt, { dateStyle: "short", timeStyle: "short" }) })}</time>
           </>}
         </div>;
       })}

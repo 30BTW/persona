@@ -227,11 +227,11 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
   const mark = ask.why_owner === "irreversible" ? t("assistant-decisionrow.irreversible") : ask.why_owner === "visible_to_others" ? t("assistant-decisionrow.visible_to_others") : "";
 
   return (
-    <div data-needs-row={rowKey} data-decision-row={ask.why_owner || ""} className={cx("flex min-w-0 flex-col gap-1.5 px-3 py-2.5", dock ? "rounded-card bg-surface shadow-card" : "rounded-control bg-field")}>
+    <div data-needs-row={rowKey} data-decision-row={ask.why_owner || ""} className={cx("flex min-w-0 flex-col gap-1.5 px-3 py-2.5 [[data-assistant-tray=needs]_&]:bg-transparent [[data-assistant-tray=needs]_&]:shadow-none", dock ? "rounded-card bg-surface shadow-card" : "rounded-control bg-field")}>
       {/* the shell every waiting card has (card audit P1): what it waits on you for and the task, on one line (the task
           is what the question is about, so it is cut when long), then the question */}
       {!hideTitle && <CardHead word={t("assistant-tasks.review_needs_user")} name={todo.title} onName={open} nameTitle={t("assistant-brief.open_row", { title: todo.title })} />}
-      <p ref={questionClamp.ref} data-decision-question className={`text-card-title leading-snug font-semibold select-text whitespace-pre-wrap [overflow-wrap:anywhere]${expanded ? "" : " line-clamp-2"}`}>
+      <p ref={questionClamp.ref} data-decision-question className={`text-card-title leading-snug font-semibold select-text whitespace-pre-wrap [overflow-wrap:anywhere] [[data-assistant-tray=needs]_&]:text-[13.5px] [[data-assistant-tray=needs]_&]:font-medium${expanded ? "" : " line-clamp-2"}`}>
         {question}
       </p>
       {expanded && detail && (
@@ -354,7 +354,7 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
               {options.slice(0, fit).map((o, i) => {
                 const isArmed = armed === i;
                 return (
-                  <li key={i} className="flex min-w-0">
+                  <li key={i} className="flex min-w-0 [[data-assistant-tray=needs]_&]:border-t [[data-assistant-tray=needs]_&]:border-line">
                     <button
                       type="button"
                       disabled={disabled}
@@ -362,13 +362,13 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
                       onClick={() => choose(o, i)}
                       className={cx(
                         "flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-control px-3 py-1.5 text-left transition-colors disabled:opacity-45",
-                        isArmed ? "bg-ink text-surface" : cx(dock ? "bg-field" : "bg-surface", "enabled:hover:bg-hover", i === 0 && "ring-2 ring-inset ring-status-needs"),
+                        isArmed ? "bg-ink text-surface" : cx(dock ? "bg-field" : "bg-surface", "enabled:hover:bg-hover [[data-assistant-tray=needs]_&]:bg-transparent [[data-assistant-tray=needs]_&]:enabled:hover:bg-hover", i === 0 && "ring-2 ring-inset ring-status-needs [[data-assistant-tray=needs]_&]:ring-0"),
                       )}
                     >
                       {/* the effect sits beside the label when the whole sentence fits there, else it moves to the next line whole;
                           never cut: seeing what an option does before pressing it is the point of the row (#23243) */}
-                      <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5">
-                        <span className="shrink-0 text-meta font-semibold whitespace-nowrap">
+                      <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 [[data-assistant-tray=needs]_&]:flex-col [[data-assistant-tray=needs]_&]:items-start">
+                        <span className="shrink-0 text-meta font-semibold whitespace-nowrap [[data-assistant-tray=needs]_&]:max-w-full [[data-assistant-tray=needs]_&]:whitespace-normal [[data-assistant-tray=needs]_&]:text-[12.5px] [[data-assistant-tray=needs]_&]:font-medium [[data-assistant-tray=needs]_&]:[overflow-wrap:anywhere]">
                           <span data-decision-option={i} data-decision-armed={isArmed ? "" : undefined}>
                             {isArmed ? t("assistant-decisionrow.confirm", { option: o.label }) : o.label}
                           </span>
@@ -394,7 +394,7 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
               data-decision-write
               onClick={() => setWriting(true)}
               disabled={busy || blocked}
-              className="touch-hit flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-control px-3 py-1.5 text-left text-meta font-medium text-ink-2 transition-colors enabled:hover:bg-hover enabled:hover:text-ink disabled:opacity-45"
+              className="touch-hit flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-control px-3 py-1.5 text-left text-meta font-medium text-ink-2 transition-colors enabled:hover:bg-hover enabled:hover:text-ink disabled:opacity-45 [[data-assistant-tray=needs]_&]:text-[12.5px]"
             >
               <Icon name="pencil" size={14} className="shrink-0" />
               {t("assistant-decisionrow.write_another")}

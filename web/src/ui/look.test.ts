@@ -7,6 +7,7 @@ import {
   ACCENT_PRESETS, accentChoice, accentCSS, accentTokens, applyLook, DEFAULT_GLASS_TRANSLUCENCY, glassTranslucency, personaAccent,
   PRESET_COLORS, savedPersonaAccent, setAccentChoice, setExtensionThemeActive, setGlassTranslucency, setPersonaAccent,
   setSurfaceStyle, setTextSize, setUiPreset, surfaceStyle, textSize, UI_PRESET_KEY, uiPreset,
+  setTrayHeight, trayHeight, TRAY_HEIGHT_KEY,
 } from "./look";
 
 const BACKGROUNDS = ["page", "canvas", "surface", "inset", "hover", "hover-2", "field"];
@@ -14,6 +15,23 @@ const BACKGROUNDS = ["page", "canvas", "surface", "inset", "hover", "hover-2", "
 beforeEach(() => {
   localStorage.clear();
   applyLook();
+});
+
+it("defaults the task tray to 70% and restores a saved height", () => {
+  const ratio = () => document.documentElement.style.getPropertyValue("--assistant-dock-ratio");
+  expect(trayHeight()).toBe("70");
+  expect(ratio()).toBe("0.7");
+  setTrayHeight("50");
+  expect(localStorage.getItem(TRAY_HEIGHT_KEY)).toBe("50");
+  expect(ratio()).toBe("0.5");
+  document.documentElement.style.removeProperty("--assistant-dock-ratio");
+  applyLook();
+  expect(ratio()).toBe("0.5");
+  localStorage.setItem(TRAY_HEIGHT_KEY, "55");
+  expect(trayHeight()).toBe("70");
+  setTrayHeight("70");
+  expect(localStorage.getItem(TRAY_HEIGHT_KEY)).toBeNull();
+  expect(ratio()).toBe("0.7");
 });
 
 describe("主题色", () => {

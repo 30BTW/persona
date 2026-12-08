@@ -23,6 +23,7 @@ import {
   SidebarUsageRow,
   SurfaceStyleRow,
   TextSizeRow,
+  TrayHeightRow,
   ThemeColorPicker,
   ToneRow,
   TurnLoadingStyleRows,
@@ -64,6 +65,7 @@ export function AppearancePage() {
         <ExtensionThemePicker />
         <SurfaceStyleRow />
         <WebShellPicker />
+        <TrayHeightRow />
       </Group>
 
       <Group title={t("ui-look.typography")} anchor="typography">

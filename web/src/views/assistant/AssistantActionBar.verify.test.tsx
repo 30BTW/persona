@@ -143,10 +143,11 @@ describe("To verify (user_check) visual layering and one-click Pass", () => {
       await import("./TaskDecision");
     });
     await expect.poll(() => tray.querySelectorAll('[data-brief-row="accept"]')).toHaveLength(1);
+    expect(tray.querySelector('[data-tray-accept-actions] button')).not.toBeNull();
 
     // Expand uc-no-ask -> VerifyPassRow one-click Pass button
     await act(async () => { rows[1].click(); });
-    const passBtn = [...tray.querySelectorAll<HTMLButtonElement>('[data-verify-pass-row="uc-no-ask"] button')].find((b) => b.textContent === t("assistant-tasks.verify_pass"));
+    const passBtn = [...tray.querySelectorAll<HTMLButtonElement>('[data-verify-pass-row="uc-no-ask"] [data-verify-pass-actions] button')].find((b) => b.textContent === t("assistant-tasks.verify_pass"));
     expect(passBtn).toBeTruthy();
     await act(async () => passBtn!.click());
     expect(calls.some((c) => c.method === "PATCH" && c.url.includes("/todos/uc-no-ask"))).toBe(true);
