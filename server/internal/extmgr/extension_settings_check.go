@@ -43,8 +43,8 @@ var (
 // settingsCheckMessageMost is the most of an extension's refusal that goes back to the user (runes).
 const settingsCheckMessageMost = 300
 
-// settingsCheckFailed is the extension's refusal of a change, its words already scrubbed (the route answers
-// check_failed).
+// settingsCheckFailed carries the summary shown to the person saving settings in a check_failed response.
+// The text is the extension's scrubbed refusal or an already localized hub message.
 type settingsCheckFailed struct{ msg string }
 
 func (e settingsCheckFailed) Error() string { return e.msg }

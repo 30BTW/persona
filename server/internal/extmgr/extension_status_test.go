@@ -39,6 +39,20 @@ func extensionLanguageRequest(t *testing.T, server *httptest.Server, token strin
 	return res.StatusCode, out
 }
 
+func TestExtensionErrorCopySettingsCheckFailed(t *testing.T) {
+	const fallback = "extension-status.failed"
+	refusal := settingsCheckFailed{msg: "Enter a valid key."}
+	summary, detail := extensionErrorCopy(i18n.En, refusal, fallback)
+	if summary != refusal.Error() || detail != "" {
+		t.Fatalf("settings refusal: summary %q, detail %q", summary, detail)
+	}
+	wrapped := fmt.Errorf("checking settings: %w", refusal)
+	summary, detail = extensionErrorCopy(i18n.En, wrapped, fallback)
+	if summary != i18n.T(i18n.En, fallback) || detail != wrapped.Error() {
+		t.Fatalf("wrapped settings refusal: summary %q, detail %q", summary, detail)
+	}
+}
+
 func TestExtensionStatusHTTP(t *testing.T) {
 	h := newTestManager(t)
 	store := newExtensionStore()

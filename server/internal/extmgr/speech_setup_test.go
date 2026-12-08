@@ -82,11 +82,15 @@ func TestSpeechSetupMeetingsOffer(t *testing.T) {
 		s.RefuseASR, s.RefuseBody = 401, `{"code":45000010,"message":"invalid api key"}`
 		s.TTSStatus, s.TTSBody = 401, `{"code":45000010,"message":"invalid api key"}`
 	})
-	code, out := call(t, mux, "POST", post, tok, `{"key": "wrong-key-0123456789"}`)
+	req := httptest.NewRequest(http.MethodPost, post, strings.NewReader(`{"key": "wrong-key-0123456789"}`))
+	req.Header.Set("Accept-Language", string(i18n.En))
+	code, out := callReq(t, mux, req, tok)
 	msg, _ := out["error"].(string)
-	if code != http.StatusBadRequest || out["code"] != "check_failed" || strings.Contains(msg, "wrong-key") || keyed() ||
-		choice.Extension != "" || !h.extensions.reg.Get(volc.ExtensionID).Record.Enabled {
-		t.Fatalf("refused key: %d %v, choice %+v", code, out, choice)
+	want := i18n.T(h.userLang(), "volc-check.why_forbidden")
+	_, hasDetail := out["detail"]
+	if code != http.StatusBadRequest || out["code"] != "check_failed" || msg != want || hasDetail ||
+		strings.Contains(msg, "wrong-key") || keyed() || choice.Extension != "" || !h.extensions.reg.Get(volc.ExtensionID).Record.Enabled {
+		t.Fatalf("refused key: HTTP %d %v, choice %+v, want error %q", code, out, choice, want)
 	}
 	// A good key: saved, and meetings transcribe with it on the hub.
 	svc.Set(func(s *volctest.Script) { s.RefuseASR, s.TTSStatus = 0, 0 })

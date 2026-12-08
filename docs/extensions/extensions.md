@@ -3056,7 +3056,8 @@ manifest can ask for four things. A hub from before them refuses the manifest, s
       targets. The broker derives candidate targets from the owner-approved `config:` entries, applies the same DNS,
       protected-target, redirect, body, deadline and concurrency rules, and accepts no target list or extension identity
       from the guest. An older hub sends no `proxy`, and the helper behaves like ordinary `fetch`.
-  - A refusal saves nothing and is not audited. The route answers 400 `check_failed` with the extension's words.
+  - A refusal saves nothing and is not audited. The route answers 400 with code `check_failed` and puts the
+    extension's words in `error` regardless of `Accept-Language`.
   - Before the words go back, every secret handed to the check is replaced by `***`: whole, and any prefix or suffix of
     6 characters or more. The words are cut to 300 characters.
   - No answer in 10 seconds is a failure. A disabled or stopped extension can't be checked, so nothing is saved.
