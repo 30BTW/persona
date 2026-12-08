@@ -47,22 +47,6 @@ func TestKeepStartPickAndFillRequestedModel(t *testing.T) {
 	c, _ := newPickTestComponent(t)
 	ctx := context.Background()
 
-	t.Run("StartPurposeKeepsPick scopes start picks to ordinary and lark.agent conversations", func(t *testing.T) {
-		for _, tc := range []struct {
-			purpose string
-			want    bool
-		}{
-			{"", true},
-			{PurposeLarkAgent, true},
-			{PurposeAgent, false},
-			{PurposeSupervise, false},
-		} {
-			if got := StartPurposeKeepsPick(tc.purpose); got != tc.want {
-				t.Errorf("StartPurposeKeepsPick(%q) = %v, want %v", tc.purpose, got, tc.want)
-			}
-		}
-	})
-
 	t.Run("explicit purpose start persists launcher, model, and effort", func(t *testing.T) {
 		req := "synth-beta"
 		sess := proto.Session{

@@ -842,13 +842,6 @@ func (c *Component) ReconcileStartPick(ctx context.Context, sess *proto.Session,
 	FillRequestedModel(sess)
 }
 
-// StartPurposeKeepsPick reports whether a conversation started under purpose persists an explicit start model or
-// execution-route pick. Ordinary conversations (purpose == "") and Lark /agent conversations keep explicit start
-// picks; other purpose-bound conversations (such as inbox.agent) continue following their purpose configuration.
-func StartPurposeKeepsPick(purpose string) bool {
-	return purpose == "" || purpose == PurposeLarkAgent
-}
-
 // ResolveSendPick loads conversation sid's persisted pick for a follow-up message: enforcing external-pick scope,
 // returning usePick=true when the message picks neither launcher nor model so the caller runs sendOnPick, inheriting
 // the persisted launcher on non-global-following conversations when only model is sent, and carrying the persisted

@@ -680,7 +680,7 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 	started = true
 	if externalSpacePick != nil {
 		sess.ModelPick = externalSpacePick.ProtoPick()
-	} else if (p.Runtime != "" || p.Channel != "") && models.StartPurposeKeepsPick(p.Purpose) && p.GuestTools == nil && !p.TaskExecution {
+	} else if (p.Runtime != "" || p.Channel != "") && p.GuestTools == nil && !p.TaskExecution {
 		s.models().KeepStartRoutePick(ctx, &sess, p.Runtime, p.Channel, p.Model, p.Effort)
 	}
 	if startup := ctx.Value(supervisionStartup{}); startup != nil && sess.SessionID != "" {
@@ -1378,8 +1378,8 @@ func (s *Service) launchAppConversation(ctx context.Context, app appConversation
 			s.logf("project review: record first assistant input: %v", err)
 		}
 	}
-	if models.StartPurposeKeepsPick(p.Purpose) && !app.Guest && !p.TaskExecution && sess.ModelPick == nil && strings.TrimSpace(p.Runtime) == "" && strings.TrimSpace(p.Channel) == "" {
-		s.models().KeepStartPick(ctx, &sess, p.Launcher, p.Model, p.Effort, "", "", p.Purpose == models.PurposeLarkAgent)
+	if !app.Guest && !p.TaskExecution && sess.ModelPick == nil && strings.TrimSpace(p.Runtime) == "" && strings.TrimSpace(p.Channel) == "" {
+		s.models().KeepStartPick(ctx, &sess, p.Launcher, p.Model, p.Effort, "", "", p.Purpose != "")
 	}
 	if app.ReportTasks && !p.Main {
 		s.markReporter(ctx, sess.MachineID, sess.SessionID)
@@ -1400,8 +1400,8 @@ func (s *Service) reconcileAppConversationStart(ctx context.Context, lang i18n.L
 			if !app.Start.Untitled {
 				s.titleNew(sess.MachineID, sess.SessionID, time.Now())
 			}
-			if models.StartPurposeKeepsPick(app.Start.Purpose) && !app.Guest && !app.Start.TaskExecution {
-				s.models().ReconcileStartPick(cctx, &sess, app.Start.Launcher, app.Start.Model, app.Start.Effort, app.Start.Runtime, app.Start.Channel, app.Start.Purpose == models.PurposeLarkAgent)
+			if !app.Guest && !app.Start.TaskExecution {
+				s.models().ReconcileStartPick(cctx, &sess, app.Start.Launcher, app.Start.Model, app.Start.Effort, app.Start.Runtime, app.Start.Channel, app.Start.Purpose != "")
 			}
 			if app.Start.Main {
 				s.main.mu.Lock()
