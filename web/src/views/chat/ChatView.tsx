@@ -1096,6 +1096,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const [picker, setPicker] = useState<MessagePick>();
   const endPick = useCallback(() => setPicker(undefined), []);
   const [reviewShare, setReviewShare] = useState<{ open: boolean; draft?: ReviewDraftInput }>({ open: false });
+  // one function for the chat's life, so the memoized Header does not draw again on every push
+  const manageReviews = useCallback(() => setReviewShare({ open: true }), []);
   // a Persona conversation's side chat: its replies can go back to the conversation it was asked from (ReplyBar)
   const canSideQuestion = useStore((s) => canAskOnTheSide(session, s.features, s.assistant));
   const asideOf = session?.folded_as === "side" || (assistant && session && isAside(session)) ? session?.origin_ref || session?.folded_under : undefined;
@@ -4125,7 +4127,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         onInterrupt={interrupt}
         last={faceLast}
         onSearch={openSearch}
-        onManageReviews={() => setReviewShare({ open: true })}
+        onManageReviews={manageReviews}
         onImportantTurns={timelineHighlightsOn && !embedded ? openImportant : undefined}
         onActivity={isMain ? openActivity : undefined}
         topCenter={topCenter}

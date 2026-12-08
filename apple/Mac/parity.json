@@ -85,6 +85,10 @@
       "status": "web",
       "note": "Request detail."
     },
+    "review-center": {
+      "status": "web",
+      "note": "Review Center: shared snapshots and their reviewers' comments; no Mac screen."
+    },
     "routines": {
       "status": "hybrid",
       "screen": "routines",

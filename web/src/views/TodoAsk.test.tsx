@@ -559,10 +559,9 @@ describe("todos_v2 DecisionRow integration and HeldForBriefing dismissal (#18345
     expect(panel.className).toContain("ring-status-needs/40");
     const row = panel.querySelector<HTMLElement>("[data-decision-row=irreversible]")!;
     expect(row.querySelector('[data-decision-question]')?.textContent).toBe(richAsk.question);
-    // the background is under Details (#23243)
-    expect(row.querySelector('[data-decision-background]')).toBeNull();
-    act(() => row.querySelector<HTMLButtonElement>('[data-testid="decision-expand"]')!.click());
+    // the panel is not the dock over an Agent's composer, so the background reads directly, with no Details (#22425)
     expect(row.querySelector('[data-decision-background]')?.textContent).toBe(richAsk.background);
+    expect(row.querySelector('[data-testid="decision-expand"]')).toBeNull();
     expect(row.querySelector('[data-decision-cost]')?.textContent).toContain(richAsk.cost_of_waiting!);
     expect(row.querySelector('[data-decision-default="never"]')).not.toBeNull();
     const leads = [...row.querySelectorAll('[data-decision-leads]')].map((el) => el.textContent);
