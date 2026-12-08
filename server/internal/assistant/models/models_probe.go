@@ -415,17 +415,12 @@ func (t probeTarget) do(ctx context.Context, method, endpoint string, body []byt
 	// A redirect is answered as is, never followed: Go keeps x-api-key and the custom headers on a redirect to another
 	// host, and the key must only go to the gateway asked.
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if t.proxy != "" {
-		// A gateway behind its own proxy: a one-off transport that keeps no connection behind.
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.DisableKeepAlives = true
-		if u, err := url.Parse(t.proxy); err == nil {
-			transport.Proxy = http.ProxyURL(u)
-		}
-		client.Transport = transport
-	}
 	if t.through != nil {
 		client.Transport = t.through
+	} else if transport, err := launcherProxyTransport(t.proxy, t.noProxy); err != nil {
+		return nil, err
+	} else if transport != nil {
+		client.Transport = transport
 	}
 	return client.Do(req)
 }

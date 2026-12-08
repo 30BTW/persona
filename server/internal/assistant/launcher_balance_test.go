@@ -329,6 +329,56 @@ func TestBalanceClientFollowsTheLaunchersRoute(t *testing.T) {
 	}
 }
 
+// A launcher with no_proxy and no explicit proxy follows the process proxy environment while exempting both its own
+// no_proxy hosts and inherited NO_PROXY hosts.
+func TestBalanceClientHonorsNoProxyWithoutExplicitProxy(t *testing.T) {
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("HTTPS_PROXY", "http://env-proxy.example.com:8080")
+	t.Setenv("NO_PROXY", "env-exempt.example.com")
+
+	s, _ := launcherTestService(t)
+	client, err := s.models().BalanceClient(models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
+		NoProxy: "api.deepseek.com",
+	}})
+	if err != nil {
+		t.Fatalf("BalanceClient(no_proxy) err: %v", err)
+	}
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("BalanceClient(no_proxy) transport: %T", client.Transport)
+	}
+	for _, raw := range []string{"https://api.deepseek.com/user/balance", "https://env-exempt.example.com/user/balance"} {
+		req, err := http.NewRequest(http.MethodGet, raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u, err := tr.Proxy(req); err != nil || u != nil {
+			t.Fatalf("%s must bypass env proxy: u=%v err=%v", raw, u, err)
+		}
+	}
+	other, err := http.NewRequest(http.MethodGet, "https://other.example.com/user/balance", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u, err := tr.Proxy(other); err != nil || u == nil || u.String() != "http://env-proxy.example.com:8080" {
+		t.Fatalf("non-bypassed host must keep env proxy: u=%v err=%v", u, err)
+	}
+
+	// Wildcard no_proxy="*" exempts every host from the environment proxy.
+	wild, err := s.models().BalanceClient(models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
+		NoProxy: "*",
+	}})
+	if err != nil {
+		t.Fatalf("BalanceClient(no_proxy=*) err: %v", err)
+	}
+	wildTr := wild.Transport.(*http.Transport)
+	if u, err := wildTr.Proxy(other); err != nil || u != nil {
+		t.Fatalf("no_proxy=* must bypass env proxy: u=%v err=%v", u, err)
+	}
+}
+
 // An invalid or hostless configured proxy must fail cleanly and never fall back to a direct HTTP request (#11825).
 func TestLauncherBalancesRejectsInvalidOrHostlessProxyWithoutDirectRequest(t *testing.T) {
 	for _, tc := range []struct {

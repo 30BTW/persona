@@ -15,9 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/net/http/httpproxy"
-
 	"github.com/nwverse/persona/server/internal/assistant/launcherkey"
+	"github.com/nwverse/persona/server/internal/netproxy"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -239,10 +238,24 @@ func (c *Component) BalanceClient(l StoredLauncher) (*http.Client, error) {
 		client.Transport = ViaNode{S: c, Machine: via}
 		return client, nil
 	}
-	proxy := strings.TrimSpace(l.Proxy)
-	noProxy := strings.TrimSpace(l.NoProxy)
+	transport, err := launcherProxyTransport(l.Proxy, l.NoProxy)
+	if err != nil {
+		return nil, err
+	}
+	if transport != nil {
+		client.Transport = transport
+	}
+	return client, nil
+}
+
+// launcherProxyTransport returns a one-off transport configured with a launcher's proxy and/or no_proxy bypass list, or
+// nil when neither is set. An invalid or hostless configured proxy returns an error instead of falling back to a direct
+// client.
+func launcherProxyTransport(proxy, noProxy string) (*http.Transport, error) {
+	proxy = strings.TrimSpace(proxy)
+	noProxy = strings.TrimSpace(noProxy)
 	if proxy == "" && noProxy == "" {
-		return client, nil
+		return nil, nil
 	}
 	var proxyURL *url.URL
 	if proxy != "" {
@@ -257,25 +270,20 @@ func (c *Component) BalanceClient(l StoredLauncher) (*http.Client, error) {
 		if proxyURL != nil {
 			return nil, errors.New("cannot configure launcher proxy on non-default transport")
 		}
-		return client, nil
+		return nil, nil
 	}
 	t := transport.Clone()
 	t.DisableKeepAlives = true
-	if proxyURL != nil {
-		t.Proxy = balanceProxy(proxyURL, l.NoProxy)
+	if proxyURL != nil && noProxy == "" {
+		t.Proxy = http.ProxyURL(proxyURL)
+		return t, nil
 	}
-	client.Transport = t
-	return client, nil
-}
-
-// balanceProxy is the launcher's proxy for a request, except for an address its bypass list (no_proxy) exempts.
-func balanceProxy(proxy *url.URL, noProxy string) func(*http.Request) (*url.URL, error) {
-	if strings.TrimSpace(noProxy) == "" {
-		return http.ProxyURL(proxy)
+	proxyFor, err := netproxy.ChannelProxyFunc(proxy, noProxy)
+	if err != nil {
+		return nil, errors.New("invalid launcher proxy")
 	}
-	cfg := httpproxy.Config{HTTPProxy: proxy.String(), HTTPSProxy: proxy.String(), NoProxy: noProxy}
-	use := cfg.ProxyFunc()
-	return func(r *http.Request) (*url.URL, error) { return use(r.URL) }
+	t.Proxy = proxyFor
+	return t, nil
 }
 
 // readDeepSeekBalance asks the provider once; balance nil with a problem code says why (see proto.UsageAccount.Problem).

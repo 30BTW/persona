@@ -181,3 +181,88 @@ func TestChannelProxyFuncRejectsMalformed(t *testing.T) {
 		t.Fatalf("port-less http proxy should be accepted: proxyFunc=%t err=%v", pf != nil, err)
 	}
 }
+
+// When a channel or launcher sets NoProxy without its own proxy, ChannelProxyFunc follows the process proxy
+// environment while merging NoProxy with inherited NO_PROXY (preserving "*" wildcards).
+func TestChannelProxyFuncMergesNoProxyWithEnvironment(t *testing.T) {
+	proxy, proxied, direct, through := proxyAndOrigin(t)
+	clearProxyEnv(t)
+	t.Setenv("HTTP_PROXY", proxy.URL)
+	t.Setenv("HTTPS_PROXY", proxy.URL)
+
+	pf, err := ChannelProxyFunc("", "channel-bypass.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := proxySelection(t, pf, "http://channel-bypass.example/origin"); got != "" {
+		t.Fatalf("channel NoProxy http host selected %q, want direct", got)
+	}
+	if got := proxySelection(t, pf, "https://channel-bypass.example/v1/models"); got != "" {
+		t.Fatalf("channel NoProxy https host selected %q, want direct", got)
+	}
+	if got := proxySelection(t, pf, "http://other.example/origin"); got != proxy.URL {
+		t.Fatalf("non-bypassed host selected %q, want %q", got, proxy.URL)
+	}
+
+	tr, err := ChannelTransport("", "channel-bypass.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := through(&http.Client{Transport: tr, Timeout: 5 * time.Second})
+	if got := get(c, "http://channel-bypass.example/origin"); got != "direct" {
+		t.Fatalf("channel NoProxy routing: body=%q, want direct", got)
+	}
+	if got := get(c, "http://other.example/origin"); got != "via proxy http://other.example/origin" {
+		t.Fatalf("non-bypassed routing: body=%q", got)
+	}
+	if proxied.Load() != 1 || direct.Load() != 1 {
+		t.Fatalf("proxied=%d direct=%d, want 1 and 1", proxied.Load(), direct.Load())
+	}
+
+	// Merge channel NoProxy with inherited NO_PROXY so both bypass lists remain effective.
+	t.Setenv("NO_PROXY", "env-bypass.example")
+	pf, err = ChannelProxyFunc("", "channel-bypass.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"http://env-bypass.example/origin", "https://channel-bypass.example/v1/models"} {
+		if got := proxySelection(t, pf, raw); got != "" {
+			t.Fatalf("merged NoProxy for %s selected %q, want direct", raw, got)
+		}
+	}
+	if got := proxySelection(t, pf, "https://other.example/v1/models"); got != proxy.URL {
+		t.Fatalf("merged NoProxy non-bypassed host selected %q, want %q", got, proxy.URL)
+	}
+
+	// Wildcard "*" in either channel NoProxy or inherited NO_PROXY must remain a wildcard bypass.
+	pf, err = ChannelProxyFunc("", " * ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := proxySelection(t, pf, "https://other.example/v1/models"); got != "" {
+		t.Fatalf("channel NoProxy=* selected %q, want direct", got)
+	}
+
+	t.Setenv("NO_PROXY", "*")
+	pf, err = ChannelProxyFunc("", "channel-bypass.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := proxySelection(t, pf, "https://other.example/v1/models"); got != "" {
+		t.Fatalf("inherited NO_PROXY=* with channel NoProxy selected %q, want direct", got)
+	}
+
+	// SOCKS5/SOCKS5H explicit proxy keeps working alongside a channel NoProxy list.
+	for _, scheme := range []string{"socks5://proxy.example:1080", "socks5h://proxy.example:1080"} {
+		pf, err = ChannelProxyFunc(scheme, "bypass.example")
+		if err != nil {
+			t.Fatalf("ChannelProxyFunc(%q): %v", scheme, err)
+		}
+		if got := proxySelection(t, pf, "https://api.example.com/v1/models"); got != scheme {
+			t.Fatalf("ChannelProxyFunc(%q) non-bypassed = %q, want %q", scheme, got, scheme)
+		}
+		if got := proxySelection(t, pf, "https://bypass.example/v1/models"); got != "" {
+			t.Fatalf("ChannelProxyFunc(%q) bypassed = %q, want direct", scheme, got)
+		}
+	}
+}

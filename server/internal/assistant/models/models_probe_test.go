@@ -1,6 +1,14 @@
 package models
 
 import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -94,4 +102,159 @@ func TestRegionBlockedBodies(t *testing.T) {
 			t.Errorf("regionBlocked(%s, %v) = %v", c.body, c.anthropic, got)
 		}
 	}
+}
+
+type probeRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f probeRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestProbeTargetDoHonorsNoProxyAndViaOrder(t *testing.T) {
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
+		t.Setenv(k, "")
+	}
+
+	var proxyHits, directHits atomic.Int32
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "via-proxy")
+	}))
+	defer proxySrv.Close()
+
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		directHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "direct")
+	}))
+	defer originSrv.Close()
+
+	proxyURL, err := url.Parse(proxySrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyAddr := proxySrv.Listener.Addr().String()
+	originAddr := originSrv.Listener.Addr().String()
+
+	swapDefaultTransport := func(t *testing.T, tr http.RoundTripper) {
+		t.Helper()
+		old := http.DefaultTransport
+		http.DefaultTransport = tr
+		t.Cleanup(func() { http.DefaultTransport = old })
+	}
+
+	makeBaseTransport := func(defaultProxy func(*http.Request) (*url.URL, error)) *http.Transport {
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.Proxy = defaultProxy
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if addr != proxyAddr {
+				addr = originAddr
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		}
+		return tr
+	}
+
+	t.Run("explicit proxy honors no_proxy", func(t *testing.T) {
+		proxyHits.Store(0)
+		directHits.Store(0)
+		swapDefaultTransport(t, makeBaseTransport(nil))
+
+		target := probeTarget{base: "http://gateway.example", proxy: proxySrv.URL, noProxy: "gateway.example"}
+		res, err := target.do(context.Background(), http.MethodGet, "http://gateway.example/v1/models", nil)
+		if err != nil {
+			t.Fatalf("bypassed probe failed: %v", err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if string(body) != "direct" || directHits.Load() != 1 || proxyHits.Load() != 0 {
+			t.Fatalf("bypassed host routed via proxy: body=%q direct=%d proxy=%d", body, directHits.Load(), proxyHits.Load())
+		}
+
+		res, err = target.do(context.Background(), http.MethodGet, "http://other.example/v1/models", nil)
+		if err != nil {
+			t.Fatalf("proxied probe failed: %v", err)
+		}
+		body, _ = io.ReadAll(res.Body)
+		res.Body.Close()
+		if string(body) != "via-proxy" || directHits.Load() != 1 || proxyHits.Load() != 1 {
+			t.Fatalf("non-bypassed host missed proxy: body=%q direct=%d proxy=%d", body, directHits.Load(), proxyHits.Load())
+		}
+	})
+
+	t.Run("no_proxy without explicit proxy bypasses environment proxy", func(t *testing.T) {
+		proxyHits.Store(0)
+		directHits.Store(0)
+		t.Setenv("HTTP_PROXY", proxySrv.URL)
+		t.Setenv("NO_PROXY", "env-bypass.example")
+		// Seed DefaultTransport with the same proxy so this test does not depend on net/http's sync.Once proxy cache.
+		swapDefaultTransport(t, makeBaseTransport(http.ProxyURL(proxyURL)))
+
+		target := probeTarget{base: "http://gateway.example", noProxy: "gateway.example"}
+		for _, endpoint := range []string{"http://gateway.example/v1/models", "http://env-bypass.example/v1/models"} {
+			res, err := target.do(context.Background(), http.MethodGet, endpoint, nil)
+			if err != nil {
+				t.Fatalf("bypassed probe %s failed: %v", endpoint, err)
+			}
+			body, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if string(body) != "direct" {
+				t.Fatalf("%s routed via proxy: body=%q", endpoint, body)
+			}
+		}
+		res, err := target.do(context.Background(), http.MethodGet, "http://other.example/v1/models", nil)
+		if err != nil {
+			t.Fatalf("non-bypassed probe failed: %v", err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if string(body) != "via-proxy" || directHits.Load() != 2 || proxyHits.Load() != 1 {
+			t.Fatalf("routing mismatch: body=%q direct=%d proxy=%d", body, directHits.Load(), proxyHits.Load())
+		}
+	})
+
+	t.Run("invalid proxy fails instead of falling back to direct request", func(t *testing.T) {
+		proxyHits.Store(0)
+		directHits.Store(0)
+		swapDefaultTransport(t, makeBaseTransport(nil))
+
+		target := probeTarget{base: "http://gateway.example", proxy: "://bad-proxy"}
+		res, err := target.do(context.Background(), http.MethodGet, "http://gateway.example/v1/models", nil)
+		if err == nil {
+			res.Body.Close()
+			t.Fatal("expected invalid proxy error, got nil")
+		}
+		if directHits.Load() != 0 || proxyHits.Load() != 0 {
+			t.Fatalf("invalid proxy must not send a request: direct=%d proxy=%d", directHits.Load(), proxyHits.Load())
+		}
+	})
+
+	t.Run("through takes precedence over proxy without touching DefaultTransport", func(t *testing.T) {
+		swapDefaultTransport(t, probeRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			t.Fatal("DefaultTransport should not be used when through is set")
+			return nil, nil
+		}))
+
+		called := false
+		target := probeTarget{
+			base:  "http://gateway.example",
+			proxy: proxySrv.URL,
+			through: probeRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				called = true
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("via-node")),
+					Request:    r,
+				}, nil
+			}),
+		}
+		res, err := target.do(context.Background(), http.MethodGet, "http://gateway.example/v1/models", nil)
+		if err != nil {
+			t.Fatalf("through probe failed: %v", err)
+		}
+		res.Body.Close()
+		if !called {
+			t.Fatal("through RoundTripper was not called")
+		}
+	})
 }
