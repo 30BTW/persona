@@ -647,7 +647,7 @@ export function ReviewsPage({
           <div className="flex flex-col gap-2 border-b border-line p-3">
             <input
               type="search"
-              className="w-full rounded-[8px] border border-line-strong bg-field px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-accent-ink"
+              className="w-full rounded-control border border-line-strong bg-field px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-accent-ink"
               placeholder={lbl("center_search_placeholder")}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -673,7 +673,7 @@ export function ReviewsPage({
           <div className="min-h-0 flex-1 overflow-y-auto p-2.5 space-y-3">
             {listBusy && reviews.length === 0 && <Loading label={lbl("nav_title")} />}
             {listError && (
-              <div role="alert" className="rounded-[10px] border border-line bg-inset p-3 text-[12px] text-red">
+              <div role="alert" className="rounded-control border border-line bg-inset p-3 text-[12px] text-red">
                 {listError}
               </div>
             )}
@@ -700,7 +700,7 @@ export function ReviewsPage({
                       type="button"
                       data-review-list-item={rev.id}
                       onClick={() => navigate({ name: "review-center", id: rev.id })}
-                      className={`w-full rounded-[10px] border px-3 py-2.5 text-left transition-colors ${
+                      className={`w-full rounded-control border px-3 py-2.5 text-left transition-colors ${
                         isActive
                           ? "border-accent-ink bg-accent-tint/30"
                           : "border-line bg-page hover:bg-hover"
@@ -754,7 +754,7 @@ export function ReviewsPage({
 
           {selectedId && detailError && !activeReview && (
             <div className="p-6">
-              <div role="alert" className="rounded-[10px] border border-line bg-inset p-4 text-[13px] text-red">
+              <div role="alert" className="rounded-control border border-line bg-inset p-4 text-[13px] text-red">
                 {detailError}
               </div>
             </div>
@@ -849,7 +849,7 @@ export function ReviewsPage({
                 </div>
 
                 {digestResult && (
-                  <div role="status" className="rounded-[8px] border border-line bg-inset px-3 py-2 text-[12px] text-ink-2">
+                  <div role="status" className="rounded-control border border-line bg-inset px-3 py-2 text-[12px] text-ink-2">
                     {lbl(digestResult.notified ? "digest_sent" : "digest_prepared", {
                       digested: digestResult.digested_count,
                       total: digestResult.total_comments,
@@ -888,7 +888,7 @@ export function ReviewsPage({
                       </div>
                     )}
                   </div>
-                  <div ref={docPreviewRef} className="rounded-[12px] border border-line bg-surface px-5 py-4">
+                  <div ref={docPreviewRef} className="rounded-card border border-line bg-surface px-5 py-4">
                     <Markdown text={previewMarkdown} readOnly />
                   </div>
                 </section>
@@ -976,7 +976,7 @@ export function ReviewsPage({
                               ? effectiveCommentSectionLabel(target, detail.sectionTitles)
                               : ev.comment_id;
                             return (
-                              <div key={ev.id} className="rounded-[10px] border border-line bg-page p-2.5 text-[12px]">
+                              <div key={ev.id} className="rounded-control border border-line bg-page p-2.5 text-[12px]">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <strong className="text-ink">{ev.actor_name}</strong>
                                   <span className="text-ink-2">{lbl(`event_kind_${ev.event_kind}`)}</span>

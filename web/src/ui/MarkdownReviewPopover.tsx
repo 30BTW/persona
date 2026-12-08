@@ -197,7 +197,7 @@ export function MarkdownReviewPopover({
             if (next instanceof Node && (popRef.current?.contains(next) || anchorRef.current?.contains(next))) return;
             onLeaveSoon();
           }}
-          className="fixed z-40 flex flex-col gap-2 rounded-[12px] border border-line-strong bg-surface p-2.5 text-left text-ink shadow-overlay"
+          className="fixed z-40 flex flex-col gap-2 rounded-card border border-line-strong bg-surface p-2.5 text-left text-ink shadow-overlay"
           style={{
             width: "min(360px, calc(100vw - 16px))",
             left: place?.left ?? 8,

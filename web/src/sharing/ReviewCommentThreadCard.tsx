@@ -129,7 +129,7 @@ export function ReviewCommentThreadCard({
   return (
     <article
       data-review-thread-id={comment.id}
-      className={`flex flex-col gap-2.5 rounded-[12px] border px-3.5 py-3 text-[13px] transition-colors ${
+      className={`flex flex-col gap-2.5 rounded-card border px-3.5 py-3 text-[13px] transition-colors ${
         highlighted ? "border-accent-ink bg-accent-tint/30" : "border-line bg-surface"
       }`}
     >
@@ -178,7 +178,7 @@ export function ReviewCommentThreadCard({
       </div>
 
       {(comment.resolution_note || comment.resolved_in_snapshot_id) && (
-        <div className="rounded-[8px] border border-line bg-inset px-2.5 py-2 text-[12px] text-ink-2">
+        <div className="rounded-control border border-line bg-inset px-2.5 py-2 text-[12px] text-ink-2">
           <div className="font-medium text-ink">{lbl("fix_note_label")}</div>
           {comment.resolution_note && <p className="mt-0.5 whitespace-pre-wrap">{comment.resolution_note}</p>}
           {comment.resolved_in_snapshot_id && (
@@ -193,7 +193,7 @@ export function ReviewCommentThreadCard({
       {replies.length > 0 && (
         <div className="flex flex-col gap-2 border-l-2 border-line pl-3">
           {replies.map((rep) => (
-            <div key={rep.id} className="flex flex-col gap-1 rounded-[8px] bg-inset px-2.5 py-2 text-[12.5px]">
+            <div key={rep.id} className="flex flex-col gap-1 rounded-control bg-inset px-2.5 py-2 text-[12.5px]">
               <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
                 <strong className="text-ink">{rep.author_name}</strong>
                 {rep.author_role === "owner" && <Pill size="sm" tone="accent">{lbl("owner_badge")}</Pill>}
@@ -233,7 +233,7 @@ export function ReviewCommentThreadCard({
       </div>
 
       {replyOpen && (
-        <form onSubmit={(e) => void handleReplySubmit(e)} className="flex flex-col gap-2 rounded-[10px] border border-line bg-inset p-2.5">
+        <form onSubmit={(e) => void handleReplySubmit(e)} className="flex flex-col gap-2 rounded-control border border-line bg-inset p-2.5">
           <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
             <label className="flex items-center gap-1.5 cursor-pointer">
               <input
@@ -255,7 +255,7 @@ export function ReviewCommentThreadCard({
             </label>
           </div>
           <textarea
-            className="min-h-[64px] w-full rounded-[8px] border border-line-strong bg-field px-2.5 py-2 text-[12.5px] text-ink outline-none focus:border-accent-ink"
+            className="min-h-[64px] w-full rounded-control border border-line-strong bg-field px-2.5 py-2 text-[12.5px] text-ink outline-none focus:border-accent-ink"
             placeholder={lbl("reply_placeholder")}
             value={replyBody}
             maxLength={4000}
@@ -274,7 +274,7 @@ export function ReviewCommentThreadCard({
       )}
 
       {fixOpen && (
-        <form onSubmit={(e) => void handleSaveResolution(e)} className="flex flex-col gap-2 rounded-[10px] border border-line bg-inset p-2.5">
+        <form onSubmit={(e) => void handleSaveResolution(e)} className="flex flex-col gap-2 rounded-control border border-line bg-inset p-2.5">
           <div className="flex flex-wrap gap-1.5">
             {(["open", "in_progress", "resolved", "wontfix"] as const).map((st) => (
               <button
@@ -292,7 +292,7 @@ export function ReviewCommentThreadCard({
             ))}
           </div>
           <textarea
-            className="min-h-[56px] w-full rounded-[8px] border border-line-strong bg-field px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-accent-ink"
+            className="min-h-[56px] w-full rounded-control border border-line-strong bg-field px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-accent-ink"
             placeholder={lbl("fix_note_placeholder")}
             value={draftNote}
             maxLength={4000}
@@ -303,7 +303,7 @@ export function ReviewCommentThreadCard({
             <label className="flex flex-col gap-1 text-[11.5px] text-ink-2">
               <span>{lbl("fix_snapshot_label")}</span>
               <select
-                className="rounded-[8px] border border-line-strong bg-field px-2 py-1.5 text-[12px] text-ink"
+                className="rounded-control border border-line-strong bg-field px-2 py-1.5 text-[12px] text-ink"
                 value={draftSnapshotID}
                 disabled={fixBusy}
                 onChange={(e) => setDraftSnapshotID(e.target.value)}
@@ -329,7 +329,7 @@ export function ReviewCommentThreadCard({
       )}
 
       {eventsOpen && events.length > 0 && (
-        <div className="flex flex-col gap-1.5 rounded-[8px] border border-line bg-inset px-2.5 py-2 text-[11.5px] text-ink-2">
+        <div className="flex flex-col gap-1.5 rounded-control border border-line bg-inset px-2.5 py-2 text-[11.5px] text-ink-2">
           {events.map((ev) => (
             <div key={ev.id} className="flex flex-wrap items-baseline gap-1.5">
               <strong className="text-ink">{ev.actor_name}</strong>

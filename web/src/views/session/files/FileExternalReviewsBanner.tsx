@@ -76,7 +76,7 @@ export function FileExternalReviewsBanner({
   return (
     <section
       data-file-external-reviews
-      className="mx-3 mt-3 mb-1 flex flex-col gap-3 rounded-[12px] border border-line-strong bg-inset px-4 py-3 text-[13px] text-ink"
+      className="mx-3 mt-3 mb-1 flex flex-col gap-3 rounded-card border border-line-strong bg-inset px-4 py-3 text-[13px] text-ink"
     >
       <div className="flex flex-wrap items-center gap-2">
         <Icon name="chat" size={15} className="shrink-0 text-accent-ink" />
@@ -126,7 +126,7 @@ export function FileExternalReviewsBanner({
                     <div
                       key={c.id}
                       data-file-external-comment
-                      className="flex flex-col gap-1.5 rounded-[10px] border border-line bg-surface px-3 py-2.5"
+                      className="flex flex-col gap-1.5 rounded-control border border-line bg-surface px-3 py-2.5"
                     >
                       <div className="flex flex-wrap items-center gap-2 text-[12px]">
                         <strong className="text-ink">{c.author_name}</strong>
