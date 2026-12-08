@@ -2268,3 +2268,96 @@ func TestAgyWarmCompactionBeforeInputGuardsAndBoundaries(t *testing.T) {
 		return n.agyIdleInFlight == 0 && st != nil && st.attempted && st.warmAttempt
 	})
 }
+
+func TestAgyIdleRecordSuccessStaleOwnerRollback(t *testing.T) {
+	base := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+
+	n, host1, _ := runtimeCompactFixture(t)
+	clock := setAgyIdleClock(n, base)
+	cwd := filepath.Join(n.home, "proj")
+	s1 := runtimeCompactTestID
+	n.state.put(s1, sessionState{Launcher: "agy", Cwd: cwd})
+	pushAgyRow(t, n, host1, proto.Session{
+		SessionID: s1, Cwd: cwd, Status: proto.StatusDone, Rev: 1, ContextTokens: 240_000, UpdatedAt: base,
+	})
+	pushAgyRow(t, n, host1, proto.Session{
+		SessionID: s1, Cwd: cwd, Status: proto.StatusDone, Rev: 2, ContextTokens: 240_000, UpdatedAt: base,
+	})
+	h1 := n.runtimes.ownerOf(s1)
+	if h1 == nil {
+		t.Fatal("expected host1 to own s1")
+	}
+
+	hello2 := assistantRuntimeHello()
+	hello2["runtime"], hello2["name"], hello2["launcher"], hello2["agent"] = "agy-alt", "Antigravity Alt", "agy-alt", "agy"
+	host2 := dialRuntime(t, n, hello2)
+	pushAgyRow(t, n, host2, proto.Session{
+		SessionID: s1, Cwd: cwd, Status: proto.StatusDone, Rev: 3, ContextTokens: 240_000, UpdatedAt: base,
+	})
+	pushAgyRow(t, n, host2, proto.Session{
+		SessionID: s1, Cwd: cwd, Status: proto.StatusDone, Rev: 4, ContextTokens: 240_000, UpdatedAt: base,
+	})
+	h2 := n.runtimes.ownerOf(s1)
+	if h2 == nil || h2 == h1 || h2.id() != "agy-alt" {
+		t.Fatalf("expected host2 (agy-alt) to take over s1, got %v", h2)
+	}
+
+	// (a) When h1's attempt finishes after ownership moved to h2, recordAgyIdleSuccess must roll back
+	//     h1's attemptToken/attempted latch without persisting compactedRowAt so h2 is not wedged forever.
+	n.agyIdleMu.Lock()
+	n.agyIdleSessions[s1] = &agyIdleState{host: h1, gen: 1}
+	n.agyIdleMu.Unlock()
+	attempt := n.markAgyIdleAttempt(h1, s1, clock.get(), true)
+	limits := n.agyIdleLimits(n.agyIdleCompactionPolicy(), s1, false)
+	n.updateAgyIdleState(h2, proto.Session{
+		SessionID: s1, Cwd: cwd, Status: proto.StatusDone, Rev: 5, ContextTokens: 240_000, UpdatedAt: base,
+	}, true, limits, clock.get())
+
+	n.recordAgyIdleSuccess(h1, s1, attempt, base)
+	n.agyIdleMu.Lock()
+	stRestored := *n.agyIdleSessions[s1]
+	n.agyIdleMu.Unlock()
+	if stRestored.host != h2 || stRestored.attempted || !stRestored.lastAttempt.IsZero() ||
+		stRestored.attemptToken != 0 || stRestored.warmAttempt || !stRestored.compactedRowAt.IsZero() {
+		t.Fatalf("stale-owner success after host takeover left attempt latched: %+v", stRestored)
+	}
+	if _, persisted := n.persistedAgyIdleCompacted(s1); persisted {
+		t.Fatal("stale-owner success persisted compactedRowAt")
+	}
+	// Subsequent activity + idle on h2 must be eligible for auto-compaction again.
+	afterWork := base.Add(10 * time.Minute)
+	n.updateAgyIdleState(h2, proto.Session{
+		SessionID: s1, Cwd: cwd, Status: proto.StatusWorking, Rev: 6, ContextTokens: 245_000, UpdatedAt: afterWork,
+	}, false, limits, afterWork)
+	idleAt := afterWork.Add(4 * time.Hour)
+	if _, ready := agyIdleReadyNow(n, h2, proto.Session{
+		SessionID: s1, Cwd: cwd, Status: proto.StatusDone, Rev: 7, ContextTokens: 245_000, UpdatedAt: afterWork,
+	}, idleAt); !ready {
+		t.Fatal("h2 remained wedged and not ready for idle compaction after stale-owner success")
+	}
+
+	// (b) If h2 already started a newer attempt, h1's late success must be a strict no-op.
+	oldAttempt := n.markAgyIdleAttempt(h1, s1, clock.get(), true)
+	tNew := clock.get().Add(time.Minute)
+	newAttempt := n.markAgyIdleAttempt(h2, s1, tNew, false)
+	n.recordAgyIdleSuccess(h1, s1, oldAttempt, base)
+	n.agyIdleMu.Lock()
+	stNewAttempt := *n.agyIdleSessions[s1]
+	n.agyIdleMu.Unlock()
+	if stNewAttempt.host != h2 || !stNewAttempt.attempted || !stNewAttempt.lastAttempt.Equal(tNew) ||
+		stNewAttempt.attemptToken != newAttempt.token || stNewAttempt.warmAttempt {
+		t.Fatalf("stale-owner late success clobbered newer owner attempt: %+v", stNewAttempt)
+	}
+
+	// (c) Active owner h2 recording success still clears attemptToken and records/persists compactedRowAt.
+	n.recordAgyIdleSuccess(h2, s1, newAttempt, afterWork)
+	n.agyIdleMu.Lock()
+	stDone := *n.agyIdleSessions[s1]
+	n.agyIdleMu.Unlock()
+	if stDone.attemptToken != 0 || !stDone.attempted || !stDone.compactedRowAt.Equal(afterWork) {
+		t.Fatalf("active owner success state = %+v, want attemptToken=0 attempted=true compactedRowAt=%v", stDone, afterWork)
+	}
+	if got, persisted := n.persistedAgyIdleCompacted(s1); !persisted || !got.Equal(afterWork) {
+		t.Fatalf("persisted compactedRowAt = (%v, %v), want (%v, true)", got, persisted, afterWork)
+	}
+}

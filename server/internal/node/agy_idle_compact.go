@@ -819,11 +819,9 @@ func (n *Node) markAgyIdleAttempt(h *runtimeConn, id string, now time.Time, warm
 }
 
 func (n *Node) recordAgyIdleSuccess(h *runtimeConn, id string, attempt agyIdleAttempt, rowUpdatedAt time.Time) {
-	if runtimeConnClosed(h) || (n.runtimes != nil && n.runtimes.ownerOf(id) != h) {
-		return
-	}
+	staleOwner := runtimeConnClosed(h) || (n.runtimes != nil && n.runtimes.ownerOf(id) != h)
 	watermark := rowUpdatedAt
-	if h != nil {
+	if !staleOwner && h != nil {
 		if cur, ok := h.row(id); ok && cur.UpdatedAt.After(watermark) {
 			watermark = cur.UpdatedAt
 		}
@@ -832,12 +830,18 @@ func (n *Node) recordAgyIdleSuccess(h *runtimeConn, id string, attempt agyIdleAt
 	n.agyIdleMu.Lock()
 	if st := n.agyIdleSessions[id]; st != nil && attempt.token != 0 && st.attemptToken == attempt.token {
 		st.attemptToken = 0
-		if st.lastRowTime.After(watermark) {
-			watermark = st.lastRowTime
+		if staleOwner {
+			st.attempted = attempt.previousAttempted
+			st.lastAttempt = attempt.previousAt
+			st.warmAttempt = attempt.previousWarm
+		} else {
+			if st.lastRowTime.After(watermark) {
+				watermark = st.lastRowTime
+			}
+			st.compactedRowAt = watermark
+			persist = true
 		}
-		st.compactedRowAt = watermark
 		st.gen++
-		persist = true
 	}
 	n.agyIdleMu.Unlock()
 	if persist {
