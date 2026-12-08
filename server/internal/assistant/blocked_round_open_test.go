@@ -41,7 +41,7 @@ func TestBlockedRoundStaysOpenUntilAnsweredAgain(t *testing.T) {
 			listed = m
 		}
 	}
-	if ask["delivery"] != "blocked" || ask["chosen"] != "Ryokan Hanami" || listed["chosen"] != "Ryokan Hanami" ||
+	if ask["delivery"] != "blocked" || ask["chosen"] != "Ryokan Hanami" || listed["chosen"] != "Ryokan Hanami" || ask["default"] != "never" || ask["deadline"] != nil || listed["default_at"] != nil ||
 		view["section"] != string(assistantwire.TodoListSectionNeedsYou) {
 		t.Fatalf("the blocked round is not listed open: ask %v, view %v", ask, view)
 	}
