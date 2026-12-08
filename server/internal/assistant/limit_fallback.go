@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -132,7 +133,7 @@ func limitFallbackModelRoute(sess proto.Session) bool {
 // launcher cannot repair it. An eligible conversation moves to a backup launcher (limitFallbackStart). Every other
 // turn, and every turn while assistant.limit_fallbacks is empty, returns at once.
 func (s *Service) limitFallbackTurnSettled(ctx context.Context, machine, sid string) {
-	if len(limitFallbacksOf(s.settings(ctx))) == 0 || s.store() == nil {
+	if v := s.settings(ctx); !autonomy.LimitFallbacksOn(v.OrchestrationPolicy, v.LimitFallbacksOff, v.LimitFallbacks) || s.store() == nil {
 		return
 	}
 	// As the node lists it, when the fleet is here (launcherLimitTurnSettled): session.get costs a pass over the list.
@@ -168,7 +169,7 @@ func (s *Service) limitFallbackTurnSettled(ctx context.Context, machine, sid str
 
 // tryGatewayFallback is called after the transient wake was cleared and the stopped work state was stored.
 func (s *Service) tryGatewayFallback(ctx context.Context, machine string, c proto.Session) {
-	if c.UpdatedAt.IsZero() || len(limitFallbacksOf(s.settings(ctx))) == 0 {
+	if v := s.settings(ctx); c.UpdatedAt.IsZero() || !autonomy.LimitFallbacksOn(v.OrchestrationPolicy, v.LimitFallbacksOff, v.LimitFallbacks) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, limitFallbackStartTimeout)
@@ -242,7 +243,12 @@ func (s *Service) limitFallbackTarget(ctx context.Context, machine, sid string, 
 		return "", err.Error()
 	}
 	var skipped []string
-	for _, name := range limitFallbacksOf(s.settings(ctx)) {
+	names := limitFallbacksOf(s.settings(ctx))
+	if v := s.settings(ctx); autonomy.LimitFallbacksAuto(v.OrchestrationPolicy, v.LimitFallbacksOff, v.LimitFallbacks) {
+		ls, _ := s.launchers(ctx) // the autonomous default: the machine's other launchers, in its order
+		names = autonomy.LimitFallbackOrder(ls, current.Launcher, maxLimitFallbacks)
+	}
+	for _, name := range names {
 		if name == current.Launcher {
 			continue
 		}
@@ -594,7 +600,9 @@ func limitFallbackDue(state conversationSwitchState) time.Time {
 // getLimitFallbacks says assistant.limit_fallbacks and the launchers it can name.
 func (s *Service) getLimitFallbacks(ctx context.Context) (string, error) {
 	var b strings.Builder
-	if now := limitFallbacksOf(s.settings(ctx)); len(now) == 0 {
+	if v := s.settings(ctx); autonomy.LimitFallbacksAuto(v.OrchestrationPolicy, v.LimitFallbacksOff, v.LimitFallbacks) {
+		b.WriteString("now: unset, autonomous default: the machine's other launchers below, in order ([] turns it off)\n")
+	} else if now := limitFallbacksOf(v); len(now) == 0 {
 		b.WriteString("now: [] (off: a conversation a usage limit stopped waits for the reset)\n")
 	} else {
 		raw, _ := json.Marshal(now)
@@ -638,7 +646,7 @@ func (s *Service) setLimitFallbacks(ctx context.Context, raw json.RawMessage) (*
 		}
 	}
 	before := limitFallbacksOf(s.settings(ctx))
-	if slices.Equal(before, value) {
+	if slices.Equal(before, value) && (len(value) > 0 || !autonomy.LimitFallbacksAuto(s.settings(ctx).OrchestrationPolicy, s.settings(ctx).LimitFallbacksOff, nil)) { // [] over the autonomous default turns it off
 		return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-settings_tool.limit_fallbacks_unchanged")}, nil
 	}
 	if s.store() == nil {
@@ -653,7 +661,7 @@ func (s *Service) setLimitFallbacks(ctx context.Context, raw json.RawMessage) (*
 	return &ownChange{cardText: func(l i18n.Lang) string {
 		return i18n.T(l, "assistant-settings_tool.change_limit_fallbacks", i18n.Args{"before": list(l, before), "after": list(l, value)})
 	}, apply: func(ctx context.Context) (string, error) {
-		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.LimitFallbacks = value; return nil }); err != nil {
+		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.LimitFallbacks, v.LimitFallbacksOff = value, len(value) == 0; return nil }); err != nil {
 			return "", err
 		}
 		s.settingsChanged(ctx)

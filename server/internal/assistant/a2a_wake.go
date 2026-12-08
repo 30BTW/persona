@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -361,14 +362,14 @@ func (s *Service) a2aCheckHop(ctx context.Context, from, to a2aRef) (int, bool, 
 		return 0, false, nil
 	}
 	hop, answer := b.hopLocked(from.Session, to.Session, now)
-	if hop > relayMaxHops {
+	if maxHops := autonomy.RelayMaxHops(s.settings(ctx).OrchestrationPolicy, relayMaxHops); hop > maxHops {
 		if !fromMain {
 			return 0, false, fmt.Errorf(
 				"%w: this would be hop %d from the user's own message (at most %d). Tell the user what you have instead",
-				errA2AUnavailable, hop, relayMaxHops,
+				errA2AUnavailable, hop, maxHops,
 			)
 		}
-		hop = relayMaxHops
+		hop = maxHops
 	}
 	if n := b.a2aTurnsLocked(from.Session, to.Session, now); n > 2*relayRoundsMax {
 		return 0, false, fmt.Errorf(

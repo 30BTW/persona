@@ -455,11 +455,8 @@ func effectiveMaxReworkRounds(n int) int {
 	return min(n, maxTotalReworkRounds)
 }
 
-func maxReworkRoundsOf(v Settings) int {
-	if v.MaxReworkRounds == nil {
-		return maxReworkRounds
-	}
-	return effectiveMaxReworkRounds(*v.MaxReworkRounds)
+func maxReworkRoundsOf(v Settings) int { // the saved value, else the tier's default (autonomy.ReworkRounds)
+	return effectiveMaxReworkRounds(autonomy.ReworkRounds(v.OrchestrationPolicy, v.MaxReworkRounds))
 }
 
 func (s *Service) maxReworkRounds(ctx context.Context) int { return maxReworkRoundsOf(s.settings(ctx)) }

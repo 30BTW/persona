@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -119,7 +120,7 @@ func (s *Service) directionClearSnapshotWith(ctx context.Context, machine, sessi
 	if s.isMain(ctx, session) {
 		s.addSourceSyncToSnapshot(ctx, &snapshot)
 	}
-	text := fitSnapshot(scopeSnapshot(snapshot, session))
+	text := fitSnapshotWithin(scopeSnapshot(snapshot, session), autonomy.SnapshotBudget(cfg.OrchestrationPolicy, snapshotBudget))
 	text = appendSnapshotSection(text, prompts.RenderDirectionNotes(s.directionPrompt(ctx, session)))
 	text = appendSnapshotSection(text, s.leaderRulebooksSectionWith(ctx, machine, session, dedup))
 	return appendSnapshotSection(text, s.leaderDecisionsSection(ctx, machine, session))
@@ -241,7 +242,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	if background {
 		out = backgroundSnapshot(out)
 	}
-	return fitSnapshot(out), rev
+	return fitSnapshotWithin(out, autonomy.SnapshotBudget(s.settings(ctx).OrchestrationPolicy, snapshotBudget)), rev
 }
 
 // defaultCodingAgentSummary describes the configured Coding (agent.new) default for the snapshot line using stored
@@ -426,31 +427,33 @@ var snapshotOmits = []func(*prompts.SnapshotOmit){
 	func(o *prompts.SnapshotOmit) { o.Approvals = true },
 }
 
-// fitSnapshot is s rendered within snapshotBudget: as it is when it fits, else with sections left out in
-// snapshotOmits' order until it does (each keeps its heading and count: prompts.SnapshotOmit), else cut short. It
-// changes nothing but s.Omit: s shares its lists with the cached snapshot other messages render at the same time,
-// and the free text in them was clipped where the snapshot was taken.
-func fitSnapshot(s prompts.Snapshot) string {
+func fitSnapshot(s prompts.Snapshot) string { return fitSnapshotWithin(s, snapshotBudget) }
+
+// fitSnapshotWithin is s rendered within budget (snapshotBudget; autonomy.SnapshotBudget): as it is
+// when it fits, else with sections left out in snapshotOmits' order until it does (each keeps its heading and count:
+// prompts.SnapshotOmit), else cut short. It changes nothing but s.Omit: s shares its lists with the cached snapshot
+// other messages render at the same time, and the free text in them was clipped where the snapshot was taken.
+func fitSnapshotWithin(s prompts.Snapshot, budget int) string {
 	text := prompts.RenderSnapshot(s)
 	for _, omit := range snapshotOmits {
-		if utf8.RuneCountInString(text) <= snapshotBudget {
+		if utf8.RuneCountInString(text) <= budget {
 			return text
 		}
 		omit(&s.Omit)
 		text = prompts.RenderSnapshot(s)
 	}
-	if utf8.RuneCountInString(text) <= snapshotBudget {
+	if utf8.RuneCountInString(text) <= budget {
 		return text
 	}
-	return cutSnapshot(text)
+	return cutSnapshot(text, budget)
 }
 
-// cutSnapshot is text cut short, with the line saying so, within snapshotBudget: for what no section can be left out
+// cutSnapshot is text cut short, with the line saying so, within budget: for what no section can be left out
 // of. The agents waiting for the user come first in the template, so they are what stays; the cut is at a line break
 // unless that would lose more than half the block (one agent list is one line).
-func cutSnapshot(text string) string {
+func cutSnapshot(text string, budget int) string {
 	tail := "\n" + prompts.SnapshotCut()
-	head := textfmt.Cut(text, snapshotBudget-utf8.RuneCountInString(tail))
+	head := textfmt.Cut(text, budget-utf8.RuneCountInString(tail))
 	if i := strings.LastIndexByte(head, '\n'); i > len(head)/2 {
 		head = head[:i]
 	}

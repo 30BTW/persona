@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -407,20 +408,21 @@ func quoteExcerpt(text, words string) string {
 // that line (the card audit's P6, the owner 2026-12-06). The zero value names no conversation and reads UTC in
 // Chinese.
 type quoteWords struct {
-	titles map[string]shownTitle
-	main   string
-	zone   *time.Location
-	lang   string // answerLanguage: "" Chinese, "English", "日本語"
+	titles  map[string]shownTitle
+	main    string
+	zone    *time.Location
+	lang    string // answerLanguage: "" Chinese, "English", "日本語"
+	maxHops int    // the relay hop limit the receiver is told (autonomy.RelayMaxHops); 0: relayMaxHops
 }
 
 // quoteWords is how a relay carrying quote says its where and when; without one there is nothing to say.
 func (s *Service) quoteWords(ctx context.Context, quote *relayRequest) quoteWords {
 	if quote == nil {
-		return quoteWords{}
+		return quoteWords{maxHops: autonomy.RelayMaxHops(s.settings(ctx).OrchestrationPolicy, relayMaxHops)}
 	}
 	titles, _ := s.conversationTitles()
 	return quoteWords{titles: titles, main: s.settings(ctx).Main, zone: s.location(ctx),
-		lang: answerLanguage(s.hello(ctx).Locale)}
+		lang: answerLanguage(s.hello(ctx).Locale), maxHops: autonomy.RelayMaxHops(s.settings(ctx).OrchestrationPolicy, relayMaxHops)}
 }
 
 // said is where the owner wrote it: the main conversation, which each language names itself, else the conversation's
