@@ -244,7 +244,11 @@ async function chatAndAgents() {
     await until("light theme", () => page("!matchMedia('(prefers-color-scheme: dark)').matches"));
   });
   // The hub's agents are listed in the page itself (not only the sidebar), each row a link to its session.
-  await screen("Agents list", "/agents", "!!document.querySelector('main [data-tree-branch-row]') && document.querySelectorAll('main a[href*=\"/s/\"], main a[href*=\"/t/\"]').length > 0", "04-agents");
+  // #26611 replaced the /agents in-main tree with the lazy AgentsDirectory: rows are
+  // `li[data-agent-directory-row]` (list `[data-testid="agents-directory-list"]`), not the old
+  // SidebarTree `[data-tree-branch-row]`. Keep the session-link assertion so the row's anchor contract
+  // (`/s/<machine>/<session>` or a `/t/` terminal route) is still exercised (#26692).
+  await screen("Agents list", "/agents", "!!document.querySelector('main [data-agent-directory-row]') && document.querySelectorAll('main a[href*=\"/s/\"], main a[href*=\"/t/\"]').length > 0", "04-agents");
 }
 
 async function rootScenario() {
