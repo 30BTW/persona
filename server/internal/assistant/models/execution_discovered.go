@@ -547,24 +547,14 @@ func (c *Component) pruneDisallowedHealthRecords(ctx context.Context, machineFil
 	return removed
 }
 
-// DiscoveredToolsView implements GET /api/v1/execution/discovered[?machine=].
-func (c *Component) DiscoveredToolsView(ctx context.Context, machineFilter string) proto.DiscoveredToolsResponse {
-	ctx = WithSettingsMemo(ctx)
-	cfg := c.discoveredOptIn(ctx)
-	hidden := c.HiddenLaunchers(ctx)
-	refs := c.discoveredActiveReferences(ctx)
-	managed := map[string]bool{}
-	for _, m := range c.StoredLaunchers(ctx) {
-		managed[m.Name] = true
-	}
-
-	devices := c.host.Devices(ctx)
-	devByID := map[string]assistantwire.Device{}
+func (c *Component) discoveredInventory(ctx context.Context) (devices []assistantwire.Device, devByID map[string]assistantwire.Device, seenMap map[string][]proto.Launcher, machineIDs []string) {
+	devices = c.host.Devices(ctx)
+	devByID = map[string]assistantwire.Device{}
 	for _, d := range devices {
 		devByID[d.ID] = d
 	}
 
-	seenMap := c.discoveredSeenSnapshot(ctx)
+	seenMap = c.discoveredSeenSnapshot(ctx)
 	if len(seenMap) == 0 && len(devices) > 0 {
 		for _, z := range c.ZshrcLaunchers(ctx, false) {
 			if len(z.Launchers) > 0 {
@@ -573,7 +563,7 @@ func (c *Component) DiscoveredToolsView(ctx context.Context, machineFilter strin
 		}
 	}
 	// Include any machine from devices or launchers.zshrc snapshot.
-	machineIDs := make([]string, 0, len(devices)+len(seenMap))
+	machineIDs = make([]string, 0, len(devices)+len(seenMap))
 	seenMid := map[string]bool{}
 	for _, d := range devices {
 		if !seenMid[d.ID] {
@@ -587,6 +577,21 @@ func (c *Component) DiscoveredToolsView(ctx context.Context, machineFilter strin
 			machineIDs = append(machineIDs, mid)
 		}
 	}
+	return devices, devByID, seenMap, machineIDs
+}
+
+// DiscoveredToolsView implements GET /api/v1/execution/discovered[?machine=].
+func (c *Component) DiscoveredToolsView(ctx context.Context, machineFilter string) proto.DiscoveredToolsResponse {
+	ctx = WithSettingsMemo(ctx)
+	cfg := c.discoveredOptIn(ctx)
+	hidden := c.HiddenLaunchers(ctx)
+	refs := c.discoveredActiveReferences(ctx)
+	managed := map[string]bool{}
+	for _, m := range c.StoredLaunchers(ctx) {
+		managed[m.Name] = true
+	}
+
+	_, devByID, seenMap, machineIDs := c.discoveredInventory(ctx)
 
 	filter := strings.TrimSpace(machineFilter)
 	tools := []proto.DiscoveredToolView{}
@@ -791,6 +796,7 @@ func (c *Component) updateDiscoveredOptIn(ctx context.Context, req putDiscovered
 	evictMemoSetting(ctx, discoveredOptInKey)
 	c.InvalidateLauncherListCache(invalidateMachine)
 	c.pruneDisallowedHealthRecords(ctx, invalidateMachine)
+	c.host.ProfileChanged(ctx)
 
 	resp := c.DiscoveredToolsView(ctx, "")
 	resp.OK = true

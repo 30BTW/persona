@@ -415,35 +415,30 @@ func (s *Service) allOwnSettings() []ownSetting {
 			},
 			set: s.setChatReplyRelay},
 		s.chatReplyMutedChatsSetting(),
-		{Setting: settings.ManagerEntry("assistant.launcher", getSet),
-			get: s.getLauncher,
-			set: s.setLauncher},
-		{Setting: settings.ManagerEntry("assistant.limit_fallbacks", getSet),
-			get: s.getLimitFallbacks,
-			set: s.setLimitFallbacks},
-		{Setting: settings.ManagerEntry("assistant.rulebooks", getSet),
-			get: s.getRulebooks,
-			set: s.setRulebooks},
-		{Setting: settings.ManagerEntry("assistant.factbooks", getSet),
-			get: s.getFactbooks,
-			set: s.setFactbooks},
-		{Setting: settings.ManagerEntry("assistant.machine_fallbacks", getSet),
-			get: s.getMachineFallbacks,
-			set: s.setMachineFallbacks},
+		{Setting: settings.ManagerEntry("assistant.launcher", getSet), get: s.getLauncher, set: s.setLauncher},
+		{Setting: settings.ManagerEntry("assistant.limit_fallbacks", getSet), get: s.getLimitFallbacks, set: s.setLimitFallbacks},
+		{Setting: settings.ManagerEntry("assistant.rulebooks", getSet), get: s.getRulebooks, set: s.setRulebooks},
+		{Setting: settings.ManagerEntry("assistant.factbooks", getSet), get: s.getFactbooks, set: s.setFactbooks},
+		{Setting: settings.ManagerEntry("assistant.machine_fallbacks", getSet), get: s.getMachineFallbacks, set: s.setMachineFallbacks},
 		{Setting: settings.ManagerEntry("assistant.machine_fallback_minutes", getSet),
 			get: func(ctx context.Context) (string, error) {
 				return fmt.Sprint(machineFallbackMinutesOf(s.settings(ctx))), nil
 			},
 			set: s.setMachineFallbackMinutes},
-		{Setting: settings.ManagerEntry(modelProfileBindingsKey, getSet),
-			get: s.getModelProfileBindings,
-			set: s.setModelProfileBindings},
-		{Setting: settings.ManagerEntry("model_profiles.tiers", getSet),
-			get: s.getModelTiers,
-			set: s.setModelTiers},
-		{Setting: settings.ManagerEntry(admissionSettingsKey, getSet),
-			get: s.getAdmission,
-			set: s.setAdmission},
+		{Setting: settings.ManagerEntry(modelProfileBindingsKey, getSet), get: s.getModelProfileBindings, set: s.setModelProfileBindings},
+		{Setting: settings.ManagerEntry("model_profiles.tiers", getSet), get: s.getModelTiers, set: s.setModelTiers},
+		{Setting: settings.ManagerEntry(models.DiscoveredOptInKey, getSet), get: s.models().GetDiscoveredOptInSetting,
+			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+				p, err := s.models().PrepareDiscoveredOptInSetting(ctx, raw)
+				if err != nil {
+					return nil, err
+				}
+				if !p.HasApply() {
+					return &ownChange{summary: p.Summary()}, nil
+				}
+				return &ownChange{cardText: p.CardText, apply: p.Apply, preview: &settingChangePreview{before: p.PreviewBefore(), after: p.PreviewAfter(), note: p.PreviewNote()}}, nil
+			}},
+		{Setting: settings.ManagerEntry(admissionSettingsKey, getSet), get: s.getAdmission, set: s.setAdmission},
 		// Dashboards (#15017, views/pages_tool.go): read only. The owner turns it on in Settings › Assistant; a change from
 		// here would be a phone card the card ledger counts as a bug.
 		{Setting: settings.ManagerEntry(dashboardsSettingKey, []string{"get"}),

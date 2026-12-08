@@ -375,5 +375,11 @@
   "card_context_undo": "Can be undone: yes, set it back later in Settings or ask the assistant.",
   "card_context_no_undo": "Can be undone: no, this cannot be fully undone.",
   "batch_header": "Apply {count} setting changes:",
-  "batch_title": "{count} changes"
+  "batch_title": "{count} changes",
+  "title_execution_discovered_opt_in": "Discovered external launchers",
+  "change_discovered_opt_in_enable": "Enable discovered external launcher {launcher} on {machine} ({details}). Allows task planning, Agent starts, and health checks to use it.",
+  "change_discovered_opt_in_disable": "Disable discovered external launcher {launcher} on {machine} ({details}). Stops task planning, Agent starts, and health checks from using it.",
+  "discovered_opt_in_source_runtime_socket": "runtime socket",
+  "discovered_opt_in_source_shell_path": "shell/PATH",
+  "discovered_opt_in_source_desktop_app": "desktop app"
 }

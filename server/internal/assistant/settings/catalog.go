@@ -11,7 +11,10 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-const PromptWorkerSlimKey = "assistant.prompt_worker_slim"
+const (
+	DiscoveredOptInKey  = "execution.discovered_opt_in"
+	PromptWorkerSlimKey = "assistant.prompt_worker_slim"
+)
 
 // ManagerEntry gives a manager setting its catalog description. The owner binds the key to the supported actions.
 func ManagerEntry(key string, actions []string) assistantwire.Setting {
@@ -654,6 +657,12 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"changes or removes one tier, in every profile unless profiles names some (a switch then keeps it)",
 			Value: ModelTiersValue,
 		},
+		DiscoveredOptInKey: {
+			Title: "Discovered external launchers opt-in",
+			About: "controls which auto-discovered external launchers (custom shell/PATH wrappers, non-core CLIs, runtime sockets, desktop apps) " +
+				"are enabled on each computer for task_plan, a2a_send, and health checks; off by default, every enable/disable requires owner phone confirmation",
+			Value: `{"machine": computer ID or name from get, "launcher": discovered launcher name from get, "source": optional source to disambiguate, "enabled": true | false, "reason": optional note}`,
+		},
 		"assistant.admission": {
 			Title: "Execution Agent admission gate",
 			About: "the lines an execution Agent's start is checked against on every computer: enabled, load_per_core (hard gate skipped on macOS, where load per core stays a selection tie-breaker), min_memory_bytes (defaults to 4 GiB on macOS, 2.5 GiB on a non-macOS hub, 2 GiB elsewhere; explicit overrides always win), " +
@@ -827,6 +836,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.question_timeout_minutes":            "title_question_timeout_minutes",
 	"model_profiles.bindings":                       "title_model_bindings",
 	"model_profiles.tiers":                          "title_model_tiers",
+	DiscoveredOptInKey:                              "title_execution_discovered_opt_in",
 	"assistant.supervision_triage":                  "title_supervision_triage",
 	"assistant.prompt_context_dedup":                "title_prompt_context_dedup",
 	"assistant.approval_plain_explain":              "title_approval_plain_explain",

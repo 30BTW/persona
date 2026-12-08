@@ -375,5 +375,11 @@
   "card_context_undo": "能否回滚：能，之后可在设置里改回，或让助手改回。",
   "card_context_no_undo": "能否回滚：不能，这项改动无法完全撤回。",
   "batch_header": "批量更改 {count} 项设置：",
-  "batch_title": "{count} 项更改"
+  "batch_title": "{count} 项更改",
+  "title_execution_discovered_opt_in": "已发现外部启动器",
+  "change_discovered_opt_in_enable": "在 {machine} 上启用已发现外部启动器 {launcher}（{details}）。启用后任务规划、Agent 启动与健康检查可使用它。",
+  "change_discovered_opt_in_disable": "在 {machine} 上停用已发现外部启动器 {launcher}（{details}）。停用后任务规划、Agent 启动与健康检查不再使用它。",
+  "discovered_opt_in_source_runtime_socket": "运行时接口",
+  "discovered_opt_in_source_shell_path": "Shell/PATH",
+  "discovered_opt_in_source_desktop_app": "桌面应用"
 }

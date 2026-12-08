@@ -375,5 +375,11 @@
   "card_context_undo": "元に戻せるか：はい。あとで設定から戻すか、アシスタントに頼めます。",
   "card_context_no_undo": "元に戻せるか：いいえ。この変更は完全には取り消せません。",
   "batch_header": "{count} 件の設定を一括変更します：",
-  "batch_title": "{count} 件の変更"
+  "batch_title": "{count} 件の変更",
+  "title_execution_discovered_opt_in": "検出された外部ランチャー",
+  "change_discovered_opt_in_enable": "{machine} で検出された外部ランチャー {launcher}（{details}）を有効にします。タスク計画、Agent の起動、ヘルスチェックで使用できるようになります。",
+  "change_discovered_opt_in_disable": "{machine} で検出された外部ランチャー {launcher}（{details}）を無効にします。タスク計画、Agent の起動、ヘルスチェックで使用されなくなります。",
+  "discovered_opt_in_source_runtime_socket": "ランタイムソケット",
+  "discovered_opt_in_source_shell_path": "シェル/PATH",
+  "discovered_opt_in_source_desktop_app": "デスクトップアプリ"
 }

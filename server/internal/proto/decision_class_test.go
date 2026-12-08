@@ -59,6 +59,7 @@ func TestSettingDecisionClass(t *testing.T) {
 		{"assistant.outbound_identity", "set", false, DecisionOutward},
 		{"assistant.chat_reply_relay", "set", false, DecisionOutward},
 		{"assistant.launcher", "set", false, DecisionMoney},
+		{"execution.discovered_opt_in", "set", false, DecisionMoney},
 		{"model_profiles.tiers", "set", false, DecisionMoney},
 		{"models.main", "set", false, DecisionMoney},
 		{"assistant.notes", "set", false, DecisionOwnerKnows},
