@@ -1291,12 +1291,22 @@ func TestAutoReviewGovernancePR2(t *testing.T) {
 			t.Fatalf("human editTodo close: %v", err)
 		}
 		waitFor(t, "human close cancels active auto_review", func() bool { return autoReviewOf(s4, todo4.ID).State == autoCancelled })
+		// Copy the violation under the lock and fail only after unlocking: t.Fatalf runs cleanups
+		// (stopSuperviseTimers) that take the same supervise.mu, and the background
+		// dropDoneReportForAutoReview goroutine also needs it; failing while holding the lock
+		// deadlocks the test for the full per-test limit (#26260).
+		var heldPending superviseSignal
+		var foundHeld bool
 		s4.supervise.mu.Lock()
 		for _, g := range s4.supervise.pending {
 			if g.Todo == todo4.ID && g.Kind == sigReport && g.Report == upReportDone {
-				t.Fatalf("cancelled auto-review left held done report pending: %+v", g)
+				heldPending, foundHeld = g, true
+				break
 			}
 		}
 		s4.supervise.mu.Unlock()
+		if foundHeld {
+			t.Fatalf("cancelled auto-review left held done report pending: %+v", heldPending)
+		}
 	})
 }
