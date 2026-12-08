@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
@@ -620,11 +621,15 @@ func RenderNorthStarFacts(lines []string) string { return render("assistant/nort
 func RenderMorningRoutine() string { return render("assistant/routine_morning", nil) }
 func RenderEveningRoutine() string { return render("assistant/routine_evening", nil) }
 
-// FormerMorningRoutines and FormerEveningRoutines are the earlier defaults of those prompts, oldest first: a hub that
-// saved one unchanged gets the current default (assistant: upgradeDefaultRoutines). Never edited: each is what a hub
-// may hold byte for byte.
+// FormerMorningRoutines and FormerEveningRoutines list the earlier defaults, oldest first.
+// Schedule upgrades match the saved prompts byte for byte.
 func FormerMorningRoutines() []string {
-	return []string{render("assistant/routine_morning_former1", nil), render("assistant/routine_morning_former2", nil), render("assistant/routine_morning_former3", nil)}
+	return []string{
+		render("assistant/routine_morning_former1", nil),
+		render("assistant/routine_morning_former2", nil),
+		render("assistant/routine_morning_former3", nil),
+		compat.FormerMorningRoutine4(),
+	}
 }
 func FormerEveningRoutines() []string {
 	return []string{render("assistant/routine_evening_former1", nil), render("assistant/routine_evening_former2", nil)}

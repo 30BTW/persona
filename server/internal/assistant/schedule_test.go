@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -966,19 +967,53 @@ func TestUpgradeDefaultRoutines(t *testing.T) {
 			t.Fatalf("a former default is what hubs saved: %q", p)
 		}
 	}
+}
 
-	// Read from the store: the upgrade is saved.
-	store := &flakyScheduleStore{data: map[string][]byte{}}
-	if err := store.PutSetting(context.Background(), schedule.TasksKey, []schedule.Task{{ID: "morning", Title: "早报", Repeat: schedule.RepeatDaily, Time: "09:00",
-		Enabled: true, Prompt: formerM[1]}}); err != nil {
+func TestStoredMorningBriefingUpgrade(t *testing.T) {
+	raw, err := os.ReadFile("../compat/routine_morning_former4.md")
+	if err != nil {
 		t.Fatal(err)
 	}
-	h := newServiceOn(t, newFakeHub(), store)
-	if got, _ := taskByID(h, "morning"); got.Prompt != prompts.RenderMorningRoutine() {
-		t.Fatalf("loaded: %q", got.Prompt)
+	previous := strings.TrimSuffix(string(raw), "\n")
+	custom := previous + " "
+	for _, tc := range []struct {
+		name       string
+		prompt     string
+		wantPrompt string
+		wantFacts  bool
+	}{
+		{name: "previous default", prompt: previous, wantPrompt: prompts.RenderMorningRoutine(), wantFacts: true},
+		{name: "edited by one byte", prompt: custom, wantPrompt: custom},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := &flakyScheduleStore{data: map[string][]byte{}}
+			task := schedule.Task{ID: "morning", Title: "My morning", Repeat: schedule.RepeatDaily, Time: "08:45", Prompt: tc.prompt}
+			if err := store.PutSetting(ctx, schedule.TasksKey, []schedule.Task{task}); err != nil {
+				t.Fatal(err)
+			}
+			h := newServiceOn(t, newFakeHub(), store)
+			if got, ok := taskByID(h, task.ID); !ok || got.Prompt != tc.wantPrompt || got.Facts != tc.wantFacts {
+				t.Fatalf("loaded morning: found %t, facts %t, prompt %q", ok, got.Facts, got.Prompt)
+			}
+			var saved []schedule.Task
+			if _, err := store.Setting(ctx, schedule.TasksKey, &saved); err != nil {
+				t.Fatal(err)
+			}
+			if len(saved) != 1 || saved[0].Prompt != tc.wantPrompt || saved[0].Facts != tc.wantFacts ||
+				saved[0].Title != task.Title || saved[0].Time != task.Time || saved[0].Enabled != task.Enabled {
+				t.Fatalf("saved schedule: %+v", saved)
+			}
+		})
 	}
-	var saved []schedule.Task
-	if _, err := store.Setting(context.Background(), schedule.TasksKey, &saved); err != nil || len(saved) != 1 || saved[0].Prompt != prompts.RenderMorningRoutine() {
-		t.Fatalf("saved: %+v %v", saved, err)
+}
+
+func TestDefaultMorningBriefingReadsCalendarWithoutScheduling(t *testing.T) {
+	prompt := prompts.RenderMorningRoutine()
+	if !strings.Contains(prompt, "今天的日程（飞书日历 + iPhone 日历，合并去重）") || !strings.Contains(prompt, "需要准备的会") {
+		t.Fatalf("morning briefing must summarize today's calendar and flag meetings that need prep: %q", prompt)
+	}
+	if strings.Contains(prompt, "schedule_followup") {
+		t.Fatalf("the default morning briefing must not schedule meeting prep: %q", prompt)
 	}
 }

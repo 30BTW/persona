@@ -1,10 +1,11 @@
-// Package compat contains only the pre-cutover runtime identities required for
-// rolling upgrades. Do not use these names for product copy or rewrite user data.
+// Package compat contains legacy runtime identities and saved text for rolling
+// upgrades. Do not use these values for product copy or rewrite user data.
 //
 //persona:layer library
 package compat
 
 import (
+	_ "embed"
 	"net/http"
 	"regexp"
 	"strings"
@@ -13,6 +14,14 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+//go:embed routine_morning_former4.md
+var morningRoutineFormer4 string
+
+// FormerMorningRoutine4 returns the saved default before meeting prep became opt-in.
+func FormerMorningRoutine4() string {
+	return strings.TrimSuffix(morningRoutineFormer4, "\n") // The renderer omitted the file's final newline.
+}
 
 const (
 	Feature             = nodeproto.PersonaContracts
