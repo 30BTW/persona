@@ -1,3 +1,4 @@
+import PersonaWire
 import SwiftUI
 
 /// Reusable outbound sender selector for permission cards, inbox suggestions/replies, and messaging composers.
@@ -205,9 +206,9 @@ struct OutboundSenderPickerView: View {
     }
 }
 
-/// Interactive permission form for `IxPermission` cards carrying `sender_options` and/or `editable_text`.
-/// Used across both Plain and BeautifulUI styles so sender picking, Non-Auto-Promotion, inline editing,
-/// deny-with-reason, and Always hiding work identically on every surface.
+/// Interactive permission form for `IxPermission` cards carrying `sender_options`, `editable_text`, or voice-lint diagnostics.
+/// Used across both Plain and BeautifulUI styles so voice-lint warnings, sender picking, Non-Auto-Promotion, inline editing,
+/// edit reasons, deny-with-reason, and Always hiding work identically on every surface.
 struct OutboundPermissionForm: View {
     @Environment(AppModel.self) private var model
     var interaction: Interaction
@@ -238,6 +239,12 @@ struct OutboundPermissionForm: View {
     var body: some View {
         let tool = interaction.toolDisplayName ?? String(localized: "Tool")
         CardForm {
+            VoiceLintBannerView(
+                report: draft.lintReport,
+                acked: $draft.ackHardBlocks,
+                edited: draft.textChanged,
+                disabled: busy
+            )
             HStack(spacing: Theme.Space.s) {
                 ThemedIcon(ToolPresentation.symbol(interaction.toolName ?? "")).foregroundStyle(Theme.accent)
                 Text(tool).font(Theme.Font.secondaryStrong)
@@ -267,6 +274,12 @@ struct OutboundPermissionForm: View {
                     onSelect: { draft.senderSelection.select($0) }
                 )
             }
+            if draft.showsEditReasonChips {
+                VoiceLintEditReasonChipsView(
+                    selected: $draft.editReason,
+                    disabled: busy
+                )
+            }
             if let answerError {
                 Label(answerError, systemImage: Theme.Icon.error)
                     .font(Theme.Font.caption)
@@ -278,16 +291,7 @@ struct OutboundPermissionForm: View {
             answers
         }
         .onChange(of: interaction) { _, updated in
-            draft.senderSelection.update(
-                scopeKey: updated.uid,
-                options: updated.senderOptions ?? [],
-                defaultSender: updated.defaultSender,
-                loading: false
-            )
-            if draft.originalEditableText != updated.editableText, !draft.textChanged {
-                draft.originalEditableText = updated.editableText
-                draft.editedText = updated.editableText ?? ""
-            }
+            draft.sync(with: updated)
         }
     }
 

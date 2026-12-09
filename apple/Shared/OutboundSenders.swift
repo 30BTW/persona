@@ -1,10 +1,36 @@
+import CryptoKit
 import Foundation
 import Observation
+import PersonaWire
 
-// Shared outbound sender selection, approval draft rules, error localization, and `/senders` cache.
-// Mirrors `web/src/views/chat/outbound-sender.tsx`, `web/src/views/chat/PermissionCard.tsx`, and
-// `web/src/views/inbox/outbound-senders.ts` while remaining pure Foundation + Observation so iOS, visionOS,
-// watchOS, Share extensions, and unit tests all compile against it.
+// Shared outbound sender selection, canonical draft hashing, approval draft rules, error localization, and `/senders` cache.
+// Mirrors `web/src/lib/sha256.ts`, `web/src/views/chat/outbound-sender.tsx`, `web/src/views/chat/PermissionCard.tsx`,
+// `web/src/views/chat/permission-text.tsx`, and `web/src/views/inbox/outbound-senders.ts` while remaining pure
+// Foundation + CryptoKit + Observation + PersonaWire so iOS, visionOS, watchOS, Share extensions, and unit tests all compile against it.
+
+/// Canonical LF-normalized UTF-8 SHA-256 matching `server/internal/proto.DraftSHA256` and `web/src/lib/sha256.ts`.
+nonisolated enum OutboundDraftHash {
+    /// Normalizes CRLF (`\r\n`) and bare CR (`\r`) to LF (`\n`) using literal code-unit replacement.
+    static func normalizeLineEndings(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\r\n", with: "\n", options: .literal)
+            .replacingOccurrences(of: "\r", with: "\n", options: .literal)
+    }
+
+    /// Returns the canonical 64-character lowercase hexadecimal SHA-256 digest of `text` after LF normalization.
+    static func sha256Hex(_ text: String) -> String {
+        let normalized = normalizeLineEndings(text)
+        let digest = SHA256.hash(data: Data(normalized.utf8))
+        let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(64)
+        for byte in digest {
+            bytes.append(hexDigits[Int(byte >> 4)])
+            bytes.append(hexDigits[Int(byte & 0x0F)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+}
 
 /// Response payload for `GET /api/v1/inbox/{id}/senders` and
 /// `GET /api/v1/messaging/{source}/conversations/{id}/senders`.
@@ -135,18 +161,46 @@ nonisolated struct OutboundSenderSelectionState: Equatable, Sendable {
     }
 }
 
-/// Pure approval-card draft state for interactive `IxPermission` cards (`sender_options`, `editable_text`, deny reason).
+/// Pure approval-card draft state for interactive `IxPermission` cards (`sender_options`, `editable_text`,
+/// `lint_report`, `draft_sha256`, deny reason, and optional `edit_reason`).
 nonisolated struct PermissionApprovalDraft: Equatable, Sendable {
     var interactionID: String
+    var createdAtWire: String?
     var originalEditableText: String?
-    var editedText: String
+    var editedText: String {
+        didSet {
+            if editedText != oldValue {
+                ackHardBlocks = false
+                if !showsEditReasonChips {
+                    editReason = nil
+                }
+            }
+        }
+    }
     var editingText: Bool
-    var denyReason: String
-    var showingDenyReason: Bool
+    var denyReason: String {
+        didSet {
+            if !showsEditReasonChips {
+                editReason = nil
+            }
+        }
+    }
+    var showingDenyReason: Bool {
+        didSet {
+            if !showsEditReasonChips {
+                editReason = nil
+            }
+        }
+    }
     var senderSelection: OutboundSenderSelectionState
+    var lintReport: VoiceLintReport?
+    var draftSHA256: String?
+    var ackHardBlocks: Bool
+    var editReason: VoiceLintEditReason?
 
     init(interaction: Interaction) {
         self.interactionID = interaction.id
+        self.createdAtWire = interaction.createdAtWire
         self.originalEditableText = interaction.editableText
         self.editedText = interaction.editableText ?? ""
         self.editingText = false
@@ -158,13 +212,19 @@ nonisolated struct PermissionApprovalDraft: Equatable, Sendable {
             defaultSender: interaction.defaultSender,
             loading: false
         )
+        self.lintReport = interaction.lintReport
+        self.draftSHA256 = interaction.draftSHA256
+        self.ackHardBlocks = false
+        self.editReason = nil
     }
 
     var hasEditableText: Bool { originalEditableText != nil }
 
+    var hasVoiceLintHardBlocks: Bool { !(lintReport?.hardBlocks ?? []).isEmpty }
+
     var textChanged: Bool {
         guard let original = originalEditableText else { return false }
-        return editedText != original
+        return OutboundDraftHash.normalizeLineEndings(editedText) != OutboundDraftHash.normalizeLineEndings(original)
     }
 
     var editedTextEmpty: Bool {
@@ -177,27 +237,74 @@ nonisolated struct PermissionApprovalDraft: Equatable, Sendable {
 
     var hasDenyReason: Bool { !trimmedDenyReason.isEmpty }
 
-    /// Mirrors Web `PermissionCard.tsx`: Allow is blocked when sender selection is incomplete, edited text is blank,
-    /// or the user has typed a deny reason.
-    var canAllow: Bool {
-        senderSelection.canSend && !editedTextEmpty && !hasDenyReason
+    /// Optional owner edit/decline reason chips appear only when editing text or composing a deny note.
+    var showsEditReasonChips: Bool {
+        textChanged || showingDenyReason || hasDenyReason
     }
 
-    /// `Always` is never offered when `sender_options` is non-empty, when message text was edited, or when a deny note is active.
+    /// Hard blocks require either an explicit acknowledgement or editing the draft before Allow unlocks.
+    var hardBlockSatisfied: Bool {
+        !hasVoiceLintHardBlocks || textChanged || ackHardBlocks
+    }
+
+    /// Mirrors Web `PermissionCard.tsx`: Allow is blocked when hard blocks are unacknowledged on an unedited draft,
+    /// sender selection is incomplete, edited text is blank, or the user has typed a deny reason.
+    var canAllow: Bool {
+        hardBlockSatisfied && senderSelection.canSend && !editedTextEmpty && !hasDenyReason
+    }
+
+    /// `Always` is never offered when `sender_options` is non-empty, when voice-lint hard blocks are present,
+    /// when message text was edited, or when a deny note is active.
     func offersAlways(for interaction: Interaction, baseOffersAlways: Bool) -> Bool {
-        guard !interaction.hasSenderOptions, !textChanged, !hasDenyReason else { return false }
+        guard !interaction.hasSenderOptions, !interaction.hasVoiceLintHardBlocks, !hasVoiceLintHardBlocks,
+              !textChanged, !hasDenyReason else { return false }
         return baseOffersAlways
     }
 
-    /// Exact-phrase approval is disabled when Allow is blocked, when message text was edited,
+    /// Exact-phrase approval is disabled when Allow is blocked, when voice-lint hard blocks are present
+    /// (exact-phrase replies carry no `ack_hard_blocks` payload), when message text was edited,
     /// or when the user picked a sender other than a valid available server default.
     func canUseOwnerApprovalPhrase(for interaction: Interaction) -> Bool {
-        guard canAllow, !textChanged, interaction.ownerApprovalPhrase != nil else { return false }
+        guard canAllow, !hasVoiceLintHardBlocks, !interaction.hasVoiceLintHardBlocks, !textChanged,
+              interaction.ownerApprovalPhrase != nil else { return false }
         if interaction.hasSenderOptions {
             guard let defaultSender = interaction.defaultSender, !defaultSender.isEmpty else { return false }
             return senderSelection.selectedKey == defaultSender
         }
         return true
+    }
+
+    /// Synchronizes server-updated interaction fields while preserving local edits and resetting hard-block
+    /// acknowledgement whenever the occurrence, server lint report, or draft hash changes.
+    mutating func sync(with updated: Interaction) {
+        if updated.id != interactionID || updated.createdAtWire != createdAtWire {
+            self = PermissionApprovalDraft(interaction: updated)
+            return
+        }
+        senderSelection.update(
+            scopeKey: updated.uid,
+            options: updated.senderOptions ?? [],
+            defaultSender: updated.defaultSender,
+            loading: false
+        )
+        let lintChanged = lintReport != updated.lintReport || draftSHA256 != updated.draftSHA256
+        lintReport = updated.lintReport
+        draftSHA256 = updated.draftSHA256
+        if lintChanged {
+            ackHardBlocks = false
+        }
+        let wasTextChanged = textChanged
+        if originalEditableText != updated.editableText {
+            originalEditableText = updated.editableText
+            if !wasTextChanged {
+                editedText = updated.editableText ?? ""
+            } else {
+                ackHardBlocks = false
+            }
+        }
+        if !showsEditReasonChips {
+            editReason = nil
+        }
     }
 
     /// Builds an Allow resolution obeying every protocol invariant, or nil if currently blocked.
@@ -207,16 +314,34 @@ nonisolated struct PermissionApprovalDraft: Equatable, Sendable {
             guard offersAlways(for: interaction, baseOffersAlways: baseOffersAlways) else { return nil }
             return Resolution.permissionAllow(always: true)
         }
+        let effectiveDraftSHA = draftSHA256?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let interactionDraftSHA = interaction.draftSHA256?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackSHA = (effectiveDraftSHA?.isEmpty == false ? effectiveDraftSHA : nil)
+            ?? (interactionDraftSHA?.isEmpty == false ? interactionDraftSHA : nil)
+        let hasVoiceGateMetadata = fallbackSHA != nil || lintReport != nil || interaction.lintReport != nil
+        let approvedSHA: String?
+        if hasVoiceGateMetadata {
+            let effectiveText = textChanged ? editedText : (originalEditableText ?? interaction.editableText ?? "")
+            approvedSHA = !effectiveText.isEmpty ? OutboundDraftHash.sha256Hex(effectiveText) : fallbackSHA
+        } else {
+            approvedSHA = nil
+        }
         return Resolution.permissionAllow(
             always: false,
             selectedSender: senderSelection.effectiveSelected,
-            editedText: textChanged ? editedText : nil
+            editedText: textChanged ? editedText : nil,
+            ackHardBlocks: (hasVoiceLintHardBlocks && ackHardBlocks) ? true : nil,
+            approvedTextSHA256: approvedSHA,
+            editReason: textChanged ? editReason : nil
         )
     }
 
-    /// Builds a Deny resolution. Never carries `selected_sender` or `edited_text`.
+    /// Builds a Deny resolution. Never carries `selected_sender`, `edited_text`, `ack_hard_blocks`, or `approved_text_sha256`.
     func denyResolution() -> Resolution {
-        Resolution.permissionDeny(message: hasDenyReason ? trimmedDenyReason : nil)
+        Resolution.permissionDeny(
+            message: hasDenyReason ? trimmedDenyReason : nil,
+            editReason: showsEditReasonChips ? editReason : nil
+        )
     }
 }
 
@@ -322,9 +447,15 @@ nonisolated enum OutboundSenderError: LocalizedError, Equatable, Sendable {
         return false
     }
 
-    /// Maps known sender / editable-text server errors onto friendly localized guidance instead of raw English text.
+    /// Maps known sender / editable-text / voice-gate server errors onto friendly localized guidance instead of raw English text.
     static func localizedMessage(status: Int, code: String?, message: String) -> String? {
         switch code {
+        case "voice_lint_ack_required":
+            return String(localized: "Confirm the warnings above or edit the message before sending.")
+        case "approved_text_mismatch":
+            return String(localized: "The message changed before approval completed. Review the latest draft and try again.")
+        case "invalid_edit_reason":
+            return String(localized: "The selected reason does not apply to this action.")
         case "invalid_sender_selection":
             return String(localized: "That sender is no longer available. Choose an available sender and try again.")
         case "outbound_sender_changed":
@@ -340,8 +471,17 @@ nonisolated enum OutboundSenderError: LocalizedError, Equatable, Sendable {
         default:
             break
         }
-        guard status == 400 else { return nil }
         let lower = message.lowercased()
+        if status == 409, lower.contains("approved_text_mismatch") {
+            return String(localized: "The message changed before approval completed. Review the latest draft and try again.")
+        }
+        guard status == 400 else { return nil }
+        if lower.contains("voice_lint_ack_required") {
+            return String(localized: "Confirm the warnings above or edit the message before sending.")
+        }
+        if lower.contains("invalid_edit_reason") {
+            return String(localized: "The selected reason does not apply to this action.")
+        }
         if lower.contains("selected_sender") {
             return String(localized: "That sender is no longer available. Choose an available sender and try again.")
         }

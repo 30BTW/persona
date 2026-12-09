@@ -78,8 +78,9 @@ extension Interaction {
 
     /// Whether the card offers Always: as the manager says where it does (`alwaysHonored`, #3590: its own cards keep
     /// nothing), else on a conversation's card, and on another agent's (Codex) only when it says what always allows.
+    /// Outbound cards with sender options or voice-lint hard blocks never offer Always.
     var offersAlways: Bool {
-        if hasSenderOptions { return false }
+        if hasSenderOptions || hasVoiceLintHardBlocks { return false }
         if let alwaysHonored { return alwaysHonored }
         if agentName != nil { return !(alwaysLabel ?? "").isEmpty }
         return sessionID != ""
@@ -1635,7 +1636,7 @@ struct PermissionForm: View {
         if interaction.isSecretRun { SecretRunForm(interaction: interaction).id(interaction.id) }
         else if interaction.isSecretHandoff { SecretHandoffForm(interaction: interaction).id(interaction.id) }
         else if interaction.requiresFieldInput { PermissionInputForm(interaction: interaction) }
-        else if interaction.requiresInteractiveApproval { OutboundPermissionForm(interaction: interaction).id("\(interaction.uid)|\(interaction.createdAtWire ?? "")") }
+        else if interaction.usesOutboundPermissionForm { OutboundPermissionForm(interaction: interaction).id("\(interaction.uid)|\(interaction.createdAtWire ?? "")") }
         else if AppStyle.current.usesBeautifulUI { BUIPermissionForm(interaction: interaction) } else { plain }
     }
 
@@ -1717,7 +1718,7 @@ struct AgentPermissionForm: View {
     }
 
     var body: some View {
-        if interaction.requiresInteractiveApproval { OutboundPermissionForm(interaction: interaction).id("\(interaction.uid)|\(interaction.createdAtWire ?? "")") }
+        if interaction.usesOutboundPermissionForm { OutboundPermissionForm(interaction: interaction).id("\(interaction.uid)|\(interaction.createdAtWire ?? "")") }
         else if AppStyle.current.usesBeautifulUI { BUIPermissionForm(interaction: interaction) } else { plain }
     }
 
@@ -2867,7 +2868,7 @@ struct BUIPermissionForm: View {
     }
 
     var body: some View {
-        if interaction.requiresInteractiveApproval {
+        if interaction.usesOutboundPermissionForm {
             OutboundPermissionForm(interaction: interaction).id("\(interaction.uid)|\(interaction.createdAtWire ?? "")")
         } else {
             standardBody

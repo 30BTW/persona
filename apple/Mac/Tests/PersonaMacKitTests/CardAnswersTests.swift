@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import PersonaMacKit
 
@@ -8,13 +9,22 @@ final class CardAnswersTests: XCTestCase {
 
     func testAPlainPermissionCardTakesOneTap() {
         XCTAssertTrue(CardAnswers.quickPermission(plain))
-        XCTAssertTrue(CardAnswers.quickPermission(with(["fields": [Any](), "sender_options": [Any](), "delegating": false])))
+        XCTAssertTrue(CardAnswers.quickPermission(with([
+            "fields": [Any](),
+            "sender_options": [Any](),
+            "delegating": false,
+            "editable_text": NSNull(),
+            "lint_report": ["lang": "zh", "hard_blocks": [Any](), "soft_hints": [["code": "EMOJI", "msg": "Avoid emoji"]]],
+        ])))
     }
 
     func testCardsThatNeedInputOrAreHeldOpenTheirSession() {
         let refused: [(String, [String: Any])] = [
             ("fields", with(["fields": [["key": "password", "label": "Password"]]])),
             ("sender options", with(["sender_options": [["key": "me", "label": "Me"]]])),
+            ("editable_text", with(["editable_text": "Draft reply"])),
+            ("empty editable_text", with(["editable_text": ""])),
+            ("voice lint hard blocks", with(["lint_report": ["lang": "zh", "hard_blocks": [["code": "POLARITY_FLIP", "msg": "Polarity changed"]]]])),
             ("secret_run", with(["tool_name": "secret_run"])),
             ("secret_handoff", with(["tool_name": "secret_handoff"])),
             ("command_input", with(["tool_name": "command_input"])),

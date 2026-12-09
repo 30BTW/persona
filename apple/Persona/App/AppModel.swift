@@ -5292,7 +5292,7 @@ final class AppModel {
         guard !hasLaterOccurrence(ix) else { return }
         // A question's card stays where it is, greyed and marked "Sending…", until the hub has the answer: its picks and
         // text stay for a retry (#6279). Every other card goes at once and comes back if its answer fails.
-        let keepsCard = ix.kind == .question || r.ownerApprovalPhrase != nil || ix.requiresInteractiveApproval
+        let keepsCard = ix.kind == .question || r.ownerApprovalPhrase != nil || ix.usesOutboundPermissionForm
         let attemptOccurrence = ix.createdAtWire
         let startedAt = Date.now
         guard let op = answerAttempts.begin(ix.uid, r, occurrence: attemptOccurrence) else { return } // its answer is on the way: a second tap sends nothing

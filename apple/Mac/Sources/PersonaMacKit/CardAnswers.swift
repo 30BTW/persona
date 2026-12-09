@@ -16,13 +16,19 @@ public enum CardAnswers {
     }
 
     /// Whether a card (the hub's interaction JSON) may be answered with a bare `{"allow": true|false}`: a permission
-    /// card that asks for no field values, offers no sender choice, is not a card-only tool, and that no task
-    /// supervisor holds (`delegating`).
+    /// card that asks for no field values, offers no sender choice, carries no editable outbound text or voice-lint
+    /// hard blocks, is not a card-only tool, and that no task supervisor holds (`delegating`).
     public static func quickPermission(_ card: [String: Any]) -> Bool {
         guard card["kind"] as? String == "permission" else { return false }
         if supervisorHeld(card) { return false }
         if let fields = card["fields"] as? [Any], !fields.isEmpty { return false }
         if let senders = card["sender_options"] as? [Any], !senders.isEmpty { return false }
+        if let editable = card["editable_text"], !(editable is NSNull) { return false }
+        if let lint = card["lint_report"] as? [String: Any],
+           let blocks = lint["hard_blocks"] as? [Any],
+           !blocks.isEmpty {
+            return false
+        }
         if let tool = card["tool_name"] as? String, cardOnlyTools.contains(tool) { return false }
         return true
     }

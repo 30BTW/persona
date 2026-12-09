@@ -159,6 +159,56 @@
                 "tool_name": "Bash",
                 "summary": "rm -rf build",
                 "delegating": true
+              },
+              {
+                "kind": "permission",
+                "machine_id": "laptop",
+                "session_id": "s-1",
+                "session_title": "Fix the build",
+                "created_at": "2026-12-06T09:00:09Z",
+                "id": "et1",
+                "tool_name": "message_send",
+                "summary": "Send reply",
+                "editable_text": "Draft reply"
+              },
+              {
+                "kind": "permission",
+                "machine_id": "laptop",
+                "session_id": "s-1",
+                "session_title": "Fix the build",
+                "created_at": "2026-12-06T09:00:10Z",
+                "id": "vl1",
+                "tool_name": "message_send",
+                "summary": "Send update",
+                "lint_report": {
+                  "lang": "zh",
+                  "hard_blocks": [
+                    {
+                      "code": "POLARITY_FLIP",
+                      "msg": "Polarity changed"
+                    }
+                  ]
+                }
+              },
+              {
+                "kind": "permission",
+                "machine_id": "laptop",
+                "session_id": "s-1",
+                "session_title": "Fix the build",
+                "created_at": "2026-12-06T09:00:11Z",
+                "id": "vls1",
+                "tool_name": "message_send",
+                "summary": "Send note",
+                "lint_report": {
+                  "lang": "zh",
+                  "hard_blocks": [],
+                  "soft_hints": [
+                    {
+                      "code": "EMOJI",
+                      "msg": "Avoid emoji"
+                    }
+                  ]
+                }
               }
             ]
           },

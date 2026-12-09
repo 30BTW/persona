@@ -26,9 +26,9 @@ func mine(it) = it.role == "user"
 func bubble(it) = it.kind == "text" && (it.role == "user" || it.role == "assistant") && trim(it.text ?? "") != ""
 // A bare Allow / Deny settles only a permission card that asks for nothing more, as the web's quick answers
 // (web/src/lib/quick-answers.ts needsFieldValues, lib/supervisor-held.ts) and CardAnswers.quickPermission: no field
-// values, no sender choice, not a password run, secret hand-off or command line, and not held by a task's supervisor.
-// Those are answered in the session.
-func quickPermission(c) = c.kind == "permission" && c.delegating != true && count(c.fields ?? []) == 0 && count(c.sender_options ?? []) == 0 && !contains(["secret_run", "secret_handoff", "command_input"], c.tool_name ?? "")
+// values, no sender choice, no editable outbound text, no voice-lint hard blocks, not a password run, secret hand-off
+// or command line, and not held by a task's supervisor. Those are answered in the session.
+func quickPermission(c) = c.kind == "permission" && c.delegating != true && count(c.fields ?? []) == 0 && count(c.sender_options ?? []) == 0 && c.editable_text == nil && count(c.lint_report?.hard_blocks ?? []) == 0 && !contains(["secret_run", "secret_handoff", "command_input"], c.tool_name ?? "")
 // This screen answers permission cards only (parity.json); questions, plans and forms are answered on the web page.
 func ownCard(c) = c.kind == "permission" && c.session_id == params.sid && c.machine_id == params.mid
 
