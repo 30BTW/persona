@@ -11,12 +11,31 @@ import SecondOpinionPanel from "./SecondOpinionPanel";
 
 let host: HTMLDivElement;
 let root: Root;
+let digests: Promise<ArrayBuffer>[] = [];
 
 const flush = async () => {
   for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); });
 };
 
+// The panel hashes the plan with crypto.subtle.digest, which resolves off the microtask queue, so flush() alone can
+// return before a new hash lands (#27896). settle() waits inside act for every digest started so far, then for one
+// macrotask so the panel's own continuation (microtasks) has set the hash, then flushes as before.
+const settle = async () => {
+  await act(async () => {
+    await Promise.allSettled(digests);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await flush();
+};
+
 beforeEach(() => {
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  digests = [];
+  vi.spyOn(crypto.subtle, "digest").mockImplementation((...args: Parameters<SubtleCrypto["digest"]>) => {
+    const pending = digest(...args);
+    digests.push(pending);
+    return pending;
+  });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -81,7 +100,7 @@ describe("SecondOpinionPanel anti-rubber-stamp and stale hash behavior", () => {
       tasks: [{ title: "Rollout", prompt: "Deploy v2 with migration", machine: "m1", cwd: "/repo" }],
     };
     act(() => root.render(<SecondOpinionPanel kind="plan" plan={planV2} />));
-    await flush();
+    await settle();
 
     const stale = host.querySelector("[data-second-opinion-stale]");
     expect(stale).not.toBeNull();
@@ -198,7 +217,7 @@ describe("SecondOpinionPanel anti-rubber-stamp and stale hash behavior", () => {
 
     // Edit plan1 -> stale banner appears; click Re-evaluate -> stale button disables while loading.
     act(() => root.render(<SecondOpinionPanel kind="plan" plan={plan1Edited} />));
-    await flush();
+    await settle();
     const staleBtn = host.querySelector<HTMLButtonElement>("[data-second-opinion-stale] button")!;
     expect(staleBtn).not.toBeNull();
     expect(staleBtn.disabled).toBe(false);
