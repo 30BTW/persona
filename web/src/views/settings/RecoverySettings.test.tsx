@@ -179,3 +179,105 @@ it("does not show a false copied toast when copying a recovery command fails", a
     });
   }
 });
+
+it("clears stale action errors on refresh and drops prior passing check on 404 bundle_missing", async () => {
+  api.inspect.mockResolvedValue(inspection);
+  api.verify.mockRejectedValue(new ApiError(404, "not found", { error: "not found" }));
+  await mount();
+  await act(async () => button("Check integrity").click());
+  expect(host.textContent).toContain("Offline integrity passed");
+
+  await act(async () => button("Verify databases").click());
+  expect(host.textContent).toContain("That bundle is no longer listed");
+  expect(host.textContent).not.toContain("Offline integrity passed");
+
+  api.overview.mockResolvedValue({ ...overview, bundles: [] });
+  await act(async () => button("Refresh").click());
+  expect(host.textContent).not.toContain("That bundle is no longer listed");
+  expect(host.textContent).toContain("No bundles found");
+});
+
+it("drops a prior passing check when a subsequent check detects bundle_changed", async () => {
+  api.inspect.mockResolvedValue(inspection);
+  api.verify.mockResolvedValue({
+    ...inspection,
+    kind: "database_restore",
+    bundle: { ...bundle, revision: "revision-2" },
+    report: undefined,
+  });
+  await mount();
+  await act(async () => button("Check integrity").click());
+  expect(host.textContent).toContain("Offline integrity passed");
+
+  await act(async () => button("Verify databases").click());
+  expect(host.textContent).toContain("The bundle changed during the check");
+  expect(host.textContent).not.toContain("Offline integrity passed");
+});
+
+it("ignores stale overview responses when an older load settles after a newer mount", async () => {
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((r) => { resolve = r; });
+    return { promise, resolve };
+  };
+  const first = deferred<RecoveryOverview>();
+  const second = deferred<RecoveryOverview>();
+  const bundleV2 = { ...bundle, revision: "revision-2", name: "newer.tar" };
+  api.overview.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+
+  await initI18n("en");
+  // Simulate StrictMode double-mount: first mount triggers load #1, unmounts, second mount triggers load #2.
+  const StrictMode = (await import("react")).StrictMode;
+  await act(async () => {
+    root.render(<StrictMode><RecoverySettings onBack={() => {}} /></StrictMode>);
+  });
+  expect(api.overview).toHaveBeenCalledTimes(2);
+
+  // Newer request resolves first with newer.tar.
+  await act(async () => {
+    second.resolve({ ...overview, bundles: [bundleV2] });
+    await Promise.resolve();
+  });
+  expect(host.textContent).toContain("newer.tar");
+
+  // Older request resolves later with synthetic.tar and must not clobber newer.tar.
+  await act(async () => {
+    first.resolve(overview);
+    await Promise.resolve();
+  });
+  expect(host.textContent).toContain("newer.tar");
+  expect(host.textContent).not.toContain("synthetic.tar");
+});
+
+it("keeps loading active when a stale overview request settles while a newer load is in flight", async () => {
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((r) => { resolve = r; });
+    return { promise, resolve };
+  };
+  const first = deferred<RecoveryOverview>();
+  const second = deferred<RecoveryOverview>();
+  const bundleV2 = { ...bundle, revision: "revision-2", name: "fresh.tar" };
+  api.overview.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+
+  await initI18n("en");
+  const StrictMode = (await import("react")).StrictMode;
+  await act(async () => {
+    root.render(<StrictMode><RecoverySettings onBack={() => {}} /></StrictMode>);
+  });
+
+  // Older request settles first; loading state must stay active until the newer request settles.
+  await act(async () => {
+    first.resolve(overview);
+    await Promise.resolve();
+  });
+  expect(button("Refresh").disabled).toBe(true);
+  expect(host.textContent).not.toContain("synthetic.tar");
+
+  await act(async () => {
+    second.resolve({ ...overview, bundles: [bundleV2] });
+    await Promise.resolve();
+  });
+  expect(button("Refresh").disabled).toBe(false);
+  expect(host.textContent).toContain("fresh.tar");
+});
