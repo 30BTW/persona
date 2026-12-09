@@ -314,7 +314,7 @@ func (pl *plan) findForwarders() {
 }
 
 // findReceivers records the set's methods on Service and whether their receiver can be renamed c: not when the
-// body already uses the name c.
+// signature or body already uses the name c.
 func (pl *plan) findReceivers() {
 	for _, n := range pl.set {
 		for _, d := range pl.p.files[n].Decls {
@@ -331,13 +331,20 @@ func (pl *plan) findReceivers() {
 					pl.recvOf[r] = fd
 				}
 			}
-			if fd.Body != nil {
-				ast.Inspect(fd.Body, func(x ast.Node) bool {
+			usesC := func(root ast.Node) {
+				ast.Inspect(root, func(x ast.Node) bool {
 					if id, ok := x.(*ast.Ident); ok && id.Name == "c" {
 						pl.keepRecvName[fd] = true
+						return false
 					}
 					return true
 				})
+			}
+			if fd.Type != nil {
+				usesC(fd.Type)
+			}
+			if fd.Body != nil && !pl.keepRecvName[fd] {
+				usesC(fd.Body)
 			}
 		}
 	}
