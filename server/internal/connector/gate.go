@@ -183,7 +183,7 @@ func matchRule(r Rule, id, name string, fields map[string]any) bool {
 		if matchFieldsAny(r.Match, fields) {
 			return true
 		}
-		if id == clubConnector && isClubSessionAction(name) {
+		if id == clubConnector && (isClubSessionAction(name) || name == clubAgentStart) {
 			if withAcc := clubFieldsWithSessionAccount(fields); withAcc != nil {
 				return matchFieldsAny(r.Match, withAcc)
 			}
@@ -191,6 +191,19 @@ func matchRule(r Rule, id, name string, fields map[string]any) bool {
 		return false
 	}
 	return matchFields(r.Match, fields)
+}
+
+func lookupFieldAny(fields map[string]any, target string) (val any, exact, found bool) {
+	if v, ok := fields[target]; ok {
+		return v, true, true
+	}
+	want := strings.Map(foldRune, target)
+	for k, v := range fields {
+		if strings.Map(foldRune, k) == want {
+			return v, false, true
+		}
+	}
+	return nil, false, false
 }
 
 func matchClubRule(kind, val, name string, fields map[string]any) bool {
@@ -203,9 +216,9 @@ func matchClubRule(kind, val, name string, fields map[string]any) bool {
 		if !ok || !clubSessionKeyOK(got) || got != val {
 			return false
 		}
-		if rawAcc, hasAcc := fields["account_id"]; hasAcc {
+		if rawAcc, exact, hasAcc := lookupFieldAny(fields, "account_id"); hasAcc {
 			acc, ok := rawAcc.(string)
-			if !ok || !clubAccountIDOK(acc) {
+			if !exact || !ok || !clubAccountIDOK(acc) {
 				return false
 			}
 			_, skAcc, _, ok := parseClubSessionKey(got)
@@ -221,9 +234,9 @@ func matchClubRule(kind, val, name string, fields map[string]any) bool {
 			if !ok || !clubAccountIDOK(gotAcc) || gotAcc != val {
 				return false
 			}
-			if rawSK, hasSK := fields["session_key"]; hasSK {
+			if rawSK, exact, hasSK := lookupFieldAny(fields, "session_key"); hasSK {
 				sk, ok := rawSK.(string)
-				if !ok {
+				if !exact || !ok {
 					return false
 				}
 				_, skAcc, _, ok := parseClubSessionKey(sk)
@@ -241,9 +254,9 @@ func matchClubRule(kind, val, name string, fields map[string]any) bool {
 			if !ok || skAcc != val {
 				return false
 			}
-			if rawAcc, hasAcc := fields["account_id"]; hasAcc {
+			if rawAcc, exact, hasAcc := lookupFieldAny(fields, "account_id"); hasAcc {
 				gotAcc, ok := rawAcc.(string)
-				if !ok || gotAcc != val {
+				if !exact || !ok || gotAcc != val {
 					return false
 				}
 			}
@@ -260,11 +273,7 @@ func clubFieldsWithSessionAccount(fields map[string]any) map[string]any {
 	skFold := strings.Map(foldRune, "session_key")
 	var sk string
 	for k, v := range fields {
-		folded := strings.Map(foldRune, k)
-		if folded == accFold {
-			return nil
-		}
-		if folded == skFold {
+		if strings.Map(foldRune, k) == skFold {
 			s, ok := v.(string)
 			if !ok {
 				return nil
@@ -278,6 +287,9 @@ func clubFieldsWithSessionAccount(fields map[string]any) map[string]any {
 	}
 	out := make(map[string]any, len(fields)+1)
 	for k, v := range fields {
+		if strings.Map(foldRune, k) == accFold {
+			continue
+		}
 		out[k] = v
 	}
 	out["account_id"] = acc
