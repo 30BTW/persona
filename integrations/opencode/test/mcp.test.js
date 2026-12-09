@@ -197,3 +197,30 @@ test('stale forSession release preserves replaced route and non-object JSON-RPC 
   assert.equal(afterNewRelease.status, 404)
 })
 
+test('stop() during startup rejects pending allocate and forSession calls with MCP proxy closed instead of hanging or crashing', async () => {
+  const proxy = createMcpProxy({ tools: () => [], call: () => ({ content: [] }) })
+  const alloc = proxy.allocate({ assistant: true, sessionId: 'ses_race_1' })
+  const sess = proxy.forSession({ id: 'ses_race_2', assistant: false })
+  proxy.stop()
+
+  let timer
+  const settled = await Promise.race([
+    Promise.allSettled([alloc, sess]),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('allocate/forSession hung after stop()')), 1000)
+      timer.unref?.()
+    }),
+  ]).finally(() => clearTimeout(timer))
+  for (const res of settled) {
+    assert.equal(res.status, 'rejected', 'route creation must fail when stop() races startup')
+    assert.match(res.reason?.message ?? '', /MCP proxy closed/)
+  }
+
+  // Also when already listening: stop() before the microtask after await starting must reject cleanly, not throw TypeError.
+  const proxy2 = createMcpProxy({ tools: () => [], call: () => ({ content: [] }) })
+  await proxy2.allocate({ assistant: true, sessionId: 'ses_warm' })
+  const racing = proxy2.allocate({ assistant: true, sessionId: 'ses_race_3' })
+  proxy2.stop()
+  await assert.rejects(racing, /MCP proxy closed/)
+})
+

@@ -12,6 +12,7 @@ export function createMcpProxy({ tools, call, log = () => {} }) {
   const expectedAuth = Buffer.from(`Bearer ${token}`)
   const routes = new Map() // pathname -> binding object
   let starting
+  let abortStarting
   let closed = false
 
   const server = createServer(async (req, res) => {
@@ -125,16 +126,42 @@ export function createMcpProxy({ tools, call, log = () => {} }) {
   async function ensureListening() {
     if (closed) throw new Error('MCP proxy closed')
     starting ??= new Promise((resolve, reject) => {
-      const onError = (err) => { starting = undefined; reject(err) }
-      server.once('error', onError)
-      server.listen(0, '127.0.0.1', () => {
+      let settled = false
+      const settle = (fn, value) => {
+        if (settled) return
+        settled = true
+        abortStarting = undefined
+        fn(value)
+      }
+      const onError = (err) => {
+        server.off('listening', onListening)
+        if (!settled) starting = undefined
+        settle(reject, closed ? new Error('MCP proxy closed') : err)
+      }
+      const onListening = () => {
         server.off('error', onError)
         server.unref?.()
-        resolve()
-      })
+        if (closed) {
+          try { server.closeAllConnections?.() } catch {}
+          try { server.close() } catch {}
+          settle(reject, new Error('MCP proxy closed'))
+          return
+        }
+        settle(resolve)
+      }
+      abortStarting = () => {
+        starting = undefined
+        settle(reject, new Error('MCP proxy closed'))
+      }
+      server.once('error', onError)
+      server.once('listening', onListening)
+      server.listen(0, '127.0.0.1')
     })
     await starting
-    return server.address().port
+    if (closed) throw new Error('MCP proxy closed')
+    const addr = server.address()
+    if (!addr || typeof addr === 'string') throw new Error('MCP proxy closed')
+    return addr.port
   }
 
   function makeEndpoint(port, pathname) {
@@ -189,6 +216,7 @@ export function createMcpProxy({ tools, call, log = () => {} }) {
     stop() {
       closed = true
       routes.clear()
+      abortStarting?.()
       try { server.closeAllConnections?.() } catch {}
       try { server.close() } catch {}
     },
