@@ -109,7 +109,8 @@ struct AssistantSidebarDirection<Head: View>: View {
         Button {
             withAnimation(Theme.Motion.state) { open.toggle() }
         } label: {
-            ThemedIcon(open ? Theme.Icon.collapse : Theme.Icon.expand)
+            // The head opens the direction's conversation: its fold is the in-place ⌄ / ⌃ (3.10.1).
+            DisclosureChevron(open: open, style: .besideNavigation)
                 .font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
                 .padding(.trailing, Theme.Space.s)
                 .padding(.vertical, Theme.Sidebar.rowPadding)
@@ -243,7 +244,7 @@ struct DirectionFoldButton: View {
         Button {
             withAnimation(Theme.Motion.state) { toggle() }
         } label: {
-            ThemedIcon(unfolded ? Theme.Icon.collapse : Theme.Icon.expand)
+            DisclosureChevron(open: unfolded, style: .besideNavigation)
                 .font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
                 .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Sidebar.row)
                 .contentShape(.rect)

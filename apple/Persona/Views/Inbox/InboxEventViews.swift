@@ -843,7 +843,8 @@ struct InboxChainSection: View {
                 // An entry that goes somewhere and has messages too: they open here with the chevron.
                 if target.navigates && unfolds(e) {
                     Button { toggle(e) } label: {
-                        ThemedIcon(open ? Theme.Icon.collapse : Theme.Icon.expand)
+                        // The entry's › opens where it goes: its fold is the in-place ⌄ / ⌃ (3.10.1).
+                        DisclosureChevron(open: open, style: .besideNavigation)
                             .font(Theme.Font.labelHeavy).foregroundStyle(.secondary)
                             .scaledFrame(width: Theme.Size.tapTarget, alignment: .trailing)
                             .contentShape(.rect)

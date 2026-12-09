@@ -535,20 +535,14 @@ struct MinutesItemRow<Below: View>: View {
         .accessibilityIdentifier("minutes-time")
     }
 
-    /// Opens the transcript lines around it under the item. A chevron beside the time, so an item stays one line taller
-    /// than its words; VoiceOver hears what it opens and whether it is open.
+    /// Opens the transcript lines around it under the item: the words as they were said, the shared fold's Original
+    /// (3.10.1 `.raw`, #23900) beside the time. VoiceOver hears which time. The shared button takes taps a space around
+    /// its words; that much room before it keeps them off the time's own target.
     private func disclosure(_ at: Double) -> some View {
-        Button(action: toggle) {
-            ThemedIcon(open ? Theme.Icon.collapse : Theme.Icon.expand)
-                .font(Theme.Font.captionStrong)
-                .foregroundStyle(.secondary)
-                .scaledFrame(minWidth: Theme.Size.tapTarget, minHeight: Theme.Size.tapTarget)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "Transcript around \(RecordingFormat.clock(at))"))
-        .accessibilityValue(open ? Text("Expanded") : Text("Collapsed"))
-        .accessibilityIdentifier("minutes-item-context")
+        DisclosureButton(kind: .raw, open: open, identifier: "minutes-item-context", action: toggle)
+            .padding(.leading, Theme.Space.m)
+            .scaledFrame(minHeight: Theme.Size.tapTarget)
+            .accessibilityHint(String(localized: "Transcript around \(RecordingFormat.clock(at))"))
     }
 }
 

@@ -43,14 +43,23 @@ enum DisclosureUnit: Equatable {
 }
 
 /// The fold's chevron: pointing right while folded, turning down once open, with the state spring.
+/// `.besideNavigation`: an icon-only fold in a row that also opens a page (3.10.1), down while folded and up once open,
+/// so it never reads as that row's "›" (opening the fold stays on the page; the row's › leaves it).
 struct DisclosureChevron: View {
+    enum Style { case standard, besideNavigation }
+
     var open: Bool
+    var style: Style = .standard
 
     var body: some View {
-        ThemedIcon(Theme.Icon.disclosure)
-            .rotationEffect(.degrees(open ? 90 : 0))
-            .animation(Theme.Motion.standard, value: open)
-            .accessibilityHidden(true)
+        Group {
+            switch style {
+            case .standard: ThemedIcon(Theme.Icon.disclosure).rotationEffect(.degrees(open ? 90 : 0))
+            case .besideNavigation: ThemedIcon(Theme.Icon.expand).rotationEffect(.degrees(open ? 180 : 0))
+            }
+        }
+        .animation(Theme.Motion.standard, value: open)
+        .accessibilityHidden(true)
     }
 }
 
