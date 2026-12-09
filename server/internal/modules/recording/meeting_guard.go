@@ -39,13 +39,15 @@ const (
 const codeBadReminder = "bad_reminder"
 
 // meetingGuard is a run's reminders: when each reason reminded (zero: not yet, or kept since), until when Keep
-// Recording silences it, where the silence counts from after a Keep Recording (recording seconds), and the speech heard
-// up to the quiet reminder (for the auto-end).
+// Recording silences it, where the silence counts from after a Keep Recording (recording seconds and wall clock when
+// no audio has arrived), and the speech heard up to the quiet reminder (for the auto-end).
 type meetingGuard struct {
-	remindedAt  map[string]time.Time
-	keptUntil   map[string]time.Time
-	quietFrom   float64
-	quietSpeech float64
+	remindedAt     map[string]time.Time
+	keptUntil      map[string]time.Time
+	quietFrom      float64
+	quietFromWall  time.Time
+	quietSpeech    float64
+	quietSpeechSeq int64
 }
 
 // due: reason may remind at now (not reminded since it was last kept, and not silenced).
@@ -70,25 +72,51 @@ func (r *hubRun) guardCheck(now time.Time) {
 	var due []reminder
 	end := false
 	r.mu.Lock()
-	if r.stopped || r.ended || r.edge == 0 {
+	if r.stopped || r.ended {
 		r.mu.Unlock()
 		return
 	}
 	g := &r.guard
-	edge := float64(r.edge) / recordingwire.AudioRate
-	if quiet > 0 && edge-max(r.speechTo, g.quietFrom) >= quiet.Seconds() && g.due(reminderQuiet, now) {
+	var quietDue, longDue bool
+	var longMinutes int
+	if r.edge > 0 {
+		edge := float64(r.edge) / recordingwire.AudioRate
+		quietDue = quiet > 0 && edge-max(r.speechTo, g.quietFrom) >= quiet.Seconds()
+		longDue = limit > 0 && edge >= limit.Seconds()
+		longMinutes = int(edge / 60)
+	} else {
+		// When no audio frames have arrived, time the quiet and long reminders by the wall clock.
+		wallSince := r.createdAt
+		if r.speechAt.After(wallSince) {
+			wallSince = r.speechAt
+		}
+		if g.quietFromWall.After(wallSince) {
+			wallSince = g.quietFromWall
+		}
+		quietDue = quiet > 0 && !wallSince.IsZero() && now.Sub(wallSince) >= quiet
+		longDue = limit > 0 && !r.createdAt.IsZero() && now.Sub(r.createdAt) >= limit
+		if !r.createdAt.IsZero() {
+			longMinutes = int(now.Sub(r.createdAt) / time.Minute)
+		}
+	}
+	if quietDue && g.due(reminderQuiet, now) {
 		g.remind(reminderQuiet, now)
 		g.quietSpeech = r.speechTo
+		g.quietSpeechSeq = r.speechSeq
 		due = append(due, reminder{reason: reminderQuiet, minutes: int(quiet / time.Minute)})
 	}
-	if limit > 0 && edge >= limit.Seconds() && g.due(reminderLong, now) {
+	if longDue && g.due(reminderLong, now) {
 		g.remind(reminderLong, now)
-		due = append(due, reminder{reason: reminderLong, minutes: int(edge / 60)})
+		due = append(due, reminder{reason: reminderLong, minutes: longMinutes})
 	}
 	for _, d := range due {
 		r.phoneSendLocked(map[string]any{"type": "reminder", "reason": d.reason, "minutes": d.minutes})
 	}
-	if at := g.remindedAt[reminderQuiet]; autoEnd && quiet > 0 && !at.IsZero() && now.Sub(at) >= r.s.tm().guardAutoEnd && r.speechTo <= g.quietSpeech {
+	// Server-captured bot recordings auto-end on an unanswered quiet reminder even when the owner's general
+	// phone/web auto-end setting is left at its default (off).
+	effectiveAutoEnd := autoEnd || r.bot
+	if at := g.remindedAt[reminderQuiet]; effectiveAutoEnd && quiet > 0 && !at.IsZero() &&
+		now.Sub(at) >= r.s.tm().guardAutoEnd && r.speechTo <= g.quietSpeech && r.speechSeq == g.quietSpeechSeq {
 		end = true
 	}
 	e := r.e
@@ -126,6 +154,7 @@ func (r *hubRun) keep(reason string, now time.Time) bool {
 	g.keptUntil[reason] = now.Add(r.s.tm().guardKeep)
 	if reason == reminderQuiet {
 		g.quietFrom = float64(r.edge) / recordingwire.AudioRate
+		g.quietFromWall = now
 	}
 	return true
 }

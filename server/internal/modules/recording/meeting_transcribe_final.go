@@ -167,7 +167,10 @@ func (s *Recordings) finalLook(ctx context.Context, e *kb.Engine, id string, now
 		run := s.hubRunOf(string(rec.ID))
 		open := run != nil && run.socketOpen()
 		waited := complete && now.Sub(t.CompleteAt) >= s.tm().finalGapWait
-		if !stale && !waited && (open || len(t.Gaps) > 0) {
+		held, heldErr := writersOf(e).AudioHeld(string(rec.ID))
+		noAudio := heldErr == nil && len(held) == 0
+		waitForGaps := len(t.Gaps) > 0 && !noAudio && !isBotRecording(rec)
+		if !stale && !waited && (open || waitForGaps) {
 			return // waits for the socket's end and the gap uploads
 		}
 	}

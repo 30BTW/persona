@@ -53,6 +53,17 @@ const (
 	ParticipantLeft   ParticipantAction = "left"
 )
 
+// ParticipantStatus is a meeting participant's lifecycle state reported by GET /open-apis/vc/v1/meetings/{id}.
+type ParticipantStatus int
+
+const (
+	ParticipantStatusUnknown   ParticipantStatus = 0
+	ParticipantStatusCalling   ParticipantStatus = 1
+	ParticipantStatusInMeeting ParticipantStatus = 2
+	ParticipantStatusRinging   ParticipantStatus = 3
+	ParticipantStatusLeft      ParticipantStatus = 4
+)
+
 // ConfigureIssue is why applying or publishing meeting app permissions stopped.
 type ConfigureIssue string
 
@@ -215,6 +226,8 @@ type ParticipantEvent struct {
 	Action   ParticipantAction `json:"action"`
 	UserName string            `json:"user_name,omitempty"`
 	OpenID   OpenID            `json:"open_id,omitempty"`
+	EventID  EventID           `json:"event_id,omitempty"`
+	TimeMs   int64             `json:"time_ms,omitempty"`
 }
 
 // EventsPage is one page of parsed in-meeting events from GET /open-apis/vc/v1/bots/events.
@@ -230,22 +243,24 @@ type EventsPage struct {
 
 // MeetingParticipant is one participant returned by GET /open-apis/vc/v1/meetings/{id}.
 type MeetingParticipant struct {
-	UserName  string `json:"user_name,omitempty"`
-	OpenID    OpenID `json:"open_id,omitempty"`
-	UserType  int    `json:"user_type,omitempty"`
-	JoinTime  int64  `json:"join_time,omitempty"`
-	LeaveTime int64  `json:"leave_time,omitempty"`
+	UserName  string            `json:"user_name,omitempty"`
+	OpenID    OpenID            `json:"open_id,omitempty"`
+	UserType  int               `json:"user_type,omitempty"`
+	Status    ParticipantStatus `json:"status,omitempty"`
+	JoinTime  int64             `json:"join_time,omitempty"`
+	LeaveTime int64             `json:"leave_time,omitempty"`
 }
 
 // MeetingInfo is the meeting summary returned by GET /open-apis/vc/v1/meetings/{id}.
 type MeetingInfo struct {
-	MeetingID    MeetingID            `json:"meeting_id,omitempty"`
-	MeetingNo    string               `json:"meeting_no,omitempty"`
-	Topic        string               `json:"topic,omitempty"`
-	Status       MeetingStatus        `json:"status,omitempty"`
-	StartTime    int64                `json:"start_time,omitempty"`
-	EndTime      int64                `json:"end_time,omitempty"`
-	Participants []MeetingParticipant `json:"participants,omitempty"`
+	MeetingID        MeetingID            `json:"meeting_id,omitempty"`
+	MeetingNo        string               `json:"meeting_no,omitempty"`
+	Topic            string               `json:"topic,omitempty"`
+	Status           MeetingStatus        `json:"status,omitempty"`
+	StartTime        int64                `json:"start_time,omitempty"`
+	EndTime          int64                `json:"end_time,omitempty"`
+	ParticipantCount int                  `json:"participant_count,omitempty"`
+	Participants     []MeetingParticipant `json:"participants,omitempty"`
 }
 
 // Invite is a decoded vc.bot.meeting_invited_v1 event.

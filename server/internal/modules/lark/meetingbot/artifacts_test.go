@@ -386,6 +386,7 @@ func TestSessionRecoveryKeepsArtifactsWithoutRefetching(t *testing.T) {
 		cap:         capPort,
 	}
 	svc := NewService(host)
+	svc.SetClock(func() time.Time { return time.Date(2026, 11, 10, 14, 5, 0, 0, time.UTC) })
 	svc.SetIntervals(10*time.Millisecond, 50*time.Millisecond)
 	svc.Start(ctx)
 	if err := svc.Wait(ctx); err != nil {

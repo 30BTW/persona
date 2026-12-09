@@ -160,11 +160,16 @@ func (sess *session) runAudioAttempt(
 				sess.mu.Unlock()
 			}
 			if err := feed.Audio(data); err != nil {
-				if errors.Is(err, recordingwire.ErrRecordingStopped) || errors.Is(err, recordingwire.ErrFeedClosed) {
+				if errors.Is(err, recordingwire.ErrRecordingStopped) {
+					sess.requestEnd("recording_stopped")
+					return nil
+				}
+				if errors.Is(err, recordingwire.ErrFeedClosed) {
 					return nil
 				}
 				return err
 			}
+			sess.noteAudioReceived()
 			continue
 		}
 
@@ -202,7 +207,11 @@ func (sess *session) runAudioAttempt(
 		case extwire.MAFSeek:
 			if frame.At != nil {
 				if err := feed.Seek(*frame.At); err != nil {
-					if errors.Is(err, recordingwire.ErrRecordingStopped) || errors.Is(err, recordingwire.ErrFeedClosed) {
+					if errors.Is(err, recordingwire.ErrRecordingStopped) {
+						sess.requestEnd("recording_stopped")
+						return nil
+					}
+					if errors.Is(err, recordingwire.ErrFeedClosed) {
 						return nil
 					}
 					return err

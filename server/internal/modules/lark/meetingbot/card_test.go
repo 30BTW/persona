@@ -327,6 +327,7 @@ func TestLiveCardRestartRecoveryReusesPersistedCardID(t *testing.T) {
 	}
 
 	svc := NewService(host)
+	svc.SetClock(func() time.Time { return time.Date(2026, 12, 7, 9, 5, 0, 0, time.UTC) })
 	svc.SetIntervals(15*time.Millisecond, 200*time.Millisecond)
 	svc.SetCardInterval(40 * time.Millisecond)
 	svc.Start(ctx)

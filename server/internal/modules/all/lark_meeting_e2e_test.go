@@ -926,3 +926,172 @@ func TestLarkMeetingLiveCardToFinalMinutesE2E(t *testing.T) {
 		t.Fatalf("legacy ChannelsPushed called %d times, want 0 (replaced by live-to-final card)", legacyPushes)
 	}
 }
+
+// End-to-end auto-leave when everyone leaves a hub-mode Lark meeting that received zero audio bytes:
+// with real finalGapWait (30 minutes), the bot auto-leaves once alone, finalizes the recording,
+// leaves Lark, skips the 30-minute gap hold, generates minutes promptly from captions, and updates
+// the live card into the final minutes card in place.
+func TestLarkMeetingEndToEndAutoLeaveAloneNoAudioMinutesPromptly(t *testing.T) {
+	env := newCaptureE2EEnv(t,
+		voice.Config{Providers: []voice.Provider{{ID: "dev", Dialect: voice.DialectFake}}},
+		`{"title":"Stability Review","headline":"Reviewed cache stability and next steps.","conclusions":[{"text":"Add auto-leave safeguards","line":1}],"topics":[{"title":"Auto-leave","group":"Reliability","icon":"progress","decisions":[{"text":"Finalize no-audio meetings promptly","line":1}]}],"actions":[{"who":"Alex","what":"Roll out the meeting bot fix","line":1}]}`)
+	env.host.finalGapWait = 30 * time.Minute
+	startMinutesAndFinalWorkers(env)
+
+	plat := newLarkMeetingE2EPlatform(t, "7000999888111", "Stability Review")
+	plat.eventPages = []map[string]any{
+		{
+			"code": 0,
+			"data": map[string]any{
+				"page_token": "tok_noaudio_1",
+				"events": []any{
+					map[string]any{
+						"event_type": "transcript_received",
+						"payload": map[string]any{
+							"transcript_received_items": []any{
+								map[string]any{
+									"speaker":       map[string]any{"user_name": "Alex", "id": "ou_owner"},
+									"text":          "Add auto-leave safeguards and finalize no-audio meetings promptly.",
+									"sentence_id":   "s_na_1",
+									"start_time_ms": "1000",
+									"end_time_ms":   "4000",
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	var clkMu sync.Mutex
+	curNow := time.Now().UTC().Add(-2 * time.Minute)
+	nowFn := func() time.Time {
+		clkMu.Lock()
+		defer clkMu.Unlock()
+		return curNow
+	}
+	advance := func(d time.Duration) {
+		clkMu.Lock()
+		curNow = curNow.Add(d)
+		clkMu.Unlock()
+	}
+
+	// Hub transcription mode is selected (dialAudio != nil) while the audio stream sends 0 bytes of PCM.
+	host := &larkMeetingE2EHost{
+		t:           t,
+		runCtx:      env.host.runCtx,
+		client:      feishubot.New("cli_e2e", "secret_e2e", plat.srv.URL),
+		ownerOpenID: "ou_owner",
+		botOpenID:   "ou_bot_e2e",
+		enabled:     true,
+		cap:         env.cap,
+		prefTr:      recordingwire.TranscriptionHub,
+		dialAudio: func(ctx context.Context, _ string) (botport.MeetingAudioConn, error) {
+			return &e2eIdleAudioConn{closed: make(chan struct{})}, nil
+		},
+	}
+	svc := botport.NewMeetingService(host).(*meetingbot.Service)
+	svc.SetClock(nowFn)
+	svc.SetIntervals(15*time.Millisecond, 50*time.Millisecond)
+	svc.SetStatusPollInterval(20 * time.Millisecond)
+	svc.SetAutoLeaveTimeouts(2*time.Minute, 15*time.Minute, 4*time.Hour)
+	svc.SetCardInterval(30 * time.Millisecond)
+
+	svc.Start(env.host.runCtx)
+	svc.OnInvite(env.host.runCtx, larkmeetingwire.Invite{
+		EventID:       "evt_na_e2e",
+		MeetingNo:     "999888111",
+		Topic:         "Stability Review",
+		InviterOpenID: "ou_owner",
+		InviterName:   "Alex",
+	})
+
+	recID := meetingbot.RecordingID("7000999888111")
+	waitUntil(t, "initial caption poll", func() bool { return plat.eventsHits.Load() >= 2 })
+
+	// Everyone leaves via participant_left (meeting status remains 2 = in progress because bot is still inside).
+	plat.mu.Lock()
+	plat.eventPages = append(plat.eventPages, map[string]any{
+		"code": 0,
+		"data": map[string]any{
+			"page_token": "tok_noaudio_2",
+			"events": []any{
+				map[string]any{
+					"event_id":   "ev_alex_left",
+					"event_type": "participant_left",
+					"payload": map[string]any{
+						"participant_left_items": []any{
+							map[string]any{"participant": map[string]any{"id": "ou_owner", "user_name": "Alex"}},
+						},
+					},
+				},
+			},
+		},
+	})
+	plat.mu.Unlock()
+
+	beforeHits := plat.eventsHits.Load()
+	waitUntil(t, "participant_left ingested", func() bool { return plat.eventsHits.Load() >= beforeHits+2 })
+
+	// Advance clock past the 2-minute alone timeout -> bot auto-leaves, finalizes recording, leaves Lark,
+	// FinalPasses does not hold 30 minutes, minutes generate promptly, and live card becomes Final Minutes.
+	advance(2*time.Minute + 5*time.Second)
+
+	waitCtx, waitCancel := context.WithTimeout(env.host.runCtx, 10*time.Second)
+	defer waitCancel()
+	if err := svc.Wait(waitCtx); err != nil {
+		t.Fatalf("bot did not auto-leave when alone: %v", err)
+	}
+
+	waitUntil(t, "no-audio minutes ready promptly without 30m wait", func() bool {
+		r, ok := env.host.eng.Store.Recording(recID)
+		if !ok || !r.Complete || r.MinutesState != recordingwire.MinutesReady {
+			return false
+		}
+		if r.Conv == nil || r.Conv.Transcription == nil || r.Conv.Transcription.State != recordingwire.TranscriptionFailed {
+			return false
+		}
+		plat.mu.Lock()
+		defer plat.mu.Unlock()
+		if len(plat.updatedCards) == 0 {
+			return false
+		}
+		last := plat.updatedCards[len(plat.updatedCards)-1]
+		return last.messageID == "om_e2e_card" && strings.Contains(last.content, "Add auto-leave safeguards")
+	})
+
+	plat.mu.Lock()
+	leaves := slices.Clone(plat.leaveCalls)
+	plat.mu.Unlock()
+	if len(leaves) != 1 || leaves[0] != "7000999888111" {
+		t.Fatalf("leaveCalls = %v, want [7000999888111]", leaves)
+	}
+}
+
+type e2eIdleAudioConn struct {
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (c *e2eIdleAudioConn) Read(ctx context.Context) (bool, []byte, error) {
+	select {
+	case <-c.closed:
+		return false, nil, errors.New("closed")
+	case <-ctx.Done():
+		return false, nil, ctx.Err()
+	}
+}
+
+func (c *e2eIdleAudioConn) WriteText(_ context.Context, data []byte) error {
+	var f extwire.MeetingAudioFrame
+	if json.Unmarshal(data, &f) == nil && f.Type == extwire.MAFStop {
+		_ = c.Close()
+	}
+	return nil
+}
+
+func (c *e2eIdleAudioConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return nil
+}

@@ -481,3 +481,58 @@ func TestFinalPassAfterACrashKeepsItsTiming(t *testing.T) {
 		})
 	}
 }
+
+// A completed hub-mode recording with no stored audio (such as a bot session whose audio stream never
+// delivered PCM) does not wait finalGapWait (30 minutes): finalRound finishes it immediately so
+// minutes can start promptly from captions, while a phone recording with partial audio and a gap still waits.
+func TestFinalPassNoAudioStartsMinutesPromptlyWithoutGapWait(t *testing.T) {
+	h := newHubFixture(t)
+	recTimings(h.s, map[string]time.Duration{"finalGapWait": 30 * time.Minute}, nil)
+
+	// 1. Bot recording with 0 bytes of hub audio and Lark captions: completes -> immediately marked failed -> minutes start at once.
+	capPort := h.s.Capture()
+	ctx := t.Context()
+	started := time.Now().UTC().Add(-15 * time.Minute)
+	ended := time.Now().UTC()
+	botRec := meetingRec
+	u := recordingwire.RecordingUpload{
+		Revision:      1,
+		StartedAt:     started,
+		EndedAt:       &ended,
+		Duration:      900,
+		Device:        recordingwire.DeviceLark,
+		Title:         "No-Audio Bot Sync",
+		Kind:          recordingwire.RecordingMeeting,
+		Complete:      true,
+		Segments:      []kbwire.RecordingSegment{{Start: 1, End: 5, Text: "We agreed to ship the fix today."}},
+		Transcription: recordingwire.TranscriptionHub,
+		Capture: &recordingwire.MeetingCapture{
+			Kind:      recordingwire.CaptureKindLark,
+			MeetingID: "7000999",
+			MeetingNo: "999000111",
+			BotOpenID: "ou_bot",
+			JoinedAt:  started,
+		},
+	}
+	u.SetRoom(recordingwire.AttendanceListener)
+	if _, err := capPort.Put(ctx, botRec, u); err != nil {
+		t.Fatalf("Capture.Put: %v", err)
+	}
+	// Verify gap [0, 900] was recorded in meeting.json, yet finalRound does NOT hold 30 minutes.
+	m, _, err := writersOf(h.engine()).MeetingRead(botRec)
+	if err != nil || len(m.Transcription.Gaps) == 0 {
+		t.Fatalf("expected initial no-audio gap in meeting.json, got %+v %v", m.Transcription, err)
+	}
+	h.finalState(botRec, "failed")
+	h.minutesFor(botRec, `{"title":"No-Audio Bot Sync","decisions":[{"text":"Ship the fix today","line":1}]}`)
+	if rec := h.stored(botRec); rec.MinutesState != recordingwire.MinutesReady {
+		t.Fatalf("MinutesState = %q, want ready", rec.MinutesState)
+	}
+
+	// 2. Phone recording with partial stored audio and a gap still waits finalGapWait (30 minutes).
+	h.meetingAudio(meetingOther)
+	h.s.finalRound(context.Background())
+	if tr := h.transcription(meetingOther); tr["state"] != "finishing" || len(tr["gaps"].([]any)) != 1 {
+		t.Fatalf("phone recording with partial audio did not wait for gap upload: %v", tr)
+	}
+}

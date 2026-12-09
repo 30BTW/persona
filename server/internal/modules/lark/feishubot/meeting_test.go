@@ -551,6 +551,122 @@ func TestMeetingGet(t *testing.T) {
 	}
 }
 
+func TestMeetingGetParsesExtendedParticipantFieldsAndTopLevelFallback(t *testing.T) {
+	noBackoff(t)
+	c := meetingTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		okJSON(w, map[string]any{
+			"code": 0,
+			"data": map[string]any{
+				"meeting": map[string]any{
+					"id":         "7000556",
+					"meeting_no": "222333444",
+					"topic":      "Standup",
+					"status":     2,
+				},
+				"participant_count": "2",
+				"participants": []any{
+					map[string]any{
+						"id":               "ou_alice",
+						"user_name":        "Alice",
+						"user_type":        1,
+						"status":           4,
+						"first_join_time":  "1700000100",
+						"final_leave_time": "1700000500",
+					},
+					map[string]any{
+						"id":              "ou_bot",
+						"user_name":       "Persona Bot",
+						"status":          2,
+						"first_join_time": "1700000105",
+					},
+				},
+			},
+		})
+	})
+
+	info, err := c.MeetingGet(t.Context(), "7000556")
+	if err != nil {
+		t.Fatalf("MeetingGet error: %v", err)
+	}
+	if info.ParticipantCount != 2 {
+		t.Fatalf("ParticipantCount = %d, want 2", info.ParticipantCount)
+	}
+	if len(info.Participants) != 2 {
+		t.Fatalf("participants = %+v, want 2", info.Participants)
+	}
+	if info.Participants[0].Status != larkmeetingwire.ParticipantStatusLeft ||
+		info.Participants[0].JoinTime != 1700000100 || info.Participants[0].LeaveTime != 1700000500 {
+		t.Fatalf("participant[0] = %+v, want status=4 join=1700000100 leave=1700000500", info.Participants[0])
+	}
+	if info.Participants[1].Status != larkmeetingwire.ParticipantStatusInMeeting ||
+		info.Participants[1].JoinTime != 1700000105 || info.Participants[1].LeaveTime != 0 {
+		t.Fatalf("participant[1] = %+v, want status=2 join=1700000105 leave=0", info.Participants[1])
+	}
+}
+
+func TestBotEventsParsesParticipantEventIDAndTimestamp(t *testing.T) {
+	noBackoff(t)
+	c := meetingTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		okJSON(w, map[string]any{
+			"code": 0,
+			"data": map[string]any{
+				"events": []any{
+					map[string]any{
+						"event_id":   "ev_join_1",
+						"event_type": "participant_joined",
+						"time_ms":    "1700000100000",
+						"payload": map[string]any{
+							"participant_joined_items": []any{
+								map[string]any{
+									"participant": map[string]any{"id": "ou_alice", "user_name": "Alice"},
+								},
+							},
+						},
+					},
+					map[string]any{
+						"event_type": "participant_left",
+						"payload": map[string]any{
+							"participant_left_items": []any{
+								map[string]any{
+									"item_id":     "item_left_1",
+									"leave_time":  "1700000200",
+									"participant": map[string]any{"id": "ou_alice", "user_name": "Alice"},
+								},
+							},
+						},
+					},
+				},
+			},
+		})
+	})
+
+	page, err := c.BotEvents(t.Context(), "7000111", "", 50)
+	if err != nil {
+		t.Fatalf("BotEvents error: %v", err)
+	}
+	if len(page.Participants) != 2 {
+		t.Fatalf("participants = %+v, want 2", page.Participants)
+	}
+	if page.Participants[0] != (larkmeetingwire.ParticipantEvent{
+		Action:   larkmeetingwire.ParticipantJoined,
+		UserName: "Alice",
+		OpenID:   "ou_alice",
+		EventID:  "ev_join_1",
+		TimeMs:   1700000100000,
+	}) {
+		t.Fatalf("participants[0] = %+v", page.Participants[0])
+	}
+	if page.Participants[1] != (larkmeetingwire.ParticipantEvent{
+		Action:   larkmeetingwire.ParticipantLeft,
+		UserName: "Alice",
+		OpenID:   "ou_alice",
+		EventID:  "item_left_1",
+		TimeMs:   1700000200,
+	}) {
+		t.Fatalf("participants[1] = %+v", page.Participants[1])
+	}
+}
+
 func TestRealtimeEndpointRedactsCredentials(t *testing.T) {
 	noBackoff(t)
 	secretURL := "wss://rtc.example.com/ws?token=super-secret-live-token&sig=xyz"

@@ -732,6 +732,12 @@ func (c *Client) MeetingGet(ctx context.Context, meetingID string) (larkmeetingw
 	d := out.rawMeetingDetail
 	if out.Meeting != nil {
 		d = *out.Meeting
+		if len(d.Participants) == 0 && len(out.rawMeetingDetail.Participants) > 0 {
+			d.Participants = out.rawMeetingDetail.Participants
+		}
+		if d.ParticipantCount.int64() == 0 && out.rawMeetingDetail.ParticipantCount.int64() > 0 {
+			d.ParticipantCount = out.rawMeetingDetail.ParticipantCount
+		}
 	}
 	participants := make([]larkmeetingwire.MeetingParticipant, 0, len(d.Participants))
 	for _, p := range d.Participants {
@@ -744,18 +750,20 @@ func (c *Client) MeetingGet(ctx context.Context, meetingID string) (larkmeetingw
 			UserName:  name,
 			OpenID:    larkmeetingwire.OpenID(oid),
 			UserType:  int(p.UserType.int64()),
-			JoinTime:  p.JoinTime.int64(),
-			LeaveTime: p.LeaveTime.int64(),
+			Status:    larkmeetingwire.ParticipantStatus(p.Status.int64()),
+			JoinTime:  firstNonZeroInt64(p.JoinTime.int64(), p.FirstJoinTime.int64()),
+			LeaveTime: firstNonZeroInt64(p.LeaveTime.int64(), p.FinalLeaveTime.int64()),
 		})
 	}
 	return larkmeetingwire.MeetingInfo{
-		MeetingID:    larkmeetingwire.MeetingID(firstNonEmptyString(d.ID, d.MeetingID, meetingID)),
-		MeetingNo:    strings.TrimSpace(d.MeetingNo),
-		Topic:        strings.TrimSpace(d.Topic),
-		Status:       larkmeetingwire.MeetingStatus(d.Status.int64()),
-		StartTime:    d.StartTime.int64(),
-		EndTime:      d.EndTime.int64(),
-		Participants: participants,
+		MeetingID:        larkmeetingwire.MeetingID(firstNonEmptyString(d.ID, d.MeetingID, meetingID)),
+		MeetingNo:        strings.TrimSpace(d.MeetingNo),
+		Topic:            strings.TrimSpace(d.Topic),
+		Status:           larkmeetingwire.MeetingStatus(d.Status.int64()),
+		StartTime:        d.StartTime.int64(),
+		EndTime:          d.EndTime.int64(),
+		ParticipantCount: int(d.ParticipantCount.int64()),
+		Participants:     participants,
 	}, nil
 }
 
@@ -824,24 +832,28 @@ func isSafeDiagnosticKey(k string) bool {
 }
 
 type rawMeetingDetail struct {
-	ID           string                  `json:"id"`
-	MeetingID    string                  `json:"meeting_id"`
-	MeetingNo    string                  `json:"meeting_no"`
-	Topic        string                  `json:"topic"`
-	Status       flexInt64               `json:"status"`
-	StartTime    flexInt64               `json:"start_time"`
-	EndTime      flexInt64               `json:"end_time"`
-	Participants []rawMeetingParticipant `json:"participants"`
+	ID               string                  `json:"id"`
+	MeetingID        string                  `json:"meeting_id"`
+	MeetingNo        string                  `json:"meeting_no"`
+	Topic            string                  `json:"topic"`
+	Status           flexInt64               `json:"status"`
+	StartTime        flexInt64               `json:"start_time"`
+	EndTime          flexInt64               `json:"end_time"`
+	ParticipantCount flexInt64               `json:"participant_count"`
+	Participants     []rawMeetingParticipant `json:"participants"`
 }
 
 type rawMeetingParticipant struct {
-	ID        flexID    `json:"id"`
-	OpenID    string    `json:"open_id"`
-	UserName  string    `json:"user_name"`
-	Name      string    `json:"name"`
-	UserType  flexInt64 `json:"user_type"`
-	JoinTime  flexInt64 `json:"join_time"`
-	LeaveTime flexInt64 `json:"leave_time"`
+	ID             flexID    `json:"id"`
+	OpenID         string    `json:"open_id"`
+	UserName       string    `json:"user_name"`
+	Name           string    `json:"name"`
+	UserType       flexInt64 `json:"user_type"`
+	Status         flexInt64 `json:"status"`
+	JoinTime       flexInt64 `json:"join_time"`
+	FirstJoinTime  flexInt64 `json:"first_join_time"`
+	LeaveTime      flexInt64 `json:"leave_time"`
+	FinalLeaveTime flexInt64 `json:"final_leave_time"`
 }
 
 func (p rawMeetingParticipant) openID() string {
@@ -921,6 +933,13 @@ type rawParticipantActivityItem struct {
 	User        rawMeetingUser `json:"user"`
 	ID          flexID         `json:"id"`
 	UserName    string         `json:"user_name"`
+	EventID     string         `json:"event_id"`
+	ItemID      string         `json:"item_id"`
+	TimeMs      flexInt64      `json:"time_ms"`
+	Time        flexInt64      `json:"time"`
+	CreateTime  flexInt64      `json:"create_time"`
+	JoinTime    flexInt64      `json:"join_time"`
+	LeaveTime   flexInt64      `json:"leave_time"`
 }
 
 func (p rawMeetingEventPayload) hasItems() bool {
@@ -933,8 +952,12 @@ func (p rawMeetingEventPayload) hasItems() bool {
 }
 
 type rawMeetingEvent struct {
+	EventID           string                  `json:"event_id"`
 	EventType         string                  `json:"event_type"`
 	ActivityEventType string                  `json:"activity_event_type"`
+	TimeMs            flexInt64               `json:"time_ms"`
+	CreateTime        flexInt64               `json:"create_time"`
+	Time              flexInt64               `json:"time"`
 	Payload           *rawMeetingEventPayload `json:"payload"`
 	rawMeetingEventPayload
 }
@@ -1057,6 +1080,8 @@ func parseMeetingEventsPage(raw json.RawMessage) (larkmeetingwire.EventsPage, er
 					Action:   larkmeetingwire.ParticipantJoined,
 					UserName: name,
 					OpenID:   larkmeetingwire.OpenID(oid),
+					EventID:  larkmeetingwire.EventID(firstNonEmptyString(it.EventID, it.ItemID, ev.EventID)),
+					TimeMs:   firstNonZeroInt64(it.TimeMs.int64(), it.JoinTime.int64(), it.CreateTime.int64(), it.Time.int64(), ev.TimeMs.int64(), ev.CreateTime.int64(), ev.Time.int64()),
 				})
 			}
 		case "participant_left":
@@ -1070,6 +1095,8 @@ func parseMeetingEventsPage(raw json.RawMessage) (larkmeetingwire.EventsPage, er
 					Action:   larkmeetingwire.ParticipantLeft,
 					UserName: name,
 					OpenID:   larkmeetingwire.OpenID(oid),
+					EventID:  larkmeetingwire.EventID(firstNonEmptyString(it.EventID, it.ItemID, ev.EventID)),
+					TimeMs:   firstNonZeroInt64(it.TimeMs.int64(), it.LeaveTime.int64(), it.CreateTime.int64(), it.Time.int64(), ev.TimeMs.int64(), ev.CreateTime.int64(), ev.Time.int64()),
 				})
 			}
 		case "participant_meeting_ended", "meeting_ended":

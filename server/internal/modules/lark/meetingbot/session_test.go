@@ -38,9 +38,13 @@ type fakeFeishuServer struct {
 	leaveCode          int
 	meetingStatus      int
 	meetingTopic       string
+	meetingErrCode     int
+	meetingErrMsg      string
 	participants       []map[string]any
-	eventPages         []map[string]any // served sequentially; last page repeats or returns empty once drained
+	eventPages         []map[string]any // served sequentially; repeats last page when repeatLastPage is true
 	eventCursor        int
+	repeatLastPage     bool
+	eventPageFn        func(call int, token string) map[string]any
 	eventErrCode       int
 	eventErrMsg        string
 	eventsTokens       []string
@@ -133,21 +137,29 @@ func (f *fakeFeishuServer) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{}})
 	case r.Method == http.MethodGet && r.URL.Path == "/open-apis/vc/v1/bots/events":
-		f.eventsHits.Add(1)
+		call := int(f.eventsHits.Add(1))
 		tok := r.URL.Query().Get("page_token")
 		f.mu.Lock()
 		f.eventsTokens = append(f.eventsTokens, tok)
 		errCode, errMsg := f.eventErrCode, f.eventErrMsg
+		pageFn := f.eventPageFn
 		var resp map[string]any
-		if errCode == 0 && f.eventCursor < len(f.eventPages) {
-			resp = f.eventPages[f.eventCursor]
-			f.eventCursor++
+		if errCode == 0 && pageFn == nil {
+			if f.eventCursor < len(f.eventPages) {
+				resp = f.eventPages[f.eventCursor]
+				f.eventCursor++
+			} else if f.repeatLastPage && len(f.eventPages) > 0 {
+				resp = f.eventPages[len(f.eventPages)-1]
+			}
 		}
 		f.mu.Unlock()
 		if errCode != 0 {
 			w.WriteHeader(http.StatusBadRequest)
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": errCode, "msg": errMsg})
 			return
+		}
+		if pageFn != nil {
+			resp = pageFn(call, tok)
 		}
 		if resp == nil {
 			resp = map[string]any{"code": 0, "data": map[string]any{"events": []any{}, "has_more": false}}
@@ -159,8 +171,14 @@ func (f *fakeFeishuServer) handle(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		status := f.meetingStatus
 		topic := f.meetingTopic
+		mErrCode, mErrMsg := f.meetingErrCode, f.meetingErrMsg
 		parts := slices.Clone(f.participants)
 		f.mu.Unlock()
+		if mErrCode != 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": mErrCode, "msg": mErrMsg})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"code": 0,
 			"data": map[string]any{
@@ -285,6 +303,25 @@ func (f *fakeFeishuServer) setEventError(code int, msg string) {
 	f.mu.Lock()
 	f.eventErrCode = code
 	f.eventErrMsg = msg
+	f.mu.Unlock()
+}
+
+func (f *fakeFeishuServer) setMeetingError(code int, msg string) {
+	f.mu.Lock()
+	f.meetingErrCode = code
+	f.meetingErrMsg = msg
+	f.mu.Unlock()
+}
+
+func (f *fakeFeishuServer) setParticipants(parts []map[string]any) {
+	f.mu.Lock()
+	f.participants = parts
+	f.mu.Unlock()
+}
+
+func (f *fakeFeishuServer) appendEventPage(page map[string]any) {
+	f.mu.Lock()
+	f.eventPages = append(f.eventPages, page)
 	f.mu.Unlock()
 }
 
@@ -1254,6 +1291,7 @@ func TestSessionRestartRecoveryLiveAndEnded(t *testing.T) {
 			t: t, runCtx: runCtx, client: feishu.client(),
 			ownerOpenID: "ou_owner", botOpenID: "ou_bot_self", enabled: true, cap: capPort,
 		})
+		svc.SetClock(func() time.Time { return started.Add(2 * time.Minute) })
 		svc.SetIntervals(20*time.Millisecond, 50*time.Millisecond)
 		svc.Start(runCtx)
 

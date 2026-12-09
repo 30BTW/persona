@@ -6,6 +6,7 @@ import (
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/modules/recording/writers"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/kb"
@@ -44,6 +45,7 @@ func (s *Recordings) hubUploaded(e *kb.Engine, id string, segs []kbwire.Recordin
 		return
 	}
 	r.role = rec.AttendanceRole()
+	r.bot = r.bot || isBotRecording(rec)
 	if t := m.Transcription; t != nil && t.Timeline != nil {
 		r.timeline.Merge(*t.Timeline)
 		// The upload's timeline repairs a speaking off a socket lost; while the socket that saw the span open is up,
@@ -53,8 +55,22 @@ func (s *Recordings) hubUploaded(e *kb.Engine, id string, segs []kbwire.Recordin
 		}
 	}
 	r.device = slices.Clone(segs)
+	var speechEnd float64
+	var speechCount, speechChars int
 	for _, sg := range segs {
 		r.deviceTo = max(r.deviceTo, sg.End)
+		if !sg.Echo && strings.TrimSpace(sg.Text) != "" {
+			speechEnd = max(speechEnd, sg.End)
+			speechCount++
+			speechChars += len(sg.Text)
+		}
+	}
+	if speechEnd > r.deviceSpeechTo || speechCount > r.deviceSpeechCount || speechChars > r.deviceSpeechChars {
+		r.deviceSpeechTo = max(r.deviceSpeechTo, speechEnd)
+		r.deviceSpeechCount = max(r.deviceSpeechCount, speechCount)
+		r.deviceSpeechChars = max(r.deviceSpeechChars, speechChars)
+		r.speechAt = time.Now()
+		r.speechSeq++
 	}
 	if !r.started && r.downSince.IsZero() {
 		r.downSince = time.Now() // never connected: down from the first hub-mode upload

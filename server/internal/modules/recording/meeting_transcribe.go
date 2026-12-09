@@ -105,9 +105,17 @@ type hubRun struct {
 	interimRev int64
 
 	// The reminders while it records (meeting_guard.go): speechTo is the end of the latest speech heard (recording
-	// seconds), guard what was reminded and kept.
-	speechTo float64
-	guard    meetingGuard
+	// seconds), speechAt/speechSeq track wall-clock speech progress when no audio frames arrive, createdAt is when
+	// the live run started, bot marks server-captured bot recordings, and guard holds what was reminded and kept.
+	speechTo          float64
+	speechAt          time.Time
+	speechSeq         int64
+	createdAt         time.Time
+	bot               bool
+	deviceSpeechTo    float64
+	deviceSpeechCount int
+	deviceSpeechChars int
+	guard             meetingGuard
 
 	// Problems: the upstream's (upstream_unavailable, upstream_failed) since upstreamAt, no captions, a job ended by
 	// a fatal error; shown is the problem the phone and meeting.json were told last.
@@ -215,8 +223,10 @@ func newHubRun(s *Recordings, e *kb.Engine, id string) *hubRun {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(s.runCtx())
+	now := time.Now()
 	r := &hubRun{s: s, id: id, e: e, quit: make(chan struct{}), ctx: ctx, end: cancel, role: rec.AttendanceRole(),
-		hub: slices.Clone(h.Segments), wake: make(chan struct{}), shown: t.Problem, fallback: t.Fallback}
+		hub: slices.Clone(h.Segments), wake: make(chan struct{}), shown: t.Problem, fallback: t.Fallback,
+		bot: isBotRecording(rec), createdAt: now, speechAt: now}
 	if t.Timeline != nil {
 		r.timeline.Merge(*t.Timeline)
 	}
@@ -246,10 +256,20 @@ func newHubRun(s *Recordings, e *kb.Engine, id string) *hubRun {
 			if sg.Source == recordingwire.SourceDevice {
 				r.device = append(r.device, sg)
 				r.deviceTo = max(r.deviceTo, sg.End)
+				if !sg.Echo && strings.TrimSpace(sg.Text) != "" {
+					r.deviceSpeechTo = max(r.deviceSpeechTo, sg.End)
+					r.deviceSpeechCount++
+					r.deviceSpeechChars += len(sg.Text)
+				}
 			}
 		}
 	}
 	return r
+}
+
+// isBotRecording reports whether rec is captured server-side by a meeting bot (such as the Feishu/Lark bot).
+func isBotRecording(rec recordingwire.Recording) bool {
+	return rec.Device == recordingwire.DeviceLark || (rec.Conv != nil && rec.Conv.Capture != nil && rec.Conv.Capture.Kind != "")
 }
 
 // loop is the run's clock: spans open too long, the hub's transcript, idle jobs, the fallback.
@@ -590,6 +610,8 @@ func (r *hubRun) acceptLocked(s hubSentence, echo bool) {
 	r.lastHubEnd = max(r.lastHubEnd, s.End)
 	if !echo {
 		r.speechTo = max(r.speechTo, s.End)
+		r.speechAt = time.Now()
+		r.speechSeq++
 	}
 	if r.upstream != "" || r.fatal {
 		r.upstream, r.fatal = "", false
@@ -627,6 +649,8 @@ func (r *hubRun) interimLocked(start float64, text string) {
 	now := time.Now()
 	if strings.TrimSpace(text) != "" { // a caption is speech heard, up to the live edge
 		r.speechTo = max(r.speechTo, float64(r.edge)/recordingwire.AudioRate)
+		r.speechAt = now
+		r.speechSeq++
 	}
 	r.interim = &liveInterim{Start: start, Text: text, At: now}
 	r.interimRev = max(now.UnixMilli(), r.interimRev+1)

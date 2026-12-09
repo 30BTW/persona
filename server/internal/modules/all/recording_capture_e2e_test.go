@@ -74,6 +74,7 @@ type captureE2EHost struct {
 	readyKnown        bool
 	readyOK           bool
 	channelsPushedCnt int
+	finalGapWait      time.Duration
 }
 
 func (h *captureE2EHost) Logf(format string, args ...any) { h.t.Logf(format, args...) }
@@ -100,7 +101,7 @@ func (h *captureE2EHost) Timings() (map[string]time.Duration, map[string][]time.
 		"hubTick":          10 * time.Millisecond,
 		"interimShown":     10 * time.Second,
 		"finalEvery":       time.Hour,
-		"finalGapWait":     0,
+		"finalGapWait":     h.finalGapWait,
 		"stopGrace":        150 * time.Millisecond,
 	}, map[string][]time.Duration{"finalRetries": {0, 0}, "finalUnreachableRetries": {0, 0}}
 }

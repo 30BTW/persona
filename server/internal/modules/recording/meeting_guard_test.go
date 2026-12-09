@@ -7,6 +7,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
 func keepPath(id string) string { return "/api/v1/recordings/" + id + "/keep" }
@@ -205,4 +207,192 @@ func TestReminderDurationInHours(t *testing.T) {
 			t.Errorf("%s %d: %q, want %q", c.l, c.minutes, got, c.want)
 		}
 	}
+}
+
+// When no hub audio arrives (r.edge == 0), the quiet reminder is timed by the wall clock; Keep Recording
+// resets the wall-clock quiet window, new caption uploads reset it while unchanged re-uploads do not,
+// and a non-bot recording keeps auto-end off when the owner setting is off.
+func TestGuardNoAudioWallClockQuietReminderAndKeep(t *testing.T) {
+	h := newHubFixture(t)
+	h.guarded(20*time.Minute, 0, false, map[string]time.Duration{"guardKeep": time.Hour, "guardAutoEnd": 10 * time.Minute})
+	h.hubUpload(meetingRec, 1, map[string]any{"title": "Silent socket"})
+	p, _ := h.open(meetingRec, 0, nil)
+	start := time.Now()
+
+	// Before quiet (19m) with no audio: no reminder yet.
+	h.look(meetingRec, start.Add(19*time.Minute))
+	if n := len(h.reminderPushes()); n != 0 {
+		t.Fatalf("reminded before wall-clock quiet threshold: %d", n)
+	}
+
+	// Upload a new caption segment: advances speechAt to now, resetting wall-clock silence.
+	h.hubUpload(meetingRec, 2, map[string]any{
+		"segments": []map[string]any{{"start": 1.0, "end": 4.0, "text": "We have an agenda."}},
+	})
+	// Re-uploading the exact same segment must NOT reset speechAt.
+	r := h.s.hubRunOf(meetingRec)
+	r.mu.Lock()
+	r.speechAt = start
+	r.mu.Unlock()
+	h.hubUpload(meetingRec, 3, map[string]any{
+		"segments": []map[string]any{{"start": 1.0, "end": 4.0, "text": "We have an agenda."}},
+	})
+
+	// At start + 21m, quiet reminder fires on the wall clock even with 0 bytes of audio.
+	h.look(meetingRec, start.Add(21*time.Minute))
+	if rem := p.wait("reminder", 1); rem["reason"] != "quiet" || rem["minutes"] != float64(20) {
+		t.Fatalf("wall-clock quiet reminder: %v", rem)
+	}
+	if n := len(h.reminderPushes()); n != 1 {
+		t.Fatalf("pushes = %d, want 1", n)
+	}
+
+	// Phone recording with autoEnd=false must NOT auto-end even well past guardAutoEnd.
+	h.look(meetingRec, start.Add(40*time.Minute))
+	if rec := h.stored(meetingRec); rec.Complete || rec.Stopped() {
+		t.Fatalf("phone recording auto-ended with autoEnd=false: complete=%v stopped=%v", rec.Complete, rec.StoppedAt)
+	}
+
+	// Keep Recording silences and resets wall-clock quiet timer.
+	if out := h.do("POST", keepPath(meetingRec), "", map[string]any{"reason": "quiet"}, http.StatusOK); out["kept"] != true {
+		t.Fatalf("keep: %v", out)
+	}
+	keptAt := time.Now()
+	h.look(meetingRec, keptAt.Add(30*time.Minute)) // still within guardKeep (1h)
+	if n := len(h.reminderPushes()); n != 1 {
+		t.Fatalf("reminded while Keep Recording silenced it: %d", n)
+	}
+	h.look(meetingRec, keptAt.Add(65*time.Minute)) // past guardKeep and quiet (20m from keptAt)
+	p.wait("reminder", 2)
+}
+
+// Server-captured bot recordings (device="lark" / Capture) auto-end on an unanswered quiet reminder
+// even when the owner's meeting_quiet_auto_end setting is off — both when zero audio arrived (wall clock)
+// and when silent audio frames arrive (audio clock). Keep Recording prevents auto-end.
+func TestGuardBotRecordingAutoEndsQuietEvenWhenSettingOff(t *testing.T) {
+	t.Run("no audio wall-clock auto-end", func(t *testing.T) {
+		h := newHubFixture(t)
+		h.guarded(20*time.Minute, 0, false, map[string]time.Duration{"guardAutoEnd": 10 * time.Minute})
+
+		capPort := h.s.Capture()
+		ctx := t.Context()
+		started := time.Now().UTC().Add(-time.Minute)
+		for _, id := range []string{meetingRec, meetingOther} {
+			u := recordingwire.RecordingUpload{
+				Revision:      1,
+				StartedAt:     started,
+				Duration:      30,
+				Device:        recordingwire.DeviceLark,
+				Title:         "Bot Sync",
+				Kind:          recordingwire.RecordingMeeting,
+				Segments:      []kbwire.RecordingSegment{{Start: 1, End: 4, Text: "Everyone said goodbye."}},
+				Transcription: recordingwire.TranscriptionHub,
+				Capture: &recordingwire.MeetingCapture{
+					Kind:      recordingwire.CaptureKindLark,
+					MeetingID: "70009001",
+					MeetingNo: "900100200",
+					BotOpenID: "ou_bot",
+					JoinedAt:  started,
+				},
+			}
+			u.SetRoom(recordingwire.AttendanceListener)
+			if _, err := capPort.Put(ctx, id, u); err != nil {
+				t.Fatalf("Capture.Put(%s): %v", id, err)
+			}
+		}
+
+		stoppedCh := make(chan string, 2)
+		feed, err := capPort.OpenFeed(ctx, meetingRec, recordingwire.CaptureCallbacks{
+			OnError: func(code string, fatal bool) {
+				if fatal {
+					stoppedCh <- code
+				}
+			},
+		})
+		if err != nil {
+			t.Fatalf("OpenFeed: %v", err)
+		}
+		if err := feed.Start(nil); err != nil {
+			t.Fatalf("feed.Start: %v", err)
+		}
+
+		// No audio sent at all (r.edge == 0). Wall-clock quiet fires at +21m.
+		now := time.Now()
+		h.look(meetingRec, now.Add(21*time.Minute))
+		h.look(meetingOther, now.Add(21*time.Minute))
+		// Keep meetingOther alive.
+		if out := h.do("POST", keepPath(meetingOther), "", map[string]any{"reason": "quiet"}, http.StatusOK); out["kept"] != true {
+			t.Fatalf("keep meetingOther: %v", out)
+		}
+
+		// After guardAutoEnd (10m) unanswered -> meetingRec is auto-ended by hub and feed receives recording_stopped.
+		h.look(meetingRec, now.Add(32*time.Minute))
+		h.look(meetingOther, now.Add(32*time.Minute))
+
+		if rec := h.stored(meetingRec); !rec.Complete || !rec.Stopped() {
+			t.Fatalf("bot recording not auto-ended: complete=%v stopped=%v", rec.Complete, rec.StoppedAt)
+		}
+		if rec := h.stored(meetingOther); rec.Complete || rec.Stopped() {
+			t.Fatal("kept bot recording should not have auto-ended")
+		}
+		select {
+		case code := <-stoppedCh:
+			if code != codeRecordingStopped {
+				t.Fatalf("feed error code = %q, want %q", code, codeRecordingStopped)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for recording_stopped on bot CaptureFeed")
+		}
+	})
+
+	t.Run("silent audio frames auto-end", func(t *testing.T) {
+		h := newHubFixture(t)
+		h.guarded(time.Second, 0, false, map[string]time.Duration{"guardAutoEnd": 10 * time.Minute})
+		h.tr.set(func(f *fakeTranscriber) { f.live = jobScript{} })
+
+		capPort := h.s.Capture()
+		ctx := t.Context()
+		started := time.Now().UTC().Add(-time.Minute)
+		u := recordingwire.RecordingUpload{
+			Revision:      1,
+			StartedAt:     started,
+			Device:        recordingwire.DeviceLark,
+			Title:         "Bot Silent Audio",
+			Kind:          recordingwire.RecordingMeeting,
+			Segments:      []kbwire.RecordingSegment{},
+			Transcription: recordingwire.TranscriptionHub,
+			Capture: &recordingwire.MeetingCapture{
+				Kind:      recordingwire.CaptureKindLark,
+				MeetingID: "70009002",
+				MeetingNo: "900200300",
+				BotOpenID: "ou_bot",
+				JoinedAt:  started,
+			},
+		}
+		u.SetRoom(recordingwire.AttendanceListener)
+		if _, err := capPort.Put(ctx, meetingRec, u); err != nil {
+			t.Fatalf("Capture.Put: %v", err)
+		}
+		feed, err := capPort.OpenFeed(ctx, meetingRec, recordingwire.CaptureCallbacks{})
+		if err != nil {
+			t.Fatalf("OpenFeed: %v", err)
+		}
+		if err := feed.Start(nil); err != nil {
+			t.Fatalf("feed.Start: %v", err)
+		}
+		// Send 1.5s of silent PCM frames.
+		frame := make([]byte, recordingwire.AudioRate/10*2)
+		for range 15 {
+			if err := feed.Audio(frame); err != nil {
+				t.Fatalf("feed.Audio: %v", err)
+			}
+		}
+		h.heard(meetingRec, 1.5)
+		start := time.Now()
+		h.look(meetingRec, start)
+		h.look(meetingRec, start.Add(11*time.Minute))
+		if rec := h.stored(meetingRec); !rec.Complete || !rec.Stopped() {
+			t.Fatalf("bot recording with silent audio not auto-ended: complete=%v stopped=%v", rec.Complete, rec.StoppedAt)
+		}
+	})
 }
