@@ -41,68 +41,220 @@ export async function openMeetingAudio(source: MeetingSource): Promise<MeetingAu
   }
   const sharedTrack = display?.getAudioTracks()[0] ?? null;
   let context: AudioContext | null = null;
+  let workletNode: AudioWorkletNode | null = null;
+  let mixNode: GainNode | null = null;
+  let sourceNodes: MediaStreamAudioSourceNode[] = [];
+  let started = false;
   let paused = false;
   let closed = false;
   const ended: (() => void)[] = [];
   const picture = display?.getVideoTracks()[0] ?? null;
-  picture?.addEventListener("ended", () => ended.forEach((l) => l()));
+  let shareEnded = Boolean(picture && picture.readyState === "ended");
   let video: HTMLVideoElement | null = null;
+  const pendingGrabs = new Set<() => void>();
+
+  const cancelGrabs = () => {
+    const cbs = Array.from(pendingGrabs);
+    pendingGrabs.clear();
+    for (const cb of cbs) cb();
+  };
+
+  const clearVideo = () => {
+    if (!video) return;
+    const v = video;
+    video = null;
+    try {
+      v.pause();
+    } catch {
+      // ignore if media element cannot pause
+    }
+    v.srcObject = null;
+  };
+
+  const teardownAudio = () => {
+    const node = workletNode;
+    workletNode = null;
+    if (node) {
+      node.port.onmessage = null;
+      try {
+        node.port.close();
+      } catch {
+        // port may already be closed
+      }
+      try {
+        node.disconnect();
+      } catch {
+        // node may already be disconnected
+      }
+    }
+    const mix = mixNode;
+    mixNode = null;
+    if (mix) {
+      try {
+        mix.disconnect();
+      } catch {
+        // node may already be disconnected
+      }
+    }
+    const sources = sourceNodes;
+    sourceNodes = [];
+    for (const src of sources) {
+      try {
+        src.disconnect();
+      } catch {
+        // node may already be disconnected
+      }
+    }
+    const ctx = context;
+    context = null;
+    if (ctx) void ctx.close().catch(() => {});
+  };
+
+  const canGrab = () => !closed && !shareEnded && Boolean(picture) && picture!.readyState === "live";
+
+  const onPictureEnded = () => {
+    if (shareEnded || closed) return;
+    shareEnded = true;
+    clearVideo();
+    cancelGrabs();
+    const ls = ended.splice(0);
+    for (const l of ls) {
+      if (closed) break;
+      l();
+    }
+  };
+  if (picture && !shareEnded) picture.addEventListener("ended", onPictureEnded);
+
   const close = () => {
+    if (closed) return;
     closed = true;
-    if (video) video.srcObject = null;
+    picture?.removeEventListener("ended", onPictureEnded);
+    ended.length = 0;
+    clearVideo();
+    cancelGrabs();
+    teardownAudio();
     mic.getTracks().forEach((t) => t.stop());
     display?.getTracks().forEach((t) => t.stop());
-    if (context) void context.close().catch(() => {});
   };
   return {
-    shared: Boolean(sharedTrack),
-    onShareEnded: (l) => void ended.push(l),
+    shared: Boolean(sharedTrack && sharedTrack.readyState !== "ended"),
+    onShareEnded: (l) => {
+      if (closed) return;
+      if (shareEnded) {
+        l();
+        return;
+      }
+      ended.push(l);
+    },
     pause: (on) => void (paused = on),
     close,
     grab: async () => {
-      if (!picture || picture.readyState !== "live") return null;
+      if (!canGrab()) return null;
+      const track = picture!;
       const Capture = (globalThis as unknown as { ImageCapture?: new (t: MediaStreamTrack) => { grabFrame(): Promise<ImageBitmap> } }).ImageCapture;
       if (Capture) {
         try {
-          return await new Capture(picture).grabFrame();
+          const frame = await new Capture(track).grabFrame();
+          if (!canGrab()) {
+            frame.close?.();
+            return null;
+          }
+          return frame;
         } catch {
+          if (!canGrab()) return null;
           // a frame from a video element below
         }
       }
       if (!video) {
-        video = document.createElement("video");
-        video.muted = true;
-        video.playsInline = true;
-        video.srcObject = new MediaStream([picture]);
+        const el = document.createElement("video");
+        el.muted = true;
+        el.playsInline = true;
+        el.srcObject = new MediaStream([track]);
+        video = el;
       }
       const v = video;
-      await v.play();
-      if (v.readyState < 2) await new Promise((r) => v.addEventListener("loadeddata", r, { once: true }));
-      return createImageBitmap(v);
+      try {
+        await v.play();
+      } catch {
+        return null;
+      }
+      if (!canGrab() || video !== v) return null;
+      if (v.readyState < 2) {
+        const ready = await new Promise<boolean>((resolve) => {
+          let settled = false;
+          const finish = (ok: boolean) => {
+            if (settled) return;
+            settled = true;
+            pendingGrabs.delete(cancel);
+            v.removeEventListener("loadeddata", onReady);
+            v.removeEventListener("error", onAbort);
+            v.removeEventListener("emptied", onAbort);
+            resolve(ok);
+          };
+          const onReady = () => finish(true);
+          const onAbort = () => finish(false);
+          const cancel = () => finish(false);
+          pendingGrabs.add(cancel);
+          v.addEventListener("loadeddata", onReady);
+          v.addEventListener("error", onAbort);
+          v.addEventListener("emptied", onAbort);
+        });
+        if (!ready || !canGrab() || video !== v) return null;
+      }
+      try {
+        const frame = await createImageBitmap(v);
+        if (!canGrab() || video !== v) {
+          frame.close?.();
+          return null;
+        }
+        return frame;
+      } catch {
+        return null;
+      }
     },
     start: async (frame) => {
-      if (closed) return;
-      const ctx = new AudioContext();
-      context = ctx;
-      const mix = ctx.createGain();
-      ctx.createMediaStreamSource(mic).connect(mix);
-      if (sharedTrack) ctx.createMediaStreamSource(new MediaStream([sharedTrack])).connect(mix);
-      const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+      if (closed || started) return;
+      started = true;
       try {
-        await ctx.audioWorklet.addModule(url);
-      } finally {
-        URL.revokeObjectURL(url);
+        const ctx = new AudioContext();
+        context = ctx;
+        const mix = ctx.createGain();
+        mixNode = mix;
+        const micSource = ctx.createMediaStreamSource(mic);
+        sourceNodes.push(micSource);
+        micSource.connect(mix);
+        if (sharedTrack && sharedTrack.readyState !== "ended") {
+          const sharedSource = ctx.createMediaStreamSource(new MediaStream([sharedTrack]));
+          sourceNodes.push(sharedSource);
+          sharedSource.connect(mix);
+        }
+        const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+        try {
+          await ctx.audioWorklet.addModule(url);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+        if (closed) {
+          teardownAudio();
+          return;
+        }
+        const node = new AudioWorkletNode(ctx, "persona-meeting");
+        workletNode = node;
+        node.port.onmessage = (e) => {
+          if (closed || paused) return;
+          const data = e.data as Float32Array;
+          frame(downsampleToPcm16(data, ctx.sampleRate), computeRmsLevel(data));
+        };
+        // the worklet writes nothing to its output: the meeting is never played back through the speaker
+        mix.connect(node).connect(ctx.destination);
+        await ctx.resume();
+        if (closed) teardownAudio();
+      } catch (e) {
+        teardownAudio();
+        started = false;
+        if (closed) return;
+        throw e;
       }
-      if (closed) return;
-      const node = new AudioWorkletNode(ctx, "persona-meeting");
-      node.port.onmessage = (e) => {
-        if (paused) return;
-        const data = e.data as Float32Array;
-        frame(downsampleToPcm16(data, ctx.sampleRate), computeRmsLevel(data));
-      };
-      // the worklet writes nothing to its output: the meeting is never played back through the speaker
-      mix.connect(node).connect(ctx.destination);
-      await ctx.resume();
     },
   };
 }
