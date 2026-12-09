@@ -433,12 +433,14 @@ export function sessionSwitches(s: Session): { model: boolean; effort: boolean }
   return { model: canSwitchModel(s), effort: live && (hasModes(s) || hasEffortOnly(s)) };
 }
 
-/** The model to display before the transcript reports one. `requested_model` is authoritative when the node sends it:
- *  "" means the launcher default, while undefined means an older node / not observed yet and lets this browser's
- *  optimistic launch value fill in. Never substitutes the catalog default for a value that is simply unknown. */
+/** The model an Agent's pill and panel name: the one picked, never what a gateway's replies report (#26534; those go on
+ *  each reply, ReplyModel). `requested_model` is authoritative when the node sends it: the model the session was last
+ *  asked to run (started with, or picked in the app since), "" for the launcher default. Undefined means an older node
+ *  or an observed session: the transcript's model, else this browser's optimistic launch value. Never substitutes the
+ *  catalog default for a value that is simply unknown. */
 export function sessionDisplayModel(s: Pick<Session, "model" | "requested_model">, displayModel?: string): string | undefined {
-  if (s.model) return s.model;
-  return s.requested_model !== undefined ? s.requested_model : displayModel;
+  if (s.requested_model !== undefined) return s.requested_model;
+  return s.model || displayModel;
 }
 
 /** The row of `models` a setup names (an alias or what an alias stands for; the default entry only when no other row
@@ -561,7 +563,9 @@ export function pillView(s: Session, e: ModelList, displayModel?: string): PillV
   // an explicitly requested empty id means the launcher default: name the model its default entry resolves to. Unknown
   // stays unknown instead of claiming that default for this particular Agent.
   const runs = active === "" && row?.id === LAUNCHER_DEFAULT_MODEL_ID && defaultRunsName(e.list);
-  const out: PillView = { ...(runs ? { model: runs } : pillModel(row, active)), engine: sessionEngine(s), provider: sessionLauncher(s), loading: e.list === undefined && Boolean(e.loading), failed: e.list === undefined && Boolean(e.error) };
+  // the launcher's default while no list names its model (not read yet, or none): the model its replies name
+  const shown = runs ? { model: runs } : active === "" && !row && s.model ? { model: modelLabel(s.model) } : pillModel(row, active);
+  const out: PillView = { ...shown, engine: sessionEngine(s), provider: sessionLauncher(s), loading: e.list === undefined && Boolean(e.loading), failed: e.list === undefined && Boolean(e.error) };
   if (s.agent_label) out.engineLabel = s.agent_label;
   // a suffixed id says its effort itself; "auto" is no effort of its own (the model decides), as before one was set
   if (s.effort && s.effort !== AUTO_EFFORT && !effortOfModel(row, active)) out.effort = s.effort;

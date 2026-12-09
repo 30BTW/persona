@@ -39,7 +39,12 @@
     ["auto", "Auto", ""],
     ["<synthetic>", "", ""],
     ["", "", ""],
-    ["  claude-haiku-5-5  ", "Haiku 5.5", ""]
+    ["  claude-haiku-5-5  ", "Haiku 5.5", ""],
+    ["`seed Lite`", "Seed Lite", ""],
+    ["seed Lite", "Seed Lite", ""],
+    ["`Opus 5.5` and saved as your default for new sessions", "Opus 5.5", ""],
+    ["\u001b[1mOpus (1M context)\u001b[22m", "Opus", "1M"],
+    ["Default (recommended)", "Default (recommended)", ""]
   ],
   "same": [
     ["seed-ultrafast[1m]", "model_api/seed-serving-dev-test-20261128", false],
@@ -54,6 +59,16 @@
     ["claude-sonnet-4-5", "us.anthropic.claude-sonnet-4-5-20250929-v1:0", true],
     ["claude-opus-5-5", "claude-opus-5", false],
     ["", "claude-opus-5-5", false],
-    ["claude-opus-5-5", "<synthetic>", false]
+    ["claude-opus-5-5", "<synthetic>", false],
+    ["`seed Lite`", "seed-lite", true],
+    ["seed Lite", "passthrough/model_api/seed-lite-20261124-1", true],
+    ["SEED-LITE", "seed-lite", true],
+    ["seed_lite", "seed-lite", true],
+    ["Opus 5.5", "claude-opus-5-5", true],
+    ["Opus (1M context)", "claude-opus-5-5[1m]", true],
+    ["`Opus 5.5` and saved as your default for new sessions", "claude-opus-5-5-20261101", true],
+    ["seed Lite", "seed-ultrafast", false],
+    ["Opus 5.5", "claude-sonnet-5-5", false],
+    ["`seed Lite`", "", false]
   ]
 }

@@ -190,3 +190,42 @@ func TestFoldModelsDatedSnapshot(t *testing.T) {
 		})
 	}
 }
+
+// Claude Code describes a tier alias a launcher points at another model by its tier ("Custom Opus model (1M
+// context)"); a gateway's model in that tier is not Opus. The row says what it runs: a Claude model's own family, else
+// no family at all, and the folded row of the gateway's model takes that, not the tier's (#26534).
+func TestTierDescriptionsSayWhatTheAliasRuns(t *testing.T) {
+	list := []proto.AgentModel{
+		{ID: "default", Name: "Default (recommended)", Description: "Use the default model", Resolved: "seed-ultrafast[1m]", Default: true},
+		{ID: "opus", Name: "seed-ultrafast[1m]", Description: "Custom Opus model (1M context)", Resolved: "seed-ultrafast[1m]"},
+		{ID: "sonnet", Name: "seed-ultrafast[1m]", Description: "Custom Sonnet model (1M context)", Resolved: "seed-ultrafast[1m]"},
+		{ID: "haiku", Name: "Sonnet 5.5", Description: "Custom Haiku model (claude-sonnet-5-5)", Resolved: "claude-sonnet-5-5"},
+		{ID: "fable", Name: "Fable", Description: "Custom Fable model", Resolved: "claude-fable-5-2"},
+		{ID: "opusplan", Name: "Opus Plan", Description: "Custom Opus model", Resolved: "opus"},
+		{ID: "seed-ultrafast[1m]", Name: "seed-ultrafast[1m]", Description: "From gateway"},
+	}
+	tierDescriptions(list)
+	want := []string{
+		"Use the default model",
+		"Custom model (1M context)",
+		"Custom model (1M context)",
+		"Custom Sonnet model (claude-sonnet-5-5)",
+		"Custom Fable model", // the tier's own family: as Claude Code says it
+		"Custom Opus model",  // runs a tier alias: what it runs is not known here
+		"From gateway",
+	}
+	for i, w := range want {
+		if list[i].Description != w {
+			t.Errorf("%s: %q, want %q", list[i].ID, list[i].Description, w)
+		}
+	}
+	folded := foldModels(list, true, nil)
+	for _, m := range folded {
+		if m.ID == "seed-ultrafast[1m]" && m.Description != "Custom model (1M context)" {
+			t.Fatalf("the gateway model's row: %+v", m)
+		}
+		if strings.Contains(m.Description, "Opus") && m.ID != "opusplan" {
+			t.Fatalf("a row that does not run Opus says it does: %+v", m)
+		}
+	}
+}

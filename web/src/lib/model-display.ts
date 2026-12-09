@@ -5,9 +5,10 @@
 // server/internal/modelname; both are pinned by spec/fixtures/model-names/names.json. Display only: requests always
 // carry the raw id. First-screen code (the composer's pill): keep it small.
 
-/** `id` as people read it; "" for an empty id or a placeholder such as "<synthetic>". */
+/** `id` as people read it; "" for an empty id or a placeholder such as "<synthetic>". A name a confirmation or a list
+ *  gave instead of an id ("`Opus 5.5`", "seed Lite") is read the same way, without its wrapping (cleanModelRef). */
 export function modelDisplayName(id: string | undefined): string {
-  const s = (id ?? "").trim();
+  const s = cleanModelRef(id);
   if (!s || placeholder(s)) return "";
   const base = core(s);
   if (!base) {
@@ -16,29 +17,54 @@ export function modelDisplayName(id: string | undefined): string {
   }
   const named = claude(base) ?? gpt(base);
   if (named) return named;
+  // a name, not an id (ids have no spaces): its lower-case words as a name's ("seed Lite" → "Seed Lite")
+  if (/\s/.test(base)) return base.split(/\s+/).map((w) => (/^[a-z0-9.]+$/.test(w) ? word(w) : w)).join(" ");
   if (base.toLowerCase() !== base) return base;
   return base.split(/[-_:]+/).filter(Boolean).map(word).join(" ");
 }
 
-/** The context window a trailing size marker names, in capitals ("[1m]" → "1M"); "" when the id has none. */
+/** The context window a trailing size marker names, in capitals ("[1m]" → "1M", a name's "(1M context)" → "1M"); ""
+ *  when the id has none. */
 export function modelContextSize(id: string | undefined): string {
-  return cutWindow((id ?? "").trim())[1];
+  return cutWindow(cleanModelRef(id))[1];
+}
+
+/** A model as a confirmation or a list wrote it, without what wraps it: terminal styling, Markdown code or bold marks
+ *  and quotes around it, and what Claude Code says after it ("`Opus 5.5` and saved as your default for new sessions").
+ *  A plain id comes back trimmed. */
+export function cleanModelRef(id: string | undefined): string {
+  // eslint-disable-next-line no-control-regex
+  let s = (id ?? "").replace(/\x1b\[[\d;]*[@-~]/g, "");
+  const saved = s.toLowerCase().indexOf(" and saved as ");
+  if (saved > 0) s = s.slice(0, saved);
+  for (;;) {
+    const t = s.trim().replace(/^[`*"']+|[`*"']+$/g, "").trim();
+    if (t === s) return s;
+    s = t;
+  }
 }
 
 /** Whether `answered` (what the transcript or gateway reports wrote a reply) is the model `picked`: the same model once
- *  where it runs, its window and its snapshot date are left out, a Claude tier alias and that tier's model, or a
- *  gateway's longer spelling of the same model. false when either names no model. */
+ *  where it runs, its window and its snapshot date are left out, in any case and with any separators ("seed Lite" for
+ *  "seed-lite"), by id or by the name an id reads as ("Opus 5.5" for "claude-opus-5-5"), a Claude tier alias and that
+ *  tier's model, or a gateway's longer spelling of the same model. Each side is read without its wrapping first
+ *  (cleanModelRef). false when either names no model. */
 export function sameModelId(picked: string | undefined, answered: string | undefined): boolean {
   const p = key(picked);
   const a = key(answered);
   if (!p || !a) return false;
-  return p === a || tierOf(p, a) || tierOf(a, p) || longer(p, a) || longer(a, p);
+  const n = named(picked);
+  return p === a || tierOf(p, a) || tierOf(a, p) || (Boolean(n) && n === named(answered)) || longer(p, a) || longer(a, p);
 }
 
 function key(id: string | undefined): string {
-  const s = (id ?? "").trim();
-  return !s || placeholder(s) ? "" : core(s).toLowerCase();
+  const s = cleanModelRef(id);
+  return !s || placeholder(s) ? "" : joined(core(s).toLowerCase(), /[\s_]+/);
 }
+
+const named = (id: string | undefined) => joined(modelDisplayName(id).toLowerCase(), /[\s_-]+/);
+
+const joined = (s: string, seps: RegExp) => s.split(seps).filter(Boolean).join("-");
 
 function core(id: string): string {
   let s = cutWindow(id)[0];
@@ -53,8 +79,8 @@ function core(id: string): string {
 }
 
 function cutWindow(s: string): [string, string] {
-  const m = /^(.+?)\s*\[(\d+(?:\.\d+)?)([km])\]$/i.exec(s);
-  return m ? [m[1].trim(), m[2] + m[3].toUpperCase()] : [s, ""];
+  const m = /^(.+?)\s*(?:\[(\d+(?:\.\d+)?)([km])\]|\(\s*(\d+(?:\.\d+)?)([km])\s+context\s*\))$/i.exec(s);
+  return m ? [m[1].trim(), (m[2] ?? m[4]) + (m[3] ?? m[5]).toUpperCase()] : [s, ""];
 }
 
 const TIERS = new Set(["opus", "sonnet", "haiku", "fable"]);

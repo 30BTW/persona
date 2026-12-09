@@ -66,4 +66,28 @@ describe("the reply's model label", () => {
     const models = lines.flatMap((l) => (l.kind === "segment" && l.seg.replyModel ? [l.seg.replyModel] : []));
     expect(models).toEqual([{ answered: "claude-opus-5-5" }]);
   });
+
+  // An older conversation recorded the switch as Claude Code confirmed it ("Set model to `seed Lite`"): the same model
+  // as "seed-lite", in another case and with Markdown around it. No warning, and never a name with backticks.
+  it("a switch recorded as Claude Code confirmed it is the model that answered, not a mismatch", () => {
+    for (const recorded of ["`seed Lite`", "seed Lite", "`seed Lite` and saved as your default for new sessions"]) {
+      const items = [user(1, "q1"), said(2, "claude-opus-5-5", "a1"), switched(3, recorded), user(4, "q2"), said(5, "seed-lite", "a2"), user(6, "q3"), said(7, "passthrough/model_api/seed-lite", "a3")];
+      for (const asked of [undefined, "seed-lite", "seed Lite"]) {
+        const html = draw(items, asked);
+        expect(html).not.toContain('data-reply-model="off"');
+        expect(html).not.toContain("`");
+        expect(html).toContain(t("chat-lines.reply_switched", { model: "Seed Lite" }));
+      }
+    }
+    // the model the conversation was started with, as an older hub stored it: compared by what it names
+    expect(draw([user(1, "q1"), said(2, "seed-lite", "a1")], "seed Lite")).not.toContain('data-reply-model="off"');
+  });
+
+  it("a real mismatch still says so, both models by their names", () => {
+    const items = [user(1, "q1"), switched(2, "`seed Lite`"), user(3, "q2"), said(4, ROUTED, "a2")];
+    const html = draw(items);
+    expect(html).toContain('data-reply-model="off"');
+    expect(html).toContain(t("chat-lines.reply_off", { answered: "Seed Serving Dev Test", picked: "Seed Lite" }));
+    expect(html).not.toContain("`");
+  });
 });

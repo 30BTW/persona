@@ -50,6 +50,32 @@ func TestRequestedModelSurvivesStateReloadAndGatewayEcho(t *testing.T) {
 	}
 }
 
+// A model picked in the app after the start (a switch typed into its Claude Code, a launcher switch's model) is the one
+// the session was last asked to run: the apps' model pill names it, not the start's and not a gateway's echo (#26534).
+func TestRequestedModelIsTheLatestPickInTheApp(t *testing.T) {
+	n := &Node{state: newState(), modes: map[string]sessionModes{}}
+	n.state.put("agent", sessionState{Launcher: "gw", Model: "seed-ultrafast"})
+	row := proto.Session{SessionID: "agent", Model: "model_api/seed-serving-dev-test-20261128"}
+	n.decorateState(&row, true)
+	if row.RequestedModel == nil || *row.RequestedModel != "seed-ultrafast" {
+		t.Fatalf("before a pick: %v, want the start's model", row.RequestedModel)
+	}
+	n.noteModel("agent", "seed-lite", row.Model)
+	row = proto.Session{SessionID: "agent", Model: "model_api/seed-serving-dev-test-20261128"}
+	n.decorateState(&row, true)
+	if row.RequestedModel == nil || *row.RequestedModel != "seed-lite" || row.Model != "model_api/seed-serving-dev-test-20261128" {
+		t.Fatalf("after a pick: requested %v, model %q", row.RequestedModel, row.Model)
+	}
+	// a launcher switch to its default drops the pick: the start record (the new launcher's) says it again
+	n.noteSwitchedModel("agent", proto.PendingSwitch{Launcher: "other"})
+	n.state.put("agent", sessionState{Launcher: "other"})
+	row = proto.Session{SessionID: "agent"}
+	n.decorateState(&row, true)
+	if row.RequestedModel == nil || *row.RequestedModel != "" {
+		t.Fatalf("after a switch to a launcher's default: %v, want \"\"", row.RequestedModel)
+	}
+}
+
 func TestAssistantStartReportsRequestedModelAndKeepsProcessOnFollowUp(t *testing.T) {
 	f := cliTestBash(t)
 	f.fakeLaunch(t)

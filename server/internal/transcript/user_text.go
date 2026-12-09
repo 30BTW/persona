@@ -185,6 +185,11 @@ func userText(mk func(int, string, string) proto.Item, s string, meta *Meta) []p
 			it.Text = CompactNotice
 			return []proto.Item{it}
 		}
+		if strings.TrimSpace(name) == "/model" && !meta.tree.sidechain {
+			// an older Claude Code's user-line /model stays a message (above), and still names the switch its
+			// confirmation reports by the id it passed, not by the name Claude Code shows ("`seed Lite`")
+			meta.modelSwitch = strings.TrimSpace(args)
+		}
 		meta.localInput = true
 		it := mk(0, "user", proto.KindText)
 		it.Text = strings.TrimSpace(name + " " + args)
@@ -203,7 +208,9 @@ func userText(mk func(int, string, string) proto.Item, s string, meta *Meta) []p
 		if strings.HasPrefix(trimmed, "<local-command-stdout>") && !meta.tree.sidechain {
 			if to, ok := strings.CutPrefix(it.Text, "Set model to "); ok {
 				meta.clearModelFallback()
-				it.ModelSwitch = cmp.Or(switched, strings.TrimSpace(to))
+				// with no id passed (a pick in Claude Code's own menu), the model as it confirms it, without its
+				// Markdown and what it adds after ("`Opus 5.5` and saved as your default for new sessions")
+				it.ModelSwitch = cmp.Or(switched, confirmedModel(to))
 			}
 			if items, ok := meta.claudeUltracodeOutput(it.Text, it.TS, it); ok {
 				return items
@@ -256,4 +263,20 @@ func (m *Meta) endLocalTurn() {
 		m.TurnOpen, m.TurnClosed = m.beforeLocal[0], m.beforeLocal[1]
 	}
 	m.localTurn = false
+}
+
+// confirmedModel is the model in Claude Code's "Set model to …" (ANSI styling already gone), without the Markdown it
+// wraps a name in and what it says after it: "`Opus 5.5` and saved as your default for new sessions" is "Opus 5.5".
+// The apps name it (modelname.Clean reads the same); this package stays a leaf library and does not import it.
+func confirmedModel(to string) string {
+	if i := strings.Index(strings.ToLower(to), " and saved as "); i > 0 {
+		to = to[:i]
+	}
+	for {
+		t := strings.TrimSpace(strings.Trim(strings.TrimSpace(to), "`*\"'"))
+		if t == to {
+			return to
+		}
+		to = t
+	}
 }

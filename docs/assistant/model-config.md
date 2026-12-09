@@ -591,23 +591,37 @@ model is chosen and scanned by a name for people; the name a gateway or runtime 
   runs (a gateway's route `vendor/model`, Bedrock's region and vendor, Vertex's `@date`, a snapshot's date stamp) and its
   context-window marker (`[1m]`, said as "1M context" on the picker row instead): `seed-ultrafast[1m]` is "Seed
   Ultrafast", `claude-opus-5-5` "Opus 5.5", `gpt-6.2-sol` "GPT-6.2 Sol". A name a list gives that is not its id stays as
-  the list wrote it. Requests always carry the raw id; a name never flows back.
+  the list wrote it. Requests always carry the raw id; a name never flows back. A model written as a name rather than
+  an id (Claude Code's "Set model to `Opus 5.5` and saved as your default for new sessions", a stored "`seed Lite`") is
+  read without its Markdown, quotes, terminal styling and that tail (`Clean`), and its lower-case words as a name's
+  ("Seed Lite"); a name's "(1M context)" is a context window, like `[1m]`.
 - **What the pick shows is the pick**: the composer's button, the picker, the conversation list and share pages name the
   model the user picked (`model_pick`, else `requested_model`), never the gateway's echo (`Session.model`), which can be
-  a deployment's name. An older node without `requested_model` falls back to the echo, by its name.
+  a deployment's name. An older node without `requested_model` falls back to the echo, by its name. An Agent's pill
+  does the same (`requested_model`, which the node reports as the model last picked in the app since the start, else
+  the start's); the launcher's name stays beside it.
 - **What answered is on the reply**: every finished reply has a quiet label naming the model that wrote it
   (`Item.model`); a click or tap shows the name exactly as reported, with a copy button. When that model is not the one
   picked for the reply (`Same` is false: a fallback, a gateway re-route, a swap) the reply says so plainly in the
   warning colour, "Answered by X (you picked Y)". Which model was picked for a reply is known after a switch (its
   notice) and, for the replies since the model last changed, from `requested_model` (never `model_pick`, the next
-  message's); before a change nothing explains, nothing is compared.
+  message's); before a change nothing explains, nothing is compared. `Same` compares what the two name, never their
+  text: in any case and with any separators, by id or by the name an id reads as ("seed Lite" and `seed-lite`, "Opus
+  5.5" and `claude-opus-5-5` are the same model), a tier alias and its model, a gateway's longer spelling.
 - **A switch is no message**: a newer Claude Code writes a switch of the model, Persona's own live switch included, as a
   `/model` system line and its "Set model to …" output. The node turns that into one notice with `model_switch`
   (`server/internal/transcript/user_text.go`); the apps draw it as "Switched to …" on the next reply. An older Claude
-  Code's user-line `/model` stays a message: its `/rewind` list counts it (`transcript/rewindlist.go`). The thinking
+  Code's user-line `/model` stays a message: its `/rewind` list counts it (`transcript/rewindlist.go`); its
+  confirmation's notice still names the id the command passed. A switch picked in Claude Code's own menu (no id) names
+  the model as Claude Code confirms it, without its Markdown and "saved as your default" tail. The thinking
   effort goes along with a switch where the new model takes it; where it doesn't, the picker says so.
 - **Session info** has the whole chain: the model picked (name and id), the launcher and channel, the model that
   answered exactly as reported, the effort and the context window.
+- **A tier alias is described by what it runs**: Claude Code describes a tier alias a launcher points at another model
+  by its tier ("Custom Opus model (1M context)" for a gateway's model in the Opus tier). The manager rewrites that
+  description by the model's own family where it is a Claude model ("Custom Sonnet model (…)"), else without a family
+  ("Custom model (…)"), before the rows fold (`assistant/models` `tierDescriptions`), so the picker never calls a model
+  Opus that is not.
 - **Public share pages** name only the picked model by its name (`devices/sharing.go` `sessionShareModel`); a routed
   name a transcript reported, or a share stored before names were kept, is never shown to visitors.
 

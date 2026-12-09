@@ -1252,6 +1252,32 @@ func TestModelSwitchIsANoticeNotAMessage(t *testing.T) {
 	}
 }
 
+// An older Claude Code's /model is a user line and stays a message, and its confirmation still names the switch by the
+// id the command passed. Without an id (a pick in Claude Code's own menu) the switch is the model as confirmed, without
+// the Markdown and the "saved as your default" Claude Code adds: never "`seed Lite`", which no client can compare.
+func TestModelSwitchNamesTheIDNotTheConfirmation(t *testing.T) {
+	meta := &Meta{}
+	var items []proto.Item
+	for i, l := range []string{
+		`{"type":"user","uuid":"u1","message":{"role":"user","content":"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>seed-lite</command-args>"}}`,
+		`{"type":"user","uuid":"u2","message":{"role":"user","content":"<local-command-stdout>Set model to ` + "`seed Lite`" + `</local-command-stdout>"}}`,
+		`{"type":"system","subtype":"local_command","uuid":"c3","content":"<local-command-stdout>Set model to ` + "`Opus 5.5`" + ` and saved as your default for new sessions</local-command-stdout>"}`,
+	} {
+		items = append(items, ParseLine(i+1, []byte(l), meta)...)
+	}
+	if len(items) != 3 {
+		t.Fatalf("got %d items, want 3: %+v", len(items), items)
+	}
+	if it := items[0]; it.Role != "user" || it.Text != "/model seed-lite" || it.ModelSwitch != "" {
+		t.Fatalf("the older /model line = %+v, want the message it was", it)
+	}
+	for i, want := range []string{"seed-lite", "Opus 5.5"} {
+		if it := items[i+1]; it.Kind != proto.KindNotice || it.ModelSwitch != want {
+			t.Fatalf("item %d = %+v, want a notice switching to %q", i+1, it, want)
+		}
+	}
+}
+
 func TestHistoryIdentity(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "s.jsonl")

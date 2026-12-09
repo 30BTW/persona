@@ -230,6 +230,17 @@ func (n *Node) transcriptModel(id string) string {
 	return n.meta(p, st).model
 }
 
+// pickedModel is the model last picked in the app for session id while this node runs (model_switch.go's /model, a
+// launcher switch's model; ranExecution brings a session back on it too), "" when none was.
+func (n *Node) pickedModel(id string) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if m, ok := n.modes[id]; ok && m.Model != nil {
+		return m.Model.Model
+	}
+	return ""
+}
+
 func (n *Node) noteModel(id, model, from string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()

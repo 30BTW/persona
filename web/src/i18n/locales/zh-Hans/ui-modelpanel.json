@@ -83,6 +83,8 @@
   "desc_use_default": "使用默认模型",
   "desc_use_default_currently": "使用默认模型（当前为 {model}）",
   "desc_custom_tier_model": "自定义 {tier} 模型（{id}）",
+  "desc_custom_model": "自定义模型",
+  "desc_custom_model_detail": "自定义模型（{id}）",
   "desc_served_through_gateway": "通过 {gateway} 网关提供",
   "desc_price_per_mtok": "{price} / 1M token",
   "desc_claude_opus": "适合日常复杂任务",

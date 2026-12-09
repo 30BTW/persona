@@ -83,6 +83,8 @@
   "desc_use_default": "既定のモデルを使用",
   "desc_use_default_currently": "既定のモデルを使用（現在: {model}）",
   "desc_custom_tier_model": "カスタム {tier} モデル（{id}）",
+  "desc_custom_model": "カスタムモデル",
+  "desc_custom_model_detail": "カスタムモデル（{id}）",
   "desc_served_through_gateway": "{gateway} ゲートウェイ経由で提供",
   "desc_price_per_mtok": "{price} / 1Mトークン",
   "desc_claude_opus": "日常の複雑なタスクに最適",

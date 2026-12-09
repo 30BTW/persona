@@ -47,4 +47,15 @@ describe("localizeModelName and localizeModelDescription across en / zh-Hans / j
     );
     expect(localizeModelDescription("Served through the RelayGate gateway.")).toBe("RelayGate ゲートウェイ経由で提供");
   });
+
+  // what the hub says of a tier alias set to a model of no known family (#26534): never "Opus" for a model that is not
+  it.each([
+    ["en", "Custom model (1M context)", "Custom model"],
+    ["zh-Hans", "自定义模型（1M 上下文）", "自定义模型"],
+    ["ja", "カスタムモデル（コンテキスト 1M）", "カスタムモデル"],
+  ] as const)("names a custom model by no family in %s", async (lang, detail, plain) => {
+    await initI18n(lang);
+    expect(localizeModelDescription("Custom model (1M context)")).toBe(detail);
+    expect(localizeModelDescription("Custom model")).toBe(plain);
+  });
 });

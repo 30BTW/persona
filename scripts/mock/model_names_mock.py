@@ -5,6 +5,10 @@ by id ("seed-ultrafast[1m]", "passthrough/<route>/<model>"), and whose replies c
 The second chat picked seed-ultrafast[1m] and was answered by another deployment (a re-route); the third switched to
 seed-lite while it ran, so its transcript holds the switch as the hub reports it: one notice carrying `model_switch`.
 =old: the switch as an older hub reported it, a user message "/model seed-lite" and a "Set model to" notice.
+=stored: the switch as an older conversation keeps it, by the name Claude Code confirmed ("Set model to `seed Lite`",
+`model_switch` "`seed Lite`"): the same model as the reply's seed-lite, never a mismatch.
+Every mode also lists an Agent on doubao-api started on seed-ultrafast[1m] whose replies come back under a deployment
+name, for its composer's pill, and describes seed-ultrafast[1m] in the picker as the hub does a tier alias set to it.
 Synthetic names only.
 """
 import os
@@ -17,7 +21,8 @@ GATEWAY = "From gateway"
 def register(d):
     d.help("MOCK_MODEL_NAMES=1|old  With MOCK_MODEL_PICK: a gateway provider that names its models by id and answers under "
            "upstream deployment names; the second chat was re-routed, the third switched to seed-lite while it ran "
-           "(old: the switch as a user message /model seed-lite, as an older hub reported it) (#26534)")
+           "(old: the switch as a user message /model seed-lite, as an older hub reported it; stored: as Claude Code confirmed it, "
+           "`seed Lite`), and an Agent on doubao-api started on seed-ultrafast[1m] (#26534)")
     hub = d.hub
     if not MODE or not hub.MODEL_PICK_MODE:
         return
@@ -31,7 +36,8 @@ def register(d):
     hub.LAUNCHER_MODELS["doubao-api"] = {"agent": "claude", "models": [
         {"id": "default", "name": "Default (recommended)", "description": "Use the default model (currently seed-ultrafast[1m])",
          "resolved": "seed-ultrafast[1m]", "default": True, "efforts": efforts},
-        {"id": "seed-ultrafast[1m]", "name": "seed-ultrafast[1m]", "description": GATEWAY, "efforts": efforts},
+        # Claude Code's Opus tier set to it, folded into its row: the hub says no family of it (tierDescriptions)
+        {"id": "seed-ultrafast[1m]", "name": "seed-ultrafast[1m]", "description": "Custom model (1M context)", "efforts": efforts},
         {"id": "passthrough/model_api/seed-code-dogfooding", "name": "passthrough/model_api/seed-code-dogfooding",
          "description": GATEWAY, "efforts": efforts},
         {"id": "passthrough/model_api/seed-flash", "name": "passthrough/model_api/seed-flash", "description": GATEWAY},
@@ -82,10 +88,34 @@ def register(d):
     ]
     first = [it("user", "text", 9, text="Suggest three places for a two-day team offsite near the coast."),
              it("assistant", "text", 8, model=ROUTED, text="Three options: Cascais, Ericeira and Comporta. Each is under an hour away.")]
-    switch = ([it("user", "text", 7, text="/model seed-lite"), it("system", "notice", 7, text="Set model to seed-lite")] if MODE == "old"
-              else [it("system", "notice", 7, text="Set model to seed-lite", model_switch="seed-lite")])
+    if MODE == "old":
+        switch = [it("user", "text", 7, text="/model seed-lite"), it("system", "notice", 7, text="Set model to seed-lite")]
+    elif MODE == "stored":
+        switch = [it("system", "notice", 7, text="Set model to `seed Lite`", model_switch="`seed Lite`")]
+    else:
+        switch = [it("system", "notice", 7, text="Set model to seed-lite", model_switch="seed-lite")]
     hub.ITEMS[switched] = first + switch + [
         it("user", "text", 6, text="Which one is best for a group of twelve?"),
         it("assistant", "text", 5, model="seed-lite-20261124-1",
            text="Ericeira: the guesthouses there take groups of twelve, and the surf school runs team sessions."),
     ]
+
+    # An Agent started on seed-ultrafast[1m] through doubao-api, answered under a deployment's name: its pill names the
+    # model picked, its reply the model that answered
+    agent = "c7d1e2f3-0000-4000-8000-00000000a26b"
+    hub.SESSIONS.append(hub.sess("macbook", agent, "Release checklist", "/Users/me/code/weather", "idle", "idle", "weather", 1,
+                                 "release-checklist", 9, 4, "The checklist is in RELEASE.md, grouped by platform.",
+                                 launcher="doubao-api", model=ROUTED, requested_model="seed-ultrafast[1m]"))
+    hub.ITEMS[agent] = [
+        it("user", "text", 6, text="Write a release checklist for the weather app."),
+        it("assistant", "text", 4, model=ROUTED, text="The checklist is in RELEASE.md, grouped by platform."),
+    ]
+    listed = hub.machine_launchers
+
+    def with_gateway(mid=""):
+        out = listed(mid)
+        if mid == "macbook" and not any(l["name"] == "doubao-api" for l in out):
+            out = out + [{"name": "doubao-api", "model": "", "agent": "claude", "source": "persona"}]
+        return out
+
+    hub.machine_launchers = with_gateway

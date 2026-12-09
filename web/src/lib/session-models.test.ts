@@ -264,6 +264,22 @@ describe("what the pill says", () => {
     expect(currentModelRow(list.models, "gemini-4-neon-low")?.id).toBe("gemini-4-neon");
   });
 
+  // A new Agent started on "Seed Ultrafast" through a gateway that answers as its deployment: the pill names the model
+  // picked, as a Persona chat's does; the deployment's name goes on each reply (ReplyModel), never the composer.
+  it("names the model picked, not the gateway's echo, beside its launcher", () => {
+    const gatewayList = { agent: "claude", models: [{ id: "default", name: "Default (recommended)", resolved: "seed-lite", default: true }, { id: "seed-ultrafast[1m]", name: "seed-ultrafast[1m]" }, { id: "seed-lite", name: "seed-lite" }] };
+    const echoed = session({ model: "model_api/seed-serving-dev-test-20261128", requested_model: "seed-ultrafast[1m]" });
+    for (const e of [{ list: gatewayList }, {}, { loading: true }]) {
+      expect(pillView(echoed, e)).toMatchObject({ provider: "gateway", model: "Seed Ultrafast" });
+    }
+    // the panel ticks the model picked
+    expect(sessionPanel(echoed, [], lists({ gateway: { list: gatewayList } })).state.current).toMatchObject({ model: "seed-ultrafast[1m]" });
+    // started on the launcher's default: the model that default runs, and while no list names it, what the replies say
+    const byDefault = session({ model: "model_api/seed-serving-dev-test-20261128", requested_model: "" });
+    expect(pillView(byDefault, { list: gatewayList }).model).toBe("Seed Lite");
+    expect(pillView(byDefault, {}).model).toBe("Seed Serving Dev Test");
+  });
+
   it("does not impersonate the catalog default before any model is known; requested and launch-advertised models still show", () => {
     const unreported = { model: undefined, requested_model: undefined };
     expect(pillView(session(unreported), { loading: true })).toMatchObject({ loading: true, failed: false });
@@ -288,8 +304,10 @@ describe("what the pill says", () => {
     expect(pillView(defaultRequested, { list: claudeList }, "stale-model")).toMatchObject({ model: "Opus 5.5", effort: "high" });
     expect(pillView(defaultRequested, {}).model).toBeUndefined();
     expect(pillView(defaultRequested, { list: { agent: "claude", models: [{ id: "default", name: "Default (recommended)", default: true }] } }).model).toBe("Default (recommended)");
-    // A reported model wins over both the request and the local launch value.
-    expect(pillView(session({ model: "claude-haiku-5-5", requested_model: "relay/ark/kuka-t[1m]" }), { list: claudeList }, "stale-model").model).toBe("Haiku 5.5");
+    // The model asked for wins over the one the replies report (#26534): that one goes on each reply. A node that sends
+    // no requested model (an older one, an observed session): the reported model, over the local launch value.
+    expect(pillView(session({ model: "claude-haiku-5-5", requested_model: "relay/ark/kuka-t[1m]" }), { list: claudeList }, "stale-model").model).toBe("Kuka T");
+    expect(pillView(session({ model: "claude-haiku-5-5", requested_model: undefined }), { list: claudeList }, "stale-model").model).toBe("Haiku 5.5");
   });
 
   it("shows the requested model as the panel's current row without treating it as transcript-confirmed", () => {

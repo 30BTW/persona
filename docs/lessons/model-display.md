@@ -40,6 +40,21 @@ name one step away, never silent about a swap.
 
 Session metadata has two encoders: adding a field to `proto.Session` also requires its line and layout hash in `session_wire.go`. Run the wire/reflection equality and allocation tests together; falling back to reflection preserves data but can break otherwise unrelated session-list allocation budgets.
 
+## A confirmation is not an id, and a pill shows the pick (#26534)
+
+- An older Claude Code's `/model` is a user line, which the transcript parser kept as a message without remembering its
+  argument, so the switch notice named the model by Claude Code's confirmation text: "`seed Lite`", Markdown included.
+  Compared as text with the reply's `seed-lite`, every reply after it was flagged "Answered by Seed Lite (you picked
+  `seed Lite`)". Record the id the command passed wherever the command is, clean what is left
+  (`transcript.confirmedModel`), and compare in the formatter by what both name (`Same`, `sameModelId`), never by
+  string: stored conversations keep the old spelling, and only a tolerant comparison fixes them.
+- An Agent's pill read `Session.model` first, the transcript's model, which a gateway reports under its deployment's
+  name; Persona chats already read the pick. `requested_model` comes first now, and the node reports a pick made in the
+  app as one (`pickedModel`), or the pill would fall back to the start's model after a live switch.
+- Claude Code describes a tier alias by its tier ("Custom Opus model"), whatever model the launcher sets it to. Folding
+  aliases into the model's row carried that text onto a model that is not Opus. Describe an alias by what it runs
+  before folding (`tierDescriptions`).
+
 ## Display text is not a wire model (#4663)
 
 - A launcher that names no model sends an empty `model`, not a localized placeholder. Normalize the legacy placeholder at the pure display/fallback boundary too: older nodes still send it, and an empty-catalog fallback must not turn it into a concrete row or a model pick.

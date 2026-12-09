@@ -6,6 +6,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } f
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { replyModelName, type ReplyModel } from "../../lib/model-change";
+import { cleanModelRef } from "../../lib/model-display";
 import { copyText } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { placeMenu } from "../../ui/overlay";
@@ -72,7 +73,9 @@ export default function ReplyModelDetail({ anchor, model, onClose }: { anchor: R
     const p = placeMenu(anchor.current.getBoundingClientRect(), panel.current.offsetHeight, { width: WIDTH, align: "left", side: "bottom", screenW: innerWidth, screenH: innerHeight, gap: 4 });
     setPlace({ left: p.left, top: p.top, width: p.width });
   }, [anchor, model]);
-  const picked = model.picked && model.picked !== model.answered ? model.picked : undefined;
+  // the pick as recorded, without the Markdown an older conversation's switch kept ("`seed Lite`")
+  const pick = cleanModelRef(model.picked);
+  const picked = pick && pick !== model.answered ? pick : undefined;
   return createPortal(
     <div
       ref={panel}

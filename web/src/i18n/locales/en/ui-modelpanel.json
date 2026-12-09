@@ -83,6 +83,8 @@
   "desc_use_default": "Use the default model",
   "desc_use_default_currently": "Use the default model (currently {model})",
   "desc_custom_tier_model": "Custom {tier} model ({id})",
+  "desc_custom_model": "Custom model",
+  "desc_custom_model_detail": "Custom model ({id})",
   "desc_served_through_gateway": "Served through the {gateway} gateway.",
   "desc_price_per_mtok": "{price} per Mtok",
   "desc_claude_opus": "Best for everyday, complex tasks",

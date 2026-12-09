@@ -282,11 +282,45 @@ func tierNames(models []proto.AgentModel, lang i18n.Lang) {
 	}
 }
 
-// oneRowPerModel is res's list with Claude Code's tier aliases named by their model (tierNames), folded (foldModels)
-// and told apart (routeNames) for launcher name.
+// tierSlotDescription is how Claude Code describes a tier alias a launcher's settings point at another model ("Custom
+// Opus model (1M context)", "Custom Sonnet model (claude-opus-5-5)"): the tier and what follows it.
+var tierSlotDescription = lazyre.New(`(?i)^custom\s+(opus|sonnet|haiku|fable)\s+model(?:\s*\((.*)\))?$`)
+
+// tierDescriptions says of each tier alias row Claude Code describes by its tier ("Custom Opus model (…)") what the
+// alias runs instead: a Claude model's own family ("Custom Sonnet model (…)" for the Opus tier set to Sonnet), else
+// nothing of a family ("Custom model (…)"). A gateway's model in the Opus tier is not Opus; it said so in every picker
+// until the row was folded with the model's own (#26534). A row whose model is the tier's keeps its description.
+func tierDescriptions(models []proto.AgentModel) {
+	for i, m := range models {
+		d := tierSlotDescription.FindStringSubmatch(strings.TrimSpace(m.Description))
+		if d == nil {
+			continue
+		}
+		runs, _ := strings.CutSuffix(strings.ToLower(cmp.Or(m.Resolved, m.ID)), "[1m]")
+		if _, alias := apiTierAliasKey(runs); alias || runs == "" {
+			continue // what the alias runs is not known
+		}
+		family, _, _ := strings.Cut(claudeModelName(runs), " ")
+		if strings.EqualFold(family, d[1]) {
+			continue
+		}
+		desc := "Custom model"
+		if family != "" {
+			desc = "Custom " + family + " model"
+		}
+		if detail := strings.TrimSpace(d[2]); detail != "" {
+			desc += " (" + detail + ")"
+		}
+		models[i].Description = desc
+	}
+}
+
+// oneRowPerModel is res's list with Claude Code's tier aliases named and described by their model (tierNames,
+// tierDescriptions), folded (foldModels) and told apart (routeNames) for launcher name.
 func (c *Component) oneRowPerModel(ctx context.Context, name string, res proto.LauncherModels) proto.LauncherModels {
 	if res.Agent == "" || res.Agent == "claude" {
 		tierNames(res.Models, c.RequestCtxLang(ctx))
+		tierDescriptions(res.Models)
 	}
 	if len(res.Models) < 2 {
 		return res
