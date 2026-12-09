@@ -81,8 +81,15 @@ func strengthReportInputs(rows, prior []assistantwire.StrengthSet, es []assistan
 			}
 			slices.Reverse(item.Previous.Sets)
 		}
+		bestWeight, bestE1RM := best["weight"], best["e1rm"]
 		for _, v := range current {
-			record := hasBaseline && !v.Warmup && (v.Weight > best["weight"] || v.Weight*(1+float64(v.Reps)/30) > best["e1rm"])
+			record := false
+			if !v.Warmup {
+				e1rm := v.Weight * (1 + float64(v.Reps)/30)
+				record = hasBaseline && (v.Weight > bestWeight || e1rm > bestE1RM)
+				bestWeight = max(bestWeight, v.Weight)
+				bestE1RM = max(bestE1RM, e1rm)
+			}
 			item.Sets = append(item.Sets, strengthReportSet{Weight: v.Weight, Reps: v.Reps, Warmup: v.Warmup, Record: record})
 		}
 		out = append(out, item)
