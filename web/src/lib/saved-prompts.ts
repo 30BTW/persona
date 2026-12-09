@@ -185,12 +185,13 @@ function keep(owner: string, change: (prompts: readonly SavedPrompt[]) => readon
 export async function saveSavedPrompt(id: string | null, input: { name: string; text: string }): Promise<SavedPrompt> {
   const owner = requestOwner();
   const body = { name: savedPromptName(input.name), text: input.text.trim() };
-  const r = await api<{ prompt: SavedPrompt }>(id ? `${PATH}/${encodeURIComponent(id)}` : PATH, { ...owner.options, method: id ? "PUT" : "POST", json: body });
-  if (owner.current() && owner.identified) {
-    keep(owner.key, (prompts) => (id ? prompts.map((p) => (p.id === id ? r.prompt : p)) : [...prompts, r.prompt]));
+  const r = await api<{ prompt?: unknown }>(id ? `${PATH}/${encodeURIComponent(id)}` : PATH, { ...owner.options, method: id ? "PUT" : "POST", json: body });
+  const prompt = isPrompt(r?.prompt) ? r.prompt : null;
+  if (prompt && owner.current() && owner.identified) {
+    keep(owner.key, (prompts) => (id ? prompts.map((p) => (p.id === id ? prompt : p)) : [...prompts, prompt]));
   }
   if (owner.current() || owner.recoverable()) void reloadSavedPrompts();
-  return r.prompt;
+  return prompt ?? { id: id ?? "", name: body.name, text: body.text };
 }
 
 /** Deletes a prompt; one already gone is fine. */
