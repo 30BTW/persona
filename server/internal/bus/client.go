@@ -28,6 +28,9 @@ const (
 	probeEvery = 2 * time.Second
 )
 
+// Require a lead larger than small wall-clock corrections before inferring sleep.
+const sleepThreshold = 5 * time.Second
+
 // Client reconnects and handshakes with capped backoff until cancellation or token revocation.
 type Client struct {
 	Hub        string       // the hub's base URL, http(s)://host:port
@@ -60,9 +63,10 @@ type Client struct {
 	// ManagerLanes enables framing for a manager that offers assistantwire.CapabilityBusLanes in HelloParams.
 	ManagerLanes bool
 
-	// probeOver, probeEvery, maxMessage replace the constants of the same names (tests).
+	// Tests can override the probe schedule, message limit, and wall clock.
 	probeOver, probeEvery time.Duration
 	maxMessage            int
+	wallNow               func() time.Time
 
 	mu   sync.Mutex
 	peer *rpc.Peer     // the connection that said its handshake; nil between connections
@@ -107,42 +111,97 @@ func (c *Client) Run(ctx context.Context) error {
 			}
 			return err
 		}
-		wait, probe := delay, reach
-		if errors.Is(err, ErrRejected) {
-			wait, probe = most, nil // the hub answered, and said no: only someone fixing the token helps
+		rejected := errors.Is(err, ErrRejected)
+		wait := delay
+		if rejected {
+			wait = most // the hub answered, and said no: only someone fixing the token helps
 		} else {
 			delay += min(delay, most-delay)
 		}
 		c.logf("bus: the connection to the hub ended: %v; again in %s", err, wait)
-		if err := c.pause(ctx, wait, probe); err != nil {
+		slept, err := c.pause(ctx, wait, reach, rejected)
+		if err != nil {
 			return err
+		}
+		if slept {
+			delay = first
+			c.logf("bus: the computer slept; reconnecting now")
 		}
 	}
 }
 
-// pause ends a long wait early only when an initially unreachable hub recovers.
-func (c *Client) pause(ctx context.Context, d time.Duration, reach func(context.Context, time.Duration) bool) error {
-	deadline := time.After(d)
-	var look <-chan time.Time
+// pause can end an ordinary wait early on wake or when an initially unreachable hub recovers.
+// Its first result reports sleep so Run can reset the backoff.
+func (c *Client) pause(ctx context.Context, d time.Duration, reach func(context.Context, time.Duration) bool, rejected bool) (bool, error) {
+	began := time.Now()
+	deadline := time.NewTimer(d)
+	defer deadline.Stop()
+	if rejected {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-deadline.C:
+			return false, nil
+		}
+	}
+
+	wallBegan := c.wallTime(began)
+	slept := func() bool {
+		now := time.Now()
+		elapsed, wallElapsed := now.Sub(began), c.wallTime(now).Sub(wallBegan)
+		return wallElapsed > elapsed && wallElapsed-elapsed > sleepThreshold
+	}
 	every := orDefault(c.probeEvery, probeEvery)
-	if reach != nil && d > orDefault(c.probeOver, probeOver) && !reach(ctx, every) {
+	probe := false
+	if reach != nil && d > orDefault(c.probeOver, probeOver) {
+		probe = !reach(ctx, every)
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if slept() {
+			return true, nil
+		}
+	}
+	var check <-chan time.Time
+	if d > every || probe {
 		t := time.NewTicker(every)
 		defer t.Stop()
-		look = t.C
+		check = t.C
 	}
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
-		case <-deadline:
-			return nil
-		case <-look:
-			if reach(ctx, every) {
+			return false, ctx.Err()
+		case <-deadline.C:
+			return slept(), nil
+		case <-check:
+			if slept() {
+				return true, nil
+			}
+			if !probe {
+				continue
+			}
+			recovered := reach(ctx, every)
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			if slept() {
+				return true, nil
+			}
+			if recovered {
 				c.logf("bus: the hub answers again; trying now")
-				return nil
+				return false, nil
 			}
 		}
 	}
+}
+
+// wallTime removes the monotonic reading from the same clock sample used for elapsed time.
+func (c *Client) wallTime(now time.Time) time.Time {
+	if c.wallNow != nil {
+		now = c.wallNow()
+	}
+	return now.Round(0)
 }
 
 // healthPath is the hub's one route without authentication (hub/hello.go): {"ok": true, …} while it runs.

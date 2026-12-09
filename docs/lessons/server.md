@@ -1,5 +1,11 @@
 # Lessons: hub / node and networking
 
+## A reconnect timer can stop while the computer sleeps (2026-12-09, #26880)
+
+On systems where Go's monotonic clock pauses during sleep, a retry timer can still have almost its full delay left at wake.
+Compare wall and monotonic elapsed time from the same samples to detect sleep during the wait. Require a positive lead of
+more than five seconds so small clock corrections and backward steps leave the retry schedule in place.
+
 ## A manager without a memory limit takes its extensions down first (2026-12-05, #23433)
 
 - In a container with one memory limit, the extensions carry a 512 MiB `GOMEMLIMIT` and a higher OOM priority, and the

@@ -316,6 +316,105 @@ func TestClientKeepsBackoffWhenTheHubIsHealthyButNotTheBus(t *testing.T) {
 	}
 }
 
+func TestClientBackoffAfterWallClockStep(t *testing.T) {
+	const first, most = 15 * time.Second, time.Minute
+	const longWaitStart = first + 2*first
+	for _, tc := range []struct {
+		name        string
+		wallStep    time.Duration
+		rejected    bool
+		hubRecovers bool
+		wantWait    time.Duration
+		wantNext    time.Duration
+		wantWakeLog int
+	}{
+		{name: "no sleep", wantWait: most, wantNext: most},
+		{name: "sleep", wallStep: time.Minute, wantWait: probeEvery, wantNext: first, wantWakeLog: 1},
+		{name: "small clock correction", wallStep: 500 * time.Millisecond, wantWait: most, wantNext: most},
+		{name: "threshold", wallStep: sleepThreshold, wantWait: most, wantNext: most},
+		{name: "backwards clock step", wallStep: -time.Minute, wantWait: most, wantNext: most},
+		{name: "rejected token", wallStep: time.Minute, rejected: true, wantWait: most, wantNext: most},
+		{name: "hub recovers", hubRecovers: true, wantWait: probeEvery, wantNext: most},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				start := time.Now()
+				var attempts []time.Time
+				var log logLines
+				transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					status, body := http.StatusServiceUnavailable, ""
+					if req.URL.Path == healthPath {
+						if !tc.hubRecovers || time.Since(start) != longWaitStart {
+							status, body = http.StatusOK, `{"ok":true}`
+						}
+					} else {
+						attempts = append(attempts, time.Now())
+						if len(attempts) == 5 {
+							cancel()
+							return nil, context.Canceled
+						}
+						if tc.rejected && len(attempts) == 3 {
+							status = http.StatusUnauthorized
+						}
+					}
+					return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+				})
+				c := &Client{
+					Hub: "http://hub.example", HelloMethod: "hello", HTTPClient: &http.Client{Transport: transport},
+					Backoff: first, MaxBackoff: most, Logf: log.logf,
+					wallNow: func() time.Time {
+						now := time.Now()
+						if now.Sub(start) >= longWaitStart+time.Second {
+							return now.Add(tc.wallStep)
+						}
+						return now
+					},
+				}
+				if err := c.Run(ctx); err != context.Canceled || len(attempts) != 5 {
+					t.Fatalf("Run returned %v after %d attempts, want cancellation after 5", err, len(attempts))
+				}
+				var waits [4]time.Duration
+				for i := range waits {
+					waits[i] = attempts[i+1].Sub(attempts[i])
+				}
+				if want := [4]time.Duration{first, 2 * first, tc.wantWait, tc.wantNext}; waits != want {
+					t.Errorf("waits = %v, want %v", waits, want)
+				}
+				if got := log.count("the computer slept; reconnecting now"); got != tc.wantWakeLog {
+					t.Errorf("wake log count = %d, want %d: %q", got, tc.wantWakeLog, log.all())
+				}
+				wantRecoveryLog := 0
+				if tc.hubRecovers {
+					wantRecoveryLog = 1
+				}
+				if got := log.count("the hub answers again"); got != wantRecoveryLog {
+					t.Errorf("health recovery log count = %d, want %d: %q", got, wantRecoveryLog, log.all())
+				}
+			})
+		})
+	}
+}
+
+func TestClientPauseDetectsSleepAtDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const wait = time.Second // ends before the first periodic check
+		start := time.Now()
+		c := &Client{wallNow: func() time.Time {
+			now := time.Now()
+			if now.Sub(start) >= wait/2 {
+				return now.Add(time.Minute)
+			}
+			return now
+		}}
+		slept, err := c.pause(t.Context(), wait, nil, false)
+		if err != nil || !slept || time.Since(start) != wait {
+			t.Fatalf("pause returned (%v, %v) after %s, want sleep at %s", slept, err, time.Since(start), wait)
+		}
+	})
+}
+
 // Count real Client.Run upgrade and health requests against the bubble's clock.
 type backoffTrace struct {
 	healthy                                   bool
