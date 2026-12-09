@@ -96,6 +96,8 @@ struct SettingsView: View {
     private var legacySettingsList: some View {
         List {
             if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // The web sign-in QR scanner one tap from the Settings root (#26595); the Devices entry stays too.
+                ScanWebSignInSection()
                 if !NativeTemplateStore.shared.shortSettings { assistantSection }
                 if !NativeTemplateStore.shared.shortSettings { deviceSection }
                 hubSection

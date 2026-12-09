@@ -44,6 +44,9 @@ struct SettingsV2Home: View {
 
         List {
             if trimmedSearch.isEmpty {
+                // The web sign-in QR scanner one tap from the Settings root (#26595); shared with the legacy home.
+                ScanWebSignInSection()
+
                 if modifiedOnly {
                     modifiedFilterSection(isEmpty: sections.isEmpty)
                 }

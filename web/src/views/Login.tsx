@@ -19,9 +19,10 @@ const PasswordLogin = lazy(() => import("./PasswordLogin").then((m) => ({ defaul
 // what went wrong, under the button of the form it came from (the link's, or the master key's)
 const formError = "text-center text-[12.5px] leading-snug text-red";
 
-// The platform paths the Help panel and the QR hint share, so the two never drift (UX review D1). Each path uses the
-// menu names of that platform's current Settings (web and Android nest Devices under Advanced; Apple is
-// Advanced › Devices & Pairing › Devices).
+// The platform paths the Help panel lists for the copy-a-sign-in-link flow (step 1): each uses the menu names of
+// that platform's current Settings (web and Android nest Devices under Advanced; Apple's link flow is
+// Advanced › Devices & Pairing › Devices › Connect a new device › Browser). The QR scan hint instead uses the
+// separate login.path_apple_scan_signin key for Apple's one-tap Settings-root scanner row (#26595).
 const PLATFORM_PATHS: readonly (readonly [string, string])[] = [
   ["login.platform_web", "login.path_web_devices"],
   ["login.platform_apple", "login.path_apple_devices"],

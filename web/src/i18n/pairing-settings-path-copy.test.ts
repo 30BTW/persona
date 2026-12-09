@@ -3,10 +3,12 @@ import en from "./locales/en/login.json";
 import ja from "./locales/ja/login.json";
 import zhHans from "./locales/zh-Hans/login.json";
 
-// UX review D1: the sign-in help and the QR hint must name the SAME current per-platform Settings paths in every
-// language. After the Settings › Advanced restructure, web and Android nest Devices under Advanced; Apple is
-// Advanced › Devices & Pairing › Devices. The old copy mixed "Settings › Devices" with the Advanced paths and omitted
-// Android from the English help.
+// The sign-in page has TWO Apple paths that must not be merged again (review of #26613, round 1):
+//  - the Help panel's copy-a-link flow uses `path_apple_devices`: Settings › Advanced › Devices & Pairing ›
+//    Devices › Connect a new device › Browser (link creation still lives on the Devices page);
+//  - the QR scan hint uses `path_apple_scan_signin`: the one-tap "Scan to sign in on the web" row on the
+//    Settings root (#26595), which opens BrowserLoginSheet directly.
+// Web and Android nest Devices under Advanced; the Android QR instruction keeps its own app's button name.
 describe("Pairing and browser sign-in settings path copy", () => {
   it("names the current web Devices path in en, zh-Hans, and ja", () => {
     expect(en.path_web_devices).toBe("Settings › Advanced › Devices");
@@ -17,10 +19,16 @@ describe("Pairing and browser sign-in settings path copy", () => {
     expect(ja.credential_note).toContain(ja.path_web_devices);
   });
 
-  it("names the current Apple path with the platform's own Advanced wording", () => {
+  it("keeps the Apple Devices path for the Help copy-a-link flow in every language", () => {
     expect(en.path_apple_devices).toBe("Settings › Advanced › Devices & Pairing › Devices");
     expect(zhHans.path_apple_devices).toBe("设置 › 高级 › 设备与配对 › 设备");
     expect(ja.path_apple_devices).toBe("設定 › 詳細設定 › デバイスとペアリング › デバイス");
+  });
+
+  it("names the Apple Settings-root scanner shortcut with the canonical row title in every language", () => {
+    expect(en.path_apple_scan_signin).toBe("Settings › Scan to sign in on the web");
+    expect(zhHans.path_apple_scan_signin).toBe("设置 › 扫码登录网页");
+    expect(ja.path_apple_scan_signin).toBe("設定 › Webログインをスキャン");
   });
 
   it("names the current Android path under Advanced in every language", () => {
@@ -29,13 +37,29 @@ describe("Pairing and browser sign-in settings path copy", () => {
     expect(ja.path_android_devices).toBe("設定 › 詳細 › デバイス");
   });
 
-  it("keeps the QR hint as a template that shares the Apple and Android path keys", () => {
+  it("writes the QR hint per platform with the scan key for Apple and the Devices key for Android", () => {
+    // The template still composes the two path nodes through tRich placeholders.
     for (const cat of [en, zhHans, ja]) {
       expect(cat.qr_hint).toContain("{apple}");
       expect(cat.qr_hint).toContain("{android}");
-      // the old inconsistent shorthand is gone from the help copy
-      expect(cat.help_step1).not.toContain("Advanced › Devices");
+      // The old shared frame sent iPhone users to the Devices screen to choose the scanner a second time;
+      // the Apple branch now opens the root shortcut directly, so that frame must be gone in every language.
+      expect(cat.qr_hint).not.toContain("Devices screen");
+      expect(cat.qr_hint).not.toContain("「设备」页面");
+      expect(cat.qr_hint).not.toContain("「デバイス」画面");
+      // The Apple placeholder is the first platform clause and precedes the Android clause.
+      expect(cat.qr_hint.indexOf("{apple}")).toBeLessThan(cat.qr_hint.indexOf("{android}"));
     }
+    // The Android branch still names the Android app's own scanner command (its button is unchanged).
+    expect(en.qr_hint).toContain("Scan browser sign-in code");
+    expect(zhHans.qr_hint).toContain("扫描网页登录码");
+    expect(ja.qr_hint).toContain("ブラウザのログインコードを読み取る");
+  });
+
+  it("mentions the one-tap Apple scanner in help_scan in every language", () => {
+    expect(en.help_scan).toContain(en.path_apple_scan_signin);
+    expect(zhHans.help_scan).toContain(zhHans.path_apple_scan_signin);
+    expect(ja.help_scan).toContain(ja.path_apple_scan_signin);
   });
 
   it("gives the link errors distinct, actionable copy in every language", () => {

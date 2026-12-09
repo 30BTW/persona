@@ -198971,24 +198971,47 @@
         }
       }
     },
-    "Scan Browser Sign-in Code": {
+    "Scan to sign in on the web": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scan Browser Sign-in Code"
+            "value": "Scan to sign in on the web"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ブラウザのログインコードを読み取る"
+            "value": "Webログインをスキャン"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "扫描网页登录码"
+            "value": "扫码登录网页"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "To sign in a browser, open Settings › Scan to sign in on the web and scan its code there.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To sign in a browser, open Settings › Scan to sign in on the web and scan its code there."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブラウザにログインするには、「設定 › Webログインをスキャン」を開き、そこでコードを読み取ってください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要登录网页浏览器，请打开「设置 › 扫码登录网页」，在那里扫描二维码。"
           }
         }
       },
@@ -253525,29 +253548,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "To sign in a browser, scan its code in Settings › Advanced › Devices & Pairing › Devices › Scan Browser Sign-in Code.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To sign in a browser, scan its code in Settings › Advanced › Devices & Pairing › Devices › Scan Browser Sign-in Code."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ブラウザでログインするには、「設定 › 詳細設定 › デバイスとペアリング › デバイス › ブラウザのログインコードを読み取る」でコードを読み取ってください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要让浏览器登录，请在「设置 › 高级 › 设备与配对 › 设备 › 扫描网页登录码」里扫它的码。"
-          }
-        }
-      }
     },
     "To switch back to %@, type /model in Claude Code and choose it. This may also change the default model for new sessions.": {
       "extractionState": "manual",

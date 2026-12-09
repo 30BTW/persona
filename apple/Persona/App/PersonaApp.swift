@@ -77,10 +77,11 @@ struct PersonaApp: App {
                     if SentSettingsLink.matches(url) { model.openSentRecords(); return }
                     if let link = ProviderImportLink.text(url) { model.openProviderImport(link); return } // a gateway's or a shared provider import link (#5428)
                     if IPhoneSetupLink.matches(url) { model.openIPhoneSetup(); return }
-                    // The web sign-in page's code, read by the Camera app: only the scanner in Settings › Advanced › Devices & Pairing › Devices
-                    // approves a browser (#10293), so a link says where to scan it and does nothing else.
+                    // The web sign-in page's code, read by the Camera app: the in-app scanner on the Settings root
+                    // ("Scan to sign in on the web", #26595; the Devices page keeps the same entry) approves a
+                    // browser (#10293), so this link only says where to scan it and does nothing else.
                     if BrowserLoginLink.matches(url) {
-                        model.toast = Toast(String(localized: "To sign in a browser, scan its code in Settings › Advanced › Devices & Pairing › Devices › Scan Browser Sign-in Code."))
+                        model.toast = Toast(String(localized: "To sign in a browser, open Settings › Scan to sign in on the web and scan its code there."))
                         return
                     }
                     #if os(iOS)
