@@ -1076,7 +1076,7 @@ func TestCompletionJudgmentThatNeverLands(t *testing.T) {
 
 // feedDown is a database whose feed cannot be asked while down is set.
 type feedDown struct {
-	*db.DB
+	DB   *db.DB
 	down atomic.Bool
 }
 
@@ -1091,7 +1091,7 @@ func (d *feedDown) FeedItem(ctx context.Context, id string) (*db.FeedRow, error)
 // stands. No second notice and no second judgment over a database error; the judgment it has is put back.
 func TestCompletionRepeatedEndWhileTheFeedIsDown(t *testing.T) {
 	st := &feedDown{DB: taskRecoveryDatabase(t)}
-	s, f, todo := newSupervisedServiceOn(t, st)
+	s, f, todo := newSupervisedServiceOn(t, overrideDB(st.DB, st))
 	nodeListed(s, f, turnRow(proto.StatusIdle, 1, ""))
 	before := workMark(s, todo.ID)
 	nodeListed(s, f, turnRow(proto.StatusWorking, 2, ""))

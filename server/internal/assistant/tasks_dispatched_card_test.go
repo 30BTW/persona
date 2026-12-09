@@ -196,7 +196,7 @@ func TestAutomaticReleaseUpdatesMatchingPendingCard(t *testing.T) {
 }
 
 type dispatchAdmissionTestStore struct {
-	*repositorystore.Store
+	Store       *repositorystore.Store
 	afterCreate func()
 }
 
@@ -212,7 +212,7 @@ func (st *dispatchAdmissionTestStore) CreateTaskPlan(ctx context.Context, plan d
 // so admission must reject the saved plan too.
 func clearSavedDistinctReasons(t *testing.T, st *dispatchAdmissionTestStore) {
 	t.Helper()
-	rows, err := st.TaskPlans(context.Background(), "conv1")
+	rows, err := st.Store.TaskPlans(context.Background(), "conv1")
 	if err != nil || len(rows) == 0 {
 		t.Fatalf("read created plan: %v", err)
 	}
@@ -228,7 +228,7 @@ func clearSavedDistinctReasons(t *testing.T, st *dispatchAdmissionTestStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.UpdateTaskPlan(context.Background(), row.ID, row.State, row.State, raw, time.Now()); err != nil {
+	if _, err := st.Store.UpdateTaskPlan(context.Background(), row.ID, row.State, row.State, raw, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -238,7 +238,7 @@ func TestAutomaticAdmissionFailureAndRetrySharePlanCard(t *testing.T) {
 	const oldSession = "existing-login-agent"
 	const distinctEvidence = "Test infrastructure in a separate checkout"
 	st := &dispatchAdmissionTestStore{Store: repositorystore.New(todoTestDB(t))}
-	s, f, _ := briefServiceOn(t, st, "Start the login regression work in a separate checkout.")
+	s, f, _ := briefServiceOn(t, overrideRepos(st.Store, st), "Start the login regression work in a separate checkout.")
 	s.mainPlansWait = false
 	old, err := s.createTodo(ctx, "Login compiler fix", "", "conv1", "")
 	if err != nil {
@@ -305,7 +305,7 @@ func TestAutomaticAdmissionFailureAndRetrySharePlanCard(t *testing.T) {
 
 	// Linking records the dispatch with Postgres's clock. The feed's upper bound uses the manager's clock.
 	// Both clocks must reach the update before checking the incremental window against the original card.
-	updated, err := st.TaskPlan(ctx, failed.ID)
+	updated, err := st.Store.TaskPlan(ctx, failed.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +343,7 @@ func TestAutomaticAdmissionCancellationAfterSaveSettlesCard(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	st := &dispatchAdmissionTestStore{Store: repositorystore.New(todoTestDB(t)), afterCreate: cancel}
-	s, f, _ := briefServiceOn(t, st, "Start fixing the login crash.")
+	s, f, _ := briefServiceOn(t, overrideRepos(st.Store, st), "Start fixing the login crash.")
 	s.mainPlansWait = false
 	args, err := json.Marshal(briefTask(map[string]any{"readonly": false}))
 	if err != nil {
@@ -374,7 +374,7 @@ func TestAutomaticAdmissionCancellationAfterSaveSettlesCard(t *testing.T) {
 func TestAutomaticAdmissionRetriesBatchAfterSeparationCheckFails(t *testing.T) {
 	ctx := t.Context()
 	st := &dispatchAdmissionTestStore{Store: repositorystore.New(todoTestDB(t))}
-	s, f, _ := briefServiceOn(t, st, "Investigate the login regression and update the account guide.")
+	s, f, _ := briefServiceOn(t, overrideRepos(st.Store, st), "Investigate the login regression and update the account guide.")
 	s.mainPlansWait = false
 	old, err := s.createTodo(ctx, "Login compiler fix", "", "conv1", "")
 	if err != nil {

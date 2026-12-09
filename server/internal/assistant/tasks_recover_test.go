@@ -278,7 +278,7 @@ func TestRecoverTaskStartsLeavesOtherTasksAlone(t *testing.T) {
 // pausingRecoveryCompletionStore holds the user's completed row before it reaches the service's in-memory copy.
 // Recovery can read that old copy while discovering plans, but must recheck after it acquires the writer lock.
 type pausingRecoveryCompletionStore struct {
-	*db.DB
+	DB                        *db.DB
 	stored, release, planRead chan struct{}
 }
 
@@ -311,7 +311,7 @@ func TestRecoverTaskStartsKeepsConcurrentCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := &pausingRecoveryCompletionStore{DB: database, stored: make(chan struct{}), release: make(chan struct{}), planRead: make(chan struct{}, 1)}
-	restarted, hub := newTaskServiceOn(t, st)
+	restarted, hub := newTaskServiceOn(t, overrideDB(st.DB, st))
 	if err := restarted.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
 	}

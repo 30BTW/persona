@@ -20,7 +20,7 @@ import (
 
 // countingPlanHistoryStore counts the plan execution history reads through it.
 type countingPlanHistoryStore struct {
-	*repositorystore.Store
+	Store        *repositorystore.Store
 	reads        atomic.Int64
 	bindingReads atomic.Int64
 }
@@ -38,7 +38,7 @@ func (c *countingPlanHistoryStore) StartedTaskPlansForTodo(ctx context.Context, 
 func TestCurrentPlanAssignmentReadsOnlyMatchingPlans(t *testing.T) {
 	store := &countingPlanHistoryStore{Store: repositorystore.New(taskRecoveryDatabase(t))}
 	service := withKnowledge(&Service{})
-	service.setStore(func() Store { return store })
+	service.setStore(func() Store { return overrideRepos(store.Store, store) })
 	ctx := t.Context()
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	for _, plan := range []TaskPlan{
@@ -375,7 +375,7 @@ func TestRemedyWatchSharesTheSweepsPlanHistoryRead(t *testing.T) {
 			var counting *countingPlanHistoryStore
 			if base != nil {
 				counting = &countingPlanHistoryStore{Store: s.store().(*repositorystore.Store)}
-				s.setStore(func() Store { return counting })
+				s.setStore(func() Store { return overrideRepos(counting.Store, counting) })
 			}
 			s.superviseWatch(ctx, time.Now())
 			for _, plan := range plans {
@@ -410,7 +410,7 @@ func TestSuperviseTickSharesPlanHistoryRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	counting := &countingPlanHistoryStore{Store: s.store().(*repositorystore.Store)}
-	s.setStore(func() Store { return counting })
+	s.setStore(func() Store { return overrideRepos(counting.Store, counting) })
 
 	s.superviseWatch(ctx, started.Add(2*stuckAfter))
 
@@ -449,7 +449,7 @@ func TestSuperviseTickSeesPlanUpdatedByExpiredRemedy(t *testing.T) {
 		t.Fatal(err)
 	}
 	counting := &countingPlanHistoryStore{Store: s.store().(*repositorystore.Store)}
-	s.setStore(func() Store { return counting })
+	s.setStore(func() Store { return overrideRepos(counting.Store, counting) })
 
 	s.superviseWatch(ctx, time.Now().Add(stuckAfter/2))
 

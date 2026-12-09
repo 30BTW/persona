@@ -103,7 +103,7 @@ func TestLegacyPendingOwnerPushIsNeverSent(t *testing.T) {
 }
 
 type flakySupervisionStore struct {
-	*db.DB
+	DB       *db.DB
 	mu       sync.Mutex
 	failures int
 	failed   chan struct{}
@@ -131,7 +131,7 @@ func (s *flakySupervisionStore) PutTodoSupervision(ctx context.Context, row db.T
 // the ordinary recovery path apply the same work again after the store returns (#5732).
 func TestOwnerWaitWriteFailureLeavesTurnRecoverable(t *testing.T) {
 	st := &flakySupervisionStore{DB: todoTestDB(t), failed: make(chan struct{}, 1)}
-	s, f, todo := newSupervisedServiceOn(t, st)
+	s, f, todo := newSupervisedServiceOn(t, overrideDB(st.DB, st))
 	withWebBot(f, testWeb)
 	f.judge = `{"verdict":"needs_user","reason":"需要你本人操作"}`
 	agentTurn(s, f, proto.StatusWorking, "", 0)

@@ -150,7 +150,7 @@ func TestAgentDecisionUnclearTextDoesNotChoose(t *testing.T) {
 	}
 }
 
-type failingAgentDecisionStore struct{ *db.DB }
+type failingAgentDecisionStore struct{}
 
 func (s failingAgentDecisionStore) InsertTodoDecision(context.Context, db.TodoDecisionRow) (bool, error) {
 	return false, errors.New("decision write unavailable")
@@ -158,7 +158,7 @@ func (s failingAgentDecisionStore) InsertTodoDecision(context.Context, db.TodoDe
 
 func TestAgentDecisionWriteFailureKeepsTheAskPaused(t *testing.T) {
 	database := todoTestDB(t)
-	s, f, todo, _, _ := conclusionServiceOn(t, failingAgentDecisionStore{database}, false)
+	s, f, todo, _, _ := conclusionServiceOn(t, overrideDB(database, failingAgentDecisionStore{}), false)
 	waitsForReview(t, s, f, todo.ID, "The owner needs to choose a rollout.")
 	reviewTask(t, s, todo.ID, rolloutDecision())
 	a := askOf(s, todo.ID)

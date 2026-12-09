@@ -257,7 +257,7 @@ func TestExistingTaskInboxHandoffSaveFailureReportsPartialSuccessAndRollsBack(t 
 }
 
 type postSendInboxStore struct {
-	*db.DB
+	DB         *db.DB
 	beforeLink func(context.Context)
 }
 
@@ -298,7 +298,7 @@ func TestExistingTaskInboxHandoffPersistsAfterSendCallerEnds(t *testing.T) {
 						t.Error("the association write lost the caller's context values")
 					}
 				}}
-				s, f := newQuietServiceOn(t, st)
+				s, f := newQuietServiceOn(t, overrideDB(st.DB, st))
 				todo := agentTask(t, s, f)
 				it := taskInboxItem(t, s, "example:post-send", "server", "conv1")
 				before := len(sentToAgent(f))

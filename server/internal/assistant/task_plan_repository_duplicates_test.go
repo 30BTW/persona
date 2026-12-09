@@ -354,7 +354,7 @@ func TestTaskPlanRepositoryDuplicateRechecksWaitingCards(t *testing.T) {
 	}
 }
 
-type failedDuplicateRepositoryStore struct{ *repositorystore.Store }
+type failedDuplicateRepositoryStore struct{}
 
 func (failedDuplicateRepositoryStore) TodoRepositories(context.Context, string) (repository.TaskSet, error) {
 	return repository.TaskSet{}, errors.New("test repository read failure")
@@ -363,7 +363,7 @@ func (failedDuplicateRepositoryStore) TodoRepositories(context.Context, string) 
 func TestTaskPlanRepositoryDuplicateFailsClosedOnReadError(t *testing.T) {
 	const link = "https://github.com/example/project/issues/17"
 	_, _, database, _ := repositoryDuplicateService(t, link)
-	s, f := newQuietServiceOn(t, failedDuplicateRepositoryStore{repositorystore.New(database)})
+	s, f := newQuietServiceOn(t, overrideRepos(repositorystore.New(database), failedDuplicateRepositoryStore{}))
 	got, isErr := tool(t, s, "task_plan", briefTask(map[string]any{"prompt": link}))
 	if !isErr || !strings.Contains(got, "test repository read failure") {
 		t.Fatalf("repository read failure was ignored: %s", got)

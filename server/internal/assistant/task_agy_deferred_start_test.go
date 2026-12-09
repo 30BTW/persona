@@ -181,7 +181,7 @@ func TestAgyDeferredStartAdoptedAfterLostAnswerStillActivates(t *testing.T) {
 	}
 }
 
-type deferredStartLinkFailStore struct{ *repositorystore.Store }
+type deferredStartLinkFailStore struct{}
 
 func (s *deferredStartLinkFailStore) LinkTodoAgentWithSource(context.Context, string, string, string, string, string, string, string, string, string, time.Time, ...*db.TodoRun) ([]string, error) {
 	return nil, errors.New("injected deferred-start link failure")
@@ -193,7 +193,7 @@ func TestAgyDeferredStartCleansUpDefiniteFailures(t *testing.T) {
 			var s *Service
 			var f *fakeHub
 			if failure == "link" {
-				s, f = newQuietServiceOn(t, &deferredStartLinkFailStore{Store: repositorystore.New(todoTestDB(t))})
+				s, f = newQuietServiceOn(t, overrideRepos(repositorystore.New(todoTestDB(t)), &deferredStartLinkFailStore{}))
 			} else {
 				s, f = newQuietService(t)
 				f.failSend = &rpc.Error{Code: "mcp_start_failed", Message: "the MCP server could not start"}

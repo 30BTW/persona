@@ -653,7 +653,7 @@ func TestReportedOwnerWaitWithoutJudgeGetsCardlessBackstop(t *testing.T) {
 
 // cardlessClaimStore fails only the two durable writes of a card-less claim; all task setup uses real Postgres.
 type cardlessClaimStore struct {
-	*db.DB
+	DB                *db.DB
 	mu                sync.Mutex
 	failOutbox        bool
 	failMarker        bool
@@ -750,7 +750,7 @@ func restartCardlessClaimWithManualDigest(t *testing.T, store *cardlessClaimStor
 	f.known["conv1"] = true
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Status: proto.StatusIdle, State: "idle"})
-	s := New(Options{Hub: f, Store: func() Store { return store }, Logf: testLogf(t)})
+	s := New(Options{Hub: f, Store: func() Store { return overrideDB(store.DB, store) }, Logf: testLogf(t)})
 	stopSupervisionTimers(s)
 	withSettings(t, f, s)
 	if err := s.ensureTodosLoaded(t.Context()); err != nil {
@@ -854,7 +854,7 @@ func TestCardlessClaimRecoveredPendingDeliversOnce(t *testing.T) {
 	for _, mode := range []string{"marker_failure", "cancelled_after_outbox", "legacy_marker_failure", "legacy_claim", "legacy_ambiguous_marker_write"} {
 		t.Run(mode, func(t *testing.T) {
 			store := &cardlessClaimStore{DB: taskRecoveryDatabase(t)}
-			s, f, todo := newSupervisedServiceOn(t, store)
+			s, f, todo := newSupervisedServiceOn(t, overrideDB(store.DB, store))
 			t.Cleanup(func() { stopCardlessManager(s) })
 			holdDigest(s)
 			waitsForReview(t, s, f, todo.ID, "Ready for review.")
@@ -896,7 +896,7 @@ func TestCardlessClaimRecoveredPendingDeliversOnce(t *testing.T) {
 			store.mu.Lock()
 			store.failMarker = false
 			store.mu.Unlock()
-			again, nextHub := restartCardlessClaim(t, store)
+			again, nextHub := restartCardlessClaim(t, overrideDB(store.DB, store))
 			flushCardlessClaim(again)
 			drainMainRelays(t, again)
 			// The in-process restart has two timings, each one message in all (#19331). A stop that cancels the stopped
@@ -924,7 +924,7 @@ func TestCardlessClaimRecoveredPendingDeliversOnce(t *testing.T) {
 			if err := store.DB.PutSetting(context.Background(), superviseDedupKey, map[string]superviseFingerprint{}); err != nil {
 				t.Fatal(err)
 			}
-			third, thirdHub := restartCardlessClaim(t, store)
+			third, thirdHub := restartCardlessClaim(t, overrideDB(store.DB, store))
 			third.superviseWatch(context.Background(), time.Now().Add(48*time.Hour))
 			flushCardlessClaim(third)
 			drainMainRelays(t, third)
@@ -948,7 +948,7 @@ func TestCardlessClaimRecoveredPendingDeliversOnce(t *testing.T) {
 
 func TestCardlessClaimRecoveryRechecksRoundUnderWriteLock(t *testing.T) {
 	store := &cardlessClaimStore{DB: taskRecoveryDatabase(t)}
-	s, f, todo := newSupervisedServiceOn(t, store)
+	s, f, todo := newSupervisedServiceOn(t, overrideDB(store.DB, store))
 	t.Cleanup(func() { stopCardlessManager(s) })
 	holdDigest(s)
 	waitsForReview(t, s, f, todo.ID, "Ready for review.")
@@ -997,7 +997,7 @@ func TestCardlessClaimLegacyCompletedMarker(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			store := &cardlessClaimStore{DB: taskRecoveryDatabase(t)}
-			s, f, todo := newSupervisedServiceOn(t, store)
+			s, f, todo := newSupervisedServiceOn(t, overrideDB(store.DB, store))
 			runCardlessManager(t, s)
 			t.Cleanup(func() { stopCardlessManager(s) })
 			holdDigest(s)
@@ -1040,7 +1040,7 @@ func TestCardlessClaimLegacyCompletedMarker(t *testing.T) {
 // identity stable, and recheck the exact outbox member after the worker read, before acknowledging it.
 func TestCardlessClaimLegacyRetryDuringRecovery(t *testing.T) {
 	store := &cardlessClaimStore{DB: taskRecoveryDatabase(t)}
-	s, f, todo := newSupervisedServiceOn(t, store)
+	s, f, todo := newSupervisedServiceOn(t, overrideDB(store.DB, store))
 	t.Cleanup(func() { stopCardlessManager(s) })
 	holdDigest(s)
 	waitsForReview(t, s, f, todo.ID, "Ready for review.")
@@ -1134,7 +1134,7 @@ func TestCardlessClaimRetrySurvivesDigestAcknowledgment(t *testing.T) {
 	for _, mode := range []string{"all_retry", "delivered_sibling", "deduplicated_sibling"} {
 		t.Run(mode, func(t *testing.T) {
 			store := &cardlessClaimStore{DB: taskRecoveryDatabase(t)}
-			s, f, todo := newSupervisedServiceOn(t, store)
+			s, f, todo := newSupervisedServiceOn(t, overrideDB(store.DB, store))
 			t.Cleanup(func() { stopCardlessManager(s) })
 			if mode == "deduplicated_sibling" {
 				// The sibling's first delivery below must be the first of its fingerprint, which the review that
@@ -1173,7 +1173,7 @@ func TestCardlessClaimRetrySurvivesDigestAcknowledgment(t *testing.T) {
 			store.mu.Lock()
 			store.failMarker = false
 			store.mu.Unlock()
-			again, nextHub := restartCardlessClaim(t, store)
+			again, nextHub := restartCardlessClaim(t, overrideDB(store.DB, store))
 			flushCardlessClaim(again)
 			if got := cardlessNotices(nextHub); got != 1 {
 				t.Fatalf("retry survived but did not deliver after restart: %d", got)
@@ -1209,7 +1209,7 @@ func (s *cardlessClaimStore) PutTodoSupervision(ctx context.Context, row db.Todo
 
 func TestCardlessClaimOutboxFailureRetriesAfterRestart(t *testing.T) {
 	store := &cardlessClaimStore{DB: taskRecoveryDatabase(t)}
-	s, f, todo := newSupervisedServiceOn(t, store)
+	s, f, todo := newSupervisedServiceOn(t, overrideDB(store.DB, store))
 	runCardlessManager(t, s)
 	t.Cleanup(func() { stopCardlessManager(s) })
 	holdDigest(s)
@@ -1241,7 +1241,7 @@ func TestCardlessClaimOutboxFailureRetriesAfterRestart(t *testing.T) {
 
 func TestCardlessClaimMarkerFailureKeepsRecoveryRecord(t *testing.T) {
 	store := &cardlessClaimStore{DB: taskRecoveryDatabase(t)}
-	s, f, todo := newSupervisedServiceOn(t, store)
+	s, f, todo := newSupervisedServiceOn(t, overrideDB(store.DB, store))
 	runCardlessManager(t, s)
 	t.Cleanup(func() { stopCardlessManager(s) })
 	holdDigest(s)
@@ -1278,7 +1278,7 @@ func TestCardlessClaimMarkerFailureKeepsRecoveryRecord(t *testing.T) {
 
 func TestOwnerWaitCardlessClaimRecoversAfterMarkerFailure(t *testing.T) {
 	store := &cardlessClaimStore{DB: taskRecoveryDatabase(t)}
-	s, f, todo := newSupervisedServiceOn(t, store)
+	s, f, todo := newSupervisedServiceOn(t, overrideDB(store.DB, store))
 	t.Cleanup(func() { stopCardlessManager(s) })
 	holdDigest(s)
 	ctx := context.Background()

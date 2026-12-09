@@ -159,7 +159,7 @@ func TestAgentSendAfterCloseStartsAnIndependentBrief(t *testing.T) {
 }
 
 type failingTakeoverAgentStore struct {
-	*db.DB
+	DB          *db.DB
 	fail        atomic.Bool
 	failUnlink  atomic.Bool
 	onFail      func()
@@ -198,10 +198,9 @@ func (s *failingTakeoverAgentStore) LinkTaskBriefTodo(ctx context.Context, link 
 
 // failingPendingBriefStore holds a scope's durable write open until the test releases its failure.
 type failingPendingBriefStore struct {
-	*db.DB
-	arm     atomic.Bool
-	entered chan struct{}
-	release chan struct{}
+	DB               *db.DB
+	arm              atomic.Bool
+	entered, release chan struct{}
 }
 
 func (s *failingPendingBriefStore) PutTaskBriefState(ctx context.Context, id string, state json.RawMessage, at time.Time) (bool, error) {
@@ -216,7 +215,7 @@ func (s *failingPendingBriefStore) PutTaskBriefState(ctx context.Context, id str
 // outOfOrderBriefStore holds the first armed durable write while the second one completes, exposing whether changeBrief
 // allows an older writer to overwrite a newer committed state.
 type outOfOrderBriefStore struct {
-	*db.DB
+	DB      *db.DB
 	arm     atomic.Bool
 	calls   atomic.Int32
 	first   chan struct{}
@@ -240,7 +239,7 @@ func (s *outOfOrderBriefStore) PutTaskBriefState(ctx context.Context, id string,
 // A continuation whose Agent cannot be linked is closed, but it must not remain in the closed task's durable lineage.
 func TestFailedTakeoverAgentLinkRollsBackLineage(t *testing.T) {
 	st := &failingTakeoverAgentStore{DB: todoTestDB(t)}
-	s, f, old := newSupervisedServiceOn(t, st)
+	s, f, old := newSupervisedServiceOn(t, overrideDB(st.DB, st))
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	raw, _ := json.Marshal(map[string]any{"todo_id": old.ID, "verdict": "accepted", "note": "Spec 已验收", "checks": completeReviewChecks(todoNow(s, old.ID))})
 	if _, err := s.runTool(context.Background(), "server", "conv1", "task_review", raw); err != nil {
@@ -276,7 +275,7 @@ func TestFailedTakeoverAgentLinkRollsBackLineage(t *testing.T) {
 			t.Fatalf("failed takeover stayed on the previous task's brief: %+v", todo)
 		}
 	}
-	_, links, err := st.ListTaskBriefs(context.Background())
+	_, links, err := st.DB.ListTaskBriefs(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +293,7 @@ func TestFailedTakeoverAgentLinkRollsBackLineage(t *testing.T) {
 // Caller cancellation during the Agent link must not stop the aborted continuation's own cleanup on real Postgres.
 func TestCancelledTakeoverStillClosesItsCard(t *testing.T) {
 	st := &failingTakeoverAgentStore{DB: todoTestDB(t)}
-	s, f, old := newSupervisedServiceOn(t, st)
+	s, f, old := newSupervisedServiceOn(t, overrideDB(st.DB, st))
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	raw, _ := json.Marshal(map[string]any{"todo_id": old.ID, "verdict": "accepted", "note": "Spec 已验收", "checks": completeReviewChecks(todoNow(s, old.ID))})
 	if _, err := s.runTool(context.Background(), "server", "conv1", "task_review", raw); err != nil {
@@ -331,7 +330,7 @@ func TestFailedTakeoverRestoresSiblingLedger(t *testing.T) {
 	for _, concurrent := range [][]string{nil, {"legitimate concurrent criterion"}} {
 		t.Run(map[bool]string{false: "alone", true: "concurrent scope"}[concurrent != nil], func(t *testing.T) {
 			st := &failingTakeoverAgentStore{DB: todoTestDB(t)}
-			s, f, old := newSupervisedServiceOn(t, st)
+			s, f, old := newSupervisedServiceOn(t, overrideDB(st.DB, st))
 			agentTurn(s, f, proto.StatusWorking, "", 0)
 			raw, _ := json.Marshal(map[string]any{"todo_id": old.ID, "verdict": "accepted", "note": "Spec 已验收", "checks": completeReviewChecks(todoNow(s, old.ID))})
 			if _, err := s.runTool(context.Background(), "server", "conv1", "task_review", raw); err != nil {
@@ -554,7 +553,7 @@ func TestFailedTakeoverRemovesOnlyItsOwnScopeEvent(t *testing.T) {
 func TestFailedTakeoverRestoresLedgersWhenUnlinkFails(t *testing.T) {
 	st := &failingTakeoverAgentStore{DB: todoTestDB(t)}
 	st.failUnlink.Store(true)
-	s, failed, sibling, brief, rollback := continuationRollbackFixtureOn(t, st)
+	s, failed, sibling, brief, rollback := continuationRollbackFixtureOn(t, overrideDB(st.DB, st))
 	s.dropContinuation(context.Background(), failed.ID, rollback, errors.New("injected Agent link failure"))
 	if _, ok := s.briefOfTodo(failed.ID); !ok {
 		t.Fatal("the injected unlink failure did not leave the continuation link in place")
@@ -584,7 +583,7 @@ func TestFailedTakeoverPreservesALaterSupervisionRound(t *testing.T) {
 			st := &failingTakeoverAgentStore{DB: todoTestDB(t)}
 			var store Store = st.DB
 			if during {
-				store = st
+				store = overrideDB(st.DB, st)
 			}
 			s, old, failed, sibling, _ := continuationRollbackSetup(t, store)
 			if _, _, err := s.updateSupervision(context.Background(), sibling.ID, func(v *Supervision) bool {
@@ -622,7 +621,7 @@ func TestFailedTakeoverWaitsForBriefCommitToSettle(t *testing.T) {
 			close(st.release)
 		}
 	}()
-	s, failed, sibling, brief, rollback := continuationRollbackFixtureOn(t, st)
+	s, failed, sibling, brief, rollback := continuationRollbackFixtureOn(t, overrideDB(st.DB, st))
 	// Establish the post-unlink stage explicitly. The second unlink below is idempotent and does not need the brief
 	// write lock, so the pending scope is the only writer and the test cannot deadlock its own fault injection.
 	if err := s.unlinkTaskBrief(context.Background(), failed.ID, rollback.eventID); err != nil {
@@ -675,7 +674,7 @@ func TestBriefWritesSerializeDurableCommitOrder(t *testing.T) {
 			close(st.release)
 		}
 	}()
-	s, _, old := newSupervisedServiceOn(t, st)
+	s, _, old := newSupervisedServiceOn(t, overrideDB(st.DB, st))
 	brief := mustBriefOfTodo(t, s, old.ID)
 	st.arm.Store(true)
 	firstDone := make(chan struct{})
@@ -711,7 +710,7 @@ func TestBriefWritesSerializeDurableCommitOrder(t *testing.T) {
 	close(st.release)
 	<-firstDone
 	<-secondDone
-	rows, _, err := st.ListTaskBriefs(context.Background())
+	rows, _, err := st.DB.ListTaskBriefs(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -792,7 +791,10 @@ func TestFailedEstimateOnlyTakeoverRollsBack(t *testing.T) {
 		open func(t *testing.T) Store
 	}{
 		{"memory", func(*testing.T) Store { return nil }},
-		{"store", func(t *testing.T) Store { return &failingTakeoverAgentStore{DB: todoTestDB(t)} }},
+		{"store", func(t *testing.T) Store {
+			st := &failingTakeoverAgentStore{DB: todoTestDB(t)}
+			return overrideDB(st.DB, st)
+		}},
 	} {
 		t.Run(store.name, func(t *testing.T) {
 			s, old, failed, sibling, brief := continuationRollbackSetup(t, store.open(t))
