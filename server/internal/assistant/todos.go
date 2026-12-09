@@ -1871,11 +1871,13 @@ func (s *Service) todoRoutes() {
 		if found {
 			title, cwd, agent = c.Title, c.Cwd, c.Agent
 		}
-		// A run its computer does not list answers by the computer. On one that is on, every caller gets 409
-		// agent_not_listed, to be tried again: a session just started is answered before its computer lists it, and an
-		// id the computer never lists (a guessed one: a T3 Code thread started over MCP is not "t3code-" and its UUID,
-		// docs/integrations/engines.md) would otherwise be a link no state ever reaches, its task "working" for good
-		// (#27110). The owner's token still links one on a computer that is off or gone, where nothing can tell.
+		// A run its computer does not list answers by the computer. On one that is on, the owner's token gets 409
+		// agent_not_listed, to be tried again, only when the live node confirms the session missing
+		// (probeUnlistedSession): an id the computer never lists (a guessed one: a T3 Code thread started over MCP is
+		// not "t3code-" and its UUID, docs/integrations/engines.md) would otherwise be a link no state ever reaches, its
+		// task "working" for good (#27110), while the hub's cached read also misses a session during a reconnect or a
+		// slow list push, so a miss the node does not confirm (unknown) links as before (#27139). It also links one on
+		// a computer that is off or gone, where nothing can tell.
 		// An extension's token takes no run it cannot be shown (todo_scope.go): one in a hidden space or one off a
 		// to-do it is not shown answers 404, and an unlisted one, whose space cannot be told, answers by the computer
 		// whatever it stands (#12216): 404 machine_not_found for a computer that is not one of the hub's, 503
@@ -1895,9 +1897,11 @@ func (s *Service) todoRoutes() {
 					return
 				}
 			default:
-				w.Header().Set("Retry-After", strconv.Itoa(todoTakeRetrySeconds))
-				apierr.WriteCode(w, http.StatusConflict, "agent_not_listed", i18n.Err("assistant-todos.agent_not_listed"))
-				return
+				if extension || s.probeUnlistedSession(r.Context(), mid, sid, false) == sessionPresenceMissing {
+					w.Header().Set("Retry-After", strconv.Itoa(todoTakeRetrySeconds))
+					apierr.WriteCode(w, http.StatusConflict, "agent_not_listed", i18n.Err("assistant-todos.agent_not_listed"))
+					return
+				}
 			}
 		}
 		if extension {
