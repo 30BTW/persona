@@ -25,9 +25,10 @@ func AgentTool(ctx context.Context, store any, current any, assigned bool, machi
 		return "", err
 	}
 	var in struct {
-		TodoID  string          `json:"todo_id"`
-		View    json.RawMessage `json:"view"`
-		Summary string          `json:"summary"`
+		TodoID       string          `json:"todo_id"`
+		View         json.RawMessage `json:"view"`
+		Summary      string          `json:"summary"`
+		ExpectedHash string          `json:"expected_hash"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.DisallowUnknownFields()
@@ -52,8 +53,11 @@ func AgentTool(ctx context.Context, store any, current any, assigned bool, machi
 	if err != nil {
 		return "", err
 	}
+	if strings.TrimSpace(in.ExpectedHash) == "" {
+		return "", errors.New("call todo_decisions first and pass its exact material_revision as expected_hash")
+	}
 	out, err := Put(ctx, st, string(todo.ID), Input{View: assistantwire.UIV14ViewJSON(in.View), Summary: in.Summary,
-		SourceConversationID: &conversation, GeneratedBy: "agent:" + machine + "/" + session}, now, observed...)
+		SourceConversationID: &conversation, GeneratedBy: "agent:" + machine + "/" + session, ExpectedHash: strings.TrimSpace(in.ExpectedHash)}, now, observed...)
 	if err != nil {
 		return "", err
 	}

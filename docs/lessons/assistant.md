@@ -1642,3 +1642,20 @@ Definite outcomes are handed on as before.
 The reconcile's own `start.status` call can also come too early: the hub hands a reconnecting manager requests on its
 new connection a moment before the manager's own calls can use it, and the call fails with `bus.ErrOffline`.
 `startops.UntilConnected` calls again on that error alone, for at most a few seconds.
+
+## A to-do activity clock is not a content revision (#26234)
+
+`todos.updated_at` is also advanced by Agent link/release and execution-state writes, and `last_reviewed_at` is
+lifecycle bookkeeping. Neither belongs in an adaptive canvas's stale bound: a relink can make an unchanged view look
+outdated and trigger another model refresh. Hash the material todo fields, decision/blocker ledger and dependency sets
+instead, and keep external run/PR/freshness observations as separate evidence.
+
+Do not maintain that clock with a trigger on a side table that updates `todos` during the same transaction as a state
+transition. The to-do state machine fences its write with `todos.xmin`; a second update changes that row version after
+the state read and produces a false `ErrTodoStateConflict`. Deterministic material hashes also keep copy/restore from
+rewriting revision clocks. Bind the Agent's read token to the same coherent snapshot of material and external
+observations, persist both certifications on the visual, and compare the full observation hash on Read: reducing PR,
+run and freshness state to one maximum timestamp can hide an older-dated semantic change behind a newer unrelated run.
+Keep internal freshness fingerprints out of Agent-visible JSON even though they participate in the server-side hash.
+Test a concern/report transition whenever adding triggers near this state machine, and test N−1 visual writers during
+blue-green rollback.

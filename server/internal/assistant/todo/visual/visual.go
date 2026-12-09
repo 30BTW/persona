@@ -75,24 +75,86 @@ func Put(ctx context.Context, store Store, todoID string, in Input, now time.Tim
 	if store == nil {
 		return nil, ErrStoreUnavailable
 	}
-	todo, err := store.GetTodo(ctx, strings.TrimSpace(todoID))
-	if err != nil {
-		return nil, err
+	// Read the visual revision before the material snapshot. A competing write that lands
+	// after this read makes the CAS fail instead of being overwritten by this older writer.
+	var expectedRevision *int64
+	if previous, ok := store.(interface {
+		GetTodoVisual(context.Context, string) (db.TodoVisualRow, bool, error)
+	}); ok {
+		existing, found, readErr := previous.GetTodoVisual(ctx, strings.TrimSpace(todoID))
+		if readErr != nil {
+			return nil, readErr
+		}
+		rev := int64(-1)
+		if found {
+			rev = existing.Revision
+		}
+		expectedRevision = &rev
 	}
-	if todo == nil {
-		return nil, db.ErrTodoNotFound
+	var todo *db.TodoRow
+	var contentHash, observationHash string
+	var observationTimes []time.Time
+	snapshotLoaded := false
+	if snapshots, ok := store.(interface {
+		TodoMaterialSnapshot(context.Context, string) (*db.TodoMaterialSnapshot, error)
+	}); ok {
+		snapshot, snapshotErr := snapshots.TodoMaterialSnapshot(ctx, strings.TrimSpace(todoID))
+		if snapshotErr != nil {
+			return nil, snapshotErr
+		}
+		if snapshot == nil || snapshot.Todo == nil {
+			return nil, db.ErrTodoNotFound
+		}
+		snapshotLoaded = true
+		todo = snapshot.Todo
+		contentHash = snapshot.MaterialHash()
+		observation, observationErr := snapshot.Observation()
+		if observationErr != nil {
+			return nil, observationErr
+		}
+		observationHash = db.TodoObservationHash(observation)
+		observationTimes = observation.FreshnessTimes()
+	} else {
+		todo, err = store.GetTodo(ctx, strings.TrimSpace(todoID))
+		if err != nil {
+			return nil, err
+		}
+		if todo == nil {
+			return nil, db.ErrTodoNotFound
+		}
+		contentHash, err = currentContentHash(ctx, store, todo.ID, db.TodoMaterialHash(todo))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if in.ExpectedHash != "" && in.ExpectedHash != db.TodoVisualRevision(contentHash, observationHash) {
+		return nil, fmt.Errorf("%w: todo material changed since the Agent read it (including external observations)", db.ErrTodoVisualSourceRevStale)
+	}
+	certifiedHash := contentHash
+	certifiedObservationHash := observationHash
+	if in.ExpectedHash == "" && !in.SourceRev.IsZero() {
+		// A legacy explicit writer cannot prove which material snapshot it rendered.
+		// Preserve its view but do not certify it against the newly read hash.
+		certifiedHash = ""
+		certifiedObservationHash = ""
 	}
 	now = now.UTC()
-	freshness := []*time.Time{&todo.UpdatedAt, todo.LastReviewedAt, externalRunTime(todo)}
-	for i := range observed {
-		freshness = append(freshness, &observed[i])
+	freshness := []*time.Time{}
+	if snapshotLoaded {
+		for i := range observationTimes {
+			freshness = append(freshness, &observationTimes[i])
+		}
+	} else {
+		freshness = append(freshness, externalRunTime(todo))
+		for i := range observed {
+			freshness = append(freshness, &observed[i])
+		}
 	}
 	sourceRev := in.SourceRev.UTC()
 	if sourceRev.IsZero() {
-		sourceRev = latestFreshness(freshness...)
-		if sourceRev.IsZero() {
-			sourceRev = now
-		}
+		// Content changes are carried by source_hash. source_rev only orders external
+		// observations; wall-clock "now" here could hide a later-observed older PR/run.
+		sourceRev = latestFreshness(append(freshness, &todo.CreatedAt)...)
 	} else if !now.IsZero() && sourceRev.After(now) {
 		return nil, fmt.Errorf("%w: source_rev cannot be in the future", ErrInvalid)
 	}
@@ -101,7 +163,8 @@ func Put(ctx context.Context, store Store, todoID string, in Input, now time.Tim
 		generatedBy = "agent"
 	}
 	conversation := strings.TrimSpace(stringValue(in.SourceConversationID))
-	row := db.TodoVisualRow{TodoID: todo.ID, View: raw, Summary: summary, SourceRev: sourceRev,
+	row := db.TodoVisualRow{TodoID: todo.ID, View: raw, Summary: summary, SourceRev: sourceRev, ObservedRev: sourceRev,
+		SourceHash: certifiedHash, ObservationHash: certifiedObservationHash, ExpectedRevision: expectedRevision,
 		GeneratedBy: generatedBy, UpdatedAt: now}
 	if conversation != "" {
 		row.SourceConversationID = &conversation
@@ -112,7 +175,7 @@ func Put(ctx context.Context, store Store, todoID string, in Input, now time.Tim
 		}
 		return nil, err
 	}
-	return project(row, &view, freshness...), nil
+	return project(row, &view, certifiedHash == "", freshness...), nil
 }
 
 // ReadAuxiliary logs and omits an unavailable or invalid generated visual without failing deterministic journey facts.
@@ -141,17 +204,50 @@ func Read(ctx context.Context, base any, todo assistantwire.TodoJourneyTodo, inc
 	if err != nil {
 		return nil, err
 	}
-	observed, err := freshnessTimes(ctx, store, todo)
-	if err != nil {
-		return nil, err
+	var freshness []time.Time
+	var contentHash string
+	contentStale := row.SourceHash == ""
+	if snapshots, ok := store.(interface {
+		TodoMaterialSnapshot(context.Context, string) (*db.TodoMaterialSnapshot, error)
+	}); ok {
+		snapshot, snapshotErr := snapshots.TodoMaterialSnapshot(ctx, string(todo.ID))
+		if snapshotErr != nil {
+			return nil, snapshotErr
+		}
+		if snapshot == nil || snapshot.Todo == nil {
+			return nil, db.ErrTodoNotFound
+		}
+		contentHash = snapshot.MaterialHash()
+		observation, observationErr := snapshot.Observation()
+		if observationErr != nil {
+			return nil, observationErr
+		}
+		observationHash := db.TodoObservationHash(observation)
+		freshness = observation.FreshnessTimes()
+		// Full observation comparison catches semantic changes whose timestamps are
+		// older than another source's high-water mark.
+		contentStale = contentStale || row.SourceHash != contentHash ||
+			row.ObservationHash == "" || row.ObservationHash != observationHash
+	} else {
+		freshness, err = freshnessTimes(ctx, store, todo)
+		if err != nil {
+			return nil, err
+		}
+		contentHash, err = currentContentHash(ctx, store, string(todo.ID), todo.ContentHash)
+		if err != nil {
+			return nil, err
+		}
+		contentStale = contentStale || row.SourceHash != contentHash
 	}
-	freshness := []*time.Time{&todo.UpdatedAt, &todo.LastReviewedAt}
-	for i := range observed {
-		freshness = append(freshness, &observed[i])
+	freshnessPtrs := make([]*time.Time, 0, len(freshness))
+	for i := range freshness {
+		freshnessPtrs = append(freshnessPtrs, &freshness[i])
 	}
-	return project(row, &view, freshness...), nil
+	return project(row, &view, contentStale, freshnessPtrs...), nil
 }
 
+// latestFreshness returns the newest material-content or external-observation clock. Callers must
+// not include link/execution activity or lifecycle review bookkeeping: those do not change the canvas.
 func latestFreshness(freshness ...*time.Time) time.Time {
 	latest := time.Time{}
 	for _, at := range freshness {
@@ -162,10 +258,53 @@ func latestFreshness(freshness ...*time.Time) time.Time {
 	return latest
 }
 
-func project(row db.TodoVisualRow, view *wire.View, freshness ...*time.Time) *assistantwire.TodoAdaptiveVisual {
+func project(row db.TodoVisualRow, view *wire.View, contentStale bool, freshness ...*time.Time) *assistantwire.TodoAdaptiveVisual {
 	latest := latestFreshness(freshness...)
-	return &assistantwire.TodoAdaptiveVisual{View: *view, Summary: row.Summary, Stale: row.SourceRev.Before(latest),
+	// SourceRev is also the legacy write floor and may stay above the actual rendered
+	// observation after an old activity clock. ObservedRev drives external staleness;
+	// zero in older unit fixtures/rows falls back to the original single clock.
+	observedRev := row.ObservedRev
+	if observedRev.IsZero() {
+		observedRev = row.SourceRev
+	}
+	stale := contentStale || observedRev.Before(latest)
+	return &assistantwire.TodoAdaptiveVisual{View: *view, Summary: row.Summary, Stale: stale,
 		UpdatedAt: row.UpdatedAt.UTC(), Sensitivity: visualanswers.ClassifyViewSensitivityForView(view)}
+}
+
+// currentContentHash adds the current decision ledger to the journey's todo-field hash.
+// Stores without decision access still get a stable empty-ledger hash for focused unit tests;
+// the production repository store exposes ListTodoDecisions.
+func currentContentHash(ctx context.Context, store any, todoID, todoHash string) (string, error) {
+	decisions, err := listVisualDecisions(ctx, store, todoID)
+	if err != nil {
+		return "", err
+	}
+	blockers, err := listVisualBlockers(ctx, store, todoID)
+	if err != nil {
+		return "", err
+	}
+	return db.TodoVisualMaterialHashWithBlockers(todoHash, decisions, blockers), nil
+}
+
+func listVisualDecisions(ctx context.Context, store any, todoID string) ([]db.TodoDecisionRow, error) {
+	lister, ok := store.(interface {
+		ListTodoDecisions(context.Context, string, bool) ([]db.TodoDecisionRow, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	return lister.ListTodoDecisions(ctx, todoID, true)
+}
+
+func listVisualBlockers(ctx context.Context, store any, todoID string) ([]db.TodoBlockerRow, error) {
+	lister, ok := store.(interface {
+		ListTodoBlockersByTodo(context.Context, string) ([]db.TodoBlockerRow, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	return lister.ListTodoBlockersByTodo(ctx, todoID)
 }
 
 func externalRunTime(todo *db.TodoRow) *time.Time {

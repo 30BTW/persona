@@ -129,6 +129,11 @@ func TestVisualHTTPAndJourneyRoundTrip(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("record journey freshness = %v, %v", changed, err)
 	}
+	// The new signal changes the full observation hash, so an unchanged canvas is
+	// stale until an automatic refresh certifies that observation snapshot.
+	if res := request(http.MethodPut, "/api/v1/todos/visual-target/visual", "", validBody); res.Code != http.StatusOK {
+		t.Fatalf("refresh after freshness signal = %d: %s", res.Code, res.Body.String())
+	}
 	res := request(http.MethodGet, "/api/v1/todos/visual-target/journey", "", "")
 	if res.Code != http.StatusOK {
 		t.Fatalf("journey = %d: %s", res.Code, res.Body)
@@ -145,19 +150,32 @@ func TestVisualHTTPAndJourneyRoundTrip(t *testing.T) {
 	if err != nil || !found || stored.SourceConversationID == nil || *stored.SourceConversationID != "visual-origin" || stored.GeneratedBy != "agent-test" {
 		t.Fatalf("stored provenance = %+v, %v, %v", stored, found, err)
 	}
-	for _, id := range []string{"visual-review-fresh", "visual-run-fresh"} {
+	for _, tc := range []struct {
+		id         string
+		wantSource *time.Time
+		wantAfter  time.Time
+	}{
+		{id: "visual-review-fresh", wantAfter: created},
+		{id: "visual-run-fresh", wantSource: &freshAt},
+	} {
 		for attempt := 0; attempt < 2; attempt++ {
-			res := request(http.MethodPut, "/api/v1/todos/"+id+"/visual", "", validBody)
+			res := request(http.MethodPut, "/api/v1/todos/"+tc.id+"/visual", "", validBody)
 			var out struct {
 				Visual *assistantwire.TodoAdaptiveVisual `json:"visual"`
 			}
 			if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil || res.Code != http.StatusOK || out.Visual == nil || out.Visual.Stale {
-				t.Fatalf("derived freshness write %s attempt %d = %d: %+v, %v", id, attempt, res.Code, out.Visual, err)
+				t.Fatalf("derived freshness write %s attempt %d = %d: %+v, %v", tc.id, attempt, res.Code, out.Visual, err)
 			}
 		}
-		row, found, err := database.GetTodoVisual(ctx, id)
-		if err != nil || !found || !row.SourceRev.Equal(freshAt) {
-			t.Fatalf("derived freshness revision %s = %+v, %v, %v", id, row, found, err)
+		row, found, err := database.GetTodoVisual(ctx, tc.id)
+		if err != nil || !found {
+			t.Fatalf("derived freshness revision %s = %+v, %v", tc.id, row, err)
+		}
+		if tc.wantSource != nil && !row.SourceRev.Equal(*tc.wantSource) {
+			t.Fatalf("derived freshness revision %s = %v, want %v", tc.id, row.SourceRev, *tc.wantSource)
+		}
+		if tc.wantSource == nil && row.SourceRev.Before(tc.wantAfter) {
+			t.Fatalf("review clock must not anchor source_rev: %s = %v, want after %v", tc.id, row.SourceRev, tc.wantAfter)
 		}
 	}
 	nearLimitBody := fmt.Sprintf(`{"view":%s,"summary":"near limit"}`, nearLimitV14View(t))
@@ -169,7 +187,7 @@ func TestVisualHTTPAndJourneyRoundTrip(t *testing.T) {
 		t.Fatalf("late stale write = %d: %s", res.Code, res.Body)
 	}
 	current, _, _ := database.GetTodoVisual(ctx, "visual-target")
-	if current.Summary != "Verified the implementation" || !current.SourceRev.Equal(created) {
+	if current.Summary != "Verified the implementation" || !current.SourceRev.Equal(stored.SourceRev) {
 		t.Fatalf("late stale write replaced stored visual: %+v", current)
 	}
 	extension := request(http.MethodGet, "/api/v1/todos/visual-target/journey", "extension", "")

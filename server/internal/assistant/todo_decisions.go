@@ -357,14 +357,29 @@ func (s *Service) agentDecisionTool(ctx context.Context, machine, session, name 
 		return "You are not working on an open todo: there are no decisions to read or note.", nil
 	}
 	if name == "todo_decisions" {
-		list, err := st.ListTodoDecisions(ctx, t.ID, false)
+		snapshot, err := s.todoDecisionSnapshot(ctx, t.ID)
 		if err != nil {
 			return "", err
 		}
-		if len(list) == 0 {
-			return fmt.Sprintf("Todo %s (%q) has no decisions yet.", t.ID, t.Title), nil
+		t = agentDecisionTodo(t, snapshot.todo)
+		if snapshot.title != "" {
+			t.Title = snapshot.title
 		}
-		b, _ := json.Marshal(map[string]any{"todo": map[string]string{"id": t.ID, "title": t.Title}, "decisions": agentDecisionViews(t, list)})
+		todoView := any(map[string]string{"id": t.ID, "title": t.Title})
+		if snapshot.todo != nil {
+			todoView = db.NewTodoMaterialView(snapshot.todo)
+		}
+		response := map[string]any{
+			"todo":              todoView,
+			"decisions":         agentDecisionViews(t, snapshot.decisions),
+			"blockers":          agentBlockerViews(snapshot.blockers),
+			"observations":      snapshot.observations,
+			"material_revision": snapshot.revision,
+		}
+		if len(snapshot.decisions) == 0 {
+			response["message"] = fmt.Sprintf("Todo %s (%q) has no decisions yet.", t.ID, t.Title)
+		}
+		b, _ := json.Marshal(response)
 		return string(b), nil
 	}
 	var a struct {
@@ -409,6 +424,42 @@ func (s *Service) agentDecisionTool(ctx context.Context, machine, session, name 
 	s.decisionsChanged(ctx, t.ID, row.CreatedAt)
 	s.logf("todo %s: %s noted decision %s", t.ID, short(session), row.ID)
 	return fmt.Sprintf("Noted on todo %s as decision %s (yours, not the user's: it shows as noted by an agent).", t.ID, row.ID), nil
+}
+
+func agentDecisionTodo(cached Todo, row *db.TodoRow) Todo {
+	if row == nil {
+		return cached
+	}
+	// Historical outcome metadata must use the same completion row as the token,
+	// not a stale cached todo.
+	cached.Title = row.Title
+	cached.DoneAt = row.DoneAt
+	return cached
+}
+
+type agentBlockerView struct {
+	ID            string     `json:"id"`
+	Kind          string     `json:"kind"`
+	TargetRef     string     `json:"target_ref"`
+	ConditionJSON string     `json:"condition_json,omitempty"`
+	State         string     `json:"state"`
+	ResolvedAt    *time.Time `json:"resolved_at,omitempty"`
+	EdgeEpoch     int64      `json:"edge_epoch"`
+	LegacyAfter   bool       `json:"legacy_after,omitempty"`
+}
+
+func agentBlockerViews(rows []db.TodoBlockerRow) []agentBlockerView {
+	out := make([]agentBlockerView, 0, len(rows))
+	for _, row := range rows {
+		view := agentBlockerView{ID: row.ID, Kind: row.Kind, TargetRef: row.TargetRef,
+			ConditionJSON: row.ConditionJSON, State: row.State, EdgeEpoch: row.EdgeEpoch, LegacyAfter: row.LegacyAfter}
+		if row.ResolvedAt != nil {
+			at := row.ResolvedAt.UTC()
+			view.ResolvedAt = &at
+		}
+		out = append(out, view)
+	}
+	return out
 }
 
 // agentDecisionView is a decision as todo_decisions gives it to an agent: who made the call, in words.

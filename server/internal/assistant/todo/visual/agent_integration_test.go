@@ -83,7 +83,21 @@ func TestAgentTodoVisualToolEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := json.RawMessage(`{"model":{"progress":1},"sections":[{"items":[{"type":"diagram","alt":"Verified","view_box":[0,0,100,30],"nodes":[{"kind":"rect","x":2,"y":2,"w":{"$expr":["get","progress"]},"h":10,"fill_color":"green"}]}]}]}`)
-	args := map[string]any{"todo_id": "agent-visual-a", "view": view, "summary": "Implemented and verified"}
+	read := agentMCPCall(t, service, "worker", "todo_decisions", map[string]any{})
+	if read.IsError {
+		t.Fatalf("todo_decisions before visual failed: %+v", read)
+	}
+	var decisionSnapshot struct {
+		MaterialRevision string `json:"material_revision"`
+	}
+	if err := json.Unmarshal([]byte(read.Content[0].Text), &decisionSnapshot); err != nil {
+		t.Fatalf("todo_decisions returned invalid JSON: %v", err)
+	}
+	materialHash := decisionSnapshot.MaterialRevision
+	if materialHash == "" {
+		t.Fatalf("todo_decisions did not expose material_revision: %s", read.Content[0].Text)
+	}
+	args := map[string]any{"todo_id": "agent-visual-a", "view": view, "summary": "Implemented and verified", "expected_hash": materialHash}
 	for attempt := 0; attempt < 2; attempt++ {
 		got := agentMCPCall(t, service, "worker", "todo_visual", args)
 		if got.IsError {
@@ -99,7 +113,7 @@ func TestAgentTodoVisualToolEndToEnd(t *testing.T) {
 	}
 	stored, found, err := database.GetTodoVisual(ctx, "agent-visual-a")
 	if err != nil || !found || stored.Summary != "Implemented and verified" || !stored.SourceRev.Equal(freshAt) ||
-		stored.SourceConversationID == nil || *stored.SourceConversationID != "current-conversation" || stored.GeneratedBy != "agent:visual-machine/worker" {
+		!stored.ObservedRev.Equal(freshAt) || stored.SourceConversationID == nil || *stored.SourceConversationID != "current-conversation" || stored.GeneratedBy != "agent:visual-machine/worker" {
 		t.Fatalf("Agent visual provenance/freshness = %+v, %v, %v", stored, found, err)
 	}
 	todo, err := database.GetTodo(ctx, "agent-visual-a")
@@ -122,13 +136,101 @@ func TestAgentTodoVisualToolEndToEnd(t *testing.T) {
 	if got := agentMCPCall(t, service, "free", "todo_visual", args); !got.IsError || !strings.Contains(got.Content[0].Text, "not working on an open todo") {
 		t.Fatalf("unassigned Agent was not denied: %+v", got)
 	}
-	bad := agentMCPCall(t, service, "worker", "todo_visual", map[string]any{"view": json.RawMessage(`{"sections":[{"items":[{"type":"html","html":"<p>bad</p>","height":200}]}]}`), "summary": "bad"})
+	bad := agentMCPCall(t, service, "worker", "todo_visual", map[string]any{"view": json.RawMessage(`{"sections":[{"items":[{"type":"html","html":"<p>bad</p>","height":200}]}]}`),
+		"summary": "bad", "expected_hash": materialHash})
 	if !bad.IsError {
 		t.Fatalf("invalid Agent visual was accepted: %+v", bad)
 	}
 	after, _, _ := database.GetTodoVisual(ctx, "agent-visual-a")
 	if after.Summary != "Implemented and verified" {
 		t.Fatalf("invalid Agent visual replaced stored row: %+v", after)
+	}
+
+	// A later Agent membership link advances updated_at but must not make the unchanged canvas stale.
+	relinkedAt := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
+	if _, err := database.LinkTodoAgent(ctx, "agent-visual-a", "visual-machine", "worker", "Worker", "/work", "code", "", relinkedAt); err != nil {
+		t.Fatal(err)
+	}
+	res = httptest.NewRecorder()
+	service.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/api/v1/todos/agent-visual-a/journey", nil))
+	journey = assistantwire.TodoJourney{}
+	if err := json.Unmarshal(res.Body.Bytes(), &journey); err != nil || res.Code != http.StatusOK || journey.AdaptiveVisual == nil || journey.AdaptiveVisual.Stale {
+		t.Fatalf("Agent relink falsely staled the canvas = %d: %+v, %v", res.Code, journey.AdaptiveVisual, err)
+	}
+
+	editedAt := relinkedAt.Add(time.Hour)
+	title := "Agent visual regression: materially edited"
+	notes := "Fresh snapshot must include the edited notes"
+	if _, err := database.UpdateTodo(ctx, "agent-visual-a", &title, &notes, nil, editedAt); err != nil {
+		t.Fatal(err)
+	}
+	if rejected := agentMCPCall(t, service, "worker", "todo_visual", args); !rejected.IsError || !strings.Contains(rejected.Content[0].Text, "material changed") {
+		t.Fatalf("visual write based on pre-edit material was not rejected: %+v", rejected)
+	}
+	res = httptest.NewRecorder()
+	service.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/api/v1/todos/agent-visual-a/journey", nil))
+	journey = assistantwire.TodoJourney{}
+	if err := json.Unmarshal(res.Body.Bytes(), &journey); err != nil || res.Code != http.StatusOK || journey.AdaptiveVisual == nil || !journey.AdaptiveVisual.Stale {
+		t.Fatalf("material title edit did not stale the canvas = %d: %+v, %v", res.Code, journey.AdaptiveVisual, err)
+	}
+
+	// The token also binds persisted external observations. Read an open PR with the
+	// same snapshot, then merge it before submitting the canvas: the old rendering and
+	// token must not be certified against the new PR state.
+	prURL := "https://example.test/pr/visual-material-token"
+	checkedAt := time.Now().UTC().Truncate(time.Microsecond)
+	stageWithPR := func(state string, at time.Time) map[string]any {
+		return map[string]any{"agent-visual-a": map[string]any{
+			"pr": prURL,
+			"pr_status": map[string]any{"url": prURL, "title": "Visual token", "state": state,
+				"checks": "pending", "review": "none", "checked_at": at},
+		}}
+	}
+	if err := database.PutSetting(ctx, db.TodoStagesKey, stageWithPR("open", checkedAt)); err != nil {
+		t.Fatal(err)
+	}
+	freshRead := agentMCPCall(t, service, "worker", "todo_decisions", map[string]any{})
+	var freshSnapshot struct {
+		MaterialRevision string                     `json:"material_revision"`
+		Observations     db.TodoMaterialObservation `json:"observations"`
+		Todo             struct {
+			Title  string     `json:"title"`
+			Notes  string     `json:"notes"`
+			DoneAt *time.Time `json:"done_at"`
+			After  []string   `json:"after"`
+		} `json:"todo"`
+		Blockers []json.RawMessage `json:"blockers"`
+	}
+	if err := json.Unmarshal([]byte(freshRead.Content[0].Text), &freshSnapshot); err != nil ||
+		freshSnapshot.MaterialRevision == "" || freshSnapshot.Observations.PRStatus == nil ||
+		freshSnapshot.Observations.PRStatus.State != "open" {
+		t.Fatalf("fresh decision snapshot did not return its PR observation: %s, %v", freshRead.Content[0].Text, err)
+	}
+	if strings.Contains(freshRead.Content[0].Text, `"fingerprint"`) {
+		t.Fatalf("Agent snapshot leaked the internal freshness fingerprint: %s", freshRead.Content[0].Text)
+	}
+	if freshSnapshot.Todo.Title != title || freshSnapshot.Todo.Notes != notes || freshSnapshot.Blockers == nil {
+		t.Fatalf("Agent snapshot omitted material todo details/blockers: %+v", freshSnapshot.Todo)
+	}
+	var rawMaterial struct {
+		Todo map[string]json.RawMessage `json:"todo"`
+	}
+	if err := json.Unmarshal([]byte(freshRead.Content[0].Text), &rawMaterial); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"updated_at", "seen_at", "auto_seen_undone", "restored_at", "reminded_at",
+		"quiet", "review_at", "last_reviewed_at", "lifecycle_state"} {
+		if _, leaked := rawMaterial.Todo[field]; leaked {
+			t.Fatalf("Agent material DTO exposed non-material field %q: %s", field, freshRead.Content[0].Text)
+		}
+	}
+	if err := database.PutSetting(ctx, db.TodoStagesKey, stageWithPR("merged", checkedAt.Add(time.Minute))); err != nil {
+		t.Fatal(err)
+	}
+	args["expected_hash"] = freshSnapshot.MaterialRevision
+	if rejected := agentMCPCall(t, service, "worker", "todo_visual", args); !rejected.IsError ||
+		!strings.Contains(rejected.Content[0].Text, "material changed") {
+		t.Fatalf("visual write based on pre-merge observations was not rejected: %+v", rejected)
 	}
 }
 

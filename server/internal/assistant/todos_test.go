@@ -752,6 +752,21 @@ func TestAgentReadsAndNotesDecisions(t *testing.T) {
 	}
 }
 
+func TestAgentDecisionHistoryUsesSnapshotCompletion(t *testing.T) {
+	doneAt := time.Date(2026, 12, 9, 8, 0, 0, 123456000, time.UTC)
+	const todoID = "todo-outcome"
+	decision := db.TodoDecisionRow{ID: "decision", TodoID: todoID, Source: db.DecisionOutcome,
+		SourceMessage: "outcome:" + todoID + ":" + doneAt.Format(time.RFC3339Nano) + "#o", CreatedAt: doneAt}
+	cachedOpen := Todo{ID: todoID}
+	if views := agentDecisionViews(cachedOpen, []db.TodoDecisionRow{decision}); len(views) != 1 || !views[0].Historical {
+		t.Fatalf("fixture did not expose the stale-open historical classification: %+v", views)
+	}
+	views := agentDecisionViews(agentDecisionTodo(cachedOpen, &db.TodoRow{ID: todoID, DoneAt: &doneAt}), []db.TodoDecisionRow{decision})
+	if len(views) != 1 || views[0].Historical || views[0].PhaseCompletedAt == nil || !views[0].PhaseCompletedAt.Equal(doneAt) {
+		t.Fatalf("current outcome should be marked against the snapshot completion: %+v", views)
+	}
+}
+
 // Without the database an agent's decision tools say so instead of pretending.
 func TestAgentDecisionToolsNeedTheStore(t *testing.T) {
 	e := newTodoEnv(t, nil)

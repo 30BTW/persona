@@ -61,6 +61,7 @@ type TodoJourneyTodo struct {
 	Title             string                    `json:"title"`
 	CreatedAt         time.Time                 `json:"created_at"`
 	UpdatedAt         time.Time                 `json:"updated_at"`
+	ContentHash       string                    `json:"-"`
 	DoneAt            time.Time                 `json:"done_at,omitzero"`
 	DoneBy            string                    `json:"done_by"`
 	DoneReason        string                    `json:"done_reason"`

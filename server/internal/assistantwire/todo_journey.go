@@ -51,13 +51,16 @@ func (j UIV14ViewJSON) MarshalJSON() ([]byte, error) {
 	return j, nil
 }
 
-// TodoVisualInput is the full-credential Agent write payload. SourceRev defaults to the to-do revision.
+// TodoVisualInput is the full-credential Agent write payload. SourceRev defaults to the latest external observation.
 type TodoVisualInput struct {
 	View                 UIV14ViewJSON `json:"view"`
 	Summary              string        `json:"summary"`
 	SourceRev            time.Time     `json:"source_rev,omitzero"`
 	SourceConversationID *string       `json:"source_conversation_id,omitempty"`
 	GeneratedBy          string        `json:"generated_by,omitempty"`
+	// ExpectedHash is the manager-only material snapshot the Agent rendered. HTTP clients
+	// cannot forge it through JSON; legacy explicit writes stay uncertified until a hash-aware refresh.
+	ExpectedHash string `json:"-"`
 }
 
 // TodoJourneyFreshnessSourceKind is the closed set of deterministic local observations.

@@ -162,6 +162,7 @@ func (s *Service) todoJourneyInput(ctx context.Context, todo Todo, lifecycleAndG
 		GetTodo(context.Context, string) (*db.TodoRow, error)
 	}); ok {
 		if row, readErr := st.GetTodo(ctx, todo.ID); readErr == nil && row != nil {
+			in.Todo.ContentHash = db.TodoMaterialHash(row)
 			in.Todo.LifecycleState = assistantwire.TodoJourneyLifecycleState(row.LifecycleState)
 			in.Todo.LastReviewedAt = timeOrZero(row.LastReviewedAt)
 			in.Todo.ReviewCount = row.ReviewCount

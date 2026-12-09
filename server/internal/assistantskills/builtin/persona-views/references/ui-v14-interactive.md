@@ -166,8 +166,12 @@ in both views.
 
 ## Assigned to-do canvas
 
-`todo_visual` takes `{view, summary}` for your assigned open to-do. An optional `todo_id` must match the assignment.
-Submit one declarative UI v14 canvas up to 32 KiB, without HTML, named pages, secret fields, image refs, or row or
-tile controls. Use `model`, `$expr`, `control_bar`, and `Action.set` for local exploration. Refresh the summary
-with the current conclusion and next step. Persona derives the source conversation, Agent identity, and freshness.
-In `text_only`, keep the plain-text summary and factual timeline and skip generating new visuals.
+`todo_visual` takes `{view, summary, expected_hash}` for your assigned open to-do. Before composing, call
+`todo_decisions` and use that same snapshot's todo fields (notes, completion, relationships), decisions, blockers,
+external observations and exact `material_revision`; pass the token as `expected_hash`. If the server says the material or observations changed,
+read again and recompose from the fresh snapshot.
+An optional `todo_id` must match the assignment. Submit one declarative UI v14 canvas up to 32 KiB, without HTML,
+named pages, secret fields, image refs, or row or tile controls. Use `model`, `$expr`, `control_bar`, and `Action.set`
+for local exploration. Refresh the summary with the current conclusion and next step. Persona derives the source
+conversation, Agent identity, and freshness. In `text_only`, keep the plain-text summary and factual timeline and
+skip generating new visuals.

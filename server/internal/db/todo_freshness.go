@@ -141,7 +141,11 @@ func (d *DB) ListTodoFreshnessSignals(ctx context.Context, todoID string, limit 
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
-	rows, err := d.pool.Query(ctx, `SELECT todo_id, source_kind, source_ref, fingerprint, summary,
+	return listTodoFreshnessSignals(ctx, d.pool, todoID, limit)
+}
+
+func listTodoFreshnessSignals(ctx context.Context, q rowQuerier, todoID string, limit int) ([]TodoFreshnessSignal, error) {
+	rows, err := q.Query(ctx, `SELECT todo_id, source_kind, source_ref, fingerprint, summary,
 		observed_at, material_changed_at, payload FROM todo_freshness_signals WHERE todo_id = $1
 		ORDER BY material_changed_at DESC, observed_at DESC, source_kind, source_ref LIMIT $2`, todoID, limit)
 	if err != nil {

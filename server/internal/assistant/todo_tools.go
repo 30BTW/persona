@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -184,6 +185,82 @@ func (s *Service) toolTodoListFor(ctx context.Context, self string, args json.Ra
 		}
 	}
 	return b.String(), nil
+}
+
+// todoMaterialRevision fingerprints exactly the todo, decision and blocker facts a canvas depicts.
+// Agent read tools expose it as the optimistic token required by todo_visual.
+func (s *Service) todoMaterialRevision(ctx context.Context, todoID string) (string, error) {
+	st := s.todoDB()
+	if st == nil {
+		return "", errNoDecisionStore
+	}
+	row, err := st.GetTodo(ctx, todoID)
+	if err != nil {
+		return "", err
+	}
+	decisions, err := st.ListTodoDecisions(ctx, todoID, true)
+	if err != nil {
+		return "", err
+	}
+	var blockers []db.TodoBlockerRow
+	if blockerStore := s.todoBlockerDB(); blockerStore != nil {
+		blockers, err = blockerStore.ListTodoBlockersByTodo(ctx, todoID)
+		if err != nil {
+			return "", err
+		}
+	}
+	return db.TodoVisualMaterialHashWithBlockers(db.TodoMaterialHash(row), decisions, blockers), nil
+}
+
+type todoDecisionRead struct {
+	revision     string
+	title        string
+	todo         *db.TodoRow
+	decisions    []db.TodoDecisionRow
+	blockers     []db.TodoBlockerRow
+	observations db.TodoMaterialObservation
+}
+
+func (s *Service) todoDecisionSnapshot(ctx context.Context, todoID string) (todoDecisionRead, error) {
+	st := s.todoDB()
+	out := todoDecisionRead{observations: db.TodoMaterialObservation{
+		OtherPRs: []assistantwire.TodoJourneyPRStatus{}, FreshnessSignals: []db.TodoFreshnessObservation{}}}
+	if ss, ok := st.(interface {
+		TodoMaterialSnapshot(context.Context, string) (*db.TodoMaterialSnapshot, error)
+	}); ok {
+		snapshot, snapshotErr := ss.TodoMaterialSnapshot(ctx, todoID)
+		if snapshotErr != nil {
+			return out, snapshotErr
+		}
+		visible := make([]db.TodoDecisionRow, 0, len(snapshot.Decisions))
+		for _, decision := range snapshot.Decisions {
+			if decision.SupersededBy == "" {
+				visible = append(visible, decision)
+			}
+		}
+		observation, observationErr := snapshot.Observation()
+		if observationErr != nil {
+			return out, observationErr
+		}
+		out.revision = db.TodoVisualRevision(snapshot.MaterialHash(), db.TodoObservationHash(observation))
+		out.title = snapshot.Todo.Title
+		out.todo = snapshot.Todo
+		out.decisions = visible
+		out.blockers = snapshot.Blockers
+		out.observations = observation
+		return out, nil
+	}
+	decisions, err := st.ListTodoDecisions(ctx, todoID, false)
+	if err != nil {
+		return out, err
+	}
+	material, err := s.todoMaterialRevision(ctx, todoID)
+	if err != nil {
+		return out, err
+	}
+	out.revision = db.TodoVisualRevision(material, "")
+	out.decisions = decisions
+	return out, nil
 }
 
 func (s *Service) toolTodoGet(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
