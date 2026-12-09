@@ -67,16 +67,34 @@ func TestSplitVisualizations(t *testing.T) {
 			t.Fatalf("got %q %v", clean, refs)
 		}
 	})
+
+	t.Run("windows drive and UNC paths are accepted cross-platform", func(t *testing.T) {
+		for _, wantPath := range []string{
+			`C:\Users\alice\.codex\visualizations\2026\11\01\sess\chart.html`,
+			`D:/codex/visualizations/2026/11/01/sess/chart.html`,
+			`\\fileserver\share\codex\visualizations\2026\11\01\sess\chart.html`,
+		} {
+			escaped := strings.ReplaceAll(wantPath, `\`, `\\`)
+			in := vizMarker(`{"path":"` + escaped + `","mode":"wide"}`)
+			clean, refs := splitVisualizations(in)
+			if clean != "" || len(refs) != 1 || refs[0].Path != wantPath || refs[0].Mode != VisualizationModeWide {
+				t.Fatalf("path %q: got clean=%q refs=%+v", wantPath, clean, refs)
+			}
+		}
+	})
 }
 
 func TestSplitVisualizationsMalformedKeptVerbatim(t *testing.T) {
 	cases := map[string]string{
-		"bad json":       vizMarker(`{not json}`),
-		"relative path":  vizMarker(`{"path":"relative/a.html"}`),
-		"unknown mode":   vizMarker(`{"path":"/tmp/a.html","mode":"narrow"}`),
-		"oversize title": vizMarker(`{"path":"/tmp/a.html","title":"` + strings.Repeat("x", 257) + `"}`),
-		"unclosed":       string(vizStart) + vizTag + string(vizSep) + `{"path":"/tmp/a.html"}`,
-		"stray rune":     string(vizStart) + "something else",
+		"bad json":            vizMarker(`{not json}`),
+		"relative path":       vizMarker(`{"path":"relative/a.html"}`),
+		"drive-relative path": vizMarker(`{"path":"C:relative\\a.html"}`),
+		"backslash-relative":  vizMarker(`{"path":"\\only\\rooted.html"}`),
+		"incomplete UNC":      vizMarker(`{"path":"\\\\server"}`),
+		"unknown mode":        vizMarker(`{"path":"/tmp/a.html","mode":"narrow"}`),
+		"oversize title":      vizMarker(`{"path":"/tmp/a.html","title":"` + strings.Repeat("x", 257) + `"}`),
+		"unclosed":            string(vizStart) + vizTag + string(vizSep) + `{"path":"/tmp/a.html"}`,
+		"stray rune":          string(vizStart) + "something else",
 	}
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -27,7 +27,18 @@ func (n *Node) visualizationHTML(sessionID, itemID string) (string, error) {
 	if it.Visualization == nil {
 		return "", fmt.Errorf("no visualization %s in session %s", itemID, sessionID)
 	}
-	home := n.codexHome()
+	home, ownerID := n.codexHome(), sessionID
+	if n.sessionScope == nil {
+		home = n.legacyCodexHome()
+	}
+	if src, ok := n.codexSource(sessionID); ok {
+		if n.sessionScope == nil && src.home != "" {
+			home = src.home
+		}
+		if src.thread != "" {
+			ownerID = src.thread
+		}
+	}
 	// Both sides are symlink-resolved before the prefix check: the home itself may be reached through a link
 	// ("/home/me" -> "/data/home/me"), and the marker records the physical path Codex saw, so comparing it against
 	// the unresolved root rejects every fragment on such machines.
@@ -48,7 +59,7 @@ func (n *Node) visualizationHTML(sessionID, itemID string) (string, error) {
 	if len(parts) != 5 || parts[4] == "" || !validID(parts[3]) {
 		return "", fmt.Errorf("unexpected visualization layout: %s", rel)
 	}
-	if parts[3] != sessionID && parts[3] != mainThread(home, sessionID) {
+	if parts[3] != ownerID && parts[3] != mainThread(home, ownerID) {
 		return "", fmt.Errorf("visualization session %s does not own %s", sessionID, parts[3])
 	}
 	st, err := os.Stat(clean)
