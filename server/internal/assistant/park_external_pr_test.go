@@ -282,7 +282,7 @@ func TestExternalPRParkRejectsOlderReceiptAndKeepsPollInterval(t *testing.T) {
 func TestExternalPRParkReceiptAndReviewRecoverTogether(t *testing.T) {
 	ctx := context.Background()
 	store := &ledgerDown{DB: taskRecoveryDatabase(t)}
-	s, _, task := newSupervisedServiceOn(t, store)
+	s, _, task := newSupervisedServiceOn(t, overrideDB(store.DB, store))
 	runCardlessManager(t, s)
 	quietDigest(s)
 	holdDigest(s)
@@ -304,7 +304,7 @@ func TestExternalPRParkReceiptAndReviewRecoverTogether(t *testing.T) {
 	// must not claim the recovery wake from the next process.
 	stopCardlessManager(s)
 	store.down.Store(false)
-	again, previousHub := restartedOn(t, store)
+	again, previousHub := restartedOn(t, overrideDB(store.DB, store))
 	runCardlessManager(t, again)
 	quietDigest(again)
 	holdDigest(again)
@@ -316,7 +316,7 @@ func TestExternalPRParkReceiptAndReviewRecoverTogether(t *testing.T) {
 		t.Fatal("reconstruction did not retry and commit the same external source")
 	}
 	stopCardlessManager(again)
-	third, hub := restartedOn(t, store)
+	third, hub := restartedOn(t, overrideDB(store.DB, store))
 	quietDigest(third)
 	holdDigest(third)
 	if err := third.ensureTodosLoaded(ctx); err != nil {
@@ -367,7 +367,7 @@ func TestExternalPRParkReceiptAndReviewRecoverTogether(t *testing.T) {
 		t.Fatalf("recovered wake did not reach main with the receipt: %q", message)
 	}
 
-	fourth, _ := restartedOn(t, store)
+	fourth, _ := restartedOn(t, overrideDB(store.DB, store))
 	if err := fourth.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
 	}

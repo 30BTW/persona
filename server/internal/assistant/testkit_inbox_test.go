@@ -2377,7 +2377,6 @@ func agentTurn(s *Service, f *fakeHub, status, text string, pending int) {
 }
 
 type failingSupervisionStore struct {
-	*db.DB
 	onWrite func()
 }
 

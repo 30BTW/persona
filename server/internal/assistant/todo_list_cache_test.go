@@ -105,7 +105,7 @@ func TestTodoListResponseCacheReusesProjection(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			store := &todoReadScopeStore{Store: repositorystore.New(todoTestDB(t))}
-			env := newTodoEnv(t, store)
+			env := newTodoEnv(t, overrideRepos(store.Store, store))
 			todoViewClock(env)
 			setTodosV2Enabled(t, env.s, true)
 			row := env.create("List cache fixture")
@@ -238,7 +238,7 @@ func TestTodoListResponseCacheRefreshesChangedInputs(t *testing.T) {
 func TestTodoListResponseCacheRefreshesProjectRename(t *testing.T) {
 	store := &todoReadScopeStore{Store: repositorystore.New(todoTestDB(t))}
 	hub := newFakeHub().withMachine()
-	env := &todoEnv{t: t, f: hub, s: newKBServiceOn(t, hub, store)}
+	env := &todoEnv{t: t, f: hub, s: newKBServiceOn(t, hub, overrideRepos(store.Store, store))}
 	todoViewClock(env)
 	setTodosV2Enabled(t, env.s, true)
 	engine := kbEng(t, env.s)
@@ -277,7 +277,7 @@ func TestTodoListResponseCacheRefreshesProjectRename(t *testing.T) {
 
 func TestTodoListResponseCacheRefreshesMainHandover(t *testing.T) {
 	store := &todoReadScopeStore{Store: repositorystore.New(todoTestDB(t))}
-	env := newTodoEnv(t, store)
+	env := newTodoEnv(t, overrideRepos(store.Store, store))
 	todoViewClock(env)
 	setTodosV2Enabled(t, env.s, true)
 	row, err := env.s.newTodo(t.Context(), "Prepare the release", "", "conv1", "", true)
@@ -310,7 +310,7 @@ func TestTodoListResponseCacheRefreshesMainHandover(t *testing.T) {
 
 func TestTodoListResponseCacheSeparatesQueriesAndVisibility(t *testing.T) {
 	store := &todoReadScopeStore{Store: repositorystore.New(todoTestDB(t))}
-	env := newTodoEnv(t, store)
+	env := newTodoEnv(t, overrideRepos(store.Store, store))
 	todoViewClock(env)
 	setSettings(t, env.s, func(settings *Settings) { settings.Main = "conv1" })
 	env.sessions("server", scopeListed()...)
@@ -359,7 +359,7 @@ func TestTodoListResponseCacheSeparatesQueriesAndVisibility(t *testing.T) {
 
 func TestTodoListResponseCacheSeparatesSelectedFields(t *testing.T) {
 	store := &todoReadScopeStore{Store: repositorystore.New(todoTestDB(t))}
-	env := newTodoEnv(t, store)
+	env := newTodoEnv(t, overrideRepos(store.Store, store))
 	todoViewClock(env)
 	setTodosV2Enabled(t, env.s, true)
 	env.must(http.MethodPost, "/api/v1/todos", `{"title":"Release checklist","notes":"Draft notes\nDetailed checks"}`)
@@ -415,7 +415,7 @@ func TestTodoListResponseCacheExpiresAtProjectionBoundary(t *testing.T) {
 
 func TestTodoListResponseCacheChecksLiveSessions(t *testing.T) {
 	store := &todoReadScopeStore{Store: repositorystore.New(todoTestDB(t))}
-	env := newTodoEnv(t, store)
+	env := newTodoEnv(t, overrideRepos(store.Store, store))
 	clock := todoViewClock(env)
 	setTodosV2Enabled(t, env.s, false)
 	row := env.create("Review the draft")
@@ -459,7 +459,7 @@ func (store *todoListBlockerFailure) ListTodoReadinessBlockers(ctx context.Conte
 
 func TestTodoListResponseCacheDoesNotKeepDegradedProjection(t *testing.T) {
 	store := &todoListBlockerFailure{todoReadScopeStore: &todoReadScopeStore{Store: repositorystore.New(todoTestDB(t))}}
-	env := newTodoEnv(t, store)
+	env := newTodoEnv(t, overrideRepos(store.Store, store))
 	todoViewClock(env)
 	setTodosV2Enabled(t, env.s, true)
 	row := env.create("Prepare the release")

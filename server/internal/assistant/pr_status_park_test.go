@@ -306,7 +306,7 @@ func TestPRStatusRecordedSourceDoesNotDisplaceOtherPolledPRs(t *testing.T) {
 
 func TestPRStatusRecordedWaitRecoversAfterLedgerFailure(t *testing.T) {
 	database := &ledgerDown{DB: taskRecoveryDatabase(t)}
-	s, _, task := newSupervisedServiceOn(t, database)
+	s, _, task := newSupervisedServiceOn(t, overrideDB(database.DB, database))
 	holdDigest(s)
 	ctx := context.Background()
 	const source = "https://github.com/example/app/pull/12"
@@ -327,7 +327,7 @@ func TestPRStatusRecordedWaitRecoversAfterLedgerFailure(t *testing.T) {
 		t.Fatalf("failed ledger write lost the saved observation or published a wake: %+v", before)
 	}
 	database.down.Store(false)
-	again, _ := restartedOn(t, database)
+	again, _ := restartedOn(t, overrideDB(database.DB, database))
 	quietDigest(again) // the recovered review hands work back and goes at once (#22427): keep it pending to read it
 	if err := again.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
@@ -345,7 +345,7 @@ func TestPRStatusRecordedWaitRecoversAfterLedgerFailure(t *testing.T) {
 	if !slices.Equal(pendingKinds(again, task.ID), []string{sigReview}) {
 		t.Fatalf("a repeated terminal observation queued another logical wake: %v", pendingKinds(again, task.ID))
 	}
-	rows, err := database.ListTodoSupervision(ctx)
+	rows, err := database.DB.ListTodoSupervision(ctx)
 	if err != nil || len(rows) != 1 || rows[0].State != reviewPending {
 		t.Fatalf("recovered review was not persisted: %+v, %v", rows, err)
 	}

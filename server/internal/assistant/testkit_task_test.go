@@ -623,7 +623,7 @@ func setTaskViewer(t *testing.T, s *Service, machine, session string, viewing bo
 }
 
 type reviewActivityStore struct {
-	*db.DB
+	DB                 *db.DB
 	beforeCommit       func()
 	beforeActivitySave func()
 }
@@ -2353,7 +2353,7 @@ func taskInboxArgs(items ...string) json.RawMessage {
 }
 
 type taskInboxFailStore struct {
-	*db.DB
+	DB           *db.DB
 	failCreate   atomic.Bool
 	failEdit     atomic.Bool
 	failInbox    atomic.Bool

@@ -4730,7 +4730,7 @@ func releaseDigest(s *Service) {
 
 // ledgerDown is a database whose supervision ledger cannot be written while down is set.
 type ledgerDown struct {
-	*db.DB
+	DB   *db.DB
 	down atomic.Bool
 }
 

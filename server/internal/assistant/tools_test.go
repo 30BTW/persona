@@ -880,7 +880,7 @@ func TestAgentStartDelayedCreationKeepsOriginalRun(t *testing.T) {
 			}
 			store := &slowAutoLink{DB: database, started: make(chan struct{}, 1), release: make(chan struct{}), finished: make(chan bool, 1)}
 			close(store.release)
-			again, _ := restartedOn(t, store)
+			again, _ := restartedOn(t, overrideDB(store.DB, store))
 			if err := again.ensureTodosLoaded(ctx); err != nil {
 				t.Fatal(err)
 			}

@@ -198,7 +198,7 @@ func TestTaskReviewAllowsViewerDuringDatabaseWrite(t *testing.T) {
 		t.Run(verdict, func(t *testing.T) {
 			ctx := context.Background()
 			st := &reviewActivityStore{DB: todoTestDB(t)}
-			s, _, todo := newSupervisedServiceOn(t, st)
+			s, _, todo := newSupervisedServiceOn(t, overrideDB(st.DB, st))
 			agent := todo.Agents[0]
 			reachedCommit := false
 			st.beforeCommit = func() {
@@ -215,11 +215,11 @@ func TestTaskReviewAllowsViewerDuringDatabaseWrite(t *testing.T) {
 			if after.DoneAt == nil || after.Supervision.State != verdict {
 				t.Fatalf("review did not close the task: %+v", after)
 			}
-			stored, err := st.GetTodo(ctx, todo.ID)
+			stored, err := st.DB.GetTodo(ctx, todo.ID)
 			if err != nil || stored.DoneAt == nil {
 				t.Fatalf("review did not persist the closure: %+v %v", stored, err)
 			}
-			rows, err := st.ListTodoSupervision(ctx)
+			rows, err := st.DB.ListTodoSupervision(ctx)
 			if err != nil || len(rows) != 1 || rows[0].State != verdict {
 				t.Fatalf("review did not persist the verdict: %+v %v", rows, err)
 			}

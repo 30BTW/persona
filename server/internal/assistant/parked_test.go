@@ -741,14 +741,14 @@ func TestParkedDueCarriesTheRecordedDecisions(t *testing.T) {
 // tells the supervisor.
 func TestDecisionStoredWhileTheLedgerFailsStillEndsTheParking(t *testing.T) {
 	database := &ledgerDown{DB: todoTestDB(t)}
-	s, f, todo := newSupervisedServiceOn(t, database)
+	s, f, todo := newSupervisedServiceOn(t, overrideDB(database.DB, database))
 	ctx := context.Background()
 	parkFor(t, s, todo.ID, "Whether this goes ahead of the billing work", "owner_priority", "3d")
 	holdDigest(s)
 
 	database.down.Store(true)
 	writeDecision(t, s, todo.ID, "Do this now or after the billing work?", "After the billing work") // a 200, or it fails
-	stored, err := database.ListTodoDecisions(ctx, todo.ID, false)
+	stored, err := database.DB.ListTodoDecisions(ctx, todo.ID, false)
 	if err != nil || len(stored) != 1 {
 		t.Fatalf("decisions stored = %+v, %v", stored, err)
 	}

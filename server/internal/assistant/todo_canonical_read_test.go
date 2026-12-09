@@ -18,7 +18,7 @@ import (
 
 func TestTodoCanonicalDetailReadsOnlyNeighborhoodPostgres(t *testing.T) {
 	st := &todoReadScopeStore{Store: repositorystore.New(todoTestDB(t))}
-	e := newTodoEnv(t, st)
+	e := newTodoEnv(t, overrideRepos(st.Store, st))
 	setTodosV2Enabled(t, e.s, true)
 	parent := e.create("Prepare release")
 	target := createRequestAndPiece(t, e.s, "", "Publish release", "", parent.ID, nil)
@@ -30,10 +30,10 @@ func TestTodoCanonicalDetailReadsOnlyNeighborhoodPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	storeTodoViewState(t, st.DB, target.ID, db.TodoStateRecord{
+	storeTodoViewState(t, st.Store.DB, target.ID, db.TodoStateRecord{
 		Lifecycle: "open", ExecutionState: "waiting_external", WaitSource: "todo_done", WaitReference: sibling.ID, Wake: "on_event",
 	})
-	storeTodoViewState(t, st.DB, unrelated.ID, db.TodoStateRecord{Lifecycle: "open", ExecutionState: "idle"})
+	storeTodoViewState(t, st.Store.DB, unrelated.ID, db.TodoStateRecord{Lifecycle: "open", ExecutionState: "idle"})
 	var list todosList
 	if err := json.Unmarshal(e.must(http.MethodGet, "/api/v1/todos", "").Body.Bytes(), &list); err != nil {
 		t.Fatal(err)

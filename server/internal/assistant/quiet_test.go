@@ -51,8 +51,7 @@ func TestQuietFixtureWaitsForAnsweredCardHook(t *testing.T) {
 
 // A task whose supervision ledger could not be persisted is not tracked and never reaches session.start.
 func TestAgentStartStopsWhenSupervisionCannotBeStored(t *testing.T) {
-	st := failingSupervisionStore{DB: todoTestDB(t)}
-	s, f := newQuietServiceOn(t, st)
+	s, f := newQuietServiceOn(t, overrideDB(todoTestDB(t), failingSupervisionStore{}))
 	res, err := runJSON(t, s, "conv1", "agent_start", map[string]any{
 		"machine": "box", "cwd": "/code/app", "prompt": "check the build",
 	})
@@ -69,8 +68,7 @@ func TestAgentStartStopsWhenSupervisionCannotBeStored(t *testing.T) {
 }
 
 func TestDirectionTodoStopsWhenSupervisionCannotBeStored(t *testing.T) {
-	st := failingSupervisionStore{DB: todoTestDB(t)}
-	s, _ := newQuietServiceOn(t, st)
+	s, _ := newQuietServiceOn(t, overrideDB(todoTestDB(t), failingSupervisionStore{}))
 	if _, err := s.createDirectionTodo(context.Background(), "conv1", "direction piece", "", db.TodoEdit{}); err == nil {
 		t.Fatal("createDirectionTodo succeeded without its supervision ledger")
 	}
@@ -83,8 +81,7 @@ func TestDirectionTodoStopsWhenSupervisionCannotBeStored(t *testing.T) {
 // Postgres; suppressing session.start alone would otherwise leave an open, unexplained card.
 func TestTaskPlanSupervisionFailureSurvivesCallerCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	st := failingSupervisionStore{DB: todoTestDB(t), onWrite: cancel}
-	s, f := newQuietServiceOn(t, st)
+	s, f := newQuietServiceOn(t, overrideDB(todoTestDB(t), failingSupervisionStore{onWrite: cancel}))
 	raw, _ := json.Marshal(briefTask(nil))
 	res, err := s.runTool(ctx, "server", "conv1", "task_plan", raw)
 	if err != nil {

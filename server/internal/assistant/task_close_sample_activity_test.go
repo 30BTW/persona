@@ -13,7 +13,7 @@ import (
 func TestPassingJudgeCheckCannotCloseAnActiveTask(t *testing.T) {
 	ctx := context.Background()
 	st := &reviewActivityStore{DB: todoTestDB(t)}
-	s, f, todo := newSupervisedServiceOn(t, st)
+	s, f, todo := newSupervisedServiceOn(t, overrideDB(st.DB, st))
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	sampleAt(t, s, 0)
 	agent := todo.Agents[0]

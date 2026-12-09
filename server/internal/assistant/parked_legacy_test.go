@@ -267,7 +267,7 @@ func checkLegacyOwnerPriorityAcrossRestart(t *testing.T, when string, deliverBef
 		return strings.Count(strings.Join(hub.notices(), "\n"), "signal=park_decided")
 	}
 	database := &ledgerDown{DB: taskRecoveryDatabase(t)}
-	s, firstHub, task := newSupervisedServiceOn(t, database)
+	s, firstHub, task := newSupervisedServiceOn(t, overrideDB(database.DB, database))
 	// park_decided is immediate, so holdDigest alone does not keep it pending for the explicit sendDigest below (#13987).
 	quietDigest(s)
 	holdDigest(s)
@@ -292,7 +292,7 @@ func checkLegacyOwnerPriorityAcrossRestart(t *testing.T, when string, deliverBef
 	if before != wantBefore {
 		t.Fatalf("before restart: got %d park decision messages, want %d", before, wantBefore)
 	}
-	again, hub := restartedOn(t, database)
+	again, hub := restartedOn(t, overrideDB(database.DB, database))
 	holdDigest(again)
 	if err := again.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
@@ -302,7 +302,7 @@ func checkLegacyOwnerPriorityAcrossRestart(t *testing.T, when string, deliverBef
 	if cur.Supervision.State == reviewNeedsUser || cur.Supervision.State == reviewParked || cur.DoneAt != nil {
 		t.Fatalf("a real stored owner answer was lost or re-asked: %+v", cur.Supervision)
 	}
-	decisions, err := database.ListTodoDecisions(ctx, task.ID, false)
+	decisions, err := database.DB.ListTodoDecisions(ctx, task.ID, false)
 	r := cur.Supervision.decidedPark()
 	if err != nil || len(decisions) != 1 || r == nil || r.Decided != decisions[0].ID {
 		t.Fatalf("missing or duplicated owner decision: %+v, review %+v, %v", decisions, r, err)
@@ -318,7 +318,7 @@ func checkLegacyOwnerPriorityAcrossRestart(t *testing.T, when string, deliverBef
 
 func TestLegacyOwnerPriorityRetriesWritesAndReloads(t *testing.T) {
 	database := &ledgerDown{DB: taskRecoveryDatabase(t)}
-	s, _, task := newSupervisedServiceOn(t, database)
+	s, _, task := newSupervisedServiceOn(t, overrideDB(database.DB, database))
 	holdDigest(s)
 	ctx := context.Background()
 	before := legacyOwnerPark(t, s, task.ID)
@@ -329,7 +329,7 @@ func TestLegacyOwnerPriorityRetriesWritesAndReloads(t *testing.T) {
 		t.Fatal("a failed migration published its state or consumed its restatement")
 	}
 	database.down.Store(false)
-	again, _ := restartedOn(t, database)
+	again, _ := restartedOn(t, overrideDB(database.DB, database))
 	holdDigest(again)
 	if err := again.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)

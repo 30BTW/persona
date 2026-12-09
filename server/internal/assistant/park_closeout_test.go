@@ -327,7 +327,7 @@ func TestAutomaticCloseoutSummaryDailyAndDurable(t *testing.T) {
 func TestAutomaticCloseoutParkingWriteFailureAndRecovery(t *testing.T) {
 	ctx := context.Background()
 	database := &ledgerDown{DB: taskRecoveryDatabase(t)}
-	s, f, task := newSupervisedServiceOn(t, database)
+	s, f, task := newSupervisedServiceOn(t, overrideDB(database.DB, database))
 	holdDigest(s)
 	now := time.Now().UTC().Truncate(time.Second)
 	a := task.Agents[0]
@@ -348,7 +348,7 @@ func TestAutomaticCloseoutParkingWriteFailureAndRecovery(t *testing.T) {
 	if handled, _ := s.mechanicalSignal(ctx, g, now); !handled {
 		t.Fatal("recovered ledger did not retry automatic admission")
 	}
-	again, _ := restartedOn(t, database)
+	again, _ := restartedOn(t, overrideDB(database.DB, database))
 	holdDigest(again)
 	if err := again.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
@@ -902,7 +902,7 @@ func TestAutomaticCloseoutStartupBackfillInspectsOnce(t *testing.T) {
 
 func TestAutomaticCloseoutStartupBackfillWriteFailureAndRecovery(t *testing.T) {
 	database := &ledgerDown{DB: taskRecoveryDatabase(t)}
-	s, f, task := newSupervisedServiceOn(t, database)
+	s, f, task := newSupervisedServiceOn(t, overrideDB(database.DB, database))
 	holdDigest(s)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -928,7 +928,7 @@ func TestAutomaticCloseoutStartupBackfillWriteFailureAndRecovery(t *testing.T) {
 	if current.Supervision.State != reviewParked || automaticMetadata(t, current.Supervision)["count"] != float64(1) {
 		t.Fatalf("failed startup write consumed its inspection: %+v", current.Supervision)
 	}
-	again, _ := restartedOn(t, database)
+	again, _ := restartedOn(t, overrideDB(database.DB, database))
 	holdDigest(again)
 	if err := again.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)

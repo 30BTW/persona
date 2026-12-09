@@ -210,7 +210,7 @@ func TestTaskPlanInboxReusePreservesSourceAndCorrectsTheLegacyLink(t *testing.T)
 func TestTaskPlanInboxSourceIsPresentWhenCreated(t *testing.T) {
 	ctx := context.Background()
 	st := &taskInboxFailStore{DB: todoTestDB(t)}
-	s, _ := newTaskServiceOn(t, st)
+	s, _ := newTaskServiceOn(t, overrideDB(st.DB, st))
 	const conversation = "inbox-insert-source-test"
 	it := taskInboxItem(t, s, "example:insert-source", "box", conversation)
 	st.expectSource = it.ID
@@ -221,7 +221,7 @@ func TestTaskPlanInboxSourceIsPresentWhenCreated(t *testing.T) {
 	if err != nil || p.Tasks[0].Error != "" || p.Tasks[0].TodoID == "" {
 		t.Fatalf("source must be in the initial insert: %+v %v", p, err)
 	}
-	row, err := st.GetTodo(ctx, p.Tasks[0].TodoID)
+	row, err := st.DB.GetTodo(ctx, p.Tasks[0].TodoID)
 	if err != nil || row.InboxItem != it.ID {
 		t.Fatalf("source was not created atomically: %+v %v", row, err)
 	}
@@ -234,7 +234,7 @@ func TestTaskPlanInboxSourceIsPresentWhenCreated(t *testing.T) {
 func TestTaskPlanInboxConcurrentWriteCannotLeaveADeletedTarget(t *testing.T) {
 	ctx := context.Background()
 	st := &taskInboxFailStore{DB: todoTestDB(t)}
-	s, _ := newTaskServiceOn(t, st)
+	s, _ := newTaskServiceOn(t, overrideDB(st.DB, st))
 	const conversation = "inbox-concurrent-write-test"
 	it := taskInboxItem(t, s, "example:concurrent", "box", conversation)
 	if _, err := s.toolTaskPlanFrom(ctx, "box", conversation, taskInboxArgs(it.ID)); err != nil {
@@ -264,7 +264,7 @@ func TestTaskPlanInboxConcurrentWriteCannotLeaveADeletedTarget(t *testing.T) {
 	s.inbox.mu.Lock()
 	id, summary := it.Agent.TodoID, it.Summary
 	s.inbox.mu.Unlock()
-	row, err := st.GetTodo(ctx, id)
+	row, err := st.DB.GetTodo(ctx, id)
 	if err != nil || row == nil {
 		t.Fatalf("newer Inbox write points at a deleted task %q: %v", id, err)
 	}
@@ -309,7 +309,7 @@ func TestTaskPlanInboxFailedAdmissionLeavesNoDanglingLink(t *testing.T) {
 			ctx := context.Background()
 			conversation := "inbox-failure-" + failure
 			st := &taskInboxFailStore{DB: todoTestDB(t)}
-			s, _ := newTaskServiceOn(t, st)
+			s, _ := newTaskServiceOn(t, overrideDB(st.DB, st))
 			it := taskInboxItem(t, s, "example:source", "box", conversation)
 			args := taskInboxArgs(it.ID)
 			wantTodos := 0
@@ -339,7 +339,7 @@ func TestTaskPlanInboxFailedAdmissionLeavesNoDanglingLink(t *testing.T) {
 				t.Errorf("failed admission left a link: %+v", it)
 			}
 			s.inbox.mu.Unlock()
-			rows, err := st.ListTodos(ctx)
+			rows, err := st.DB.ListTodos(ctx)
 			if err != nil || len(rows) != wantTodos {
 				t.Fatalf("dangling database tasks: %+v %v", rows, err)
 			}

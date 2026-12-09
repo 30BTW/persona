@@ -217,7 +217,7 @@ func TestExistingTaskInboxHandoffSaveFailureReportsPartialSuccessAndRollsBack(t 
 	for _, name := range []string{"agent_send", "task_scope"} {
 		t.Run(name, func(t *testing.T) {
 			st := &taskInboxFailStore{DB: todoTestDB(t)}
-			s, f := newQuietServiceOn(t, st)
+			s, f := newQuietServiceOn(t, overrideDB(st.DB, st))
 			todo := agentTask(t, s, f)
 			it := taskInboxItem(t, s, "example:failed-save", "server", "conv1")
 			before := len(sentToAgent(f))
@@ -242,7 +242,7 @@ func TestExistingTaskInboxHandoffSaveFailureReportsPartialSuccessAndRollsBack(t 
 				}
 			}
 			st.failInbox.Store(false)
-			next, _ := newQuietServiceOn(t, st)
+			next, _ := newQuietServiceOn(t, overrideDB(st.DB, st))
 			if err := next.inboxReady(t.Context()); err != nil {
 				t.Fatal(err)
 			}

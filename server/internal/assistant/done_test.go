@@ -164,7 +164,7 @@ func TestLegacyDoneRetriesUntilMainSupervisionTakesIt(t *testing.T) {
 		{"ledger write fails", func(t *testing.T) (*Service, func(), func()) {
 			st := &ledgerDown{DB: todoTestDB(t)}
 			st.down.Store(true)
-			s, _ := newQuietServiceOn(t, st)
+			s, _ := newQuietServiceOn(t, overrideDB(st.DB, st))
 			return s, func() {}, func() { st.down.Store(false) }
 		}},
 		{"no main conversation", func(t *testing.T) (*Service, func(), func()) {

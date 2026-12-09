@@ -66,7 +66,7 @@ func TestTodoHandLinkDuringAutoLinkToTheSameTodo(t *testing.T) {
 	st := &slowAutoLink{DB: database, started: make(chan struct{}, 1), release: make(chan struct{}), finished: make(chan bool, 1)}
 	var releaseOnce sync.Once
 	defer releaseOnce.Do(func() { close(st.release) })
-	e := newTodoEnv(t, st)
+	e := newTodoEnv(t, overrideDB(st.DB, st))
 	e.f.setSessions("mac")
 	e.must("PUT", "/api/v1/todos/td_space/spaces/mac/sp", "")
 	e.sessions("mac", proto.Session{SessionID: "s1", SpaceName: "sp", Status: proto.StatusWorking})

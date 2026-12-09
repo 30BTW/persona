@@ -185,8 +185,7 @@ func TestTaskLeaderTaskPlanCallEnforcement(t *testing.T) {
 // A worker whose own supervision ledger cannot be stored never starts. The leader is linked directly so its setup
 // does not depend on the deliberately failing worker ledger.
 func TestTaskLeaderWorkerStopsWhenSupervisionCannotBeStored(t *testing.T) {
-	st := failingSupervisionStore{DB: todoTestDB(t)}
-	s, f := newQuietServiceOn(t, st)
+	s, f := newQuietServiceOn(t, overrideDB(todoTestDB(t), failingSupervisionStore{}))
 	ctx := context.Background()
 	leader, err := s.createTaskTodo(ctx, "leader", "", "conv1", "", "")
 	if err != nil {

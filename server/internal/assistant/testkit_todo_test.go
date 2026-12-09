@@ -1811,7 +1811,7 @@ func rowAsks(t *testing.T, s *Service, id string) []string {
 // slowAutoLink is the database with its automatic links held until release, so a test can act while one is on its
 // way to the store.
 type slowAutoLink struct {
-	*db.DB
+	DB       *db.DB
 	started  chan struct{}
 	release  chan struct{}
 	finished chan bool // whether the held link was inserted
@@ -1974,7 +1974,7 @@ func batchPlansService(tb testing.TB, st *countingBatchPlanStore) *Service {
 }
 
 type todoReadScopeStore struct {
-	*repositorystore.Store
+	Store    *repositorystore.Store
 	mu       sync.Mutex
 	full     int
 	displays [][]string
