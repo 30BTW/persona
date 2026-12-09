@@ -165,7 +165,7 @@ class Redactor:
 
     def words_in(self, s: str) -> str:
         # Keep remapped ids and shifted timestamps intact; everything else word by word.
-        kept = [re.escape(v) for v in (*self.ids.values(), *self.shifted_ts)]
+        kept = [re.escape(v) for v in sorted({*self.ids.values(), *self.shifted_ts}, key=len, reverse=True)]
         parts, pos = [], 0
         for m in re.finditer("|".join(kept) or r"(?!x)x", s):
             parts.append(WORD_RE.sub(lambda w: self.pseudo(w.group(0)), s[pos:m.start()]))

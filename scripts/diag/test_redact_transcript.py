@@ -100,6 +100,19 @@ class KeptAsIsTests(unittest.TestCase):
             with self.subTest(word=word):
                 self.assertNotIn(word, r.text(f"see {word} here"))
 
+    def test_longer_remapped_ips_and_ids_are_not_truncated_by_shorter_prefixes(self):
+        r = redact.Redactor()
+        ips = [f"10.0.0.{i}" for i in range(1, 105)]
+        redacted = r.text(" ".join(ips))
+        tokens = redacted.split()
+        self.assertEqual(tokens, [r.ids[ip] for ip in ips])
+        self.assertNotIn("0", r.kept.get("word", set()))
+
+        r2 = redact.Redactor()
+        r2.ids["msg_12345678"] = "msg_ABCDEFGH"
+        r2.ids["msg_1234567890"] = "msg_ABCDEFGHIJ"
+        self.assertEqual(r2.words_in("msg_ABCDEFGH msg_ABCDEFGHIJ"), "msg_ABCDEFGH msg_ABCDEFGHIJ")
+
 
 class RangeTests(unittest.TestCase):
     def test_parse_keeps_sorted_intervals(self):
