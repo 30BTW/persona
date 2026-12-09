@@ -17,17 +17,77 @@ import (
 
 type a2aIdleKey struct{}
 
+type a2aPriorityKey struct{}
+
+type a2aPriorityOpts struct {
+	Priority  string
+	Interrupt bool
+}
+
+func (o a2aPriorityOpts) urgent() bool {
+	return o.Priority == "urgent" || o.Priority == "p0"
+}
+
+func withA2APriority(ctx context.Context, o a2aPriorityOpts) context.Context {
+	return context.WithValue(ctx, a2aPriorityKey{}, o)
+}
+
+func a2aPriorityFrom(ctx context.Context) a2aPriorityOpts {
+	o, _ := ctx.Value(a2aPriorityKey{}).(a2aPriorityOpts)
+	return o
+}
+
 func a2aBusy() error {
 	return refusal("a2a_session_busy", "A2A delivery is waiting for a live, idle session", nil)
 }
 
+func a2aTurnInterrupted() error {
+	return refusal("a2a_turn_interrupted", "interrupted active non-urgent turn for urgent A2A delivery", map[string]any{
+		"delivered": "none",
+		"retryable": true,
+	})
+}
+
 func (n *Node) a2aSessionReady(ctx context.Context, id string, wake, refresh bool) error {
+	return n.a2aSessionReadyFor(ctx, id, wake, refresh, a2aPriorityOpts{})
+}
+
+func (n *Node) a2aSessionReadyFor(ctx context.Context, id string, wake, refresh bool, opt a2aPriorityOpts) error {
 	for _, sess := range n.sessionList(ctx, refresh) {
-		if sess.SessionID != id || sess.Archived || sess.Starting || len(sess.Queued) != 0 {
+		if sess.SessionID != id || sess.Archived || sess.Starting {
 			continue
 		}
-		if sess.Status == proto.StatusIdle || sess.Status == proto.StatusDone {
+		if len(sess.Queued) == 0 && (sess.Status == proto.StatusIdle || sess.Status == proto.StatusDone) {
 			return nil
+		}
+		if sess.Status == proto.StatusWorking {
+			// Opt-in urgent priority on a busy headless Claude assistant conversation may front-queue
+			// ahead of normal queued inputs (and optionally interject/send_now) without losing them.
+			if opt.urgent() && n.isLiveHeadlessClaudeAssistant(id) {
+				return nil
+			}
+			// Opt-in urgent interrupt on a busy Antigravity runtime assistant cleanly reuses native
+			// runtime Interject preemption (steer: true + wrapped interject context, #22534).
+			if opt.Interrupt && n.runtimeAssistant(id) {
+				if h, _, ok := n.runtimes.belongs(id); ok && h != nil && h.agent() == agyAgent {
+					return nil
+				}
+			}
+			// Other busy sessions (Codex, generic runtime, terminal) receive one non-StopUser turn
+			// interrupt and ask the manager to retry delivery once the session settles.
+			if opt.Interrupt {
+				if err := n.a2aInterruptBusy(ctx, id); err != nil {
+					return a2aBusy()
+				}
+				return a2aTurnInterrupted()
+			}
+			return a2aBusy()
+		}
+		if len(sess.Queued) != 0 {
+			if opt.urgent() && n.isLiveHeadlessClaudeAssistant(id) {
+				return nil
+			}
+			return a2aBusy()
 		}
 		if !wake || sess.Status != proto.StatusOffline {
 			return a2aBusy()
@@ -55,13 +115,40 @@ func (n *Node) a2aSessionReady(ctx context.Context, id string, wake, refresh boo
 	return a2aBusy()
 }
 
+func (n *Node) isLiveHeadlessClaudeAssistant(id string) bool {
+	n.mu.Lock()
+	p := n.procs[id]
+	n.mu.Unlock()
+	return p != nil && p.alive() && p.agent == "claude"
+}
+
+// a2aInterruptBusy interrupts an active non-urgent turn without recording StopUser so the
+// session stays eligible for immediate urgent A2A delivery once it settles.
+func (n *Node) a2aInterruptBusy(ctx context.Context, id string) error {
+	if h, _, ok := n.runtimes.belongs(id); ok && h != nil {
+		return n.assistantInterruptRuntime(ctx, id)
+	}
+	if n.codexJoined(id) || n.externalCodex(id) {
+		return n.interruptCodex(ctx, id)
+	}
+	if n.isAssistantSession(id) {
+		return n.assistantInterrupt(id)
+	}
+	if _, live := n.agent(id); !live {
+		if handled, err := n.interruptOutside(ctx, id); handled {
+			return err
+		}
+	}
+	return n.keys(ctx, id, []string{"esc"}, "")
+}
+
 func (n *Node) a2aIdleSession(ctx context.Context, id string, wake, refresh bool) bool {
 	return n.a2aSessionReady(ctx, id, wake, refresh) == nil
 }
 
 func (n *Node) a2aSendReady(ctx context.Context, id string) error {
 	if wake, a2a := ctx.Value(a2aIdleKey{}).(bool); a2a {
-		return n.a2aSessionReady(ctx, id, wake, false)
+		return n.a2aSessionReadyFor(ctx, id, wake, false, a2aPriorityFrom(ctx))
 	}
 	return nil
 }

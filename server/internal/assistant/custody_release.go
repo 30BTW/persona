@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/custody"
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -274,7 +275,7 @@ func (s *Service) closeDoneA2ASubagents(ctx context.Context, refused taskCloseRe
 			continue
 		}
 		t, err := decodeA2A(st.A2AGet(ctx, cand.taskID))
-		if err != nil || t == nil || !a2aTerminal(t.State) {
+		if err != nil || t == nil || !relaypriority.A2ATerminal(t.State) {
 			continue
 		}
 		doneAt := t.Created

@@ -482,6 +482,13 @@ type Settings struct {
 	// follow-ups, task notices; prompts.BackgroundRounds). false is off (the default): the recent messages are every
 	// round's, as before. The summary is carried over either way.
 	MainHandoffSkipsBackground bool `json:"main_handoff_skips_background,omitempty"`
+	// UrgentRelay enables the opt-in urgent conversation_send priority channel: urgent/p0 messages jump ahead of normal
+	// queued relays, skip the 2-minute post-owner quiet window, and authorized interrupt: true sends reuse native
+	// Interject preemption on busy non-owner turns. false is off (the default).
+	UrgentRelay bool `json:"urgent_relay,omitempty"`
+	// RelayQueueAlertMinutes reminds a wake-intended conversation_send sender once after its queued message waits at
+	// least this many minutes without delivery. nil or 0 is off (the default).
+	RelayQueueAlertMinutes *int `json:"relay_queue_alert_minutes,omitempty"`
 	// ChatReplyRelay: after a conversation wrote into a Lark chat as the user, other people's new messages there are
 	// told to it (chat_reply.go). nil is off (the default); on while true, and turning it off drops those still queued.
 	ChatReplyRelay *bool `json:"chat_reply_relay,omitempty"`
@@ -912,6 +919,13 @@ func ownerApprovalPhrasesForView(v Settings) []string {
 func (s *Service) interjectBackground(ctx context.Context) bool {
 	v := s.settings(ctx).InterjectBackground
 	return v != nil && *v
+}
+
+func relayQueueAlertMinutesOf(v Settings) int {
+	if v.RelayQueueAlertMinutes == nil || *v.RelayQueueAlertMinutes <= 0 {
+		return 0
+	}
+	return *v.RelayQueueAlertMinutes
 }
 
 // startRequestedTasks: task_plan starts the tasks the user asked for without waiting for "Start" (start_requested_tasks,
@@ -1390,6 +1404,9 @@ type assistantView struct {
 	QuestionTimeoutMinutes int `json:"question_timeout_minutes"`
 	// ParkWatchAutoApprove is in effect (false by default), so older clients can show the switch.
 	ParkWatchAutoApprove bool `json:"park_watch_auto_approve"`
+	// UrgentRelay and RelayQueueAlertMinutes are in effect (false / 0 when off).
+	UrgentRelay            bool `json:"urgent_relay"`
+	RelayQueueAlertMinutes int  `json:"relay_queue_alert_minutes"`
 	// AutoSupervisionMessages is in effect (true unless the mode is off), for clients that know only the switch.
 	AutoSupervisionMessages bool `json:"auto_supervision_messages"`
 	// AutoSupervisionMode is in effect: all, outcomes or off.
@@ -1523,6 +1540,8 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		StaleTodoOwnerAfterMinutes:     int(staleThresholds.Owner / time.Minute),
 		QuestionTimeoutMinutes:         questionTimeoutMinutesOf(v),
 		ParkWatchAutoApprove:           parkWatchAutoApproveOn(v),
+		UrgentRelay:                    v.UrgentRelay,
+		RelayQueueAlertMinutes:         relayQueueAlertMinutesOf(v),
 		AutoSupervisionMessages:        autoSupervisionOf(v),
 		AutoSupervisionMode:            supervisionModeOf(v),
 		SupervisionTriage:              v.supervisionTriageOn(),

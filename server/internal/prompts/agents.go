@@ -418,6 +418,7 @@ type A2AMessage struct {
 	Language                string
 	Executable              string // a verified node executable, encoded as a JSON string, never shell code
 	Request                 bool
+	Urgent                  bool // opt-in urgent priority banner; false keeps legacy bytes identical
 }
 
 func RenderA2AMessage(t A2AMessage) string { return render("agents/a2a_message", t) }

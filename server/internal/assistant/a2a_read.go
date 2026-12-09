@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/custody"
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -37,7 +38,7 @@ func (s *Service) a2aRead(ctx context.Context, cfg assistantwire.A2AConfig, from
 	if _, err := textfmt.NormalizeTranscriptMode(opts.Mode); err != nil {
 		return "", err
 	}
-	if !a2aValidID(to.Machine) || !a2aValidID(to.Session) || to == from {
+	if !relaypriority.ValidA2AID(to.Machine) || !relaypriority.ValidA2AID(to.Session) || to == from {
 		return "", errA2AInvalid
 	}
 	if !s.a2aMachineAllowed(ctx, cfg, to.Machine) {
@@ -101,7 +102,7 @@ func (s *Service) a2aRead(ctx context.Context, cfg assistantwire.A2AConfig, from
 // a2aReadable is session ref as its computer lists it, when an A2A read may return it: never one of the assistant's
 // conversations (use conversation_read), and never a deleted, hidden, or archived session. When custodyAuthorized is
 // true (caller is a custody ancestor or the space's lead), subagents and space-hosted agents are readable; otherwise
-// non-descendant reads stay within a2aVisible peer scope.
+// non-descendant reads stay within relaypriority.A2ADiscoverable peer scope.
 func (s *Service) a2aReadable(ctx context.Context, ref a2aRef, custodyAuthorized bool) (proto.Session, error) {
 	for _, sess := range s.a2aSessionsOn(ctx, ref.Machine) {
 		if sess.SessionID == ref.Session {
@@ -109,12 +110,12 @@ func (s *Service) a2aReadable(ctx context.Context, ref a2aRef, custodyAuthorized
 				return proto.Session{}, errA2ANoSession
 			}
 			if sess.Assistant {
-				if !a2aVisible(sess) {
+				if !relaypriority.A2ADiscoverable(sess) {
 					return proto.Session{}, errA2ANoSession
 				}
 				return proto.Session{}, errA2AReadAssistant
 			}
-			if !custodyAuthorized && !a2aVisible(sess) {
+			if !custodyAuthorized && !relaypriority.A2ADiscoverable(sess) {
 				return proto.Session{}, errA2ANoSession
 			}
 			return sess, nil

@@ -17,3 +17,13 @@ type RelayKeptItem struct {
 }
 
 func RenderRelayKept(d RelayKept) string { return render("assistant/relay_kept", d) }
+
+// RelayQueueTimeout tells a conversation_send sender once that its queued wake-intended
+// message has waited past the configured timeout threshold without delivery.
+type RelayQueueTimeout struct {
+	Language, To, ToTitle, At, Waited, Reason, Excerpt string
+}
+
+func RenderRelayQueueTimeout(d RelayQueueTimeout) string {
+	return render("assistant/relay_queue_timeout", d)
+}

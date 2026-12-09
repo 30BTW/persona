@@ -1864,9 +1864,14 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		var timeout *assistantControlTimeoutError
 		retryControl := errors.As(controlErr, &timeout)
 		werr := controlErr
+		a2aOpt := a2aPriorityFrom(ctx)
 		if werr == nil {
 			sentAt := time.Now()
-			werr = p.writeInput(in) // a new id each attempt: a process that died may have written the last one down
+			if a2aOpt.urgent() && wasBusy {
+				werr = n.writeUrgentInput(ctx, p, in)
+			} else {
+				werr = p.writeInput(in) // a new id each attempt: a process that died may have written the last one down
+			}
 			if werr == nil {
 				if !wasBusy {
 					n.ttft.arm(id, sentAt, "")
@@ -1900,6 +1905,8 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		if werr == nil {
 			if interject {
 				n.backgroundForeground(p)
+			} else if a2aOpt.Interrupt && wasBusy {
+				n.interruptSendNowBestEffort(p)
 			}
 			break
 		}

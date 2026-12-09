@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/convinturn"
 	"github.com/nwverse/persona/server/internal/assistant/inturn"
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -297,7 +298,7 @@ func (s *Service) a2aClaimInTurnWithDelivery(ctx context.Context, st a2aStore, i
 func a2aReportSuperseded(t *a2aTask, idx int) bool {
 	e := t.Events[idx]
 	for _, later := range t.Events[idx+1:] {
-		if a2aTerminal(later.State) {
+		if relaypriority.A2ATerminal(later.State) {
 			return true
 		}
 		if e.State == a2aInput && later.Kind == "message" {

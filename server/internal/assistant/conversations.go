@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
@@ -400,6 +401,10 @@ type relayMsg struct {
 	// LookBy/LookByTold track 24h unread notices for watched kept sends (keptwatch, #22428); older versions drop them.
 	LookBy     time.Time `json:"look_by,omitzero"`
 	LookByTold bool      `json:"look_by_told,omitempty"`
+	// Priority carries an optional conversation_send urgency ("urgent" | "p0") when Settings.UrgentRelay is enabled.
+	Priority string `json:"priority,omitempty"`
+	// QueueAlerted records that a one-shot queue-wait timeout reminder was already sent to msg.From.
+	QueueAlerted bool `json:"queue_alerted,omitempty"`
 	// laterID is the row id in assistant_relay_later when dedicated persistence is active; unexported so JSON and sameRelayValue ignore it.
 	laterID int64
 }
@@ -972,7 +977,7 @@ func (s *Service) scheduledWake(id string, now time.Time) {
 // quote was written; Service.quoteWords builds it.
 func relayText(msg relayMsg, w quoteWords) string {
 	return prompts.RenderRelay(prompts.Relay{FromID: msg.From, FromTitle: msg.FromTitle, Tool: msg.Tool, Hop: msg.Hop,
-		MaxHops: cmp.Or(w.maxHops, relayMaxHops), Language: w.lang, Text: msg.Text, Quote: relayQuoteOf(msg.Quote, w)})
+		MaxHops: cmp.Or(w.maxHops, relayMaxHops), Language: w.lang, Priority: msg.Priority, Text: msg.Text, Quote: relayQuoteOf(msg.Quote, w)})
 }
 
 // queueRelay keeps a message for a conversation until it may go in: its turn ended and the owner is not talking in it
@@ -1101,7 +1106,7 @@ func (s *Service) queuedRelays() (map[string][]string, bool) {
 			if msg.Internal {
 				continue
 			}
-			if msg.standalonePermission() || msg.Tool == noticeTool || msg.Tool == askAnswerTool || msg.Tool == spawnNoticeTool || msg.Tool == taskEndTool || msg.Tool == prFollowupTool || msg.Tool == relayRefusedTool || msg.Tool == keptwatch.Tool || msg.Tool == pushDeliveryFailedTool { // a quiet task's notice (quiet.go), a question's answer (ask_todo.go): its title is enough
+			if msg.standalonePermission() || msg.Tool == noticeTool || msg.Tool == askAnswerTool || msg.Tool == spawnNoticeTool || msg.Tool == taskEndTool || msg.Tool == prFollowupTool || msg.Tool == relayRefusedTool || msg.Tool == relaypriority.RelayAlertTool || msg.Tool == keptwatch.Tool || msg.Tool == pushDeliveryFailedTool { // a quiet task's notice (quiet.go), a question's answer (ask_todo.go): its title is enough
 				out[id] = append(out[id], msg.FromTitle+"的通知")
 				continue
 			}
@@ -1143,7 +1148,7 @@ func (msg relayMsg) holdsSupervisionTurn() bool {
 }
 
 var relayNoticeSourceTools = []string{
-	prFollowupTool, taskEndTool, relayRefusedTool, keptwatch.Tool, pushDeliveryFailedTool, spawnNoticeTool, chatReplyTool,
+	prFollowupTool, taskEndTool, relayRefusedTool, relaypriority.RelayAlertTool, keptwatch.Tool, pushDeliveryFailedTool, spawnNoticeTool, chatReplyTool,
 }
 
 func (msg relayMsg) source() *proto.MessageSource {
@@ -1309,7 +1314,7 @@ func relayDeliveryText(msg relayMsg, w quoteWords) string {
 		return msg.ApprovalResultMarker + "\n" + msg.Text
 	}
 	if msg.CardRetried || msg.standalonePermission() || msg.Tool == noticeTool || msg.Tool == superviseTool || msg.Tool == askAnswerTool || msg.Tool == spawnNoticeTool || msg.Tool == taskEndTool || msg.Tool == prFollowupTool ||
-		msg.Tool == chatReplyTool || msg.Tool == relayRefusedTool || msg.Tool == keptwatch.Tool || msg.Tool == pushDeliveryFailedTool || msg.Tool == extensionEventTool {
+		msg.Tool == chatReplyTool || msg.Tool == relayRefusedTool || msg.Tool == relaypriority.RelayAlertTool || msg.Tool == keptwatch.Tool || msg.Tool == pushDeliveryFailedTool || msg.Tool == extensionEventTool {
 		return msg.Text
 	}
 	return relayText(msg, w)
@@ -1354,7 +1359,7 @@ func (s *Service) relayDelivered(ctx context.Context, to string, msg relayMsg) {
 		}
 		return
 	}
-	if msg.Tool == taskEndTool || msg.Tool == prFollowupTool || msg.Tool == relayRefusedTool || msg.Tool == keptwatch.Tool || msg.Tool == pushDeliveryFailedTool {
+	if msg.Tool == taskEndTool || msg.Tool == prFollowupTool || msg.Tool == relayRefusedTool || msg.Tool == relaypriority.RelayAlertTool || msg.Tool == keptwatch.Tool || msg.Tool == pushDeliveryFailedTool {
 		return // a record for the conversation that planned the task (or a closed task's PR follow-up): no hop of any chain, no push of its own
 	}
 	if msg.Tool == chatReplyTool {
@@ -1400,6 +1405,7 @@ func sameRelayHeadContent(a, b relayMsg) bool {
 	a.DoubtedAt, b.DoubtedAt = time.Time{}, time.Time{}
 	a.ConfirmFails, b.ConfirmFails = 0, 0
 	a.DeliveryQueued, b.DeliveryQueued = false, false
+	a.QueueAlerted, b.QueueAlerted = false, false
 	return sameRelayValue(a, b)
 }
 
@@ -1588,7 +1594,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			delete(b.msgBackoff, id)
 			waiting = false
 		}
-		i, wait := b.pickLocked(id, leads[id], now)
+		i, wait := b.pickLocked(id, leads[id], now, cfg.UrgentRelay)
 		if i < 0 {
 			held[id] = wait
 			continue
@@ -2612,11 +2618,13 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 
 func (s *Service) toolConversationSend(ctx context.Context, self string, args json.RawMessage) (string, error) {
 	var a struct {
-		ID     string `json:"id"`
-		Text   string `json:"text"`
-		Quote  string `json:"quote"`
-		Wake   *bool  `json:"wake"`
-		WakeBy string `json:"wake_by"`
+		ID        string `json:"id"`
+		Text      string `json:"text"`
+		Quote     string `json:"quote"`
+		Wake      *bool  `json:"wake"`
+		WakeBy    string `json:"wake_by"`
+		Priority  string `json:"priority"`
+		Interrupt bool   `json:"interrupt"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("invalid conversation_send arguments: %w", err)
@@ -2627,6 +2635,11 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	mode, wakeAt, err := keptwatch.ValidateWakeArgs(a.Wake, a.WakeBy, a.Quote, time.Now(), s.location(ctx))
 	if err != nil {
 		return "", err
+	}
+	if normP, err := relaypriority.Parse(a.Priority); err != nil {
+		return "", err
+	} else if mode != keptwatch.WakeImmediate && (normP != "" || a.Interrupt) {
+		return "", errors.New("priority and interrupt require waking the receiver: send without wake: false")
 	}
 	c, err := s.accessibleConversation(ctx, self, a.ID)
 	if err != nil {
@@ -2679,11 +2692,21 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 		s.publish(ctx)
 		return keptwatch.KeptDeadlineAnswer(conversationName(c, s.settings(ctx).Main), n, wakeAt, s.location(ctx), now), nil
 	}
+	quote, err := s.resolveQuote(ctx, self, a.Quote) // before relayAllowed: a refused quote uses up no rate
+	if err != nil {
+		return "", err
+	}
+	cfg := s.settings(ctx)
+	route := s.relayRouteFor(ctx, self)
+	normPriority, effectiveUrgent, effectiveInterject, err := relaypriority.ValidateRelay(a.Priority, a.Interrupt, quote != nil, route.fromMain, cfg.UrgentRelay)
+	if err != nil {
+		return "", err
+	}
 	fanoutChecked, fanoutAccepted := false, false
 	var fanoutPrev time.Time
 	var fanoutHadPrev bool
 	fanoutAt := time.Now()
-	if strings.TrimSpace(a.Quote) == "" {
+	if quote == nil && !effectiveUrgent {
 		admitted, prev, hadPrev := s.admitFanout(ctx, self, c.SessionID, fanoutAt)
 		if !admitted {
 			n, ok := s.keepRelayLater(c.SessionID, relayMsg{From: self, FromTitle: from, Tool: "conversation_send", Text: a.Text, At: fanoutAt.UTC(), DeferredWake: true})
@@ -2693,7 +2716,7 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 			due := s.scheduleDeferredWake(ctx, self, c.SessionID, c.MachineID, time.Time{}, fanoutAt)
 			s.spawnReported(self, c.SessionID)
 			s.publish(ctx)
-			return keptwatch.KeptAnswer(conversationName(c, s.settings(ctx).Main), n, due.Sub(fanoutAt)), nil
+			return keptwatch.KeptAnswer(conversationName(c, cfg.Main), n, due.Sub(fanoutAt)), nil
 		}
 		fanoutChecked, fanoutPrev, fanoutHadPrev = true, prev, hadPrev
 		defer func() {
@@ -2702,11 +2725,6 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 			}
 		}()
 	}
-	quote, err := s.resolveQuote(ctx, self, a.Quote) // before relayAllowed: a refused quote uses up no rate
-	if err != nil {
-		return "", err
-	}
-	route := s.relayRouteFor(ctx, self)
 	route.queue = true
 	now := time.Now()
 	if quote != nil && quote.MessageID != "" && now.Sub(quote.At) <= relayHopMemory {
@@ -2718,13 +2736,16 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	}
 	hop, answer := adm.hop, adm.answer
 	msg := relayMsg{From: self, FromTitle: from, Tool: "conversation_send", Text: a.Text, Hop: hop, Answer: answer, At: time.Now().UTC(), Quote: quote}
+	if effectiveUrgent {
+		msg.Priority = normPriority
+	}
 	if !adm.due.IsZero() {
 		msg.Due = adm.due.UTC()
 	}
 	if quote != nil {
 		s.keepQuote(ctx, self, *quote) // before it goes in: the receiver may hand out work in the turn it starts
 	}
-	name := conversationName(c, s.settings(ctx).Main)
+	name := conversationName(c, cfg.Main)
 	var forget, release func()
 	msg.Handover, forget = s.handoverFor(ctx, self, c.SessionID, name, quote)
 	defer forget()
@@ -2746,7 +2767,23 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 		return fmt.Sprintf("Queued for %q: %d %s in the last %d minutes already (at most %d). It goes in at about %s (in %d min), once, after what waits before it (%d waiting); no need to send it again.%s",
 			name, adm.count, adm.what, int(relayWindow.Minutes()), adm.limit, at.Format("15:04"), int(math.Ceil(time.Until(msg.Due).Minutes())), n, back), nil
 	}
-	if running := c.Status == proto.StatusWorking || c.Starting; running || s.relayWaits(c.SessionID, msg) || s.directionClearInProgress(ctx, c.MachineID, c.SessionID) {
+	if effectiveInterject && c.Status == proto.StatusWorking && !c.Starting &&
+		!s.relayReplacing(c.SessionID) && !s.relayHasUnresolvedSupervision(c.SessionID) &&
+		!s.directionClearInProgress(ctx, c.MachineID, c.SessionID) &&
+		(!s.a2aOwnerTurnActive(c.SessionID, time.Now()) || relaypriority.CanPreemptOwnerTurn(quote != nil)) {
+		msg.Interject = true
+		err := s.tryDirectRelay(ctx, c.MachineID, c.SessionID, &msg)
+		msg.Interject = false // never persisted in the relay queue
+		if err == nil {
+			fanoutAccepted = true
+			s.spawnReported(self, c.SessionID)
+			return fmt.Sprintf("Sent urgently to %q (%s) by interjecting into its running turn.%s", name, c.SessionID, back), nil
+		}
+		if f := relayFailureOf(err); f != relayFailedInDoubt && f != relayFailedNotNow && f != relayFailedBusy {
+			return "", err
+		}
+	}
+	if running := c.Status == proto.StatusWorking || c.Starting; running || s.relayWaitsWith(c.SessionID, msg, cfg.UrgentRelay) || s.directionClearInProgress(ctx, c.MachineID, c.SessionID) {
 		n := s.queueRelay(c.SessionID, msg)
 		if n > 0 {
 			fanoutAccepted = true

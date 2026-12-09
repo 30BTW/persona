@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -29,11 +30,12 @@ type a2aPart struct {
 }
 
 type a2aMessage struct {
-	ID        string    `json:"messageId"`
-	ContextID string    `json:"contextId,omitempty"`
-	TaskID    string    `json:"taskId,omitempty"`
-	Role      string    `json:"role"`
-	Parts     []a2aPart `json:"parts"`
+	ID        string       `json:"messageId"`
+	ContextID string       `json:"contextId,omitempty"`
+	TaskID    string       `json:"taskId,omitempty"`
+	Role      string       `json:"role"`
+	Parts     []a2aPart    `json:"parts"`
+	Metadata  *a2aSendMeta `json:"metadata,omitempty"`
 }
 
 type a2aStatus struct {
@@ -57,17 +59,24 @@ type a2aWireTask struct {
 	Metadata  map[string]any `json:"metadata,omitempty"`
 }
 
-func a2aWireState(state string) string {
-	if state == a2aQueued {
-		state = a2aSubmitted
-	}
-	return "TASK_STATE_" + strings.ToUpper(state)
-}
+func a2aWireState(state string) string { return relaypriority.A2AWireState(state) }
 
 func (t *a2aTask) wire(history *int, artifacts bool) a2aWireTask {
 	meta := map[string]any{"personaRevision": t.Revision, "personaTargetDisconnected": t.Disconnected}
 	if t.State == a2aQueued {
 		meta["personaQueued"] = true
+	}
+	if t.Priority != "" {
+		meta["personaPriority"] = t.Priority
+	}
+	if t.OwnerAuthorized {
+		meta["personaOwnerAuthorized"] = true
+	}
+	if t.Interrupt {
+		meta["personaInterrupt"] = true
+	}
+	if t.QueueAlerted {
+		meta["personaQueueAlerted"] = true
 	}
 	if view := t.view(); !view.WaitingSince.IsZero() {
 		meta["personaWaitingSince"] = view.WaitingSince
@@ -98,13 +107,7 @@ func (t *a2aTask) wire(history *int, artifacts bool) a2aWireTask {
 	return out
 }
 
-func a2aBase(cfg assistantwire.A2AConfig) *url.URL {
-	u, err := url.Parse(cfg.PublicURL)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" && u.Scheme != "http" {
-		return nil
-	}
-	return u
-}
+func a2aBase(cfg assistantwire.A2AConfig) *url.URL { return relaypriority.A2ABaseURL(cfg.PublicURL) }
 
 func a2aHTTPAllowed(r *http.Request) bool {
 	role := r.Header.Get(extwire.HeaderRole)
@@ -286,7 +289,7 @@ func (s *Service) a2aRPC(w http.ResponseWriter, r *http.Request) {
 		case req.Method == "CancelTask":
 			t, err = s.a2aMutate(ctx, st, cfg, c, t.ID, a2aCancel)
 		case req.Method == "SubscribeToTask":
-			if a2aTerminal(t.State) {
+			if relaypriority.A2ATerminal(t.State) {
 				err = errA2AUnsupported
 				break
 			}
@@ -315,7 +318,7 @@ func (s *Service) a2aRPC(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) a2aHTTPTask(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, c a2aCaller, to a2aRef, id string) (*a2aTask, error) {
-	if !a2aValidID(id) {
+	if !relaypriority.ValidA2AID(id) {
 		return nil, errA2AInvalid
 	}
 	t, err := s.a2aGet(ctx, st, cfg, c, id)
@@ -333,7 +336,7 @@ func (s *Service) a2aSendRPC(ctx context.Context, st a2aStore, cfg assistantwire
 		return nil, errA2AContent
 	}
 	m := p.Message
-	if m.Role != "ROLE_USER" || !a2aValidID(m.ID) || len(m.Parts) == 0 || len(m.Parts) > 32 {
+	if m.Role != "ROLE_USER" || !relaypriority.ValidA2AID(m.ID) || len(m.Parts) == 0 || len(m.Parts) > 32 {
 		return nil, errA2AInvalid
 	}
 	var parts []string
@@ -345,7 +348,11 @@ func (s *Service) a2aSendRPC(ctx context.Context, st a2aStore, cfg assistantwire
 	}
 	text := strings.Join(parts, "\n\n")
 	if m.TaskID == "" {
-		return s.a2aStart(ctx, st, cfg, c, to, m.ID, m.ContextID, text, false, nil)
+		var opts a2aSendOpts
+		if m.Metadata != nil {
+			opts = a2aSendOpts{Priority: m.Metadata.Priority, OwnerAuthorized: m.Metadata.OwnerAuthorized, Interrupt: m.Metadata.Interrupt}
+		}
+		return s.a2aStart(ctx, st, cfg, c, to, m.ID, m.ContextID, text, false, nil, opts)
 	}
 	t, err := s.a2aHTTPTask(ctx, st, cfg, c, to, m.TaskID)
 	if err != nil {
@@ -358,18 +365,9 @@ func (s *Service) a2aSendRPC(ctx context.Context, st a2aStore, cfg assistantwire
 }
 
 func (s *Service) a2aListRPC(ctx context.Context, st a2aStore, c a2aCaller, to a2aRef, p a2aRPCParams) (any, error) {
-	limit := p.PageSize
-	if limit == 0 {
-		limit = 50
-	}
-	if limit < 1 || limit > 100 || p.PageToken != "" && !a2aValidID(p.PageToken) {
-		return nil, errA2AInvalid
-	}
-	state := strings.ToLower(strings.TrimPrefix(p.Status, "TASK_STATE_"))
-	switch state {
-	case "", a2aComplete, a2aFailed, a2aCanceled, a2aAuth, a2aInput, a2aWorking, a2aSubmitted, "rejected":
-	default:
-		return nil, errA2AInvalid
+	limit, state, err := relaypriority.ParseA2AListParams(p.PageSize, p.PageToken, p.Status, errA2AInvalid)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := st.A2AList(ctx, c.Owner, to.Machine, to.Session, p.ContextID, state, p.PageToken, false, p.StatusAfter, limit+1)
 	if err != nil {
@@ -394,7 +392,7 @@ func (s *Service) a2aListRPC(ctx context.Context, st a2aStore, c a2aCaller, to a
 }
 
 func a2aSettled(state string) bool {
-	return a2aTerminal(state) || state == a2aInput || state == a2aAuth
+	return relaypriority.A2ATerminal(state) || state == a2aInput || state == a2aAuth
 }
 
 func (s *Service) a2aWait(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, c a2aCaller, t *a2aTask) (*a2aTask, error) {
@@ -437,7 +435,7 @@ func (s *Service) a2aStream(w http.ResponseWriter, r *http.Request, st a2aStore,
 	}
 	seq := len(t.Events)
 	heartbeat := time.Now()
-	for !a2aTerminal(t.State) {
+	for !relaypriority.A2ATerminal(t.State) {
 		select {
 		case <-ctx.Done():
 			return

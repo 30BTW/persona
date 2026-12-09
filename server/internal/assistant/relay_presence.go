@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -40,6 +41,8 @@ var (
 const (
 	relayRankAnswer   = supervisequeue.RankAnswer
 	relayRankDecision = supervisequeue.RankDecision
+	relayRankUrgentP0 = supervisequeue.RankUrgentP0
+	relayRankUrgent   = supervisequeue.RankUrgent
 	relayRankReport   = supervisequeue.RankReport
 	relayRankHandover = supervisequeue.RankHandover
 	relayRankOther    = supervisequeue.RankOther
@@ -49,10 +52,10 @@ func (msg relayMsg) decisionWaiting() bool {
 	return supervisequeue.DecisionWaiting(msg.Tool, msg.State, askAnswerTool, superviseTool, noticeTool, msg.Urgent, msg.standalonePermission())
 }
 
-func (msg relayMsg) rank() int { return msg.rankIn(false) }
-
-func (msg relayMsg) rankIn(lead bool) int {
-	return supervisequeue.RelayRankIn(msg.Tool, askAnswerTool, noticeTool, msg.Handover, msg.decisionWaiting(), lead)
+func (msg relayMsg) rank() int            { return msg.rankIn(false) }
+func (msg relayMsg) rankIn(lead bool) int { return msg.rankInWith(lead, false) }
+func (msg relayMsg) rankInWith(lead, urgentRelay bool) int {
+	return supervisequeue.RelayRankInWith(msg.Tool, askAnswerTool, noticeTool, msg.Handover, msg.decisionWaiting(), lead, msg.Priority, urgentRelay)
 }
 
 // waitsOnDecision: somebody waits on what the conversation decides about the signal, so a present owner holds the
@@ -120,15 +123,17 @@ func (msg relayMsg) queuedSince() time.Time {
 	return supervisequeue.QueuedSince(msg.QueuedAt, msg.At)
 }
 
-func (b *relayBook) holdLocked(to string, msg relayMsg, now time.Time) time.Duration {
+func (b *relayBook) holdLocked(to string, msg relayMsg, now time.Time, urgentRelay bool) time.Duration {
 	turn, turnActive := b.ownerTurns[to]
 	spoke, hasSpoke := b.st.Spoke[to]
-	wait, expired := supervisequeue.RelayHold(
+	wait, expired := supervisequeue.RelayHoldWith(
 		msg.Due, now, msg.Owner, turnActive, turn.working, turn.agyStatusUnknown,
 		msg.failedStartWake(), msg.Tool == extensionEventTool, hasSpoke,
 		turn.at, spoke, ownerTurnStartWait, ownerTurnMax, ownerPresentFor,
 		msg.decisionWaiting(), msg.decisionSince(), relayDecisionMax,
 		msg.Tool == superviseTool, msg.queuedSince(), relaySupervisionMax,
+		msg.Tool == "conversation_send" && relaypriority.RelaySkipsPresence(urgentRelay, msg.Priority),
+		msg.Quote != nil,
 	)
 	if expired {
 		delete(b.ownerTurns, to)
@@ -176,30 +181,12 @@ func (b *relayBook) clearRetryLocked(id string) {
 }
 
 func (b *relayBook) msgBackoffLocked(to string, msg relayMsg, now time.Time) time.Duration {
-	if relayRetryGap <= 0 {
-		return 0
-	}
-	if setupWait := b.setup.Remaining(to, now); setupWait > 0 {
-		return setupWait
-	}
-	want := relayRetryGap
-	if d := b.msgBackoff[to][relayMsgID(to, msg)]; d > want {
-		want = d
-	}
-	if last, stuck := b.stuck[to]; stuck && msg == last {
-		if at, ok := b.failedAt[to]; ok && !at.IsZero() {
-			if gap := want - now.Sub(at); gap > 0 {
-				return gap
-			}
-			return 0
-		}
-	}
-	if at, ok := b.msgFailedAt[to][relayMsgID(to, msg)]; ok && !at.IsZero() {
-		if gap := want - now.Sub(at); gap > 0 {
-			return gap
-		}
-	}
-	return 0
+	last, stuck := b.stuck[to]
+	msgID := relayMsgID(to, msg)
+	return supervisequeue.MsgBackoff(
+		b.setup.Remaining(to, now), relayRetryGap, b.msgBackoff[to][msgID],
+		stuck && msg == last, b.failedAt[to], b.msgFailedAt[to][msgID], now,
+	)
 }
 
 // pickLocked is the index of the message of conversation to's queue that goes in next: the best rank among those not
@@ -210,54 +197,23 @@ func (b *relayBook) msgBackoffLocked(to string, msg relayMsg, now time.Time) tim
 // None may go (-1): wait is how long until the first may.
 // Eligible messages waiting relayRankMaxWait go oldest first, including a previously stuck message whose backoff
 // expired; new higher-ranked input cannot starve them. b.mu is held.
-func (b *relayBook) pickLocked(to string, lead bool, now time.Time) (i int, wait time.Duration) {
-	i = -1
-	stuck := -1
+func (b *relayBook) pickLocked(to string, lead bool, now time.Time, urgentRelay bool) (i int, wait time.Duration) {
 	q := b.st.Queue[to]
+	last, hasStuck := b.stuck[to]
+	items := make([]supervisequeue.RelayCandidate, len(q))
 	for j, m := range q {
 		lookAfter, backoff := m.LookAfter.Sub(now), b.msgBackoffLocked(to, m, now)
 		if m.Withdrawn {
-			// No retry is sent: only check whether the original in-flight text landed. Neither its retry time nor its
-			// failure backoff holds it.
 			lookAfter, backoff = 0, 0
 		}
-		if h := max(b.holdLocked(to, m, now), lookAfter, backoff); h > 0 {
-			if wait == 0 || h < wait {
-				wait = h
-			}
-			continue
-		}
-		if last, ok := b.stuck[to]; ok && stuck < 0 && m == last &&
-			(m.queuedSince().IsZero() || now.Sub(m.queuedSince()) < relayRankMaxWait) {
-			stuck = j
-			continue
-		}
-		if i < 0 {
-			i = j
-			continue
-		}
-		// An answer submitted by the owner is owner input, not automatic traffic to age ahead of it.
-		if m.Owner != q[i].Owner {
-			if m.Owner {
-				i = j
-			}
-			continue
-		}
-		since, pickedSince := m.queuedSince(), q[i].queuedSince()
-		aged := !since.IsZero() && now.Sub(since) >= relayRankMaxWait
-		pickedAged := !pickedSince.IsZero() && now.Sub(pickedSince) >= relayRankMaxWait
-		if aged && (!pickedAged || since.Before(pickedSince)) ||
-			!aged && !pickedAged && m.rankIn(lead) < q[i].rankIn(lead) {
-			i = j
-		}
+		items[j] = supervisequeue.NewRelayCandidate(
+			max(b.holdLocked(to, m, now, urgentRelay), lookAfter, backoff),
+			hasStuck && m == last, m.Owner,
+			urgentRelay && m.Tool == "conversation_send" && relaypriority.IsUrgent(m.Priority, false),
+			m.rankInWith(lead, urgentRelay), m.queuedSince(),
+		)
 	}
-	if i < 0 {
-		i = stuck // nothing else may go: it is tried again
-	}
-	if i >= 0 {
-		wait = 0
-	}
-	return i, wait
+	return supervisequeue.PickRelayIndex(items, now, relayRankMaxWait, urgentRelay)
 }
 
 // frontLocked moves message i of conversation to's queue to its head, where the message going in is (what replaces
@@ -375,13 +331,17 @@ func runHold(present map[string]time.Time, t schedule.Task, due, now time.Time) 
 // already, the owner is talking in it, or it is a background supervisor being replaced (replacing). The caller queues
 // it and drains (drainRelays), which delivers what may go and comes back when the hold ends.
 func (s *Service) relayWaits(to string, msg relayMsg) bool {
+	return s.relayWaitsWith(to, msg, false)
+}
+
+func (s *Service) relayWaitsWith(to string, msg relayMsg, urgentRelay bool) bool {
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !s.relayLocked(context.Background()) {
 		return false
 	}
-	return b.replacing[to] || len(b.st.Queue[to]) > 0 || b.holdLocked(to, msg, time.Now()) > 0
+	return b.replacing[to] || len(b.st.Queue[to]) > 0 || b.holdLocked(to, msg, time.Now(), urgentRelay) > 0
 }
 
 // unresolvedSupervision reports whether msg is a supervision relay whose transcript outcome is not yet reconciled:
@@ -475,6 +435,7 @@ func (s *Service) drainConversations(machine string, ids []string) bool {
 func (s *Service) drainHeldRelays(ctx context.Context, now time.Time) {
 	s.escalateStaleSupervisorRelays(ctx, now)
 	s.recheckSetupBlockedSupervision(ctx)
+	here := s.settings(ctx)
 	leads := s.queueLeads(ctx)
 	b := &s.relays
 	b.mu.Lock()
@@ -509,7 +470,7 @@ func (s *Service) drainHeldRelays(ctx context.Context, now time.Time) {
 		// A live timer may still reflect a working owner's safety deadline after its turn ended and the
 		// completion event was missed. Refresh the session list even with a timer; drainRelays rechecks
 		// owner presence, not-before times, reconciliation and failure backoff before sending.
-		if i, _ := b.pickLocked(id, leads[id], now); i >= 0 || b.ownerTurns[id].working {
+		if i, _ := b.pickLocked(id, leads[id], now, here.UrgentRelay); i >= 0 || b.ownerTurns[id].working {
 			due = append(due, id)
 		}
 	}
@@ -525,38 +486,112 @@ func (s *Service) drainHeldRelays(ctx context.Context, now time.Time) {
 	if pruned {
 		s.publish(ctx)
 	}
-	if len(due) == 0 {
+	if len(due) > 0 {
+		byMachine := map[string][]string{}
+		for _, id := range due {
+			machine := s.conversationMachine(ctx, id, "")
+			if machine == "" {
+				machine = here.MachineID
+			}
+			if machine == "" {
+				continue
+			}
+			byMachine[machine] = append(byMachine[machine], id)
+		}
+		var drained []string
+		for machine, ids := range byMachine {
+			if s.drainConversations(machine, ids) {
+				drained = append(drained, ids...)
+			}
+		}
+		if len(drained) > 0 {
+			b.mu.Lock()
+			for _, id := range drained {
+				if _, turning := b.ownerTurns[id]; turning {
+					continue
+				}
+				if spoke, ok := b.st.Spoke[id]; ok && now.Sub(spoke) >= ownerPresentFor {
+					delete(b.st.Spoke, id) // handed on: a delivery that fails waits for the list to change, as ever
+				}
+			}
+			b.mu.Unlock()
+		}
+	}
+	s.sweepRelayQueueAlerts(ctx, now)
+}
+
+func (s *Service) sweepRelayQueueAlerts(ctx context.Context, now time.Time) {
+	here := s.settings(ctx)
+	mins := relayQueueAlertMinutesOf(here)
+	if mins <= 0 {
 		return
 	}
-	here := s.settings(ctx)
-	byMachine := map[string][]string{}
-	for _, id := range due {
-		machine := s.conversationMachine(ctx, id, "")
+	threshold := time.Duration(mins) * time.Minute
+	type alertItem struct {
+		to, from, excerpt               string
+		idx, pos, total                 int
+		queuedAt                        time.Time
+		waited                          time.Duration
+		ownerTurn, ownerPres, rateLimit bool
+	}
+	b := &s.relays
+	b.mu.Lock()
+	if !s.relayLocked(ctx) || len(b.st.Queue) == 0 {
+		b.mu.Unlock()
+		return
+	}
+	var alerts []alertItem
+	for to, q := range b.st.Queue {
+		_, ownerTurn := b.ownerTurns[to]
+		spoke, hasSpoke := b.st.Spoke[to]
+		ownerPres := hasSpoke && now.Sub(spoke) < ownerPresentFor
+		for j := range q {
+			if j == 0 && b.draining[to] {
+				continue
+			}
+			m := &q[j]
+			if !relaypriority.RelayAlertDue(m.Tool, m.From, to, m.NoWake, m.Withdrawn, m.QueueAlerted, m.queuedSince(), now, threshold) {
+				continue
+			}
+			m.QueueAlerted = true
+			alerts = append(alerts, alertItem{
+				to: to, from: m.From, excerpt: clip(oneLine(m.Text), 120),
+				idx: j, pos: j + 1, total: len(q), queuedAt: m.queuedSince(), waited: now.Sub(m.queuedSince()),
+				ownerTurn: ownerTurn, ownerPres: ownerPres, rateLimit: m.Due.After(now),
+			})
+		}
+	}
+	if len(alerts) == 0 {
+		b.mu.Unlock()
+		return
+	}
+	if err := s.saveRelayLocked(); err != nil {
+		for _, a := range alerts {
+			if q := b.st.Queue[a.to]; a.idx < len(q) {
+				q[a.idx].QueueAlerted = false
+			}
+		}
+		b.mu.Unlock()
+		return
+	}
+	b.mu.Unlock()
+	lang, loc, promptLang := s.lang(ctx), s.location(ctx), answerLanguage(s.hello(ctx).Locale)
+	for _, a := range alerts {
+		machine := s.conversationMachine(ctx, a.to, "")
 		if machine == "" {
 			machine = here.MachineID
 		}
-		if machine == "" {
-			continue
+		name, running, starting, offline := short(a.to), false, false, false
+		if c, ok := s.session(ctx, machine, a.to); ok {
+			name = conversationName(c, here.Main)
+			running, starting, offline = c.Status == proto.StatusWorking, c.Starting, c.Status == proto.StatusOffline
+		} else if machine != "" && s.a2aTargetMachineOffline(ctx, a2aRef{Machine: machine, Session: a.to}) {
+			offline = true
 		}
-		byMachine[machine] = append(byMachine[machine], id)
+		text := supervisequeue.RenderRelayQueueTimeout(
+			lang, promptLang, loc, a.to, name, a.excerpt, a.queuedAt, a.waited,
+			running, starting, a.ownerTurn, a.ownerPres, a.rateLimit, offline, a.pos, a.total,
+		)
+		s.relayOrQueue(ctx, a.from, relayMsg{From: a.to, FromTitle: name, Tool: relaypriority.RelayAlertTool, Text: text, At: now.UTC()})
 	}
-	var drained []string
-	for machine, ids := range byMachine {
-		if s.drainConversations(machine, ids) {
-			drained = append(drained, ids...)
-		}
-	}
-	if len(drained) == 0 {
-		return
-	}
-	b.mu.Lock()
-	for _, id := range drained {
-		if _, turning := b.ownerTurns[id]; turning {
-			continue
-		}
-		if spoke, ok := b.st.Spoke[id]; ok && now.Sub(spoke) >= ownerPresentFor {
-			delete(b.st.Spoke, id) // handed on: a delivery that fails waits for the list to change, as ever
-		}
-	}
-	b.mu.Unlock()
 }

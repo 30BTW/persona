@@ -13,8 +13,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -31,10 +33,12 @@ const (
 	FailureRefused
 )
 
-// Relay queue ranks returned by RelayRankIn (lower goes first).
+// Relay queue ranks returned by RelayRankIn / RelayRankInWith (lower goes first).
 const (
 	RankAnswer = iota
 	RankDecision
+	RankUrgentP0 // opt-in urgent p0 conversation_send (when Settings.UrgentRelay is enabled)
+	RankUrgent   // opt-in urgent conversation_send (when Settings.UrgentRelay is enabled)
 	RankReport
 	RankHandover
 	RankOther
@@ -203,11 +207,21 @@ func DecisionWaiting(tool, state, askAnswerTool, superviseTool, noticeTool strin
 
 // RelayRankIn computes the queue rank of a relay message for a lead or non-lead conversation.
 func RelayRankIn(tool, askAnswerTool, noticeTool, handover string, decisionWaiting, lead bool) int {
+	return RelayRankInWith(tool, askAnswerTool, noticeTool, handover, decisionWaiting, lead, "", false)
+}
+
+// RelayRankInWith computes the queue rank of a relay message, placing opt-in urgent/p0
+// conversation_send messages ahead of ordinary reports and normal conversation traffic when urgentRelay is on.
+func RelayRankInWith(tool, askAnswerTool, noticeTool, handover string, decisionWaiting, lead bool, priority string, urgentRelay bool) int {
 	switch {
 	case tool == askAnswerTool:
 		return RankAnswer
 	case decisionWaiting:
 		return RankDecision
+	case urgentRelay && tool == "conversation_send" && priority == relaypriority.P0:
+		return RankUrgentP0
+	case urgentRelay && tool == "conversation_send" && priority == relaypriority.Urgent:
+		return RankUrgent
 	case tool == noticeTool:
 		return RankReport
 	case lead && handover != "":
@@ -261,6 +275,29 @@ func RelayHold(
 	queuedSince time.Time,
 	supervisionMax time.Duration,
 ) (wait time.Duration, expiredTurn bool) {
+	return RelayHoldWith(
+		due, now, owner, turnActive, turnWorking, agyUnknown, failedStartWake, isExtEvent, hasSpoke,
+		turnAt, spoke, turnStartWait, turnMax, presentFor,
+		decisionWaiting, decisionSince, decisionMax,
+		isSupervise, queuedSince, supervisionMax, false, false,
+	)
+}
+
+// RelayHoldWith computes the owner-presence / turn-gate / rate hold duration for a queued relay,
+// honoring opt-in urgent quiet-window bypass and owner-turn protection from relaypriority.
+func RelayHoldWith(
+	due, now time.Time,
+	owner, turnActive, turnWorking, agyUnknown, failedStartWake, isExtEvent, hasSpoke bool,
+	turnAt, spoke time.Time,
+	turnStartWait, turnMax, presentFor time.Duration,
+	decisionWaiting bool,
+	decisionSince time.Time,
+	decisionMax time.Duration,
+	isSupervise bool,
+	queuedSince time.Time,
+	supervisionMax time.Duration,
+	urgentSkips, hasOwnerQuote bool,
+) (wait time.Duration, expiredTurn bool) {
 	if w := due.Sub(now); !due.IsZero() && w > 0 {
 		return w, false
 	}
@@ -276,11 +313,14 @@ func RelayHold(
 			if agyUnknown && failedStartWake {
 				return 0, false
 			}
+			if urgentSkips && relaypriority.CanPreemptOwnerTurn(hasOwnerQuote) {
+				return 0, false
+			}
 			return w, false
 		}
 		return 0, true
 	}
-	if isExtEvent || !hasSpoke || failedStartWake {
+	if isExtEvent || urgentSkips || !hasSpoke || failedStartWake {
 		return 0, false
 	}
 	until := spoke.Add(presentFor)
@@ -294,6 +334,112 @@ func RelayHold(
 		}
 	}
 	return max(until.Sub(now), 0), false
+}
+
+// RelayCandidate summarizes one queued message for priority/fairness selection in PickRelayIndex.
+type RelayCandidate struct {
+	hold        time.Duration
+	stuck       bool
+	owner       bool
+	urgentConv  bool
+	rank        int
+	queuedSince time.Time
+}
+
+// NewRelayCandidate constructs a RelayCandidate for PickRelayIndex.
+func NewRelayCandidate(hold time.Duration, stuck, owner, urgentConv bool, rank int, queuedSince time.Time) RelayCandidate {
+	return RelayCandidate{
+		hold: hold, stuck: stuck, owner: owner, urgentConv: urgentConv, rank: rank, queuedSince: queuedSince,
+	}
+}
+
+// PickRelayIndex chooses the next eligible queued message index (-1 when all are held) and
+// the shortest wait duration until a held message becomes eligible.
+func PickRelayIndex(items []RelayCandidate, now time.Time, maxWait time.Duration, urgentRelay bool) (idx int, wait time.Duration) {
+	idx = -1
+	stuck := -1
+	for j, m := range items {
+		if m.hold > 0 {
+			if wait == 0 || m.hold < wait {
+				wait = m.hold
+			}
+			continue
+		}
+		if m.stuck && stuck < 0 && (m.queuedSince.IsZero() || now.Sub(m.queuedSince) < maxWait) {
+			stuck = j
+			continue
+		}
+		if idx < 0 {
+			idx = j
+			continue
+		}
+		picked := items[idx]
+		if m.owner != picked.owner {
+			if m.owner {
+				idx = j
+			}
+			continue
+		}
+		if urgentRelay {
+			if m.urgentConv != picked.urgentConv {
+				if m.urgentConv {
+					idx = j
+				}
+				continue
+			}
+			if m.urgentConv && m.rank != picked.rank {
+				if m.rank < picked.rank {
+					idx = j
+				}
+				continue
+			}
+		}
+		aged := !m.queuedSince.IsZero() && now.Sub(m.queuedSince) >= maxWait
+		pickedAged := !picked.queuedSince.IsZero() && now.Sub(picked.queuedSince) >= maxWait
+		if aged && (!pickedAged || m.queuedSince.Before(picked.queuedSince)) ||
+			!aged && !pickedAged && m.rank < picked.rank {
+			idx = j
+		}
+	}
+	if idx < 0 {
+		idx = stuck
+	}
+	if idx >= 0 {
+		wait = 0
+	}
+	return idx, wait
+}
+
+// RenderRelayQueueTimeout renders the one-shot localized queue-wait timeout reminder for a queued conversation_send.
+func RenderRelayQueueTimeout(
+	lang i18n.Lang, promptLang string, loc *time.Location,
+	to, name, excerpt string, queuedAt time.Time, waited time.Duration,
+	running, starting, ownerTurn, ownerPres, rateLimit, offline bool, pos, total int,
+) string {
+	reason := relaypriority.DescribeRelayWait(lang, running, starting, ownerTurn, ownerPres, rateLimit, offline, pos, total)
+	return prompts.RenderRelayQueueTimeout(prompts.RelayQueueTimeout{
+		Language: promptLang, To: to, ToTitle: name,
+		At: queuedAt.In(loc).Format("15:04"), Waited: relaypriority.FormatWait(waited, lang),
+		Reason: reason, Excerpt: excerpt,
+	})
+}
+
+// MsgBackoff returns how long a queued relay still waits under setup backoff or per-message retry backoff.
+func MsgBackoff(setupWait, retryGap, perMsgBackoff time.Duration, isStuck bool, stuckFailedAt, msgFailedAt, now time.Time) time.Duration {
+	if retryGap <= 0 {
+		return 0
+	}
+	if setupWait > 0 {
+		return setupWait
+	}
+	want := max(retryGap, perMsgBackoff)
+	if isStuck && !stuckFailedAt.IsZero() {
+		return max(want-now.Sub(stuckFailedAt), 0)
+	}
+	if !msgFailedAt.IsZero() {
+		return max(want-now.Sub(msgFailedAt), 0)
+	}
+	return 0
 }
 
 // CountRelayTurns counts direction reversals between forward and backward sends after since, including a new forward send at now.

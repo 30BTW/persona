@@ -39,6 +39,8 @@ type assistantInput struct {
 	// supervision: the message came from the manager as a supervision message (its structured message source, not its
 	// words), so the manager can take it back while it has not started (assistantCancelSupervision).
 	supervision bool
+	// urgent: inserted through the opt-in urgent A2A channel so subsequent normal inputs stay behind it.
+	urgent bool
 }
 
 // assistantInputKeep is how long a message whose lifecycle never comes (a Claude Code without command_lifecycle,
@@ -343,4 +345,63 @@ func (n *Node) assistantSendNow(ctx context.Context, id string) error {
 		return refusal("nothing_queued", "nothing is queued for the conversation any more", nil)
 	}
 	return nil
+}
+
+// writeUrgentInput writes an urgent message ahead of any normal queued inputs on a busy headless
+// Claude process while preserving all cancelled normal inputs in their original order behind it.
+// Caller must already hold n.typing.lock(id).
+func (n *Node) writeUrgentInput(ctx context.Context, p *assistantProc, in assistantInput) error {
+	in.urgent = true
+	p.mu.Lock()
+	queue := p.queuedLocked()
+	p.mu.Unlock()
+	firstNormal := -1
+	for i, w := range queue {
+		if !w.urgent {
+			firstNormal = i
+			break
+		}
+	}
+	if firstNormal < 0 {
+		return p.writeInput(in)
+	}
+	var displaced []assistantInput
+	for i := firstNormal; i < len(queue); i++ {
+		ok, err := p.cancelQueued(ctx, queue[i].id)
+		if err != nil {
+			// Best-effort restore any already cancelled inputs before reporting the error.
+			for _, w := range displaced {
+				_ = n.writeQueuedAgain(p, w)
+			}
+			return err
+		}
+		if ok {
+			displaced = append(displaced, queue[i])
+		}
+	}
+	if err := p.writeInput(in); err != nil {
+		for _, w := range displaced {
+			_ = n.writeQueuedAgain(p, w)
+		}
+		return err
+	}
+	for _, w := range displaced {
+		if err := n.writeQueuedAgain(p, w); err != nil {
+			n.logf("assistant %s: re-queue displaced normal input: %v", short(p.id), err)
+		}
+	}
+	n.notifySessions()
+	return nil
+}
+
+// interruptSendNowBestEffort asks Claude Code's control channel to deliver waiting urgent input
+// immediately without marking StopUser; errors are logged because the input is already written.
+func (n *Node) interruptSendNowBestEffort(p *assistantProc) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := p.controlAnswer(ctx, map[string]any{"subtype": "interrupt", "send_now": true}); err != nil {
+			n.logf("assistant %s: urgent send_now interrupt: %v", short(p.id), err)
+		}
+	}()
 }

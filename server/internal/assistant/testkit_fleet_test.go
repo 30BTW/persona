@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/chatsearch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
@@ -1104,7 +1105,7 @@ func (m *memA2AStore) A2ACreate(_ context.Context, r db.A2ARow) (*db.A2ARow, err
 	}
 	if r.State == a2aSubmitted {
 		for _, old := range m.rows {
-			if old.TargetMachine == r.TargetMachine && old.TargetSession == r.TargetSession && !a2aTerminal(old.State) {
+			if old.TargetMachine == r.TargetMachine && old.TargetSession == r.TargetSession && !relaypriority.A2ATerminal(old.State) {
 				r.State = a2aQueued
 				break
 			}
@@ -1185,7 +1186,7 @@ func (m *memA2AStore) A2AClaim(_ context.Context, limit int) ([]db.A2ARow, error
 	defer m.mu.Unlock()
 	var out []db.A2ARow
 	for _, r := range m.rows {
-		if !a2aTerminal(r.State) && r.State != a2aQueued {
+		if !relaypriority.A2ATerminal(r.State) && r.State != a2aQueued {
 			out = append(out, r)
 			if limit > 0 && len(out) >= limit {
 				break
@@ -1210,7 +1211,7 @@ func (m *memA2AStore) A2ADispatches(_ context.Context, owner, machine, session s
 		if r.Owner != owner && !isTarget {
 			continue
 		}
-		if isTarget || !r.Created.Before(since) || !a2aTerminal(r.State) {
+		if isTarget || !r.Created.Before(since) || !relaypriority.A2ATerminal(r.State) {
 			out = append(out, r)
 		}
 	}

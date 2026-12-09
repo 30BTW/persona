@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -55,55 +56,64 @@ func (s *Service) a2aTool(ctx context.Context, ref a2aRef, name string, args jso
 
 type a2aToolArgs struct {
 	a2aRef
-	Task           string `json:"task_id"`
-	ID             string `json:"message_id"`
-	Context        string `json:"context_id"`
-	Text           string `json:"text"`
-	State          string `json:"state"`
-	Wake           *bool  `json:"wake"`
-	Before         string `json:"before"`
-	CWD            string `json:"cwd"`
-	Launcher       string `json:"launcher"`
-	Runtime        string `json:"runtime"`
-	Channel        string `json:"channel"`
-	Model          string `json:"model"`
-	Effort         string `json:"effort"`
-	Speed          string `json:"speed"`
-	Capability     string `json:"capability"`
-	Tier           string `json:"tier"`
-	PermissionMode string `json:"permission_mode"`
-	Presets        bool   `json:"presets"`
-	Scope          string `json:"scope"`
-	SessionLimit   int    `json:"session_limit"`
-	CatalogOnly    bool   `json:"catalog_only"`
-	Turns          int    `json:"turns"`
+	Task            string `json:"task_id"`
+	ID              string `json:"message_id"`
+	Context         string `json:"context_id"`
+	Text            string `json:"text"`
+	State           string `json:"state"`
+	Wake            *bool  `json:"wake"`
+	Before          string `json:"before"`
+	CWD             string `json:"cwd"`
+	Launcher        string `json:"launcher"`
+	Runtime         string `json:"runtime"`
+	Channel         string `json:"channel"`
+	Model           string `json:"model"`
+	Effort          string `json:"effort"`
+	Speed           string `json:"speed"`
+	Capability      string `json:"capability"`
+	Tier            string `json:"tier"`
+	PermissionMode  string `json:"permission_mode"`
+	Priority        string `json:"priority"`
+	OwnerAuthorized bool   `json:"owner_authorized"`
+	Interrupt       bool   `json:"interrupt"`
+	Presets         bool   `json:"presets"`
+	Scope           string `json:"scope"`
+	SessionLimit    int    `json:"session_limit"`
+	CatalogOnly     bool   `json:"catalog_only"`
+	Turns           int    `json:"turns"`
 	transcriptReadOptions
 }
 
 type a2aTaskView struct {
-	ID             string                           `json:"task_id"`
-	Context        string                           `json:"context_id"`
-	Source         a2aRef                           `json:"source"`
-	Target         a2aRef                           `json:"target"`
-	State          string                           `json:"state"`
-	Queued         bool                             `json:"queued,omitempty"`
-	Events         []a2aEvent                       `json:"events"`
-	Disconnected   bool                             `json:"target_disconnected,omitempty"`
-	WaitingSince   time.Time                        `json:"waiting_since,omitzero"`
-	WaitingSeconds int64                            `json:"waiting_seconds,omitempty"`
-	WaitingReason  string                           `json:"waiting_reason,omitempty"`
-	Notices        []assistantwire.LaunchNoticeWire `json:"notices,omitempty"`
-	LaunchNote     string                           `json:"launch_note,omitempty"`
-	Capability     string                           `json:"capability,omitempty"`
-	PermissionMode string                           `json:"permission_mode,omitempty"`
+	ID              string                           `json:"task_id"`
+	Context         string                           `json:"context_id"`
+	Source          a2aRef                           `json:"source"`
+	Target          a2aRef                           `json:"target"`
+	State           string                           `json:"state"`
+	Queued          bool                             `json:"queued,omitempty"`
+	Priority        string                           `json:"priority,omitempty"`
+	OwnerAuthorized bool                             `json:"owner_authorized,omitempty"`
+	Interrupt       bool                             `json:"interrupt,omitempty"`
+	QueueAlerted    bool                             `json:"queue_alerted,omitempty"`
+	Events          []a2aEvent                       `json:"events"`
+	Disconnected    bool                             `json:"target_disconnected,omitempty"`
+	WaitingSince    time.Time                        `json:"waiting_since,omitzero"`
+	WaitingSeconds  int64                            `json:"waiting_seconds,omitempty"`
+	WaitingReason   string                           `json:"waiting_reason,omitempty"`
+	Notices         []assistantwire.LaunchNoticeWire `json:"notices,omitempty"`
+	LaunchNote      string                           `json:"launch_note,omitempty"`
+	Capability      string                           `json:"capability,omitempty"`
+	PermissionMode  string                           `json:"permission_mode,omitempty"`
 }
 
 func (t *a2aTask) view() a2aTaskView {
-	out := a2aTaskView{ID: t.ID, Context: t.Context, Source: t.source(), Target: t.target(), State: t.State, Queued: t.State == a2aQueued, Events: t.Events, Disconnected: t.Disconnected}
+	out := a2aTaskView{ID: t.ID, Context: t.Context, Source: t.source(), Target: t.target(), State: t.State, Queued: t.State == a2aQueued,
+		Priority: t.Priority, OwnerAuthorized: t.OwnerAuthorized, Interrupt: t.Interrupt, QueueAlerted: t.QueueAlerted,
+		Events: t.Events, Disconnected: t.Disconnected}
 	if r := t.Launch; r != nil && r.Resolved != nil {
 		out.Capability, out.PermissionMode, out.Notices = r.Resolved.Capability, r.Resolved.LegacyMode, r.Resolved.Notices
 	}
-	if !a2aTerminal(t.State) {
+	if !relaypriority.A2ATerminal(t.State) {
 		for i := len(t.Events) - 1; i >= 0; i-- {
 			e := t.Events[i]
 			if e.Kind != "message" {
@@ -183,7 +193,11 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 				launch.Speed = strings.TrimSpace(a.Speed)
 				launch.Capability = strings.TrimSpace(a.Capability)
 			}
-			if old, err := decodeA2A(st.A2ARequest(ctx, c.Owner, a.ID)); err == nil && old == nil && a2aValidID(a.ID) && a2aValidText(a.Text) &&
+			var opts a2aSendOpts
+			if opts, err = s.a2aValidateSendOpts(ctx, c, a2aSendOpts{Priority: a.Priority, OwnerAuthorized: a.OwnerAuthorized, Interrupt: a.Interrupt}); err != nil {
+				return nil, err
+			}
+			if old, err := decodeA2A(st.A2ARequest(ctx, c.Owner, a.ID)); err == nil && old == nil && relaypriority.ValidA2AID(a.ID) && relaypriority.ValidA2AText(a.Text) &&
 				a.a2aRef != c.Ref && (launch != nil || !s.a2aTargetHiddenByPrivacy(ctx, c.Ref, a.a2aRef) && s.a2aAllowed(ctx, cfg, a.a2aRef)) {
 				// A new hand-off, not a retry of one already made (a2aStart answers those). Resolve ONCE via
 				// DraftFromA2ASend -> launch.Resolve before confirmation and persistence so a2aLaunch reuses it.
@@ -198,14 +212,14 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 					return nil, err
 				}
 			}
-			t, err = s.a2aStart(ctx, st, cfg, c, a.a2aRef, a.ID, a.Context, a.Text, a.Wake == nil || *a.Wake, launch)
+			t, err = s.a2aStart(ctx, st, cfg, c, a.a2aRef, a.ID, a.Context, a.Text, a.Wake == nil || *a.Wake, launch, opts)
 			break
 		}
 		if v, card, err := s.answerChainCardOnA2A(ctx, st, cfg, c, a.Task, a.ID, a.Text); card {
 			return v, err // its answer to a card of the agent it started (card_route.go)
 		}
 		if t, err := s.a2aGet(ctx, st, cfg, c, a.Task); err == nil && t.Owner == c.Owner && t.State == a2aInput &&
-			a2aValidID(a.ID) && a2aValidText(a.Text) && !slices.ContainsFunc(t.Events, func(e a2aEvent) bool { return e.ID == a.ID }) {
+			relaypriority.ValidA2AID(a.ID) && relaypriority.ValidA2AText(a.Text) && !slices.ContainsFunc(t.Events, func(e a2aEvent) bool { return e.ID == a.ID }) {
 			// An answer that would be sent, not a retry of one already sent (a2aContinue).
 			if err := s.a2aCanSendMessage(ctx, c.Ref, t.target(), a.Text); err != nil {
 				return nil, err
@@ -233,7 +247,7 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 		return nil, errA2AInvalid
 	}
 	if err != nil {
-		if name == "a2a_send" && t != nil && t.Launch != nil && t.Owner == c.Owner && a2aTerminal(t.State) {
+		if name == "a2a_send" && t != nil && t.Launch != nil && t.Owner == c.Owner && relaypriority.A2ATerminal(t.State) {
 			to := t.target()
 			return nil, errors.New(a2acontinuation.Terminal(t.State, to.Machine, to.Session))
 		}
@@ -285,7 +299,7 @@ func (s *Service) a2aCancelTool(ctx context.Context, st a2aStore, cfg assistantw
 	if existing.State == a2aCanceled {
 		return existing, nil
 	}
-	if a2aTerminal(existing.State) {
+	if relaypriority.A2ATerminal(existing.State) {
 		return nil, errA2ACancel
 	}
 	target := existing.target()
@@ -385,7 +399,7 @@ func a2aReport(t *a2aTask, sender a2aRef, id, state, text string) (bool, error) 
 	if sender != t.target() {
 		return false, errA2ANotFound
 	}
-	if !a2aValidID(id) || !a2aValidText(text) {
+	if !relaypriority.ValidA2AID(id) || !relaypriority.ValidA2AText(text) {
 		return false, errA2AInvalid
 	}
 	kind := "status"
@@ -406,8 +420,9 @@ func a2aReport(t *a2aTask, sender a2aRef, id, state, text string) (bool, error) 
 			// A report from the verified recipient can arrive ahead of the send's acknowledgment.
 			if e.Delivery == a2aSending || e.Delivery == a2aUncertain {
 				e.Delivery = a2aDelivered
+				t.discardStaleQueueAlert()
 			}
-			if e.Delivery == a2aQueued && a2aTerminal(state) {
+			if e.Delivery == a2aQueued && relaypriority.A2ATerminal(state) {
 				// A verified recipient may clear undelivered work. Do not
 				// fabricate a receipt or leave its input eligible for delivery.
 				e.Delivery = a2aDiscarded
@@ -463,7 +478,7 @@ func (s *Service) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, 
 		}
 		for _, sess := range s.a2aSessionsOn(ctx, mid) {
 			ref := a2aRef{mid, sess.SessionID}
-			if ref != self && a2aSendable(sess) && !s.a2aTargetHiddenByPrivacy(ctx, self, ref) && s.a2aAllowed(ctx, cfg, ref) {
+			if ref != self && relaypriority.A2ASendable(sess) && !s.a2aTargetHiddenByPrivacy(ctx, self, ref) && s.a2aAllowed(ctx, cfg, ref) {
 				out = append(out, assistantwire.A2ASessionPeer{
 					MachineID: ref.Machine, SessionID: ref.Session, Title: sess.Title, Agent: sess.Agent,
 					Status: assistantwire.A2ASessionStatus(sess.Status), Assistant: sess.Assistant, Space: runSpace(sess),

@@ -13,6 +13,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/settingcard"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -418,6 +419,14 @@ func (s *Service) allOwnSettings() []ownSetting {
 				return fmt.Sprint(s.settings(ctx).MainHandoffSkipsBackground), nil
 			},
 			set: s.setMainHandoffSkipsBackground},
+		{Setting: settings.ManagerEntry("assistant.urgent_relay", getSet),
+			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.settings(ctx).UrgentRelay), nil },
+			set: s.setUrgentRelay},
+		{Setting: settings.ManagerEntry("assistant.relay_queue_alert_minutes", getSet),
+			get: func(ctx context.Context) (string, error) {
+				return fmt.Sprint(relayQueueAlertMinutesOf(s.settings(ctx))), nil
+			},
+			set: s.setRelayQueueAlertMinutes},
 		{Setting: settings.ManagerEntry("assistant.chat_reply_relay", getSet),
 			get: func(ctx context.Context) (string, error) {
 				return fmt.Sprint(chatReplyRelayOn(s.settings(ctx))), nil
@@ -1730,6 +1739,25 @@ func (s *Service) setMainHandoffSkipsBackground(ctx context.Context, v json.RawM
 			return i18n.T(l, "assistant-settings_tool.change_main_handoff_skips_background", i18n.Args{"before": before, "after": after})
 		}, func(v *Settings, on bool) { v.MainHandoffSkipsBackground = on },
 		"assistant.main_handoff_skips_background is %v from the next new main conversation (the current one is unchanged).")
+}
+
+func (s *Service) setUrgentRelay(ctx context.Context, v json.RawMessage) (*ownChange, error) {
+	return s.setBoolSettingWith(ctx, v, func(ctx context.Context) bool { return s.settings(ctx).UrgentRelay },
+		"assistant.urgent_relay is unchanged", func(l i18n.Lang, before, after string) string {
+			return i18n.T(l, "assistant-settings_tool.change_urgent_relay", i18n.Args{"before": before, "after": after})
+		}, func(v *Settings, on bool) { v.UrgentRelay = on },
+		"assistant.urgent_relay is %v from the next conversation_send on.")
+}
+
+func (s *Service) setRelayQueueAlertMinutes(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+	var input *int
+	if err := json.Unmarshal(raw, &input); err != nil || input == nil || *input < 0 || *input > relaypriority.MaxQueueAlertMinutes {
+		return nil, i18n.Err("assistant-settings_tool.bad_relay_queue_alert_minutes")
+	}
+	return s.setIntSetting(ctx, raw, func(v int) bool { return v >= 0 && v <= relaypriority.MaxQueueAlertMinutes },
+		"assistant-settings_tool.bad_relay_queue_alert_minutes", relayQueueAlertMinutesOf(s.settings(ctx)), true,
+		"assistant-settings_tool.relay_queue_alert_minutes_unchanged", "assistant-settings_tool.change_relay_queue_alert_minutes", false,
+		func(v *Settings) **int { return &v.RelayQueueAlertMinutes }, "assistant-settings_tool.relay_queue_alert_minutes_saved")
 }
 
 func (s *Service) setChatReplyRelay(ctx context.Context, v json.RawMessage) (*ownChange, error) {

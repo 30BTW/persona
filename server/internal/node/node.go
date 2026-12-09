@@ -1236,6 +1236,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		ResumeSessionID         string                         `json:"resume_session_id"`
 		ResumeAutomatic         bool                           `json:"resume_automatic"`
 		A2AWakeOnSend           bool                           `json:"a2a_wake_on_send"`
+		A2APriority             string                         `json:"a2a_priority"`
+		A2AInterrupt            bool                           `json:"a2a_interrupt"`
 		ResumeOutsideHealth     bool                           `json:"resume_outside_health"` // session.start: an extension's resume the hub does not list (resumeOutsideHealth)
 		Host                    string                         `json:"host"`                  // session.start: the enabled host to open in ("" the default host, #2576)
 		TaskID                  string                         `json:"task_id"`
@@ -1387,10 +1389,15 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		// This path is called by the manager's delivery queue. The separate
 		// method prevents older nodes from ignoring the idle-only guard.
 		id := n.resolveSessionAlias("session.send", p.SessionID)
-		if err := n.a2aSessionReady(ctx, id, p.A2AWakeOnSend, true); err != nil {
+		a2aOpt := a2aPriorityOpts{Priority: p.A2APriority, Interrupt: p.A2AInterrupt}
+		if err := n.a2aSessionReadyFor(ctx, id, p.A2AWakeOnSend, true, a2aOpt); err != nil {
 			return nil, err
 		}
-		return n.handleMethod(context.WithValue(ctx, a2aIdleKey{}, p.A2AWakeOnSend), "session.send", params)
+		sctx := context.WithValue(ctx, a2aIdleKey{}, p.A2AWakeOnSend)
+		if a2aOpt.urgent() || a2aOpt.Interrupt {
+			sctx = withA2APriority(sctx, a2aOpt)
+		}
+		return n.handleMethod(sctx, "session.send", params)
 	}
 	if method == "session.a2a.wake" {
 		id := n.resolveAlias(p.SessionID)
@@ -2960,7 +2967,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 					if !syntheticSegment {
 						msgCtx = withClientMsgID(msgCtx, opts.ClientMsgID)
 					}
-					_, err := n.assistantSend(withStoppedBackgroundTasks(withSkillOwner(msgCtx, p.SkillOwner), p.StoppedBackgroundTasks), p.SessionID, assistantCwd, p.Launcher, p.Text, p.Images, "", "", (modelExecution{Source: p.ModelSource, PlanThen: p.PlanThen, Model: p.Model, Effort: p.Effort, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, ProcFingerprint: p.ProcFingerprint, Runtime: n.externalRuntime(p.SessionID, p.Launcher, p.Runtime), External: p.External, IsMain: p.IsMain, MainCompactWindow: p.MainCompact, FollowsSetting: p.FollowsSetting, CacheKeepalive: p.CacheKeepalive, ConfigDir: p.ConfigDir, Origin: p.Origin, OriginKnown: p.OriginKnown, InboxPermissionMode: p.InboxPermissionMode, DefaultPermissionMode: p.DefaultPermissionMode, PermissionModeExplicit: p.PermissionModeExplicit, OriginDecisionRequired: true, Public: p.Public, Interject: p.Interject, Interactive: p.Interactive}).withExec(p.Exec).withSupervision(p.SupervisionInstructions).withSupervisionRole(p.SupervisionRole))
+					_, err := n.assistantSend(withStoppedBackgroundTasks(withSkillOwner(msgCtx, p.SkillOwner), p.StoppedBackgroundTasks), p.SessionID, assistantCwd, p.Launcher, p.Text, p.Images, "", "", (modelExecution{Source: p.ModelSource, PlanThen: p.PlanThen, Model: p.Model, Effort: p.Effort, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, ProcFingerprint: p.ProcFingerprint, Runtime: n.externalRuntime(p.SessionID, p.Launcher, p.Runtime), External: p.External, IsMain: p.IsMain, MainCompactWindow: p.MainCompact, FollowsSetting: p.FollowsSetting, CacheKeepalive: p.CacheKeepalive, ConfigDir: p.ConfigDir, Origin: p.Origin, OriginKnown: p.OriginKnown, InboxPermissionMode: p.InboxPermissionMode, DefaultPermissionMode: p.DefaultPermissionMode, PermissionModeExplicit: p.PermissionModeExplicit, OriginDecisionRequired: true, Public: p.Public, Interject: p.Interject || a2aPriorityFrom(ctx).Interrupt, Interactive: p.Interactive}).withExec(p.Exec).withSupervision(p.SupervisionInstructions).withSupervisionRole(p.SupervisionRole))
 					return err
 				}
 				if isGuest, isRoom, _, _, _ := n.guestSessionInfo(p.SessionID, ""); isGuest {

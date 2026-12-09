@@ -47,14 +47,34 @@ type AgentsConfig struct {
 // list narrows that scope. PublicURL enables the authenticated HTTP interface.
 // Launch defaults to enabled (nil or true) within the allowed machine scope;
 // set Launch to false to keep A2A messaging while disabling new session launches.
+// PriorityQueue, UrgentInterrupt, and QueueAlertMinutes are opt-in and default
+// off/0 so existing FIFO delivery and silent waiting stay unchanged.
 type A2AConfig struct {
-	Machines  []string `json:"machines,omitzero"`
-	PublicURL string   `json:"public_url,omitempty"`
-	Launch    *bool    `json:"launch,omitempty"`
+	Machines          []string `json:"machines,omitzero"`
+	PublicURL         string   `json:"public_url,omitempty"`
+	Launch            *bool    `json:"launch,omitempty"`
+	PriorityQueue     bool     `json:"priority_queue,omitempty"`
+	UrgentInterrupt   bool     `json:"urgent_interrupt,omitempty"`
+	QueueAlertMinutes int      `json:"queue_alert_minutes,omitempty"`
 }
 
 // LaunchAllowed reports whether A2A may start new subagent sessions in scope (default true).
 func (c A2AConfig) LaunchAllowed() bool { return c.Launch == nil || *c.Launch }
+
+// PriorityQueueEnabled reports whether urgent A2A requests may jump ahead of normal queued tasks.
+func (c A2AConfig) PriorityQueueEnabled() bool { return c.PriorityQueue }
+
+// UrgentInterruptEnabled reports whether authorized urgent A2A requests with interrupt: true
+// may preempt busy non-owner turns.
+func (c A2AConfig) UrgentInterruptEnabled() bool { return c.UrgentInterrupt }
+
+// QueueAlertAfter returns the wait threshold before reminding a queued A2A sender (0 disables alerts).
+func (c A2AConfig) QueueAlertAfter() time.Duration {
+	if c.QueueAlertMinutes <= 0 {
+		return 0
+	}
+	return time.Duration(c.QueueAlertMinutes) * time.Minute
+}
 
 const ScopeA2A = "agents.a2a"
 

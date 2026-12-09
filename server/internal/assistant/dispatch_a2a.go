@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -103,7 +104,7 @@ func (s *Service) checkDispatchCapacity(ctx context.Context, from a2aRef, now ti
 		if task.FromMachine != from.Machine || task.FromSession != from.Session {
 			continue
 		}
-		if task.a2a != nil && !a2aTerminal(task.a2a.State) || task.a2a == nil && s.dispatchWorking(ctx, task, now) {
+		if task.a2a != nil && !relaypriority.A2ATerminal(task.a2a.State) || task.a2a == nil && s.dispatchWorking(ctx, task, now) {
 			active++
 		}
 	}
@@ -132,7 +133,7 @@ func (s *Service) prepareDispatchA2A(ctx context.Context, from a2aRef, target, r
 	if requestID == "" {
 		requestID = randomHex(16)
 	}
-	if !a2aValidID(requestID) {
+	if !relaypriority.ValidA2AID(requestID) {
 		return nil, false, errA2AInvalid
 	}
 	launch.Dispatch, launch.Pending, launch.Subagent = true, true, true
@@ -142,7 +143,7 @@ func (s *Service) prepareDispatchA2A(ctx context.Context, from a2aRef, target, r
 			TargetMachine: to.Machine, TargetSession: to.Session, SourceMachine: from.Machine, SourceSession: from.Session},
 		a2aBody: a2aBody{Wake: true, Launch: &launch},
 	}
-	task.append(a2aEvent{ID: requestID, Kind: "message", Text: a2aCleanText(prompt), State: a2aSubmitted, Delivery: a2aSending, Attempted: now})
+	task.append(a2aEvent{ID: requestID, Kind: "message", Text: relaypriority.CleanText(prompt), State: a2aSubmitted, Delivery: a2aSending, Attempted: now})
 	task.Body, err = json.Marshal(task.a2aBody)
 	if err != nil {
 		return nil, false, err
@@ -189,7 +190,7 @@ func (s *Service) finishDispatchA2A(ctx context.Context, start *dispatchA2AStart
 }
 
 func dispatchA2AStatus(t *a2aTask) string {
-	if t.Disconnected && !a2aTerminal(t.State) {
+	if t.Disconnected && !relaypriority.A2ATerminal(t.State) {
 		return "computer offline"
 	}
 	switch t.State {

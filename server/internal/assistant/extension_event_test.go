@@ -868,34 +868,34 @@ func TestExtensionEventHoldLockedWaitsForOwnerTurnNotPresenceWindow(t *testing.T
 	supMsg := relayMsg{Tool: superviseTool, At: now}
 
 	// While ownerTurns is armed (before working is seen), extension events wait for the turn gate.
-	if got, want := b.holdLocked("conv1", extMsg, now), ownerTurnStartWait-30*time.Second; got != want {
+	if got, want := b.holdLocked("conv1", extMsg, now, false), ownerTurnStartWait-30*time.Second; got != want {
 		t.Fatalf("armed ownerTurns: holdLocked=%s, want %s", got, want)
 	}
 	// Once the owner turn is seen working, extension events wait for the round to finish.
 	b.ownerRoundsSeenLocked([]proto.Session{{SessionID: "conv1", Status: proto.StatusWorking}}, now)
-	if got, want := b.holdLocked("conv1", extMsg, now), ownerTurnMax-30*time.Second; got != want {
+	if got, want := b.holdLocked("conv1", extMsg, now, false), ownerTurnMax-30*time.Second; got != want {
 		t.Fatalf("working ownerTurns: holdLocked=%s, want %s", got, want)
 	}
 	// When the round ends, ownerPresentFor still holds ordinary and supervision relays, but not extension events.
 	b.ownerRoundsSeenLocked([]proto.Session{{SessionID: "conv1", Status: proto.StatusDone}}, now)
-	if got := b.holdLocked("conv1", extMsg, now); got != 0 {
+	if got := b.holdLocked("conv1", extMsg, now, false); got != 0 {
 		t.Fatalf("post-turn extension event held %s, want 0", got)
 	}
-	if got, want := b.holdLocked("conv1", ordMsg, now), 90*time.Second; got != want {
+	if got, want := b.holdLocked("conv1", ordMsg, now, false), 90*time.Second; got != want {
 		t.Fatalf("post-turn ordinary relay held %s, want %s", got, want)
 	}
-	if got, want := b.holdLocked("conv1", supMsg, now), 90*time.Second; got != want {
+	if got, want := b.holdLocked("conv1", supMsg, now, false), 90*time.Second; got != want {
 		t.Fatalf("post-turn supervision relay held %s, want %s", got, want)
 	}
 	// Rate-limit Due still applies to extension events.
 	dueMsg := extMsg
 	dueMsg.Due = now.Add(20 * time.Second)
-	if got, want := b.holdLocked("conv1", dueMsg, now), 20*time.Second; got != want {
+	if got, want := b.holdLocked("conv1", dueMsg, now, false), 20*time.Second; got != want {
 		t.Fatalf("rate-limited extension event held %s, want %s", got, want)
 	}
 	// pickLocked skips ordinary relays held by ownerPresentFor and picks the queued extension event immediately.
 	b.st.Queue["conv1"] = []relayMsg{ordMsg, extMsg}
-	if i, wait := b.pickLocked("conv1", false, now); i != 1 || wait != 0 {
+	if i, wait := b.pickLocked("conv1", false, now, false); i != 1 || wait != 0 {
 		t.Fatalf("pickLocked=%d wait=%s, want index 1 wait 0", i, wait)
 	}
 }

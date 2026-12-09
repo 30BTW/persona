@@ -1,4 +1,4 @@
-Message another conversation; queues behind a running turn or 2m quiet. Hops few per user message (main uncapped; wake resets; first reply none). Ack/FYI only: wake false. Policy refusal: no retry. Owner-verbatim words to main: start with them. Forward a user request: quote (free once). Name to-dos/tasks by title, not id.{{template "shared/mcp_language" .}}
+Message another chat (queues behind active turn/2m quiet unless urgent). Hops capped (main uncapped; wake resets; 1st reply free). Ack/FYI: wake false. Policy refusal: no retry. Quote user words via quote (free once; start main verbatim). Name to-dos/tasks by title.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -14,15 +14,22 @@ Message another conversation; queues behind a running turn or 2m quiet. Hops few
     },
     "quote": {
       "type": "string",
-      "description": "\"latest\" (this turn), a message id or the user's exact words"
+      "description": "\"latest\", id, or exact user words"
     },
     "wake": {
       "type": "boolean",
-      "description": "false: read with the next turn"
+      "description": "false: next turn"
     },
     "wake_by": {
       "type": "string",
-      "description": "30m/4h/1d or RFC3339 (1m-6d); wake once if unread"
+      "description": "30m/4h/1d or RFC3339 (1m-6d)"
+    },
+    "priority": {
+      "type": "string",
+      "enum": ["normal", "urgent", "p0"]
+    },
+    "interrupt": {
+      "type": "boolean"
     }
   }
 }

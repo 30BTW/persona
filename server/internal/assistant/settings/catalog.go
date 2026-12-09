@@ -623,6 +623,21 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"summary is carried over either way, and nothing is deleted. Applies from the next new main conversation",
 			Value: "true or false",
 		},
+		"assistant.urgent_relay": {
+			Title: "Urgent inter-conversation messages",
+			About: "off (the default): conversation_send messages keep standard FIFO queueing and the 2-minute post-user quiet wait. " +
+				"on: urgent and p0 conversation_send messages jump ahead of normal queued relays and skip the 2-minute quiet window; " +
+				"authorized interrupt: true requests (from main or carrying verified owner words) reuse native Interject preemption on " +
+				"busy non-owner turns while keeping active owner turns protected. Applies from the next send",
+			Value: "true or false",
+		},
+		"assistant.relay_queue_alert_minutes": {
+			Title: "Queue-wait timeout reminder for conversation messages",
+			About: "0 (the default): queued wake-intended conversation_send messages wait silently until delivered. " +
+				"A number of minutes (1-1440): sends a single observable reminder back to the sender once a queued message waits " +
+				"at least that long without delivery, naming the target conversation's current wait reason and elapsed wait",
+			Value: "a whole number from 0 to 1440 minutes",
+		},
 		"assistant.chat_reply_relay": {
 			Title: "Tell chats where it wrote as me about new replies",
 			About: "off (the default): nothing is passed on. on: after a conversation wrote into a Lark chat as the user, other " +
@@ -910,6 +925,8 @@ var CardTitleKeys = map[string]string{
 	"assistant.stale_todo_owner_after_minutes":      "title_stale_todo_owner_after_minutes",
 	"assistant.question_timeout_minutes":            "title_question_timeout_minutes",
 	ParkWatchAutoApproveKey:                         "title_park_watch_auto_approve",
+	"assistant.urgent_relay":                        "title_urgent_relay",
+	"assistant.relay_queue_alert_minutes":           "title_relay_queue_alert_minutes",
 	"model_profiles.bindings":                       "title_model_bindings",
 	"model_profiles.tiers":                          "title_model_tiers",
 	DiscoveredOptInKey:                              "title_execution_discovered_opt_in",
