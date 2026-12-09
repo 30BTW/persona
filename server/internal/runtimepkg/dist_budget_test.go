@@ -430,7 +430,11 @@ func TestDistBudget(t *testing.T) {
 	// Preserving persisted explicit session models across companion restarts on Antigravity fork
 	// and clearing them on rejected-model fallback (`integrations/antigravity/lib/runtime.js`,
 	// #27631) adds 76 B packed (495,410 B -> 495,486 B at f35961279e).
-	const budget = 495_486
+	// Subsequent runtime-sdk fixes on main (#27700, #27759) brought main to 496,545 B (+1,059 B
+	// at 896a445482); deferring local Antigravity rewind state teardown until RevertToCascadeStep
+	// succeeds (`integrations/antigravity/lib/runtime.js`, #27879) adds 8 B packed (496,545 B ->
+	// 496,553 B).
+	const budget = 496_553
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

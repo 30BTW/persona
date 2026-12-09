@@ -1281,3 +1281,44 @@ test('revalidating an unchanged cut preserves a trailing auto-refusal notice (#2
   assert.ok(after.items.some((item) => item.kind === 'notice'), 'unchanged cut revalidation must preserve trailing notice')
   assert.equal(after.history, before.history)
 })
+
+test('a failed RevertToCascadeStep preserves TURN_COMPLETION, client_msg_id, and unexported turn projection', async (t) => {
+  const { node, home, runtime, nativeFile, rewind } = await fixture(t, {
+    promptPlan: [{ reply: 'Third answer' }],
+    fail: true,
+  })
+  const items = () => node.peer.call('session.items', { session_id: SESSION })
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Third', client_msg_id: 'cm-third' })
+  await until('unexported turn settled', async () => runtime.idle() && texts(await items()).includes('Third answer'))
+
+  const snapshot = JSON.parse(readFileSync(nativeFile, 'utf8'))
+  snapshot.trajectory.steps.push(
+    { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { source: 'CORTEX_STEP_SOURCE_USER_EXPLICIT' }, userInput: { items: [{ text: 'Third' }] } },
+    { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { source: 'MODEL' }, plannerResponse: { response: 'Third answer' } },
+  )
+  writeFileSync(nativeFile, JSON.stringify(snapshot))
+
+  const completionFile = join(home, 'config/brain', RAW, '.persona-turn-completion')
+  const completionBefore = readFileSync(completionFile, 'utf8')
+  assert.ok(completionBefore.trim().length > 0, 'TURN_COMPLETION should be populated after settled turn')
+
+  const before = await items()
+  const thirdBefore = before.items.find((it) => it.role === 'user' && it.text === 'Third')
+  assert.equal(thirdBefore?.client_msg_id, 'cm-third')
+  assert.deepEqual(texts(before), [...records.map((r) => r.content), 'Third', 'Third answer'])
+
+  await assert.rejects(rewind({ prompt: 'Third', occurrence: 1, prompts_after: 0 }), /Native rewind refused/)
+
+  assert.equal(readFileSync(completionFile, 'utf8'), completionBefore, 'failed rewind must not wipe TURN_COMPLETION')
+  const after = await items()
+  assert.deepEqual(texts(after), [...records.map((r) => r.content), 'Third', 'Third answer'], 'failed rewind must not drop unexported turn')
+  const thirdAfter = after.items.find((it) => it.role === 'user' && it.text === 'Third')
+  assert.equal(thirdAfter?.client_msg_id, 'cm-third', 'failed rewind must not wipe sentMsgIds')
+  assert.equal(after.history, before.history, 'failed rewind must keep history unchanged')
+
+  writeFileSync(nativeFile, JSON.stringify({ ...snapshot, fail: false }))
+  const ok = await rewind({ prompt: 'Third', occurrence: 1, prompts_after: 0 })
+  assert.equal(ok.input_cleared, true)
+  assert.equal(readFileSync(completionFile, 'utf8').trim(), '', 'successful rewind clears TURN_COMPLETION')
+  assert.deepEqual(texts(await items()), records.map((r) => r.content))
+})
