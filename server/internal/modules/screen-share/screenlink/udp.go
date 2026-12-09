@@ -432,9 +432,13 @@ func (s *Session) udpMessage(t *transport, f *udpFlow, kind byte, b []byte) {
 		}
 		var resumed []byte
 		s.mu.Lock()
+		if t.dead || s.ended {
+			s.mu.Unlock()
+			return
+		}
 		for id, off := range want {
 			ch := s.chans[id]
-			if ch == nil || ch.finished || !ch.video() || t.dead {
+			if ch == nil || ch.finished || !ch.video() {
 				continue // RFB never rides UDP
 			}
 			if !s.movePhoneLocked(ch, t, off) {
