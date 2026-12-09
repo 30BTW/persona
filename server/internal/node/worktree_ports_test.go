@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -263,8 +264,38 @@ func TestWorktreeStatusReportsPorts(t *testing.T) {
 }
 
 // A start in a linked worktree opens its tab with the ports in the shell's environment (herdr's workspace.create env).
+// callerGit is the git on PATH when the test binary started, before any fixture narrowed PATH.
+var callerGit, callerGitErr = exec.LookPath("git")
+
+// keepCallerGit puts the caller's git (callerGit) first on PATH, alone in a folder of its own, for a test whose fixture
+// narrowed PATH to <fake bin>:/usr/bin:/bin (fakeClaudeHomeFiles): the git there can be older than the caller's, as
+// a system 2.20 beside a newer one in ~/.local/bin. It skips the test when that git is older than major.minor.
+func keepCallerGit(t *testing.T, major, minor int) {
+	t.Helper()
+	if callerGitErr != nil {
+		t.Skipf("no git on PATH: %v", callerGitErr)
+	}
+	out, err := exec.Command(callerGit, "--version").Output()
+	if err != nil {
+		t.Fatalf("%s --version: %v", callerGit, err)
+	}
+	var gotMajor, gotMinor int
+	if _, err := fmt.Sscanf(string(out), "git version %d.%d", &gotMajor, &gotMinor); err != nil {
+		t.Fatalf("%s --version said %q: %v", callerGit, out, err)
+	}
+	if gotMajor < major || gotMajor == major && gotMinor < minor {
+		t.Skipf("%s is git %d.%d; this test needs git %d.%d or newer", callerGit, gotMajor, gotMinor, major, minor)
+	}
+	dir := t.TempDir()
+	if err := os.Symlink(callerGit, filepath.Join(dir, filepath.Base(callerGit))); err != nil {
+		t.Skipf("cannot put %s on the test's PATH: %v", callerGit, err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 func TestStartTabInWorktreeCarriesPorts(t *testing.T) {
 	useSignedInClaudeProbe(t)
+	keepCallerGit(t, 2, 28) // `git init --initial-branch`
 	withPaneShell(t, "/bin/zsh")
 	n, f, home := herdrNode(t)
 	withStartWaits(n, 200*time.Millisecond, 200*time.Millisecond) // the fake shell never runs claude
