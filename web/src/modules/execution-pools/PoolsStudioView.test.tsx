@@ -25,7 +25,7 @@ const flush = async () => {
 
 beforeEach(async () => {
   await initI18n("en");
-  await addCatalogs(executionPoolsModule.locales);
+  await addCatalogs(executionPoolsModule.locales!);
   localStorage.clear();
   resetPoolSlotsForTest();
   host = document.createElement("div");
