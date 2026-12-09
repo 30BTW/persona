@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The phone's tab bar in the Tab Bar layout (#24480, `NavigationLayout.tabs`): the places flat along the foot, Assistant,
-/// Agents, Messages when it is on, then More, each its symbol only, the chosen one in the text color and the others in
-/// the quiet one, with no capsule and no box round the chosen one (docs/apple/ios.md "Tab Bar layout"). The chosen
+/// The phone's tab bar in the Tab Bar layout (#24480, `NavigationLayout.tabs`): the places along the foot, Assistant,
+/// Agents, Messages when it is on (or the pins), then More, each its symbol only in a fixed slot, the row centred and
+/// narrower than the screen, the chosen one in the text color on a button's capsule and the others in the quiet one
+/// (the owner, 2026-12-08, #26731; docs/apple/ios.md "Tab Bar layout"). The chosen
 /// Assistant shows the persona's face, as the iPhone Duo's tab bar does. Counts rest at the symbol's top trailing corner
 /// (`TabBarCount`): the Agents that need the user and Persona's own; More shows a dot while a page under it waits on the
 /// user (`ShellTabBar.moreWaits`).
@@ -54,10 +55,10 @@ struct ShellTabBar: View {
             }
             if items.contains(.more) { button(.more) }
         }
-        .padding(.horizontal, Theme.Space.l)
         // The bar's own height and no more: it is drawn on the shell, whose foot already stands clear of the home
         // indicator, so asking for that room again left the symbols a whole indicator's height too high (12-07).
         .frame(height: Theme.Shell.tabBarHeight)
+        // The row in its slots, centred: narrower than the screen (the owner, 2026-12-08, #26731).
         .frame(maxWidth: .infinity)
         .background(alignment: .top) {
             // The page fades in under the bar, so a row scrolled behind it never meets the symbols (it has no bar of
@@ -80,8 +81,7 @@ struct ShellTabBar: View {
         } label: {
             glyph(item, selected: selected)
                 .overlay(alignment: .topTrailing) { badge(item) }
-                .frame(maxWidth: .infinity, minHeight: Theme.Size.tapTarget)
-                .contentShape(.rect)
+                .modifier(TabBarSlot(selected: selected))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Self.title(item))
@@ -107,8 +107,7 @@ struct ShellTabBar: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: Theme.Size.tapTarget)
-                .contentShape(.rect)
+                .modifier(TabBarSlot(selected: selected))
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -179,5 +178,25 @@ struct ShellTabBar: View {
         case .messages: "messages"
         case .more: "more"
         }
+    }
+}
+
+/// A place's slot on the bar (#26731): a fixed width, the whole slot the tap target, and for the chosen place a
+/// button's capsule behind its symbol in the design system's selected fill (`Theme.Fill.pressed`, the system's
+/// secondary fill), which reads in both modes. The symbol itself stays in the text color, as before.
+private struct TabBarSlot: ViewModifier {
+    let selected: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: Theme.Shell.tabBarSlot, height: Theme.Size.tapTarget)
+            .background {
+                if selected {
+                    Capsule(style: .continuous)
+                        .fill(Theme.Fill.pressed)
+                        .frame(width: Theme.Shell.tabBarBackingWidth, height: Theme.Shell.tabBarBackingHeight)
+                }
+            }
+            .contentShape(.rect)
     }
 }

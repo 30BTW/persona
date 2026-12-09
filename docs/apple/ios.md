@@ -1143,9 +1143,13 @@ of the old Assistant | Agents switch; it replaced 2026-12-06's Agents first). Se
 with nothing picked it is what a phone gets (`NavigationLayout.effective`); regular width (the iPad, the open Duo) is
 Merged as before, and the folded Duo keeps the side rail it was given (#4231).
 
-- **The bar** (`ShellTabBar`, `apple/Persona/DesignSystem/ShellTabBar.swift`): symbols only, flat along the foot with
-  no capsule and no box around the chosen one (the owner, 2026-12-06: a box around it looked odd, and the places should simply lie
-  along the foot). The chosen place is in the text
+- **The bar** (`ShellTabBar`, `apple/Persona/DesignSystem/ShellTabBar.swift`): symbols only, each in a fixed slot
+  (`Theme.Shell.tabBarSlot`), the row **narrower than the screen and centred**, and the chosen place on **a button's
+  capsule** (`tabBarBackingWidth` × `tabBarBackingHeight` in `Theme.Fill.pressed`, the design system's selected fill,
+  which reads in both modes). This is the user's own decision of 2026-12-08 (#26731), from a reference picture of
+  another app's bar: a narrower bar, with a button-like backing behind the chosen item. It replaced the 2026-12-06 choice of symbols spread along the whole
+  foot with no box around the chosen one. Five slots (Assistant, Agents, two pins, More — the most the bar holds) are
+  320 pt, so a bar with pins looks the same, only longer. The chosen place's symbol is in the text
   color and the others in the quiet one; chosen Assistant shows the persona's face, as the Duo's bar does. A page's
   count rests at its symbol's corner (`TabBarCount`), and More carries a dot while something under it waits on the
   owner. It is a bar of fixed items (`DESIGN_SYSTEM.md` 6.2): the default text size at every size, each name shown
