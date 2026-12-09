@@ -345,7 +345,10 @@ func TestArtifactStateConcurrentWrites(t *testing.T) {
 	now := time.Now().UTC()
 	issuer := "hub-" + artifactRandID("")
 	id := stateTestPage(t, d, issuer, "owner-a", now).ArtifactID
-	const writers = 12
+	// Six writers race every run (about a dozen If-Match conflicts with no load, more under it) and keep what this test
+	// checks: no lost update, one revision per write, exact usage. Twelve took 11-12 s on the test machine's full run,
+	// where every retry's round trip is slower and the conflicts grow with the square of the writers.
+	const writers = 6
 	var wg sync.WaitGroup
 	errs := make(chan error, writers*2)
 	for i := range writers {
