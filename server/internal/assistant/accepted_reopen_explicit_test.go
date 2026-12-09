@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
@@ -27,10 +31,10 @@ import (
 // longAgent is the session id of the agent a plannedTask runs on: long enough for the agent tools to find it.
 const longAgent = "s100001"
 
-// plannedTask is newSupervisedServiceOn with its agent named longAgent (on box), st as its database (nil: none).
+// plannedTask is newSupervisedServiceOn (quietIn: in inBubble, on its hub) with its agent longAgent (on box), st its database.
 func plannedTask(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
 	t.Helper()
-	s, f := newQuietServiceOn(t, st)
+	s, f := quietIn(t, st)
 	f.mu.Lock()
 	f.judge = `{"verdict":"done","reason":"merged"}`
 	f.agents = 100000
@@ -49,6 +53,51 @@ func plannedTask(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
 		t.Fatalf("not a plan task of conv1 on %s: %+v %+v", longAgent, todo, todo.Supervision)
 	}
 	return s, f, todo
+}
+
+// bubbleHubs are inBubble's hubs, by the T of the bubble each is for (quietIn).
+var bubbleHubs sync.Map
+
+// inBubble runs fn in a synctest bubble (when may; else on the real clock), on a hub whose fake model (the done judge)
+// answers from outside it through a proxy that closes each connection once answered: an accept loop or a kept-alive
+// connection's reader is never durably blocked. Not for a turn judged after a reopen: on a still clock the two share an
+// instant, which autoDoneSkip reads as no turn since.
+func inBubble(may bool, fn func(t *testing.T)) func(t *testing.T) {
+	if !may {
+		return fn
+	}
+	return func(t *testing.T) {
+		f := newFakeHub()
+		f.sessions["box"], f.settings = nil, &Settings{Timezone: "Asia/Shanghai"}
+		f.fakeModel(t)
+		model, _ := url.Parse(f.hello.Models.AI.BaseURL)
+		proxy := httptest.NewServer(httputil.NewSingleHostReverseProxy(model))
+		proxy.Config.SetKeepAlivesEnabled(false)
+		t.Cleanup(proxy.Close)
+		f.hello.Models.AI.BaseURL = proxy.URL
+		synctest.Test(t, func(t *testing.T) { bubbleHubs.Store(t, f); defer bubbleHubs.Delete(t); fn(t) })
+	}
+}
+
+// quietIn is newQuietServiceOn, on inBubble's hub in its bubble. There its cleanup first lets a digest still confirming
+// its send finish, as supervisedBubble's does: the fixture's own waits on digestMu, and a mutex wait is never durable.
+func quietIn(t *testing.T, st Store) (*Service, *fakeHub) {
+	t.Helper()
+	f, ok := bubbleHubs.Load(t)
+	if !ok {
+		return newQuietServiceOn(t, st)
+	}
+	s := newQuietServiceOnHub(t, f.(*fakeHub), st, shortSuperviseTimings, Options{})
+	t.Cleanup(func() {
+		s.supervise.mu.Lock()
+		s.supervise.stopped = true
+		s.supervise.mu.Unlock()
+		for !s.supervise.digestMu.TryLock() {
+			time.Sleep(time.Millisecond) // sleep-ok: the digest finishes on the bubble's clock
+		}
+		s.supervise.digestMu.Unlock()
+	})
+	return s, f.(*fakeHub)
 }
 
 // longRow lists the agent longAgent on box with status and its last words text, as its node does.
@@ -151,14 +200,6 @@ func failSends(f *fakeHub, err error) {
 	f.failSend = err
 }
 
-// shortSends makes a live send wait at most wait, for this test.
-func shortSends(t *testing.T, wait time.Duration) {
-	t.Helper()
-	old := liveSendWait
-	liveSendWait = wait
-	t.Cleanup(func() { liveSendWait = old })
-}
-
 // ageSends makes the sends of more for accepted tasks that s keeps, in memory and in its database st (nil: none), by
 // older, as if they had been sent that much earlier: the agent reads the text that long after the send.
 func ageSends(t *testing.T, s *Service, st Store, by time.Duration) {
@@ -198,12 +239,6 @@ func keptSends(t *testing.T, st Store) []sendsOutRecord {
 	return list
 }
 
-// clockPast waits until the clock is past at.
-func clockPast(t *testing.T, at time.Time) {
-	t.Helper()
-	waitFor(t, "the clock to pass "+at.Format(time.RFC3339Nano), func() bool { return time.Now().After(at) })
-}
-
 // The node's errors for a send, as it words them (node/sendsafe.go, node/claudebg.go): a Claude's inbox read the text
 // but the session had not taken it in time (held for the person at the computer, say), and typing that failed part way,
 // both delivered unknown; a refusal with nothing typed, delivered none.
@@ -220,17 +255,7 @@ var (
 func unreadableWriteReceipt(string, json.RawMessage) (any, error) { return 42, nil }
 
 // sessionSends counts the session.send calls f got, answered or not.
-func sessionSends(f *fakeHub) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	n := 0
-	for _, c := range f.calls {
-		if c.Method == DeviceSessionSend {
-			n++
-		}
-	}
-	return n
-}
+func sessionSends(f *fakeHub) int { return countDeviceCalls(f, "", DeviceSessionSend) }
 
 // The legacy background supervisor accepts the main conversation's old plan-started task (its ledger keeps the main
 // conversation as the supervisor), then sends its agent more: the task opens again, and the work it asked for is
@@ -303,11 +328,8 @@ func TestMoreForAnAcceptedTaskSurvivesARestart(t *testing.T) {
 			if err := sendVia(t, s, c.via, "conv1", accepted.ID, "Please cover the landscape case too"); (c.err != nil) != (err != nil) {
 				t.Fatalf("the send: %v, want %v", err, c.err)
 			}
-			if c.err != nil && !c.fails {
-				closedUnchanged(t, s, accepted) // nothing arrived yet
-			}
-			if c.fails {
-				closedUnchanged(t, s, accepted)
+			if c.err != nil {
+				closedUnchanged(t, s, accepted) // nothing arrived yet, or ever when it failed
 			}
 			ageSends(t, s, database, c.later)
 
@@ -359,7 +381,7 @@ func TestATurnDuringASendWaitsForItsAnswer(t *testing.T) {
 	}
 	for _, via := range []string{"agent_send", "agent_interrupt", "card"} {
 		for _, o := range outcomes {
-			t.Run(via+", "+o.name, func(t *testing.T) {
+			t.Run(via+", "+o.name, inBubble(o.failed, func(t *testing.T) {
 				s, f, accepted := acceptedPlanTask(t, nil)
 				before, judged, receipted := supervisionOf(s, f, accepted.ID), judgeCalls(f), receiptCount(t, s)
 				failSends(f, o.err)
@@ -397,7 +419,7 @@ func TestATurnDuringASendWaitsForItsAnswer(t *testing.T) {
 				}
 				waitFor(t, "the review again", func() bool { return todoNow(s, accepted.ID).Supervision.State == reviewPending })
 				waitFor(t, "the next review message", func() bool { return supervisionOf(s, f, accepted.ID).notices > before.notices })
-			})
+			}))
 		}
 	}
 }
@@ -432,8 +454,8 @@ func TestAnUnknownSendReopensOnTheAgentsNextTurn(t *testing.T) {
 	} {
 		late := c.later > sendKeep
 		name := fmt.Sprintf("%s, %s, its turn starts %v after", c.via, c.why, c.later)
-		t.Run(name, func(t *testing.T) {
-			shortSends(t, 200*time.Millisecond)
+		t.Run(name, inBubble(late, func(t *testing.T) {
+			shorten(t, &liveSendWait, 200*time.Millisecond)
 			s, f, accepted := acceptedPlanTask(t, nil)
 			before := supervisionOf(s, f, accepted.ID)
 			failSends(f, c.err)
@@ -466,7 +488,7 @@ func TestAnUnknownSendReopensOnTheAgentsNextTurn(t *testing.T) {
 			if got := todoNow(s, accepted.ID); got.DoneAt == nil || !got.DoneAt.Equal(*again.DoneAt) || got.DoneBy != db.DoneByReview {
 				t.Fatalf("the turn after the task was accepted again moved it: %+v", got)
 			}
-		})
+		}))
 	}
 }
 
@@ -483,7 +505,7 @@ func TestALiveSendNeverAnsweredEndsWithItsWait(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// The wait must outlast the send's steps before its node (the reopen it notes, the call's own); past them the send
 			// hangs and ends with the wait, whatever is left of it. 200 ms, as the bounded case below.
-			shortSends(t, 200*time.Millisecond)
+			shorten(t, &liveSendWait, 200*time.Millisecond)
 			s, f, accepted := acceptedPlanTask(t, nil)
 			before := supervisionOf(s, f, accepted.ID)
 			f.mu.Lock()
@@ -526,15 +548,14 @@ func TestOnlyASendOfMoreForAnAcceptedTaskEndsWithItsOwnWait(t *testing.T) {
 		{"another conversation's send to the accepted task's agent", "conv7", true, false},
 		{"an agent with no task", "conv1", false, false},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			// An unbounded send is shown to outlive five liveSendWait below: a shorter one keeps that margin, in less time.
-			shortSends(t, map[bool]time.Duration{true: 200 * time.Millisecond, false: 50 * time.Millisecond}[c.bounded])
+		t.Run(c.name, inBubble(true, func(t *testing.T) {
+			shorten(t, &liveSendWait, 200*time.Millisecond) // the bounded send ends within recvWithin's 10s below
 			var s *Service
 			var f *fakeHub
 			if c.accepted {
 				s, f, _ = acceptedPlanTask(t, nil)
 			} else {
-				s, f = newQuietService(t)
+				s, f = quietIn(t, nil)
 				longRow(f, proto.StatusIdle, "Fixed it")
 			}
 			out := make(chan struct{})
@@ -557,7 +578,6 @@ func TestOnlyASendOfMoreForAnAcceptedTaskEndsWithItsOwnWait(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("the send never went out")
 			}
-			wentOut := time.Now()
 			if c.bounded {
 				err := recvWithin(t, done, 10*time.Second, "the send of more no node answered never ended")
 				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "check with agent_read before sending again") {
@@ -565,7 +585,8 @@ func TestOnlyASendOfMoreForAnAcceptedTaskEndsWithItsOwnWait(t *testing.T) {
 				}
 				return
 			}
-			clockPast(t, wentOut.Add(5*liveSendWait))
+			time.Sleep(5 * liveSendWait) // sleep-ok: on the bubble's clock, past five of the send's own waits
+			synctest.Wait()              // and whatever those would have ended has ended
 			select {
 			case err := <-done:
 				t.Fatalf("the send ended (%v) while its caller still waited", err)
@@ -575,7 +596,7 @@ func TestOnlyASendOfMoreForAnAcceptedTaskEndsWithItsOwnWait(t *testing.T) {
 			if err := recvWithin(t, done, 10*time.Second, "the send did not end with its caller"); !errors.Is(err, context.Canceled) {
 				t.Fatalf("the send its caller stopped waiting for: %v, want cancelled", err)
 			}
-		})
+		}))
 	}
 }
 
@@ -708,13 +729,6 @@ func (d *sendsKeepFails) arm(read, write bool) {
 	d.failRead, d.failWrite = read, write
 }
 
-// writeArmed says whether the next write of the kept sends is still to fail.
-func (d *sendsKeepFails) writeArmed() bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.failWrite
-}
-
 // take says whether *armed was set, and clears it.
 func (d *sendsKeepFails) take(armed *bool) bool {
 	d.mu.Lock()
@@ -803,9 +817,7 @@ func TestASendOfMoreThatCannotBeKeptIsNotSent(t *testing.T) {
 // leave the task closed, also one that started while the send was out and ends after the restart, with nothing judged
 // or told.
 func TestARefusedSendIsForgottenWhenItsCleanupWriteFails(t *testing.T) {
-	every := sendsRetryEvery
-	sendsRetryEvery = 10 * time.Millisecond
-	t.Cleanup(func() { sendsRetryEvery = every })
+	shorten(t, &sendsRetryEvery, time.Millisecond)
 	for _, via := range []string{"agent_send", "agent_interrupt", "card"} {
 		for _, meanwhile := range []bool{false, true} {
 			name := via
@@ -813,7 +825,6 @@ func TestARefusedSendIsForgottenWhenItsCleanupWriteFails(t *testing.T) {
 				name += ", a turn started while it was out"
 			}
 			t.Run(name, func(t *testing.T) {
-				ctx := context.Background()
 				database := &sendsKeepFails{DB: taskRecoveryDatabase(t)}
 				s, f, accepted := acceptedPlanTask(t, overrideDB(database.DB, database))
 				failSends(f, nodeRefused)
@@ -829,7 +840,7 @@ func TestARefusedSendIsForgottenWhenItsCleanupWriteFails(t *testing.T) {
 				if err := sendVia(t, s, via, "conv1", accepted.ID, "Please cover the landscape case too"); err == nil {
 					t.Fatal("the send the node refused succeeded")
 				}
-				if database.writeArmed() {
+				if database.take(&database.failWrite) {
 					t.Fatal("nothing was written after the refusal")
 				}
 				closedUnchanged(t, s, accepted)
@@ -842,7 +853,7 @@ func TestARefusedSendIsForgottenWhenItsCleanupWriteFails(t *testing.T) {
 				if meanwhile {
 					longRow(hub, proto.StatusWorking, "")
 				}
-				restarted.recoverSendsOut(ctx) // as Run does when the manager starts
+				restarted.recoverSendsOut(context.Background()) // as Run does when the manager starts
 				closedUnchanged(t, restarted, accepted)
 				if meanwhile { // the turn that started while the send was out ends
 					longTurn(restarted, hub, proto.StatusDone, "The other dashboard looks fine")
@@ -933,7 +944,7 @@ func TestASendForATaskReopenedMeanwhileIsForgotten(t *testing.T) {
 // agent, and the agent's turn after it, leave it closed.
 func TestBackgroundSupervisorLeavesASideConversationsTaskClosed(t *testing.T) {
 	for _, tool := range []string{"agent_send", "agent_interrupt"} {
-		t.Run(tool, func(t *testing.T) {
+		t.Run(tool, inBubble(true, func(t *testing.T) {
 			s, f, todo, bg := acceptedByBackground(t)
 			side := todo
 			ledger := *todo.Supervision
@@ -948,7 +959,7 @@ func TestBackgroundSupervisorLeavesASideConversationsTaskClosed(t *testing.T) {
 			closedUnchanged(t, s, side)
 			longTurn(s, f, proto.StatusWorking, "")
 			closedUnchanged(t, s, side)
-		})
+		}))
 	}
 }
 
@@ -995,7 +1006,7 @@ func TestAQuitCommandLeavesAnAcceptedTaskClosed(t *testing.T) {
 		{"background", "agent_send", "/quit"},
 		{"background", "agent_interrupt", "/exit"},
 	} {
-		t.Run(c.from+", "+c.via+" "+c.text, func(t *testing.T) {
+		t.Run(c.from+", "+c.via+" "+c.text, inBubble(true, func(t *testing.T) {
 			s, f, accepted, bg := acceptedByBackground(t)
 			from := c.from
 			if from == "background" {
@@ -1007,7 +1018,7 @@ func TestAQuitCommandLeavesAnAcceptedTaskClosed(t *testing.T) {
 			closedUnchanged(t, s, accepted)
 			longTurn(s, f, proto.StatusWorking, "")
 			closedUnchanged(t, s, accepted)
-		})
+		}))
 	}
 }
 
@@ -1188,23 +1199,12 @@ func TestAQuitCommandToAStoppedTaskStartsNothing(t *testing.T) {
 			f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude",
 				LastText: "Fixed it: PR https://github.com/o/r/pull/77 is merged", Status: proto.StatusOffline, State: proto.StateOffline,
 				UpdatedAt: time.Now(), Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true}, ReadOnlyReason: "stopped"})
-			starts := func() int {
-				f.mu.Lock()
-				defer f.mu.Unlock()
-				n := 0
-				for _, c := range f.calls {
-					if c.Method == DeviceSessionStart {
-						n++
-					}
-				}
-				return n
-			}
-			started := starts()
+			started := countDeviceCalls(f, "", DeviceSessionStart)
 			_, err := s.routeToTask(ctx, "conv1", todo.ID, text)
 			if msg := (*i18n.Message)(nil); !errors.As(err, &msg) || msg.Key != "assistant-tasks.route_agents_exited" {
 				t.Fatalf("%q on the card of a task whose agents stopped: %v, want route_agents_exited", text, err)
 			}
-			if n := starts() - started; n != 0 {
+			if n := countDeviceCalls(f, "", DeviceSessionStart) - started; n != 0 {
 				t.Fatalf("%q started %d new agents", text, n)
 			}
 			closedUnchanged(t, s, accepted)
