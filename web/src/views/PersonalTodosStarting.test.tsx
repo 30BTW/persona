@@ -4,8 +4,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-vi.mock("./settings/assistant-modules", async (original) => ({
-  ...(await original<typeof import("./settings/assistant-modules")>()),
+vi.mock("../lib/settings/manager-modules", async (original) => ({
+  ...(await original<typeof import("../lib/settings/manager-modules")>()),
   getAssistantModules: vi.fn(),
   setAssistantModuleState: vi.fn(),
   restartManager: vi.fn(),
@@ -22,7 +22,7 @@ import { setModuleSwitchedOff } from "../core/module-switch-write";
 import { ApiError } from "../lib/api";
 import { reconnectNow } from "../lib/store";
 import { PersonalTodosStarting } from "./PersonalTodosStarting";
-import { getAssistantModules, restartManager, setAssistantModuleState, type AssistantModulesView } from "./settings/assistant-modules";
+import { getAssistantModules, restartManager, setAssistantModuleState, type AssistantModulesView } from "../lib/settings/manager-modules";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root;

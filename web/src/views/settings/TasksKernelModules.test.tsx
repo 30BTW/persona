@@ -11,8 +11,8 @@ import { t } from "../../i18n";
 import { resetTasksKernelStateForTest, tasksKernelLabsSource } from "../../lib/labs-tasks-kernel";
 import { MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
 import { resetRoster, setRoster, type ManagerList } from "../../lib/managers";
+import type { AssistantModulesView } from "../../lib/settings/manager-modules";
 import { getState, reset as resetStore, subscribe } from "../../lib/store";
-import type { AssistantModulesView } from "./assistant-modules";
 import { TasksKernelModules } from "./TasksKernelModules";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

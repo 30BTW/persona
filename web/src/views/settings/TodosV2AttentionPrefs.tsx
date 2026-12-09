@@ -2,7 +2,8 @@
 // Renders only when todos_v2 === true; writes immediately via PUT /api/v1/assistant and refreshes to-dos.
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { errorText } from "../../lib/api";
+import { ApiError, errorText } from "../../lib/api";
+import { sameManager, shownManager } from "../../lib/manager-choice";
 import {
   getTodosV2State,
   isValidTodosV2QuietHours,
@@ -15,8 +16,7 @@ import {
   TODOS_V2_DIGEST_WINDOW_OPTIONS,
   TODOS_V2_PENDING_REVIEW_SLA_OPTIONS,
   type ResolvedTodosV2AttentionPrefs,
-} from "../../lib/labs-todos-v2";
-import { sameManager, shownManager } from "../../lib/manager-choice";
+} from "../../lib/settings/task-attention";
 import { useStore } from "../../lib/store";
 import type {
   TodosV2AttentionPrefs as TodosV2AttentionPrefsPatch,
@@ -157,6 +157,9 @@ export function TodosV2AttentionPrefs({
       setSaved(true);
     } catch (e) {
       if (!mounted.current || activeManager.current !== target) return;
+      if (!prefsOverride && e instanceof ApiError && e.status === 409 && getTodosV2State(target) !== snapshot) {
+        setLocalPatch({});
+      }
       setError(errorText(e));
     } finally {
       if (mounted.current && activeManager.current === target) {

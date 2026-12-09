@@ -1,37 +1,21 @@
-// Subordinate module controls and Manager restart action nested under the tasks_kernel Labs card (#19908).
-// Connects Personal To-dos and Task Workspace switches to GET/PUT /api/v1/assistant/modules (with explicit
-// X-Persona-Manager targeting and 404 fallback for older Managers) and POST /api/v1/managers/{id}/restart.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+// Subordinate module controls and Manager restart action under the Task Kernel Labs card (#19908).
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { moduleFeature } from "../../core/module-flags";
 import { hubServes, moduleOn, subscribeModules, useModuleStates } from "../../core/module-host";
 import { moduleSwitchedOff } from "../../core/module-switch";
 import { setModuleSwitchedOff } from "../../core/module-switch-write";
 import { t } from "../../i18n";
-import { ApiError, errorText, isAbort } from "../../lib/api";
+import { errorText } from "../../lib/api";
 import { getTasksKernelState, onTasksKernelTurnedOn, subscribeTasksKernelState } from "../../lib/labs-tasks-kernel";
 import { sameManager, shownManager } from "../../lib/manager-choice";
-import { currentRoster, loadRoster, managerOf, subscribeRoster, useRoster, type ManagerList } from "../../lib/managers";
+import { managerOf, useRoster } from "../../lib/managers";
 import { navigate, parse } from "../../lib/router";
+import { isModuleSavedEnabled } from "../../lib/settings/manager-modules";
+import { useManagerModules, type ManagerModuleSetting } from "../../lib/settings/use-manager-modules";
 import { showTurnedOnPage } from "../../lib/sidebar-pages";
-import { isOpen, onHubEvent, reconnectNow, refreshAssistant, useStore } from "../../lib/store";
+import { useStore } from "../../lib/store";
 import { Button, Pill, Spinner, cx } from "../../ui/atoms";
-import {
-  getAssistantModules,
-  isAssistantModulesUnsupported,
-  isModuleSavedEnabled,
-  restartManager,
-  restartManagerError,
-  setAssistantModuleState,
-  type AssistantModulesView,
-} from "./assistant-modules";
 import { Switch, SettingMetaBadge } from "./SettingsParts";
-
-const RESTART_POLL_MS = 1_500;
-const RESTART_TIMEOUT_MS = 45_000;
-const POST_RECONNECT_RETRY_MS = 500;
-
-type ServerMode = "loading" | "ready" | "unsupported";
-type RestartPhase = "idle" | "requesting" | "restarting" | "restarted" | "timeout";
 
 /** The module the Task Kernel's switch turns on with it (#24893). */
 const PERSONAL_TODOS = "personal-todos";
@@ -104,9 +88,7 @@ function SubordinateModuleRow({
   spec,
   kernelSupported,
   kernelOn,
-  serverView,
-  saving,
-  optimisticOn,
+  setting,
   restarting,
   onServerToggle,
   onBrowserSaved,
@@ -115,9 +97,7 @@ function SubordinateModuleRow({
   spec: SubordinateModuleSpec;
   kernelSupported: boolean;
   kernelOn: boolean;
-  serverView: AssistantModulesView | null;
-  saving: boolean;
-  optimisticOn: boolean | null;
+  setting: ManagerModuleSetting | null;
   restarting: boolean;
   onServerToggle: (spec: SubordinateModuleSpec, nextOn: boolean) => void;
   onBrowserSaved: () => void;
@@ -131,10 +111,8 @@ function SubordinateModuleRow({
   const offeredByManager = useStore((s) => hubServes(spec.feature, s));
 
   // Server-backed mode when the Manager supports GET/PUT /api/v1/assistant/modules.
-  if (serverView !== null) {
-    const savedOn = optimisticOn ?? isModuleSavedEnabled(serverView, spec.id);
-    const loadedOnServer = serverView.loaded.includes(spec.id);
-    const pendingRestart = savedOn !== loadedOnServer;
+  if (setting) {
+    const { enabled: savedOn, loaded: loadedOnServer, pendingRestart, saving } = setting;
     const canToggle = kernelOn && !saving && !restarting;
     const switchOn = kernelOn && savedOn;
     const activeInBrowser = kernelOn && savedOn && loadedOnServer && !browserOff;
@@ -305,12 +283,6 @@ function SubordinateModuleRow({
   );
 }
 
-interface RestartBaseline {
-  beforeSince: string;
-  startedAt: number;
-  sawOffline: boolean;
-}
-
 function TasksKernelModulesBody({ manager }: { manager: string }) {
   const snapshot = useSyncExternalStore(
     subscribeTasksKernelState,
@@ -332,266 +304,54 @@ function TasksKernelModulesBody({ manager }: { manager: string }) {
   const managerRecord = managerOf(roster, manager);
   const assistantName = managerRecord?.name || manager;
 
-  const [serverMode, setServerMode] = useState<ServerMode>("loading");
-  const [serverView, setServerView] = useState<AssistantModulesView | null>(null);
-  const [savingModule, setSavingModule] = useState<string | null>(null);
-  const [optimistic, setOptimistic] = useState<{ id: string; nextOn: boolean } | null>(null);
+  const {
+    getModule, savingModule, setEnabled, reload, restartRequired, restartPhase, isRestarting, restart,
+    restartError, clearRestartError,
+  } = useManagerModules(manager, kernelOn);
   const [savedNotice, setSavedNotice] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [restartPhase, setRestartPhase] = useState<RestartPhase>("idle");
-  const [restartError, setRestartError] = useState<string | null>(null);
-
-  const mountedRef = useRef(true);
-  const loadSeqRef = useRef(0);
-  const restartBaselineRef = useRef<RestartBaseline | null>(null);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const fetchModules = useCallback(
-    async (opts: { signal?: AbortSignal; dedupe?: boolean } = {}): Promise<AssistantModulesView | null> => {
-      if (!manager) return null;
-      const seq = ++loadSeqRef.current;
-      try {
-        const view = await getAssistantModules(manager, opts);
-        if (!mountedRef.current || seq !== loadSeqRef.current) return null;
-        setServerMode("ready");
-        setServerView(view);
-        return view;
-      } catch (e) {
-        if (!mountedRef.current || seq !== loadSeqRef.current || isAbort(e)) return null;
-        if (isAssistantModulesUnsupported(e)) {
-          setServerMode("unsupported");
-          setServerView(null);
-        }
-        return null;
-      }
-    },
-    [manager],
-  );
-
-  // Load current assistant module switches on mount and when tasks_kernel changes.
-  useEffect(() => {
-    if (!manager) return;
-    const controller = new AbortController();
-    void fetchModules({ signal: controller.signal });
-    const offSettings = onHubEvent("assistant_settings", (event) => {
-      if (event.manager === manager) void fetchModules({ dedupe: false });
-    });
-    return () => {
-      controller.abort();
-      offSettings();
-    };
-  }, [manager, kernelOn, fetchModules]);
-
-  // Watch the roster for the restarted Manager to drop/reconnect, then refresh modules and features.
-  useEffect(() => {
-    if (restartPhase !== "restarting" || !manager) return;
-    const baseline = restartBaselineRef.current ?? { beforeSince: "", startedAt: Date.now(), sawOffline: false };
-    let cancelled = false;
-    let finishing = false;
-    let pollTimer: ReturnType<typeof setInterval> | null = null;
-    let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const clearTimers = () => {
-      if (pollTimer !== null) clearInterval(pollTimer);
-      if (timeoutTimer !== null) clearTimeout(timeoutTimer);
-      if (retryTimer !== null) clearTimeout(retryTimer);
-      pollTimer = null;
-      timeoutTimer = null;
-      retryTimer = null;
-    };
-
-    const finishReconnect = async () => {
-      if (finishing || cancelled) return;
-      finishing = true;
-      clearTimers();
-
-      let refreshed: AssistantModulesView | null = null;
-      try {
-        refreshed = await getAssistantModules(manager, { dedupe: false });
-      } catch (e) {
-        if (!cancelled && e instanceof ApiError && e.status === 503 && e.code === "assistant_offline") {
-          await new Promise<void>((resolve) => {
-            retryTimer = setTimeout(resolve, POST_RECONNECT_RETRY_MS);
-          });
-          if (!cancelled) {
-            try {
-              refreshed = await getAssistantModules(manager, { dedupe: false });
-            } catch {
-              // Keep graceful state below if still settling.
-            }
-          }
-        } else if (!cancelled && isAssistantModulesUnsupported(e)) {
-          setServerMode("unsupported");
-          setServerView(null);
-        }
-      }
-      if (cancelled || !mountedRef.current) return;
-      if (refreshed) {
-        loadSeqRef.current++;
-        setServerMode("ready");
-        setServerView(refreshed);
-      }
-      if (sameManager(manager, shownManager())) {
-        void refreshAssistant().catch(() => {});
-      }
-      // Re-handshake the live WebSocket so hello refreshes hub-advertised module.* features immediately.
-      if (isOpen()) reconnectNow();
-      setRestartPhase("restarted");
-      setRestartError(null);
-    };
-
-    const inspectRoster = (list: ManagerList | null) => {
-      if (cancelled || finishing) return;
-      const record = managerOf(list, manager);
-      if (record && !record.online) {
-        baseline.sawOffline = true;
-        return;
-      }
-      if (!record?.online) return;
-      const sinceMs = record.since ? Date.parse(record.since) : Number.NaN;
-      const reconnected = baseline.sawOffline
-        || (baseline.beforeSince !== "" && Boolean(record.since) && record.since !== baseline.beforeSince)
-        || (Number.isFinite(sinceMs) && sinceMs >= baseline.startedAt);
-      if (reconnected) void finishReconnect();
-    };
-
-    const unsubscribe = subscribeRoster(() => inspectRoster(currentRoster()));
-    inspectRoster(currentRoster());
-
-    pollTimer = setInterval(() => {
-      if (!cancelled && !finishing) void loadRoster();
-    }, RESTART_POLL_MS);
-
-    timeoutTimer = setTimeout(() => {
-      if (cancelled || finishing) return;
-      finishing = true;
-      clearTimers();
-      void (async () => {
-        const view = await fetchModules({ dedupe: false });
-        if (cancelled || !mountedRef.current) return;
-        if (view && !view.restart_required) {
-          if (sameManager(manager, shownManager())) void refreshAssistant().catch(() => {});
-          if (isOpen()) reconnectNow();
-          setRestartPhase("restarted");
-        } else {
-          setRestartPhase("timeout");
-        }
-      })();
-    }, RESTART_TIMEOUT_MS);
-
-    return () => {
-      cancelled = true;
-      clearTimers();
-      unsubscribe();
-    };
-  }, [restartPhase, manager, fetchModules]);
 
   const handleServerToggle = async (spec: SubordinateModuleSpec, nextOn: boolean) => {
-    if (!kernelOn || savingModule !== null || restartPhase === "requesting" || restartPhase === "restarting") return;
+    if (!kernelOn || savingModule !== null || isRestarting) return;
     setSaveError(null);
     setSavedNotice(false);
-    if (restartPhase === "restarted" || restartPhase === "timeout") setRestartPhase("idle");
-    setSavingModule(spec.id);
-    setOptimistic({ id: spec.id, nextOn });
     try {
-      const updated = await setAssistantModuleState(manager, spec.id, nextOn ? "enabled" : "disabled");
-      if (!mountedRef.current) return;
-      loadSeqRef.current++;
-      setServerMode("ready");
-      setServerView(updated);
-      setSavingModule(null);
-      setOptimistic(null);
+      if (!await setEnabled(spec.id, nextOn)) return;
       if (nextOn) {
         if (moduleSwitchedOff(spec.id)) setModuleSwitchedOff(spec.id, false);
         if (spec.hasSidebarPage) showTurnedOnPage(spec.id);
       }
       setSavedNotice(true);
-    } catch (e) {
-      if (!mountedRef.current || isAbort(e)) return;
-      setSavingModule(null);
-      setOptimistic(null);
-      setSaveError(errorText(e));
-      setSavedNotice(false);
+    } catch (error) {
+      setSaveError(errorText(error));
     }
   };
 
-  const runRestart = async () => {
-    if (!manager || restartPhase === "requesting" || restartPhase === "restarting") return;
-    setRestartError(null);
-    setRestartPhase("requesting");
-    const current = managerOf(currentRoster(), manager);
-    restartBaselineRef.current = {
-      beforeSince: current?.since ?? "",
-      startedAt: Date.now(),
-      sawOffline: current ? !current.online : false,
-    };
-    try {
-      const res = await restartManager(manager);
-      if (!mountedRef.current) return;
-      if (!res?.ok) {
-        setRestartPhase("idle");
-        setConfirmOpen(false);
-        setRestartError(t("settings-labs.manager_restart_err_restart_unsupported"));
-        return;
-      }
-      setConfirmOpen(false);
-      setRestartPhase("restarting");
-    } catch (e) {
-      if (!mountedRef.current || isAbort(e)) return;
-      setRestartPhase("idle");
-      setConfirmOpen(false);
-      setRestartError(restartManagerError(e));
-    }
-  };
+  const runRestart = useCallback(async () => {
+    await restart();
+    setConfirmOpen(false);
+  }, [restart]);
 
-  // One switch splits To-dos (#24893, K1): the Task Kernel just turned on here, so Personal To-dos is turned on too and
-  // the assistant restarts in place, this bar saying how it goes (restarting, done, or why not, in plain words). A
-  // Personal To-dos the owner turned off (`disabled`, #24980) stays off: only one never chosen is turned on.
-  const runRestartRef = useRef(runRestart);
-  runRestartRef.current = runRestart;
+  // One switch splits To-dos (#24893). Turning on the Task Kernel also starts Personal To-dos
+  // unless the owner previously turned it off (#24980).
   useEffect(() => onTasksKernelTurnedOn((turned) => {
     if (!sameManager(turned, manager)) return;
     void (async () => {
-      // read here, not through fetchModules: the switch also reloads the modules (kernelOn changed), and the newer load
-      // would drop this one as stale
-      let view: AssistantModulesView;
-      try {
-        view = await getAssistantModules(manager, { dedupe: false });
-      } catch {
-        return;
-      }
-      if (!mountedRef.current || view.loaded.includes(PERSONAL_TODOS) || view.disabled.includes(PERSONAL_TODOS)) return;
+      const view = await reload();
+      if (!view || view.loaded.includes(PERSONAL_TODOS) || view.disabled.includes(PERSONAL_TODOS)) return;
       if (!isModuleSavedEnabled(view, PERSONAL_TODOS)) {
-        setSavingModule(PERSONAL_TODOS);
         try {
-          const updated = await setAssistantModuleState(manager, PERSONAL_TODOS, "enabled");
-          if (!mountedRef.current) return;
-          loadSeqRef.current++;
-          setServerView(updated);
+          if (!await setEnabled(PERSONAL_TODOS, true, { optimistic: false })) return;
           if (moduleSwitchedOff(PERSONAL_TODOS)) setModuleSwitchedOff(PERSONAL_TODOS, false);
-        } catch (e) {
-          if (mountedRef.current && !isAbort(e)) setSaveError(errorText(e));
+        } catch (error) {
+          setSaveError(errorText(error));
           return;
-        } finally {
-          if (mountedRef.current) setSavingModule(null);
         }
       }
-      await runRestartRef.current();
+      await runRestart();
     })();
-  }), [manager]);
-
-  const activeServerView = serverMode === "ready" ? serverView : null;
-  const restartRequired = activeServerView?.restart_required === true;
-  const isRestarting = restartPhase === "requesting" || restartPhase === "restarting";
+  }), [manager, reload, setEnabled, runRestart]);
 
   const restartBadge = isRestarting ? (
     <Pill tone="orange">{t("settings-labs.manager_restart_restarting_badge")}</Pill>
@@ -645,9 +405,7 @@ function TasksKernelModulesBody({ manager }: { manager: string }) {
             spec={spec}
             kernelSupported={kernelSupported}
             kernelOn={kernelOn}
-            serverView={activeServerView}
-            saving={savingModule === spec.id}
-            optimisticOn={optimistic?.id === spec.id ? optimistic.nextOn : null}
+            setting={getModule(spec.id)}
             restarting={isRestarting}
             onServerToggle={(s, nextOn) => void handleServerToggle(s, nextOn)}
             onBrowserSaved={() => setSavedNotice(true)}
@@ -722,7 +480,7 @@ function TasksKernelModulesBody({ manager }: { manager: string }) {
                   busy={isRestarting}
                   disabled={isRestarting}
                   onClick={() => {
-                    setRestartError(null);
+                    clearRestartError();
                     setConfirmOpen(true);
                   }}
                 >

@@ -18,7 +18,8 @@ vi.mock("../../lib/store", async (orig) => {
   };
 });
 
-const { initI18n } = await import("../../i18n");
+const { initI18n, t } = await import("../../i18n");
+const { ApiError } = await import("../../lib/api");
 const { resetTodosV2StateForTest, todosV2LabsSource } = await import("../../lib/labs-todos-v2");
 const { chooseManager } = await import("../../lib/manager-choice");
 const { TodosV2AttentionPrefs } = await import("./TodosV2AttentionPrefs");
@@ -74,6 +75,28 @@ describe("TodosV2AttentionPrefs quiet hours & digest window (#16433)", () => {
 
     expect(host.querySelector("[data-todos-v2-attention-prefs]")).toBeNull();
     expect(apiMock).not.toHaveBeenCalled();
+  });
+
+  it("shows the refreshed Manager value after a conflict with a previous Labs edit", async () => {
+    const settings = { manager: "primary", todos_v2: true, todos_v2_digest_window_minutes: 0 };
+    apiMock.mockResolvedValueOnce(settings);
+    await todosV2LabsSource("primary").read();
+    await act(async () => root.render(<TodosV2AttentionPrefs manager="primary" />));
+    const row = host.querySelector('[data-todos-v2-pref="todos_v2_digest_window_minutes"]')!;
+    const label = (minutes: number) => t("settings-labs.todos_v2_minutes", { minutes });
+    const choice = (minutes: number) => [...row.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+      .find((button) => button.textContent === label(minutes))!;
+
+    apiMock.mockResolvedValueOnce({ ...settings, todos_v2_digest_window_minutes: 60 });
+    await act(async () => choice(60).click());
+    expect(row.querySelector('[aria-checked="true"]')?.textContent).toBe(label(60));
+
+    apiMock.mockRejectedValueOnce(new ApiError(409, "Settings changed", { code: "configuration_conflict" }));
+    apiMock.mockResolvedValueOnce({ ...settings, todos_v2_digest_window_minutes: 30 });
+    await act(async () => choice(120).click());
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Settings changed");
+    expect(row.querySelector('[aria-checked="true"]')?.textContent).toBe(label(30));
   });
 
   it("validates quiet hours client-side, saves valid overnight range, clears it, and updates digest window", async () => {

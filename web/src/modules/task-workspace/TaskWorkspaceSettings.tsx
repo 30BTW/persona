@@ -7,13 +7,10 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import type { ModuleSettingsProps } from "../../core/module-host";
 import { t } from "../../i18n";
 import { api, credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
-import {
-  resolveTodosV2AttentionPrefs,
-  type ResolvedTodosV2AttentionPrefs,
-} from "../../lib/labs-todos-v2";
 import { MANAGER_HEADER, sameManager, shownManager } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
 import { settingsHref } from "../../lib/settings-href";
+import { resolveTodosV2AttentionPrefs, type ResolvedTodosV2AttentionPrefs } from "../../lib/settings/task-attention";
 import { patchAssistant, refreshAssistant, refreshTodos } from "../../lib/store";
 import type { TodosV2AttentionPrefs as TodosV2AttentionPrefsPatch, TodosV2DigestWindowMinutes } from "../../lib/types";
 import { Button, Loading, toast } from "../../ui/atoms";

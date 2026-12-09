@@ -1,8 +1,8 @@
-// Lazy-loaded Owner controls for Assistant built-in module switches and Manager restarts (#19908).
-// Kept under views/settings/ so startup and idle bundles stay untouched.
+// Owner controls for the named Manager's built-in modules and process restart (#19908).
+// Browser-only visibility preferences live in core/module-features.ts and core/module-switch.ts.
 import { t } from "../../i18n";
-import { api, ApiError, enc, errorText } from "../../lib/api";
-import { MANAGER_HEADER } from "../../lib/manager-choice";
+import { api, ApiError, enc, errorText } from "../api";
+import { MANAGER_HEADER } from "../manager-choice";
 
 export type AssistantModuleSwitchState = "enabled" | "disabled";
 
@@ -76,9 +76,10 @@ export async function setAssistantModuleState(
 }
 
 /** Requests a controlled restart of the named Manager through the Hub. */
-export function restartManager(manager: string): Promise<ManagerRestartResponse> {
+export function restartManager(manager: string, signal?: AbortSignal): Promise<ManagerRestartResponse> {
   return api<ManagerRestartResponse>(`/managers/${enc(manager)}/restart`, {
     method: "POST",
+    signal,
   });
 }
 
