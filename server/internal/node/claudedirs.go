@@ -513,34 +513,61 @@ func (n *Node) claudeSessionFile(pid int) string {
 }
 
 // claudeSessionSearchDirs returns the config-root spellings to fan out a
-// sessions/<pid>.json lookup across. It deliberately uses the current candidate
-// spellings instead of existingClaudeDirs: the latter runs discoverClaudeDirState,
-// which can force a fresh /proc scan and resolve every root to decide expiry.
-// Looking up one pid's file must not pay that cost on every miss — on a host
-// with many ephemeral automation roots the expiration predicate stays true and
-// each miss triggered a full process scan. The os.Stat in the caller already
-// checks existence and follows symlinks, and the list layer applies blocking /
-// expiry filtering on top of the resolved session row.
+// sessions/<pid>.json lookup across. It deliberately does NOT call
+// existingClaudeDirs/discoverClaudeDirState: that path can force a fresh
+// /proc scan (refreshClaudeDirsForExpiration) on every miss when the snapshot
+// looks stale, which is the per-miss storm #27065 removes. Instead it reads
+// the current candidate snapshot and applies the same eligibility filters as
+// discovery — blocked roots, another Persona's private profile (#22961), and
+// expired temporary roots judged from the latest completed scan's liveness
+// evidence — so the lookup can never bind a pane to a root the list must hide.
+// Resolution goes through the
+// bounded directory probe (same budget/concurrency guard as discovery) so an
+// offline mount or a stuck permission prompt cannot stall every pid miss.
+// The os.Stat in the caller already checks existence and follows symlinks.
 func (n *Node) claudeSessionSearchDirs() []string {
 	if n.sessionScope != nil {
 		return []string{n.sessionScope.claude}
 	}
 	snapshot := n.claudeDirCandidates()
+	deadline := time.Now().Add(n.dirProbes.listBudget())
+	own := n.lazyOwnPersona()
 	dirs := make([]string, 0, len(snapshot.candidates))
 	seen := make(map[string]bool, len(snapshot.candidates))
-	for _, c := range snapshot.candidates {
+	var defaultReal string
+	for i, c := range snapshot.candidates {
 		if c.dir == "" {
 			continue
 		}
-		// Resolve the spelling so an unresolvable root (e.g. a missing ".."
-		// component) is dropped exactly as existingClaudeDirs would drop it;
-		// the fan-out's filepath.Join would otherwise clean the ".." and look
-		// in the parent directory.
-		real, err := filepath.EvalSymlinks(c.dir)
-		if err != nil {
+		// Resolve through the bounded probe: an unresolvable root (e.g. a
+		// missing ".." component, an offline mount) is dropped exactly as
+		// existingClaudeDirs drops it; a raw filepath.Join would lexically
+		// cancel the ".." and search the parent.
+		real, err := n.resolveReadableDir(c.dir, deadline)
+		if err != nil || seen[real] {
 			continue
 		}
-		if seen[real] {
+		if i == 0 {
+			defaultReal = real
+		} else {
+			if n.blockedBy(c.dir, real, snapshot.candidates[0].dir, defaultReal, snapshot.blocked) {
+				continue
+			}
+			if !c.sources["profile"] && (otherPersonaProfile(c.dir, own) || otherPersonaProfile(real, own)) {
+				continue // another Persona's private profile, as discovery excludes it (#22961)
+			}
+		}
+		// Expired temporary roots are excluded with the latest completed
+		// scan's byPID liveness evidence, exactly as discovery's filter does.
+		// We do not run discovery's force-refresh loop here: that fresh /proc
+		// scan is the per-miss cost #27065 removes. A scan still in progress
+		// leaves scanComplete=false, so expiredTemporaryClaudeDir keeps every
+		// root (the scan's own recursive lookups run in that window); the
+		// worst case on a stale-but-complete snapshot is one missed bind,
+		// corrected by the next 30s scan, whereas hiding a root never
+		// misattributes a pid to an expired config.
+		if n.expiredTemporaryClaudeDir(c.dir, real, c.sources, snapshot.explicit,
+			snapshot.explicitKnown, snapshot.byPID, snapshot.scanComplete) {
 			continue
 		}
 		seen[real] = true

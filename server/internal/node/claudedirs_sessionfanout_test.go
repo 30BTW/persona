@@ -49,6 +49,10 @@ func writeFanoutSession(t *testing.T, dir string, pid int, id string, mod time.T
 }
 
 func TestClaudeSessionFileFanoutFindsSoleRoot(t *testing.T) {
+	// The fixture roots are plain config roots for this lookup-mechanics test;
+	// anchor the temporary-root classifier elsewhere so a completed empty scan
+	// does not classify t.TempDir() roots as expired (#27065 expiry filter).
+	usageTempRootsAre(t, filepath.Join(t.TempDir(), "fanout-non-temp-zone"))
 	root := t.TempDir()
 	first := filepath.Join(root, "cfg-a")
 	second := filepath.Join(root, "cfg-b")
@@ -62,8 +66,10 @@ func TestClaudeSessionFileFanoutFindsSoleRoot(t *testing.T) {
 
 	n, fresh := fanoutTestNode(t, first, second)
 	got := n.claudeSessionFile(pid)
-	if got != want {
-		t.Fatalf("claudeSessionFile = %q, want %q", got, want)
+	// Resolve the expectation too: on macOS t.TempDir is under /var, an alias
+	// to /private/var, while the helper canonicalizes roots (#2650).
+	if got != resolved(t, want) {
+		t.Fatalf("claudeSessionFile = %q, want %q", got, resolved(t, want))
 	}
 	if *fresh != 0 {
 		t.Fatalf("fan-out triggered %d force/fresh process scans; it must not", *fresh)
@@ -71,6 +77,7 @@ func TestClaudeSessionFileFanoutFindsSoleRoot(t *testing.T) {
 }
 
 func TestClaudeSessionFileFanoutPicksNewestMtime(t *testing.T) {
+	usageTempRootsAre(t, filepath.Join(t.TempDir(), "fanout-non-temp-zone"))
 	root := t.TempDir()
 	older := filepath.Join(root, "old")
 	newer := filepath.Join(root, "new")
@@ -84,8 +91,8 @@ func TestClaudeSessionFileFanoutPicksNewestMtime(t *testing.T) {
 	want := writeFanoutSession(t, newer, pid, "new-sess", time.Now())
 
 	n, _ := fanoutTestNode(t, older, newer)
-	if got := n.claudeSessionFile(pid); got != want {
-		t.Fatalf("claudeSessionFile = %q, want newest %q", got, want)
+	if got := n.claudeSessionFile(pid); got != resolved(t, want) {
+		t.Fatalf("claudeSessionFile = %q, want newest %q", got, resolved(t, want))
 	}
 }
 
