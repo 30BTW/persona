@@ -35,11 +35,30 @@ describe("pushedNotification (#7459)", () => {
   });
 
   it("opens the page a push names, and nothing but an app path (#19126)", () => {
-    const at = (link: string) => pushUrl(readPushMessage({ kind: "assistant", machine_id: "m", session_id: "s", link }), scope);
+    const at = (link: string, s = scope) => pushUrl(readPushMessage({ kind: "assistant", machine_id: "m", session_id: "s", link }), s);
     expect(at("/reviews/2026-W49")).toBe("https://hub.example/reviews/2026-W49");
-    for (const bad of ["https://evil.example/x", "//evil.example/x", "/reviews/../settings", "/reviews?id=1", "reviews/1", ""]) {
-      expect(at(bad)).toBe("https://hub.example/s/m/s");
+    expect(at("/reviews/v1.2~draft")).toBe("https://hub.example/reviews/v1.2~draft");
+    expect(at(`/${"a".repeat(199)}`)).toBe(`https://hub.example/${"a".repeat(199)}`);
+    for (const bad of [
+      "https://evil.example/x",
+      "//evil.example/x",
+      "/reviews/../settings",
+      "/..",
+      "/reviews/..",
+      "/.",
+      "/reviews/.",
+      "/reviews/./2026-W49",
+      "/reviews//2026-W49",
+      `/${"a".repeat(200)}`,
+      "/reviews?id=1",
+      "reviews/1",
+      "",
+    ]) {
+      expect(at(bad), bad).toBe("https://hub.example/s/m/s");
     }
+    const subpath = "https://hub.example/persona/";
+    expect(at("/..", subpath)).toBe("https://hub.example/persona/s/m/s");
+    expect(pushUrl(readPushMessage({ kind: "call", id: "call_9", link: "/.." }), subpath)).toBe("https://hub.example/persona/?call=call_9");
   });
 
   it("rings for an urgent call: under the call's tag, staying until handled, opening its conversation with the call", () => {

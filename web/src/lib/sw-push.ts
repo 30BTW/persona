@@ -75,13 +75,21 @@ export function pushTag(m: PushMessage): string | undefined {
   return undefined;
 }
 
+const PUSH_LINK_MAX = 200;
+
+function validPushLink(link: string): boolean {
+  if (link.length < 2 || link.length > PUSH_LINK_MAX || !/^\/(?!\/)[\w/.~-]+$/.test(link)) return false;
+  if (link.includes("//")) return false;
+  return !link.split("/").slice(1).some((seg) => seg === "." || seg === "..");
+}
+
 /** Where a click opens, under the worker's scope (the app's root): the agent's conversation, the card of no session,
  *  the to-do, or the app. The paths are lib/router.ts routePath's. */
 export function pushUrl(m: PushMessage, scope: string): string {
   const enc = encodeURIComponent;
   const root = scope.endsWith("/") ? scope : `${scope}/`;
   const link = m.link ?? "";
-  const named = /^\/(?!\/)[\w/.~-]+$/.test(link) && !link.includes("/../") ? root + link.slice(1) : "";
+  const named = validPushLink(link) ? root + link.slice(1) : "";
   // an urgent call: its conversation, where the page shows the incoming call (views/assistant/IncomingCallHost.tsx)
   if (m.kind === "call" && m.id) return `${named || root}?call=${enc(m.id)}`;
   if (named) return named; // the page it names
