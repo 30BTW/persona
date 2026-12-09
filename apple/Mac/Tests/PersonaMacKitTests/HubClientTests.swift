@@ -71,10 +71,28 @@ final class HubClientTests: XCTestCase {
         do { _ = try await client.get("/etc/passwd"); XCTFail() } catch { XCTAssertEqual((error as? HubError)?.code, "bad_path") }
     }
 
-    func testSocketURL() {
+    func testSocketURLCarriesNoToken() {
         let client = HubClient(base: URL(string: "https://hub.example.com:18663")!, token: "jd_1", transport: MockTransport([]))
         XCTAssertEqual(client.socketURL(features: ["counts_view", "managers"])?.absoluteString,
-                       "wss://hub.example.com:18663/api/v1/ws?token=jd_1&features=counts_view,managers")
+                       "wss://hub.example.com:18663/api/v1/ws?features=counts_view,managers")
+        XCTAssertEqual(client.socketURL(features: [])?.absoluteString, "wss://hub.example.com:18663/api/v1/ws")
+        let plain = HubClient(base: URL(string: "http://192.0.2.10:18662/persona/")!, token: "jd_1", transport: MockTransport([]))
+        XCTAssertEqual(plain.socketURL(features: ["managers"])?.absoluteString, "ws://192.0.2.10:18662/persona/api/v1/ws?features=managers")
+    }
+
+    func testSocketRequestSendsTheTokenInAHeader() throws {
+        let client = HubClient(base: URL(string: "https://hub.example.com:18663")!, token: "jd_1+/=", transport: MockTransport([]), language: "ja")
+        let request = try XCTUnwrap(client.socketRequest(features: ["counts_view"]))
+        XCTAssertEqual(request.url?.absoluteString, "wss://hub.example.com:18663/api/v1/ws?features=counts_view")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer jd_1+/=")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Accept-Language"), "ja")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Sec-WebSocket-Protocol"), "the header alone authenticates, on hubs old and new")
+        XCTAssertFalse(request.url?.absoluteString.contains("jd_1") ?? true, "the token stays out of the address")
+
+        client.replaceToken("jd_2")
+        let next = try XCTUnwrap(client.socketRequest(features: []))
+        XCTAssertEqual(next.value(forHTTPHeaderField: "Authorization"), "Bearer jd_2", "a reconnect uses the current credential")
+        XCTAssertNil(next.url?.query)
     }
 
     func testWebURLKeepsTheQuery() {

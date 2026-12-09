@@ -80,6 +80,36 @@ struct ShareRedactTests {
         #expect(try ShareRedact.redactPlainText(source, options: .init(enabledCategories: [.networkPaths])) == source)
     }
 
+    // A hub's short-lived signature has the shape `v1.<claims>.<mac>`; these are synthetic.
+    private static let signature = "v1." + "eyJwIjoiL2FwaS92MSJ9" + "." + "c2FtcGxlLW1hYy12YWx1ZQ"
+
+    /// Hub links: the short-lived `sig` that replaced the device token in links, and the legacy `token`, are hidden on
+    /// absolute links, on the web's relative `/file?…` and `/api/v1/…?…` links and on signed socket addresses. The rest
+    /// of the link stays readable.
+    private static let hubLinkExamples: [(String, String)] = [
+        ("https://hub.example.com/api/v1/machines/m1/files/download?path=notes.txt&sig=" + signature,
+         "https://hub.example.com/api/v1/machines/m1/files/download?path=notes.txt&sig=••••"),
+        ("/file?machine=m1&path=report.pdf&download=1&sig=" + signature, "/file?machine=m1&path=report.pdf&download=1&sig=••••"),
+        ("Open [the report](/file?machine=m1&path=report.pdf&sig=\(signature)) now",
+         "Open [the report](/file?machine=m1&path=report.pdf&sig=••••) now"),
+        ("/api/v1/sessions/s1/image?name=a.png&SIG=" + signature, "/api/v1/sessions/s1/image?name=a.png&SIG=••••"),
+        ("wss://hub.example.com/api/v1/machines/m1/ports/5900/connect?pair=p1&sig=" + signature,
+         "wss://hub.example.com/api/v1/machines/m1/ports/5900/connect?pair=p1&sig=••••"),
+        ("https://hub.example.com/api/v1/ws?token=jd_sample&features=managers", "https://hub.example.com/api/v1/ws?token=••••&features=managers"),
+        ("/file?path=a.pdf&token=jd_sample&sig=" + signature, "/file?path=a.pdf&token=••••&sig=••••"),
+    ]
+
+    @Test(arguments: hubLinkExamples) func hubLinkCredentials(source: String, expected: String) throws {
+        let secretsOnly = ShareRedact.Options(enabledCategories: [.secrets])
+        let result = try ShareRedact.analyze(source, options: secretsOnly)
+        #expect(!result.matches.isEmpty)
+        #expect(result.matches.allSatisfy { $0.category == .secrets })
+        #expect(result.matches.allSatisfy { !source[$0.range].contains("=") && !source[$0.range].contains("&") },
+                "only the values are hidden, never a key or the next parameter")
+        #expect(try ShareRedact.redactPlainText(source, options: secretsOnly) == expected)
+        #expect(try ShareRedact.redactPlainText(source) == expected, "the default options hide them too")
+    }
+
     private static let personalInformationExamples: [(String, String)] = [
         (email, "[email]"),
         (phone, "[phone]"),

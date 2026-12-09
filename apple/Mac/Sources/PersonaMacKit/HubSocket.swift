@@ -109,14 +109,14 @@ public final class HubSocket: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func connect() {
-        guard !stopped, let url = client.socketURL(features: MacClientFeatures.requested) else { return }
+        guard !stopped, let request = client.socketRequest(features: MacClientFeatures.requested) else { return }
         onLink?(.connecting)
         opened = false
         let pinned = PinnedSessionDelegate(pin: pin)
         self.session?.invalidateAndCancel()
         let session = URLSession(configuration: .ephemeral, delegate: pinned, delegateQueue: .main)
         self.session = session
-        let task = session.webSocketTask(with: url)
+        let task = session.webSocketTask(with: request)
         self.task = task
         task.resume()
         receive(on: task)

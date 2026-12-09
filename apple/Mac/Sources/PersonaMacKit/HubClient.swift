@@ -138,14 +138,28 @@ public final class HubClient {
         try await call(.post, path, body: try JSONSerialization.data(withJSONObject: json))
     }
 
-    /// The event socket's address: `ws(s)://…/api/v1/ws?token=…&features=…`, as the web client opens it.
-    public func socketURL(features: [String]) -> URL? {
+    /// The event socket's address: `ws(s)://…/api/v1/ws?features=…`. It carries no credential: the device token is a
+    /// long-lived secret, and an address ends up in logs that a header does not. Internal, so the authorized
+    /// `socketRequest` is the only way to open the socket.
+    func socketURL(features: [String]) -> URL? {
         guard var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
         comps.scheme = comps.scheme == "https" ? "wss" : "ws"
         var path = comps.path
         while path.hasSuffix("/") { path.removeLast() }
         comps.path = path + "/api/v1/ws"
-        comps.queryItems = [URLQueryItem(name: "token", value: token)] + (features.isEmpty ? [] : [URLQueryItem(name: "features", value: features.joined(separator: ","))])
+        comps.queryItems = features.isEmpty ? nil : [URLQueryItem(name: "features", value: features.joined(separator: ","))]
         return comps.url
+    }
+
+    /// The event socket's opening request: `socketURL` with the token in `Authorization`, as the iOS app opens the same
+    /// socket and as every REST call here sends it (docs/protocol/protocol.md "Authentication"). The web's
+    /// `persona-auth.` subprotocol exists because a browser cannot set that header on a WebSocket; every hub reads the
+    /// header, while one older than the subprotocol would refuse a socket that only offered it.
+    public func socketRequest(features: [String]) -> URLRequest? {
+        guard let url = socketURL(features: features) else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue(language, forHTTPHeaderField: "Accept-Language")
+        return req
     }
 }

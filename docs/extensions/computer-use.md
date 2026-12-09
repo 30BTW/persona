@@ -279,11 +279,12 @@ Only through the hub tunnel, no new externally exposed port:
 
 - **Loading**: on `/screen/…`, the web entry bypasses login and sidebar and dynamically loads only this page: the screen-share module's page of its own (`standalonePages`, `docs/web/web.md` "Modules"). With the module off (Settings › Labs › Features, or a hub that publishes module flags without `module.screen-share`, read from one hello before anything of the page loads) the machine page has no **View screen** and the address is an unknown one. noVNC ([noVNC](https://github.com/novnc/noVNC) 1.7, MPL-2.0, `@novnc/novnc`) lives in a separate chunk, not the main bundle.
 - **Token**:
-  - The App opens it with its device token in `#token=…&embed=1`: URL fragments aren't sent to the server; the page removes it from the address bar immediately on load, keeping it only in memory.
+  - An app that embeds the page opens it with its device token in `#token=…&embed=1`: URL fragments aren't sent to the server; the page removes it from the address bar immediately on load, keeping it only in memory, and signs the screen's socket with it (`signSocketURL`).
+    - The Apple apps never open this page: the iOS app draws the screen itself ("Native client in the App" below) and authenticates that socket with `Authorization`, so no Apple app puts its long-lived token into an address.
     - Includes the machine's display name in `name=` (Mac Studio), used before the hub responds instead of displaying its id.
-    - Each value is percent-encoded only once (`ScreenViewer.url`, `percentEncodedFragment`). Before #1498, double encoding turned `jd_` device tokens into `jd%5F…` on the page, and the hub returned invalid token.
-    - Hub side unchanged: device tokens use `Authorization` or WebSocket `?token=`; devices that may answer but not type (the watch) get 403.
-    - Tests: `ScreenViewerTests`, `screen.test.ts`, `TestTheLiveScreenTakesTheAppsDeviceToken`. The last uses a stand-in Screen Sharing server to verify its version greeting is received through forwarding with a device token, while incorrect and double-encoded tokens are rejected before dialing.
+    - Each value is percent-encoded only once. Before #1498, double encoding turned `jd_` device tokens into `jd%5F…` on the page, and the hub returned invalid token.
+    - Hub side: device tokens use `Authorization`, a short-lived `?sig=` from `POST /api/v1/auth/url-sign`, or the legacy WebSocket `?token=` that older clients still send ([protocol.md](../protocol/protocol.md) "Authentication"); devices that may answer but not type (the watch) get 403.
+    - Tests: `screen.test.ts`, `TestTheLiveScreenTakesTheAppsDeviceToken`. The last uses a stand-in Screen Sharing server to verify its version greeting is received through forwarding with a device token, while incorrect and double-encoded tokens are rejected before dialing.
   - Doesn't exchange for a new browser token like web login links (which would add a device token on every open).
   - Users already logged into the web use their own token directly.
 - **Ask the hub first**: does the machine exist, is it online, is the extension enabled, is Screen Sharing on? Each has a user-facing explanation. Only then connect.

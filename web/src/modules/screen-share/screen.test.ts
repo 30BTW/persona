@@ -33,7 +33,7 @@ describe("the live screen's page", () => {
     expect(rest).toBe("/screen/macbook");
   });
 
-  // #1498: the address the app builds (ScreenViewer.url): a device token (jd_…) and the Mac's name, each encoded once.
+  // #1498: the address an embedding app builds: a device token (jd_…) and the Mac's name, each encoded once.
   it("reads the app's device token and the Mac's name as they were", () => {
     const { target, rest } = screenTarget("http://127.0.0.1:18660/screen/macstudio#token=jd_cafe00a1&name=Mac%20Studio&embed=1", () => "stored");
     expect(target).toEqual({ mid: "macstudio", token: "jd_cafe00a1", embedded: true, name: "Mac Studio", keep: "", unlock: false });

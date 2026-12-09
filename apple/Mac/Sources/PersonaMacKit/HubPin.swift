@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import PersonaWire
 import Security
 
 /// The hub certificate's pin: SHA-256 of its SubjectPublicKeyInfo DER, base64url without padding (the `fp` of a pairing
@@ -43,10 +44,25 @@ public struct HubPin: Equatable, Hashable, Codable, Sendable {
 
 /// URLSession delegate that accepts a server only when its leaf key matches the pin. The hub's certificate is self-signed,
 /// so the pin replaces the system's chain evaluation for that one hub; without a pin the default handling applies.
+/// Every request of the sessions it serves (REST and the event socket) carries the device token in `Authorization`, so
+/// a redirect is followed only within the origin the request was sent to (`redirect(_:from:)`).
 public final class PinnedSessionDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
     public let pin: HubPin?
 
     public init(pin: HubPin?) { self.pin = pin }
+
+    public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                           newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(Self.redirect(request, from: task.originalRequest))
+    }
+
+    /// The redirect to follow, nil to stop at the redirect's own answer: only to the same origin (scheme, host and port,
+    /// a WebSocket's scheme as http / https), never to Cloudflare Access's login. Another origin would get the device
+    /// token with the request. The rule of the iOS app's `HubOriginRedirects.strict`, on PersonaWire's `CloudflareAccess`.
+    static func redirect(_ next: URLRequest, from original: URLRequest?) -> URLRequest? {
+        guard CloudflareAccess.sameOrigin(next.url, original?.url) else { return nil }
+        return CloudflareAccess.follow(next, from: original)
+    }
 
     public func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                            completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
