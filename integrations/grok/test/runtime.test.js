@@ -1364,3 +1364,42 @@ test('ACP gone clears loaded generation so terminal ownership is detected before
   await holdInTerminal(f, RAW)
   await assert.rejects(f.send('While held in terminal'), (err) => err.code === 'terminal_open')
 })
+
+test('listHistory preserves fresher live updated_at over stale disk active_at and fresher disk summary over stale memory', async (t) => {
+  const f = await fixture(t)
+  const tenDaysAgo = new Date(Date.now() - 10 * 24 * 3600 * 1000).toISOString()
+  const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString()
+  const idA = `grok-chat-${HISTORY_UUIDS.assistantA}`
+  const idB = `grok-chat-${HISTORY_UUIDS.assistantB}`
+
+  await writeHistorySession(f, { raw: HISTORY_UUIDS.assistantA, cwd: f.cwd, updatedAt: tenDaysAgo, title: 'Resumed live chat' })
+  await writeHistorySession(f, { raw: HISTORY_UUIDS.assistantB, cwd: f.cwd, updatedAt: tenDaysAgo, title: 'Disk-advanced chat' })
+  await f.runtime.driver.listSessions()
+
+  // Continue assistantA live without rewriting its older summary.json on disk.
+  await f.runtime.driver.send({ session_id: idA, text: 'Resume this older thread', client_msg_id: 'hist-live-1' })
+  await until('resumed prompt started', () => f.acp.prompts.length === 1)
+  f.acp.prompts[0].resolve({ stopReason: 'end_turn' })
+  await f.runtime.sessions.get(idA).tail
+
+  // Advance assistantB on disk more recently than the in-memory copy without re-scanning.
+  await writeHistorySession(f, { raw: HISTORY_UUIDS.assistantB, cwd: f.cwd, updatedAt: fiveMinAgo, title: 'Disk-advanced chat' })
+
+  const recent = await f.runtime.driver.listHistory({
+    since: new Date(Date.now() - 3600 * 1000).toISOString(),
+    until: new Date(Date.now() + 3600 * 1000).toISOString(),
+    limit: 200,
+  })
+  assert.deepEqual(
+    recent.rows.map((r) => r.session_id),
+    [idA, idB],
+    'live-updated session must stay in recent history window ahead of older disk-updated session',
+  )
+  const rowA = recent.rows[0]
+  assert.equal(rowA.active_at, rowA.updated_at)
+  assert.ok(Date.parse(rowA.active_at) > Date.parse(fiveMinAgo), 'fresher live timestamp must not be shadowed by stale disk active_at')
+
+  const rowB = recent.rows[1]
+  assert.equal(rowB.active_at, fiveMinAgo)
+  assert.equal(rowB.updated_at, fiveMinAgo, 'fresher disk summary timestamp must also advance merged updated_at')
+})

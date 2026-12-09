@@ -367,17 +367,28 @@ export function createGrokRuntime(options = {}) {
     for (const s of sessions.values()) {
       if (s.closed) continue
       const liveRow = row(s)
+      const liveMs = parseTsMs(liveRow.active_at || liveRow.updated_at)
       const disk = byId.get(liveRow.session_id)
       // The live row is fresher for session state, but it carries no history-only fields; keep the disk summary's
-      // real active/start times and archive mark so windowing and the wire history fields stay faithful.
+      // start time and archive mark, and pick the fresher of live and disk activity timestamps so recent live turns
+      // are never shadowed by an unflushed summary.json.
       if (disk) {
-        if (!liveRow.active_at && disk.active_at) liveRow.active_at = disk.active_at
+        const diskMs = parseTsMs(disk.active_at || disk.updated_at)
+        if (Number.isFinite(liveMs) && (!Number.isFinite(diskMs) || liveMs >= diskMs)) {
+          liveRow.active_at = new Date(liveMs).toISOString()
+        } else if (Number.isFinite(diskMs)) {
+          const diskIso = new Date(diskMs).toISOString()
+          liveRow.active_at = diskIso
+          liveRow.updated_at = diskIso
+        }
         if (!liveRow.started_at && disk.started_at) liveRow.started_at = disk.started_at
         if (!liveRow.archived && disk.archived) liveRow.archived = disk.archived
         // The live list row carries the runtime identity too; keep the disk row's agent as a
         // fallback so a merge source can never yield a history row without its agent.
         if (!liveRow.agent && disk.agent) liveRow.agent = disk.agent
         if (!liveRow.agent_label && disk.agent_label) liveRow.agent_label = disk.agent_label
+      } else if (!liveRow.active_at && Number.isFinite(liveMs)) {
+        liveRow.active_at = new Date(liveMs).toISOString()
       }
       byId.set(liveRow.session_id, liveRow)
     }
