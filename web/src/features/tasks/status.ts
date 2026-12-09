@@ -3,6 +3,7 @@
 import { t } from "../../i18n";
 import { stateName } from "../../lib/state-labels";
 import { parseCoreTaskIdleReason, parseCoreTaskPhase, type CoreTaskIdleReason } from "../../lib/task-core-wire";
+import { parseTaskWaitKind, type CoreTaskWait } from "../../lib/task-wait-wire";
 import type { TaskSummary } from "./types";
 
 /** The words for each reason: the shared state names where one exists (lib/state-labels.ts), the plain idle phase for
@@ -45,4 +46,17 @@ export function taskStatusLabel(task: Pick<TaskSummary, "phase" | "idle">): stri
 export function taskIdleCue(task: Pick<TaskSummary, "phase" | "idle"> | undefined): string | undefined {
   if (!task || task.idle?.reason === "not_started") return undefined;
   return taskIdleText(task);
+}
+
+/** What a waiting task waits for, in words (#26743): the task blocking it when the hub names one ("Blocked by Organize
+ *  the test data", "… and 2 more"), else the hub's own reason, else the words for the kind of wait. */
+export function taskWaitWords(wait: CoreTaskWait | undefined): string {
+  if (!wait) return "";
+  const by = (wait.blocked_by ?? []).filter((p) => p.title.trim());
+  if (by.length === 1) return t("tasks-core.blocked_by", { title: by[0].title.trim() });
+  if (by.length > 1) return t("tasks-core.blocked_by_more", { title: by[0].title.trim(), count: by.length - 1 });
+  const reason = wait.reason?.trim();
+  if (reason) return reason;
+  const kind = parseTaskWaitKind(wait.kind);
+  return t(`tasks-core.wait_${typeof kind === "string" ? kind : "unknown"}`);
 }

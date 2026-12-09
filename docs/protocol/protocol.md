@@ -1527,7 +1527,7 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
 {"id":"todo_…","title":"Ship version 1.3 of the weather App","notes":"Notes","done_at":null,
  "created_at":"...","updated_at":"...",
  "origin":"<assistant chat id>","plan_id":"plan_…",   // only on tasks opened from an assistant chat (docs/assistant/unified-entry.md)
- "part_of":"todo_…","after":["todo_…"],   // a piece of the request part_of names, waiting for the pieces in after (docs/assistant/todos.md "Requests in pieces"); omitted for a to-do that is no piece
+ "part_of":"todo_…","after":["todo_…"],   // a piece of the request part_of names, waiting for the to-dos in after, any to-dos (docs/assistant/todos.md "Requests in pieces"); each omitted when empty
  "start_error":"rpc: connection closed",         // the task's Agent failed to start: the hub also sets done_at, and the task ends there; cleared on reopen (#1077).
                                                  // A coded refusal (a launcher the new terminal tab can't run, #1642) is the hub's sentence in the user's language; its code is on the plan's task
  "quiet":true,   // dispatched by the main chat while "notify about main-chat tasks only in the main chat" was on: fixed at creation, never changes (#1731)

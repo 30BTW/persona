@@ -37,15 +37,11 @@ describe("todosSplitTarget", () => {
     expect(answer).not.toHaveBeenCalled();
   });
 
-  it("reads legacy item links on a cold visit when the module is unavailable", async () => {
-    answer.mockResolvedValueOnce({ todo: { id: "todo_6", item_type: "personal" } });
+  it("opens every to-do on Tasks while Personal To-dos is not on, so none lands on a page that only offers to turn it on (#26743)", async () => {
     const signal = new AbortController().signal;
-    expect(await todosSplitTarget({ name: "todos", id: "todo_6", manager: "work" }, false, signal)).toEqual({ name: "module", module: "personal-todos", base: "personal-todos", path: ["items", "todo_6"], manager: "work" });
-    expect(answer).toHaveBeenLastCalledWith("/todos/todo_6", { headers: { "X-Persona-Manager": "work" }, signal });
-    answer.mockResolvedValueOnce({ todo: { id: "todo_7", item_type: "task", due_at: "2026-12-08T00:00:00Z" } });
+    expect(await todosSplitTarget({ name: "todos", id: "todo_6", manager: "work" }, false, signal)).toEqual({ name: "tasks", id: "todo_6", manager: "work" });
     expect(await todosSplitTarget({ name: "todos", id: "todo_7" }, false)).toEqual({ name: "tasks", id: "todo_7" });
-    answer.mockRejectedValueOnce(missing());
-    expect(await todosSplitTarget({ name: "todos", id: "todo_8" }, false)).toEqual({ name: "tasks", id: "todo_8" });
+    expect(answer).not.toHaveBeenCalled();
   });
 
   it("knows Personal To-dos' address, the module up or not", () => {

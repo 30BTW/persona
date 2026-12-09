@@ -18,7 +18,7 @@ Set supplied fields; "" clears text fields (clearing waiting_kind clears waiting
     "conversation_id": {"type": "string", "description": "ID or self."},
     "waiting_kind": {"type": "string", "description": "owner_decision/owner_action/external."},
     "waiting_on": {"type": "string", "maxLength": 500},
-    "part_of": {"type": "string", "description": "Parent ID; resets after."},
+    "part_of": {"type": "string", "description": "Parent ID."},
     "after": {"type": "array", "items": {"type": "string"}},
     "outward_reply": {
       "type": "object",

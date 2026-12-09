@@ -618,7 +618,7 @@ func TestTodoPiecesErrorsHideHiddenTodosFromExtensions(t *testing.T) {
 			}
 		}
 
-		// Moving a visible sibling that a hidden sibling waits on still refuses, without naming the hidden waiter.
+		// A visible to-do a hidden one waits for leaves its request freely (#26743): the hidden one keeps waiting, unnamed.
 		mixedRoot := e.create("Mixed request").ID
 		visibleSib := e.create("Visible sibling").ID
 		hiddenWaiter := e.create("Hidden waiter").ID
@@ -626,13 +626,10 @@ func TestTodoPiecesErrorsHideHiddenTodosFromExtensions(t *testing.T) {
 		e.must("PATCH", "/api/v1/todos/"+hiddenWaiter, `{"part_of":"`+mixedRoot+`","after":["`+visibleSib+`"]}`)
 		e.must("PUT", "/api/v1/todos/"+hiddenWaiter+"/agents/server/h1", "")
 		w := e.doAs(roleExtension, "PATCH", "/api/v1/todos/"+visibleSib, `{"part_of":""}`)
-		if w.Code != http.StatusBadRequest {
+		if w.Code != http.StatusOK || todoNow(e.s, visibleSib).PartOf != "" || len(todoNow(e.s, hiddenWaiter).After) != 1 {
 			t.Errorf("extension moving waited-on sibling: %d %s", w.Code, w.Body)
 		}
-		noneOf(t, "extension moving waited-on sibling", w.Body.Bytes(), hiddenWaiter, mixedRoot)
-		if got := todoNow(e.s, visibleSib).PartOf; got != mixedRoot {
-			t.Errorf("visibleSib left request despite hidden waiter: %q", got)
-		}
+		noneOf(t, "extension moving waited-on sibling", w.Body.Bytes(), hiddenWaiter)
 
 		// Positive control: extension links visible to-dos, and device still gets full piece error details.
 		if w := e.doAs(roleExtension, "PATCH", "/api/v1/todos/"+visibleOwn, `{"part_of":"`+visibleRoot+`","after":["`+visibleA+`"]}`); w.Code != http.StatusOK {

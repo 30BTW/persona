@@ -26,6 +26,7 @@ type taskDetails struct {
 	Decisions []db.TodoDecisionRow           `json:"decisions"`
 	Links     []assistantwire.TaskLinkRecord `json:"links,omitempty"`
 	Gates     []assistantwire.TaskGateRecord `json:"gates,omitempty"`
+	Blocks    []assistantwire.TaskDependent  `json:"blocks,omitempty"` // open tasks waiting for this one (#26743)
 	Handoffs  []TodoContextHandoff           `json:"handoffs,omitempty"`
 }
 
@@ -175,7 +176,7 @@ func (s *Service) readTaskRecords(ctx context.Context, id string, out *taskDetai
 	if err != nil {
 		return err
 	}
-	out.Gates = gates
+	out.Gates, out.Blocks = gates, s.readTaskBlocks(ctx, id)
 	if s.todoHandoffDB() != nil {
 		out.Handoffs, err = s.listTodoContextHandoffs(ctx, id)
 	}
@@ -191,7 +192,26 @@ func (s *Service) readTaskGates(ctx context.Context, id string) ([]assistantwire
 	for _, row := range rows {
 		gates = append(gates, taskGateRecord(row))
 	}
-	return gates, nil
+	edge := func(i int) (string, string, string, string) {
+		return rows[i].TodoID, rows[i].Kind, rows[i].TargetRef, rows[i].State
+	}
+	return taskview.NameGateTargets(gates, s.resolveBlockerTodos(ctx, taskview.TodoDoneTargets(len(rows), edge))), nil
+}
+
+// readTaskBlocks is the open tasks waiting for task id to be done, for its page's Blocks (#26743).
+func (s *Service) readTaskBlocks(ctx context.Context, id string) []assistantwire.TaskDependent {
+	st := s.todoBlockerDB()
+	if st == nil {
+		return nil
+	}
+	rows, err := st.ListActiveTodoBlockersByTarget(ctx, id)
+	if err != nil {
+		s.logf("task %s: what waits for it: %v", id, err)
+	}
+	return taskview.Dependents(len(rows), func(i int) (string, string) { return rows[i].TodoID, rows[i].Kind }, func(id string) (string, bool) {
+		t, ok := s.todoNow(id)
+		return t.Title, ok && t.DoneAt == nil
+	})
 }
 
 func taskGateRecord(g db.TodoBlockerRow) assistantwire.TaskGateRecord {

@@ -73,20 +73,20 @@ import {
   setCachedTaskTimeline,
   setTaskQuiet,
   TASK_EXTERNAL_RUN_STATUSES,
-  TASK_GATE_KINDS,
   TASK_LINK_ROLES,
   taskExternalRunID,
   taskExternalRunSource,
   taskImagePath,
   taskPhaseTone,
   taskWaitKey,
+  taskWaitWords,
   unbindTaskAgent,
   undoDismissTaskDecision,
   unlinkInboxItemFromTask,
   type TaskDetailRow,
   type TaskDetailsResponse,
   type TaskExternalRunStatus,
-  type TaskGateKind,
+  type TaskGateInput,
   type TaskLinkRole,
   type TaskTimeline,
   taskStatusLabel,
@@ -97,6 +97,7 @@ import {
   type TaskDetailBreadcrumbData,
   type TaskDetailHeaderBridge,
 } from "./TaskDetailHeaderContext";
+import { BlockerTarget, TaskBlockedBySection, TaskBlocksSection } from "./TaskBlockers";
 import { TaskStartFailureCard } from "./TaskStartFailureCard";
 import { TasksRailToggle } from "./TasksRailToggle";
 import {
@@ -188,13 +189,6 @@ function gateStateLabel(state: string): string {
   if (state === "active") return t("tasks-core.gate_state_active");
   if (state === "satisfied") return t("tasks-core.gate_state_satisfied");
   return t("tasks-core.gate_state_cancelled");
-}
-
-function gateKindLabel(kind: string): string {
-  if (kind === "todo_done") return t("tasks-core.gate_kind_todo_done");
-  if (kind === "pr_merged") return t("tasks-core.gate_kind_pr_merged");
-  if (kind === "manual_wait") return t("tasks-core.gate_kind_manual_wait");
-  return kind;
 }
 
 function linkRoleTone(role: string): "green" | "ai" | "muted" {
@@ -562,8 +556,6 @@ export function TaskDetailView({
 
   // Loop 4: Gates & Links add forms
   const [gateFormOpen, setGateFormOpen] = useState(false);
-  const [gateKind, setGateKind] = useState<TaskGateKind>("todo_done");
-  const [gateTarget, setGateTarget] = useState("");
 
   const [linkFormOpen, setLinkFormOpen] = useState(false);
   const [linkRole, setLinkRole] = useState<TaskLinkRole>("reference");
@@ -1216,17 +1208,22 @@ export function TaskDetailView({
     });
   };
 
-  // Loop 4: Gates & Links
-  const submitGate = (e: React.FormEvent) => {
-    e.preventDefault();
+  // Loop 4: Gates & Links. What the task waits for (TaskBlockers.tsx, #26743).
+  const addGate = (input: TaskGateInput) => {
     if (!task || !canWrite) return;
-    const target = gateTarget.trim();
-    if (!target) return;
     void runAction("add-gate", async () => {
-      await addTaskGate(task.id, { kind: gateKind, target }, targetManager);
-      setGateTarget("");
+      await addTaskGate(task.id, input, targetManager);
       setGateFormOpen(false);
       toast(t("tasks-core.gate_added"), "ok");
+      onMutated?.();
+      reload();
+    });
+  };
+  const finishGate = (gateId: string, done: boolean) => {
+    if (!task) return;
+    void runAction(`${done ? "sat" : "rmg"}:${gateId}`, async () => {
+      await (done ? satisfyTaskGate : removeTaskGate)(task.id, gateId, targetManager);
+      toast(t(done ? "tasks-core.gate_satisfied" : "tasks-core.gate_removed"), "ok");
       onMutated?.();
       reload();
     });
@@ -1625,7 +1622,7 @@ export function TaskDetailView({
   const parsedPhase = parseCoreTaskPhase(task.phase);
   const tone = taskPhaseTone(task.phase);
   const waitKey = taskWaitKey(task.wait);
-  const waitReasonText = task.wait?.reason?.trim() || (waitKey ? t(`tasks-core.wait_${waitKey}`) : "");
+  const waitReasonText = taskWaitWords(task.wait);
   const showStageBar = task.stage_kind !== "general" && todoStageIndex(task.stage) >= 0;
   const gates = detail.gates ?? [];
   const activeGates = gates.filter((g) => g.state === "active");
@@ -2156,7 +2153,7 @@ export function TaskDetailView({
               </section>
             )}
 
-            {waitReasonText && (
+            {waitReasonText && !(waitKey === "dependency" && activeGates.length > 0) && (
               <div
                 className="task-detail-wait-banner"
                 data-tone={tone}
@@ -2179,109 +2176,21 @@ export function TaskDetailView({
               </div>
             )}
 
-            {(activeGates.length > 0 || gateFormOpen) && (
-              <section className="task-detail-active-gates" data-testid="task-gates-section">
-                <div className="task-detail-active-gates-head">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Icon name="shieldAlert" size={14} className="shrink-0" />
-                    <span>{t("tasks-core.section_active_gates")}</span>
-                    {activeGates.length > 0 && (
-                      <span className="tabular-nums opacity-80">{activeGates.length}</span>
-                    )}
-                  </span>
-                  {canWrite && !terminal && (
-                    <Button tone="quiet" size="sm" icon="plus" onClick={() => setGateFormOpen((v) => !v)}>
-                      {t("tasks-core.gate_add")}
-                    </Button>
-                  )}
-                </div>
-
-                {gateFormOpen && canWrite && (
-                  <form onSubmit={submitGate} className="flex flex-col gap-2 rounded-control border border-line bg-surface p-3">
-                    <div className="flex flex-wrap gap-2">
-                      {TASK_GATE_KINDS.map((kind) => (
-                        <Button
-                          key={kind}
-                          tone={gateKind === kind ? "primary" : "secondary"}
-                          size="sm"
-                          onClick={() => setGateKind(kind)}
-                        >
-                          {gateKindLabel(kind)}
-                        </Button>
-                      ))}
-                    </div>
-                    <input
-                      type="text"
-                      value={gateTarget}
-                      placeholder={t("tasks-core.gate_target_placeholder")}
-                      onChange={(e) => setGateTarget(e.target.value)}
-                      className="tasks-core-input"
-                      required
-                    />
-                    <div className="flex flex-wrap justify-end gap-2">
-                      <Button tone="quiet" size="sm" onClick={() => setGateFormOpen(false)}>
-                        {t("tasks-core.cancel")}
-                      </Button>
-                      <Button tone="primary" size="sm" type="submit" busy={busyAction === "add-gate"}>
-                        {t("tasks-core.save")}
-                      </Button>
-                    </div>
-                  </form>
-                )}
-
-                {activeGates.length > 0 && (
-                  <ul className="task-detail-active-gate-list">
-                    {activeGates.map((g) => (
-                      <li key={g.id} className="task-detail-active-gate-row" data-testid="task-active-gate-row">
-                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span className="tasks-core-pill" data-tone={gateStateTone(g.state)}>
-                            {gateStateLabel(g.state)}
-                          </span>
-                          <span className="text-tree-row font-medium text-ink">{gateKindLabel(g.kind)}</span>
-                          <span className="min-w-0 truncate text-tree-row text-ink-2" title={g.target}>
-                            {g.target}
-                          </span>
-                        </div>
-                        {canWrite && (
-                          <div className="flex shrink-0 items-center gap-1">
-                            <Button
-                              tone="secondary"
-                              size="sm"
-                              busy={busyAction === `sat:${g.id}`}
-                              onClick={() =>
-                                void runAction(`sat:${g.id}`, async () => {
-                                  await satisfyTaskGate(task.id, g.id, targetManager);
-                                  toast(t("tasks-core.gate_satisfied"), "ok");
-                                  onMutated?.();
-                                  reload();
-                                })
-                              }
-                            >
-                              {t("tasks-core.gate_satisfy")}
-                            </Button>
-                            <Button
-                              tone="quiet"
-                              size="sm"
-                              busy={busyAction === `rmg:${g.id}`}
-                              onClick={() =>
-                                void runAction(`rmg:${g.id}`, async () => {
-                                  await removeTaskGate(task.id, g.id, targetManager);
-                                  toast(t("tasks-core.gate_removed"), "ok");
-                                  onMutated?.();
-                                  reload();
-                                })
-                              }
-                            >
-                              {t("tasks-core.gate_remove")}
-                            </Button>
-                          </div>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            )}
+            <TaskBlockedBySection
+              taskId={task.id}
+              manager={targetManager}
+              gates={activeGates}
+              canWrite={canWrite}
+              terminal={terminal}
+              formOpen={gateFormOpen}
+              onFormOpen={setGateFormOpen}
+              busyAction={busyAction}
+              onAdd={addGate}
+              onMarkDone={(id) => finishGate(id, true)}
+              onRemove={(id) => finishGate(id, false)}
+              onOpen={(id) => handleSlotOpenTask(id)}
+            />
+            <TaskBlocksSection blocks={detail.blocks ?? []} manager={targetManager} onOpen={(id) => handleSlotOpenTask(id)} />
 
             <AgentCommunicationScopes key={`${owner}:${task.manager || effectiveManager}:${task.id}`} manager={task.manager || effectiveManager} todoId={task.id} />
 
@@ -3451,16 +3360,12 @@ export function TaskDetailView({
                 <ul className="mt-2 flex flex-col gap-1.5">
                   {historicalGates.map((g) => (
                     <li key={g.id} className="tasks-core-item-row">
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span className="tasks-core-pill" data-tone={gateStateTone(g.state)}>
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <span className="tasks-core-pill shrink-0" data-tone={gateStateTone(g.state)}>
                           {gateStateLabel(g.state)}
                         </span>
-                        <span className="text-tree-row font-medium text-ink-2">{gateKindLabel(g.kind)}</span>
-                        <span className="min-w-0 truncate text-tree-row text-ink-3" title={g.target}>
-                          {g.target}
-                        </span>
+                        <BlockerTarget gate={g} manager={targetManager} onOpen={(id) => handleSlotOpenTask(id)} muted />
                       </div>
-                      <span className="text-submeta text-ink-3">{t("tasks-core.gate_epoch", { epoch: g.edge_epoch })}</span>
                     </li>
                   ))}
                 </ul>

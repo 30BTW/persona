@@ -147,3 +147,41 @@ func TestResolvePrerequisitesRespectsBlockedIDsAndAcceptanceGate(t *testing.T) {
 		t.Fatalf("unaccepted prerequisite reported done: %+v", gotAccepted[0])
 	}
 }
+
+// The tasks a task waits for, by title, from its saved task-done edges: active ones only, once each, in order, and
+// only those whose task the reader can see (#26743).
+func TestBlockedBy(t *testing.T) {
+	type edge struct{ todo, kind, target, state string }
+	edges := []edge{
+		{"todo_report", "todo_done", "todo_prep", "active"},
+		{"todo_report", "pr_merged", "https://example.com/org/repo/pull/7", "active"},
+		{"todo_report", "todo_done", "todo_old", "satisfied"},
+		{"todo_report", "todo_done", "todo_gone", "active"},
+		{"todo_report", "todo_done", "todo_prep", "active"},
+		{"todo_release", "todo_done", "todo_report", "active"},
+	}
+	at := func(i int) (string, string, string, string) {
+		return edges[i].todo, edges[i].kind, edges[i].target, edges[i].state
+	}
+	targets := TodoDoneTargets(len(edges), at)
+	if len(targets) != 4 {
+		t.Fatalf("targets = %v, want the four task-done targets", targets)
+	}
+	ResolveBlockerTargets(targets, "A related to-do", func(id string) (bool, string, bool, bool) {
+		titles := map[string]string{"todo_prep": "Organize the test data", "todo_report": "Generate the report", "todo_old": "Old"}
+		title, ok := titles[id]
+		return ok, title, false, false
+	})
+	blockers := ActiveTodoBlockers(len(edges), at, targets)
+	got := map[string][]assistantwire.CoreTaskPrerequisite{}
+	for todo, list := range blockers {
+		got[todo] = BlockedBy(list)
+	}
+	want := map[string][]assistantwire.CoreTaskPrerequisite{
+		"todo_report":  {{ID: "todo_prep", Title: "Organize the test data"}},
+		"todo_release": {{ID: "todo_report", Title: "Generate the report"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("BlockedBy = %+v, want %+v", got, want)
+	}
+}

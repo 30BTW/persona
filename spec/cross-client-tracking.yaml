@@ -1,5 +1,39 @@
 schema_version: 1
 items:
+  - id: task-dependencies-and-one-todo-home
+    title: Task dependencies by title, and one home for every to-do
+    priority: P1
+    kind: sync-fix
+    client_changes:
+      - With Personal To-dos not on, open every to-do in Tasks, which then lists them all.
+      - Show a task waiting on others as Blocked by the other task's title, linked, never a raw id or a gate.
+      - On a task page, list what blocks it and what it blocks, and add a blocker by picking a task by its title.
+    impact: A to-do the assistant makes is always where the owner looks, and dependencies read like a task tracker's.
+    rollout: The hub adds optional wire fields (wait blocked_by, gate target_title and target_status, detail blocks); older clients ignore them and keep their current display.
+    clients:
+      server:
+        status: gap
+        note: Tasks lists every owner to-do while Personal To-dos is not loaded; after names any to-do; Core reads carry the prerequisite titles. Pending release.
+      web:
+        status: gap
+        note: Blocked by and Blocks sections with links, a task picker for Add blocker, plain wording, and to-do addresses opening in Tasks while Personal To-dos is off. Pending release.
+      ios:
+        status: gap
+        note: Show blocked_by, gate titles and blocks, add a blocker picker, and route to-dos to Tasks while Personal To-dos is off.
+      android:
+        status: gap
+        note: Android shows to-dos through the legacy list; prerequisites by title and the routing rule come with the Tasks split.
+      harmony:
+        status: gap
+        note: The task page still draws gates as kind, raw target and state; replace with Blocked by and Blocks.
+    exit_bar: Every client shows a task's prerequisites by title with a link, lets the owner add one by picking a task, and opens every to-do where its list shows it.
+    evidence:
+      issues: [26743, 26774, 26775]
+      paths:
+        - docs/assistant/todos.md
+        - schema/wire/task-wait.schema.json
+        - web/src/views/tasks/TaskBlockers.tsx
+        - server/internal/assistant/todo_pieces.go
   - id: automatic-memory-organization
     title: Automatic memory organization status, history, and undo
     priority: P2

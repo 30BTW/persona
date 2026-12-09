@@ -12,6 +12,9 @@ import (
 const (
 	PersonalTodosPath = assistantwire.PersonalTodosPath
 	TodoRemindersJob  = "todo-reminders"
+	// PersonalTodosModule is the id of the module that serves the personal checklist. While it is not loaded, Tasks is
+	// the home of every to-do it would show (docs/assistant/todos.md "Personal to-dos module", #26743).
+	PersonalTodosModule = "personal-todos"
 )
 
 // PersonalTodoPort lets the personal checklist use the canonical to-do ledger and its reminder and import workers.

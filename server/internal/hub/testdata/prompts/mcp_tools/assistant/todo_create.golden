@@ -85,7 +85,7 @@
         "items": {
           "type": "string"
         },
-        "description": "Sibling IDs to wait for."
+        "description": "To-dos to finish first."
       },
       "repository_bindings": {
         "type": "object",

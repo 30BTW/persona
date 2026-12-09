@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"bytes"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -17,21 +18,84 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// Personal items are filtered before paging while the personal checklist is their home. With it off, Tasks lists them
+// too, so nothing the owner or the assistant makes is filed where nobody looks; a to-do that waits is a task either way
+// (#26743).
 func TestCoreTaskListFiltersPersonalBeforePaging(t *testing.T) {
-	e := newTodoEnv(t, nil)
-	todoViewClock(e)
-	enableCoreTaskReads(t, e.s)
-	task := decodeTaskReply[assistantwire.TaskWriteReply](t, e.must(http.MethodPost, "/api/v1/tasks", `{"title":"Prepare the release"}`)).Task
-	e.create("Pick up supplies")
-	personal := e.create("Book an appointment")
-	e.must(http.MethodPatch, "/api/v1/todos/"+personal.ID, `{"item_type":"personal","done":true}`)
+	for _, checklist := range []bool{personalModuleCompiled(), false} {
+		e := newTodoEnv(t, nil)
+		if !checklist {
+			e = personalTodoEnv(t, &memStore{})
+		}
+		todoViewClock(e)
+		enableCoreTaskReads(t, e.s)
+		task := decodeTaskReply[assistantwire.TaskWriteReply](t, e.must(http.MethodPost, "/api/v1/tasks", `{"title":"Prepare the release"}`)).Task
+		supplies := e.create("Pick up supplies")
+		personal := e.create("Book an appointment")
+		e.must(http.MethodPatch, "/api/v1/todos/"+personal.ID, `{"item_type":"personal","done":true}`)
+		pieceTool(t, e.s, "conv1", "todo_create", map[string]any{"title": "Release check", "waiting_kind": "external", "waiting_on": "the deploy"})
+		release := mustTodo(t, e.s, "Release check")
 
-	w := e.must(http.MethodGet, "/api/v1/tasks?limit=1", "")
-	list := decodeTaskReply[assistantwire.TaskList](t, w)
-	if len(list.Tasks) != 1 || list.Tasks[0].ID != task.ID || list.NextCursor != "" ||
-		list.Counts != (assistantwire.TaskListCounts{Open: 1}) {
-		t.Fatalf("Core page = %+v, want only %s and no further page", list, task.ID)
+		want, counts := []string{release.ID, task.ID.String()}, assistantwire.TaskListCounts{Open: 2}
+		if !checklist {
+			want, counts = []string{release.ID, supplies.ID, task.ID.String()}, assistantwire.TaskListCounts{Open: 3, Closed: 1}
+		}
+		list := decodeTaskReply[assistantwire.TaskList](t, e.must(http.MethodGet, "/api/v1/tasks?limit=3&filter=active", ""))
+		var got []string
+		for _, row := range list.Tasks {
+			got = append(got, row.ID.String())
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) || list.NextCursor != "" || list.Counts != counts {
+			t.Fatalf("checklist %v: Core page = %v %+v, want %v %+v", checklist, got, list.Counts, want, counts)
+		}
 	}
+}
+
+// A task waiting for another names it on its list row and its page, and the other's page lists what it blocks: titles,
+// never only ids. The assistant's after makes one task wait for another with no request around them (#26743).
+func TestCoreTaskBlockedByNamesTheTask(t *testing.T) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+		if database == nil {
+			t.Skip("gates are kept in the store")
+		}
+		todoViewClock(e)
+		enableCoreTaskReads(t, e.s)
+		create := func(title string) assistantwire.TaskWritten {
+			return decodeTaskReply[assistantwire.TaskWriteReply](t, e.must(http.MethodPost, "/api/v1/tasks", `{"title":"`+title+`"}`)).Task
+		}
+		prep, report := create("Organize the test data"), create("Generate the report")
+		e.must(http.MethodPost, "/api/v1/tasks/"+report.ID.String()+"/gates", `{"kind":"todo_done","target":"`+prep.ID.String()+`"}`)
+		pieceTool(t, e.s, "conv1", "todo_create", map[string]any{"title": "Release check", "after": []string{report.ID.String()}})
+		release := mustTodo(t, e.s, "Release check")
+
+		blockedBy := map[string][]assistantwire.CoreTaskPrerequisite{}
+		for _, row := range decodeTaskReply[assistantwire.TaskList](t, e.must(http.MethodGet, "/api/v1/tasks", "")).Tasks {
+			if row.Wait != nil && row.Wait.Kind == assistantwire.TaskWaitKindDependency {
+				blockedBy[row.ID.String()] = row.Wait.BlockedBy
+			}
+		}
+		want := map[string][]assistantwire.CoreTaskPrerequisite{
+			report.ID.String(): {{ID: prep.ID, Title: "Organize the test data"}},
+			release.ID:         {{ID: report.ID, Title: "Generate the report"}},
+		}
+		if !maps.EqualFunc(blockedBy, want, slices.Equal) {
+			t.Fatalf("blocked_by on the list = %+v, want %+v", blockedBy, want)
+		}
+		type page struct {
+			Gates  []assistantwire.TaskGateRecord
+			Blocks []assistantwire.TaskDependent
+		}
+		gates := decodeTaskReply[page](t, e.must(http.MethodGet, "/api/v1/tasks/"+report.ID.String(), "")).Gates
+		if len(gates) != 1 || gates[0].TargetTitle != "Organize the test data" || gates[0].TargetStatus != assistantwire.TodoBlockerTargetStatusOpen {
+			t.Fatalf("the waiting task's gates = %+v", gates)
+		}
+		blocks := decodeTaskReply[page](t, e.must(http.MethodGet, "/api/v1/tasks/"+report.ID.String(), "")).Blocks
+		if len(blocks) != 1 || blocks[0].ID.String() != release.ID || blocks[0].Title != "Release check" {
+			t.Fatalf("what the report blocks = %+v", blocks)
+		}
+	})
 }
 
 func TestCoreTaskListKeepsSharedLedgerHistoryPostgres(t *testing.T) {

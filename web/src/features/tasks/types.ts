@@ -132,6 +132,15 @@ export interface TaskGateRecord {
   created_at: string;
   updated_at: string;
   resolved_at?: string;
+  /** A todo_done gate's task as the reader sees it: its title and whether it is open, done or cancelled (#26743). */
+  target_title?: string;
+  target_status?: "open" | "done" | "cancelled" | (string & {});
+}
+
+/** An open task waiting for this one to be done: the task page's Blocks (#26743). */
+export interface TaskDependent {
+  id: string;
+  title: string;
 }
 
 export interface TaskGateInput {
@@ -396,6 +405,7 @@ export interface TaskDetailsResponse {
   decisions: TaskDecisionRow[];
   links?: TaskLinkRecord[];
   gates?: TaskGateRecord[];
+  blocks?: TaskDependent[];
   handoffs?: TaskContextHandoff[];
 }
 

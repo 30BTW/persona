@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -85,6 +86,7 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 	if cfg.tasksKernelOn() || !legacy {
 		p.tasks = make([]taskReadProjection, len(list))
 	}
+	checklist := s.modules.Loaded(modapi.PersonalTodosModule) // none loaded: Tasks is every owner to-do's home (#26743)
 	b := &s.tbriefs
 	b.mu.Lock()
 	for i := range facts {
@@ -107,7 +109,8 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		}
 		if p.tasks != nil {
 			row := &list[i]
-			p.tasks[i].listed = row.hasChildren || workspaceHasTaskWork(row.Todo, len(reposByTodo[row.ID]) > 0)
+			p.tasks[i].listed = row.hasChildren || workspaceHasTaskWork(row.Todo, len(reposByTodo[row.ID]) > 0) ||
+				!checklist && !row.isConcern() && !isAskTodo(row.ID)
 		}
 		if brief := b.briefs[b.links[f.ID].Brief]; brief != nil {
 			contract := brief.contract()
@@ -155,6 +158,7 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 			}
 		}
 	}
+	s.taskBlockedBy(ctx, list, p.tasks)
 	if v2 && legacy {
 		for i := range p.views {
 			if p.views[i].Phase == assistantwire.TodoPhaseDone {
@@ -616,9 +620,10 @@ func parkedBlockerTodoID(t Todo) wireids.TodoID {
 }
 
 // Resolve the labels once per read, including targets outside the current page or view recheck.
-func (s *Service) resolveBlockerTodos(ctx context.Context, targets map[wireids.TodoID]projection.BlockerTodo) {
+// resolveBlockerTodos fills in targets' titles and statuses, and returns targets.
+func (s *Service) resolveBlockerTodos(ctx context.Context, targets map[wireids.TodoID]projection.BlockerTodo) map[wireids.TodoID]projection.BlockerTodo {
 	if len(targets) == 0 {
-		return
+		return targets
 	}
 	fallback := i18n.T(s.lang(ctx), "assistant-tasks.linked_task")
 	s.todos.mu.RLock()
@@ -639,6 +644,7 @@ func (s *Service) resolveBlockerTodos(ctx context.Context, targets map[wireids.T
 			return shown
 		})
 	}
+	return targets
 }
 
 // populateTodoRepoGates computes and attaches the weakest-link Target Repo delivery gate summary

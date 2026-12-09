@@ -7,7 +7,6 @@ import { useRoster } from "./managers";
 import type { Route } from "./router";
 import { PERSONAL_TODOS_PAGE } from "./personal-todos-address";
 import { useStore } from "./store";
-import { isAgentTask, type Todo } from "./todos";
 
 export { isPersonalTodosAddress, PERSONAL_TODOS_PAGE } from "./personal-todos-address";
 
@@ -31,7 +30,8 @@ type TodosRoute = Extract<Route, { name: "todos" }>;
 /** Where a To-dos address goes once To-dos is split: a to-do to its own page, Personal To-dos' for one of its items
  *  (a task with a personal schedule stays a task) and Tasks' otherwise, the addresses the Inbox opens them at
  *  (`inboxWorkRoute`, lib/inbox-work.ts); the calendar to Personal To-dos' calendar; anything else to Tasks, where what
- *  needs the owner is. Read the item from the module when available or from the legacy ledger otherwise. */
+ *  needs the owner is. While Personal To-dos is not on, Tasks is every to-do's home (the hub lists them all there,
+ *  #26743): a to-do opens in Tasks, never on a page that only offers to turn a module on. */
 export async function todosSplitTarget(route: TodosRoute, ready: boolean, signal?: AbortSignal): Promise<Route> {
   const manager = route.manager ? { manager: route.manager } : {};
   const personal = (path: string[]): Route => ({ name: "module", module: PERSONAL_TODOS_PAGE, base: PERSONAL_TODOS_PAGE, path, ...manager });
@@ -40,17 +40,13 @@ export async function todosSplitTarget(route: TodosRoute, ready: boolean, signal
   return mine ? personal(["items", route.id]) : { name: "tasks", id: route.id, ...manager };
 }
 
-/** Whether `id` is a personal item. Tasks handles items that cannot be read. */
+/** Whether `id` is an item of Personal To-dos, which is on. Tasks handles items that cannot be read. */
 async function isPersonalItem(id: string, manager: string | undefined, ready: boolean, signal?: AbortSignal): Promise<boolean> {
+  if (!ready) return false;
   const key = encodeURIComponent(id);
-  const request = { headers: itemHeaders(manager), signal };
   try {
-    if (ready) {
-      const { item } = await api<{ item?: { schedule_only?: boolean } }>(`/modules/personal-todos/items/${key}`, request);
-      return item !== undefined && item.schedule_only !== true;
-    }
-    const { todo } = await api<{ todo?: Todo }>(`/todos/${key}`, request);
-    return todo !== undefined && !isAgentTask(todo);
+    const { item } = await api<{ item?: { schedule_only?: boolean } }>(`/modules/personal-todos/items/${key}`, { headers: itemHeaders(manager), signal });
+    return item !== undefined && item.schedule_only !== true;
   } catch (e) {
     if (signal?.aborted) throw e;
     return false;

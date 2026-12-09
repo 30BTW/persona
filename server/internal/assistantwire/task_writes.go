@@ -125,6 +125,16 @@ type TaskGateRecord struct {
 	CreatedAt  time.Time         `json:"created_at"`
 	UpdatedAt  time.Time         `json:"updated_at"`
 	ResolvedAt time.Time         `json:"resolved_at,omitzero"`
+	// For a todo_done gate whose task the reader can see: that task's title and whether it is open, done or cancelled,
+	// so a client says Blocked by <title> and links it, never the raw id (#26743).
+	TargetTitle  string                  `json:"target_title,omitempty"`
+	TargetStatus TodoBlockerTargetStatus `json:"target_status,omitempty"`
+}
+
+// TaskDependent is an open task waiting for another one to be done: the task detail's blocks (#26743).
+type TaskDependent struct {
+	ID    TaskID    `json:"id"`
+	Title TaskTitle `json:"title"`
 }
 
 type TaskGateReply struct {

@@ -59,7 +59,7 @@
       },
       "part_of": {
         "type": "string",
-        "description": "Parent ID; resets after."
+        "description": "Parent ID."
       },
       "after": {
         "type": "array",

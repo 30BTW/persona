@@ -4961,7 +4961,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Sibling IDs to wait for."
+          "description": "To-dos to finish first."
         },
         "repository_bindings": {
           "type": "object",
@@ -5117,7 +5117,7 @@
         },
         "part_of": {
           "type": "string",
-          "description": "Parent ID; resets after."
+          "description": "Parent ID."
         },
         "after": {
           "type": "array",
@@ -5851,7 +5851,7 @@
   },
   {
     "name": "task_gates",
-    "description": "List or change a task's start gates. For add, supply kind and target (prerequisite task ID, PR URL or manual check reference). For satisfy and remove, supply gate_id. Only a manual wait can be satisfied directly. Use satisfy when the person confirms that check.",
+    "description": "List or change what a task waits for before it can start (its prerequisites). For add, supply kind and target (ID of the task to finish first, PR URL or manual check reference). For satisfy and remove, supply gate_id. Only a manual wait can be satisfied directly. Use satisfy when the person confirms that check. Tell the person in plain words (\"starts after A is done\"), never \"gate\".",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,

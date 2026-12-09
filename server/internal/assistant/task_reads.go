@@ -133,6 +133,31 @@ func (s *Service) readTaskGateWaits(ctx context.Context, ids []string) map[strin
 	return waits
 }
 
+// taskBlockedBy names, on each task waiting for other tasks, the tasks it waits for (the wait's blocked_by, #26743):
+// from the active blockers the projection read, or from the saved gates when it read none (todos_v2 off).
+func (s *Service) taskBlockedBy(ctx context.Context, list []listedTodo, tasks []taskReadProjection) {
+	var unread []string
+	for i := range tasks {
+		if taskview.WaitsOnTasks(tasks[i].summary.Wait) && list[i].ActiveBlockers == nil {
+			unread = append(unread, list[i].ID)
+		}
+	}
+	var saved map[string][]assistantwire.TodoActiveBlocker
+	if st := s.todoBlockerDB(); st != nil && len(unread) > 0 {
+		edges, err := st.ListTodoReadinessBlockers(ctx, unread)
+		if err != nil {
+			s.logf("task projection: read what tasks wait for: %v", err)
+		}
+		edge := func(i int) (string, string, string, string) {
+			return edges[i].TodoID, edges[i].Kind, edges[i].TargetRef, edges[i].State
+		}
+		saved = taskview.ActiveTodoBlockers(len(edges), edge, s.resolveBlockerTodos(ctx, taskview.TodoDoneTargets(len(edges), edge)))
+	}
+	for i := range tasks {
+		tasks[i].summary.Wait = taskview.NameBlockedBy(tasks[i].summary.Wait, list[i].ActiveBlockers, saved[list[i].ID])
+	}
+}
+
 // The revision shares the write counter and the existing live and clock-driven
 // view checks. Each row contributes a digest of its Core summary and its
 // contribution to the list counts.
