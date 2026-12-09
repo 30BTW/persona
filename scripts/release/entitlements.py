@@ -24,6 +24,7 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -150,29 +151,56 @@ def sign(archive):
 
 
 def signed(bundle):
-    out = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", bundle], capture_output=True).stdout
-    return plistlib.loads(out) if out.strip() else {}
+    result = subprocess.run(
+        ["codesign", "-d", "--entitlements", "-", "--xml", bundle],
+        capture_output=True,
+        timeout=120,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or b"").decode("utf-8", "replace").strip()
+        sys.exit("entitlements: codesign failed for %s (%d): %s" % (bundle, result.returncode, detail))
+    return plistlib.loads(result.stdout) if result.stdout.strip() else {}
+
+
+def _safe_extract_ipa(archive, tmp):
+    root = os.path.realpath(tmp)
+    for member in archive.infolist():
+        if ((member.external_attr >> 16) & 0o170000) == 0o120000:
+            sys.exit("entitlements: unsafe symlink member in archive: %s" % member.filename)
+        parts = os.path.normpath(member.filename).split(os.sep)
+        if member.filename.startswith(("/", "\\")) or ".." in parts or "\\" in member.filename:
+            sys.exit("entitlements: unsafe archive path: %s" % member.filename)
+        dest = os.path.realpath(os.path.join(root, member.filename))
+        if dest != root and not dest.startswith(root + os.sep):
+            sys.exit("entitlements: unsafe archive path: %s" % member.filename)
+        if member.is_dir():
+            os.makedirs(dest, exist_ok=True)
+            continue
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with archive.open(member) as src, open(dest, "wb") as dst:
+            shutil.copyfileobj(src, dst)
 
 
 def check(path):
-    exported = path.endswith((".ipa", ".pkg"))
+    clean_path = path.rstrip("/") or path
+    exported = clean_path.endswith((".ipa", ".pkg"))
     with tempfile.TemporaryDirectory() as tmp:
-        if path.endswith(".ipa"):
-            with zipfile.ZipFile(path) as z:
-                z.extractall(tmp)
+        if clean_path.endswith(".ipa"):
+            with zipfile.ZipFile(clean_path) as z:
+                _safe_extract_ipa(z, tmp)
             subprocess.run(["chmod", "-R", "u+rwX", tmp], check=True)  # zipfile drops the modes codesign reads
             app = app_bundle(os.path.join(tmp, "Payload"))
-        elif path.endswith(".pkg"):
-            subprocess.run(["pkgutil", "--expand-full", path, os.path.join(tmp, "x")], check=True, capture_output=True)
+        elif clean_path.endswith(".pkg"):
+            subprocess.run(["pkgutil", "--expand-full", clean_path, os.path.join(tmp, "x")], check=True, capture_output=True)
             found = [os.path.join(r, d) for r, ds, _ in os.walk(os.path.join(tmp, "x"))
                      for d in ds if d in ("Persona.app",)]
             if len(found) != 1:
                 sys.exit("entitlements: expected one Persona.app or Persona.app in %s" % path)
             app = found[0]
-        elif path.endswith(".xcarchive"):
-            app = app_bundle(os.path.join(path, "Products", "Applications"))
+        elif clean_path.endswith(".xcarchive"):
+            app = app_bundle(os.path.join(clean_path, "Products", "Applications"))
         else:
-            app = path
+            app = clean_path
         known = targets()
         problems = []
         for b in bundles(app):
@@ -183,8 +211,8 @@ def check(path):
                 problems.append("%s: no target builds %s" % (name, key[0]))
                 continue
             have = signed(b)
-            appid = have.get("application-identifier", "")
-            prefix = appid[:appid.index(".") + 1] if "." in appid else team_prefix(settings)
+            appid = have.get("application-identifier") or have.get("com.apple.application-identifier") or ""
+            prefix = appid[:appid.index(".") + 1] if isinstance(appid, str) and "." in appid else team_prefix(settings)
             ents = wanted(settings, prefix) or {}
             groups = have.get("keychain-access-groups", [])
             for g in ents.get("keychain-access-groups", []):
@@ -238,7 +266,7 @@ def check(path):
             print(p)
         if problems:
             sys.exit("entitlements: %d problem(s) in %s" % (len(problems), path))
-        print("entitlements ok: %d bundles in %s" % (len(bundles(app)), os.path.basename(path)))
+        print("entitlements ok: %d bundles in %s" % (len(bundles(app)), os.path.basename(clean_path)))
         print("no CallKit: %d Mach-O files checked" % macho)
 
 
