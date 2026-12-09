@@ -6,6 +6,9 @@ export function createMcpProxy({ tools, call }) {
   const token = randomBytes(32).toString('hex')
   const sessions = new Map()
   const pathFor = (session) => `/mcp/${encodeURIComponent(session.id)}`
+  let starting
+  let abortStarting
+  let closed = false
   const server = createServer(async (req, res) => {
     const supplied = Buffer.from(String(req.headers.authorization || ''))
     const expected = Buffer.from(`Bearer ${token}`)
@@ -24,6 +27,7 @@ export function createMcpProxy({ tools, call }) {
         if (size > 2 * 1024 * 1024) { res.writeHead(413).end(); req.destroy(); return }
         chunks.push(chunk)
       }
+      if (closed || sessions.get(pathname) !== session) { res.writeHead(404).end(); return }
       const msg = JSON.parse(Buffer.concat(chunks).toString())
       if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
         res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }))
@@ -47,20 +51,60 @@ export function createMcpProxy({ tools, call }) {
       else res.end()
     }
   })
-  let starting
+  async function ensureListening() {
+    if (closed) throw new Error('MCP proxy closed')
+    starting ??= new Promise((resolve, reject) => {
+      let settled = false
+      const settle = (fn, value) => {
+        if (settled) return
+        settled = true
+        abortStarting = undefined
+        fn(value)
+      }
+      const onError = (error) => {
+        server.off('listening', onListening)
+        if (!settled) starting = undefined
+        settle(reject, closed ? new Error('MCP proxy closed') : error)
+      }
+      const onListening = () => {
+        server.off('error', onError)
+        server.unref?.()
+        if (closed) {
+          try { server.closeAllConnections?.() } catch {}
+          try { server.close() } catch {}
+          settle(reject, new Error('MCP proxy closed'))
+          return
+        }
+        settle(resolve)
+      }
+      abortStarting = () => {
+        starting = undefined
+        settle(reject, new Error('MCP proxy closed'))
+      }
+      server.once('error', onError)
+      server.once('listening', onListening)
+      server.listen(0, '127.0.0.1')
+    })
+    await starting
+    if (closed) throw new Error('MCP proxy closed')
+    const addr = server.address()
+    if (!addr || typeof addr === 'string') throw new Error('MCP proxy closed')
+    return addr.port
+  }
   return {
     async forSession(session) {
-      starting ??= new Promise((resolve, reject) => {
-        const onError = (error) => { starting = undefined; reject(error) }
-        server.once('error', onError)
-        server.listen(0, '127.0.0.1', () => { server.off('error', onError); resolve() })
-      })
-      await starting
+      const port = await ensureListening()
       const path = pathFor(session)
       sessions.set(path, session)
-      return [{ type: 'http', name: 'persona', url: `http://127.0.0.1:${server.address().port}${path}`, headers: [{ name: 'Authorization', value: `Bearer ${token}` }] }]
+      return [{ type: 'http', name: 'persona', url: `http://127.0.0.1:${port}${path}`, headers: [{ name: 'Authorization', value: `Bearer ${token}` }] }]
     },
     release(session) { if (session?.id) sessions.delete(pathFor(session)) },
-    stop() { server.closeAllConnections(); server.close(); sessions.clear() },
+    stop() {
+      closed = true
+      sessions.clear()
+      abortStarting?.()
+      try { server.closeAllConnections?.() } catch {}
+      try { server.close() } catch {}
+    },
   }
 }
