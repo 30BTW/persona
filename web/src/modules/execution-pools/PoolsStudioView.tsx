@@ -16,7 +16,7 @@ import { PoolSlotsBoard, poolSlotsSummary, PoolUsageBadge, PoolUsedByLine, SlotR
 type PoolFilter = "all" | ExecutionPoolKind;
 
 const selectCls =
-  "h-8 w-full min-w-0 cursor-pointer rounded-control bg-field px-2.5 text-submeta text-ink shadow-inset-field outline-none focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:cursor-default disabled:opacity-60 sm:w-[200px]";
+  "h-8 w-full min-w-0 cursor-pointer rounded-control bg-field px-2.5 text-submeta text-ink shadow-inset-field outline-none focus:shadow-none focus:inset-ring-1 focus:inset-ring-accent disabled:cursor-default disabled:opacity-60 sm:w-[200px]";
 
 export interface PoolsStudioViewProps {
   onMissing?: () => void;
