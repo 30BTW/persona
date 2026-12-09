@@ -3777,7 +3777,11 @@ A standing message grant may carry `messages.delegation`: exact `machine_id` and
 `allow_groups` and `allow_everyone` (both false by default). The message scope supplies `channel`,
 `identity` (`user` or `bot`), `scenario: assistant_message` and the reserved legacy `target: agent_communication`.
 That non-`oc_` value is rejected by older builds, which would otherwise interpret an empty target as every chat in
-the channel; it is not a destination. Recipients come only from `delegation.recipients`. The outer grant
+the channel; it is not a destination. Recipients come only from `delegation.recipients`. A recipient may be an
+exact conversation id or a connector-verified user id. For a user id, the send tool still matches the original
+identifier against the grant and may use only the unique canonical direct conversation returned by the same
+read-only prepare call; group aliases and conflicting or unverified redirects are rejected. Audit target metadata
+records both the actual chat and the original recipient. The outer grant
 allows only reversible `send`, with no computer/directory actions or unverified conditions. Existing grant IDs
 cannot be edited; changed scope receives a new ID and requires another owner approval.
 

@@ -276,6 +276,15 @@ func (s *Service) toolAgentCommunication(ctx context.Context, machine, session s
 		if opt.DispatchTarget != "" && opt.DispatchTarget != in.Target {
 			continue
 		}
+		resolvedTarget := strings.TrimSpace(opt.ResolvedTarget)
+		if resolvedTarget != "" && resolvedTarget != in.Target {
+			// A recipient may be a person's user id rather than a conversation id.
+			// Only accept the unique canonical target reported by this prepare call;
+			// visibility and the final transport check still use both identifiers.
+			if opt.ChatScope != connectorwire.OutboundChatScopeOwnerDM || len(prep.CanonicalTargets) != 1 || prep.CanonicalTargets[0] != resolvedTarget {
+				continue
+			}
+		}
 		switch opt.ChatScope {
 		case connectorwire.OutboundChatScopeGroup:
 			if !g.Messages.Delegation.AllowGroups {
@@ -305,7 +314,7 @@ func (s *Service) toolAgentCommunication(ctx context.Context, machine, session s
 	if s.outboundSendBlocked(ctx, machine, session) {
 		return "", errors.New("this conversation cannot send outward messages")
 	}
-	a := outboundApproval{ID: current.ID, Kind: "agent_communication", Scenario: current.Messages.Delegation.Topic, Identity: current.Messages.Identity, Machine: machine, Session: session, Todo: current.Messages.Delegation.TodoID, SelectedSender: string(chosen.Key)}
+	a := outboundApproval{ID: current.ID, Kind: "agent_communication", Scenario: current.Messages.Delegation.Topic, Identity: current.Messages.Identity, Machine: machine, Session: session, Todo: current.Messages.Delegation.TodoID, SelectedSender: string(chosen.Key), Recipient: in.Target}
 	sendID := "agent-communication:" + namedClientID(machine+"\n"+session+"\n"+in.Key)
 	already, err := s.sendPreparedOutbound(ctx, chosen, g.Messages.Channel, in.Target, prepared.wireText, prepared.wireText, sendID, preparedOutboundMentions(prepared.bindings), "", false, a)
 	if err != nil {

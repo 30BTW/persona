@@ -220,8 +220,8 @@ func (s *Service) messageGrant(ctx context.Context, channel, target, scenario, i
 }
 
 type outboundApproval struct {
-	ID, Kind, Surface, Scenario, Identity, Machine, Session, Thread, EditedFrom, SelectedSender, Decision, Todo, ReplyTo string
-	ReplyInThread                                                                                                        bool
+	ID, Kind, Surface, Scenario, Identity, Machine, Session, Thread, EditedFrom, SelectedSender, Decision, Todo, ReplyTo, Recipient string
+	ReplyInThread                                                                                                                   bool
 }
 type outboundApprovalKey struct{}
 
@@ -339,6 +339,9 @@ func (s *Service) auditedOutboundMessage(ctx context.Context, source, target, te
 		}
 	}
 	targetMeta := map[string]string{"chat": target, "identity": a.Identity}
+	if a.Recipient != "" && a.Recipient != target {
+		targetMeta["recipient"] = a.Recipient
+	}
 	if a.Thread != "" {
 		targetMeta["thread"] = a.Thread
 	}
@@ -1047,7 +1050,11 @@ func preparedOutboundSenderDisplay(l i18n.Lang, options []assistantwire.InboxOut
 }
 
 func (s *Service) sendPreparedOutbound(ctx context.Context, chosen *assistantwire.InboxOutboundOption, channel, dispatchTarget, sendText, auditText, sendID string, mentions []connectorwire.OutboundMention, replyTo string, replyInThread bool, sendApproval outboundApproval) (bool, error) {
-	return s.auditedOutboundMessage(ctx, chosen.Connector, dispatchTarget, auditText, sendID, sendApproval, func() (outboundSendSettlement, error) {
+	auditTarget := dispatchTarget
+	if sendApproval.Recipient != "" && chosen.ResolvedTarget != "" {
+		auditTarget = chosen.ResolvedTarget
+	}
+	return s.auditedOutboundMessage(ctx, chosen.Connector, auditTarget, auditText, sendID, sendApproval, func() (outboundSendSettlement, error) {
 		if sendApproval.Kind == "agent_communication" {
 			// The caller holds standingMu. Audit persistence can outlast the
 			// grant, so check again at the actual transport boundary.
