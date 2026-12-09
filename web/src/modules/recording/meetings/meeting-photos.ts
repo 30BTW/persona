@@ -108,6 +108,7 @@ function own(recording: string) {
   jpegs.clear();
   unusable = 0;
   recordingId = recording;
+  notify();
 }
 
 function setState(id: string, state: LivePhoto["state"]) {
@@ -122,7 +123,10 @@ async function send(recording: string, photo: LivePhoto) {
   try {
     const data = await base64(jpeg);
     await deps.post(recording, { id: photo.id, at: photo.at, mime: "image/jpeg", data });
-    if (recording === recordingId) setState(photo.id, "sent");
+    if (recording === recordingId) {
+      jpegs.delete(photo.id);
+      setState(photo.id, "sent");
+    }
   } catch {
     if (recording === recordingId) setState(photo.id, "failed");
   }
@@ -145,7 +149,12 @@ export async function addPhoto(recording: string, at: number, image: ImageBitmap
   }
   if (recording !== recordingId) {
     // another meeting began while this one was made: it still goes to its own meeting, shown in neither strip
-    void deps.post(recording, { id: deps.uuid(), at: Math.round(at * 10) / 10, mime: "image/jpeg", data: await base64(jpeg) }).catch(() => {});
+    try {
+      const data = await base64(jpeg);
+      void deps.post(recording, { id: deps.uuid(), at: Math.round(at * 10) / 10, mime: "image/jpeg", data }).catch(() => {});
+    } catch {
+      // unreadable blob on a superseded recording: settle cleanly without surfacing to the new recording
+    }
     return true;
   }
   const photo: LivePhoto = { id: deps.uuid(), at: Math.round(at * 10) / 10, url: deps.objectURL(jpeg), state: "sending" };

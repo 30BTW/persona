@@ -83,4 +83,49 @@ describe("a meeting's photos", () => {
     expect(p.livePhotos()).toHaveLength(1);
     expect(p.photosRecording()).toBe("rec-2");
   });
+
+  it("notifies subscribers immediately when switching recordings revokes previous object URLs", async () => {
+    const h = harness();
+    const p = await import("./meeting-photos");
+    p.setPhotoDeps(h.deps);
+    await p.addPhoto("rec-1", 3, new Blob(["png"], { type: "image/png" }));
+    await p.addPhoto("rec-1", 4, new Blob(["bad"], { type: "text/plain" }));
+    const revokedUrl = p.livePhotos()[0].url;
+    expect(p.unusableImages()).toBe(1);
+
+    let snapshot = { recording: p.photosRecording(), urls: p.livePhotos().map((x) => x.url), unusable: p.unusableImages() };
+    p.subscribePhotos(() => {
+      snapshot = { recording: p.photosRecording(), urls: p.livePhotos().map((x) => x.url), unusable: p.unusableImages() };
+    });
+
+    let finishEncode!: (b: Blob) => void;
+    h.deps.encode.mockImplementationOnce(() => new Promise<Blob>((r) => { finishEncode = r; }));
+    const next = p.addPhoto("rec-2", 1, new Blob(["png"], { type: "image/png" }));
+
+    // As soon as rec-2 revokes rec-1's object URLs, subscribers must observe the cleared state rather than revoked URLs.
+    expect(h.deps.revoke).toHaveBeenCalledWith(revokedUrl);
+    expect(snapshot).toEqual({ recording: "rec-2", urls: [], unusable: 0 });
+
+    finishEncode(new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: "image/jpeg" }));
+    await expect(next).resolves.toBe(true);
+  });
+
+  it("settles without rejecting if reading a superseded recording's encoded JPEG fails", async () => {
+    const h = harness();
+    let finishEncode!: (b: Blob) => void;
+    h.deps.encode.mockImplementationOnce(() => new Promise<Blob>((r) => { finishEncode = r; }));
+    const p = await import("./meeting-photos");
+    p.setPhotoDeps(h.deps);
+
+    const old = p.addPhoto("rec-1", 3, new Blob(["png"], { type: "image/png" }));
+    await p.addPhoto("rec-2", 1, new Blob(["png"], { type: "image/png" }));
+
+    const unreadable = new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: "image/jpeg" });
+    unreadable.arrayBuffer = () => Promise.reject(new Error("blob read failed"));
+    finishEncode(unreadable);
+
+    await expect(old).resolves.toBe(true);
+    expect(p.photosRecording()).toBe("rec-2");
+    expect(p.unusableImages()).toBe(0);
+  });
 });
