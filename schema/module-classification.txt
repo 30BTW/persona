@@ -485,6 +485,7 @@ go server/internal/settingscatalog core
 go server/internal/shareproof core
 go server/internal/shareproxy core
 go server/internal/shellcmd core
+go server/internal/shellread core
 go server/internal/slowlinksoak core
 go server/internal/startdir core
 go server/internal/startdir/settle core
