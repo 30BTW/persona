@@ -113,6 +113,11 @@ func (s *Service) todoAcceptRoute() {
 			return
 		}
 		if errors.Is(err, db.ErrTodoDeliveryChanged) || errors.Is(err, db.ErrTodoRepositoryRevision) {
+			if recheckErr := s.requestAcceptanceRecheck(ctx, r.PathValue("id")); recheckErr != nil {
+				s.logf("task %s: request acceptance recheck: %v", r.PathValue("id"), recheckErr)
+				writeTypedNothing(w, http.StatusServiceUnavailable, "todo_accept_store_unavailable", i18n.Err("assistant-reports.accept_store_unavailable"))
+				return
+			}
 			s.logf("task %s: acceptance delivery guard: %v", r.PathValue("id"), err)
 			writeTypedNothing(w, http.StatusUnprocessableEntity, "todo_accept_delivery_changed", i18n.Err("assistant-reports.accept_delivery_changed"))
 			return

@@ -1,4 +1,5 @@
 {
+  "acceptance_recheck_stale": "最新の再確認依頼を読み、その delivery_review_key を指定して承認してください。",
   "manual_terminal_resume": "エージェントのターミナルを開いて「再開」を選んでください。決定は保留中です。",
   "title": "タスクの進捗：{n} 件",
   "title_needs": "{n} 件があなたの判断待ち",
@@ -240,7 +241,7 @@
   "batch_reload_failed_note": "残りの判断待ち一覧を更新できませんでした。あとで /decisions を送って確認してください。",
   "batch_remaining_heading": "**残りの判断待ち**（{count} 件）",
   "batch_all_clear": "判断待ちの項目はすべて片付きました。",
-  "accept_delivery_changed": "レビュー後に成果物の記録が変更されました。担当に最新の成果物の再確認を依頼してから、もう一度承認してください。",
+  "accept_delivery_changed": "レビュー後に成果物の記録が変更されました。監督者の再確認まで承認を停止します。依頼の状況はカードで確認できます。",
   "accept_round_changed": "確認のラウンドが変わりました。タスクを更新し、最新の承認ボタンを使用してください。",
   "answer_recorded": "回答「{answer}」は記録済みです。送り直せるのはこの回答だけです。",
   "accept_store_unavailable": "承認を保存できませんでした。しばらくしてから再試行してください。続く場合は、このタスクをハブの管理者に共有してください。"

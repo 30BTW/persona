@@ -9,6 +9,7 @@ Review only your direct task_plan workers. accepted closes after evidence checks
   ],
   "additionalProperties": false,
   "properties": {
+    "delivery_review_key": {"type":"string","description":"Latest changed-delivery re-review request key"},
     "links": {
       "type": "array",
       "maxItems": 4,

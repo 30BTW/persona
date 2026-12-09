@@ -101,6 +101,8 @@ export interface TaskReview {
 }
 
 export interface Supervision {
+  /** Server projection; a fresh accepted review removes it. */
+  acceptance_recheck?: { reason: "repository" | "links" | "completion" | "delivery"; requested_at: string; queued: boolean };
   supervisor: string;
   done_when?: string[];
   /** Latest per-entry reports/checks. Absent on older hubs; done_when owns text and order. */

@@ -1,4 +1,5 @@
 {
+  "acceptance_recheck_stale": "Read the latest supervisor review request and include its delivery_review_key before accepting.",
   "manual_terminal_resume": "Open the Agent’s terminal and use Resume there. The decision is still open.",
   "title": "Task progress: {n}",
   "title_needs": "{n} need your call",
@@ -240,7 +241,7 @@
   "batch_reload_failed_note": "Could not refresh remaining pending decisions right now. Send /decisions to check what still waits.",
   "batch_remaining_heading": "**Still waiting** ({count})",
   "batch_all_clear": "All pending decisions are clear.",
-  "accept_delivery_changed": "The delivery record changed after review. Ask the supervisor to review the latest delivery, then try Pass again.",
+  "accept_delivery_changed": "The delivery record changed after review. Pass is paused for supervisor re-review; see the card for request status.",
   "accept_round_changed": "This verification round changed. Refresh the task and use its latest Pass button.",
   "answer_recorded": "Your answer “{answer}” is already recorded; only it can be sent again.",
   "accept_store_unavailable": "Your approval could not be saved. Please try again shortly; if it keeps failing, share the task with the hub administrator."

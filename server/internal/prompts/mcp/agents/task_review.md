@@ -175,6 +175,7 @@ Review done_when and findings. Uncovered scope: needs_user or deferred_scope. Wa
       "type": "boolean",
       "description": "close silently"
     },
+    "delivery_review_key": { "type":"string", "description":"Latest changed-delivery review request key; preserves owner Pass" },
     "user_check": {
       "type": "boolean",
       "description": "owner Pass"

@@ -413,6 +413,10 @@ func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card strin
 		b.mu.Unlock()
 		return acceptResult{}, nil
 	}
+	if ownerCheck && pendingDeliveryRecheck(t.Supervision) != nil {
+		b.mu.Unlock()
+		return acceptResult{}, db.ErrTodoDeliveryChanged
+	}
 	if findingErr != nil && ownerCheck && !decideAsk(a) && !a.Conclusion {
 		b.mu.Unlock()
 		if !byDefault {

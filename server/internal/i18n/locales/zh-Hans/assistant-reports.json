@@ -1,4 +1,5 @@
 {
+  "acceptance_recheck_stale": "请复核最新交付，并带上最新复核请求的 delivery_review_key 再提交 accepted。",
   "manual_terminal_resume": "请打开 Agent 的终端并点「恢复」。这个决定仍待处理。",
   "title": "任务进展：{n} 件",
   "title_needs": "{n} 件事等你拍板",
@@ -240,7 +241,7 @@
   "batch_reload_failed_note": "暂时无法刷新剩余待拍板列表，请稍后发 /decisions 查看是否还有未处理项。",
   "batch_remaining_heading": "**剩余待拍板**（{count} 项）",
   "batch_all_clear": "当前没有更多待拍板事项。",
-  "accept_delivery_changed": "交付记录在评审后发生了变化，请让主管复核最新交付后再通过。",
+  "accept_delivery_changed": "交付记录在评审后发生了变化，已暂停通过并等待主管复核。请查看卡片中的复核请求状态。",
   "accept_round_changed": "验收轮次已变化，请刷新待办后使用最新的通过按钮。",
   "answer_recorded": "已经记下了你的回答「{answer}」，只能重新发送它。",
   "accept_store_unavailable": "暂时无法保存验收结果，请稍后重试；若持续失败，请将此待办提供给服务管理员排查。"

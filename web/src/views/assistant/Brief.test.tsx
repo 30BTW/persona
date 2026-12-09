@@ -77,6 +77,61 @@ const clickAccept = (button: HTMLButtonElement) => act(async () => {
 });
 
 describe("a brief item", () => {
+  it("keeps changed delivery with its reason, blocks Pass and restores it only after fresh review", async () => {
+    const row: BriefRow = { id: "recheck", title: "Report", asked_at: ASKED, waited_s: 10 };
+    const task: Todo = { id: row.id, title: row.title, created_at: ASKED, updated_at: ASKED,
+      ask: { asked_at: ASKED, verdict: "Verify" }, supervision: { supervisor: "main", state: "user_check", acceptance_recheck: { reason: "repository", requested_at: ASKED, queued: true } } };
+    await act(async () => root.render(<AcceptRow row={row} verification={task} />));
+    const pass = () => [...host.querySelectorAll("button")].find((b) => b.textContent === "通过")!;
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("已退回主管复核：交付关联信息有变化");
+    expect(pass().disabled).toBe(true);
+    await act(async () => pass().click());
+    expect(api.mock.calls.filter(([path]) => path.endsWith("/accept"))).toHaveLength(0);
+    await act(async () => root.render(<AcceptRow row={row} verification={{ ...task, supervision: { ...task.supervision!, acceptance_recheck: { reason: "links", requested_at: ASKED, queued: false } } }} />));
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("正在等待发送");
+    await act(async () => root.render(<AcceptRow row={row} verification={{ ...task, supervision: { ...task.supervision!, acceptance_recheck: undefined } }} />));
+    expect(host.querySelector('[data-acceptance-recheck]')).toBeNull();
+    expect(pass().disabled).toBe(false);
+  });
+
+  it("refreshes the authoritative waiting state after delivery refusal instead of a toast alone", async () => {
+    const row: BriefRow = { id: "recheck", title: "Report", asked_at: ASKED, waited_s: 10 };
+    const task: Todo = { id: row.id, title: row.title, created_at: ASKED, updated_at: ASKED, ask: { asked_at: ASKED, verdict: "Verify" } };
+    api.mockImplementation(async (path) => {
+      if (path.endsWith("/accept")) throw new ApiError(422, "Changed", { code: "todo_accept_delivery_changed" });
+      return { todos: [task] };
+    });
+    await act(async () => root.render(<AcceptRow row={row} verification={task} />));
+    await clickAccept([...host.querySelectorAll("button")].find((b) => b.textContent === "通过")!);
+    await vi.waitFor(() => expect(api.mock.calls.some(([path]) => path === "/todos")).toBe(true));
+    expect(toast).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-acceptance-recheck]')).not.toBeNull();
+  });
+
+  it("restores Pass when the review update arrives before the original refusal response", async () => {
+    const row: BriefRow = { id: "recheck-race", title: "Report", asked_at: ASKED, waited_s: 10 };
+    const task: Todo = { id: row.id, title: row.title, created_at: ASKED, updated_at: ASKED, ask: { asked_at: ASKED, verdict: "Verify" }, supervision: { supervisor: "main", state: "user_check", updated_at: ASKED } };
+    let reject!: (reason: unknown) => void;
+    api.mockImplementation((path) => path.endsWith("/accept") ? new Promise((_, fail) => { reject = fail; }) : Promise.resolve({}));
+    const pass = () => [...host.querySelectorAll("button")].find((b) => b.textContent === "通过")!;
+    await act(async () => root.render(<AcceptRow row={row} verification={task} />));
+    act(() => pass().click());
+    await act(async () => root.render(<AcceptRow row={row} verification={{ ...task, supervision: { ...task.supervision!, updated_at: "2026-12-01T01:00:01Z", acceptance_recheck: { reason: "links", requested_at: ASKED, queued: true } } }} />));
+    await act(async () => reject(new ApiError(422, "Changed", { code: "todo_accept_delivery_changed" })));
+    await act(async () => root.render(<AcceptRow row={row} verification={{ ...task, supervision: { ...task.supervision!, updated_at: "2026-12-01T01:00:02Z" } }} />));
+    expect(pass().disabled).toBe(false);
+    expect(host.querySelector('[data-acceptance-recheck]')).toBeNull();
+  });
+
+  it("blocks the recovered verification card even when its old ask is absent", async () => {
+    const task: Todo = { id: "recovered-recheck", title: "Report", created_at: ASKED, updated_at: ASKED,
+      supervision: { supervisor: "main", state: "user_check", acceptance_recheck: { reason: "links", requested_at: ASKED, queued: true } } };
+    await act(async () => root.render(<NeedsYouBody calmVerify item={{ kind: "task", key: "task:recovered-recheck", todo: task, status: "needs_you", asks: [], countsOpen: true }} />));
+    const pass = [...host.querySelectorAll("button")].find((b) => b.textContent === t("assistant-tasks.verify_pass"))!;
+    expect(pass.disabled).toBe(true);
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("交付链接有变化");
+  });
+
   it("keeps ordinary decision detail directly readable in briefing rows", () => {
     const detail = "Review the screenshot and preserve the current actions. ".repeat(12);
     drawDecision({ id: "long-detail", title: "Release", detail, waited_s: 0, asked_at: ASKED });

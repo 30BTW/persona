@@ -41,8 +41,18 @@
   "setup_intro": "Persona 自身の過去 7 日間の記録から計算しました（期間を明記している項目を除く）。何も変更していません。以下はどれも、あなたが自分で変更するまで今のままです。",
   "setup_open": "設定を開く",
   "supervision_deferred": "ブリーフィングに回した進捗確認",
+  "recheck_returned": "監督者の再確認待ち：{reason}",
+  "recheck_reason_repository": "成果物の関連情報が変更されました",
+  "recheck_reason_links": "成果物のリンクが変更されました",
+  "recheck_reason_completion": "完了条件が変更されました",
+  "recheck_reason_delivery": "成果物が変更されました",
+  "recheck_loading": "再確認の依頼状況を確認中…",
+  "recheck_queued": "再確認の依頼は監督者への通知待ちです。再確認後に承認できます。",
+  "recheck_retrying": "依頼の送信待ちです。自動的に再試行し、再確認後に承認できます。",
+  "recheck_waiting": "監督者の再確認待ち",
   "recorded_pending_delivery": "選択を記録しました。Agent へ引き渡しています…",
   "recorded_refused": "選択は記録しましたが、Agent に届きませんでした",
   "sec_accept": "確認待ち",
   "sec_later": "後でよいもの",
-  "sec_progress": "進行中"}
+  "sec_progress": "進行中"
+}

@@ -2297,6 +2297,19 @@ describe("Task rows opened by another conversation (#18618)", () => {
     }
   });
 
+  it("shows the supervisor recheck in the folded verification row", async () => {
+    moreTodos = [{ id: "verify-recheck", title: "Inspect report", origin: conversation, created_at: at, updated_at: at,
+      supervision: { state: "user_check", supervisor: conversation, acceptance_recheck: { reason: "links", requested_at: at, queued: true } },
+      ask: { verdict: "Please verify the result", asked_at: at },
+      view: { phase: "needs_you", section: "needs_you", reason: "verify", rank: 0 },
+    }];
+    await act(async () => refresh());
+    await act(async () => entry("needs").click());
+    const row = needsRow("verify-recheck");
+    expect(row.textContent).toContain("已退回主管复核");
+    expect(row.textContent).toContain("交付链接有变化");
+  });
+
   it("labels a verification the main chat opened in the conversation supervising it", async () => {
     mainChat = "main-chat";
     moreTodos = [{

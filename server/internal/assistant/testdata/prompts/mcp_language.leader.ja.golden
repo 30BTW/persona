@@ -176,6 +176,10 @@
       ],
       "additionalProperties": false,
       "properties": {
+        "delivery_review_key": {
+          "type": "string",
+          "description": "Latest changed-delivery re-review request key"
+        },
         "links": {
           "type": "array",
           "maxItems": 4,

@@ -140,6 +140,7 @@ func (d *DB) ListTodoSupervision(ctx context.Context) ([]TodoSupervisionRow, err
 
 // TodoSupervisionGuard binds an asynchronous update or answer to its observed execution.
 type TodoSupervisionGuard struct {
+	Delivery         *TodoReviewGuard
 	Run              *TodoRun
 	AnswerAskID      string
 	PriorAt          *time.Time
@@ -167,6 +168,14 @@ func (d *DB) PutTodoSupervision(ctx context.Context, r TodoSupervisionRow) error
 		}
 		if err := edit.checkSupervision(r.StateGuard.PriorAt); err != nil {
 			return err
+		}
+		if delivery := r.StateGuard.Delivery; delivery != nil {
+			if delivery.RepoRevision != nil && edit.record.RepoRevision != *delivery.RepoRevision {
+				return ErrTodoRepositoryRevision
+			}
+			if err := delivery.checkDelivery(ctx, tx, r.TodoID); err != nil {
+				return err
+			}
 		}
 		var change TodoStateRecord
 		answer := r.StateGuard.AnswerAskID
