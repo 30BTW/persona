@@ -81,7 +81,7 @@ export type Route =
   | { name: "split" }
   // view=calendar: the to-dos' calendar (#2029), its mode and the day it shows ("YYYY-MM-DD"); view=board: the read-only
   // progress board (#12713). Either view keeps the open to-do beside it.
-  | { name: "todos"; id?: string; direction?: string; manager?: string; view?: "list" | "calendar" | "board"; mode?: "day" | "week" | "month" | "year"; date?: string }
+  | { name: "todos"; id?: string; direction?: string; conversation?: string; manager?: string; view?: "list" | "calendar" | "board"; mode?: "day" | "week" | "month" | "year"; date?: string }
   // Core Task Kernel flat list and independent (manager, id) cold-read detail (#19908).
   | { name: "tasks"; id?: string; manager?: string }
   | { name: "extension"; extension: string; ui: string; state?: string }
@@ -243,6 +243,8 @@ export function parse(path: string, search = "", hash = ""): Route {
     const id = p[1] || q.get("id") || undefined;
     const manager = q.get("manager");
     const direction = q.get("direction");
+    const conversation = q.get("conversation");
+    if (conversation) return { name: "todos", view: "list", conversation, ...(id && { id }), ...(manager && { manager }) };
     if (!id && direction) return { name: "todos", direction, ...(manager && { manager }) };
     const r: Route = { name: "todos", id, ...(id && manager && { manager }) };
     const view = q.get("view");
@@ -369,7 +371,8 @@ export function routePath(r: Route): string {
       }
       if (r.id) q.set("id", r.id);
       else if (r.direction) q.set("direction", r.direction);
-      if ((r.id || r.direction) && r.manager) q.set("manager", r.manager);
+      if (r.conversation) q.set("conversation", r.conversation);
+      if ((r.id || r.direction || r.conversation) && r.manager) q.set("manager", r.manager);
       const s = q.toString();
       return s ? `/todos?${s}` : "/todos";
     }

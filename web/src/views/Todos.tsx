@@ -34,6 +34,7 @@ import { TodoViewHeader } from "../features/todos/TodoViewHeader";
 import { calendarRoute, useTodoCalendarNavigation } from "../features/todos/useTodoCalendarNavigation";
 import { useTodoProjection } from "../features/todos/useTodoProjection";
 import { useTodoSeen } from "../features/todos/useTodoSeen";
+import { useConversationTodos } from "../features/todos/useConversationTodos";
 
 /** What this browser was last on (#2029): the list or the calendar, the calendar's mode, and whether it shows done ones. */
 const VIEW_KEY = "persona.todos.view";
@@ -47,6 +48,7 @@ function boardRoute(id?: string, manager?: string): Route {
 
 type TodosViewProps = {
   selectedId?: string;
+  conversation?: string;
   /** The calendar (#2029) or read-only progress board (#12713) rather than the list; calendar mode/day from the address. */
   view?: "list" | "calendar" | "board";
   mode?: CalendarMode;
@@ -70,6 +72,7 @@ export function TodosView({ directionId, ...props }: TodosViewProps & { directio
 
 function TodosWorkspace({
   selectedId,
+  conversation,
   manager: selectedManager,
   view,
   mode: routeMode,
@@ -77,7 +80,8 @@ function TodosWorkspace({
   onToggleSidebar,
 }: TodosViewProps) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
-  const repositoryManager = useShownManager();
+  const shownManager = useShownManager();
+  const repositoryManager = (conversation && selectedManager) || shownManager;
   const categoryCatalog = useTodoCategorySettings(owner, repositoryManager);
   const categoryTarget = JSON.stringify([owner, repositoryManager]);
   const [categoriesFor, setCategoriesFor] = useState<string>();
@@ -85,13 +89,16 @@ function TodosWorkspace({
   // with several assistants, the current one's to-dos (docs/assistant/managers.md "Clients"); a link to another assistant's
   // to-do still opens it, without switching
   const everyTodo = useStore((s) => s.todos);
+  const allLoaded = useStore((s) => s.todosLoaded);
+  const conversationTodos = useConversationTodos(conversation, repositoryManager, owner, everyTodo, allLoaded);
   const scope = useScope("installed");
   const assistant = useStore((s) => s.assistant);
   const { layout, board } = useTodoRead(scope);
   const todosV2 = layout === true;
-  const serverBoard = todosV2 ? board : null;
+  const serverBoard = todosV2 && !conversation ? board : null;
   const ownTodos = useMemo(() => scoped(everyTodo, scope), [everyTodo, scope]);
   const todos = useMemo(() => {
+    if (conversation) return conversationTodos.rows;
     if (selectedId && selectedManager) {
       const chosen = everyTodo.find((td) => td.id === selectedId && sameManager(td.manager, selectedManager));
       if (chosen && ownTodos.includes(chosen)) return ownTodos;
@@ -100,15 +107,16 @@ function TodosWorkspace({
     }
     const linked = selectedId && !ownTodos.some((x) => x.id === selectedId) ? everyTodo.filter((x) => x.id === selectedId) : [];
     return linked.length ? [...ownTodos, ...linked] : ownTodos;
-  }, [everyTodo, ownTodos, selectedId, selectedManager]);
+  }, [everyTodo, ownTodos, selectedId, selectedManager, conversation, conversationTodos.rows]);
   const listedTodo = selectedId ? todos.find((td) =>
     td.id === selectedId && (!selectedManager || sameManager(td.manager, selectedManager))) : undefined;
   // Detail subresources also belong to the assistant named in the link.
   useLayoutEffect(() => {
     if (selectedId) return pinManager(`/todos/${encodeURIComponent(selectedId)}`, selectedManager);
   }, [selectedId, selectedManager]);
-  const todosLoaded = useStore((s) => s.todosLoaded);
-  const todosError = useStore((s) => s.todosError);
+  const allError = useStore((s) => s.todosError);
+  const todosLoaded = conversation ? conversationTodos.loaded : allLoaded;
+  const todosError = conversation ? conversationTodos.error : allError;
   const assistantError = useStore((s) => s.assistantError);
   // the current assistant offline (several assistants): the hub's merged list leaves it out, so none here means it
   // couldn't answer; the page says so instead of the empty one
@@ -131,12 +139,13 @@ function TodosWorkspace({
   const preferredDay = (todosV2 ? parseDayKey(pref(CALENDAR_DAY_KEY) ?? undefined) : undefined) ?? startOfDay(Date.now());
   const anchor = parseDayKey(date) ?? preferredDay;
   const listRoute = useCallback((id?: string, manager?: string): Route => ({
-    name: "todos", ...(todosV2 && { view: "list" }), ...(id && { id, manager }),
-  }), [todosV2]);
+    name: "todos", ...((todosV2 || conversation) && { view: "list" }), ...(id && { id, manager }),
+    ...(conversation && { conversation, manager: repositoryManager }),
+  }), [todosV2, conversation, repositoryManager]);
   const [calendarDone, setCalendarDone] = useState(() => pref(DONE_KEY) !== "0");
   // /todos with no view: the one this browser was last on
   useEffect(() => {
-    if (view || selectedId) return;
+    if (view || selectedId || conversation) return;
     const saved = pref(VIEW_KEY);
     if (saved === "calendar") navigate(calendarRoute(calendarMode, preferredDay), true);
     else if (saved === "board" && !todosV2) {
@@ -144,7 +153,7 @@ function TodosWorkspace({
       navigate(boardRoute(), true);
     } else if (todosV2) navigate(listRoute(), true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, selectedId, todosV2]);
+  }, [view, selectedId, todosV2, conversation]);
   const showView = (next: "list" | "calendar" | "board") => {
     setBoardOverride(next === "board");
     setPref(VIEW_KEY, next);
@@ -155,12 +164,14 @@ function TodosWorkspace({
   // Follow link changes before paint while keeping in-page selection immediate.
   useLayoutEffect(() => {
     if (selectedId) setActiveId(selectedId);
-    else if (boardOn) setActiveId(undefined);
-  }, [selectedId, selectedManager, boardOn]);
+    else if (boardOn || conversation) setActiveId(undefined);
+  }, [selectedId, selectedManager, boardOn, conversation]);
   const projection = useTodoProjection({ todos, serverBoard, boardOn, todosV2, assistant, lookup, owner, repositoryManager });
   // a set another page sent the list to (Overview's "N more overdue"): just them, until Show all or the page is left
-  const only = useOnlyTodos();
-  const list = useTodoList({ todos, todosLoaded, todosV2, selectedId, repositoryManager, lookup, interactions, projection, only: only?.ids, categorySettings: categoryCatalog.settings });
+  const onlyFromOverview = useOnlyTodos();
+  const only = conversation ? null : onlyFromOverview;
+  const list = useTodoList({ todos, todosLoaded, todosV2, selectedId, repositoryManager, lookup, interactions, projection, only: only?.ids, categorySettings: categoryCatalog.settings,
+    conversationScoped: Boolean(conversation), onRetry: conversation ? conversationTodos.retry : undefined });
   const { requestMode, defaultTodo, clearBlockerFor } = list;
   const reorganize = useTodoReorganize({ visibleTodoIds: list.visibleTodoIds, todosV2, calendarOn, requestMode });
   const seen = useTodoSeen({ owner, todos, lookup, selectedId, boardOn, projection, layoutReady: layout !== null });
@@ -437,6 +448,7 @@ function TodosWorkspace({
     <div className="flex h-full flex-col bg-surface">
       <TodoViewHeader
         onToggleSidebar={onToggleSidebar}
+        conversationScoped={Boolean(conversation)}
         todosV2={todosV2}
         boardOn={boardOn}
         calendarOn={calendarOn}
@@ -517,6 +529,12 @@ function TodosWorkspace({
               !boardOn && detailOnNarrow && "max-md:hidden",
             )}
           >
+            {conversation && (
+              <div className="flex items-center gap-2 border-b border-line px-4 text-meta text-ink-2">
+                <span className="min-w-0 flex-1">{t("todos.only_from_conversation")}</span>
+                <Button tone="quiet" className="min-h-11" onClick={() => navigate({ name: "todos", view: "list" })}>{t("todos.show_all")}</Button>
+              </div>
+            )}
             {only && !boardOn && !calendarOn && (
               <div data-todos-only className="flex items-center gap-2 border-b border-line px-4 py-2 text-meta text-ink-2">
                 <span className="min-w-0 flex-1 truncate">{t("todos.only_from_overview", { count: only.count })}</span>

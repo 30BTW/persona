@@ -82,22 +82,20 @@ const render = async (grouping?: "status" | "folder", list = todos) => {
   await act(async () => root.render(<TodosView />));
   await flush();
 };
-const summary = () => host.querySelector("[data-testid=todos-summary]")?.textContent;
-const expected = t("todos.summary_triage", { open: 2, parked: 0, shelved: 0, done: 3, cancelled: 0 });
 
-describe("the To-dos header's counts", () => {
+describe("To-dos section counts", () => {
   it("count open as the triage does and done as the Done section holds", async () => {
     await render("status");
     expect(triageTodos(todos, undefined, Date.now(), new Map(), { quiet: false }).open).toBe(2);
     // the sidebar's badge (views/SidebarParts.tsx): both open ones need the owner, the errand and the failed start
     expect(ownerBadge(todos, undefined, Date.now()).size).toBe(2);
-    expect(summary()).toBe(expected);
+    expect(host.querySelector("[data-testid=todos-summary]")).toBeNull();
     expect(host.querySelector("[data-testid=todo-section][data-section=done]")?.getAttribute("data-todos")).toBe("3");
   });
 
   it("stay the same by folder, whose Done fold holds the Done section and whose folders keep a failed start open", async () => {
     await render("folder");
-    expect(summary()).toBe(expected);
+    expect(host.querySelector("[data-testid=todos-summary]")).toBeNull();
     expect(host.textContent).toContain(t("todos.done_section", { count: 3 }));
     const failed = host.querySelector<HTMLElement>("[data-todo=failed]")!;
     expect(failed.closest("[data-testid=todo-group]")).toBeTruthy();
@@ -108,23 +106,20 @@ describe("the To-dos header's counts", () => {
     expect(host.querySelector("[data-todo=old1]")).toBeNull();
   });
 
-  it("count a merged row's to-dos under its section, in the header as in the section titles and the folders", async () => {
+  it("count a merged row's to-dos under its section, in the section titles and the folders", async () => {
     // two closed subtasks of one plan share a row in Done, with both members counted there
     const merged = [
       todos[0],
       { id: "p1", title: "Draft the newsletter", plan_id: "plan-1", created_at: iso(5 * DAY), updated_at: iso(3 * DAY), done_at: iso(3 * DAY) },
       { id: "p2", title: "Send the newsletter", plan_id: "plan-1", created_at: iso(5 * DAY), updated_at: iso(3_600_000), done_at: iso(3_600_000) },
     ] as unknown as Todo[];
-    const counted = t("todos.summary_triage", { open: 1, parked: 0, shelved: 0, done: 2, cancelled: 0 });
     await render("status", merged);
     expect(host.querySelector("[data-testid=todo-section][data-section=just_done]")).toBeNull();
     expect(host.querySelector("[data-testid=todo-section][data-section=done]")?.getAttribute("data-todos")).toBe("2");
-    expect(summary()).toBe(counted);
     // by folder: the same numbers, with the row's two to-dos in the Done fold rather than in open project folders
     await act(async () => root.unmount());
     root = createRoot(host);
     await render("folder", merged);
-    expect(summary()).toBe(counted);
     expect(host.textContent).toContain(t("todos.done_section", { count: 2 }));
     expect(host.querySelector("[data-todo=p1]")?.closest("[data-testid=todo-group]")).toBeFalsy();
     expect(host.querySelector("[data-todo=p2]")?.closest("[data-testid=todo-group]")).toBeFalsy();
@@ -150,16 +145,15 @@ describe("the To-dos header's counts", () => {
     expect(head).not.toContain(treeStateLabel("done"));
   });
 
-  it("wait for the list: none while it loads, then the counts", async () => {
+  it("wait for the list before drawing the section counts", async () => {
     seed({ todos: [], todosLoaded: false, todosError: null, sessions: {}, interactions: [], answered: {} });
     await act(async () => root.render(<TodosView />));
     await flush();
     expect(host.querySelector("[data-testid=todos-loading]")).toBeTruthy();
-    expect(host.querySelector("header")?.textContent).not.toContain(t("todos.summary_triage", { open: 0, parked: 0, shelved: 0, done: 0, cancelled: 0 }));
-    expect(summary()).toBeUndefined();
+    expect(host.querySelector("[data-testid=todos-header-attention]")).toBeNull();
     api.mockImplementation(async (path) => (path === "/todos" ? { todos } : {}));
     await act(async () => { await refreshTodos(); });
     await flush();
-    expect(summary()).toBe(expected);
+    expect(host.querySelector("[data-testid=todo-section][data-section=done]")?.getAttribute("data-todos")).toBe("3");
   });
 });

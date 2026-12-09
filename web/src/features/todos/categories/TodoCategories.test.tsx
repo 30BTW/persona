@@ -5,7 +5,7 @@ import en from "../../../i18n/locales/en/todo-categories.json";
 import ja from "../../../i18n/locales/ja/todo-categories.json";
 import zh from "../../../i18n/locales/zh-Hans/todo-categories.json";
 import { ApiError } from "../../../lib/api";
-import { api, clickKind, flush, getState, host, remountRoot, render, root, sampleTodos, t, visibleTodoIds } from "../testdata/render-todos-v2";
+import { api, flush, getState, host, remountRoot, render, root, sampleTodos, t, visibleTodoIds } from "../testdata/render-todos-v2";
 import type { TodoCategorySettings, TodoCategorySettingsDraft } from "./todo-categories";
 
 const catalog: TodoCategorySettings = { revision: 3, enabled: true, categories: [
@@ -52,15 +52,13 @@ describe("Smart Categories in To-dos", () => {
     expect(host.querySelector('[data-testid="todo-category-editor"]')).toBeNull();
   });
 
-  it("intersects the category and ownership filters and retains the category groups in configured order", async () => {
+  it("filters by category and retains the category groups in configured order", async () => {
     installRead(catalog);
     await render({ todos: sample, todosV2: true, selectedId: "personal_plain" });
     const expected = t("todo-categories.filter_label", { name: t("todo-categories.all") });
     await click(byLabel(expected, toolbar()));
     await click(menuItem("Code review"));
     expect(visibleTodoIds().sort()).toEqual(["personal_plain", "task_agent"]);
-    await clickKind(t("todos.kind_filter_todos"));
-    expect(visibleTodoIds()).toEqual(["personal_plain"]);
 
     await click(grouping());
     await click(menuItem(t("todo-categories.group")));
@@ -68,7 +66,7 @@ describe("Smart Categories in To-dos", () => {
     expect(group?.textContent).toContain("Code review");
     expect(group?.querySelector('[data-todo="personal_plain"]')).not.toBeNull();
     expect(host.querySelector('[data-group="todos-category:cat_follow_up"]')).toBeNull();
-    expect(host.querySelector('[data-testid="todos-filter"]')?.getAttribute("data-kind")).toBe("todos");
+    expect(group?.querySelector('[data-todo="task_agent"]')).not.toBeNull();
   });
 
   it("sets up starter categories on demand and requires an explicit automation choice", async () => {

@@ -1399,6 +1399,15 @@ continue to answer the question waiting at submission.
 - **iOS** (`DecisionRow`, `docs/apple/ios.md` "Closeout, orphaned tasks and answerable decisions (#3612, #3618, #3804)"): the same row as the web's in the Needs You tray and on the task board, answered through the accept route with `option` or `response`; an option of an `irreversible` or `visible_to_others` decision takes two taps. While To-dos is V1 (iOS, from #10465's switch-on) an option is held on the device for its Undo and then sent through `POST /api/v1/todos/{id}/asks/{ask}/answer` while the hub lists `todo_asks`, as a To-dos row's answer is, and the fixed answers go at once through that route (`docs/apple/ios.md` "To-dos (V1, #10465)"). The `TODO_DECIDE` push's one action is Take Recommendation, which calls the accept route with `todo.asked_at`; a `TODO_DECIDE_OPEN` push has none, and the push's `options` are not actions in the app yet.
 - Not done here: offering the options from the decision push on Android (its notification opens the conversation) and on iOS. A task that only waits is parked: "Parked tasks" below.
 
+### Putting a pending request off until later
+
+**Later** (#18023) saves a two-hour deferral of one pending request in the manager's PostgreSQL settings store.
+The round and receipt identify which request can be restored. An already deferred round keeps its original time on retry,
+and a newer request is visible immediately. The to-do and any independent Agent questions and delivery approvals keep
+their own state. The manager projects the active deferral in owner reads and refreshes the view when it expires.
+In Web To-dos and Tasks, the detail says when the request returns and offers **Show now**. The confirmation offers
+**Undo**. Someday remains the owner's separate action for a whole to-do.
+
 ### Decisions raised outside a supervisor
 
 (#8235, `assistant/outside_decisions.go`.) An authorized extension, or a script on a connected computer through `personad decision`, can raise a rich owner decision without holding an Agent session or a model turn open. It supplies the same question, why it is the owner's call, 2–4 options and outcomes, recommendation and cost of waiting, plus the background and whether the action is reversible. The manager derives the displayed source from the authenticated extension or computer, never from text the caller supplies. That source and the background appear in the existing decision background, so older clients need no new field; the to-do's ask also sends them apart (#23241): the source as `outside` (`kind`, `name`) in place of a `from`, the caller's background as `stands`.

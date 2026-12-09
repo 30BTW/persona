@@ -30,9 +30,11 @@ import { boundThread, todoThreadsOn } from "../../../lib/todo-thread";
 import { checksAsOpen, openMergePRs, triage, type SupersededTarget, type TriageSection } from "../../../lib/todo-triage";
 import { todoLook, waitOf } from "../../../lib/todo-wait-reason";
 import {
+  activeDecisionLater,
   isAutoDone,
   isCancelled,
   isOverdue,
+  laterRound,
   makeSessionLookup,
   responsibleOf,
   shownStatus,
@@ -74,6 +76,7 @@ import { askText, ownerCard } from "../ask-text";
 import { RAW_TODO_ID_RE, validateExternalPRUrl } from "./blocker-links";
 import { ADD_CHIP_ORDER, DetailAddChip } from "./DetailAddChip";
 import { DecisionsSection } from "./DecisionsSection";
+import { DecisionLaterNotice, useDecisionLater } from "./DecisionLater";
 import { HeldForBriefing } from "./HeldForBriefing";
 import { TodoCategoryEditor } from "../categories/TodoCategoryEditor";
 import type { TodoCategoryCatalog } from "../categories/useTodoCategorySettings";
@@ -245,6 +248,8 @@ export function TodoDetail({
   const threadsOn = useStore((s) => todoThreadsOn(s.features));
   const currentAskKey = todo.ask?.asked_at ? `${todo.id}/${todo.ask.asked_at}` : null;
   const askAnswered = Boolean(currentAskKey && answeredAskKey === currentAskKey);
+  const decisionLater = useDecisionLater({ id: todo.id, manager: todo.manager, round: laterRound(todo) });
+  const deferred = activeDecisionLater(todo);
 
   useEffect(() => {
     setPrBlockerOpen(false);
@@ -1098,7 +1103,10 @@ export function TodoDetail({
       )}
 
       {/* What it waits on from the user and how to answer it (#2056) */}
-      {reviewState(todo) === "user_check" ? (
+      {deferred ? (
+        <div className="mt-4"><DecisionLaterNotice later={deferred} busy={decisionLater.busy}
+          onResume={decisionLater.canDefer ? () => decisionLater.resume(deferred) : undefined} /></div>
+      ) : reviewState(todo) === "user_check" ? (
         todosV2 === true ? <div data-testid="todo-verification" tabIndex={-1}><VerificationReport todo={todo} lookup={lookup} /></div> : <VerificationReport todo={todo} lookup={lookup} />
       ) : (
         <TodoAskPanel
@@ -1108,7 +1116,12 @@ export function TodoDetail({
           onAnswered={(askedAt) => setAnsweredAskKey(`${todo.id}/${askedAt}`)}
         />
       )}
-      {!askAnswered && <HeldForBriefing todo={todo} />}
+      {!deferred && decisionLater.canDefer && !askAnswered && (
+        <Button tone="quiet" className="min-h-11" busy={decisionLater.busy} onClick={decisionLater.defer}>
+          {t("assistant-task-actions.later")}
+        </Button>
+      )}
+      {!askAnswered && !deferred && <HeldForBriefing todo={todo} />}
 
       {/* Single progressive focus banner unifying wait, active blockers, repo gate, and merge train under todos_v2 (#17696, #17938, #18345) */}
       {todosV2 === true && (

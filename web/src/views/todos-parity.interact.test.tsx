@@ -144,17 +144,18 @@ describe("a routine row's menu", () => {
   });
 });
 
-describe("全部 opens the task board", () => {
-  it("from the dock, as a dialog, not the todos page", async () => {
+describe("All tasks opens To-dos", () => {
+  it("from the dock, filtered to its conversation", async () => {
     seed({ todos: [todo({ origin: "c1" })], sessions: {} });
     const push = vi.spyOn(history, "pushState");
     await render(<TaskDock conversation="c1" />);
     const all = document.querySelector('[data-testid="task-dock-board"]');
-    expect(all?.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(all?.getAttribute("aria-haspopup")).toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     await click(all);
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("整理发布清单");
-    expect(push.mock.calls.some(([, , url]) => String(url).includes("/todos"))).toBe(false);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(push.mock.calls.some(([, , url]) => String(url).startsWith("/todos?"))).toBe(true);
+    expect(new URLSearchParams(location.search).get("conversation")).toBe("c1");
   });
 
 });

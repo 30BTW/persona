@@ -55,7 +55,7 @@ describe("the Wrap up tray (#24989)", () => {
       root.render(
         <AssistantTrayContents
           tray="wrapup" id="tray-wrapup" label={t("assistant-tasks.tray_wrapup")} count={wrapUp.length}
-          openBoard={() => {}} close={() => {}} conversation="main" entries={entriesWith()} waiting={[]}
+          openTodos={() => {}} close={() => {}} conversation="main" entries={entriesWith()} waiting={[]}
           directWaiting needsCount={0} ownAsks={[]} openRows={new Set<string>()} toggleRow={() => {}}
           openOwn={() => {}} showShelved={false} toggleShelved={() => {}} wrapUp={wrapUp}
         />,

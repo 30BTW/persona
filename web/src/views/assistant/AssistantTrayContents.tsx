@@ -451,7 +451,7 @@ function useTrayDismiss(panel: React.RefObject<HTMLElement | null>, close: () =>
 }
 
 /** The tray loads when one of the assistant's capsules is opened. */
-export function AssistantTrayContents({ tray, id, label, count, openBoard, close,
+export function AssistantTrayContents({ tray, id, label, count, openTodos, close,
                                        conversation, entries, waiting, directWaiting, needsCount, ownAsks, openRows,
                                        toggleRow, openOwn, showShelved, toggleShelved, clearerReview, replying, wrapUp, summary }: {
   tray: AssistantTray;
@@ -459,7 +459,7 @@ export function AssistantTrayContents({ tray, id, label, count, openBoard, close
   label: string;
   /** The tray's capsule count, said once more beside its title (#24551): one number wherever it is shown. */
   count: number;
-  openBoard: () => void;
+  openTodos: () => void;
   close: () => void;
   conversation: string;
   entries: AssistantEntries;
@@ -565,7 +565,7 @@ export function AssistantTrayContents({ tray, id, label, count, openBoard, close
             <Icon name="chevronRight" size={12} />
           </Button>
         ) : (
-          <Button tone="quiet" size="sm" testId="tray-all-tasks" aria-haspopup="dialog" className="touch-hit pr-1 pl-2" onClick={openBoard}>
+          <Button tone="quiet" size="sm" testId="tray-all-tasks" className="touch-hit pr-1 pl-2" onClick={openTodos}>
             {t("assistant-tasks.all_tasks")}
             <Icon name="chevronRight" size={12} />
           </Button>

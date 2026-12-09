@@ -31,10 +31,12 @@ type taskReviewDismissal struct {
 type taskReviewDismissalBook struct {
 	// actions serializes dismiss/Undo/accept for one task, including its network send.
 	// Take it before accept.mu or todos.mu. Never hold mu while acquiring those locks.
-	actions cardLocks
-	mu      sync.Mutex // only load, map reads and persistence; never a network send
-	loaded  bool
-	byTodo  map[string]taskReviewDismissal
+	actions     cardLocks
+	mu          sync.Mutex // only load, map reads and persistence; never a network send
+	loaded      bool
+	byTodo      map[string]taskReviewDismissal
+	laterLoaded bool
+	laterByTodo map[string]assistantwire.TodoDecisionLater
 }
 
 func currentDecisionReview(t Todo) *decisionReview {
@@ -132,6 +134,10 @@ func (s *Service) listDecisionReviews(ctx context.Context, list []listedTodo) er
 	if err := s.loadTaskReviewDismissalsLocked(ctx); err != nil {
 		return err
 	}
+	if err := s.loadDecisionLatersLocked(ctx); err != nil {
+		return err
+	}
+	now := s.todoViewNow()
 	for i := range list {
 		r := currentDecisionReview(list[i].Todo)
 		if r != nil {
@@ -139,6 +145,9 @@ func (s *Service) listDecisionReviews(ctx context.Context, list []listedTodo) er
 				r.DismissalID = d.DismissalID
 			}
 			list[i].DecisionReview = r
+		}
+		if later := b.laterByTodo[list[i].ID]; later.LaterUntil.After(now) && later.RoundAt.Equal(decisionLaterRound(list[i])) {
+			list[i].DecisionLater = &later
 		}
 	}
 	return nil

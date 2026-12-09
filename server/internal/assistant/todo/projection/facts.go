@@ -69,8 +69,9 @@ type Facts struct {
 	// ExternalRun is the generic workflow run bound to the to-do (#16160); nil unless one is linked.
 	ExternalRun *assistantwire.TodoExternalRun `json:"external_run,omitempty"`
 	// Ask is the to-do's own open ask, DecisionReview its decision round and whether the owner chose Don't handle on it.
-	Ask            *Ask            `json:"ask,omitempty"`
-	DecisionReview *DecisionReview `json:"decision_review,omitempty"`
+	Ask                *Ask            `json:"ask,omitempty"`
+	DecisionReview     *DecisionReview `json:"decision_review,omitempty"`
+	DecisionLaterUntil time.Time       `json:"decision_later_until,omitzero"`
 	// RestoredAt: the owner's latest restore from Inactive, which counts as activity; SomedayUntil: until when the owner
 	// put it off (somedayNoDate and later: with no date), which counts as activity once it passed. The list carries both
 	// once the hub keeps them (#10226).

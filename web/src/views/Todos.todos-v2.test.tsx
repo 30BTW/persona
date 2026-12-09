@@ -3,16 +3,14 @@ import { conversationID, todoID } from "../lib/ids-wire";
 import { act } from "react";
 import { describe, expect, it } from "vitest";
 import type { Todo, TodoBoardProjection } from "../lib/todos";
-import { clickKind, flush, host, HOUR, iso, kindFilterEl, kindMenuRows, openFilterMenu, patchAssistant, render, remountRoot, root, summary, t, view, visibleTodoIds } from "../features/todos/testdata/render-todos-v2";
+import { flush, host, HOUR, iso, openFilterMenu, patchAssistant, render, remountRoot, root, t, view, visibleTodoIds } from "../features/todos/testdata/render-todos-v2";
 
 describe("TodosView under todos_v2 Labs toggle (#14642)", () => {
   it("renders identically to legacy when todos_v2 is false or omitted by an older Hub", async () => {
     await render({ todosV2: undefined, selectedId: "personal_plain" });
     expect(host.querySelector("[data-testid=todos-kind-filter]")).toBeNull();
-    expect(kindFilterEl()).toBeNull();
     expect(host.querySelector("[data-testid=todo-project-tag]")).toBeNull();
     const legacyHtml = host.querySelector("[data-testid=todos-list-column]")?.innerHTML;
-    const legacySummary = summary();
     const legacySelectOption = host.querySelector<HTMLOptionElement>("[data-testid=todo-plan-project] option[value='']")?.textContent;
     expect(legacySelectOption).toBe(t("todos.project_none"));
 
@@ -20,44 +18,20 @@ describe("TodosView under todos_v2 Labs toggle (#14642)", () => {
     remountRoot();
     await render({ todosV2: false, selectedId: "personal_plain" });
     expect(host.querySelector("[data-testid=todos-kind-filter]")).toBeNull();
-    expect(kindFilterEl()).toBeNull();
     expect(host.querySelector("[data-testid=todo-project-tag]")).toBeNull();
     expect(host.querySelector("[data-testid=todos-list-column]")?.innerHTML).toBe(legacyHtml);
-    expect(summary()).toBe(legacySummary);
   });
 
-  it("shows All / To-dos / Tasks filter under todos_v2=true with consistent counts before view placement", async () => {
+  it("shows both kinds despite a saved type filter and offers due filtering and ordering", async () => {
+    localStorage.setItem("persona.todos.kindFilter", "tasks");
     await render({ todosV2: true });
-    // The type choice sits in the filter menu's first section (#18023); no standalone segmented control remains.
-    expect(host.querySelector("[data-testid=todos-kind-filter]")).toBeNull();
-    await openFilterMenu();
-    expect(kindFilterEl()).toBeTruthy();
-    expect(kindMenuRows().map((b) => b.textContent?.trim())).toEqual([
-      t("todos.kind_filter_all"),
-      t("todos.kind_filter_todos"),
-      t("todos.kind_filter_tasks"),
-    ]);
-    // Under todos_v2 (#14830), redundant 5-part summary is replaced by concise needs-you pill; Done starts folded.
+    expect(visibleTodoIds()).toEqual(["task_supervised", "task_agent", "personal_plain", "personal_proj"]);
     expect(host.querySelector("[data-testid=todos-summary]")).toBeNull();
-    expect(host.querySelector("[data-testid=todos-header-attention]")?.textContent).toContain(t("todos.v2_header_needs_you", { count: 1 }));
-    expect(visibleTodoIds()).toEqual(["task_supervised", "task_agent", "personal_plain", "personal_proj"]);
-    expect(host.querySelector('[data-testid="todo-section"][data-section="done"]')?.getAttribute("data-todos")).toBe("1");
-
-    // Filter to personal To-dos only (no needs_you -> attention pill hides)
-    await clickKind(t("todos.kind_filter_todos"));
-    expect(visibleTodoIds()).toEqual(["personal_plain", "personal_proj"]);
-    expect(host.querySelector("[data-testid=todos-header-attention]")).toBeNull();
-
-    // Filter to Agent / supervised Tasks only (1 needs_you -> attention pill returns; Done stays folded with count 1)
-    await clickKind(t("todos.kind_filter_tasks"));
-    expect(visibleTodoIds()).toEqual(["task_supervised", "task_agent"]);
-    expect(host.querySelector("[data-testid=todos-header-attention]")?.textContent).toContain(t("todos.v2_header_needs_you", { count: 1 }));
-    expect(host.querySelector('[data-testid="todo-section"][data-section="done"]')?.getAttribute("data-todos")).toBe("1");
-
-    // Back to All
-    await clickKind(t("todos.kind_filter_all"));
-    expect(visibleTodoIds()).toEqual(["task_supervised", "task_agent", "personal_plain", "personal_proj"]);
-    expect(host.querySelector("[data-testid=todos-header-attention]")?.textContent).toContain(t("todos.v2_header_needs_you", { count: 1 }));
+    expect(host.querySelector("[data-testid=todos-header-attention]")?.getAttribute("data-count")).toBe("1");
+    await openFilterMenu();
+    expect(document.querySelector("[data-menu]")?.textContent).toContain(t("todos.filter_today"));
+    expect(document.querySelector("[data-menu]")?.textContent).toContain(t("todos.sort_by"));
+    expect(document.querySelectorAll('[data-menu] [role="presentation"]')).toHaveLength(2);
   });
 
   it("shows assigned project tags while omitting empty Uncategorized placeholders under todos_v2=true", async () => {
@@ -89,22 +63,17 @@ describe("TodosView under todos_v2 Labs toggle (#14642)", () => {
 
   it("immediately reverts to standard view when todos_v2 is switched off", async () => {
     await render({ todosV2: true });
-    await clickKind(t("todos.kind_filter_todos"));
-    expect(visibleTodoIds()).toEqual(["personal_plain", "personal_proj"]);
     expect(host.querySelector('[data-todo="personal_proj"] [data-testid="todo-project-tag"]')).toBeTruthy();
 
     // Disable todos_v2 in store -> immediate rollback without reload or migration
     await act(async () => patchAssistant({ todos_v2: false }));
     await flush();
-    expect(kindFilterEl()).toBeNull();
     expect(host.querySelector("[data-testid=todo-project-tag]")).toBeNull();
-    expect(summary()).toBe(t("todos.summary_triage", { open: 4, parked: 0, shelved: 0, done: 1, cancelled: 0 }));
     expect(visibleTodoIds()).toEqual(["task_supervised", "task_agent", "personal_plain", "personal_proj", "task_done"]);
   });
 
   it("stays off when assistant payload belongs to a different manager", async () => {
     await render({ todosV2: true, assistantManager: "other-manager" });
-    expect(kindFilterEl()).toBeNull();
     expect(host.querySelector("[data-testid=todo-project-tag]")).toBeNull();
   });
 });
@@ -253,8 +222,8 @@ describe("TodosView server-owned board projection consumption (#15800)", () => {
 
     const sections = host.querySelector("[data-testid=todos-sections]")!;
     expect(sections.getAttribute("data-todo-source")).not.toBe("board");
-    expect(host.querySelector("[data-testid=todos-header-attention]")).toBeNull();
-    expect(host.querySelector("[data-testid=todos-summary]")).not.toBeNull();
+    expect(host.querySelector("[data-testid=todos-header-attention]")?.getAttribute("data-count")).not.toBe("9");
+    expect(host.querySelector("[data-testid=todos-summary]")).toBeNull();
     // Legacy path keeps folded child unfolded at top level in working
     const workingSection = host.querySelector('[data-testid=todo-section][data-section="working"]')!;
     expect(workingSection.textContent).toContain("Hidden folded subtask");

@@ -48,6 +48,7 @@ function sectionTitle(section: TriageSection, rules: readonly TriageRule[]): str
  *  to-dos. Every section starts open but Shelved and Done (#5707). */
 export const TodoTriageSection = memo(function TodoTriageSection({
   section,
+  someday = false,
   folded: foldedFirst,
   forceOpen,
   groups,
@@ -67,6 +68,8 @@ export const TodoTriageSection = memo(function TodoTriageSection({
   closedHistory,
 }: {
   section: TriageSection;
+  /** The server's Someday group shares folding behavior with the legacy Inactive group. */
+  someday?: boolean;
   /** Whether it starts folded: Shelved and Done (plus Parked under todos_v2). */
   folded: boolean;
   /** Temporary non-persistent override (e.g. while search is active) so matching rows in folded sections stay visible. */
@@ -100,7 +103,7 @@ export const TodoTriageSection = memo(function TodoTriageSection({
   );
   const [storedFolded, toggleStoredFold] = useFolded(`todos-section:${section}`, foldedFirst, { follow: true, holds });
   const [folded, toggle] = useTodoSearchFold(storedFolded, toggleStoredFold, forceOpen);
-  const title = sectionTitle(section, groups.flatMap((g) => [...g.triage.values()].map((t) => t.rule)));
+  const title = someday ? t("todos.section_someday") : sectionTitle(section, groups.flatMap((g) => [...g.triage.values()].map((t) => t.rule)));
   const { ref: sectionRef, ids: memberIds, state: bulk } = useBulkSection<HTMLElement>(folded);
   const bulkShown = bulk !== undefined;
   return (
@@ -120,7 +123,7 @@ export const TodoTriageSection = memo(function TodoTriageSection({
         <span className="shrink-0 text-[11px] text-ink-3 tabular-nums">{count}</span>
       </button>
       {bulkShown && <BulkSectionToggle ids={memberIds} state={bulk} name={title} className="absolute top-1 right-1 h-6" />}
-      {!folded && section === "shelved" && <p className="px-2.5 pb-1 text-[11.5px] text-ink-3">{t("todos.shelved_hint")}</p>}
+      {!folded && section === "shelved" && !someday && <p className="px-2.5 pb-1 text-[11.5px] text-ink-3">{t("todos.shelved_hint")}</p>}
       {!folded && (
         // the default rows sit on the list, a hairline between them and none under the last (D-5: in CSS, so a reorder
         // redraws no row); todos_v2's rows keep their gap

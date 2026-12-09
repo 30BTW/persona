@@ -14,7 +14,7 @@ import { decisionLaterKey } from "../../lib/assistant-entries";
 import { storedValue } from "../../lib/compatibility";
 import { getQuotes, parseQuote, setQuotes, splitQuote, storeDraft, withQuoteBlock } from "../../lib/drafts";
 import { getState, putTodo, refresh, refreshTodos, reset } from "../../lib/store";
-import type { Todo, TodoAsk } from "../../lib/todos";
+import type { Todo, TodoAsk, TodoDecisionLaterReceipt } from "../../lib/todos";
 import { DecisionRow } from "./DecisionRow";
 import { AssistantActionBar } from "./Tasks";
 import * as atoms from "../../ui/atoms";
@@ -77,6 +77,18 @@ async function mount() {
     agents: [{ machine_id: "demo", session_id: "worker", linked_at: at }], supervision: { supervisor: conversation, state: "needs_user", reviews: [{ at, verdict: "needs_user", note: "The example checks passed; release approval is still needed." }] }, decision_review: { review_at: at }, ask };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = String(url);
+    if (path.endsWith("/decision-later") && init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      posts.push({ path, body });
+      if (status !== 200) return Response.json({ error: "Unable to save" }, { status });
+      todo = { ...todo, decision_later: { round_at: body.round_at, later_until: deadline, receipt: "later-demo" as TodoDecisionLaterReceipt } };
+      return Response.json(todo.decision_later);
+    }
+    if (path.endsWith("/decision-later") && init?.method === "DELETE") {
+      posts.push({ path, body: JSON.parse(String(init.body)) });
+      todo = { ...todo, decision_later: undefined };
+      return new Response(null, { status: 204 });
+    }
     if (init?.method === "POST") {
       posts.push({ path, body: JSON.parse(String(init.body)) });
       if (postGate) await postGate;
@@ -104,6 +116,7 @@ async function mount() {
     await loadFeed(conversation);
     await refreshTodos();
   });
+  Object.assign(getState(), { features: ["todo_decision_later"] });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -291,7 +304,7 @@ describe("a decision in the Needs you tray", () => {
       expect.arrayContaining([t("assistant-decisionrow.menu_aside"), t("assistant-decisionrow.menu_another")]),
     );
     expect(menuRows().map((r) => r.textContent)).toEqual([
-      t("assistant-task-actions.later") + t("assistant-task-actions.later_detail"),
+      t("assistant-task-actions.later") + t("assistant-task-actions.decision_later_detail"),
       t("assistant-task-actions.dismiss_draft") + t("assistant-task-actions.dismiss_decision_detail"),
       t("assistant-decisionrow.ask_in_main_chat") + t("assistant-decisionrow.ask_in_main_detail"),
       t("assistant-decisionrow.decide_yourself") + t("assistant-decisionrow.decide_yourself_detail"),
@@ -868,20 +881,45 @@ describe("a decision in the Needs you tray", () => {
     expect(row.querySelector("[data-decision-option]")).not.toBeNull(); // the options can still be chosen
   });
 
-  it("defers only this decision round without writing or completing the task", async () => {
+  it("defers only this decision round and keeps the task open", async () => {
     await mount();
     openMenu();
     expect(menuRows().slice(0, 3).map((r) => r.textContent)).toEqual([
-      t("assistant-task-actions.later") + t("assistant-task-actions.later_detail"),
+      t("assistant-task-actions.later") + t("assistant-task-actions.decision_later_detail"),
       t("assistant-task-actions.dismiss_draft") + t("assistant-task-actions.dismiss_decision_detail"),
       t("assistant-decisionrow.ask_in_main_chat") + t("assistant-decisionrow.ask_in_main_detail"),
     ]);
-    { const press = aside(0); act(() => press.click()); }
+    const later = aside(0);
+    await act(async () => later.click());
     expect(row()).toBeNull();
-    expect(posts).toEqual([]);
+    expect(posts).toEqual([{ path: expect.stringContaining("/decision-later"), body: { round_at: at } }]);
+    expect(todo.done_at).toBeUndefined();
     const next = "2026-11-11T08:00:00Z";
-    await act(async () => putTodo({ ...todo, supervision: { ...todo.supervision!, reviews: [{ at: next, verdict: "needs_user" }] }, decision_review: { review_at: next }, ask: { ...decision, asked_at: next } }));
+    todo = { ...todo, supervision: { ...todo.supervision!, reviews: [{ at: next, verdict: "needs_user" }] }, decision_review: { review_at: next }, decision_later: undefined, ask: { ...decision, asked_at: next } };
+    await act(async () => putTodo(todo));
     await vi.waitFor(() => expect(row()).not.toBeNull());
+  });
+
+  it("restores the saved round with the receipt from the eight-second Undo toast", async () => {
+    await mount();
+    const notice = vi.spyOn(atoms, "toast");
+    const later = aside(0);
+    await act(async () => later.click());
+    expect(row()).toBeNull();
+    const undo = notice.mock.calls.find(([, , action]) => action?.durationMs === 8000)?.[2];
+    expect(undo?.label).toBe(t("assistant-task-actions.undo_dismiss"));
+    await act(async () => undo?.run());
+    await vi.waitFor(() => expect(row()).not.toBeNull());
+    expect(posts.at(-1)).toEqual({ path: expect.stringContaining("/decision-later"), body: { round_at: at, receipt: "later-demo" } });
+  });
+
+  it("keeps the request available when the hub refuses Later", async () => {
+    status = 503;
+    await mount();
+    const later = aside(0);
+    await act(async () => later.click());
+    await vi.waitFor(() => expect(row()).not.toBeNull());
+    expect(getState().todos.find((entry) => entry.id === todo.id)?.decision_later).toBeUndefined();
   });
 
   it("dismisses the exact review, never accepts an option or completes the task", async () => {
@@ -990,9 +1028,9 @@ describe("a decision in the Needs you tray", () => {
     expect(row()).toBeNull();
     await act(async () => refreshTodos());
     expect(row()).toBeNull();
-    expect(posts).toEqual([]);
+    await vi.waitFor(() => expect(posts).toEqual([{ path: expect.stringContaining("/decision-later"), body: { round_at: at } }]));
     const next = "2026-11-11T08:00:00.123456789Z";
-    await act(async () => putTodo({ ...todo, supervision: { ...todo.supervision!, reviews: [{ at: next, verdict: "needs_user" }] }, decision_review: { review_at: next }, ask: ask && { ...ask, asked_at: next } }));
+    await act(async () => putTodo({ ...todo, supervision: { ...todo.supervision!, reviews: [{ at: next, verdict: "needs_user" }] }, decision_review: { review_at: next }, decision_later: undefined, ask: ask && { ...ask, asked_at: next } }));
     expect(row()).not.toBeNull();
   });
 

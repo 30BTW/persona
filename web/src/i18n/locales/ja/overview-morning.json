@@ -78,6 +78,6 @@
   "todo_status_waiting": "待機中",
   "todo_status_can_wait": "後で対応",
   "todo_status_todo": "未着手",
-  "todo_status_someday": "いつか",
+  "todo_status_someday": "いつかやる",
   "todo_chart_detail": "完了 {done} · キャンセル {cancelled}"
 }

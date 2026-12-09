@@ -390,6 +390,7 @@ func (s *Service) extensionRows(ctx context.Context, list []listedTodo, p todoPr
 		case v == todoUntold:
 			partial = true
 		default:
+			t.DecisionLater = nil
 			out = append(out, t)
 		}
 	}

@@ -372,16 +372,9 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(host.querySelector("[data-parked-task-row]")).toBeNull();
     const all = host.querySelector<HTMLButtonElement>('[data-testid="tray-all-tasks"]')!;
     await act(async () => all.click());
-    const board = document.querySelector('[data-testid="task-board"]');
-    expect(board).not.toBeNull();
-    const section = [...board!.querySelectorAll("section")].find((row) => row.getAttribute("aria-label") === label.parked);
-    expect(section).toBeDefined();
-    expect(section!.textContent).toContain(held.title);
-    expect(section!.textContent).toContain(merging.title);
-    expect(section!.querySelectorAll('[data-wait-collapsed="true"]')).toHaveLength(2);
-    expect(section!.querySelectorAll("button:not([data-wait-toggle])")).toHaveLength(4); // Each task's open and existing remove actions.
-    expect(section!.querySelectorAll("[data-wait-toggle]")).toHaveLength(2);
-    expect(section!.querySelector(".text-green")).toBeNull();
+    expect(location.pathname).toBe("/todos");
+    expect(new URLSearchParams(location.search).get("conversation")).toBe(conversation);
+    expect(document.querySelector('[data-testid="task-board"]')).toBeNull();
   });
 
   it("counts a parent and its parked child as one visible group", async () => {
@@ -1227,6 +1220,7 @@ describe("Assistant Needs you / In progress trays", () => {
   });
 
   it("draws Later and Don't handle as the hub declares them, Don't handle disabled where it would be refused (#24222)", async () => {
+    Object.assign(getState(), { features: ["todo_decision_later"] });
     const card = { card_class: "answer" as const, actions: [{ key: "later" as const }, { key: "dismiss" as const, disabled: true }] };
     const ask = { outcome: "decide" as const, verdict: "Choose the demo rollout", recommend: "Use the demo rollout", asked_at: at, card };
     todo = { ...todo, ask, supervision: { ...todo.supervision!, state: "needs_user" } };
@@ -1239,6 +1233,7 @@ describe("Assistant Needs you / In progress trays", () => {
   });
 
   it("removes a directly finished decision from Needs you without sending or accepting anything", async () => {
+    Object.assign(getState(), { features: ["todo_decision_later"] });
     const ask = { outcome: "decide" as const, verdict: "Choose the demo rollout", recommend: "Use the demo rollout", asked_at: at };
     todo = { ...todo, ask, supervision: { ...todo.supervision!, state: "needs_user" } };
     await act(async () => putTodo(todo));
@@ -2370,6 +2365,7 @@ describe("Task rows opened by another conversation (#18618)", () => {
     await act(async () => entry("running").click());
     const all = host.querySelector<HTMLButtonElement>('.assistant-action-tray [data-testid="tray-all-tasks"]')!;
     await act(async () => all.click());
-    expect(document.querySelector('[data-testid="task-board"]')?.textContent).toContain(moreTodos[0].title);
+    expect(location.pathname).toBe("/todos");
+    expect(new URLSearchParams(location.search).has("conversation")).toBe(false);
   });
 });

@@ -27,7 +27,6 @@ vi.mock("../lib/api", async (orig) => ({
 
 const { getState, reset } = await import("../lib/store");
 const { TodosView } = await import("./Todos");
-const { t } = await import("../i18n");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const NOW = Date.parse("2026-11-16T12:00:00.000Z");
@@ -69,9 +68,6 @@ const render = async (todos: Todo[], sessions: Record<string, Session[]> = {}) =
   await flush();
 };
 const section = (name: string) => host.querySelector<HTMLElement>(`[data-testid="todo-section"][data-section="${name}"]`);
-const summary = () => host.querySelector("[data-testid=todos-summary]")?.textContent;
-const summaryFor = (open: number, parked: number, done: number) =>
-  t("todos.summary_triage", { open, parked, shelved: 0, done, cancelled: 0 });
 const task = (id: string, fields: Partial<Todo> = {}): Todo => ({
   id,
   title: `Independent task ${id}`,
@@ -124,7 +120,6 @@ describe("To-dos parked status section", () => {
     const parked = section("parked");
     expect(parked).toBeTruthy();
     expect(parked?.getAttribute("data-todos")).toBe("2");
-    expect(summary()).toBe(summaryFor(2, 2, 0));
     expect(parked?.querySelector('[data-todo="parked-future"]')).toBeTruthy();
     expect(parked?.querySelector('[data-todo="parked-overdue"]')).toBeTruthy();
     expect(section("pr")).toBeNull();
@@ -143,7 +138,6 @@ describe("To-dos parked status section", () => {
     expect(parked).toBeTruthy();
     expect(parked?.getAttribute("data-todos")).toBe("2");
     expect(parked?.getAttribute("data-count")).toBe("2");
-    expect(summary()).toBe(summaryFor(2, 2, 0));
     expect(parked?.querySelector('[data-todo="merge-many"]')).toBeTruthy();
     expect(parked?.querySelector('[data-todo="merge-one"]')).toBeTruthy();
     expect(parked?.querySelectorAll("[data-todo]")).toHaveLength(2);
@@ -193,7 +187,6 @@ describe("To-dos parked status section", () => {
     expect(working?.getAttribute("data-todos")).toBe("1");
     expect(waiting?.getAttribute("data-todos")).toBe("1");
     expect(done?.getAttribute("data-todos")).toBe("2");
-    expect(summary()).toBe(summaryFor(2, 0, 2));
     const doneToggle = done?.querySelector<HTMLButtonElement>("button[aria-expanded]");
     expect(doneToggle).toBeTruthy();
     await act(async () => doneToggle?.click());

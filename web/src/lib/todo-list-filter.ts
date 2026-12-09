@@ -5,18 +5,16 @@
 
 import { addDays, startOfDay, startOfWeek, weekStartDay } from "./todo-calendar";
 import { hasActiveAgentWork, lastActivity, triage, type TriageGroup, type TriageSection } from "./todo-triage";
-import { isAgentTask, isCancelled, isOverdue, todoDueBy, todoDueDay, type SessionLookup, type Todo } from "./todos";
+import { isCancelled, isOverdue, todoDueBy, todoDueDay, type SessionLookup, type Todo } from "./todos";
 
 export { explicitTodoItemType, isAgentTask } from "./todos";
 
 export type TodoListFilter = "all" | "no_due" | "today" | "week" | "month" | "stale";
 export type TodoListSort = "recent" | "due" | "priority";
-export type TodoKindFilter = "all" | "todos" | "tasks";
 
 export const TODO_LIST_FILTERS: readonly TodoListFilter[] = ["all", "no_due", "today", "week", "month"];
 export const TODO_LIST_FILTERS_V2: readonly TodoListFilter[] = ["all", "no_due", "today", "week", "month", "stale"];
 export const TODO_LIST_SORTS: readonly TodoListSort[] = ["recent", "due", "priority"];
-export const TODO_KIND_FILTERS: readonly TodoKindFilter[] = ["all", "todos", "tasks"];
 
 export const DEFAULT_STALE_HOURS = 72;
 export const TODO_STALE_HOURS_KEY = "persona.todos.board.staleHours";
@@ -24,7 +22,6 @@ const HOUR_MS = 3_600_000;
 
 export const isTodoListFilter = (v: unknown): v is TodoListFilter => TODO_LIST_FILTERS_V2.includes(v as TodoListFilter);
 export const isTodoListSort = (v: unknown): v is TodoListSort => TODO_LIST_SORTS.includes(v as TodoListSort);
-export const isTodoKindFilter = (v: unknown): v is TodoKindFilter => TODO_KIND_FILTERS.includes(v as TodoKindFilter);
 
 export interface StaleContext {
   hours?: number;
@@ -127,13 +124,6 @@ export function isTodoStale(todo: Todo, now: number, context?: StaleContext): bo
   }
 
   return latest > 0 && now - latest > thresholdMs;
-}
-
-/** Whether `todo` matches the lightweight All / To-dos / Tasks filter (#14642). */
-export function matchesKindFilter(todo: Todo, kind: TodoKindFilter): boolean {
-  if (kind === "all") return true;
-  const task = isAgentTask(todo);
-  return kind === "tasks" ? task : !task;
 }
 
 /** When a to-do is due, for the filter: its due moment, or the local midnight starting its due day. */

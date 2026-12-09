@@ -1078,5 +1078,8 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 	if r := t.DecisionReview; r != nil {
 		f.DecisionReview = &projection.DecisionReview{ReviewAt: r.ReviewAt, DismissalID: r.DismissalID}
 	}
+	if later := t.DecisionLater; later != nil {
+		f.DecisionLaterUntil = later.LaterUntil
+	}
 	return f
 }

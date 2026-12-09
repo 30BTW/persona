@@ -54,6 +54,7 @@ type todoClass struct {
 	reason        assistantwire.TodoReason
 	asks          string // the ids, each with its card's, in order, one per line
 	inactive      int64  // the Inactive mark's time in Unix nanoseconds; 0 without one
+	laterUntil    int64  // the owner's deferral ends, even when an independent run keeps this row in Needs you
 	canWait, seen bool
 	steps         assistantwire.TodoStepCount
 }
@@ -210,6 +211,9 @@ func (s *Service) todoViewsSeen(gen uint64, p todoProjection, ids map[string]boo
 	}
 	for i := range p.facts {
 		c := todoClassOf(p.views[i])
+		if at := p.facts[i].DecisionLaterUntil; !at.IsZero() {
+			c.laterUntil = at.UnixNano()
+		}
 		if was, ok := b.told[p.facts[i].ID]; ok && was != c {
 			changed = true
 		}

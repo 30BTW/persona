@@ -137,6 +137,24 @@ export interface PlanTaskPrerequisite {
   done: boolean;
 }
 
+export type TodoDecisionLaterReceipt = string & { readonly __brand: "TodoDecisionLaterReceipt" };
+
+export interface TodoDecisionLater {
+  round_at: string;
+  later_until: string;
+  receipt: TodoDecisionLaterReceipt;
+}
+
+type DecisionRound = Pick<Todo, "ask" | "decision_review">;
+
+export function laterRound(todo: DecisionRound): string | undefined {
+  if (!todo.decision_review?.dismissal_id) return todo.ask?.asked_at ?? todo.decision_review?.review_at;
+}
+
+export function activeDecisionLater(todo: DecisionRound & Pick<Todo, "decision_later">): TodoDecisionLater | undefined {
+  if (todo.decision_later?.round_at === laterRound(todo)) return todo.decision_later;
+}
+
 export interface Todo {
   start_waiting?: boolean;
   /** Server-classified goal review; null clears it after a formal scope change. Older hubs omit it. */
@@ -248,6 +266,7 @@ export interface Todo {
   ask?: TodoAsk;
   /** Current task-review decision, including a receipt-scoped dismissal; absent on older hubs. */
   decision_review?: { review_at: string; dismissal_id?: string };
+  decision_later?: TodoDecisionLater;
   /** Nobody is working on it (#3618, docs/assistant/todos.md "Nobody is working on this"): every agent of this open
    *  to-do is gone and nothing brings one back. `reason`: `error` (closed after a model error), `offline` (its computer
    *  is not connected) or `closed`; `since` is when the hub first saw it. Unset otherwise, and from hubs before it. */
@@ -361,7 +380,7 @@ export function personalVerificationAsk(todo: Todo): TodoAsk | undefined {
 /** The open decision a supervisor raised for the owner through task_review. */
 export function taskReviewDecisionAsk(todo: Todo): TodoAsk | undefined {
   const ask = openAsk(todo);
-  return !todo.done_at && reviewState(todo) === "needs_user" && !decisionDismissed(todo) &&
+  return !todo.done_at && !activeDecisionLater(todo) && reviewState(todo) === "needs_user" && !decisionDismissed(todo) &&
     ask?.outcome === "decide" && !ask.questions?.length ? ask : undefined;
 }
 
@@ -530,7 +549,7 @@ export function acceptedAtRest(todo: Todo, status: TodoStatus): boolean {
 /** An undismissed decision only the owner can move reads Waiting for you, consistently with triage and the snapshot (#5732). */
 export function waitsForOwner(todo: Todo): boolean {
   const outcome = openAsk(todo)?.outcome;
-  return !todo.done_at && !decisionDismissed(todo) && (reviewState(todo) === "needs_user" || outcome === "decide" || outcome === "cannot");
+  return !todo.done_at && !activeDecisionLater(todo) && !decisionDismissed(todo) && (reviewState(todo) === "needs_user" || outcome === "decide" || outcome === "cannot");
 }
 
 /** The status a row draws its tone and mark from: Done for an accepted task at rest, else its own. */

@@ -40,7 +40,7 @@
   "forward_resumed": "已恢复 Agent 并转发",
   "forward_fallback": "已转给督办对话",
   "forward_failed": "自动转发失败",
-  "forward_reason_parked": "任务搁置等待中",
+  "forward_reason_parked": "任务等待中",
   "forward_reason_unlinked": "此任务尚未关联 Agent",
   "forward_reason_unavailable": "没有可用的关联 Agent",
   "forward_reason_stopped": "关联的 Agent 已停止",

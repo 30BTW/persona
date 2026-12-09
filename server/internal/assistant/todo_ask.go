@@ -70,6 +70,7 @@ type listedTodo struct {
 	ActiveBlockers         []assistantwire.TodoActiveBlocker    `json:"active_blockers,omitempty"`
 	Ask                    *todoAsk                             `json:"ask,omitempty"`
 	DecisionReview         *decisionReview                      `json:"decision_review,omitempty"`
+	DecisionLater          *assistantwire.TodoDecisionLater     `json:"decision_later,omitempty"`
 	Orphaned               *TodoOrphan                          `json:"orphaned,omitempty"`
 	View                   *assistantwire.TodoSummary           `json:"view,omitempty"`
 	Wait                   *assistantwire.TodoWait              `json:"wait,omitempty"`

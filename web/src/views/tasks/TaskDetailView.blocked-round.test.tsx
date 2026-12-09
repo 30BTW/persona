@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { clearTaskCache, taskID, taskManagerID, type TaskDetailsResponse } from "../../features/tasks";
 import { settleRosterDefault } from "../../lib/manager-choice";
+import { getState } from "../../lib/store";
 import { setRoster } from "../../lib/managers";
 import { TaskDetailView } from "./TaskDetailView";
 
@@ -29,6 +30,7 @@ let posts: { path: string; body: unknown }[];
 
 beforeEach(() => {
   clearTaskCache();
+  Object.assign(getState(), { features: ["todo_decision_later"] });
   settleRosterDefault();
   setRoster({ default: "assistant", managers: [{ id: "assistant", name: "Home", online: true, tasks_contracts_v1: true }] });
   host = document.createElement("div");
@@ -41,6 +43,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   setRoster(null);
+  Object.assign(getState(), { features: [] });
   clearTaskCache();
   vi.unstubAllGlobals();
 });
@@ -78,7 +81,7 @@ describe("a blocked round on the task page", () => {
   it("says the answer it kept and offers only Send again, Later and Don't handle", async () => {
     await render();
     expect(card().querySelector("[data-ask-kept]")?.textContent).toContain(t("todos.ask_blocked", { option: "Kaede" }));
-    expect([...card().querySelectorAll("button")].map((b) => b.textContent)).toEqual([t("todos.ask_resend"), t("tasks-core.ask_later"), t("tasks-core.ask_dismiss")]);
+    expect([...card().querySelectorAll("button")].map((b) => b.textContent)).toEqual([t("todos.ask_resend"), t("tasks-core.ask_dismiss"), t("assistant-task-actions.later")]);
     expect(card().querySelector("input")).toBeNull();
   });
 

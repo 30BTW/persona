@@ -1,5 +1,5 @@
 import { t } from "../../../i18n";
-import { TODO_KIND_FILTERS, TODO_LIST_FILTERS, TODO_LIST_FILTERS_V2, TODO_LIST_SORTS, type TodoKindFilter, type TodoListFilter, type TodoListSort } from "../../../lib/todo-list-filter";
+import { TODO_LIST_FILTERS, TODO_LIST_FILTERS_V2, TODO_LIST_SORTS, type TodoListFilter, type TodoListSort } from "../../../lib/todo-list-filter";
 import { cx, IconButton, Menu, useMenu } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import type { MenuItem } from "../../../ui/menu-model";
@@ -8,7 +8,7 @@ import { setPref } from "../preferences";
 
 import type { useTodoReorganize } from "../dialogs/useTodoReorganize";
 import { TodoCategoryFilter } from "../categories/TodoCategoryFilter";
-import { filterLabel, kindFilterLabel, sortLabel } from "./list-labels";
+import { filterLabel, sortLabel } from "./list-labels";
 import type { TodoGrouping } from "./list-types";
 import { GROUPING_KEY } from "./list-types";
 import { BulkModeButton } from "./TodoBulkParts";
@@ -28,7 +28,7 @@ export function TodoListToolbar({
 }) {
   const {
     requestMode, search, setSearch, listFilter, listSort, filterCounts, chooseFilter, chooseSort,
-    effectiveKindFilter, setKindFilter, grouping, chosenGrouping, setGrouping, byDirection, directionPending, byRequest, byDue,
+    grouping, chosenGrouping, setGrouping, byDirection, directionPending, byRequest, byDue,
     categories, categoryFilter, setCategoryFilter,
   } = model;
   const { reorganizeMode, toggleReorganizeMode } = reorganize;
@@ -51,8 +51,7 @@ export function TodoListToolbar({
             <div className="min-w-0 flex-1">
               <SearchField tone="inset" value={search} onChange={setSearch} placeholder={t("todos.search_placeholder")} />
             </div>
-            <TodoListControls filter={listFilter} sort={listSort} counts={filterCounts} todosV2={todosV2} onFilter={chooseFilter} onSort={chooseSort}
-              kind={{ value: effectiveKindFilter, onChange: setKindFilter }} />
+            <TodoListControls filter={listFilter} sort={listSort} counts={filterCounts} todosV2={todosV2} onFilter={chooseFilter} onSort={chooseSort} />
             {bulk && <BulkModeButton bulk={bulk} />}
             <button
               type="button"
@@ -191,9 +190,7 @@ function TodoGroupingMenu({
   );
 }
 
-/** Beside the search field: the filter as a chip that clears it, and one menu whose sections pick the to-do type
- *  (v2 only, folded in from the former standalone segmented control), the filter (with how many each shows) and the
- *  order inside the sections. Both lists start as All and Recent activity, the list as it was. */
+/** Due filters and row order share the search field's menu. */
 function TodoListControls({
   filter,
   sort,
@@ -201,7 +198,6 @@ function TodoListControls({
   todosV2,
   onFilter,
   onSort,
-  kind,
 }: {
   filter: TodoListFilter;
   sort: TodoListSort;
@@ -209,23 +205,11 @@ function TodoListControls({
   todosV2?: boolean;
   onFilter: (f: TodoListFilter) => void;
   onSort: (s: TodoListSort) => void;
-  /** v2 only: the to-do type choice that used to be its own segmented control, folded into this menu (#18023). */
-  kind?: { value: TodoKindFilter; onChange: (k: TodoKindFilter) => void };
 }) {
   const menu = useMenu();
   const filterOptions = todosV2 ? TODO_LIST_FILTERS_V2 : TODO_LIST_FILTERS;
   const items: MenuItem[] = [
-    ...(kind ? [
-      { key: "kind", label: t("todos.kind_filter_label"), heading: true, onSelect: () => {} },
-      ...TODO_KIND_FILTERS.map((k): MenuItem => ({
-        key: `kind-${k}`,
-        label: kindFilterLabel(k),
-        checked: kind.value === k,
-        radio: true,
-        onSelect: () => kind.onChange(k),
-      })),
-    ] : []),
-    { key: "show", label: t("todos.filter_show"), heading: true, divider: Boolean(kind), onSelect: () => {} },
+    { key: "show", label: t("todos.filter_show"), heading: true, onSelect: () => {} },
     ...filterOptions.map((f): MenuItem => ({ key: `filter-${f}`, label: filterLabel(f), hint: String(counts[f]), checked: f === filter, radio: true, onSelect: () => onFilter(f) })),
     { key: "sort", label: t("todos.sort_by"), heading: true, divider: true, onSelect: () => {} },
     ...TODO_LIST_SORTS.map((s): MenuItem => ({ key: `sort-${s}`, label: sortLabel(s, todosV2), checked: s === sort, radio: true, onSelect: () => onSort(s) })),
@@ -244,10 +228,10 @@ function TodoListControls({
           <Icon name="x" size={10} stroke={2.4} />
         </button>
       )}
-      {/* a dot while the filter, the type or the order is not the default, as iOS fills its mark: the list is not as it was */}
-      <span data-testid="todos-filter" data-filter={filter} data-sort={sort} data-kind={kind?.value ?? "all"} className="relative inline-flex shrink-0">
+      {/* a dot while the filter or the order is not the default, as iOS fills its mark: the list is not as it was */}
+      <span data-testid="todos-filter" data-filter={filter} data-sort={sort} className="relative inline-flex shrink-0">
         <IconButton icon="filter" label={t("todos.filter_label")} onClick={menu.open} active={Boolean(menu.anchor)} />
-        {(filter !== "all" || sort !== "recent" || (kind && kind.value !== "all")) && (
+        {(filter !== "all" || sort !== "recent") && (
           <span data-testid="todos-filter-changed" aria-hidden className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-accent" />
         )}
       </span>

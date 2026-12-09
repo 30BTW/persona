@@ -70,7 +70,7 @@ func (b *book) entryStatus(t *todo, plans map[string]assistantwire.TrayPlan) str
 
 // openSupervisorNeedsUser says an open task's supervisor escalated to needs_user and its round is not dismissed.
 func openSupervisorNeedsUser(t *todo) bool {
-	return t.DoneAt.IsZero() && reviewState(t) == reviewNeedsUser && !decisionDismissed(t)
+	return t.DoneAt.IsZero() && reviewState(t) == reviewNeedsUser && !decisionHidden(t)
 }
 
 // taskAwaitsDecision says the task waits for the owner's decision: an open task's ask, or its supervisor's
@@ -562,7 +562,7 @@ func (b *book) split(in *assistantwire.TrayInput, loc *time.Location) entries {
 		if len(q.asks) > 0 {
 			item.firstAsk = q.asks[0].CreatedAt
 		}
-		hiddenDecision := !deliveryApproval && status != statusNeedsYou && (decision || userCheck) && decisionDismissed(t)
+		hiddenDecision := !deliveryApproval && status != statusNeedsYou && (decision || userCheck) && decisionHidden(t)
 		reviewNow := reviewState(t)
 		switch parent, isStep := carried[t.ID]; {
 		case isStep:
@@ -575,7 +575,7 @@ func (b *book) split(in *assistantwire.TrayInput, loc *time.Location) entries {
 			if !hiddenDecision {
 				deciding = append(deciding, item)
 			}
-		case userCheck:
+		case userCheck && t.DecisionLater == nil:
 			verify = append(verify, item)
 		case t.ResultReport != nil && t.ResultReport.State != "delivered":
 			open = append(open, item)

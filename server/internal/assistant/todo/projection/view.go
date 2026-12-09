@@ -56,6 +56,9 @@ func place(f *Facts, now time.Time) placement {
 	if f.Canonical == nil && p.Reason != assistantwire.TodoReasonQueued {
 		p.NextChangeAt = nextChange(f, now, p.TodoSummary)
 	}
+	if until := f.DecisionLaterUntil; until.After(now) {
+		p.NextChangeAt = earliest(p.NextChangeAt, until)
+	}
 	return p
 }
 
@@ -68,6 +71,13 @@ func (r *reading) place() placement {
 		return p
 	}
 	if r.f.Canonical != nil {
+		// The stored execution phase still holds the request. While it is deferred, use the independent live
+		// signals to place the row. This keeps a run's own question and a separate approval actionable.
+		if r.f.Canonical.ExecutionState == "waiting_owner" && r.f.DecisionLaterUntil.After(r.now) {
+			facts := *r.f
+			facts.Canonical = nil
+			return read(&facts, r.now).legacyPlace()
+		}
 		return r.canonicalPlace()
 	}
 	return r.legacyPlace()
@@ -473,7 +483,7 @@ func (p *placement) addAsk(a assistantwire.OwnerAsk, src *Ask) {
 // done), unless the owner chose Don't handle on its round.
 func (r *reading) decisionAsk() *Ask {
 	a := openAsk(r.f)
-	if a == nil || r.dismissed() || (a.Outcome != outcomeDecide && a.Outcome != outcomeCannot) {
+	if a == nil || r.decisionHidden() || (a.Outcome != outcomeDecide && a.Outcome != outcomeCannot) {
 		return nil
 	}
 	return a
@@ -488,9 +498,9 @@ func (r *reading) blockedAsk() *Ask {
 	return nil
 }
 
-// dismissed: the owner chose Don't handle on the decision round, so it no longer waits on them.
-func (r *reading) dismissed() bool {
-	return r.f.DecisionReview != nil && r.f.DecisionReview.DismissalID != ""
+// decisionHidden applies only to the to-do's own request. Its runs and delivery can still need the owner.
+func (r *reading) decisionHidden() bool {
+	return r.f.DecisionLaterUntil.After(r.now) || (r.f.DecisionReview != nil && r.f.DecisionReview.DismissalID != "")
 }
 
 // ownAsk is the to-do's own decision as an ask at home on the to-do, its id and round the moment it was asked, its
@@ -544,7 +554,7 @@ func (r *reading) ownerDecides() (placement, bool) {
 	a := r.decisionAsk()
 	p := r.at(assistantwire.TodoPhaseNeedsYou, assistantwire.TodoListSectionNeedsYou, assistantwire.TodoReasonOwnerDecides)
 	switch {
-	case a == nil && (r.dismissed() || state != reviewNeedsUser):
+	case a == nil && (r.decisionHidden() || state != reviewNeedsUser):
 		if d := r.f.Delivery; d != nil && d.Owner {
 			p.Line, p.Since = line(assistantwire.TodoLineKeyDecision, "text", d.Gate), utc(d.At)
 			return p, true
@@ -1135,6 +1145,7 @@ func moments(f *Facts, now time.Time) []time.Time {
 		add(*u)
 		add(u.Add(inactiveAfter))
 	}
+	add(f.DecisionLaterUntil)
 	add(lastActivity(f, now).Add(inactiveAfter))
 	if due, ok := dueEnd(f); ok {
 		add(due)

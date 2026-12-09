@@ -27,6 +27,7 @@
   "handoff_wait": "Waiting for {task} to check {check}",
   "decision_review_changed": "This decision has changed or was already handled. Refresh before trying again.",
   "decision_review_fields": "This request is missing a valid review time or Undo receipt.",
+  "decision_later_fields": "This request is missing a valid request time or Undo receipt.",
   "ask_stale": "This question was already answered or has changed. Refresh before answering it.",
   "workspace_decision_batch_size": "Choose between 1 and {limit} decisions.",
   "workspace_decision_task_required": "Choose a task whose decision you want to answer.",

@@ -109,8 +109,6 @@ describe("seen to-dos (#5707)", () => {
     expect(section("check")?.getAttribute("data-todos")).toBe("1");
     expect(section("check")?.querySelector("[data-testid=todo-triage-row][data-id=notes]")).not.toBeNull();
     expect(section("done")).toBeNull();
-    // the header still counts it open, with the other open to-do, and nothing done
-    expect(host.querySelector("[data-testid=todos-summary]")?.textContent).toBe(t("todos.summary_triage", { open: 2, parked: 0, shelved: 0, done: 0, cancelled: 0 }));
     await act(async () => release());
     await flush();
     expect(seenCalls("PUT")).toHaveLength(1);

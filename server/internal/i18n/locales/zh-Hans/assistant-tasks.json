@@ -27,6 +27,7 @@
   "handoff_wait": "等「{task}」回传「{check}」的结果",
   "decision_review_changed": "这条决定已更新或已处理，请刷新后再试。",
   "decision_review_fields": "请求缺少有效的审核时间或撤销凭据。",
+  "decision_later_fields": "缺少有效的请求时间或撤销凭据。",
   "ask_stale": "这个问题已经答过或已更新，请刷新后再回答。",
   "workspace_decision_batch_size": "请选择 1 至 {limit} 个需要答复的决策。",
   "workspace_decision_task_required": "请选择要答复其决策的任务。",

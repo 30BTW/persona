@@ -68,7 +68,7 @@ describe("tray row and fold shapes (#24596)", () => {
           id={`tray-${tray}`}
           label={tray === "needs" ? "Needs you" : tray === "verify" ? "To verify" : "In progress"}
           count={waiting.length || entries.verify.length}
-          openBoard={() => {}}
+          openTodos={() => {}}
           close={() => {}}
           conversation="main"
           entries={entries}

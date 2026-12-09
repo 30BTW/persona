@@ -27,6 +27,7 @@
   "handoff_wait": "「{task}」から「{check}」の確認結果を待っています",
   "decision_review_changed": "この判断は更新されたか、対応済みです。更新してから再試行してください。",
   "decision_review_fields": "有効なレビュー日時または取り消し用の情報がありません。",
+  "decision_later_fields": "有効な依頼日時または取り消し用の情報がありません。",
   "ask_stale": "この質問は回答済みか、変更されています。更新してから回答してください。",
   "workspace_decision_batch_size": "回答する質問を 1 件から {limit} 件まで選んでください。",
   "workspace_decision_task_required": "質問に回答するタスクを選んでください。",

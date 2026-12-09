@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { clearTaskCache, taskID, taskManagerID, type TaskDetailsResponse } from "../../features/tasks";
 import { settleRosterDefault } from "../../lib/manager-choice";
+import { getState } from "../../lib/store";
 import { setRoster } from "../../lib/managers";
 import { TaskDetailView } from "./TaskDetailView";
 
@@ -26,6 +27,7 @@ let posts: { path: string; body: unknown }[];
 
 beforeEach(() => {
   clearTaskCache();
+  Object.assign(getState(), { features: ["todo_decision_later"] });
   settleRosterDefault();
   setRoster({ default: "assistant", managers: [{ id: "assistant", name: "Home", online: true, tasks_contracts_v1: true }] });
   host = document.createElement("div");
@@ -38,6 +40,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   setRoster(null);
+  Object.assign(getState(), { features: [] });
   clearTaskCache();
   vi.unstubAllGlobals();
 });
@@ -83,7 +86,7 @@ describe("an expired ask_user question on the task page", () => {
   it("shows single-question options and Later while omitting supervisor-only actions", async () => {
     await renderExpiredAsk();
     expect([...card().querySelectorAll("button")].map((b) => b.textContent)).toEqual([
-      "Ship now", "Wait", t("tasks-core.ask_later"), t("tasks-core.ask_send"),
+      "Ship now", "Wait", t("tasks-core.ask_send"), t("assistant-task-actions.later"),
     ]);
     expect(button(t("tasks-core.ask_decide_yourself"))).toBeUndefined();
     expect(button(t("tasks-core.ask_dismiss"))).toBeUndefined();

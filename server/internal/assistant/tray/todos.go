@@ -112,6 +112,10 @@ func decisionDismissed(t *todo) bool {
 	return r.ReviewAt.Equal(round)
 }
 
+func decisionHidden(t *todo) bool {
+	return t.DecisionLater != nil || decisionDismissed(t)
+}
+
 // openAsk is the ask the to-do waits on when the hub sent a whole one (a verdict and a round), nil otherwise.
 func openAsk(t *todo) *assistantwire.TrayAsk {
 	if a := t.Ask; a != nil && a.Verdict != "" && !a.AskedAt.IsZero() {
@@ -123,7 +127,7 @@ func openAsk(t *todo) *assistantwire.TrayAsk {
 // taskReviewDecisionAsk is the open decision a supervisor raised for the owner (lib/todos.ts).
 func taskReviewDecisionAsk(t *todo) *assistantwire.TrayAsk {
 	a := openAsk(t)
-	if t.DoneAt.IsZero() && reviewState(t) == reviewNeedsUser && !decisionDismissed(t) && a != nil && a.Outcome == "decide" && len(a.Questions) == 0 {
+	if t.DoneAt.IsZero() && reviewState(t) == reviewNeedsUser && !decisionHidden(t) && a != nil && a.Outcome == "decide" && len(a.Questions) == 0 {
 		return a
 	}
 	return nil
@@ -153,7 +157,7 @@ func waitsForOwner(t *todo) bool {
 	if a := openAsk(t); a != nil {
 		outcome = a.Outcome
 	}
-	return t.DoneAt.IsZero() && !decisionDismissed(t) && (reviewState(t) == reviewNeedsUser || outcome == "decide" || outcome == "cannot")
+	return t.DoneAt.IsZero() && !decisionHidden(t) && (reviewState(t) == reviewNeedsUser || outcome == "decide" || outcome == "cannot")
 }
 
 // atRest says a status is a finished, stopped or not started turn.

@@ -22,7 +22,6 @@ vi.mock("react-dom", async (importOriginal) => ({
 
 const { TodosView } = await import("./Todos");
 const { PlanCard } = await import("./assistant/Tasks");
-const { TaskBoard } = await import("./assistant/TaskBoard");
 beforeAll(() => loadPages(), 60_000);
 
 const hour = 3600_000;
@@ -106,32 +105,6 @@ describe("the todos page", () => {
     expect(cls(title)).toEqual(expect.arrayContaining(["min-w-0", "flex-1", "truncate"]));
     // the time stays on one line
     expect(cls(time)).toContain("whitespace-nowrap");
-  });
-});
-
-describe("the task board", () => {
-  it("lists only this conversation's tasks by section, removable ones with 移除", () => {
-    seed({
-      todos: [
-        todo({ id: "a", title: "跑测试", origin: "c1", agents: [{ machine_id: "m1", session_id: "s1", linked_at: iso(hour) }] }),
-        todo({ id: "b", title: "已经做完", origin: "c1", done_at: iso(hour) }),
-        todo({ id: "c", title: "别的对话", origin: "c2" }),
-      ],
-      sessions: { m1: [session({ state: "working", status: "working" })] },
-    });
-    const html = renderToStaticMarkup(<TaskBoard open conversation="c1" onClose={() => {}} />);
-    expect(html).toContain("进行中 · 1");
-    expect(html).toContain("已完成 · 1");
-    expect(html).not.toContain("别的对话");
-    expect(html).toContain('aria-label="移除「已经做完」"');
-    expect(html).not.toContain('aria-label="移除「跑测试」"');
-  });
-
-  it("says how tasks come about when there are none", () => {
-    seed({ todos: [], sessions: {} });
-    const html = renderToStaticMarkup(<TaskBoard open conversation="c1" onClose={() => {}} />);
-    expect(html).toContain("暂无任务");
-    expect(html).toContain("在对话中说明你想做的事，Persona 会自动将其整理为任务。");
   });
 });
 

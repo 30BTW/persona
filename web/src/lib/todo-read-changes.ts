@@ -4,6 +4,7 @@ const listeners = new Set<(change: Change) => void>();
 
 export function onTodoReadsChanged(listener: (change: Change) => void) {
   listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
 
 export function todoReadsChanged(change?: Change) {

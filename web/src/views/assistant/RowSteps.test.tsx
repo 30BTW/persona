@@ -82,7 +82,7 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
     vi.restoreAllMocks();
   });
 
-  async function renderRunningTray(entries: AssistantEntries, openBoard: () => void = () => {}, close: () => void = () => {}) {
+  async function renderRunningTray(entries: AssistantEntries, openTodos: () => void = () => {}, close: () => void = () => {}) {
     await act(async () => {
       root.render(
         <AssistantTrayContents
@@ -90,7 +90,7 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
           id="tray-running"
           label="In progress"
           count={entries.running.length}
-          openBoard={openBoard}
+          openTodos={openTodos}
           close={close}
           conversation="main"
           entries={entries}
@@ -174,20 +174,20 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
   });
 
   it("draws one header: the title and count, All tasks › and ×", async () => {
-    const openBoard = vi.fn();
+    const openTodos = vi.fn();
     const close = vi.fn();
     const todo = makeTodo({ id: "solo", title: "Write the notes" });
     await serveTodos([todo]);
-    await renderRunningTray(trayEntries([taskRow(todo)]), openBoard, close);
+    await renderRunningTray(trayEntries([taskRow(todo)]), openTodos, close);
 
     const header = host.querySelector("[data-tray-header]")!;
     expect(header.querySelector("h2")?.textContent).toBe("In progress · 1");
     expect(header.querySelector("[data-tray-count]")?.textContent).toBe(" · 1");
     const all = header.querySelector<HTMLButtonElement>("[data-testid=tray-all-tasks]")!;
     expect(all.textContent).toBe(t("assistant-tasks.all_tasks"));
-    expect(all.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(all.getAttribute("aria-haspopup")).toBeNull();
     act(() => all.click());
-    expect(openBoard).toHaveBeenCalledTimes(1);
+    expect(openTodos).toHaveBeenCalledTimes(1);
     // × is the header's last control
     const buttons = [...header.querySelectorAll("button")];
     expect(buttons.at(-1)?.getAttribute("aria-label")).toBe(t("ui-atoms.close"));

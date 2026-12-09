@@ -40,6 +40,7 @@ import type {
   TodoAsk,
   TodoCheck,
   TodoDelivery,
+  TodoDecisionLater,
   TodoImage,
 } from "../../lib/todos";
 
@@ -385,6 +386,7 @@ export interface TaskDetailRow extends TaskSummary {
   supervision?: Supervision | null;
   ask?: TodoAsk | null;
   decision_review?: TaskDecisionDismissalReply | null;
+  decision_later?: TodoDecisionLater;
   delivery?: TodoDelivery | null;
   check?: TodoCheck | null;
   result_report?: TaskResultReport | null;

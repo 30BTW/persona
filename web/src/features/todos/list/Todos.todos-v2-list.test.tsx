@@ -4,7 +4,7 @@ import { todoRepositoryID } from "../../../lib/todo-wait-wire";
 import { act } from "react";
 import { describe, expect, it } from "vitest";
 import type { Todo, TodoBoardProjection } from "../../../lib/todos";
-import { api, clickKind, flush, host, HOUR, iso, kbProjects, kindMenuRows, menuRowByText, NOW, openFilterMenu, patchAssistant, render, remountRoot, root, sampleTodos, seed, t, testBoard, TodosView, view, visibleTodoIds } from "../testdata/render-todos-v2";
+import { api, flush, host, HOUR, iso, kbProjects, menuRowByText, NOW, openFilterMenu, patchAssistant, render, remountRoot, root, sampleTodos, seed, t, testBoard, TodosView, view, visibleTodoIds } from "../testdata/render-todos-v2";
 
 describe("TodosView goal folding and blocker surfacing under todos_v2 (#14661)", () => {
   const goalTodos: Todo[] = [
@@ -190,26 +190,8 @@ describe("TodosView goal folding and blocker surfacing under todos_v2 (#14661)",
     expect(visibleTodoIds()).toEqual([parent.id, child.id]);
   });
 
-  it("interoperates with All / To-dos / Tasks filter and reverts immediately when todos_v2 is switched off", async () => {
+  it("reverts goal folding immediately when todos_v2 is switched off", async () => {
     await render({ todos: goalTodos, todosV2: true });
-    expect(visibleTodoIds()).toEqual(["child_blocker", "goal_ship", "solo_todo"]);
-
-    // Under Tasks filter, personal parent goal_ship is excluded -> its task children stay visible as top-level rows (child_done is inside folded Done)
-    // and retain their parent goal hint (#16939) so parent context is never lost when filtered.
-    await clickKind(t("todos.kind_filter_tasks"));
-    expect(visibleTodoIds()).toEqual(["child_blocker", "child_work"]);
-    expect(host.querySelector('[data-testid="todo-section"][data-section="done"]')?.getAttribute("data-todos")).toBe("1");
-    expect(host.querySelector('[data-todo="child_blocker"] [data-testid="todo-parent-goal"]')?.textContent).toContain("Launch Q4 release");
-    expect(host.querySelector('[data-todo="child_work"] [data-testid="todo-parent-goal"]')?.textContent).toContain("Launch Q4 release");
-    expect(host.querySelector('[data-testid="todo-goal-toggle"]')).toBeNull();
-
-    // Under To-dos filter, task children are excluded -> personal parent renders without a fold toggle
-    await clickKind(t("todos.kind_filter_todos"));
-    expect(visibleTodoIds()).toEqual(["goal_ship", "solo_todo"]);
-    expect(host.querySelector('[data-testid="todo-goal-toggle"]')).toBeNull();
-
-    // Back to All -> goal folding resumes
-    await clickKind(t("todos.kind_filter_all"));
     expect(visibleTodoIds()).toEqual(["child_blocker", "goal_ship", "solo_todo"]);
 
     // Switching todos_v2 off reverts immediately to flat list with zero migration
@@ -483,23 +465,18 @@ describe("TodosView slim header & left pane under todos_v2 (#14830)", () => {
     await flush();
     expect(menuRowByText(t("todos.v2_labs_badge"))).toBeNull();
 
-    // 2. Fluid narrowed left column & single-row compact toolbar (#18023: type filter folded into the filter menu)
+    // 2. Fluid narrowed left column & single-row compact toolbar with due filters and sorting
     const listCol = host.querySelector<HTMLElement>("[data-testid=todos-list-column]")!;
     expect(listCol.className).toContain("md:w-[clamp(280px,34%,368px)]");
     const toolbar = host.querySelector("[data-testid=todos-v2-toolbar]")!;
     expect(toolbar).toBeTruthy();
     expect(toolbar.querySelector("[data-testid=todos-kind-filter]")).toBeNull();
     await openFilterMenu();
-    expect(kindMenuRows().map((b) => b.textContent?.trim())).toEqual([
-      t("todos.kind_filter_all"),
-      t("todos.kind_filter_todos"),
-      t("todos.kind_filter_tasks"),
-    ]);
-    await clickKind(t("todos.kind_filter_todos"));
     expect(toolbar.querySelector("[data-testid=todos-grouping-menu]")).toBeTruthy();
     expect(toolbar.querySelector("[data-testid=todos-filter]")).toBeTruthy();
     expect(toolbar.querySelector("[data-testid=todos-reorganize-toggle]")).toBeTruthy();
-    await clickKind(t("todos.kind_filter_all"));
+    await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await flush();
 
     // 3. Task rows: max 2 lines, no redundant status line, PR anchor, direction meta, icon-only subtle priority & pending decision preserved
     const workingRow = host.querySelector<HTMLElement>('[data-todo="task_pr_working"]')!;
@@ -550,7 +527,7 @@ describe("TodosView slim header & left pane under todos_v2 (#14830)", () => {
     expect(host.querySelector("[data-testid=todos-v2-overflow]")).toBeNull();
     expect(host.querySelector("[data-testid=todos-v2-labs-link]")).toBeNull();
     expect(host.querySelector("[data-testid=todos-v2-toolbar]")).toBeNull();
-    expect(host.querySelector("[data-testid=todos-summary]")).toBeTruthy();
+    expect(host.querySelector("[data-testid=todos-summary]")).toBeNull();
     expect(host.querySelector("[data-testid=todos-list-column]")?.className).toContain("md:w-[380px]");
   });
 

@@ -285,6 +285,19 @@ func TestTodoTimelineFeatureWhileEveryManagerNamesIt(t *testing.T) {
 	}
 }
 
+func TestTodoDecisionLaterFeatureRequiresCompatibleManagers(t *testing.T) {
+	h, _, a, b, _, _ := todoViewHub(t)
+	feature := assistantwire.CapabilityTodoDecisionLater
+	todoViewCapabilities(t, a, feature)
+	if slices.Contains(h.features(), feature) {
+		t.Fatal("Later advertised while one manager lacks support")
+	}
+	todoViewCapabilities(t, b, feature)
+	if !slices.Contains(h.features(), feature) {
+		t.Fatal("Later missing after both managers advertised support")
+	}
+}
+
 // An extension's report cannot add the To-dos view's features: only the managers' hellos promise them.
 func TestTodoViewFeaturesNotFromAReport(t *testing.T) {
 	h := newTestHub(t)

@@ -1,6 +1,6 @@
 // A task its supervisor parked (#3804): the real web app with synthetic HTTP/WS only; it never connects to a user's hub
 // or conversation. Parked and ready multi-PR waits share one peer group; active work and owner decisions keep theirs.
-// Also checks the To-dos list and All board, all three languages, both themes and the largest app text size.
+// Also checks the tray and shared To-dos list, all three languages, both themes and the largest app text size.
 // node web/e2e/parked-task.mjs <web URL> --shots <directory> [--chromium <executable>]
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -22,8 +22,7 @@ mkdirSync(shots, { recursive: true });
 const watchdog = setTimeout(() => { console.error("TIMEOUT parked-task browser verification (180s)"); process.exit(124); }, 180_000);
 const sid = "parked-task-demo";
 const REASON = "The design team has to pick the icon set first";
-const group = { en: "Waiting", "zh-Hans": "等待", ja: "待機中" };
-const all = { en: "All", "zh-Hans": "全部", ja: "すべて" };
+const group = { en: "Waiting", "zh-Hans": "等待中", ja: "待機中" };
 const readings = [];
 
 function todos() {
@@ -151,17 +150,7 @@ async function run(browser, size, theme, language, textSize = "standard") {
     ]);
     await noOverflow();
     await page.screenshot({ path: name("tray") });
-    await page.locator(".assistant-action-tray").getByRole("button", { name: all[language], exact: true }).click();
-    const board = page.locator('[data-testid="task-board"] [data-board-section="parked"]');
-    await board.waitFor();
-    assert.equal(await board.locator("h3").innerText(), `${group[language]} · 2`);
-    assert((await board.innerText()).includes("Example toolbar icons"));
-    assert((await board.innerText()).includes("Example schedule reviews"));
-    assert.equal(await board.locator('[data-wait-collapsed="true"]').count(), 2, "board parked rows start collapsed");
-    assert.equal(await board.locator(".text-green").count(), 0);
-    await noOverflow();
-    await page.screenshot({ path: name("board") });
-    await page.goto(`${base}/todos`);
+    await page.locator(".assistant-action-tray").getByTestId("tray-all-tasks").click();
     const section = page.locator('[data-testid="todo-section"][data-section="parked"]');
     await section.waitFor();
     assert.equal(await section.getAttribute("data-todos"), "2");
@@ -184,7 +173,7 @@ async function run(browser, size, theme, language, textSize = "standard") {
       await detail.getByTestId("todo-repo-compact-empty").locator('[data-testid="todo-repo-quick-paste-input"]:enabled').waitFor();
     }
     assert.deepEqual(errors, []);
-    readings.push({ size, theme, language, textSize, needsYou: 1, inProgress: 1, parked: 2, boardParked: 2, listParked: 2, feedbackMs: feedback.ms, readyMs, groupApiReads });
+    readings.push({ size, theme, language, textSize, needsYou: 1, inProgress: 1, parked: 2, listParked: 2, feedbackMs: feedback.ms, readyMs, groupApiReads });
     console.log(`PASS ${size} ${theme} ${language} ${textSize}: needs_you=1, in_progress=1, parked=2, board=2, list=2, feedback=${feedback.ms.toFixed(1)}ms, ready=${readyMs.toFixed(1)}ms, group_api_reads=0`);
   } catch (error) {
     await page.screenshot({ path: name("failed") }).catch(() => {});

@@ -132,25 +132,27 @@ describe("todo list load failures", () => {
     expect(list().textContent).not.toContain(t("todos.empty_title"));
   });
 
-  it("hides header counts after an empty failed read and restores them on recovery", async () => {
+  it("keeps the header quiet while a failed read recovers", async () => {
     await act(async () => { await refreshTodos(); });
     await render();
     const header = host.querySelector("header")!;
-    const emptySummary = t("todos.summary_triage", { open: 0, parked: 0, shelved: 0, done: 0, cancelled: 0 });
-    expect(header.textContent).not.toContain(emptySummary);
+    const attention = () => header.querySelector<HTMLElement>('[data-testid="todos-header-attention"]');
+    expect(attention()).toBeNull();
 
     api.mockImplementation(async (path) => path === "/todos" ? { todos: [] } : {});
     await act(async () => retry()!.click());
     await flush();
-    expect(header.textContent).toContain(emptySummary);
+    expect(attention()).toBeNull();
 
-    api.mockImplementation(async (path) => path === "/todos" ? { todos: [todo] } : {});
+    const waiting = { ...todo, supervision: { state: "needs_user" } };
+    api.mockImplementation(async (path) => path === "/todos" ? { todos: [waiting] } : {});
     await act(async () => { await refreshTodos(); });
-    const populatedSummary = t("todos.summary_triage", { open: 1, parked: 0, shelved: 0, done: 0, cancelled: 0 });
-    expect(header.textContent).toContain(populatedSummary);
+    expect(attention()).toBeNull();
+    expect(list().textContent).toContain(todo.title);
     failReads();
     await act(async () => { await refreshTodos(); });
-    expect(header.textContent).toContain(populatedSummary);
+    expect(attention()).toBeNull();
+    expect(list().textContent).toContain(todo.title);
   });
 
   it("keeps existing rows and their no-match search state when a refresh fails", async () => {

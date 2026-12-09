@@ -73,6 +73,7 @@ type TrayTodo struct {
 	Supervision          *TraySupervision    `json:"supervision,omitempty"`
 	Ask                  *TrayAsk            `json:"ask,omitempty"`
 	DecisionReview       *TrayDecisionReview `json:"decision_review,omitempty"`
+	DecisionLater        *TodoDecisionLater  `json:"decision_later,omitempty"`
 	Delivery             *TrayDelivery       `json:"delivery,omitempty"`
 	ResultReport         *TrayResultReport   `json:"result_report,omitempty"`
 	Wait                 *TodoWait           `json:"wait,omitempty"`

@@ -154,7 +154,6 @@
   "today_title": "今日の確認事項",
   "today_empty": "要対応のものはなく、予定も空いています。",
   "more_asks_other": "ほか{count}件",
-  "dock_all": "すべて{count}",
   "give_back": "Personaに戻す",
   "plan_edit": "修正",
   "review_pending": "検収待ち",

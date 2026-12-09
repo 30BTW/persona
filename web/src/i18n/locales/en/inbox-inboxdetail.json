@@ -40,7 +40,7 @@
   "forward_resumed": "Resumed Agent",
   "forward_fallback": "Routed to supervisor",
   "forward_failed": "Forward failed",
-  "forward_reason_parked": "The task is on hold",
+  "forward_reason_parked": "The task is waiting",
   "forward_reason_unlinked": "No Agent is linked to this task",
   "forward_reason_unavailable": "No linked Agent is available",
   "forward_reason_stopped": "The linked Agent has stopped",

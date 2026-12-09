@@ -2,7 +2,7 @@
 import { act } from "react";
 import { describe, expect, it } from "vitest";
 import type { Todo } from "../../../lib/todos";
-import { api, clickKind, flush, host, HOUR, iso, kbProjects, kindFilterEl, patchAssistant, render, remountRoot, root, sampleTodos, t, view, visibleTodoIds } from "../testdata/render-todos-v2";
+import { api, flush, host, HOUR, iso, kbProjects, patchAssistant, render, remountRoot, root, sampleTodos, t, view } from "../testdata/render-todos-v2";
 
 describe("TodosView batch reorganize mode under todos_v2 (#14758)", () => {
   const toggleBtn = () => host.querySelector<HTMLButtonElement>("[data-testid=todos-reorganize-toggle]");
@@ -485,7 +485,6 @@ describe("TodosView detail parent picker, item_type filter & toggle, and undo au
     expect(host.querySelector("[data-testid=todo-detail-parent-panel]")).toBeNull();
     expect(host.querySelector("[data-testid=todo-detail-item-type]")).toBeNull();
     expect(host.querySelector("[data-testid=todo-unsee-btn]")).toBeNull();
-    expect(kindFilterEl()).toBeNull();
   });
 
   it("re-parents and promotes a single todo via TodoParentPicker without interrupting running Agents", async () => {
@@ -574,7 +573,7 @@ describe("TodosView detail parent picker, item_type filter & toggle, and undo au
     expect(host.querySelector("[data-testid=todo-detail-sticky-bar]")).toBeNull();
   });
 
-  it("filters by server item_type under todos_v2 and toggles personal/task in detail via PATCH /todos/{id}", async () => {
+  it("toggles personal/task in detail via PATCH /todos/{id}", async () => {
     let currentTodos = uxTodos;
     api.mockImplementation(async (path: string, init?: unknown) => {
       if (path.includes("/kb")) return { items: kbProjects };
@@ -590,18 +589,6 @@ describe("TodosView detail parent picker, item_type filter & toggle, and undo au
     });
 
     await render({ todos: uxTodos, todosV2: true, selectedId: "personal_note" });
-
-    // Filter to personal only -> shows only personal_note
-    await clickKind(t("todos.kind_filter_todos"));
-    expect(visibleTodoIds()).toEqual(["personal_note"]);
-
-    // Filter to tasks only -> excludes personal_note
-    await clickKind(t("todos.kind_filter_tasks"));
-    expect(visibleTodoIds()).not.toContain("personal_note");
-    expect(visibleTodoIds()).toContain("top_goal");
-
-    // Back to All
-    await clickKind(t("todos.kind_filter_all"));
 
     // Detail item_type switcher starts on "personal"
     const typeGroup = host.querySelector("[data-testid=todo-detail-item-type]")!;

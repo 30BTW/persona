@@ -11,17 +11,17 @@ const PersonalTodosStarting = lazyPage(() => import("./PersonalTodosStarting").t
 export function TodosSplitGate({ route, children }: { route: Extract<Route, { name: "todos" }>; children: ReactNode }) {
   const split = useTodosSplit();
   const ready = usePersonalTodosReady();
-  const { id, view, manager } = route;
+  const { id, view, manager, conversation } = route;
   useEffect(() => {
-    if (!split) return;
+    if (!split || conversation) return;
     const asked = new AbortController();
     todosSplitTarget({ name: "todos", id, view, manager }, ready, asked.signal).then(
       (to) => asked.signal.aborted || navigate(to, true),
       () => {},
     );
     return () => asked.abort();
-  }, [split, ready, id, view, manager]);
-  return split ? null : children;
+  }, [split, ready, id, view, manager, conversation]);
+  return split && !conversation ? null : children;
 }
 
 /** Personal To-dos' address with the split on and its module not up: the module's progress; otherwise `children`. */

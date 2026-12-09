@@ -815,7 +815,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
     case "todos":
       main = (
         <TodosSplitGate route={route}>
-          <TodosView selectedId={route.id} directionId={route.direction} manager={route.manager} view={route.view} mode={route.mode} date={route.date} onToggleSidebar={toggle} />
+          <TodosView selectedId={route.id} directionId={route.direction} conversation={route.conversation} manager={route.manager} view={route.view} mode={route.mode} date={route.date} onToggleSidebar={toggle} />
         </TodosSplitGate>
       );
       break;

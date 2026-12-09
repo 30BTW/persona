@@ -145,6 +145,8 @@ const (
 	CapabilityTodoListNotes = "todo_list_notes"
 	// CapabilityTodoRelatedConversation names support for filtering GET /api/v1/todos by ?related_conversation_id=.
 	CapabilityTodoRelatedConversation = "todo_related_conversation"
+	// CapabilityTodoDecisionLater names durable deferral of a to-do's current owner request.
+	CapabilityTodoDecisionLater = "todo_decision_later"
 	// TodoRevisionHeader carries the manager's or merged hub's lightweight to-do validator on GET /api/v1/todos and
 	// GET /api/v1/todos/revision. It is separate from the full body's ETag.
 	TodoRevisionHeader = "X-Persona-Todos-Revision"
@@ -543,6 +545,8 @@ var Routes = []string{
 	"POST /api/v1/todos/{id}/accept",
 	"POST /api/v1/todos/{id}/decision-dismiss",
 	"POST /api/v1/todos/{id}/decision-undo-dismiss",
+	RouteTodoDecisionLater,
+	RouteTodoUndoDecisionLater,
 	// Any answer to a to-do's own ask, by the id its view lists (todo_asks_routes.go, #10465).
 	"POST /api/v1/todos/{id}/asks/{ask}/answer",
 	"POST /api/v1/later/{id}/handled", // a question that can wait, marked handled (later.go)

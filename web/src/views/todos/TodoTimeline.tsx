@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDate, t } from "../../i18n";
 import { fetchTodoTimeline } from "../../lib/todo-timeline";
+import { onTodoReadsChanged } from "../../lib/todo-read-changes";
 import type { TodoRound, TodoTimelineEntry } from "../../lib/todo-view-wire";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -97,9 +98,16 @@ export function TodoTimelineSection({ todoId, manager, updatedAt }: { todoId: st
   const [state, setState] = useState<TimelineState>({ kind: "loading" });
   const [expanded, setExpanded] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  const [readRevision, setReadRevision] = useState(0);
   const sequence = useRef(0);
   const selectionKey = `${todoId}\u0000${manager ?? ""}`;
   const previousSelection = useRef(selectionKey);
+
+  useEffect(() => onTodoReadsChanged((change) => {
+    if (change === "detail" || (typeof change === "object" && change.id === todoId && (!change.manager || !manager || change.manager === manager))) {
+      setReadRevision((n) => n + 1);
+    }
+  }), [todoId, manager]);
 
   useEffect(() => {
     if (previousSelection.current !== selectionKey) {
@@ -126,7 +134,7 @@ export function TodoTimelineSection({ todoId, manager, updatedAt }: { todoId: st
       controller.abort();
       if (sequence.current === own) sequence.current++;
     };
-  }, [todoId, manager, updatedAt, retryCount, selectionKey]);
+  }, [todoId, manager, updatedAt, retryCount, readRevision, selectionKey]);
 
   const entries = useMemo(() => state.kind === "ok" ? state.rounds.flatMap(roundEntries) : [], [state]);
   const hasMore = entries.length > RECENT_COUNT;

@@ -58,6 +58,7 @@ export function TodoListSections({
           <TodoTriageSection
             key={sec}
             section={sec}
+            someday={sec === "shelved" && Boolean(boardStatus)}
             // Under todos_v2 (#14830), low-noise sections (parked, shelved, done, cancelled) start compactly folded;
             // legacy mode keeps fresh outcomes open.
             folded={todosV2 ? sectionStartsFoldedV2(sec) : sectionStartsFolded(sec, displayTriaged.sections[sec], tick)}

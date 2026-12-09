@@ -217,7 +217,7 @@ func (b *book) triage(t *todo, now int64, loc *time.Location, superseded bool) p
 	if !done && review == reviewUserCheck {
 		return at(sectionWaiting, ruleOwnerDecides)
 	}
-	if !decisionDismissed(t) && waitsForOwner(t) {
+	if !decisionHidden(t) && waitsForOwner(t) {
 		return at(sectionWaiting, ruleOwnerDecides)
 	}
 	if d := heldDelivery(t); d != nil && d.Unblock == "user" {

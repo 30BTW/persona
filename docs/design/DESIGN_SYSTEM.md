@@ -3548,6 +3548,17 @@ through the existing drill-down. Task instructions and personal notes use the sh
 lines and expand on focus for editing. The Progress canvas starts folded when it has only routine activity. The brief
 and criteria follow the instructions. Both layouts read and write the same to-do.
 
+### Web To-dos and Tasks progress and Later
+
+For people following delegated work, the detail shows the recent progress entries and folds older entries under
+**Show more**. The section takes no space when the task has no entries. The chat's **All tasks** uses the To-dos list,
+scoped to that conversation, and the main chat opens the full list. The list header retains its Needs you shortcut.
+
+**Later** puts the current request aside for two hours. Use the shared toast with an eight-second Undo action and a
+quiet line in the detail with the local return time and **Show now**. The labels distinguish a timed owner action,
+a task waiting on someone or something else, and a quiet task with no recent progress. The Web draws the same store
+receipt in To-dos and Tasks, with English, Simplified Chinese and Japanese copy.
+
 ### Smart Categories on Web To-dos
 
 Smart Categories (#21001) serve people organizing to-dos that span several areas of their life. An empty category list

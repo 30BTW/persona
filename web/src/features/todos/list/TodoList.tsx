@@ -61,7 +61,7 @@ export function TodoList({
 }) {
   const {
     grouping, requestMode, directionPending, directionSections, directionUnlisted, directionRest,
-    search, listFilter, effectiveKindFilter, categoryFilter, setCategoryFilter, activeBlocker, setSelectedBlockerKey, visibleTodoIds, sharedBlockers,
+    search, listFilter, categoryFilter, setCategoryFilter, activeBlocker, setSelectedBlockerKey, visibleTodoIds, sharedBlockers,
     hiddenWaitingCount, activeFilterSummary, hasAnyFilter, hasNonSearchFilter, clearAllFilters, clearSearchAndFilters,
     filteredUncompleted, filteredCompleted, filteredCancelled, hasCompleted, hasOlderClosed, retrying, retryTodos,
   } = model;
@@ -206,21 +206,6 @@ export function TodoList({
                     action={
                       <Button tone="secondary" onClick={() => setSelectedBlockerKey(null)}>
                         {t("todos.shared_blockers_clear")}
-                      </Button>
-                    }
-                  >
-                    {t("todos.filter_empty_body")}
-                  </Empty>
-                </>
-              ) : effectiveKindFilter !== "all" ? (
-                <>
-                  {hiddenWaitingCount > 0 && <HiddenWaitingLine count={hiddenWaitingCount} filterLabelText={activeFilterSummary} onShowAll={clearAllFilters} />}
-                  <Empty
-                    icon="todo"
-                    title={t(`todos.kind_empty_${effectiveKindFilter}`)}
-                    action={
-                      <Button tone="secondary" onClick={clearAllFilters}>
-                        {t("todos.filter_show_all")}
                       </Button>
                     }
                   >

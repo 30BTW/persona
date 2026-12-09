@@ -1,6 +1,6 @@
 import { CriterionSummary } from "./CriterionSummary";
 // Task-review decisions use the existing row and draft actions, including legacy reviews without an acceptance ask.
-// Dismissal is round-bound and persisted by the manager; Later only defers this browser session, as on reply drafts.
+// Both dismissal and Later belong to the current request and are saved by its manager.
 import { openTask } from "../../lib/handoff";
 import { lazy, Suspense, useRef, useState } from "react";
 import { t } from "../../i18n";
@@ -12,7 +12,7 @@ import { later } from "../../lib/feed";
 import { defaultManager, MANAGER_HEADER, shownManager } from "../../lib/manager-choice";
 import { getState, hubHas, putTodo, refreshTodos, useStore } from "../../lib/store";
 import { latestReview, reviewState } from "../../lib/supervision";
-import { askOptions, openAsk, personalVerificationAsk, type Todo, type TodoAsk, type TodoStatus } from "../../lib/todos";
+import { activeDecisionLater, askOptions, laterRound, openAsk, personalVerificationAsk, type Todo, type TodoAsk, type TodoStatus } from "../../lib/todos";
 import { StatusMark } from "../../ui/StatusMark";
 import { Button, Loading, toast } from "../../ui/atoms";
 import { AcceptRow } from "./Brief";
@@ -27,6 +27,7 @@ import { useAskAboutDecision } from "./AskAboutDecision";
 import { cardOffer, declaresActions } from "../../lib/card-actions";
 import type { MenuItem } from "../../ui/menu-model";
 import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
+import { useDecisionLater } from "../../features/todos/detail/DecisionLater";
 
 type Review = NonNullable<Todo["decision_review"]>;
 
@@ -108,13 +109,14 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
       setDismissing(false);
     }
   };
+  const laterKey = decisionLaterKey(todo);
+  const decisionLater = useDecisionLater({ id: todo.id, manager, round: laterRound(todo), onPending: (pending) => later(laterKey, pending) });
   const defer = () => {
-    if (admission.current || !current()) return;
-    later(decisionLaterKey(todo));
+    if (!admission.current && current()) decisionLater.defer();
   };
   // Later and Don't handle only in the Needs you tray (#24222), each where the hub offers it (`card.actions`), Don't
   // handle disabled where its route would refuse it; a hub before #24104 offers both, Don't handle once a round waits
-  const offersLater = aside && cardOffer(ask?.card, "later", true).offered;
+  const offersLater = aside && decisionLater.canDefer && !activeDecisionLater(todo) && cardOffer(ask?.card, "later", true).offered;
   const dismissOffer = cardOffer(ask?.card, "dismiss", true);
   const offersDismiss = aside && dismissOffer.offered;
   const dismissBlocked = !kept && (declaresActions(ask?.card) ? dismissOffer.disabled : !round);
@@ -130,7 +132,7 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
   const askInMain = useAskAboutDecision({ todo, ask, disabled: busy, onOpenChat });
   const moreItems: { aside: MenuItem[]; another: MenuItem[] } = {
     aside: [
-      ...(offersLater ? [{ key: "later", label: t("assistant-task-actions.later"), detail: t("assistant-task-actions.later_detail"), disabled: busy, onSelect: defer }] : []),
+      ...(offersLater ? [{ key: "later", label: t("assistant-task-actions.later"), detail: t("assistant-task-actions.decision_later_detail"), disabled: busy, onSelect: defer }] : []),
       ...(offersDismiss ? [{ key: "dismiss", label: t("assistant-task-actions.dismiss_draft"), detail: kept ? t("assistant-task-actions.dismiss_blocked_detail", { option: kept }) : t("assistant-task-actions.dismiss_decision_detail"), disabled: busy || dismissBlocked, onSelect: () => void dismiss() }] : []),
     ],
     another: cardOffer(ask?.card, "ask_in_main", askInMain.available).offered
@@ -141,7 +143,9 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
   // row (#5802; always mounted here), answered through the to-do's manager as the row's own answers are
   // (kept by the decision's round: what Always made is not said under the to-do's next decision)
   const rule = { id: todo.id + (ask?.asked_at ?? ""), suggestion: ask?.suggestion, headers: { [MANAGER_HEADER]: manager } };
-  if (ask?.questions?.length) return <ExpiredQuestion key={ask.asked_at} todo={todo} ask={ask} rowKey={rowKey} />;
+  if (ask?.questions?.length) return <><ExpiredQuestion key={ask.asked_at} todo={todo} ask={ask} rowKey={rowKey} />
+    {offersLater && <Button className="min-h-11" busy={decisionLater.busy} disabled={busy} onClick={defer}>{t("assistant-task-actions.later")}</Button>}
+  </>;
   if (ask && askOptions(ask).length) return <><DecisionRow todo={todo} ask={ask} rowKey={rowKey} hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} moreItems={moreItems} dock={dock} /><RuleSuggestionLine of={rule} /></>;
   return <><div data-needs-row={rowKey} className="flex min-w-0 flex-col gap-1.5 rounded-control bg-field px-3 py-2.5">
     {ask ? <><AcceptRow stacked hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} secondary={buttons && <span data-decision-actions className="contents">{buttons}</span>} row={askRow(todo, ask)} />{ask.for_briefing && <BriefingMark />}</> : <>

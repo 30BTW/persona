@@ -38,7 +38,7 @@ import {} from "../../lib/plan-start-wire";
 import { mostUrgentAgent, taskNow, todoSupervisorLabel, type Todo, type TodoStatus, activeSubtaskStatus } from "../../lib/todos";
 import { hasActiveAgentWork } from "../../lib/todo-triage";
 import { openTask } from "../../lib/handoff";
-import {} from "../../lib/router";
+import { navigate } from "../../lib/router";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { sameManager } from "../../lib/manager-choice";
 import { LiveCard } from "../../ui/AssistantCard";
@@ -86,8 +86,6 @@ import { lazyPage } from "../../lib/lazy-page";
 const AssistantPlanCard = lazyPage(() => import("./AssistantPlanCard").then((m) => m.PlanCardView));
 const PlanHandoffs = lazyPage(() => import("./HandoffGroup").then((m) => m.PlanHandoffs));
 const LoadedTodayCard = lazyPage(() => import("./TodayCard").then((m) => m.TodayCardView));
-// "All" opens it: its code and its lib/task-board load then, not with the first screen (#4656)
-const TaskBoard = lazyPage(() => import("./TaskBoard").then((m) => m.TaskBoard));
 import type { TaskWorkspace } from "../../lib/feed";
 import {} from "../chat/Ultracode";
 export const ParkedTasks = lazyPage(() => import("./ParkedTaskRow").then((m) => m.ParkedTaskRows));
@@ -644,7 +642,6 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
     if (!next.delete(key)) next.add(key);
     return next;
   });
-  const [board, setBoard] = useState(false);
   const [showShelved, setShowShelved] = useState(false);
   const [entrySlot, setEntrySlot] = useState<HTMLSpanElement | null>(null);
   const [pagerShown, setPagerShown] = useState(false);
@@ -777,7 +774,10 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   const trayPanel = tray && (
     <Suspense fallback={<Loading />}>
       <LazyAssistantTray tray={tray} id={trayId} label={tray === "summary" ? summary?.view.title || labels.summary : labels[tray]} count={counts[tray]} summary={summary}
-        openBoard={() => setBoard(true)} close={clearTray}
+        openTodos={() => {
+          clearTray();
+          navigate({ name: "todos", view: "list", ...(main !== conversation && { conversation, manager }) });
+        }} close={clearTray}
         conversation={conversation} entries={entries} waiting={waiting} directWaiting={directWaiting} wrapUp={wrapUp}
         needsCount={counts.needs} ownAsks={direct?.ownAsks ?? countedOwnAsks} openRows={openRows} toggleRow={toggleRow}
         openOwn={openOwn} showShelved={showShelved} toggleShelved={() => setShowShelved((value) => !value)}
@@ -826,7 +826,6 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
     </>
   );
   const ownDecisionEntry = !directWaiting || turnAsks.some((ix) => !ix.delegating && !directUserInteraction(ix));
-  const boardNode = board && <Suspense fallback={null}><TaskBoard open conversation={conversation} onClose={() => setBoard(false)} /></Suspense>;
   if (inCall) {
     if (!hasDecisions) return null;
     return (
@@ -862,7 +861,6 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
         </div>
         {jump}
       </div>
-      {boardNode}
     </div>
   );
 });

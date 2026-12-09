@@ -208,14 +208,11 @@ def run(args):
                     page.evaluate(FRAME)
                     assert_room()
                     capture("running")
-                    # All: the task board, now a chunk loaded when it opens
-                    tray.get_by_role("button", name="All", exact=True).click()
-                    dialog = page.get_by_role("dialog")
-                    expect(dialog).to_be_visible()
-                    expect(dialog.locator('[data-testid="task-board"]')).to_be_visible()
-                    capture("board")
-                    page.keyboard.press("Escape")
-                    expect(dialog).to_have_count(0)
+                    # All tasks opens the same To-dos list used by the sidebar.
+                    tray.locator('[data-testid="tray-all-tasks"]').click()
+                    expect(page.locator('[data-testid="todos-list-column"]')).to_be_visible()
+                    capture("todos")
+                    page.go_back()
                     assert not writes, f"nothing was sent while inspecting the trays: {writes}"
                     if running.get_attribute("aria-expanded") == "false":
                         running.click()

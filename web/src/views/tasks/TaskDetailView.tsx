@@ -26,12 +26,14 @@ import { itemRoute } from "../../lib/inbox";
 import { href, navigate, onLinkClick } from "../../lib/router";
 import { composing } from "../../lib/send-history";
 import { todoStageIndex } from "../../lib/todo-stage";
-import { useStore } from "../../lib/store";
+import { hubHas, useStore } from "../../lib/store";
+import { onTodoReadsChanged } from "../../lib/todo-read-changes";
 import { useTodoLookup } from "../../lib/todo-owner-needs";
-import { askOptions, askTake, openAsk, todoAgentState, type AskResponse, type Todo, type TodoAgent, type TodoImage } from "../../lib/todos";
+import { askOptions, askTake, laterRound, openAsk, todoAgentState, type AskResponse, type Todo, type TodoAgent, type TodoImage } from "../../lib/todos";
 import { stateName } from "../../lib/state-labels";
 import type { AgentState } from "../../lib/types";
 import { HandoverDialog } from "../../features/todos/dialogs/lazy-dialogs";
+import { DecisionLaterNotice, useDecisionLater } from "../../features/todos/detail/DecisionLater";
 import { Button, cx, Dialog, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
 import { sayStillRunning } from "../../lib/still-running";
 import { AttachmentTray } from "../../ui/AttachmentTray";
@@ -118,6 +120,7 @@ import {
 } from "./task-external-links";
 
 const TaskImageViewer = lazyPage(() => import("../chat/ImageViewer").then((m) => m.ImageViewer));
+const TodoProgressTimeline = lazyPage(() => import("../todos/TodoTimelineLazy").then((m) => m.TodoTimeline), { listed: false });
 
 /** The pill tone of a linked session's state: Needs you asks for the user, Working and Unread have something on,
  *  Seen and the rest are quiet. */
@@ -744,6 +747,10 @@ export function TaskDetailView({
     setReloadTick((n) => n + 1);
   }, []);
 
+  useEffect(() => onTodoReadsChanged((change) => {
+    if (typeof change === "object" && change.id === taskId && (!change.manager || change.manager === effectiveManager)) reload();
+  }), [taskId, effectiveManager, reload]);
+
   const task = detail?.task;
   const targetManager = task?.manager || requestedManager || undefined;
   // Hand to an Agent (D4, #24893): the To-dos page's own dialog, on the to-do with the task's id (one ledger, one id)
@@ -1005,7 +1012,23 @@ export function TaskDetailView({
       : null;
   const activeDismissal = serverDismissal ?? localDismissal;
   const decisionIsDismissed = Boolean(activeDismissal && ask?.outcome === "decide");
-  const visibleAsk = decisionIsDismissed ? undefined : ask;
+  const round = task && laterRound({ ask: task.ask ?? undefined, decision_review: task.decision_review ?? undefined });
+  const later = task?.decision_later?.round_at === round ? task?.decision_later : undefined;
+  const showProgressTimeline = useStore((s) => hubHas(s.features, "todo_timeline"));
+  const laterAction = useDecisionLater({
+    id: task?.id, manager: targetManager, round,
+    onSaved: (value) => {
+      const cached = getCachedTaskDetail(targetManager, taskId)?.detail;
+      if (cached && laterRound({
+        ask: cached.task.ask ?? undefined, decision_review: cached.task.decision_review ?? undefined,
+      }) === round) {
+        setCachedTaskDetail(targetManager, taskId, { ...cached, task: { ...cached.task, decision_later: value } });
+      }
+      onMutated?.();
+      reload();
+    },
+  });
+  const visibleAsk = decisionIsDismissed || later ? undefined : ask;
   const expiredQuestions = visibleAsk?.questions;
   const isExpiredQuestionAsk = Boolean(expiredQuestions?.length);
   const rawOptions = visibleAsk ? askOptions(visibleAsk) : [];
@@ -1174,16 +1197,6 @@ export function TaskDetailView({
     void runAction("dismiss", async () => {
       const res = await answerTaskAsk(task.id, decisionAskId, { outcome: "decline" }, targetManager);
       answeredToast(res?.delivered);
-      onMutated?.();
-      reload();
-    });
-  };
-
-  const handleAskLater = () => {
-    if (!task || !decisionAskId || !canWrite) return;
-    void runAction("ask-later", async () => {
-      await answerTaskAsk(task.id, decisionAskId, { outcome: "later" }, targetManager);
-      toast(t("tasks-core.ask_answered"), "ok");
       onMutated?.();
       reload();
     });
@@ -2047,7 +2060,9 @@ export function TaskDetailView({
               />
             )}
 
-            {(visibleAsk || activeDismissal) && (
+            {later && <DecisionLaterNotice later={later} busy={laterAction.busy}
+              onResume={canWrite && laterAction.canDefer ? () => laterAction.resume(later) : undefined} />}
+            {!later && (visibleAsk || activeDismissal) && (
               <section
                 className="tasks-core-card flex flex-col gap-3"
                 data-emphasis={visibleAsk ? "attention" : undefined}
@@ -2076,9 +2091,6 @@ export function TaskDetailView({
                           <div className="flex flex-wrap gap-1.5">
                             <Button tone="primary" size="sm" icon="send" busy={busyAction === `opt:${kept}`} onClick={() => answerAskOption(kept)}>
                               {t("todos.ask_resend")}
-                            </Button>
-                            <Button tone="quiet" size="sm" busy={busyAction === "ask-later"} onClick={handleAskLater}>
-                              {t("tasks-core.ask_later")}
                             </Button>
                             <Button tone="quiet" size="sm" busy={busyAction === "dismiss"} onClick={handBlockedAnswer}>
                               {t("tasks-core.ask_dismiss")}
@@ -2135,9 +2147,6 @@ export function TaskDetailView({
                               </Button>
                             </>
                           )}
-                          <Button tone="quiet" size="sm" busy={busyAction === "ask-later"} onClick={handleAskLater}>
-                            {t("tasks-core.ask_later")}
-                          </Button>
                           {!isExpiredQuestionAsk && (
                             <Button tone="quiet" size="sm" busy={busyAction === "dismiss"} onClick={handleDismissAsk}>
                               {t("tasks-core.ask_dismiss")}
@@ -2173,9 +2182,20 @@ export function TaskDetailView({
                         )}
                       </>
                     )}
+                    {canWrite && laterAction.canDefer && (
+                      <div><Button tone="quiet" className="min-h-11" disabled={!!busyAction} busy={laterAction.busy} onClick={laterAction.defer}>
+                        {t("assistant-task-actions.later")}
+                      </Button></div>
+                    )}
                   </>
                 )}
               </section>
+            )}
+
+            {showProgressTimeline && (
+              <Suspense fallback={null}>
+                <TodoProgressTimeline todoId={task.id} manager={targetManager} updatedAt={task.updated_at} />
+              </Suspense>
             )}
 
             {waitReasonText && !(waitKey === "dependency" && activeGates.length > 0) && (

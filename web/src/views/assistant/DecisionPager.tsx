@@ -84,7 +84,7 @@ export function DecisionEntry({ pager, expanded, controls, capsule, onToggle }: 
   );
 }
 
-/** Lazily loaded wrapper owning useDecisionPager + DecisionPager + DecisionEntry so pager state stays off the first screen when no decisions wait, without remounting the action bar's trays, capsules, or TaskBoard. */
+/** Lazily loaded wrapper keeps the pager off the first screen when no decisions wait, without remounting the trays or capsules. */
 export function DecisionDock({ turnAsks, taskDecisions, focusDecision, clearTray, decisionId, turnItems, conversation, openDecisionSource, inCall, sourceOpen, trayOpen, capsule, revealRef, entrySlot, onShownChange, decisionScroll, ownEntry = true }: {
   turnAsks: readonly Interaction[];
   taskDecisions: readonly DecisionCard[];

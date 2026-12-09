@@ -10,6 +10,34 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func TestCanonicalDecisionLaterPreservesIndependentAgentRequest(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	askedAt := now.Add(-time.Minute)
+	until := now.Add(2 * time.Hour)
+	canWait := false
+	waiting, err := stateadapt.Restore(stateadapt.Record{Lifecycle: "open", ExecutionState: "waiting_owner", AskID: DecisionAskID(askedAt), CanWait: &canWait},
+		state.LegacyCompletion{}, state.LegacyActivity{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical := stateadapt.DisplayOf(waiting)
+	f := Facts{ID: "todo_decision", CreatedAt: askedAt, UpdatedAt: askedAt, Canonical: &canonical, TodosV2: true,
+		DecisionLaterUntil: until, Supervision: &Supervision{State: reviewNeedsUser},
+		Ask: &Ask{AskedAt: askedAt, Outcome: outcomeDecide, Verdict: "Pick a workshop date"},
+	}
+	if v := View(f, now); v.Section == assistantwire.TodoListSectionNeedsYou || len(v.Asks) != 0 || !v.NextChangeAt.Equal(until) {
+		t.Fatalf("deferred view = %+v", v)
+	}
+	if v := View(f, until); v.Section != assistantwire.TodoListSectionNeedsYou || len(v.Asks) != 1 || v.Asks[0].ID != DecisionAskID(askedAt) {
+		t.Fatalf("restored view = %+v", v)
+	}
+	f.Agents = []Agent{{MachineID: "computer", SessionID: "worker"}}
+	f.Sessions = []proto.Session{{MachineID: "computer", SessionID: "worker", State: proto.StateNeedsYou}}
+	if v := View(f, now); v.Reason != assistantwire.TodoReasonAgentAsks || len(v.Asks) != 1 || v.Asks[0].Home != assistantwire.OwnerAskHomeRun {
+		t.Fatalf("independent Agent request = %+v", v)
+	}
+}
+
 func TestCanonicalPlacementIgnoresConflictingRuntimeFacts(t *testing.T) {
 	var completion state.LegacyCompletion
 	var activity state.LegacyActivity

@@ -92,13 +92,18 @@ func (b *todoBook) copyTodoReadRowsLocked(ids map[string]bool) []listedTodo {
 }
 
 func (s *Service) hydrateTodoReadRows(ctx context.Context, list []listedTodo, briefs, resultReports bool, ids map[string]bool, loc *time.Location) ([]listedTodo, error) {
-	if err := s.listDecisionReviews(ctx, list); err != nil {
-		return nil, err
-	}
 	asks := s.todoAsksInZone(ctx, loc, ids) // once the todos are let go: it reads them itself
 	observeTodoListInput(ctx, asks, func(ctx context.Context) map[string]todoAsk {
 		return s.todoAsksInZone(ctx, loc, ids)
 	})
+	for i := range list {
+		if a, ok := asks[list[i].ID]; ok {
+			list[i].Ask = &a
+		}
+	}
+	if err := s.listDecisionReviews(ctx, list); err != nil {
+		return nil, err
+	}
 	var links briefLinks
 	if briefs {
 		links = s.briefLinksNow() // every lineage below is read from these, not from all the links each time
@@ -146,9 +151,8 @@ func (s *Service) hydrateTodoReadRows(ctx context.Context, list []listedTodo, br
 		if briefs {
 			list[i].Todo = s.withBriefFrom(list[i].Todo, links)
 		}
-		if a, ok := asks[list[i].ID]; ok {
-			list[i].Ask = &a // with its card (#24104), worked out from the row as the list projects it
-			a.Card = projection.DecisionCard(projectionFacts(list[i], nil, loc), len(a.Questions) > 0)
+		if a := piece.Ask; a != nil {
+			a.Card = projection.DecisionCard(projectionFacts(*piece, nil, loc), len(a.Questions) > 0)
 		}
 		if o, ok := s.orphanOf(list[i].ID); ok && list[i].DoneAt == nil {
 			list[i].Orphaned = &o
@@ -349,6 +353,9 @@ func (s *Service) viewedTodoRuns(ctx context.Context, id string, extension, lega
 		}
 	}
 	t.Todo = s.withBrief(t.Todo)
+	if extension {
+		t.DecisionLater = nil
+	}
 	return t, p.facts[i].Sessions, true, nil
 }
 

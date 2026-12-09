@@ -265,15 +265,7 @@ try {
       assert.equal(await unknown.locator("[data-wait-age]").getAttribute("title"), null, "poll time is not a wait start");
       await review.scrollIntoViewIfNeeded();
       await shot("pr");
-      await page.locator(".assistant-action-tray").getByRole("button", { name: words.all, exact: true }).click();
-      const board = page.locator('[data-testid="task-board"]');
-      await board.locator('[data-task-wait-info="wait-person"]').waitFor();
-      assert.equal(await board.locator("[data-task-wait-info]").count(), 5);
-      assert.equal(await board.locator('[data-wait-collapsed="true"]').count(), 5);
-      assert.deepEqual(await board.locator("[data-task-wait-info]").evaluateAll(rows => rows.map(row => row.dataset.taskWaitInfo)), waitingOrder);
-      assert.equal(await board.locator('[data-task-wait-info="wait-active"]').count(), 0);
-      await shot("all");
-      await page.goto(`${base}/todos`);
+      await page.locator(".assistant-action-tray").getByTestId("tray-all-tasks").click();
       const rows = page.locator("[data-todo]");
       await rows.locator('[data-task-wait-info="wait-person"]').waitFor();
       assert.equal(await rows.locator("[data-task-wait-info]").count(), 5);
@@ -291,7 +283,7 @@ try {
       await details.scrollIntoViewIfNeeded();
       await shot("details");
       assert.deepEqual(errors, []);
-      cases.push({ ...mode, grouped, progress: true, prTray: true, all: 5, todos: 5, screenshots: 7, feedbackMs: feedback.ms,
+      cases.push({ ...mode, grouped, progress: true, prTray: true, todos: 5, screenshots: 6, feedbackMs: feedback.ms,
         readyMs, extraMetadataGets, draftWrites, elapsedMs: Math.round(performance.now() - started) });
     } catch (error) {
       await page.screenshot({ path: join(shots, `${stem}-failed.png`) }).catch(() => {});

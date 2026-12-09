@@ -69,17 +69,9 @@ const flush = async () => {
 };
 
 // #18023: the to-do type choice sits in the filter menu's first section, between its heading and the next heading.
-const kindRow = (label: string) => {
-  const menu = document.querySelector<HTMLElement>("[data-menu]");
-  const heading = menu && [...menu.querySelectorAll<HTMLElement>('[role="presentation"]')]
-    .find((el) => el.textContent?.trim() === t("todos.kind_filter_label"));
-  let node: Element | null = heading ? heading.nextElementSibling : null;
-  while (node && node.getAttribute("role") !== "presentation") {
-    if (node.matches("button") && node.textContent?.trim() === label) return node as HTMLButtonElement;
-    node = node.nextElementSibling;
-  }
-  return null;
-};
+const filterRow = (label: string) =>
+  [...document.body.querySelectorAll<HTMLButtonElement>('[data-menu] button[role="menuitemradio"]')]
+    .find((row) => row.textContent?.startsWith(label));
 
 beforeEach(async () => {
   await initI18n("en");
@@ -248,10 +240,10 @@ describe("Sub-PR 4/4: Left list fixes, parity & metadata search (#18345)", () =>
     // Live count region announces matches
     expect(host.querySelector('[data-testid="todos-live-count"]')?.textContent).toContain("1");
 
-    // Non-matching query with active kind filter offers one-click Clear search & filters (#18023: kind lives in the filter menu)
+    // Non-matching query with a due filter also offers to clear the search and filters
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="todos-filter"] button')!.click());
     await flush();
-    await act(async () => kindRow(t("todos.kind_filter_todos"))!.click());
+    await act(async () => filterRow(t("todos.filter_today"))!.click());
     await flush();
     await setSearch("nothing-matches-this");
     const clearBtn = host.querySelector<HTMLButtonElement>('[data-testid="todos-clear-search-filters"]')!;
@@ -262,7 +254,7 @@ describe("Sub-PR 4/4: Left list fixes, parity & metadata search (#18345)", () =>
     expect(searchInput.value).toBe("");
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="todos-filter"] button')!.click());
     await flush();
-    expect(kindRow(t("todos.kind_filter_all"))?.getAttribute("aria-checked")).toBe("true");
+    expect(filterRow(t("todos.filter_all"))?.getAttribute("aria-checked")).toBe("true");
   });
 
   it("shows Smart order label, sorts By direction/project, lifts HiddenWaitingLine, and passes onSeen in direction view", async () => {
@@ -322,8 +314,8 @@ describe("Sub-PR 4/4: Left list fixes, parity & metadata search (#18345)", () =>
     await flush();
     expect(document.body.textContent).toContain(t("todos.v2_sort_smart"));
 
-    // Filtering to personal-only hides t_low (needs_you) -> HiddenWaitingLine shows in By-direction view
-    await act(async () => kindRow(t("todos.kind_filter_todos"))!.click());
+    // Filtering by due date hides t_low (needs_you) -> HiddenWaitingLine shows in By-direction view
+    await act(async () => filterRow(t("todos.filter_today"))!.click());
     await flush();
     expect(host.querySelector('[data-testid="todos-hidden-waiting"]')).toBeTruthy();
   });

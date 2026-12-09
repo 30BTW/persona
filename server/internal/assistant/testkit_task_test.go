@@ -1202,7 +1202,7 @@ func assertAnswerDismissal(t *testing.T, s *Service, st Store, id string, want t
 	}
 }
 
-func dismissalEnv(t *testing.T, st *memStore, at time.Time, ask bool) *todoEnv {
+func dismissalEnv(t *testing.T, st Store, at time.Time, ask bool) *todoEnv {
 	t.Helper()
 	e := newTodoEnv(t, st)
 	e.s.todos.loaded = true
