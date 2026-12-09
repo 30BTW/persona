@@ -801,9 +801,7 @@ func newMemLogicalFixture(t *testing.T, active conversationlog.Segment) (*Servic
 		Store: s.store(),
 		convs: map[[2]string]*db.LogicalConversation{
 			{"server", "main"}: {
-				MachineID: "server",
-				SessionID: "main",
-				Epoch:     2,
+				MachineID: "server", SessionID: "main", Epoch: 2,
 				Segments: []conversationlog.Segment{
 					reloadSegment("one", 1, "main", "claude", "claude", "retired"),
 					active,

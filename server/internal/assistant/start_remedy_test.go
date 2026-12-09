@@ -168,12 +168,8 @@ func TestRemedyLeavesAdmissionQueuedRetryAlive(t *testing.T) {
 	if err := s.patchPlanTask(ctx, p.ID, 0, func(pt *PlanTask) {
 		pt.Start.Until = time.Now().Add(-time.Second)
 		pt.Queue = &TaskQueue{
-			Reason:   "high load",
-			Key:      "admission_load",
-			Attempt:  1,
-			QueuedAt: time.Now().UTC(),
-			NextAt:   time.Now().Add(time.Minute).UTC(),
-			Retry:    true,
+			Reason: "high load", Key: "admission_load", Attempt: 1, QueuedAt: time.Now().UTC(),
+			NextAt: time.Now().Add(time.Minute).UTC(), Retry: true,
 		}
 	}); err != nil {
 		t.Fatal(err)

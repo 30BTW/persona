@@ -96,14 +96,12 @@ func bigSnapshot(now time.Time) prompts.Snapshot {
 		Working:  agents(12, "hub-1"),
 		Chats:    &prompts.SnapshotChats{AtMe: []prompts.SnapshotChat{{Name: "发布群", Unread: 3, Preview: line[:40*3]}}, Other: []prompts.SnapshotChat{{Name: "运维群", Unread: 9}}},
 		Calendar: &prompts.SnapshotCalendar{Events: []prompts.SnapshotEvent{{Start: now, End: now.Add(time.Hour), Title: "周会"}}},
-		KB:       strings.Repeat("知识库条目很长很长。\n", 30),
-		Tasks:    tasks, Unaccepted: unaccepted, UnacceptedTotal: 12,
+		KB:       strings.Repeat("知识库条目很长很长。\n", 30), Tasks: tasks, Unaccepted: unaccepted, UnacceptedTotal: 12,
 		Approvals: []prompts.SnapshotApproval{{ID: "todo_2", Title: "合并", Stage: "CI 绿", Gate: "等你点头"}},
 		Plans:     []prompts.SnapshotPlan{{At: now, Titles: []string{"a", "b"}, Tasks: 2}},
 		Asked:     []prompts.SnapshotAsked{{TodoID: "todo_3", Question: "先发哪个？", At: now}},
-		Followups: followups, FollowupsTotal: 11,
-		FollowingEnabled: true,
-		Following:        []prompts.SnapshotFollowing{{Title: "跟进的报价", Where: "项目群", Who: "评审", Next: "再问一次", CheckAt: now}}, FollowingTotal: 1,
+		Followups: followups, FollowupsTotal: 11, FollowingEnabled: true,
+		Following: []prompts.SnapshotFollowing{{Title: "跟进的报价", Where: "项目群", Who: "评审", Next: "再问一次", CheckAt: now}}, FollowingTotal: 1,
 		Routines: []prompts.SnapshotRoutine{{Label: "早报", Rule: "每天 09:00"}}, RoutinesTotal: 1,
 		Missed: []prompts.SnapshotMiss{{At: now, Label: "清单", Why: line[:60*3]}}, MissedTotal: 1,
 		Notified: []prompts.SnapshotNotified{{At: now, Level: "P1", Title: "构建完成了"}, {At: now, Level: "P0", Title: "发布卡住了", Held: true}}, NotifiedTotal: 2,
@@ -403,9 +401,8 @@ type memHistoryStore struct {
 
 func newMemHistoryStore() *memHistoryStore {
 	return &memHistoryStore{
-		fleetMem: newFleetMem(),
-		history:  map[searchKey]*db.ConversationHistory{},
-		items:    map[searchKey]map[string]conversationlog.Item{},
+		fleetMem: newFleetMem(), history: map[searchKey]*db.ConversationHistory{},
+		items: map[searchKey]map[string]conversationlog.Item{},
 	}
 }
 
@@ -721,9 +718,7 @@ func (m *memConvSwitchTerminalStore) AdoptConversationAliases(_ context.Context,
 		return nil
 	}
 	m.convs[[2]string{machine, session}] = &db.LogicalConversation{
-		MachineID: machine,
-		SessionID: session,
-		Epoch:     1,
+		MachineID: machine, SessionID: session, Epoch: 1,
 		Segments: []conversationlog.Segment{
 			reloadSegment(segID, 1, session, engine, "sub", "active"),
 		},
@@ -2035,10 +2030,7 @@ func requestSendParams(t *testing.T, s *Service, machine, id string, params map[
 	b := &BusHub{svc: s, helloed: make(chan struct{})}
 	close(b.helloed)
 	raw, err := json.Marshal(assistantwire.SendParams{
-		MachineID: machine,
-		SessionID: id,
-		Params:    params,
-		Human:     true,
+		MachineID: machine, SessionID: id, Params: params, Human: true,
 	})
 	if err != nil {
 		t.Fatal(err)

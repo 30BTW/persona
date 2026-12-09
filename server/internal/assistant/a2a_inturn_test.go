@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -238,15 +239,10 @@ func (h *wakeOutcomeA2AHub) DeviceCall(ctx context.Context, call DeviceCall) (js
 	return h.a2aTestHub.DeviceCall(ctx, call)
 }
 
-func seedHeldChildReport(t *testing.T, s *Service, st a2aStore, parent, child a2aRef, msgID, text string) (*a2aTask, int) {
+func seedHeldChildReport(t *testing.T, s *Service, st a2aStore, parent, child a2aRef, msgID, state, text string) (*a2aTask, int) {
 	t.Helper()
 	ctx := t.Context()
-	raw, _ := json.Marshal(map[string]any{
-		"machine_id": child.Machine,
-		"session_id": child.Session,
-		"message_id": msgID,
-		"text":       "Run child task " + msgID,
-	})
+	raw, _ := json.Marshal(map[string]any{"machine_id": child.Machine, "session_id": child.Session, "message_id": msgID, "text": "Run child task " + msgID})
 	res := s.a2aTool(ctx, parent, "a2a_send", raw)
 	if res.IsError {
 		t.Fatalf("a2a_send(%s): %s", msgID, resultText(res))
@@ -261,7 +257,7 @@ func seedHeldChildReport(t *testing.T, s *Service, st a2aStore, parent, child a2
 	}
 	task.Events[0].Delivery = a2aDelivered
 	task.Wake = true
-	task.append(a2aReturn(task, a2aEvent{ID: msgID + "-report", Kind: "status", State: a2aComplete, Text: text}))
+	task.append(a2aReturn(task, a2aEvent{ID: msgID + "-report", Kind: "status", State: state, Text: text}))
 	if err := s.a2aSave(ctx, st, task); err != nil {
 		t.Fatal(err)
 	}
@@ -283,114 +279,158 @@ func seedWakePermissionCard(s *Service, id, session string) (proto.Interaction, 
 	return ix, p
 }
 
+// seedChainCard holds a chain-relayed permission card for parent, its relay queued durably.
+func seedChainCard(t *testing.T, s *Service, id, session, parent string, heldAt time.Time, text string) (proto.Interaction, *pending) {
+	ix, p := seedWakePermissionCard(s, id, session)
+	p.route = &askRoute{ladder: []string{parent}, onChain: true, routedAt: heldAt, since: heldAt, held: heldAt}
+	msg := routedCardRelay(ix, cardAgentPermission, heldAt, prompts.RoutedCard{})
+	msg.CardRouted = true
+	s.relays.mu.Lock()
+	s.relayLocked(t.Context())
+	s.relays.st.Queue = map[string][]relayMsg{parent: {msg}}
+	s.relays.mu.Unlock()
+	s.a2aInTurn.Hold(parent, "card:"+ix.ID, time.Now(), inTurnNote{card: ix.ID, at: msg.At, text: text, relayed: true})
+	return ix, p
+}
+
+// wakeHubOn answers s's wakes with resp / err; blocking makes the first wake wait in the node call until unblock.
+func wakeHubOn(t *testing.T, s *Service, base *a2aTestHub, blocking bool, resp json.RawMessage, err error) *wakeOutcomeA2AHub {
+	wh := &wakeOutcomeA2AHub{a2aTestHub: base, resp: resp, err: err}
+	if blocking {
+		wh.entered, wh.release, wh.blockOn = make(chan struct{}), make(chan struct{}), 1
+	}
+	t.Cleanup(wh.unblock)
+	s.hub = wh
+	return wh
+}
+
+// busyWake is the node's refusal of a wake: nothing was delivered (a2aNoDelivery).
+func busyWake() error { return &rpc.Error{Code: "a2a_session_busy", Message: "session busy"} }
+
+// startWake starts and processes task id, which wakes parent; with a blocking hub it returns once the wake waits in
+// the node call.
+func startWake(t *testing.T, s *Service, st a2aStore, cfg assistantwire.A2AConfig, caller a2aCaller, parent a2aRef, wh *wakeOutcomeA2AHub, id, text string) *a2aTask {
+	t.Helper()
+	task, err := s.a2aStart(t.Context(), st, cfg, caller, parent, id, "", text, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.a2aProcess(t.Context(), st, cfg, task); err != nil {
+		t.Fatal(err)
+	}
+	if wh.entered != nil {
+		select {
+		case <-wh.entered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("wake did not enter node call")
+		}
+	}
+	return task
+}
+
+// retryWakeOK lets wh accept wakes and processes wake again once the coalesce window has passed.
+func retryWakeOK(t *testing.T, s *Service, st a2aStore, cfg assistantwire.A2AConfig, wh *wakeOutcomeA2AHub, wake *a2aTask, now *time.Time, clockMu *sync.Mutex) {
+	t.Helper()
+	wh.mu.Lock()
+	wh.err = nil
+	wh.mu.Unlock()
+	clockMu.Lock()
+	*now = now.Add(a2aWakeCoalesceWindow + time.Second)
+	clockMu.Unlock()
+	cur, err := decodeA2A(st.A2AGet(t.Context(), wake.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.a2aProcess(t.Context(), st, cfg, cur); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// a2aDeliveryNow is the delivery of task id's event seq (0: its first event, the wake itself); "" when unreadable.
+func a2aDeliveryNow(st a2aStore, id string, seq int) string {
+	cur, err := decodeA2A(st.A2AGet(context.Background(), id))
+	if err != nil || cur == nil {
+		return ""
+	}
+	if seq == 0 {
+		return cur.Events[0].Delivery
+	}
+	return cur.Events[a2aEventIndex(cur, seq)].Delivery
+}
+
+// waitWakeDone waits until task id's event seq has delivery want and parent's wake is no longer in flight.
+func waitWakeDone(t *testing.T, s *Service, st a2aStore, parent a2aRef, id string, seq int, want string) {
+	t.Helper()
+	waitFor(t, id+" "+want+" with the wake done", func() bool {
+		return a2aDeliveryNow(st, id, seq) == want && !s.a2aWakes.isInFlight(parent)
+	})
+}
+
+// requireNoneHeld: parent's in-turn book is empty, so a tool result comes back alone.
+func requireNoneHeld(t *testing.T, s *Service, parent a2aRef, what string) {
+	t.Helper()
+	if out := s.a2aAttachInTurn(t.Context(), parent.Session, proto.TextResult("ok", false)); len(out.Content) != 1 {
+		t.Fatalf("%s was resurrected into in-turn book: %+v", what, out.Content)
+	}
+}
+
 func TestA2AWakeFailurePreservesPiggybackedReportAndCards(t *testing.T) {
 	t.Run("no-delivery wake restores held child report, chain card, and supervisory card", func(t *testing.T) {
 		s, baseHub, st, cfg, caller, parent := a2aAssistantWakeFixture(t)
 		now, clockMu := a2aVirtualClock(s, time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC))
-		wh := &wakeOutcomeA2AHub{
-			a2aTestHub: baseHub,
-			err:        &rpc.Error{Code: "a2a_session_busy", Message: "session busy"},
-		}
-		t.Cleanup(wh.unblock)
-		s.hub = wh
-		ctx := t.Context()
+		wh := wakeHubOn(t, s, baseHub, false, nil, busyWake())
 
 		// 1. Hold a queued child report for the idle-released assistant.
-		reportTask, reportSeq := seedHeldChildReport(t, s, st, parent, caller.Ref, "wake-fail-child", "Child report must survive failed wake.")
+		reportTask, reportSeq := seedHeldChildReport(t, s, st, parent, caller.Ref, "wake-fail-child", a2aComplete, "Child report must survive failed wake.")
 
 		// 2. Hold a chain-relayed card (with durable relay queue entry) and a supervisory card.
 		heldAt := time.Now().Add(-2 * time.Minute).UTC()
-		chainIX, chainPending := seedWakePermissionCard(s, "ix_wake_chain", "child-agent")
-		chainPending.route = &askRoute{ladder: []string{parent.Session}, onChain: true, routedAt: heldAt, since: heldAt, held: heldAt}
-		chainMsg := routedCardRelay(chainIX, cardAgentPermission, heldAt, prompts.RoutedCard{})
-		chainMsg.CardRouted = true
-		s.relays.mu.Lock()
-		s.relayLocked(ctx)
-		s.relays.st.Queue = map[string][]relayMsg{parent.Session: {chainMsg}}
-		s.relays.mu.Unlock()
-		s.a2aInTurn.Hold(parent.Session, "card:"+chainIX.ID, time.Now(), inTurnNote{card: chainIX.ID, at: chainMsg.At, text: "chain card body", relayed: true})
-
+		_, chainPending := seedChainCard(t, s, "ix_wake_chain", "child-agent", parent.Session, heldAt, "chain card body")
 		supIX, supPending := seedWakePermissionCard(s, "ix_wake_sup", "child-agent-2")
 		supPending.route = &askRoute{todo: "todo-1", ladder: []string{parent.Session}, routedAt: heldAt, since: heldAt, held: heldAt}
 		s.a2aInTurn.Hold(parent.Session, "card:"+supIX.ID, time.Now(), inTurnNote{card: supIX.ID, at: heldAt, text: "supervisory card body"})
 
 		// 3. Another task triggers an assistant wake that fails with a2aNoDelivery.
-		wakeTask, err := s.a2aStart(ctx, st, cfg, caller, parent, "wake-fail-primary", "", "Primary wake request.", false, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.a2aProcess(ctx, st, cfg, wakeTask); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "failed wake finishes and clears in-flight state", func() bool {
-			cur, err := decodeA2A(st.A2AGet(ctx, wakeTask.ID))
-			return err == nil && cur != nil && cur.Events[0].Delivery == a2aQueued && !s.a2aWakes.isInFlight(parent)
-		})
+		wakeTask := startWake(t, s, st, cfg, caller, parent, wh, "wake-fail-primary", "Primary wake request.")
+		waitWakeDone(t, s, st, parent, wakeTask.ID, 0, a2aQueued)
 
-		// The failed wake included the piggybacked items in the rejected prompt.
-		calls := baseHub.sentCalls()
-		if len(calls) != 1 {
-			t.Fatalf("first wake calls = %d, want 1", len(calls))
-		}
-		first := string(calls[0].Params)
-		for _, want := range []string{"Child report must survive failed wake.", "chain card body", "supervisory card body"} {
-			if !strings.Contains(first, want) {
-				t.Fatalf("first rejected wake missing piggybacked text %q: %s", want, first)
+		// The failed wake, and the retry below, carried the piggybacked items.
+		requireCarried := func(which string, wantCalls int) {
+			t.Helper()
+			calls := baseHub.sentCalls()
+			if len(calls) != wantCalls {
+				t.Fatalf("%s: sent calls = %d, want %d", which, len(calls), wantCalls)
+			}
+			for _, want := range []string{"Child report must survive failed wake.", "chain card body", "supervisory card body"} {
+				if params := string(calls[wantCalls-1].Params); !strings.Contains(params, want) {
+					t.Fatalf("%s missing piggybacked text %q: %s", which, want, params)
+				}
 			}
 		}
+		requireCarried("first rejected wake", 1)
 
 		// Piggybacked child report must be rolled back to queued (never falsely marked delivered).
-		curReport, err := decodeA2A(st.A2AGet(ctx, reportTask.ID))
-		if err != nil || curReport == nil {
-			t.Fatalf("load report task: %v", err)
-		}
-		if got := curReport.Events[a2aEventIndex(curReport, reportSeq)].Delivery; got != a2aQueued {
+		if got := a2aDeliveryNow(st, reportTask.ID, reportSeq); got != a2aQueued {
 			t.Fatalf("piggybacked child report delivery = %q after no-delivery wake, want %q", got, a2aQueued)
 		}
 
 		// Both approval cards must be restored to undelivered with original since/inTurn and chain relay intact.
-		s.fleet.mu.Lock()
-		chainDelivered, chainInTurn, chainSince := chainPending.route.delivered, chainPending.route.inTurn, chainPending.route.since
-		supDelivered, supInTurn, supSince := supPending.route.delivered, supPending.route.inTurn, supPending.route.since
-		s.fleet.mu.Unlock()
-		if chainDelivered || !chainInTurn.IsZero() || !chainSince.Equal(heldAt) {
-			t.Fatalf("chain card route not restored: delivered=%v inTurn=%v since=%v want false/zero/%v", chainDelivered, chainInTurn, chainSince, heldAt)
-		}
-		if supDelivered || !supInTurn.IsZero() || !supSince.Equal(heldAt) {
-			t.Fatalf("supervisory card route not restored: delivered=%v inTurn=%v since=%v want false/zero/%v", supDelivered, supInTurn, supSince, heldAt)
+		for name, p := range map[string]*pending{"chain": chainPending, "supervisory": supPending} {
+			s.fleet.mu.Lock()
+			delivered, inTurn, since := p.route.delivered, p.route.inTurn, p.route.since
+			s.fleet.mu.Unlock()
+			if delivered || !inTurn.IsZero() || !since.Equal(heldAt) {
+				t.Fatalf("%s card route not restored: delivered=%v inTurn=%v since=%v want false/zero/%v", name, delivered, inTurn, since, heldAt)
+			}
 		}
 		if q := s.queuedFor(parent.Session); q != 1 {
 			t.Fatalf("chain card relay queue length = %d after no-delivery wake, want 1", q)
 		}
 
 		// A subsequent successful wake carries the restored report and cards and marks the report delivered.
-		wh.mu.Lock()
-		wh.err = nil
-		wh.mu.Unlock()
-		clockMu.Lock()
-		*now = now.Add(a2aWakeCoalesceWindow + time.Second)
-		clockMu.Unlock()
-		wakeTask, err = decodeA2A(st.A2AGet(ctx, wakeTask.ID))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.a2aProcess(ctx, st, cfg, wakeTask); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "retry wake succeeds and delivers piggybacked report", func() bool {
-			cur, err := decodeA2A(st.A2AGet(ctx, reportTask.ID))
-			return err == nil && cur != nil && cur.Events[a2aEventIndex(cur, reportSeq)].Delivery == a2aDelivered && !s.a2aWakes.isInFlight(parent)
-		})
-		calls = baseHub.sentCalls()
-		if len(calls) != 2 {
-			t.Fatalf("sent calls = %d, want 2", len(calls))
-		}
-		second := string(calls[1].Params)
-		for _, want := range []string{"Child report must survive failed wake.", "chain card body", "supervisory card body"} {
-			if !strings.Contains(second, want) {
-				t.Fatalf("retry wake missing restored piggybacked text %q: %s", want, second)
-			}
-		}
+		retryWakeOK(t, s, st, cfg, wh, wakeTask, now, clockMu)
+		waitWakeDone(t, s, st, parent, reportTask.ID, reportSeq, a2aDelivered)
+		requireCarried("retry wake", 2)
 		if q := s.queuedFor(parent.Session); q != 0 {
 			t.Fatalf("chain card relay still queued after successful retry wake: %d", q)
 		}
@@ -398,40 +438,9 @@ func TestA2AWakeFailurePreservesPiggybackedReportAndCards(t *testing.T) {
 
 	t.Run("card answered while wake is in flight is not resurrected on no-delivery failure", func(t *testing.T) {
 		s, baseHub, st, cfg, caller, parent := a2aAssistantWakeFixture(t)
-		wh := &wakeOutcomeA2AHub{
-			a2aTestHub: baseHub,
-			entered:    make(chan struct{}),
-			release:    make(chan struct{}),
-			blockOn:    1,
-			err:        &rpc.Error{Code: "a2a_session_busy", Message: "session busy"},
-		}
-		t.Cleanup(wh.unblock)
-		s.hub = wh
-		ctx := t.Context()
-
-		heldAt := time.Now().Add(-time.Minute).UTC()
-		chainIX, p := seedWakePermissionCard(s, "ix_answered_inflight", "child-agent")
-		p.route = &askRoute{ladder: []string{parent.Session}, onChain: true, routedAt: heldAt, since: heldAt, held: heldAt}
-		chainMsg := routedCardRelay(chainIX, cardAgentPermission, heldAt, prompts.RoutedCard{})
-		chainMsg.CardRouted = true
-		s.relays.mu.Lock()
-		s.relayLocked(ctx)
-		s.relays.st.Queue = map[string][]relayMsg{parent.Session: {chainMsg}}
-		s.relays.mu.Unlock()
-		s.a2aInTurn.Hold(parent.Session, "card:"+chainIX.ID, time.Now(), inTurnNote{card: chainIX.ID, at: chainMsg.At, text: "answered card", relayed: true})
-
-		wakeTask, err := s.a2aStart(ctx, st, cfg, caller, parent, "wake-answered-card", "", "Primary wake.", false, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.a2aProcess(ctx, st, cfg, wakeTask); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-wh.entered:
-		case <-time.After(3 * time.Second):
-			t.Fatal("wake did not enter node call")
-		}
+		wh := wakeHubOn(t, s, baseHub, true, nil, busyWake())
+		_, p := seedChainCard(t, s, "ix_answered_inflight", "child-agent", parent.Session, time.Now().Add(-time.Minute).UTC(), "answered card")
+		wakeTask := startWake(t, s, st, cfg, caller, parent, wh, "wake-answered-card", "Primary wake.")
 
 		// Card is answered while the wake is in flight.
 		s.fleet.mu.Lock()
@@ -439,72 +448,21 @@ func TestA2AWakeFailurePreservesPiggybackedReportAndCards(t *testing.T) {
 		s.fleet.mu.Unlock()
 		wh.unblock()
 
-		waitFor(t, "failed wake finishes", func() bool {
-			cur, err := decodeA2A(st.A2AGet(ctx, wakeTask.ID))
-			return err == nil && cur != nil && cur.Events[0].Delivery == a2aQueued && !s.a2aWakes.isInFlight(parent)
-		})
+		waitWakeDone(t, s, st, parent, wakeTask.ID, 0, a2aQueued)
 		if q := s.queuedFor(parent.Session); q != 0 {
 			t.Fatalf("answered card relay was resurrected into queue: %d", q)
 		}
-		if out := s.a2aAttachInTurn(ctx, parent.Session, proto.TextResult("ok", false)); len(out.Content) != 1 {
-			t.Fatalf("answered card was resurrected into in-turn book: %+v", out.Content)
-		}
+		requireNoneHeld(t, s, parent, "answered card")
 	})
 
 	t.Run("superseded input_required report answered while wake is in flight is discarded on no-delivery", func(t *testing.T) {
 		s, baseHub, st, cfg, caller, parent := a2aAssistantWakeFixture(t)
-		wh := &wakeOutcomeA2AHub{
-			a2aTestHub: baseHub,
-			entered:    make(chan struct{}),
-			release:    make(chan struct{}),
-			blockOn:    1,
-			err:        &rpc.Error{Code: "a2a_session_busy", Message: "session busy"},
-		}
-		t.Cleanup(wh.unblock)
-		s.hub = wh
+		wh := wakeHubOn(t, s, baseHub, true, nil, busyWake())
 		ctx := t.Context()
 
-		// Seed a task with a queued input_required question held in-turn for parent.
-		raw, _ := json.Marshal(map[string]any{
-			"machine_id": caller.Ref.Machine,
-			"session_id": caller.Ref.Session,
-			"message_id": "wake-superseded-q-req",
-			"text":       "Ask question.",
-		})
-		res := s.a2aTool(ctx, parent, "a2a_send", raw)
-		if res.IsError {
-			t.Fatalf("a2a_send: %s", resultText(res))
-		}
-		var view a2aTaskView
-		if err := json.Unmarshal([]byte(resultText(res)), &view); err != nil {
-			t.Fatal(err)
-		}
-		qTask, err := decodeA2A(st.A2AGet(ctx, view.ID))
-		if err != nil || qTask == nil {
-			t.Fatalf("load qTask: %v", err)
-		}
-		qTask.Events[0].Delivery = a2aDelivered
-		qTask.Wake = true
-		qTask.append(a2aReturn(qTask, a2aEvent{ID: "child-q-inflight", Kind: "status", State: a2aInput, Text: "Which branch?"}))
-		if err := s.a2aSave(ctx, st, qTask); err != nil {
-			t.Fatal(err)
-		}
-		qIdx := len(qTask.Events) - 1
-		qSeq := qTask.Events[qIdx].Seq
-		s.a2aHoldInTurn(ctx, qTask, qIdx, parent, caller.Ref, proto.Session{SessionID: parent.Session, Assistant: true})
-
-		wakeTask, err := s.a2aStart(ctx, st, cfg, caller, parent, "wake-superseded-primary", "", "Primary wake.", false, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.a2aProcess(ctx, st, cfg, wakeTask); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-wh.entered:
-		case <-time.After(3 * time.Second):
-			t.Fatal("wake did not enter node call")
-		}
+		// A queued input_required question held in-turn for parent.
+		qTask, qSeq := seedHeldChildReport(t, s, st, parent, caller.Ref, "wake-superseded-q-req", a2aInput, "Which branch?")
+		wakeTask := startWake(t, s, st, cfg, caller, parent, wh, "wake-superseded-primary", "Primary wake.")
 
 		// While the wake is in flight, the parent answers the input_required question via a2aContinue.
 		if _, err := s.a2aMutate(ctx, st, cfg, a2aSessionCaller(parent), qTask.ID, func(cur *a2aTask) (bool, error) {
@@ -514,10 +472,7 @@ func TestA2AWakeFailurePreservesPiggybackedReportAndCards(t *testing.T) {
 		}
 		wh.unblock()
 
-		waitFor(t, "failed wake finishes", func() bool {
-			cur, err := decodeA2A(st.A2AGet(ctx, wakeTask.ID))
-			return err == nil && cur != nil && cur.Events[0].Delivery == a2aQueued && !s.a2aWakes.isInFlight(parent)
-		})
+		waitWakeDone(t, s, st, parent, wakeTask.ID, 0, a2aQueued)
 		curQ, err := decodeA2A(st.A2AGet(ctx, qTask.ID))
 		if err != nil || curQ == nil {
 			t.Fatal(err)
@@ -528,25 +483,15 @@ func TestA2AWakeFailurePreservesPiggybackedReportAndCards(t *testing.T) {
 		if a2aEarlierDeliveryPending(curQ, len(curQ.Events)-1) {
 			t.Fatal("discarded input_required event must not block the newer answer behind seq gate (C)")
 		}
-		if out := s.a2aAttachInTurn(ctx, parent.Session, proto.TextResult("ok", false)); len(out.Content) != 1 {
-			t.Fatalf("superseded input_required report was resurrected into in-turn book: %+v", out.Content)
-		}
+		requireNoneHeld(t, s, parent, "superseded input_required report")
 	})
 
 	t.Run("canceled task report while wake is in flight is discarded on no-delivery", func(t *testing.T) {
 		s, baseHub, st, cfg, caller, parent := a2aAssistantWakeFixture(t)
-		wh := &wakeOutcomeA2AHub{
-			a2aTestHub: baseHub,
-			entered:    make(chan struct{}),
-			release:    make(chan struct{}),
-			blockOn:    1,
-			err:        &rpc.Error{Code: "a2a_session_busy", Message: "session busy"},
-		}
-		t.Cleanup(wh.unblock)
-		s.hub = wh
+		wh := wakeHubOn(t, s, baseHub, true, nil, busyWake())
 		ctx := t.Context()
 
-		reportTask, reportSeq := seedHeldChildReport(t, s, st, parent, caller.Ref, "wake-cancel-child", "Progress before cancel.")
+		reportTask, reportSeq := seedHeldChildReport(t, s, st, parent, caller.Ref, "wake-cancel-child", a2aComplete, "Progress before cancel.")
 		// Keep reportTask non-terminal (working progress) so a2aCancelReleased cancels it while in flight.
 		reportTask, err := decodeA2A(st.A2AGet(ctx, reportTask.ID))
 		if err != nil {
@@ -557,53 +502,24 @@ func TestA2AWakeFailurePreservesPiggybackedReportAndCards(t *testing.T) {
 		if err := s.a2aSave(ctx, st, reportTask); err != nil {
 			t.Fatal(err)
 		}
-
-		wakeTask, err := s.a2aStart(ctx, st, cfg, caller, parent, "wake-cancel-primary", "", "Primary wake.", false, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.a2aProcess(ctx, st, cfg, wakeTask); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-wh.entered:
-		case <-time.After(3 * time.Second):
-			t.Fatal("wake did not enter node call")
-		}
+		wakeTask := startWake(t, s, st, cfg, caller, parent, wh, "wake-cancel-primary", "Primary wake.")
 
 		if _, err := s.a2aMutate(ctx, st, cfg, a2aSessionCaller(parent), reportTask.ID, a2aCancelReleased); err != nil {
 			t.Fatalf("a2aCancelReleased: %v", err)
 		}
 		wh.unblock()
 
-		waitFor(t, "failed wake finishes", func() bool {
-			cur, err := decodeA2A(st.A2AGet(ctx, wakeTask.ID))
-			return err == nil && cur != nil && cur.Events[0].Delivery == a2aQueued && !s.a2aWakes.isInFlight(parent)
-		})
-		curReport, err := decodeA2A(st.A2AGet(ctx, reportTask.ID))
-		if err != nil || curReport == nil {
-			t.Fatal(err)
-		}
-		if got := curReport.Events[a2aEventIndex(curReport, reportSeq)].Delivery; got != a2aDiscarded {
+		waitWakeDone(t, s, st, parent, wakeTask.ID, 0, a2aQueued)
+		if got := a2aDeliveryNow(st, reportTask.ID, reportSeq); got != a2aDiscarded {
 			t.Fatalf("canceled task report delivery = %q after no-delivery wake, want %q", got, a2aDiscarded)
 		}
-		if out := s.a2aAttachInTurn(ctx, parent.Session, proto.TextResult("ok", false)); len(out.Content) != 1 {
-			t.Fatalf("canceled task report was resurrected into in-turn book: %+v", out.Content)
-		}
+		requireNoneHeld(t, s, parent, "canceled task report")
 	})
 
 	t.Run("supervisory sigAsk defers while wake carrying its card is in flight, restores on no-delivery, and retires on success", func(t *testing.T) {
 		s, baseHub, st, cfg, caller, parent := a2aAssistantWakeFixture(t)
 		now, clockMu := a2aVirtualClock(s, time.Date(2026, 12, 9, 11, 0, 0, 0, time.UTC))
-		wh := &wakeOutcomeA2AHub{
-			a2aTestHub: baseHub,
-			entered:    make(chan struct{}),
-			release:    make(chan struct{}),
-			blockOn:    1,
-			err:        &rpc.Error{Code: "a2a_session_busy", Message: "session busy"},
-		}
-		t.Cleanup(wh.unblock)
-		s.hub = wh
+		wh := wakeHubOn(t, s, baseHub, true, nil, busyWake())
 		ctx := t.Context()
 
 		todo := Todo{ID: "todo-wake-ask", Title: "Deploy check", Supervision: &Supervision{Round: 1}}
@@ -622,19 +538,7 @@ func TestA2AWakeFailurePreservesPiggybackedReportAndCards(t *testing.T) {
 
 		sig := superviseSignal{Todo: todo.ID, Kind: sigAsk, To: parent.Session, Key: supIX.ID + "@0"}
 		queuedMsg := relayMsg{Tool: superviseTool, Signals: encodeDigestSignals([]superviseSignal{sig}), At: heldAt}
-
-		wakeTask, err := s.a2aStart(ctx, st, cfg, caller, parent, "wake-sigask-1", "", "Primary wake.", false, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.a2aProcess(ctx, st, cfg, wakeTask); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-wh.entered:
-		case <-time.After(3 * time.Second):
-			t.Fatal("wake did not enter node call")
-		}
+		wakeTask := startWake(t, s, st, cfg, caller, parent, wh, "wake-sigask-1", "Primary wake.")
 
 		// While the wake is in flight, both digestEntryChecked and recheckQueuedDigestDetailed must defer (not drop as moot/stale).
 		if _, ok, deferRetry := s.digestEntryChecked(ctx, sig, ""); ok || !deferRetry {
@@ -646,32 +550,14 @@ func TestA2AWakeFailurePreservesPiggybackedReportAndCards(t *testing.T) {
 
 		// No-delivery failure restores the supervisory card so digestEntryChecked sees it again immediately.
 		wh.unblock()
-		waitFor(t, "failed wake restores supervisory card", func() bool {
-			cur, err := decodeA2A(st.A2AGet(ctx, wakeTask.ID))
-			return err == nil && cur != nil && cur.Events[0].Delivery == a2aQueued && !s.a2aWakes.isInFlight(parent)
-		})
+		waitWakeDone(t, s, st, parent, wakeTask.ID, 0, a2aQueued)
 		if e, ok, deferRetry := s.digestEntryChecked(ctx, sig, ""); !ok || deferRetry || len(e.Asks) != 1 || e.Asks[0].ID != supIX.ID {
 			t.Fatalf("digestEntryChecked after no-delivery rollback = (ok=%v, deferRetry=%v, asks=%+v), want card %s", ok, deferRetry, e.Asks, supIX.ID)
 		}
 
 		// A subsequent successful wake commits the card and clears wakeInFlight so sigAsk retires cleanly as moot.
-		wh.mu.Lock()
-		wh.err = nil
-		wh.mu.Unlock()
-		clockMu.Lock()
-		*now = now.Add(a2aWakeCoalesceWindow + time.Second)
-		clockMu.Unlock()
-		wakeTask, err = decodeA2A(st.A2AGet(ctx, wakeTask.ID))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.a2aProcess(ctx, st, cfg, wakeTask); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "retry wake succeeds and clears wakeInFlight", func() bool {
-			cur, err := decodeA2A(st.A2AGet(ctx, wakeTask.ID))
-			return err == nil && cur != nil && cur.Events[0].Delivery == a2aDelivered && !s.a2aWakes.isInFlight(parent)
-		})
+		retryWakeOK(t, s, st, cfg, wh, wakeTask, now, clockMu)
+		waitWakeDone(t, s, st, parent, wakeTask.ID, 0, a2aDelivered)
 		if _, ok, deferRetry := s.digestEntryChecked(ctx, sig, ""); ok || deferRetry {
 			t.Fatalf("digestEntryChecked after successful wake = (ok=%v, deferRetry=%v), want (false, false)", ok, deferRetry)
 		}
@@ -681,104 +567,36 @@ func TestA2AWakeFailurePreservesPiggybackedReportAndCards(t *testing.T) {
 func TestA2AWakeInFlightAndOutcomesForPiggybackedReport(t *testing.T) {
 	t.Run("sending while wake is in flight and delivered on success", func(t *testing.T) {
 		s, baseHub, st, cfg, caller, parent := a2aAssistantWakeFixture(t)
-		wh := &wakeOutcomeA2AHub{
-			a2aTestHub: baseHub,
-			entered:    make(chan struct{}),
-			release:    make(chan struct{}),
-			blockOn:    1,
-		}
-		t.Cleanup(wh.unblock)
-		s.hub = wh
-		ctx := t.Context()
+		wh := wakeHubOn(t, s, baseHub, true, nil, nil)
+		reportTask, reportSeq := seedHeldChildReport(t, s, st, parent, caller.Ref, "wake-ok-child", a2aComplete, "In-flight child report.")
+		startWake(t, s, st, cfg, caller, parent, wh, "wake-ok-primary", "Wake primary.")
 
-		reportTask, reportSeq := seedHeldChildReport(t, s, st, parent, caller.Ref, "wake-ok-child", "In-flight child report.")
-		wakeTask, err := s.a2aStart(ctx, st, cfg, caller, parent, "wake-ok-primary", "", "Wake primary.", false, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.a2aProcess(ctx, st, cfg, wakeTask); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-wh.entered:
-		case <-time.After(3 * time.Second):
-			t.Fatal("wake did not enter node call")
-		}
-
-		cur, err := decodeA2A(st.A2AGet(ctx, reportTask.ID))
-		if err != nil || cur == nil {
-			t.Fatal(err)
-		}
-		if got := cur.Events[a2aEventIndex(cur, reportSeq)].Delivery; got != a2aSending {
+		if got := a2aDeliveryNow(st, reportTask.ID, reportSeq); got != a2aSending {
 			t.Fatalf("piggybacked report delivery while wake in flight = %q, want %q", got, a2aSending)
 		}
-		if out := s.a2aAttachInTurn(ctx, parent.Session, proto.TextResult("ok", false)); len(out.Content) != 1 {
-			t.Fatalf("in-flight piggybacked report was shown again by tool call: %+v", out.Content)
-		}
-
+		requireNoneHeld(t, s, parent, "in-flight piggybacked report (shown again by tool call)")
 		wh.unblock()
-		waitFor(t, "piggybacked report marked delivered on wake success", func() bool {
-			cur, err := decodeA2A(st.A2AGet(ctx, reportTask.ID))
-			return err == nil && cur != nil && cur.Events[a2aEventIndex(cur, reportSeq)].Delivery == a2aDelivered && !s.a2aWakes.isInFlight(parent)
-		})
+		waitWakeDone(t, s, st, parent, reportTask.ID, reportSeq, a2aDelivered)
 	})
 
 	t.Run("queued node response finalizes piggybacked report as delivered", func(t *testing.T) {
 		s, baseHub, st, cfg, caller, parent := a2aAssistantWakeFixture(t)
-		wh := &wakeOutcomeA2AHub{
-			a2aTestHub: baseHub,
-			resp:       json.RawMessage(`{"queued":true}`),
-		}
-		s.hub = wh
-		ctx := t.Context()
-
-		reportTask, reportSeq := seedHeldChildReport(t, s, st, parent, caller.Ref, "wake-queued-child", "Queued node piggyback.")
-		wakeTask, err := s.a2aStart(ctx, st, cfg, caller, parent, "wake-queued-primary", "", "Wake queued primary.", false, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.a2aProcess(ctx, st, cfg, wakeTask); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "queued wake completes", func() bool {
-			cur, err := decodeA2A(st.A2AGet(ctx, reportTask.ID))
-			return err == nil && cur != nil && cur.Events[a2aEventIndex(cur, reportSeq)].Delivery == a2aDelivered && !s.a2aWakes.isInFlight(parent)
-		})
-		curWake, err := decodeA2A(st.A2AGet(ctx, wakeTask.ID))
-		if err != nil || curWake == nil {
-			t.Fatal(err)
-		}
-		if got := curWake.Events[0].Delivery; got != a2aSending {
+		wh := wakeHubOn(t, s, baseHub, false, json.RawMessage(`{"queued":true}`), nil)
+		reportTask, reportSeq := seedHeldChildReport(t, s, st, parent, caller.Ref, "wake-queued-child", a2aComplete, "Queued node piggyback.")
+		wakeTask := startWake(t, s, st, cfg, caller, parent, wh, "wake-queued-primary", "Wake queued primary.")
+		waitWakeDone(t, s, st, parent, reportTask.ID, reportSeq, a2aDelivered)
+		if got := a2aDeliveryNow(st, wakeTask.ID, 0); got != a2aSending {
 			t.Fatalf("primary wake delivery after queued node response = %q, want %q", got, a2aSending)
 		}
 	})
 
 	t.Run("ambiguous error marks piggybacked report uncertain", func(t *testing.T) {
 		s, baseHub, st, cfg, caller, parent := a2aAssistantWakeFixture(t)
-		wh := &wakeOutcomeA2AHub{
-			a2aTestHub: baseHub,
-			err:        errors.New("transport deadline exceeded"),
-		}
-		s.hub = wh
-		ctx := t.Context()
-
-		reportTask, reportSeq := seedHeldChildReport(t, s, st, parent, caller.Ref, "wake-uncertain-child", "Uncertain piggyback.")
-		wakeTask, err := s.a2aStart(ctx, st, cfg, caller, parent, "wake-uncertain-primary", "", "Wake uncertain primary.", false, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.a2aProcess(ctx, st, cfg, wakeTask); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "ambiguous error finishes primary wake", func() bool {
-			cur, err := decodeA2A(st.A2AGet(ctx, wakeTask.ID))
-			return err == nil && cur != nil && cur.Events[0].Delivery == a2aUncertain && !s.a2aWakes.isInFlight(parent)
-		})
-		curReport, err := decodeA2A(st.A2AGet(ctx, reportTask.ID))
-		if err != nil || curReport == nil {
-			t.Fatal(err)
-		}
-		if got := curReport.Events[a2aEventIndex(curReport, reportSeq)].Delivery; got != a2aUncertain {
+		wh := wakeHubOn(t, s, baseHub, false, nil, errors.New("transport deadline exceeded"))
+		reportTask, reportSeq := seedHeldChildReport(t, s, st, parent, caller.Ref, "wake-uncertain-child", a2aComplete, "Uncertain piggyback.")
+		wakeTask := startWake(t, s, st, cfg, caller, parent, wh, "wake-uncertain-primary", "Wake uncertain primary.")
+		waitWakeDone(t, s, st, parent, wakeTask.ID, 0, a2aUncertain)
+		if got := a2aDeliveryNow(st, reportTask.ID, reportSeq); got != a2aUncertain {
 			t.Fatalf("piggybacked report delivery after ambiguous wake error = %q, want %q", got, a2aUncertain)
 		}
 	})

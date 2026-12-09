@@ -936,9 +936,7 @@ var (
 
 func newLogicalHistoryMemStore(conversations ...db.LogicalConversation) *logicalHistoryMemStore {
 	return &logicalHistoryMemStore{
-		memHistoryStore: newMemHistoryStore(),
-		logical:         conversations,
-		dispatched:      map[string]bool{},
+		memHistoryStore: newMemHistoryStore(), logical: conversations, dispatched: map[string]bool{},
 	}
 }
 
@@ -1590,11 +1588,7 @@ func (e *todoEventEnv) seedParkUntil(id string, until time.Time) {
 	if _, _, err := e.s.updateSupervision(context.Background(), id, func(v *Supervision) bool {
 		v.State = reviewParked
 		v.Reviews = append(v.Reviews, TaskReview{
-			At:        time.Now().UTC(),
-			Verdict:   reviewParked,
-			Until:     until,
-			WaitingOn: parkSomeoneElse,
-			Parks:     1,
+			At: time.Now().UTC(), Verdict: reviewParked, Until: until, WaitingOn: parkSomeoneElse, Parks: 1,
 		})
 		return true
 	}); err != nil {

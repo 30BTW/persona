@@ -844,19 +844,13 @@ func attestScheduleOwnerTurn(t *testing.T, s *Service, f *fakeHub, machine, sess
 	clientID := "owner-" + randomHex(8)
 	s.originSet(ctx, machine, session, OriginUser, "", "")
 	if _, err := s.SendParams(ctx, SendParams{
-		MachineID: machine,
-		SessionID: session,
-		Human:     true,
-		Params:    map[string]any{"client_msg_id": clientID, "text": text},
+		MachineID: machine, SessionID: session, Human: true,
+		Params: map[string]any{"client_msg_id": clientID, "text": text},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	f.setItems(proto.Item{
-		ID:          "u_" + randomHex(4),
-		Role:        "user",
-		Kind:        proto.KindText,
-		ClientMsgID: clientID,
-		Text:        text,
+		ID: "u_" + randomHex(4), Role: "user", Kind: proto.KindText, ClientMsgID: clientID, Text: text,
 	})
 	return clientID
 }
