@@ -17,11 +17,12 @@ import (
 
 // ttsCallTurn tracks one queued or active TTS bridge turn for a conversation (under conversation.mu).
 type ttsCallTurn struct {
-	gen       uint64    // ttsBridge turn generation
-	replyID   string    // upstream evReply id, if any
-	startedAt time.Time // when the upstream reply began (for ttfa in replyAudio log)
-	voiced    bool      // at least one TTS PCM frame reached the app
-	opened    bool      // reply{start} was sent for this turn (protocol 2)
+	gen       uint64        // ttsBridge turn generation
+	replyID   string        // upstream evReply id, if any
+	startedAt time.Time     // when the upstream reply began (for ttfa in replyAudio log)
+	voiced    bool          // at least one TTS PCM frame reached the app
+	opened    bool          // reply{start} was sent for this turn (protocol 2)
+	cancelCh  chan struct{} // closed when this turn is cancelled or the call shuts down
 }
 
 // ttsCallOutputRate returns the fixed call output rate announced in ready.output_rate when TTS is
@@ -107,37 +108,90 @@ func (c *conversation) onTTSStart(gen uint64) {
 }
 
 // onTTSFrame delivers one 20 ms PCM16 frame from the TTS bridge along the same app audio path as evAudio.
+// It never blocks on a full c.out while holding c.mu, and exits immediately if the turn is cancelled or
+// the conversation shuts down.
 func (c *conversation) onTTSFrame(gen uint64, pcm []byte) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed || gen <= c.ttsCancelGen || len(pcm) == 0 {
+	if len(pcm) == 0 {
 		return
 	}
-	t := c.ttsTurnLocked(gen)
-	if t == nil {
-		return
+	reserve := 0
+	if cap(c.out) > 64 {
+		reserve = 32
 	}
-	now := time.Now()
-	if !t.opened {
-		t.opened = true
-		startedAt := t.startedAt
-		if startedAt.IsZero() {
-			startedAt = now
+	for {
+		c.mu.Lock()
+		if c.closed || gen <= c.ttsCancelGen {
+			c.mu.Unlock()
+			return
 		}
-		c.openReply(startedAt)
-	}
-	t.voiced = true
-	c.ttsCutAt = time.Time{}
-	if t.replyID == "" || t.replyID == c.reply {
-		c.replyVoiced = true
-	}
-	c.replyAudio.add(now, len(pcm), c.outRate)
-	c.modelActed(now) // before its caption of the user's line closes, if that is still open: this answers it
-	c.pace.played(now, len(pcm), c.outRate)
-	c.closeUser()
-	select {
-	case c.out <- outFrame{audio: pcm}:
-	case <-c.ctx.Done():
+		t := c.ttsTurnLocked(gen)
+		if t == nil {
+			c.mu.Unlock()
+			return
+		}
+		cancelCh := t.cancelCh
+		closedCh := c.closedSignalLocked()
+		outSpace := c.outSpace
+		need := 1
+		if !t.opened {
+			need++
+		}
+		if c.user != nil {
+			need++
+		}
+		if outSpace != nil {
+			// Drain any stale space notification before inspecting len(c.out) so a concurrent writeApp pop is not missed.
+			select {
+			case <-outSpace:
+			default:
+			}
+			wantFree := min(need+reserve, cap(c.out))
+			if cap(c.out)-len(c.out) < wantFree {
+				c.mu.Unlock()
+				select {
+				case <-outSpace:
+					continue
+				case <-cancelCh:
+					return
+				case <-closedCh:
+					return
+				case <-c.ctx.Done():
+					return
+				}
+			}
+		}
+		now := time.Now()
+		if !t.opened {
+			t.opened = true
+			startedAt := t.startedAt
+			if startedAt.IsZero() {
+				startedAt = now
+			}
+			c.openReply(startedAt)
+		}
+		t.voiced = true
+		c.ttsCutAt = time.Time{}
+		if t.replyID == "" || t.replyID == c.reply {
+			c.replyVoiced = true
+		}
+		c.replyAudio.add(now, len(pcm), c.outRate)
+		c.modelActed(now) // before its caption of the user's line closes, if that is still open: this answers it
+		c.pace.played(now, len(pcm), c.outRate)
+		c.closeUser()
+		select {
+		case c.out <- outFrame{audio: pcm}:
+			c.mu.Unlock()
+			return
+		default:
+		}
+		c.mu.Unlock()
+		select {
+		case c.out <- outFrame{audio: pcm}:
+		case <-cancelCh:
+		case <-closedCh:
+		case <-c.ctx.Done():
+		}
+		return
 	}
 }
 
@@ -217,7 +271,7 @@ func (c *conversation) feedTTSLocked(e event) {
 		if startedAt.IsZero() {
 			startedAt = time.Now()
 		}
-		c.ttsTurns = append(c.ttsTurns, &ttsCallTurn{gen: gen, replyID: c.ttsCurReply, startedAt: startedAt})
+		c.ttsTurns = append(c.ttsTurns, &ttsCallTurn{gen: gen, replyID: c.ttsCurReply, startedAt: startedAt, cancelCh: make(chan struct{})})
 	}
 	if delta != "" {
 		c.tts.Feed(c.ttsCurGen, delta)
@@ -257,6 +311,11 @@ func (c *conversation) cancelTTSLocked(sendClear bool) {
 	c.ttsCurReply = ""
 	c.ttsCurStart = time.Time{}
 	c.ttsFedText = ""
+	for _, t := range c.ttsTurns {
+		if t.cancelCh != nil {
+			close(t.cancelCh)
+		}
+	}
 	c.ttsTurns = nil
 	if sendClear {
 		c.sendApp(map[string]any{"type": "clear"})
