@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -260,7 +261,7 @@ func seedNodeModulesFromLiveCheckout(ctx context.Context, srcPkg, destPkg, cache
 			return err
 		}
 		markBackupExcluded(stageNM)
-		if err := os.Rename(stageNM, filepath.Join(destPkg, nodeModulesDirName)); err != nil {
+		if err := renameCacheDir(stageNM, filepath.Join(destPkg, nodeModulesDirName)); err != nil {
 			return err
 		}
 		if stageCache, err := os.MkdirTemp(cacheRoot, ".stage-node-"); err == nil {
@@ -323,7 +324,7 @@ func seedNodeModulesFromCache(ctx context.Context, cacheDir, destPkg string, met
 			return err
 		}
 		markBackupExcluded(stageNM)
-		if err := os.Rename(stageNM, filepath.Join(destPkg, nodeModulesDirName)); err != nil {
+		if err := renameCacheDir(stageNM, filepath.Join(destPkg, nodeModulesDirName)); err != nil {
 			return err
 		}
 		touchCacheMeta(cacheDir)
@@ -340,7 +341,7 @@ func seedNodeModulesFromCache(ctx context.Context, cacheDir, destPkg string, met
 			return err
 		}
 		markBackupExcluded(stageNM)
-		if err := os.Rename(stageNM, filepath.Join(destPkg, nodeModulesDirName)); err != nil {
+		if err := renameCacheDir(stageNM, filepath.Join(destPkg, nodeModulesDirName)); err != nil {
 			return err
 		}
 		touchCacheMeta(cacheDir)
@@ -398,9 +399,10 @@ func buildExt4NodeCache(ctx context.Context, srcNM, cacheDir string, allowHardli
 }
 
 // linkNodeModulesTree copies or hardlinks a node_modules tree: skips mutable tool caches (.vite, .cache, etc.),
-// preserves safe internal relative symlinks (node_modules/.bin/*), keeps all directories 0755, keeps top-level
-// .package-lock.json writable, and stores regular package files read-only (mode &^ 0222) when freezeReadOnly is true
-// or hardlinks already-frozen cached files when freezeReadOnly is false.
+// preserves safe internal relative symlinks (node_modules/.bin/*, falling back to regular-file links/copies on
+// Windows when symlink privileges are absent), keeps all directories 0755, keeps top-level .package-lock.json
+// writable, and stores regular package files via cacheArtifactMode when freezeReadOnly is true or hardlinks cached
+// files when freezeReadOnly is false.
 func linkNodeModulesTree(ctx context.Context, srcNM, dstNM string, freezeReadOnly, allowHardlink bool) error {
 	if err := os.MkdirAll(dstNM, 0o755); err != nil {
 		return err
@@ -436,7 +438,21 @@ func linkNodeModulesTree(ctx context.Context, srcNM, dstNM string, freezeReadOnl
 				return nil
 			}
 			_ = os.Remove(dst)
-			return os.Symlink(rawTarget, dst)
+			if err := os.Symlink(rawTarget, dst); err != nil {
+				if runtime.GOOS == "windows" {
+					resolved := filepath.Join(filepath.Dir(p), filepath.FromSlash(rawTarget))
+					if info, statErr := os.Stat(resolved); statErr == nil && info.Mode().IsRegular() {
+						if sameDev {
+							if lerr := os.Link(resolved, dst); lerr == nil {
+								return nil
+							}
+						}
+						return copyFilePreserveTimes(ctx, resolved, dst, cacheArtifactMode(info.Mode()))
+					}
+				}
+				return err
+			}
+			return nil
 		}
 		if !d.Type().IsRegular() || cloneLockName(d.Name()) {
 			return nil
@@ -454,20 +470,22 @@ func linkNodeModulesTree(ctx context.Context, srcNM, dstNM string, freezeReadOnl
 			if err != nil {
 				return err
 			}
-			return copyFilePreserveTimes(ctx, p, dst, info.Mode()&^0o222)
+			return copyFilePreserveTimes(ctx, p, dst, cacheArtifactMode(info.Mode()))
 		}
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
-		roMode := info.Mode() &^ 0o222
+		targetMode := cacheArtifactMode(info.Mode())
 		if sameDev {
 			if err := os.Link(p, dst); err == nil {
-				_ = os.Chmod(dst, roMode)
+				if freezeSharedCacheFiles || info.Mode()&0o200 == 0 {
+					_ = os.Chmod(dst, targetMode)
+				}
 				return nil
 			}
 		}
-		return copyFilePreserveTimes(ctx, p, dst, roMode)
+		return copyFilePreserveTimes(ctx, p, dst, targetMode)
 	})
 	return err
 }

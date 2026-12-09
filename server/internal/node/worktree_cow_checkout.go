@@ -73,11 +73,14 @@ func cowWorktreeEligible(ctx context.Context, root, dest string, args []string) 
 	var devPair [2]uint64
 	var hasDevPair bool
 	defaultClone := isDefaultCloneEntry()
+	if defaultClone && !platformSupportsCowClone {
+		return false
+	}
 	if defaultClone && dstAnchor != "" {
 		if rInfo, err := os.Stat(root); err == nil {
 			if dInfo, derr := os.Stat(dstAnchor); derr == nil {
-				if rDev, _, okR := fileDevIno(rInfo); okR {
-					if dDev, _, okD := fileDevIno(dInfo); okD {
+				if rDev, _, okR := pathDevIno(root, rInfo); okR {
+					if dDev, _, okD := pathDevIno(dstAnchor, dInfo); okD {
 						devPair = [2]uint64{rDev, dDev}
 						hasDevPair = true
 						if cached, hit := cowDeviceProbeCache.Load(devPair); hit && !cached.(bool) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -39,6 +40,14 @@ func (n *Node) worktreeCacheRegistryPath() string {
 	return filepath.Join(n.dir, targetCacheRegistryFile)
 }
 
+func sameCacheRootPath(a, b string) bool {
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
+}
+
 func (n *Node) recordWorktreeCacheRoot(cacheRoot string) {
 	regPath := n.worktreeCacheRegistryPath()
 	cleanRoot := filepath.Clean(cacheRoot)
@@ -53,7 +62,7 @@ func (n *Node) recordWorktreeCacheRoot(cacheRoot string) {
 	filtered = append(filtered, cleanRoot)
 	for _, r := range roots {
 		rc := filepath.Clean(r)
-		if rc == "" || rc == cleanRoot || filepath.Base(rc) != targetCacheDirName {
+		if rc == "" || sameCacheRootPath(rc, cleanRoot) || filepath.Base(rc) != targetCacheDirName {
 			continue
 		}
 		filtered = append(filtered, rc)
@@ -76,7 +85,7 @@ func (n *Node) removeWorktreeCacheRoot(cacheRoot string) {
 	roots := readWorktreeCacheRootsLocked(regPath)
 	out := make([]string, 0, len(roots))
 	for _, r := range roots {
-		if filepath.Clean(r) != cleanRoot {
+		if !sameCacheRootPath(r, cleanRoot) {
 			out = append(out, filepath.Clean(r))
 		}
 	}
@@ -399,7 +408,7 @@ func dirAllocatedBytes(root string) int64 {
 		if ierr != nil || !info.Mode().IsRegular() {
 			return nil
 		}
-		if dev, ino, nlink, allocBytes, ok := fileDiskStat(info); ok {
+		if dev, ino, nlink, allocBytes, ok := pathDiskStat(p, info); ok {
 			id := inodeID{dev: dev, ino: ino}
 			if seen[id] {
 				return nil
@@ -423,8 +432,17 @@ func removeCacheEntryLocked(cacheRoot, key, entryDir string) bool {
 	if err != nil || !locked {
 		return false
 	}
+	err = removeTreeForced(entryDir)
+	if runtime.GOOS == "windows" {
+		unlock()
+		if err != nil {
+			return false
+		}
+		_ = os.Remove(lockPath)
+		return true
+	}
 	defer unlock()
-	if err := removeTreeForced(entryDir); err != nil {
+	if err != nil {
 		return false
 	}
 	_ = os.Remove(lockPath)

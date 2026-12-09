@@ -170,7 +170,7 @@
   "worktree_build_cache_title": "Reuse build caches between Git worktrees",
   "worktree_build_cache_hint": "Off by default. When an agent starts work in a new Git worktree, dependency and build caches (Cargo target/ and Node node_modules/) are reused instead of reinstalling and rebuilding everything from scratch.",
   "worktree_build_cache_scope": "This assistant, across your devices. Applies to Git worktrees created after you turn it on.",
-  "worktree_build_cache_activation": "On Mac (APFS) and Linux volumes that support copy-on-write (Btrfs, XFS), caches are cloned so they take almost no extra disk space. On other Linux disks such as ext4, only read-only third-party packages are shared through hard links; everything else is still built in each worktree.",
+  "worktree_build_cache_activation": "On Mac (APFS) and Linux volumes that support copy-on-write (Btrfs, XFS), caches are cloned so they take almost no extra disk space. On Windows (NTFS) and other Linux disks such as ext4, third-party packages are shared through hard links; everything else is still built in each worktree.",
   "worktree_build_cache_rollback": "Turn this off anytime. New worktrees go back to building their own caches, and existing worktrees and your code are not changed.",
   "worktree_build_cache_saved": "Saved. New Git worktrees use this setting.",
   "worktree_build_cache_unsupported": "Update this assistant to change this setting."

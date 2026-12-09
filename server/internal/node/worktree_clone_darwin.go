@@ -8,6 +8,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const platformSupportsCowClone = true
+
 // platformCloneEntry clones with clonefileat(2): on APFS a whole folder tree in one call, sharing every block with the
 // source until either side writes. CLONE_NOFOLLOW clones a link at name as the link, never what it points at.
 // Another volume or a file system without clones (HFS+, a network share) is errCloneUnsupported; clonefile makes

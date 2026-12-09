@@ -297,14 +297,18 @@ func TestWorktreeTargetCacheExt4HardlinkRoAndEvictionAndRollback(t *testing.T) {
 	if !os.SameFile(cacheRlib, wtRlib) {
 		t.Fatal("expected ext4 seeded 3p rlib to hardlink the cache inode")
 	}
-	if wtRlib.Mode()&0o222 != 0 {
-		t.Fatalf("expected read-only 3p rlib mode, got %o", wtRlib.Mode())
+	if freezeSharedCacheFiles {
+		if wtRlib.Mode()&0o222 != 0 {
+			t.Fatalf("expected read-only 3p rlib mode, got %o", wtRlib.Mode())
+		}
+	} else if wtRlib.Mode()&0o200 == 0 {
+		t.Fatalf("expected writable-unlinkable 3p rlib mode on Windows NTFS, got %o", wtRlib.Mode())
 	}
 	buildScript, err := os.Stat(filepath.Join(wt2, "target", "debug", "build", "ext_dep-0123456789abcdef", "build-script-build"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if buildScript.Mode()&0o222 != 0 || buildScript.Mode()&0o100 == 0 {
+	if freezeSharedCacheFiles && (buildScript.Mode()&0o222 != 0 || buildScript.Mode()&0o100 == 0) {
 		t.Fatalf("expected build-script-build mode to be read-only + exec, got %o", buildScript.Mode())
 	}
 	depsDirInfo, err := os.Stat(filepath.Join(wt2, "target", "debug", "deps"))
@@ -448,8 +452,11 @@ func TestWorktreeTargetCacheNestedCargoWorkspaceAndLiveProtectAndLRU(t *testing.
 		t.Fatalf("expected live nested target rlib to remain writable, got %v err=%v", liveInfo, err)
 	}
 	cacheInfo, err := os.Stat(cacheRlibPath)
-	if err != nil || cacheInfo.Mode()&0o222 != 0 {
-		t.Fatalf("expected cache nested target rlib read-only, got %v err=%v", cacheInfo, err)
+	if err != nil {
+		t.Fatalf("expected cache nested target rlib: %v", err)
+	}
+	if freezeSharedCacheFiles && cacheInfo.Mode()&0o222 != 0 {
+		t.Fatalf("expected cache nested target rlib read-only, got %o", cacheInfo.Mode())
 	}
 	if os.SameFile(liveInfo, cacheInfo) {
 		t.Fatal("expected live nested target NOT to share inode with cache (main permissions stay untouched)")
@@ -484,8 +491,11 @@ func TestWorktreeTargetCacheNestedCargoWorkspaceAndLiveProtectAndLRU(t *testing.
 		t.Fatal("expected nested seeded target path removed cleanly")
 	}
 	afterCache, err := os.Stat(cacheRlibPath)
-	if err != nil || afterCache.Mode()&0o222 != 0 {
-		t.Fatalf("expected shared cache rlib to remain read-only after removeSeededPaths, got %v err=%v", afterCache, err)
+	if err != nil {
+		t.Fatalf("expected shared cache rlib after removeSeededPaths: %v", err)
+	}
+	if freezeSharedCacheFiles && afterCache.Mode()&0o222 != 0 {
+		t.Fatalf("expected shared cache rlib to remain read-only after removeSeededPaths, got %o", afterCache.Mode())
 	}
 }
 
@@ -718,7 +728,7 @@ func assertFirstRlibSharedReadOnly(t *testing.T, cacheDir, wtTarget string) {
 		if !os.SameFile(ci, wi) {
 			t.Fatalf("expected %s to share inode with cache", rel)
 		}
-		if wi.Mode()&0o222 != 0 {
+		if freezeSharedCacheFiles && wi.Mode()&0o222 != 0 {
 			t.Fatalf("expected read-only mode for %s, got %o", rel, wi.Mode())
 		}
 		checked++
@@ -747,6 +757,99 @@ func cargoJSONHasFreshCrate(output []byte, targetName string) bool {
 		}
 	}
 	return false
+}
+
+func TestWindowsDepArtifactStemAndDepinfoAndRelocation(t *testing.T) {
+	known := map[string]bool{
+		"ext_dep-0123456789abcdef": true,
+		"ws_app-fedcba9876543210":  false,
+	}
+	stemCases := []struct {
+		file string
+		want string
+	}{
+		{"ext_dep-0123456789abcdef.exe", "ext_dep-0123456789abcdef"},
+		{"ext_dep-0123456789abcdef.lib", "ext_dep-0123456789abcdef"},
+		{"ext_dep-0123456789abcdef.exp", "ext_dep-0123456789abcdef"},
+		{"ext_dep-0123456789abcdef.dll.lib", "ext_dep-0123456789abcdef"},
+		{"ext_dep-0123456789abcdef.dll.exp", "ext_dep-0123456789abcdef"},
+		{"ext_dep-0123456789abcdef.DLL", "ext_dep-0123456789abcdef"},
+		{"libext_dep-0123456789abcdef.dll.a", "ext_dep-0123456789abcdef"},
+		{"ws_app-fedcba9876543210.exe", "ws_app-fedcba9876543210"},
+	}
+	for _, tc := range stemCases {
+		if got := depArtifactStem(tc.file, known); got != tc.want {
+			t.Fatalf("depArtifactStem(%q) = %q, want %q", tc.file, got, tc.want)
+		}
+	}
+	if known[depArtifactStem("ws_app-fedcba9876543210.exe", known)] {
+		t.Fatal("expected workspace .exe stem to remain excluded")
+	}
+
+	line := `\\?\C:\Users\My\ Name\out\libserde.rlib: C:\registry\lib.rs \\?\C:\Users\My\ Name\wt1\target\debug\build\pkg\out\gen.rs`
+	depsPart, ok := splitDepinfoRule(line)
+	if !ok {
+		t.Fatal("expected splitDepinfoRule to ignore Windows drive colons and split rule")
+	}
+	toks := scanDepinfoTokens(depsPart)
+	if len(toks) != 2 || toks[0] != `C:\registry\lib.rs` || toks[1] != `\\?\C:\Users\My Name\wt1\target\debug\build\pkg\out\gen.rs` {
+		t.Fatalf("unexpected Windows tokens: %#v", toks)
+	}
+
+	wsRoot := `C:\Users\Dev\wt1`
+	targetRoot := `C:\Users\Dev\wt1\target`
+	dir := t.TempDir()
+
+	extAndOutDirDep := filepath.Join(dir, "win-outdir.d")
+	err := os.WriteFile(extAndOutDirDep, []byte(
+		`C:\out\ext.rlib: C:\registry\lib.rs \\?\c:\users\dev\wt1\target\debug\out\g.rs`+"\n"+
+			`# env-dep:OUT_DIR=\\?\c:\users\dev\wt1\target\debug\build\pkg\out`+"\n",
+	), 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if touches, err := depinfoTouchesWorkspace(extAndOutDirDep, []string{wsRoot}, []string{targetRoot}); err != nil || touches {
+		t.Fatalf("Windows OUT_DIR inside targetRoots: touches=%t err=%v, want false/nil", touches, err)
+	}
+
+	envAssetDep := filepath.Join(dir, "win-asset.d")
+	if err := os.WriteFile(envAssetDep, []byte("C:\\out\\ext.rlib: C:\\registry\\lib.rs\n# env-dep:ASSET_DIR=\\\\?\\c:\\users\\dev\\wt1\\assets\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if touches, err := depinfoTouchesWorkspace(envAssetDep, []string{wsRoot}, []string{targetRoot}); err != nil || !touches {
+		t.Fatalf("Windows env-dep outside targetRoots: touches=%t err=%v, want true/nil", touches, err)
+	}
+
+	wsSrcDep := filepath.Join(dir, "win-src.d")
+	if err := os.WriteFile(wsSrcDep, []byte("C:\\out\\app.rlib: c:/users/dev/wt1/src/lib.rs\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if touches, err := depinfoTouchesWorkspace(wsSrcDep, []string{wsRoot}, []string{targetRoot}); err != nil || !touches {
+		t.Fatalf("Windows workspace source: touches=%t err=%v, want true/nil", touches, err)
+	}
+
+	if !targetCachePathWithin(`\\?\c:\Users\Dev\wt1\target\x`, targetRoot) {
+		t.Fatal("expected verbatim mixed-case Windows path inside targetRoot")
+	}
+	if targetCachePathWithin(`C:\Users\Dev\wt10\x`, wsRoot) {
+		t.Fatal("expected sibling prefix wt10 NOT inside wt1")
+	}
+
+	repls := buildTargetRootReplacements([]string{targetRoot}, `C:\Users\Dev\wt2\target`)
+	in := []byte(
+		"verbatim=\\\\?\\c:\\users\\dev\\wt1\\target\\debug\\build\\p\\out\n" +
+			"backslash=c:\\Users\\Dev\\wt1\\target\\debug\\build\\p\\out\\gen.rs\n" +
+			"slash=C:/users/dev/wt1/target/debug/out/gen.rs\n" +
+			"sibling=C:\\Users\\Dev\\wt10\\target\\keep\n",
+	)
+	got := string(replaceTargetRootRefs(in, repls))
+	want := "verbatim=\\\\?\\C:\\Users\\Dev\\wt2\\target\\debug\\build\\p\\out\n" +
+		"backslash=C:\\Users\\Dev\\wt2\\target\\debug\\build\\p\\out\\gen.rs\n" +
+		"slash=C:/Users/Dev/wt2/target/debug/out/gen.rs\n" +
+		"sibling=C:\\Users\\Dev\\wt10\\target\\keep\n"
+	if got != want {
+		t.Fatalf("replaceTargetRootRefs mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
 }
 
 func initTestGitRepoWithCargo(t *testing.T) string {

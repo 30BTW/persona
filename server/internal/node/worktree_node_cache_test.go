@@ -120,12 +120,19 @@ func TestWorktreeNodeCacheExt4HardlinkRoSymlinkSafetyAndRollback(t *testing.T) {
 	if err != nil || srcVite.Mode()&0o200 == 0 {
 		t.Fatalf("expected live repo .vite cache untouched and writable, got %v err=%v", srcVite, err)
 	}
-	if wi.Mode()&0o222 != 0 {
-		t.Fatalf("expected read-only mode on hardlinked node_modules file, got %o", wi.Mode())
+	if freezeSharedCacheFiles {
+		if wi.Mode()&0o222 != 0 {
+			t.Fatalf("expected read-only mode on hardlinked node_modules file, got %o", wi.Mode())
+		}
+	} else if wi.Mode()&0o200 == 0 {
+		t.Fatalf("expected writable-unlinkable mode on Windows NTFS hardlinked file, got %o", wi.Mode())
 	}
 	binInfo, err := os.Stat(filepath.Join(wt1, "web", "node_modules", "vitest", "vitest.mjs"))
-	if err != nil || binInfo.Mode()&0o222 != 0 || binInfo.Mode()&0o100 == 0 {
-		t.Fatalf("expected bin script read-only + executable, got %v err=%v", binInfo, err)
+	if err != nil {
+		t.Fatalf("expected bin script present: %v", err)
+	}
+	if freezeSharedCacheFiles && (binInfo.Mode()&0o222 != 0 || binInfo.Mode()&0o100 == 0) {
+		t.Fatalf("expected bin script read-only + executable, got %v", binInfo)
 	}
 	lockInfo, err := os.Stat(filepath.Join(wt1, "web", "node_modules", ".package-lock.json"))
 	if err != nil || lockInfo.Mode()&0o200 == 0 {
@@ -135,10 +142,12 @@ func TestWorktreeNodeCacheExt4HardlinkRoSymlinkSafetyAndRollback(t *testing.T) {
 	if err != nil || dirInfo.Mode().Perm()&0o200 == 0 {
 		t.Fatalf("expected node_modules dirs writable 0755, got %v err=%v", dirInfo, err)
 	}
-	// Safe relative symlink inside .bin is preserved; escaping symlink is dropped.
-	safeTarget, err := os.Readlink(filepath.Join(wt1, "web", "node_modules", ".bin", "vitest"))
-	if err != nil || safeTarget != "../vitest/vitest.mjs" {
-		t.Fatalf("expected safe relative .bin symlink preserved, got %q err=%v", safeTarget, err)
+	// Safe relative symlink inside .bin is preserved when the source repo supports symlinks; escaping symlink is dropped.
+	if srcLinkInfo, lerr := os.Lstat(filepath.Join(repo, "web", "node_modules", ".bin", "vitest")); lerr == nil && srcLinkInfo.Mode()&os.ModeSymlink != 0 {
+		safeTarget, err := os.Readlink(filepath.Join(wt1, "web", "node_modules", ".bin", "vitest"))
+		if err != nil || safeTarget != "../vitest/vitest.mjs" {
+			t.Fatalf("expected safe relative .bin symlink preserved, got %q err=%v", safeTarget, err)
+		}
 	}
 	if _, err := os.Lstat(filepath.Join(wt1, "web", "node_modules", ".bin", "escape")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected escaping symlink stripped from node_modules, got err=%v", err)
@@ -191,8 +200,11 @@ func TestWorktreeNodeCacheExt4HardlinkRoSymlinkSafetyAndRollback(t *testing.T) {
 		t.Fatalf("expected main node_modules file writable after rollback, got %v err=%v", afterSrc, err)
 	}
 	afterCache, err := os.Stat(cacheFile)
-	if err != nil || afterCache.Mode()&0o222 != 0 {
-		t.Fatalf("expected shared cache inode to remain read-only after rollback, got %v err=%v", afterCache, err)
+	if err != nil {
+		t.Fatalf("expected shared cache file to remain after rollback: %v", err)
+	}
+	if freezeSharedCacheFiles && afterCache.Mode()&0o222 != 0 {
+		t.Fatalf("expected shared cache inode to remain read-only after rollback, got %o", afterCache.Mode())
 	}
 }
 

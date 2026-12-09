@@ -13,6 +13,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const platformSupportsCowClone = true
+
 // platformCloneEntry clones with `cp -a --reflink=auto`, but only once a FICLONE ioctl from one of the entry's own
 // files into the destination folder has worked: Btrfs, XFS with reflink, bcachefs, OpenZFS 2.2 with block cloning.
 // On a file system that cannot (ext4, another device) --reflink=auto would copy every byte, so the entry is

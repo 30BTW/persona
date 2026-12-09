@@ -10,6 +10,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const freezeSharedCacheFiles = true
+
 func acquireTargetCacheLock(lockPath string) (func(), error) {
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
@@ -80,7 +82,7 @@ func availableDiskBytes(path string) (uint64, error) {
 	return uint64(st.Bavail) * uint64(st.Bsize), nil
 }
 
-func fileDevIno(info os.FileInfo) (dev uint64, ino uint64, ok bool) {
+func pathDevIno(_ string, info os.FileInfo) (dev uint64, ino uint64, ok bool) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return 0, 0, false
@@ -88,10 +90,14 @@ func fileDevIno(info os.FileInfo) (dev uint64, ino uint64, ok bool) {
 	return uint64(st.Dev), uint64(st.Ino), true
 }
 
-func fileDiskStat(info os.FileInfo) (dev, ino, nlink uint64, allocBytes int64, ok bool) {
+func pathDiskStat(_ string, info os.FileInfo) (dev, ino, nlink uint64, allocBytes int64, ok bool) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return 0, 0, 0, 0, false
 	}
 	return uint64(st.Dev), uint64(st.Ino), uint64(st.Nlink), st.Blocks * 512, true
 }
+
+func prepareForcedTreeDelete(root string) { chmodDirsWritable(root) }
+
+func renameCacheDir(oldPath, newPath string) error { return os.Rename(oldPath, newPath) }

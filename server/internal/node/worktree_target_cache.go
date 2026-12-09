@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -264,6 +265,13 @@ func seededWorktreeCachePaths(wtPath string) []string {
 	return paths
 }
 
+func cacheArtifactMode(mode fs.FileMode) fs.FileMode {
+	if freezeSharedCacheFiles {
+		return mode &^ 0o222
+	}
+	return mode | 0o200
+}
+
 // prepareSeededWorktreeRemoval makes directories inside seeded cache trees writable (0700) before
 // git worktree remove runs so read-only subdirs cannot cause git to unlink .git and fail mid-way,
 // while leaving shared read-only file inodes intact.
@@ -324,7 +332,7 @@ func seedFromLiveCheckout(ctx context.Context, src, dest, rel, cacheRoot, key, s
 		if err := writeTargetCacheMarker(stageTarget, targetCacheModeCow); err != nil {
 			return err
 		}
-		if err := os.Rename(stageTarget, destTarget); err != nil {
+		if err := renameCacheDir(stageTarget, destTarget); err != nil {
 			return err
 		}
 		touchChangedFiles(ctx, dest, srcCommit, headCommit)
@@ -401,7 +409,7 @@ func seedTargetFromCache(ctx context.Context, wtRoot, wsDest, cacheDir, headComm
 		if err := writeTargetCacheMarker(stageTarget, meta.Mode); err != nil {
 			return err
 		}
-		if err := os.Rename(stageTarget, destTarget); err != nil {
+		if err := renameCacheDir(stageTarget, destTarget); err != nil {
 			return err
 		}
 		touchCacheMeta(cacheDir)
@@ -418,7 +426,7 @@ func seedTargetFromCache(ctx context.Context, wtRoot, wsDest, cacheDir, headComm
 		if err := writeTargetCacheMarker(stageTarget, targetCacheModeExt4); err != nil {
 			return err
 		}
-		if err := os.Rename(stageTarget, destTarget); err != nil {
+		if err := renameCacheDir(stageTarget, destTarget); err != nil {
 			return err
 		}
 		touchCacheMeta(cacheDir)
@@ -517,14 +525,16 @@ func buildExt4ThirdPartyCache(ctx context.Context, wtRoot, wsDir, cacheDir, head
 				}
 				continue
 			}
-			roMode := item.mode &^ 0o222
+			targetMode := cacheArtifactMode(item.mode)
 			if allowHardlink && sameFilesystemDevice(srcPath, filepath.Dir(dstPath)) {
 				if err := os.Link(srcPath, dstPath); err == nil {
-					_ = os.Chmod(dstPath, roMode)
+					if freezeSharedCacheFiles || item.mode&0o200 == 0 {
+						_ = os.Chmod(dstPath, targetMode)
+					}
 					continue
 				}
 			}
-			if err := copyFilePreserveTimes(ctx, srcPath, dstPath, roMode); err != nil {
+			if err := copyFilePreserveTimes(ctx, srcPath, dstPath, targetMode); err != nil {
 				return err
 			}
 		}
@@ -599,12 +609,19 @@ func seedExt4FromCache(ctx context.Context, cacheTarget, stageTarget, destTarget
 			}
 			return copyFilePreserveTimes(ctx, p, dst, info.Mode()|0o200)
 		}
-		return os.Link(p, dst)
+		if err := os.Link(p, dst); err == nil {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return copyFilePreserveTimes(ctx, p, dst, cacheArtifactMode(info.Mode()))
 	})
 }
 
 func isWritableCachePath(slashRel string) bool {
-	if filepath.Dir(slashRel) == "." ||
+	if path.Dir(slashRel) == "." ||
 		strings.HasSuffix(slashRel, ".d") ||
 		strings.Contains("/"+slashRel, "/"+cargoProfileFinger+"/") ||
 		strings.Contains("/"+slashRel, "/fingerprint/") ||
@@ -636,12 +653,12 @@ func shouldRelocateTargetFile(slashRel string) bool {
 }
 
 func buildTargetRootReplacements(oldRoots []string, newTargetRoot string) [][2]string {
-	cleanNew := filepath.Clean(newTargetRoot)
+	cleanNew := filepath.Clean(stripWindowsVerbatimPrefix(newTargetRoot))
 	if cleanNew == "" || len(oldRoots) == 0 {
 		return nil
 	}
 	var repls [][2]string
-	seen := make(map[string]bool, len(oldRoots)*3)
+	seen := make(map[string]bool, len(oldRoots)*6)
 	addPair := func(oldVal, newVal string) {
 		if oldVal == "" || oldVal == newVal || seen[oldVal] {
 			return
@@ -650,8 +667,29 @@ func buildTargetRootReplacements(oldRoots []string, newTargetRoot string) [][2]s
 		repls = append(repls, [2]string{oldVal, newVal})
 	}
 	for _, r := range oldRoots {
-		c := filepath.Clean(r)
+		c := filepath.Clean(stripWindowsVerbatimPrefix(r))
 		if c == "" {
+			continue
+		}
+		if runtime.GOOS == "windows" || isWindowsPathLike(r) || isWindowsPathLike(cleanNew) {
+			slashOld := strings.ReplaceAll(c, `\`, `/`)
+			slashNew := strings.ReplaceAll(cleanNew, `\`, `/`)
+			bsOld := strings.ReplaceAll(slashOld, `/`, `\`)
+			bsNew := strings.ReplaceAll(slashNew, `/`, `\`)
+			addPair(bsOld, bsNew)
+			addPair(slashOld, slashNew)
+			if isWindowsDrivePath(slashOld) && isWindowsDrivePath(slashNew) {
+				addPair(`\\?\`+bsOld, `\\?\`+bsNew)
+				addPair(`//?/`+slashOld, `//?/`+slashNew)
+				if strings.Contains(bsOld, " ") {
+					addPair(strings.ReplaceAll(`\\?\`+bsOld, " ", `\ `), strings.ReplaceAll(`\\?\`+bsNew, " ", `\ `))
+				}
+			}
+			if strings.Contains(slashOld, " ") {
+				addPair(strings.ReplaceAll(bsOld, " ", `\ `), strings.ReplaceAll(bsNew, " ", `\ `))
+				addPair(strings.ReplaceAll(slashOld, " ", `\ `), strings.ReplaceAll(slashNew, " ", `\ `))
+				addPair(strings.ReplaceAll(strings.ReplaceAll(bsOld, `\`, `\\`), " ", `\ `), strings.ReplaceAll(strings.ReplaceAll(bsNew, `\`, `\\`), " ", `\ `))
+			}
 			continue
 		}
 		slashOld := filepath.ToSlash(c)
@@ -707,14 +745,19 @@ func replaceTargetRootRefs(data []byte, repls [][2]string) []byte {
 	out := data
 	for _, pair := range repls {
 		oldBytes := []byte(pair[0])
-		if !bytes.Contains(out, oldBytes) {
+		fold := runtime.GOOS == "windows" || isWindowsPathLike(pair[0])
+		indexFn := bytes.Index
+		if fold {
+			indexFn = asciiBytesIndexFold
+		}
+		if indexFn(out, oldBytes) < 0 {
 			continue
 		}
 		newBytes := []byte(pair[1])
 		var buf bytes.Buffer
 		pos := 0
 		for pos < len(out) {
-			idx := bytes.Index(out[pos:], oldBytes)
+			idx := indexFn(out[pos:], oldBytes)
 			if idx < 0 {
 				buf.Write(out[pos:])
 				break
@@ -733,6 +776,41 @@ func replaceTargetRootRefs(data []byte, repls [][2]string) []byte {
 		out = buf.Bytes()
 	}
 	return out
+}
+
+func asciiBytesIndexFold(haystack, needle []byte) int {
+	if len(needle) == 0 {
+		return 0
+	}
+	if len(needle) > len(haystack) {
+		return -1
+	}
+	limit := len(haystack) - len(needle)
+	for i := 0; i <= limit; i++ {
+		if asciiEqualFoldBytes(haystack[i:i+len(needle)], needle) {
+			return i
+		}
+	}
+	return -1
+}
+
+func asciiEqualFoldBytes(a, b []byte) bool {
+	for i := range a {
+		ca, cb := a[i], b[i]
+		if ca == cb {
+			continue
+		}
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
 }
 
 func hasPathBoundaryBefore[T ~string | ~[]byte](s T, pos int) bool {
@@ -798,14 +876,34 @@ func classifyCargoTarget(wtRoot, wsDir, wtTarget string) (cargoTargetPlan, error
 }
 
 func uniqueCleanPaths(p string) []string {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return []string{filepath.Clean(p)}
+	if p == "" {
+		return nil
 	}
-	clean := filepath.Clean(abs)
-	out := []string{clean}
-	if real := realPath(clean); real != "" && filepath.Clean(real) != clean {
-		out = append(out, filepath.Clean(real))
+	var out []string
+	add := func(s string) {
+		if s == "" {
+			return
+		}
+		c := filepath.Clean(stripWindowsVerbatimPrefix(s))
+		if !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	u := stripWindowsVerbatimPrefix(p)
+	if abs, err := filepath.Abs(u); err == nil {
+		add(abs)
+		add(longPath(abs))
+		if r := realPath(abs); r != "" {
+			add(r)
+			add(longPath(r))
+		}
+	} else {
+		add(u)
+		add(longPath(u))
+		if r := realPath(u); r != "" {
+			add(r)
+			add(longPath(r))
+		}
 	}
 	return out
 }
@@ -1225,10 +1323,13 @@ func buildDirContainsWorkspaceRoot(buildSubDir string, roots, targetRoots []stri
 }
 
 func depArtifactStem(filename string, knownStems map[string]bool) string {
-	ext := filepath.Ext(filename)
+	ext := strings.ToLower(filepath.Ext(filename))
 	switch ext {
-	case ".d", ".rlib", ".rmeta", ".so", ".dylib", ".a", ".dll", ".pdb", ".timestamp":
-		base := strings.TrimSuffix(filename, ext)
+	case ".d", ".rlib", ".rmeta", ".so", ".dylib", ".a", ".dll", ".pdb", ".timestamp", ".exe", ".lib", ".exp":
+		base := filename[:len(filename)-len(ext)]
+		if (ext == ".lib" || ext == ".exp" || ext == ".a") && strings.HasSuffix(strings.ToLower(base), ".dll") {
+			base = base[:len(base)-4]
+		}
 		if knownStems != nil {
 			if _, ok := knownStems[base]; ok {
 				return base
@@ -1302,25 +1403,40 @@ func workspaceCrateNames(wtDir string) map[string]bool {
 // containsWorkspaceOutsideTarget reports whether s contains any workspace root occurrence
 // that does not fall under targetRoots (such as # env-dep:OUT_DIR=<target>/build/.../out).
 func containsWorkspaceOutsideTarget(s string, wtRoots, targetRoots []string) bool {
+	var winContent string
+	hasWinContent := false
 	for _, root := range wtRoots {
+		useWin := runtime.GOOS == "windows" || isWindowsPathLike(root)
+		scanText := s
 		cleanRoot := filepath.Clean(root)
-		if cleanRoot == "" || cleanRoot == "." || cleanRoot == "/" {
+		if useWin {
+			if !hasWinContent {
+				winContent = normalizeWinPathMatchText(s)
+				hasWinContent = true
+			}
+			scanText = winContent
+			cleanRoot = normalizeCacheComparePath(root)
+		}
+		if cleanRoot == "" || cleanRoot == "." || cleanRoot == "/" || isWindowsDriveRoot(cleanRoot) {
 			continue
 		}
-		for offset := 0; offset < len(s); {
-			idx := strings.Index(s[offset:], cleanRoot)
+		for offset := 0; offset < len(scanText); {
+			idx := strings.Index(scanText[offset:], cleanRoot)
 			if idx < 0 {
 				break
 			}
 			pos := offset + idx
 			offset = pos + len(cleanRoot)
-			if !hasPathBoundaryBefore(s, pos) || !hasPathPrefixBoundaryAfter(s, pos+len(cleanRoot)) {
+			if !hasPathBoundaryBefore(scanText, pos) || !hasPathPrefixBoundaryAfter(scanText, pos+len(cleanRoot)) {
 				continue
 			}
 			inTarget := false
 			for _, tRoot := range targetRoots {
 				cleanTarget := filepath.Clean(tRoot)
-				if cleanTarget != "" && strings.HasPrefix(s[pos:], cleanTarget) && hasPathPrefixBoundaryAfter(s, pos+len(cleanTarget)) {
+				if useWin || isWindowsPathLike(tRoot) {
+					cleanTarget = normalizeCacheComparePath(tRoot)
+				}
+				if cleanTarget != "" && strings.HasPrefix(scanText[pos:], cleanTarget) && hasPathPrefixBoundaryAfter(scanText, pos+len(cleanTarget)) {
 					inTarget = true
 					break
 				}
@@ -1356,13 +1472,13 @@ func depinfoTouchesWorkspace(depPath string, wtRoots, targetRoots []string) (boo
 			if tok == "" {
 				continue
 			}
-			cleanTok := filepath.Clean(tok)
-			if !filepath.IsAbs(cleanTok) {
+			if !isCacheAbsPath(tok) {
 				return true, nil
 			}
+			cleanTok := cleanCachePath(tok)
 			resolved := cleanTok
 			if r := realPath(cleanTok); r != "" {
-				resolved = filepath.Clean(r)
+				resolved = cleanCachePath(r)
 			}
 			inTarget := false
 			for _, tRoot := range targetRoots {
@@ -1392,13 +1508,14 @@ func splitDepinfoLogicalLines(raw string) []string {
 
 func splitDepinfoRule(line string) (string, bool) {
 	for i := 0; i < len(line); i++ {
-		if line[i] == '\\' {
+		if line[i] == '\\' && i+1 < len(line) && (line[i+1] == ' ' || line[i+1] == ':' || line[i+1] == '\\') {
 			i++
 			continue
 		}
 		if line[i] == ':' {
-			// Skip Windows drive colons like C:\... when preceded by single drive letter at start/space.
-			if i == 1 && len(line) > 2 && (line[2] == '\\' || line[2] == '/') {
+			// Skip Windows drive colons like C:\... or \\?\C:\...
+			if i > 0 && isASCIIAlpha(line[i-1]) && i+1 < len(line) && (line[i+1] == '\\' || line[i+1] == '/') &&
+				(i == 1 || line[i-2] == ' ' || line[i-2] == '\t' || line[i-2] == '\\' || line[i-2] == '/') {
 				continue
 			}
 			return line[i+1:], true
@@ -1413,6 +1530,12 @@ func scanDepinfoTokens(s string) []string {
 	inToken := false
 	for i := 0; i < len(s); i++ {
 		ch := s[i]
+		if !inToken && ch == '\\' && i+1 < len(s) && s[i+1] == '\\' && (i+2 >= len(s) || s[i+2] != '\\') {
+			cur.WriteString(`\\`)
+			inToken = true
+			i++
+			continue
+		}
 		if ch == '\\' && i+1 < len(s) && (s[i+1] == ' ' || s[i+1] == '\\' || s[i+1] == ':') {
 			cur.WriteByte(s[i+1])
 			inToken = true
@@ -1436,12 +1559,113 @@ func scanDepinfoTokens(s string) []string {
 	return tokens
 }
 
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func asciiToLower(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
+}
+
+func isWindowsDrivePath(p string) bool {
+	return len(p) >= 3 && isASCIIAlpha(p[0]) && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+}
+
+func isWindowsDriveRoot(p string) bool {
+	return (len(p) == 2 || (len(p) == 3 && (p[2] == '/' || p[2] == '\\'))) && isASCIIAlpha(p[0]) && p[1] == ':'
+}
+
+func stripWindowsVerbatimPrefix(p string) string {
+	switch {
+	case strings.HasPrefix(p, `\\?\UNC\`) || strings.HasPrefix(p, `\\?\unc\`):
+		return `\\` + p[8:]
+	case strings.HasPrefix(p, `\\?\`):
+		return p[4:]
+	case strings.HasPrefix(p, `//?/UNC/`) || strings.HasPrefix(p, `//?/unc/`):
+		return `//` + p[8:]
+	case strings.HasPrefix(p, `//?/`):
+		return p[4:]
+	default:
+		return p
+	}
+}
+
+func isWindowsPathLike(p string) bool {
+	u := stripWindowsVerbatimPrefix(p)
+	return u != p || isWindowsDrivePath(u) || strings.HasPrefix(u, `\\`)
+}
+
+func isCacheAbsPath(p string) bool {
+	u := stripWindowsVerbatimPrefix(p)
+	return filepath.IsAbs(u) || isWindowsDrivePath(u) || strings.HasPrefix(u, `\\`) || strings.HasPrefix(u, `//`)
+}
+
+func cleanCachePath(p string) string {
+	u := stripWindowsVerbatimPrefix(p)
+	if isWindowsPathLike(p) && filepath.Separator != '\\' {
+		return path.Clean(strings.ReplaceAll(u, `\`, `/`))
+	}
+	return filepath.Clean(u)
+}
+
+func normalizeCacheComparePath(p string) string {
+	if p == "" {
+		return ""
+	}
+	win := runtime.GOOS == "windows" || isWindowsPathLike(p)
+	u := stripWindowsVerbatimPrefix(p)
+	if win {
+		u = strings.ReplaceAll(u, `\`, `/`)
+		cleaned := path.Clean(u)
+		if strings.HasPrefix(u, `//`) && !strings.HasPrefix(cleaned, `//`) {
+			cleaned = "/" + cleaned
+		}
+		if len(cleaned) > 3 && strings.HasSuffix(cleaned, "/") {
+			cleaned = strings.TrimRight(cleaned, "/")
+		}
+		return asciiToLower(cleaned)
+	}
+	return filepath.Clean(u)
+}
+
+func normalizeWinPathMatchText(s string) string {
+	s = strings.NewReplacer(
+		`\\?\UNC\`, `//`,
+		`\\?\unc\`, `//`,
+		`//?/UNC/`, `//`,
+		`//?/unc/`, `//`,
+		`\\?\`, ``,
+		`//?/`, ``,
+	).Replace(s)
+	s = strings.ReplaceAll(s, `\`, `/`)
+	return asciiToLower(s)
+}
+
 func targetCachePathWithin(candidate, root string) bool {
-	if candidate == root {
+	c := normalizeCacheComparePath(candidate)
+	r := normalizeCacheComparePath(root)
+	if c == "" || r == "" {
+		return false
+	}
+	if c == r {
 		return true
 	}
 	sep := string(filepath.Separator)
-	return strings.HasPrefix(candidate, strings.TrimRight(root, sep)+sep)
+	if runtime.GOOS == "windows" || isWindowsPathLike(c) || isWindowsPathLike(r) {
+		sep = "/"
+	}
+	return strings.HasPrefix(c, strings.TrimRight(r, sep)+sep)
 }
 
 func resolveWorktreeGitInfo(ctx context.Context, dir string) (commonDir, headCommit string, err error) {
@@ -1645,8 +1869,13 @@ func pruneWarmCachesByBucket(cacheRoot, bucket string, maxEntries int) {
 			continue
 		}
 		_ = removeTreeForced(old.dir)
-		_ = os.Remove(lockPath)
-		entryUnlock()
+		if runtime.GOOS == "windows" {
+			entryUnlock()
+			_ = os.Remove(lockPath)
+		} else {
+			_ = os.Remove(lockPath)
+			entryUnlock()
+		}
 	}
 }
 
@@ -1685,16 +1914,16 @@ func swapStageDir(stageDir, dstDir string) error {
 	var oldDir string
 	if _, err := os.Lstat(dstDir); err == nil {
 		oldDir = filepath.Join(filepath.Dir(dstDir), ".old-"+filepath.Base(dstDir)+"-"+strconv.FormatInt(time.Now().UnixNano(), 36))
-		if err := os.Rename(dstDir, oldDir); err != nil {
+		if err := renameCacheDir(dstDir, oldDir); err != nil {
 			oldDir = ""
 			if rerr := removeTreeForced(dstDir); rerr != nil {
 				return rerr
 			}
 		}
 	}
-	if err := os.Rename(stageDir, dstDir); err != nil {
+	if err := renameCacheDir(stageDir, dstDir); err != nil {
 		if oldDir != "" {
-			_ = os.Rename(oldDir, dstDir)
+			_ = renameCacheDir(oldDir, dstDir)
 		}
 		return err
 	}
@@ -1795,7 +2024,7 @@ func removeTreeForced(root string) error {
 	if err := os.RemoveAll(root); err == nil {
 		return nil
 	}
-	chmodDirsWritable(root)
+	prepareForcedTreeDelete(root)
 	return os.RemoveAll(root)
 }
 

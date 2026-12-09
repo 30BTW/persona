@@ -63,8 +63,9 @@ func TestWorktreeCoWCheckoutWholeCleanDirsAndIsolatesDirtyCrossBranch(t *testing
 			return err
 		}
 		if name == "cleanpkg" {
-			if info, err := os.Lstat(filepath.Join(dstDir, "cleanpkg", "a.txt")); err == nil {
-				if dev, ino, ok := fileDevIno(info); ok {
+			p := filepath.Join(dstDir, "cleanpkg", "a.txt")
+			if info, err := os.Lstat(p); err == nil {
+				if dev, ino, ok := pathDevIno(p, info); ok {
 					clonedDev, clonedIno, hasClonedDevIno = dev, ino, true
 				}
 			}
@@ -85,11 +86,12 @@ func TestWorktreeCoWCheckoutWholeCleanDirsAndIsolatesDirtyCrossBranch(t *testing
 		t.Fatalf("unexpected CoW checkout fallback in log:\n%s", logBuf.String())
 	}
 	if hasClonedDevIno {
-		info, err := os.Lstat(filepath.Join(dest, "cleanpkg", "a.txt"))
+		p := filepath.Join(dest, "cleanpkg", "a.txt")
+		info, err := os.Lstat(p)
 		if err != nil {
 			t.Fatalf("stat cloned cleanpkg/a.txt: %v", err)
 		}
-		destDev, destIno, ok := fileDevIno(info)
+		destDev, destIno, ok := pathDevIno(p, info)
 		if !ok || destDev != clonedDev || destIno != clonedIno {
 			t.Fatalf("cleanpkg/a.txt inode changed after addWorktree (dev/ino=%d/%d vs cloned=%d/%d); CoW tree was replaced", destDev, destIno, clonedDev, clonedIno)
 		}
@@ -122,8 +124,10 @@ func TestWorktreeCoWCheckoutWholeCleanDirsAndIsolatesDirtyCrossBranch(t *testing
 	if _, err := os.Stat(filepath.Join(dest, "oldonly")); err == nil {
 		t.Fatal("oldonly directory from srcHEAD leaked into target branch worktree")
 	}
-	if target, err := os.Readlink(filepath.Join(dest, "mixed", "link_inside")); err != nil || target != "clean_inside.txt" {
-		t.Fatalf("expected symlink preserved cleanly, got %q err=%v", target, err)
+	if _, err := os.Lstat(filepath.Join(repo, "mixed", "link_inside")); err == nil {
+		if target, err := os.Readlink(filepath.Join(dest, "mixed", "link_inside")); err != nil || target != "clean_inside.txt" {
+			t.Fatalf("expected symlink preserved cleanly, got %q err=%v", target, err)
+		}
 	}
 	if st := strings.TrimSpace(runGitTestOut(t, dest, "status", "--porcelain", "--untracked-files=all", "--ignored")); st != "" {
 		t.Fatalf("expected completely clean git status in CoW worktree, got:\n%s", st)
