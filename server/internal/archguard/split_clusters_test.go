@@ -80,6 +80,10 @@ var movedClusters = []struct {
 	// inboxtranslate_wire.go is the root's side of that boundary (the inbox's background pass and the translations its
 	// items keep) and matches no prefix here.
 	{"assistant", "assistant/inboxtranslate", []string{"inbox_translate"}, nil},
+	// Durable conversation history (#7891): the reads answered from the database, the stores, the sweep, the archived
+	// generation's repair and the routes. durablehistory_wire.go is the root's side (the Host, the forwarders the rest
+	// of the package reads it by, the page meta and the loop that also runs the logical sweeps) and matches no prefix.
+	{"assistant", "assistant/durablehistory", []string{"conversation_history"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -33,9 +34,7 @@ func TestDurableHistorySettledConversationIsNotReadAgain(t *testing.T) {
 	st := &countedHistoryStore{DB: database}
 	ctx := t.Context()
 	now := time.Now()
-	s.history.mu.Lock()
-	s.history.now = func() time.Time { return now }
-	s.history.mu.Unlock()
+	durablehistory.UseClock(s.durableHistory(), func() time.Time { return now })
 	c := proto.Session{SessionID: "main-chat", Assistant: true, Rev: 100}
 	sync := func(what string) (stored, source int32) {
 		t.Helper()
@@ -78,9 +77,7 @@ func TestDurableHistorySettledConversationIsNotReadAgain(t *testing.T) {
 		t.Fatalf("settled at the new revision, read %d time(s)", stored)
 	}
 
-	s.history.mu.Lock()
-	now = now.Add(historyProbeInterval)
-	s.history.mu.Unlock()
+	durablehistory.WithBookLocked(s.durableHistory(), func() { now = now.Add(historyProbeInterval) })
 	if stored, source := sync("probe due"); stored == 0 || source == 0 {
 		t.Fatalf("its probe was due: store %d, source %d; want both read", stored, source)
 	}

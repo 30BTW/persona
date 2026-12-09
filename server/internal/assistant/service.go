@@ -161,7 +161,7 @@ type Service struct {
 	a2aLogicalWrites   chan struct{}
 	a2aWakes           a2aWakeBook
 	a2aInTurn          inturn.Book[inTurnNote] // reports and chain cards for a conversation's next tool call (a2a_inturn.go)
-	history            conversationHistoryBook
+	history            durableHistoryRef       // durable conversation history, made on first use (durablehistory_wire.go)
 	notifs             notificationBook
 	branches           branchBook
 	// agentDirs keeps each computer's hidden Agent folders (hidden_agent_dirs.go); nil: none.

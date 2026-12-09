@@ -1,4 +1,4 @@
-package assistant
+package durablehistory
 
 import (
 	"context"
@@ -12,27 +12,27 @@ import (
 // An unlisted conversation has no current inventory revision and no periodic history sweep.
 // Check its opaque generation on demand. Readers can use the new export immediately while
 // its pages replace the previously stored generation, starting at sequence zero.
-func (s *Service) archivedAgyChanged(ctx context.Context, st conversationHistoryStore, h *db.ConversationHistory) bool {
-	if !agyHistorySession(h.SessionID) || histguard.HasFrozenSegment(ctx) || s.historyMachineOffline(ctx, h.MachineID) {
+func (c *Component) archivedAgyChanged(ctx context.Context, st PageStore, h *db.ConversationHistory) bool {
+	if !agyHistorySession(h.SessionID) || histguard.HasFrozenSegment(ctx) || c.MachineOffline(ctx, h.MachineID) {
 		return false
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, historyDurableReadTimeout)
 	defer cancel()
-	probe, err := s.historySharedRead(probeCtx, h.MachineID, map[string]any{
+	probe, err := c.SharedRead(probeCtx, h.MachineID, map[string]any{
 		"session_id": h.SessionID, "before_seq": 1, "limit": 1, "lazy_images": true,
 	})
 	if err != nil || probe.History == "" || probe.History == h.History {
 		return false
 	}
-	s.history.archiveSync.DoChan(h.MachineID+"\x00"+h.SessionID+"\x00"+probe.History, func() (any, error) {
+	c.history.archiveSync.DoChan(h.MachineID+"\x00"+h.SessionID+"\x00"+probe.History, func() (any, error) {
 		live, _ := devicelist.LiveContext(ctx)
 		syncCtx, stop := context.WithTimeout(context.WithoutCancel(live), histguard.ReadTimeout)
 		defer stop()
-		cancelOnShutdown := context.AfterFunc(s.runCtx(), stop)
+		cancelOnShutdown := context.AfterFunc(c.host.RunCtx(), stop)
 		defer cancelOnShutdown()
-		err := s.retainArchivedHistory(syncCtx, st, h, probe.History)
-		if err != nil && syncCtx.Err() == nil && !errors.Is(err, db.ErrConversationHistoryChanged) && !isConversationDeletedErr(err) {
-			s.logf("assistant: refresh archived history: %v", err)
+		err := c.RetainArchived(syncCtx, st, h, probe.History)
+		if err != nil && syncCtx.Err() == nil && !errors.Is(err, db.ErrConversationHistoryChanged) && !IsConversationDeleted(err) {
+			c.host.Logf("assistant: refresh archived history: %v", err)
 		}
 		return nil, err
 	})
@@ -42,11 +42,11 @@ func (s *Service) archivedAgyChanged(ctx context.Context, st conversationHistory
 // Retain only pages of the generation the reader observed. The first write is fenced against
 // the old generation. Subsequent writes are fenced against the replacement. A stopped repair
 // leaves only the coverage actually read, so later ordinary reads can fill the remaining ranges.
-func (s *Service) retainArchivedHistory(ctx context.Context, st conversationHistoryStore, h *db.ConversationHistory, generation string) error {
+func (c *Component) RetainArchived(ctx context.Context, st PageStore, h *db.ConversationHistory, generation string) error {
 	previous := *h
 	after := 0
 	for ctx.Err() == nil {
-		page, err := s.historyAfter(ctx, h.MachineID, h.SessionID, after)
+		page, err := c.historyAfter(ctx, h.MachineID, h.SessionID, after)
 		if err != nil {
 			return err
 		}
@@ -57,8 +57,8 @@ func (s *Service) retainArchivedHistory(ctx context.Context, st conversationHist
 		if page.MoreAfter && next <= after {
 			return errors.New("runtime history cursor did not advance")
 		}
-		p := historyParams{SessionID: h.SessionID, After: &after, LazyImages: true}
-		if err := s.historyRemember(ctx, st, h.MachineID, h.SessionID, &previous, p, page, 0); err != nil || !page.MoreAfter {
+		p := Params{SessionID: h.SessionID, After: &after, LazyImages: true}
+		if err := c.Remember(ctx, st, h.MachineID, h.SessionID, &previous, p, page, 0); err != nil || !page.MoreAfter {
 			return err
 		}
 		previous.History = generation

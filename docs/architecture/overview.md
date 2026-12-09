@@ -553,7 +553,7 @@ Relay `once_id`/transcript checks and runtime `client_msg_id` are useful but not
 universal exactly-once tool execution. Never replay external writes simply
 because history is replayed. Sources:
 [native/history listing](../../server/internal/sessionhistory/sessionhistory.go),
-[manager history](../../server/internal/assistant/conversation_history.go),
+[manager history](../../server/internal/assistant/durablehistory/conversation_history.go),
 [history persistence](../../server/internal/db/conversation_history.go),
 [hub history merge](../../server/internal/hub/sessions_history.go),
 [relay retries](../../server/internal/assistant/relay_once.go) and

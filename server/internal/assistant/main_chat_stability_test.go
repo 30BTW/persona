@@ -195,12 +195,7 @@ func TestRetiredFrozenSegmentServesDurableHistoryWithoutLiveRead(t *testing.T) {
 		proto.Session{SessionID: "retired-chat", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Rev: 99},
 		proto.Session{SessionID: "active-chat", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Rev: 5},
 	)
-	s.history.mu.Lock()
-	if s.history.changes == nil {
-		s.history.changes = map[searchKey]uint64{}
-	}
-	s.history.changes[searchKey{"server", "retired-chat"}]++
-	s.history.mu.Unlock() // also mark dirty
+	s.historyChanged("server", "retired-chat") // also mark dirty
 
 	var retiredNodeCalls atomic.Int32
 	f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {

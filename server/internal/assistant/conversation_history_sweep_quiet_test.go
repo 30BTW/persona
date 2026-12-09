@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -168,13 +169,11 @@ func (q *quietSweep) start() {
 	q.s = withSettings(q.t, q.f, New(Options{Hub: q.f, Store: func() Store { return q.st }, Logf: testLogf(q.t)}))
 	q.s.devs = &logicalDevices{Devices: q.physical, s: q.s}
 	q.s.logicalChanged()
-	q.s.history.mu.Lock()
-	q.s.history.now = func() time.Time {
+	durablehistory.UseClock(q.s.durableHistory(), func() time.Time {
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		return q.now
-	}
-	q.s.history.mu.Unlock()
+	})
 }
 
 // setDown takes the computer off the hub (down) or brings it back.

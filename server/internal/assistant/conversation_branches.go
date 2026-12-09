@@ -195,12 +195,7 @@ func (s *Service) clearEditGroup(machine, sid string, groupID proto.BranchGroupI
 }
 
 func (s *Service) markHistoryDirtyForRewind(machine, sid string) {
-	s.history.mu.Lock()
-	if s.history.changes == nil {
-		s.history.changes = map[searchKey]uint64{}
-	}
-	s.history.changes[searchKey{machine: machine, session: sid}]++
-	s.history.mu.Unlock()
+	s.historyChanged(machine, sid)
 	s.historyWake()
 }
 

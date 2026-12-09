@@ -1513,6 +1513,24 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   tests of translation stay in the root while they build a `Service`; the one that empties the cache and the stream
   tests that shorten a reply's two waits do it through `hooks.go`, and the busy-wait test, which needs no root
   production code, is the component's own.
+- **The durable history component** is `assistant/durablehistory` (#7891): the reads the manager answers from its
+  durable copy of assistant conversations instead of the node, the background stores of what readers fetched, the
+  revision-driven sweep, the archived Antigravity generation's repair and the two `/api/v1/assistant/history` routes,
+  `conversation_history.go` and `conversation_history_archive.go` moved with the codemod
+  (`server/scripts/assistant_extract/durablehistory.map` has the replay command). Its book (the change counts, probes,
+  retries, settled revisions, last looks and the stores in flight) is the component's; the root reaches it through
+  `s.durableHistory()` (`durablehistory_wire.go`), made on first use. The shared read marks (a source read, a logical
+  conversation's physical source, a logical-only sweep, an inline view's read) and the page meta's channel are
+  `histguard`'s, so both sides set and read the same context keys and the component imports no other component; the
+  page meta itself stays in the root, since files of #19908's lane read its fields. What the component reads of the
+  rest stays behind its `Host` in its own words (a machine's listed sessions, the shadowed assistants, the logical
+  conversation store), and `historyLoop` stays in the root, since it also runs the logical, conversation-switch and
+  machine-fallback sweeps. The rest of the package keeps the names it had: the wire file forwards them (`historyWake`,
+  `historyCall`, `historyPage`, `conversationHistoryStore`…), so no file of #19908's lane changed; of the other callers
+  only `conversation_branches.go` did (its rewind mark goes through `historyChanged`), and the root's history tests,
+  which stay in the root and set the book through `hooks.go`. Those forwarders are the move's debt, listed in the map's
+  header: the ones #19908's files read go when that lane can name the component, the others as their callers are next
+  edited.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

@@ -33,6 +33,7 @@ var componentHooks = []struct {
 	{"internal/assistant/schedule/hooks.go", 7},       // the root's integration tests that seed the schedule's state, set its two clocks and its turn poll (#23799)
 	{"internal/assistant/availability/hooks.go", 2},   // the root's integration tests that read the owner's waits through the Service (#24055)
 	{"internal/assistant/inboxtranslate/hooks.go", 2}, // the root's mail translation test that empties the translation cache, and the stream tests' two waits (#7891)
+	{"internal/assistant/durablehistory/hooks.go", 7}, // the root's history tests: the book's clock, probes, retries, read bound and stores in flight (#7891)
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +
