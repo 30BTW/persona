@@ -2422,3 +2422,128 @@ test('dsh plugin history omits rows without any real timestamp instead of stampi
     'a zero-time row must not be stamped with now() and leak into the window')
   assert.equal(page.complete, true)
 })
+
+test('session.start forwards images and client_msg_id for both text+image and image-only starts', async (t) => {
+  const { n, ctl, rt } = await setup(t)
+  let seq = 0
+  ctl.create = async ({ cwd }) => {
+    const id = `session-img-${++seq}`
+    ctl.add(id, { cwd, blank: true })
+    return { sessionId: id }
+  }
+  rt.start()
+  await n.ready
+
+  await n.peer.call('session.start', {
+    cwd: '/w/app',
+    prompt: 'inspect this screenshot',
+    images: [{ mime: 'image/png', data: 'AAAA' }],
+    client_msg_id: 'start-msg-1',
+  })
+  assert.equal(ctl.prompts.length, 1)
+  assert.equal(ctl.prompts[0].requestId, 'start-msg-1')
+  assert.deepEqual(ctl.prompts[0].content, [
+    { type: 'text', text: 'inspect this screenshot' },
+    { type: 'image', mediaType: 'image/png', data: 'AAAA', name: 'phone' },
+  ])
+
+  await n.peer.call('session.start', {
+    cwd: '/w/app',
+    prompt: '   ',
+    images: [{ mime: 'image/jpeg', data: 'BBBB' }],
+    client_msg_id: 'start-msg-2',
+  })
+  assert.equal(ctl.prompts.length, 2, 'image-only session.start must still deliver the initial prompt')
+  assert.equal(ctl.prompts[1].requestId, 'start-msg-2')
+  assert.deepEqual(ctl.prompts[1].content, [
+    { type: 'image', mediaType: 'image/jpeg', data: 'BBBB', name: 'phone' },
+  ])
+})
+
+test('assistant session.start applies permission_mode preset, context, and memory_dir before turn 1', async (t) => {
+  const events = []
+  let activePreset = 'danger-full-access'
+  const sessions = new Map()
+  const agents = { get: (id) => (sessions.has(id) ? { session: sessions.get(id) } : undefined) }
+  const permissionPresets = {
+    set: (session, name) => {
+      activePreset = name
+      events.push(`${session.id}:set:${name}`)
+    },
+  }
+  const { n, ctl, ev, rt } = await setup(t, { assistant: true, agents, permissionPresets, liveClient: true })
+  let seq = 0
+  ctl.create = async ({ cwd }) => {
+    const id = `asst-start-${++seq}`
+    sessions.set(id, { id })
+    ctl.add(id, { cwd, blank: true })
+    return { sessionId: id }
+  }
+  const origPrompt = ctl.prompt.bind(ctl)
+  ctl.prompt = async (request) => {
+    events.push(`${request.sessionId}:prompt:${activePreset}`)
+    return origPrompt(request)
+  }
+  rt.start()
+  await n.ready
+
+  // Turn 1 with plan permission_mode + context + client_msg_id must apply read-only before prompt admission.
+  const first = await n.peer.call('session.start', {
+    cwd: '/home/u/.persona/assistant',
+    assistant: true,
+    permission_mode: 'plan',
+    memory_dir: '/m/memory',
+    context: '<persona-context>\nnow\n</persona-context>',
+    prompt: 'inspect only',
+    client_msg_id: 'asst-start-plan',
+  })
+  assert.deepEqual(events.slice(0, 2), [
+    `${first.session.session_id}:set:read-only`,
+    `${first.session.session_id}:prompt:read-only`,
+  ])
+  assert.equal(ctl.prompts[0].requestId, 'asst-start-plan')
+  assert.deepEqual(ctl.prompts[0].content.map((b) => b.text), [
+    '<persona-context>\nnow\n</persona-context>',
+    'inspect only',
+  ])
+
+  // Promptless assistant start with permission_mode: 'plan' preserves mode for the subsequent send.
+  activePreset = 'danger-full-access'
+  const second = await n.peer.call('session.start', {
+    cwd: '/home/u/.persona/assistant',
+    assistant: true,
+    permission_mode: 'plan',
+  })
+  await n.peer.call('session.send', {
+    session_id: second.session.session_id,
+    assistant: true,
+    text: 'follow-up without explicit mode',
+  })
+  assert.deepEqual(events.slice(2, 4), [
+    `${second.session.session_id}:set:read-only`,
+    `${second.session.session_id}:prompt:read-only`,
+  ])
+
+  // Assistant start in default mode with memory_dir auto-approves memory writes on turn 1.
+  const third = await n.peer.call('session.start', {
+    cwd: '/home/u/.persona/assistant',
+    assistant: true,
+    permission_mode: 'default',
+    memory_dir: '/m/memory',
+    prompt: 'record note',
+  })
+  ev.emit('session/event', { id: third.session.session_id }, {
+    type: 'assistant/message',
+    seq: 1,
+    data: {
+      message: {
+        content: [{ type: 'tool-call', id: 'mem-w1', name: 'write', arguments: JSON.stringify({ file_path: '/m/memory/note.md' }) }],
+      },
+    },
+  })
+  assert.equal(
+    await ev.waterfall('approval/request', { agent: { session: { id: third.session.session_id } }, toolName: 'write', callId: 'mem-w1' }, () => 'web-gui'),
+    'allowed-once',
+  )
+  assert.equal(n.asked.length, 0, 'memory write inside memory_dir recorded on session.start must not ask')
+})
