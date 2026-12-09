@@ -424,7 +424,8 @@ test("the catalog is fetched once while fresh, and a stale copy outlives GitHub"
   store.set(key, Response.json({ fetched_at: new Date().toISOString() }));
   assert.equal((await catalog()).status, 503);
   const iconRes = await worker.fetch(new Request("https://site.example/extensions/icons/github?v=1"), { ASSETS: assets }, { waitUntil() {} });
-  assert.equal(iconRes.status, 404);
+  assert.equal(iconRes.status, 503);
+  assert.equal(iconRes.headers.get("cache-control"), "no-store");
 });
 
 test("a failed catalog cache read still tries the official upstream", async () => {
@@ -682,6 +683,28 @@ test("/extensions/icons/<id> aborts oversized streamed icons early and catalog r
   const unavailable = await catalog();
   assert.equal(unavailable.status, 503);
   assert.equal(catalogCancelled, 1, "non-OK catalog upstream body must be cancelled");
+});
+
+test("/extensions/icons/<id> returns 503 no-store when the catalog is unavailable", async () => {
+  edge();
+  upstream(() => { throw new Error("unreachable"); });
+  const getRes = await worker.fetch(
+    new Request("https://site.example/extensions/icons/github?v=1"),
+    { ASSETS: assets },
+    { waitUntil() {} },
+  );
+  assert.equal(getRes.status, 503);
+  assert.equal(getRes.headers.get("cache-control"), "no-store");
+  assert.equal(await getRes.text(), "extension catalog unavailable");
+
+  const headRes = await worker.fetch(
+    new Request("https://site.example/extensions/icons/github?v=1", { method: "HEAD" }),
+    { ASSETS: assets },
+    { waitUntil() {} },
+  );
+  assert.equal(headRes.status, 503);
+  assert.equal(headRes.headers.get("cache-control"), "no-store");
+  assert.equal(await headRes.text(), "");
 });
 
 test("the page itself and other /extensions paths are static files", async () => {

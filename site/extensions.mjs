@@ -193,7 +193,13 @@ export async function serveIcon(request, env, ctx, id) {
   const refused = onlyRead(request);
   if (refused) return refused;
   const data = await catalogData(env, ctx);
-  const ext = data?.extensions.find((e) => e.id === id);
+  if (!data) {
+    return new Response(request.method === "HEAD" ? null : "extension catalog unavailable", {
+      status: 503,
+      headers: { "cache-control": "no-store" },
+    });
+  }
+  const ext = data.extensions.find((e) => e.id === id);
   if (!ext?.icon_url) return new Response("not found", { status: 404 });
   let upstream;
   try {
