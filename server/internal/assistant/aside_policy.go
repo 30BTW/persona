@@ -3,8 +3,8 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
+	"github.com/nwverse/persona/server/internal/assistant/asidepolicy"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -18,58 +18,54 @@ func (s *Service) isAsideModelCall(ctx context.Context, machine, session, origin
 	if originHint == OriginAside || toolSetOf(ctx) == "aside" {
 		return true
 	}
-	_, aside, known := s.asideParent(ctx, machine, session)
+	_, aside, known, _ := s.asideParent(ctx, machine, session)
 	return aside || !known
 }
 
 // asideParent is the conversation side chat id was opened from (its origin_ref), when id is one.
-func (s *Service) asideParent(ctx context.Context, machine, id string) (parent string, aside, known bool) {
+func (s *Service) asideParent(ctx context.Context, machine, id string) (parent string, aside, known, recorded bool) {
 	if id == "" {
-		return "", false, true
+		return "", false, true, false
 	}
 	b := &s.origins
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !s.originsLocked(ctx) {
-		return "", false, false
+		return "", false, false, false
 	}
 	o := b.m[id]
-	if o == nil || o.Origin != OriginAside {
-		return "", false, true
+	if o == nil {
+		return "", false, true, false
+	}
+	if o.Origin != OriginAside {
+		return "", false, true, true
 	}
 	if machine != "" && o.MachineID != "" && !s.sameMachine(machine, o.MachineID) {
-		return "", false, true
+		return "", false, true, true
 	}
-	return o.Ref, true, true
+	return o.Ref, true, true, true
 }
 
 // isAside: conversation id is a side chat as far as the book tells (false while it cannot be read; the tool policy
 // above treats that case on its own).
 func (s *Service) isAside(ctx context.Context, id string) bool {
-	_, aside, _ := s.asideParent(ctx, "", id)
+	_, aside, _, _ := s.asideParent(ctx, "", id)
 	return aside
 }
 
 // asideAuthority uses only the manager's recorded source, never a parent supplied by the model. Unregistered sides
-// and unreadable origins wait for recovery instead of acting as independent assistants.
+// and unreadable origins wait for recovery instead of acting as independent assistants (asidepolicy.Resolve).
 func (s *Service) asideAuthority(ctx context.Context, machine, session, originHint string) (string, bool, error) {
-	parent, aside, known := s.asideParent(ctx, machine, session)
-	if !known || !aside && (originHint == OriginAside || toolSetOf(ctx) == "aside") {
-		return "", false, i18n.Err("assistant-aside.source_unverified") // any conversation's: none can be told from a side chat
+	parent, aside, known, recorded := s.asideParent(ctx, machine, session)
+	startParent, startKnown := s.startingAssistants.Aside(s.canonicalMachine(machine), recorded)
+	check := firstNonEmpty(parent, startParent)
+	var parentAside, parentReadable bool
+	if check != "" {
+		_, parentAside, parentReadable, _ = s.asideParent(ctx, machine, check)
 	}
-	if !aside {
-		return session, false, nil
-	}
-	if parent == "" || parent == session {
-		return "", false, errors.New("the side chat has no valid source conversation")
-	}
-	if _, nested, readable := s.asideParent(ctx, machine, parent); !readable || nested {
-		return "", false, errors.New("the side chat's source is unavailable")
-	}
-	if err := s.conversationAvailable(ctx, machine, parent); err != nil {
-		return "", false, err
-	}
-	return parent, true, nil
+	return asidepolicy.New(session, parent, aside, known, recorded, parentAside, parentReadable, startParent, startKnown).
+		Resolve(originHint == OriginAside || toolSetOf(ctx) == "aside", i18n.Err("assistant-aside.source_unverified"),
+			func(p string) error { return s.conversationAvailable(ctx, machine, p) })
 }
 
 type asideCallerKey struct{}

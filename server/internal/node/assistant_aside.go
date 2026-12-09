@@ -15,9 +15,9 @@ import (
 // The node makes the side's starting point; the manager starts and names it:
 //   - a Claude Code conversation is copied as a Branch is (fork.go), up to its last finished turn when one is running,
 //     under the id the manager chose and noted first, with the side's origin and its link (sessionState.SideOf);
-//   - any other (Codex) gets a read-only record of the conversation, which the manager puts in the first message of a
-//     new conversation of the same launcher, then links (assistant.aside_link).
-// Runtime-engine assistant conversations still use their existing unsupported response.
+//   - any other (Codex, and an Antigravity runtime with caps.assistant) gets a read-only record of the conversation,
+//     which the manager puts in the first message of a new conversation of the same launcher, then links
+//     (assistant.aside_link). Other runtime engines still use their existing unsupported response.
 
 // originAside is the manager's OriginAside: a side chat of another assistant conversation.
 const originAside = "aside"
@@ -80,8 +80,19 @@ func (n *Node) assistantAsideRPC(ctx context.Context, p assistantAsideParams) (a
 	if agent == "codex" {
 		mode = n.codexPermissionMode(parent.SessionID)
 	}
-	return assistantAsideResult{Record: n.sideRecord(ctx, parent), Agent: agent, Launcher: parent.Launcher, Model: firstNonEmpty(st.Model, parent.Model),
-		Parent: parent.SessionID, Cwd: parent.Cwd, PermissionMode: mode, Effort: parent.Effort, ConfigDir: st.ConfigDir}, nil
+	launcher, model, cwd, effort := parent.Launcher, firstNonEmpty(st.Model, parent.Model), parent.Cwd, parent.Effort
+	if agent == agyAgent {
+		// A runtime's listed row may name neither its launcher nor its directory; the manager needs both to start the
+		// side on the same engine, so take them from the runtime and the node's own record.
+		mode = n.assistantModeOf(parent.SessionID)
+		if h := n.agyAsideRuntime(parent); h != nil {
+			launcher = firstNonEmpty(launcher, h.helloLauncher(), agyAgent)
+		}
+		cwd = firstNonEmpty(cwd, st.Cwd)
+		effort = firstNonEmpty(effort, st.AppEffort)
+	}
+	return assistantAsideResult{Record: n.sideRecord(ctx, parent), Agent: agent, Launcher: launcher, Model: model,
+		Parent: parent.SessionID, Cwd: cwd, PermissionMode: mode, Effort: effort, ConfigDir: st.ConfigDir}, nil
 }
 
 // asideRefusal is the agent of assistant conversation s, or why it cannot have a side chat.
@@ -105,16 +116,40 @@ func (n *Node) asideRefusal(s proto.Session) (agent, reason string) {
 		return "", "A side chat cannot have a side chat of its own"
 	}
 	if s.SourceKind == proto.SourceRuntime || n.runtimeAssistant(id) {
-		return "", "Side chats are not available yet for conversations on this engine"
+		if n.agyAsideRuntime(s) == nil {
+			return "", "Side chats are not available yet for conversations on this engine"
+		}
+		return agyAgent, ""
 	}
 	agent = s.Agent
 	if agent == "" {
 		agent = "claude"
 	}
+	if agent == agyAgent {
+		// An Antigravity conversation the node reaches through its runtime: only an assistant-capable one can start
+		// the side's new conversation on the same engine.
+		if n.agyAsideRuntime(s) == nil {
+			return "", "Side chats are not available yet for conversations on this engine"
+		}
+		return agyAgent, ""
+	}
 	if agent != "claude" && agent != "codex" {
 		return "", "Side chats are not available yet for conversations on this engine"
 	}
 	return agent, ""
+}
+
+// agyAsideRuntime is the assistant-capable Antigravity runtime behind conversation s, when it can run a side chat's
+// new conversation; nil for another engine, or an Antigravity runtime without caps.assistant.
+func (n *Node) agyAsideRuntime(s proto.Session) *runtimeConn {
+	h, _, _ := n.runtimes.belongs(s.SessionID)
+	if h == nil && s.Launcher != "" {
+		h = n.assistantRuntime(s.Launcher)
+	}
+	if h == nil || !h.assistant() || h.agent() != agyAgent {
+		return nil
+	}
+	return h
 }
 
 type assistantAsideLinkParams struct {

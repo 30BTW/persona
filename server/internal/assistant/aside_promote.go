@@ -18,7 +18,7 @@ func (s *Service) asidePromoteRoute() {
 		id := r.PathValue("id")
 		machine := s.directionMachine(ctx, s.settings(ctx), id)
 		// The node checks its durable promotion marker on retries; ordinary sessions cannot acquire one here.
-		if _, _, known := s.asideParent(ctx, machine, id); !known {
+		if _, _, known, _ := s.asideParent(ctx, machine, id); !known {
 			apierr.Write(w, http.StatusConflict, errors.New("side question origin is unavailable"))
 			return
 		}

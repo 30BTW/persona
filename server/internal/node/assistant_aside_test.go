@@ -113,6 +113,51 @@ func TestAssistantAsideRefusal(t *testing.T) {
 	}
 }
 
+// An Antigravity runtime conversation can have an assistant side chat when its runtime declares the assistant
+// capability: the side starts on that engine with a record, not a copy. Another engine's runtime, and an Antigravity
+// runtime without the capability, keep the unsupported response.
+func TestAssistantAsideAgyRuntime(t *testing.T) {
+	n, _ := runtimeNode(t)
+	agy := dialRuntime(t, n, map[string]any{"runtime": "agy", "agent": "agy", "launcher": "agy", "caps": map[string]any{"assistant": true, "start": true}})
+	const id = "agy-11111111-2222-4333-8444-555555555555"
+	n.state.put(id, sessionState{Cwd: "/work", Launcher: "agy", RuntimeAssistant: true})
+	_ = agy.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{
+		"session_id": id, "assistant": true, "source_kind": "runtime", "agent": "agy", "launcher": "agy", "status": "idle", "cwd": "/work"}}})
+	waitFor(t, "the Antigravity row listed", func() bool {
+		_, ok := n.sideParent(context.Background(), id)
+		return ok
+	})
+	parent := proto.Session{SessionID: id, Assistant: true, SourceKind: proto.SourceRuntime, Agent: agyAgent, Launcher: "agy"}
+	if agent, reason := n.asideRefusal(parent); agent != agyAgent || reason != "" {
+		t.Fatalf("agy runtime aside: agent %q reason %q", agent, reason)
+	}
+	made, err := n.assistantAsideRPC(context.Background(), assistantAsideParams{SessionID: id, NewSessionID: "unused", Title: "q"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made.Agent != agyAgent || made.Launcher != "agy" || made.Cwd != "/work" || made.Parent != id || made.SessionID != "" {
+		t.Fatalf("agy record %+v", made)
+	}
+	plain := proto.Session{SessionID: "agy-11111111-2222-4333-8444-666666666666", Assistant: true, SourceKind: proto.SourceRuntime, Agent: agyAgent}
+	if _, reason := n.asideRefusal(plain); reason == "" {
+		t.Fatal("an unlisted Antigravity runtime row was accepted")
+	}
+	noCaps := dialRuntime(t, n, map[string]any{"runtime": "agy2", "agent": "agy", "launcher": "agy2", "caps": map[string]any{"start": true}})
+	_ = noCaps
+	waitFor(t, "the second runtime ready", func() bool { return n.runtimes.launcherRuntime("agy2") != nil })
+	if _, reason := n.asideRefusal(proto.Session{SessionID: "agy-11111111-2222-4333-8444-777777777777", Assistant: true,
+		SourceKind: proto.SourceRuntime, Agent: agyAgent, Launcher: "agy2"}); reason == "" {
+		t.Fatal("an Antigravity runtime without caps.assistant was accepted")
+	}
+	pi := dialRuntime(t, n, map[string]any{"runtime": "pi", "agent": "pi", "launcher": "pi", "caps": map[string]any{"assistant": true, "start": true}})
+	_ = pi
+	waitFor(t, "the pi runtime ready", func() bool { return n.runtimes.launcherRuntime("pi") != nil })
+	if _, reason := n.asideRefusal(proto.Session{SessionID: "pi-11111111-2222-4333-8444-888888888888", Assistant: true,
+		SourceKind: proto.SourceRuntime, Agent: "pi", Launcher: "pi"}); reason == "" {
+		t.Fatal("another engine's runtime was accepted")
+	}
+}
+
 // Side chats have the same built-ins and configured MCP servers as ordinary assistant conversations.
 func TestAssistantAsideClaudeTools(t *testing.T) {
 	n, _ := testNode(t)

@@ -1240,22 +1240,25 @@ within the existing permissions. Dispatched tasks and Agent answers use the sour
   `machine_id`, and returns `session_id` plus an optional `send_error`. The source id is public. Text is required
   (`400 aside_text_required`) and limited to 32000 characters (`400 aside_text_too_long`). A full device is required.
   Unsupported or archived chats, guests, meeting rooms, Inbox handling chats, scheduled-task chats, background
-  supervisors, nested sides and unsupported runtime engines return `409 aside_unsupported`. The node must announce
-  `assistant_aside_v1`. Space conversations may open sides.
+  supervisors, nested sides and runtime engines other than an assistant-capable Antigravity (`agy`) one return `409
+  aside_unsupported`. The node must announce `assistant_aside_v1`. Space conversations may open sides.
 - **Creation.** The manager records `origin: aside` and `origin_ref` before requesting `assistant.aside`. Claude copies
-  the completed transcript under the manager's chosen id; a running source contributes only completed turns. Codex
-  uses a new conversation with a source record. The node's response includes optional `cwd`, `permission_mode`,
-  `effort` and `config_dir` alongside `launcher` and `model`, preserving the source's execution settings. The manager
-  links a new Codex id through `assistant.aside_link`. See `server/internal/assistant/aside.go` and
-  `server/internal/node/assistant_aside.go`.
+  the completed transcript under the manager's chosen id; a running source contributes only completed turns. Codex,
+  and an Antigravity conversation whose runtime declares `caps.assistant`, use a new conversation with a source record.
+  The node's response includes optional `cwd`, `permission_mode`, `effort` and `config_dir` alongside `launcher` and
+  `model`, preserving the source's execution settings. The manager links a new Codex or Antigravity id through
+  `assistant.aside_link`. See `server/internal/assistant/aside.go` and `server/internal/node/assistant_aside.go`.
 - **Authority.** `server/internal/assistant/aside_policy.go` resolves the manager-recorded source for tool discovery
   and execution, including the source's tool visibility restrictions. Its origin is re-attested on sends. Discovery's
   `tool_set: aside` identifies a side whose new id may not yet be registered; it no longer selects a read-only tool
-  catalog. Missing source registration or an unreadable origin book refuses the call until recovery. Exact live
-  permission proofs remain bound to their tool name and arguments when attributed to the source.
+  catalog. A runtime picks its side's id, so its first discovery arrives while `assistant.send` still runs, before the
+  origin book holds that id: the manager's own in-flight start names the source until then, never the caller's claim.
+  Missing source registration or an unreadable origin book refuses the call until recovery. Exact live permission
+  proofs remain bound to their tool name and arguments when attributed to the source.
 - **Node execution.** Claude sides use ordinary assistant built-ins and configured MCP servers. Codex sides inherit
-  ordinary approval and sandbox settings for the selected permission mode. Scripts use the same permission flow as
-  the source. A side is never main, gets no independent supervision policy and does not follow future main-model picks.
+  ordinary approval and sandbox settings for the selected permission mode; Antigravity runtime sides start on the
+  source's launcher, model, effort and permission mode. Scripts use the same permission flow as the source. A side is
+  never main, gets no independent supervision policy and does not follow future main-model picks.
 - **History and presentation.** The node saves `side_of` and the source's `parent_agent_id`; the side folds under its
   assistant source as `folded_as: side`. It appears in the source's side panel with a read-only-by-default label.
   Its questions, tool calls and answers stay separate. Dispatched work produces ordinary task cards and supervision

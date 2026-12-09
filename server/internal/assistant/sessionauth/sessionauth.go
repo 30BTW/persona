@@ -27,6 +27,10 @@ type Starts struct {
 	machines  map[string]int
 	spaces    map[string]map[string]int
 	bySession map[[2]string]map[string]int
+	// aside counts the manager's in-flight side-chat starts by source conversation, per machine. The side's runtime
+	// id is not known until its start answers, so the node's first tool discovery under it arrives before the origin
+	// book has that id (aside_policy.go).
+	aside map[string]map[string]int
 }
 
 // Begin records an in-flight assistant start on canonical machine (optional space and pre-assigned sessionID)
@@ -97,6 +101,60 @@ func (b *Starts) Active(machine string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.machines[machine] > 0
+}
+
+// BeginAside records an in-flight manager-started side chat of parent on canonical machine and returns an idempotent
+// release function. A runtime picks its side's session id, so the manager cannot note it before assistant.send answers;
+// this record is what lets the first discovery under that id name its source instead of failing closed.
+func (b *Starts) BeginAside(machine, parent string) func() {
+	if machine == "" || parent == "" {
+		return func() {}
+	}
+	b.mu.Lock()
+	if b.aside == nil {
+		b.aside = map[string]map[string]int{}
+	}
+	if b.aside[machine] == nil {
+		b.aside[machine] = map[string]int{}
+	}
+	b.aside[machine][parent]++
+	b.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			b.mu.Lock()
+			if m := b.aside[machine]; m != nil {
+				m[parent]--
+				if m[parent] <= 0 {
+					delete(m, parent)
+				}
+				if len(m) == 0 {
+					delete(b.aside, machine)
+				}
+			}
+			b.mu.Unlock()
+		})
+	}
+}
+
+// Aside is the source of a side chat whose id the origin book has not recorded yet (recorded is false), while the
+// manager's own in-flight side-chat starts on canonical machine name one source. known is false when none is in
+// flight, when the book already recorded the id, or when concurrent starts disagree: an unrecorded id must never
+// borrow another side's source.
+func (b *Starts) Aside(machine string, recorded bool) (parent string, known bool) {
+	if recorded || machine == "" {
+		return "", false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	m := b.aside[machine]
+	if len(m) != 1 {
+		return "", false
+	}
+	for p := range m {
+		return p, true
+	}
+	return "", false
 }
 
 // Space reports the target space of an in-flight start on canonical machine (and sessionID when pre-assigned).

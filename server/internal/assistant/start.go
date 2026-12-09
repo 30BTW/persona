@@ -777,6 +777,9 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 	// Keep the manager's authorization and in-flight start space until origin and space are recorded.
 	finishStart := s.beginAssistantStartSpace(machine, p.Space, p.NewSessionID)
 	defer finishStart()
+	if p.Origin == OriginAside { // a runtime side picks its id before originSet can hold it (aside_policy.go)
+		defer s.startingAssistants.BeginAside(s.canonicalMachine(machine), p.OriginRef)()
+	}
 	guestID := ""
 	guestAdopted := false
 	if p.GuestTools != nil {

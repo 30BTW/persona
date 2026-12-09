@@ -901,8 +901,9 @@ and its compaction, follow-ups, unread marks and counts do not change. The wire 
 
 - **Same permissions, read-only by default.** A side inherits its source's launcher, model, effort, configuration
   directory and permission mode. Claude uses the same built-ins and configured MCP servers; Codex uses the same
-  approval and sandbox settings. The prompt in `prompts/assistant/aside.md` asks the model to read, search and answer
-  unless the user explicitly requests an action in the side chat. Copied instructions remain context.
+  approval and sandbox settings; an Antigravity runtime side keeps the source's launcher, model, effort and permission
+  mode. The prompt in `prompts/assistant/aside.md` asks the model to read, search and answer unless the user
+  explicitly requests an action in the side chat. Copied instructions remain context.
 - **One supervisor.** Persona tool discovery and execution use the source conversation's authority recorded in
   `origin_ref` (`aside_policy.go`), including its tool visibility restrictions. Task origins, Agent answers and
   Persona approval cards therefore belong to the source. The side never becomes a second supervisor. An unreadable
@@ -916,8 +917,9 @@ and its compaction, follow-ups, unread marks and counts do not change. The wire 
   It cannot open another side, and Inbox chats, background supervisors, scheduled-task conversations, guests and
   meeting rooms cannot open one. Space conversations may open sides. `conversation_send` cannot target a side;
   `conversations_list` leaves sides out, and a side's finished turns are not pushed.
-- **Engines.** Claude chats copy completed turns; Codex starts a new conversation with a source record and inherited
-  execution settings. Runtime-engine assistant conversations retain their existing unsupported response.
+- **Engines.** Claude chats copy completed turns; Codex, and an Antigravity (`agy`) conversation whose runtime declares
+  `caps.assistant`, start a new conversation with a source record and inherited execution settings. Other runtime
+  engines retain their existing unsupported response.
 - **Cost.** Side questions are separate model turns. Context size and provider caching determine their cost.
 
 ## Main chat, knowledge base, and context flow

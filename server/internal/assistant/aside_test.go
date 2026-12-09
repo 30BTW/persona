@@ -95,7 +95,7 @@ func TestAsideOriginAndSupervision(t *testing.T) {
 	if s.liveSideSupervisor(ctx, "side1") {
 		t.Fatal("a side chat can supervise")
 	}
-	if parent, aside, known := s.asideParent(ctx, "server", "side1"); parent != "main1" || !aside || !known {
+	if parent, aside, known, _ := s.asideParent(ctx, "server", "side1"); parent != "main1" || !aside || !known {
 		t.Fatalf("side chat parent = %q, %v, %v", parent, aside, known)
 	}
 }
@@ -169,7 +169,7 @@ func TestOpenAside(t *testing.T) {
 	if asked["session_id"] != "main1" || res.SessionID == "" || res.SessionID != asked["new_session_id"] || !notedFirst {
 		t.Fatalf("asked %v, result %+v, origin noted first %v", asked, res, notedFirst)
 	}
-	if parent, aside, _ := s.asideParent(ctx, "server", res.SessionID); !aside || parent != "main1" {
+	if parent, aside, _, _ := s.asideParent(ctx, "server", res.SessionID); !aside || parent != "main1" {
 		t.Fatalf("side %s: parent %q aside %v", res.SessionID, parent, aside)
 	}
 	f.mu.Lock()

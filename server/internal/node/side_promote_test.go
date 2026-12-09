@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,6 +34,32 @@ func TestSidePromotionPreservesConversation(t *testing.T) {
 	}
 	if links := n.state.sideLinks(); links[id] != "" {
 		t.Fatalf("still linked: %v", links)
+	}
+}
+
+func TestAsidePromotionRefusesRunningRuntimeTurn(t *testing.T) {
+	n, _ := runtimeNode(t)
+	rt := dialRuntime(t, n, map[string]any{"runtime": "agy", "agent": "agy", "launcher": "agy", "caps": map[string]any{"assistant": true}})
+	id := "agy-" + agyTestID
+	_ = rt.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{
+		"session_id": id, "assistant": true, "source_kind": "runtime", "agent": "agy", "launcher": "agy", "status": "idle", "cwd": "/work"}}})
+	waitFor(t, "the side listed", func() bool {
+		_, ok := n.sideParent(context.Background(), id)
+		return ok
+	})
+	n.state.put(id, sessionState{Cwd: "/work", Launcher: "agy", Origin: originAside, OriginKnown: true, RuntimeAssistant: true, SideOf: "main"})
+	// The companion still holds the turn on its connection while its last list said idle.
+	n.runtimes.mu.Lock()
+	n.runtimes.agyWork = map[string]*agyCompanionTurn{agyTestID: {inFlight: 1}}
+	n.runtimes.mu.Unlock()
+	if _, err := n.promoteSide(context.Background(), id, true); rpcCode(err) != "conversation_busy" {
+		t.Fatalf("a running Antigravity turn was promoted: %v", err)
+	}
+	n.runtimes.mu.Lock()
+	n.runtimes.agyWork = nil
+	n.runtimes.mu.Unlock()
+	if _, err := n.promoteSide(context.Background(), id, true); err != nil {
+		t.Fatalf("an idle side was refused: %v", err)
 	}
 }
 

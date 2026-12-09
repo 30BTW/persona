@@ -30,7 +30,7 @@ func (n *Node) promoteSide(ctx context.Context, id string, assistant bool) (map[
 		return map[string]string{"session_id": id}, nil
 	}
 	session, listed := n.sideParent(ctx, id)
-	if !listed || sideRunning(session) || n.assistantBusy(id) {
+	if !listed || sideRunning(session) || n.assistantBusy(id) || n.runtimeSideBusy(id) {
 		return nil, refusal("conversation_busy", "Wait for the side question to finish before continuing as a regular conversation", nil)
 	}
 	if assistant {
@@ -54,4 +54,11 @@ func (n *Node) promoteSide(ctx context.Context, id string, assistant bool) (map[
 	})
 	n.notifySessions()
 	return map[string]string{"session_id": id}, nil
+}
+
+// runtimeSideBusy: a runtime is running a turn of side chat id even though its last listed row has not said so yet
+// (an Antigravity companion keeps the turn on its connection until the row's next snapshot).
+func (n *Node) runtimeSideBusy(id string) bool {
+	h, _, _ := n.runtimes.belongs(id)
+	return h != nil && h.assistant() && n.runtimes.agyTurnActive(h, id)
 }

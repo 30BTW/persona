@@ -350,6 +350,13 @@ func (h *runtimeConn) agent() string {
 	return h.hello.Runtime
 }
 
+// helloLauncher is the launcher its hello offers for the new-session form ("" when it names none).
+func (h *runtimeConn) helloLauncher() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hello.Launcher
+}
+
 // listedSessions reports whether this runtime connection has pushed at least one runtime.sessions snapshot.
 func (h *runtimeConn) listedSessions() bool {
 	if h == nil {
