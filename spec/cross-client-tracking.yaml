@@ -308,7 +308,7 @@ items:
         - server/internal/assistant/modules_task_workspace.go
         - server/internal/hub/task_contracts.go
         - server/internal/hub/task_reads.go
-        - web/src/lib/labs-tasks-kernel.ts
+        - web/src/lib/settings/manager-modules.ts
         - web/src/features/tasks/api.ts
         - web/src/views/tasks/TasksBasicPage.tsx
         - apple/Packages/TasksKernel/README.md
@@ -372,7 +372,7 @@ items:
       paths:
         - server/internal/assistant/todos.go
         - server/internal/assistant/todo_view_routes.go
-        - web/src/lib/labs-todos-v2.ts
+        - web/src/lib/settings/task-attention.ts
         - web/src/lib/todo-view-wire.ts
         - apple/Persona/Features/Todos/Data/TodoFeatures.swift
         - docs/apple/ios.md

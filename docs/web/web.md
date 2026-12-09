@@ -2750,12 +2750,10 @@ Keep selectors disjoint. Overlapping matches or missing confirmation text block 
 selector disables its field. The writer still enforces authorization and revision checks for every client. Guidance
 belongs to the Web module registration and adds nothing to the portable configuration document or update.
 
-**New To-dos & Tasks** (#14538, #14584, `web/src/lib/labs-todos-v2.ts`). This single assistant-scoped switch applies to
-the selected Assistant across devices and defaults to on (`todos_v2` on `GET`/`PUT /api/v1/assistant`, guarded by
-`expected_todos_v2` optimistic locking and explicit manager targeting). Turning it off immediately restores the
-previous experience and keeps all saved data. The opt-out survives partial Assistant updates. Reset turns it back on.
-Older managers that omit `todos_v2` show a read-only switch with an update hint. The switch stays in Labs for at
-least one release after the default changes, and #14538 tracks its eventual removal.
+**New To-dos & Tasks** (#14538, #14584) graduated, and #27813 removed its switch from Labs (#27236). Personal To-dos
+and Task Workspace are turned on per Manager in Settings › Modules (`web/src/views/settings/ManagerModulesPanel.tsx`),
+and the task attention preferences the trial carried are in Automation › Task attention
+(`web/src/lib/settings/task-attention.ts`).
 
 **Chat timeline highlights** (#18813, #18863, `web/src/lib/labs-timeline-highlights.ts`). This assistant-scoped switch
 applies to the selected Assistant and defaults to off (`timeline_highlights` on `GET`/`PUT /api/v1/assistant`, guarded
