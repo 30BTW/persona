@@ -8556,11 +8556,18 @@ type AssistantSessionPlacesParams struct {
 	Ids []string `json:"ids"`
 }
 
+// AssistantSessionPlaceID: A conversation or task-session id as assistant.session_places reads it. Opaque: never
+// parsed.
+type AssistantSessionPlaceID string
+
+// String returns the ID as it is on the wire.
+func (v AssistantSessionPlaceID) String() string { return string(v) }
+
 type AssistantSessionPlace struct {
 	// The requested id.
-	ID string `json:"id"`
+	ID AssistantSessionPlaceID `json:"id"`
 	// The public logical conversation root; equal to id for an ordinary session.
-	LogicalID string `json:"logical_id"`
+	LogicalID AssistantSessionPlaceID `json:"logical_id"`
 	// False for an unknown id or a deleted/ambiguous logical mapping; the coordinate fields are then omitted.
 	Found bool `json:"found"`
 	// The logical root is the main conversation.

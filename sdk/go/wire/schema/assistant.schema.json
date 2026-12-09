@@ -195,15 +195,20 @@
         "ids"
       ]
     },
+    "AssistantSessionPlaceID": {
+      "type": "string",
+      "x-id": "AssistantSessionPlaceID",
+      "description": "A conversation or task-session id as assistant.session_places reads it. Opaque: never parsed."
+    },
     "AssistantSessionPlace": {
       "type": "object",
       "properties": {
         "id": {
-          "type": "string",
+          "$ref": "#/$defs/AssistantSessionPlaceID",
           "description": "The requested id."
         },
         "logical_id": {
-          "type": "string",
+          "$ref": "#/$defs/AssistantSessionPlaceID",
           "description": "The public logical conversation root; equal to id for an ordinary session."
         },
         "found": {

@@ -8916,11 +8916,20 @@ export interface AssistantSessionPlacesParams {
   ids: string[];
 }
 
+/**
+ * A conversation or task-session id as assistant.session_places reads it. Opaque: never parsed.
+ */
+export type AssistantSessionPlaceID = string & { readonly __brand: "AssistantSessionPlaceID" };
+/** A AssistantSessionPlaceID from its raw string. */
+export function assistantSessionPlaceID(raw: string): AssistantSessionPlaceID {
+  return raw as AssistantSessionPlaceID;
+}
+
 export interface AssistantSessionPlace {
   /** The requested id. */
-  id: string;
+  id: AssistantSessionPlaceID;
   /** The public logical conversation root; equal to id for an ordinary session. */
-  logical_id: string;
+  logical_id: AssistantSessionPlaceID;
   /** False for an unknown id or a deleted/ambiguous logical mapping; the coordinate fields are then omitted. */
   found: boolean;
   /** The logical root is the main conversation. */
