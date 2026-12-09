@@ -301,11 +301,11 @@ describe("Settings v2 System & Integrations pages", () => {
     expect(host.querySelector('[data-settings-row="module-entry-task-workspace"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="optional-features"]')).not.toBeNull();
 
-    // Right-rail TOC appears on Modules overview with 2 clear entries once ModuleFeaturesForm loads.
+    // Right-rail TOC appears on Modules overview with 3 clear entries once ManagerModulesPanel and ModuleFeaturesForm load.
     const modulesRail = host.querySelector('[data-settings-toc="rail"]');
     expect(modulesRail).not.toBeNull();
     const modulesToc = [...modulesRail!.querySelectorAll("button")].map((b) => b.textContent?.trim());
-    expect(modulesToc).toEqual(["Module Settings", "Features in this browser"]);
+    expect(modulesToc).toEqual(["Assistant modules", "Module Settings", "Features in this browser"]);
 
     // Open Voice & Meetings subpage: strictly dedicated 4 cards, NO monolithic AssistantSettings sections.
     await act(async () => {

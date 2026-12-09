@@ -28,7 +28,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ]],
   ["persona", { category: "automation" }, [
     "inbox-twin", "routines", "watches", "park-watch-auto-approve", "quiet-tasks", "background-folded", "follow-up-behavior", "relay-replies",
-    "recent-task-chats", "next-suggestions", "dashboards", "start-requested", "workspace-preference", "workspace-cleanup-retention", "workspace-naming", "task-trust",
+    "recent-task-chats", "next-suggestions", "dashboards", "start-requested", "workspace-preference", "workspace-cleanup-retention", "workspace-naming", "task-trust", "task-attention",
     "agents", "inbox-todo-forward", "advanced-automation", "main-supervises", "auto-supervision-mode", "supervision-triage",
     "delivery-gate", "orchestration-policy", "claude-interactive", "main-auto-rotate", "auto-fresh-segment", "triage", "triage-decide",
     "triage-auto-continue", "triage-wake", "triage-tool-loop", "triage-closeout", "triage-closeout-ask", "triage-reply-reminder",
@@ -38,6 +38,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ["persona", { category: "safety" }, [
     "default-permissions", "readonly-mode", "approval-mirror-main", "owner-reply-approval", "standing-authorizations",
   ]],
+  ["persona", { category: "modules" }, ["manager-modules"]],
   ["persona", { category: "modules", subpage: "voice-meetings" }, ["meetings", "meeting-reminders", "voice-dictation", "recordings"]],
   ["persona", { category: "memory" }, ["knows", "memory-dreaming", "standing-memory", "direction-notes", "task-lessons"]],
   ["persona", { category: "repositories" }, ["repositories", "repository-mirror-defaults"]],

@@ -22,7 +22,7 @@ import { ConfigurationManager } from "./ConfigurationManager";
 import { AgentAutoNaming, supportsAgentAutoNaming, type AgentAutoNamingState } from "./AgentAutoNaming";
 import { AutoCompactSettings, type AutoCompactProfile } from "./AutoCompactSettings";
 import { AutoFreshSegmentControl } from "./AutoFreshSegmentControl";
-import type { AutoFreshSegmentSettings } from "../../lib/types";
+import type { AutoFreshSegmentSettings, TodosV2AttentionPrefs } from "../../lib/types";
 import { aboutMeSaves } from "./about-me-saves";
 import { memoryEntries, type MemoryEntry, type MemoryFile } from "../../lib/memory";
 import { navigate } from "../../lib/router";
@@ -40,6 +40,8 @@ import { MemoryDialog, MemoryRow } from "./AssistantMemory";
 import { MemoryDreams } from "./MemoryDreams";
 import { PersonaAvatar, usePersona } from "../assistant/Persona";
 import { TaskTrust } from "./TaskTrust";
+import { ManagerModulesPanel } from "./ManagerModulesPanel";
+import { TaskAttentionSettingsCard } from "./TaskAttentionSettingsCard";
 import { DirectionNotes, directionNotesDeps } from "./DirectionNotes";
 import { PageBoundary } from "../PageBoundary";
 import {
@@ -62,11 +64,12 @@ const InboxTwinSettings = lazyPage(() => import("./InboxTwinSettings").then((m) 
 const Repositories = lazyPage(() => import("./Repositories").then((m) => m.Repositories));
 const WorkspaceNaming = lazyPage(() => import("../../ui/WorkspaceNaming").then((m) => m.WorkspaceNamingSettingsGroup));
 
-interface AssistantState extends AgentAutoNamingState, AutoCompactProfile {
+interface AssistantState extends AgentAutoNamingState, AutoCompactProfile, TodosV2AttentionPrefs {
   dictation_transcription_mode?: DictationMode;
   dictation_transcription_extension?: string;
   dictation_transcription_ready?: boolean;
   manager?: string;
+  todos_v2?: boolean;
   default_permission_mode?: string;
   readonly_mode?: "sandbox" | "prompt";
   machine_id?: string;
@@ -1214,6 +1217,16 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
           </Suspense>
         </PageBoundary>
       )}
+
+      {info && (
+        <TaskAttentionSettingsCard
+          manager={manager}
+          initialSettings={info}
+          onPrefsSaved={(patch) => setInfo((current) => (current ? { ...current, ...patch } : current))}
+        />
+      )}
+
+      <ManagerModulesPanel manager={manager} />
 
       {workspaceSettingsInModule && (
         <Group anchor="task-workspace-settings" title={t("settings-assistantsettings.task_workspace_moved_title")}>

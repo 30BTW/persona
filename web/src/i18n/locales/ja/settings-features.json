@@ -17,5 +17,13 @@
   "module_execution_pools_hint": "コンピューターと共有ゲートウェイを再利用できるプールとグループにまとめます。",
   "module_execution_pools_page": "プール",
   "module_execution_pools_page_hint": "作業を始めるときに指定できるプール。",
-  "module_execution_pools_zones": "コンピューターのグループ"
+  "module_execution_pools_zones": "コンピューターのグループ",
+  "manager_modules_title": "アシスタントの内蔵モジュール",
+  "manager_modules_footer": "このスイッチは、選択中のアシスタントで読み込む内蔵モジュールを切り替えます。変更はアシスタントの再起動後に反映され、オフにしても既存データは保持されます。",
+  "manager_modules_search_hint": "内蔵モジュール 再起動 アシスタント 個人ToDo タスクワークスペース",
+  "manager_modules_unsupported": "この画面で内蔵モジュールを管理するには、アシスタントを更新してください。",
+  "manager_modules_empty": "このアシスタントには切り替え可能な内蔵モジュールがありません。",
+  "manager_modules_reload": "再読み込み",
+  "manager_modules_conflict_refreshed": "モジュール設定が別の場所で変更されたため、このアシスタントの最新状態に更新しました。",
+  "manager_module_builtin_hint": "アシスタントの内蔵モジュールです。オフにしても既存データは保持されます。"
 }

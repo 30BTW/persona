@@ -68,7 +68,7 @@ const ANCHORED_CATEGORIES = {
   automation: [
     "proactive", "routines", "watches", "park-watch-auto-approve", "inbox-twin", "quiet-tasks", "background-folded", "follow-up-behavior",
     "relay-replies", "recent-task-chats", "next-suggestions", "dashboards", "main-auto-rotate", "auto-fresh-segment",
-    "dispatch-tasks", "admission", "admission-gate", "start-requested", "workspace-preference", "workspace-cleanup-retention", "workspace-naming", "task-trust", "agents", "inbox-todo-forward",
+    "dispatch-tasks", "admission", "admission-gate", "start-requested", "workspace-preference", "workspace-cleanup-retention", "workspace-naming", "task-trust", "task-attention", "agents", "inbox-todo-forward",
     "advanced-automation", "main-supervises", "auto-supervision-mode", "supervision-triage", "delivery-gate",
     "stale-todo-enabled", "stale-todo-after-minutes", "stale-todo-brief-after-minutes", "stale-todo-owner-after-minutes",
     "orchestration-policy", "claude-interactive", "model-led-bundle", "triage", "triage-decide", "triage-auto-continue",
@@ -87,7 +87,7 @@ const ANCHORED_CATEGORIES = {
   repositories: ["repositories", "repository-mirror-defaults", "repository-mirror-default-mode", "repository-mirror-default-interval"],
   skills: ["skills", "cli-skills", "saved-prompts"],
   integrations: ["integrations"],
-  modules: ["optional-features"],
+  modules: ["optional-features", "manager-modules"],
   devices: ["devices", "this-browser", "hub-address", "computers", "install-app", "disconnect"],
   hub: ["hub-recovery", "hub-version", "hub-update", "hubs", "about-persona"],
   labs: ["labs"],

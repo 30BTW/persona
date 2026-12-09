@@ -157,7 +157,7 @@ export function TodosV2AttentionPrefs({
       setSaved(true);
     } catch (e) {
       if (!mounted.current || activeManager.current !== target) return;
-      if (!prefsOverride && e instanceof ApiError && e.status === 409 && getTodosV2State(target) !== snapshot) {
+      if (!prefsOverride && e instanceof ApiError && e.status === 409) {
         setLocalPatch({});
       }
       setError(errorText(e));

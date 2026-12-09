@@ -17,5 +17,13 @@
   "module_execution_pools_hint": "Bundle computers and shared gateways into named pools and computer groups.",
   "module_execution_pools_page": "Pools",
   "module_execution_pools_page_hint": "The pools you can name when starting work.",
-  "module_execution_pools_zones": "Computer groups"
+  "module_execution_pools_zones": "Computer groups",
+  "manager_modules_title": "Assistant modules",
+  "manager_modules_footer": "These switches control which built-in modules run on this assistant. Changes take effect after restarting the assistant, and turning a module off keeps all existing data.",
+  "manager_modules_search_hint": "built-in modules restart pending manager",
+  "manager_modules_unsupported": "Update this assistant to manage its built-in modules here.",
+  "manager_modules_empty": "This assistant does not advertise any toggleable built-in modules.",
+  "manager_modules_reload": "Reload",
+  "manager_modules_conflict_refreshed": "Module settings changed elsewhere. Refreshed to show the latest state from this assistant.",
+  "manager_module_builtin_hint": "Built-in assistant module. Turning it off keeps existing data."
 }

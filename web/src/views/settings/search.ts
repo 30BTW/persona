@@ -152,6 +152,30 @@ const SHARED_INDEX: SearchGroup[] = [
   { tab: "persona", group: t("settings-assistantsettings.trust_title"), anchor: "task-trust" },
   {
     tab: "persona",
+    group: t("settings-assistantsettings.task_attention_title"),
+    hint: words(
+      t("settings-labs.todos_v2_prefs_title"),
+      t("settings-labs.todos_v2_auto_seen_label"),
+      t("settings-labs.todos_v2_pending_review_sla_label"),
+      t("settings-labs.todos_v2_can_wait_sla_label"),
+      t("settings-labs.todos_v2_quiet_hours_label"),
+      t("settings-labs.todos_v2_digest_window_label"),
+      t("settings-labs.todos_v2_fold_children_label"),
+    ),
+    anchor: "task-attention",
+  },
+  {
+    tab: "persona",
+    group: t("settings-features.manager_modules_title"),
+    hint: words(
+      t("settings-labs.personal_todos_module_title"),
+      t("settings-labs.task_workspace_module_title"),
+      t("settings-features.manager_modules_search_hint"),
+    ),
+    anchor: "manager-modules",
+  },
+  {
+    tab: "persona",
     group: t("settings-assistantsettings.agents_title"),
     hint: words(
       t("settings-assistantsettings.auto_naming"), t("settings-assistantsettings.auto_naming_max"), t("settings-assistantsettings.auto_naming_periodic"),

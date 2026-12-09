@@ -21,9 +21,10 @@ import { PageBoundary } from "../PageBoundary";
 import { AgentAutoNaming, supportsAgentAutoNaming, type AgentAutoNamingState } from "../settings/AgentAutoNaming";
 import type { AutoCompactProfile } from "../settings/AutoCompactSettings";
 import { AutoFreshSegmentControl } from "../settings/AutoFreshSegmentControl";
-import type { AutoFreshSegmentSettings } from "../../lib/types";
+import type { AutoFreshSegmentSettings, TodosV2AttentionPrefs } from "../../lib/types";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { Group, Row, settingsFieldClass, SettingsHint, settingsInputClass, Switch } from "../settings/SettingsParts";
+import { TaskAttentionSettingsCard } from "../settings/TaskAttentionSettingsCard";
 import { TaskTrust } from "../settings/TaskTrust";
 import { TriageSettings } from "../settings/TriageSettings";
 import {
@@ -43,8 +44,9 @@ const ModelLedBundleDialog = lazyPage(() => import("../settings/ModelLedBundleDi
 const InboxTwinSettings = lazyPage(() => import("../settings/InboxTwinSettings").then((m) => m.InboxTwinSettings));
 const WorkspaceNaming = lazyPage(() => import("../../ui/WorkspaceNaming").then((m) => m.WorkspaceNamingSettingsGroup));
 
-interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile {
+interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile, TodosV2AttentionPrefs {
   manager?: string;
+  todos_v2?: boolean;
   main_tasks_quiet?: boolean;
   main_background_folded?: boolean;
   interject_background?: boolean;
@@ -746,6 +748,14 @@ function AutomationPageInner({
             />
           </Suspense>
         </PageBoundary>
+      )}
+
+      {info && (
+        <TaskAttentionSettingsCard
+          manager={manager}
+          initialSettings={info}
+          onPrefsSaved={(patch) => setInfo((cur) => (cur ? { ...cur, ...patch } : cur))}
+        />
       )}
 
       {/* 4. Agent follow-up & lifecycle */}

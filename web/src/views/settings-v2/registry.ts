@@ -81,7 +81,7 @@ export const V2_CATEGORIES: readonly V2CategoryMeta[] = [
   { id: "integrations", group: "capabilities", icon: "plug", labelKey: "settings-v2.cat_integrations", hintKey: "settings-v2.hint_integrations", assistantScoped: true },
 
   // System (4)
-  { id: "modules", group: "system", icon: "grid", labelKey: "settings-v2.cat_modules", hintKey: "settings-v2.hint_modules" },
+  { id: "modules", group: "system", icon: "grid", labelKey: "settings-v2.cat_modules", hintKey: "settings-v2.hint_modules", assistantScoped: true },
   { id: "devices", group: "system", icon: "key", labelKey: "settings-v2.cat_devices", hintKey: "settings-v2.hint_devices" },
   { id: "hub", group: "system", icon: "hub", labelKey: "settings-v2.cat_hub", hintKey: "settings-v2.hint_hub" },
   { id: "labs", group: "system", icon: "sparkles", labelKey: "settings-v2.cat_labs", hintKey: "settings-v2.hint_labs" },
@@ -278,6 +278,14 @@ export function detectModifiedCategories(assistant?: Record<string, unknown> | n
       modified.add("automation");
     }
     if (typeof assistant.workspace_cleanup_retention === "string" && assistant.workspace_cleanup_retention && assistant.workspace_cleanup_retention !== "24h") {
+      modified.add("automation");
+    }
+    if ((typeof assistant.todos_v2_auto_seen === "string" && assistant.todos_v2_auto_seen !== "all_autonomous")
+      || (typeof assistant.todos_v2_pending_review_sla_hours === "number" && assistant.todos_v2_pending_review_sla_hours !== 24)
+      || (typeof assistant.todos_v2_can_wait_sla_hours === "number" && assistant.todos_v2_can_wait_sla_hours !== 48)
+      || assistant.todos_v2_fold_children === false
+      || (typeof assistant.todos_v2_quiet_hours === "string" && assistant.todos_v2_quiet_hours.trim() !== "")
+      || (typeof assistant.todos_v2_digest_window_minutes === "number" && assistant.todos_v2_digest_window_minutes !== 0)) {
       modified.add("automation");
     }
     if (assistant.default_permission_mode && assistant.default_permission_mode !== "default") modified.add("safety");

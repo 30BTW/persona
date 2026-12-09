@@ -29,6 +29,7 @@ import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { DesktopSettings } from "../settings/DesktopSettings";
 import { DevModeRows } from "../settings/DevModeSettings";
 import { HubSettings } from "../settings/HubSettings";
+import { ManagerModulesPanel } from "../settings/ManagerModulesPanel";
 import { decodeIntegrationsRoute } from "../settings/integrations/compat/legacy-routes";
 import { MeetingGlossaryRow, MeetingServiceRow } from "../settings/MeetingTranscriptionRows";
 import { RecoverySettings } from "../settings/RecoverySettings";
@@ -189,6 +190,7 @@ export function ModulesPage({
 
   return (
     <div data-settings-v2-page="modules">
+      <ManagerModulesPanel manager={linkedManager} />
       {moduleSubpages.length > 0 && (
         <Group anchor="enabled-modules" title={t("settings-v2.section_module_settings")}>
           {moduleSubpages.map((mod) => (

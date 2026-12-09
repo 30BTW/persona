@@ -17,5 +17,13 @@
   "module_execution_pools_hint": "把电脑与共享网关收口为可复用的能力池和电脑分组。",
   "module_execution_pools_page": "能力池",
   "module_execution_pools_page_hint": "开始工作时可以指定的能力池。",
-  "module_execution_pools_zones": "电脑分组"
+  "module_execution_pools_zones": "电脑分组",
+  "manager_modules_title": "助手内置模块",
+  "manager_modules_footer": "这些开关控制当前助手加载哪些内置模块。更改会在重启助手后生效；关闭模块始终保留你的既有数据。",
+  "manager_modules_search_hint": "内置模块 重启 助手 个人待办 任务工作台",
+  "manager_modules_unsupported": "请更新当前助手，即可在此管理其内置模块。",
+  "manager_modules_empty": "当前助手未声明可切换的内置模块。",
+  "manager_modules_reload": "刷新状态",
+  "manager_modules_conflict_refreshed": "模块设置已在其他位置修改，已刷新为当前助手的最新状态。",
+  "manager_module_builtin_hint": "助手内置模块，关闭后保留既有数据。"
 }
