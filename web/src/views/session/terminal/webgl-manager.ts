@@ -188,39 +188,42 @@ export class TerminalWebgl {
   private activate(Addon: typeof WebglAddon) {
     const screen = this.term.element?.querySelector(".xterm-screen");
     if (!screen) throw new Error("Terminal has no screen");
-    const canvases = new Set(screen.querySelectorAll<HTMLCanvasElement>(":scope > canvas"));
-    let addon: WebglAddon | undefined;
+    const previous = new Set(screen.querySelectorAll<HTMLCanvasElement>(":scope > canvas"));
+    const addon = new Addon();
+    let canvas: HTMLCanvasElement | undefined;
     let context: WebGL2RenderingContext | null = null;
     let extension: WEBGL_lose_context | null = null;
     try {
-      addon = new Addon();
       try {
         this.term.loadAddon(addon);
       } finally {
-        // In addon-webgl 0.19 the renderer appends the GL canvas after its 2D link overlay, before creating textures.
-        // Read the existing context from that canvas, including if activation failed after adding it.
-        const canvas = screen.lastElementChild;
-        if (canvas instanceof HTMLCanvasElement && !canvases.has(canvas)) {
-          context = canvas.getContext("webgl2");
-          extension = context?.getExtension("WEBGL_lose_context") ?? null;
-          if (context) {
-            const loss = addon.onContextLoss(this.contextLost);
-            canvas.addEventListener("webglcontextlost", this.contextLost, true);
-            const size = new MutationObserver(this.checkCanvasSize);
-            size.observe(canvas, { attributes: true, attributeFilter: ["width", "height"] });
-            this.surface = { addon, canvas, context, extension, loss, size };
-          }
+        // Addon-webgl 0.19 appends its WebGL2 canvas without a CSS class. The 2D link and image layers have
+        // their own classes, and a renderer swap can reinsert the image layer after the WebGL canvas.
+        for (const candidate of screen.querySelectorAll<HTMLCanvasElement>(":scope > canvas:not([class])")) {
+          if (previous.has(candidate)) continue;
+          context = candidate.getContext("webgl2");
+          if (!context) continue;
+          canvas = candidate;
+          extension = context.getExtension("WEBGL_lose_context");
+          break;
         }
       }
-      if (!this.surface || context?.isContextLost()) throw new Error("WebGL2 context unavailable");
+      if (!canvas || !context || context.isContextLost()) throw new Error("WebGL2 context unavailable");
+      const loss = addon.onContextLoss(this.contextLost);
+      canvas.addEventListener("webglcontextlost", this.contextLost, true);
+      const size = new MutationObserver(this.checkCanvasSize);
+      size.observe(canvas, { attributes: true, attributeFilter: ["width", "height"] });
+      this.surface = { addon, canvas, context, extension, loss, size };
     } catch (error) {
-      if (this.surface) this.detach();
-      else {
-        addon?.dispose();
+      try {
+        addon.dispose();
+      } finally {
+        // If its constructor failed partway through, the renderer may have appended layers before registering cleanup.
         if (context && !context.isContextLost()) extension?.loseContext();
-      }
-      for (const canvas of screen.querySelectorAll<HTMLCanvasElement>(":scope > canvas")) {
-        if (!canvases.has(canvas)) canvas.remove();
+        canvas?.remove();
+        for (const linkLayer of screen.querySelectorAll<HTMLCanvasElement>(":scope > canvas.xterm-link-layer")) {
+          if (!previous.has(linkLayer)) linkLayer.remove();
+        }
       }
       throw error;
     }

@@ -14,8 +14,15 @@ const gpu = vi.hoisted(() => ({
 vi.mock("@xterm/addon-webgl", () => ({
   WebglAddon: class {
     canvas?: HTMLCanvasElement;
-    dispose = vi.fn(() => this.canvas?.remove());
+    private linkLayer?: HTMLCanvasElement;
+    private initialized = false;
     private loss?: () => void;
+
+    dispose = vi.fn(() => {
+      if (!this.initialized) return;
+      this.canvas?.remove();
+      this.linkLayer?.remove();
+    });
 
     constructor() {
       gpu.addons.push(this);
@@ -29,8 +36,11 @@ vi.mock("@xterm/addon-webgl", () => ({
     activate(term: Terminal) {
       this.canvas = document.createElement("canvas");
       if (!this.canvas.getContext("webgl2")) throw new Error("WebGL unavailable");
-      term.element!.querySelector(".xterm-screen")!.append(this.canvas);
+      this.linkLayer = document.createElement("canvas");
+      this.linkLayer.className = "xterm-link-layer";
+      term.element!.querySelector(".xterm-screen")!.append(this.linkLayer, this.canvas);
       if (gpu.fail === "partial") throw new Error("WebGL initialization failed");
+      this.initialized = true;
     }
 
     reportLoss() {
@@ -62,21 +72,38 @@ function contextFor(canvas: HTMLCanvasElement) {
 const contexts = new Map<HTMLCanvasElement, ReturnType<typeof contextFor>>();
 const managers: TerminalWebgl[] = [];
 
-function open() {
+function open(withImageLayer = false) {
   const host = document.body.appendChild(document.createElement("div"));
   const element = host.appendChild(document.createElement("div"));
-  element.appendChild(document.createElement("div")).className = "xterm-screen";
+  const screen = element.appendChild(document.createElement("div"));
+  screen.className = "xterm-screen";
+  const imageLayer = () => screen.querySelector<HTMLCanvasElement>(".xterm-image-layer");
+  const replaceImageLayer = () => {
+    if (!withImageLayer) return;
+    imageLayer()?.remove();
+    const canvas = document.createElement("canvas");
+    canvas.className = "xterm-image-layer";
+    screen.append(canvas);
+  };
+  replaceImageLayer();
   const repaint = vi.fn();
   const changed = vi.fn<(state: TerminalRendererState) => void>();
   const term = {
     element,
     rows: 24,
     refresh: repaint,
-    loadAddon(addon: { activate: (term: unknown) => void }) { addon.activate(term); },
+    loadAddon(addon: { activate: (term: unknown) => void }) {
+      try {
+        addon.activate(term);
+      } finally {
+        // ImageRenderer owns this 2D layer and can rebuild it during a renderer swap.
+        replaceImageLayer();
+      }
+    },
   } as unknown as Terminal;
   const manager = new TerminalWebgl(term, host, changed);
   managers.push(manager);
-  return { manager, host, element, repaint, changed };
+  return { manager, host, element, screen, imageLayer, repaint, changed };
 }
 
 const currentContext = () => contexts.get(gpu.addons.at(-1)!.canvas!)!;
@@ -86,7 +113,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement, type: string) {
-    if (type !== "webgl2" || gpu.fail === "unavailable") return null;
+    if (type !== "webgl2" || this.className || gpu.fail === "unavailable") return null;
     if (!contexts.has(this)) contexts.set(this, contextFor(this));
     return contexts.get(this) as unknown as WebGLRenderingContext;
   });
@@ -105,7 +132,7 @@ afterEach(() => {
 
 describe("terminal WebGL surfaces", () => {
   it("evicts the least recently used renderer, explicitly releasing its context", async () => {
-    const views = Array.from({ length: WEBGL_BUDGET }, open);
+    const views = Array.from({ length: WEBGL_BUDGET }, () => open());
     await settle();
     expect(gpu.addons).toHaveLength(WEBGL_BUDGET);
     const oldest = contexts.get(gpu.addons[0].canvas!)!;
@@ -136,7 +163,7 @@ describe("terminal WebGL surfaces", () => {
     expect(changed).toHaveBeenLastCalledWith(WEBGL);
     expect(repaint).toHaveBeenLastCalledWith(0, 23);
     expect(gpu.addons).toHaveLength(2);
-    expect(host.querySelectorAll("canvas")).toHaveLength(1);
+    expect(host.querySelectorAll("canvas")).toHaveLength(2);
     const latest = currentContext();
     manager.dispose();
     expect(latest.loseContext).toHaveBeenCalledOnce();
@@ -165,13 +192,17 @@ describe("terminal WebGL surfaces", () => {
     expect(changed).toHaveBeenLastCalledWith(WEBGL);
   });
 
-  it("keeps the buffer's screen connected through a Full View host move", async () => {
-    const { manager, element, changed } = open();
+  it("keeps the buffer's screen and image overlay connected through a Full View host move", async () => {
+    const { manager, element, screen, imageLayer, changed } = open(true);
     await settle();
+    expect(changed).toHaveBeenLastCalledWith(WEBGL);
+    const imageBefore = imageLayer();
+    expect(imageBefore?.isConnected).toBe(true);
+    expect(screen.lastElementChild).toBe(imageBefore);
     const before = currentContext();
     const destination = document.body.appendChild(document.createElement("div"));
     manager.setPresented(false);
-    expect(element.querySelector("canvas")).toBeNull();
+    expect(element.querySelector("canvas")).toBe(imageBefore);
     destination.append(element);
     manager.observeHost(destination);
     manager.setPresented(true);
@@ -179,7 +210,9 @@ describe("terminal WebGL surfaces", () => {
     expect(destination.firstChild).toBe(element);
     expect(before.loseContext).toHaveBeenCalledOnce();
     expect(changed).toHaveBeenLastCalledWith(WEBGL);
-    expect(destination.querySelector("canvas")).toBe(gpu.addons[1].canvas);
+    expect(destination.querySelector("canvas:not([class])")).toBe(gpu.addons[1].canvas);
+    expect(imageLayer()?.isConnected).toBe(true);
+    expect(screen.lastElementChild).toBe(imageLayer());
   });
 
   it("repaints on native context loss before reattaching", async () => {
@@ -251,6 +284,24 @@ describe("terminal WebGL surfaces", () => {
     expect(other.changed).toHaveBeenLastCalledWith(WEBGL);
   });
 
+  it("keeps the image overlay through native context loss and exhausted DOM fallback", async () => {
+    const { changed, screen, imageLayer } = open(true);
+    await settle();
+    expect(changed).toHaveBeenLastCalledWith(WEBGL);
+    expect(screen.lastElementChild).toBe(imageLayer());
+
+    gpu.fail = "unavailable";
+    currentContext().loseContext();
+    expect(changed).toHaveBeenLastCalledWith(DOM);
+    expect(imageLayer()?.isConnected).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(300);
+    expect(changed).toHaveBeenLastCalledWith(FALLBACK);
+    expect(imageLayer()?.isConnected).toBe(true);
+    expect([...screen.querySelectorAll("canvas")]).toEqual([imageLayer()]);
+    expect(contexts.size).toBe(1);
+  });
+
   it("suspends pending recovery while hidden and stops after repeated early losses", async () => {
     const { changed, host } = open();
     await settle();
@@ -270,13 +321,17 @@ describe("terminal WebGL surfaces", () => {
     expect(changed).toHaveBeenLastCalledWith(FALLBACK);
   });
 
-  it("releases the canvas when addon activation fails after context creation", async () => {
+  it("releases only the WebGL canvases when addon activation fails after context creation", async () => {
     gpu.fail = "partial";
-    const { host, changed } = open();
+    const { screen, imageLayer, changed } = open(true);
+    const existingCanvas = document.createElement("canvas");
+    screen.prepend(existingCanvas);
     await settle();
     expect(currentContext().loseContext).toHaveBeenCalledOnce();
     expect(gpu.addons[0].dispose).toHaveBeenCalledOnce();
-    expect(host.querySelector("canvas")).toBeNull();
+    expect(imageLayer()?.isConnected).toBe(true);
+    expect([...screen.querySelectorAll("canvas")]).toEqual([existingCanvas, imageLayer()]);
+    expect(contexts.size).toBe(1);
     expect(changed).toHaveBeenLastCalledWith(FALLBACK);
   });
 

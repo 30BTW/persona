@@ -78,6 +78,8 @@ Pitfalls, odd behavior, and the tradeoffs made at the time (originally in `CLAUD
   for the device-pixel box. Xterm 0.19 can then shrink the canvas while retaining its larger viewport, leaving a
   blank screen even though atlas uploads continue. Compare actual terminal pixels at DPR above one and keep the
   canvas backing size aligned with the viewport when the reported device box is wrong.
+- A renderer change can append a 2D overlay after the GPU canvas. Identify the new WebGL2 canvas before installing
+  context-loss and size handlers. Partial activation must leave other add-ons' overlays available to the DOM renderer.
 - Terminal streams (observe, the phone's control) outlive the `terminal.watch` reply, so they hang off the hub connection's ctx (`rpc.ConnContext`), never `context.Background()` (#5331, fixed in #5351).
   A resident node serves each connection with a new `Node`: on `Background` the old one kept observing forever, and its control kept the attach slot, so the reconnected node got `attach_busy` until the lease ran out.
   To test what one connection leaves behind, serve it under a pprof label and count the goroutines carrying it (`goroutinesOf` in `terminal_conn_test.go`), plus the fake herdr's pids and slot file.
