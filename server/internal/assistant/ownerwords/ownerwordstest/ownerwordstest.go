@@ -7,6 +7,7 @@ package ownerwordstest
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sync"
@@ -66,6 +67,15 @@ func (s *Store) PutOwnerUtterance(_ context.Context, r db.OwnerUtteranceRow) (bo
 			return false, nil
 		}
 	}
+	// A chat search line with a client message id moves the chat search line of its conversation that holds it.
+	if rule, sent := searchSent(r.Evidence); rule == "chat_search_index" && sent != "" {
+		for i, x := range s.rows {
+			if xr, xs := searchSent(x.Evidence); x.MachineID == r.MachineID && x.SessionID == r.SessionID && xr == rule && xs == sent {
+				s.rows[i].ItemID = r.ItemID
+				return false, nil
+			}
+		}
+	}
 	if r.Source != db.UtteranceSourceOwnerApp && r.Source != db.UtteranceSourceOwnerTyped || len(r.Evidence) == 0 || r.Evidence[0] != '{' {
 		return false, fmt.Errorf("a row the table's checks refuse: %+v", r)
 	}
@@ -73,6 +83,16 @@ func (s *Store) PutOwnerUtterance(_ context.Context, r db.OwnerUtteranceRow) (bo
 	r.ID, r.TriageState = s.next, db.UtteranceStatePending
 	s.rows = append(s.rows, r)
 	return true, nil
+}
+
+// searchSent is the rule and client message id of an evidence object.
+func searchSent(evidence []byte) (string, string) {
+	var ev struct {
+		Rule        string `json:"rule"`
+		ClientMsgID string `json:"client_msg_id"`
+	}
+	_ = json.Unmarshal(evidence, &ev)
+	return ev.Rule, ev.ClientMsgID
 }
 
 // OwnerUtterances is the page q asks for, in (at, id) order.

@@ -573,3 +573,27 @@ func TestCacheKeySeparatesCanonicalIdentityAndQueryCase(t *testing.T) {
 		t.Fatalf("expected canonical MachineID to differentiate cache keys")
 	}
 }
+
+// A page whose source reports committed_to_seq indexes only the exported items up to it: the live projection past it is
+// read again once exported (under its new item ids), so it is neither indexed nor kept as the owner's words before then.
+func TestIndexRowsStopsAtTheCommittedWatermark(t *testing.T) {
+	items := []proto.Item{
+		{ID: "4@a#0", Seq: 4, Role: "user", Kind: proto.KindText, Text: "Earlier question"},
+		{ID: "5@b#0", Seq: 5, Role: "assistant", Kind: proto.KindText, Text: "Earlier answer"},
+		{ID: "6@live#0", Seq: 6, Role: "user", Kind: proto.KindText, Text: "Live question", ClientMsgID: "c-6"},
+		{ID: "9@live#0", Seq: 9, Role: "assistant", Kind: proto.KindText, Text: "Live reply"},
+	}
+	rows, last, live := IndexRows(items, nil)
+	if len(rows) != 4 || last != 9 || live {
+		t.Fatalf("without a watermark: %d rows, last %d, live %v", len(rows), last, live)
+	}
+	committed := 5
+	rows, last, live = IndexRows(items, &committed)
+	if len(rows) != 2 || rows[1].ItemID != "5@b#0" || last != 5 || !live {
+		t.Fatalf("with committed_to_seq 5: %+v, last %d, live %v", rows, last, live)
+	}
+	zero := 0
+	if rows, last, live = IndexRows(items, &zero); len(rows) != 0 || last != 0 || !live {
+		t.Fatalf("with committed_to_seq 0: %+v, last %d, live %v", rows, last, live)
+	}
+}

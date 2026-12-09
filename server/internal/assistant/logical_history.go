@@ -407,10 +407,9 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 			if err != nil {
 				return page, err
 			}
-			if !forward && (p.Before == nil || *p.Before <= 0) && index == 0 && inner == 0 && seg.FrozenEnd == nil &&
-				source.CommittedToSeq != nil && *source.CommittedToSeq >= 0 {
-				projectedCommitted := seg.Offset + *source.CommittedToSeq
-				committedToSeq = &projectedCommitted
+			if c := histguard.TailCommitted(forward, p.Through != nil || p.Before != nil && *p.Before > 0, forward && index+1 == len(segs) || !forward && index == 0,
+				seg.FrozenEnd != nil, inner, seg.Offset, source.CommittedToSeq); c != nil {
+				committedToSeq = c
 			}
 			if seg.FrozenEnd != nil {
 				segEnd := seg.Offset + *seg.FrozenEnd

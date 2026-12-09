@@ -29,7 +29,7 @@ func queue(t *testing.T) (ownerwords.Words, *ownerwordstest.Store) {
 	return ownerwords.New(ownerwordstest.Host{Database: st, Log: t.Logf}), st
 }
 
-// indexRows is what the chat search index keeps of a page (its searchRows: chatsearch.IndexText).
+// indexRows is what the chat search index keeps of a page (aisearch.IndexRows: chatsearch.IndexText).
 func indexRows(items []proto.Item) []db.SearchItemRow {
 	var rows []db.SearchItemRow
 	for _, it := range items {
@@ -52,6 +52,23 @@ func evidence(t *testing.T, r db.OwnerUtteranceRow) map[string]any {
 // A page's lines join the queue by the index's own rule and the weekly review's: never a relay, a notice, a message
 // Persona injected, a command, a reply, a line from before the retention or without a time; once each, however often
 // the page is read; the conversation named once, and only when a line is kept.
+// The same message read first as a runtime's live projection and then as its exported line (one client message id,
+// two item ids) stays one line of the owner's, at its exported place.
+func TestConversationLinesKeepOneLinePerClientMessage(t *testing.T) {
+	at := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	read := func(id string) []proto.Item {
+		return []proto.Item{{ID: id, Seq: 9, Role: "user", Kind: proto.KindText, Text: "Plan the trip.", TS: at, ClientMsgID: "c-9"}}
+	}
+	w, st := queue(t)
+	c := proto.Session{MachineID: "server", SessionID: "main"}
+	for _, id := range []string{"9@live#0", "9@exported#0", "9@exported#0"} {
+		w.ConversationLines(context.Background(), c, func() string { return "Main" }, indexRows(read(id)), read(id), at.Add(-time.Hour))
+	}
+	if rows := st.Rows(); len(rows) != 1 || rows[0].ItemID != "9@exported#0" {
+		t.Fatalf("want one line at the exported place, got %+v", rows)
+	}
+}
+
 func TestConversationLinesKeepOnlyTheOwnersWords(t *testing.T) {
 	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
 	line := func(seq int, role, text string, extra ...func(*proto.Item)) proto.Item {

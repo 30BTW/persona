@@ -2000,10 +2000,15 @@ func ResultBefore(aRank int, aUpdated, aNewest time.Time, aID string, bRank int,
 }
 
 // IndexRows extracts searchable assistant transcript rows from a page of items along with its highest sequence number.
-func IndexRows(items []proto.Item) ([]db.SearchItemRow, int) {
-	var rows []db.SearchItemRow
-	last := 0
+// committed is the page's committed_to_seq when it has one: the items past it are a runtime's live projection, which
+// its exported lines replace under other item ids, so they are left out (not indexed, not handed to the owner's
+// words) and the highest sequence stops at the watermark; live says the page had such items.
+func IndexRows(items []proto.Item, committed *int) (rows []db.SearchItemRow, last int, live bool) {
 	for _, it := range items {
+		if committed != nil && it.Seq > *committed {
+			live = true
+			continue
+		}
 		last = max(last, it.Seq)
 		text, ok := chatsearch.IndexText(it)
 		if !ok {
@@ -2011,7 +2016,7 @@ func IndexRows(items []proto.Item) ([]db.SearchItemRow, int) {
 		}
 		rows = append(rows, db.SearchItemRow{Seq: it.Seq, ItemID: it.ID, Role: it.Role, TS: it.TS, Body: text, Folded: chatsearch.Fold(text)})
 	}
-	return rows, last
+	return rows, last, live
 }
 
 // ParseLimit parses a search query limit parameter and clamps it into [1, maxVal], defaulting to defVal.

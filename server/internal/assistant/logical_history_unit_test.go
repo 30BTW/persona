@@ -374,13 +374,16 @@ func TestLogicalHistoryProjectsCommittedToSeqAcrossGraduationAndRewind(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if livePage.CommittedToSeq == nil || *livePage.CommittedToSeq != 11 {
-		t.Fatalf("expected projected committed_to_seq=11, got %v", livePage.CommittedToSeq)
-	}
-	if livePage.ToSeq == nil || *livePage.ToSeq != 16 || *livePage.CommittedToSeq >= *livePage.ToSeq {
-		t.Fatalf("expected committed_to_seq < to_seq=16, got committed=%v to=%v", livePage.CommittedToSeq, livePage.ToSeq)
+	if livePage.CommittedToSeq == nil || *livePage.CommittedToSeq != 11 || livePage.ToSeq == nil || *livePage.ToSeq != 16 {
+		t.Fatalf("expected projected committed_to_seq=11 below to_seq=16, got committed=%v to=%v", livePage.CommittedToSeq, livePage.ToSeq)
 	}
 	prevCommitted := *livePage.CommittedToSeq
+	// A forward catch-up that reaches the active tail carries the same watermark (the frozen segment before it is skipped).
+	after := 10
+	forwardPage, err := s.logicalHistoryPage(t.Context(), st, conv, historyParams{SessionID: "main-chat", After: &after})
+	if err != nil || forwardPage.CommittedToSeq == nil || *forwardPage.CommittedToSeq != 11 || len(forwardPage.Items) != 3 {
+		t.Fatalf("expected forward committed_to_seq=11 with 3 items after seq 10, got %+v (%v)", forwardPage, err)
+	}
 
 	sourcePage = map[string]any{
 		"history":  "agy:h2",
@@ -397,11 +400,8 @@ func TestLogicalHistoryProjectsCommittedToSeqAcrossGraduationAndRewind(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if graduatedPage.CommittedToSeq != nil {
-		t.Fatalf("expected nil committed_to_seq after graduation, got %d", *graduatedPage.CommittedToSeq)
-	}
-	if graduatedPage.ToSeq == nil || *graduatedPage.ToSeq != 14 || *graduatedPage.ToSeq < prevCommitted {
-		t.Fatalf("expected graduated to_seq=14 >= prevCommitted=%d, got %v", prevCommitted, graduatedPage.ToSeq)
+	if graduatedPage.CommittedToSeq != nil || graduatedPage.ToSeq == nil || *graduatedPage.ToSeq != 14 || *graduatedPage.ToSeq < prevCommitted {
+		t.Fatalf("expected no committed_to_seq and to_seq=14 >= %d after graduation, got %v, %v", prevCommitted, graduatedPage.CommittedToSeq, graduatedPage.ToSeq)
 	}
 
 	sourcePage = map[string]any{
@@ -417,10 +417,7 @@ func TestLogicalHistoryProjectsCommittedToSeqAcrossGraduationAndRewind(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rewoundPage.CommittedToSeq != nil {
-		t.Fatalf("expected nil committed_to_seq on rewind, got %v", rewoundPage.CommittedToSeq)
-	}
-	if rewoundPage.ToSeq == nil || *rewoundPage.ToSeq != 9 || *rewoundPage.ToSeq >= prevCommitted {
-		t.Fatalf("expected rewound to_seq=9 < prevCommitted=%d, got %v", prevCommitted, rewoundPage.ToSeq)
+	if rewoundPage.CommittedToSeq != nil || rewoundPage.ToSeq == nil || *rewoundPage.ToSeq != 9 || *rewoundPage.ToSeq >= prevCommitted {
+		t.Fatalf("expected no committed_to_seq and to_seq=9 < %d on rewind, got %v, %v", prevCommitted, rewoundPage.CommittedToSeq, rewoundPage.ToSeq)
 	}
 }

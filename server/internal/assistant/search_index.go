@@ -50,9 +50,10 @@ type searchCursor struct {
 
 // searchPage is a session.items answer read after a seq.
 type searchPage struct {
-	Items     []proto.Item `json:"items"`
-	MoreAfter bool         `json:"more_after"`
-	History   string       `json:"history"`
+	Items          []proto.Item `json:"items"`
+	MoreAfter      bool         `json:"more_after"`
+	History        string       `json:"history"`
+	CommittedToSeq *int         `json:"committed_to_seq"` // live projected items follow it: read them once exported
 }
 
 type searchIndex struct {
@@ -364,7 +365,7 @@ func (s *Service) searchRead(ctx context.Context, st searchStore, c proto.Sessio
 			cur, reset = searchCursor{history: page.History}, true
 			continue
 		}
-		rows, last := searchRows(page.Items)
+		rows, last, live := aisearch.IndexRows(page.Items, page.CommittedToSeq)
 		after := max(cur.afterSeq, last)
 		history := page.History
 		if history == "" {
@@ -384,7 +385,7 @@ func (s *Service) searchRead(ctx context.Context, st searchStore, c proto.Sessio
 			return cur, false, err
 		}
 		cur, reset = searchCursor{history: history, afterSeq: after}, false
-		if !page.MoreAfter || len(page.Items) == 0 {
+		if !page.MoreAfter || len(page.Items) == 0 || live {
 			return cur, true, nil
 		}
 		if backfill {
@@ -411,8 +412,6 @@ func (s *Service) searchFetch(ctx context.Context, machine, session string, afte
 }
 
 func searchVersion(c proto.Session) int64 { return aisearch.SessionVersion(c) }
-
-func searchRows(items []proto.Item) ([]db.SearchItemRow, int) { return aisearch.IndexRows(items) }
 
 // searchConversations: what the index reads and a search looks in, "All chats" and the manager's older ones (#25046).
 func (s *Service) searchConversations(ctx context.Context) ([]proto.Session, string) {

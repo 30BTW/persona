@@ -74,20 +74,43 @@ func scanOwnerUtterance(row pgx.Row) (OwnerUtteranceRow, error) {
 	return r, nil
 }
 
+// utteranceRuleChatSearch is the evidence rule of a line the chat search index keeps (modapi.OwnerUtteranceRuleChatSearch).
+const utteranceRuleChatSearch = "chat_search_index"
+
 // PutOwnerUtterance stores r as a pending line unless a line at its place is stored already, whatever that one holds:
-// true when it stored r. Its ID and triage fields are not read.
+// true when it stored r. Its ID and triage fields are not read. A chat search line whose client message id a chat
+// search line of the same conversation already holds at another place moves that line to r's place instead (false): a
+// runtime can show a message first as a live projection and then as its exported line under a new item id, and the
+// owner wrote it once. The moved line keeps its time, words and sorting.
 func (d *DB) PutOwnerUtterance(ctx context.Context, r OwnerUtteranceRow) (bool, error) {
 	evidence := r.Evidence
 	if len(evidence) == 0 {
 		evidence = json.RawMessage(`{}`)
 	}
+	var ev struct {
+		Rule        string `json:"rule"`
+		ClientMsgID string `json:"client_msg_id"`
+	}
+	_ = json.Unmarshal(evidence, &ev) // the table's check refuses what is not an object
+	sent := ""
+	if ev.Rule == utteranceRuleChatSearch {
+		sent = ev.ClientMsgID
+	}
 	var id int64
-	err := d.pool.QueryRow(ctx, `INSERT INTO owner_utterances (at, channel, machine_id, session_id, item_id, tab_title,
+	err := d.pool.QueryRow(ctx, `WITH moved AS (
+			UPDATE owner_utterances SET item_id = $5
+			WHERE id = (SELECT id FROM owner_utterances
+				WHERE $12 <> '' AND machine_id = $3 AND session_id = $4 AND item_id <> $5
+				  AND evidence->>'rule' = $13 AND evidence->>'client_msg_id' = $12
+				ORDER BY id LIMIT 1)
+			  AND NOT EXISTS (SELECT 1 FROM owner_utterances WHERE machine_id = $3 AND session_id = $4 AND item_id = $5)
+			RETURNING id)
+		INSERT INTO owner_utterances (at, channel, machine_id, session_id, item_id, tab_title,
 			directory, conversation_title, text, source, evidence)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb WHERE NOT EXISTS (SELECT 1 FROM moved)
 		ON CONFLICT (machine_id, session_id, item_id) DO NOTHING RETURNING id`,
 		r.At.UTC(), r.Channel, r.MachineID, r.SessionID, r.ItemID, r.TabTitle, r.Directory, r.ConversationTitle, r.Text,
-		r.Source, string(evidence)).Scan(&id)
+		r.Source, string(evidence), sent, utteranceRuleChatSearch).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
