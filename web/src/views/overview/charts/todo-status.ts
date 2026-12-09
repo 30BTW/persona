@@ -1,5 +1,5 @@
 // The Persona section's Todo status donut (PR-D1): only the server-owned board projection's counts
-// (lib/todo-board-wire TodoBoardCounts, the same projection TodoBoard.tsx consumes from GET /todos). No frontend
+// (lib/todo-board-wire TodoBoardCounts from GET /todos). No frontend
 // grouping or scoring: the seven open status buckets are drawn as slices in the server's own key order, the hole
 // carries open_total, and the closed counts (done / cancelled) go in the detail line so every server count is visible.
 import { t } from "../../../i18n";

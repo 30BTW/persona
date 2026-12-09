@@ -28,7 +28,7 @@ const CORE_PAGES = [
   { name: "overview", path: "/overview", ready: { selector: "main button[aria-label='Arrange Overview']" } },
   { name: "inbox", path: "/inbox", ready: { selector: "main h1:text-is(\"Inbox\")" } },
   { name: "knowledge", path: "/kb", ready: { selector: "main h1:text-is(\"Knowledge\")" } },
-  { name: "to-dos", path: "/todos", ready: { selector: "[data-testid='todos-list-column']" } },
+  { name: "tasks", path: "/tasks", ready: { selector: "main .tasks-core-shell" } },
   { name: "settings-advanced", path: "/settings?tab=advanced", ready: { selector: "[data-settings-group='outward-confirmation']" } },
 ];
 

@@ -3,8 +3,8 @@
 // done, or open again, with Undo), red once overdue, faded once done. On the day and the week every to-do is in sight
 // (#27121): each its own line in its hour, an hour as tall as its lines, a run of empty hours one thin band that opens.
 // Clicking one opens it, clicking the empty axis makes a new one due there; those without a due date are counted under
-// it, a click from the list. The page (Todos.tsx)
-// keeps the mode and the day in the address. A to-do can be dragged to another time or day (#2045, useDrag below),
+// it, a click from the list. PersonalCalendarView keeps the mode and the day in the address.
+// A to-do can be dragged to another time or day (#2045, useDrag below),
 // saved at once. What goes where: lib/todo-calendar.ts; the lines and the popover: TodoCalendarParts.tsx; the month and
 // the year: TodoCalendarMonth.tsx.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";

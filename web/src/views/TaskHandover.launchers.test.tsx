@@ -41,7 +41,7 @@ const navigate = vi.hoisted(() => vi.fn());
 vi.mock("../lib/router", async (orig) => ({ ...(await orig<typeof import("../lib/router")>()), navigate }));
 vi.mock("react-dom", async (original) => ({ ...(await original<typeof import("react-dom")>()), createPortal: (children: React.ReactNode) => children }));
 
-const { HandoverDialog } = await import("./Todos");
+const { HandoverDialog } = await import("../features/tasks/lazy-task-dialog");
 await HandoverDialog.preload();
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

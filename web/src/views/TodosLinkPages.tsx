@@ -1,7 +1,7 @@
 import { useCallback, useMemo, type ReactNode } from "react";
 import { useExternalRead } from "../features/external-sources/useExternalRead";
 import { resolveTargetTasksCapability, type TargetTasksCapability } from "../features/tasks/target-capability";
-import { readLegacyTaskDetail } from "../features/todos/todo-reads";
+import { readLegacyTaskDetail } from "../features/tasks/todo-reads";
 import { t } from "../i18n";
 import { api } from "../lib/api";
 import { lazyPage } from "../lib/lazy-page";

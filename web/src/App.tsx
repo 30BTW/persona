@@ -215,10 +215,8 @@ function openWorkspaceInTree(target: WorkspaceTarget) {
   navigate({ name: "agent-list" });
 }
 
-// Developing Persona's To-dos view shadow (features/todos/model/view-shadow.ts) reads today's triage through this
-// module: its recorder can load before App, so importing lib/todo-triage.ts there would split it out of the first
-// screen's chunk (docs/lessons/web.md #10226). The cost is development only: under `npm run dev` an edit to
-// lib/todo-triage.ts changes App's exports, so the page reloads where it used to refresh in place.
+// The recorder in features/tasks/todo-view-shadow.ts can load before App. It reads triage here to keep
+// lib/todo-triage.ts in the first screen's chunk (docs/lessons/web.md #10226).
 export { openMergePRs, supersededFailedStarts, triage } from "./lib/todo-triage";
 
 // What the desktop app's tray can start (#21379): its own chunk, loaded only in an app that has the bridge's setLive.

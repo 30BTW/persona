@@ -6,7 +6,7 @@ import { GoalReturn } from "./assistant/TaskGoal";
 import { VerificationFollowUp } from "./assistant/VerificationFollowUp";
 import { EvidenceLinks } from "./assistant/EvidenceLink";
 import { DecisionReply, decisionReplyTarget } from "./assistant/DecisionReply";
-import { lazy, Suspense, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { t } from "../i18n";
 import { errorText } from "../lib/api";
 import { acceptBrief } from "../lib/feed";
@@ -14,13 +14,9 @@ import { blockedChoice, recordedRefusal } from "../lib/answer-taken";
 import type { AskAnswer } from "../lib/accept-brief";
 import { stateName } from "../lib/state-labels";
 import { hubHas, refreshTodos, useStore } from "../lib/store";
-import { askOptions, askTake, askTone, openAsk, type AskTake, type Todo, type TodoAsk } from "../lib/todos";
+import { askTake, askTone, openAsk, type AskTake, type Todo, type TodoAsk } from "../lib/todos";
 import { Button, cx, toast, type ToastAction } from "../ui/atoms";
 import { Icon, type IconName } from "../ui/icons";
-
-const LazyDecisionRow = lazy(() =>
-  import("./assistant/DecisionRow").then((m) => ({ default: m.DecisionRow })),
-);
 
 /** Where answering one round stands: not yet, sent, the hub took it, or that round was already answered (409). */
 export type AskTaking = "idle" | "busy" | "taken" | "recorded" | "pending" | "handled";
@@ -33,7 +29,7 @@ export interface TodoAskControls {
   onRefresh?: () => void | Promise<void>;
   /** `resend`: on a failure, the action that answers the same round again (#17431). */
   onNotice?: (message: string, tone: "ok" | "error" | "info", resend?: ToastAction) => void;
-  /** Called once this round is answered or already handled so surrounding banners (e.g. HeldForBriefing) collapse immediately. */
+  /** Called once the hub has an answer for this round. */
   onAnswered?: (askedAt: string) => void;
 }
 
@@ -44,8 +40,6 @@ export interface TodoAskLineProps extends TodoAskControls {
 
 export interface TodoAskPanelProps extends TodoAskControls {
   todo: Todo;
-  todosV2?: boolean;
-  hideBriefingMark?: boolean;
 }
 
 const TONE: Record<ReturnType<typeof askTone>, string> = { attention: "text-status-needs-ink", red: "text-red", green: "text-green" };
@@ -198,40 +192,10 @@ function AskLine({ todo, ask, className, ...controls }: TodoAskLineProps & { ask
   );
 }
 
-/** The ask on a to-do's page: what it waits on and how to answer it in place. */
-export function TodoAskPanel({ todo, todosV2, hideBriefingMark, ...controls }: TodoAskPanelProps) {
+/** The ask shown with a task's verification report. */
+export function TodoAskPanel({ todo, ...controls }: TodoAskPanelProps) {
   const ask = openAsk(todo);
   if (!ask) return null;
-  const useDecisionRow = Boolean(
-    todosV2 && ask.outcome === "decide" && !controls.onAccept && !controls.onOpenConversation && (askOptions(ask).length > 0 || !askTake(ask)),
-  );
-  if (useDecisionRow) {
-    return (
-      <section
-        key={`${todo.id}/${ask.asked_at}`}
-        aria-label={stateName("needs_you")}
-        data-testid="todo-ask-panel"
-        data-ask="decide"
-        className="mt-4 min-w-0 rounded-control bg-inset p-3.5 shadow-hairline ring-1 ring-status-needs/40"
-      >
-        <div className="flex items-center gap-2">
-          <Icon name={ICON.attention} size={13} stroke={2.2} className={TONE.attention} />
-          <span className="text-submeta font-semibold text-ink-2">{stateName("needs_you")}</span>
-        </div>
-        <div className="mt-2">
-          <Suspense fallback={null}>
-            <LazyDecisionRow
-              todo={todo}
-              ask={ask}
-              hideTitle
-              hideBriefingMark={hideBriefingMark}
-              onAnswered={() => controls.onAnswered?.(ask.asked_at)}
-            />
-          </Suspense>
-        </div>
-      </section>
-    );
-  }
   return <AskPanel key={`${todo.id}/${ask.asked_at}`} todo={todo} ask={ask} {...controls} />;
 }
 

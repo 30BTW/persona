@@ -656,7 +656,7 @@ describe("idle tier", () => {
       'const idle = { idle: true };',
       'const Inbox = lazyPage(() => import("./views/Inbox").then((m) => m.Inbox), { idle: true, routes: ["inbox"] });',
       'const Kb = lazyPage(() => import("./views/Kb").then((m) => m.Kb), { routes: ["kb"], idle: true });',
-      'const Todos = lazyPage(() => import("./views/Todos").then((m) => m.Todos), { idle: false, routes: ["todos"] });',
+      'const Tasks = lazyPage(() => import("./views/tasks/TasksBasicPage").then((m) => m.TasksBasicPage), { idle: false, routes: ["tasks"] });',
       "export function lazyPage(load, opts = {}) {}",
     ].join("\n");
     expect(idleImports(code)).toEqual(["./views/Palette", "./Chart", "./views/Inbox", "./views/Kb"]);

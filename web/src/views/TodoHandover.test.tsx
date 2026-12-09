@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // #4678: the "Hand to agent" dialog keeps what is typed and the agent picked while sessions are pushed; it starts over only
 // when it opens again, and moves the pick only once the picked agent is gone. The hub is faked; the data made up.
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../i18n";
@@ -53,9 +53,8 @@ vi.mock("../lib/outbox", async (orig) => ({
   askPersonaOf: (...a: unknown[]) => askPersonaOfMock(...a),
 }));
 
-const { getState, upsertSession, dropSession } = await import("../lib/store");
+const { getState, useStore, upsertSession, dropSession } = await import("../lib/store");
 const { applyLeadersEvent, resetDirectionNames } = await import("../lib/direction-names");
-const { TodosView } = await import("./Todos");
 const { HandoverDialog } = await import("../features/tasks/lazy-task-dialog");
 await HandoverDialog.preload();
 
@@ -125,10 +124,26 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const openHandover = async () => {
-  await act(async () => root.render(<TodosView selectedId="t1" />));
-  await flush();
+function HandoverHarness({ id }: { id: string }) {
+  const [open, setOpen] = useState(false);
+  const item = useStore((s) => s.todos.find((todo) => todo.id === id));
+  const machines = useStore((s) => s.machines);
+  if (!item) return null;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>{t("todos.hand_over")}</button>
+      <HandoverDialog key={id} open={open} todo={item} machines={machines} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+const openDialog = async () => {
+  await act(async () => root.render(<HandoverHarness id="t1" />));
   await click(button(t("todos.hand_over")));
+};
+
+const openHandover = async () => {
+  await openDialog();
   await click(button(t("todos.tab_existing")));
 };
 
@@ -359,7 +374,7 @@ describe("交给 Agent 对话框开着时", () => {
     seed({ todos: [todo, { ...todo, id: "t2", title: "补齐测试" }] });
     await openHandover();
     await typeInto(box(), "写给整理发布清单的");
-    await act(async () => root.render(<TodosView selectedId="t2" />));
+    await act(async () => root.render(<HandoverHarness id="t2" />));
     await flush();
     expect(box()?.value ?? "").toBe("");
   });
@@ -442,9 +457,7 @@ describe("交给 Agent 对话框开着时", () => {
   });
 
   it("guards rapid double-click and Cmd+Enter+click on New agent so New Agent opens only once", async () => {
-    await act(async () => root.render(<TodosView selectedId="t1" />));
-    await flush();
-    await click(button("交给 Agent"));
+    await openDialog();
     const launchBtn = [...dialog().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("选择电脑和启动器"))!;
     await act(async () => {
       box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
@@ -488,9 +501,7 @@ describe("交给 Agent 对话框开着时", () => {
     });
     applyLeadersEvent([{ id: "dir-release", name: "Release Train" }]);
 
-    await act(async () => root.render(<TodosView selectedId="t1" />));
-    await flush();
-    await click(button("交给 Agent"));
+    await openDialog();
 
     expect(picked()).toContain("主对话");
     expect(agentRow("Release Train")).toBeTruthy();
@@ -528,9 +539,7 @@ describe("交给 Agent 对话框开着时", () => {
     });
     applyLeadersEvent([{ id: "dir-release", name: "Release Train" }]);
 
-    await act(async () => root.render(<TodosView selectedId="t1" />));
-    await flush();
-    await click(button("交给 Agent"));
+    await openDialog();
 
     expect(agentRow("Archived Leader")).toBeUndefined();
     await click(agentRow("Release Train"));
@@ -553,9 +562,7 @@ describe("交给 Agent 对话框开着时", () => {
       },
     });
 
-    await act(async () => root.render(<TodosView selectedId="t1" />));
-    await flush();
-    await click(button("交给 Agent"));
+    await openDialog();
     await click(button("交给 Persona"));
 
     expect(askPersonaOfMock).toHaveBeenCalledWith(undefined, expect.stringContaining("todo_id: t1"));

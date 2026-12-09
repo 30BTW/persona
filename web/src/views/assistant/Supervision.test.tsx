@@ -6,7 +6,7 @@ import type { Session } from "../../lib/types";
 import { Icon } from "../../ui/icons";
 import { FeedLineView } from "./Tasks";
 import { LatestReport, ReviewBadge } from "./Supervision";
-import { ReviewChecklist } from "../Todos";
+import { ReviewChecklist } from "./ReviewChecklist";
 
 const todo: Todo = {
   id: "todo_1",

@@ -44,25 +44,13 @@ describe("Settings › Labs copy", () => {
     expect(Object.keys(copy).some(key => key.startsWith("settings_v2_"))).toBe(false);
   });
 
-  it("unifies Todos v2 glossary across en, zh-Hans, and ja (#18345)", () => {
-    // Needs you: Japanese unifies to 要対応 across todos + labs
-    expect(jaTodos.section_waiting).toBe("要対応");
-    expect(jaTodos.goal_blocked).toContain("要対応");
+  it("uses consistent terms in task views and attention settings (#18345)", () => {
     expect(jaTodos.v2_header_needs_you).toContain("要対応");
-    expect(jaTodos.filter_hidden_waiting).toContain("要対応");
     expect(ja.todos_v2_pending_review_sla_hint).toContain("要対応");
     expect(ja.todos_v2_pending_review_sla_off).toContain("要対応");
     expect(ja.todos_v2_can_wait_sla_hint).toContain("要対応");
     expect(ja.todos_v2_fold_children_hint).toContain("要対応");
 
-    // Delivered awaiting review avoids Chinese calque in Japanese
-    expect(jaTodos.section_awaiting_review).not.toContain("交付済み");
-
-    // Shared blocker unified in zh-Hans
-    expect(zhTodos.shared_blockers_region).toBe("公共卡点");
-    expect(zhTodos.decision_queue_cause_shared_blocker).toBe("公共卡点");
-
-    // Parent goal unified across zh-Hans, ja, en
     expect(zhTodos.reorganize_part_of_label).toBe("父目标");
     expect(zhTodos.reorganize_part_of_keep).toContain("父目标");
     expect(zhHans.todos_v2_fold_children_label).toContain("父目标");
@@ -73,20 +61,18 @@ describe("Settings › Labs copy", () => {
   });
 
   it.each([
-    [enTodos, enLater, "Waiting", "Inactive", "Someday", "Later"],
-    [zhTodos, zhLater, "等待中", "暂无进展", "以后再做", "稍后处理"],
-    [jaTodos, jaLater, "待機中", "動きなし", "いつかやる", "あとで対応"],
-  ] as const)("keeps external waits, quiet work and the two owner actions distinct", (todos, later, waiting, stale, someday, action) => {
+    [enTodos, enLater, "Waiting", "Inactive", "Later"],
+    [zhTodos, zhLater, "等待中", "暂无进展", "稍后处理"],
+    [jaTodos, jaLater, "待機中", "動きなし", "あとで対応"],
+  ] as const)("keeps external waits, quiet work and the Later action distinct", (todos, later, waiting, stale, action) => {
     expect(todos.section_parked).toBe(waiting);
     expect(todos.section_shelved).toBe(stale);
-    expect(todos.section_someday).toBe(someday);
-    expect(todos.detail_set_someday).toContain(someday);
     expect(later.later).toBe(action);
     expect(later.later_until).toContain("{time}");
   });
 
   it("uses the same external-wait term in Simplified Chinese in the Inbox and To-dos", () => {
     expect(zhInbox.forward_reason_parked).toBe("任务等待中");
-    expect([zhTodos.section_parked, zhTodos.section_shelved, zhTodos.detail_set_someday, zhInbox.forward_reason_parked].join(" ")).not.toContain("搁置");
+    expect([zhTodos.section_parked, zhTodos.section_shelved, zhInbox.forward_reason_parked].join(" ")).not.toContain("搁置");
   });
 });
