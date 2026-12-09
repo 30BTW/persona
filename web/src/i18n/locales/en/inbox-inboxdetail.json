@@ -3,6 +3,8 @@
   "pin_messages": "Pinned messages",
   "move_back": "Move back",
   "done": "Done",
+  "chat_items": "Open items in this conversation",
+  "chat_mark_all_done": "Mark all done",
   "view_draft": "View draft",
   "open_in_feishu": "Open in Feishu",
   "open_in_lark": "Open in Lark",

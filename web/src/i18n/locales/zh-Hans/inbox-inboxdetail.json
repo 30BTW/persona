@@ -3,6 +3,8 @@
   "pin_messages": "Pin 消息",
   "move_back": "移回",
   "done": "已处理",
+  "chat_items": "此会话的未处理事项",
+  "chat_mark_all_done": "全部标为已处理",
   "view_draft": "查看草稿",
   "open_in_feishu": "在飞书中打开",
   "open_in_lark": "在 Lark 中打开",

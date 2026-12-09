@@ -13,7 +13,8 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ItemManager, useKnownDefault } from "../../lib/manager-choice";
 import { hasEvent, itemAtUid } from "../../lib/inbox-events";
-import { agentDraft, isDone, itemKey, kindLabel, muteItem, setDone, useInbox, useUnsentReply, type InboxItem } from "../../lib/inbox";
+import { agentDraft, isDone, itemKey, itemRoute, kindLabel, muteItem, sameItem, setAllDone, setDone, useInbox, useUnsentReply, type InboxItem } from "../../lib/inbox";
+import type { InboxChatStack } from "../../lib/inbox-groups";
 import { lineSummary } from "../../lib/inbox-markdown";
 import { agentWorking, canDraft, labelIsUrgent, muteShortName, muteTitle, openTitle, openURL, policyMenuTitle, sourceLine } from "../../lib/inbox-page";
 import { rowMeta } from "../../lib/inbox-now";
@@ -23,7 +24,7 @@ import { openFolderDialog, useFoldersShown } from "./InboxFolders";
 import { openPolicyDialog } from "./PolicyDialog";
 import { useInboxItemPlace } from "../../lib/extension-slots";
 import { PHONE, useMedia } from "../../lib/viewport";
-import { backToInboxList, openFromInbox } from "../../lib/inbox-nav";
+import { backToInboxList, openedItemState, openFromInbox } from "../../lib/inbox-nav";
 import { canAddInboxTodo, canLinkInboxTask, readPersonalTodoSections, useInboxWorkScope } from "../../lib/inbox-work";
 import { useCloseOnBack } from "../../lib/back-close";
 import { useInboxView } from "../../lib/inbox-view-memory";
@@ -32,6 +33,7 @@ import { t } from "../../i18n";
 import { when } from "../../lib/format";
 import { When } from "../../ui/When";
 import { Button, cx, IconButton, Loading, Menu, useMenu, type MenuItem } from "../../ui/atoms";
+import { useSidewaysRow } from "../../ui/use-sideways-row";
 import { Icon } from "../../ui/icons";
 import { ConnectorBody, openSystem, safeSystemURL } from "./ConnectorThread";
 import { DocBody, MailBody, MomentBody } from "./InboxBodies";
@@ -47,7 +49,7 @@ import { useItemPage } from "./item-page";
 import { openInboxShortcuts } from "./InboxShortcuts";
 import { inboxKey } from "../../lib/inbox-keys";
 import { handOffPresets } from "../../lib/inbox-handoff";
-import { navigate, type Route } from "../../lib/router";
+import { href, navigate, onLinkClick, type Route } from "../../lib/router";
 import { EventBody, type SourceAt } from "./InboxEvent";
 import { hideInboxChat, showInboxChat } from "./chat-panel";
 import { chatOfItem, LarkThread } from "./LarkThread";
@@ -64,7 +66,7 @@ function openTaskLinkFromInbox(event: ReactMouseEvent, route: Route) {
   openFromInbox(route);
 }
 
-export function InboxDetail({ item, loaded, keys = true }: { item?: InboxItem; loaded: boolean; /** its single keys listen (not while selecting) */ keys?: boolean }) {
+export function InboxDetail({ item, loaded, keys = true, chatStack }: { item?: InboxItem; loaded: boolean; /** its single keys listen (not while selecting) */ keys?: boolean; chatStack?: InboxChatStack }) {
   // Whether an item's requests name its manager goes by the roster's default (docs/assistant/managers.md "Clients"): the page
   // waits for it, and is drawn anew when it moves, so nothing it asks goes by a default it was not.
   const known = useKnownDefault();
@@ -75,7 +77,52 @@ export function InboxDetail({ item, loaded, keys = true }: { item?: InboxItem; l
       </div>
     );
   }
-  return <ItemDetail key={`${known}\u0000${item ? itemKey(item) : ""}`} item={item} loaded={loaded} keys={keys} />;
+  const stack = item && !isDone(item) && chatStack && chatStack.items.length > 1 && chatStack.items.some((member) => sameItem(member, item)) ? chatStack : undefined;
+  return (
+    <>
+      {item && stack && <ChatItemSwitcher key={stack.key} items={stack.items} current={item} />}
+      <ItemDetail key={`${known}\u0000${item ? itemKey(item) : ""}`} item={item} loaded={loaded} keys={keys} />
+    </>
+  );
+}
+
+/** Kept outside the keyed item body so choosing an item keeps the switcher's focus and scroll position. */
+function ChatItemSwitcher({ items, current }: { items: InboxItem[]; current: InboxItem }) {
+  const strip = useSidewaysRow<HTMLElement>({ chosen: itemKey(current) });
+  return (
+    <div className="shrink-0 border-b border-line px-4 sm:px-6" data-inbox-chat-switcher>
+      <div className="mx-auto flex max-w-[760px] items-center gap-2">
+        <nav ref={strip} aria-label={t("inbox-inboxdetail.chat_items")} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none">
+          {items.map((item) => {
+            const active = sameItem(item, current);
+            const to = itemRoute(item);
+            const sender = item.sender?.trim();
+            const chatNames = [item.where, item.connector?.channel?.name];
+            const subject = [item.title, lineSummary(item)].map((text) => text?.trim()).find((text) =>
+              text && text !== sender && !chatNames.some((name) => name &&
+                (text === name || text.startsWith(`${name}：`) || text.startsWith(`${name}:`)))); // i18n-ignore: matches the connector's legacy title separator
+            return (
+              <a key={itemKey(item)} href={href(to)} onClick={(event) => onLinkClick(event, to, openedItemState())} aria-current={active ? "page" : undefined}
+                className="group flex min-h-11 max-w-full shrink-0 items-center rounded-control focus-visible:-outline-offset-2">
+                <span className={cx("flex min-w-0 max-w-48 items-center gap-1 rounded-control px-2 py-1 text-tree-row whitespace-nowrap",
+                  active ? "bg-accent/10 font-semibold text-ink" : "text-ink-2 group-hover:bg-hover group-hover:text-ink")}>
+                  {sender && <span className="max-w-24 shrink-0 truncate" title={sender}>{sender}</span>}
+                  {sender && <span aria-hidden>·</span>}
+                  {subject ? <span className="min-w-0 truncate" title={subject}>{subject}</span> : <When at={item.updated_at} className="min-w-0 truncate" />}
+                </span>
+              </a>
+            );
+          })}
+        </nav>
+        <Button tone="quiet" size="sm" className="min-h-11" onClick={() => {
+          void setAllDone(items, "done");
+          backToInboxList();
+        }}>
+          {t("inbox-inboxdetail.chat_mark_all_done")}
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean; keys: boolean }) {

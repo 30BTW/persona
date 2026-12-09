@@ -42,7 +42,7 @@ vi.mock("../../lib/store", async (orig) => {
 });
 
 import { t } from "../../i18n";
-import { resetInboxForTests, type InboxItem } from "../../lib/inbox";
+import { reloadInbox, resetInboxForTests, type InboxItem } from "../../lib/inbox";
 import { Inbox } from "./Inbox";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -181,6 +181,43 @@ describe("inbox selection (#2059)", () => {
     expect(bar()?.textContent).toContain("已选 3 项");
     await click(button("取消全选"));
     expect(boxes().some((b) => b.getAttribute("aria-checked") === "true")).toBe(false);
+  });
+
+  it("picks and unpicks every matching item from one conversation checkbox", async () => {
+    const chat = { feed_id: "demo-chat", is_group: true };
+    calls.items = [
+      item("a1", { lark: chat, title: "Choose a kite color" }),
+      item("a2", { lark: chat, title: "Check the string length" }),
+      item("f1", { lark: chat, tier: "fyi" }),
+    ];
+    await act(() => reloadInbox());
+    await click(button("选择"));
+    const search = host.querySelector<HTMLInputElement>(`input[aria-label="${t("inbox-inboxlist.search_label")}"]`)!;
+    const query = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, value);
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await flush();
+    };
+    await query("string length");
+    await click(boxes()[0]);
+    await query("");
+    const box = boxes()[0];
+    expect(box.closest("[data-item]")?.getAttribute("data-item")).toBe("a1");
+    expect(box.getAttribute("aria-checked")).toBe("mixed");
+    await click(box);
+    expect(box.getAttribute("aria-checked")).toBe("true");
+    expect(bar()?.textContent).toContain("已选 2 项");
+    expect(boxes()[1].getAttribute("aria-checked")).toBe("false");
+    await click(box);
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    expect(bar()?.textContent).toContain("已选 0 项");
+    await click(box);
+    await click(button("标为已处理"));
+    expect(calls.list.find((c) => c.path === "/inbox/bulk")?.json).toEqual({
+      action: "done", items: [{ id: "a1", version: "v-a1" }, { id: "a2", version: "v-a2" }],
+    });
   });
 
   it("done items can't be picked and are dimmed", async () => {

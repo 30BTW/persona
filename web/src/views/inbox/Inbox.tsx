@@ -9,6 +9,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { TodoDialogHost } from "./InboxTodoDialog";
 import { InboxTaskDialogsHost } from "./InboxTaskDialogsHost";
 import { useInbox, refreshInbox, loadRoutedItem, needFullInbox, type InboxItem } from "../../lib/inbox";
+import type { InboxChatStack } from "../../lib/inbox-groups";
 import { useScope } from "../../lib/current-assistant";
 import { ItemManager, otherManager, sameManager } from "../../lib/manager-choice";
 import { useMailbox, useMailAccounts } from "../../lib/mail";
@@ -97,6 +98,7 @@ export function Inbox({ id, manager, view: tab, focus, onToggleSidebar }: { id?:
   const main = assistant?.main ? { mid: assistant.machine_id, sid: assistant.main, updatedAt: mainSession?.updated_at, rev: mainSession?.rev, live: mainSession?.state === "working" || mainSession?.status === "working" } : undefined;
   // Selecting (#2059): the picked items' keys (itemKey); null: not selecting. Esc leaves it.
   const [picked, setPicked] = useState<Set<string> | null>(null);
+  const [chatStack, setChatStack] = useState<InboxChatStack>();
   const picking = picked !== null;
   useEffect(() => {
     if (!picking) return;
@@ -140,8 +142,8 @@ export function Inbox({ id, manager, view: tab, focus, onToggleSidebar }: { id?:
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [id]);
-  // J / K: the next and previous row of the list as drawn. A folded chat stack is a stop for its disclosure button.
-  // With nothing open, start at the first row. ?: the keys. Not while selecting.
+  // J / K: the next and previous row of the list as drawn, one step per conversation. With nothing open, start at
+  // the first row. ?: the keys. Not while selecting.
   useEffect(() => {
     if (picking || history) return;
     const onKey = (e: KeyboardEvent) => {
@@ -152,28 +154,19 @@ export function Inbox({ id, manager, view: tab, focus, onToggleSidebar }: { id?:
         return;
       }
       if (does !== "next" && does !== "previous") return;
-      const disclosure = "[data-inbox-chat-toggle]";
-      const rows = [...(listBox.current?.querySelectorAll<HTMLElement>(`[data-item], ${disclosure}`) ?? [])].filter((r) =>
-        !r.closest("[inert]") && (r.matches(disclosure) ? r === document.activeElement || r.getAttribute("aria-expanded") === "false" : r.querySelector(":scope > a")));
+      const rows = [...(listBox.current?.querySelectorAll<HTMLElement>("[data-item]") ?? [])].filter((r) =>
+        !r.closest("[inert]") && r.querySelector(":scope > a"));
       if (!rows.length) return;
       e.preventDefault();
-      const focused = rows.findIndex((r) => r === document.activeElement && r.matches(disclosure));
-      const at = focused >= 0 ? focused : id ? rows.findIndex((r) =>
-        (r.dataset.item === id && sameManager(r.dataset.manager, manager)) || r.hasAttribute("data-contains-selection")) : -1;
+      const at = rows.findIndex((r) => r.hasAttribute("data-item-current"));
       const row = at < 0 ? rows[0] : rows[does === "next" ? Math.min(at + 1, rows.length - 1) : Math.max(at - 1, 0)];
       if (row === rows[at]) return;
-      if (row.matches(disclosure)) row.focus({ preventScroll: true });
-      else {
-        const link = row.querySelector<HTMLAnchorElement>(":scope > a");
-        // A disclosure can have held the focus even when the detail pane didn't move with it.
-        if (focused >= 0) link?.focus({ preventScroll: true });
-        link?.click();
-      }
+      row.querySelector<HTMLAnchorElement>(":scope > a")?.click();
       row.scrollIntoView?.({ block: "nearest" });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [picking, history, id, manager]);
+  }, [picking, history]);
   return (
     <LarkWriteGate>
     <InboxViewMemoryContext.Provider value={view}>
@@ -221,12 +214,12 @@ export function Inbox({ id, manager, view: tab, focus, onToggleSidebar }: { id?:
       <div className="flex min-h-0 flex-1">
         <section ref={listBox} aria-label={t("inbox-inbox.list")} className={cx("relative min-h-0 w-full flex-col @3xl:flex @3xl:w-[380px] @3xl:shrink-0 @3xl:border-r @3xl:border-line", id ? "hidden" : "flex")}>
           <InboxSourceBanner />
-          <InboxList key={view.revision} selected={item ?? (id ? { id, manager } : undefined)} routed={item} picked={picked} onPicked={setPicked} listBeside={listBeside} />
+          <InboxList key={view.revision} selected={item ?? (id ? { id, manager } : undefined)} routed={item} picked={picked} onPicked={setPicked} listBeside={listBeside} onChatStack={setChatStack} />
           {/* a row's Look into it on a narrow page, where the list is all there is; a wide page shows them over the item's pane */}
           {!id && <HandOffToasts className="@3xl:hidden" />}
         </section>
         <section ref={detailBox} tabIndex={-1} aria-label={t("inbox-inbox.detail")} className={cx("relative min-h-0 min-w-0 flex-1 flex-col outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent @3xl:flex", id ? "flex" : "hidden")}>
-          {id ? <InboxDetail item={item} loaded={loaded && !routing} keys={!picking} /> : <DetailPlaceholder />}
+          {id ? <InboxDetail item={item} loaded={loaded && !routing} keys={!picking} chatStack={chatStack} /> : <DetailPlaceholder />}
           <HandOffToasts />
         </section>
       </div>
@@ -322,7 +315,7 @@ function itemRow(list: HTMLElement | null, it: Opened): HTMLElement | null {
 
 /** Where the item `it` is opened from: its row, and the three rows after and before it in the list. */
 function noteRow(list: HTMLElement | null, it: Opened): From {
-  const row = itemRow(list, it);
+  const row = list?.querySelector<HTMLElement>("[data-item-current]") ?? itemRow(list, it);
   const rows = [...(list?.querySelectorAll<HTMLElement>("[data-item]") ?? [])];
   const at = row ? rows.indexOf(row) : -1;
   return { it, row, after: at < 0 ? [] : rows.slice(at + 1, at + 4), before: at < 0 ? [] : rows.slice(Math.max(0, at - 3), at).reverse() };

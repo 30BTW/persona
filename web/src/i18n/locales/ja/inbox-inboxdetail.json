@@ -3,6 +3,8 @@
   "pin_messages": "ピン留めメッセージ",
   "move_back": "戻す",
   "done": "対応済み",
+  "chat_items": "この会話の未処理項目",
+  "chat_mark_all_done": "すべて対応済みにする",
   "view_draft": "下書きを表示",
   "open_in_feishu": "Feishu で開く",
   "open_in_lark": "Lark で開く",

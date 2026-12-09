@@ -6,6 +6,7 @@ Recognizing the same matter:
 - Replies/quotes of the same message and messages in the same topic belong together.
 - A continuation, addition to the same problem or answer to an earlier question is the same matter.
 - Reuse the matching open event for repeated notifications of the same alert in a monitoring chat or consecutive questions and updates on one issue in a dedicated on-call or incident-triage chat. Keep these updates on one row.
+- In a regular group chat, when different members ask, follow up, or separately mention the user about the same issue, data anomaly, or request, treat it as one matter. Prefer the group's matching open event. Do not split it by sender.
 - Consecutive messages from one person usually belong together unless the topic clearly changes.
 - A gap of hours plus a topic change means a new matter. If a message has two unrelated matters, choose its main one.
 - When unsure, merge into an existing event rather than over-splitting. Open at most 3 new events per batch.

@@ -6,6 +6,7 @@
 - 同じメッセージへの返信・引用、同じトピックは同じ件。
 - 続き、同じ問題の補足、前の質問への回答は同じ件。
 - 同じ監視グループで同じアラートが続く場合や、単一の障害を扱うオンコール・調査グループで追加の質問や情報が続く場合は、そのグループの該当する未処理案件に優先してまとめ、一行に保つ。
+- 通常のグループチャットで、複数のメンバーが同じ問題、データの異常、または依頼について順に質問や補足をしたり、別々にユーザーをメンションしたりしても、同じ案件とする。そのグループの該当する未処理案件に優先してまとめ、送信者ごとに分けない。
 - 同じ人の連続投稿は、明らかな話題変更がなければ通常は同じ件。
 - 数時間以上空き、話題も変わったら新しい件。一つのメッセージに無関係な二件があれば主な方に分類。
 - 迷ったら既存にまとめ、細分化しすぎない。一バッチで新規案件は最大 {{.NewMax}} 件。
@@ -47,6 +48,7 @@ Recognizing the same matter:
 - Replies/quotes of the same message and messages in the same topic belong together.
 - A continuation, addition to the same problem or answer to an earlier question is the same matter.
 - Reuse the matching open event for repeated notifications of the same alert in a monitoring chat or consecutive questions and updates on one issue in a dedicated on-call or incident-triage chat. Keep these updates on one row.
+- In a regular group chat, when different members ask, follow up, or separately mention the user about the same issue, data anomaly, or request, treat it as one matter. Prefer the group's matching open event. Do not split it by sender.
 - Consecutive messages from one person usually belong together unless the topic clearly changes.
 - A gap of hours plus a topic change means a new matter. If a message has two unrelated matters, choose its main one.
 - When unsure, merge into an existing event rather than over-splitting. Open at most {{.NewMax}} new events per batch.
@@ -88,6 +90,7 @@ Only use existing events actually found through the input/lookups.{{template "sh
 - 回复、引用同一条消息的，同一个话题里的，是同一件事；
 - 接着上一条说、补充同一个问题、回答前面的提问的，是同一件事；
 - 同一监控告警群连续重复报同一告警，或单一主题的值班（Oncall）或故障排查群连续追问、补充同一问题时，优先并入该群已有的对应未处理事件，保持一行；
+- 普通群聊中，不同成员围绕同一问题、数据异常或请求先后提问、补充或分别 @ 用户，也算同一件事。优先归入该群对应的未处理事件，不要按发件人拆分；
 - 同一个人连着发的几条通常是同一件事，除非话题明显换了；
 - 隔了很久（几个小时以上）又换了话题的，是新的一件；一条消息说了两件无关的事时，归到更主要的那件；
 - 拿不准时并进已有的那件，不要拆得太碎；一批新消息最多新开 {{.NewMax}} 件事；
