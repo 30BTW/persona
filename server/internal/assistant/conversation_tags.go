@@ -187,37 +187,37 @@ func (s *Service) renameConversationTag(ctx context.Context, from, to string) er
 	return nil
 }
 
-// tagsHost gives convtags' routes the tag book and the settings.
-type tagsHost struct{ *Service }
+// tagsHost gives convtags' routes the tag book and the settings. It keeps the Service in a field (#24085).
+type tagsHost struct{ s *Service }
 
 func (h tagsHost) ConversationMachine(ctx context.Context, id string) (string, bool) {
-	return h.directionMachine(ctx, h.settings(ctx), id), validSessionID(id)
+	return h.s.directionMachine(ctx, h.s.settings(ctx), id), validSessionID(id)
 }
 
 func (h tagsHost) ConversationTags(_ context.Context, id string) ([]string, bool) {
-	tags, ok := h.conversationTagsSet()
+	tags, ok := h.s.conversationTagsSet()
 	return tags[id], ok
 }
 
 func (h tagsHost) SetConversationTags(ctx context.Context, machine, id string, tags []string) (bool, error) {
-	return h.setConversationTags(ctx, machine, id, tags, titleByUser)
+	return h.s.setConversationTags(ctx, machine, id, tags, titleByUser)
 }
 
 func (h tagsHost) RenameConversationTag(ctx context.Context, from, to string) error {
-	return h.renameConversationTag(ctx, from, to)
+	return h.s.renameConversationTag(ctx, from, to)
 }
 
 func (h tagsHost) Groups(ctx context.Context) []assistantwire.ConversationGroup {
-	return h.settings(ctx).ConversationGroups
+	return h.s.settings(ctx).ConversationGroups
 }
 
 func (h tagsHost) UpdateGroups(ctx context.Context, fn func([]assistantwire.ConversationGroup, []string) ([]assistantwire.ConversationGroup, []string, error)) error {
-	_, err := h.updateSettings(ctx, func(v *Settings) (err error) {
+	_, err := h.s.updateSettings(ctx, func(v *Settings) (err error) {
 		v.ConversationGroups, v.ConversationTagFilters, err = fn(convtags.Groups(v.ConversationGroups, v.ConversationTagFilters), v.ConversationTagFilters)
 		return err
 	})
 	if err == nil {
-		h.settingsChanged(ctx)
+		h.s.settingsChanged(ctx)
 	}
 	return err
 }

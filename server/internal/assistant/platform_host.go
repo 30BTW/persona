@@ -20,7 +20,7 @@ import (
 // component reaches the store, the hub and the log without *Service. Nothing here holds logic: a change of behaviour
 // goes in the method it forwards to. A component's Host adapter holds the Service in a field s and as its platform.Base
 // ({s, s}), and adds only what the component takes from elsewhere; embedding *Service would make the compiler write the
-// adapter a wrapper for each of the Service's thousands of methods (#23973; closedTasksHost still does, #19908).
+// adapter a wrapper for each of the Service's thousands of methods (#23973, #24085).
 var (
 	_ platform.Base          = (*Service)(nil)
 	_ platform.Routes        = (*Service)(nil)
