@@ -32,6 +32,7 @@ interface SharedHerdrState {
   at: number;
   key: string;
   stopped: string[];
+  sender?: string;
 }
 
 export interface HerdrWatchOptions {
@@ -103,7 +104,13 @@ export class HerdrWatch {
   private started = new Set<string>();
   private readonly shared: boolean;
   private readonly storageKey: string;
+  private readonly senderId =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  private refreshSeq = 0;
   private watchedIds = new Set<string>();
+  private bc?: BroadcastChannel;
   private offSync?: () => void;
 
   constructor(private readonly hub: HerdrApi = herdrApi, options: HerdrWatchOptions = {}) {
@@ -133,7 +140,7 @@ export class HerdrWatch {
     if (!this.shared || typeof window === "undefined") return;
     const apply = (raw: string | null) => {
       const parsed = parseSharedHerdrState(raw);
-      if (!parsed) return;
+      if (!parsed || (parsed.sender && parsed.sender === this.senderId)) return;
       const next = new Set(parsed.stopped.filter((id) => this.watchedIds.has(id) && !this.started.has(id) && !this.snap.starting.has(id)));
       if (!sameSet(next, this.snap.stopped)) this.set({ stopped: next });
     };
@@ -152,8 +159,10 @@ export class HerdrWatch {
     } catch {
       bc = undefined;
     }
+    this.bc = bc;
     this.offSync = () => {
       window.removeEventListener("storage", onStorage);
+      if (this.bc === bc) this.bc = undefined;
       bc?.close();
     };
   }
@@ -172,14 +181,16 @@ export class HerdrWatch {
 
   private writeShared(watchedKey: string, stopped: ReadonlySet<string>, at = Date.now()) {
     if (!this.shared || typeof localStorage === "undefined") return;
-    const payload = JSON.stringify({ at, key: watchedKey, stopped: [...stopped].sort() } satisfies SharedHerdrState);
+    const payload = JSON.stringify({ at, key: watchedKey, stopped: [...stopped].sort(), sender: this.senderId } satisfies SharedHerdrState);
     try {
       localStorage.setItem(this.storageKey, payload);
     } catch {
       // Ignore storage quota / private mode failures.
     }
     try {
-      if (typeof BroadcastChannel !== "undefined") {
+      if (this.bc) {
+        this.bc.postMessage(payload);
+      } else if (typeof BroadcastChannel !== "undefined") {
         const bc = new BroadcastChannel(this.storageKey);
         bc.postMessage(payload);
         bc.close();
@@ -196,6 +207,7 @@ export class HerdrWatch {
   /** Asks about each watched machine. A failed read keeps what the row showed (one lost poll must not flash it); a
    *  machine no longer watched (offline, another engine) loses its row. */
   async refresh(machines: Pick<Machine, "id" | "online" | "engine" | "engine_hosts" | "engine_default">[]): Promise<void> {
+    const seq = ++this.refreshSeq;
     const ids = new Set(machines.filter(herdrWatched).map((m) => m.id));
     this.watchedIds = ids;
     for (const id of [...this.started]) if (!ids.has(id)) this.started.delete(id);
@@ -207,29 +219,33 @@ export class HerdrWatch {
     const watchedKey = pollIds.join("|");
     const cached = this.readShared(watchedKey);
     if (cached) {
-      const next = new Set(cached.stopped.filter((id) => ids.has(id) && !this.started.has(id)));
+      const next = new Set(cached.stopped.filter((id) => ids.has(id) && !this.started.has(id) && !this.snap.starting.has(id)));
       if (!sameSet(next, this.snap.stopped)) this.set({ stopped: next });
       return;
     }
-    const next = new Set([...this.snap.stopped].filter((id) => ids.has(id)));
+    const results = new Map<string, HerdrState>();
+    const unsupportedNow = new Set<string>();
     let anySuccess = false;
     await Promise.all(pollIds.map(async (id) => {
-      let state: HerdrState;
       try {
-        state = await this.hub.read(id);
+        results.set(id, await this.hub.read(id));
+        anySuccess = true;
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) {
           this.unsupported.add(id);
-          next.delete(id);
+          unsupportedNow.add(id);
         }
-        return;
       }
-      anySuccess = true;
-      if (this.snap.starting.has(id)) return; // a start made meanwhile answers for itself
+    }));
+    if (seq !== this.refreshSeq) return;
+    const next = new Set([...this.snap.stopped].filter((id) => this.watchedIds.has(id) && !unsupportedNow.has(id)));
+    for (const [id, state] of results) {
+      if (!this.watchedIds.has(id) || this.snap.starting.has(id)) continue; // a start made meanwhile answers for itself
       if (state.running) this.started.delete(id); // the hub knows now: a later stop shows again
       if (state.known && !state.running && !this.started.has(id)) next.add(id);
       else next.delete(id);
-    }));
+    }
+    for (const id of this.started) next.delete(id);
     if (anySuccess) this.writeShared(watchedKey, next);
     if (!sameSet(next, this.snap.stopped)) this.set({ stopped: next });
   }
@@ -272,6 +288,7 @@ function parseSharedHerdrState(raw: string | null): SharedHerdrState | undefined
       at: parsed.at,
       key: parsed.key,
       stopped: parsed.stopped.filter((x): x is string => typeof x === "string"),
+      ...(typeof parsed.sender === "string" ? { sender: parsed.sender } : {}),
     };
   } catch {
     return undefined;
