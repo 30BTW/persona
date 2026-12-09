@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/foldadapt"
 	"github.com/nwverse/persona/server/internal/assistant/hometerm"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -505,7 +506,7 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 			phoneNotifyTitle, phoneNotifyBody, phoneNotifySpace = title, body, space
 			allow, heldReason, decision := s.evaluatePhoneNotifyGate(ctx, machine, session, space, pushLevel, ownerQuote, time.Now())
 			if !allow {
-				s.recordNotify(ctx, machine, session, missedHeld)
+				s.recordNotify(ctx, machine, session, pushgrade.MissedHeld)
 				s.recordNotification(ctx, notificationEntry{
 					kind:       assistantwire.NotificationKindNotifyUser,
 					source:     "phone_notify",

@@ -45,18 +45,6 @@ type notifyGateDecision struct {
 	Hush            bool
 }
 
-// isDecisionGateHeldReason reports whether reason came from the default decision-rights gate (push grading off).
-func isDecisionGateHeldReason(reason string) bool {
-	switch reason {
-	case assistantwire.PushHeldDecisionGate,
-		assistantwire.PushHeldDecisionGateQuoteUnverified,
-		assistantwire.PushHeldDecisionGateQuoteUsed:
-		return true
-	default:
-		return false
-	}
-}
-
 // isInternalScheduleCaller reports whether session is an internal non-owner conversation (Inbox AI twin or
 // dedicated background supervisor) whose scheduled tasks must not be treated as owner-subscribed reminders.
 func (s *Service) isInternalScheduleCaller(ctx context.Context, machine, session string) bool {
@@ -363,17 +351,6 @@ func (s *Service) evaluatePhoneNotifyGate(ctx context.Context, machine, session,
 	})
 	decision.CappedLevel, decision.Hush = result.Level, result.Hush
 	return result.Allow, result.HeldReason, decision
-}
-
-func decisionGateAnswerText(l i18n.Lang, reason string) string {
-	switch reason {
-	case assistantwire.PushHeldDecisionGateQuoteUnverified:
-		return i18n.T(l, "assistant-notify.decision_gate_quote_unverified")
-	case assistantwire.PushHeldDecisionGateQuoteUsed:
-		return i18n.T(l, "assistant-notify.decision_gate_quote_used")
-	default:
-		return i18n.T(l, "assistant-notify.decision_gate_notice")
-	}
 }
 
 func phoneNotifyHeldText(l i18n.Lang, reason string) string {

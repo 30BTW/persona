@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -48,13 +49,13 @@ func TestFeishuPushesAreSkippedWithoutTheLarkModule(t *testing.T) {
 func TestNotifyAnswerLeavesOutSkippedCopies(t *testing.T) {
 	devices := 1
 	res := NotifyResult{OK: true, Devices: &devices}
-	skipped := []pushCopy{{channel: channel.Feishu, state: copySkipped}}
-	if got, want := notifyAnswerText("en", res, skipped), notifyAnswerText("en", res, nil); got != want {
+	skipped := []pushgrade.Copy{{Channel: channel.Feishu, State: pushgrade.CopySkipped}}
+	if got, want := pushgrade.AnswerText("en", res, skipped), pushgrade.AnswerText("en", res, nil); got != want {
 		t.Fatalf("%q, want %q", got, want)
 	}
 	zero := 0
 	res = NotifyResult{OK: true, Devices: &zero, Reason: "no_device"}
-	if got, want := notifyAnswerText("en", res, skipped), notifyAnswerText("en", res, nil); got != want {
+	if got, want := pushgrade.AnswerText("en", res, skipped), pushgrade.AnswerText("en", res, nil); got != want {
 		t.Fatalf("%q, want %q", got, want)
 	}
 }

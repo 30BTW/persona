@@ -324,12 +324,15 @@ func CountRelayTurns(forward, backward []time.Time, since, now time.Time) int {
 	return turns
 }
 
-// RelayMessageSource derives the proto.MessageSource label for a queued or direct relay message.
+// RelayMessageSource derives the proto.MessageSource label for a queued or direct relay message. ownerQuoted marks
+// the relays that carry the owner's own words: only a conversation_send / conversation_new whose quote the hub
+// verified against a message in the sending conversation, so it is read only where that source is built. Every other
+// source quoted nobody and leaves the flag false.
 func RelayMessageSource(
 	tool, from, fromTitle, state, approvalResultFrom, approvalMarker string,
 	superviseTool, noticeTool, askAnswerTool, extensionEventTool, externalQuietTool string,
 	noticeTools []string,
-	standalonePermission, watchesCardWake, injectedNil bool,
+	standalonePermission, watchesCardWake, injectedNil, ownerQuoted bool,
 ) *proto.MessageSource {
 	if standalonePermission {
 		return &proto.MessageSource{Kind: proto.SourceSupervision}
@@ -339,7 +342,7 @@ func RelayMessageSource(
 	}
 	switch tool {
 	case "conversation_send", "conversation_new":
-		return &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: from, Title: fromTitle}
+		return &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: from, Title: fromTitle, OwnerQuoted: ownerQuoted}
 	case superviseTool:
 		return &proto.MessageSource{Kind: proto.SourceSupervision}
 	case noticeTool:

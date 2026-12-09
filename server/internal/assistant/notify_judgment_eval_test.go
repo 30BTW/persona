@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/nwverse/persona/server/internal/assistant/modeleval"
+	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -36,7 +37,7 @@ import (
 //
 // The prompts are the production ones: the assistant's CLAUDE.md and supervision policy as the system prompt, the
 // context block, the task run or supervision message as the user message, and the assistant's own tool list (its
-// goldens). The output is read with the production parsers (parseNotifyUserArgs, parseAskEscalateArgs, escalateLevel,
+// goldens). The output is read with the production parsers (pushgrade.ParseArgs, parseAskEscalateArgs, escalateLevel,
 // judgeDelegateWith). Everything here runs without a model; the model-backed modes are in
 // notify_judgment_eval_live_test.go (build tag eval) and the NOTIFY_EVAL_DUMP_DIR / NOTIFY_EVAL_SCORE_DIR round trip below.
 
@@ -255,7 +256,7 @@ func classifyOwnerFacing(calls []modeleval.Call, env ownerFacingEnv) (class stri
 		raw, _ := json.Marshal(call.Args)
 		switch call.Tool {
 		case "notify_user":
-			a, err := parseNotifyUserArgs(raw)
+			a, err := pushgrade.ParseArgs(raw)
 			switch {
 			case err != nil:
 				invalid = append(invalid, "notify_user: "+err.Error())

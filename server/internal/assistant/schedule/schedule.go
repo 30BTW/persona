@@ -2894,7 +2894,8 @@ func TaskMessageSource(t Task) *proto.MessageSource {
 	if t.Repeat == RepeatOnce {
 		kind = proto.SourceFollowup
 	}
-	return &proto.MessageSource{Kind: kind, ConversationID: t.SessionID, Title: t.Label(), Push: t.Push, ScheduleRunID: t.promptRunID}
+	return &proto.MessageSource{Kind: kind, ConversationID: t.SessionID, Title: t.Label(), Push: t.Push, ScheduleRunID: t.promptRunID,
+		OwnerSubscribed: t.OwnerSubscribed()}
 }
 
 func (c *Component) RunTask(t Task, due, now time.Time, manual, retried bool) (proto.Session, error) {

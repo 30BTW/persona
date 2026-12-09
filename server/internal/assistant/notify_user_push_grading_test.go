@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -101,5 +102,32 @@ func TestNotifyUserKeepsAnEmptyLevelForTheHub(t *testing.T) {
 	}
 	if len(f.pushes) != 1 || f.pushes[0].Level != "" {
 		t.Fatalf("pushed = %+v, want one notification whose level is left empty for the hub", f.pushes)
+	}
+}
+
+// A notice the hub suppressed never interrupted the owner, so its turn stays background; one that went out promotes.
+func TestNotifyUserPromotesOnlyWhenTheNoticeWentOut(t *testing.T) {
+	for name, tc := range map[string]struct {
+		res  NotifyResult
+		want bool
+	}{"held": {NotifyResult{OK: true, Held: true, Reason: "ln_p1_held"}, false},
+		"muted":     {NotifyResult{OK: true, Reason: pushgrade.ReasonMuted}, false},
+		"delivered": {NotifyResult{OK: true}, true}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeHub().withMachine()
+			f.ownModels, f.notifyResult = true, tc.res
+			s := newTestService(t, f)
+			if err := s.holdPushes(t.Context(), "main-conv"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runTool(s, "main-conv", "notify_user", map[string]any{"title": "Ready", "body": "Ready."}); err != nil {
+				t.Fatal(err)
+			}
+			s.supervise.mu.Lock()
+			defer s.supervise.mu.Unlock()
+			if err := s.loadSupervisionHoldsLocked(t.Context()); err != nil || s.supervise.holds["main-conv"].Visible != tc.want {
+				t.Fatalf("promoted = %v (err %v), want %v", s.supervise.holds["main-conv"].Visible, err, tc.want)
+			}
+		})
 	}
 }

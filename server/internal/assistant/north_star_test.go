@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -90,9 +91,9 @@ func TestNorthStarInterruptionsAndAvailability(t *testing.T) {
 		{At: at(14), MachineID: "pc", SessionID: "dot-chat", Kind: notifyEvent, Detail: map[string]any{}},
 		{At: at(14), MachineID: "pc", SessionID: "probe", Kind: notifyEvent, Detail: map[string]any{"probe": true}},
 		// notify_user calls no device took (#8138): listed apart, never interruptions.
-		{At: at(14), MachineID: "pc", SessionID: "dot-chat", Kind: notifyEvent, Detail: map[string]any{"missed": missedNoDevice}},
-		{At: at(15), MachineID: "pc", SessionID: "dot-chat", Kind: notifyEvent, Detail: map[string]any{"missed": missedNoDevice}},
-		{At: at(15), MachineID: "pc", SessionID: "worker", Kind: notifyEvent, Detail: map[string]any{"todo": "task-1", "missed": missedHubAway}},
+		{At: at(14), MachineID: "pc", SessionID: "dot-chat", Kind: notifyEvent, Detail: map[string]any{"missed": pushgrade.MissedNoDevice}},
+		{At: at(15), MachineID: "pc", SessionID: "dot-chat", Kind: notifyEvent, Detail: map[string]any{"missed": pushgrade.MissedNoDevice}},
+		{At: at(15), MachineID: "pc", SessionID: "worker", Kind: notifyEvent, Detail: map[string]any{"todo": "task-1", "missed": pushgrade.MissedHubAway}},
 		// Availability: the main conversation before the split (build b1), the leader conversation after it (b2).
 		{At: at(8), MachineID: "pc", SessionID: "main-chat", Kind: sendEvent, Detail: map[string]any{"op": "resume", "origin": originApp, "role": roleMain, "outcome": outcomeOK, "build": "b1"}},
 		{At: at(9), MachineID: "pc", SessionID: "main-chat", Kind: sendEvent, Detail: map[string]any{"op": "resume", "origin": originApp, "role": roleMain, "outcome": outcomeFailed, "reason": "conversation_not_found", "build": "b1"}},
@@ -130,7 +131,7 @@ func TestNorthStarInterruptionsAndAvailability(t *testing.T) {
 		t.Fatalf("kinds: %+v %+v", in.Categories[nsAuthorization], in.Categories[nsActionCard])
 	}
 	wantExcluded := InterruptExcluded{SupervisorRouted: 2, SupervisorHeld: 1, SupervisorEscalated: 1, AutoAuthorized: 1, Probe: 2,
-		NotifyMissed: map[string]int{missedNoDevice: 2, missedHubAway: 1}, CallSkipped: map[string]int{}}
+		NotifyMissed: map[string]int{pushgrade.MissedNoDevice: 2, pushgrade.MissedHubAway: 1}, CallSkipped: map[string]int{}}
 	if !reflect.DeepEqual(in.Excluded, wantExcluded) {
 		t.Fatalf("excluded %+v, want %+v", in.Excluded, wantExcluded)
 	}

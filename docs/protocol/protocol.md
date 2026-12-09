@@ -8230,6 +8230,14 @@ On reading back, web only recognizes blocks after the first block whose first li
 | `meeting` | A batch from a recorded meeting this session attends: live sentences, questions and answers since the last batch, the end of the meeting (#2981, [meeting-minutes.md](../assistant/meeting-minutes.md) "Feeding the attending session") | `title` is the meeting's name; no `conversation_id` |
 | `extension` | An event an extension reported to the main conversation (`assistant.event`, [extensions.md](../extensions/extensions.md) "Assistant events") | `title` is the extension's name from its manifest |
 
+Two optional booleans say more about a source without naming it again; both are read-only, are written only when
+true, and are absent on every message written before they existed (an absent key reads as false):
+
+| `source` field | Meaning |
+| --- | --- |
+| `owner_subscribed` | The source is one the owner asked to hear from: an owner routine, follow-up or watch, as opposed to a dashboard refresh, a supervised to-do progress patrol, a device workout report or an internal background task. On `patrol` and `followup` sources only |
+| `owner_quoted` | The relay carries the owner's own words, which the hub verified against a message in the sending conversation (`conversation_send` / `conversation_new` `quote`). On `conversation` sources only; any other source quoted nobody |
+
 The manager persists explicit provenance in the native transcript with a leading context block, rendered by `shared/message_source.md`:
 
 ```text

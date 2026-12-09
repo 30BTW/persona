@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/channel"
 )
 
@@ -141,6 +142,17 @@ func (r *copyReport) wait(d time.Duration) []pushCopy {
 		})
 		return out
 	}
+}
+
+// answer copies the report's outcome into the words the answer uses (pushgrade.Copy), sorted as the report is: the
+// Feishu bot first, then the extension channels by name.
+func (r *copyReport) answer() []pushgrade.Copy {
+	copies := r.wait(notifyCopyWait)
+	out := make([]pushgrade.Copy, len(copies))
+	for i, c := range copies {
+		out[i] = pushgrade.Copy{Channel: c.channel, Name: c.name, State: c.state.word}
+	}
+	return out
 }
 
 // channelsCopied is channelsPushed for notify_user, which says in its answer where the copies went: the sends start
