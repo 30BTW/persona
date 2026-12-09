@@ -657,7 +657,7 @@ func (s *Service) autopullMachineHasHeadroom(ctx context.Context, admCfg Admissi
 	}
 	admEnabled := admCfg.Enabled == nil || *admCfg.Enabled
 	canon := s.canonical(d.ID)
-	lim := s.limitsFor(ctx, d.ID, "", "", admCfg)
+	lim := s.limitsForAt(ctx, s.placementNow(), d.ID, "", "", admCfg)
 	if s.devs != nil {
 		_, managed, why := s.machineFacts(d.ID)
 		if managed {
@@ -1120,7 +1120,7 @@ func (s *Service) autopullTodoEligible(ctx context.Context, cfg Settings, admCfg
 	admEnabled := admCfg.Enabled == nil || *admCfg.Enabled
 	targetLauncher := strings.TrimSpace(cmp.Or(poolTask.Launcher, dirPick.Launcher, s.launcherNow(ctx), cfg.Launcher))
 	if admEnabled && len(admCfg.LauncherGroups) > 0 && targetLauncher != "" {
-		if g, ok := admCfg.launcherGroup(targetLauncher); ok && g.Cap > 0 && s.autopullGroupActive(g, sessionsByMachine, sessionReadOK)+s.groupClaims(g.Name) >= g.Cap {
+		if g, ok := models.LauncherGroupOf(admCfg.LauncherGroups, targetLauncher); ok && g.Cap > 0 && s.autopullGroupActive(g, sessionsByMachine, sessionReadOK)+s.groupClaims(g.Name) >= g.Cap {
 			return false
 		}
 	}
@@ -1238,7 +1238,7 @@ func (s *Service) autopullReplenishCapacityCheck(ctx context.Context, cfg Settin
 	admEnabled := admCfg.Enabled == nil || *admCfg.Enabled
 	targetLauncher := strings.TrimSpace(cmp.Or(dirPick.Launcher, s.launcherNow(ctx), cfg.Launcher))
 	if admEnabled && len(admCfg.LauncherGroups) > 0 && targetLauncher != "" {
-		if g, ok := admCfg.launcherGroup(targetLauncher); ok && g.Cap > 0 && s.autopullGroupActive(g, sessionsByMachine, sessionReadOK)+s.groupClaims(g.Name) >= g.Cap {
+		if g, ok := models.LauncherGroupOf(admCfg.LauncherGroups, targetLauncher); ok && g.Cap > 0 && s.autopullGroupActive(g, sessionsByMachine, sessionReadOK)+s.groupClaims(g.Name) >= g.Cap {
 			return assistantwire.SelfCheckAutopullNoHeadroom
 		}
 	}

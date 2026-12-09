@@ -337,7 +337,7 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 			// timer, so an early retry still happens at most once per sweep, retryQueuedStart claims the entry while
 			// the attempt is in flight, and the retry goes back through the same atomic gate, preserving ordinary
 			// refusal, attempt and no-double-start semantics.
-			if q.NextAt.After(now) && !s.admissionLineClear(cctx, pt, q) {
+			if q.NextAt.After(now) && !s.admissionLineClear(cctx, now, pt, q) {
 				continue
 			}
 			todo, ok := s.todoNow(pt.TodoID)
@@ -384,7 +384,7 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 // still over its line while another computer is free keeps waiting for NextAt rather than probing reroute targets
 // here, so this read-only check makes no node RPCs and cannot misfire. The check is advisory only; the retry still
 // goes through the atomic gate, so a stale "clear" answer cannot admit a start the gate would refuse.
-func (s *Service) admissionLineClear(ctx context.Context, pt PlanTask, q *TaskQueue) bool {
+func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt PlanTask, q *TaskQueue) bool {
 	// Resolve limits the same way placeStart does for this start (settings, tier/default launcher, pool),
 	// so the line checked here matches the line the retry's gate enforces.
 	cfg := s.admissionSettings(ctx)
@@ -408,7 +408,7 @@ func (s *Service) admissionLineClear(ctx context.Context, pt PlanTask, q *TaskQu
 		}
 		launcher = s.models().StartLauncher(ctx, launcher)
 		lim := s.withPoolLimit(ctx,
-			s.limitsFor(ctx, pt.Machine, direction, pt.Project, cfg).withLauncher(cfg, launcher),
+			s.limitsForAt(ctx, now, pt.Machine, direction, pt.Project, cfg).withLauncher(cfg, launcher),
 			pt.Pool, launcher)
 		return s.groupViolation(lim) == nil
 	case admissionRuntimePoolFullKey:
@@ -419,13 +419,13 @@ func (s *Service) admissionLineClear(ctx context.Context, pt PlanTask, q *TaskQu
 		if err != nil {
 			return false
 		}
-		lim := s.limitsFor(ctx, pt.Machine, direction, pt.Project, cfg).withLauncher(cfg, s.models().StartLauncher(ctx, launcher))
+		lim := s.limitsForAt(ctx, now, pt.Machine, direction, pt.Project, cfg).withLauncher(cfg, s.models().StartLauncher(ctx, launcher))
 		return s.machineViolation(ctx, pt.Machine, lim) == nil
 	case "assistant-tasks.admission_direction_full":
 		if gateOff || direction == "" {
 			return true
 		}
-		lim := s.limitsFor(ctx, pt.Machine, direction, pt.Project, cfg)
+		lim := s.limitsForAt(ctx, now, pt.Machine, direction, pt.Project, cfg)
 		return directionLineClear(s.directionInFlight(ctx, direction), lim.directionCap)
 	// Every reason machineViolationWith can produce, machine facts, swap and process lines included.
 	case "assistant-tasks.admission_procs",
@@ -441,7 +441,7 @@ func (s *Service) admissionLineClear(ctx context.Context, pt PlanTask, q *TaskQu
 		if gateOff {
 			return true
 		}
-		lim := s.limitsFor(ctx, pt.Machine, direction, pt.Project, cfg)
+		lim := s.limitsForAt(ctx, now, pt.Machine, direction, pt.Project, cfg)
 		return s.machineViolation(ctx, pt.Machine, lim) == nil
 	}
 	return false

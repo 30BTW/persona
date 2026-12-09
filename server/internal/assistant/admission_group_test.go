@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"strings"
 	"sync"
 	"testing"
@@ -261,7 +262,7 @@ func TestAdmissionWithoutLauncherGroupsIsUnchanged(t *testing.T) {
 	}
 	admissionFleet(s, "idle", fleetRow{"sa", "work", true}, fleetRow{"sb", "work", true}, fleetRow{"sc", "work", true},
 		fleetRow{"sd", "work", true}, fleetRow{"se", "work", true}, fleetRow{"sf", "work", true})
-	if _, ok := s.admissionSettings(context.Background()).launcherGroup("work"); ok {
+	if _, ok := models.LauncherGroupOf(s.admissionSettings(context.Background()).LauncherGroups, "work"); ok {
 		t.Fatal("no group may resolve without the setting")
 	}
 	release, err := s.admitTaskStart(context.Background(), admissionPlanTask("busy", machineFixed))
@@ -279,7 +280,7 @@ func TestAdmissionWithoutLauncherGroupsIsUnchanged(t *testing.T) {
 // The setting refuses groups that could not be applied as written.
 func TestAdmissionLauncherGroupValidation(t *testing.T) {
 	ok := AdmissionSettings{LauncherGroups: []models.LauncherGroup{testPool, {Name: "other", Launchers: []string{"free"}, Cap: 1}}}
-	if err := ok.validate(); err != nil {
+	if err := admissionline.ValidateSettings(ok); err != nil {
 		t.Fatalf("valid groups refused: %v", err)
 	}
 	for name, groups := range map[string][]models.LauncherGroup{
@@ -291,7 +292,7 @@ func TestAdmissionLauncherGroupValidation(t *testing.T) {
 		"duplicate name":  {{Name: "pool", Launchers: []string{"a"}, Cap: 1}, {Name: "pool", Launchers: []string{"b"}, Cap: 1}},
 		"launcher in two": {{Name: "one", Launchers: []string{"work"}, Cap: 1}, {Name: "two", Launchers: []string{"work"}, Cap: 1}},
 	} {
-		if err := (AdmissionSettings{LauncherGroups: groups}).validate(); err == nil {
+		if err := admissionline.ValidateSettings(AdmissionSettings{LauncherGroups: groups}); err == nil {
 			t.Errorf("%s: want a refusal", name)
 		}
 	}
@@ -299,7 +300,7 @@ func TestAdmissionLauncherGroupValidation(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"launcher_groups":[{"name":"pool","launchers":["work","work-2"],"cap":2}]}`), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if g, found := decoded.launcherGroup("work-2"); !found || g.Name != "pool" || g.Cap != 2 {
+	if g, found := models.LauncherGroupOf(decoded.LauncherGroups, "work-2"); !found || g.Name != "pool" || g.Cap != 2 {
 		t.Fatalf("the documented JSON must resolve: %+v %v", g, found)
 	}
 }

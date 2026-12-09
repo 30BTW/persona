@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/admissionapi"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -1656,6 +1657,7 @@ func (s *Service) profileRoutes() {
 	})
 	s.handle("PUT /api/v1/assistant", s.putSettings)
 	s.handle(assistantwire.RoutePatchAssistantSettings, s.putSettings)
+	admissionapi.RegisterRoutes(s.handle, admissionAPIHost{s})
 	settings.CopyRoutes(s.handle, settingsHost{s, s})
 	settings.ModelLedBundleRoutes(s.handle, settingsHost{s, s})
 	s.autonomyRoutes()

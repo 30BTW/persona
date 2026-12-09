@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -135,8 +136,12 @@ func TestAdmissionSwapSetting(t *testing.T) {
 
 // The approval card names the swap line when the setting changes it, for every computer and for one computer.
 func TestAdmissionChangeCardSwapLine(t *testing.T) {
-	got := admissionCardFor(t, i18n.Lang("en"), `{}`,
-		`{"max_swap_percent":90,"machines":{"laptop":{"max_swap_percent":70}}}`, "")
+	var was, now AdmissionSettings
+	_ = json.Unmarshal([]byte(`{}`), &was)
+	if err := json.Unmarshal([]byte(`{"max_swap_percent":90,"machines":{"laptop":{"max_swap_percent":70}}}`), &now); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(admissionline.ChangeCard(i18n.Lang("en"), was, now, ""), "\n")
 	want := []string{
 		"Execution Agent admission gate:",
 		"- Swap in use that stops new Agents, every computer: 80% (default) → 90%",

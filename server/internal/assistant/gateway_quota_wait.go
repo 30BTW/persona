@@ -52,7 +52,7 @@ func (s *Service) gatewayPool(ctx context.Context, launcher string) (models.Gate
 	if cfg.Enabled != nil && !*cfg.Enabled {
 		return models.GatewayQuotaPool{}, false
 	}
-	if group, ok := cfg.launcherGroup(launcher); ok && group.QuotaPool != nil && group.QuotaPool.Valid() {
+	if group, ok := models.LauncherGroupOf(cfg.LauncherGroups, launcher); ok && group.QuotaPool != nil && group.QuotaPool.Valid() {
 		return *group.QuotaPool, true // an admission group's own pool wins over its channel's
 	}
 	return s.models().ChannelQuotaOf(ctx, launcher)

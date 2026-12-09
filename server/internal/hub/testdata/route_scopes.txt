@@ -223,6 +223,7 @@ assistant.ask        GET /api/v1/assistant
 -                    GET /api/v1/assistant-shares/conversations/{mid}/{sid}/share-preview/{preview_id}
 -                    GET /api/v1/assistant-shares/{share_id}
 -                    GET /api/v1/assistant-shares/{share_id}/messages
+-                    GET /api/v1/assistant/admission
 -                    GET /api/v1/assistant/ai-search/models
 -                    GET /api/v1/assistant/attention
 -                    GET /api/v1/assistant/autonomy/audit
@@ -1205,6 +1206,7 @@ todos.write          POST /api/v1/todos/{id}/workspace-naming/preview
 -                    PUT /api/v1/agents/triage
 -                    PUT /api/v1/agents/turn-changes/settings
 -                    PUT /api/v1/assistant
+-                    PUT /api/v1/assistant/admission
 -                    PUT /api/v1/assistant/attention
 spaces               PUT /api/v1/assistant/conversations/{id}/categories
 -                    PUT /api/v1/assistant/conversations/{id}/group

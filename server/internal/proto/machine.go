@@ -402,4 +402,7 @@ type System struct {
 	Cores    int    `json:"cores"`               // logical CPUs
 	Memory   int64  `json:"memory"`              // bytes
 	BootTime int64  `json:"boot_time,omitempty"` // Unix seconds
+	// Timezone is the node's IANA local time zone, when it can name one; older nodes omit it and the hub falls back
+	// to the assistant's configured zone (#26889).
+	Timezone string `json:"timezone,omitempty"`
 }

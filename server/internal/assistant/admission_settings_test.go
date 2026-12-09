@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -34,11 +36,11 @@ func TestAdmissionSettingIsListedAndReadable(t *testing.T) {
 // A negative line is refused before approval; zero explicitly turns the direction line off.
 func TestAdmissionSettingDirectionCapZeroAndNegative(t *testing.T) {
 	zero := 0
-	if err := (AdmissionSettings{DirectionCap: &zero}).validate(); err != nil {
+	if err := admissionline.ValidateSettings(AdmissionSettings{DirectionCap: &zero}); err != nil {
 		t.Fatalf("direction_cap 0 must be accepted as unlimited: %v", err)
 	}
 	negative := -1
-	if err := (AdmissionSettings{DirectionCap: &negative}).validate(); err == nil ||
+	if err := admissionline.ValidateSettings(AdmissionSettings{DirectionCap: &negative}); err == nil ||
 		!strings.Contains(err.Error(), "non-negative") {
 		t.Fatalf("a negative direction_cap must be refused, got %v", err)
 	}
@@ -326,4 +328,44 @@ func TestAdmissionSettingsCacheResilience(t *testing.T) {
 			t.Fatalf("setAdmission swallowed store error: isError=%v text=%q", setRes.IsError, setRes.Content[0].Text)
 		}
 	})
+}
+
+// The settings API reads the setting with its revision and writes it with compare-and-set: a stale revision is a
+// conflict, a malformed document is refused before the store, and a fresh write bumps the revision.
+func TestAdmissionSettingsAPI(t *testing.T) {
+	s := newTestService(t, newFakeHub().withMachine())
+	const path = "/api/v1/assistant/admission"
+	rec := serve(s, "GET", path, "")
+	if rec.Code != 200 {
+		t.Fatalf("GET = %d: %s", rec.Code, rec.Body)
+	}
+	var view assistantwire.AdmissionView
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Revision != 0 || view.Defaults.LoadPerCore == 0 {
+		t.Fatalf("first read: revision=%d defaults=%+v", view.Revision, view.Defaults)
+	}
+	good := `{"expected_revision":0,"settings":{"max_claude_procs":4,"windows":[{"start":"22:00","end":"08:00"}]}}`
+	if rec = serve(s, "PUT", path, good); rec.Code != 200 {
+		t.Fatalf("PUT = %d: %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Revision != 1 || view.Settings.MaxClaudeProcs == nil || *view.Settings.MaxClaudeProcs != 4 {
+		t.Fatalf("after write: revision=%d settings=%+v", view.Revision, view.Settings)
+	}
+	// The same expected revision is stale now.
+	if rec = serve(s, "PUT", path, good); rec.Code != 409 {
+		t.Fatalf("stale write = %d: %s", rec.Code, rec.Body)
+	}
+	// A malformed window is refused without touching the store.
+	bad := `{"expected_revision":1,"settings":{"windows":[{"start":"9:00","end":"10:00"}]}}`
+	if rec = serve(s, "PUT", path, bad); rec.Code != 400 {
+		t.Fatalf("bad window = %d: %s", rec.Code, rec.Body)
+	}
+	if got := s.admissionSettings(t.Context()); got.Revision != 1 || got.MaxClaudeProcs == nil || *got.MaxClaudeProcs != 4 {
+		t.Fatalf("the refused write changed the setting: %+v", got)
+	}
 }

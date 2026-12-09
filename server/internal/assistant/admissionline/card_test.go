@@ -1,25 +1,24 @@
-//go:build !assistant_shard || assistant_todo
-
-package assistant
+package admissionline
 
 import (
 	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 func admissionCardFor(t *testing.T, l i18n.Lang, before, after, hubMachine string) []string {
 	t.Helper()
-	var was, now AdmissionSettings
+	var was, now assistantwire.AdmissionSettings
 	if err := json.Unmarshal([]byte(before), &was); err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal([]byte(after), &now); err != nil {
 		t.Fatal(err)
 	}
-	return strings.Split(admissionChangeCard(l, was, now, hubMachine), "\n")
+	return strings.Split(ChangeCard(l, was, now, hubMachine), "\n")
 }
 
 // Each line of the gate that changes is one line of the card, old value to new value; a side the setting does not
@@ -196,5 +195,32 @@ func TestAdmissionChangeCardInEveryLanguage(t *testing.T) {
 				t.Errorf("%s: unfinished line %q", l, line)
 			}
 		}
+	}
+}
+
+// Time windows are summarized one per row: span, days, zone and the lines they override, never as raw JSON.
+func TestAdmissionChangeCardSummarizesTimeWindows(t *testing.T) {
+	after := `{"windows":[{"name":"day","start":"09:00","end":"18:00","days":[1,2,3,4,5],` +
+		`"timezone":"Asia/Shanghai","min_memory_bytes":6442450944,"max_claude_procs":4}]}`
+	lines := admissionCardFor(t, i18n.En, `{}`, after, "")
+	joined := strings.Join(lines, "\n")
+	for _, said := range []string{"Time window day", "09:00–18:00", "Mon, Tue, Wed, Thu, Fri", "Asia/Shanghai",
+		"free memory 6.0 GiB", "agents at once 4"} {
+		if !strings.Contains(joined, said) {
+			t.Errorf("the card does not say %q:\n%s", said, joined)
+		}
+	}
+	for _, raw := range []string{`{"`, "windows", "max_claude_procs", "min_memory_bytes"} {
+		if strings.Contains(joined, raw) {
+			t.Errorf("the card shows %q:\n%s", raw, joined)
+		}
+	}
+	// Removing the window shows the after side as none, and a machine's own zone change is a row of its own.
+	removed := strings.Join(admissionCardFor(t, i18n.En, after, `{"machines":{"laptop":{"timezone":"Europe/Berlin"}}}`, ""), "\n")
+	if !strings.Contains(removed, "Time window day") || !strings.Contains(removed, "(none)") {
+		t.Errorf("removal is not shown as none:\n%s", removed)
+	}
+	if !strings.Contains(removed, "Europe/Berlin") {
+		t.Errorf("the machine zone change is missing:\n%s", removed)
 	}
 }

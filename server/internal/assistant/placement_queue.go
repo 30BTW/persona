@@ -1096,7 +1096,7 @@ func (s *Service) assignPendingPlacementWith(
 		cfg := s.admissionSettings(ctx)
 		direction := s.taskDirection(ctx, &candidate)
 		launcher := s.models().StartLauncher(ctx, cmp.Or(candidate.Launcher, resolvedLauncher))
-		lim := s.limitsFor(ctx, m.ID, direction, candidate.Project, cfg).withLauncher(cfg, launcher)
+		lim := s.limitsForAt(ctx, s.placementNow(), m.ID, direction, candidate.Project, cfg).withLauncher(cfg, launcher)
 		var violation *i18n.Message
 		release, violation = s.claimIfAllowed(context.WithValue(ctx, placementKey{}, pl), m.ID, direction, lim)
 		if violation != nil {

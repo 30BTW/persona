@@ -361,11 +361,56 @@ pinned one waits in the queue and is retried. It is the measured free space, not
 not lower it. Without the line nothing changes; an older node's sample (no `disks`) skips the line rather than reading
 as no space, and a read-only disk is never listed.
 
+### Time windows (#26889)
+
+Off by default. `windows` on the setting (every computer) or in `machines.<id>` (one computer) adds local-time
+overrides: each window names `start` and `end` in 24-hour `HH:MM` (a start after the end wraps over midnight),
+optional `days` (ISO 1 Monday through 7 Sunday; empty is every day; a wrapping window belongs to the day it starts
+on), an optional IANA `timezone`, and any of the same five lines (`min_memory_bytes`, `max_claude_procs`,
+`load_per_core`, `max_swap_percent`, `min_free_disk_bytes`). A line the active window does not name keeps its static
+value. Each line resolves in this order: the computer's active window, its static line, the global active window, the
+global static line (the hub lines on the hub computer), then the OS default. The zone resolves from the window's own,
+the computer's configured `timezone`, the zone the node reported (`system.timezone`), the setting's `timezone`, the
+assistant's configured zone, then UTC.
+
+A window is a floor for its hours, not a switch. Daytime windows tighten the lines so interactive work stays
+responsive; a night window relaxes them while still naming a non-zero floor, so an unattended computer cannot be
+driven past its capacity. A line a window leaves nil inherits the static floor in the order above, and an explicit
+zero or negative line is refused: no window can turn a protection off. For example, a laptop that should stay
+responsive at the desk but still do useful work overnight:
+
+```json
+{"min_memory_bytes": 8589934592, "max_claude_procs": 4,
+ "machines": {"laptop": {"windows": [
+   {"name": "workday", "start": "09:00", "end": "18:00", "days": [1, 2, 3, 4, 5],
+    "min_memory_bytes": 12884901888, "max_claude_procs": 2},
+   {"name": "night", "start": "18:00", "end": "09:00",
+    "min_memory_bytes": 4294967296, "max_claude_procs": 6}
+ ]}}}
+```
+
+The workday keeps 12 GiB free and at most 2 working Agents; the night keeps 4 GiB free and at most 6, a lower floor
+than the day but never no line at all. Load, swap and free disk keep their static lines in both windows because
+neither names them.
+
+Validation rejects a malformed time, a start equal to its end, a day outside 1-7, an unknown zone, a non-positive
+line (swap outside `(0, 100]`), more than 16 windows at one level, duplicate names and windows that overlap at one
+level; adjacent windows are fine. Evaluation is the same everywhere the gate runs - a new start, candidate ranking,
+the admission queue's read-only re-check and the autopull headroom check - so when a window relaxes across a boundary
+a queued task starts on the next sweep without waiting for its ordinary retry. Without windows behavior is unchanged,
+and an older node that reports no zone is covered by the fallback chain.
+
+`GET /api/v1/assistant/admission` reads the setting with its `revision`, the built-in defaults and each computer's
+effective lines, active window and zone source; `PUT /api/v1/assistant/admission` replaces it with an
+`expected_revision` (409 when stale), validates exactly as the approval card does, refreshes the cache and wakes
+queued starts. Neither route carries an extension scope, and the write requires full credentials: the core owns the
+schema, evaluation and the API, and a Settings UI only consumes it ([protocol.md](../protocol/protocol.md)).
+
 `persona_settings` changes `assistant.admission` behind an approval card. The card lists each line that changes, one per
 row, with the old value and the new one in words: what the number bounds, on which computer, direction, project or
 launcher group, and memory in binary units. A value the setting does not carry is shown as the line it falls back to,
-marked as the default, the line for every computer or the hub computer's line (`admissionChangeCard`,
-`server/internal/assistant/admission_card.go`). A project the setting does not name shows the cap for every direction;
+marked as the default, the line for every computer or the hub computer's line (`ChangeCard`,
+`server/internal/assistant/admissionline/card.go`). A project the setting does not name shows the cap for every direction;
 a direction does too unless the setting carries project caps, where its fallback depends on the task and the row says
 it has no line of its own. Lines are compared by their stored value, so two memory sizes that round to the same text
 both appear with their byte counts, also when one side is the line the value falls back to, and two launcher lists

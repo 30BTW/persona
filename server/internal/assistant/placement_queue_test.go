@@ -1265,3 +1265,30 @@ func TestPendingPlacementProjectsLatestReason(t *testing.T) {
 	e.s.sweepPendingPlacement(ctx)
 	assertWait("Linux Idle: " + i18n.T(e.s.lang(ctx), "assistant-tasks.placement_hit_directory_missing"))
 }
+
+// A queued task parked on a resource line starts on the first sweep after a time window relaxes that line, without
+// waiting for its ordinary NextAt retry: the queue's read-only line check evaluates the window in force now.
+func TestAdmissionQueuePullsForwardWhenWindowRelaxes(t *testing.T) {
+	s, _, d := admissionHub(t)
+	healthyIdle(d)
+	dayMemory, nightMemory := int64(32<<30), int64(1<<30)
+	cfg := AdmissionSettings{Timezone: "UTC", Windows: []AdmissionWindow{
+		{Name: "day", Start: "09:00", End: "18:00", MinMemoryBytes: &dayMemory},
+		{Name: "night", Start: "18:00", End: "09:00", MinMemoryBytes: &nightMemory},
+	}}
+	s.admission.mu.Lock()
+	s.admission.cached, s.admission.at = &cfg, time.Now()
+	s.admission.mu.Unlock()
+	s.placementSched.now = func() time.Time { return time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC) }
+
+	pt := PlanTask{Machine: "idle", Launcher: "work", TodoID: "todo-window"}
+	q := &TaskQueue{Key: "assistant-tasks.admission_memory", NextAt: time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)}
+	if s.admissionLineClear(t.Context(), s.placementNow(), pt, q) {
+		t.Fatal("inside the strict window the memory line must still refuse")
+	}
+	// 18:30 UTC is the relaxed overnight window: the same queued task's line now passes before NextAt.
+	s.placementSched.now = func() time.Time { return time.Date(2026, 1, 5, 18, 30, 0, 0, time.UTC) }
+	if !s.admissionLineClear(t.Context(), s.placementNow(), pt, q) {
+		t.Fatal("the relaxed window must clear the queued line")
+	}
+}

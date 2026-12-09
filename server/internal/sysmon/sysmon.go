@@ -20,6 +20,16 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// LocalTimezone names this machine's IANA local zone, or "" when Go knows only "Local" (no TZ set and no zone file
+// it can resolve): the node reports it additively, and an older hub ignores the field.
+func LocalTimezone() string {
+	name := time.Now().Location().String()
+	if name == "" || name == "Local" {
+		return ""
+	}
+	return name
+}
+
 // Collector samples the machine; rates (CPU, network) are measured between two calls.
 type Collector interface {
 	Sample(now time.Time) proto.MetricSample

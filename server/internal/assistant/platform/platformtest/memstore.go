@@ -215,6 +215,35 @@ func (m *MemStore) SettingsPrefix(_ context.Context, prefix string) (map[string]
 }
 
 // PutSettings writes every value or, when one does not marshal or writes fail, none.
+// CompareSetting replaces key's JSON when the revision stored in it equals revision (0 when the document has none or
+// is absent), the rule db.CompareSetting applies; false when another writer got there first.
+func (m *MemStore) CompareSetting(_ context.Context, key string, revision int64, v any) (bool, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return false, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failPut != nil {
+		return false, m.failPut
+	}
+	var current struct {
+		Revision int64 `json:"revision"`
+	}
+	if stored, ok := m.vals[key]; ok {
+		_ = json.Unmarshal(stored, &current)
+	}
+	if current.Revision != revision {
+		return false, nil
+	}
+	if m.vals == nil {
+		m.vals = map[string][]byte{}
+	}
+	m.vals[key] = b
+	m.puts++
+	return true, nil
+}
+
 func (m *MemStore) PutSettings(ctx context.Context, values map[string]any) error {
 	encoded := make(map[string][]byte, len(values))
 	for key, value := range values {

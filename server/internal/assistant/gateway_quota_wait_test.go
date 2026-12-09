@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -418,7 +419,7 @@ func TestGatewayQuotaPoolSettingValidation(t *testing.T) {
 		group := testPool
 		group.QuotaPool = &item.binding
 		cfg := AdmissionSettings{LauncherGroups: []models.LauncherGroup{group}}
-		if err := cfg.validate(); (err == nil) != item.ok {
+		if err := admissionline.ValidateSettings(cfg); (err == nil) != item.ok {
 			t.Fatalf("binding %+v validity = %v", item.binding, err)
 		}
 		if item.ok {
