@@ -29,6 +29,8 @@ import { todoStageIndex } from "../../lib/todo-stage";
 import { useStore } from "../../lib/store";
 import { useTodoLookup } from "../../lib/todo-owner-needs";
 import { askOptions, askTake, openAsk, todoAgentState, type AskResponse, type Todo, type TodoAgent, type TodoImage } from "../../lib/todos";
+import { stateName } from "../../lib/state-labels";
+import type { AgentState } from "../../lib/types";
 import { HandoverDialog } from "../../features/todos/dialogs/lazy-dialogs";
 import { Button, cx, Dialog, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
 import { sayStillRunning } from "../../lib/still-running";
@@ -116,6 +118,17 @@ import {
 } from "./task-external-links";
 
 const TaskImageViewer = lazyPage(() => import("../chat/ImageViewer").then((m) => m.ImageViewer));
+
+/** The pill tone of a linked session's state: Needs you asks for the user, Working and Unread have something on,
+ *  Seen and the rest are quiet. */
+type LinkedAgentTone = "green" | "attention" | "muted";
+function linkedAgentTone(state: AgentState): LinkedAgentTone {
+  if (state === "needs_you") return "attention";
+  return state === "working" || state === "unread" ? "green" : "muted";
+}
+
+/** Which linked session the header's Open goes to first. */
+const OPEN_FIRST: readonly AgentState[] = ["needs_you", "working", "unread"];
 
 export interface TaskDetailViewProps {
   taskId: string;
@@ -566,7 +579,8 @@ export function TaskDetailView({
   const [linkUrl, setLinkUrl] = useState("");
   const [quickPasteUrl, setQuickPasteUrl] = useState("");
   const [quickPasteError, setQuickPasteError] = useState("");
-  const [historyAgentsExpanded, setHistoryAgentsExpanded] = useState(false);
+  // Past sessions start open, so no linked session takes a click to find.
+  const [historyAgentsExpanded, setHistoryAgentsExpanded] = useState(true);
 
   // Loop 5: External run editor
   const [extRunFormOpen, setExtRunFormOpen] = useState(false);
@@ -648,7 +662,7 @@ export function TaskDetailView({
     setLinkUrl("");
     setQuickPasteUrl("");
     setQuickPasteError("");
-    setHistoryAgentsExpanded(false);
+    setHistoryAgentsExpanded(true);
     setExtRunFormOpen(false);
   }, [taskId, effectiveManager, owner]);
 
@@ -1397,32 +1411,43 @@ export function TaskDetailView({
     return items;
   }, [canWrite, task, busyAction, runDoneCheck, toggleQuiet, reload]);
 
+  // A linked session stays in the active list while it is still there (working, needs you, unread or seen), in link
+  // order, so a row never moves when its turn ends or the user reads it; the state is its pill. Released sessions,
+  // stopped ones, and (on a done task) everything not running go to past sessions.
   const { activeAgents, historyAgents } = useMemo(() => {
-    const active: Array<{ agent: TodoAgent; state: "working" | "needs_you" }> = [];
-    const history: Array<{ agent: TodoAgent; pillKey: "agent_released" | "agent_ended" }> = [];
+    const active: Array<{ agent: TodoAgent; state: AgentState }> = [];
+    const history: Array<{ agent: TodoAgent; pillLabel: string }> = [];
     for (const ag of task?.agents ?? []) {
       if (ag.released_at || ag.dismissed_at) {
-        history.push({ agent: ag, pillKey: "agent_released" });
+        history.push({ agent: ag, pillLabel: t("tasks-core.agent_released") });
         continue;
       }
       const session = agentLookup(ag.machine_id, ag.session_id);
       if (session) {
         const st = todoAgentState(ag, session, agentLookup);
-        if (st === "working" || st === "needs_you") active.push({ agent: ag, state: st });
-        else history.push({ agent: ag, pillKey: "agent_ended" });
+        const running = st === "working" || st === "needs_you";
+        if (st === "offline" || (task?.done_at && !running)) history.push({ agent: ag, pillLabel: stateName(st) });
+        else active.push({ agent: ag, state: st });
       } else if (task?.done_at) {
-        history.push({ agent: ag, pillKey: "agent_ended" });
+        history.push({ agent: ag, pillLabel: t("tasks-core.agent_ended") });
       } else {
-        active.push({ agent: ag, state: "working" });
+        active.push({ agent: ag, state: "unknown" });
       }
     }
     return { activeAgents: active, historyAgents: history };
   }, [task?.agents, task?.done_at, agentLookup]);
-  const primaryActiveAgent = activeAgents[0]?.agent;
+  // The header's Open goes to the session that most needs a look, not just the first one linked.
+  const primaryActiveAgent = useMemo(() => {
+    for (const want of OPEN_FIRST) {
+      const hit = activeAgents.find((a) => a.state === want);
+      if (hit) return hit.agent;
+    }
+    return activeAgents[0]?.agent;
+  }, [activeAgents]);
 
   const renderLinkedAgentRow = (
     ag: TodoAgent,
-    { active, pillTone, pillLabel }: { active: boolean; pillTone: "green" | "amber" | "muted"; pillLabel: string },
+    { active, pillTone, pillLabel }: { active: boolean; pillTone: LinkedAgentTone; pillLabel: string },
   ) => (
     <li
       key={`${ag.machine_id}/${ag.session_id}`}
@@ -2821,7 +2846,7 @@ export function TaskDetailView({
               </section>
             )}
 
-            {/* Tier 3: Linked Agents (active rows compact inline; released/past sessions folded by default) */}
+            {/* Tier 3: Linked Agents (live sessions inline with their state; released and stopped ones under past sessions, open by default) */}
             {task.agents.length > 0 && (
               <section className="tasks-core-section flex flex-col gap-2" data-testid="task-agents-section">
                 <div className="tasks-core-section-heading">
@@ -2836,8 +2861,8 @@ export function TaskDetailView({
                     {activeAgents.map(({ agent: ag, state }) =>
                       renderLinkedAgentRow(ag, {
                         active: true,
-                        pillTone: state === "needs_you" ? "amber" : "green",
-                        pillLabel: state === "needs_you" ? t("tasks-core.phase_needs_you") : t("tasks-core.agent_active"),
+                        pillTone: linkedAgentTone(state),
+                        pillLabel: stateName(state),
                       }),
                     )}
                   </ul>
@@ -2866,11 +2891,11 @@ export function TaskDetailView({
                     </button>
                     {historyAgentsExpanded && (
                       <ul className="flex flex-col gap-1.5" data-testid="task-agents-history-list">
-                        {historyAgents.map(({ agent: ag, pillKey }) =>
+                        {historyAgents.map(({ agent: ag, pillLabel }) =>
                           renderLinkedAgentRow(ag, {
                             active: false,
                             pillTone: "muted",
-                            pillLabel: t(`tasks-core.${pillKey}`),
+                            pillLabel,
                           }),
                         )}
                       </ul>

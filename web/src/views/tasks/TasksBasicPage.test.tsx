@@ -10,6 +10,7 @@ import { SIDEBAR_DEFAULT } from "../../lib/layout";
 import { MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
 import { resetRoster, setRoster } from "../../lib/managers";
 import { applyCompleteSessions, reset } from "../../lib/store";
+import { stateName } from "../../lib/state-labels";
 import { RESIZE_STEP } from "../../ui/ResizeHandle";
 import {
   resetTasksRailCollapsedForTest,
@@ -2616,17 +2617,17 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
       url: "https://github.com/nwverse/persona/issues/23001",
     });
 
-    // 4. Tier 3: Brief goal matching task.title is hidden; criteria progress count renders; past agents fold by default.
+    // 4. Tier 3: Brief goal matching task.title is hidden; criteria progress count renders; past agents start open and fold on click.
     expect(host.querySelector('[data-testid="task-brief-goal"]')).toBeNull();
     expect(host.querySelector('[data-testid="task-criteria-progress"]')?.textContent).toContain("1/2");
     expect(host.querySelectorAll('[data-testid="task-agent-row"][data-agent-active="true"]')).toHaveLength(1);
-    expect(host.querySelector('[data-testid="task-agents-history-list"]')).toBeNull();
     const agentsToggle = host.querySelector<HTMLButtonElement>('[data-testid="task-agents-history-toggle"]')!;
-    expect(agentsToggle.getAttribute("aria-expanded")).toBe("false");
-    act(() => agentsToggle.click());
-    await flush();
     expect(agentsToggle.getAttribute("aria-expanded")).toBe("true");
     expect(host.querySelectorAll('[data-testid="task-agent-row"][data-agent-active="false"]')).toHaveLength(1);
+    act(() => agentsToggle.click());
+    await flush();
+    expect(agentsToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector('[data-testid="task-agents-history-list"]')).toBeNull();
 
     // 5. General stage_kind & empty new task: stage bar and empty links section stay hidden; notes sit right below hero.
     act(() => root.render(<TaskDetailView taskId="todo_p419c_empty" manager="team-mgr" />));
@@ -2642,103 +2643,151 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     expect(doneBar.querySelector('li[data-stage="done"]')?.getAttribute("data-state")).toBe("done");
   });
 
-  it("folds finished unreleased sessions under past sessions with Ended pill instead of Active", async () => {
-    applyCompleteSessions([
-      {
-        manager: "team-mgr",
-        machine_id: "mac-studio",
-        session_id: "sess_running",
-        title: "Running worker",
-        cwd: "/repo",
-        status: "working",
-        state: "working",
-      },
-      {
-        manager: "team-mgr",
-        machine_id: "mac-studio",
-        session_id: "sess_asking",
-        title: "Asking worker",
-        cwd: "/repo",
-        status: "blocked",
-        state: "needs_you",
-      },
-      {
-        manager: "team-mgr",
-        machine_id: "mac-studio",
-        session_id: "sess_finished",
-        title: "Finished worker",
-        cwd: "/repo",
-        status: "done",
-        state: "idle",
-      },
-    ]);
+  // A session of a linked agent, as the hub lists it.
+  const linkedSession = (session_id: string, title: string, state: "working" | "needs_you" | "unread" | "idle" | "offline") => ({
+    manager: "team-mgr",
+    machine_id: "mac-studio",
+    session_id,
+    title,
+    cwd: "/repo",
+    status: state === "working" ? "working" : state === "needs_you" ? "blocked" : "done",
+    state,
+  });
+  const linkedAgent = (session_id: string, title: string, linked_at: string, extra: Record<string, string> = {}) => ({
+    machine_id: "mac-studio",
+    session_id,
+    linked_at,
+    title,
+    agent: "claude",
+    ...extra,
+  });
+  const serveTaskDetail = (id: string, agents: ReturnType<typeof linkedAgent>[], extra: Record<string, unknown> = {}) =>
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
       if (url.endsWith("/timeline")) return json({ events: [] });
       if (url.endsWith("/repositories") || url.includes("/external-bindings") || url.includes("/assistant")) {
         return json({ repositories: [], bindings: [], communications: [] });
       }
-      return json({
-        ...makeRichDetail({
-          id: "todo_agent_states",
-          title: "Check agent status split",
-          agents: [
-            {
-              machine_id: "mac-studio",
-              session_id: "sess_running",
-              linked_at: "2026-12-01T09:00:00Z",
-              title: "Running worker",
-              agent: "claude",
-            },
-            {
-              machine_id: "mac-studio",
-              session_id: "sess_asking",
-              linked_at: "2026-12-01T08:30:00Z",
-              title: "Asking worker",
-              agent: "claude",
-            },
-            {
-              machine_id: "mac-studio",
-              session_id: "sess_finished",
-              linked_at: "2026-12-01T08:00:00Z",
-              title: "Finished worker",
-              agent: "claude",
-            },
-            {
-              machine_id: "mac-studio",
-              session_id: "sess_released",
-              linked_at: "2026-12-01T07:00:00Z",
-              released_at: "2026-12-01T07:30:00Z",
-              title: "Released worker",
-              agent: "codex",
-            },
-          ],
-        }),
-        links: [],
-        gates: [],
-      });
+      return json({ ...makeRichDetail({ id, title: "Check agent status split", agents, ...extra }), links: [], gates: [] });
     });
+  const rowsIn = (list: string) =>
+    [...host.querySelectorAll<HTMLElement>(`[data-testid="${list}"] [data-testid="task-agent-row"]`)];
+
+  it("keeps every live linked session in the list with its state, and shows past sessions open", async () => {
+    applyCompleteSessions([
+      linkedSession("sess_running", "Running worker", "working"),
+      linkedSession("sess_asking", "Asking worker", "needs_you"),
+      linkedSession("sess_unread", "Unread worker", "unread"),
+      linkedSession("sess_seen", "Seen worker", "idle"),
+      linkedSession("sess_stopped", "Stopped worker", "offline"),
+    ]);
+    serveTaskDetail("todo_agent_states", [
+      linkedAgent("sess_running", "Running worker", "2026-12-01T09:00:00Z"),
+      linkedAgent("sess_asking", "Asking worker", "2026-12-01T08:50:00Z"),
+      linkedAgent("sess_unread", "Unread worker", "2026-12-01T08:40:00Z"),
+      linkedAgent("sess_seen", "Seen worker", "2026-12-01T08:30:00Z"),
+      linkedAgent("sess_stopped", "Stopped worker", "2026-12-01T08:20:00Z"),
+      linkedAgent("sess_released", "Released worker", "2026-12-01T07:00:00Z", { released_at: "2026-12-01T07:30:00Z" }),
+    ]);
 
     act(() => root.render(<TaskDetailView taskId="todo_agent_states" manager="team-mgr" />));
     await flush();
 
-    const activeRows = [...host.querySelectorAll<HTMLElement>('[data-testid="task-agents-active-list"] [data-testid="task-agent-row"]')];
-    expect(activeRows).toHaveLength(2);
-    expect(activeRows[0].textContent).toContain("Running worker");
-    expect(activeRows[0].textContent).toContain(t("tasks-core.agent_active"));
-    expect(activeRows[1].textContent).toContain("Asking worker");
-    expect(activeRows[1].textContent).toContain(t("tasks-core.phase_needs_you"));
+    const active = rowsIn("task-agents-active-list");
+    expect(active.map((r) => r.textContent)).toEqual([
+      expect.stringContaining("Running worker"),
+      expect.stringContaining("Asking worker"),
+      expect.stringContaining("Unread worker"),
+      expect.stringContaining("Seen worker"),
+    ]);
+    expect(active[0].textContent).toContain(stateName("working"));
+    expect(active[1].textContent).toContain(stateName("needs_you"));
+    expect(active[2].textContent).toContain(stateName("unread"));
+    expect(active[3].textContent).toContain(stateName("idle"));
+    expect(active[1].querySelector(".tasks-core-pill")?.getAttribute("data-tone")).toBe("attention");
+    expect(active[3].querySelector(".tasks-core-pill")?.getAttribute("data-tone")).toBe("muted");
 
+    // past sessions are open without a click
     const toggle = host.querySelector<HTMLButtonElement>('[data-testid="task-agents-history-toggle"]')!;
-    expect(toggle.textContent).toContain("2");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const past = rowsIn("task-agents-history-list");
+    expect(past).toHaveLength(2);
+    expect(past[0].textContent).toContain("Stopped worker");
+    expect(past[0].textContent).toContain(stateName("offline"));
+    expect(past[1].textContent).toContain("Released worker");
+    expect(past[1].textContent).toContain(t("tasks-core.agent_released"));
+
     act(() => toggle.click());
     await flush();
+    expect(rowsIn("task-agents-history-list")).toHaveLength(0);
+    expect(toggle.textContent).toContain("2");
+  });
 
-    const historyRows = [...host.querySelectorAll<HTMLElement>('[data-testid="task-agents-history-list"] [data-testid="task-agent-row"]')];
-    expect(historyRows).toHaveLength(2);
-    expect(historyRows[0].textContent).toContain("Finished worker");
-    expect(historyRows[0].textContent).toContain(t("tasks-core.agent_ended"));
-    expect(historyRows[1].textContent).toContain("Released worker");
-    expect(historyRows[1].textContent).toContain(t("tasks-core.agent_released"));
+  it("does not move a linked session when its turn ends and the user reads it", async () => {
+    applyCompleteSessions([
+      linkedSession("sess_a", "First worker", "working"),
+      linkedSession("sess_b", "Second worker", "working"),
+    ]);
+    serveTaskDetail("todo_agent_stable", [
+      linkedAgent("sess_a", "First worker", "2026-12-01T09:00:00Z"),
+      linkedAgent("sess_b", "Second worker", "2026-12-01T08:00:00Z"),
+    ]);
+
+    act(() => root.render(<TaskDetailView taskId="todo_agent_stable" manager="team-mgr" />));
+    await flush();
+    expect(rowsIn("task-agents-active-list").map((r) => r.textContent)).toEqual([
+      expect.stringContaining("First worker"),
+      expect.stringContaining("Second worker"),
+    ]);
+
+    for (const state of ["unread", "idle"] as const) {
+      act(() =>
+        applyCompleteSessions([linkedSession("sess_a", "First worker", state), linkedSession("sess_b", "Second worker", "working")]),
+      );
+      await flush();
+      const rows = rowsIn("task-agents-active-list");
+      expect(rows.map((r) => r.textContent)).toEqual([
+        expect.stringContaining("First worker"),
+        expect.stringContaining("Second worker"),
+      ]);
+      expect(rows[0].textContent).toContain(stateName(state));
+      expect(host.querySelector('[data-testid="task-agents-history-toggle"]')).toBeNull();
+    }
+  });
+
+  it("keeps Open in the header when the only linked session is seen", async () => {
+    applyCompleteSessions([linkedSession("sess_seen", "Seen worker", "idle")]);
+    serveTaskDetail("todo_agent_seen", [linkedAgent("sess_seen", "Seen worker", "2026-12-01T09:00:00Z")]);
+
+    act(() => root.render(<TaskDetailView taskId="todo_agent_seen" manager="team-mgr" canWrite />));
+    await flush();
+
+    expect(rowsIn("task-agents-active-list")).toHaveLength(1);
+    expect(host.querySelector('[data-testid="task-open-active-agent"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="task-hand-over"]')).toBeNull();
+  });
+
+  it("moves sessions that are not running to past sessions once the task is done", async () => {
+    applyCompleteSessions([
+      linkedSession("sess_running", "Running worker", "working"),
+      linkedSession("sess_seen", "Seen worker", "idle"),
+    ]);
+    serveTaskDetail(
+      "todo_agent_done",
+      [
+        linkedAgent("sess_running", "Running worker", "2026-12-01T09:00:00Z"),
+        linkedAgent("sess_seen", "Seen worker", "2026-12-01T08:00:00Z"),
+      ],
+      { done_at: "2026-12-01T10:00:00Z" },
+    );
+
+    act(() => root.render(<TaskDetailView taskId="todo_agent_done" manager="team-mgr" />));
+    await flush();
+
+    expect(rowsIn("task-agents-active-list").map((r) => r.textContent)).toEqual([expect.stringContaining("Running worker")]);
+    const past = rowsIn("task-agents-history-list");
+    expect(past).toHaveLength(1);
+    expect(past[0].textContent).toContain("Seen worker");
+    expect(past[0].textContent).toContain(stateName("idle"));
   });
 });

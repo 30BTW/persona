@@ -184,7 +184,6 @@
   "agent_unlinked": "已解除 Agent 关联",
   "agent_released": "已结束",
   "agent_ended": "已结束",
-  "agent_active": "进行中",
   "section_external_run": "外部工作",
   "external_run_edit": "跟踪外部工作",
   "external_run_clear": "清除",
