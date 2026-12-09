@@ -326,6 +326,31 @@ describe("New Agent preparation ownership", () => {
     expect(calls.filter((c) => c.url.includes("/files?"))).toHaveLength(1);
   });
 
+  it("opens the tray's pictures full size, and Esc closes only the viewer", async () => {
+    await attach("first.png", true);
+    await attach("notes.txt");
+    await attach("second.png", true);
+    // the viewer measures its stage; jsdom has no ResizeObserver
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const opener =(name: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${t("newagent.attachment_open", { name })}"]`);
+    const viewer = () => document.querySelector<HTMLElement>("[role=dialog][data-viewer-backdrop]");
+    const preview = document.querySelector<HTMLImageElement>('img[alt="second.png"]')!.getAttribute("src");
+    expect(opener("notes.txt")).toBeNull();
+    await act(async () => opener("second.png")!.click());
+    await tick();
+    // the pictures only, from the one tapped
+    expect(viewer()?.getAttribute("aria-label")).toBe("second.png 2 / 2");
+    expect(viewer()!.querySelector(`img[src="${preview}"]`)).not.toBeNull();
+    expect(viewer()!.querySelector(`button[aria-label="${t("chat-imageviewer.open_in_new_tab")}"]`)).not.toBeNull();
+    await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
+    expect(viewer()?.getAttribute("aria-label")).toBe("first.png 1 / 2");
+    await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(viewer()).toBeNull();
+    expect(closes).toBe(0);
+    expect(textarea().value).toBe("Submitted task");
+    expect(document.querySelectorAll("[data-attachment-id]")).toHaveLength(3);
+  });
+
   it("keeps admitted image content after removal and gives launch previews their own lifetime", async () => {
     await attach("submitted.png", true);
     const original = document.querySelector<HTMLImageElement>('img[alt="submitted.png"]')!.src;

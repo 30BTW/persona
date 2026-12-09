@@ -92,9 +92,20 @@ const DesktopTemporaryRow = lazyPage(() => import("./NewAgentDesktop").then((m) 
 const DesktopFolderNote = lazyPage(() => import("./NewAgentDesktop").then((m) => m.DesktopFolderNote));
 const NewFolderButton = lazyPage(() => import("./NewAgentDesktop").then((m) => m.NewFolderButton));
 const NewFolderNaming = lazyPage(() => import("./NewAgentDesktop").then((m) => m.NewFolderNaming));
+// a picture in the first message's tray, opened full size: the chat's viewer, loaded on the first tap
+const AttachmentViewer = lazyPage(() => import("./chat/ImageViewer").then((m) => m.ImageViewer));
 
 /** A forwarded picture (lib/drafts.ts DraftImage, base64) as a file for the first message's tray. */
 const draftImageFile = (img: DraftImage) => base64File(img.name, img.mime, img.data);
+
+/** The first message's pictures full size, from the one tapped: zoom, ← / →, download, the original in a new tab. Files
+ *  without a preview are left out. */
+function AttachmentPictures({ attachments, open, onClose }: { attachments: LocalAttachment[]; open: string; onClose: () => void }) {
+  const pictures = attachments.flatMap((a) => a.url ? [{ id: a.id, src: a.url, mime: a.mime, label: a.name, name: a.name }] : []);
+  const start = pictures.findIndex((p) => p.id === open);
+  if (start < 0) return null;
+  return <Suspense fallback={null}><AttachmentViewer images={pictures} start={start} onClose={onClose} /></Suspense>;
+}
 
 /** Classifies a launcher's permission-mode controls so preset picks and rendering share one rule (#8261, #17239). */
 function launcherPermissionKinds(agent: string, entry: Launcher | undefined, nativeOmp = false) {
@@ -299,6 +310,8 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const [projectDocument, setProjectDocument] = useState<{ snapshot: ProjectDocumentSnapshot; owner: string; manager: string } | null>(null);
   const keys = useMemo(browserStartKeys, []);
   const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
+  // the tray's picture shown full size, by attachment id
+  const [viewing, setViewing] = useState<string>();
   // messages forwarded to a new Agent (#3899, #3838, lib/forward.ts): their card over the first message, which carries
   // them in front
   const [forwards, setForwards] = useState<ContextRef[]>([]);
@@ -1475,10 +1488,12 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
               {/* an Inbox item handed to a new Agent (#5933) shows as forwarded from where it came ("Lark · <title>"); shown
                   only: it goes as the <persona-context> an Agent target gets */}
               {forwards.length > 0 && <div className="px-2 pt-2" data-new-agent-forward>{forwards.length > 1 ? <Suspense fallback={null}><ForwardGroupBar forwards={forwards} onRemove={() => setForwards([])} /></Suspense> : <ForwardBar forward={forwards[0].kind === "context" ? { ...forwards[0], attrs: { author: forwards[0].title } } : forwards[0]} onRemove={() => setForwards([])} />}</div>}
-              {attachments.length > 0 && <div className="px-3 pt-2"><AttachmentTray attachments={attachments} onRemove={(id) => {
+              {attachments.length > 0 && <div className="px-3 pt-2"><AttachmentTray attachments={attachments} onOpen={setViewing}
+                openLabel={(name) => t("newagent.attachment_open", { name })} onRemove={(id) => {
                 releaseAttachments(attachments.filter((a) => a.id === id));
                 setAttachments((current) => current.filter((a) => a.id !== id));
               }} /></div>}
+              {viewing !== undefined && <AttachmentPictures attachments={attachments} open={viewing} onClose={() => setViewing(undefined)} />}
               <textarea
                 ref={firstMessage}
                 autoFocus={typeof document === "undefined" || !document.documentElement.classList.contains("is-spatial")}
