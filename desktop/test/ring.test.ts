@@ -85,3 +85,55 @@ test("the island's Answer and Decline act as the notification's, and every chang
   ringer.act("call_gone", "decline"); // not ringing: nothing
   assert.equal(log.length, 4);
 });
+
+test("stale and duplicate notification callbacks after stop, action, or replacement are ignored", () => {
+  // 1. Late notification callback after stop() or stopAll() does not focus or send.
+  const h1 = harness();
+  h1.ringer.ring(ring);
+  const firstOn = h1.on();
+  h1.ringer.stop("call_ring");
+  const afterStop = h1.log.length;
+  firstOn.action(0);
+  firstOn.click();
+  assert.equal(h1.log.length, afterStop, "late callbacks after stop() must do nothing");
+
+  h1.ringer.ring(ring);
+  const beforeAll = h1.on();
+  h1.ringer.stopAll();
+  const afterStopAll = h1.log.length;
+  beforeAll.action(1);
+  beforeAll.click();
+  assert.equal(h1.log.length, afterStopAll, "late callbacks after stopAll() must do nothing");
+
+  // 2. Duplicate action + click (or island act + notification click) dispatches only once.
+  const h2 = harness();
+  h2.ringer.ring(ring);
+  const dupOn = h2.on();
+  dupOn.action(0);
+  const afterFirstAct = h2.log.length;
+  dupOn.click();
+  dupOn.action(1);
+  assert.equal(h2.log.length, afterFirstAct, "duplicate notification events must not focus or send again");
+
+  h2.ringer.ring(ring);
+  const islandOn = h2.on();
+  h2.ringer.act("call_ring", "decline");
+  const afterIsland = h2.log.length;
+  islandOn.click();
+  assert.equal(h2.log.length, afterIsland, "notification click after island action must do nothing");
+
+  // 3. Stale callback from a replaced ring does not stop or hijack the active replacement ring.
+  const h3 = harness();
+  h3.ringer.ring(ring);
+  const oldOn = h3.on();
+  h3.ringer.ring({ ...ring, body: "Second ring" });
+  const newOn = h3.on();
+  const afterReplace = h3.log.length;
+  oldOn.action(1);
+  oldOn.click();
+  assert.equal(h3.ringer.size, 1, "stale callback must not cancel the active replacement ring");
+  assert.equal(h3.log.length, afterReplace, "stale callback must not focus or send");
+  newOn.action(0);
+  assert.equal(h3.ringer.size, 0);
+  assert.deepEqual(h3.log.slice(afterReplace), ["close", "attention off", "focus", "send call_ring answer"]);
+});

@@ -44,7 +44,9 @@ export class DesktopRinger {
     const r = parseRing(value);
     if (!r) return;
     this.stop(r.id);
+    let entry: { ring: DesktopRing; stop: () => void; act: (action: DesktopRingAction) => void } | undefined;
     const answered = (action: DesktopRingAction) => {
+      if (!entry || this.rings.get(r.id) !== entry) return;
       this.stop(r.id);
       if (action !== "decline") this.deps.focus();
       this.deps.send(r.id, action);
@@ -55,14 +57,15 @@ export class DesktopRinger {
     });
     const stopAttention = this.deps.attention();
     this.deps.showInactive();
-    this.rings.set(r.id, {
+    entry = {
       ring: r,
       stop: () => {
         shown.close();
         stopAttention();
       },
       act: answered,
-    });
+    };
+    this.rings.set(r.id, entry);
     this.changed(this.now());
   }
 
