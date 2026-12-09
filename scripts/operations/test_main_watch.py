@@ -523,6 +523,21 @@ class MainWatchTests(unittest.TestCase):
         post.assert_called_once()
         self.assertTrue(post.call_args.args[-1].startswith("Abandon:"))
 
+    def test_exhaustion_preserves_abandoned_flag_across_repeated_polls_and_restarts(self):
+        self.watch.config["publish"] = True
+        digest = main_watch.normalized_failed_checks([check()])[1]
+        self.watch.state.data["failures"][digest] = {"attempts": main_watch.REPAIR_LIMIT, "issue": 123}
+        with mock.patch("main_watch.github_post") as post:
+            self.watch.record_failure(self.head, [check()])
+            self.watch.record_failure(self.head, [check()])
+            self.assertTrue(self.watch.state.data["failures"][digest].get("abandoned"))
+            self.watch.record_failure(self.head, [check()])
+            reloaded = MainWatch(self.config, verbose=False)
+            self.assertTrue(reloaded.state.data["failures"][digest].get("abandoned"))
+            reloaded.record_failure(self.head, [check()])
+        post.assert_called_once()
+        self.assertTrue(post.call_args.args[-1].startswith("Abandon:"))
+
     def test_verify_cleans_up_ephemeral_verification_home(self):
         import main_watch_verify
 

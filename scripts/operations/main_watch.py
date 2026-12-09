@@ -711,7 +711,8 @@ class MainWatch:
                   "next_attempt_at": float(record.get("next_attempt_at", 0)),
                   "issue": record.get("issue"), "repair_head": record.get("repair_head"),
                   "base_head": record.get("base_head"), "repair_branch": record.get("repair_branch"),
-                  "verified_checks": record.get("verified_checks")}
+                  "verified_checks": record.get("verified_checks"),
+                  "abandoned": bool(record.get("abandoned"))}
         # Persist evidence before attempting GitHub or a model. An interrupted
         # repair is retryable, never a false pass or an unbounded model loop.
         self.state.data["failures"][digest] = result
