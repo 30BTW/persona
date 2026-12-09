@@ -7,11 +7,13 @@ let package = Package(
     products: [
         .library(name: "TasksKernel", targets: ["TasksKernel"]),
         .library(name: "PersonalTodos", targets: ["PersonalTodos"]),
+        .library(name: "TaskWorkspace", targets: ["TaskWorkspace"]),
     ],
     dependencies: [.package(path: "../PersonaWire")],
     targets: [
         .target(name: "TasksKernel", dependencies: ["PersonaWire"]),
         .target(name: "PersonalTodos", dependencies: ["TasksKernel", "PersonaWire"]),
-        .testTarget(name: "TasksKernelTests", dependencies: ["TasksKernel", "PersonalTodos", "PersonaWire"]),
+        .target(name: "TaskWorkspace", dependencies: ["TasksKernel", "PersonaWire"]),
+        .testTarget(name: "TasksKernelTests", dependencies: ["TasksKernel", "PersonalTodos", "TaskWorkspace", "PersonaWire"]),
     ]
 )

@@ -1,9 +1,9 @@
 # Tasks Kernel on Apple
 
-The headless package supplies the list and detail data for people following Agent tasks and people managing their own
-checklists. `TasksKernel` is the Core library. `PersonalTodos` is an optional, separate library for the Personal To-dos
-module. The two stores share neither state nor item identity. Both use `PersonaWire` for existing schema-generated
-records and take a host-supplied `TaskTransport` for the current Hub connection.
+The headless package supplies data for people following Agent tasks, organizing tasks by direction, and managing their
+own checklists. `TasksKernel` is the Core library. `PersonalTodos` and `TaskWorkspace` are independent optional libraries
+for their respective modules. All three use schema-generated records from `PersonaWire` and take a host-supplied
+`TaskTransport` for the current Hub connection.
 
 ## Availability and routing
 
@@ -16,6 +16,9 @@ records and take a host-supplied `TaskTransport` for the current Hub connection.
 - From the optional library, `discovery.personalTodos(for:)` uses the selected manager's `module_features` marker
   `modules` and flag `module.personal-todos`. The hello can supply the default manager's flags when its own publication
   is missing. `.unannounced` keeps missing discovery distinct from an explicit opt-out.
+- `discovery.taskWorkspace(for:)` checks `module.task-workspace` for the selected manager in the same way. Feed live
+  discovery to `TaskWorkspaceStore` with `.setDiscovery`. It accepts reads and moves when that manager reports the module
+  available. Both requests carry the selected manager's header.
 - Pass `X-Persona-Manager` through unchanged using the supplied `URLRequest`. Fleet reads intentionally omit it.
   Every detail or write targets one manager. The explicit Core detail identity is `TaskAddress(manager:id:)`.
 
@@ -25,6 +28,7 @@ records and take a host-supplied `TaskTransport` for the current Hub connection.
 | --- | --- | --- |
 | TasksKernel | `filter`, `list`, `selectedTask`, `detail` | `refresh`, `setFilter`, `loadNextPage`, `openDetail`, `closeDetail`, `reset` |
 | PersonalTodos | `manager`, `list`, `selectedItem`, `detail` | `refresh`, `openDetail`, `closeDetail`, `reset` |
+| TaskWorkspace | `access`, `query`, `board`, `reorganization` | `setDiscovery`, `setQuery`, `refresh`, `reorganize`, `reset` |
 
 The stores are main-actor observable. `send(_:) async` publishes loading with the previous value for the same query
 while the client actor performs the request. State is idle, loading, loaded, or failed with an optional previous value.
@@ -41,9 +45,9 @@ deduplication uses the task's manager and ID together. Personal list order and c
 
 ## Commands and errors
 
-Call the feature client for writes and refresh the affected Store after success. Preserve the user's draft if a request
-fails. The Core client exposes create, edit, delete, seen and quiet operations and cold reads for timeline and private
-images. Use the same operation ID for a Core create retry. For edits/deletes, capture the owning manager's
+For Core and Personal To-dos writes, call the feature client and refresh the affected Store after success. Preserve the
+user's draft if a request fails. The Core client exposes create, edit, delete, seen and quiet operations and cold reads
+for timeline and private images. Use the same operation ID for a Core create retry. For edits/deletes, capture the owning manager's
 `/tasks/revision` token with the edit snapshot. A mismatched validator rejects the command before it is sent, and the
 client permits one in-flight Core write per manager. Any separate Hub writer can still change data between the revision
 read and the command. The server's conditional validators apply to GET. Fetch a new snapshot before retrying a conflict.
@@ -53,5 +57,9 @@ advertise cursor, ETag or revision headers. The server owns its conflicts and re
 Use `PersonalTodoDateChange` to distinguish an omitted date from a cleared date. Delegation returns an explicit Core
 `TaskAddress` in the same manager. Open that address through the Core detail action. A recorded handoff follows an
 already delivered message. The Main handoff sends the message itself.
+
+The Task Workspace Store sends reorganizations and refreshes the current board query after success. `directionOverride(for:)`
+provides the explicit direction to display while a move is pending or while the refreshed board is unavailable. On a
+rejected move the pending override is dropped. The refreshed board supplies effective directions, ordering, and counts.
 
 Run `swift test --package-path apple/Packages/TasksKernel -Xswiftc -warnings-as-errors` from the repository root.
