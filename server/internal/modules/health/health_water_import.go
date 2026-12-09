@@ -167,6 +167,12 @@ func (s *Service) importHealthWater(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, err)
 		return
 	}
+	currentSettings, err := s.healthIntakeSettings(ctx)
+	if err != nil {
+		intakeUnavailable(w)
+		return
+	}
+	settings.Protein = currentSettings.Protein
 	var receipt waterImportReceipt
 	migrated, err := s.store().Setting(ctx, waterImportKey, &receipt)
 	if err != nil {

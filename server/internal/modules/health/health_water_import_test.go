@@ -275,6 +275,48 @@ func waterImportAcceptance(t *testing.T, realDB bool) {
 			t.Fatalf("rows: %+v %v", rows, err)
 		}
 	})
+	t.Run("preserves_saved_protein_goal", func(t *testing.T) {
+		s, h, _ := importHarness(t, realDB)
+		custom := defaultHealthIntakeSettings()
+		custom.Protein.Goal = 135
+		if err := s.store().PutSetting(context.Background(), healthIntakeKey, custom); err != nil {
+			t.Fatal(err)
+		}
+		first := doWaterImport(t, s, 200)
+		if first.Settings.Water.Goal != 2400 || first.Settings.Protein.Goal != 135 {
+			t.Fatalf("first import clobbered protein goal: %+v", first.Settings)
+		}
+		stored, err := s.healthIntakeSettings(context.Background())
+		if err != nil || stored.Protein.Goal != 135 {
+			t.Fatalf("stored settings after first import: %+v %v", stored, err)
+		}
+		stored.Protein.Goal = 150
+		if err := s.store().PutSetting(context.Background(), healthIntakeKey, stored); err != nil {
+			t.Fatal(err)
+		}
+		h.water.Enabled = true
+		second := doWaterImport(t, s, 200)
+		if second.Settings.Water.Goal != 2400 || second.Settings.Protein.Goal != 150 {
+			t.Fatalf("re-import clobbered protein goal: %+v", second.Settings)
+		}
+		stored, err = s.healthIntakeSettings(context.Background())
+		if err != nil || stored.Protein.Goal != 150 {
+			t.Fatalf("stored settings after re-import: %+v %v", stored, err)
+		}
+	})
+}
+
+func TestHealthWaterImportSettingsReadFailureWritesNothing(t *testing.T) {
+	s, h, st := importHarness(t, false)
+	st.(*importMemoryStore).failKey(healthIntakeKey, errors.New("synthetic settings failure"))
+	doWaterImport(t, s, 503)
+	rows, err := st.HealthIntakeChanges(context.Background(), 0, 100)
+	if err != nil || len(rows) != 0 || !h.water.Enabled {
+		t.Fatalf("settings read error mutated state: rows=%+v err=%v enabled=%v", rows, err, h.water.Enabled)
+	}
+	if got := importSetting(t, s, waterImportKey); got != "" {
+		t.Fatalf("settings read error wrote receipt: %s", got)
+	}
 }
 
 func TestHealthWaterImport(t *testing.T)         { waterImportAcceptance(t, false) }
