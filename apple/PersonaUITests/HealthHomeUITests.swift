@@ -21,8 +21,13 @@ final class HealthHomeUITests: XCTestCase {
         for label in ["Allow", "允许", "OK", "好"] where springboard.buttons[label].waitForExistence(timeout: 1) {
             springboard.buttons[label].tap()
         }
-        let ready = bottom ? "health-privacy" : "health-today"
-        XCTAssertTrue(app.descendants(matching: .any)[ready].waitForExistence(timeout: 20), app.debugDescription)
+        let ready = app.descendants(matching: .any)[bottom ? "health-privacy" : "health-today"]
+        // `-showHealthBottom` scrolls to the privacy note once, a moment after the page loads; on the longest layout
+        // (dark, the largest size, the trends and items still coming in) that once can stop short of it: the rest by hand.
+        if bottom, !ready.waitForExistence(timeout: 20) {
+            for _ in 0..<6 where !ready.exists { app.swipeUp() }
+        }
+        XCTAssertTrue(ready.waitForExistence(timeout: bottom ? 5 : 20), app.debugDescription)
         return app
     }
 
@@ -129,7 +134,11 @@ final class HealthHomeUITests: XCTestCase {
             if button == "health-log-water-amount" { try shot(app, "health-water-amount") }
             let submit = alert.buttons["记录"]
             XCTAssertTrue(submit.isEnabled)
+            // Typing raised the keyboard and the alert slides up with it: tapped while it moves, the tap missed the button
+            // and the alert stayed (docs/lessons/testing.md). Tapped once it stands still, and it has to close.
+            submit.waitUntilStill()
             submit.tap()
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 5), "the \(unit) alert stayed after Log")
             expectation(for: NSPredicate { _, _ in (ring.value as? String) != before }, evaluatedWith: nil)
             waitForExpectations(timeout: 10)
             let undo = app.buttons["toast-action"]
