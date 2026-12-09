@@ -15,10 +15,12 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 APPLE = ROOT / 'apple'
 SWITCH = 'PERSONA_LEAN_DEV_BUILD'
-# What the iPhone app depends on in every build, in project.yml's order, and what only the whole build adds.
+# What the iPhone app depends on in every build, in project.yml's order, and what only the whole build adds. A package
+# that gives the app more than one product is listed once per product, as package/product.
 ALWAYS = ['LiveCommunicationKit.framework', 'PersonaWire', 'PersonaWidgets', 'PersonaNotify', 'MarkdownUI', 'BeautifulUI',
-          'PersonaSSH', 'PersonaKit', 'PersonaCore', 'MarqueeGlow', 'PersonaScreenKit', 'PersonaInputKit',
-          'PersonaModuleAPI', 'PersonaNavigationSchedules', 'PersonaIntegrations', 'PersonaAgentSwitch', 'TasksKernel', 'TasksKernel']
+          'PersonaSSH', 'PersonaKit', 'PersonaCore', 'PersonaTerminalVT', 'MarqueeGlow', 'PersonaScreenKit',
+          'PersonaInputKit', 'PersonaModuleAPI', 'PersonaNavigationSchedules', 'PersonaIntegrations', 'PersonaAgentSwitch',
+          'TasksKernel/TasksKernel', 'TasksKernel/PersonalTodos', 'TasksKernel/TaskWorkspace']
 WHOLE_ONLY = ['PersonaWatch', 'PersonaShare']
 # Scripts that run `xcodegen generate` on a spec other than apple/project.yml, which the switch does not touch.
 OTHER_PROJECTS = {
@@ -59,8 +61,14 @@ def dump(**switches):
     return json.loads(out)
 
 
+def dependency_name(dependency):
+    if 'package' in dependency and dependency.get('product'):
+        return f"{dependency['package']}/{dependency['product']}"
+    return dependency.get('target') or dependency.get('package') or dependency.get('sdk')
+
+
 def dependencies(project, target='Persona'):
-    return [d.get('target') or d.get('package') or d.get('sdk') for d in project['targets'][target]['dependencies']]
+    return [dependency_name(d) for d in project['targets'][target]['dependencies']]
 
 
 @unittest.skipUnless(shutil.which('xcodegen'), 'needs xcodegen')
@@ -135,9 +143,13 @@ class LeanDevBuildCallersTests(unittest.TestCase):
                 result = subprocess.run(['bash', '-eu', '-c', runner + block],
                                         env=dict(os.environ, LANE=lane, SOURCE='/fixture'),
                                         capture_output=True, text=True, timeout=30, check=True)
-                expected = ['/fixture/native/app-core/scripts/build-apple.sh']
-                if lane in ('ios18', 'vision'):
-                    expected.append('--simulator')
+                # Each native core the app links (PersonaCore, then the terminal VT parser since #27469), every slice
+                # unless the lane only runs on a simulator.
+                expected = []
+                for core in ('app-core', 'terminal-vt'):
+                    expected.append(f'/fixture/native/{core}/scripts/build-apple.sh')
+                    if lane in ('ios18', 'vision'):
+                        expected.append('--simulator')
                 self.assertEqual(result.stdout.splitlines(), expected)
 
     def test_every_other_caller_of_xcodegen_generates_the_whole_project(self):
