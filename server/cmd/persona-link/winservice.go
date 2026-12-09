@@ -223,14 +223,28 @@ func installTask(e *env, withNode, withTray bool, from string, invite *link.Pair
 		return link.NewTextError("link-cli.binary_install_failed", err, i18n.Args{"path": e.serviceExePath()})
 	}
 	file := e.taskFile()
+	prev, prevErr := os.ReadFile(file)
 	if err := writeUTF16(file, taskXML(e.user, e.serviceExePath(), args, e.now())); err != nil {
 		return err
 	}
 	if out, err := e.schtasks("/Create", "/TN", taskName, "/XML", file, "/F"); err != nil {
+		if errors.Is(prevErr, os.ErrNotExist) {
+			_ = os.Remove(file)
+		} else if prevErr == nil {
+			_ = os.WriteFile(file, prev, 0o600)
+		}
 		return link.NewTextError("link-cli.schtasks_create_failed", nil, i18n.Args{"error": orErr(out, err)})
 	}
 	started := e.now()
 	if out, err := e.schtasks("/Run", "/TN", taskName); err != nil {
+		if errors.Is(prevErr, os.ErrNotExist) {
+			_, _ = e.schtasks("/Delete", "/TN", taskName, "/F")
+			_ = os.Remove(file)
+		} else if prevErr == nil {
+			if os.WriteFile(file, prev, 0o600) == nil {
+				_, _ = e.schtasks("/Create", "/TN", taskName, "/XML", file, "/F")
+			}
+		}
 		return link.NewTextError("link-cli.schtasks_run_failed", nil, i18n.Args{"error": orErr(out, err)})
 	}
 	what := "persona-link"

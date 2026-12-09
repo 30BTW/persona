@@ -382,3 +382,148 @@ func TestInstallOnWindowsIgnoresPersonaNodeBinary(t *testing.T) {
 		t.Fatalf("nodeStatus() = %+v, want Bin=%q HasBin=true", st, f.personadBin())
 	}
 }
+
+func TestInstallOnWindowsRollsBackTaskOnFailure(t *testing.T) {
+	t.Run("fresh install create fails removes task file", func(t *testing.T) {
+		f, registered := newWindowsEnv(t)
+		node := filepath.Join(t.TempDir(), "personad.exe")
+		if err := os.WriteFile(node, []byte("node build"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		answer := f.onCommand
+		f.onCommand = func(call string) (string, error) {
+			if strings.HasPrefix(call, "schtasks /Create") {
+				return "ERROR: Access is denied.", errors.New("exit status 1")
+			}
+			return answer(call)
+		}
+		if err := install(f.env, []string{"--personad", node}); err == nil {
+			t.Fatal("expected install to fail when schtasks /Create fails")
+		}
+		if *registered {
+			t.Fatal("task should not be registered after failed /Create")
+		}
+		if fileExists(f.taskFile()) {
+			t.Fatalf("orphaned task XML left behind at %s", f.taskFile())
+		}
+		if s := gather(f.env).Service; s.Installed {
+			t.Fatalf("status reports Installed=true after failed /Create: %+v", s)
+		}
+		if st := nodeStatus(f.env); st.Installed {
+			t.Fatalf("nodeStatus reports Installed=true after failed /Create: %+v", st)
+		}
+	})
+
+	t.Run("fresh install run fails deletes task and removes task file", func(t *testing.T) {
+		f, registered := newWindowsEnv(t)
+		node := filepath.Join(t.TempDir(), "personad.exe")
+		if err := os.WriteFile(node, []byte("node build"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		answer := f.onCommand
+		f.onCommand = func(call string) (string, error) {
+			if strings.HasPrefix(call, "schtasks /Run") {
+				return "ERROR: The task could not be started.", errors.New("exit status 1")
+			}
+			return answer(call)
+		}
+		if err := install(f.env, []string{"--personad", node}); err == nil {
+			t.Fatal("expected install to fail when schtasks /Run fails")
+		}
+		if *registered {
+			t.Fatal("newly created task should be deleted after failed /Run")
+		}
+		if fileExists(f.taskFile()) {
+			t.Fatalf("orphaned task XML left behind at %s", f.taskFile())
+		}
+		if s := gather(f.env).Service; s.Installed {
+			t.Fatalf("status reports Installed=true after failed /Run: %+v", s)
+		}
+		if st := nodeStatus(f.env); st.Installed {
+			t.Fatalf("nodeStatus reports Installed=true after failed /Run: %+v", st)
+		}
+	})
+
+	t.Run("reinstall create fails restores previous task file", func(t *testing.T) {
+		f, registered := newWindowsEnv(t)
+		prevXML := taskXML(f.user, f.serviceExePath(), "supervise", f.now().Add(-time.Hour))
+		if err := writeUTF16(f.taskFile(), prevXML); err != nil {
+			t.Fatal(err)
+		}
+		prevBytes, err := os.ReadFile(f.taskFile())
+		if err != nil {
+			t.Fatal(err)
+		}
+		*registered = true
+		answer := f.onCommand
+		f.onCommand = func(call string) (string, error) {
+			if strings.HasPrefix(call, "schtasks /Create") {
+				return "ERROR: Access is denied.", errors.New("exit status 1")
+			}
+			return answer(call)
+		}
+		if err := install(f.env, []string{"--no-node"}); err == nil {
+			t.Fatal("expected reinstall to fail when schtasks /Create fails")
+		}
+		if !*registered {
+			t.Fatal("prior task should stay registered after failed reinstall /Create")
+		}
+		gotBytes, err := os.ReadFile(f.taskFile())
+		if err != nil {
+			t.Fatalf("task XML missing after failed reinstall: %v", err)
+		}
+		if string(gotBytes) != string(prevBytes) {
+			t.Fatalf("task XML was not restored after failed reinstall /Create")
+		}
+		if !nodeStatus(f.env).Installed {
+			t.Fatal("nodeStatus lost prior supervise config after failed reinstall /Create")
+		}
+	})
+
+	t.Run("reinstall run fails restores and re-registers previous task file", func(t *testing.T) {
+		f, registered := newWindowsEnv(t)
+		prevXML := taskXML(f.user, f.serviceExePath(), "supervise", f.now().Add(-time.Hour))
+		if err := writeUTF16(f.taskFile(), prevXML); err != nil {
+			t.Fatal(err)
+		}
+		prevBytes, err := os.ReadFile(f.taskFile())
+		if err != nil {
+			t.Fatal(err)
+		}
+		*registered = true
+		var createdXMLs []string
+		answer := f.onCommand
+		f.onCommand = func(call string) (string, error) {
+			switch {
+			case strings.HasPrefix(call, "schtasks /Create"):
+				x, rerr := readUTF16(f.taskFile())
+				if rerr != nil {
+					t.Fatalf("read task XML during /Create: %v", rerr)
+				}
+				createdXMLs = append(createdXMLs, x)
+			case strings.HasPrefix(call, "schtasks /Run"):
+				return "ERROR: The task could not be started.", errors.New("exit status 1")
+			}
+			return answer(call)
+		}
+		if err := install(f.env, []string{"--no-node"}); err == nil {
+			t.Fatal("expected reinstall to fail when schtasks /Run fails")
+		}
+		if !*registered {
+			t.Fatal("prior task should stay registered after failed reinstall /Run")
+		}
+		gotBytes, err := os.ReadFile(f.taskFile())
+		if err != nil {
+			t.Fatalf("task XML missing after failed reinstall /Run: %v", err)
+		}
+		if string(gotBytes) != string(prevBytes) {
+			t.Fatalf("task XML was not restored after failed reinstall /Run")
+		}
+		if len(createdXMLs) != 2 || createdXMLs[1] != prevXML {
+			t.Fatalf("expected second schtasks /Create to re-register prior XML; got %d create call(s)", len(createdXMLs))
+		}
+		if !nodeStatus(f.env).Installed {
+			t.Fatal("nodeStatus lost prior supervise config after failed reinstall /Run")
+		}
+	})
+}
