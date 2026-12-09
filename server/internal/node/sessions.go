@@ -234,8 +234,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		}
 		oscBlocked := a.Agent == "claude" && a.OSC7501 != nil && a.OSC7501.Authoritative &&
 			a.OSC7501.State == dialogwire.OSC7501Blocked
-		kind := host.ParsePane(a.PaneID).Kind
-		restingCodex := a.Agent == "codex" && (kind == host.Herdr || kind == host.HerdrCore) && (s.Status == proto.StatusIdle || s.Status == proto.StatusDone || s.Status == proto.StatusUnknown)
+		restingCodex := restingCodexPane(a, s.Status)
 		if (resting || oscBlocked || restingCodex) && !onList[id] && !n.isDriving(id) {
 			livePanes[a.PaneID] = true
 			head := ""

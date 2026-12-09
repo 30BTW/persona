@@ -295,6 +295,16 @@ func restingClaude(a host.Agent, status string) bool {
 	return status == proto.StatusDone || status == proto.StatusIdle || status == proto.StatusUnknown
 }
 
+// restingCodexPane identifies herdr Codex panes that can show an unreported hook review.
+func restingCodexPane(a host.Agent, status string) bool {
+	if a.Agent != "codex" {
+		return false
+	}
+	pane := host.ParsePane(a.PaneID)
+	return pane.ID != "" && (pane.Kind == host.Herdr || pane.Kind == host.HerdrCore) &&
+		(status == proto.StatusDone || status == proto.StatusIdle || status == proto.StatusUnknown)
+}
+
 // isDriving: Persona is working the session's TUI itself (modes.go): a picker it opened is not the user's to answer.
 func (n *Node) isDriving(id string) bool {
 	n.mu.Lock()

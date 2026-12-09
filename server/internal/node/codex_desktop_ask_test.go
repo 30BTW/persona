@@ -200,10 +200,11 @@ func TestCodexOlderInventoryCannotHideNewerQuestion(t *testing.T) {
 	}
 }
 
+const codexHooksReviewScreen = "  Hooks need review\n  8 hooks are new or changed.\n  Hooks can run outside the sandbox after you trust them.\n\n› 1. Review hooks\n  2. Trust all and continue\n  3. Continue without trusting (hooks won't run)\n\n  enter confirm · esc skip\n"
+
 func TestRestingHerdrCodexHooksReviewIsBlocked(t *testing.T) {
 	n, f, _ := codexNode(t, proto.StatusIdle)
-	const hooks = "  Hooks need review\n  8 hooks are new or changed.\n  Hooks can run outside the sandbox after you trust them.\n\n› 1. Review hooks\n  2. Trust all and continue\n  3. Continue without trusting (hooks won't run)\n\n  enter confirm · esc skip\n"
-	f.setScreen(cxPane, hooks)
+	f.setScreen(cxPane, codexHooksReviewScreen)
 	// Use the normal list. The resting-screen probe is deliberately asynchronous.
 	rows := n.sessionList(t.Context(), false)
 	n.dialogs.mu.Lock()
@@ -223,6 +224,9 @@ func TestRestingHerdrCodexHooksReviewIsBlocked(t *testing.T) {
 		}
 		return false
 	})
+	if !n.waitsOnUser(t.Context(), cxID) {
+		t.Fatal("listed hooks review was not recognized by the force-close guard")
+	}
 }
 
 func TestCodexDesktopQuestionHonorsTheSessionDirectoryBoundary(t *testing.T) {
