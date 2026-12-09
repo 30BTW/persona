@@ -279,6 +279,13 @@ func safeReadonlyGit(args []string, cwd string) bool {
 					if matchesLongFlagPrefix(flag, "--resolve-git-dir", len("--resolve-g")) {
 						return false
 					}
+				case "log", "shortlog", "show":
+					if flag == "--grep" && !hasVal {
+						if j+1 >= len(rest) {
+							return false
+						}
+						j++
+					}
 				case "grep":
 					if matchesLongFlagPrefix(flag, "--file", len("--fil")) ||
 						matchesLongFlagPrefix(flag, "--open-files-in-pager", len("--op")) ||
@@ -296,7 +303,7 @@ func safeReadonlyGit(args []string, cwd string) bool {
 				continue
 			}
 			if strings.HasPrefix(a, "-") && len(a) > 1 {
-				if strings.HasPrefix(a, "-o") || strings.HasPrefix(a, "-x") {
+				if (sub != "grep" && strings.HasPrefix(a, "-o")) || strings.HasPrefix(a, "-x") {
 					return false
 				}
 				switch sub {
@@ -307,7 +314,16 @@ func safeReadonlyGit(args []string, cwd string) bool {
 						if ch == 'o' || ch == 'O' || ch == 'x' {
 							return false
 						}
-						if strings.ContainsRune("nUSGLMCBl", rune(ch)) {
+						if ch == 'G' || ch == 'S' {
+							if k == len(bundle)-1 {
+								if j+1 >= len(rest) {
+									return false
+								}
+								j++
+							}
+							break
+						}
+						if strings.ContainsRune("nULMCBl", rune(ch)) {
 							break
 						}
 					}
@@ -334,7 +350,7 @@ func safeReadonlyGit(args []string, cwd string) bool {
 					bundle := a[1:]
 					for k := 0; k < len(bundle); k++ {
 						ch := bundle[k]
-						if ch == 'f' || ch == 'O' || ch == 'o' || ch == 'x' {
+						if ch == 'f' || ch == 'O' || ch == 'x' {
 							return false
 						}
 						if ch == 'e' {
@@ -476,7 +492,7 @@ func ghShortValueFlags(cmd, sub string) string {
 	case "run view":
 		return "Rqtaj"
 	case "run list":
-		return "RqtbceLsu"
+		return "RqtbceLsuw"
 	default:
 		return ""
 	}
@@ -512,6 +528,7 @@ func safeReadonlyGH(args []string) bool {
 	default:
 		return false
 	}
+	isRunList := args[0] == "run" && args[1] == "list"
 	valFlags := ghShortValueFlags(args[0], args[1])
 	for j := 2; j < len(args); j++ {
 		a := args[j]
@@ -529,7 +546,7 @@ func safeReadonlyGH(args []string) bool {
 			short, _, _ := strings.Cut(a[1:], "=")
 			for k := 0; k < len(short); k++ {
 				ch := short[k]
-				if ch == 'w' || ch == 'o' {
+				if (ch == 'w' && !isRunList) || ch == 'o' {
 					return false
 				}
 				// Stop scanning only when a short flag actually takes a value for this subcommand
