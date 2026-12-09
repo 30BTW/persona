@@ -1073,12 +1073,12 @@ func (n *Node) pollAgents(ctx context.Context) {
 			}
 		}
 		gen := n.outsideListGen.Load()
-		pass := newCodexListPass()
+		pass := n.newPollListPass()
 		list := n.sessionListIn(ctx, false, pass)
 		listed = time.Now()
 		if n.outsideListGen.Load() != gen {
 			gen = n.outsideListGen.Load()
-			pass = newCodexListPass()
+			pass = n.newPollListPass()
 			list = n.sessionListIn(ctx, false, pass)
 			listed = time.Now()
 		}

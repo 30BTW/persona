@@ -2562,6 +2562,10 @@ Always check `codexHomeStatus` / `codexHomeReadable` (or a bounded `probe` when 
 the thread registry) and read cached App thread rows (`cachedCodexAppThreads`) inside list passes instead of
 re-opening discovered homes on the caller goroutine.
 
+Reuse file existence across polls for up to 60 seconds while the parent directory's identity and timestamps match.
+Infer that files under a missing parent are absent only for the current pass. Look up symlink targets and file
+metadata afresh because they can change without touching the parent directory.
+
 Read published `session_index.jsonl` title snapshots during list decoration. Give title reloads their own lock and
 bounded warm-up slots so a slow title index cannot hold the rollout lock or prevent home verification.
 

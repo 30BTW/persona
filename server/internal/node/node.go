@@ -47,6 +47,7 @@ import (
 
 type Node struct {
 	cacheWarm           *assistantCachePool
+	pollExists          pollExistsCache
 	agyOutside          agyOutsideCache // the agy processes in terminals no engine runs (agyoutside.go)
 	agyModelPool        *agyModelRunPool
 	segmentStarts       segmentStarts

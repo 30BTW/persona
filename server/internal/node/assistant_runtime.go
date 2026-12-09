@@ -1393,6 +1393,6 @@ func fileExists(p string) bool {
 }
 
 func transcriptFileExistsIn(p string, pass *codexListPass) bool {
-	st, err := pass.stat(p)
-	return err == nil && !st.IsDir()
+	isDir, err := pass.pathPresence(p)
+	return err == nil && !isDir
 }

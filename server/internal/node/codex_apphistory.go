@@ -139,7 +139,7 @@ func withoutGoneRollout(src codexSource, pass *codexListPass) codexSource {
 // a paginated chat whose history goes on in another rollout segment (its rollout path, or the lineage the file was
 // written from: codex_history_lineage.go) whether a rollout is there or not. The list asks for every Codex row each
 // second, and almost every row is an ordinary chat whose rollout is its transcript: that is known from the rollout's
-// stat, which the list pass already has, so the file is not stat'ed for it (#5970).
+// existence check, which the list pass shares, so the App history file is not checked for it (#5970).
 func (n *Node) codexAppHistoryPath(src codexSource, pass *codexListPass) string {
 	p := n.codexAppHistoryFile(src)
 	if p == "" {
@@ -157,7 +157,7 @@ func (n *Node) codexAppHistoryPath(src codexSource, pass *codexListPass) string 
 	if !paginated && !rolloutless() {
 		return ""
 	}
-	if _, err := pass.stat(p); err != nil {
+	if _, err := pass.pathPresence(p); err != nil {
 		return ""
 	}
 	if paginated && !codexContinuationPath(t.RolloutPath) && !rolloutless() {
