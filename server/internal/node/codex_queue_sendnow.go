@@ -36,16 +36,31 @@ const codexQueueMaxPages = 32
 //     re-list every page to confirm removal. A failed or unconfirmed removal after the steer is
 //     the one uncertain-delivery outcome.
 func (n *Node) sendCodexQueuedNow(ctx context.Context, id string) error {
-	want := ""
-	if row, ok := n.lastCodexRow(id); ok && len(row.Queued) > 0 {
-		want = row.Queued[0]
+	unlock, err := n.inputTurn(ctx, id)
+	if err != nil {
+		return err
 	}
+	defer unlock()
 
 	// Pin the owner for the whole reconcile. The generic sendCodexInterjection re-resolves the
 	// owner and may turn/start when the turn has just ended, so it is intentionally not used here.
 	c, t, err := n.codexOwnerCtx(ctx, id)
-	if err != nil || c == nil || c.wire == nil || t.id == "" {
+	if err != nil {
+		if rpcCode(err) == codeRouteUnavailable {
+			return err
+		}
 		return refusal("send_now_unsupported", "This Codex conversation has no shared app-server route Persona can send through.", nil)
+	}
+	if c == nil || c.wire == nil || t.id == "" {
+		return refusal("send_now_unsupported", "This Codex conversation has no shared app-server route Persona can send through.", nil)
+	}
+	want := ""
+	if cached, fresh := n.codexCachedQueue(t.id); fresh {
+		if len(cached) > 0 {
+			want = cached[0]
+		}
+	} else if row, ok := n.lastCodexRow(id); ok && len(row.Queued) > 0 {
+		want = row.Queued[0]
 	}
 	turnID := n.codexActiveTurnForSendNow(ctx, c, t)
 	if turnID == "" {

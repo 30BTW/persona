@@ -81,19 +81,26 @@ func (n *Node) appendCodexQueueText(threadID, text string) {
 	q.mu.Unlock()
 }
 
-// codexQueuedTexts returns the fresh projected queue for the thread, or nil when absent/stale.
-func (n *Node) codexQueuedTexts(threadID string) []string {
+// codexCachedQueue returns the fresh projected queue for the thread and reports whether a fresh
+// cache entry exists (distinguishing an empty cached queue from an absent or expired one).
+func (n *Node) codexCachedQueue(threadID string) ([]string, bool) {
 	if threadID == "" {
-		return nil
+		return nil, false
 	}
 	q := n.codexQueueStore()
 	q.mu.Lock()
 	e, ok := q.m[threadID]
 	q.mu.Unlock()
 	if !ok || time.Since(e.at) > codexQueueCacheTTL {
-		return nil
+		return nil, false
 	}
-	return append([]string(nil), e.texts...)
+	return append([]string(nil), e.texts...), true
+}
+
+// codexQueuedTexts returns the fresh projected queue for the thread, or nil when absent/stale.
+func (n *Node) codexQueuedTexts(threadID string) []string {
+	texts, _ := n.codexCachedQueue(threadID)
+	return texts
 }
 
 // codexTerminalQueueDispatch decides whether sendLocked must route a Codex follow-up on the

@@ -1606,13 +1606,17 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		case "session.queue.send_now":
 			// #21867 real-UI round 4: the manager leases the app_server route to a default /t pane Codex too
 			// (two live routes tie and app_server sorts first), so blacklisting this method here made the Web's
-			// Send now a guaranteed 409 even though sendQueuedNow -> sendCodexQueuedNow is the app-server
-			// reconcile (pinned owner/turn, full-page uniqueness, steer + queue/delete). An explicit
-			// app_server lease reaches that safe handler; only the un-routed external/read-only Codex stays
-			// refused here.
+			// Send now a guaranteed 409 even though sendCodexQueuedNow is the app-server reconcile (pinned
+			// owner/turn, full-page uniqueness, steer + queue/delete). Dispatch directly under an explicit
+			// app_server lease so app-server-only sessions without a pane agent work too; only the un-routed
+			// external/read-only Codex stays refused here.
 			if !forceAppServer {
 				return nil, refusal("codex_read_only", "这个会话没有终端或启动器控制能力，请在原 app-server 中操作", nil)
 			}
+			if err := n.sendCodexQueuedNow(ctx, p.SessionID); err != nil {
+				return nil, err
+			}
+			return map[string]any{"sent": true}, nil
 		case "session.modes":
 			if err := p.Orchestrator.Validate(); err != nil {
 				return nil, refusal("invalid_orchestrator_model", err.Error(), nil)

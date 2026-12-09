@@ -56,12 +56,21 @@ func (n *Node) editCodexQueue(ctx context.Context, id string, keep []int, expect
 	err = c.wire.call(ctx, "thread/queue/delete", map[string]any{
 		"threadId": thread.id, "queuedSubmissionId": entry.ID,
 	}, &result)
-	n.refreshCodexQueueFromWire(c, thread.id)
 	if err != nil {
+		n.refreshCodexQueueFromWire(c, thread.id)
 		return nil, err
 	}
 	if !result.Deleted {
+		n.refreshCodexQueueFromWire(c, thread.id)
 		return nil, changed()
 	}
+	remaining := make([]string, 0, len(keep))
+	for _, idx := range keep {
+		remaining = append(remaining, expected[idx])
+	}
+	n.rememberCodexQueueTexts(thread.id, remaining)
+	n.refreshCodexQueueFromWire(c, thread.id)
+	n.notifyCodex()
+	n.notifySessionsSoon()
 	return expected, nil
 }
