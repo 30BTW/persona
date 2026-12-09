@@ -358,9 +358,8 @@ func TestTodoCategoryModelUsesConfiguredTriageOrKB(t *testing.T) {
 }
 
 type heldTodoCategoryResultStore struct {
-	*repositorystore.Store
-	writing chan struct{}
-	release chan struct{}
+	Store            *repositorystore.Store
+	writing, release chan struct{}
 }
 
 func (st *heldTodoCategoryResultStore) FinishTodoCategoryAI(
@@ -379,7 +378,7 @@ func TestTodoCategoryResultWriteDoesNotDelayCreationOrDispatch(t *testing.T) {
 	st := &heldTodoCategoryResultStore{
 		Store: repositorystore.New(todoTestDB(t)), writing: make(chan struct{}), release: make(chan struct{}),
 	}
-	s, f := newTaskServiceOn(t, st)
+	s, f := newTaskServiceOn(t, overrideRepos(st.Store, st))
 	e := &todoEnv{t: t, s: s, f: f}
 	t.Cleanup(func() {
 		close(st.release)

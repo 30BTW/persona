@@ -119,7 +119,7 @@ func TestTodoAgentLinkTransferAndUnlink(t *testing.T) {
 
 // countingStore counts the agents' title writes.
 type countingStore struct {
-	*db.DB
+	DB            *db.DB
 	snapshotCalls atomic.Int64
 }
 
@@ -133,7 +133,7 @@ func (c *countingStore) UpdateTodoAgentSnapshot(ctx context.Context, machineID, 
 func TestTodoSnapshotAsyncUpdateAndDedupe(t *testing.T) {
 	database := todoTestDB(t)
 	cStore := &countingStore{DB: database}
-	e := newTodoEnv(t, cStore)
+	e := newTodoEnv(t, overrideDB(cStore.DB, cStore))
 	e.f.setSessions("macbook", proto.Session{SessionID: "s1", Title: "初始标题", Cwd: "/code", Agent: "claude"})
 	todo := e.create("待办 A")
 	e.must("PUT", "/api/v1/todos/"+todo.ID+"/agents/macbook/s1", "")
@@ -159,7 +159,7 @@ func TestTodoSnapshotAsyncUpdateAndDedupe(t *testing.T) {
 func TestTodoSnapshotIgnoresTitleStatusMarks(t *testing.T) {
 	database := todoTestDB(t)
 	cStore := &countingStore{DB: database}
-	e := newTodoEnv(t, cStore)
+	e := newTodoEnv(t, overrideDB(cStore.DB, cStore))
 	e.f.setSessions("macbook", proto.Session{SessionID: "s1", Title: "Claude Code", Cwd: "/code", Agent: "claude"})
 	todo := e.create("Spinner")
 	e.must("PUT", "/api/v1/todos/"+todo.ID+"/agents/macbook/s1", "")
@@ -305,7 +305,7 @@ func TestAutoDoneKeepsTheUsersChange(t *testing.T) {
 
 // failingStore fails reading the todos while failLoad is set.
 type failingStore struct {
-	*db.DB
+	DB       *db.DB
 	failLoad atomic.Bool
 }
 
@@ -319,7 +319,7 @@ func (f *failingStore) ListTodos(ctx context.Context) ([]db.TodoRow, error) {
 // gatedTodoStore holds the first write after armed is set, once it has committed, until release is
 // closed: a second device's write can then commit while the first one has not reached memory yet.
 type gatedTodoStore struct {
-	*db.DB
+	DB        *db.DB
 	armed     atomic.Bool
 	committed chan struct{}
 	release   chan struct{}
@@ -405,7 +405,7 @@ func todoDoneBoth(t *testing.T, e *todoEnv, database *db.DB, id string) (mem, ro
 // (open), not with A's older row applied last.
 func TestTodoPatchOrder(t *testing.T) {
 	g := newGatedTodoStore(todoTestDB(t))
-	e := newTodoEnv(t, g)
+	e := newTodoEnv(t, overrideDB(g.DB, g))
 	todo := e.create("two devices")
 	var a, b int
 	raceTodoWrites(e.s, g,
@@ -422,7 +422,7 @@ func TestTodoPatchOrder(t *testing.T) {
 // reopenTodo (a rejected acceptance) against the user's PATCH {done:true} committed after it: memory ends done.
 func TestTodoReopenOrder(t *testing.T) {
 	g := newGatedTodoStore(todoTestDB(t))
-	e := newTodoEnv(t, g)
+	e := newTodoEnv(t, overrideDB(g.DB, g))
 	todo := e.create("reopened")
 	e.must("PATCH", "/api/v1/todos/"+todo.ID, `{"done":true}`)
 	var reopenErr error
@@ -442,7 +442,7 @@ func TestTodoReopenOrder(t *testing.T) {
 // the user marker with done_by=review, which would reopen the task on later agent activity.
 func TestUserCompletionWinsLateSupervisorAcceptance(t *testing.T) {
 	g := newGatedTodoStore(todoTestDB(t))
-	e := newTodoEnv(t, g)
+	e := newTodoEnv(t, overrideDB(g.DB, g))
 	ctx := context.Background()
 	todo, err := e.s.createTodo(ctx, "Review rollout", "Choose a rollout", "conv1", "")
 	if err != nil {
@@ -464,7 +464,7 @@ func TestUserCompletionWinsLateSupervisorAcceptance(t *testing.T) {
 	}
 	reloadTodos(t, e.s)
 	e.s.taskWorking(ctx, "box", "s1", startRow{})
-	stored, err := g.GetTodo(ctx, todo.ID)
+	stored, err := g.DB.GetTodo(ctx, todo.ID)
 	got := todoNow(e.s, todo.ID)
 	if err != nil || stored.DoneAt == nil || stored.DoneBy != "" || got.DoneAt == nil || got.DoneBy != "" {
 		t.Fatalf("the user's completion changed: memory %+v, store %+v, error %v", got, stored, err)
@@ -481,7 +481,7 @@ func TestTodosCacheReliability(t *testing.T) {
 	}
 	fStore := &failingStore{DB: database}
 	fStore.failLoad.Store(true)
-	e := newTodoEnv(t, fStore)
+	e := newTodoEnv(t, overrideDB(fStore.DB, fStore))
 	if w := e.do("GET", "/api/v1/todos", ""); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("GET while failing: %d", w.Code)
 	}
@@ -778,7 +778,7 @@ func TestAgentDecisionToolsNeedTheStore(t *testing.T) {
 // pausingAutoDoneStore closes the todo in the database, then tells the test and waits for it before answering, the
 // way a slow round trip leaves room for other writers between the store's write and memory's.
 type pausingAutoDoneStore struct {
-	*db.DB
+	DB              *db.DB
 	stored, release chan struct{}
 }
 
@@ -794,7 +794,7 @@ func (p *pausingAutoDoneStore) AutoDoneTodo(ctx context.Context, id, reason stri
 func TestAutoDoneFollowsTheStoreAfterAnUnrelatedBump(t *testing.T) {
 	database := todoTestDB(t)
 	st := &pausingAutoDoneStore{DB: database, stored: make(chan struct{}), release: make(chan struct{})}
-	e := newTodoEnv(t, st)
+	e := newTodoEnv(t, overrideDB(st.DB, st))
 	todo := e.create("修")
 	type result struct {
 		ok  bool
@@ -861,7 +861,7 @@ func raceAutoDone(t *testing.T, e *todoEnv, st *pausingAutoDoneStore, id string,
 func TestAutoDoneThenRetitleKeepsTheNewTitle(t *testing.T) {
 	database := todoTestDB(t)
 	st := &pausingAutoDoneStore{DB: database, stored: make(chan struct{}), release: make(chan struct{})}
-	e := newTodoEnv(t, st)
+	e := newTodoEnv(t, overrideDB(st.DB, st))
 	todo := e.create("old title")
 	var retitled bool
 	var retitleErr error
@@ -885,7 +885,7 @@ func TestAutoDoneThenRetitleKeepsTheNewTitle(t *testing.T) {
 func TestAutoDoneThenFailKeepsTheClose(t *testing.T) {
 	database := todoTestDB(t)
 	st := &pausingAutoDoneStore{DB: database, stored: make(chan struct{}), release: make(chan struct{})}
-	e := newTodoEnv(t, st)
+	e := newTodoEnv(t, overrideDB(st.DB, st))
 	todo := e.create("修")
 	var failErr error
 	raceAutoDone(t, e, st, todo.ID, func() { failErr = e.s.failTodo(context.Background(), todo.ID, "agent did not start") })

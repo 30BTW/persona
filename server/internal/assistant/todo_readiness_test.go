@@ -63,7 +63,7 @@ func TestTodoReadinessPostgresProtectsApprovedPRWaitAfterLabsRollback(t *testing
 	}
 }
 
-type unreadableTodoBlockers struct{ *db.DB }
+type unreadableTodoBlockers struct{}
 
 func (unreadableTodoBlockers) ListTodoBlockersByTodo(context.Context, string) ([]db.TodoBlockerRow, error) {
 	return nil, errors.New("blocker store read failed")
@@ -93,7 +93,7 @@ func TestTodoReadinessPostgresKeepsWorkspaceQueuedOnBlockerReadError(t *testing.
 		t.Fatalf("expected workspace queue, got %+v", q)
 	}
 
-	s.setStore(func() Store { return unreadableTodoBlockers{database} })
+	s.setStore(func() Store { return overrideDB(database, unreadableTodoBlockers{}) })
 	row, ok, err := s.viewedTodo(ctx, plan.Tasks[0].TodoID)
 	if err != nil || !ok || row.View.Phase != assistantwire.TodoPhaseWaiting {
 		t.Fatalf("unreadable prerequisites looked ready in projection: view=%+v ok=%v err=%v", row.View, ok, err)

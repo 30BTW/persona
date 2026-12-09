@@ -254,7 +254,7 @@ func TestBlockedAsksRouteAnswerIsARecordedRefusal(t *testing.T) {
 
 func TestRecordedDecisionConfirmedWriteNeverRedelivers(t *testing.T) {
 	st := &writeFailStore{DB: todoTestDB(t)}
-	s, f, todo := newDecisionAnswerServiceOn(t, st)
+	s, f, todo := newDecisionAnswerServiceOn(t, overrideDB(st.DB, st))
 	waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
 	if _, err := reviewErr(s, todo.ID, ryokanDecision()); err != nil {
 		t.Fatal(err)

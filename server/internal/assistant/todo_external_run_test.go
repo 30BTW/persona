@@ -467,7 +467,7 @@ func externalRunToolAdvertised(t *testing.T, s *Service) bool {
 
 // The relay can fail independently of the task database and its outbox.
 type externalRunRelayFault struct {
-	*db.DB
+	DB      *db.DB
 	blocked atomic.Bool
 	hit     atomic.Bool
 }
@@ -534,7 +534,7 @@ func TestTodoExternalRunFollowUpSurvivesRelayFailure(t *testing.T) {
 	} {
 		t.Run(string(terminal), func(t *testing.T) {
 			store := &externalRunRelayFault{DB: todoTestDB(t)}
-			s, todo, at := externalRunFollowUpFixture(t, store)
+			s, todo, at := externalRunFollowUpFixture(t, overrideDB(store.DB, store))
 			route := "/api/v1/todos/" + todo.ID + "/external-run"
 			box, ok := s.todoOutbox()
 			if !ok {
@@ -546,7 +546,7 @@ func TestTodoExternalRunFollowUpSurvivesRelayFailure(t *testing.T) {
 			if w.Code != http.StatusOK || !store.hit.Load() {
 				t.Fatalf("terminal PUT: %d %s, relay fault was hit: %t", w.Code, w.Body.String(), store.hit.Load())
 			}
-			stored, err := store.GetTodo(t.Context(), todo.ID)
+			stored, err := store.DB.GetTodo(t.Context(), todo.ID)
 			if err != nil || stored.ExternalRun == nil || stored.ExternalRun.Status != terminal {
 				t.Fatalf("terminal binding was not committed: row=%+v err=%v", stored, err)
 			}
@@ -563,7 +563,7 @@ func TestTodoExternalRunFollowUpSurvivesRelayFailure(t *testing.T) {
 
 			simulateSupervisionRestart(t, s)
 			store.blocked.Store(false)
-			restarted, _, _ := briefServiceOn(t, store, "Recover the release")
+			restarted, _, _ := briefServiceOn(t, overrideDB(store.DB, store), "Recover the release")
 			quietDigest(restarted) // the follow-up is an idle wake, which hands work back and goes at once (#22427)
 			setTodosV2Enabled(t, restarted, true)
 			w = serve(restarted, http.MethodPut, route, body)
@@ -595,7 +595,7 @@ func TestTodoExternalRunFollowUpWaitsThroughPause(t *testing.T) {
 		t.Run(pause, func(t *testing.T) {
 			ctx := t.Context()
 			store := &externalRunRelayFault{DB: todoTestDB(t)}
-			s, todo, at := externalRunFollowUpFixture(t, store)
+			s, todo, at := externalRunFollowUpFixture(t, overrideDB(store.DB, store))
 			store.blocked.Store(true)
 			route := "/api/v1/todos/" + todo.ID + "/external-run"
 			body := externalRunBody("workflow", "run-follow-up", assistantwire.TodoExternalRunStatusFailed, at.Add(time.Second))
@@ -623,7 +623,7 @@ func TestTodoExternalRunFollowUpWaitsThroughPause(t *testing.T) {
 			}
 			simulateSupervisionRestart(t, s)
 			store.blocked.Store(false)
-			restarted, _, _ := briefServiceOn(t, store, "Resume the release")
+			restarted, _, _ := briefServiceOn(t, overrideDB(store.DB, store), "Resume the release")
 			quietDigest(restarted)
 			// The fake hub seeds fresh settings on construction; restore the flags for this pause.
 			setSettings(t, restarted, func(v *Settings) { v.TodosV2 = new(pause == "reporter stopped"); v.TasksKernel.state = labsOff })

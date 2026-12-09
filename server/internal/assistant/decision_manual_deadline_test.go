@@ -172,24 +172,24 @@ func TestTerminalResumeDeadlineLoadsTasksBeforeRecordingReminder(t *testing.T) {
 	now := time.Now().UTC()
 	st := &failingStore{DB: todoTestDB(t)}
 	const id = "task"
-	if err := st.CreateTodo(ctx, db.TodoRow{ID: id, Title: "Resume the task", Origin: "conv", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if err := st.DB.CreateTodo(ctx, db.TodoRow{ID: id, Title: "Resume the task", Origin: "conv", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: id, Supervisor: "conv", State: reviewNeedsUser, UpdatedAt: now}); err != nil {
+	if err := st.DB.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: id, Supervisor: "conv", State: reviewNeedsUser, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	asks := map[string]acceptAsk{id: {
 		Conclusion: true, Outcome: outcomeDecide, Recommend: legacyTerminalOption, Reversible: true,
 		AskedAt: now.Add(-time.Hour), Deadline: now.Add(-time.Minute),
 	}}
-	if err := st.PutSetting(ctx, acceptanceKey, asks); err != nil {
+	if err := st.DB.PutSetting(ctx, acceptanceKey, asks); err != nil {
 		t.Fatal(err)
 	}
 	st.failLoad.Store(true)
-	e := newTodoEnv(t, st)
+	e := newTodoEnv(t, overrideDB(st.DB, st))
 	e.s.sweepTaskDeadlines(now)
 	var saved map[string]acceptAsk
-	if found, err := st.Setting(ctx, acceptanceKey, &saved); err != nil || !found || !saved[id].DueAt.IsZero() || deadlinePushes(e.f, id) != 0 {
+	if found, err := st.DB.Setting(ctx, acceptanceKey, &saved); err != nil || !found || !saved[id].DueAt.IsZero() || deadlinePushes(e.f, id) != 0 {
 		t.Fatalf("unreadable tasks consumed the reminder: ask %+v, found %v, error %v", saved[id], found, err)
 	}
 
@@ -197,7 +197,7 @@ func TestTerminalResumeDeadlineLoadsTasksBeforeRecordingReminder(t *testing.T) {
 	for range 2 {
 		e.s.sweepTaskDeadlines(now)
 	}
-	if found, err := st.Setting(ctx, acceptanceKey, &saved); err != nil || !found || saved[id].DueAt.IsZero() || deadlinePushes(e.f, id) != 1 {
+	if found, err := st.DB.Setting(ctx, acceptanceKey, &saved); err != nil || !found || saved[id].DueAt.IsZero() || deadlinePushes(e.f, id) != 1 {
 		t.Fatalf("after reload: ask %+v, pushes %d, found %v, error %v", saved[id], deadlinePushes(e.f, id), found, err)
 	}
 }

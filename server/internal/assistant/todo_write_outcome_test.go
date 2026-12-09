@@ -73,7 +73,7 @@ func writeOutcomeCases(t *testing.T) []writeOutcomeCase {
 // routed item, or the decision the words answer (InsertTodoDecision answers so for a to-do deleted meanwhile); and
 // whose deletion ledger can mark a session deleted once deletedAfter says so (the node took a send to it meanwhile).
 type writeFailStore struct {
-	*db.DB
+	DB                       *db.DB
 	failRouted, failDecision atomic.Bool
 	deletedAfter             atomic.Pointer[func(session string) bool]
 }
@@ -105,7 +105,7 @@ func (s *writeFailStore) InsertTodoDecision(ctx context.Context, r db.TodoDecisi
 func writeScene(t *testing.T, route, what string, answer json.RawMessage) *httptest.ResponseRecorder {
 	t.Helper()
 	st := &writeFailStore{DB: todoTestDB(t)}
-	s, f, todo := newDecisionAnswerServiceOn(t, st)
+	s, f, todo := newDecisionAnswerServiceOn(t, overrideDB(st.DB, st))
 	path, body := "/api/v1/assistant/conversations/conv1/route", `{"todo_id":"`+todo.ID+`","text":"Book the earlier train"}`
 	a := todo.Agents[0]
 	if route == "message" { // its Agent works on it
@@ -348,7 +348,8 @@ func TestConversationRouteAnswerRecordedSaysPendingOrRefused(t *testing.T) {
 			map[string]any{"code": "dialog_open", "delivered": "none", "recorded": true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s, f, todo := newDecisionAnswerServiceOn(t, &writeFailStore{DB: todoTestDB(t)})
+			st := &writeFailStore{DB: todoTestDB(t)}
+			s, f, todo := newDecisionAnswerServiceOn(t, overrideDB(st.DB, st))
 			waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
 			if _, err := reviewErr(s, todo.ID, ryokanDecision()); err != nil {
 				t.Fatal(err)
@@ -380,7 +381,7 @@ func TestConversationRouteAnswerRecordedSaysPendingOrRefused(t *testing.T) {
 // insert failure sends nothing; an in-doubt write error on that route still words its doubt as an answer's.
 func TestConversationRouteAnswerInDoubtSaysAnAnswer(t *testing.T) {
 	st := &writeFailStore{DB: todoTestDB(t)}
-	s, f, todo := newDecisionAnswerServiceOn(t, st)
+	s, f, todo := newDecisionAnswerServiceOn(t, overrideDB(st.DB, st))
 	waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
 	if _, err := reviewErr(s, todo.ID, ryokanDecision()); err != nil {
 		t.Fatal(err)
