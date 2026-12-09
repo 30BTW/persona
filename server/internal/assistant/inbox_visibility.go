@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -391,10 +392,10 @@ func (s *Service) lookupInboxReplyPreview(channel, target, replyTo string, visCf
 		if !sameMsg {
 			continue
 		}
-		preview := sanitizeOutboundDisplay(it.Summary, maxOutboundReplyPreviewRunes)
+		preview := outboundtext.SanitizeDisplay(it.Summary, outboundtext.MaxReplyPreviewRunes)
 		if preview == "" {
 			if ctxLines := strings.Split(strings.TrimSpace(it.Context), "\n"); len(ctxLines) > 0 {
-				preview = sanitizeOutboundDisplay(ctxLines[len(ctxLines)-1], maxOutboundReplyPreviewRunes)
+				preview = outboundtext.SanitizeDisplay(ctxLines[len(ctxLines)-1], outboundtext.MaxReplyPreviewRunes)
 			}
 		}
 		if preview == "" {

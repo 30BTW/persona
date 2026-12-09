@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -433,12 +434,12 @@ func (in *fakeInbox) answer(ctx context.Context, p AppCall) (json.RawMessage, bo
 					ResolvedName:      opt.ResolvedName,
 					Disabled:          opt.Disabled,
 					UnavailableReason: opt.UnavailableReason,
-					Hint:              sanitizeOutboundDisplay(opt.Hint, 200),
+					Hint:              outboundtext.SanitizeDisplay(opt.Hint, 200),
 				})
 			}
 			entries = append(entries, phase1Entry{
 				conn: c, sender: s, canonical: strings.TrimSpace(pr.CanonicalTarget),
-				replyPreview: sanitizeOutboundDisplay(pr.ReplyPreview, maxOutboundReplyPreviewRunes),
+				replyPreview: outboundtext.SanitizeDisplay(pr.ReplyPreview, outboundtext.MaxReplyPreviewRunes),
 				options:      opts, supported: true,
 			})
 		}

@@ -217,6 +217,7 @@ go server/internal/assistant/ownerwords/triage/sorting/sortingadapt core
 go server/internal/assistant/ownerwords/utterance core
 go server/internal/assistant/ownerwords/utterance/utteranceadapt core
 go server/internal/assistant/outboundscan core
+go server/internal/assistant/outboundtext core
 go server/internal/assistant/outboundvoice core
 go server/internal/assistant/platform core
 go server/internal/assistant/platform/platformtest core

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -373,7 +374,7 @@ func TestInboxSuggestAndSendBoundaryParity(t *testing.T) {
 				}
 				for _, m := range stored.Mentions {
 					idStr := string(m.ID)
-					if isNumericMentionUserID(idStr) {
+					if outboundtext.IsNumericMentionUserID(idStr) {
 						if gotTag := `<at user_id="` + idStr + `">`; strings.Contains(cliText, gotTag) {
 							t.Fatalf("larkcli emitted illegal numeric <at> XML %q in %q", gotTag, cliText)
 						}

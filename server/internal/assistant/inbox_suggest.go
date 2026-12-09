@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -795,12 +796,12 @@ func currentSuggestion(it *InboxItem) *InboxSuggestion {
 // mentionPresentInText reports whether @name appears as a complete mention token
 // in prose outside fenced code blocks, inline code spans, Markdown HTTP(S) links,
 // bare HTTP(S) URLs, and <at> tags, enforcing the unified leading and trailing
-// mention boundaries shared with inbox_senders_api and outbound_mentions.
+// mention boundaries shared with inbox_senders_api and outboundtext.
 func mentionPresentInText(text, name string) bool {
 	if text == "" || name == "" {
 		return false
 	}
-	return len(findProseMentionHits(text, []proseMentionCandidate{{name: name, order: 0}})) > 0
+	return len(outboundtext.FindProseMentionHits(text, []outboundtext.ProseMentionCandidate{{Name: name, Order: 0}})) > 0
 }
 
 // normalizeReplyMentions validates and deduplicates explicit mention bindings
@@ -811,8 +812,8 @@ func normalizeReplyMentions(text string, raw []InboxMention) ([]InboxMention, er
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	if len(raw) > maxOutboundMentions {
-		return nil, errSuggestion{fmt.Sprintf("mentions must contain at most %d entries", maxOutboundMentions)}
+	if len(raw) > outboundtext.MaxMentions {
+		return nil, errSuggestion{fmt.Sprintf("mentions must contain at most %d entries", outboundtext.MaxMentions)}
 	}
 	if inboxRawAtTagRe.MatchString(text) {
 		return nil, errSuggestion{"use plain @name in text with mentions instead of raw <at> tags"}
@@ -827,12 +828,12 @@ func normalizeReplyMentions(text string, raw []InboxMention) ([]InboxMention, er
 		}
 		name := m.Name
 		if name == "" || strings.TrimSpace(name) != name || !utf8.ValidString(name) ||
-			hasUnsafeOutboundDisplay(name, false) || hasInboxFormatControlRune(name) ||
-			strings.ContainsAny(name, "@\r\n") || utf8.RuneCountInString(name) > maxOutboundMentionNameRunes {
-			return nil, errSuggestion{fmt.Sprintf("each mention name must be one clean trimmed non-empty line without @ (at most %d characters)", maxOutboundMentionNameRunes)}
+			outboundtext.HasUnsafeDisplay(name, false) || hasInboxFormatControlRune(name) ||
+			strings.ContainsAny(name, "@\r\n") || utf8.RuneCountInString(name) > outboundtext.MaxMentionNameRunes {
+			return nil, errSuggestion{fmt.Sprintf("each mention name must be one clean trimmed non-empty line without @ (at most %d characters)", outboundtext.MaxMentionNameRunes)}
 		}
 		dedupeKey := id
-		if canon, _, isLark := normalizeLarkCLIAtUserID(id); isLark {
+		if canon, _, isLark := outboundtext.NormalizeLarkCLIAtUserID(id); isLark {
 			dedupeKey = canon
 		}
 		if prevName, exists := byID[dedupeKey]; exists {
@@ -848,14 +849,14 @@ func normalizeReplyMentions(text string, raw []InboxMention) ([]InboxMention, er
 		byName[name] = dedupeKey
 		out = append(out, InboxMention{ID: InboxMentionUserID(id), Name: name})
 	}
-	candidates := make([]proseMentionCandidate, len(out))
+	candidates := make([]outboundtext.ProseMentionCandidate, len(out))
 	for i, m := range out {
-		candidates[i] = proseMentionCandidate{name: m.Name, order: i}
+		candidates[i] = outboundtext.ProseMentionCandidate{Name: m.Name, Order: i}
 	}
-	hits := findProseMentionHits(text, candidates)
+	hits := outboundtext.FindProseMentionHits(text, candidates)
 	matched := make(map[int]bool, len(hits))
 	for _, h := range hits {
-		matched[h.order] = true
+		matched[h.Order] = true
 	}
 	for i, m := range out {
 		if !matched[i] {
@@ -875,13 +876,13 @@ func activeReplyMentions(text string, mentions []InboxMention) []InboxMention {
 	if len(mentions) == 0 || text == "" {
 		return nil
 	}
-	candidates := make([]proseMentionCandidate, 0, len(mentions))
+	candidates := make([]outboundtext.ProseMentionCandidate, 0, len(mentions))
 	for i, m := range mentions {
 		if m.ID != "" && m.Name != "" {
-			candidates = append(candidates, proseMentionCandidate{name: m.Name, order: i})
+			candidates = append(candidates, outboundtext.ProseMentionCandidate{Name: m.Name, Order: i})
 		}
 	}
-	hits := findProseMentionHits(text, candidates)
+	hits := outboundtext.FindProseMentionHits(text, candidates)
 	if len(hits) == 0 {
 		return nil
 	}
@@ -890,7 +891,7 @@ func activeReplyMentions(text string, mentions []InboxMention) []InboxMention {
 	// longest-first matching still prevents "@Alice Smith" from activating "@Alice".
 	survivedNames := make(map[string]bool, len(hits))
 	for _, h := range hits {
-		survivedNames[mentions[h.order].Name] = true
+		survivedNames[mentions[h.Order].Name] = true
 	}
 	out := make([]InboxMention, 0, len(mentions))
 	for _, m := range mentions {

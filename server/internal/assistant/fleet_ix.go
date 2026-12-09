@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
 	"github.com/nwverse/persona/server/internal/assistant/codexq"
+	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -1483,7 +1484,7 @@ func editedAnswerAllowed(ix proto.Interaction, r proto.Resolution) bool {
 	if r.SelectedSender != "" && len(ix.SenderOptions) == 0 {
 		return false
 	}
-	if ix.ToolName == "message_send" && len(r.EditedText) > maxOutboundMessageBytes {
+	if ix.ToolName == "message_send" && len(r.EditedText) > outboundtext.MaxMessageBytes {
 		return false
 	}
 	return true

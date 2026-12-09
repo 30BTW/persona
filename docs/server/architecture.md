@@ -1492,6 +1492,15 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   (`supervise_background.go`, `supervise_review.go`). The root's integration tests of the metrics stay in the root
   while they build a `Service`, reading the waits through its `hooks.go`; the two tests that need no root production
   code (the availability and the supervision read over a window of work events) are the component's own.
+- **The outbound text checks** are the library `assistant/outboundtext`: the @mention parsing and validation of a
+  `message_send` (the wire text, the owner's editable text and the bindings between them), the sanitizing of remote
+  metadata and owner notes before a card shows them, and the message size limits, moved with the same codemod
+  (`server/scripts/assistant_extract/outboundtext.map` has the replay command). It uses no `Service` member, so it is a
+  library: no `Host`, no wire file, no `Service` field. The root keeps `outbound_privacy.go` but for its text rule
+  (`outboundtext.PrivacySignal`), because the privacy screen's setting and its model check read the store, the models
+  and the log. Two one-line forwarders there, `parsedOutboundMessage` and `isUnsafeOutboundBidiRune`, let
+  `self_check.go` and `supervise_drift.go`, which #19908's lane owns, compile unchanged; they go once those files can
+  name the package. The `message_send` tests' cases that need no `Service` are the package's own.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

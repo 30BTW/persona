@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -237,7 +238,7 @@ func (s *Service) outboundToneRoutes() {
 			return
 		}
 		if !utf8.ValidString(req.Text) || strings.TrimSpace(req.Text) == "" ||
-			len(req.Text) > maxOutboundMessageBytes || utf8.RuneCountInString(req.Text) > maxOutboundToneRunes {
+			len(req.Text) > outboundtext.MaxMessageBytes || utf8.RuneCountInString(req.Text) > maxOutboundToneRunes {
 			apierr.WriteCode(w, http.StatusBadRequest, assistantwire.CodeToneAdaptInvalidRequest, errOutboundToneInvalidRequest)
 			return
 		}
@@ -282,7 +283,7 @@ func (s *Service) outboundToneRoutes() {
 		}
 
 		// Owner display name is strictly derived on the server (never from client input).
-		ownerName := sanitizeOutboundDisplay(strings.TrimSpace(hello.Owner), maxOutboundToneOwnerRunes)
+		ownerName := outboundtext.SanitizeDisplay(strings.TrimSpace(hello.Owner), maxOutboundToneOwnerRunes)
 		direction := "user_to_bot"
 		if fromID == connectorwire.OutboundIdentityBot && toID == connectorwire.OutboundIdentityUser {
 			direction = "bot_to_user"
@@ -495,7 +496,7 @@ func validateAdaptedOutboundTone(original, rawReply, ownerName, draftTag, styleS
 	}
 	origRunes := utf8.RuneCountInString(strings.TrimSpace(normOrig))
 	cleanRunes := utf8.RuneCountInString(cleaned)
-	if len(cleaned) > maxOutboundMessageBytes || cleanRunes > maxOutboundToneRunes {
+	if len(cleaned) > outboundtext.MaxMessageBytes || cleanRunes > maxOutboundToneRunes {
 		return "", false
 	}
 	maxExpanded := max(origRunes*2+120, 160)
@@ -513,20 +514,20 @@ func validateAdaptedOutboundTone(original, rawReply, ownerName, draftTag, styleS
 // splitToneFencedBlocks extracts closed fenced code blocks (``` or ~~~) and
 // returns the remaining non-fenced chunks.
 func splitToneFencedBlocks(text string) (blocks []string, nonFenced []string) {
-	lines := splitOutboundLines(text)
+	lines := outboundtext.SplitLines(text)
 	chunkStart := 0
 	for i := 0; i < len(lines); {
-		if fence, ok := matchToneFenceOpen(lines[i].body); ok {
+		if fence, ok := matchToneFenceOpen(lines[i].Body); ok {
 			j := i + 1
-			for j < len(lines) && !isMatchingToneFenceClose(lines[j].body, fence[0], len(fence)) {
+			for j < len(lines) && !isMatchingToneFenceClose(lines[j].Body, fence[0], len(fence)) {
 				j++
 			}
 			if j < len(lines) {
-				if lines[i].start > chunkStart {
-					nonFenced = append(nonFenced, text[chunkStart:lines[i].start])
+				if lines[i].Start > chunkStart {
+					nonFenced = append(nonFenced, text[chunkStart:lines[i].Start])
 				}
-				blocks = append(blocks, strings.TrimRight(text[lines[i].start:lines[j].end], "\n"))
-				chunkStart = lines[j].end
+				blocks = append(blocks, strings.TrimRight(text[lines[i].Start:lines[j].End], "\n"))
+				chunkStart = lines[j].End
 				i = j + 1
 				continue
 			}
@@ -793,17 +794,17 @@ func extractToneProseInvariants(prose, ownerNorm string, ownerMaskEnabled bool, 
 	rem := string(masked)
 
 	// Extract @mentions and mask them out. ASCII/Latin mentions stop immediately at CJK
-	// boundaries (e.g. "请@Alice帮Owner看下进度" -> "@Alice"), aligning with outbound_mentions.go.
+	// boundaries (e.g. "请@Alice帮Owner看下进度" -> "@Alice"), aligning with outboundtext.
 	masked2 := []byte(rem)
 	for i := 0; i < len(rem); {
-		if rem[i] == '@' && (i == 0 || !isEmailLocalChar(rem[i-1])) {
+		if rem[i] == '@' && (i == 0 || !outboundtext.IsEmailLocalChar(rem[i-1])) {
 			j := i + 1
 			if j < len(rem) {
 				firstRune, _ := utf8.DecodeRuneInString(rem[j:])
-				stopOnCJK := !isOutboundCJK(firstRune)
+				stopOnCJK := !outboundtext.IsCJK(firstRune)
 				for j < len(rem) {
 					r, size := utf8.DecodeRuneInString(rem[j:])
-					if isMentionStopRune(r) || (stopOnCJK && isOutboundCJK(r)) {
+					if isMentionStopRune(r) || (stopOnCJK && outboundtext.IsCJK(r)) {
 						break
 					}
 					j += size

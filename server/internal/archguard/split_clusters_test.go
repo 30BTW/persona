@@ -72,6 +72,10 @@ var movedClusters = []struct {
 	// boundary (the acceptance book's answered cards, the open to-dos, the queued conversations, the window's work
 	// events and the rounds the manager saw) and matches neither of these names.
 	{"assistant", "assistant/availability", []string{"availability.go", "availability_supervision.go"}, nil},
+	// The outbound text checks: the @mention parsing and validation of a message_send, the display sanitizing and the
+	// size limits, a library with no Host. outbound_privacy.go stays in the root with the privacy screen's setting
+	// and model check; only its text rule moved.
+	{"assistant", "assistant/outboundtext", []string{"outbound_mentions"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

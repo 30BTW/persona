@@ -135,7 +135,7 @@ func indexCaseFoldCloseAt(s string, from int) int {
 	return -1
 }
 
-// scanNonFencedOutboundSpans matches assistant/outbound_mentions.go: linear O(N)
+// scanNonFencedOutboundSpans matches assistant/outboundtext/mentions.go: linear O(N)
 // scan for inline code spans (1+ backticks), single-level balanced Markdown
 // HTTP(S) links, bare HTTP(S) URLs, and existing <at ...>...</at> tags.
 func scanNonFencedOutboundSpans(text string, chunkStart, chunkEnd int, dst []outboundSpan) []outboundSpan {

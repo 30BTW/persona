@@ -39,7 +39,7 @@ const (
 	minScreenBytes              = 64    // below this the screen is not what makes the card too big: safeCard's fallback is used
 	maxPermissionReason         = 1000  // runes of a permission's reason
 	maxEditInputRunes           = 1000  // matches botcard.Input max_length (Feishu Card 2.0 input cap)
-	maxCardOutboundMessageBytes = 16000 // matches assistant.maxOutboundMessageBytes for message_send edited text
+	maxCardOutboundMessageBytes = 16000 // matches outboundtext.MaxMessageBytes for message_send edited text
 	maxPlanRunes                = 5000  // runes of a plan shown on its card (clipPlan)
 	maxAnsweredQuestions        = 3     // questions shown on an answered card
 	maxAnsweredQRunes           = 150   // runes per question on an answered card

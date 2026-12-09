@@ -1,4 +1,11 @@
-package assistant
+// Package outboundtext is the checks on an outbound message's text: the @mention parsing and validation of a
+// message_send (the wire text a connector sends, the editable text the owner's approval card shows and the bindings
+// between them), the sanitizing of remote metadata and owner notes before a card shows them, and the size limits. It
+// is text alone, with no IO, model call or Service; the assistant's root keeps the sends, the approval cards and the
+// privacy screen's setting and model check (outbound_privacy.go), and calls these.
+//
+//persona:layer library
+package outboundtext
 
 import (
 	"errors"
@@ -16,48 +23,51 @@ import (
 )
 
 const (
-	maxOutboundMessageBytes        = 16000
-	maxOutboundMentions            = 50
-	maxOutboundMentionNameRunes    = 80
+	MaxMessageBytes                = 16000
+	MaxMentions                    = 50
+	MaxMentionNameRunes            = 80
 	maxOutboundNumericMentionBytes = 32
-	maxOutboundChatTitleRunes      = 120
-	maxOutboundReplyPreviewRunes   = 160
+	MaxChatTitleRunes              = 120
+	MaxReplyPreviewRunes           = 160
 )
 
-// outboundMention is an optional structured @mention entry supplied to message_send.
-type outboundMention struct {
+// Mention is an optional structured @mention entry supplied to message_send.
+type Mention struct {
 	UserID string `json:"user_id"`
 	Name   string `json:"name"`
 }
 
-// outboundMentionBinding links a human-readable @token shown in the approval
+// Binding links a human-readable @token shown in the approval
 // card and EditableText to a validated Feishu/Lark user_id and wire name.
-type outboundMentionBinding struct {
-	userID         string // canonical "all", "ou_...", or numeric "^[0-9]{1,32}$"
+type Binding struct {
+	UserID         string `json:"-"` // canonical "all", "ou_...", or numeric "^[0-9]{1,32}$"
 	wireName       string // unescaped display name written inside <at>...</at> (XML-escaped on emit)
-	token          string // display label without leading '@' used in Summary and EditableText
-	isAll          bool
-	supportsLarkAt bool // true for "all" and "ou_..."; false for numeric user_id (degrades to plain text on larkcli)
+	Token          string `json:"-"` // display label without leading '@' used in Summary and EditableText
+	IsAll          bool   `json:"-"`
+	SupportsLarkAt bool   `json:"-"` // true for "all" and "ou_..."; false for numeric user_id (degrades to plain text on larkcli)
 	order          int
 }
 
-type parsedOutboundMessage struct {
-	wireText      string
-	editableText  string
-	mentionLabels []string
-	bindings      []outboundMentionBinding
+// Message is a message_send's text, prepared: the wire text the connector sends, the text the owner's card shows and
+// edits, the labels of its mentions and the bindings between the two texts' @tokens.
+type Message struct {
+	WireText      string    `json:"-"`
+	EditableText  string    `json:"-"`
+	MentionLabels []string  `json:"-"`
+	Bindings      []Binding `json:"-"`
 }
 
 var (
-	outboundExactAtTagRe   = lazyre.New(`^<at\s+user_id="([^"]+)">([^<]*)</at>$`)
-	outboundXMLEscaper     = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;")
-	errOutboundMentionBad  = errors.New("invalid mention in message_send")
-	errOutboundEditedEmpty = errors.New("edited message text must not be blank")
-	errOutboundEditedLimit = errors.New("edited message text exceeds the 16000 UTF-8 byte limit")
-	errOutboundEditedUTF8  = errors.New("edited message text must be valid UTF-8")
+	outboundExactAtTagRe = lazyre.New(`^<at\s+user_id="([^"]+)">([^<]*)</at>$`)
+	outboundXMLEscaper   = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;")
+	ErrMentionBad        = errors.New("invalid mention in message_send")
+	ErrEditedEmpty       = errors.New("edited message text must not be blank")
+	ErrEditedLimit       = errors.New("edited message text exceeds the 16000 UTF-8 byte limit")
+	ErrEditedUTF8        = errors.New("edited message text must be valid UTF-8")
 )
 
-func isUnsafeOutboundBidiRune(r rune) bool {
+// IsUnsafeBidiRune reports whether r is a Unicode BiDi control (an embedding, override, isolate or mark).
+func IsUnsafeBidiRune(r rune) bool {
 	return r == 0x061C || r == 0x200E || r == 0x200F ||
 		(r >= 0x202A && r <= 0x202E) ||
 		(r >= 0x2066 && r <= 0x2069)
@@ -125,17 +135,17 @@ func stripUnsafeOutboundDisplay(s string) string {
 	return b.String()
 }
 
-// hasUnsafeOutboundDisplay reports whether s contains ESC/ANSI, disallowed C0/C1
+// HasUnsafeDisplay reports whether s contains ESC/ANSI, disallowed C0/C1
 // control characters, Unicode BiDi controls, line/paragraph separators, or
 // invalid UTF-8 bytes.
-func hasUnsafeOutboundDisplay(s string, allowNewlines bool) bool {
+func HasUnsafeDisplay(s string, allowNewlines bool) bool {
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		if r == utf8.RuneError && size == 1 {
 			return true
 		}
 		i += size
-		if r == 0x1b || r == 0x7f || (r >= 0x80 && r <= 0x9f) || isUnsafeOutboundBidiRune(r) || r == 0x2028 || r == 0x2029 {
+		if r == 0x1b || r == 0x7f || (r >= 0x80 && r <= 0x9f) || IsUnsafeBidiRune(r) || r == 0x2028 || r == 0x2029 {
 			return true
 		}
 		if r < 0x20 {
@@ -148,9 +158,9 @@ func hasUnsafeOutboundDisplay(s string, allowNewlines bool) bool {
 	return false
 }
 
-// sanitizeOutboundDisplay cleans untrusted remote metadata into a bounded
+// SanitizeDisplay cleans untrusted remote metadata into a bounded
 // single-line display string safe to embed in approval cards.
-func sanitizeOutboundDisplay(s string, maxRunes int) string {
+func SanitizeDisplay(s string, maxRunes int) string {
 	clean := strings.Join(strings.Fields(stripUnsafeOutboundDisplay(s)), " ")
 	if maxRunes <= 0 {
 		return clean
@@ -162,21 +172,21 @@ func sanitizeOutboundDisplay(s string, maxRunes int) string {
 	return clean
 }
 
-// sanitizeOwnerDenyNote strips ANSI/CSI/OSC, C0/C1 controls, NUL, BiDi
+// SanitizeOwnerDenyNote strips ANSI/CSI/OSC, C0/C1 controls, NUL, BiDi
 // controls, and invalid UTF-8 from an owner's rejection note and bounds it to
-// at most clarifyQuestionRunes (1000) runes before forwarding it to the agent.
-func sanitizeOwnerDenyNote(raw string) string {
+// at most maxRunes runes (at least 1; the root's clarify question bound) before forwarding it to the agent.
+func SanitizeOwnerDenyNote(raw string, maxRunes int) string {
 	clean := strings.Join(strings.Fields(stripUnsafeOutboundDisplay(raw)), " ")
 	runes := []rune(clean)
-	if len(runes) > clarifyQuestionRunes {
-		return string(runes[:clarifyQuestionRunes-1]) + "…"
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes-1]) + "…"
 	}
 	return clean
 }
 
-// isNumericMentionUserID reports whether id is a valid non-zero ASCII decimal
+// IsNumericMentionUserID reports whether id is a valid non-zero ASCII decimal
 // user_id ("^[0-9]{1,32}$" with at least one non-zero digit).
-func isNumericMentionUserID(id string) bool {
+func IsNumericMentionUserID(id string) bool {
 	if len(id) == 0 || len(id) > maxOutboundNumericMentionBytes {
 		return false
 	}
@@ -216,24 +226,24 @@ func classifyOutboundMentionUserID(raw string) (canon string, isAll bool, suppor
 		}
 		return raw, false, true, true
 	}
-	if isNumericMentionUserID(raw) {
+	if IsNumericMentionUserID(raw) {
 		return raw, false, false, true
 	}
 	return "", false, false, false
 }
 
-// normalizeOutboundMentionUserID validates an outbound mention identifier:
+// normalizeMentionUserID validates an outbound mention identifier:
 // "all" (case-folded), an exact "ou_..." open_id, or a pure numeric user_id
 // ("^[0-9]{1,32}$").
-func normalizeOutboundMentionUserID(raw string) (canon string, isAll bool, ok bool) {
+func normalizeMentionUserID(raw string) (canon string, isAll bool, ok bool) {
 	canon, isAll, _, ok = classifyOutboundMentionUserID(raw)
 	return canon, isAll, ok
 }
 
-// normalizeLarkCLIAtUserID validates strictly those identifiers that lark-cli
+// NormalizeLarkCLIAtUserID validates strictly those identifiers that lark-cli
 // can render as a legal <at user_id="..."> XML tag: only "all" and "ou_...".
 // Pure numeric user_id values MUST NOT be rendered as <at> tags for lark-cli.
-func normalizeLarkCLIAtUserID(raw string) (canon string, isAll bool, ok bool) {
+func NormalizeLarkCLIAtUserID(raw string) (canon string, isAll bool, ok bool) {
 	canon, isAll, supportsLarkAt, ok := classifyOutboundMentionUserID(raw)
 	if !ok || !supportsLarkAt {
 		return "", false, false
@@ -253,31 +263,31 @@ func xmlEscapeOutboundMention(name string) string {
 	return outboundXMLEscaper.Replace(name)
 }
 
-func formatOutboundAtTag(userID, wireName string) (string, error) {
-	canon, _, ok := normalizeLarkCLIAtUserID(userID)
+func FormatAtTag(userID, wireName string) (string, error) {
+	canon, _, ok := NormalizeLarkCLIAtUserID(userID)
 	if !ok {
-		return "", fmt.Errorf("%w: invalid lark-cli <at> user_id", errOutboundMentionBad)
+		return "", fmt.Errorf("%w: invalid lark-cli <at> user_id", ErrMentionBad)
 	}
 	return `<at user_id="` + canon + `">` + xmlEscapeOutboundMention(wireName) + `</at>`, nil
 }
 
-func plainOutboundMentionText(b outboundMentionBinding) string {
+func plainOutboundMentionText(b Binding) string {
 	if b.wireName != "" {
 		return "@" + b.wireName
 	}
-	if b.token != "" {
-		return "@" + b.token
+	if b.Token != "" {
+		return "@" + b.Token
 	}
-	return "@" + b.userID
+	return "@" + b.UserID
 }
 
 // formatOutboundMentionForLarkCLI renders a validated binding for lark-cli:
 // "ou_..." and "all" become XML-escaped <at user_id="..."> tags; pure numeric
 // user_id bindings degrade honestly to plain text "@Name" and never emit an
 // invalid <at user_id="12345"> tag.
-func formatOutboundMentionForLarkCLI(b outboundMentionBinding) (string, error) {
-	if b.supportsLarkAt {
-		return formatOutboundAtTag(b.userID, b.wireName)
+func formatOutboundMentionForLarkCLI(b Binding) (string, error) {
+	if b.SupportsLarkAt {
+		return FormatAtTag(b.UserID, b.wireName)
 	}
 	return plainOutboundMentionText(b), nil
 }
@@ -298,15 +308,15 @@ func mentionBaseToken(userID, wireName string, isAll bool) string {
 }
 
 type outboundRawLine struct {
-	start int
-	end   int // exclusive byte offset including eol
-	body  string
+	Start int    `json:"-"`
+	End   int    `json:"-"` // exclusive byte offset including eol
+	Body  string `json:"-"`
 	eol   string
 }
 
-// splitOutboundLines splits text on \r\n, \n, and bare \r uniformly while
+// SplitLines splits text on \r\n, \n, and bare \r uniformly while
 // preserving exact byte offsets and original line endings.
-func splitOutboundLines(text string) []outboundRawLine {
+func SplitLines(text string) []outboundRawLine {
 	var lines []outboundRawLine
 	for start := 0; start < len(text); {
 		i := start
@@ -314,7 +324,7 @@ func splitOutboundLines(text string) []outboundRawLine {
 			i++
 		}
 		if i >= len(text) {
-			lines = append(lines, outboundRawLine{start: start, end: len(text), body: text[start:]})
+			lines = append(lines, outboundRawLine{Start: start, End: len(text), Body: text[start:]})
 			break
 		}
 		eol := text[i : i+1]
@@ -323,7 +333,7 @@ func splitOutboundLines(text string) []outboundRawLine {
 			eol = "\r\n"
 			next = i + 2
 		}
-		lines = append(lines, outboundRawLine{start: start, end: next, body: text[start:i], eol: eol})
+		lines = append(lines, outboundRawLine{Start: start, End: next, Body: text[start:i], eol: eol})
 		start = next
 	}
 	return lines
@@ -618,20 +628,20 @@ func findProtectedOutboundSpans(text string) []outboundSpan {
 	if text == "" {
 		return nil
 	}
-	lines := splitOutboundLines(text)
+	lines := SplitLines(text)
 	var spans []outboundSpan
 
 	chunkStart := 0
 	for i := 0; i < len(lines); {
-		if fenceChar, fenceLen, ok := parseMentionFenceOpen(lines[i].body); ok {
+		if fenceChar, fenceLen, ok := parseMentionFenceOpen(lines[i].Body); ok {
 			j := i + 1
-			for j < len(lines) && !isMentionFenceClose(lines[j].body, fenceChar, fenceLen) {
+			for j < len(lines) && !isMentionFenceClose(lines[j].Body, fenceChar, fenceLen) {
 				j++
 			}
 			if j < len(lines) {
-				spans = scanNonFencedOutboundSpans(text, chunkStart, lines[i].start, spans)
-				spans = append(spans, outboundSpan{start: lines[i].start, end: lines[j].end, isAt: false})
-				chunkStart = lines[j].end
+				spans = scanNonFencedOutboundSpans(text, chunkStart, lines[i].Start, spans)
+				spans = append(spans, outboundSpan{start: lines[i].Start, end: lines[j].End, isAt: false})
+				chunkStart = lines[j].End
 				i = j + 1
 				continue
 			}
@@ -642,22 +652,22 @@ func findProtectedOutboundSpans(text string) []outboundSpan {
 	return spans
 }
 
-// prepareOutboundMessage parses valid inline <at user_id="...">Name</at> tags
+// Prepare parses valid inline <at user_id="...">Name</at> tags
 // and optional structured mentions into a clean human-readable editableText
 // (free of raw XML tags), readable mention labels for the approval card summary,
 // and the validated Feishu wire text. Invalid or unsafe inline tags are left
 // verbatim so nothing is silently hidden from the owner.
-func prepareOutboundMessage(rawText string, structured []outboundMention) (parsedOutboundMessage, error) {
+func Prepare(rawText string, structured []Mention) (Message, error) {
 	if !utf8.ValidString(rawText) {
-		return parsedOutboundMessage{}, errors.New("message text must be valid UTF-8")
+		return Message{}, errors.New("message text must be valid UTF-8")
 	}
-	if len(structured) > maxOutboundMentions {
-		return parsedOutboundMessage{}, fmt.Errorf("%w: at most %d mentions are allowed", errOutboundMentionBad, maxOutboundMentions)
+	if len(structured) > MaxMentions {
+		return Message{}, fmt.Errorf("%w: at most %d mentions are allowed", ErrMentionBad, MaxMentions)
 	}
 
 	spans := findProtectedOutboundSpans(rawText)
-	byUser := map[string]*outboundMentionBinding{}
-	var ordered []*outboundMentionBinding
+	byUser := map[string]*Binding{}
+	var ordered []*Binding
 	validAt := map[int]string{} // span index -> canonical userID
 	inlineBound := map[string]bool{}
 
@@ -674,29 +684,29 @@ func prepareOutboundMessage(rawText string, structured []outboundMention) (parse
 			continue
 		}
 		rawBody := m[2]
-		if hasUnsafeOutboundDisplay(rawBody, false) {
+		if HasUnsafeDisplay(rawBody, false) {
 			continue
 		}
 		unescaped := html.UnescapeString(rawBody)
-		if hasUnsafeOutboundDisplay(unescaped, false) {
+		if HasUnsafeDisplay(unescaped, false) {
 			continue
 		}
 		name := strings.TrimSpace(unescaped)
-		if name != "" && (strings.Contains(name, "@") || utf8.RuneCountInString(name) > maxOutboundMentionNameRunes) {
+		if name != "" && (strings.Contains(name, "@") || utf8.RuneCountInString(name) > MaxMentionNameRunes) {
 			continue
 		}
 		if existing, exists := byUser[canonID]; exists {
 			// Reject conflicting inline names (including empty vs non-empty) so
 			// card display and wire payload stay strictly 1:1 WYSIWYG.
 			if existing.wireName != name {
-				return parsedOutboundMessage{}, fmt.Errorf("%w: duplicate user_id has conflicting inline mention names", errOutboundMentionBad)
+				return Message{}, fmt.Errorf("%w: duplicate user_id has conflicting inline mention names", ErrMentionBad)
 			}
 		} else {
-			b := &outboundMentionBinding{
-				userID:         canonID,
+			b := &Binding{
+				UserID:         canonID,
 				wireName:       name,
-				isAll:          isAll,
-				supportsLarkAt: supportsLarkAt,
+				IsAll:          isAll,
+				SupportsLarkAt: supportsLarkAt,
 				order:          len(ordered),
 			}
 			byUser[canonID] = b
@@ -719,28 +729,28 @@ func prepareOutboundMessage(rawText string, structured []outboundMention) (parse
 	for _, m := range structured {
 		canonID, isAll, supportsLarkAt, ok := classifyOutboundMentionUserID(m.UserID)
 		if !ok {
-			return parsedOutboundMessage{}, fmt.Errorf("%w: user_id must be an exact ou_ open_id, numeric user_id, or all", errOutboundMentionBad)
+			return Message{}, fmt.Errorf("%w: user_id must be an exact ou_ open_id, numeric user_id, or all", ErrMentionBad)
 		}
 		if m.Name == "" || strings.TrimSpace(m.Name) != m.Name || !utf8.ValidString(m.Name) ||
-			hasUnsafeOutboundDisplay(m.Name, false) || strings.Contains(m.Name, "@") ||
-			utf8.RuneCountInString(m.Name) > maxOutboundMentionNameRunes {
-			return parsedOutboundMessage{}, fmt.Errorf("%w: name must be a single clean non-empty line without @ (at most %d characters)", errOutboundMentionBad, maxOutboundMentionNameRunes)
+			HasUnsafeDisplay(m.Name, false) || strings.Contains(m.Name, "@") ||
+			utf8.RuneCountInString(m.Name) > MaxMentionNameRunes {
+			return Message{}, fmt.Errorf("%w: name must be a single clean non-empty line without @ (at most %d characters)", ErrMentionBad, MaxMentionNameRunes)
 		}
 		if prev, exists := structByID[canonID]; exists {
 			if prev != m.Name {
-				return parsedOutboundMessage{}, fmt.Errorf("%w: duplicate user_id has conflicting names", errOutboundMentionBad)
+				return Message{}, fmt.Errorf("%w: duplicate user_id has conflicting names", ErrMentionBad)
 			}
 			continue
 		}
 		if prevID, exists := structByName[m.Name]; exists && prevID != canonID {
-			return parsedOutboundMessage{}, fmt.Errorf("%w: two mentioned users cannot share the same name", errOutboundMentionBad)
+			return Message{}, fmt.Errorf("%w: two mentioned users cannot share the same name", ErrMentionBad)
 		}
 		if existing, exists := byUser[canonID]; exists && existing.wireName != m.Name {
-			return parsedOutboundMessage{}, fmt.Errorf("%w: mention name conflicts with inline tag for the same user_id", errOutboundMentionBad)
+			return Message{}, fmt.Errorf("%w: mention name conflicts with inline tag for the same user_id", ErrMentionBad)
 		}
 		for _, existing := range ordered {
-			if existing.userID != canonID && existing.wireName == m.Name {
-				return parsedOutboundMessage{}, fmt.Errorf("%w: mention name conflicts with another mentioned user", errOutboundMentionBad)
+			if existing.UserID != canonID && existing.wireName == m.Name {
+				return Message{}, fmt.Errorf("%w: mention name conflicts with another mentioned user", ErrMentionBad)
 			}
 		}
 		structByID[canonID] = m.Name
@@ -754,35 +764,35 @@ func prepareOutboundMessage(rawText string, structured []outboundMention) (parse
 	}
 	for _, m := range extra {
 		if _, exists := byUser[m.userID]; !exists {
-			b := &outboundMentionBinding{
-				userID:         m.userID,
+			b := &Binding{
+				UserID:         m.userID,
 				wireName:       m.name,
-				isAll:          m.isAll,
-				supportsLarkAt: m.supportsLarkAt,
+				IsAll:          m.isAll,
+				SupportsLarkAt: m.supportsLarkAt,
 				order:          len(ordered),
 			}
 			byUser[m.userID] = b
 			ordered = append(ordered, b)
 		}
 	}
-	if len(ordered) > maxOutboundMentions {
-		return parsedOutboundMessage{}, fmt.Errorf("%w: at most %d distinct mentions are allowed", errOutboundMentionBad, maxOutboundMentions)
+	if len(ordered) > MaxMentions {
+		return Message{}, fmt.Errorf("%w: at most %d distinct mentions are allowed", ErrMentionBad, MaxMentions)
 	}
 
 	// Assign display tokens and resolve all collisions to a fixpoint so every
 	// binding has a globally unique @token (preventing @all or cross-user hijack).
 	for _, b := range ordered {
-		b.token = mentionBaseToken(b.userID, b.wireName, b.isAll)
+		b.Token = mentionBaseToken(b.UserID, b.wireName, b.IsAll)
 	}
 	for {
 		tokenCounts := make(map[string]int, len(ordered))
 		for _, b := range ordered {
-			tokenCounts[b.token]++
+			tokenCounts[b.Token]++
 		}
 		collided := false
 		for _, b := range ordered {
-			if tokenCounts[b.token] > 1 {
-				b.token = b.token + " (" + b.userID + ")"
+			if tokenCounts[b.Token] > 1 {
+				b.Token = b.Token + " (" + b.UserID + ")"
 				collided = true
 			}
 		}
@@ -797,16 +807,16 @@ func prepareOutboundMessage(rawText string, structured []outboundMention) (parse
 	for _, b := range ordered {
 		tag, err := formatOutboundMentionForLarkCLI(*b)
 		if err != nil {
-			return parsedOutboundMessage{}, err
+			return Message{}, err
 		}
-		wireTagByUser[b.userID] = tag
+		wireTagByUser[b.UserID] = tag
 	}
 
 	// Structured mentions not already embedded via inline <at> tags participate
 	// in the single-pass raw prose scan, longest-name first.
 	type proseCandidate struct {
 		matchName string
-		binding   *outboundMentionBinding
+		binding   *Binding
 		wireTag   string
 	}
 	var candidates []proseCandidate
@@ -818,7 +828,7 @@ func prepareOutboundMessage(rawText string, structured []outboundMention) (parse
 		candidates = append(candidates, proseCandidate{
 			matchName: m.name,
 			binding:   b,
-			wireTag:   wireTagByUser[b.userID],
+			wireTag:   wireTagByUser[b.UserID],
 		})
 	}
 	sort.Slice(candidates, func(i, j int) bool {
@@ -856,9 +866,9 @@ func prepareOutboundMessage(rawText string, structured []outboundMention) (parse
 							editBuf.WriteByte(' ')
 						}
 						editBuf.WriteByte('@')
-						editBuf.WriteString(c.binding.token)
+						editBuf.WriteString(c.binding.Token)
 						wireBuf.WriteString(c.wireTag)
-						matchedInProse[c.binding.userID] = true
+						matchedInProse[c.binding.UserID] = true
 						i += 1 + len(c.matchName)
 						matched = true
 						break
@@ -885,16 +895,16 @@ func prepareOutboundMessage(rawText string, structured []outboundMention) (parse
 				editBuf.WriteByte(' ')
 			}
 			editBuf.WriteByte('@')
-			editBuf.WriteString(b.token)
+			editBuf.WriteString(b.Token)
 			// Preserve trailing boundary in EditableText if the original tag abutted an identifier character.
 			if sp.end < len(rawText) && !isMentionTrailingBoundary(rawText[sp.end:]) {
 				editBuf.WriteByte(' ')
 			}
-			if !b.supportsLarkAt && !isMentionLeadingBoundaryPrefix(wireBuf.String()) {
+			if !b.SupportsLarkAt && !isMentionLeadingBoundaryPrefix(wireBuf.String()) {
 				wireBuf.WriteByte(' ')
 			}
-			wireBuf.WriteString(wireTagByUser[b.userID])
-			if !b.supportsLarkAt && sp.end < len(rawText) && !isMentionTrailingBoundary(rawText[sp.end:]) {
+			wireBuf.WriteString(wireTagByUser[b.UserID])
+			if !b.SupportsLarkAt && sp.end < len(rawText) && !isMentionTrailingBoundary(rawText[sp.end:]) {
 				wireBuf.WriteByte(' ')
 			}
 		} else {
@@ -910,7 +920,7 @@ func prepareOutboundMessage(rawText string, structured []outboundMention) (parse
 	wireText := wireBuf.String()
 
 	// Prepend any structured mentions that were neither inline nor matched in raw prose.
-	var toPrepend []*outboundMentionBinding
+	var toPrepend []*Binding
 	for _, m := range extra {
 		if inlineBound[m.userID] || matchedInProse[m.userID] {
 			continue
@@ -921,69 +931,69 @@ func prepareOutboundMessage(rawText string, structured []outboundMention) (parse
 		var editPrefix, wirePrefix strings.Builder
 		for _, b := range toPrepend {
 			editPrefix.WriteByte('@')
-			editPrefix.WriteString(b.token)
+			editPrefix.WriteString(b.Token)
 			editPrefix.WriteByte(' ')
-			wirePrefix.WriteString(wireTagByUser[b.userID])
+			wirePrefix.WriteString(wireTagByUser[b.UserID])
 			wirePrefix.WriteByte(' ')
 		}
 		editableText = editPrefix.String() + editableText
 		wireText = wirePrefix.String() + wireText
 	}
 
-	bindings := make([]outboundMentionBinding, len(ordered))
+	bindings := make([]Binding, len(ordered))
 	labels := make([]string, len(ordered))
 	for i, b := range ordered {
 		bindings[i] = *b
-		labels[i] = "@" + b.token
+		labels[i] = "@" + b.Token
 	}
-	return parsedOutboundMessage{
-		wireText:      wireText,
-		editableText:  editableText,
-		mentionLabels: labels,
-		bindings:      bindings,
+	return Message{
+		WireText:      wireText,
+		EditableText:  editableText,
+		MentionLabels: labels,
+		Bindings:      bindings,
 	}, nil
 }
 
-// applyEditedOutboundText validates owner-edited text and safely restores
+// ApplyEdit validates owner-edited text and safely restores
 // <at user_id="...">escapedName</at> tags for bound @tokens still present in
 // prose. Mentions removed by the owner are pruned; unverified @names stay plain
 // text; final UTF-8 byte length is enforced after tag restoration (fail-closed).
-func applyEditedOutboundText(orig parsedOutboundMessage, edited string) (wireText string, changed bool, err error) {
+func ApplyEdit(orig Message, edited string) (wireText string, changed bool, err error) {
 	if !utf8.ValidString(edited) {
-		return "", false, errOutboundEditedUTF8
+		return "", false, ErrEditedUTF8
 	}
 	if strings.TrimSpace(edited) == "" {
-		return "", false, errOutboundEditedEmpty
+		return "", false, ErrEditedEmpty
 	}
-	if edited == orig.editableText {
+	if edited == orig.EditableText {
 		// Unchanged editable body keeps the exact original wire representation.
-		if len(orig.wireText) > maxOutboundMessageBytes {
-			return "", false, errOutboundEditedLimit
+		if len(orig.WireText) > MaxMessageBytes {
+			return "", false, ErrEditedLimit
 		}
-		return orig.wireText, false, nil
+		return orig.WireText, false, nil
 	}
 	wire := edited
-	if len(orig.bindings) > 0 {
-		wire, err = replaceOutboundMentionTokens(edited, orig.bindings)
+	if len(orig.Bindings) > 0 {
+		wire, err = replaceOutboundMentionTokens(edited, orig.Bindings)
 		if err != nil {
 			return "", false, err
 		}
 	}
 	if strings.TrimSpace(wire) == "" {
-		return "", false, errOutboundEditedEmpty
+		return "", false, ErrEditedEmpty
 	}
-	if len(wire) > maxOutboundMessageBytes {
-		return "", false, errOutboundEditedLimit
+	if len(wire) > MaxMessageBytes {
+		return "", false, ErrEditedLimit
 	}
-	return wire, wire != orig.wireText, nil
+	return wire, wire != orig.WireText, nil
 }
 
-func isEmailLocalChar(b byte) bool {
+func IsEmailLocalChar(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' ||
 		b == '.' || b == '_' || b == '%' || b == '+' || b == '-'
 }
 
-func isOutboundCJK(r rune) bool {
+func IsCJK(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
 }
 
@@ -1000,10 +1010,10 @@ func isMentionLeadingBoundaryPrefix(prefix string) bool {
 	}
 	last := prefix[len(prefix)-1]
 	if last < utf8.RuneSelf {
-		return !isEmailLocalChar(last)
+		return !IsEmailLocalChar(last)
 	}
 	r, _ := utf8.DecodeLastRuneInString(prefix)
-	if isOutboundCJK(r) {
+	if IsCJK(r) {
 		return true
 	}
 	return !(unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r))
@@ -1011,7 +1021,7 @@ func isMentionLeadingBoundaryPrefix(prefix string) bool {
 
 // isMentionLeadingBoundary reports whether the '@' at byte offset atIdx in
 // text satisfies the unified leading mention boundary rule shared across
-// inbox_suggest, inbox_senders_api, and outbound_mentions.
+// inbox_suggest, inbox_senders_api, and this package's mention checks.
 func isMentionLeadingBoundary(text string, atIdx int) bool {
 	if atIdx <= 0 {
 		return true
@@ -1028,35 +1038,35 @@ func isMentionTrailingBoundary(rest string) bool {
 		return true
 	}
 	r, _ := utf8.DecodeRuneInString(rest)
-	if isOutboundCJK(r) {
+	if IsCJK(r) {
 		return true
 	}
 	return !(unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '_' || r == '-')
 }
 
-type proseMentionCandidate struct {
-	name  string
-	order int
+type ProseMentionCandidate struct {
+	Name  string `json:"-"`
+	Order int    `json:"-"`
 }
 
 type proseMentionHit struct {
-	start int // byte offset of '@' in text
-	end   int // exclusive byte offset past name in text
-	order int // candidate.order
+	Start int `json:"-"` // byte offset of '@' in text
+	End   int `json:"-"` // exclusive byte offset past name in text
+	Order int `json:"-"` // candidate.order
 }
 
-// findProseMentionHits is the single shared single-pass prose @mention scanner
-// used by inbox_suggest, inbox_senders_api, and outbound_mentions. It skips
+// FindProseMentionHits is the single shared single-pass prose @mention scanner
+// used by inbox_suggest, inbox_senders_api, and this package's mention checks. It skips
 // fenced code blocks, inline code spans, Markdown HTTP(S) links, bare HTTP(S)
 // URLs, and <at ...>...</at> tags, enforces unified leading and trailing
 // mention boundaries, and resolves overlapping names longest-first.
-func findProseMentionHits(text string, candidates []proseMentionCandidate) []proseMentionHit {
+func FindProseMentionHits(text string, candidates []ProseMentionCandidate) []proseMentionHit {
 	if len(candidates) == 0 || text == "" || !strings.ContainsRune(text, '@') {
 		return nil
 	}
-	sorted := make([]proseMentionCandidate, 0, len(candidates))
+	sorted := make([]ProseMentionCandidate, 0, len(candidates))
 	for _, c := range candidates {
-		if c.name != "" {
+		if c.Name != "" {
 			sorted = append(sorted, c)
 		}
 	}
@@ -1064,10 +1074,10 @@ func findProseMentionHits(text string, candidates []proseMentionCandidate) []pro
 		return nil
 	}
 	sort.Slice(sorted, func(i, j int) bool {
-		if len(sorted[i].name) != len(sorted[j].name) {
-			return len(sorted[i].name) > len(sorted[j].name)
+		if len(sorted[i].Name) != len(sorted[j].Name) {
+			return len(sorted[i].Name) > len(sorted[j].Name)
 		}
-		return sorted[i].order < sorted[j].order
+		return sorted[i].Order < sorted[j].Order
 	})
 
 	var hits []proseMentionHit
@@ -1084,13 +1094,13 @@ func findProseMentionHits(text string, candidates []proseMentionCandidate) []pro
 				rest := seg[i+1:]
 				matched := false
 				for _, c := range sorted {
-					if strings.HasPrefix(rest, c.name) && isMentionTrailingBoundary(text[segStart+i+1+len(c.name):]) {
+					if strings.HasPrefix(rest, c.Name) && isMentionTrailingBoundary(text[segStart+i+1+len(c.Name):]) {
 						hits = append(hits, proseMentionHit{
-							start: segStart + i,
-							end:   segStart + i + 1 + len(c.name),
-							order: c.order,
+							Start: segStart + i,
+							End:   segStart + i + 1 + len(c.Name),
+							Order: c.Order,
 						})
-						i += 1 + len(c.name)
+						i += 1 + len(c.Name)
 						matched = true
 						break
 					}
@@ -1118,23 +1128,23 @@ func findProseMentionHits(text string, candidates []proseMentionCandidate) []pro
 // numeric user_id bindings stay plain text "@Name". Protected spans (fenced
 // code blocks, inline code, links, bare URLs, and existing <at> tags) and
 // invalid leading/trailing boundaries are never rewritten.
-func replaceOutboundMentionTokens(text string, bindings []outboundMentionBinding) (string, error) {
+func replaceOutboundMentionTokens(text string, bindings []Binding) (string, error) {
 	if len(bindings) == 0 || text == "" {
 		return text, nil
 	}
 	rendered := make([]string, len(bindings))
-	candidates := make([]proseMentionCandidate, 0, len(bindings))
+	candidates := make([]ProseMentionCandidate, 0, len(bindings))
 	for i, b := range bindings {
 		tag, err := formatOutboundMentionForLarkCLI(b)
 		if err != nil {
 			return "", err
 		}
 		rendered[i] = tag
-		if b.token != "" {
-			candidates = append(candidates, proseMentionCandidate{name: b.token, order: i})
+		if b.Token != "" {
+			candidates = append(candidates, ProseMentionCandidate{Name: b.Token, Order: i})
 		}
 	}
-	hits := findProseMentionHits(text, candidates)
+	hits := FindProseMentionHits(text, candidates)
 	if len(hits) == 0 {
 		return text, nil
 	}
@@ -1142,41 +1152,41 @@ func replaceOutboundMentionTokens(text string, bindings []outboundMentionBinding
 	out.Grow(len(text))
 	pos := 0
 	for _, h := range hits {
-		out.WriteString(text[pos:h.start])
-		out.WriteString(rendered[h.order])
-		pos = h.end
+		out.WriteString(text[pos:h.Start])
+		out.WriteString(rendered[h.Order])
+		pos = h.End
 	}
 	out.WriteString(text[pos:])
 	return out.String(), nil
 }
 
-// preparedOutboundMentions converts validated mention bindings into generic
+// PreparedMentions converts validated mention bindings into generic
 // connectorwire.OutboundMention entries using the human-readable display token
 // that appears literally after '@' in editableText.
-func preparedOutboundMentions(bindings []outboundMentionBinding) []connectorwire.OutboundMention {
+func PreparedMentions(bindings []Binding) []connectorwire.OutboundMention {
 	if len(bindings) == 0 {
 		return nil
 	}
 	out := make([]connectorwire.OutboundMention, 0, len(bindings))
 	for _, b := range bindings {
 		out = append(out, connectorwire.OutboundMention{
-			Ref:  b.userID,
-			Name: b.token,
+			Ref:  b.UserID,
+			Name: b.Token,
 		})
 	}
 	return out
 }
 
-// outboundMentionPreviewLabels splits validated mention bindings into genuinely
+// PreviewLabels splits validated mention bindings into genuinely
 // bound @labels and plain-text degraded @labels for approval previews when no
 // live connector prepare result is available.
-func outboundMentionPreviewLabels(bindings []outboundMentionBinding, larkCLIOnly bool) (boundLabels, plainLabels []string) {
+func PreviewLabels(bindings []Binding, larkCLIOnly bool) (boundLabels, plainLabels []string) {
 	if len(bindings) == 0 {
 		return nil, nil
 	}
 	for _, b := range bindings {
-		label := "@" + b.token
-		if larkCLIOnly && !b.supportsLarkAt {
+		label := "@" + b.Token
+		if larkCLIOnly && !b.SupportsLarkAt {
 			plainLabels = append(plainLabels, label)
 		} else {
 			boundLabels = append(boundLabels, label)
@@ -1185,10 +1195,10 @@ func outboundMentionPreviewLabels(bindings []outboundMentionBinding, larkCLIOnly
 	return boundLabels, plainLabels
 }
 
-// parseLarkCLIDegradedHint extracts the degraded mention list emitted by
+// ParseLarkCLIDegradedHint extracts the degraded mention list emitted by
 // larkcli.PrepareOutbound in any supported locale so approval card previews
 // show plain-text warnings only for mentions that truly failed resolution.
-func parseLarkCLIDegradedHint(hint string) (list string, hasHint, truncated bool) {
+func ParseLarkCLIDegradedHint(hint string) (list string, hasHint, truncated bool) {
 	if hint == "" {
 		return "", false, false
 	}
@@ -1231,7 +1241,7 @@ func parseLarkCLIDegradedHint(hint string) (list string, hasHint, truncated bool
 		rest = strings.TrimSpace(rest)
 		if plus := strings.LastIndex(rest, " +"); plus >= 0 {
 			head, digits := strings.TrimSpace(rest[:plus]), rest[plus+2:]
-			if strings.Count(head, ", @") >= 2 && isNumericMentionUserID(digits) && digits != "0" && digits != "1" {
+			if strings.Count(head, ", @") >= 2 && IsNumericMentionUserID(digits) && digits != "0" && digits != "1" {
 				rest = head
 				truncated = true
 			}
@@ -1241,7 +1251,7 @@ func parseLarkCLIDegradedHint(hint string) (list string, hasHint, truncated bool
 	return "", false, false
 }
 
-func mentionListContainsLabel(list, label string) bool {
+func MentionListContainsLabel(list, label string) bool {
 	if list == "" || label == "" {
 		return false
 	}
@@ -1271,7 +1281,7 @@ func appendOutboundHint(existing, addition string) string {
 	if strings.Contains(existing, addition) {
 		return existing
 	}
-	if truncated := sanitizeOutboundDisplay(addition, 200); truncated != "" && strings.Contains(existing, truncated) {
+	if truncated := SanitizeDisplay(addition, 200); truncated != "" && strings.Contains(existing, truncated) {
 		return existing
 	}
 	return existing + " " + addition
@@ -1300,11 +1310,11 @@ func hintContainsMentionTemplate(existing, key string) bool {
 	return false
 }
 
-// annotateOutboundMentionHints attaches localized boundary-mismatch hints
+// AnnotateMentionHints attaches localized boundary-mismatch hints
 // (unmatchedPlain) to enabled sender options without modifying disabled or
 // excluded options. larkcli plain-text mention degradation hints are emitted
 // authoritatively by larkcli.PrepareOutbound after target-chat resolution.
-func annotateOutboundMentionHints(lang i18n.Lang, options []assistantwire.InboxOutboundOption, unmatchedPlain []string) {
+func AnnotateMentionHints(lang i18n.Lang, options []assistantwire.InboxOutboundOption, unmatchedPlain []string) {
 	if len(options) == 0 || len(unmatchedPlain) == 0 {
 		return
 	}
@@ -1321,34 +1331,34 @@ func annotateOutboundMentionHints(lang i18n.Lang, options []assistantwire.InboxO
 	}
 }
 
-// survivingOutboundMentions returns only the validated mention bindings whose
+// SurvivingMentions returns only the validated mention bindings whose
 // @<token> still appears in prose (outside code fences, inline code, links,
 // bare URLs, email addresses, and raw <at> tags) in edited, preserving their
 // original binding order and deduplicating repeated occurrences.
-func survivingOutboundMentions(edited string, bindings []outboundMentionBinding) []connectorwire.OutboundMention {
+func SurvivingMentions(edited string, bindings []Binding) []connectorwire.OutboundMention {
 	if len(bindings) == 0 || edited == "" || !strings.ContainsRune(edited, '@') {
 		return nil
 	}
-	candidates := make([]proseMentionCandidate, 0, len(bindings))
+	candidates := make([]ProseMentionCandidate, 0, len(bindings))
 	for i, b := range bindings {
-		if b.token != "" {
-			candidates = append(candidates, proseMentionCandidate{name: b.token, order: i})
+		if b.Token != "" {
+			candidates = append(candidates, ProseMentionCandidate{Name: b.Token, Order: i})
 		}
 	}
-	hits := findProseMentionHits(edited, candidates)
+	hits := FindProseMentionHits(edited, candidates)
 	if len(hits) == 0 {
 		return nil
 	}
 	survived := make(map[int]bool, len(hits))
 	for _, h := range hits {
-		survived[h.order] = true
+		survived[h.Order] = true
 	}
 	out := make([]connectorwire.OutboundMention, 0, len(survived))
 	for i, b := range bindings {
 		if survived[i] {
 			out = append(out, connectorwire.OutboundMention{
-				Ref:  b.userID,
-				Name: b.token,
+				Ref:  b.UserID,
+				Name: b.Token,
 			})
 		}
 	}

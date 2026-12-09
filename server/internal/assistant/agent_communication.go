@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -143,12 +144,12 @@ func (s *Service) agentCommunicationGrant(ctx context.Context, machine, session,
 
 func (s *Service) toolAgentCommunication(ctx context.Context, machine, session string, raw json.RawMessage) (string, error) {
 	var in struct {
-		Action          string            `json:"action"`
-		AuthorizationID string            `json:"authorization_id"`
-		Target          string            `json:"target"`
-		Text            string            `json:"text"`
-		Key             string            `json:"idempotency_key"`
-		Mentions        []outboundMention `json:"mentions,omitempty"`
+		Action          string                 `json:"action"`
+		AuthorizationID string                 `json:"authorization_id"`
+		Target          string                 `json:"target"`
+		Text            string                 `json:"text"`
+		Key             string                 `json:"idempotency_key"`
+		Mentions        []outboundtext.Mention `json:"mentions,omitempty"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", err
@@ -240,22 +241,22 @@ func (s *Service) toolAgentCommunication(ctx context.Context, machine, session s
 	if strings.TrimSpace(in.Key) == "" || len(in.Key) > 200 {
 		return "", errors.New("a stable idempotency_key is required")
 	}
-	prepared, err := prepareOutboundMessage(in.Text, in.Mentions)
+	prepared, err := outboundtext.Prepare(in.Text, in.Mentions)
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(prepared.wireText) == "" || len(prepared.wireText) > maxOutboundMessageBytes || utf8.RuneCountInString(prepared.wireText) > 4000 || strings.ContainsRune(prepared.wireText, 0) {
+	if strings.TrimSpace(prepared.WireText) == "" || len(prepared.WireText) > outboundtext.MaxMessageBytes || utf8.RuneCountInString(prepared.WireText) > 4000 || strings.ContainsRune(prepared.WireText, 0) {
 		return "", errors.New("delegated message text must contain 1–4000 characters and at most 16000 bytes")
 	}
-	for _, m := range prepared.bindings {
-		if m.isAll && !g.Messages.Delegation.AllowEveryone {
+	for _, m := range prepared.Bindings {
+		if m.IsAll && !g.Messages.Delegation.AllowEveryone {
 			return "", errors.New("communication grant does not allow everyone mentions")
 		}
 	}
-	if s.outboundPrivacyNeedsOwner(ctx, prepared.wireText) {
+	if s.outboundPrivacyNeedsOwner(ctx, prepared.WireText) {
 		return "", errors.New("message needs separate privacy approval; communication grant cannot bypass it")
 	}
-	prep, err := s.prepareOutboundRequest(ctx, assistantwire.InboxOutboundPrepareParams{Channel: g.Messages.Channel, Target: in.Target, Text: prepared.editableText, Mentions: preparedOutboundMentions(prepared.bindings), DefaultIdentity: connectorwire.OutboundIdentity(g.Messages.Identity)})
+	prep, err := s.prepareOutboundRequest(ctx, assistantwire.InboxOutboundPrepareParams{Channel: g.Messages.Channel, Target: in.Target, Text: prepared.EditableText, Mentions: outboundtext.PreparedMentions(prepared.Bindings), DefaultIdentity: connectorwire.OutboundIdentity(g.Messages.Identity)})
 	if err != nil {
 		return "", err
 	}
@@ -316,7 +317,7 @@ func (s *Service) toolAgentCommunication(ctx context.Context, machine, session s
 	}
 	a := outboundApproval{ID: current.ID, Kind: "agent_communication", Scenario: current.Messages.Delegation.Topic, Identity: current.Messages.Identity, Machine: machine, Session: session, Todo: current.Messages.Delegation.TodoID, SelectedSender: string(chosen.Key), Recipient: in.Target}
 	sendID := "agent-communication:" + namedClientID(machine+"\n"+session+"\n"+in.Key)
-	already, err := s.sendPreparedOutbound(ctx, chosen, g.Messages.Channel, in.Target, prepared.wireText, prepared.wireText, sendID, preparedOutboundMentions(prepared.bindings), "", false, a)
+	already, err := s.sendPreparedOutbound(ctx, chosen, g.Messages.Channel, in.Target, prepared.WireText, prepared.WireText, sendID, outboundtext.PreparedMentions(prepared.Bindings), "", false, a)
 	if err != nil {
 		return "", err
 	}

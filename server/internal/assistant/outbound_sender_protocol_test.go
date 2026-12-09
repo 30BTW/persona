@@ -18,6 +18,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/cliport"
 	"github.com/nwverse/persona/server/internal/cliwire"
@@ -551,26 +552,6 @@ func TestMessageSendStandingGrantNeverSwitchesSenderAndFailureNeverFallsBack(t *
 	})
 }
 
-func TestSurvivingOutboundMentionsRespectsProtectedSpans(t *testing.T) {
-	prepared, err := prepareOutboundMessage(
-		`<at user_id="ou_example_alice">Alice</at> and <at user_id="ou_example_bob">Bob</at> and <at user_id="all">all</at>`,
-		nil,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// @Alice remains in prose; @Bob is moved inside inline code; @all is removed.
-	got := survivingOutboundMentions("Hi @Alice check `@Bob` and user@Alice.example.com", prepared.bindings)
-	if len(got) != 1 || got[0].Ref != "ou_example_alice" || got[0].Name != "Alice" {
-		t.Fatalf("survivingOutboundMentions = %+v, want only Alice", got)
-	}
-	// None survive if all moved into fenced code block.
-	none := survivingOutboundMentions("```\n@Alice @Bob @all\n```", prepared.bindings)
-	if len(none) != 0 {
-		t.Fatalf("expected 0 surviving mentions inside code fence, got %+v", none)
-	}
-}
-
 func TestMessageSendIdempotencyKeyAcrossSendersAndTransitions(t *testing.T) {
 	newDualHub := func(t *testing.T, botSendFn, plugSendFn func(context.Context, connector.OutboundSend) (connector.OutboundSendResult, error)) (*inboxHub, *outboundMemoryStore, *stubSenderConnector, *stubSenderConnector) {
 		t.Helper()
@@ -754,7 +735,7 @@ func TestMessageSendExternalPluginEditByteLimitThreadMergeAndDefaultIdentityDefe
 	// m1 + M6: Edited XML-free text is 15995 bytes with @Alice (which WOULD exceed 16000 bytes
 	// if larkcli <at user_id="..."> XML expansion were applied). Must succeed on external plugin
 	// and preserve plugin-returned target["thread"].
-	nearLimitEdit := "@Alice " + strings.Repeat("x", maxOutboundMessageBytes-len("@Alice ")-5)
+	nearLimitEdit := "@Alice " + strings.Repeat("x", outboundtext.MaxMessageBytes-len("@Alice ")-5)
 	done := make(chan struct {
 		out string
 		err error
@@ -1318,7 +1299,7 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 				in := messageSendInput{
 					Channel: "lark", Target: "oc_synthetic_group", Text: "@Alice Chen @Bob please check",
 					Key:      "durable-restart-" + string(tc.selectedSender),
-					Mentions: []outboundMention{{UserID: "7000000000000000001", Name: "Alice Chen"}, {UserID: "ou_synthetic_bob", Name: "Bob"}},
+					Mentions: []outboundtext.Mention{{UserID: "7000000000000000001", Name: "Alice Chen"}, {UserID: "ou_synthetic_bob", Name: "Bob"}},
 				}
 				meta := messageSendDurableMeta{
 					SendID: "send-" + string(tc.selectedSender), Scenario: "assistant_message", Identity: "bot",
@@ -1590,13 +1571,13 @@ esac
 		}
 	})
 
-	// 4. parseLarkCLIDegradedHint & larkCLIOptionPreviewMentions hardening (200-rune cut with dot, 80-rune "…", "Team +1", +2 overflow).
+	// 4. outboundtext.ParseLarkCLIDegradedHint & larkCLIOptionPreviewMentions hardening (200-rune cut with dot, 80-rune "…", "Team +1", +2 overflow).
 	t.Run("hint_parser_truncation_and_special_names", func(t *testing.T) {
 		opt := func(hint string) assistantwire.InboxOutboundOption {
 			return assistantwire.InboxOutboundOption{Connector: "larkcli", ChatScope: connectorwire.OutboundChatScopeGroup, Hint: hint}
 		}
-		b1, p1 := larkCLIOptionPreviewMentions(opt("Cross-channel reply will be sent as a new message in this chat. Sent as plain text via lark-cli (no real mention): @Dr. Bob, @LongName…"), []outboundMentionBinding{
-			{userID: "7000000000000000001", token: "Dr. Bob"}, {userID: "7000000000000000002", token: "LongNameExtra"}, {userID: "ou_syn_ok", token: "ValidOU", supportsLarkAt: true},
+		b1, p1 := larkCLIOptionPreviewMentions(opt("Cross-channel reply will be sent as a new message in this chat. Sent as plain text via lark-cli (no real mention): @Dr. Bob, @LongName…"), []outboundtext.Binding{
+			{UserID: "7000000000000000001", Token: "Dr. Bob"}, {UserID: "7000000000000000002", Token: "LongNameExtra"}, {UserID: "ou_syn_ok", Token: "ValidOU", SupportsLarkAt: true},
 		})
 		if len(b1) != 1 || b1[0] != "@ValidOU" || len(p1) != 2 {
 			t.Fatalf("200-rune dot cut = bound=%v plain=%v", b1, p1)
@@ -1607,14 +1588,14 @@ esac
 			{"Sent as plain text via lark-cli (no real mention): @Team +1. " + i18n.T(i18n.En, "assistant-outbound.mentions_boundary_plain_text", i18n.Args{"mentions": "@Bad"}), "Team +1"},
 			{i18n.T(i18n.ZhHans, "assistant-outbound.larkcli_mentions_plain_text", i18n.Args{"mentions": "@Team +1"}) + " " + i18n.T(i18n.ZhHans, "assistant-outbound.mentions_boundary_plain_text", i18n.Args{"mentions": "@Bad"}), "Team +1"},
 		} {
-			b, p := larkCLIOptionPreviewMentions(opt(tc.hint), []outboundMentionBinding{
-				{userID: "7000000000000000001", token: "Alice Chen"}, {userID: "7000000000000000002", token: tc.plainTok},
+			b, p := larkCLIOptionPreviewMentions(opt(tc.hint), []outboundtext.Binding{
+				{UserID: "7000000000000000001", Token: "Alice Chen"}, {UserID: "7000000000000000002", Token: tc.plainTok},
 			})
 			if len(b) != 1 || b[0] != "@Alice Chen" || len(p) != 1 || p[0] != "@"+tc.plainTok {
 				t.Fatalf("hint %q = bound=%v plain=%v", tc.hint, b, p)
 			}
 		}
-		if _, has, trunc := parseLarkCLIDegradedHint("Sent as plain text via lark-cli (no real mention): @A, @B, @C +2."); !has || !trunc {
+		if _, has, trunc := outboundtext.ParseLarkCLIDegradedHint("Sent as plain text via lark-cli (no real mention): @A, @B, @C +2."); !has || !trunc {
 			t.Fatalf("5-item overflow = has=%v trunc=%v, want true/true", has, trunc)
 		}
 	})

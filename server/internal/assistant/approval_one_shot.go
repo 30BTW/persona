@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -78,22 +79,22 @@ func validateCompositeBotMessage(m *compositeBotMessage) (*compositeBotMessage, 
 	if !validMessageChat(target) {
 		return nil, errors.New("follow_up_message requires an exact oc_ group chat target (never empty, wildcard, or DM)")
 	}
-	if !utf8.ValidString(m.Text) || strings.TrimSpace(m.Text) == "" || len(m.Text) > maxOutboundMessageBytes {
+	if !utf8.ValidString(m.Text) || strings.TrimSpace(m.Text) == "" || len(m.Text) > outboundtext.MaxMessageBytes {
 		return nil, errors.New("follow_up_message requires valid UTF-8 text (1–16000 bytes)")
 	}
-	prepared, err := prepareOutboundMessage(m.Text, nil)
+	prepared, err := outboundtext.Prepare(m.Text, nil)
 	if err != nil {
 		return nil, fmt.Errorf("follow_up_message: %w", err)
 	}
-	if strings.TrimSpace(prepared.wireText) == "" || len(prepared.wireText) > maxOutboundMessageBytes {
+	if strings.TrimSpace(prepared.WireText) == "" || len(prepared.WireText) > outboundtext.MaxMessageBytes {
 		return nil, errors.New("follow_up_message requires valid UTF-8 text (1–16000 bytes)")
 	}
-	_, plainLabels := outboundMentionPreviewLabels(prepared.bindings, true)
+	_, plainLabels := outboundtext.PreviewLabels(prepared.Bindings, true)
 	return &compositeBotMessage{
 		Channel:           "larkcli",
 		Identity:          "bot",
 		Target:            target,
-		Text:              prepared.wireText,
+		Text:              prepared.WireText,
 		PlainTextMentions: plainLabels,
 	}, nil
 }
@@ -160,9 +161,9 @@ func compositePreviewMessage(m *compositeBotMessage) (editable string, boundMent
 	if m == nil {
 		return "", nil, nil
 	}
-	if prepared, err := prepareOutboundMessage(m.Text, nil); err == nil {
-		bound, plain := outboundMentionPreviewLabels(prepared.bindings, true)
-		return prepared.editableText, bound, mergeUniqueMentionLabels(m.PlainTextMentions, plain)
+	if prepared, err := outboundtext.Prepare(m.Text, nil); err == nil {
+		bound, plain := outboundtext.PreviewLabels(prepared.Bindings, true)
+		return prepared.EditableText, bound, mergeUniqueMentionLabels(m.PlainTextMentions, plain)
 	}
 	return m.Text, nil, mergeUniqueMentionLabels(m.PlainTextMentions)
 }
