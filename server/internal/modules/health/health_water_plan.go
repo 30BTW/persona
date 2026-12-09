@@ -25,7 +25,25 @@ func waterClock(s string) (int, bool) {
 }
 
 func waterAt(t time.Time, minutes int) time.Time {
-	return time.Date(t.Year(), t.Month(), t.Day(), minutes/60, minutes%60, 0, 0, t.Location())
+	return waterAtDate(t.Year(), t.Month(), t.Day(), minutes, t.Location())
+}
+
+// waterAtDate resolves HH:MM on civil date (year, month, day) in loc. When DST springs
+// forward across that wall clock time, Go shifts time.Date backward by the offset jump;
+// ZoneBounds advances it to the transition instant so windows never start or close early
+// or roll back onto the previous day.
+func waterAtDate(year int, month time.Month, day, minutes int, loc *time.Location) time.Time {
+	cal := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	y, m, d := cal.Date()
+	h, min := minutes/60, minutes%60
+	t := time.Date(y, m, d, h, min, 0, 0, loc)
+	if t.Year() != y || t.Month() != m || t.Day() != d || t.Hour() != h || t.Minute() != min {
+		_, end := t.ZoneBounds()
+		if !end.IsZero() {
+			return end.In(loc)
+		}
+	}
+	return t
 }
 
 // scheduleWater ports the water extension's calendar rules. Overdue occurrences collapse to
@@ -51,28 +69,37 @@ func scheduleWater(c healthWaterSettings, s waterReminderState, rows []assistant
 	}
 	activeSnooze := !s.Snooze.IsZero() && (last.IsZero() || s.Snooze.After(last))
 	nextDay := func(reason string) waterPlan {
-		d := now.AddDate(0, 0, 1)
+		y, m, day := now.Date()
+		cal := time.Date(y, m, day+1, 0, 0, 0, 0, time.UTC)
+		dayStart := func(d time.Time) time.Time {
+			return waterAtDate(d.Year(), d.Month(), d.Day(), start, loc)
+		}
+		dayEnd := func(d time.Time) time.Time {
+			return waterAtDate(d.Year(), d.Month(), d.Day(), end, loc)
+		}
 		if activeSnooze {
 			sn := s.Snooze.In(loc)
-			if sn.After(waterAt(d, start)) {
-				if snDay := waterAt(sn, start); snDay.After(waterAt(d, start)) {
-					d = snDay
+			if sn.After(dayStart(cal)) {
+				sy, sm, sd := sn.Date()
+				snCal := time.Date(sy, sm, sd, 0, 0, 0, 0, time.UTC)
+				if snCal.After(cal) {
+					cal = snCal
 				}
-				for !c.Weekends && (d.Weekday() == time.Saturday || d.Weekday() == time.Sunday) {
-					d = d.AddDate(0, 0, 1)
+				for !c.Weekends && (cal.Weekday() == time.Saturday || cal.Weekday() == time.Sunday) {
+					cal = cal.AddDate(0, 0, 1)
 				}
-				if sn.After(waterAt(d, start)) && !sn.After(waterAt(d, end)) {
+				if sn.After(dayStart(cal)) && !sn.After(dayEnd(cal)) {
 					return waterPlan{sn, reason}
 				}
-				if sn.After(waterAt(d, end)) {
-					d = d.AddDate(0, 0, 1)
+				if sn.After(dayEnd(cal)) {
+					cal = cal.AddDate(0, 0, 1)
 				}
 			}
 		}
-		for !c.Weekends && (d.Weekday() == time.Saturday || d.Weekday() == time.Sunday) {
-			d = d.AddDate(0, 0, 1)
+		for !c.Weekends && (cal.Weekday() == time.Saturday || cal.Weekday() == time.Sunday) {
+			cal = cal.AddDate(0, 0, 1)
 		}
-		return waterPlan{waterAt(d, start), reason}
+		return waterPlan{dayStart(cal), reason}
 	}
 	if !c.Weekends && (now.Weekday() == time.Saturday || now.Weekday() == time.Sunday) {
 		return nextDay("weekend")
