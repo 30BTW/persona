@@ -268,13 +268,19 @@ func (e *engine) artifactUpsert(id string, in ArtifactUpsert, now time.Time) (ar
 			cur.Note = in.Note
 			changed, material = true, true
 		}
-		if !in.SharedAt.IsZero() && (cur.SharedAt.IsZero() || in.SharedAt.Before(cur.SharedAt)) {
-			cur.SharedAt = in.SharedAt.UTC().Truncate(time.Second)
-			changed = true
+		if !in.SharedAt.IsZero() {
+			sharedAt := in.SharedAt.UTC().Truncate(time.Second)
+			if cur.SharedAt.IsZero() || sharedAt.Before(cur.SharedAt.UTC().Truncate(time.Second)) {
+				cur.SharedAt = sharedAt
+				changed = true
+			}
 		}
-		if !in.EndedAt.IsZero() && (cur.EndedAt.IsZero() || in.EndedAt.After(cur.EndedAt)) {
-			cur.EndedAt = in.EndedAt.UTC().Truncate(time.Second)
-			changed = true
+		if !in.EndedAt.IsZero() {
+			endedAt := in.EndedAt.UTC().Truncate(time.Second)
+			if cur.EndedAt.IsZero() || endedAt.After(cur.EndedAt.UTC().Truncate(time.Second)) {
+				cur.EndedAt = endedAt
+				changed = true
+			}
 		}
 		if in.Content != "" && in.Content != cur.Content {
 			cur.Content = in.Content

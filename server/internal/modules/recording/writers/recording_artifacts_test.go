@@ -414,3 +414,97 @@ func TestMinutesArtifactsChunked(t *testing.T) {
 		t.Fatalf("chunked markdown:\n%s", mm.Markdown)
 	}
 }
+
+func TestArtifactUpsertSubsecondTimestampsAreIdempotent(t *testing.T) {
+	e := goldenEngine(t, nil)
+	now := time.Date(2026, 11, 10, 15, 0, 0, 0, goldenZone)
+	start := time.Date(2026, 11, 10, 14, 0, 0, 0, goldenZone)
+	u := meetingUpload(1, start, "We shared the Q4 roadmap document.")
+	u.Device = recordingwire.DeviceLark
+	putRecording(t, e, recID, u, now)
+
+	sharedSubsec := start.Add(12*time.Second + 750*time.Millisecond)
+	endedSubsec := start.Add(45*time.Second + 500*time.Millisecond)
+
+	if _, _, err := e.ArtifactUpsert(recID, ArtifactUpsert{
+		ID:       "share:sh_subsec",
+		Kind:     recordingwire.ArtifactDoc,
+		Source:   recordingwire.ArtifactSourceMagicShare,
+		At:       12,
+		SharedAt: sharedSubsec,
+		Sharer:   "Alice",
+		ShareID:  "sh_subsec",
+		Title:    "Q4 Roadmap",
+		URL:      "https://docs.example.com/docx/roadmap",
+	}); err != nil {
+		t.Fatalf("initial upsert: %v", err)
+	}
+	_, rev1, err := e.Engine.ArtifactsRead(recID)
+	if err != nil || rev1 != 1 {
+		t.Fatalf("after initial upsert: rev=%d err=%v, want 1", rev1, err)
+	}
+
+	// Same second with an earlier millisecond SharedAt must not churn revision.
+	if _, _, err := e.ArtifactUpsert(recID, ArtifactUpsert{
+		ID:       "share:sh_subsec",
+		Kind:     recordingwire.ArtifactDoc,
+		Source:   recordingwire.ArtifactSourceMagicShare,
+		ShareID:  "sh_subsec",
+		SharedAt: start.Add(12*time.Second + 100*time.Millisecond),
+	}); err != nil {
+		t.Fatalf("same-second SharedAt upsert: %v", err)
+	}
+	_, revAfterShared, err := e.Engine.ArtifactsRead(recID)
+	if err != nil || revAfterShared != rev1 {
+		t.Fatalf("same-second SharedAt bumped rev %d -> %d", rev1, revAfterShared)
+	}
+
+	// First EndedAt with millisecond precision persists truncated to seconds.
+	if _, _, err := e.ArtifactUpsert(recID, ArtifactUpsert{
+		ID:      "share:sh_subsec",
+		Kind:    recordingwire.ArtifactDoc,
+		Source:  recordingwire.ArtifactSourceMagicShare,
+		ShareID: "sh_subsec",
+		EndedAt: endedSubsec,
+	}); err != nil {
+		t.Fatalf("first EndedAt upsert: %v", err)
+	}
+	_, rev2, err := e.Engine.ArtifactsRead(recID)
+	if err != nil || rev2 != 2 {
+		t.Fatalf("after first EndedAt upsert: rev=%d err=%v, want 2", rev2, err)
+	}
+
+	// Repeating the exact same millisecond EndedAt (e.g. on poll retry or restart recovery) must be idempotent.
+	for i := range 2 {
+		if _, _, err := e.ArtifactUpsert(recID, ArtifactUpsert{
+			ID:      "share:sh_subsec",
+			Kind:    recordingwire.ArtifactDoc,
+			Source:  recordingwire.ArtifactSourceMagicShare,
+			ShareID: "sh_subsec",
+			EndedAt: endedSubsec,
+		}); err != nil {
+			t.Fatalf("repeat EndedAt upsert %d: %v", i, err)
+		}
+	}
+	_, revAfterRepeat, err := e.Engine.ArtifactsRead(recID)
+	if err != nil || revAfterRepeat != rev2 {
+		t.Fatalf("repeated identical sub-second EndedAt bumped rev %d -> %d", rev2, revAfterRepeat)
+	}
+
+	// A strictly later second still advances EndedAt and increments rev.
+	laterEnded := start.Add(46*time.Second + 200*time.Millisecond)
+	art, _, err := e.ArtifactUpsert(recID, ArtifactUpsert{
+		ID:      "share:sh_subsec",
+		Kind:    recordingwire.ArtifactDoc,
+		Source:  recordingwire.ArtifactSourceMagicShare,
+		ShareID: "sh_subsec",
+		EndedAt: laterEnded,
+	})
+	if err != nil {
+		t.Fatalf("later EndedAt upsert: %v", err)
+	}
+	_, rev3, err := e.Engine.ArtifactsRead(recID)
+	if err != nil || rev3 != 3 || !art.EndedAt.Equal(laterEnded.UTC().Truncate(time.Second)) {
+		t.Fatalf("later EndedAt: rev=%d endedAt=%v err=%v, want rev=3 endedAt=%v", rev3, art.EndedAt, err, laterEnded.UTC().Truncate(time.Second))
+	}
+}
