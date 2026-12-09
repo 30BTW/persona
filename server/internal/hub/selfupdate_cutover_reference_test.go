@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -326,12 +328,7 @@ func runSplitTableDrill(t *testing.T, base string, previous, compressed []byte, 
 	if err := os.WriteFile(target, previous, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := listener.Addr().String()
-	listener.Close()
+	address := drillAddress(t)
 	source := drillPublisher(t, includeHub, compressed, digest)
 	config, err := json.Marshal(map[string]any{
 		"listen": address, "public_url": "http://" + address, "token": cutoverToken, "database_url": hubURL,
@@ -656,6 +653,31 @@ func checkDrillOldRows(t *testing.T, managerURL string) {
 	if err := d.QueryRow(t.Context(), `SELECT string_agg(body, ',' ORDER BY id) FROM upgrade_drill_entries`).Scan(&data); err != nil || data != "first,last" {
 		t.Fatalf("predecessor data = %q: %v", data, err)
 	}
+}
+
+// drillAddress is a free loopback address for the reference Hub, which binds it only after its config is written. A port
+// from 127.0.0.1:0 is in the kernel's ephemeral range, which every :0 listener and outgoing connection of the tests
+// beside this one draws from: under the canary's load one took it first and the Hub exited at once ("bind: address
+// already in use", #28050). A port below that range, chosen at random and checked free, is left to fixed-port listeners.
+func drillAddress(t *testing.T) string {
+	t.Helper()
+	low, high := 10000, 32767 // below Linux's default ephemeral range (32768-60999) and macOS's (49152-65535)
+	if b, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range"); err == nil {
+		if f := strings.Fields(string(b)); len(f) == 2 {
+			if first, err := strconv.Atoi(f[0]); err == nil && first-1 > low {
+				high = min(high, first-1)
+			}
+		}
+	}
+	for range 100 {
+		address := fmt.Sprintf("127.0.0.1:%d", low+rand.IntN(high-low+1))
+		if listener, err := net.Listen("tcp", address); err == nil {
+			listener.Close()
+			return address
+		}
+	}
+	t.Fatal("no free loopback port below the ephemeral range")
+	return ""
 }
 
 type drillProgram struct {
