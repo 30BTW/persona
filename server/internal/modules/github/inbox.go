@@ -91,13 +91,15 @@ func (st *inboxState) bind(ctx context.Context) (context.Context, uint64) {
 	return asEpoch(ctx, epoch), epoch
 }
 
-// takeLeft says whether things were retired since it was last asked.
+// takeLeft says whether things were retired since it was last asked and the inbox is ready to settle.
 func (st *inboxState) takeLeft() bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	left := st.left
+	if !st.left || (st.unsettled && !st.polled) {
+		return false
+	}
 	st.left = false
-	return left
+	return true
 }
 
 // readMark is what says whether a thread's thing was read on GitHub (applyNotifications). It lives in memory only,
@@ -183,14 +185,6 @@ func (c *Connector) poll(ctx context.Context) (time.Duration, bool, error) {
 	epoch := st.epoch
 	st.mu.Unlock()
 	ctx = asEpoch(ctx, epoch)
-	retry := false
-	defer func() {
-		// A failed cursor save can still publish shared threads next poll. Leave account settlement pending.
-		if !retry && st.enter(epoch) {
-			st.polled = true
-			st.mu.Unlock()
-		}
-	}()
 
 	var ns []notification
 	code, h, err := c.request(ctx, http.MethodGet, notificationsPath(1), hdr, nil, &ns)
@@ -208,6 +202,10 @@ func (c *Connector) poll(ctx context.Context) (time.Duration, bool, error) {
 		wait = time.Duration(s) * time.Second
 	}
 	if code == http.StatusNotModified {
+		if st.enter(epoch) {
+			st.polled = true
+			st.mu.Unlock()
+		}
 		return wait, false, nil
 	}
 	ns, complete := c.laterNotifications(ctx, ns)
@@ -217,10 +215,12 @@ func (c *Connector) poll(ctx context.Context) (time.Duration, bool, error) {
 	}
 	if retry {
 		// The same notifications must be fetched again, even if GitHub's Last-Modified is unchanged.
+		// A failed cursor save can still publish shared threads next poll; leave account settlement pending.
 		st.lastModified = ""
 		st.mu.Unlock()
 		return wait, false, nil
 	}
+	st.polled = true
 	st.lastModified = h.Get("Last-Modified")
 	if full {
 		st.fullAt = time.Now()

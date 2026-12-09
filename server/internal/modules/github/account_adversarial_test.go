@@ -751,3 +751,98 @@ func TestDeviceAndMachineTakeTurns(t *testing.T) {
 		}
 	}
 }
+
+// A failed or rate-limited first notifications poll after switching accounts must not mark the new account's inbox
+// polled or clear the pending retirement notification; otherwise Settle closes threads shared with the new account
+// or Watch drops the retirement wakeup when the later healthy poll sees an empty inbox.
+func TestSettleWaitsAfterFailedOrRateLimitedPoll(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		code      int
+		retryHdr  string
+		wantErr   bool
+		emptyFeed bool
+	}{
+		{name: "rate limited shared thread", code: http.StatusTooManyRequests, retryHdr: "120", wantErr: false},
+		{name: "server error shared thread", code: http.StatusInternalServerError, wantErr: true},
+		{name: "rate limited empty new inbox keeps retirement wakeup", code: http.StatusTooManyRequests, retryHdr: "120", wantErr: false, emptyFeed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTwoAccounts(t)
+			f.reviewRequest(loginA, "1", "review_requested", t1)
+			if !tc.emptyFeed {
+				f.reviewRequest(loginB, "9", "mention", t1)
+			}
+			var mu sync.Mutex
+			failB := false
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+				mu.Lock()
+				fail := failB && tok == tokenB && r.URL.Path == "/notifications"
+				mu.Unlock()
+				if fail {
+					if tc.retryHdr != "" {
+						w.Header().Set("Retry-After", tc.retryHdr)
+					}
+					w.WriteHeader(tc.code)
+					_, _ = w.Write([]byte(`{"message":"transient notifications failure"}`))
+					return
+				}
+				f.serve(w, r)
+			}))
+			t.Cleanup(proxy.Close)
+
+			c := f.connector(t, tokenA)
+			c.api = proxy.URL
+			pollOnce(t, c)
+			a := collected(t, c)
+			ctx := context.Background()
+			const other = "example-org/example-repo#99"
+
+			mu.Lock()
+			failB = true
+			mu.Unlock()
+			switchTo(c, tokenB)
+
+			_, moved, err := c.poll(ctx)
+			if tc.wantErr && err == nil {
+				t.Fatalf("expected error from %d poll, got nil", tc.code)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("expected rate-limited poll to wait without error, got %v", err)
+			}
+			if moved {
+				t.Fatalf("failed poll reported moved=true")
+			}
+			if over := c.Settle(ctx, []string{a.Thread, other}); len(over) != 0 {
+				t.Fatalf("Settle closed items after failed first poll: %v", over)
+			}
+			if c.inbox.takeLeft() {
+				t.Fatalf("takeLeft consumed retirement notice before the new account's first successful poll")
+			}
+
+			mu.Lock()
+			failB = false
+			mu.Unlock()
+			c.mu.Lock()
+			c.pausedUntil = time.Time{}
+			c.mu.Unlock()
+
+			pollOnce(t, c)
+			if !c.inbox.takeLeft() {
+				t.Fatalf("takeLeft did not deliver retirement notice after the first successful poll")
+			}
+			over := c.Settle(ctx, []string{a.Thread, other})
+			if over[other] == "" {
+				t.Errorf("Settle did not close %s after successful poll: %v", other, over)
+			}
+			if tc.emptyFeed {
+				if over[a.Thread] == "" {
+					t.Errorf("Settle did not close %s when %s has no notification for it: %v", a.Thread, loginB, over)
+				}
+			} else if over[a.Thread] != "" {
+				t.Errorf("Settle closed shared thread %s: %v", a.Thread, over)
+			}
+		})
+	}
+}
