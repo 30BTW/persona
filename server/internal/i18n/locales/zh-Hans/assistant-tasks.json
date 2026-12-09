@@ -146,7 +146,6 @@
   "checking_prerequisites": "正在核查启动前的依赖",
   "waiting_for_prerequisites": "正在等待依赖：{blockers}",
   "linked_task": "关联待办",
-  "waiting_for_linked_task": "正在等待关联任务",
   "request_unconfirmed": "尚未确认是否已启动。如果没有看到智能体，请先检查对应的电脑，再到别处开始这项工作。Persona 不会自动重试此次启动。",
   "admission_queue_timeout": "排队等待超过 {limit} 仍未启动，放弃本次启动。最后一次原因：{reason}",
   "start_directory_missing": "{machine} 上没有文件夹 {directory}，Agent 没有启动。换一个那台电脑上有的文件夹，或者换一台电脑再启动。",

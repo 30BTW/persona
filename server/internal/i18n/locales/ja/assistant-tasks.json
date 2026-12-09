@@ -146,7 +146,6 @@
   "checking_prerequisites": "開始前の前提条件を確認中",
   "waiting_for_prerequisites": "前提条件を待機中：{blockers}",
   "linked_task": "関連するToDo",
-  "waiting_for_linked_task": "関連するタスクを待機中",
   "request_unconfirmed": "起動を確認できません。エージェントが表示されない場合は、別の場所で作業を始める前に対象のコンピューターを確認してください。Persona は自動で再起動しません。",
   "admission_queue_timeout": "{limit} 待っても開始できなかったため、開始を中止します。最後の理由：{reason}",
   "start_directory_missing": "{machine} にフォルダー {directory} がないため、エージェントは起動していません。そのコンピューターにあるフォルダーか、別のコンピューターでもう一度起動してください。",
