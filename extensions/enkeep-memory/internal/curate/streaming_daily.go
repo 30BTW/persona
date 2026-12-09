@@ -785,16 +785,25 @@ func (j *consJudge) judgeIDsStreaming(ctx context.Context, f entry.Facet, batchI
 
 	resp, err := j.m.Complete(ctx, model.Request{Step: "consolidate", Tier: model.Small, System: consolidatePrompt, User: string(body),
 		MaxTokens: consolidateMaxTokens, Schema: consolidateSchema})
-	if errors.Is(err, model.ErrRefused) {
+	if cause, ok := model.SplitCauseOf(err); ok {
 		j.lockState()
-		run.Counts["consolidate_refused"]++
+		if cause == model.SplitCauseRefused {
+			run.Counts["consolidate_refused"]++
+		} else {
+			run.Counts["consolidate_unreadable"]++
+		}
 		if len(liveIDs) == 1 {
-			c.St.BeginEventBatch()
-			_ = c.St.FaultInClosure(liveIDs)
-			if a := c.St.S.Entries[liveIDs[0]]; a != nil && a.Live() {
-				c.standalone(a, "refused", run)
+			if cause == model.SplitCauseRefused {
+				c.St.BeginEventBatch()
+				_ = c.St.FaultInClosure(liveIDs)
+				if a := c.St.S.Entries[liveIDs[0]]; a != nil && a.Live() {
+					c.standalone(a, cause, run)
+				}
+				_ = c.St.EndEventBatch()
+			} else {
+				run.Counts["consolidate_unreadable_pending"]++
+				c.logf("consolidate %s: single item unreadable, left pending for next pass", liveIDs[0])
 			}
-			_ = c.St.EndEventBatch()
 			j.unlockState()
 			return nil
 		}

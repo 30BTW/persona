@@ -330,10 +330,19 @@ func (c *Curator) cardCall(ctx context.Context, m model.Model, key string, perso
 	body, lineIDs, itemIDs := c.buildCardRequestLocked(key, persons, items, today)
 	resp, err := m.Complete(ctx, model.Request{Step: "cards", Tier: model.Small, System: cardsPrompt, User: body,
 		MaxTokens: cardMaxTokens, Schema: cardsSchema})
-	if errors.Is(err, model.ErrRefused) {
-		run.Counts["cards_refused"]++
+	if cause, ok := model.SplitCauseOf(err); ok {
+		if cause == model.SplitCauseRefused {
+			run.Counts["cards_refused"]++
+		} else {
+			run.Counts["cards_unreadable"]++
+		}
 		if len(items) == 1 {
-			c.standalone(items[0], "refused", run)
+			if cause == model.SplitCauseRefused {
+				c.standalone(items[0], cause, run)
+			} else {
+				run.Counts["cards_unreadable_pending"]++
+				c.logf("cards %s %s: single item unreadable, left pending for next pass", key, items[0].ID)
+			}
 			return nil
 		}
 		half := len(items) / 2
@@ -374,15 +383,24 @@ func (c *Curator) cardCallUnlocked(ctx context.Context, m model.Model, key strin
 
 	resp, err := m.Complete(ctx, model.Request{Step: "cards", Tier: model.Small, System: cardsPrompt, User: body,
 		MaxTokens: cardMaxTokens, Schema: cardsSchema})
-	if errors.Is(err, model.ErrRefused) {
+	if cause, ok := model.SplitCauseOf(err); ok {
 		c.St.Lock()
-		run.Counts["cards_refused"]++
+		if cause == model.SplitCauseRefused {
+			run.Counts["cards_refused"]++
+		} else {
+			run.Counts["cards_unreadable"]++
+		}
 		if len(liveIDs) == 1 {
-			c.St.BeginEventBatch()
-			if e := c.St.S.Entries[liveIDs[0]]; e != nil && e.Live() {
-				c.standalone(e, "refused", run)
+			if cause == model.SplitCauseRefused {
+				c.St.BeginEventBatch()
+				if e := c.St.S.Entries[liveIDs[0]]; e != nil && e.Live() {
+					c.standalone(e, cause, run)
+				}
+				_ = c.St.EndEventBatch()
+			} else {
+				run.Counts["cards_unreadable_pending"]++
+				c.logf("cards %s %s: single item unreadable, left pending for next pass", key, liveIDs[0])
 			}
-			_ = c.St.EndEventBatch()
 			c.St.Unlock()
 			return nil
 		}
