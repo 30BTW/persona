@@ -285,3 +285,59 @@ func TestTypingAtABarePointIsAnUnknownField(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 }
+
+func TestTypingOntoChildInsidePasswordFieldRequiresApproval(t *testing.T) {
+	t.Run("point_inside_secure_field_with_child_element", func(t *testing.T) {
+		secure := el(RoleSecureTextField, "", 20, 200, 350, 44)
+		child := el("staticText", "Enter text", 30, 208, 100, 28)
+		h := newHarness(t, Options{}, tree(exampleApp, secure, child))
+		resp, res := h.do(`{"steps":[{"action":"type","target":{"x":60,"y":220},"text":"s3cr3t"}]}`)
+		if !resp.NeedsApproval || resp.Approval == nil || !slices.Equal(resp.Approval.Needs, []Sensitivity{Password}) {
+			t.Fatalf("point inside secure field bypassed approval: resp=%+v steps=%+v", resp, res.Steps)
+		}
+		if h.f.count("keys") != 0 || h.f.count("tap") != 0 {
+			t.Fatalf("input sent without approval: calls=%v", h.f.calls())
+		}
+		if resp.Approval.Text != "" || resp.Approval.TextLen != 6 {
+			t.Fatalf("password text leaked on approval card: text=%q len=%d", resp.Approval.Text, resp.Approval.TextLen)
+		}
+	})
+
+	t.Run("confirm_mode_redacts_password_when_tapping_inner_child", func(t *testing.T) {
+		secure := el(RoleSecureTextField, "", 20, 200, 350, 44)
+		child := el("staticText", "Enter text", 30, 208, 100, 28)
+		h := newHarness(t, Options{}, tree(exampleApp, secure, child))
+		h.look()
+		resp, _ := h.do(`{"steps":[{"action":"type","target":{"label":"Enter text"},"text":"s3cr3t"}]}`, withConfirm)
+		if !resp.NeedsApproval || resp.Approval == nil || !slices.Contains(resp.Approval.Needs, Password) {
+			t.Fatalf("expected Password in Needs under Confirm: resp=%+v", resp)
+		}
+		if resp.Approval.Text != "" {
+			t.Fatalf("plaintext password leaked in Confirm approval: %q", resp.Approval.Text)
+		}
+	})
+
+	t.Run("point_inside_password_labeled_text_field_with_child", func(t *testing.T) {
+		pin := el("textField", "PIN", 20, 200, 350, 44)
+		child := el("staticText", "6 digits", 30, 208, 100, 28)
+		h := newHarness(t, Options{}, tree(exampleApp, pin, child))
+		resp, res := h.do(`{"steps":[{"action":"type","target":{"x":60,"y":220},"text":"123456"}]}`)
+		if !resp.NeedsApproval || resp.Approval == nil || !slices.Equal(resp.Approval.Needs, []Sensitivity{Password}) {
+			t.Fatalf("point inside PIN field bypassed approval: resp=%+v steps=%+v", resp, res.Steps)
+		}
+	})
+
+	t.Run("plain_field_inside_password_container_is_not_password", func(t *testing.T) {
+		container := el("group", "Password reset", 0, 100, 390, 200)
+		username := el("textField", "Username", 20, 150, 350, 44)
+		scr := number(nil, snapshot{App: exampleApp, Elements: []Element{container, username}})
+		u, _ := scr.Find(2)
+		if u.Label != "Username" {
+			t.Fatalf("unexpected element ordering: %+v", scr.Elements)
+		}
+		st := Step{Action: ActType, Text: "alice", Target: &Target{N: u.N}}
+		if v := testRules.Check(st, touchOf(st, resolved{target: &u}, scr), scr); len(v.Needs) != 0 {
+			t.Fatalf("plain field inside password-named container falsely required approval: %+v", v)
+		}
+	})
+}
