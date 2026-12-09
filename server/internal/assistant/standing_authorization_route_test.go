@@ -151,7 +151,7 @@ func TestStandingAuthorizationCards(t *testing.T) {
 	}
 }
 
-type failingStandingStore struct{ *db.DB }
+type failingStandingStore struct{}
 
 func (f failingStandingStore) FinishStandingInteraction(context.Context, string, string, proto.Interaction, proto.Resolution, db.TodoDecisionRow, time.Time) error {
 	return errors.New("audit unavailable")
@@ -176,7 +176,7 @@ func TestStandingAuthorizationFailureAndRevocation(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "audit_failure":
-				e.s.setStore(func() Store { return failingStandingStore{database} })
+				e.s.setStore(func() Store { return overrideDB(database, failingStandingStore{}) })
 			case "revoked":
 				saveDispatchAuthorizations(t, database)
 			case "explicit_task_limit":

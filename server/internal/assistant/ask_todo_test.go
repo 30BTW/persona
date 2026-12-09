@@ -139,7 +139,7 @@ func TestAskTodoWaitsInTheBriefingAndTheSnapshot(t *testing.T) {
 }
 
 type askRunOrderStore struct {
-	*db.DB
+	DB       *db.DB
 	askMu    *sync.Mutex
 	unlocked bool
 }
@@ -155,7 +155,7 @@ func (s *askRunOrderStore) ReadTodoRun(ctx context.Context, id string) (db.TodoR
 func TestInlineDefaultFailureLeavesNoEvidenceAndReadsRunBeforeClaimLock(t *testing.T) {
 	database := todoTestDB(t)
 	store := &askRunOrderStore{DB: database}
-	e := newAskTodoEnv(t, store)
+	e := newAskTodoEnv(t, overrideDB(store.DB, store))
 	store.askMu = &e.s.askTodos.mu
 	e.expireWith(strings.Replace(strings.Replace(askDeadlineArgsJSON, "%s", "6h", 1), "%s", "true", 1))
 	todo := e.onlyAskTodo()
@@ -488,8 +488,8 @@ func TestClaimAskTodoCheckedMissingRunAfterInterleavedDelete(t *testing.T) {
 // store error from the run read still surfaces instead of being swallowed.
 func TestClaimAskTodoCheckedOtherRunReadErrorStillFailsClosed(t *testing.T) {
 	database := todoTestDB(t)
-	store := &failingRunStore{DB: database, err: context.DeadlineExceeded}
-	e := newAskTodoEnv(t, store)
+	store := &failingRunStore{err: context.DeadlineExceeded}
+	e := newAskTodoEnv(t, overrideDB(database, store))
 	e.expireWith(strings.Replace(strings.Replace(askDeadlineArgsJSON, "%s", "6h", 1), "%s", "true", 1))
 	todo := e.onlyAskTodo()
 	ctx := context.Background()
@@ -500,7 +500,6 @@ func TestClaimAskTodoCheckedOtherRunReadErrorStillFailsClosed(t *testing.T) {
 }
 
 type failingRunStore struct {
-	*db.DB
 	err error
 }
 

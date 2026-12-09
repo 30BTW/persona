@@ -18,7 +18,6 @@ import (
 )
 
 type ownerPassFailureStore struct {
-	*db.DB
 	failure error
 }
 
@@ -39,8 +38,8 @@ func TestOwnerPassReportsClosureFailure(t *testing.T) {
 		{"storage", errors.New("synthetic closure failure"), 503, "todo_accept_store_unavailable", "保存验收结果"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := &ownerPassFailureStore{DB: todoTestDB(t), failure: tc.cause}
-			s, _, todo := acceptedForUserCheckOn(t, store)
+			store := &ownerPassFailureStore{failure: tc.cause}
+			s, _, todo := acceptedForUserCheckOn(t, overrideDB(todoTestDB(t), store))
 			ask := askOf(s, todo.ID)
 			r := httptest.NewRequest(http.MethodPost, "/api/v1/todos/"+todo.ID+"/accept", strings.NewReader(`{"asked_at":"`+ask.AskedAt.Format(timeKeyLayout)+`"}`))
 			r.Header.Set("Accept-Language", "zh-Hans")

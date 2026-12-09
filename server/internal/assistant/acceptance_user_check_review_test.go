@@ -222,7 +222,7 @@ func TestUserCheckFeedbackDoesNotHoldActionLockWhileSending(t *testing.T) {
 }
 
 type userCheckReviewFailure struct {
-	*db.DB
+	DB        *db.DB
 	fail      atomic.Bool
 	failRound atomic.Bool
 }
@@ -244,13 +244,13 @@ func (d *userCheckReviewFailure) PutTodoSupervision(ctx context.Context, row db.
 func TestUserCheckSavedReworkInvalidatesPassIfRoundWriteFails(t *testing.T) {
 	ctx := context.Background()
 	store := &userCheckReviewFailure{DB: todoTestDB(t)}
-	s, f, todo := acceptedForUserCheckOn(t, store)
+	s, f, todo := acceptedForUserCheckOn(t, overrideDB(store.DB, store))
 	a := askOf(s, todo.ID)
 	store.failRound.Store(true)
 	if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": "rework", "note": "Please fix the spacing."}); err == nil || !strings.Contains(err.Error(), "work round store unavailable") {
 		t.Fatalf("work-round failure was not reported: %v", err)
 	}
-	for _, service := range []*Service{s, newServiceOn(t, f, store)} {
+	for _, service := range []*Service{s, newServiceOn(t, f, overrideDB(store.DB, store))} {
 		if err := service.ensureTodosLoaded(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -269,7 +269,7 @@ func TestUserCheckRejectedReviewPreservesVerification(t *testing.T) {
 	for _, reason := range []string{"leader parking", "ledger write"} {
 		t.Run(reason, func(t *testing.T) {
 			store := &userCheckReviewFailure{DB: todoTestDB(t)}
-			s, f, todo := acceptedForUserCheckOn(t, store)
+			s, f, todo := acceptedForUserCheckOn(t, overrideDB(store.DB, store))
 			a := askOf(s, todo.ID)
 			args := map[string]any{"verdict": "rework", "note": "Please fix the spacing."}
 			if reason == "leader parking" {
@@ -296,7 +296,7 @@ func TestUserCheckRejectedReviewPreservesVerification(t *testing.T) {
 				reason == "ledger write" && !strings.Contains(err.Error(), "review store unavailable") {
 				t.Fatalf("review failed for the wrong reason: %v", err)
 			}
-			for _, service := range []*Service{s, newServiceOn(t, f, store)} {
+			for _, service := range []*Service{s, newServiceOn(t, f, overrideDB(store.DB, store))} {
 				if err := service.ensureTodosLoaded(ctx); err != nil {
 					t.Fatal(err)
 				}

@@ -273,7 +273,7 @@ func TestUserCheckRecoversPassAfterCompletionBeforeVerification(t *testing.T) {
 }
 
 type userCheckCloseFailure struct {
-	*db.DB
+	DB   *db.DB
 	fail bool
 }
 
@@ -287,7 +287,7 @@ func (d *userCheckCloseFailure) ReviewTodo(ctx context.Context, id, reason strin
 func TestUserCheckFailedCompletionLeavesPassRetryable(t *testing.T) {
 	ctx := context.Background()
 	store := &userCheckCloseFailure{DB: todoTestDB(t)}
-	s, _, todo := acceptedForUserCheckOn(t, store)
+	s, _, todo := acceptedForUserCheckOn(t, overrideDB(store.DB, store))
 	store.fail = true
 	if result, err := s.acceptTry(ctx, todo.ID, ""); result.taken || !errors.Is(err, errAcceptStore) {
 		t.Fatalf("failed completion was reported accepted: %+v, %v", result, err)

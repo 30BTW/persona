@@ -203,7 +203,7 @@ func TestExpiredQuestionClaimedAnswerSurvivesOwnerCloseOrDelete(t *testing.T) {
 
 type beforeExpiredQuestionHistoryRead struct{}
 
-type expiredQuestionHistoryStore struct{ *db.DB }
+type expiredQuestionHistoryStore struct{ DB *db.DB }
 
 func (s *expiredQuestionHistoryStore) InteractionRecord(ctx context.Context, id string) (*db.InteractionRecord, error) {
 	if beforeRead, ok := ctx.Value(beforeExpiredQuestionHistoryRead{}).(func()); ok {
@@ -229,7 +229,7 @@ func TestExpiredQuestionDropWinsBeforeInlineAnswerClaim(t *testing.T) {
 			if err := database.PutSetting(ctx, askTodosKey, []askTodo{a}); err != nil {
 				t.Fatal(err)
 			}
-			e = newAskTodoEnv(t, &expiredQuestionHistoryStore{DB: database})
+			e = newAskTodoEnv(t, overrideDB(database, &expiredQuestionHistoryStore{DB: database}))
 			path := "/api/v1/todos/" + todo.ID
 			dropClaimed := false
 			closeFirst := func() {
