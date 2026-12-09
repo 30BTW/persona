@@ -43,6 +43,8 @@ type pagesRuntime struct {
 	// awaiting are the conversations taps were delivered to whose turn has not ended, by canonical machine and
 	// conversation, each with the machine as the tap names it; loaded once it was read from the store.
 	awaiting map[[2]string]string
+	awaitAt  map[[2]string]uint64
+	awaitGen uint64
 	loaded   bool
 	wake     chan struct{}
 	logged   string // the last day whose taps were logged
@@ -285,22 +287,41 @@ func (c *Component) awaitPageTurn(machine, conversation string) {
 	if r.awaiting == nil {
 		r.awaiting = map[[2]string]string{}
 	}
-	r.awaiting[[2]string{c.host.CanonicalMachine(machine), conversation}] = machine
+	if r.awaitAt == nil {
+		r.awaitAt = map[[2]string]uint64{}
+	}
+	key := [2]string{c.host.CanonicalMachine(machine), conversation}
+	r.awaitGen++
+	r.awaiting[key] = machine
+	r.awaitAt[key] = r.awaitGen
 }
 
 // loadPageTurns reads which conversations' turns are followed (after a start).
 func (c *Component) loadPageTurns(ctx context.Context, st PageStore) {
+	r := &c.pages
+	r.mu.Lock()
+	startGen := r.awaitGen
+	r.mu.Unlock()
 	targets, err := st.AssistantPageTurnTargets(ctx)
 	if err != nil {
 		return
 	}
-	r := &c.pages
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.awaiting = map[[2]string]string{}
+	next := make(map[[2]string]string, len(targets))
+	nextAt := make(map[[2]string]uint64, len(targets))
 	for _, t := range targets {
-		r.awaiting[[2]string{c.host.CanonicalMachine(t.Machine), t.Conversation}] = t.Machine
+		key := [2]string{c.host.CanonicalMachine(t.Machine), t.Conversation}
+		next[key] = t.Machine
 	}
+	for key, machine := range r.awaiting {
+		if gen := r.awaitAt[key]; gen > startGen {
+			next[key] = machine
+			nextAt[key] = gen
+		}
+	}
+	r.awaiting = next
+	r.awaitAt = nextAt
 	r.loaded = true
 }
 
