@@ -1,26 +1,24 @@
 // The composer's permission picker (#5324, cindy's PermissionSelector, at the owner's request): a bare chip after the +,
-// the mode's symbol, its name and a chevron, framed only on hover or while its menu is open; Full access tints its words
-// red. Its menu is the header's (`modeMenuItems`: into Full access asks again, leaving it asks where it can't come back,
+// the mode's symbol, its name and a chevron, framed only on hover or while its menu is open; Full access is a calm neutral
+// badge at rest and turns red only while a switch waits to take effect or a confirmation asks for the owner (#27077).
+// Its menu is the header's (`modeMenuItems`: into Full access asks again, leaving it asks where it can't come back,
 // Full access shown disabled with its reason where the agent can't take it) without Plan mode, which is the + panel's
 // check row (`usePlanMode`); each mode's description is its row's tooltip. A Persona conversation keeps all its modes
 // (#2416) in the same words. A session that lists its own modes (#8261, Paseo's Grok, OpenCode, Codex) has those two
 // rows alone, "Launcher default" and Full access, a switch both ways.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { bypassNote, leavePlanTo, modeConfirmation, modeMenuItems, pickerIcon } from "../../lib/header-mode";
+import { bypassNote, leavePlanTo, modeConfirmation, modeMenuItems, permissionModeLook } from "../../lib/header-mode";
 import { onPermissionPicker } from "../../lib/permissions-command";
 import { BYPASS_MODE, bypassWarning, listedModeNow, listedModeOption, listedModesOf, modeTitle, permissionMode } from "../../lib/session-actions";
 import type { Session } from "../../lib/types";
 import { cx, Menu, useMenu } from "../../ui/atoms";
 import { askConfirm } from "../../ui/confirm";
 import type { MenuItem } from "../../ui/menu-model";
-import { Icon, type IconName } from "../../ui/icons";
+import { Icon } from "../../ui/icons";
 import { catalogSnapshot, subscribeCatalogs, t } from "../../i18n";
 import { applyModes, useModeSet } from "./SessionDialogs";
 
 const PLAN = "plan";
-
-/** A listed session's own approval (#8261): the plain shield, not Claude Code's raised hand of "asks first". */
-const LISTED_DEFAULT_ICON: IconName = "shield";
 
 /** The words a mode's chip and row show on hover: what the mode does (Full access's warning when it is on); none while
  *  the mode is not known. */
@@ -38,13 +36,20 @@ export function pickerItems(s: Session, pick: (mode: string) => void, assistant?
   const listed = !assistant && listedModesOf(s);
   return modeMenuItems(s, pick, { assistant })
     .filter((r) => all || r.key !== PLAN)
-    .map((r) => ({
-      ...r,
-      // a session's own approval (#8261) is no "Ask": the plain shield
-      icon: listed && r.key === "default" ? LISTED_DEFAULT_ICON : pickerIcon(r.key),
-      ...(r.disabled || (r.key === BYPASS_MODE && later) ? {} : { detail: undefined, tip: r.detail }),
-      danger: r.danger || (r.key === BYPASS_MODE && (r.checked || s.bypass_pending)),
-    }));
+    .map((r) => {
+      // one mapping for chip and rows: a listed session's own approval (#8261) is the shield, everything else its mode
+      // symbol. The checked row carries the same semantic tone as the chip (Auto's accent); an offered Full access row is
+      // calm until it asks (confirmDanger), and only a waiting restart paints the target row red at rest (#27077).
+      const look = permissionModeLook(r.key, { listedDefault: Boolean(listed && r.key === "default") });
+      const pendingBypass = r.key === BYPASS_MODE && Boolean(s.bypass_pending);
+      return {
+        ...r,
+        icon: look.icon,
+        accent: Boolean(r.checked && look.tone === "accent"),
+        danger: pendingBypass,
+        ...(r.disabled || (r.key === BYPASS_MODE && later) ? {} : { detail: undefined, tip: r.detail }),
+      };
+    });
 }
 
 export const PermissionPicker = memo(function PermissionPicker({ session, assistant }: { session: Session; assistant?: boolean }) {
@@ -76,7 +81,10 @@ export const PermissionPicker = memo(function PermissionPicker({ session, assist
   // the assistant's box says only what is not as usual: at the default mode the chip is its symbol, the words its name
   // and tooltip; any other mode (or one waiting to apply) shows its words, as before
   const quiet = Boolean(assistant) && !session.bypass_pending && (mode ?? "default") === "default";
-  const chipIcon: IconName = (own && mode === "default") || (bypass && !needsAction) ? LISTED_DEFAULT_ICON : pickerIcon(mode);
+  // the chip and the checked menu row read the same mapping: a listed session's own approval is the shield, Full access
+  // the warning triangle (never the shield); only the pending wait turns the chip red.
+  const look = permissionModeLook(mode, { listedDefault: Boolean(own && mode === "default"), pending: needsAction });
+  const chipIcon = look.icon;
   return (
     <>
       <button
@@ -103,11 +111,11 @@ export const PermissionPicker = memo(function PermissionPicker({ session, assist
           // a very narrow box keeps the symbol (the words stay its accessible name and tooltip), as cindy's icon-only chip
           "@max-[300px]/composer:px-2",
           quiet && "px-2",
-          needsAction
+          look.tone === "danger"
             ? "text-red"
             : bypass
               ? "border-line/60 bg-field text-ink-2 hover:text-ink"
-              : mode === "auto"
+              : look.tone === "accent"
                 ? "text-mode-acts"
                 : "text-ink",
         )}

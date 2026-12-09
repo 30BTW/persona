@@ -58,6 +58,10 @@ export interface MenuItem {
   /** Whether a row expands more items within the same menu. */
   expanded?: boolean;
   danger?: boolean;
+  /** Paint the row in the accent tone at rest (the checked Auto permission mode matches its chip). */
+  accent?: boolean;
+  /** Red text/icon only while the row is in its confirm/asking state, not while merely offered (#27077). */
+  confirmDanger?: boolean;
   disabled?: boolean;
   divider?: boolean; // a hairline above this row
   submenu?: boolean; // shows a › and keeps the menu open (the caller swaps the items)

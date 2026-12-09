@@ -978,6 +978,9 @@ function MenuRow({ item: it, asking, working, refCb, onHover, onChoose }: { item
   const detailId = `${useId()}-detail`;
   const label = rowLabel(it, asking ? it.key : null);
   const detail = asking && it.confirmDetail ? it.confirmDetail : it.detail;
+  // A confirm-gated row is red only once it is actually asking; `danger` stays red at rest (#27077).
+  const dangerNow = it.danger || (asking && Boolean(it.confirmDanger));
+  const accentNow = Boolean(it.accent) && !dangerNow;
   const tag = it.tag && <span className="ml-1.5 inline-block rounded-[5px] bg-ai-tint px-1.5 align-[1px] text-[10.5px] leading-[1.5] font-medium whitespace-nowrap text-ai">{it.tag}</span>;
   return (
     <button
@@ -997,7 +1000,7 @@ function MenuRow({ item: it, asking, working, refCb, onHover, onChoose }: { item
       className={cx(
         "relative z-10 flex w-full items-center gap-2 rounded-[10px] px-2 pointer-coarse:min-h-11 text-left text-[12.5px] disabled:opacity-40",
         it.wrap || detail ? "min-h-8 py-1.5" : "h-8",
-        it.danger ? "text-red" : "text-ink",
+        dangerNow ? "text-red" : accentNow ? "text-mode-acts" : "text-ink",
         asking && "bg-red-tint font-medium",
         it.current && !asking && "bg-hover-2 font-medium",
         it.dim && "opacity-55",
@@ -1005,7 +1008,7 @@ function MenuRow({ item: it, asking, working, refCb, onHover, onChoose }: { item
     >
       {it.state && <StatusMark state={it.state} />}
       {it.lead}
-      {it.icon && <Icon name={it.icon} size={14} className={it.danger ? "" : "text-ink-3"} />}
+      {it.icon && <Icon name={it.icon} size={14} className={dangerNow || accentNow ? "" : "text-ink-3"} />}
       {detail ? (
         // label over its explanation, both wrapping: the explanation never pushes the label (or the check) off the row
         <span className="min-w-0 flex-1">
@@ -1020,7 +1023,7 @@ function MenuRow({ item: it, asking, working, refCb, onHover, onChoose }: { item
       {!working && !!it.badge && it.badgeLabel && <span className="sr-only">{it.badgeLabel}</span>}
       {working ? <Spinner size={12} /> : it.hint && <span className="shrink-0 text-[11px] text-ink-3">{it.hint}</span>}
       {it.checked !== undefined && <Icon name="check" size={13} stroke={2.5} className={cx("shrink-0", it.checked ? "text-ink" : "invisible")} />}
-      {accel && !working && <span aria-hidden className={cx("w-3.5 shrink-0 text-center text-[11px]", it.danger ? "" : "text-ink-3")}>{accel}</span>}
+      {accel && !working && <span aria-hidden className={cx("w-3.5 shrink-0 text-center text-[11px]", dangerNow ? "" : "text-ink-3")}>{accel}</span>}
       {(it.submenu || it.children) && <Icon name="chevron" size={12} className="-rotate-90 text-ink-3" />}
     </button>
   );

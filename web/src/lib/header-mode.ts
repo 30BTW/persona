@@ -52,7 +52,8 @@ function listedMenuItems(s: Session, listed: string[], pick: (mode: string) => v
       radio: true,
       checked: now === id,
       disabled: locked,
-      ...(ask ? { danger: true, confirm: t("chat-sessiondialogs.bypass_confirm"), confirmDetail: bypassWarning() } : {}),
+      // Full access is calm while merely offered; its allow question turns the row red only once it is asking (#27077).
+      ...(ask ? { confirmDanger: true, confirm: t("chat-sessiondialogs.bypass_confirm"), confirmDetail: bypassWarning() } : {}),
       onSelect: () => pick(id),
     };
   });
@@ -80,7 +81,7 @@ export function modeMenuItems(s: Session, pick: (mode: string) => void, opts: { 
       radio: true,
       checked: mode === m.id,
       disabled: opts.locked,
-      ...(ask === "allow" ? { danger: true, confirm: t("chat-sessiondialogs.bypass_confirm"), confirmDetail: later ? `${bypassWarning()}\n${later}` : bypassWarning() } : {}),
+      ...(ask === "allow" ? { confirmDanger: true, confirm: t("chat-sessiondialogs.bypass_confirm"), confirmDetail: later ? `${bypassWarning()}\n${later}` : bypassWarning() } : {}),
       ...(ask === "leave" ? { confirm: t("chat-sessiondialogs.leave_bypass_confirm", { mode: modeTitle(m.id) }), confirmDetail: t("chat-sessiondialogs.leave_bypass_detail") } : {}),
       onSelect: () => pick(m.id),
     };
@@ -93,9 +94,10 @@ export function modeMenuItems(s: Session, pick: (mode: string) => void, opts: { 
   return rows;
 }
 
-/** The composer picker's symbol per mode (#5324, cindy's: a raised hand, code, a list, sparkles, a warning triangle); a
- *  mode this app does not know the plain shield. Not reported yet keeps the raised hand, as iOS does, while the picker's
- *  label names no mode (#5756). */
+/** The composer picker's symbol per known mode (#5324, cindy's: a raised hand, code, a list, sparkles, a warning
+ *  triangle). An absent/empty/unreported mode keeps the raised hand, as iOS does, while the label names no mode (#5756).
+ *  A known-but-unrecognised non-empty mode (the node's `dontAsk`, or a future mode) gets the neutral info glyph, distinct
+ *  from the shield (listed "Launcher default"), the raised hand and the Full-access warning (#27077). */
 export function pickerIcon(mode: string | null | undefined): IconName {
   if (!mode) return "palm"; // not reported: absent, empty or null alike
   switch (mode) {
@@ -110,8 +112,44 @@ export function pickerIcon(mode: string | null | undefined): IconName {
     case BYPASS_MODE:
       return "warning";
     default:
-      return "shield";
+      return "info";
   }
+}
+
+/** A session that lists its own modes (#8261) names its launcher's approval "Launcher default": the plain shield. It is
+ *  not the symbol of Full access (#27077), which keeps the warning triangle so one icon never means two modes. */
+export const LISTED_DEFAULT_ICON: IconName = "shield";
+
+/** The semantic colour treatment of a permission mode. `danger` is the only red: Full access is calm at rest and turns
+ *  red solely where the owner must act (a switch waiting to take effect). The menu's confirm question adds its own
+ *  ask-state red via `MenuItem.confirmDanger`, not via this tone. */
+export type PermissionModeTone = "neutral" | "accent" | "danger";
+
+export interface PermissionModeLook {
+  icon: IconName;
+  tone: PermissionModeTone;
+}
+
+/** The one mode → icon/tone mapping every web permission-mode surface uses — the composer chip, its menu rows, the `+`
+ *  panel's Plan row and mode summaries — so the same mode cannot look different in two places again (#27077).
+ *  `listedDefault` marks a listed session's own approval (#8261, the shield). `pending` is a switch waiting to take
+ *  effect and paints the mode red. The menu's asking state is handled separately by `confirmDanger`. */
+export function permissionModeLook(
+  mode: string | null | undefined,
+  opts: { listedDefault?: boolean; pending?: boolean } = {},
+): PermissionModeLook {
+  return {
+    icon: opts.listedDefault ? LISTED_DEFAULT_ICON : pickerIcon(mode),
+    tone: opts.pending ? "danger" : mode === "auto" ? "accent" : "neutral",
+  };
+}
+
+/** The text colour class a plain (non-badge) mode marker uses for a shared tone, so summary rows such as the New Agent
+ *  recent-setup card consume the same mapping as the chip instead of a hard-coded warning colour (#27077). */
+export function permissionModeToneClass(tone: PermissionModeTone): string {
+  if (tone === "danger") return "text-red";
+  if (tone === "accent") return "text-mode-acts";
+  return "text-ink-2";
 }
 
 /** Where unchecking Plan mode (the + panel's check row, #5324) goes: the mode the agent had before it, as this page saw it,
