@@ -1717,7 +1717,8 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	var modec chan error
 	if p.agent == "claude" {
 		modec = make(chan error, 1)
-		go func() { modec <- n.syncAssistantModes(ctx, p) }()
+		modesCtx := preparationSpent(ctx, timing.start)
+		go func() { modec <- n.syncAssistantModes(modesCtx, p) }()
 	}
 	var live string
 	var stoppedNote string

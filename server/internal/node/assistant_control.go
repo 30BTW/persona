@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -38,6 +39,19 @@ func (e *assistantControlTimeoutError) Error() string {
 
 func (e *assistantControlTimeoutError) Unwrap() error { return context.DeadlineExceeded }
 
+// preparationSpentKey holds how long a send had been preparing when it found the caller's deadline gone.
+type preparationSpentKey struct{}
+
+// preparationSpent is ctx for a send's settings requests: marked with the time since began when the caller's deadline
+// passed in preparation (#27938; the launcher probe can take all of it on a loaded computer), so the request that then
+// fails says so instead of naming a stage it never reached. The send still goes on as before.
+func preparationSpent(ctx context.Context, began time.Time) context.Context {
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return ctx
+	}
+	return context.WithValue(ctx, preparationSpentKey{}, time.Since(began))
+}
+
 type assistantControlResponse struct {
 	RequestID string          `json:"request_id"`
 	Subtype   string          `json:"subtype"`
@@ -53,9 +67,6 @@ func (p *assistantProc) control(ctx context.Context, request map[string]any) err
 
 // controlAnswer is control with the answer Claude gave, null when it gave none.
 func (p *assistantProc) controlAnswer(ctx context.Context, request map[string]any) (json.RawMessage, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	started := time.Now()
 	wait := assistantControlTimeout
 	var ready <-chan struct{}
@@ -67,8 +78,6 @@ func (p *assistantProc) controlAnswer(ctx context.Context, request map[string]an
 		// request, long after creation. It still gets the ordinary response budget.
 		wait = max(assistantControlTimeout, time.Until(p.born.Add(assistantStartupTimeout)))
 	}
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
 	stage := "control_write_timeout"
 	timedOut := func() error {
 		if ready != nil {
@@ -82,6 +91,20 @@ func (p *assistantProc) controlAnswer(ctx context.Context, request map[string]an
 		}
 		return &assistantControlTimeoutError{stage: stage, wait: time.Since(started)}
 	}
+	if err := ctx.Err(); err != nil {
+		// A caller deadline that passed before this request names a stage and a wait too (#27938): the bare context
+		// error named none. The send's preparation when it used the deadline up, else this request's own stage. A
+		// cancellation stays as it is.
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		if spent, ok := ctx.Value(preparationSpentKey{}).(time.Duration); ok {
+			return nil, &assistantControlTimeoutError{stage: "preparation_timeout", wait: spent}
+		}
+		return nil, timedOut()
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
 	id := fmt.Sprintf("persona-%d", p.reqSeq.Add(1))
 	result := make(chan assistantControlResponse, 1)
 	p.mu.Lock()
