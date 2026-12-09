@@ -139,9 +139,10 @@ extension Session {
         return folderName
     }
 
+    /// The model chip on an Agents row: what the session names (`shownModel`, the requested model before the first reply),
+    /// else its launcher.
     nonisolated var modelShortName: String {
-        let raw = (model ?? launcher ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return raw
+        shownModel ?? (launcher ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     nonisolated var hasErrorOrBlock: Bool {

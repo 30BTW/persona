@@ -4492,6 +4492,7 @@ nonisolated struct AgentsListShown: Encodable, Equatable {
             x.permissionMode = nil
             x.effort = nil
             x.model = nil
+            x.requestedModel = nil
             x.seenAt = nil
             if !searching { x.lastText = nil; x.asks = nil } // an Awaiting Reply row's question: only rows show it
             x.updatedAt = nil

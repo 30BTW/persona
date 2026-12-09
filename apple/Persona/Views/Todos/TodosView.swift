@@ -1192,12 +1192,14 @@ struct TodoRow: View {
     /// The lead Agent's computer and model as the existing machine and model pickers name them; no list read is started.
     private func agentMetadata(_ lead: Session) -> String {
         let computer = model.namedMachine(lead.machineRef)?.name ?? lead.machineID
+        // The model it was asked to run names it before its first reply (`Session.shownModel`, #27911).
+        let shown = lead.shownModel
         var modelName: String?
-        if lead.model?.isEmpty == false, let list = RunningModelLists.shared.models(lead.key, lead), !list.isEmpty {
-            let id = PromptItems.runningModelID(lead.model, list: list)
+        if shown != nil, let list = RunningModelLists.shared.models(lead.key, lead), !list.isEmpty {
+            let id = PromptItems.runningModelID(shown, list: list)
             modelName = list.first { $0.id == id }.map(PromptItems.menuName)
         }
-        modelName = modelName ?? SessionModes.modelName(lead.model)
+        modelName = modelName ?? SessionModes.modelName(shown)
         let effort = SessionModes.effortLabel(lead.effort).flatMap { $0.isEmpty ? nil : $0 }
         return [computer, modelName, effort].compactMap { $0 }.joined(separator: " · ")
     }

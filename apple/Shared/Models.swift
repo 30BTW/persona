@@ -1619,7 +1619,11 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     /// command line); nil when the node cannot tell (an SDK, a runtime, an older node). The command line's mark carries </>.
     var agentSurface: String? = nil
     var launcher: String?
+    /// The model the transcript's replies name; nil (or empty) until the first reply. Rows name `displayModel`.
     var model: String?
+    /// The model the session was last asked to run (`requested_model`, #26373): what it was started with, or picked in
+    /// the app since; "" for its launcher's default. Nil from an older node and for an observed session.
+    var requestedModel: String? = nil
     /// Claude Code's permission mode and effort level right now (`SessionModes`); nil while unknown and for Codex
     /// (a Codex thread the hub drives through its app-server has an effort, never a mode).
     var permissionMode: String? = nil
@@ -2110,6 +2114,25 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     /// thread driven through its app-server. Claude Code, the assistant and a runtime that declares `capabilities.modes`
     /// (such as Antigravity) change both, the rest neither.
     var setsEffortOnly: Bool { canSend && !assistant && !isClaude && !canChangeModes && !(efforts ?? []).isEmpty }
+    /// The model this session runs, by the rule of the web's `sessionDisplayModel` (web/src/lib/session-models.ts): the one
+    /// last asked for when the node says (`requestedModel`; "" is the launcher's default), never a gateway's echo in the
+    /// replies; else what the replies name. Nil: unknown (an older node, an observed session before its first reply). The
+    /// web helper also takes the browser's own launch value as a last fallback; the app has none to pass.
+    var displayModel: String? {
+        if let requestedModel { return requestedModel }
+        return model.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The model a row, a tab, a card or an avatar names: `displayModel`, and for the launcher's default the model its
+    /// replies name once they name one (as the web's pill does without the launcher's list). Nil: nothing to name, so
+    /// the view shows what it shows for the launcher's default.
+    var shownModel: String? {
+        func named(_ s: String?) -> String? {
+            s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        return named(displayModel) ?? named(model)
+    }
+
     /// Who the user talks to in this session: "Claude", "Codex", "TRAE CLI", or what the hub calls a runtime's agent ("DSH",
     /// a Paseo provider's label such as "Grok"). Never the engine of several providers that runs it: a row that names
     /// only Paseo (no label of its own, or the node's "Paseo") names its provider by its launcher instead (#8144).
@@ -2163,6 +2186,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         case listWaiting = "waiting", listBackgroundCount = "background_count", listRunningSubagents = "running_subagents", listRunningWorkflows = "running_workflows"
         case listBackgroundTasksCount = "background_tasks_count", listWorkflowProgress = "workflow_progress"
         case title, cwd, status, launcher, model, agent, effort, efforts, capabilities, attached
+        case requestedModel = "requested_model"
         case workspaceCWD = "workspace_cwd"
         case pendingEffort = "pending_effort", effortChangeFailed = "effort_change_failed"
         case hiddenByDirectory = "hidden_by_directory"
@@ -2249,6 +2273,8 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         agentSurface = try c.decodeIfPresent(String.self, forKey: .agentSurface)
         launcher = try c.decodeIfPresent(String.self, forKey: .launcher)
         model = try c.decodeIfPresent(String.self, forKey: .model)
+        // Another type reads as absent and never drops the session; "" stays: it names the launcher's default.
+        requestedModel = (try? c.decodeIfPresent(String.self, forKey: .requestedModel)).flatMap { $0 }
         permissionMode = try c.decodeIfPresent(String.self, forKey: .permissionMode)
         bypassAvailable = (try? c.decodeIfPresent(Bool.self, forKey: .bypassAvailable)).flatMap { $0 } ?? false
         bypassPending = (try? c.decodeIfPresent(Bool.self, forKey: .bypassPending)).flatMap { $0 } ?? false

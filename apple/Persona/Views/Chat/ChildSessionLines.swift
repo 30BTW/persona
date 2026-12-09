@@ -140,7 +140,7 @@ enum ChildSessionLines {
             "session_id": .string(session.sessionID),
         ]
         if !session.group.isEmpty { fields["hub_group"] = .string(session.group) }
-        if let model = session.model, !model.isEmpty { fields["model"] = .string(model) }
+        if let model = session.shownModel { fields["model"] = .string(model) }
         if let effort = session.effort, !effort.isEmpty { fields["effort"] = .string(effort) }
         if let runtime = session.runtime ?? session.agent, !runtime.isEmpty { fields["runtime"] = .string(runtime) }
         return Item(id: ChildSessions.callID(for: session.key), seq: 0, ts: ts, role: "assistant", kind: .toolUse,

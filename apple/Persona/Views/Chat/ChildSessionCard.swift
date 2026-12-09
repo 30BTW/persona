@@ -187,7 +187,7 @@ struct ChildSessionCard: View {
         if showsHarness, let session {
             parts.append(AgentKind(session).name)
         }
-        if let model = session?.model, !model.isEmpty { parts.append(model) }
+        if let model = session?.shownModel { parts.append(model) }
         if let effort = session?.effort, Self.efforts.contains(effort) { parts.append(effort) }
         if status == .running, let start = session?.startedAt {
             let seconds = max(0, Int(now.timeIntervalSince(start)))

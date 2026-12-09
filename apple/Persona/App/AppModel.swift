@@ -6095,7 +6095,10 @@ final class AppModel {
             landPendingSessions()
             patchSession(key) { row in
                 if let permissionMode { SessionModes.applyOptimistic(&row, permissionMode: permissionMode) }
-                if let claudeModel { row.model = claudeModel } // the node lists the pick until the transcript moves on
+                if let claudeModel {
+                    row.model = claudeModel // the node lists the pick until the transcript moves on
+                    if row.requestedModel != nil { row.requestedModel = claudeModel } // and names it as the one asked for
+                }
                 if let effort {
                     if let pending {
                         if row.pendingEffort != pending, row.pendingEffort != nil || row.effort != pending {

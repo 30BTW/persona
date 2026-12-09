@@ -20,8 +20,8 @@ nonisolated struct CodingAgentIdentity: Equatable, Sendable {
     init(_ session: Session) {
         let kind = AgentKind(session)
         let rawAgent = (session.agent ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let trimmedModel = session.model?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let modelValue = trimmedModel?.isEmpty == false ? trimmedModel : nil
+        // The model it was asked to run before its first reply names one (`Session.shownModel`, the web's sessionDisplayModel).
+        let modelValue = session.shownModel
         self.model = modelValue
 
         let explicitHint = Session.namesOnlyEngine(agent: session.agent, label: session.agentLabelHint)

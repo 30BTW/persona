@@ -149,6 +149,7 @@ DOMAINS = [
     "model_names_mock",  # gateway model ids, a re-routed reply and a model switch in Persona chats (#26534), MOCK_MODEL_NAMES
     "web_publishing_mock",  # published pages with page data and owner sign-in (#26631), MOCK_WEB_PUBLISHING
     "ask_preview_mock",  # an Agent's question whose options show previews (options[].preview), MOCK_ASK_PREVIEW
+    "requested_model_mock",  # an Agent started on a model of its own, before its first reply (#27911), MOCK_REQUESTED_MODEL
 ]
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
