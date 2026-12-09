@@ -396,7 +396,7 @@ export function createPiHost(deps, options = {}) {
         title: d.name || snippet(d.firstMessage ?? '') || basename(cwd || ''),
         cwd,
         status: 'offline',
-        updated_at: new Date(mod || Date.now()).toISOString(),
+        ...(mod > 0 ? { updated_at: new Date(mod).toISOString() } : {}),
         rev: mod,
         space_id: cwd,
         space_name: basename(cwd || ''),

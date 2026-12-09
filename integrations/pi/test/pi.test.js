@@ -1509,3 +1509,31 @@ test('pi history reports complete=false when on-disk enumeration fails (P3 revie
   assert.equal(page.complete, false, 'a failed listAll must not claim the window is fully listed')
   assert.ok(Array.isArray(page.rows))
 })
+
+test('pi history omits disk sessions without a real modified timestamp instead of fabricating now()', async (t) => {
+  const now = Date.now()
+  const day = 864e5
+  const disk = [
+    { id: 'h-missing', path: '/s/h-missing.jsonl', cwd: '/w/app', modified: undefined },
+    { id: 'h-bad-str', path: '/s/h-bad-str.jsonl', cwd: '/w/app', modified: 'not-a-date' },
+    { id: 'h-bad-date', path: '/s/h-bad-date.jsonl', cwd: '/w/app', modified: new Date('invalid') },
+    { id: 'h-out-of-range', path: '/s/h-out-of-range.jsonl', cwd: '/w/app', modified: 8.64e16 },
+    { id: 'h-zero', path: '/s/h-zero.jsonl', cwd: '/w/app', modified: 0 },
+    { id: 'h-valid', path: '/s/h-valid.jsonl', cwd: '/w/app', name: 'Valid session', modified: new Date(now - 2 * day) },
+  ]
+  const { n, host } = await setup(t, { web: true, listDisk: true, disk })
+  host.start()
+  await n.ready
+
+  const page = await n.peer.call('sessions.history', {
+    since: new Date(now - 7 * day).toISOString(),
+    until: new Date(now + day).toISOString(),
+    limit: 50,
+  })
+  assert.equal(page.complete, true)
+  assert.deepEqual(
+    page.rows.map((r) => r.session_id),
+    ['h-valid'],
+    'disk rows without a valid real modified timestamp must not be stamped with Date.now() and leak into the window',
+  )
+})
