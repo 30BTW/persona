@@ -1364,3 +1364,49 @@ func TestEngineSwitchLooksAgainBeforeTheQuit(t *testing.T) {
 		t.Fatalf("typed %q", starts)
 	}
 }
+
+func TestEngineSwitchToCodexAcceptsMinimalAndUltraEffort(t *testing.T) {
+	for _, tc := range []struct {
+		to, effort string
+		wantErr    bool
+	}{
+		{"codex", "", false},
+		{"codex", effortAuto, false},
+		{"codex", "minimal", false},
+		{"codex", "ultra", false},
+		{"codex", "high", false},
+		{"codex", "bogus", true},
+		{"claude", "minimal", true},
+		{"claude", "ultra", true},
+		{"claude", "high", false},
+		{agyAgent, "minimal", true},
+		{agyAgent, "ultra", true},
+		{agyAgent, "high", false},
+	} {
+		err := validEngineEffort(tc.to, tc.effort)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("validEngineEffort(%q, %q) = %v, wantErr=%v", tc.to, tc.effort, err, tc.wantErr)
+		}
+	}
+
+	n, _, _, _, _ := switchNode(t, proto.StatusIdle, nil)
+	for _, level := range []string{"minimal", "ultra"} {
+		if err := pickFor(t, n, sidA, map[string]any{"launcher": "cx", "effort": level}); err != nil {
+			t.Fatalf("switch to Codex with effort %q: %v", level, err)
+		}
+		ps := n.pendingSwitch(sidA)
+		if ps == nil || ps.Agent != "codex" || ps.Launcher != "cx" || ps.Effort != level {
+			t.Fatalf("pending switch for effort %q = %+v", level, ps)
+		}
+	}
+	if err := pickFor(t, n, sidA, map[string]any{"launcher": "cx", "effort": "bogus"}); err == nil {
+		t.Fatal("switch to Codex accepted unknown effort level")
+	}
+
+	nc, _, _, _, _ := codexSwitchNode(t)
+	for _, level := range []string{"minimal", "ultra"} {
+		if err := pickFor(t, nc, sidB, map[string]any{"launcher": "claude", "from": "codex", "effort": level}); err == nil {
+			t.Fatalf("switch to Claude accepted Codex-only effort %q", level)
+		}
+	}
+}

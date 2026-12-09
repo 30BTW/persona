@@ -266,13 +266,20 @@ func (n *Node) planEngineSwitch(ctx context.Context, id string, ps proto.Pending
 
 // validEngineEffort refuses an effort the start of engine to cannot take ("" and "auto": the launcher's own).
 func validEngineEffort(to, effort string) error {
-	if to == "codex" && effort != "" && effort != effortAuto && !slices.Contains(codexEffortLevels, effort) {
-		return fmt.Errorf("unknown effort level %q", effort)
+	switch to {
+	case "codex":
+		if effort != "" && effort != effortAuto && !slices.Contains(codexEffortLevels, effort) {
+			return fmt.Errorf("unknown effort level %q", effort)
+		}
+		return nil
+	case agyAgent:
+		if effort != "" && effort != effortAuto && !slices.Contains(proto.EffortLevels, effort) {
+			return fmt.Errorf("unknown effort level %q", effort)
+		}
+		return nil
+	default:
+		return validModes("", effort)
 	}
-	if to == agyAgent && effort != "" && effort != effortAuto && !slices.Contains(proto.EffortLevels, effort) {
-		return fmt.Errorf("unknown effort level %q", effort)
-	}
-	return validModes("", effort)
 }
 
 // agyCwd is the directory an Antigravity terminal session runs in.
