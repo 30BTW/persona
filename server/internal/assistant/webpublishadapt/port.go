@@ -262,9 +262,7 @@ func (p *Port) registerWaiter(draftID assistantwire.ArtifactDraftID, interaction
 	p.mu.Lock()
 	if ev, ok := p.settledEarly[draftID]; ok {
 		delete(p.settledEarly, draftID)
-		w.settled = true
-		w.event = ev
-		close(w.done)
+		w.resolve(ev)
 	}
 	p.byDraft[draftID] = w
 	if interactionID != "" {
@@ -350,9 +348,7 @@ func (p *Port) registerStateWaiter(pendingID assistantwire.ArtifactStatePendingI
 	p.mu.Lock()
 	if ev, ok := p.stateSettledEarly[pendingID]; ok {
 		delete(p.stateSettledEarly, pendingID)
-		w.settled = true
-		w.event = ev
-		close(w.done)
+		w.resolve(ev)
 	}
 	p.stateByPending[pendingID] = w
 	if interactionID != "" {
