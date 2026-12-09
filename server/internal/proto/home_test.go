@@ -40,3 +40,25 @@ func TestExpandHomeNativeSeparators(t *testing.T) {
 		}
 	}
 }
+
+func TestExpandHomeWindowsNodePaths(t *testing.T) {
+	for _, c := range []struct{ in, home, want string }{
+		{"~", `C:\Users\me`, `C:\Users\me`},
+		{"~/", `C:\Users\me`, `C:\Users\me`},
+		{`~\`, `C:\Users\me`, `C:\Users\me`},
+		{"~/src/app", `C:\Users\me`, `C:\Users\me\src\app`},
+		{`~\src\app`, `C:\Users\me`, `C:\Users\me\src\app`},
+		{"~/../me/.persona", `C:\Users\me`, `C:\Users\me\.persona`},
+		{`~\..\me\.persona`, `C:\Users\me`, `C:\Users\me\.persona`},
+		{"~/../../etc", `C:\Users\me`, `C:\etc`},
+		{`~\src\..\app`, `c:/Users/me/`, `C:\Users\me\app`},
+		{"~/src/app", `\\server\share\users\me`, `\\server\share\users\me\src\app`},
+		{`~\src\app`, `\\server\share\users\me`, `\\server\share\users\me\src\app`},
+		{"~/../../../other", `\\server\share\users\me`, `\\server\share\other`},
+		{`~other\app`, `C:\Users\me`, `~other\app`},
+	} {
+		if got := ExpandHome(c.in, c.home); got != c.want {
+			t.Errorf("ExpandHome(%q, %q) = %q, want %q", c.in, c.home, got, c.want)
+		}
+	}
+}
