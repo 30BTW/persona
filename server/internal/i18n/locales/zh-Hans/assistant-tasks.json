@@ -193,5 +193,6 @@
   "admission_out_of_processes": "电脑的进程数到了上限（{limit} 个里已有 {used} 个）。",
   "admission_out_of_files": "电脑上的 Persona 打开了 {used} 个文件，到了上限 {limit}。",
   "answer_takeover_note": "无法恢复原来的 Agent；继续走现有的主管/新 Agent 接手流程：{reason}",
-  "answer_resume_why": "用户回答了关于这个任务的决策，继续使用原会话的上下文"
+  "answer_resume_why": "用户回答了关于这个任务的决策，继续使用原会话的上下文",
+  "codex_goal_sync_failed": "Persona 无法自动暂停或恢复这个 Codex 目标，同一任务状态不会重试。请在 Codex 终端检查目标。原因：{reason}"
 }

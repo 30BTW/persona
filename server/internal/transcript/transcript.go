@@ -235,6 +235,10 @@ type Meta struct {
 	// turn_duration / an interrupt), no turn started after it. Unlike !TurnOpen it is false when the lines say nothing
 	// (a tail read from mid-turn).
 	TurnClosed bool
+	// GoalTurn says the latest Codex turn was started by the thread goal's own continuation. It remains set through
+	// that turn's completion until another turn starts, so a missed start recovered at the end does not look like a
+	// user/supervisor wake. Empty/false for ordinary turns and other runtimes.
+	GoalTurn bool
 	// CodexClosedTurnID is the id on the closing record, when the rollout supplies it.
 	CodexClosedTurnID string
 	// The closing record, even when it produces no visible item (e.g. Codex without a duration).

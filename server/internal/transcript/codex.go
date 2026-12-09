@@ -29,8 +29,11 @@ type codexLine struct {
 }
 
 type codexPayload struct {
-	Type       string          `json:"type"`
-	TurnID     string          `json:"turn_id"`
+	Type        string `json:"type"`
+	TurnID      string `json:"turn_id"`
+	Attribution struct {
+		Trigger string `json:"turn_trigger"`
+	} `json:"turn_attribution"`
 	DurationMS json.RawMessage `json:"duration_ms"`
 	// task_complete: what failed the turn, null when it ended well ({message, codex_error_info}, CodexTurnError)
 	Error json.RawMessage `json:"error"`
@@ -400,6 +403,7 @@ func parseCodexLine(seq int, line []byte, meta *Meta) []proto.Item {
 		return nil
 	case "task_started":
 		meta.TurnOpen, meta.TurnClosed = true, false
+		meta.GoalTurn = p.Attribution.Trigger == "goal"
 		meta.CodexClosedTurnID = ""
 		meta.codexTurnID, meta.codexUserID, meta.codexTurnModel = p.TurnID, "", ""
 		meta.codexUsage = proto.TokenUsage{}

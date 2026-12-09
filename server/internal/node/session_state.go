@@ -45,8 +45,9 @@ type revokedGuest struct {
 }
 
 type sessionState struct {
-	CodexGoalPause *codexGoalPause  `json:"codex_goal_pause,omitempty"`
-	ModelSource    modelhttp.Source `json:"model_source,omitzero"`
+	ModelSource modelhttp.Source `json:"model_source,omitzero"`
+	// CodexGoalPause records that Persona, not the user, paused this goal and may resume it.
+	CodexGoalPause *codexGoalPauseOwnership `json:"codex_goal_pause,omitempty"`
 
 	SegmentRetired bool `json:"segment_retired,omitempty"`
 	// RetiredAtEpoch and MinSegmentEpoch are the segment's optional monotonic fence (#18578): the logical epoch its

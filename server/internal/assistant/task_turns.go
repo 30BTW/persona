@@ -410,6 +410,7 @@ type startRow struct {
 	Rev        int64
 	At         time.Time
 	NativeLoop bool
+	GoalTurn   bool // Codex goal continuation, not an external wake; keeps a supervisor's park
 }
 
 // startBeforeTakenTurn: the start row of session machine/session is older than the row the ledger took todo's turn up

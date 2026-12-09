@@ -1041,7 +1041,8 @@ func (d *Devices) summaryOf(m *Machine) Summary {
 		Online:                m.online || m.warmLocked(time.Now()),
 		RepoAdapters:          m.online && m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.RepoAdapters),
 		WebBundleReviewModels: m.online && m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.WebBundleReviewModels),
-		TodoCreationID:        m.online && m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.TodoCreationID)}
+		TodoCreationID:        m.online && m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.TodoCreationID),
+		GoalSync:              m.online && m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.GoalSync)}
 	m.mu.Unlock()
 	s.Reachable = m.reachable()
 	return s
@@ -1150,6 +1151,7 @@ type Summary struct {
 	RepoAdapters          bool // the online node advertised a local repository adapter
 	WebBundleReviewModels bool
 	TodoCreationID        bool
+	GoalSync              bool
 }
 
 // Shown is how a machine's sessions are shown now, for a reader that takes them as the computer's word (the assistant's

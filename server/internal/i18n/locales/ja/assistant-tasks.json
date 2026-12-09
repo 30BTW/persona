@@ -193,5 +193,6 @@
   "admission_out_of_processes": "コンピューターのプロセス数が上限に達しています（上限 {limit} のうち {used} 個）。",
   "admission_out_of_files": "コンピューターの Persona が {used} 個のファイルを開いていて、上限 {limit} に達しています。",
   "answer_takeover_note": "元の Agent を再開できなかったため、既存の監督役／新しい Agent への引き継ぎを続けます：{reason}",
-  "answer_resume_why": "オーナーがこのタスクの決定に回答したため、同じセッションの文脈で続けます"
+  "answer_resume_why": "オーナーがこのタスクの決定に回答したため、同じセッションの文脈で続けます",
+  "codex_goal_sync_failed": "Persona はこの Codex ゴールを自動で一時停止または再開できませんでした。同じタスク状態では再試行しません。Codex ターミナルでゴールを確認してください。原因：{reason}"
 }
