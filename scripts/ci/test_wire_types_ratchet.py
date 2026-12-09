@@ -134,6 +134,25 @@ class RatchetTests(unittest.TestCase):
         with self.assertRaises(w.WireTypesError):
             w.check(self.root, counter=self.counter({}))
 
+    def test_parse_baseline_rejects_bool_counts_non_objects_and_invalid_exceptions(self):
+        bad_docs = {
+            "bool-metric-count": {"metrics": {"bare-id": {"A.ID": True}}},
+            "bool-wide-count": {"metrics": {}, "wide": {"bare-id": {"A.ID": True}}},
+            "bool-exception-count": {"metrics": {}, "exceptions": {"bare-id": {"A.ID": {"count": True, "pr": "#1", "why": "x"}}}},
+            "unknown-exception-metric": {"metrics": {}, "exceptions": {"no-such-metric": {"A.ID": {"count": 1, "pr": "#1", "why": "x"}}}},
+            "non-dict-exceptions": {"metrics": {}, "exceptions": []},
+            "non-dict-exception-names": {"metrics": {}, "exceptions": {"bare-id": []}},
+            "non-dict-metric-names": {"metrics": {"bare-id": []}},
+            "non-dict-wide-names": {"metrics": {}, "wide": {"bare-id": []}},
+            "bare-hash-pr": {"metrics": {}, "exceptions": {"bare-id": {"A.ID": {"count": 1, "pr": "#", "why": "x"}}}},
+            "non-numeric-pr": {"metrics": {}, "exceptions": {"bare-id": {"A.ID": {"count": 1, "pr": "#abc", "why": "x"}}}},
+            "blank-why": {"metrics": {}, "exceptions": {"bare-id": {"A.ID": {"count": 1, "pr": "#1", "why": "   "}}}},
+            "non-string-why": {"metrics": {}, "exceptions": {"bare-id": {"A.ID": {"count": 1, "pr": "#1", "why": [1]}}}},
+        }
+        for label, doc in bad_docs.items():
+            with self.subTest(label=label), self.assertRaises(w.WireTypesError):
+                w.parse_baseline(json.dumps(doc))
+
     def test_a_missing_baseline_is_not_invented(self):
         self.assertIn("baseline missing", w.check(self.root, counter=self.counter({}))[0])
         with self.assertRaises(w.WireTypesError):

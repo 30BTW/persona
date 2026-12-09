@@ -35,6 +35,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,7 @@ COUNTER_PKG = "./internal/archguard/wirecount/"
 # it instead of spawning Go, so the comparison can run on a machine that never compiles the counter.
 COUNTS_FILE_ENV = "WIRE_COUNTS_FILE"
 GO_TIMEOUT = 300
+_PR_REF = re.compile(r"#[1-9][0-9]*\Z")
 METRICS = ("bare-enum-state", "bare-enum-kind", "bare-enum-type", "bare-enum-role", "bare-id", "bare-error",
            "map-any", "raw-json", "ptr-time", "ptr-bool", "ptr-error-string", "inline-event", "write-json-map",
            "literal-call")
@@ -84,28 +86,44 @@ def parse_baseline(text, label="baseline"):
     metrics = data.get("metrics") if isinstance(data, dict) else None
     if not isinstance(metrics, dict):
         raise WireTypesError("wire types ratchet: {0} has no \"metrics\" object".format(label))
+    raw_exceptions = data.get("exceptions")
+    if raw_exceptions is not None and not isinstance(raw_exceptions, dict):
+        raise WireTypesError("wire types ratchet: {0}: \"exceptions\" is not an object".format(label))
     exceptions = {}
-    for metric, names in (data.get("exceptions") or {}).items():
+    for metric, names in (raw_exceptions or {}).items():
+        if metric not in METRICS:
+            raise WireTypesError("wire types ratchet: {0}: exceptions has unknown metric {1}".format(label, metric))
+        if not isinstance(names, dict):
+            raise WireTypesError("wire types ratchet: {0}: exceptions.{1} is not an object".format(label, metric))
         for name, entry in names.items():
-            if not (isinstance(entry, dict) and isinstance(entry.get("count"), int) and entry["count"] > 0
-                    and str(entry.get("pr", "")).startswith("#") and entry.get("why")):
+            count = entry.get("count") if isinstance(entry, dict) else None
+            pr = entry.get("pr") if isinstance(entry, dict) else None
+            why = entry.get("why") if isinstance(entry, dict) else None
+            if not (isinstance(entry, dict) and not isinstance(count, bool) and isinstance(count, int) and count > 0
+                    and isinstance(pr, str) and _PR_REF.fullmatch(pr)
+                    and isinstance(why, str) and why.strip()):
                 raise WireTypesError("wire types ratchet: {0}: exception {1} {2} needs count, pr (#N) and why".format(
                     label, metric, name))
-            exceptions.setdefault(metric, {})[name] = entry["count"]
+            exceptions.setdefault(metric, {})[name] = count
     for metric, names in metrics.items():
         if metric not in METRICS:
             raise WireTypesError("wire types ratchet: {0}: unknown metric {1}".format(label, metric))
+        if not isinstance(names, dict):
+            raise WireTypesError("wire types ratchet: {0}: metrics.{1} is not an object".format(label, metric))
         for name, count in names.items():
-            if not isinstance(count, int) or count < 1:
+            if isinstance(count, bool) or not isinstance(count, int) or count < 1:
                 raise WireTypesError("wire types ratchet: {0}: {1} {2} has count {3!r}".format(label, metric, name, count))
-    wide = data.get("wide") or {}
-    if not isinstance(wide, dict):
+    raw_wide = data.get("wide")
+    if raw_wide is not None and not isinstance(raw_wide, dict):
         raise WireTypesError("wire types ratchet: {0}: \"wide\" is not an object".format(label))
+    wide = raw_wide or {}
     for metric, names in wide.items():
         if metric not in FIELD_METRICS:
             raise WireTypesError("wire types ratchet: {0}: wide has non-field metric {1}".format(label, metric))
+        if not isinstance(names, dict):
+            raise WireTypesError("wire types ratchet: {0}: wide.{1} is not an object".format(label, metric))
         for name, count in names.items():
-            if not isinstance(count, int) or count < 1:
+            if isinstance(count, bool) or not isinstance(count, int) or count < 1:
                 raise WireTypesError("wire types ratchet: {0}: wide {1} {2} has count {3!r}".format(label, metric, name, count))
     return metrics, exceptions, wide
 
