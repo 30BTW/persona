@@ -2289,6 +2289,8 @@ nonisolated struct APIClient: Sendable {
         var recentTaskChats: Bool?
         /// The whole conversation order (#23285): `[]` goes back to activity time; nil leaves it as it is.
         var conversationOrder: [String]?
+        /// The whole pinned-direction order (#26887): nil leaves it as it is.
+        var leaderOrder: [String]?
         var meetingAttendanceDefault: String?
         var mainSupervisesOwnTasks: Bool?
         /// Routine supervision digest switch and minute windows (#24025); nil leaves each unchanged.
@@ -2347,7 +2349,7 @@ nonisolated struct APIClient: Sendable {
             case supervisionDigestEnabled = "supervision_digest_enabled", supervisionBatchMinutes = "supervision_batch_minutes"
             case supervisionTodoIntervalMinutes = "supervision_todo_interval_minutes", supervisionDedupWindowMinutes = "supervision_dedup_window_minutes"
             case parkWatchAutoApprove = "park_watch_auto_approve"
-            case recentTaskChats = "recent_task_chats", conversationOrder = "conversation_order"
+            case recentTaskChats = "recent_task_chats", conversationOrder = "conversation_order", leaderOrder = "leader_order"
             case meetingTranscriptionDefault = "meeting_transcription_default", meetingGlossary = "meeting_glossary"
             case meetingTranscriptionExtension = "meeting_transcription_extension"
             case defaultPermissionMode = "default_permission_mode"

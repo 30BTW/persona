@@ -2235,10 +2235,18 @@ final class AppModel {
         return d.title(fallback: t.isEmpty || t == "Claude Code" ? String(localized: "New Chat [Quick Actions ea4b29]") : t)
     }
 
-    /// The assistant's leader conversations (the sidebar's Directions), never the main one, in the hub's order.
-    var assistantLeaders: [String] {
+    /// The hub's last acknowledged leader conversations, never the main one.
+    var savedAssistantLeaders: [String] {
         let main = assistantConfig?.main
         return (assistantConfig?.leaders ?? []).filter { !$0.isEmpty && $0 != main }
+    }
+
+    /// The assistant's leader conversations (the sidebar's Directions), never the main one, in the hub's order
+    /// or with a pending optimistic reorder applied (#26887).
+    var assistantLeaders: [String] {
+        let main = assistantConfig?.main
+        return LeaderOrderArrange.shared.shown(in: conversationOrderScope, saved: savedAssistantLeaders)
+            .filter { !$0.isEmpty && $0 != main }
     }
 
     /// Makes conversation `id` a direction on the hub, or ends it (#4331): the hub's new list is read back, and an
@@ -2281,7 +2289,7 @@ final class AppModel {
         let names = tree.leaderNames
         if names != directionNames { directionNames = names }
         let ids = tree.leaders.map(\.id)
-        if ids != assistantLeaders, var cfg = assistantConfig {
+        if ids != savedAssistantLeaders, var cfg = assistantConfig {
             cfg.leaders = ids
             assistantConfig = cfg
         }
@@ -2537,6 +2545,13 @@ final class AppModel {
         guard showsPage(of: api), assistantConfig != nil else { return }
         let kept = order.isEmpty ? nil : order
         if assistantConfig?.conversationOrder != kept { assistantConfig?.conversationOrder = kept }
+    }
+
+    /// The hub's answer to a pinned-direction order write (#26887, `LeaderOrderArrange`), kept in the held settings of
+    /// the hub and assistant it was written to only.
+    func keepLeaderOrder(_ order: [String], from api: APIClient) {
+        guard showsPage(of: api), assistantConfig != nil else { return }
+        if assistantConfig?.leaders != order { assistantConfig?.leaders = order }
     }
 
     /// The places changed on the hub (`assistant_pages`, the Dashboards switch): read them again. A change that comes while
@@ -7154,6 +7169,32 @@ final class AppModel {
     }
     func togglePin(_ k: SessionKey) {
         pinsStore(k.group)?.togglePin(session: Self.pinKey(session: k))
+        if agentsHighlightsEnabled { highlightsInvalidationRevision &+= 1 }
+    }
+    /// Reorders a pinned Agent from a `List.onMove` gesture over `shown`, updating its hub group's `PinsStore` (#26887).
+    func movePinnedAgent(in shown: [SessionKey], from offsets: IndexSet, to destination: Int) {
+        guard offsets.count == 1, let source = offsets.first, shown.indices.contains(source) else { return }
+        let landing = destination > source ? destination - 1 : destination
+        guard landing != source, shown.indices.contains(landing) else { return }
+        let movedKey = shown[source]
+        let targetKey: SessionKey
+        if shown[landing].group == movedKey.group {
+            targetKey = shown[landing]
+        } else if landing > source {
+            guard let fallback = shown[...landing].last(where: { $0.group == movedKey.group && $0 != movedKey }) else { return }
+            targetKey = fallback
+        } else {
+            guard let fallback = shown[landing...].first(where: { $0.group == movedKey.group && $0 != movedKey }) else { return }
+            targetKey = fallback
+        }
+        guard pinsStore(movedKey.group)?.movePin(session: Self.pinKey(session: movedKey),
+                                                 to: Self.pinKey(session: targetKey)) == true else { return }
+        if agentsHighlightsEnabled { highlightsInvalidationRevision &+= 1 }
+    }
+    /// Moves a pinned Agent up (`by` -1) or down (`by` 1) within its hub group's visible pinned rows (#26887).
+    func stepPinnedAgent(_ key: SessionKey, by step: Int, in shown: [SessionKey]) {
+        let sameGroup = shown.filter { $0.group == key.group }.map(Self.pinKey(session:))
+        guard pinsStore(key.group)?.stepPin(session: Self.pinKey(session: key), by: step, in: sameGroup) == true else { return }
         if agentsHighlightsEnabled { highlightsInvalidationRevision &+= 1 }
     }
     func loadPins() async {

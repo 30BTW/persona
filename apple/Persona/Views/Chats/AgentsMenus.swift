@@ -292,6 +292,7 @@ struct AgentRowMenu: View, Equatable {
     nonisolated var unread = false
     nonisolated var takeoverAvailable = false
     nonisolated var continueAvailable = false
+    nonisolated var pinnedOrder: [SessionKey]? = nil
     /// The same handlers as iOS's `AgentActionMenu` (`ChatsView.rowActions`): the list's sheets and alerts.
     nonisolated let actions: AgentMenuHandlers
 
@@ -300,7 +301,8 @@ struct AgentRowMenu: View, Equatable {
             && a.terminal == b.terminal && a.renamable == b.renamable && a.closable == b.closable
             && a.attachable == b.attachable && a.deletable == b.deletable
             && a.paneActions == b.paneActions && a.interruptible == b.interruptible && a.unread == b.unread
-            && a.takeoverAvailable == b.takeoverAvailable && a.continueAvailable == b.continueAvailable && a.actions === b.actions
+            && a.takeoverAvailable == b.takeoverAvailable && a.continueAvailable == b.continueAvailable
+            && a.pinnedOrder == b.pinnedOrder && a.actions === b.actions
     }
 
     var body: some View {
@@ -390,6 +392,9 @@ struct AgentRowMenu: View, Equatable {
         if paneActions.any {
             Section { AgentNodeMenuItems(items: paneActions, now: now) }
         }
+        if let pinnedOrder {
+            PinnedAgentOrderMenu(key: key, shown: pinnedOrder)
+        }
         if live && closable {
             Button(role: .destructive) { if let s = now() { actions.close(s) } } label: { Label("Close Agent…", systemImage: Theme.Icon.end) }
         }
@@ -404,13 +409,14 @@ struct AgentRowMenu: View, Equatable {
 extension AgentRowMenu {
     /// The menu of a row's agent, its long-press menu (on iOS the only way to it since the row's ⋯ went, #2530). With
     /// the rows' swipes gone there (#1244), Interrupt and Mark as Seen are here too.
-    @MainActor init(_ s: Session, model: AppModel, actions: AgentMenuHandlers) {
+    @MainActor init(_ s: Session, model: AppModel, actions: AgentMenuHandlers, pinnedOrder: [SessionKey]? = nil) {
         self.init(key: s.key, pinned: model.isPinned(s.key), muted: model.isMuted(s), looping: s.loop != nil, live: s.state.isLive,
                   terminal: s.canTerminal, renamable: s.canRename, closable: s.canClose, attachable: s.canAttach, deletable: s.canDelete,
                   paneActions: NodeMenu.paneItems(s),
                   interruptible: (s.state == .working || s.state == .needsYou) && s.canInterrupt, unread: s.needsSeen(muted: model.isMuted(s)),
                   takeoverAvailable: s.isCodex && !s.canSend && s.capabilities?.takeover?.canResume == true,
                   continueAvailable: s.isCodex && !s.canSend && s.capabilities?.takeover != nil,
+                  pinnedOrder: pinnedOrder,
                   actions: actions)
     }
 }
@@ -419,6 +425,30 @@ extension AgentRowMenu {
 /// iOS aliases the shared definition used by the detail More menu too.
 typealias AgentRowMenu = AgentActionMenu
 #endif
+
+/// Move Up / Move Down for a pinned Agent row in the Agents list (#26887).
+/// Reuses the same labels, icons, and disabled-at-boundary behavior as `ConversationOrderMenu`.
+struct PinnedAgentOrderMenu: View {
+    @Environment(AppModel.self) private var model
+    let key: SessionKey
+    let shown: [SessionKey]
+
+    var body: some View {
+        let sameGroup = shown.filter { $0.group == key.group }
+        if sameGroup.count >= 2, let at = sameGroup.firstIndex(of: key) {
+            Section {
+                Button { model.stepPinnedAgent(key, by: -1, in: shown) } label: {
+                    Label("Move Up", systemImage: Theme.Icon.up)
+                }
+                .disabled(at == sameGroup.startIndex)
+                Button { model.stepPinnedAgent(key, by: 1, in: shown) } label: {
+                    Label("Move Down", systemImage: Theme.Icon.down)
+                }
+                .disabled(at == sameGroup.index(before: sameGroup.endIndex))
+            }
+        }
+    }
+}
 
 /// The ⋯ on a space's header in Agents: `SpaceMenuItems`, equal while what it offers is (the space, its unread agents,
 /// whether it can be renamed); the group's other fields change with every push.

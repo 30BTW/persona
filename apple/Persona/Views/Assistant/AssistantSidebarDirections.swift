@@ -25,13 +25,15 @@ struct AssistantSidebarDirection<Head: View>: View {
     var head: (Bool) -> Head
     /// The leader conversation: All › opens the page over it (#11516).
     var lead: SessionKey?
+    /// Whether the direction header row may be dragged to reorder within Directions (#26887).
+    var canMove = false
     @StoredValue private var open: Bool
     @State private var openTasks: Set<String> = []
     @State private var openAgents: Set<String> = []
     @State private var shownTodo: TodoDetailRoute?
 
     init(direction: DirectionTree.Direction?, id: String, name: String, isShell: Bool, openAgent: @escaping (SessionKey) -> Void,
-         selected: Bool = false, selectedFill: Color = .clear, lead: SessionKey? = nil,
+         selected: Bool = false, selectedFill: Color = .clear, lead: SessionKey? = nil, canMove: Bool = false,
          @ViewBuilder head: @escaping (_ drawsShade: Bool) -> Head) {
         self.direction = direction
         self.name = name
@@ -40,6 +42,7 @@ struct AssistantSidebarDirection<Head: View>: View {
         self.selected = selected
         self.selectedFill = selectedFill
         self.lead = lead
+        self.canMove = canMove
         self.head = head
         _open = StoredValue(wrappedValue: false, Self.foldKey(id))
     }
@@ -52,6 +55,7 @@ struct AssistantSidebarDirection<Head: View>: View {
         // to-dos (one accepted or closed leaves it) or the direction folds, so an open card is not torn down under
         // the owner.
         headRow
+            .moveDisabled(!canMove)
             .sheet(item: $shownTodo) { r in
                 NavigationStack {
                     TodoDetailView(todoID: r.id).sheetDone { shownTodo = nil }
@@ -80,6 +84,7 @@ struct AssistantSidebarDirection<Head: View>: View {
                     }
                 }
             }
+            .moveDisabled(true)
         }
     }
 

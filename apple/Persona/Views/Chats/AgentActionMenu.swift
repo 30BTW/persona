@@ -324,12 +324,14 @@ struct AgentActionMenuReader: View {
     var showsLinkedTodo = true
     var sides: SideSessions?
     var fromWorktreeSubmenu = false
+    /// Visible pinned Agent keys when the row sits inside the reorderable Pinned section (#26887).
+    var pinnedOrder: [SessionKey]? = nil
     let handlers: AgentMenuHandlers
 
     var body: some View {
         AgentActionMenu(facts: AgentActionFacts(session: session, model: model, currentPane: currentPane, hosted: hosted,
                                                 showsSpace: showsSpace, showsLinkedTodo: showsLinkedTodo, sides: sides),
-                        fromWorktreeSubmenu: fromWorktreeSubmenu, handlers: handlers)
+                        fromWorktreeSubmenu: fromWorktreeSubmenu, pinnedOrder: pinnedOrder, handlers: handlers)
             .equatable()
     }
 
@@ -347,10 +349,12 @@ struct AgentActionMenu: View, Equatable {
     nonisolated var facts: AgentActionFacts
     nonisolated var key: SessionKey { facts.key }
     nonisolated var fromWorktreeSubmenu = false
+    nonisolated var pinnedOrder: [SessionKey]? = nil
     nonisolated let handlers: AgentMenuHandlers
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.facts == b.facts && a.handlers === b.handlers && a.fromWorktreeSubmenu == b.fromWorktreeSubmenu
+            && a.pinnedOrder == b.pinnedOrder
     }
 
     var body: some View {
@@ -366,10 +370,22 @@ struct AgentActionMenu: View, Equatable {
                 ForEach(layout.top) { item in AnyView(row(item, now: now)) }
                 AnyView(more(layout.more, now: now))
             })
-            if let last = layout.last {
-                AnyView(Section { AnyView(row(last, now: now)) })
+            if pinnedOrder != nil || layout.last != nil {
+                trailingSections(last: layout.last, now: now)
             }
         }
+    }
+
+    @inline(never)
+    private func trailingSections(last: AgentActionItem?, now: @escaping () -> Session?) -> AnyView {
+        AnyView(Group {
+            if let pinnedOrder {
+                PinnedAgentOrderMenu(key: facts.key, shown: pinnedOrder)
+            }
+            if let last {
+                Section { AnyView(row(last, now: now)) }
+            }
+        })
     }
 
     /// More: the items the top level leaves out, in the inventory's order and sections. A nested menu keeps the items
