@@ -424,6 +424,26 @@ struct ShellStripOrderTests {
         #expect(shell.moreSlot == 2, "More moves back next to Agents")
     }
 
+    /// The system tab bar's choice is the shell's front and back (#26754): a page, a pin or More chosen on the bar puts
+    /// it in front, and what the shell has in front (a route, the drawer) is what the bar shows chosen.
+    @Test func theSystemTabsChooseWhatTheShellHasInFront() {
+        let shell = ShellState(pageCount: 2)
+        shell.tabBar = true
+        shell.setPins(["inbox"])
+        #expect(ShellTabChoice(shell) == .page(0), "the Assistant conversation first")
+        ShellTabChoice.page(1).apply(to: shell)
+        #expect(shell.page == 1 && ShellTabChoice(shell) == .page(1))
+        ShellTabChoice.pin("inbox").apply(to: shell)
+        #expect(shell.pinShown == "inbox" && ShellTabChoice(shell) == .pin("inbox"))
+        ShellTabChoice.more.apply(to: shell)
+        #expect(shell.moreShown && shell.pinShown == nil && ShellTabChoice(shell) == .more)
+        ShellTabChoice.page(0).apply(to: shell)
+        #expect(!shell.moreShown && shell.page == 0 && ShellTabChoice(shell) == .page(0), "a page leaves More")
+        shell.showMore()
+        shell.setPins([])
+        #expect(ShellTabChoice(shell) == .more, "More stays chosen as the pins change")
+    }
+
     /// A slide the bar asks for is animated, so the strip stands beside its target one turn of the main queue before
     /// it settles there (`ShellPager.slide`). FIFO behind that turn, rather than a timing sleep.
     private func nextMainQueueTurn() async {

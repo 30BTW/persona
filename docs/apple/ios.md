@@ -1143,49 +1143,25 @@ of the old Assistant | Agents switch; it replaced 2026-12-06's Agents first). Se
 with nothing picked it is what a phone gets (`NavigationLayout.effective`); regular width (the iPad, the open Duo) is
 Merged as before, and the folded Duo keeps the side rail it was given (#4231).
 
-- **The bar** (`ShellTabBar`, `apple/Persona/DesignSystem/ShellTabBar.swift`): symbols only, each in a fixed slot
-  (`Theme.Shell.tabBarSlot`), the row **narrower than the screen and centred**, and the chosen place on **a button's
-  capsule** (`tabBarBackingWidth` × `tabBarBackingHeight` in `Theme.Fill.pressed`, the design system's selected fill,
-  which reads in both modes). This is the user's own decision of 2026-12-08 (#26731), from a reference picture of
-  another app's bar: a narrower bar, with a button-like backing behind the chosen item. It replaced the 2026-12-06 choice of symbols spread along the whole
-  foot with no box around the chosen one. Five slots (Assistant, Agents, two pins, More — the most the bar holds) are
-  320 pt, so a bar with pins looks the same, only longer. The chosen place's symbol is in the text
-  color and the others in the quiet one; chosen Assistant shows the persona's face, as the Duo's bar does. A page's
-  count rests at its symbol's corner (`TabBarCount`), and More carries a dot while something under it waits on the
-  owner. It is a bar of fixed items (`DESIGN_SYSTEM.md` 6.2): the default text size at every size, each name shown
-  large on a long press, one container VoiceOver reads as a tab bar. The page fades out under it, so a row scrolled
-  behind never meets the symbols.
-- **Its room**: the bar is drawn on the shell, whose foot is the screen's, and the strip's pages stand `tabBarHeight`
-  shorter so the composer, the lists and More's search end above it. The room comes out of the frame the strip gives
-  each page, and it is taken and given back **outside any animation** (`ShellView.room`): a page hangs its composer in
-  a bottom safe-area inset of its own, inside its own stack, which neither an inset nor padding on the strip reaches,
-  and a height that changes while something moves lays the page's content out for the height it is heading to — which
-  is what left a bare band at the foot for the length of every push (#25140). The bar does not ask for the home
-  indicator a second time (`docs/lessons/ios.md` "Room for a bar drawn on the window").
-- **Where it shows**: each place's own root, and an Agent's chat pushed over the Agents list (#26673), never while the
-  keyboard is up, so the composer keeps its room. Over the chat (the owner's pick on 2026-12-08 of two drafts: the bar
-  on every pushed page, or there only) Agents is the chosen place; choosing Agents again goes back to the list, and
-  Assistant goes to the Persona conversation, leaving the chat where it was for Agents to bring back. The composer
-  stands above the bar in the room the pages keep through a push (#25538), so nothing moves as the chat comes in; the
-  chat tells the shell it is on screen (`AgentChatInFront`, counted, since one chat can come before the one under it
-  has gone). Any other page pushed over a place (an Inbox item, a to-do) has its own way back and no bar: their feet
-  often hold a bar of their own. Every card of More opens
-  inside More's own stack and keeps the bar, **Health** included since #24916 (`ShellRoute.health`, `HealthPlacePage`);
-  it was the one exception while its home was only the Assistant page's (`AssistantView.healthPage`). Tapping a place
-  switches to it, and so does a drag across the middle of the page: the places lie side by side on the strip in the
-  bar's own order (Assistant, Agents, Messages — `ShellState.slot(for:)`, which is now the page's own number in both
-  layouts), so both ways go the way the bar reads: a drag to the left on the conversation brings Agents in from the
-  right, and one to the right on Agents takes the conversation back. **More is the far end of that strip** (#25697,
-  `ShellState.moreSlot`): a drag to the left across the middle of the last place brings its cards in from the right and
-  a drag to the right takes the place back, as the bar's own order asks (Assistant · Agents · More, with Messages or the
-  pins between when there are any). Its cards stay an overlay over the strip rather than a page in it — the Agents list
-  is UIKit, and a sibling in the same stack would hold its scrolling — and they ride the drag by the distance left to
-  their slot (`ShellView.moreOverlay`), take no taps and are hidden from VoiceOver while the strip moves. The drawer is
-  the screen's left edge there (`DrawerPan.edgeOpens`, the band the system's back gesture reads), ☰ and the face as
-  always; a drag to the right across the middle of the conversation, the leftmost place, has nowhere to go and does
-  nothing, and so does a drag to the left on More's own cards. A page opened from More pages nowhere: it is a pushed
-  page over More, with its own way back. A page pushed over a place keeps the system's back edge, which is refused to
-  the drawer before the edge is read.
+- **The bar is the system's** (`ShellSystemTabs`, `apple/Persona/DesignSystem/ShellTabBar.swift`; the owner's decision
+  of 2026-12-09, #26754): a SwiftUI `TabView` whose tabs are Assistant, Agents, Messages when it is on, the pins and
+  More, as the open iPhone Duo keeps the system's bar (#10362). On iOS 26 and later it is Liquid Glass floating over the
+  content, follows Reduce Transparency and the text size itself, minimises as a list scrolls down
+  (`tabBarMinimizeBehavior(.onScrollDown)`) and puts what does not fit into its own overflow. Counts are the system's
+  badges: Agents' Needs You (`agentsWaiting`), Persona's (`TabBadges.assistant`), a pin's needs-you count, and a dot on
+  More while a page under it waits on the owner. The hand-drawn bar it replaced (`ShellTabBar` as a view, 12-06 to
+  12-09: symbols in fixed slots, a capsule behind the chosen one, later one glass capsule) and the room the pages kept
+  for it are gone; so is the paging between places by a drag across the middle, which the system's tabs do not do.
+  `ShellState` stays the one answer to what is in front: the bar's selection reads and writes it (`ShellTabChoice`),
+  so routes, the drawer and the bar agree.
+- **Where it shows**: on the list places — Agents, Messages, a pin, More, and the pages pushed inside them — and
+  **never over a chat**: the Assistant tab hides it (`.toolbar(.hidden, for: .tabBar)`: a root, so the bar is never
+  toggled under a drag or a push; `toolbarVisibility` for the tab bar is banned, `test_apple_compiler_traps.py`), and an Agent's chat pushed over Agents takes it away with the push and gives it back with the pop
+  (`hidesTabBarWhenShown`, UIKit's animated hiding: the SwiftUI modifier on a pushed page dropped the bar on the push's
+  first frame, `docs/lessons/ios.md`). On a chat the composer is alone at the foot, and the way to another place is the
+  drawer (the face and the screen's left edge, `DrawerPan.edgeOpens`), which lists every place. The bar floats over the
+  page, so no page keeps a room for it and nothing is resized as it comes and goes (#25538). Every card of More opens
+  inside More's own stack and keeps the bar, **Health** included (`ShellRoute.health`, `HealthPlacePage`).
 - **The top bars** lose the Assistant | Agents switch: the conversation keeps the drawer row (the face opens the
   drawer, the name holds its menu, New Chat on the right, `AssistantTopBar.drawerRow`), and the Agents page keeps the
   drawer button with its options menu and New Session.
