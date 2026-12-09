@@ -20612,6 +20612,29 @@
         }
       }
     },
+    "A task that was deleted [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A task that was deleted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除されたタスク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已删除的任务"
+          }
+        }
+      }
+    },
     "A template changes this iPhone only after you preview and apply it. External conversations are included in Agents, not a separate tab.": {
       "extractionState": "manual",
       "localizations": {
@@ -21297,6 +21320,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "更新 Hub 后即可全部通过。你仍可逐项验收。"
+          }
+        }
+      }
+    },
+    "Add Blocker [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Blocker"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブロック元を追加"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加前置"
+          }
+        }
+      }
+    },
+    "Add [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追加"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加"
           }
         }
       }
@@ -41110,6 +41179,29 @@
       },
       "extractionState": "manual"
     },
+    "Blocked By [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blocked By"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブロック元"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被这些挡住"
+          }
+        }
+      }
+    },
     "Blocked Config Folders": {
       "localizations": {
         "en": {
@@ -41175,6 +41267,64 @@
           "stringUnit": {
             "state": "translated",
             "value": "ブロックは、どのモードでも常に優先されます。"
+          }
+        }
+      }
+    },
+    "Blocked by %@ [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blocked by %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」にブロックされています"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被「%@」挡住"
+          }
+        }
+      }
+    },
+    "Blocked by %@ and %lld more [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Blocked by %1$@ and %2$lld more"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Blocked by %1$@ and %2$lld more"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」ほか %2$lld 件にブロックされています"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被「%1$@」等 %2$lld 项挡住"
           }
         }
       }
@@ -41271,6 +41421,52 @@
         }
       }
     },
+    "Blocker added [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blocker added"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブロック元を追加しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已添加前置"
+          }
+        }
+      }
+    },
+    "Blocker removed [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blocker removed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブロック元を削除しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移除前置"
+          }
+        }
+      }
+    },
     "Blocking [Second Opinion]": {
       "extractionState": "manual",
       "localizations": {
@@ -41336,6 +41532,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "发现阻断风险"
+          }
+        }
+      }
+    },
+    "Blocks [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blocks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブロック中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它挡住了"
           }
         }
       }
@@ -122476,6 +122695,29 @@
       },
       "extractionState": "manual"
     },
+    "Link to the Pull Request [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link to the Pull Request"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プルリクエストのリンク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拉取请求的链接"
+          }
+        }
+      }
+    },
     "Link → %@": {
       "extractionState": "manual",
       "localizations": {
@@ -124549,6 +124791,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "タスクを読み込み中…"
+          }
+        }
+      }
+    },
+    "Loading tasks… [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading tasks…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスクを読み込み中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载任务…"
           }
         }
       }
@@ -128369,6 +128634,29 @@
         }
       }
     },
+    "Mark as Done [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark as Done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了にする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标为完成"
+          }
+        }
+      }
+    },
     "Mark as Read": {
       "localizations": {
         "en": {
@@ -128562,6 +128850,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Marked as done [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marked as done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了にしました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已标为完成"
+          }
+        }
+      }
     },
     "Marked as handled": {
       "extractionState": "manual",
@@ -133800,6 +134111,75 @@
       },
       "extractionState": "manual"
     },
+    "No open task matches [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No open task matches"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一致する進行中のタスクはありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的进行中任务"
+          }
+        }
+      }
+    },
+    "Open Tasks [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Tasks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進行中のタスク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进行中的任务"
+          }
+        }
+      }
+    },
+    "Open [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待機"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待开始"
+          }
+        }
+      }
+    },
     "Page HTML [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -133938,6 +134318,29 @@
         }
       }
     },
+    "Pull Request [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull Request"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プルリクエスト"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拉取请求"
+          }
+        }
+      }
+    },
     "Questions, decisions, and approvals still need individual attention.": {
       "extractionState": "manual",
       "localizations": {
@@ -133980,6 +134383,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "移除文件"
+          }
+        }
+      }
+    },
+    "Remove [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除"
           }
         }
       }
@@ -134076,6 +134502,75 @@
         }
       }
     },
+    "Search Tasks by Title [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search Tasks by Title"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タイトルでタスクを検索"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按标题搜索任务"
+          }
+        }
+      }
+    },
+    "Something Else [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Something Else"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その他"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他事项"
+          }
+        }
+      }
+    },
+    "Starts once it merges [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starts once it merges"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マージ後に開始"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并后才开始"
+          }
+        }
+      }
+    },
     "Stays with no expiry date. [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -134122,6 +134617,29 @@
         }
       }
     },
+    "Task [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务"
+          }
+        }
+      }
+    },
     "The page didn't load. Try again, or open it in your browser. [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -134141,6 +134659,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "页面没有加载出来。请重试，或在浏览器中打开。"
+          }
+        }
+      }
+    },
+    "These start once this task is done. [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These start once this task is done."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このタスクが完了すると開始します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个任务完成后，它们才会开始。"
           }
         }
       }
@@ -134210,6 +134751,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "此网页已不在线。重新发布后才能回滚到旧版本。"
+          }
+        }
+      }
+    },
+    "This task starts once the one you pick is done. [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This task starts once the one you pick is done."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選んだタスクが完了すると、このタスクが開始します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你选的任务完成后，这个任务才会开始。"
           }
         }
       }
@@ -134302,6 +134866,179 @@
           "stringUnit": {
             "state": "translated",
             "value": "新版本已发布"
+          }
+        }
+      }
+    },
+    "Waiting for %@ [Task Handoff]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ の完了待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待 %@ 完成"
+          }
+        }
+      }
+    },
+    "Waiting for %@ and %lld more [Task Handoff]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Waiting for %1$@ and %2$lld more"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Waiting for %1$@ and %2$lld more"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ほか %2$lld 件の完了待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待 %1$@ 等 %2$lld 项完成"
+          }
+        }
+      }
+    },
+    "Waiting on a prerequisite [Task Handoff]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting on a prerequisite"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前提タスク待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等前置任务"
+          }
+        }
+      }
+    },
+    "Waiting on a prerequisite [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting on a prerequisite"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前提の完了待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等前置事项完成"
+          }
+        }
+      }
+    },
+    "What It Waits For [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What It Waits For"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待つもの"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要等什么"
+          }
+        }
+      }
+    },
+    "What it waits for, such as a sign-off [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What it waits for, such as a sign-off"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待つこと（例：承認）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要等什么，比如审批通过"
+          }
+        }
+      }
+    },
+    "You mark it done [Task Blockers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You mark it done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あなたが完了にします"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由你标为完成"
           }
         }
       }
@@ -274587,29 +275324,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "等待关联待办"
-          }
-        }
-      }
-    },
-    "Waiting on dependency [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting on dependency"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "依存関係待ち"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待依赖项"
           }
         }
       }

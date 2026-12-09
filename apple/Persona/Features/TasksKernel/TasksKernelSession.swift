@@ -310,6 +310,40 @@ final class TasksKernelSession {
         await coreStore?.send(.refresh)
     }
 
+    /// Makes the task at `address` wait for `input` (#26743), then reads its page and the list again (both say what
+    /// blocks it). Throws so Add Blocker keeps what the owner typed.
+    func addCoreTaskBlocker(_ input: CoreTaskGateInput, to address: TaskAddress) async throws {
+        guard let client = coreClient else { throw TaskRequestError.invalidResponse }
+        coreWriteBusy = true
+        defer { coreWriteBusy = false }
+        _ = try await client.addGate(input, to: address)
+        await coreStore?.send(.openDetail(address))
+        await coreStore?.send(.refresh)
+    }
+
+    /// Marks a blocker the owner waits on as done (`done`), or removes one, then reads the page and the list again.
+    func finishCoreTaskBlocker(_ gateID: String, done: Bool, at address: TaskAddress) async throws {
+        guard let client = coreClient else { throw TaskRequestError.invalidResponse }
+        coreWriteBusy = true
+        defer { coreWriteBusy = false }
+        try await client.finishGate(gateID, done: done, at: address)
+        await coreStore?.send(.openDetail(address))
+        await coreStore?.send(.refresh)
+    }
+
+    /// The open tasks Add Blocker offers on `manager` (#26743): with no words, the newest ones (`more`: the hub has more
+    /// than one read holds); with words, the hub's own search, where the manager searches (nil otherwise: the picker
+    /// keeps filtering what it has).
+    func blockerCandidates(on manager: TaskManagerID, search: String = "") async throws -> (tasks: [TaskSummary], more: Bool)? {
+        guard let client = coreClient else { throw TaskRequestError.invalidResponse }
+        let words = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scope = TaskScope.manager(manager)
+        if !words.isEmpty, discovery?.searches(scope) != true { return nil }
+        let read = try await client.list(scope: scope, filter: .active, limit: words.isEmpty ? 200 : 20, search: words)
+        guard case .updated(let page, _) = read else { return nil }
+        return (page.tasks, page.nextCursor != nil)
+    }
+
     /// The Personal To-dos module's switch on the assistant this place shows, for its page while the module is not up
     /// (#24893, `PersonalTodosStartingView`); nil before discovery picked an assistant.
     func personalModuleSwitch() -> PersonalTodosModuleSwitch? {

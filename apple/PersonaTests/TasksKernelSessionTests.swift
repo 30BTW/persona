@@ -292,6 +292,59 @@ struct TasksKernelSessionTests {
         #expect(!session.discoveryLoaded)
     }
 
+    /// Blockers (#26743): adding one posts its kind and target to the task's gates on its own manager, marking one done
+    /// and removing one go to that gate, each reads the task again; Add Blocker's picker reads the open tasks, and asks
+    /// the hub to search only where the manager searches.
+    @Test func blockerWritesAndPickerReadsTargetTheTasksManager() async throws {
+        let mock = MockHTTP()
+        let searching = Self.fullRosterJSON.replacingOccurrences(of: #""id": "assistant","#, with: #""id": "assistant", "tasks_search_v1": true,"#)
+        await mock.on("GET", "/api/v1/managers", json: searching)
+        await mock.on("GET", "/api/v1/tasks", headers: ["X-Persona-Tasks-Revision": "rev-1"], json: Self.coreListJSON)
+        await mock.on("GET", "/api/v1/tasks/task_1", json: Self.coreDetailJSON)
+        await mock.on("GET", "/api/v1/modules/personal-todos/items", json: Self.personalListJSON)
+        await mock.on("POST", "/api/v1/tasks/task_1/gates", json: #"""
+        {"gate":{"id":"blk_1","kind":"todo_done","target":"task_0","state":"active","edge_epoch":1,
+                 "created_at":"2026-12-05T10:00:00Z","updated_at":"2026-12-05T10:00:00Z","target_title":"Organize the test data","target_status":"open"}}
+        """#)
+        await mock.on("POST", "/api/v1/tasks/task_1/gates/blk_2/satisfy", json: #"{"ok":true}"#)
+        await mock.on("DELETE", "/api/v1/tasks/task_1/gates/blk_1", json: #"{"ok":true}"#)
+
+        let session = TasksKernelSession()
+        session.configure(.init(makeTransport: { _ in TaskTransport(baseURL: URL(string: "https://hub.example")!) { req in
+            try await mock.handle(req)
+        }}, toast: { _ in }))
+        let manager = TaskManagerID("assistant")
+        await session.activate(scopeKey: TasksKernelScopeKey(group: "", hubURL: "https://hub.example", tokenFingerprint: "tok-1",
+                                                             scope: .manager(manager)),
+                               helloFeatures: ["tasks_contracts_v1", "tasks_write_routes_v1", "modules", "module.personal-todos"])
+        let address = TaskAddress(manager: manager, id: TaskID("task_1"))
+
+        try await session.addCoreTaskBlocker(.task(TaskID("task_0")), to: address)
+        try await session.finishCoreTaskBlocker("blk_2", done: true, at: address)
+        try await session.finishCoreTaskBlocker("blk_1", done: false, at: address)
+        let requests = await mock.requests
+        let add = try #require(requests.first { $0.method == "POST" && $0.url.path == "/api/v1/tasks/task_1/gates" })
+        #expect(add.managerHeader == "assistant")
+        let body = try JSONSerialization.jsonObject(with: try #require(add.body)) as? [String: String]
+        #expect(body == ["kind": "todo_done", "target": "task_0"])
+        #expect(requests.contains { $0.method == "POST" && $0.url.path == "/api/v1/tasks/task_1/gates/blk_2/satisfy" && $0.managerHeader == "assistant" })
+        #expect(requests.contains { $0.method == "DELETE" && $0.url.path == "/api/v1/tasks/task_1/gates/blk_1" && $0.managerHeader == "assistant" })
+        // each write reads the task's page again
+        #expect(requests.filter { $0.method == "GET" && $0.url.path == "/api/v1/tasks/task_1" }.count == 3)
+        #expect(CoreTaskGateInput.pullRequest(" https://example.com/o/r/pull/7 ") == .pullRequest("https://example.com/o/r/pull/7"))
+
+        let picked = try #require(try await session.blockerCandidates(on: manager))
+        #expect(picked.tasks.map(\.id) == [TaskID("task_1")])
+        let found = try await session.blockerCandidates(on: manager, search: "release")
+        #expect(found != nil)
+        let reads = await mock.requests.filter { $0.method == "GET" && $0.url.path == "/api/v1/tasks" }.suffix(2)
+        let queries = reads.map { URLComponents(url: $0.url, resolvingAgainstBaseURL: false)?.queryItems ?? [] }
+        #expect(queries.first?.contains(URLQueryItem(name: "filter", value: "active")) == true)
+        #expect(queries.first?.contains(URLQueryItem(name: "limit", value: "200")) == true)
+        #expect(queries.last?.contains(URLQueryItem(name: "q", value: "release")) == true)
+        await session.teardown()
+    }
+
     /// One switch splits To-dos (#24893, K1): turning it on turns Personal To-dos on and restarts the assistant, then
     /// says it is ready once the module runs; one the owner turned off stays off and nothing restarts.
     @Test(arguments: [false, true]) func labModelTurningOnStartsPersonalToDos(ownerTurnedItOff: Bool) async {

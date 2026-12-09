@@ -50,6 +50,9 @@ struct DispatchHandoffCard: View {
         case closedEarly
         case starting
         case placementWait(String)
+        /// No Agent yet because it waits for other tasks to be done (`after`, #26928): their titles ([] when none is
+        /// named).
+        case waitingPrerequisites([String])
     }
 
     var body: some View {
@@ -104,7 +107,9 @@ struct DispatchHandoffCard: View {
             superseded: superseded,
             startFailureCard: todo.flatMap { store.startFailureCard($0, canOpen: entry.detailTodoID != nil) },
             fallbackFailure: failure(todo),
-            hasLoadedTodos: !store.todos.isEmpty
+            hasLoadedTodos: !store.todos.isEmpty,
+            waitingFor: DispatchedTasks.waitingPrerequisites(todo: todo, planned: entry.prerequisites,
+                                                             plannedAfter: entry.after, lookup: { store.todos[$0] })
         )
     }
 
@@ -132,7 +137,8 @@ struct DispatchHandoffCard: View {
         superseded: TodoSupersededInfo?,
         startFailureCard: String?,
         fallbackFailure: String?,
-        hasLoadedTodos: Bool
+        hasLoadedTodos: Bool,
+        waitingFor: [String]? = nil
     ) -> Meta {
         if let line = coveredLine(entry: entry, superseded: superseded) { return .covered(line) }
         if let startFailureCard { return .failed(startFailureCard) }
@@ -141,6 +147,7 @@ struct DispatchHandoffCard: View {
         }
         if todo?.doneAt != nil { return .closedEarly }
         if todo == nil, entry.todoID != nil, hasLoadedTodos { return .gone }
+        if let waitingFor { return .waitingPrerequisites(waitingFor) }
         if let reason = entry.placementWait, !reason.isEmpty { return .placementWait(reason) }
         return .starting
     }
@@ -190,6 +197,11 @@ struct DispatchHandoffCardBody: View, Equatable {
             if case .covered = meta { return true }
             return false
         }()
+        // Waiting on a prerequisite, the card says so in place of New (as the web dropped its badges, #26928)
+        let showsBadge: Bool = {
+            if case .waitingPrerequisites = meta { return false }
+            return !isCovered
+        }()
         let canOpen = entry.detailTodoID != nil || (isCovered && entry.coveredTodoURL != nil)
         let card = HStack(spacing: Theme.Space.m) {
             ThemedIcon(Theme.Icon.followOn).font(Theme.Font.bodyStrong)
@@ -199,7 +211,7 @@ struct DispatchHandoffCardBody: View, Equatable {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 HStack(spacing: Theme.Space.s) {
                     Text(entry.title).font(Theme.Font.bodyStrong).lineLimit(1)
-                    if !isCovered { badge }
+                    if showsBadge { badge }
                 }
                 metaLine
                 if let note = entry.quotaNote {
@@ -319,6 +331,21 @@ struct DispatchHandoffCardBody: View, Equatable {
             Text(reason).font(Theme.Font.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         case .starting:
             Text("Starting the agent").font(Theme.Font.caption).foregroundStyle(.tertiary).lineLimit(1)
+        case .waitingPrerequisites(let titles):
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                    ThemedIcon(Theme.Icon.time).font(Theme.Font.label).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text("Waiting on a prerequisite [Task Handoff]").lineLimit(1).foregroundStyle(.secondary)
+                }
+                if let line = DispatchedTasks.prerequisiteLine(titles) {
+                    Text(line).foregroundStyle(.secondary).lineLimit(2)
+                        .accessibilityIdentifier("dispatch.prerequisites")
+                }
+            }
+            .font(Theme.Font.caption)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("dispatch.waitingPrerequisites")
         }
     }
 

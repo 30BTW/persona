@@ -782,6 +782,8 @@ extension Theme {
         static let locked = "lock"
         /// Password-protected content that can't be read here: an encrypted archive or a file in one (#23801).
         static let encrypted = "lock.fill"
+        /// Take away something a task waits for: Remove on a task page's Blocked by row (#26928).
+        static let unblock = "lock.open"
         /// Generic protection status supplied by a messaging source.
         static let protection = "shield"
         static let memory = "brain"

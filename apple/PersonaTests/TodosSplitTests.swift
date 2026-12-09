@@ -94,10 +94,27 @@ struct TodosSplitTests {
         task.itemType = .task
         var personal = TodoItem(id: "todo_2", title: "Pay the rent")
         personal.itemType = .personal
-        #expect(TodosSurfaceRequest.side(of: task) == .core)
-        #expect(TodosSurfaceRequest.side(of: personal) == .personal)
+        #expect(TodosSurfaceRequest.side(of: task, personalTodosOn: true) == .core)
+        #expect(TodosSurfaceRequest.side(of: personal, personalTodosOn: true) == .personal)
         // one this app has not read opens on Tasks, as the web does
-        #expect(TodosSurfaceRequest.side(of: nil) == .core)
+        #expect(TodosSurfaceRequest.side(of: nil, personalTodosOn: true) == .core)
+    }
+
+    /// While Personal To-dos is not on, the hub lists every to-do on Tasks (#26743): a link to any of them opens there,
+    /// never on the page that only offers to turn the module on.
+    @Test func everyToDoOpensOnTasksWhilePersonalToDosIsOff() {
+        var personal = TodoItem(id: "todo_2", title: "Release check")
+        personal.itemType = .personal
+        var task = TodoItem(id: "todo_1", title: "Ship the report")
+        task.itemType = .task
+        #expect(TodosSurfaceRequest.side(of: personal, personalTodosOn: false) == .core)
+        #expect(TodosSurfaceRequest.side(of: task, personalTodosOn: false) == .core)
+        #expect(TodosSurfaceRequest.side(of: nil, personalTodosOn: false) == .core)
+
+        let request = TodosSurfaceRequest()
+        var opened = false
+        request.open(todo: "todo_never_read", personalTodosOn: false) { opened = true }
+        #expect(opened && request.surface == .core && request.detail == "todo_never_read")
     }
 
     @Test func aCalendarLinkSelectsThePersonalSideBeforeOpening() {

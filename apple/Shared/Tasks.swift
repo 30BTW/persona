@@ -5,6 +5,31 @@ import PersonaWire
 // the todos it opened (one per task), and the items the hub inserted into the conversation (its feed). The hub's
 // shapes are in docs/protocol/protocol.md「Tasks and the chat feed」.
 
+/// A to-do another one waits for before its Agent starts, as the hub reads it (`assistantwire.PlanTaskPrerequisite`,
+/// #25039): its title (empty when the reader may not see it) and whether it is done.
+nonisolated struct TodoPrerequisite: Codable, Hashable, Sendable {
+    var todoID: String
+    var title: String?
+    var done: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case todoID = "todo_id", title, done
+    }
+
+    init(todoID: String, title: String? = nil, done: Bool = false) {
+        self.todoID = todoID
+        self.title = title
+        self.done = done
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        todoID = try c.decode(String.self, forKey: .todoID)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        done = (try? c.decodeIfPresent(Bool.self, forKey: .done)) ?? false
+    }
+}
+
 /// One task of a plan, as the assistant proposed it (and the user may have edited it).
 nonisolated struct PlanTask: Codable, Hashable, Sendable {
     var title: String
@@ -29,6 +54,10 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
     }
     /// Hub-owned start queue. It is read on the card and omitted from plan edits.
     var queue: Queue?
+    /// The to-dos this task waits for before its Agent starts (`after`), and the hub's read of them with their titles
+    /// and whether each is done (`prerequisites`, #25039). Read-only like `queue`: plan edits never send them back.
+    var after: [String]?
+    var prerequisites: [TodoPrerequisite]?
     /// The coded start failure, its startup-question arguments, and the first launcher the hub suggests instead.
     /// Read-only like `brief`: plan edits never send these back.
     var errorCode: String?
@@ -59,6 +88,7 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case title, prompt, machine, cwd, launcher, model, effort, permission, ultracode, readonly, why, error, queue, brief, schedule, dispatch, skipped
+        case after, prerequisites
         case todoID = "todo_id", scheduleTitle = "schedule_title", tier, continues, errorCode = "error_code", errorArgs = "error_args", retryWith = "retry_with", coveredBy = "covered_by"
     }
 
@@ -107,6 +137,8 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
         todoID = try c.decodeIfPresent(String.self, forKey: .todoID)
         error = try c.decodeIfPresent(String.self, forKey: .error)
         queue = (try? c.decodeIfPresent(Queue.self, forKey: .queue)) ?? nil
+        after = (try? c.decodeIfPresent([String].self, forKey: .after)) ?? nil
+        prerequisites = (try? c.decodeIfPresent([TodoPrerequisite].self, forKey: .prerequisites)) ?? nil
         errorCode = (try? c.decodeIfPresent(String.self, forKey: .errorCode)) ?? nil
         errorArgs = (try? c.decodeIfPresent([String: String].self, forKey: .errorArgs)) ?? nil
         retryWith = (try? c.decodeIfPresent([String].self, forKey: .retryWith)) ?? nil
@@ -898,6 +930,9 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     /// docs/assistant/todos.md "Requests in pieces". Nil for a to-do that is no step, and from older hubs.
     var partOf: String?
     var after: [String]?
+    /// The hub's read of `after` (#25039): each to-do it waits for with its title and whether it is done. Nil when it
+    /// waits for none, and from older hubs (`after` alone then).
+    var prerequisites: [TodoPrerequisite]?
     /// When the owner last brought it back from Inactive (`restored_at`), and when a to-do put off to Someday comes back
     /// (`someday_until`, the year 9999 for no date): docs/assistant/todos.md "Restores and Someday" (#10226). Nil when
     /// never restored, while not put off, and from older hubs. Its `view` says where they file it; these are the facts.
@@ -911,6 +946,7 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, title, notes, origin, kind, agents, spaces, quiet, stage, supervision, priority, ask, delivery, lineage, manager, orphaned, project, check, after, wait
+        case prerequisites
         case audience, brief
         case decisionReview = "decision_review", itemType = "item_type", goalReview = "goal_review"
         case doneAt = "done_at", createdAt = "created_at", updatedAt = "updated_at", reopenedAt = "reopened_at", seenAt = "seen_at", planID = "plan_id", startError = "start_error",
@@ -1033,6 +1069,7 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
         // does not decode is as if there were none.
         partOf = ((try? c.decodeIfPresent(String.self, forKey: .partOf)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
         after = (try? c.decodeIfPresent([String].self, forKey: .after)) ?? nil
+        prerequisites = (try? c.decodeIfPresent([TodoPrerequisite].self, forKey: .prerequisites)) ?? nil
         restoredAt = (try? c.decodeIfPresent(Date.self, forKey: .restoredAt)) ?? nil
         somedayUntil = (try? c.decodeIfPresent(Date.self, forKey: .somedayUntil)) ?? nil
         // New (#3380, #11590): absent from older hubs; one that does not decode is as if there were none.

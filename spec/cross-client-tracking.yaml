@@ -53,7 +53,7 @@ items:
         note: Blocked by and Blocks sections with links, a task picker for Add blocker, plain wording, and to-do addresses opening in Tasks while Personal To-dos is off. Pending release.
       ios:
         status: gap
-        note: Show blocked_by, gate titles and blocks, add a blocker picker, and route to-dos to Tasks while Personal To-dos is off.
+        note: Blocked by <title> on list rows, Blocked by and Blocks sections with links on the task page, an Add Blocker sheet with a task picker, and to-do links opening in Tasks while Personal To-dos is off (#26928). Pending release.
       android:
         status: gap
         note: Android shows to-dos through the legacy list; prerequisites by title and the routing rule come with the Tasks split.
@@ -62,11 +62,12 @@ items:
         note: The task page still draws gates as kind, raw target and state; replace with Blocked by and Blocks.
     exit_bar: Every client shows a task's prerequisites by title with a link, lets the owner add one by picking a task, and opens every to-do where its list shows it.
     evidence:
-      issues: [26743, 26774, 26775]
+      issues: [26743, 26774, 26775, 26928]
       paths:
         - docs/assistant/todos.md
         - schema/wire/task-wait.schema.json
         - web/src/views/tasks/TaskBlockers.tsx
+        - apple/Persona/Features/TasksKernel/CoreTaskBlockers.swift
         - server/internal/assistant/todo_pieces.go
   - id: automatic-memory-organization
     title: Automatic memory organization status, history, and undo

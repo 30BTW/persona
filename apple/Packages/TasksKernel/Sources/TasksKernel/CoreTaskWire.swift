@@ -52,8 +52,145 @@ public struct CoreTaskDetail: Decodable, Sendable {
     public let recap: TodoRecap?
     public let decisions: [JSONValue]
     public let links: [JSONValue]?
-    public let gates: [JSONValue]?
+    /// What the task waits for and what it waited for before (#26743): active blockers first in the page's Blocked by.
+    /// A record this build cannot read is left out rather than failing the page.
+    public let gates: [Gate]?
+    /// The open tasks waiting for this one to be done (#26743), the page's Blocks. Nil from a hub before it.
+    public let blocks: [Dependent]?
     public let handoffs: [JSONValue]?
+
+    private enum CodingKeys: String, CodingKey {
+        case task, criteria, rounds, results, recap, decisions, links, gates, blocks, handoffs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        task = try values.decode(Row.self, forKey: .task)
+        criteria = try values.decode([Criterion].self, forKey: .criteria)
+        rounds = try values.decode([TodoRound].self, forKey: .rounds)
+        results = try values.decodeIfPresent([TodoResult].self, forKey: .results)
+        recap = try values.decodeIfPresent(TodoRecap.self, forKey: .recap)
+        decisions = try values.decode([JSONValue].self, forKey: .decisions)
+        links = try values.decodeIfPresent([JSONValue].self, forKey: .links)
+        gates = try values.decodeIfPresent([Lossy<Gate>].self, forKey: .gates)?.compactMap(\.value)
+        blocks = try values.decodeIfPresent([Lossy<Dependent>].self, forKey: .blocks)?.compactMap(\.value)
+        handoffs = try values.decodeIfPresent([JSONValue].self, forKey: .handoffs)
+    }
+
+    /// The blockers still in force, in the hub's order: the page's Blocked by.
+    public var activeGates: [Gate] { (gates ?? []).filter { $0.state == .active } }
+
+    /// One thing a task waits for before it starts (a `todo_done`, `pr_merged` or `manual_wait` gate, #26743): another
+    /// task by its title, a pull request by its link, or something the owner marks done.
+    public struct Gate: Decodable, Hashable, Identifiable, Sendable {
+        public let id: String
+        public let kind: Kind
+        /// The task's id (`todoDone`), the pull request's link (`pullRequest`) or the owner's words (`manual`).
+        public let target: String
+        public let state: State
+        /// A task blocker's task as the reader sees it; nil when it is gone or hidden (never shown as its id).
+        public let targetTitle: String?
+        public let targetStatus: TargetStatus?
+
+        public enum Kind: Hashable, Sendable {
+            case todoDone, pullRequest, manual
+            case unknown(String)
+
+            public init(rawValue: String) {
+                self = switch rawValue {
+                case "todo_done": .todoDone
+                case "pr_merged": .pullRequest
+                case "manual_wait": .manual
+                default: .unknown(rawValue)
+                }
+            }
+
+            public var rawValue: String {
+                switch self {
+                case .todoDone: "todo_done"
+                case .pullRequest: "pr_merged"
+                case .manual: "manual_wait"
+                case .unknown(let raw): raw
+                }
+            }
+        }
+
+        public enum State: Hashable, Sendable {
+            case active, satisfied, cancelled
+            case unknown(String)
+
+            init(rawValue: String) {
+                self = switch rawValue {
+                case "active": .active
+                case "satisfied": .satisfied
+                case "cancelled": .cancelled
+                default: .unknown(rawValue)
+                }
+            }
+        }
+
+        /// Whether a task blocker's task is still open, done or cancelled.
+        public enum TargetStatus: Hashable, Sendable {
+            case open, done, cancelled
+            case unknown(String)
+
+            init(rawValue: String) {
+                self = switch rawValue {
+                case "open": .open
+                case "done": .done
+                case "cancelled": .cancelled
+                default: .unknown(rawValue)
+                }
+            }
+        }
+
+        public init(id: String, kind: Kind, target: String, state: State = .active, targetTitle: String? = nil,
+                    targetStatus: TargetStatus? = nil) {
+            self.id = id
+            self.kind = kind
+            self.target = target
+            self.state = state
+            self.targetTitle = targetTitle
+            self.targetStatus = targetStatus
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, kind, target, state
+            case targetTitle = "target_title"
+            case targetStatus = "target_status"
+        }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decode(String.self, forKey: .id)
+            kind = Kind(rawValue: try values.decode(String.self, forKey: .kind))
+            target = try values.decode(String.self, forKey: .target)
+            state = State(rawValue: try values.decode(String.self, forKey: .state))
+            let title = try values.decodeIfPresent(String.self, forKey: .targetTitle)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            targetTitle = title?.isEmpty == false ? title : nil
+            targetStatus = try values.decodeIfPresent(String.self, forKey: .targetStatus).map(TargetStatus.init(rawValue:))
+        }
+    }
+
+    /// An open task waiting for this one to be done (#26743).
+    public struct Dependent: Decodable, Hashable, Identifiable, Sendable {
+        public let id: TaskID
+        public let title: String
+
+        public init(id: TaskID, title: String) {
+            self.id = id
+            self.title = title
+        }
+    }
+
+    /// One array element that decodes, or nil for one this build cannot read.
+    private struct Lossy<Value: Decodable>: Decodable {
+        let value: Value?
+
+        init(from decoder: Decoder) throws {
+            value = try? Value(from: decoder)
+        }
+    }
 
     public struct Row: Decodable, Sendable {
         public let summary: TaskSummary
@@ -230,6 +367,22 @@ public struct CoreTaskEdit: Encodable, Sendable {
         self.title = title
         self.notes = notes
         self.done = done
+    }
+}
+
+/// A blocker to add to a task (#26743): wait for another task to be done, a pull request to merge, or something the
+/// owner marks done.
+public struct CoreTaskGateInput: Encodable, Hashable, Sendable {
+    public let kind: String
+    public let target: String
+
+    public static func task(_ id: TaskID) -> CoreTaskGateInput { CoreTaskGateInput(kind: "todo_done", target: id.rawValue) }
+    public static func pullRequest(_ url: String) -> CoreTaskGateInput { CoreTaskGateInput(kind: "pr_merged", target: url) }
+    public static func manual(_ words: String) -> CoreTaskGateInput { CoreTaskGateInput(kind: "manual_wait", target: words) }
+
+    private init(kind: String, target: String) {
+        self.kind = kind
+        self.target = target.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

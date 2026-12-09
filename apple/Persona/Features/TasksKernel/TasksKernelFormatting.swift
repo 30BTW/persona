@@ -154,8 +154,17 @@ nonisolated enum TasksKernelFormat {
         }
     }
 
+    /// What a waiting task waits for, in words (#26743, the web's `taskWaitWords`): the task blocking it when the hub
+    /// names one ("Blocked by Organize the test data", "… and 2 more"), else the hub's own reason, else the words for
+    /// the kind of wait.
     static func waitSummary(_ wait: CoreTaskWait?) -> String? {
         guard let wait else { return nil }
+        let titles = (wait.blockedBy ?? []).map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if let first = titles.first {
+            return titles.count == 1
+                ? String(localized: "Blocked by \(first) [Tasks Kernel]")
+                : String(localized: "Blocked by \(first) and \(titles.count - 1) more [Tasks Kernel]")
+        }
         if let reason = wait.reason?.rawValue.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
             return reason
         }
@@ -166,7 +175,7 @@ nonisolated enum TasksKernelFormat {
         switch kind {
         case .user: String(localized: "Waiting for you [Tasks Kernel]")
         case .external: String(localized: "Waiting on external event [Tasks Kernel]")
-        case .dependency: String(localized: "Waiting on dependency [Tasks Kernel]")
+        case .dependency: String(localized: "Waiting on a prerequisite [Tasks Kernel]")
         case .date: String(localized: "Scheduled [Tasks Kernel]")
         case .agent: String(localized: "Waiting on agent [Tasks Kernel]")
         case .usageLimit: String(localized: "Waiting on usage limit [Tasks Kernel]")

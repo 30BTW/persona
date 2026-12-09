@@ -16,7 +16,7 @@ search (the clients then search the rows they have loaded); =refuse keeps it in 
 409 task_search_unavailable, as the hub does when a manager that cannot search connected after the roster was read.
 
 MOCK_TASK_BLOCKERS=1 (with MOCK_CORE_TASKS=1, #26743) lists, in place of the tasks above, "Generate the report", blocked by "Organize the test data"
-(the list row's wait names it in `blocked_by`, the gate on its page has the prerequisite's title and phase, and the
+(the list row's wait names it in `blocked_by`, the gate on its page has the prerequisite's title and status, and the
 prerequisite's page lists it under `blocks`), and "Release check", waiting for a deploy, which the to-do ledger has with no
 item type. The gate routes (GET / POST /api/v1/tasks/{id}/gates, POST …/gates/{gid}/satisfy, DELETE …/gates/{gid}) change
 them until /mock/reset. =before answers as a hub before #26743: no titles on the wait or the gates, no `blocks`, an extra
@@ -105,7 +105,8 @@ def _blocker_tasks():
 def _gate_record(g):
     out = dict(g)
     if not BEFORE and g["kind"] == "todo_done" and g["target"] in TITLES:
-        out.update(target_title=TITLES[g["target"]], target_phase=_phase(g["target"]))
+        # as the hub's TaskGateRecord: open, done or cancelled (no task here is ever done)
+        out.update(target_title=TITLES[g["target"]], target_status="open")
     return out
 
 

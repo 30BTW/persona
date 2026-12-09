@@ -27,6 +27,13 @@ struct CoreTaskDetailView: View {
     @State private var preparingEdit = false
     /// 「交给 Agent」: the to-dos page's sheet (`TodoHandoffSheet`), on the to-do with the task's id (#24893).
     @State private var showHandOff = false
+    /// A task this one waits for or blocks, opened from Blocked by / Blocks (#26743); a pull request's link; Add Blocker.
+    @State private var openedTask: CoreTaskDetailRoute? = nil
+    @State private var openedLink: LinkTarget? = nil
+    @State private var showAddBlocker = false
+    /// The page as it was when another task was opened from it: shown again while it is read anew on the way back (the
+    /// store holds one task's page, the other one's while it is open).
+    @State private var leftWith: CoreTaskDetail? = nil
 
     private var canWrite: Bool {
         session.canWriteCoreTask(at: address)
@@ -34,7 +41,7 @@ struct CoreTaskDetailView: View {
 
     private var detailState: TaskLoadState<CoreTaskDetail> {
         guard let store = session.coreStore, store.selectedTask == address else {
-            return .loading(previous: nil)
+            return .loading(previous: leftWith)
         }
         return store.detail
     }
@@ -58,6 +65,23 @@ struct CoreTaskDetailView: View {
             }
             .sheet(item: $editSeed) { seed in
                 CoreTaskEditSheet(address: address, seed: seed, session: session)
+            }
+            .navigationDestination(item: $openedTask) { route in
+                CoreTaskDetailView(address: route.address, session: session)
+            }
+            .sheet(item: $openedLink) { target in
+                LinkSheet(target: target)
+            }
+            .sheet(isPresented: $showAddBlocker) {
+                CoreTaskAddBlockerSheet(address: address, session: session, excluded: blockerExclusions)
+            }
+            .onAppear {
+                // back from a task opened here: the store holds that one's page, so read this one's again
+                guard leftWith != nil, session.coreStore?.selectedTask != address else { return }
+                Task {
+                    await loadAll()
+                    leftWith = nil
+                }
             }
             // Read again when it closes: the Agent it was handed to shows under Linked Agents.
             .sheet(isPresented: $showHandOff, onDismiss: { Task { await loadAll() } }) {
@@ -110,6 +134,15 @@ struct CoreTaskDetailView: View {
                             )
                         }
                         .accessibilityIdentifier("tasksKernel.core.detail.menu.seen")
+
+                        if !TasksKernelFormat.isTerminal(detail.task.summary.phase) {
+                            Button {
+                                showAddBlocker = true
+                            } label: {
+                                Label(String(localized: "Add Blocker [Task Blockers]"), systemImage: Theme.Icon.add)
+                            }
+                            .accessibilityIdentifier("tasksKernel.core.detail.menu.addBlocker")
+                        }
 
                         let isQuiet = detail.task.quiet
                         Button {
@@ -246,7 +279,9 @@ struct CoreTaskDetailView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    if let waitText = TasksKernelFormat.waitSummary(row.summary.wait) {
+                    // a wait on other tasks is the Blocked by section's below, by title (#26743)
+                    if !(row.summary.wait?.kind == .dependency && !detail.activeGates.isEmpty),
+                       let waitText = TasksKernelFormat.waitSummary(row.summary.wait) {
                         Label(waitText, systemImage: Theme.Icon.time)
                             .font(Theme.Font.secondary)
                             .foregroundStyle(.secondary)
@@ -269,6 +304,8 @@ struct CoreTaskDetailView: View {
                         .accessibilityIdentifier("tasksKernel.core.detail.ask")
                 }
             }
+
+            dependencySections(detail)
 
             if !row.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Section(String(localized: "Notes [Tasks Kernel]")) {
@@ -375,6 +412,28 @@ struct CoreTaskDetailView: View {
         .refreshable { await loadAll() }
     }
 
+    /// What the task waits for and what waits for it (#26743): drawn only when there is something to show.
+    @ViewBuilder
+    private func dependencySections(_ detail: CoreTaskDetail) -> some View {
+        let gates: [CoreTaskDetail.Gate] = detail.activeGates
+        if !gates.isEmpty {
+            CoreTaskBlockedBySection(
+                gates: gates,
+                canWrite: canWrite,
+                terminal: TasksKernelFormat.isTerminal(detail.task.summary.phase),
+                busy: session.coreWriteBusy,
+                openTask: { open($0, leaving: detail) },
+                openLink: { openedLink = LinkTarget(url: $0, manager: address.manager.rawValue) },
+                markDone: { gate in Task { await finishBlocker(gate, done: true) } },
+                remove: { gate in Task { await finishBlocker(gate, done: false) } },
+                add: { showAddBlocker = true }
+            )
+        }
+        if let blocks = detail.blocks, !blocks.isEmpty {
+            CoreTaskBlocksSection(blocks: blocks, openTask: { open($0, leaving: detail) })
+        }
+    }
+
     /// 「交给 Agent」 is offered on a task still open with no Agent working on it, the web's rule (`TaskDetailView`) and the
     /// to-dos page's: a done or cancelled one can't be handed over (the hub refuses, #1856), and a working Agent is
     /// already under Linked Agents. Where it shows, it is the main action and 「完成」 steps back.
@@ -460,7 +519,7 @@ struct CoreTaskDetailView: View {
     @ViewBuilder
     private var timelineSection: some View {
         switch session.coreTimeline {
-        case .loaded(let timeline) where !timeline.events.isEmpty:
+        case .loaded(let timeline) where !timeline.events.isEmpty && timeline.id == address.id:
             Section(String(localized: "Timeline [Tasks Kernel]")) {
                 ForEach(Array(timeline.events.enumerated()), id: \.offset) { _, event in
                     HStack(spacing: Theme.Space.s) {
@@ -503,6 +562,35 @@ struct CoreTaskDetailView: View {
     private func loadAll() async {
         await session.openCoreDetail(address)
         await session.loadCoreTimeline(for: address)
+    }
+
+    /// This task and the ones already blocking it: Add Blocker does not offer them.
+    private var blockerExclusions: Set<TaskID> {
+        var ids: Set<TaskID> = [address.id]
+        for gate in detailState.value?.activeGates ?? [] where gate.kind == .todoDone { ids.insert(TaskID(gate.target)) }
+        return ids
+    }
+
+    /// Opens another task of this assistant's on top of this page, keeping this page's last read to come back to.
+    private func open(_ id: TaskID, leaving detail: CoreTaskDetail) {
+        guard id != address.id else { return }
+        Haptics.tap()
+        leftWith = detail
+        openedTask = CoreTaskDetailRoute(address: TaskAddress(manager: address.manager, id: id))
+    }
+
+    private func finishBlocker(_ gate: CoreTaskDetail.Gate, done: Bool) async {
+        actionError = nil
+        do {
+            try await session.finishCoreTaskBlocker(gate.id, done: done, at: address)
+            Haptics.tap()
+            session.showToast(Toast(
+                done ? String(localized: "Marked as done [Task Blockers]") : String(localized: "Blocker removed [Task Blockers]"),
+                style: .success
+            ))
+        } catch {
+            actionError = TasksKernelFormat.errorMessage(error)
+        }
     }
 
     private func beginEdit(_ detail: CoreTaskDetail) async {

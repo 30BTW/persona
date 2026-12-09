@@ -33,6 +33,56 @@ nonisolated enum DispatchedTasks {
         var coveredTodoID: String? = nil
         var coveredTodoTitle: String? = nil
         var coveredTodoURL: URL? = nil
+        /// A plan task's prerequisites as the hub read them, and the ids it waits for (#25039): what the card says it
+        /// waits for before its Agent can start, until its to-do says so itself.
+        var prerequisites: [TodoPrerequisite]? = nil
+        var after: [String]? = nil
+    }
+
+    /// How many prerequisite titles a card names before it says "and N more" (the web's `HANDOFF_PREREQ_INLINE_LIMIT`).
+    static let prerequisitesShown = 3
+
+    /// The titles of the to-dos a task with no Agent still waits for (#26928, the web's `resolveHandoffPrerequisites`),
+    /// nil when it waits for none: its to-do's own read first (`prerequisites`, then `after` from an older hub), then
+    /// its plan task's. A title the hub left out, or one that is the id itself, is the loaded to-do's or none; an
+    /// unnamed prerequisite still counts. A closed task waits for nothing.
+    static func waitingPrerequisites(todo: TodoItem?, planned: [TodoPrerequisite]?, plannedAfter: [String]?,
+                                     lookup: (String) -> TodoItem?) -> [String]? {
+        if let todo, todo.doneAt != nil || todo.cancelledAt != nil { return nil }
+        func completed(_ id: String) -> Bool {
+            lookup(id).map { $0.doneAt != nil && $0.cancelledAt == nil && ($0.startError ?? "").isEmpty } ?? false
+        }
+        let unmet: [(id: String, title: String?)]
+        if let read = todo?.prerequisites, !read.isEmpty {
+            unmet = read.filter { !$0.done }.map { ($0.todoID, $0.title) }
+        } else if let ids = todo?.after, !ids.isEmpty {
+            unmet = ids.filter { !completed($0) }.map { ($0, nil) }
+        } else if let read = planned, !read.isEmpty {
+            unmet = read.filter { !$0.done && !completed($0.todoID) }.map { ($0.todoID, $0.title) }
+        } else if let ids = plannedAfter, !ids.isEmpty {
+            unmet = ids.filter { !completed($0) }.map { ($0, nil) }
+        } else {
+            return nil
+        }
+        guard !unmet.isEmpty else { return nil }
+        var titles: [String] = []
+        for (id, title) in unmet {
+            let words = [title, lookup(id)?.title].lazy.compactMap { $0?.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+                .first { !$0.isEmpty && $0 != id }
+            if let words, !titles.contains(words) { titles.append(words) }
+        }
+        return titles
+    }
+
+    /// The card's second line for `titles` (#26928): "Waiting for A, B", or the first ones "and N more"; nil for none.
+    static func prerequisiteLine(_ titles: [String]) -> String? {
+        guard !titles.isEmpty else { return nil }
+        let separator = String(localized: ", [List Separator]")
+        if titles.count <= prerequisitesShown {
+            return String(localized: "Waiting for \(titles.joined(separator: separator)) [Task Handoff]")
+        }
+        let shown = titles.prefix(prerequisitesShown - 1).joined(separator: separator)
+        return String(localized: "Waiting for \(shown) and \(titles.count - (prerequisitesShown - 1)) more [Task Handoff]")
     }
 
     /// Agents linked within this of the first belong to the same hand-off. A later one is its own card (the web's
@@ -109,7 +159,8 @@ nonisolated enum DispatchedTasks {
                 return Entry(id: "plan:\(plan.id):\(index)", todoID: task.todoID,
                              title: task.todoID.flatMap(titleOf) ?? task.title,
                              wake: task.continues?.isEmpty == false ? "continuation" : nil,
-                             error: task.error, placementWait: task.placementWait, quotaNote: task.error == nil ? task.dispatch?.quotaNote : nil, conversation: item.conversation)
+                             error: task.error, placementWait: task.placementWait, quotaNote: task.error == nil ? task.dispatch?.quotaNote : nil, conversation: item.conversation,
+                             prerequisites: task.prerequisites, after: task.after)
             }
         case .task:
             guard let id = item.ref else { return [] }
