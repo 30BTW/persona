@@ -270,6 +270,9 @@ func (p *parser) inlines(n ast.Node, style run) []run {
 		case *ast.AutoLink:
 			r := style
 			r.text, r.link = string(c.Label(p.src)), string(c.URL(p.src))
+			if c.AutoLinkType == ast.AutoLinkEmail && !strings.HasPrefix(strings.ToLower(r.link), "mailto:") {
+				r.link = "mailto:" + r.link
+			}
 			out = append(out, r)
 		case *ast.Image:
 			r := style

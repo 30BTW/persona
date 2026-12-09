@@ -831,3 +831,42 @@ func TestParseDoubleTildeStrikethroughOnly(t *testing.T) {
 		t.Fatalf("runs = %+v, want %+v", blocks[0].runs, want)
 	}
 }
+
+func TestEmailAutoLinkUsesMailtoInDocxAndPptx(t *testing.T) {
+	md := []byte("# Contact\n\nWrite <alice@example.com> or bob@example.com or visit <https://example.com>.\n")
+
+	docxBytes, err := Docx(md, "", "Contact")
+	if err != nil {
+		t.Fatalf("Docx: %v", err)
+	}
+	dp := parts(t, docxBytes)
+	docRels := dp["word/_rels/document.xml.rels"]
+	if !strings.Contains(docRels, `Target="mailto:alice@example.com" TargetMode="External"`) {
+		t.Fatalf("docx rels missing mailto: for angle-bracket email:\n%s", docRels)
+	}
+	if !strings.Contains(docRels, `Target="mailto:bob@example.com" TargetMode="External"`) {
+		t.Fatalf("docx rels missing mailto: for bare email:\n%s", docRels)
+	}
+	if !strings.Contains(docRels, `Target="https://example.com" TargetMode="External"`) {
+		t.Fatalf("docx rels altered URL autolink:\n%s", docRels)
+	}
+	if strings.Contains(dp["word/document.xml"], ">mailto:alice@example.com<") {
+		t.Fatalf("docx label text should stay bare email, got:\n%s", dp["word/document.xml"])
+	}
+
+	pptxBytes, err := Pptx(md, "", "Contact")
+	if err != nil {
+		t.Fatalf("Pptx: %v", err)
+	}
+	pp := parts(t, pptxBytes)
+	slideRels := pp["ppt/slides/_rels/slide1.xml.rels"]
+	if !strings.Contains(slideRels, `Target="mailto:alice@example.com" TargetMode="External"`) {
+		t.Fatalf("pptx rels missing mailto: for angle-bracket email:\n%s", slideRels)
+	}
+	if !strings.Contains(slideRels, `Target="mailto:bob@example.com" TargetMode="External"`) {
+		t.Fatalf("pptx rels missing mailto: for bare email:\n%s", slideRels)
+	}
+	if !strings.Contains(slideRels, `Target="https://example.com" TargetMode="External"`) {
+		t.Fatalf("pptx rels altered URL autolink:\n%s", slideRels)
+	}
+}
