@@ -91,10 +91,10 @@ share one model call. Persona's own conversations are refused.
 **Named after a start in Claude's desktop app (#13728).** A session the `claude-desktop` launcher starts is seeded
 under its folder's name, never its first message (`docs/integrations/claude-integration.md`, "New sessions in the
 desktop app"). When the hub's `session.start_ended` carries it (`started`, an app's start), or the manager's own
-`session.start` made it (`agent_start`, `dispatch_start` and its other starts: `desktopStartCalled`), the manager names
+`session.start` made it (`agent_start`, `dispatch_start` and its other starts: `DesktopStartCalled`), the manager names
 it in the background from the start's first message or name hint (at most 2,000 characters), with the same prompt,
 model and validity check as the background pass
-(`agentNameFromDialogue`, `desktop_start_naming.go`); the dialogue is not read, so the seed's `/rename` line cannot
+(`NameFromDialogue`, `agentnaming/desktop_start_naming.go`); the dialogue is not read, so the seed's `/rename` line cannot
 name it. The start has already been answered, and it has no tab, so no tab name is asked for it
 (`agentTabNameStart`). The result is recorded as a requested name over the placeholder:
 it is published with `title_source: "auto"`, holds until the native title changes or the user renames the session,
@@ -109,11 +109,11 @@ name in a Persona conversation. It accepts only an exact machine and full sessio
 arbitrary request. The usual assistant-source check applies, so a task Agent cannot call it. Every invocation asks
 for phone confirmation before the model call, including when the title was hand-written; declining or leaving the
 card unanswered changes nothing. The result is the same title or coded refusal in a text JSON object. The assistant
-tool is not a client dependency: iOS and other clients use the HTTP endpoint above (`agent_naming_tool.go`).
+tool is not a client dependency: iOS and other clients use the HTTP endpoint above (`agentnaming/agent_naming_tool.go`).
 
 The assistant-only read tool `agent_autoname_receipt` reads the calling conversation's existing `agent_autoname`
 permission records and one exact target's current naming snapshot, through the owning manager's existing stores
-(`agent_naming_receipt.go`). It takes an exact machine and full session id, with an optional bounded RFC3339 window
+(`agentnaming/agent_naming_receipt.go`). It takes an exact machine and full session id, with an optional bounded RFC3339 window
 `[since,before)` (at most 24 hours, 50 records per page, at most two pages). It never decorates the target's list, invokes a model,
 writes settings, answers a card, renames or publishes. A single card plus complete coverage returns only its id,
 status, `allow` and `resolved_at`; multiple cards return `ambiguous`; missing records, read errors or partial

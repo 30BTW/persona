@@ -1,4 +1,4 @@
-package assistant
+package agentnaming
 
 import (
 	"bytes"
@@ -20,9 +20,9 @@ import (
 // earlier HTTP call, and LastFailure may belong to background naming. Neither is attributed to the call being asked
 // about. Nothing here starts a model, approves a card, retries a request, resolves an interaction or publishes a row.
 const (
-	autonameReceiptWindow  = 24 * time.Hour
-	autonameReceiptPage    = 50
-	autonameReceiptMaxPage = 2
+	autonameReceiptWindow = 24 * time.Hour
+	ReceiptPage           = 50
+	ReceiptMaxPages       = 2
 )
 
 type autonameReceiptQuery struct {
@@ -55,11 +55,11 @@ type autonameReceiptAnswer struct {
 	Naming       autonameReceiptSnapshot `json:"naming"`
 }
 
-// toolAgentAutonameReceipt reads only through the existing owning-manager's stores. The caller's identity is the
+// ToolAutonameReceipt reads only through the existing owning-manager's stores. The caller's identity is the
 // trusted machine/self of mcpCall, never a caller_machine/caller_session argument. An old card's own two-field
 // autoname input identifies its target; the four-field evidence query is not part of that identity. Unknown fields
 // or corrupt input never match. Unreadable, incomplete or multiple matching cards remain unknown or ambiguous.
-func (s *Service) toolAgentAutonameReceipt(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
+func (s *Component) ToolAutonameReceipt(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
 	var a autonameReceiptQuery
 	dec := json.NewDecoder(bytes.NewReader(args))
 	dec.DisallowUnknownFields()
@@ -72,8 +72,8 @@ func (s *Service) toolAgentAutonameReceipt(ctx context.Context, machine, self st
 	if strings.TrimSpace(a.Machine) != a.Machine || strings.TrimSpace(a.SessionID) != a.SessionID || a.Machine == "" || a.SessionID == "" {
 		return "", errors.New("agent_autoname_receipt requires the full machine and session ids")
 	}
-	m, found := s.fleetMachine(a.Machine)
-	if !found || m.ID != a.Machine {
+	id, isAssistant, found := s.host.FleetMachine(a.Machine)
+	if !found || id != a.Machine {
 		return "", errors.New("agent_autoname_receipt requires the exact machine id")
 	}
 	c, found, err := s.autonameReceiptTarget(ctx, a.Machine, a.SessionID)
@@ -83,10 +83,10 @@ func (s *Service) toolAgentAutonameReceipt(ctx context.Context, machine, self st
 	if !found {
 		return "", errors.New("agent_autoname_receipt requires the exact existing machine and full session id")
 	}
-	if c.Assistant || m.isAssistant(c) || s.isMain(ctx, c.SessionID) {
+	if c.Assistant || isAssistant(c) || s.host.IsMain(ctx, c.SessionID) {
 		return "", errors.New("agent_autoname_receipt is for coding agents, not Persona conversations")
 	}
-	since, before, err := autonameReceiptBounds(a.Since, a.Before)
+	since, before, err := ReceiptBounds(a.Since, a.Before)
 	if err != nil {
 		return "", err
 	}
@@ -121,7 +121,7 @@ func (s *Service) toolAgentAutonameReceipt(ctx context.Context, machine, self st
 	return string(text), nil
 }
 
-func autonameReceiptBounds(sinceText, beforeText string) (time.Time, time.Time, error) {
+func ReceiptBounds(sinceText, beforeText string) (time.Time, time.Time, error) {
 	var since, before time.Time
 	var err error
 	if sinceText != "" {
@@ -145,29 +145,29 @@ func autonameReceiptBounds(sinceText, beforeText string) (time.Time, time.Time, 
 	return since, before, nil
 }
 
-func (s *Service) autonameReceiptTarget(ctx context.Context, machine, sid string) (proto.Session, bool, error) {
-	if s.fleetOn() {
-		if row, ok := s.nodeSession(machine, sid); ok {
+func (c *Component) autonameReceiptTarget(ctx context.Context, machine, sid string) (proto.Session, bool, error) {
+	if c.host.FleetOn() {
+		if row, ok := c.host.NodeSession(machine, sid); ok {
 			return row, true, nil
 		}
-		row, ok, err := s.archivedRow(ctx, machine, sid)
+		row, ok, err := c.host.ArchivedRow(ctx, machine, sid)
 		return row, ok, err
 	}
-	row, ok := s.session(ctx, machine, sid)
+	row, ok := c.host.Session(ctx, machine, sid)
 	return row, ok, nil
 }
 
-func (s *Service) autonameReceiptCards(ctx context.Context, machine, self, targetMachine, targetSID string, since, before time.Time) ([]autonameReceiptCard, string, error) {
-	st := s.fleetStore()
+func (c *Component) autonameReceiptCards(ctx context.Context, machine, self, targetMachine, targetSID string, since, before time.Time) ([]autonameReceiptCard, string, error) {
+	st := c.host.InteractionPages()
 	if st == nil {
 		return nil, "unknown", errors.New("agent_autoname_receipt cannot read the confirmation history")
 	}
 	// The pager's Before is exclusive; the query is [since,before), with the cursor advancing by (created_at,id).
 	// Supply the upper bound on the first read too, so later unrelated cards cannot crowd out the original window.
-	query := db.InteractionQuery{Machine: machine, Session: self, Kind: string(proto.IxPermission), Since: since, Before: before, Limit: autonameReceiptPage}
+	query := db.InteractionQuery{Machine: machine, Session: self, Kind: string(proto.IxPermission), Since: since, Before: before, Limit: ReceiptPage}
 	var found []autonameReceiptCard
-	for pageNumber := 0; pageNumber < autonameReceiptMaxPage; pageNumber++ {
-		page, err := guardedStore{st}.InteractionsPage(ctx, query)
+	for pageNumber := 0; pageNumber < ReceiptMaxPages; pageNumber++ {
+		page, err := st.InteractionsPage(ctx, query)
 		if err != nil {
 			return nil, "unknown", errors.New("agent_autoname_receipt could not read the confirmation history")
 		}
@@ -208,14 +208,14 @@ func autonameReceiptTargetInput(raw json.RawMessage, machine, sid string) bool {
 	return input.Machine == machine && input.SessionID == sid
 }
 
-func (s *Service) autonameReceiptNaming(ctx context.Context, machine, sid string) (autonameReceiptSnapshot, error) {
-	b := &s.agentNames
+func (c *Component) autonameReceiptNaming(ctx context.Context, machine, sid string) (autonameReceiptSnapshot, error) {
+	b := &c.agentNames
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !s.agentNamesLocked(ctx) {
+	if !c.agentNamesLocked(ctx) {
 		return autonameReceiptSnapshot{}, errors.New("naming snapshot unreadable")
 	}
-	r, present := b.records[agentNameKey(machine, sid)]
+	r, present := b.records[Key(machine, sid)]
 	out := autonameReceiptSnapshot{Status: "not_found", ObservedAt: time.Now().UTC()}
 	if !present {
 		return out, nil

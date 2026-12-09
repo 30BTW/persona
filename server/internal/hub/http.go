@@ -1640,7 +1640,7 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		var started *assistantwire.StartedSession
 		if p.ResumeSessionID == "" && res.Session.SessionID != "" && res.Session.SourceKind == proto.SourceClaudeDesktop {
 			// Seeded under a placeholder title (node/claudedesktop_new.go): the manager names it from what the start
-			// asked, off the start's path (assistant/desktop_start_naming.go, #13728).
+			// asked, off the start's path (assistant/agentnaming/desktop_start_naming.go, #13728).
 			started = &assistantwire.StartedSession{SessionID: assistantwire.AgentSessionID(res.Session.SessionID),
 				Title: res.Session.Title, NameFrom: cutNameFrom(nameFrom)}
 		}

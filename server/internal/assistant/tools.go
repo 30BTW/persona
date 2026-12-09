@@ -1028,9 +1028,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	case "agent_archive", "agent_unarchive":
 		return s.toolAgentArchive(ctx, machine, self, args, name == "agent_archive") // agent_archive_tools.go
 	case "agent_autoname":
-		return s.toolAgentAutoname(ctx, machine, self, args) // agent_naming_tool.go
+		return s.agentNaming().ToolAutoname(ctx, machine, self, args) // agentnaming/agent_naming_tool.go
 	case "agent_autoname_receipt":
-		return s.toolAgentAutonameReceipt(ctx, machine, self, args) // agent_naming_receipt.go
+		return s.agentNaming().ToolAutonameReceipt(ctx, machine, self, args) // agentnaming/agent_naming_receipt.go
 	case "agent_start":
 		wait, waitErr := agentwait.WaitDuration(args)
 		if waitErr != nil {

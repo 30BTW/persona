@@ -1,4 +1,4 @@
-package assistant
+package agentnaming
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -59,13 +60,13 @@ type agentNameResult struct {
 	Changed bool
 }
 
-func (s *Service) agentNamingRoutes() {
-	s.handle("POST /api/v1/sessions/{mid}/{sid}/autoname", func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
+func (c *Component) Routes() {
+	c.host.Handle("POST /api/v1/sessions/{mid}/{sid}/autoname", func(w http.ResponseWriter, r *http.Request) {
+		if !requestrole.Full(r) {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-agent_naming.forbidden"))
 			return
 		}
-		res, err := s.requestAgentName(r.Context(), r.PathValue("mid"), r.PathValue("sid"))
+		res, err := c.requestAgentName(r.Context(), r.PathValue("mid"), r.PathValue("sid"))
 		if err != nil {
 			refusal := errAgentNameSave
 			errors.As(err, &refusal)
@@ -80,19 +81,19 @@ func (s *Service) agentNamingRoutes() {
 
 // requestAgentName names machine's session sid with the model now, as the user asked. Requests for one session that
 // arrive while its call is out share that call and its answer: one model call, one ledger write, one list update.
-func (s *Service) requestAgentName(ctx context.Context, machine, sid string) (agentNameResult, error) {
-	if m, ok := s.fleetMachine(machine); ok {
-		machine = m.ID // an id another one absorbed names that one
-	} else if s.fleetOn() {
+func (c *Component) requestAgentName(ctx context.Context, machine, sid string) (agentNameResult, error) {
+	if canonical, _, ok := c.host.FleetMachine(machine); ok {
+		machine = canonical // an id another one absorbed names that one
+	} else if c.host.FleetOn() {
 		return agentNameResult{}, errAgentNameNoMachine
 	}
-	result := s.agentNames.requests.DoChan(agentNameKey(machine, sid), func() (any, error) {
+	result := c.agentNames.requests.DoChan(Key(machine, sid), func() (any, error) {
 		// The request that started the call may go away; the ones that joined it still get its answer.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentNamingTimeout+15*time.Second)
 		defer cancel()
-		return s.nameAgentNow(ctx, machine, sid)
+		return c.nameAgentNow(ctx, machine, sid)
 	})
-	if hook := s.agentNames.requestJoined; hook != nil {
+	if hook := c.agentNames.requestJoined; hook != nil {
 		hook()
 	}
 	reply := <-result
@@ -102,16 +103,16 @@ func (s *Service) requestAgentName(ctx context.Context, machine, sid string) (ag
 	return reply.Val.(agentNameResult), nil
 }
 
-func (s *Service) nameAgentNow(ctx context.Context, machine, sid string) (agentNameResult, error) {
+func (s *Component) nameAgentNow(ctx context.Context, machine, sid string) (agentNameResult, error) {
 	// The raw node row, as the background pass reads it: the name is kept against the native title.
-	c, found := s.rawAgentForNaming(ctx, machine, sid)
+	c, found := s.RawSession(ctx, machine, sid)
 	if !found {
 		return agentNameResult{}, errAgentNameNoSession
 	}
-	if c.Assistant || s.isMain(ctx, sid) {
+	if c.Assistant || s.host.IsMain(ctx, sid) {
 		return agentNameResult{}, errAgentNameAssistant
 	}
-	key := agentNameKey(machine, sid)
+	key := Key(machine, sid)
 	b := &s.agentNames
 	b.mu.Lock()
 	loaded := s.agentNamesLocked(ctx)
@@ -120,7 +121,7 @@ func (s *Service) nameAgentNow(ctx context.Context, machine, sid string) (agentN
 	if !loaded {
 		return agentNameResult{}, errAgentNameLedger // a write over an unread ledger would drop every other name
 	}
-	shown := s.agentDisplayName(machine, c)
+	shown := s.DisplayName(machine, c)
 	if shown == "" {
 		shown = c.Title
 	}
@@ -128,7 +129,7 @@ func (s *Service) nameAgentNow(ctx context.Context, machine, sid string) (agentN
 	title, reason := s.agentNameFromModel(callCtx, machine, sid)
 	cancel()
 	if reason != "" {
-		s.logf("agent naming: requested session=%q/%q reason=%s", machine, sid, reason)
+		s.host.Logf("agent naming: requested session=%q/%q reason=%s", machine, sid, reason)
 		refusal, known := agentNameRefusals[reason]
 		if !known {
 			refusal = agentNameRefusals["model_call_failed"]
@@ -136,7 +137,7 @@ func (s *Service) nameAgentNow(ctx context.Context, machine, sid string) (agentN
 		return agentNameResult{}, &refusal
 	}
 	// The name stands over the native title as it is now: one that changed during the call is the one it covers.
-	current, found := s.rawAgentForNaming(ctx, machine, sid)
+	current, found := s.RawSession(ctx, machine, sid)
 	if !found {
 		return agentNameResult{}, errAgentNameNoSession
 	}
@@ -150,7 +151,7 @@ func (s *Service) nameAgentNow(ctx context.Context, machine, sid string) (agentN
 	r := b.records[key]
 	if nativeRename || r.Manual && (!before.Manual || r.Title != before.Title) {
 		b.mu.Unlock()
-		s.logf("agent naming: requested session=%q/%q reason=renamed_meanwhile", machine, sid)
+		s.host.Logf("agent naming: requested session=%q/%q reason=renamed_meanwhile", machine, sid)
 		return agentNameResult{}, errAgentNameRenamed
 	}
 	r.Machine, r.Session = machine, sid
@@ -165,10 +166,10 @@ func (s *Service) nameAgentNow(ctx context.Context, machine, sid string) (agentN
 	err := s.putAgentNameLocked(ctx, key, r)
 	b.mu.Unlock()
 	if err != nil {
-		s.logf("agent naming: requested session=%q/%q reason=result_write_failed", machine, sid)
+		s.host.Logf("agent naming: requested session=%q/%q reason=result_write_failed", machine, sid)
 		return agentNameResult{}, errAgentNameSave
 	}
-	s.publishSessions(machine) // the apps' lists follow before the request is answered
-	s.logf("agent naming: requested session=%q/%q result=named", machine, sid)
+	s.host.PublishSessions(machine) // the apps' lists follow before the request is answered
+	s.host.Logf("agent naming: requested session=%q/%q result=named", machine, sid)
 	return agentNameResult{Title: title, Changed: title != shown}, nil
 }

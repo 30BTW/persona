@@ -22,6 +22,7 @@ availability          15   # embeds platform.Base, platform.Routes, platform.Ses
 platform.Base         16   # the shared base every component's Host embeds (internal/assistant/platform)
 secondopinionadapt    14   # embeds nothing
 platform.Store        14   # the assistant's durable state, the store interface the root once declared itself
+agentnaming           12   # embeds platform.Base, platform.Routes, platform.SessionLookup
 durablehistory        9    # embeds platform.Base, platform.Routes
 ownerwords/progress   8    # embeds triage.Host
 segmentrotate         6    # embeds nothing

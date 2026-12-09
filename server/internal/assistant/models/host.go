@@ -74,7 +74,7 @@ type Host interface {
 	MachinePending(ctx context.Context, machine string) bool
 	// MainMachine is Service.mainMachine.
 	MainMachine(ctx context.Context) string
-	// NameDesktopStart is Service.nameDesktopStart.
+	// NameDesktopStart is the naming component's (agentnaming.Component.NameDesktopStart).
 	NameDesktopStart(machine string, started assistantwire.StartedSession)
 	// NewLinkedTodo is Service.newLinkedTodo.
 	NewLinkedTodo(ctx context.Context, title string, notes string, machine string, sid string, cwd string, agent string) (string, error)

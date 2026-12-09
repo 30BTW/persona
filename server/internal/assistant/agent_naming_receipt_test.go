@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -183,7 +184,7 @@ func TestAgentAutonameReceiptReadsOnlyThisCallersCardAndSnapshot(t *testing.T) {
 		}
 	}
 	named := time.Date(2026, 11, 14, 8, 40, 0, 0, time.UTC)
-	putAgentNameRecord(t, ft.s, agentNameRecord{Machine: "mac", Session: "target-agent", Title: "Fix PDF export images", Requested: true, NamedAt: named, LastFailure: "not-a-request-reason"})
+	putAgentNameRecord(t, ft.s, agentnaming.Record{Machine: "mac", Session: "target-agent", Title: "Fix PDF export images", Requested: true, NamedAt: named, LastFailure: "not-a-request-reason"})
 	beforeWrites := writes.Load()
 	res, out := receiptCall(t, ft.s, "personal", "assistant-conversation", receiptArgs)
 	if res.IsError || out["confirmation"] != "found" || out["coverage"] != "complete" {
@@ -258,7 +259,7 @@ func TestAgentAutonameReceiptKeepsUnknownAndAmbiguous(t *testing.T) {
 			// More than one page at the exact lower-bound timestamp. The real (created_at,id) cursor must not
 			// mistake the last row of page one for the end of that timestamp.
 			at := time.Date(2026, 11, 14, 8, 35, 48, 209000000, time.UTC)
-			for i := 0; i < autonameReceiptPage*2; i++ {
+			for i := 0; i < agentnaming.ReceiptPage*2; i++ {
 				card := receiptRecord("personal", "assistant-conversation", fmt.Sprintf("ix_%03d", i), "cancelled", at, nil, originalAutonameArgs)
 				if err := st.InsertInteraction(t.Context(), card.Interaction); err != nil {
 					t.Fatal(err)
@@ -273,11 +274,11 @@ func TestAgentAutonameReceiptKeepsUnknownAndAmbiguous(t *testing.T) {
 				tc.prepare(st)
 			}
 			args := receiptArgs
-			var input autonameReceiptQuery
+			var input struct{ Since, Before string } // the tool's "since" and "before"
 			if err := json.Unmarshal([]byte(args), &input); err != nil {
 				t.Fatal(err)
 			}
-			since, before, err := autonameReceiptBounds(input.Since, input.Before)
+			since, before, err := agentnaming.ReceiptBounds(input.Since, input.Before)
 			if err != nil || since.IsZero() || before.IsZero() {
 				t.Fatalf("receipt window: %v %v %v", since, before, err)
 			}
@@ -333,7 +334,7 @@ func TestAgentAutonameReceiptSameTimestampAcrossPagesIsAmbiguous(t *testing.T) {
 func TestAgentAutonameReceiptSameTimestampPageCapIsNotComplete(t *testing.T) {
 	ft, st, calls, writes := receiptFixture(t)
 	at := time.Date(2026, 11, 14, 8, 35, 48, 209000000, time.UTC)
-	for i := 0; i < autonameReceiptPage*2; i++ {
+	for i := 0; i < agentnaming.ReceiptPage*2; i++ {
 		card := receiptRecord("personal", "assistant-conversation", fmt.Sprintf("ix_%03d", i), "cancelled", at, nil, originalAutonameArgs)
 		if err := st.InsertInteraction(t.Context(), card.Interaction); err != nil {
 			t.Fatal(err)
@@ -343,10 +344,10 @@ func TestAgentAutonameReceiptSameTimestampPageCapIsNotComplete(t *testing.T) {
 	if res.IsError || out["confirmation"] != "ambiguous" || out["coverage"] != "partial" {
 		t.Fatalf("the page cap was not retained: %+v, %+v", res, out)
 	}
-	if len(out["cards"].([]any)) != autonameReceiptPage*2 {
+	if len(out["cards"].([]any)) != agentnaming.ReceiptPage*2 {
 		t.Fatalf("same-timestamp cards were lost across the real cursor: %+v", out)
 	}
-	if st.cards != autonameReceiptMaxPage {
+	if st.cards != agentnaming.ReceiptMaxPages {
 		t.Fatalf("the bounded reader did not stop at its page cap: %d", st.cards)
 	}
 	writes.Store(0)
@@ -381,32 +382,6 @@ func TestAgentAutonameReceiptWindowBoundsAtStoreAndLaterCardsCannotCrowdIt(t *te
 	}
 	writes.Store(0)
 	receiptAssertNoEffects(t, ft, st, calls, writes)
-}
-
-func TestAgentAutonameReceiptOriginalTwoFieldCardLayouts(t *testing.T) {
-	for _, input := range []string{
-		`{"machine":"mac","session_id":"target-agent"}`,
-		`{ "session_id": "target-agent", "machine": "mac" }`,
-		"{\n  \"session_id\":\"target-agent\",\n  \"machine\":\"mac\"\n}",
-	} {
-		if !autonameReceiptTargetInput(json.RawMessage(input), "mac", "target-agent") {
-			t.Fatalf("a valid original two-field card did not match: %s", input)
-		}
-	}
-	for _, input := range []string{
-		`{"machine":"other","session_id":"target-agent"}`,
-		`{"machine":"mac","session_id":"target-a"}`,
-		`{"machine":"mac","session_id":"target-agent","since":"2026-11-14T08:35:48Z"}`,
-		`{"machine":"mac","session_id":"target-agent","extra":true}`,
-		`{"machine":"mac"}`,
-		`{`,
-		`[]`,
-		`{"machine":"mac","session_id":"target-agent"} {}`,
-	} {
-		if autonameReceiptTargetInput(json.RawMessage(input), "mac", "target-agent") {
-			t.Fatalf("an invalid or different target matched: %s", input)
-		}
-	}
 }
 
 // End-to-end: the actual write tool emits only machine/session_id. A later four-field evidence query must still
@@ -444,7 +419,7 @@ func TestAgentAutonameReceiptFindsARealTwoFieldAutonameCard(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := ft.s.toolAgentAutoname(ctx, "personal", "assistant-conversation", json.RawMessage(originalAutonameArgs))
+		_, err := ft.s.agentNaming().ToolAutoname(ctx, "personal", "assistant-conversation", json.RawMessage(originalAutonameArgs))
 		done <- err
 	}()
 	var card *proto.Interaction
@@ -595,33 +570,6 @@ func receiptRequestWithGuest(t *testing.T, s *Service, machine, self string, ass
 		t.Fatalf("mcp.call: handled=%v, err=%v", handled, err)
 	}
 	return out.(proto.ToolResult)
-}
-
-func TestAgentAutonameReceiptLedgerReadFailureAndCorruption(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		ledger string
-		fail   bool
-	}{
-		{"read failure", "", true},
-		{"corrupt ledger", "{", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			st := newFleetMem()
-			if tc.fail {
-				st.FailKey(agentNamingKey, errors.New("ledger unavailable"))
-			} else {
-				st.SetRaw(agentNamingKey, []byte(tc.ledger))
-			}
-			s := New(Options{Hub: newFakeHub().withMachine(), Store: func() Store { return st }, Logf: testLogf(t)})
-			if _, err := s.autonameReceiptNaming(t.Context(), "mac", "target-agent"); err == nil {
-				t.Fatal("a failed or corrupt ledger was presented as a usable naming snapshot")
-			}
-			if puts := st.Puts(); puts != 0 {
-				t.Fatalf("a read wrote settings: %d", puts)
-			}
-		})
-	}
 }
 
 func TestAgentAutonameReceiptCatalogHasOnlyNarrowReadArguments(t *testing.T) {

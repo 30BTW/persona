@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -30,10 +31,10 @@ func TestAgentNameInstructionExamples(t *testing.T) {
 			f.sessions["server"][0].Agent = "claude"
 			f.items[0].Text = tc.first
 			c := f.sessions["server"][0]
-			if !s.tryAgentName(context.Background(), "server", c, time.Now()) || s.agentDisplayName("server", c) != tc.name {
+			if !s.agentNaming().TryName(context.Background(), "server", c, time.Now()) || s.agentNaming().DisplayName("server", c) != tc.name {
 				t.Fatal("instruction title did not become its task name")
 			}
-			if s.tryAgentName(context.Background(), "server", c, time.Now()) || calls.Load() != 1 {
+			if s.agentNaming().TryName(context.Background(), "server", c, time.Now()) || calls.Load() != 1 {
 				t.Fatal("instruction correction repeated a paid call")
 			}
 			t.Logf("%q -> %q", tc.title, tc.name)
@@ -43,14 +44,14 @@ func TestAgentNameInstructionExamples(t *testing.T) {
 
 func TestAgentNameTextEvidenceAndProvenance(t *testing.T) {
 	for _, title := range []string{"请检查导出", "你是只读审查助手", "帮我整理购物清单", "参考已有配置", "这个如果发布后出错怎么办", "Please check export", "You are a review assistant", "Could you check export", "/goal check export", strings.Repeat("x", 41)} {
-		if !badAgentName(title, "") {
+		if !agentnaming.BadName(title, "") {
 			t.Errorf("instruction not recognized: %q", title)
 		}
 	}
 	for _, source := range []proto.TitleSource{proto.TitleSourceAuto, proto.TitleSourceRuntime, proto.TitleSourcePrompt} {
 		c := proto.Session{SessionID: "s1", Title: "增加每周备份", TitleSource: source}
 		want := source == proto.TitleSourcePrompt
-		if got := agentNameDue(Settings{}, agentNameRecord{}, c, time.Now()); got != want {
+		if got := agentnaming.Due(namingPrefs(Settings{}), agentnaming.Record{}, c, time.Now()); got != want {
 			t.Errorf("copied first-message provenance %s: due=%v want=%v", source, got, want)
 		}
 	}
@@ -59,7 +60,7 @@ func TestAgentNameTextEvidenceAndProvenance(t *testing.T) {
 			s, f, calls := namingFixture(t, func(w http.ResponseWriter, r *http.Request) { namingReply(w, "Fix export") })
 			c := f.sessions["server"][0]
 			c.Title, c.TitleSource = title, source
-			if s.tryAgentName(context.Background(), "server", c, time.Now()) || calls.Load() != 0 || c.TitleSource != source {
+			if s.agentNaming().TryName(context.Background(), "server", c, time.Now()) || calls.Load() != 0 || c.TitleSource != source {
 				t.Fatalf("protected source %s admitted or rewritten", source)
 			}
 		}
@@ -90,16 +91,14 @@ func TestAgentNameFailureLogsStaticReason(t *testing.T) {
 			var lines []string
 			s.logf = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
 			c := f.sessions["server"][0]
-			if !s.tryAgentName(context.Background(), "server", c, time.Now()) {
+			if !s.agentNaming().TryName(context.Background(), "server", c, time.Now()) {
 				t.Fatal("failed naming not attempted")
 			}
 			log := strings.Join(lines, "\n")
 			if strings.Contains(log, "private-") {
 				t.Fatalf("unsafe failure log: %s", log)
 			}
-			s.agentNames.mu.Lock()
-			rec := s.agentNames.records[agentNameKey("server", "s1")]
-			s.agentNames.mu.Unlock()
+			rec := s.agentNaming().LedgerRecord(agentnaming.Key("server", "s1"))
 			wantFailures := 1
 			if tc.noDialogue {
 				wantFailures = 0

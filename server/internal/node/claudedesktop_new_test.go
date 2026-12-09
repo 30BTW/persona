@@ -699,8 +699,8 @@ func TestStampDesktopModeKeepsTheRestOfTheTranscript(t *testing.T) {
 
 // A new session of the app is written under its folder's name, never its first message or the start's name hint: the
 // transcript's title is the one the app and the lists show, and a long instruction made an unreadable one. The manager
-// names it from that message with the model once the start has ended (assistant/desktop_start_naming.go, #13728). The
-// first message itself is TestNewAgentWithTheDesktopLauncherStartsTheSessionInTheApp's.
+// names it from that message with the model once the start has ended (assistant/agentnaming/desktop_start_naming.go,
+// #13728). The first message itself is TestNewAgentWithTheDesktopLauncherStartsTheSessionInTheApp's.
 func TestADesktopStartIsSeededUnderItsFolderNotItsFirstMessage(t *testing.T) {
 	n, home := testNode(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")

@@ -373,8 +373,9 @@ type StartEnded struct {
 
 // StartedSession is a new session an app's start made in Claude's desktop app (#13728): the node seeds it under a
 // placeholder title, never its first message, and the manager names it from NameFrom with the model once the start
-// has ended (assistant/desktop_start_naming.go). SessionID and Title are the node's answer; NameFrom is the start's
-// first message, or the name hint when the app sends the message after the start, cut to StartedNameFromRunes.
+// has ended (assistant/agentnaming/desktop_start_naming.go). SessionID and Title are the node's answer; NameFrom is
+// the start's first message, or the name hint when the app sends the message after the start, cut to
+// StartedNameFromRunes.
 // SessionID is an AgentSessionID, as for the late tab name of agents.tab_name_started (agents.go).
 type StartedSession struct {
 	SessionID AgentSessionID `json:"session_id"`

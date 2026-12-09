@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -22,20 +23,20 @@ func TestLocalTabName(t *testing.T) {
 		tab := localTabName(tc.prompt)
 		wantDue := tc.want == "persona"
 		c := proto.Session{SessionID: "s1", SpaceKind: "herdr", TabID: "t1", SlotName: tab}
-		if tab != tc.want || unchosenTabName(c) != wantDue || agentNameDue(Settings{}, agentNameRecord{}, c, time.Now(), c.HerdrTabName()) != wantDue {
-			t.Fatalf("localTabName(%q) = %q (want %q), unchosen=%v due=%v", tc.prompt, tab, tc.want, unchosenTabName(c), agentNameDue(Settings{}, agentNameRecord{}, c, time.Now(), c.HerdrTabName()))
+		if tab != tc.want || unchosenTabName(c) != wantDue || agentnaming.Due(namingPrefs(Settings{}), agentnaming.Record{}, c, time.Now(), c.HerdrTabName()) != wantDue {
+			t.Fatalf("localTabName(%q) = %q (want %q), unchosen=%v due=%v", tc.prompt, tab, tc.want, unchosenTabName(c), agentnaming.Due(namingPrefs(Settings{}), agentnaming.Record{}, c, time.Now(), c.HerdrTabName()))
 		}
 	}
 }
 
 func TestDefaultTabName(t *testing.T) {
 	for _, n := range []string{"", "persona", "persona-3", "1", "12", "agent-4"} {
-		if !defaultTabName.MatchString(n) {
+		if !agentnaming.DefaultTabName(n) {
 			t.Errorf("%q should count as nobody's choice", n)
 		}
 	}
 	for _, n := range []string{"leader", "leader-kiro", "ai-person-kiro", "persona-app", "agent"} {
-		if defaultTabName.MatchString(n) {
+		if agentnaming.DefaultTabName(n) {
 			t.Errorf("%q was chosen by someone", n)
 		}
 	}

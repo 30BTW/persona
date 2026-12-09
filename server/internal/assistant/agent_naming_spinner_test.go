@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -16,7 +17,7 @@ func TestAgentNameSpinnerDisplayKeepsOneShot(t *testing.T) {
 		namingReply(w, "Fix PDF export")
 	})
 	c := f.sessions["server"][0]
-	if !s.tryAgentName(context.Background(), "server", c, time.Now()) {
+	if !s.agentNaming().TryName(context.Background(), "server", c, time.Now()) {
 		t.Fatal("first naming was not dispatched")
 	}
 	for _, title := range []string{
@@ -26,19 +27,17 @@ func TestAgentNameSpinnerDisplayKeepsOneShot(t *testing.T) {
 	} {
 		current := c
 		current.Title = title
-		if got := s.agentDisplayName("server", current); got != "Fix PDF export" {
+		if got := s.agentNaming().DisplayName("server", current); got != "Fix PDF export" {
 			t.Errorf("frame %q hid the saved name: %q", title, got)
 		}
-		if s.tryAgentName(context.Background(), "server", current, time.Now()) {
+		if s.agentNaming().TryName(context.Background(), "server", current, time.Now()) {
 			t.Errorf("frame %q dispatched a second naming", title)
 		}
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("model calls = %d, want 1", calls.Load())
 	}
-	s.agentNames.mu.Lock()
-	record := s.agentNames.records[agentNameKey("server", c.SessionID)]
-	s.agentNames.mu.Unlock()
+	record := s.agentNaming().LedgerRecord(agentnaming.Key("server", c.SessionID))
 	if record.Changes != 1 {
 		t.Fatalf("successful changes = %d, want 1", record.Changes)
 	}
@@ -57,7 +56,7 @@ func TestAgentNameSpinnerDisplayKeepsOneShot(t *testing.T) {
 			current := c
 			current.Title = "◑ Claude Code"
 			test.mutate(&current)
-			if got := s.agentDisplayName("server", current); got != "" {
+			if got := s.agentNaming().DisplayName("server", current); got != "" {
 				t.Fatalf("protected native title was overridden: %q", got)
 			}
 		})
@@ -92,22 +91,20 @@ func TestAgentNameSpinnerDuringModelResult(t *testing.T) {
 			})
 			f = hub
 			c := f.sessions["server"][0]
-			if !s.tryAgentName(context.Background(), "server", c, time.Now()) {
+			if !s.agentNaming().TryName(context.Background(), "server", c, time.Now()) {
 				t.Fatal("first naming was not dispatched")
 			}
 			f.mu.Lock()
 			current := f.sessions["server"][0]
 			f.mu.Unlock()
-			if got := s.agentDisplayName("server", current); got != test.want {
+			if got := s.agentNaming().DisplayName("server", current); got != test.want {
 				t.Fatalf("late result display = %q, want %q", got, test.want)
 			}
-			s.agentNames.mu.Lock()
-			record := s.agentNames.records[agentNameKey("server", c.SessionID)]
-			s.agentNames.mu.Unlock()
+			record := s.agentNaming().LedgerRecord(agentnaming.Key("server", c.SessionID))
 			wantChanges := 0
 			if test.want != "" {
 				wantChanges = 1
-				if s.tryAgentName(context.Background(), "server", current, time.Now()) {
+				if s.agentNaming().TryName(context.Background(), "server", current, time.Now()) {
 					t.Fatal("default dispatched a second naming")
 				}
 			}

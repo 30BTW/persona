@@ -48,7 +48,7 @@ func (s *Service) putCacheKeepalive(ctx context.Context, machine, id string, mai
 
 // inventoryAssistant reads the assistant mark the way the apps get it. A node never sets Session.Assistant in its
 // own list (only the hub's decorated rows carry it), so the raw inventory row is judged by its directory as
-// tryAgentName does. Reading the bare flag revoked every main and lead, and no start mounted the refresh proxy.
+// the naming's TryName does. Reading the bare flag revoked every main and lead, and no start mounted the refresh proxy.
 func (s *Service) inventoryAssistant(machine string, c proto.Session) bool {
 	if c.Assistant {
 		return true

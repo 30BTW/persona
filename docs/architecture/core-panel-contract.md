@@ -323,7 +323,7 @@ means the opt-in operation protocol above, not an unconditional guarantee for ca
 | Read earlier screen content | `POST /api/v1/sessions/{mid}/{sid}/screen/before` | Requests read-only scrollback; it changes no session state and has no receipt. | `server/internal/hub/session_routes.go` |
 | Archive | `POST /api/v1/sessions/{mid}/{sid}/archive` | Persists archived visibility without deleting the transcript. `close=1` also requests close; `force=1` handles an eligible stuck confirmation without approving it. Archive/close completion is generation-fenced so an older close cannot overwrite a newer restore. | `server/internal/assistant/agent_archives.go` |
 | Restore an archived session | `POST /api/v1/sessions/{mid}/{sid}/unarchive` | Restores normal-list visibility without recreating source files. Repeated archive and restore requests preserve the requested visibility. | `server/internal/assistant/agent_archives.go` |
-| Request an automatic name | `POST /api/v1/sessions/{mid}/{sid}/autoname` | Concurrent requests for one session share a model call and result. A hand-written rename racing that call returns `409 renamed_meanwhile`. | `server/internal/assistant/agent_naming_request.go` |
+| Request an automatic name | `POST /api/v1/sessions/{mid}/{sid}/autoname` | Concurrent requests for one session share a model call and result. A hand-written rename racing that call returns `409 renamed_meanwhile`. | `server/internal/assistant/agentnaming/agent_naming_request.go` |
 
 ## Realtime events
 

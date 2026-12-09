@@ -1,4 +1,4 @@
-package assistant
+package agentnaming
 
 import (
 	"context"
@@ -15,9 +15,9 @@ import (
 // A new session in Claude's desktop app is seeded under a placeholder title, its folder's name
 // (node/claudedesktop_new.go, #13728): the app shows the title the transcript starts with, and the first message made
 // an unreadable one that said nothing of the task. Once the start has ended, the hub reports the session for an app's
-// start (StartEnded.Started), and the manager's own call says it for a start the manager sent (desktopStartCalled:
+// start (StartEnded.Started), and the manager's own call says it for a start the manager sent (DesktopStartCalled:
 // agent_start, dispatch and the others). The manager names it from what the start asked, off the start's path, with
-// the prompt, model and check of every automatic Agent name (agentNameFromDialogue) and in its ledger. The name stands
+// the prompt, model and check of every automatic Agent name (NameFromDialogue) and in its ledger. The name stands
 // over the placeholder in the apps' lists as a requested one does (agent_naming_request.go): nothing is typed into the
 // session, and a rename in the app or in Claude still wins.
 //
@@ -27,16 +27,16 @@ import (
 // share one model call with each other and with a requested name, and a session already named or renamed is not asked
 // about again.
 
-// nameDesktopStart names the desktop session a start made, in the background: the start was answered before.
-func (s *Service) nameDesktopStart(machine string, started StartedSession) {
-	text := cutRunes(strings.TrimSpace(started.NameFrom), agentNamingFirstRunes) // what is read of it; no more is held
+// NameDesktopStart names the desktop session a start made, in the background: the start was answered before.
+func (c *Component) NameDesktopStart(machine string, started assistantwire.StartedSession) {
+	text := cutRunes(strings.TrimSpace(started.NameFrom), FirstRunes) // what is read of it; no more is held
 	id := string(started.SessionID)
 	if machine == "" || id == "" || text == "" {
 		return
 	}
-	b := &s.agentNames
+	b := &c.agentNames
 	b.mu.Lock()
-	if s.runCtx().Err() != nil {
+	if c.host.RunCtx().Err() != nil {
 		b.mu.Unlock()
 		return
 	}
@@ -44,19 +44,19 @@ func (s *Service) nameDesktopStart(machine string, started StartedSession) {
 	b.mu.Unlock()
 	go func() {
 		defer b.runs.Done()
-		ctx, cancel := context.WithTimeout(s.runCtx(), agentNamingTimeout+15*time.Second)
+		ctx, cancel := context.WithTimeout(c.host.RunCtx(), agentNamingTimeout+15*time.Second)
 		defer cancel()
-		if m, ok := s.fleetMachine(machine); ok {
-			machine = m.ID // an id another one absorbed names that one
-		} else if s.fleetOn() {
+		if canonical, _, ok := c.host.FleetMachine(machine); ok {
+			machine = canonical // an id another one absorbed names that one
+		} else if c.host.FleetOn() {
 			return
 		}
-		prefs, ok := s.savedSettings(ctx)
-		if !ok || !quietOn(prefs.AgentAutoNaming) {
+		prefs, ok := c.host.NamingPrefs(ctx)
+		if !ok || !prefs.on {
 			return // switched off: the placeholder is the title
 		}
-		result := b.requests.DoChan(agentNameKey(machine, id), func() (any, error) {
-			return s.nameDesktopStartNow(ctx, machine, id, started.Title, text)
+		result := b.requests.DoChan(Key(machine, id), func() (any, error) {
+			return c.nameDesktopStartNow(ctx, machine, id, started.Title, text)
 		})
 		if hook := b.requestJoined; hook != nil {
 			hook()
@@ -67,36 +67,36 @@ func (s *Service) nameDesktopStart(machine string, started StartedSession) {
 
 // nameDesktopStartNow asks the model for the name of machine's session sid, seeded under seeded, from text, and keeps
 // it in the ledger. It answers as nameAgentNow does, for a requested name that joined the call.
-func (s *Service) nameDesktopStartNow(ctx context.Context, machine, sid, seeded, text string) (agentNameResult, error) {
-	key := agentNameKey(machine, sid)
-	b := &s.agentNames
+func (c *Component) nameDesktopStartNow(ctx context.Context, machine, sid, seeded, text string) (agentNameResult, error) {
+	key := Key(machine, sid)
+	b := &c.agentNames
 	b.mu.Lock()
-	loaded := s.agentNamesLocked(ctx)
+	loaded := c.agentNamesLocked(ctx)
 	before := b.records[key]
 	b.mu.Unlock()
 	if !loaded {
-		s.logf("agent naming: desktop start session=%q/%q reason=ledger_unavailable", machine, sid)
+		c.host.Logf("agent naming: desktop start session=%q/%q reason=ledger_unavailable", machine, sid)
 		return agentNameResult{}, errAgentNameLedger // a write over an unread ledger would drop every other name
 	}
 	if before.Title != "" || before.Manual {
 		return agentNameResult{Title: before.Title}, nil // named or renamed already: not asked again
 	}
 	callCtx, cancel := context.WithTimeout(ctx, agentNamingTimeout)
-	title, reason := s.agentNameFromDialogue(callCtx, text, "")
+	title, reason := c.NameFromDialogue(callCtx, text, "")
 	cancel()
 	// The raw node row, as the background pass reads it: the name is kept against the native title.
-	current, found := s.rawAgentForNaming(ctx, machine, sid)
+	current, found := c.RawSession(ctx, machine, sid)
 	b.mu.Lock()
 	r := b.records[key]
 	r.Machine, r.Session = machine, sid
 	if reason != "" {
 		r.LastFailure = reason
-		err := s.putAgentNameLocked(ctx, key, r)
+		err := c.putAgentNameLocked(ctx, key, r)
 		b.mu.Unlock()
 		if err != nil {
-			s.logf("agent naming: desktop start session=%q/%q reason=failure_record_write_failed", machine, sid)
+			c.host.Logf("agent naming: desktop start session=%q/%q reason=failure_record_write_failed", machine, sid)
 		}
-		s.logf("agent naming: desktop start session=%q/%q reason=%s", machine, sid, reason)
+		c.host.Logf("agent naming: desktop start session=%q/%q reason=%s", machine, sid, reason)
 		refusal, known := agentNameRefusals[reason]
 		if !known {
 			refusal = agentNameRefusals["model_call_failed"]
@@ -111,7 +111,7 @@ func (s *Service) nameDesktopStartNow(ctx context.Context, machine, sid, seeded,
 	// than the one the start seeded).
 	if r.Manual || r.Title != "" || found && (current.Assistant || seeded != "" && !sameAgentRawTitle(seeded, current.Title)) {
 		b.mu.Unlock()
-		s.logf("agent naming: desktop start session=%q/%q reason=renamed_meanwhile", machine, sid)
+		c.host.Logf("agent naming: desktop start session=%q/%q reason=renamed_meanwhile", machine, sid)
 		return agentNameResult{}, errAgentNameRenamed
 	}
 	r.Title, r.RawTitle = title, raw
@@ -119,21 +119,21 @@ func (s *Service) nameDesktopStartNow(ctx context.Context, machine, sid, seeded,
 	r.Manual, r.Requested = false, true
 	r.NamedAt, r.NamedOutput = time.Now(), int(current.OutputTokensValue())
 	r.Failures, r.LastFailure, r.NextAttempt = 0, "", time.Time{}
-	err := s.putAgentNameLocked(ctx, key, r)
+	err := c.putAgentNameLocked(ctx, key, r)
 	b.mu.Unlock()
 	if err != nil {
-		s.logf("agent naming: desktop start session=%q/%q reason=result_write_failed", machine, sid)
+		c.host.Logf("agent naming: desktop start session=%q/%q reason=result_write_failed", machine, sid)
 		return agentNameResult{}, errAgentNameSave
 	}
-	s.publishSessions(machine) // decorating takes the ledger lock: published after it is released
-	s.logf("agent naming: desktop start session=%q/%q result=named", machine, sid)
+	c.host.PublishSessions(machine) // decorating takes the ledger lock: published after it is released
+	c.host.Logf("agent naming: desktop start session=%q/%q result=named", machine, sid)
 	return agentNameResult{Title: title, Changed: title != raw}, nil
 }
 
-// startsInDesktopApp says a new start runs in Claude's desktop app, which has no tab to name (AgentStartParams): by
+// StartsInDesktopApp says a new start runs in Claude's desktop app, which has no tab to name (AgentStartParams): by
 // what its launcher runs, or by its name when that is unknown (the computer's list could not be read and the last one
 // seen there does not name it, fitLauncher).
-func startsInDesktopApp(agent models.StartAgent, params map[string]any) bool {
+func StartsInDesktopApp(agent models.StartAgent, params map[string]any) bool {
 	if source := compat.Source(agent.Source); source != "" {
 		return source == proto.SourceClaudeDesktop
 	}
@@ -141,20 +141,20 @@ func startsInDesktopApp(agent models.StartAgent, params map[string]any) bool {
 	return launcher == models.ClaudeDesktopLauncher
 }
 
-// startsSession says a node call is session.start. Service.call reads its answer after the call; the start is its
+// StartsSession says a node call is session.start. Service.call reads its answer after the call; the start is its
 // caller's (start_paths_test.go).
-func startsSession(method string) bool { return method == DeviceSessionStart }
+func StartsSession(method string) bool { return method == assistantwire.DeviceSessionStart }
 
-// desktopStartCalled is the session a manager's session.start (params, answered res) made in Claude's desktop app, to
+// DesktopStartCalled is the session a manager's session.start (params, answered res) made in Claude's desktop app, to
 // be named as one an app's start made: the hub reports only those (StartEnded.Started). Named from the name hint or
 // the prompt, as the hub does; a resume made nothing.
-func desktopStartCalled(params any, res json.RawMessage) (StartedSession, bool) {
+func DesktopStartCalled(params any, res json.RawMessage) (assistantwire.StartedSession, bool) {
 	p, ok := params.(map[string]any)
 	if !ok || len(res) == 0 {
-		return StartedSession{}, false
+		return assistantwire.StartedSession{}, false
 	}
 	if resume, _ := p["resume_session_id"].(string); resume != "" {
-		return StartedSession{}, false
+		return assistantwire.StartedSession{}, false
 	}
 	var answer struct {
 		Session struct {
@@ -164,12 +164,12 @@ func desktopStartCalled(params any, res json.RawMessage) (StartedSession, bool) 
 		} `json:"session"`
 	}
 	if json.Unmarshal(res, &answer) != nil || answer.Session.SessionID == "" || answer.Session.SourceKind != proto.SourceClaudeDesktop {
-		return StartedSession{}, false
+		return assistantwire.StartedSession{}, false
 	}
 	text, _ := p["prompt"].(string)
 	if hint, _ := p["name_hint"].(string); strings.TrimSpace(hint) != "" {
 		text = hint
 	}
-	return StartedSession{SessionID: assistantwire.AgentSessionID(answer.Session.SessionID), Title: answer.Session.Title,
+	return assistantwire.StartedSession{SessionID: assistantwire.AgentSessionID(answer.Session.SessionID), Title: answer.Session.Title,
 		NameFrom: text}, true
 }

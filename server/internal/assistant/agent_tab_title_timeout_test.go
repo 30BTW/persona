@@ -80,7 +80,7 @@ func TestAsyncAgentTabNameSlowModelRenames(t *testing.T) {
 		params["expected_tab_name"] != "inspect-the-failure" || params["tab_name"] != "Async Cold Name" {
 		t.Fatalf("guarded rename = %v", params)
 	}
-	if got := s.agentDisplayName("box", proto.Session{SessionID: "s1"}); got != "Async Cold Name" {
+	if got := s.agentNaming().DisplayName("box", proto.Session{SessionID: "s1"}); got != "Async Cold Name" {
 		t.Fatalf("display title after the guarded rename = %q", got)
 	}
 }

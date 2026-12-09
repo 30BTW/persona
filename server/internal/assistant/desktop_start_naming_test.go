@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
-	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -55,7 +55,7 @@ func desktopListed(s *Service, f *fakeHub) proto.Session {
 	f.mu.Lock()
 	row := f.sessions["server"][0]
 	f.mu.Unlock()
-	s.nameAgentRow("server", &row)
+	s.agentNaming().NameRow("server", &row)
 	return row
 }
 
@@ -110,7 +110,7 @@ func TestADesktopStartIsNamedByTheModelNotItsFirstMessage(t *testing.T) {
 		namingReply(w, "修复 PDF 导出丢图")
 	})
 	desktopStarted(t, s, "report", desktopFirst)
-	s.agentNames.runs.Wait()
+	s.agentNaming().NamingPasses().Wait()
 	if calls.Load() != 1 {
 		t.Fatalf("%d model calls, want 1", calls.Load())
 	}
@@ -171,7 +171,7 @@ func TestADesktopStartsNameDoesNotHoldTheStart(t *testing.T) {
 		t.Fatalf("while the model is out the row is %q, want the placeholder", row.Title)
 	}
 	close(release)
-	s.agentNames.runs.Wait()
+	s.agentNaming().NamingPasses().Wait()
 	if row := desktopListed(s, f); row.Title != "修复 PDF 导出丢图" {
 		t.Fatalf("named %q after the model answered", row.Title)
 	}
@@ -193,9 +193,8 @@ func TestADesktopStartKeepsItsPlaceholderWhenTheModelFails(t *testing.T) {
 		}},
 		{name: "timeout", reason: "naming_timeout", hang: true,
 			prepare: func(t *testing.T, _ *Service, _ *fakeHub) {
-				old := agentNamingTimeout
-				agentNamingTimeout = 300 * time.Millisecond
-				t.Cleanup(func() { agentNamingTimeout = old })
+				old := agentnaming.SetNamingTimeout(300 * time.Millisecond)
+				t.Cleanup(func() { agentnaming.SetNamingTimeout(old) })
 			}},
 		{name: "no usable title", reason: "invalid_name", answer: func(w http.ResponseWriter, r *http.Request) { namingReply(w, "Claude Code") }},
 		{name: "no model", reason: "model_not_configured", prepare: func(_ *testing.T, s *Service, f *fakeHub) {
@@ -233,7 +232,7 @@ func TestADesktopStartKeepsItsPlaceholderWhenTheModelFails(t *testing.T) {
 				tc.prepare(t, s, f)
 			}
 			desktopStarted(t, s, "report", desktopFirst)
-			s.agentNames.runs.Wait()
+			s.agentNaming().NamingPasses().Wait()
 			if row := desktopListed(s, f); row.Title != "report" || strings.Contains(row.Title, "PDF") {
 				t.Fatalf("listed as %q, want the placeholder", row.Title)
 			}
@@ -261,7 +260,7 @@ func TestADesktopStartIsNamedOnce(t *testing.T) {
 		namingReply(w, "修复 PDF 导出丢图")
 	})
 	arrived := make(chan struct{}, 2)
-	s.agentNames.requestJoined = func() { arrived <- struct{}{} }
+	s.agentNaming().OnRequestJoined(func() { arrived <- struct{}{} })
 	desktopStarted(t, s, "report", desktopFirst)
 	desktopStarted(t, s, "report", desktopFirst)
 	for range 2 {
@@ -273,14 +272,14 @@ func TestADesktopStartIsNamedOnce(t *testing.T) {
 		}
 	}
 	close(release)
-	s.agentNames.runs.Wait()
-	s.agentNames.requestJoined = nil
+	s.agentNaming().NamingPasses().Wait()
+	s.agentNaming().OnRequestJoined(nil)
 	if calls.Load() != 1 || desktopListed(s, f).Title != "修复 PDF 导出丢图" {
 		t.Fatalf("%d model calls, title %q", calls.Load(), desktopListed(s, f).Title)
 	}
 	// Named already: a later report is not asked about.
 	desktopStarted(t, s, "report", desktopFirst)
-	s.agentNames.runs.Wait()
+	s.agentNaming().NamingPasses().Wait()
 	if calls.Load() != 1 {
 		t.Fatalf("a named session was named again: %d calls", calls.Load())
 	}
@@ -291,7 +290,7 @@ func TestADesktopStartIsNamedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	desktopStarted(t, s2, "report", desktopFirst)
-	s2.agentNames.runs.Wait()
+	s2.agentNaming().NamingPasses().Wait()
 	if calls2.Load() != 0 || !agentNameRecordOf(s2, "server", "d1").Manual {
 		t.Fatalf("a session renamed in the app was named: %d calls, %+v", calls2.Load(), agentNameRecordOf(s2, "server", "d1"))
 	}
@@ -301,11 +300,11 @@ func TestADesktopStartIsNamedOnce(t *testing.T) {
 	s3, f3, calls3 := desktopNamingFixture(t, func(w http.ResponseWriter, r *http.Request) { namingReply(w, "修复 PDF 导出丢图") })
 	setSettings(t, s3, func(v *Settings) { off := false; v.AgentAutoNaming = &off })
 	desktopStarted(t, s3, "report", desktopFirst)
-	s3.agentNames.runs.Wait()
+	s3.agentNaming().NamingPasses().Wait()
 	setSettings(t, s3, func(v *Settings) { v.AgentAutoNaming = nil })
 	desktopStarted(t, s3, "report", "   ")
 	s3.models().StartEnded(context.Background(), StartEnded{MachineID: "server", Launcher: "claude-desktop", OK: true})
-	s3.agentNames.runs.Wait()
+	s3.agentNaming().NamingPasses().Wait()
 	if calls3.Load() != 0 || desktopListed(s3, f3).Title != "report" {
 		t.Fatalf("named without a reason to: %d calls, %q", calls3.Load(), desktopListed(s3, f3).Title)
 	}
@@ -319,7 +318,7 @@ func TestADesktopStartsNameYieldsToARenameMeanwhile(t *testing.T) {
 		namingReply(w, "修复 PDF 导出丢图")
 	})
 	desktopStarted(t, s, "report", desktopFirst)
-	s.agentNames.runs.Wait()
+	s.agentNaming().NamingPasses().Wait()
 	if row := desktopListed(s, f); row.Title != "我自己起的名字" {
 		t.Fatalf("listed as %q, want the user's rename", row.Title)
 	}
@@ -348,7 +347,8 @@ func TestAgentStartParamsAsksNoTabNameForTheDesktopApp(t *testing.T) {
 	if err != nil || p["tab_name"] != localTabName("修登录") || len(f.tabAsked) != 0 {
 		t.Fatalf("terminal start: %v %v (tab names asked %d)", p, err, len(f.tabAsked))
 	}
-	// A resume is no new session: desktop_start_naming.go does not name it, so it gets the placeholder as any start does.
+	// A resume is no new session: agentnaming/desktop_start_naming.go does not name it, so it gets the placeholder as
+	// any start does.
 	p, err = s.AgentStartParams(ctx, AgentStartParams{MachineID: "box", Params: map[string]any{"cwd": "/code", "launcher": "claude-desktop",
 		"resume_session_id": "d1"}, NameFrom: "修登录"})
 	if err != nil || p["tab_name"] != localTabName("修登录") || len(f.tabAsked) != 0 {
@@ -430,11 +430,11 @@ func TestADesktopSessionTheManagerStartsIsNamedByTheModel(t *testing.T) {
 		if _, err := s.runTool(context.Background(), "server", "conv9", "agent_start", raw); err != nil {
 			t.Fatal(err)
 		}
-		s.agentNames.runs.Wait()
+		s.agentNaming().NamingPasses().Wait()
 		f.mu.Lock()
 		row := f.sessions["box"][0]
 		f.mu.Unlock()
-		s.nameAgentRow("box", &row)
+		s.agentNaming().NameRow("box", &row)
 		return row
 	}
 	row := start(desktopFirst)
@@ -465,15 +465,8 @@ func TestADesktopSessionTheManagerStartsIsNamedByTheModel(t *testing.T) {
 	if err := s.call(context.Background(), "box", DeviceSessionStart, map[string]any{"cwd": "/code/app", "resume_session_id": "s1", "prompt": "继续"}, &res); err != nil {
 		t.Fatal(err)
 	}
-	s.agentNames.runs.Wait()
+	s.agentNaming().NamingPasses().Wait()
 	if naming.Load() != 1 {
 		t.Fatalf("a resume was named: %d calls", naming.Load())
-	}
-}
-
-// What the hub reports is at most what the manager reads of it.
-func TestAStartedSessionCarriesWhatTheManagerReads(t *testing.T) {
-	if assistantwire.StartedNameFromRunes < agentNamingFirstRunes {
-		t.Fatalf("started sessions carry %d runes, the manager reads %d", assistantwire.StartedNameFromRunes, agentNamingFirstRunes)
 	}
 }

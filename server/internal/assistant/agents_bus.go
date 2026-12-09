@@ -37,7 +37,7 @@ func (b *BusHub) agentRequest(ctx context.Context, s *Service, method string, de
 		return map[string]any{"params": params}, nil
 	case assistantwire.MethodAgentManualTitle:
 		return handleBusRequest(ctx, assistantwire.AgentManualTitleMethod, decode, func(ctx context.Context, p assistantwire.SessionRef) (assistantwire.AgentManualTitleResult, error) {
-			return assistantwire.AgentManualTitleResult{Title: s.agentManualTitle(ctx, p)}, nil
+			return assistantwire.AgentManualTitleResult{Title: s.agentNaming().ManualTitle(ctx, p)}, nil
 		})
 	case assistantwire.MethodAgentExternalOrigin:
 		return handleBusRequest(ctx, assistantwire.AgentExternalOriginMethod, decode, func(ctx context.Context, p assistantwire.AgentExternalOriginParams) (buswire.None, error) {

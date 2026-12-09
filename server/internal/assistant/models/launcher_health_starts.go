@@ -37,7 +37,7 @@ type countedStart struct {
 }
 
 // StartEnded: an app's start the node ran before answering went as r says (the hub's POST /api/v1/sessions). A
-// session it made in Claude's desktop app is named in the background (desktop_start_naming.go).
+// session it made in Claude's desktop app is named in the background (agentnaming/desktop_start_naming.go).
 func (c *Component) StartEnded(ctx context.Context, r assistantwire.StartEnded) {
 	if r.OK && r.Started != nil {
 		c.host.NameDesktopStart(r.MachineID, *r.Started)

@@ -1,4 +1,4 @@
-package assistant
+package agentnaming
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // agent_autoname is the assistant's narrow path to the user-requested naming in agent_naming_request.go. The caller
@@ -20,7 +21,7 @@ import (
 // session. Like archive-and-close, replacing a hand-written title is confirmed on the phone on every call. There is
 // no standing permission: declining or not answering changes nothing and makes no model call. The iOS app calls the
 // HTTP endpoint instead; it does not depend on this tool.
-func (s *Service) toolAgentAutoname(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
+func (s *Component) ToolAutoname(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
 	var a struct {
 		Machine   string `json:"machine"`
 		SessionID string `json:"session_id"`
@@ -34,26 +35,26 @@ func (s *Service) toolAgentAutoname(ctx context.Context, machine, self string, a
 		return "", errors.New("agent_autoname expects one JSON object")
 	}
 	a.Machine, a.SessionID = strings.TrimSpace(a.Machine), strings.TrimSpace(a.SessionID)
-	am, c, err := s.findAgent(ctx, a.Machine, a.SessionID)
+	am, c, err := s.host.FindAgent(ctx, a.Machine, a.SessionID)
 	if err != nil {
 		return "", err
 	}
 	if a.Machine == "" || a.SessionID != c.SessionID {
 		return "", errors.New("agent_autoname requires the full machine and session ids from agents_list; nothing was renamed")
 	}
-	if c.Assistant || s.isMain(ctx, c.SessionID) {
+	if c.Assistant || s.host.IsMain(ctx, c.SessionID) {
 		return "", errors.New("that is a Persona conversation, not a coding agent: agent_autoname does not rename it")
 	}
-	l := s.lang(ctx)
+	l := s.host.Lang(ctx)
 	now := time.Now().UTC()
 	ix := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: machine, SessionID: self, Kind: proto.IxPermission, ToolName: "agent_autoname",
-		Summary: i18n.T(l, "assistant-tools.autoname_card", i18n.Args{"agent": agentLabel(c), "machine": am.Name}), ToolInput: args,
+		Summary: i18n.T(l, "assistant-tools.autoname_card", i18n.Args{"agent": textfmt.AgentLabel(c), "machine": am.Name}), ToolInput: args,
 		SessionTitle: "Persona", DecisionClass: proto.DecisionOwnerKnows, CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute)}
-	if conv, ok := s.session(ctx, machine, self); ok {
+	if conv, ok := s.host.Session(ctx, machine, self); ok {
 		ix.Cwd = conv.Cwd
 	}
-	r, err := s.ask(ctx, ix)
-	if errors.Is(err, errUserSpoke) {
+	r, err := s.host.Ask(ctx, ix)
+	if s.host.UserSpoke(err) {
 		return "The user wrote in the conversation instead of confirming: nothing was renamed.", nil
 	}
 	if err != nil {

@@ -882,11 +882,11 @@ func TestMeetingRoomCountedAsAssistant(t *testing.T) {
 	ctx := context.Background()
 	s.originSet(ctx, "server", roomSess.SessionID, OriginMeeting, "rec-1", "")
 
-	// Even if Assistant was not set in incoming raw session, tryAgentName checks m.isAssistant and rejects naming.
+	// Even if Assistant was not set in incoming raw session, TryName checks m.isAssistant and rejects naming.
 	rawRoomSess := roomSess
 	rawRoomSess.Assistant = false
-	if s.tryAgentName(ctx, "server", rawRoomSess, time.Now()) {
-		t.Error("tryAgentName returned true for meeting room session, want false")
+	if s.agentNaming().TryName(ctx, "server", rawRoomSess, time.Now()) {
+		t.Error("TryName returned true for meeting room session, want false")
 	}
 
 	// Path 3: decorateInventory sets Assistant = true so the room never appears in apps' Agents lists or voice list_agents.

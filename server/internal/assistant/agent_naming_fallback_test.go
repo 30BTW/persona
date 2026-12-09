@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -22,7 +23,7 @@ func TestAgentNamePromptFallbackDisplayAndRestart(t *testing.T) {
 			f.sessions["server"][0].Title = initial
 			c := f.sessions["server"][0]
 			f.mu.Unlock()
-			if !s.tryAgentName(context.Background(), "server", c, time.Now()) {
+			if !s.agentNaming().TryName(context.Background(), "server", c, time.Now()) {
 				t.Fatal("initial naming was not dispatched")
 			}
 			restarted := newServiceOn(t, f, s.store())
@@ -30,16 +31,14 @@ func TestAgentNamePromptFallbackDisplayAndRestart(t *testing.T) {
 				for _, title := range []string{"◐ Claude Code", "Task: repair PDF export", "Claude Code", "## Task", "◑ Claude Code", "在示例 App 的列表页增加分类筛选…", "你是收件箱评审助手，执行一次只读审查…", "参考已有的示例账户，检查代理设置…", "这个如果合并到发布分支后，需要哪些检查…", "Fix search"} {
 					current := c
 					current.Title = title
-					if got := service.agentDisplayName("server", current); got != "Fix PDF export" {
+					if got := service.agentNaming().DisplayName("server", current); got != "Fix PDF export" {
 						t.Errorf("fallback %q hid saved name: %q", title, got)
 					}
-					if service.tryAgentName(context.Background(), "server", current, time.Now()) {
+					if service.agentNaming().TryName(context.Background(), "server", current, time.Now()) {
 						t.Errorf("fallback %q dispatched another default naming", title)
 					}
 				}
-				service.agentNames.mu.Lock()
-				record := service.agentNames.records[agentNameKey("server", c.SessionID)]
-				service.agentNames.mu.Unlock()
+				record := service.agentNaming().LedgerRecord(agentnaming.Key("server", c.SessionID))
 				if record.Changes != 1 || record.RawTitle != initial {
 					t.Fatalf("display changed the durable record: %+v", record)
 				}
@@ -65,7 +64,7 @@ func TestAgentNamePromptFallbackDisplayAndRestart(t *testing.T) {
 					current := c
 					current.Title = "Task: a different fallback"
 					test.mutate(&current)
-					if got := restarted.agentDisplayName("server", current); got != "" {
+					if got := restarted.agentNaming().DisplayName("server", current); got != "" {
 						t.Fatalf("protected native title overridden: %q", got)
 					}
 				})
@@ -111,18 +110,16 @@ func TestAgentNamePromptFallbackDuringModelResult(t *testing.T) {
 			f.sessions["server"][0].Title = test.before
 			c := f.sessions["server"][0]
 			f.mu.Unlock()
-			if !s.tryAgentName(context.Background(), "server", c, time.Now()) {
+			if !s.agentNaming().TryName(context.Background(), "server", c, time.Now()) {
 				t.Fatal("initial naming was not dispatched")
 			}
 			f.mu.Lock()
 			current := f.sessions["server"][0]
 			f.mu.Unlock()
-			if got := s.agentDisplayName("server", current); got != test.want {
+			if got := s.agentNaming().DisplayName("server", current); got != test.want {
 				t.Fatalf("late result = %q, want %q", got, test.want)
 			}
-			s.agentNames.mu.Lock()
-			record := s.agentNames.records[agentNameKey("server", c.SessionID)]
-			s.agentNames.mu.Unlock()
+			record := s.agentNaming().LedgerRecord(agentnaming.Key("server", c.SessionID))
 			wantChanges := 0
 			if test.want != "" {
 				wantChanges = 1

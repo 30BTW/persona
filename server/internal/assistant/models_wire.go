@@ -111,7 +111,7 @@ func (h modelsHost) MachinePending(ctx context.Context, machine string) bool {
 func (h modelsHost) MainMachine(ctx context.Context) string { return h.s.mainMachine(ctx) }
 
 func (h modelsHost) NameDesktopStart(machine string, started StartedSession) {
-	h.s.nameDesktopStart(machine, started)
+	h.s.agentNaming().NameDesktopStart(machine, started)
 }
 
 func (h modelsHost) NewLinkedTodo(ctx context.Context, title string, notes string, machine string, sid string, cwd string, agent string) (string, error) {

@@ -298,7 +298,7 @@ no model call and changes no title. The text result is a JSON object with the sa
 `{"ok":false,"code":"<the applicable code above>","retryable":true|false,"error":"<localized sentence>"}`. It has
 no URL, header or token parameters and grants no standing permission. iOS uses the HTTP endpoint, not this tool.
 
-`agent_autoname_receipt` is an assistant-only, read-only evidence lookup (`agent_naming_receipt.go`), not a new
+`agent_autoname_receipt` is an assistant-only, read-only evidence lookup (`agentnaming/agent_naming_receipt.go`), not a new
 client dependency or an execution receipt for a particular model call. Its input is only an exact machine and full
 session id, plus an optional bounded `since`/`before` window `[since,before)` (both required together, at most 24 hours). It reads
 only the real calling conversation's permission history through the owning manager, never another caller's cards

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
-	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -47,7 +47,7 @@ func TestAgentNameLiveSynthetic(t *testing.T) {
 			t.Fatalf("synthetic naming failed for %q; private provider details omitted", tc.bad)
 		}
 		name := strings.TrimSpace(strings.Trim(strings.TrimSpace(r.Text), "\"“”『』"))
-		if r.Truncated || !assistant.ValidAgentName(name) {
+		if r.Truncated || !agentnaming.ValidAgentName(name) {
 			t.Fatalf("invalid synthetic title for %q: %q (truncated=%v)", tc.bad, name, r.Truncated)
 		}
 		t.Logf("%q -> %q (input_tokens=%d output_tokens=%d)", tc.bad, name, r.Usage.InputTokens, r.Usage.OutputTokens)

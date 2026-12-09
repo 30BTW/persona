@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -24,22 +25,22 @@ import (
 
 func TestBadAgentNames(t *testing.T) {
 	for _, name := range []string{"", "Claude Code", "◐ Claude Code", "◑ Claude Code", "⠋ Claude Code", "persona", "guest", "example-project", "用中文工作，最后用中文汇报。 ## 需求（用户原话）", "请全程用中文工作和汇报。 ## 任务", "任务：修复导出", "/loop 检查任务", "这是一次只读技术验收。检查导出", "Task: implement export", "## Task"} {
-		if !badAgentName(name, "/work/example-project") {
+		if !agentnaming.BadName(name, "/work/example-project") {
 			t.Errorf("bad name not recognized: %q", name)
 		}
 	}
 	for _, name := range []string{"修复会话标题", "Improve PDF export", "エクスポートを修正", "中文翻译", "Review the design", "Background job retries", "请求重试机制", "请求限流", "请假审批"} {
-		if badAgentName(name, "/work/example-project") {
+		if agentnaming.BadName(name, "/work/example-project") {
 			t.Errorf("meaningful name rejected: %q", name)
 		}
 	}
 	for _, name := range []string{"请求重试机制", "请求限流", "请假审批", "整理测试目录文件", "List persona hub files", "[体验测试] 只读列出测试目录的文件"} {
-		if !ValidAgentName(name) {
+		if !agentnaming.ValidAgentName(name) {
 			t.Errorf("meaningful model name rejected: %q", name)
 		}
 	}
 	for _, name := range []string{"◐ 修复导出", "# 修复导出", "Claude Code", strings.Repeat("名", 41), "two\nlines", "<title>", "list-persona-hub-files", "list_persona_hub_files", "[体验测试] list-test-hub-files", "[体验测试]"} {
-		if ValidAgentName(name) {
+		if agentnaming.ValidAgentName(name) {
 			t.Errorf("invalid model name accepted: %q", name)
 		}
 	}
@@ -58,7 +59,7 @@ func TestBadAgentNames(t *testing.T) {
 			}
 			namingReply(w, tc.reply)
 		})
-		if got, reason := s.agentNameFromDialogue(context.Background(), tc.first, ""); got != tc.want || reason != tc.wantReason || !strings.Contains(userMsg, "<title_language>"+tc.wantLang+"</title_language>") {
+		if got, reason := s.agentNaming().NameFromDialogue(context.Background(), tc.first, ""); got != tc.want || reason != tc.wantReason || !strings.Contains(userMsg, "<title_language>"+tc.wantLang+"</title_language>") {
 			t.Fatalf("first=%q reply=%q got=(%q,%q) want=(%q,%q) msg=%q", tc.first, tc.reply, got, reason, tc.want, tc.wantReason, userMsg)
 		}
 	}
@@ -68,48 +69,48 @@ func TestAgentNameDue(t *testing.T) {
 	now := time.Now()
 	c := proto.Session{SessionID: "s1", Title: "Claude Code", TitleSource: proto.TitleSourcePrompt, Status: proto.StatusWorking, UpdatedAt: now}
 	c.SetOutputTokens(100)
-	if !agentNameDue(Settings{}, agentNameRecord{}, c, now) {
+	if !agentnaming.Due(namingPrefs(Settings{}), agentnaming.Record{}, c, now) {
 		t.Fatal("fresh defaults must correct a placeholder")
 	}
-	r := agentNameRecord{Changes: 1, NamedAt: now.Add(-25 * time.Hour), NamedOutput: 90}
-	if agentNameDue(Settings{}, r, c, now) {
+	r := agentnaming.Record{Changes: 1, NamedAt: now.Add(-25 * time.Hour), NamedOutput: 90}
+	if agentnaming.Due(namingPrefs(Settings{}), r, c, now) {
 		t.Fatal("default one change was exceeded")
 	}
 	max, interval := 3, 24
 	v := Settings{AgentAutoNamingMax: &max, AgentAutoNamingIntervalHours: &interval}
-	if !agentNameDue(v, r, c, now) {
+	if !agentnaming.Due(namingPrefs(v), r, c, now) {
 		t.Fatal("active output did not qualify for daily refresh")
 	}
 	good := c
 	good.Title = "Fix export"
 	r.Changes = 0
-	if !agentNameDue(v, r, good, now) {
+	if !agentnaming.Due(namingPrefs(v), r, good, now) {
 		t.Fatal("periodic opt-in must refresh an existing meaningful name too")
 	}
 	r.Changes = 1
-	for _, mutate := range []func(*Settings, *agentNameRecord, *proto.Session){
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { off := false; v.AgentAutoNaming = &off },
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { r.Changes = 3 },
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { c.SetOutputTokens(r.NamedOutput) },
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { c.Status = proto.StatusIdle },
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { c.UpdatedAt = now.Add(-time.Hour) },
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { r.NamedAt = now.Add(-time.Hour) },
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { r.Manual = true },
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { c.TitleManual = true },
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { c.TitleSource = proto.TitleSourceManual },
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { c.TitleSource = proto.TitleSourceUnknown },
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { c.Assistant = true },
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { c.Archived = true },
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { r.NextAttempt = now.Add(time.Hour) },
-		func(v *Settings, r *agentNameRecord, c *proto.Session) { r.Failures = agentNamingFailureLimit },
+	for _, mutate := range []func(*Settings, *agentnaming.Record, *proto.Session){
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { off := false; v.AgentAutoNaming = &off },
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { r.Changes = 3 },
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { c.SetOutputTokens(r.NamedOutput) },
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { c.Status = proto.StatusIdle },
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { c.UpdatedAt = now.Add(-time.Hour) },
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { r.NamedAt = now.Add(-time.Hour) },
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { r.Manual = true },
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { c.TitleManual = true },
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { c.TitleSource = proto.TitleSourceManual },
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { c.TitleSource = proto.TitleSourceUnknown },
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { c.Assistant = true },
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { c.Archived = true },
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { r.NextAttempt = now.Add(time.Hour) },
+		func(v *Settings, r *agentnaming.Record, c *proto.Session) { r.Failures = agentnaming.FailureLimit },
 	} {
 		vv, rr, cc := v, r, c
 		mutate(&vv, &rr, &cc)
-		if agentNameDue(vv, rr, cc, now) {
+		if agentnaming.Due(namingPrefs(vv), rr, cc, now) {
 			t.Errorf("ineligible state accepted: %+v %+v %+v", vv, rr, cc)
 		}
 	}
-	if agentNameKey("a/b", "c") == agentNameKey("a", "b/c") {
+	if agentnaming.Key("a/b", "c") == agentnaming.Key("a", "b/c") {
 		t.Fatal("opaque session keys collide")
 	}
 }
@@ -118,27 +119,18 @@ func TestAgentNameLedgerPersists(t *testing.T) {
 	database := todoTestDB(t)
 	f := newFakeHub().withMachine()
 	s := newServiceOn(t, f, database)
-	key := agentNameKey("server", "s1")
-	rec := agentNameRecord{Machine: "server", Session: "s1", Title: "Fix export", RawTitle: "Claude Code", Changes: 1, NamedAt: time.Now(), NamedOutput: 100, NextAttempt: time.Now().Add(time.Minute)}
-	s.agentNames.mu.Lock()
-	if !s.agentNamesLocked(context.Background()) {
-		t.Fatal("ledger failed to read")
-	}
-	if err := s.putAgentNameLocked(context.Background(), key, rec); err != nil {
-		t.Fatal(err)
-	}
-	s.agentNames.mu.Unlock()
+	key := agentnaming.Key("server", "s1")
+	rec := agentnaming.Record{Machine: "server", Session: "s1", Title: "Fix export", RawTitle: "Claude Code", Changes: 1, NamedAt: time.Now(), NamedOutput: 100, NextAttempt: time.Now().Add(time.Minute)}
+	putAgentNameRecord(t, s, rec)
 	restarted := newServiceOn(t, f, database)
-	restarted.agentNames.mu.Lock()
-	if !restarted.agentNamesLocked(context.Background()) {
+	if !restarted.agentNaming().ReadLedger(context.Background()) {
 		t.Fatal("restarted ledger failed to read")
 	}
-	got := restarted.agentNames.records[key]
-	restarted.agentNames.mu.Unlock()
+	got := restarted.agentNaming().LedgerRecord(key)
 	if got.Title != rec.Title || got.Changes != 1 || got.NamedOutput != 100 || got.NextAttempt.IsZero() {
 		t.Fatalf("lost durable state: %+v", got)
 	}
-	if agentNameDue(Settings{}, got, proto.Session{SessionID: "s1", Title: "Claude Code", TitleSource: proto.TitleSourcePrompt}, time.Now()) {
+	if agentnaming.Due(namingPrefs(Settings{}), got, proto.Session{SessionID: "s1", Title: "Claude Code", TitleSource: proto.TitleSourcePrompt}, time.Now()) {
 		t.Fatal("restart repeated one-shot call")
 	}
 }
@@ -152,7 +144,7 @@ func (f failingAgentNameStore) Setting(ctx context.Context, key string, v any) (
 	return f.Store.Setting(ctx, key, v)
 }
 func (f failingAgentNameStore) PutSetting(ctx context.Context, key string, v any) error {
-	if key == agentNamingKey {
+	if key == agentnaming.LedgerKey {
 		return errors.New("synthetic ledger write failure")
 	}
 	if f.Store == nil {
@@ -166,7 +158,7 @@ func TestAgentNameLedgerWriteFailureDoesNotPublish(t *testing.T) {
 	base := s.store()
 	s.setStore(func() Store { return failingAgentNameStore{base} })
 	c := f.sessions["server"][0]
-	if s.tryAgentName(context.Background(), "server", c, time.Now()) || calls.Load() != 0 || s.agentDisplayName("server", c) != "" {
+	if s.agentNaming().TryName(context.Background(), "server", c, time.Now()) || calls.Load() != 0 || s.agentNaming().DisplayName("server", c) != "" {
 		t.Fatal("failed lease was dispatched or published")
 	}
 }
@@ -181,13 +173,13 @@ func TestAgentNameModelAndOneShot(t *testing.T) {
 		namingReply(w, "修复 PDF 导出图片")
 	})
 	c := f.sessions["server"][0]
-	if !s.tryAgentName(context.Background(), "server", c, time.Now()) {
+	if !s.agentNaming().TryName(context.Background(), "server", c, time.Now()) {
 		t.Fatal("did not call model")
 	}
-	if got := s.agentDisplayName("server", c); got != "修复 PDF 导出图片" {
+	if got := s.agentNaming().DisplayName("server", c); got != "修复 PDF 导出图片" {
 		t.Fatalf("shared title: %q", got)
 	}
-	if s.tryAgentName(context.Background(), "server", c, time.Now()) || calls.Load() != 1 {
+	if s.agentNaming().TryName(context.Background(), "server", c, time.Now()) || calls.Load() != 1 {
 		t.Fatal("default generated a second name")
 	}
 	f.mu.Lock()
@@ -202,15 +194,15 @@ func TestAgentNameModelAndOneShot(t *testing.T) {
 func TestAgentNameFailureCooldown(t *testing.T) {
 	s, f, calls := namingFixture(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) })
 	c := f.sessions["server"][0]
-	if !s.tryAgentName(context.Background(), "server", c, time.Now()) {
+	if !s.agentNaming().TryName(context.Background(), "server", c, time.Now()) {
 		t.Fatal("first attempt missing")
 	}
 	for i := 0; i < 100; i++ {
-		if s.tryAgentName(context.Background(), "server", c, time.Now()) {
+		if s.agentNaming().TryName(context.Background(), "server", c, time.Now()) {
 			t.Fatal("retry storm")
 		}
 	}
-	if calls.Load() != 1 || s.agentDisplayName("server", c) != "" {
+	if calls.Load() != 1 || s.agentNaming().DisplayName("server", c) != "" {
 		t.Fatal("failure changed name or retried")
 	}
 }
@@ -226,7 +218,7 @@ func TestAgentNameManualAndSettingsRace(t *testing.T) {
 			})
 			c := f.sessions["server"][0]
 			done := make(chan struct{})
-			go func() { defer close(done); s.tryAgentName(context.Background(), "server", c, time.Now()) }()
+			go func() { defer close(done); s.agentNaming().TryName(context.Background(), "server", c, time.Now()) }()
 			select {
 			case <-started:
 			case <-time.After(5 * time.Second):
@@ -246,10 +238,10 @@ func TestAgentNameManualAndSettingsRace(t *testing.T) {
 				t.Fatal("model never ended")
 			}
 			if manual {
-				if got := s.agentDisplayName("server", c); got != "我选的名字" {
+				if got := s.agentNaming().DisplayName("server", c); got != "我选的名字" {
 					t.Fatalf("manual rename overwritten: %q", got)
 				}
-			} else if got := s.agentDisplayName("server", c); got != "" {
+			} else if got := s.agentNaming().DisplayName("server", c); got != "" {
 				t.Fatalf("disabled save admitted: %q", got)
 			}
 		})
@@ -261,28 +253,20 @@ func TestAgentNamePeriodicRefreshUsesNewOutputAndTotalLimit(t *testing.T) {
 	maximum, hours := 2, 24
 	setSettings(t, s, func(v *Settings) { v.AgentAutoNamingMax = &maximum; v.AgentAutoNamingIntervalHours = &hours })
 	c := f.sessions["server"][0]
-	key := agentNameKey("server", c.SessionID)
-	s.agentNames.mu.Lock()
-	if !s.agentNamesLocked(context.Background()) {
-		t.Fatal("ledger load")
-	}
-	rec := agentNameRecord{Machine: "server", Session: c.SessionID, Title: "整理导出文档", RawTitle: c.Title, Changes: 1, NamedAt: time.Now().Add(-25 * time.Hour), NamedOutput: int(c.OutputTokensValue())}
-	if err := s.putAgentNameLocked(context.Background(), key, rec); err != nil {
-		t.Fatal(err)
-	}
-	s.agentNames.mu.Unlock()
-	if s.tryAgentName(context.Background(), "server", c, time.Now()) || calls.Load() != 0 {
+	rec := agentnaming.Record{Machine: "server", Session: c.SessionID, Title: "整理导出文档", RawTitle: c.Title, Changes: 1, NamedAt: time.Now().Add(-25 * time.Hour), NamedOutput: int(c.OutputTokensValue())}
+	putAgentNameRecord(t, s, rec)
+	if s.agentNaming().TryName(context.Background(), "server", c, time.Now()) || calls.Load() != 0 {
 		t.Fatal("periodic refresh without new output")
 	}
 	c.SetOutputTokens(int(c.OutputTokensValue()) + 1)
 	f.setSessions("server", c)
-	if !s.tryAgentName(context.Background(), "server", c, time.Now()) || calls.Load() != 1 {
+	if !s.agentNaming().TryName(context.Background(), "server", c, time.Now()) || calls.Load() != 1 {
 		t.Fatal("new output did not trigger refresh")
 	}
-	if got := s.agentDisplayName("server", c); got != "修复 PDF 导出图片" {
+	if got := s.agentNaming().DisplayName("server", c); got != "修复 PDF 导出图片" {
 		t.Fatalf("refresh result: %q", got)
 	}
-	if s.tryAgentName(context.Background(), "server", c, time.Now().Add(25*time.Hour)) || calls.Load() != 1 {
+	if s.agentNaming().TryName(context.Background(), "server", c, time.Now().Add(25*time.Hour)) || calls.Load() != 1 {
 		t.Fatal("periodic refresh exceeded total limit")
 	}
 }
@@ -292,34 +276,25 @@ func TestAgentNameUnchangedResultKeepsConfiguredInterval(t *testing.T) {
 	maximum, hours := 5, 24
 	setSettings(t, s, func(v *Settings) { v.AgentAutoNamingMax = &maximum; v.AgentAutoNamingIntervalHours = &hours })
 	c := f.sessions["server"][0]
-	key := agentNameKey("server", c.SessionID)
-	s.agentNames.mu.Lock()
-	if !s.agentNamesLocked(context.Background()) {
-		t.Fatal("ledger load")
-	}
-	rec := agentNameRecord{Machine: "server", Session: c.SessionID, Title: "修复 PDF 导出图片", RawTitle: c.Title, Changes: 1, NamedAt: time.Now().Add(-25 * time.Hour), NamedOutput: int(c.OutputTokensValue()) - 1}
-	if err := s.putAgentNameLocked(context.Background(), key, rec); err != nil {
-		t.Fatal(err)
-	}
-	s.agentNames.mu.Unlock()
+	key := agentnaming.Key("server", c.SessionID)
+	rec := agentnaming.Record{Machine: "server", Session: c.SessionID, Title: "修复 PDF 导出图片", RawTitle: c.Title, Changes: 1, NamedAt: time.Now().Add(-25 * time.Hour), NamedOutput: int(c.OutputTokensValue()) - 1}
+	putAgentNameRecord(t, s, rec)
 	now := time.Now()
-	if !s.tryAgentName(context.Background(), "server", c, now) || calls.Load() != 1 {
+	if !s.agentNaming().TryName(context.Background(), "server", c, now) || calls.Load() != 1 {
 		t.Fatal("periodic check missing")
 	}
-	s.agentNames.mu.Lock()
-	got := s.agentNames.records[key]
-	s.agentNames.mu.Unlock()
+	got := s.agentNaming().LedgerRecord(key)
 	if got.Changes != 1 || got.NamedOutput != int(c.OutputTokensValue()) || !got.NamedAt.Equal(now) {
 		t.Fatalf("unchanged name did not advance its cost baseline: %+v", got)
 	}
 	c.SetOutputTokens(int(c.OutputTokensValue()) + 1)
 	c.UpdatedAt = now.Add(2 * time.Hour)
 	v := s.settings(context.Background())
-	if agentNameDue(v, got, c, now.Add(2*time.Hour)) {
+	if agentnaming.Due(namingPrefs(v), got, c, now.Add(2*time.Hour)) {
 		t.Fatal("daily setting retried an unchanged name after only two hours")
 	}
 	c.UpdatedAt = now.Add(25 * time.Hour)
-	if !agentNameDue(v, got, c, now.Add(25*time.Hour)) {
+	if !agentnaming.Due(namingPrefs(v), got, c, now.Add(25*time.Hour)) {
 		t.Fatal("daily refresh never became due again")
 	}
 }
@@ -329,13 +304,14 @@ func TestAgentNamesDrainAnIdleInventoryWithoutAnotherEvent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.running.Store(&ctx)
 	t.Cleanup(cancel)
-	s.agentNames.interval = 5 * time.Millisecond
-	list := []proto.Session{}
+	s.agentNaming().SetPassDelay(5 * time.Millisecond)
+	list, keys := []proto.Session{}, []string{}
 	for _, id := range []string{"s1", "s2", "s3"} {
 		list = append(list, proto.Session{SessionID: id, Title: "Claude Code", TitleSource: proto.TitleSourcePrompt, Status: proto.StatusIdle})
+		keys = append(keys, agentnaming.Key("server", id))
 	}
 	f.setSessions("server", list...)
-	s.agentNamesChanged(DeviceSessions{MachineID: "server", Sessions: list})
+	s.agentNaming().SessionsChanged(DeviceSessions{MachineID: "server", Sessions: list})
 	deadline := time.NewTimer(5 * time.Second)
 	tick := time.NewTicker(5 * time.Millisecond)
 	defer deadline.Stop()
@@ -345,12 +321,10 @@ func TestAgentNamesDrainAnIdleInventoryWithoutAnotherEvent(t *testing.T) {
 		case <-deadline.C:
 			t.Fatal("one initial list did not drain all eligible idle names")
 		case <-tick.C:
-			s.agentNames.mu.Lock()
-			complete := !s.agentNames.running && s.agentNames.timer == nil
-			for _, c := range list {
-				complete = complete && s.agentNames.records[agentNameKey("server", c.SessionID)].Changes == 1
+			complete, records := s.agentNaming().PassesIdle(keys...)
+			for _, r := range records {
+				complete = complete && r.Changes == 1
 			}
-			s.agentNames.mu.Unlock()
 			if complete {
 				if calls.Load() != 3 {
 					t.Fatalf("one-shot inventory calls=%d", calls.Load())
@@ -367,8 +341,8 @@ func TestAgentNameContextBoundsAndGolden(t *testing.T) {
 	for seq := 4; seq <= 7; seq++ {
 		f.items = append(f.items, proto.Item{Seq: seq, Role: "assistant", Kind: proto.KindText, Text: strings.Repeat("最近回复", 3000)})
 	}
-	first, recent, err := s.agentNameDialogue(context.Background(), "server", "s1")
-	if err != nil || !utf8.ValidString(first) || !utf8.ValidString(recent) || utf8.RuneCountInString(first) > agentNamingFirstRunes || utf8.RuneCountInString(recent) > agentNamingRecentRunes {
+	first, recent, err := s.agentNaming().Dialogue(context.Background(), "server", "s1")
+	if err != nil || !utf8.ValidString(first) || !utf8.ValidString(recent) || utf8.RuneCountInString(first) > agentnaming.FirstRunes || utf8.RuneCountInString(recent) > agentnaming.RecentRunes {
 		t.Fatalf("bounds: %v first=%d recent=%d", err, utf8.RuneCountInString(first), utf8.RuneCountInString(recent))
 	}
 	golden(t, "agent_session_name.system", prompts.RenderAgentSessionName())
@@ -379,26 +353,26 @@ func TestAgentNameContextBoundsAndGolden(t *testing.T) {
 func TestAgentNameSkipsAgentIntroducedAndSubagent(t *testing.T) {
 	now := time.Now()
 	base := proto.Session{SessionID: "s1", Title: "Claude Code", TitleSource: proto.TitleSourcePrompt, Status: proto.StatusWorking, UpdatedAt: now}
-	if !agentNameDue(Settings{}, agentNameRecord{}, base, now) {
+	if !agentnaming.Due(namingPrefs(Settings{}), agentnaming.Record{}, base, now) {
 		t.Fatal("baseline user session should be eligible")
 	}
 
 	sub := base
 	sub.IsSubagent = true
-	if agentNameDue(Settings{}, agentNameRecord{}, sub, now) {
+	if agentnaming.Due(namingPrefs(Settings{}), agentnaming.Record{}, sub, now) {
 		t.Fatal("subagent session must not be due for auto-naming")
 	}
 
 	intro := base
 	intro.SetAgentIntroduced(true)
-	if agentNameDue(Settings{}, agentNameRecord{}, intro, now) {
+	if agentnaming.Due(namingPrefs(Settings{}), agentnaming.Record{}, intro, now) {
 		t.Fatal("agent_introduced session must not be due for auto-naming")
 	}
 
 	s, f, calls := namingFixture(t, func(w http.ResponseWriter, r *http.Request) { namingReply(w, "Fix export") })
 	f.setSessions("server", sub, intro)
-	if s.tryAgentName(context.Background(), "server", sub, now) || s.tryAgentName(context.Background(), "server", intro, now) {
-		t.Fatal("tryAgentName must skip subagent and agent_introduced sessions")
+	if s.agentNaming().TryName(context.Background(), "server", sub, now) || s.agentNaming().TryName(context.Background(), "server", intro, now) {
+		t.Fatal("TryName must skip subagent and agent_introduced sessions")
 	}
 	if calls.Load() != 0 {
 		t.Fatalf("expected 0 model calls, got %d", calls.Load())
@@ -424,40 +398,36 @@ func TestAgentNameNoDialogueDefersUntilActivityWithoutBurningFailures(t *testing
 	f.setSessions("server", c)
 
 	// 1. First pass sees no_dialogue: records activity marker, keeps Failures == 0.
-	if !s.tryAgentName(context.Background(), "server", c, t0) {
+	if !s.agentNaming().TryName(context.Background(), "server", c, t0) {
 		t.Fatal("first attempt should have run")
 	}
 	if calls.Load() != 0 {
 		t.Fatalf("model should not be called on no_dialogue, calls=%d", calls.Load())
 	}
-	key := agentNameKey("server", c.SessionID)
-	s.agentNames.mu.Lock()
-	rec := s.agentNames.records[key]
-	s.agentNames.mu.Unlock()
+	key := agentnaming.Key("server", c.SessionID)
+	rec := s.agentNaming().LedgerRecord(key)
 	if rec.Failures != 0 || rec.LastFailure != "no_dialogue" || rec.NoDialogueRev != 1 || !rec.NoDialogueUpdatedAt.Equal(t0) {
 		t.Fatalf("unexpected ledger record after no_dialogue: %+v", rec)
 	}
 
 	// 2. Repeated polls with unchanged activity are deferred (even hours later) with zero retries.
 	for i := 1; i <= 5; i++ {
-		if s.tryAgentName(context.Background(), "server", c, t0.Add(time.Duration(i)*time.Hour)) {
+		if s.agentNaming().TryName(context.Background(), "server", c, t0.Add(time.Duration(i)*time.Hour)) {
 			t.Fatalf("attempt %d retried without new session activity", i)
 		}
 	}
 
-	// 3. Even if activity advances > agentNamingFailureLimit times before dialogue appears, Failures stays 0
+	// 3. Even if activity advances > agentnaming.FailureLimit times before dialogue appears, Failures stays 0
 	// (never permanently blacklisted).
-	for step := 2; step <= agentNamingFailureLimit+2; step++ {
+	for step := 2; step <= agentnaming.FailureLimit+2; step++ {
 		c.Rev = int64(step)
 		c.UpdatedAt = t0.Add(time.Duration(step) * time.Minute)
 		f.setSessions("server", c)
-		if !s.tryAgentName(context.Background(), "server", c, c.UpdatedAt) {
+		if !s.agentNaming().TryName(context.Background(), "server", c, c.UpdatedAt) {
 			t.Fatalf("step %d with new Rev did not recheck", step)
 		}
 	}
-	s.agentNames.mu.Lock()
-	rec = s.agentNames.records[key]
-	s.agentNames.mu.Unlock()
+	rec = s.agentNaming().LedgerRecord(key)
 	if rec.Failures != 0 {
 		t.Fatalf("no_dialogue burned permanent Failures: %+v", rec)
 	}
@@ -468,18 +438,16 @@ func TestAgentNameNoDialogueDefersUntilActivityWithoutBurningFailures(t *testing
 	c.UpdatedAt = t0.Add(20 * time.Minute)
 	c.SetOutputTokens(42)
 	f.setSessions("server", c)
-	if !s.tryAgentName(context.Background(), "server", c, c.UpdatedAt) {
+	if !s.agentNaming().TryName(context.Background(), "server", c, c.UpdatedAt) {
 		t.Fatal("session with new dialogue was not named (permanently blacklisted)")
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("expected 1 model call once dialogue arrived, got %d", calls.Load())
 	}
-	if got := s.agentDisplayName("server", c); got != "Fix PDF export" {
+	if got := s.agentNaming().DisplayName("server", c); got != "Fix PDF export" {
 		t.Fatalf("expected named title, got %q", got)
 	}
-	s.agentNames.mu.Lock()
-	rec = s.agentNames.records[key]
-	s.agentNames.mu.Unlock()
+	rec = s.agentNaming().LedgerRecord(key)
 	if rec.Failures != 0 || rec.LastFailure != "" || rec.NoDialogueRev != 0 {
 		t.Fatalf("expected no_dialogue fields cleared after naming: %+v", rec)
 	}
@@ -502,14 +470,9 @@ func autoname(t *testing.T, s *Service, role, machine, sid string) (int, map[str
 	return rec.Code, body
 }
 
-func putAgentNameRecord(t *testing.T, s *Service, rec agentNameRecord) {
+func putAgentNameRecord(t *testing.T, s *Service, rec agentnaming.Record) {
 	t.Helper()
-	s.agentNames.mu.Lock()
-	defer s.agentNames.mu.Unlock()
-	if !s.agentNamesLocked(context.Background()) {
-		t.Fatal("ledger load")
-	}
-	if err := s.putAgentNameLocked(context.Background(), agentNameKey(rec.Machine, rec.Session), rec); err != nil {
+	if err := s.agentNaming().PutLedgerRecord(context.Background(), rec); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -579,15 +542,15 @@ func TestRequestedAgentNameIgnoresBackgroundLimits(t *testing.T) {
 	})
 	setSettings(t, s, func(v *Settings) { off := false; v.AgentAutoNaming = &off })
 	c := f.sessions["server"][0]
-	putAgentNameRecord(t, s, agentNameRecord{Machine: "server", Session: "s1", Title: "整理导出文档", RawTitle: c.Title, Changes: 1, NamedAt: time.Now().Add(-time.Hour), Failures: 2, LastFailure: "invalid_name", NextAttempt: time.Now().Add(time.Hour)})
-	if s.tryAgentName(context.Background(), "server", c, time.Now()) || calls.Load() != 0 {
+	putAgentNameRecord(t, s, agentnaming.Record{Machine: "server", Session: "s1", Title: "整理导出文档", RawTitle: c.Title, Changes: 1, NamedAt: time.Now().Add(-time.Hour), Failures: 2, LastFailure: "invalid_name", NextAttempt: time.Now().Add(time.Hour)})
+	if s.agentNaming().TryName(context.Background(), "server", c, time.Now()) || calls.Load() != 0 {
 		t.Fatal("the fixture's background naming is not exhausted")
 	}
 	status, body := autoname(t, s, roleFull, "server", "s1")
 	if status != http.StatusOK || body["ok"] != true || body["title"] != "修复 PDF 导出图片" || body["title_source"] != "auto" || body["changed"] != true {
 		t.Fatalf("answer: %d %v", status, body)
 	}
-	if got := s.agentDisplayName("server", c); got != "修复 PDF 导出图片" || calls.Load() != 1 {
+	if got := s.agentNaming().DisplayName("server", c); got != "修复 PDF 导出图片" || calls.Load() != 1 {
 		t.Fatalf("shared title %q after %d calls", got, calls.Load())
 	}
 	rec := agentNameRecordOf(s, "server", "s1")
@@ -598,7 +561,7 @@ func TestRequestedAgentNameIgnoresBackgroundLimits(t *testing.T) {
 	if status, body = autoname(t, s, roleFull, "server", "s1"); status != http.StatusOK || body["changed"] != false || calls.Load() != 2 {
 		t.Fatalf("second request: %d %v after %d calls", status, body, calls.Load())
 	}
-	if s.tryAgentName(context.Background(), "server", c, time.Now()) || calls.Load() != 2 {
+	if s.agentNaming().TryName(context.Background(), "server", c, time.Now()) || calls.Load() != 2 {
 		t.Fatal("the background renamed a session the user just named")
 	}
 	f.mu.Lock()
@@ -620,14 +583,14 @@ func TestRequestedAgentNameReplacesAManualName(t *testing.T) {
 	manual := f.sessions["server"][0]
 	manual.Title, manual.TitleSource, manual.TitleManual = "我选的名字", proto.TitleSourceManual, true
 	f.setSessions("server", manual) // the node applied /rename
-	if got := s.agentDisplayName("server", manual); got != "" {
+	if got := s.agentNaming().DisplayName("server", manual); got != "" {
 		t.Fatalf("a native custom title was decorated before the request: %q", got)
 	}
 	if status, body := autoname(t, s, roleFull, "server", "s1"); status != http.StatusOK || body["title"] != "修复 PDF 导出图片" || body["changed"] != true {
 		t.Fatalf("answer: %d %v", status, body)
 	}
 	row := manual
-	s.nameAgentRow("server", &row)
+	s.agentNaming().NameRow("server", &row)
 	if row.Title != "修复 PDF 导出图片" || row.TitleSource != proto.TitleSourceAuto || row.TitleManual {
 		t.Fatalf("row: title=%q source=%q manual=%v", row.Title, row.TitleSource, row.TitleManual)
 	}
@@ -635,24 +598,24 @@ func TestRequestedAgentNameReplacesAManualName(t *testing.T) {
 		t.Fatalf("ledger: %+v", rec)
 	}
 	// The background sees a custom title: it neither calls the model nor takes the requested name away.
-	if s.tryAgentName(context.Background(), "server", manual, time.Now()) || calls.Load() != 1 || s.agentDisplayName("server", manual) != "修复 PDF 导出图片" {
+	if s.agentNaming().TryName(context.Background(), "server", manual, time.Now()) || calls.Load() != 1 || s.agentNaming().DisplayName("server", manual) != "修复 PDF 导出图片" {
 		t.Fatal("the background pass dropped or replaced the requested name")
 	}
 	// A native rename after it wins at once, and the next pass records it as the user's.
 	renamed := manual
 	renamed.Title = "终端里改的名字"
 	f.setSessions("server", renamed)
-	if got := s.agentDisplayName("server", renamed); got != "" {
+	if got := s.agentNaming().DisplayName("server", renamed); got != "" {
 		t.Fatalf("a later native rename did not win: %q", got)
 	}
-	if s.tryAgentName(context.Background(), "server", renamed, time.Now()) || calls.Load() != 1 {
+	if s.agentNaming().TryName(context.Background(), "server", renamed, time.Now()) || calls.Load() != 1 {
 		t.Fatal("the background named a session with a custom title")
 	}
 	if rec := agentNameRecordOf(s, "server", "s1"); !rec.Manual || rec.Requested || rec.Title != "" {
 		t.Fatalf("native rename not recorded as the user's: %+v", rec)
 	}
 	// Asked again, then renamed in the app: the hand-written name is the user's again.
-	if status, _ := autoname(t, s, roleFull, "server", "s1"); status != http.StatusOK || s.agentDisplayName("server", renamed) != "修复 PDF 导出图片" {
+	if status, _ := autoname(t, s, roleFull, "server", "s1"); status != http.StatusOK || s.agentNaming().DisplayName("server", renamed) != "修复 PDF 导出图片" {
 		t.Fatalf("second request: %d", status)
 	}
 	if _, err := s.Rename(context.Background(), RenameParams{MachineID: "server", SessionID: "s1", Params: map[string]any{"title": "又改回手写"}}); err != nil {
@@ -660,7 +623,7 @@ func TestRequestedAgentNameReplacesAManualName(t *testing.T) {
 	}
 	plain := renamed
 	plain.TitleSource, plain.TitleManual = proto.TitleSourcePrompt, false // before the node applies it
-	if rec := agentNameRecordOf(s, "server", "s1"); !rec.Manual || rec.Requested || s.agentDisplayName("server", plain) != "又改回手写" {
+	if rec := agentNameRecordOf(s, "server", "s1"); !rec.Manual || rec.Requested || s.agentNaming().DisplayName("server", plain) != "又改回手写" {
 		t.Fatalf("app rename after a requested name: %+v", rec)
 	}
 }
@@ -711,7 +674,7 @@ func TestRequestedAgentNameYieldsToARenameDuringTheCall(t *testing.T) {
 				t.Fatal("the request never answered")
 			}
 			want := map[string]string{"app": "我选的名字", "native": ""}[where] // "": the Agent's own custom title shows
-			if got := s.agentDisplayName("server", row); got != want {
+			if got := s.agentNaming().DisplayName("server", row); got != want {
 				t.Fatalf("the hand-written name was replaced: %q", got)
 			}
 			if rec := agentNameRecordOf(s, "server", "s1"); rec.Requested {
@@ -727,19 +690,19 @@ func TestRequestedAgentNameWithoutProvenance(t *testing.T) {
 	c := f.sessions["server"][0]
 	c.Title, c.TitleSource = "Background job retries", proto.TitleSourceUnknown
 	f.setSessions("server", c)
-	if s.tryAgentName(context.Background(), "server", c, time.Now()) || calls.Load() != 0 {
+	if s.agentNaming().TryName(context.Background(), "server", c, time.Now()) || calls.Load() != 0 {
 		t.Fatal("the background named a title of unknown provenance")
 	}
 	if status, body := autoname(t, s, roleFull, "server", "s1"); status != http.StatusOK || body["title"] != "Fix PDF export images" {
 		t.Fatalf("answer: %d %v", status, body)
 	}
 	row := c
-	s.nameAgentRow("server", &row)
+	s.agentNaming().NameRow("server", &row)
 	if row.Title != "Fix PDF export images" || row.TitleSource != proto.TitleSourceAuto {
 		t.Fatalf("row: %q %q", row.Title, row.TitleSource)
 	}
 	c.Title = "Background job retries, part two" // the runtime's own title moved on
-	if got := s.agentDisplayName("server", c); got != "" {
+	if got := s.agentNaming().DisplayName("server", c); got != "" {
 		t.Fatalf("a changed native title kept the old name: %q", got)
 	}
 }
@@ -829,7 +792,7 @@ func TestRequestedAgentNameRefusals(t *testing.T) {
 			if rec := agentNameRecordOf(s, "server", tc.sid); rec.Failures != 0 || !rec.NextAttempt.IsZero() || rec.Title != "" || rec.Requested {
 				t.Fatalf("a refused request changed the ledger: %+v", rec)
 			}
-			if got := s.agentDisplayName("server", f.sessions["server"][0]); got != "" {
+			if got := s.agentNaming().DisplayName("server", f.sessions["server"][0]); got != "" {
 				t.Fatalf("a refused request changed the name: %q", got)
 			}
 			if tc.code == "forbidden" && strings.Contains(strings.Join(lines, "\n"), "assistant-agent_naming.") {
@@ -840,9 +803,8 @@ func TestRequestedAgentNameRefusals(t *testing.T) {
 }
 
 func TestRequestedAgentNameTimesOut(t *testing.T) {
-	before := agentNamingTimeout
-	agentNamingTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { agentNamingTimeout = before })
+	before := agentnaming.SetNamingTimeout(50 * time.Millisecond)
+	t.Cleanup(func() { agentnaming.SetNamingTimeout(before) })
 	release := make(chan struct{})
 	s, _, _ := namingFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -883,7 +845,7 @@ func TestRequestedAgentNameRunsOncePerSession(t *testing.T) {
 	}
 	// Release the model only after all six callers have joined its outstanding request.
 	admitted := make(chan struct{}, waiting)
-	s.agentNames.requestJoined = func() { admitted <- struct{}{} }
+	s.agentNaming().OnRequestJoined(func() { admitted <- struct{}{} })
 	go ask("s1")
 	select {
 	case <-started:
@@ -900,7 +862,7 @@ func TestRequestedAgentNameRunsOncePerSession(t *testing.T) {
 			t.Fatal("a request never reached the shared call")
 		}
 	}
-	s.agentNames.requestJoined = nil
+	s.agentNaming().OnRequestJoined(nil)
 	// Another session has its own model call; this one still has only one caller.
 	go ask("s2")
 	select {
@@ -993,27 +955,27 @@ func TestAgentNameUsesHerdrTabAndProtectsManualRename(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	if !s.tryAgentName(ctx, "server", c, now) || calls.Load() != 1 || len(f.sends) != 1 {
+	if !s.agentNaming().TryName(ctx, "server", c, now) || calls.Load() != 1 || len(f.sends) != 1 {
 		t.Fatalf("automatic tab rename: calls = %d, sends = %v", calls.Load(), f.sends)
 	}
 	params := f.sends[0]["rename"].(map[string]any)
 	if params["tab_name"] != "Fix export" || params["title"] != nil || params["expected_tab_name"] != "agent-1" || params["tab_id"] != c.SlotID {
 		t.Fatalf("wrong rename request: %v", params)
 	}
-	if name := s.agentDisplayName("server", c); name != "" {
+	if name := s.agentNaming().DisplayName("server", c); name != "" {
 		t.Fatalf("automatic tab rename also wrote a separate title %q", name)
 	}
 	// First the node reports the automatic name, then the owner gives the tab another name in herdr.
 	c.SlotName = "Fix export"
-	s.tryAgentName(ctx, "server", c, now)
+	s.agentNaming().TryName(ctx, "server", c, now)
 	c.SlotName = "My export work"
 	c.UpdatedAt = now.Add(2 * time.Hour)
 	c.SetOutputTokens(int(c.OutputTokensValue()) + 1)
 	f.sessions["server"][0] = c
-	if s.tryAgentName(ctx, "server", c, c.UpdatedAt) || calls.Load() != 1 {
+	if s.agentNaming().TryName(ctx, "server", c, c.UpdatedAt) || calls.Load() != 1 {
 		t.Fatal("renamed an owner-named tab")
 	}
-	if rec := s.agentNames.records[agentNameKey("server", c.SessionID)]; !rec.ManualTab {
+	if rec := s.agentNaming().LedgerRecord(agentnaming.Key("server", c.SessionID)); !rec.ManualTab {
 		t.Fatalf("manual tab rename was not recorded: %+v", rec)
 	}
 }
@@ -1031,19 +993,15 @@ func TestAgentNameTabRenameDoesNotHoldTheNamingLock(t *testing.T) {
 	}
 	held := false
 	f.onRename = func() {
-		if !s.agentNames.mu.TryLock() {
-			held = true
-			return
-		}
-		s.agentNames.mu.Unlock()
+		held = held || s.agentNaming().NamingLockHeld()
 	}
-	if !s.tryAgentName(ctx, "server", c, time.Now()) || len(f.sends) != 1 {
+	if !s.agentNaming().TryName(ctx, "server", c, time.Now()) || len(f.sends) != 1 {
 		t.Fatalf("no tab rename: sends = %v", f.sends)
 	}
 	if held {
 		t.Fatal("the naming lock was held across the tab rename call")
 	}
-	if rec := s.agentNames.records[agentNameKey("server", c.SessionID)]; rec.TabName != "Fix export" || rec.LastFailure != "" {
+	if rec := s.agentNaming().LedgerRecord(agentnaming.Key("server", c.SessionID)); rec.TabName != "Fix export" || rec.LastFailure != "" {
 		t.Fatalf("the rename was not recorded: %+v", rec)
 	}
 }
@@ -1063,7 +1021,7 @@ func TestAgentNameDoesNotOverwriteTabRenamedDuringNaming(t *testing.T) {
 	c.SpaceKind, c.SlotID, c.SlotName = "herdr", "w1:t1", "agent-1"
 	f.sessions["server"][0] = c
 	done := make(chan bool, 1)
-	go func() { done <- s.tryAgentName(ctx, "server", c, time.Now()) }()
+	go func() { done <- s.agentNaming().TryName(ctx, "server", c, time.Now()) }()
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
@@ -1298,7 +1256,7 @@ func TestAgentAutonameToolRefusesAnOrdinaryAgent(t *testing.T) {
 	if !res.IsError || len(ft.s.pendingQuestions()) != 0 || agentNameRecordOf(ft.s, "mac", "target-agent").Title != "" {
 		t.Fatalf("the ordinary Agent was authorized: %+v", res)
 	}
-	if got := ft.s.agentDisplayName("mac", proto.Session{SessionID: "target-agent"}); got != "" {
+	if got := ft.s.agentNaming().DisplayName("mac", proto.Session{SessionID: "target-agent"}); got != "" {
 		t.Fatalf("title: %q", got)
 	}
 }

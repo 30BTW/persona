@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/assistant/aisearch"
 	"github.com/nwverse/persona/server/internal/assistant/asktimeout"
 	"github.com/nwverse/persona/server/internal/assistant/autopull"
@@ -371,7 +372,7 @@ type Service struct {
 	titles           titleBook              // titles.go
 	extEvents        extEventBook           // extension_event.go
 	phoneKept        keptPhoneTools         // fleet_tools.go: the phone's tools as the hub last listed them
-	agentNames       agentNamingBook        // agent_naming.go
+	agentNames       agentNamingRef         // agentnaming_wire.go: the naming component, made at its first use
 	taskActivity     taskActivityBook       // task_close_activity.go: owner input/view activity, not read receipts
 	taskCloseStops   taskCloseStopBook      // tasks_close_stops.go: stopped Agents of completed tasks
 	spawnedDone      spawnedDoneBook        // tasks_spawned_close.go: completed task_spawn sessions on open to-dos
@@ -645,7 +646,7 @@ func New(o Options) *Service {
 	s.agentArchiveRoutes()
 	s.spaceCloseRoutes()
 	s.idleArchiveRoutes()
-	s.agentNamingRoutes()  // agent_naming_request.go
+	s.agentNaming().Routes()
 	s.questionReadRoutes() // question_reads.go
 	s.alwaysRoutes()
 	s.infoAccessRoutes()
@@ -1136,9 +1137,9 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			}
 		}
 	}
-	if err == nil && startsSession(method) {
-		if started, ok := desktopStartCalled(params, res); ok {
-			s.nameDesktopStart(device, started) // a session it made in Claude's desktop app (desktop_start_naming.go)
+	if err == nil && agentnaming.StartsSession(method) {
+		if started, ok := agentnaming.DesktopStartCalled(params, res); ok {
+			s.agentNaming().NameDesktopStart(device, started) // a session it made in Claude's desktop app (agentnaming)
 		}
 	}
 	laterTaken(err == nil)
@@ -1713,7 +1714,7 @@ func (s *Service) SessionsChanged(ctx context.Context, d DeviceSessions) {
 	s.wakeConversationSwitches()        // queued Assistant conversation batch items (conversations_switch.go)
 	s.models().FollowStarts(ctx, d)     // the app's starts, for launcher health (launcher_health_starts.go)
 	s.directionTreeSessions(d)          // an Agent of the direction tree may have moved (direction_tree.go)
-	s.agentNamesChanged(d)
+	s.agentNaming().SessionsChanged(d)
 }
 
 func randomHex(n int) string {

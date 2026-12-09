@@ -34,7 +34,7 @@ import (
 //     local command only, so it needs no sign-in, and the transcript holds the folder and the title the app shows (the
 //     app gives an imported session none of its own). The title is a placeholder, the folder's name
 //     (desktopPlaceholderTitle): never the first message, and its manager names the session from that message with the
-//     model once the start has ended (assistant/desktop_start_naming.go, #13728);
+//     model once the start has ended (assistant/agentnaming/desktop_start_naming.go, #13728);
 //  2. stamps the start's permission mode on the transcript's user lines (desktopStartMode, stampDesktopMode), the
 //     mode the app imports the session in;
 //  3. asks the app to import it (in the background; the app comes to the front all the same) and waits for its index to
@@ -557,9 +557,9 @@ func (n *Node) desktopScratchDir() string {
 }
 
 // desktopPlaceholderTitle names a new session of Claude's desktop app until its manager names it with the model
-// (assistant/desktop_start_naming.go): its folder's name, as a start with no message always had. The first message no
-// longer names it (#13728): an instruction template or pasted context made an unreadable title, and the title said
-// nothing of the task.
+// (assistant/agentnaming/desktop_start_naming.go): its folder's name, as a start with no message always had. The
+// first message no longer names it (#13728): an instruction template or pasted context made an unreadable title, and
+// the title said nothing of the task.
 func desktopPlaceholderTitle(dir string) string {
 	return filepath.Base(dir)
 }

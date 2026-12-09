@@ -75,7 +75,7 @@ func TestTaskStartNamesTabAfterSlowModel(t *testing.T) {
 		params["expected_tab_name"] != "inspect-the-failure" || params["tab_name"] != "Async Login" {
 		t.Fatalf("guarded rename = %v", params)
 	}
-	if got := s.agentDisplayName("box", proto.Session{SessionID: started.sid}); got != "Async Login" {
+	if got := s.agentNaming().DisplayName("box", proto.Session{SessionID: started.sid}); got != "Async Login" {
 		t.Fatalf("display title after the guarded rename = %q", got)
 	}
 }
@@ -255,7 +255,7 @@ func TestAgentTabNamingLanguagesAndPrefix(t *testing.T) {
 		if len(f.tabAsked) != 1 || !strings.Contains(f.tabAsked[0], "<title_language>"+tc.wantLang+"</title_language>") {
 			t.Fatalf("prompt=%q asked=%v wantLang=%q", tc.prompt, f.tabAsked, tc.wantLang)
 		}
-		if got := s.agentDisplayName("box", proto.Session{SessionID: "s1"}); got != tc.want {
+		if got := s.agentNaming().DisplayName("box", proto.Session{SessionID: "s1"}); got != tc.want {
 			t.Fatalf("prompt=%q reply=%q display=%q want=%q", tc.prompt, tc.reply, got, tc.want)
 		}
 		if tc.want != "" && (len(f.sends) != 1 || f.sends[0]["rename"].(map[string]any)["tab_id"] != "w1:t1" || f.sends[0]["rename"].(map[string]any)["tab_name"] != tc.want) {
