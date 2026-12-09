@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"encoding/json"
@@ -18,7 +16,7 @@ import (
 
 // rawModelService is an assistant whose "Knowledge base" connection speaks api ("" for the Messages API, or
 // "responses") to handler, with an extension kb-curator granted models.
-func rawModelService(t *testing.T, api string, handler http.HandlerFunc) *Service {
+func rawModelService(t *testing.T, api string, handler http.HandlerFunc) *Component {
 	t.Helper()
 	s, f, _ := modelService(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

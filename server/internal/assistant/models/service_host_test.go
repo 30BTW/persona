@@ -1,0 +1,804 @@
+package models
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/devices"
+	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/secretkey"
+)
+
+// serviceHost is the Host the root package's Service is for the component (models_wire.go's modelsHost), as the root's
+// tests built that Service: on the root's fake hub (fake_test.go's fakeHub, most with the machine "server"), with an
+// in-memory store or none, no device layer (Service.devs nil: no fleet), no trust source and no settings of its own
+// saved. The tests that moved here from the root package built such a Service only to reach the component
+// (#7891); they run on this host instead, so a change to the component runs them without compiling the root.
+//
+// Each Host method answers what the root's answers for that Service, and the hub's side keeps the fake hub's field
+// names, so the moved tests set and read them as they did. The Host is embedded nil: a method none of these tests
+// needs panics instead of answering a guess, and whoever moves the next test adds it here the same way.
+type serviceHostStub struct{ Host }
+
+type serviceHost struct {
+	serviceHostStub
+	*platformtest.FakeBase
+	c   *Component
+	mux *http.ServeMux
+
+	mu sync.Mutex
+	// hello is the hub's manager.hello answer.
+	hello assistantwire.Hello
+	// sessions are the machines the hub has, each with its sessions; devices, when set, is what devices.list answers
+	// instead of one online machine per key of sessions.
+	sessions map[string][]proto.Session
+	devices  []assistantwire.Device
+	// devs is Service.devs (nil: no device layer, as the root's tests' Service has); refs is Service.refs.
+	devs DeviceLayer
+	refs LauncherSecrets
+	// The nodes: launchers.list's answer (nil: the list fails), a machine's own list over it, launchers.models' by
+	// launcher, what launchers.managed gave each machine, the calls made, and answers a test gives by method.
+	launcherList []proto.Launcher
+	zshrc        map[string][]proto.Launcher
+	agentModels  map[string][]proto.AgentModel
+	managed      map[string][]proto.ManagedLauncher
+	calls        []assistantwire.DeviceCall
+	nodes        map[string]nodeAnswer
+	// The hub's plugins app: the launcher presets and the extensions granted models.
+	presets   []LauncherPreset
+	modelExts []assistantwire.ModelExtension
+	// ownModels: the test sets the hello's models itself, so it gets no fake model.
+	ownModels bool
+}
+
+// nodeAnswer answers a node method a test arranged (fakeHub.answerNode).
+type nodeAnswer func(device string, params json.RawMessage) (any, error)
+
+// newFakeHub is the root's fake hub, with no machine yet: the host before a component is made on it.
+func newFakeHub() *serviceHost {
+	return &serviceHost{mux: http.NewServeMux(), sessions: map[string][]proto.Session{}, managed: map[string][]proto.ManagedLauncher{}}
+}
+
+// withMachine adds the assistant's machine "server" (no sessions yet).
+func (h *serviceHost) withMachine() *serviceHost {
+	h.sessions["server"] = nil
+	h.hello.Assistant.MachineID = "server"
+	return h
+}
+
+// newServiceOn is the root's newServiceOn: the component on f with st as its store (nil: none), made as the root's New
+// makes it (its secret key, its routes), with the discovered launchers allowed everywhere and the hello's model the
+// fake one unless the test set its models (the root's withSettings).
+func newServiceOn(t *testing.T, f *serviceHost, st platform.Store) *Component {
+	t.Helper()
+	f.FakeBase = platformtest.NewBase(t)
+	f.SetStore(st)
+	if !f.ownModels && f.hello.Models.AI.BaseURL == "" {
+		f.hello.Models.AI = fakeModel(t)
+	}
+	c := New(f)
+	f.c = c
+	c.SetModelsSecret(secretkey.NewWithFallback(""))
+	c.ModelPickRoutes()
+	c.LastGoodRoutes()
+	c.ExecutionRoutes()
+	c.ModelConfigRoutes()
+	c.PurposeHealthRoutes()
+	c.ModelProfileRoutes()
+	c.LauncherRoutes()
+	c.MachineLauncherRoutes()
+	c.LauncherQuotaRoutes()
+	c.ProviderProbeRoutes()
+	c.ProviderCatalogRoutes()
+	c.LauncherImportRoutes()
+	c.LauncherHealthRoutes()
+	c.discoveredAllowAll = true
+	return c
+}
+
+// newTestService is the root's newTestService: the component on f with an in-memory store.
+func newTestService(t *testing.T, f *serviceHost) *Component {
+	t.Helper()
+	return newServiceOn(t, f, &platformtest.MemStore{})
+}
+
+// newStorelessService is the root's newStorelessService: the component on f with no database.
+func newStorelessService(t *testing.T, f *serviceHost) *Component {
+	t.Helper()
+	return newServiceOn(t, f, nil)
+}
+
+// discoveredTestService is the root's discoveredTestService: two workstations with discovered launchers stored, one
+// Persona-managed launcher, and the production opt-in gate for discovered launchers.
+func discoveredTestService(t *testing.T) (*Component, *serviceHost) {
+	t.Helper()
+	f := newFakeHub().withMachine()
+	f.devices = []assistantwire.Device{
+		{ID: "box-a", Name: "Workstation A", Online: true, Reachable: true, ClaudeVersion: "2.1.0"},
+		{ID: "box-b", Name: "Worker B", Online: true, Reachable: true, ClaudeVersion: "2.1.0"},
+	}
+	boxALaunchers := []proto.Launcher{
+		{Name: "claude", Source: "builtin", Agent: "claude"},
+		{Name: "codex", Source: "zshrc", Agent: "codex"},
+		{Name: "agy", Source: "agy", Agent: "agy", BuiltinCompanion: true, Assistant: true},
+		{Name: "dsh", Source: "dsh", Agent: "dsh"},
+		{Name: "provider-a", Source: "dsh", Agent: "dsh"},
+		{Name: "embedded-rt", Source: "embedded-rt", Agent: "dsh"},
+		{Name: "pi-web", Source: "pi-files", Agent: "pi"},
+		{Name: "pi", Source: "zshrc", Agent: "pi"},
+		{Name: "claude-desktop", Source: proto.SourceClaudeDesktop, Agent: "claude"},
+		{Name: "codex-app", Source: proto.SourceCodexApp, Agent: "codex"},
+		{Name: "work-shell", Source: "zshrc"},
+	}
+	boxBLaunchers := []proto.Launcher{
+		{Name: "claude", Source: "builtin", Agent: "claude"},
+		{Name: "codex", Source: "zshrc", Agent: "codex"},
+		{Name: "pi", Source: "zshrc", Agent: "pi"},
+		{Name: "provider-b", Source: "dsh", Agent: "dsh"},
+	}
+	f.zshrc = map[string][]proto.Launcher{
+		"box-a": boxALaunchers,
+		"box-b": boxBLaunchers,
+	}
+	s := newServiceOn(t, f, &platformtest.MemStore{})
+	s.discoveredAllowAll = false // exercise production opt-in gate
+	if New(nil).discoveredAllowAll {
+		t.Fatal("production Component must enforce discovered opt-in by default")
+	}
+	ctx := context.Background()
+	if err := s.host.Store().PutSetting(ctx, LaunchersZshrcKey, f.zshrc); err != nil {
+		t.Fatal(err)
+	}
+	// Add one Persona-managed launcher to verify Core managed entries always stay visible.
+	managed := []StoredLauncher{{
+		ManagedLauncher: proto.ManagedLauncher{
+			Name:    "gw-primary",
+			Agent:   "claude",
+			BaseURL: "https://gw.example.com",
+			Model:   "claude-opus-5-5",
+		},
+		Share: ShareAll,
+	}}
+	if err := s.host.Store().PutSetting(ctx, LaunchersManagedKey, managed); err != nil {
+		t.Fatal(err)
+	}
+	return s, f
+}
+
+// importTestHub is the root's importTestHub: the model service whose machine's shell aliases are aliases (or err).
+func importTestHub(t *testing.T, aliases []ZshrcAlias, err error) (*Component, http.Handler) {
+	s, f, _ := modelService(t)
+	old := ZshrcAliases
+	ZshrcAliases = func(context.Context, *Component, string) ([]ZshrcAlias, error) { return aliases, err }
+	t.Cleanup(func() { ZshrcAliases = old })
+	return s, f
+}
+
+// fakeModel is the model the root's fake hub gives a hello whose test does not set its models (fakeHub.fakeModel): a
+// Messages API that answers with empty text, as the root's answers a call no test arranged an answer for. The moved
+// tests only need the hello to name a model: none of them calls it (the root's fake fails a JSON-only judge prompt
+// instead; a test that asks one moves with that answer added here).
+func fakeModel(t *testing.T) ai.Config {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/" { // a node's port probe, not this test's client
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"content": []any{map[string]any{"type": "text", "text": ""}}, "stop_reason": "end_turn"})
+	}))
+	t.Cleanup(srv.Close)
+	key := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(key, []byte(fmt.Sprintf("%x", time.Now().UnixNano())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return ai.Config{BaseURL: srv.URL, APIKeyFile: key, Model: "fake"}
+}
+
+// ServeHTTP serves the component's routes, as the root's Service serves them among its own.
+func (h *serviceHost) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.mux.ServeHTTP(w, r) }
+
+func (h *serviceHost) Handle(pattern string, fn http.HandlerFunc) {
+	h.FakeBase.Handle(pattern, fn)
+	h.mux.HandleFunc(pattern, fn)
+}
+
+// The hub's side of platform.Base, as the root's Service reads it from its fake hub.
+
+func (h *serviceHost) Hello(context.Context) assistantwire.Hello {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hello
+}
+
+func (h *serviceHost) Lang(ctx context.Context) i18n.Lang {
+	return i18n.Lang(h.Hello(ctx).Locale).Or(i18n.Default)
+}
+
+func (h *serviceHost) RequestLang(r *http.Request) i18n.Lang {
+	if l := i18n.From(r.Context()); l != "" {
+		return l
+	}
+	return i18n.FromRequest(r).Or(h.Lang(r.Context()))
+}
+
+func (h *serviceHost) Devices(context.Context) []assistantwire.Device {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.devicesLocked()
+}
+
+func (h *serviceHost) Device(ctx context.Context, id string) (assistantwire.Device, bool) {
+	for _, d := range h.Devices(ctx) {
+		if d.ID == id {
+			return d, true
+		}
+	}
+	return assistantwire.Device{}, false
+}
+
+// devicesLocked is devices.list's answer (h.mu held).
+func (h *serviceHost) devicesLocked() []assistantwire.Device {
+	if h.devices != nil {
+		return slices.Clone(h.devices)
+	}
+	out := []assistantwire.Device{}
+	for id := range h.sessions {
+		out = append(out, assistantwire.Device{ID: id, Name: id, Online: true, Reachable: true})
+	}
+	return out
+}
+
+func (h *serviceHost) Call(ctx context.Context, device, method string, params, out any) error {
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	res, err := h.deviceCall(ctx, assistantwire.DeviceCall{Device: device, Method: method, Params: raw})
+	if err != nil || out == nil || len(res) == 0 {
+		return err
+	}
+	return json.Unmarshal(res, out)
+}
+
+// deviceCall is the fake hub's answer to a node call the models make (fakeHub.deviceCall).
+func (h *serviceHost) deviceCall(_ context.Context, p assistantwire.DeviceCall) (json.RawMessage, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.calls = append(h.calls, p)
+	if p.Device == assistantwire.DeviceAll && p.Method == assistantwire.DeviceDevicesList {
+		return json.Marshal(map[string]any{"devices": h.devicesLocked(), "complete": false, "others": []string(nil)})
+	}
+	if _, ok := h.sessions[p.Device]; !ok {
+		return nil, fmt.Errorf("%w %q", assistantwire.ErrNoDevice, p.Device)
+	}
+	if answer := h.nodes[p.Method]; answer != nil {
+		out, err := answer(p.Device, p.Params)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(out)
+	}
+	var a map[string]any
+	_ = json.Unmarshal(p.Params, &a)
+	name, _ := a["name"].(string)
+	switch p.Method {
+	case assistantwire.DeviceLaunchersCheck:
+		turn := a["assistant_turn"] == true && launcherAgent(name) == "claude"
+		return json.Marshal(proto.LauncherCheck{OK: true, Agent: launcherAgent(name), Model: "m", Answer: "ok", AssistantTurn: turn})
+	case assistantwire.DeviceLaunchersRepair:
+		return nil, errors.New("unknown method launchers.repair")
+	case assistantwire.DeviceLaunchersProbe:
+		return json.Marshal(map[string]any{"detail": proto.LauncherDetail{Agent: launcherAgent(name)}})
+	case assistantwire.DeviceLaunchersModelCheck:
+		return json.Marshal(map[string]any{"agent": launcherAgent(name)})
+	case assistantwire.DeviceLaunchersList:
+		if a["source"] == proto.ExternalLauncherSource {
+			list, ok := h.zshrc[p.Device]
+			if !ok {
+				list = h.launcherList
+			}
+			external := []proto.Launcher{}
+			for _, l := range list {
+				if proto.IsExternalLauncher(l.Name) {
+					external = append(external, l)
+				}
+			}
+			return json.Marshal(LauncherListing{Source: proto.ExternalLauncherSource, Launchers: external})
+		}
+		if l, ok := h.zshrc[p.Device]; ok {
+			return json.Marshal(map[string]any{"launchers": l})
+		}
+		if h.launcherList == nil {
+			return nil, errors.New("no launcher list here")
+		}
+		return json.Marshal(map[string]any{"launchers": h.launcherList})
+	case assistantwire.DeviceLaunchersModels:
+		list := h.agentModels[name]
+		if list == nil {
+			list = []proto.AgentModel{}
+		}
+		return json.Marshal(proto.LauncherModels{Agent: launcherAgent(name), Models: list})
+	case DeviceLaunchersCatalog, DeviceLaunchersOwnService:
+		return nil, fmt.Errorf("unknown method %s", p.Method)
+	case assistantwire.DeviceLaunchersManaged:
+		var m struct {
+			Launchers []proto.ManagedLauncher `json:"launchers"`
+		}
+		_ = json.Unmarshal(p.Params, &m)
+		h.managed[p.Device] = m.Launchers
+		return json.RawMessage(`{"ok":true}`), nil
+	case assistantwire.DeviceClaudeAuthStatus:
+		return nil, errors.New("unknown method claude.auth_status")
+	}
+	return json.RawMessage(`{}`), nil
+}
+
+// launcherAgent is the agent a launcher the fake hub's nodes list starts, by its name.
+func launcherAgent(name string) string {
+	for _, other := range []string{"codex", "gemini", "traex"} {
+		if strings.HasPrefix(name, other) {
+			return other
+		}
+	}
+	return "claude"
+}
+
+// AppCall is the fake hub's answer to the plugins app's methods the models call (fakeHub.AppCall).
+func (h *serviceHost) AppCall(_ context.Context, app, method string, _ any, out any) error {
+	h.mu.Lock()
+	var res any
+	switch app + " " + method {
+	case assistantwire.AppPlugins + " " + assistantwire.PluginsPresets:
+		res = map[string]any{"presets": h.presets}
+	case assistantwire.AppPlugins + " " + assistantwire.PluginsVoice:
+		res = map[string]any{"plugins": nil}
+	case assistantwire.AppPlugins + " " + assistantwire.PluginsModels:
+		res = map[string]any{"extensions": h.modelExts}
+	case assistantwire.AppPlugins + " " + assistantwire.PluginsNeedTriage:
+		res = map[string]any{"names": nil}
+	}
+	h.mu.Unlock()
+	if res == nil {
+		return fmt.Errorf("unexpected %s %s", app, method)
+	}
+	raw, err := json.Marshal(res)
+	if err != nil || out == nil {
+		return err
+	}
+	return json.Unmarshal(raw, out)
+}
+
+// The models' own Host methods, as the root's modelsHost answers them for its tests' Service.
+
+func (h *serviceHost) AssistantID() string { return "" }
+
+func (h *serviceHost) DeviceLayer() DeviceLayer {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.devs
+}
+
+func (h *serviceHost) PhysicalDeviceLayer() DeviceLayer { return h.DeviceLayer() }
+
+func (h *serviceHost) FleetOn() bool { return h.DeviceLayer() != nil }
+
+func (h *serviceHost) Standalone() bool { return false }
+
+func (h *serviceHost) Canonical(machine string) string {
+	if d := h.DeviceLayer(); d != nil {
+		return d.Canonical(machine)
+	}
+	return machine
+}
+
+func (h *serviceHost) SameMachine(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if d := h.DeviceLayer(); d != nil {
+		return d.Canonical(a) == d.Canonical(b)
+	}
+	return a == b
+}
+
+func (h *serviceHost) MachinePending(context.Context, string) bool { return false }
+
+func (h *serviceHost) SecretRefs() LauncherSecrets {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.refs
+}
+
+// savedSettings are the root's own settings as saved: none in these tests, so what is read is the zero value; false
+// when the store cannot be read (Service.savedSettings).
+func (h *serviceHost) savedSettings(ctx context.Context) (rootSettings, bool) {
+	var v rootSettings
+	if st := h.Store(); st != nil {
+		if _, err := st.Setting(ctx, "assistant", &v); err != nil {
+			return rootSettings{}, false
+		}
+	}
+	return v, true
+}
+
+// rootSettings are the fields of the root's Settings the models read.
+type rootSettings struct {
+	MachineID string `json:"machine_id"`
+	Launcher  string `json:"launcher"`
+}
+
+// effective is the root's effective: the hello's machine and launcher where the saved settings name none.
+func (h *serviceHost) effective(ctx context.Context, v rootSettings) rootSettings {
+	def := h.Hello(ctx).Assistant
+	if v.MachineID == "" || !slices.Contains(def.Machines, v.MachineID) {
+		v.MachineID = def.MachineID
+	}
+	v.Launcher = cmp.Or(v.Launcher, def.Launcher, "claude")
+	return v
+}
+
+func (h *serviceHost) Settings(ctx context.Context) SettingsView {
+	saved, _ := h.savedSettings(ctx)
+	v := h.effective(ctx, saved)
+	return NewSettingsView(v.MachineID, "", v.MachineID, v.Launcher, "", nil, false)
+}
+
+func (h *serviceHost) SavedLauncher(ctx context.Context) (string, bool) {
+	v, ok := h.savedSettings(ctx)
+	return v.Launcher, ok
+}
+
+func (h *serviceHost) SavedEffectiveLauncher(ctx context.Context) (string, bool) {
+	v, ok := h.savedSettings(ctx)
+	if !ok {
+		return "", false
+	}
+	return h.effective(ctx, v).Launcher, true
+}
+
+func (h *serviceHost) AssistantDefaultLauncher(ctx context.Context) string {
+	v, _ := h.savedSettings(ctx)
+	return h.effective(ctx, v).Launcher
+}
+
+func (h *serviceHost) MainMachine(ctx context.Context) string { return h.Settings(ctx).machineID }
+
+func (h *serviceHost) LauncherNow(ctx context.Context) string {
+	if rec, err := h.c.ModelRecord(ctx, "assistant"); err == nil && rec.Binding.Provider != "" {
+		return strings.TrimPrefix(rec.Binding.Provider, "launcher.")
+	}
+	return h.Settings(ctx).launcher
+}
+
+func (h *serviceHost) MachineByName(ctx context.Context, id string) (assistantwire.Device, bool) {
+	list := h.Devices(ctx)
+	for _, m := range list {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	for _, m := range list {
+		if strings.EqualFold(m.Name, id) || strings.EqualFold(m.SSHHost, id) {
+			return m, true
+		}
+	}
+	return assistantwire.Device{}, false
+}
+
+// ProfileChanged: of what the root does when the profile changes, the launcher lists are the models'.
+func (h *serviceHost) ProfileChanged(context.Context) { h.c.InvalidateLauncherListCache("") }
+
+// StartEventWrite runs write on its own goroutine, as the root's does before its Service runs.
+func (h *serviceHost) StartEventWrite(write func()) { go write() }
+
+func (h *serviceHost) HistoryTimeout() time.Duration { return 5 * time.Second }
+
+func (h *serviceHost) MissingCode(text string) string {
+	t := strings.ToLower(text)
+	switch {
+	case strings.Contains(t, "command not found: claude") || strings.Contains(t, "claude: command not found") ||
+		strings.Contains(t, "claude not found"):
+		return proto.CodeClaudeMissing
+	case strings.Contains(t, "command not found"):
+		return proto.CodeLauncherMissing
+	}
+	return ""
+}
+
+// The root's per-request device list memo (devices_list_cache.go): the fake keeps no list, only the marks the models
+// read, and the models' settings memo the root's memo turns on with it. WithRequestDevices is left to the nil Host: the
+// root's seeds the memo with the devices it is given, which Devices would then answer, and no moved test reaches it.
+
+type requestDeviceMemoKey struct{}
+
+func (h *serviceHost) WithRequestDeviceMemo(ctx context.Context) context.Context {
+	return context.WithValue(WithSettingsMemo(ctx), requestDeviceMemoKey{}, true)
+}
+
+func (h *serviceHost) WithoutRequestDeviceMemo(ctx context.Context) context.Context {
+	if !h.InRequestDeviceMemo(ctx) {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, requestDeviceMemoKey{}, nil)
+	return context.WithValue(ctx, SettingsMemoKey{}, nil)
+}
+
+func (h *serviceHost) InRequestDeviceMemo(ctx context.Context) bool {
+	on, _ := ctx.Value(requestDeviceMemoKey{}).(bool)
+	return on
+}
+
+// The root's test helpers the moved tests use, for the component on serviceHost.
+
+// modelService is the root's modelService: the component on a hub with the machine server whose hello has no model
+// connection (the test sets h.hello.Models), and its store.
+func modelService(t *testing.T) (*Component, *serviceHost, *platformtest.MemStore) {
+	t.Helper()
+	f := newFakeHub().withMachine()
+	f.ownModels = true
+	st := &platformtest.MemStore{}
+	return newServiceOn(t, f, st), f, st
+}
+
+// launcherTestService is the root's launcherTestService: modelService's component with its routes served.
+func launcherTestService(t *testing.T) (*Component, http.Handler) {
+	s, h, _ := modelService(t)
+	return s, h
+}
+
+const fakeKey = "sk-test-probe-0123456789"
+
+func launcherCall(t *testing.T, mux http.Handler, method, path, body string) (int, string) {
+	t.Helper()
+	r := httptest.NewRecorder()
+	mux.ServeHTTP(r, httptest.NewRequest(method, path, strings.NewReader(body)))
+	return r.Code, r.Body.String()
+}
+
+func putLaunchers(t *testing.T, s *Component, list ...StoredLauncher) {
+	t.Helper()
+	if err := s.PutSetting(context.Background(), LaunchersManagedKey, list); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func probeResult(t *testing.T, mux http.Handler, path, body string) map[string]any {
+	t.Helper()
+	code, raw := launcherCall(t, mux, "POST", path, body)
+	if code != 200 {
+		t.Fatalf("%s: %d %s", path, code, raw)
+	}
+	if strings.Contains(raw, fakeKey) || strings.Contains(raw, "hdr-secret-value") {
+		t.Fatalf("%s leaked a secret: %s", path, raw)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+type probeRoundTrip func(*http.Request) (*http.Response, error)
+
+func (f probeRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Intercept every request, including those with the official hostname: no test contacts DeepSeek.
+func interceptProbe(t *testing.T, f probeRoundTrip) {
+	t.Helper()
+	old := http.DefaultTransport
+	http.DefaultTransport = f
+	t.Cleanup(func() { http.DefaultTransport = old })
+}
+
+func probeResponse(r *http.Request, status int, body string) *http.Response {
+	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}
+}
+
+func completeAs(s *Component, ext, params string) (assistantwire.ModelCompleteResult, error) {
+	raw, _ := json.Marshal(assistantwire.ExtensionComplete{Extension: ext, Params: json.RawMessage(params)})
+	out, ok, err := s.ModelsRequest(context.Background(), assistantwire.MethodModelsExtensionComplete, raw)
+	var res assistantwire.ModelCompleteResult
+	if !ok {
+		return res, errors.New("not answered")
+	}
+	if err != nil {
+		return res, err
+	}
+	b, _ := json.Marshal(out)
+	_ = json.Unmarshal(b, &res)
+	return res, nil
+}
+
+// jsonText is v as JSON text (the root's inbox_group.go).
+func jsonText(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func healthState(s *Component, machine, launcher string) LauncherHealth {
+	r, _ := s.LauncherHealth(context.Background(), machine, launcher)
+	return r
+}
+
+// viaDevs answers model.http as a node would, or with err.
+type viaDevs struct {
+	DeviceLayer
+	calls atomic.Int32
+	viaMu sync.Mutex
+	err   error
+	saw   proto.ModelHTTPParams
+}
+
+func (d *viaDevs) getErr() error                { d.viaMu.Lock(); defer d.viaMu.Unlock(); return d.err }
+func (d *viaDevs) Has(id string) bool           { return id == "server" }
+func (d *viaDevs) Canonical(id string) string   { return id }
+func (d *viaDevs) List() []devices.Summary      { return nil }
+func (d *viaDevs) ConnectedAt(string) time.Time { return time.Time{} }
+func (d *viaDevs) CallNode(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error) {
+	d.calls.Add(1)
+	if method != proto.MethodModelHTTP || id != "server" {
+		return nil, fmt.Errorf("unexpected %s on %s", method, id)
+	}
+	if err := d.getErr(); err != nil {
+		return nil, err
+	}
+	var p proto.ModelHTTPParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, err
+	}
+	d.viaMu.Lock()
+	d.saw = p
+	d.viaMu.Unlock()
+	req, _ := http.NewRequestWithContext(ctx, cmp.Or(p.Method, http.MethodPost), p.URL, bytes.NewReader(p.Body))
+	if hdr := http.Header(p.Header).Clone(); hdr != nil {
+		req.Header = hdr
+	}
+	req.Header.Set("X-Sent-By", "node")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return json.Marshal(proto.ModelHTTPAnswer{Status: resp.StatusCode, Header: resp.Header, Body: body})
+}
+
+// fakeLauncherSecrets is a provider extension for exv:// references, with what extmgr keeps of launcher keys: values
+// by reference, every resolution that reached the provider noted, a kept value answering until it is revoked.
+type fakeLauncherSecrets struct {
+	mu       sync.Mutex
+	values   map[string]string
+	resolved []string // reference|launcher|machine
+	forgot   []string
+	// keeps: keep values as extmgr does (off: every use asks the provider). kept is what is kept, by
+	// reference|launcher|machine; away: references whose provider cannot be asked now (not signed in).
+	keeps bool
+	kept  map[string]string
+	away  map[string]bool
+	// channelAsks counts ChannelSecret calls: a channel's key asks only on a save or a rotation.
+	channelAsks int
+}
+
+func keptName(ref, launcher, machine string) string { return ref + "|" + launcher + "|" + machine }
+
+// resolve is the provider's answer for ref, as extmgr's resolveSecret takes it (f.mu held): a revoking failure drops
+// what is kept of ref.
+func (f *fakeLauncherSecrets) resolve(ref, launcher, machine string) (string, error) {
+	f.resolved = append(f.resolved, keptName(ref, launcher, machine))
+	if f.away[ref] {
+		return "", extmgr.NewSecretError("not_signed_in", i18n.Args{"provider": "Example Vault"})
+	}
+	if v, ok := f.values[ref]; ok {
+		return v, nil
+	}
+	for k := range f.kept {
+		if strings.HasPrefix(k, ref+"|") {
+			delete(f.kept, k)
+		}
+	}
+	return "", extmgr.NewSecretError("not_found", i18n.Args{"provider": "Example Vault"})
+}
+
+func (f *fakeLauncherSecrets) keep(ref, launcher, machine, v string) {
+	if f.kept == nil {
+		f.kept = map[string]string{}
+	}
+	for k := range f.kept {
+		if strings.HasPrefix(k, ref+"|"+launcher+"|") {
+			f.kept[k] = v
+		}
+	}
+	f.kept[keptName(ref, launcher, machine)] = v
+}
+
+func (f *fakeLauncherSecrets) LauncherSecret(_ context.Context, ref, launcher, machine string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v, ok := f.kept[keptName(ref, launcher, machine)]
+	if ok && f.keeps {
+		return v, nil
+	}
+	fresh, err := f.resolve(ref, launcher, machine)
+	switch {
+	case err == nil:
+		f.keep(ref, launcher, machine, fresh)
+	case ok && f.keeps && f.away[ref]:
+		return v, nil
+	}
+	return fresh, err
+}
+
+func (f *fakeLauncherSecrets) RefreshLauncherSecret(_ context.Context, ref, launcher, machine string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v, err := f.resolve(ref, launcher, machine)
+	if err == nil {
+		f.keep(ref, launcher, machine, v)
+	}
+	return err
+}
+
+// ChannelSecret asks the provider every time, keeping nothing (extmgr's does the same): noted as ref|channel|.
+func (f *fakeLauncherSecrets) ChannelSecret(_ context.Context, ref, channel string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.channelAsks++
+	return f.resolve(ref, channel, "")
+}
+
+func (f *fakeLauncherSecrets) ForgetLauncherSecrets(launcher string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forgot = append(f.forgot, launcher)
+	for k := range f.kept {
+		if strings.Split(k, "|")[1] == launcher {
+			delete(f.kept, k)
+		}
+	}
+}
+
+func (f *fakeLauncherSecrets) RetainLauncherSecrets(_ context.Context, keep func(launcher, machine, reference string) bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for k := range f.kept {
+		p := strings.Split(k, "|")
+		if !keep(p[1], p[2], p[0]) {
+			delete(f.kept, k)
+			f.forgot = append(f.forgot, k)
+		}
+	}
+}
+
+func (f *fakeLauncherSecrets) SecretProviderOf(ref string) (extension.SecretProvider, bool) {
+	if !strings.HasPrefix(ref, "exv://") {
+		return extension.SecretProvider{}, false
+	}
+	return extension.SecretProvider{Extension: "example-vault", Contribution: "vault", Name: "Example Vault"}, true
+}
+
+func (f *fakeLauncherSecrets) SecretReference(_ context.Context, ref string) *extmgr.SecretReferenceView {
+	return &extmgr.SecretReferenceView{Provider: "example-vault", ProviderName: "Example Vault", Reference: ref, Title: "Item › " + ref[strings.LastIndex(ref, "/")+1:]}
+}

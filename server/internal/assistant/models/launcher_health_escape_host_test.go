@@ -1,13 +1,9 @@
-//go:build !assistant_shard || assistant_launcher
-
-package assistant
+package models
 
 import (
 	"context"
 	"strings"
 	"testing"
-
-	"github.com/nwverse/persona/server/internal/assistant/models"
 )
 
 // A shell startup banner in front of the real 401 must not turn the record into cli_outdated: the noise goes before the
@@ -15,15 +11,15 @@ import (
 func TestRecordHealthCleansBeforeClassifying(t *testing.T) {
 	s := newStorelessService(t, newFakeHub())
 	ctx := context.Background()
-	s.models().RecordHealth(ctx, "dev", "work", models.HealthResult{Err: "[oh-my-zsh] Would you like to update?\nAPI Error: 401 invalid key"})
+	s.RecordHealth(ctx, "dev", "work", HealthResult{Err: "[oh-my-zsh] Would you like to update?\nAPI Error: 401 invalid key"})
 	r := healthState(s, "dev", "work")
-	if r.Kind != models.ErrKindAuth {
-		t.Fatalf("kind = %q, want %q (record %+v)", r.Kind, models.ErrKindAuth, r)
+	if r.Kind != ErrKindAuth {
+		t.Fatalf("kind = %q, want %q (record %+v)", r.Kind, ErrKindAuth, r)
 	}
 	if r.Error != "API Error: 401 invalid key" {
 		t.Fatalf("error = %q", r.Error)
 	}
-	if r.State != models.HealthFailing {
+	if r.State != HealthFailing {
 		t.Fatalf("state = %q", r.State)
 	}
 }
@@ -31,7 +27,7 @@ func TestRecordHealthCleansBeforeClassifying(t *testing.T) {
 func TestRecordHealthStripsEscapesFromError(t *testing.T) {
 	s := newStorelessService(t, newFakeHub())
 	ctx := context.Background()
-	s.models().RecordHealth(ctx, "dev", "work", models.HealthResult{Err: "\x1b[1;31mError: command not found: claude\x1b[0m"})
+	s.RecordHealth(ctx, "dev", "work", HealthResult{Err: "\x1b[1;31mError: command not found: claude\x1b[0m"})
 	r := healthState(s, "dev", "work")
 	if r.Error != "Error: command not found: claude" {
 		t.Fatalf("error = %q", r.Error)
@@ -47,13 +43,13 @@ func TestHealthRecordsCleanStoredRecords(t *testing.T) {
 	s := newStorelessService(t, newFakeHub())
 	raw := "\x1b[31mError: upstream refused\x1b[0m\n"
 	reason := "\x1b[33mwhy it is blocked\x1b[0m\nsecond"
-	s.models().HealthState().Mu.Lock()
-	s.models().HealthState().Loaded = true // the record is already there: nothing to load from a store
-	s.models().HealthState().Recs = map[string]*models.LauncherHealth{
-		models.HealthKey("dev", "work"): {Machine: "dev", Launcher: "work", State: models.HealthBlocked, Kind: models.ErrKindOther, Error: raw, BlockedReason: reason},
+	s.health.Mu.Lock()
+	s.health.Loaded = true // the record is already there: nothing to load from a store
+	s.health.Recs = map[string]*LauncherHealth{
+		HealthKey("dev", "work"): {Machine: "dev", Launcher: "work", State: HealthBlocked, Kind: ErrKindOther, Error: raw, BlockedReason: reason},
 	}
-	s.models().HealthState().Mu.Unlock()
-	got := s.models().HealthRecords(context.Background(), "", "dev")
+	s.health.Mu.Unlock()
+	got := s.HealthRecords(context.Background(), "", "dev")
 	if len(got) != 1 {
 		t.Fatalf("records: %d", len(got))
 	}
@@ -63,10 +59,10 @@ func TestHealthRecordsCleanStoredRecords(t *testing.T) {
 	if got[0].BlockedReason != "why it is blocked second" {
 		t.Fatalf("reason = %q", got[0].BlockedReason)
 	}
-	if one, _ := s.models().LauncherHealth(context.Background(), "dev", "work"); one.Error != "Error: upstream refused" {
+	if one, _ := s.LauncherHealth(context.Background(), "dev", "work"); one.Error != "Error: upstream refused" {
 		t.Fatalf("launcherHealth error = %q", one.Error)
 	}
-	stored := s.models().HealthState().Recs[models.HealthKey("dev", "work")]
+	stored := s.health.Recs[HealthKey("dev", "work")]
 	if stored.Error != raw || stored.BlockedReason != reason {
 		t.Fatalf("the stored record was changed: %+v", stored)
 	}
@@ -75,10 +71,10 @@ func TestHealthRecordsCleanStoredRecords(t *testing.T) {
 func TestSetHealthStateCleansBlockedReason(t *testing.T) {
 	s := newStorelessService(t, newFakeHub())
 	ctx := context.Background()
-	s.models().RecordHealth(ctx, "dev", "work", models.HealthResult{Err: "Error: broken"})
-	s.models().SetHealthState(ctx, "dev", "work", models.HealthBlocked, "\x1b[31mwhy\x1b[0m\nsecond", nil)
+	s.RecordHealth(ctx, "dev", "work", HealthResult{Err: "Error: broken"})
+	s.SetHealthState(ctx, "dev", "work", HealthBlocked, "\x1b[31mwhy\x1b[0m\nsecond", nil)
 	r := healthState(s, "dev", "work")
-	if r.State != models.HealthBlocked {
+	if r.State != HealthBlocked {
 		t.Fatalf("state = %q", r.State)
 	}
 	if r.BlockedReason != "why second" {

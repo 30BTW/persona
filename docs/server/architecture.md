@@ -1428,11 +1428,13 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   configuration, the launcher and purpose health books, the model picks, the execution channels) is the component's;
   the root reaches it through `s.models()` (`models_wire.go`, with its `Host`), which makes it for a `Service` a test
   builds as a literal too. It still registers its routes itself through `Host.Handle`, as they were before the move.
-  The root's integration tests of these clusters stay in the root while they build a `Service`; the hooks they seed and
-  read its state through, and the two rediscovery waits the root's `TestMain` shortens, are its `hooks.go`. The 147
-  tests of those clusters that need no root production code are internal tests of the component, so a change to it
-  runs them without compiling the root package; the key rotation's take their own database (`dbtest`) in the
-  component's own `TestMain`.
+  The root's integration tests of these clusters stay in the root while they need the root's own code or state; the
+  hooks they seed and read its state through, and the two rediscovery waits the root's `TestMain` shortens, are its
+  `hooks.go`. The 147 tests of those clusters that need no root production code are internal tests of the component,
+  so a change to it runs them without compiling the root package; the key rotation's take their own database
+  (`dbtest`) in the component's own `TestMain`. A root test that built a `Service` only to reach the component through
+  `s.models()` moves there too and runs on `serviceHost` (`server/internal/assistant/models/service_host_test.go`), a
+  `Host` that answers as that `Service` does and keeps the root fake hub's fields; its helpers are copies of the root's.
 - **The views component** is `assistant/views` (#23800): the conversation cards (the view tools, their stored cards
   and the feed snapshot's memo, the card actions and their delivery, the inline views a reply carries), the pages
   (Dashboards: the page tool, their drawing, events, taps, alerts, Overview cards, history and refresh) and the

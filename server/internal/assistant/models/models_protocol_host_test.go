@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -12,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/ai"
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -47,8 +44,8 @@ func TestProviderProtocolProbe(t *testing.T) {
 			}))
 			defer gw.Close()
 			s, mux := launcherTestService(t)
-			in := models.ProbeInput{BaseURL: gw.URL + "/team/v1", APIKey: fakeKey, Model: "m", API: api}
-			out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), in)
+			in := ProbeInput{BaseURL: gw.URL + "/team/v1", APIKey: fakeKey, Model: "m", API: api}
+			out := s.ProviderTest(i18n.With(context.Background(), i18n.En), in)
 			path := api
 			if api == "chat" {
 				path = "chat/completions"
@@ -71,17 +68,17 @@ func TestProviderProtocolProbe(t *testing.T) {
 				if status != http.StatusOK && status != http.StatusCreated {
 					t.Fatalf("save: %d %s", status, body)
 				}
-				if out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{Name: "chat"}); out["ok"] != true || gotPath != "/team/v1/chat/completions" {
+				if out := s.ProviderTest(i18n.With(context.Background(), i18n.En), ProbeInput{Name: "chat"}); out["ok"] != true || gotPath != "/team/v1/chat/completions" {
 					t.Fatalf("stored chat: %v %s", out, gotPath)
 				}
 			}
 			if api == "responses" {
 				_, body := launcherCall(t, mux, "POST", "/api/v1/launchers", fmt.Sprintf(`{"name":"resp","kind":"api","api":"responses","base_url":%q,"model":"m","api_key":%q}`, gw.URL+"/team", fakeKey))
-				if out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{Name: "resp"}); out["ok"] != true || gotPath != "/team/v1/responses" {
+				if out := s.ProviderTest(i18n.With(context.Background(), i18n.En), ProbeInput{Name: "resp"}); out["ok"] != true || gotPath != "/team/v1/responses" {
 					t.Fatalf("stored: %v %s %s", out, gotPath, body)
 				}
 				// Tested as Messages it sends what the stored method (empty: x-api-key) would launch with.
-				if out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{Name: "resp", API: "messages"}); out["ok"] != true || gotPath != "/team/v1/messages" || gotKey != fakeKey {
+				if out := s.ProviderTest(i18n.With(context.Background(), i18n.En), ProbeInput{Name: "resp", API: "messages"}); out["ok"] != true || gotPath != "/team/v1/messages" || gotKey != fakeKey {
 					t.Fatalf("override: %v %s %q", out, gotPath, gotKey)
 				}
 			}
@@ -97,8 +94,8 @@ func TestProviderProtocolPreset(t *testing.T) {
 	}))
 	defer gw.Close()
 	s, hub, _ := modelService(t)
-	hub.presets = []models.LauncherPreset{{ID: "team/api", Kind: "api", API: "responses", BaseURL: gw.URL + "/prefix", Model: "example"}}
-	out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{Preset: "team/api"})
+	hub.presets = []LauncherPreset{{ID: "team/api", Kind: "api", API: "responses", BaseURL: gw.URL + "/prefix", Model: "example"}}
+	out := s.ProviderTest(i18n.With(context.Background(), i18n.En), ProbeInput{Preset: "team/api"})
 	if out["ok"] != true || path != "/prefix/v1/responses" || out["model"] != "example" {
 		t.Fatalf("%v path=%s", out, path)
 	}
@@ -113,7 +110,7 @@ func TestResponsesProbeRejectsUnfinishedStreams(t *testing.T) {
 	} {
 		gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
 		s, _ := launcherTestService(t)
-		out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL, Model: "m", API: "responses"})
+		out := s.ProviderTest(i18n.With(context.Background(), i18n.En), ProbeInput{BaseURL: gw.URL, Model: "m", API: "responses"})
 		gw.Close()
 		if out["ok"] != false || out["error"] == nil {
 			t.Fatalf("body %s: %v", body, out)
@@ -137,7 +134,7 @@ func TestResponsesProbeReadsStreamsLikeTheRuntime(t *testing.T) {
 		"completed after a comment and id": {": ping\n\n" + delta + "\n\nid: 2\n" + `data: {"type":"response.completed"}`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := models.ResponsesProbeCompleted(strings.NewReader(c.body)); got != c.ok {
+			if got := ResponsesProbeCompleted(strings.NewReader(c.body)); got != c.ok {
 				t.Errorf("probe ok %v, want %v", got, c.ok)
 			}
 			gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(c.body)) }))
@@ -157,7 +154,7 @@ func TestProviderProbeFailureClasses(t *testing.T) {
 			gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
 			defer gw.Close()
 			s, _ := launcherTestService(t)
-			out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL, Model: "m", API: "responses"})
+			out := s.ProviderTest(i18n.With(context.Background(), i18n.En), ProbeInput{BaseURL: gw.URL, Model: "m", API: "responses"})
 			if out["ok"] != false || out["code"] != code {
 				t.Fatalf("%v", out)
 			}
@@ -219,7 +216,7 @@ func TestProviderDiscoveryPaginationAndWindows(t *testing.T) {
 			}))
 			defer gw.Close()
 			s, _ := launcherTestService(t)
-			out := s.models().ProviderDiscover(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL + "/prefix"})
+			out := s.ProviderDiscover(i18n.With(context.Background(), i18n.En), ProbeInput{BaseURL: gw.URL + "/prefix"})
 			models, ok := out["models"].([]proto.ProviderModel)
 			if !ok || out["error"] != nil || calls != 2 || len(models) != 3 {
 				t.Fatalf("%v calls=%d", out, calls)
@@ -245,7 +242,7 @@ func TestProviderDiscoveryPageLimitAndLaterFailure(t *testing.T) {
 			}))
 			defer gw.Close()
 			s, _ := launcherTestService(t)
-			out := s.models().ProviderDiscover(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL})
+			out := s.ProviderDiscover(i18n.With(context.Background(), i18n.En), ProbeInput{BaseURL: gw.URL})
 			if out["error"] == nil || len(out["models"].([]proto.ProviderModel)) != 1 {
 				t.Fatalf("%v", out)
 			}
@@ -268,7 +265,7 @@ func TestProviderDiscoveryRejectsUnsafeOrRepeatedPagination(t *testing.T) {
 			gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; _, _ = w.Write([]byte(page)) }))
 			defer gw.Close()
 			s, _ := launcherTestService(t)
-			out := s.models().ProviderDiscover(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL})
+			out := s.ProviderDiscover(i18n.With(context.Background(), i18n.En), ProbeInput{BaseURL: gw.URL})
 			if out["error"] == nil || calls > 2 || len(out["models"].([]proto.ProviderModel)) != 1 {
 				t.Fatalf("%v calls=%d", out, calls)
 			}
@@ -293,7 +290,7 @@ func TestChatProbeMultilineEvents(t *testing.T) {
 				}))
 				defer gw.Close()
 				s, _ := launcherTestService(t)
-				out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL, Model: "m", API: "chat"})
+				out := s.ProviderTest(i18n.With(context.Background(), i18n.En), ProbeInput{BaseURL: gw.URL, Model: "m", API: "chat"})
 				if out["ok"] != tc.ok {
 					t.Fatalf("probe: %v", out)
 				}
@@ -317,7 +314,7 @@ func TestChatProviderDiscovery(t *testing.T) {
 	}))
 	defer gw.Close()
 	s, _ := launcherTestService(t)
-	out := s.models().ProviderDiscover(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL + "/prefix/v1", API: "chat", APIKey: fakeKey})
+	out := s.ProviderDiscover(i18n.With(context.Background(), i18n.En), ProbeInput{BaseURL: gw.URL + "/prefix/v1", API: "chat", APIKey: fakeKey})
 	models, ok := out["models"].([]proto.ProviderModel)
 	if !ok || out["error"] != nil || len(models) != 1 || models[0].ID != "local-model" || models[0].ContextWindow != 32000 {
 		t.Fatalf("%v", out)

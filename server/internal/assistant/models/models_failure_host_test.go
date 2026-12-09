@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -14,7 +12,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -132,7 +129,7 @@ func TestProviderTestClassifiesSyntheticGatewayFailures(t *testing.T) {
 			}))
 			t.Cleanup(gw.Close)
 			s, _ := launcherTestService(t)
-			out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL, APIKey: fakeKey, Model: "synthetic-model"})
+			out := s.ProviderTest(i18n.With(context.Background(), i18n.En), ProbeInput{BaseURL: gw.URL, APIKey: fakeKey, Model: "synthetic-model"})
 			code, _ := out["code"].(string)
 			msg, _ := out["error"].(string)
 			if out["ok"] != false || code != tc.wantCode || !strings.Contains(msg, tc.wantHead) || !strings.Contains(msg, tc.wantDetail) {
@@ -155,16 +152,16 @@ func TestProviderDiscoverKeepsMissingEndpointClassification(t *testing.T) {
 	}))
 	t.Cleanup(gw.Close)
 	s, _ := launcherTestService(t)
-	out := s.models().ProviderDiscover(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL, APIKey: fakeKey})
+	out := s.ProviderDiscover(i18n.With(context.Background(), i18n.En), ProbeInput{BaseURL: gw.URL, APIKey: fakeKey})
 	msg, _ := out["error"].(string)
 	if out["code"] != "not_found" || !strings.Contains(msg, "Model-list endpoint not found (404)") || strings.Contains(msg, "synthetic model missing") {
 		t.Fatalf("providerDiscover() = %v, want the established missing model-list endpoint result", out)
 	}
 }
 
-func syntheticModelCall(ctx context.Context, s *Service) error {
+func syntheticModelCall(ctx context.Context, s *Component) error {
 	raw, _ := json.Marshal(assistantwire.ExtensionComplete{Extension: "kb-curator", Params: json.RawMessage(`{"messages":[{"role":"user","content":"x"}]}`)})
-	_, ok, err := s.models().ModelsRequest(ctx, assistantwire.MethodModelsExtensionComplete, raw)
+	_, ok, err := s.ModelsRequest(ctx, assistantwire.MethodModelsExtensionComplete, raw)
 	if !ok {
 		return errors.New("model call not answered")
 	}
@@ -222,7 +219,7 @@ func TestManagerDirectCallUsesManagerLanguageWithoutRequestLanguage(t *testing.T
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":{"code":"model_not_found","message":"synthetic language detail"}}`))
 	})
-	s.hub.(*fakeHub).hello.Locale = string(i18n.Ja)
+	s.host.(*serviceHost).hello.Locale = string(i18n.Ja)
 	err := syntheticModelCall(context.Background(), s)
 	var re *rpc.Error
 	if !errors.As(err, &re) || !strings.Contains(re.Message, "ゲートウェイには接続できますが") || !strings.Contains(re.Message, "synthetic language detail") {
@@ -265,14 +262,14 @@ func TestManagerDirectCallKeepsPauseAndRefusalMappings(t *testing.T) {
 
 func TestModelCallErrorKeepsNotConfiguredAndTimeoutMappings(t *testing.T) {
 	_, notConfigured := ai.New(ai.Config{}).Chat(context.Background(), ai.Request{})
-	err := models.ModelCallError(context.Background(), i18n.En, notConfigured)
+	err := ModelCallError(context.Background(), i18n.En, notConfigured)
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != assistantwire.CodeModelUnavailable || re.Message != "model.complete: "+notConfigured.Error() {
 		t.Fatalf("not-configured error = %v, want its established code and text", err)
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
-	err = models.ModelCallError(ctx, i18n.En, errors.New("synthetic upstream failure"))
+	err = ModelCallError(ctx, i18n.En, errors.New("synthetic upstream failure"))
 	if !errors.As(err, &re) || re.Code != assistantwire.CodeModelTimeout || re.Message != "model.complete: timed out" {
 		t.Fatalf("timeout error = %v, want its established code and text", err)
 	}
@@ -301,7 +298,7 @@ func TestSavedDirectAPICheckExplainsClassifiedFailure(t *testing.T) {
 			}))
 			t.Cleanup(gw.Close)
 			s, mux := launcherTestService(t)
-			s.hub.(*fakeHub).hello.Locale = string(i18n.En)
+			s.host.(*serviceHost).hello.Locale = string(i18n.En)
 			create := fmt.Sprintf(`{"name":"direct","kind":"api","base_url":%q,"model":"synthetic-model","api_key":%q}`, gw.URL, fakeKey)
 			if code, raw := launcherCall(t, mux, http.MethodPost, "/api/v1/launchers", create); code != http.StatusOK {
 				t.Fatalf("create direct provider: %d %s", code, raw)
@@ -368,7 +365,7 @@ func TestChatProbeCompatibilityRequestAllowedWithNoRetryHeader(t *testing.T) {
 			}))
 			t.Cleanup(gw.Close)
 			s, _ := launcherTestService(t)
-			out := s.models().ProviderTest(i18n.With(context.Background(), i18n.En), models.ProbeInput{BaseURL: gw.URL, Model: "synthetic-model", API: "chat", Effort: tc.effort})
+			out := s.ProviderTest(i18n.With(context.Background(), i18n.En), ProbeInput{BaseURL: gw.URL, Model: "synthetic-model", API: "chat", Effort: tc.effort})
 			if calls != 2 || out["ok"] != true || out["error"] != nil || tc.wantEffortNone && out["effort"] != "" {
 				t.Fatalf("calls = %d, providerTest() = %v, want the corrected second request to succeed", calls, out)
 			}
