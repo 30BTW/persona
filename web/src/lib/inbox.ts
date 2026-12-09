@@ -550,6 +550,10 @@ export function interactionAsk(ix: Interaction): string {
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   switch (ix.kind) {
     case "question":
+      if (ix.tool_name === "web_publish") {
+        const ti = ix.tool_input as { title?: unknown } | undefined;
+        return ix.summary || str(ti?.title) || ix.questions?.[0]?.question || "";
+      }
       return ix.questions?.[0]?.question || ix.summary || "";
     case "permission":
       if (ix.gated_command) {

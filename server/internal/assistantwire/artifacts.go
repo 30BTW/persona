@@ -29,6 +29,10 @@ const (
 	ArtifactNetworkStandard = "standard"
 	ArtifactNetworkOpen     = "open"
 
+	// ArtifactExpiryKeepCurrent signals that an update draft preserves the target page's
+	// current expiration unless the owner explicitly chooses a new lifetime.
+	ArtifactExpiryKeepCurrent = -1
+
 	// ArtifactStateDataTrust marks published-page state returned to models as untrusted data.
 	ArtifactStateDataTrust = "untrusted_page_state"
 )
@@ -218,19 +222,23 @@ type ArtifactDraftSubmitParams struct {
 }
 
 type ArtifactDraftSubmitResult struct {
-	Status               ArtifactSubmitStatus `json:"status"`
-	DraftID              ArtifactDraftID      `json:"draft_id,omitempty"`
-	Revision             int64                `json:"revision,omitempty"`
-	ContentSHA256        string               `json:"content_sha256,omitempty"`
-	PreviewURL           string               `json:"preview_url,omitempty"`
-	FallbackReason       string               `json:"fallback_reason,omitempty"`
-	Warnings             []ArtifactWarning    `json:"warnings,omitempty"`
-	NetworkLevel         string               `json:"network_level"`
-	AllowDownloads       bool                 `json:"allow_downloads"`
-	SuggestedExpiryDays  int                  `json:"suggested_expiry_days"`
-	AllowAutoUpdateOptIn bool                 `json:"allow_auto_update_opt_in"`
-	FileCount            int                  `json:"file_count"`
-	TotalBytes           int64                `json:"total_bytes"`
+	Status                ArtifactSubmitStatus `json:"status"`
+	DraftID               ArtifactDraftID      `json:"draft_id,omitempty"`
+	Revision              int64                `json:"revision,omitempty"`
+	ContentSHA256         string               `json:"content_sha256,omitempty"`
+	PreviewURL            string               `json:"preview_url,omitempty"`
+	Title                 string               `json:"title,omitempty"`
+	Summary               string               `json:"summary,omitempty"`
+	FallbackReason        string               `json:"fallback_reason,omitempty"`
+	Warnings              []ArtifactWarning    `json:"warnings,omitempty"`
+	NetworkLevel          string               `json:"network_level"`
+	AllowDownloads        bool                 `json:"allow_downloads"`
+	SuggestedExpiryDays   int                  `json:"suggested_expiry_days"`
+	CurrentExpiresAt      time.Time            `json:"current_expires_at,omitzero"`
+	CurrentExpiryLongTerm bool                 `json:"current_expiry_long_term,omitempty"`
+	AllowAutoUpdateOptIn  bool                 `json:"allow_auto_update_opt_in"`
+	FileCount             int                  `json:"file_count"`
+	TotalBytes            int64                `json:"total_bytes"`
 	// Set only when Status == ArtifactSubmitAutoUpdated.
 	ArtifactID ArtifactID `json:"artifact_id,omitempty"`
 	Version    int        `json:"version,omitempty"`
@@ -348,28 +356,30 @@ type ArtifactDraftSettledEvent struct {
 // preview iframe, lifetime picker, and auto-update toggle while iPhone renders
 // the standard IxQuestion card directly.
 type ArtifactConfirmCardPayload struct {
-	DraftID              ArtifactDraftID    `json:"draft_id"`
-	Revision             int64              `json:"revision"`
-	ContentSHA256        string             `json:"content_sha256"`
-	PreviewURL           string             `json:"preview_url"`
-	Title                string             `json:"title"`
-	Summary              string             `json:"summary,omitempty"`
-	TargetArtifactID     ArtifactID         `json:"target_artifact_id,omitempty"`
-	NetworkLevel         string             `json:"network_level"`
-	AllowDownloads       bool               `json:"allow_downloads"`
-	SuggestedExpiryDays  int                `json:"suggested_expiry_days"`
-	AllowAutoUpdateOptIn bool               `json:"allow_auto_update_opt_in"`
-	FileCount            int                `json:"file_count"`
-	TotalBytes           int64              `json:"total_bytes"`
-	FallbackReason       string             `json:"fallback_reason,omitempty"`
-	Warnings             []ArtifactWarning  `json:"warnings,omitempty"`
-	SourceKind           ArtifactSourceKind `json:"source_kind,omitempty"`
-	SourceMachineID      wireids.MachineID  `json:"source_machine_id,omitempty"`
-	SourceMachineName    string             `json:"source_machine_name,omitempty"`
-	SourceSessionID      wireids.SessionID  `json:"source_session_id,omitempty"`
-	SourceSessionTitle   string             `json:"source_session_title,omitempty"`
-	SourceTodoID         wireids.TodoID     `json:"source_todo_id,omitempty"`
-	SourceTodoTitle      string             `json:"source_todo_title,omitempty"`
+	DraftID               ArtifactDraftID    `json:"draft_id"`
+	Revision              int64              `json:"revision"`
+	ContentSHA256         string             `json:"content_sha256"`
+	PreviewURL            string             `json:"preview_url"`
+	Title                 string             `json:"title"`
+	Summary               string             `json:"summary,omitempty"`
+	TargetArtifactID      ArtifactID         `json:"target_artifact_id,omitempty"`
+	NetworkLevel          string             `json:"network_level"`
+	AllowDownloads        bool               `json:"allow_downloads"`
+	SuggestedExpiryDays   int                `json:"suggested_expiry_days"`
+	CurrentExpiresAt      time.Time          `json:"current_expires_at,omitzero"`
+	CurrentExpiryLongTerm bool               `json:"current_expiry_long_term,omitempty"`
+	AllowAutoUpdateOptIn  bool               `json:"allow_auto_update_opt_in"`
+	FileCount             int                `json:"file_count"`
+	TotalBytes            int64              `json:"total_bytes"`
+	FallbackReason        string             `json:"fallback_reason,omitempty"`
+	Warnings              []ArtifactWarning  `json:"warnings,omitempty"`
+	SourceKind            ArtifactSourceKind `json:"source_kind,omitempty"`
+	SourceMachineID       wireids.MachineID  `json:"source_machine_id,omitempty"`
+	SourceMachineName     string             `json:"source_machine_name,omitempty"`
+	SourceSessionID       wireids.SessionID  `json:"source_session_id,omitempty"`
+	SourceSessionTitle    string             `json:"source_session_title,omitempty"`
+	SourceTodoID          wireids.TodoID     `json:"source_todo_id,omitempty"`
+	SourceTodoTitle       string             `json:"source_todo_title,omitempty"`
 }
 
 // ArtifactStateScope identifies a published page's cloud storage scope.

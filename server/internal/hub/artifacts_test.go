@@ -2536,6 +2536,174 @@ func TestArtifactsUnavailablePagesFaviconsAndNegotiation(t *testing.T) {
 	}
 }
 
+func TestArtifactsUpdatePreservesExpiryAndSummaryAndDraftReuseAndRestoreActiveOnly(t *testing.T) {
+	h, srv, store := newBusHub(t)
+	ctx := t.Context()
+	h.cfg.dir = t.TempDir()
+	h.cfg.PublicURL = "https://app.example.com"
+	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	h.public.mu.Lock()
+	h.public.id = randomToken()
+	h.public.mu.Unlock()
+
+	tokA := artifactTestDevice(t, store, db.DeviceToken{
+		Name: "Owner Web", Role: roleFull, Kind: "web",
+	})
+	mgrConn := &busConn{ident: db.BusIdentity{ID: assistantwire.AssistantID, Role: bus.RoleManager}}
+
+	doReq := func(host, method, path, tok, ct string, body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "https://"+host+path, bytes.NewReader(body))
+		req.Host = host
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		if ct != "" {
+			req.Header.Set("Content-Type", ct)
+		}
+		w := httptest.NewRecorder()
+		srv.Config.Handler.ServeHTTP(w, req)
+		return w
+	}
+
+	uploadBlob := func(html string) assistantwire.ArtifactFileEntry {
+		raw := []byte(html)
+		sum := sha256.Sum256(raw)
+		hexSum := hex.EncodeToString(sum[:])
+		if _, err := h.busArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
+			SHA256: hexSum, TotalBytes: int64(len(raw)), Offset: 0, Data: raw, Done: true,
+		}); err != nil {
+			t.Fatalf("blob put: %v", err)
+		}
+		return assistantwire.ArtifactFileEntry{
+			Path: "index.html", SHA256: hexSum, SizeBytes: int64(len(raw)), ContentType: "text/html; charset=utf-8",
+		}
+	}
+
+	// 1. G7: Upload -> Preview -> Back -> Preview (with draft_id) -> Publish leaves ZERO pending drafts.
+	firstDraft := doReq("app.example.com", http.MethodPost,
+		"/api/v1/artifact-drafts?title=Release+Notes&summary=Important+v1+summary&expires_in_days=1",
+		tokA, "text/html", []byte("<!doctype html><html><body>Draft 1</body></html>"))
+	if firstDraft.Code != http.StatusCreated {
+		t.Fatalf("first draft = %d %s", firstDraft.Code, firstDraft.Body.String())
+	}
+	var d1 artifactDraftDetailResponse
+	_ = json.Unmarshal(firstDraft.Body.Bytes(), &d1)
+	oldPreviewPath := strings.TrimPrefix(d1.PreviewURL, "https://pages.example.com")
+
+	reusedDraft := doReq("app.example.com", http.MethodPost,
+		"/api/v1/artifact-drafts?draft_id="+d1.Draft.DraftID+"&title=Release+Notes&summary=Important+v1+summary&expires_in_days=1",
+		tokA, "text/html", []byte("<!doctype html><html><body>Draft 1 revised</body></html>"))
+	if reusedDraft.Code != http.StatusOK {
+		t.Fatalf("reused draft = %d %s", reusedDraft.Code, reusedDraft.Body.String())
+	}
+	var d1Rev2 artifactDraftDetailResponse
+	_ = json.Unmarshal(reusedDraft.Body.Bytes(), &d1Rev2)
+	if d1Rev2.Draft.DraftID != d1.Draft.DraftID || d1Rev2.Draft.Revision != d1.Draft.Revision+1 {
+		t.Fatalf("reused draft id/rev = %s/%d, want %s/%d", d1Rev2.Draft.DraftID, d1Rev2.Draft.Revision, d1.Draft.DraftID, d1.Draft.Revision+1)
+	}
+	if w := doReq("pages.example.com", http.MethodGet, oldPreviewPath, "", "", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("old preview after reuse = %d, want 404", w.Code)
+	}
+	newPreviewPath := strings.TrimPrefix(d1Rev2.PreviewURL, "https://pages.example.com")
+	if w := doReq("pages.example.com", http.MethodGet, newPreviewPath, "", "", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Draft 1 revised") {
+		t.Fatalf("new preview after reuse = %d %q", w.Code, w.Body.String())
+	}
+
+	pub1Body, _ := json.Marshal(map[string]any{
+		"expected_revision": d1Rev2.Draft.Revision,
+		"content_sha256":    d1Rev2.Draft.ContentSHA256,
+		"confirmed":         true,
+		"expires_in_days":   1,
+	})
+	pub1 := doReq("app.example.com", http.MethodPost, "/api/v1/artifact-drafts/"+d1Rev2.Draft.DraftID+"/publish", tokA, "application/json", pub1Body)
+	if pub1.Code != http.StatusOK {
+		t.Fatalf("publish v1 = %d %s", pub1.Code, pub1.Body.String())
+	}
+	var artV1 artifactSingleResponse
+	_ = json.Unmarshal(pub1.Body.Bytes(), &artV1)
+	if artV1.Artifact.ExpiresAt == nil {
+		t.Fatalf("v1 missing expires_at: %+v", artV1.Artifact)
+	}
+	origExp := *artV1.Artifact.ExpiresAt
+
+	// Pending drafts list must be empty (no orphan left behind).
+	listDraftsW := doReq("app.example.com", http.MethodGet, "/api/v1/artifact-drafts", tokA, "", nil)
+	var listDraftsOut artifactDraftListResponse
+	_ = json.Unmarshal(listDraftsW.Body.Bytes(), &listDraftsOut)
+	if len(listDraftsOut.Drafts) != 0 {
+		t.Fatalf("pending drafts after reuse+publish = %d, want 0", len(listDraftsOut.Drafts))
+	}
+
+	// 2. G5: Assistant submits v2 without title/summary/expiry -> inherits all three and preserves 1-day expiry on card confirm.
+	f2 := uploadBlob("<!doctype html><html><body>Version 2</body></html>")
+	sub2, err := h.busArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
+		MachineID: "mac-1", ConversationID: "conv-1", Interactive: true, AllowAutoUpdateOptIn: true,
+		TargetArtifactID: assistantwire.ArtifactID(artV1.Artifact.ArtifactID),
+		Files:            []assistantwire.ArtifactFileEntry{f2},
+	})
+	if err != nil {
+		t.Fatalf("busArtifactsDraftSubmit v2: %v", err)
+	}
+	if sub2.Status != assistantwire.ArtifactSubmitPendingConfirmation {
+		t.Fatalf("v2 status = %q, want pending_confirmation", sub2.Status)
+	}
+	if sub2.Title != "Release Notes" || sub2.Summary != "Important v1 summary" {
+		t.Fatalf("v2 title/summary = %q/%q, want inherited target values", sub2.Title, sub2.Summary)
+	}
+	if sub2.SuggestedExpiryDays != assistantwire.ArtifactExpiryKeepCurrent {
+		t.Fatalf("v2 suggested_expiry_days = %d, want %d", sub2.SuggestedExpiryDays, assistantwire.ArtifactExpiryKeepCurrent)
+	}
+	if !sub2.CurrentExpiresAt.Equal(origExp) || sub2.CurrentExpiryLongTerm {
+		t.Fatalf("v2 current expiry = %v (long=%v), want %v", sub2.CurrentExpiresAt, sub2.CurrentExpiryLongTerm, origExp)
+	}
+
+	// GET draft also carries current_expires_at and suggested_expiry_days=-1.
+	getDraftW := doReq("app.example.com", http.MethodGet, "/api/v1/artifact-drafts/"+string(sub2.DraftID), tokA, "", nil)
+	var getDraftOut artifactDraftDetailResponse
+	_ = json.Unmarshal(getDraftW.Body.Bytes(), &getDraftOut)
+	if getDraftOut.Draft.SuggestedExpiryDays != assistantwire.ArtifactExpiryKeepCurrent || !getDraftOut.Draft.CurrentExpiresAt.Equal(origExp) {
+		t.Fatalf("GET draft update metadata = %+v", getDraftOut.Draft)
+	}
+
+	// Confirm via interaction gate (iOS / question card path) -> must preserve origExp (NOT reset to 7 days) and preserve summary!
+	ixID := "art_keep_" + randomHex(4)
+	if _, err := h.busArtifactsDraftBindCard(ctx, mgrConn, assistantwire.ArtifactDraftBindCardParams{
+		DraftID: sub2.DraftID, ExpectedRevision: sub2.Revision, InteractionID: wireids.InteractionID(ixID),
+		QuestionText: "Update?", PublishLabel: "Publish", DeclineLabel: "Don't publish",
+	}); err != nil {
+		t.Fatalf("bind card v2: %v", err)
+	}
+	resBody, _ := json.Marshal(proto.Resolution{Answers: map[string]string{"Update?": "Publish"}})
+	resW := doReq("app.example.com", http.MethodPost, "/api/v1/interactions/"+ixID+"/resolve", tokA, "application/json", resBody)
+	if resW.Code != http.StatusOK {
+		t.Fatalf("resolve card v2 = %d %s", resW.Code, resW.Body.String())
+	}
+	getArtW := doReq("app.example.com", http.MethodGet, "/api/v1/artifacts/"+artV1.Artifact.ArtifactID, tokA, "", nil)
+	var artV2 artifactSingleResponse
+	_ = json.Unmarshal(getArtW.Body.Bytes(), &artV2)
+	if artV2.Artifact.CurrentVersion != 2 || artV2.Artifact.Summary != "Important v1 summary" {
+		t.Fatalf("v2 version/summary = %d/%q, want 2/'Important v1 summary'", artV2.Artifact.CurrentVersion, artV2.Artifact.Summary)
+	}
+	if artV2.Artifact.ExpiresAt == nil || !artV2.Artifact.ExpiresAt.Equal(origExp) {
+		t.Fatalf("v2 expiry = %v, want preserved %v", artV2.Artifact.ExpiresAt, origExp)
+	}
+
+	// 3. D12: Revoked page refuses version restore with 409 not_active.
+	revBody, _ := json.Marshal(map[string]any{"expected_revision": artV2.Artifact.Revision})
+	revW := doReq("app.example.com", http.MethodDelete, "/api/v1/artifacts/"+artV2.Artifact.ArtifactID, tokA, "application/json", revBody)
+	if revW.Code != http.StatusOK {
+		t.Fatalf("revoke = %d %s", revW.Code, revW.Body.String())
+	}
+	var artRev artifactSingleResponse
+	_ = json.Unmarshal(revW.Body.Bytes(), &artRev)
+
+	restoreBody, _ := json.Marshal(map[string]any{"version": 1, "expected_revision": artRev.Artifact.Revision})
+	restoreW := doReq("app.example.com", http.MethodPost, "/api/v1/artifacts/"+artRev.Artifact.ArtifactID+"/restore", tokA, "application/json", restoreBody)
+	if restoreW.Code != http.StatusConflict || !strings.Contains(restoreW.Body.String(), `"not_active"`) {
+		t.Fatalf("restore revoked = %d %s, want 409 not_active", restoreW.Code, restoreW.Body.String())
+	}
+}
+
 // artifactTestDevice stores a device token for this test under a fresh id, fails the test if it cannot, and revokes it
 // when the test ends; it returns the bearer token. The tests share one database across runs (go test -count=N), so a
 // fixed id would collide with the token an earlier run left and, with the error dropped, the new bearer would get a 401.

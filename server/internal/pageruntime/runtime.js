@@ -13,6 +13,15 @@ export function initPageRuntime(win, cfg) {
   const preview = Boolean(cfg?.p);
   const tMap = cfg?.t || null;
 
+  if (preview) {
+    try {
+      const parent = win.parent;
+      if (parent && parent !== win && typeof parent.postMessage === "function") {
+        parent.postMessage({ type: "persona:artifact-preview-ready" }, "*");
+      }
+    } catch {}
+  }
+
   const def = Object.defineProperty;
   const enc = encodeURIComponent;
   const R = Reflect;

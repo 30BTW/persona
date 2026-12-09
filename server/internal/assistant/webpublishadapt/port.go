@@ -604,7 +604,7 @@ func (p *Port) executePublish(
 		rawFiles = files
 	}
 
-	if title == "" {
+	if title == "" && req.TargetArtifactID == "" {
 		title = "Untitled page"
 	}
 
@@ -615,7 +615,8 @@ func (p *Port) executePublish(
 
 	// Enforce outbound privacy confirmation for sensitive spaces before uploading any bytes to Hub.
 	rawArgs, _ := json.Marshal(req)
-	if err := p.host.ConfirmOutboundOrErr(ctx, string(caller.MachineID), resolved.SessionID, "", "", assistantwire.ArtifactToolName, bundlePreviewText(title, summary, files), "web_publish: "+title, rawArgs, "nothing was published"); err != nil {
+	outboundTitle := cmp.Or(title, "Untitled page")
+	if err := p.host.ConfirmOutboundOrErr(ctx, string(caller.MachineID), resolved.SessionID, "", "", assistantwire.ArtifactToolName, bundlePreviewText(outboundTitle, summary, files), "web_publish: "+outboundTitle, rawArgs, "nothing was published"); err != nil {
 		return modapi.WebPublishResult{}, err
 	}
 
@@ -661,7 +662,9 @@ func (p *Port) executePublish(
 		}, nil
 	}
 
-	card := buildConfirmCard(p.host.Lang(ctx), p.now(), resolved, title, summary, req.TargetArtifactID, submitRes)
+	cardTitle := cmp.Or(strings.TrimSpace(submitRes.Title), title, "Untitled page")
+	cardSummary := cmp.Or(strings.TrimSpace(submitRes.Summary), summary)
+	card := buildConfirmCard(p.host.Lang(ctx), p.now(), resolved, cardTitle, cardSummary, req.TargetArtifactID, submitRes)
 	ixID := wireids.InteractionID(card.interaction.ID)
 	waiter := p.registerWaiter(submitRes.DraftID, ixID)
 	defer p.unregisterWaiter(waiter)

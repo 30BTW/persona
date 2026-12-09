@@ -890,4 +890,20 @@ describe("window.persona.storage API (Design sections 4.2 & 4.3)", () => {
 
     expect(env.win.document.body.children.length).toBe(0);
   });
+
+  it("notifies parent window on preview pages without leaking tokens, and stays silent on published pages", () => {
+    const posted: unknown[] = [];
+    const parentWin = { postMessage: (msg: unknown, targetOrigin: string) => posted.push({ msg, targetOrigin }) };
+
+    const domPreview = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://pages.example.com/p/tok/" });
+    Object.defineProperty(domPreview.window, "parent", { configurable: true, value: parentWin });
+    initPageRuntime(domPreview.window as unknown as Window & typeof globalThis, { n: "prev123", b: "/p/tok/", p: true });
+    expect(posted).toEqual([{ msg: { type: "persona:artifact-preview-ready" }, targetOrigin: "*" }]);
+
+    posted.length = 0;
+    const domLive = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://pages.example.com/s/tok/" });
+    Object.defineProperty(domLive.window, "parent", { configurable: true, value: parentWin });
+    initPageRuntime(domLive.window as unknown as Window & typeof globalThis, { n: "live123", b: "/s/tok/", p: false });
+    expect(posted).toEqual([]);
+  });
 });

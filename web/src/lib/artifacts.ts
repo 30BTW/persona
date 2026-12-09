@@ -4,6 +4,9 @@ import { api, apiBlob, ApiError, enc } from "./api";
 
 export type ArtifactNetworkLevel = "offline" | "standard" | "open";
 export type ArtifactExpiryDays = 0 | 1 | 7 | 30;
+export const ARTIFACT_EXPIRY_KEEP_CURRENT = -1 as const;
+export type ArtifactDraftSuggestedExpiry = ArtifactExpiryDays | typeof ARTIFACT_EXPIRY_KEEP_CURRENT;
+export type ArtifactExpiryChoice = ArtifactExpiryDays | null;
 export type ArtifactStatus = "active" | "revoked";
 export type ArtifactDraftStatus = "pending" | "published" | "declined" | "withdrawn" | "expired";
 export type ArtifactSourceKind = "owner_upload" | "assistant_tool" | "agent_session";
@@ -159,7 +162,9 @@ export interface ArtifactDraftDTO {
   total_bytes: number;
   file_count: number;
   warnings: ArtifactWarning[];
-  suggested_expiry_days: ArtifactExpiryDays;
+  suggested_expiry_days: ArtifactDraftSuggestedExpiry;
+  current_expires_at?: string;
+  current_expiry_long_term?: boolean;
   fallback_reason?: string;
   revision: number;
   published_artifact_id?: string;
@@ -237,7 +242,9 @@ export interface ArtifactConfirmCardPayload {
   target_artifact_id?: string;
   network_level: ArtifactNetworkLevel;
   allow_downloads: boolean;
-  suggested_expiry_days: ArtifactExpiryDays;
+  suggested_expiry_days: ArtifactDraftSuggestedExpiry;
+  current_expires_at?: string;
+  current_expiry_long_term?: boolean;
   allow_auto_update_opt_in: boolean;
   file_count: number;
   total_bytes: number;
@@ -259,6 +266,26 @@ export function normalizeExpiryDays(days: unknown): ArtifactExpiryDays {
   return days === 0 || days === 1 || days === 7 || days === 30 ? days : 7;
 }
 
+export function normalizeDraftExpiryChoice(
+  suggestedDays: unknown,
+  isUpdate: boolean,
+): ArtifactExpiryChoice {
+  if (isUpdate && (suggestedDays === ARTIFACT_EXPIRY_KEEP_CURRENT || suggestedDays === undefined || suggestedDays === null)) {
+    return null;
+  }
+  return normalizeExpiryDays(suggestedDays);
+}
+
+export function normalizeDraftSuggestedExpiry(
+  suggestedDays: unknown,
+  isUpdate: boolean,
+): ArtifactDraftSuggestedExpiry {
+  if (isUpdate && suggestedDays === ARTIFACT_EXPIRY_KEEP_CURRENT) {
+    return ARTIFACT_EXPIRY_KEEP_CURRENT;
+  }
+  return normalizeExpiryDays(suggestedDays);
+}
+
 export function normalizeNetworkLevel(level: unknown): ArtifactNetworkLevel {
   return level === "offline" || level === "open" ? level : "standard";
 }
@@ -277,6 +304,7 @@ export function parseArtifactConfirmPayload(raw: unknown): ArtifactConfirmCardPa
   const warnings = Array.isArray(o.warnings)
     ? o.warnings.filter((w): w is ArtifactWarning => Boolean(w && typeof w === "object" && typeof (w as ArtifactWarning).kind === "string"))
     : undefined;
+  const targetArtifactId = typeof o.target_artifact_id === "string" && o.target_artifact_id ? o.target_artifact_id : undefined;
   return {
     draft_id: o.draft_id,
     revision: o.revision,
@@ -284,10 +312,12 @@ export function parseArtifactConfirmPayload(raw: unknown): ArtifactConfirmCardPa
     preview_url: typeof o.preview_url === "string" ? o.preview_url : "",
     title: o.title,
     summary: typeof o.summary === "string" ? o.summary : undefined,
-    target_artifact_id: typeof o.target_artifact_id === "string" ? o.target_artifact_id : undefined,
+    target_artifact_id: targetArtifactId,
     network_level: normalizeNetworkLevel(o.network_level),
     allow_downloads: o.allow_downloads === true,
-    suggested_expiry_days: normalizeExpiryDays(o.suggested_expiry_days),
+    suggested_expiry_days: normalizeDraftSuggestedExpiry(o.suggested_expiry_days, Boolean(targetArtifactId)),
+    current_expires_at: typeof o.current_expires_at === "string" && o.current_expires_at ? o.current_expires_at : undefined,
+    current_expiry_long_term: o.current_expiry_long_term === true ? true : undefined,
     allow_auto_update_opt_in: o.allow_auto_update_opt_in === true,
     file_count: typeof o.file_count === "number" && Number.isFinite(o.file_count) ? o.file_count : 1,
     total_bytes: typeof o.total_bytes === "number" && Number.isFinite(o.total_bytes) ? o.total_bytes : 0,
@@ -594,12 +624,13 @@ export function getArtifactDraft(draftId: string): Promise<{ draft: ArtifactDraf
 }
 
 export function createArtifactDraftJSON(payload: {
+  draft_id?: string;
   title: string;
   summary?: string;
   network_level?: ArtifactNetworkLevel;
   allow_downloads?: boolean;
   target_artifact_id?: string;
-  suggested_expiry_days?: ArtifactExpiryDays;
+  suggested_expiry_days?: ArtifactDraftSuggestedExpiry;
   html: string;
 }): Promise<{ draft: ArtifactDraftDTO; preview_url: string }> {
   return api<{ draft: ArtifactDraftDTO; preview_url: string }>("/artifact-drafts", {
@@ -612,15 +643,17 @@ export function createArtifactDraftUpload(
   file: Blob,
   contentType: "application/zip" | "text/html",
   params: {
+    draft_id?: string;
     title: string;
     summary?: string;
     network_level?: ArtifactNetworkLevel;
     allow_downloads?: boolean;
-    expires_in_days?: ArtifactExpiryDays;
+    expires_in_days?: ArtifactDraftSuggestedExpiry;
     target_artifact_id?: string;
   },
 ): Promise<{ draft: ArtifactDraftDTO; preview_url: string }> {
   const query: Record<string, string> = { title: params.title };
+  if (params.draft_id) query.draft_id = params.draft_id;
   if (params.summary !== undefined) query.summary = params.summary;
   if (params.network_level) query.network = params.network_level;
   if (params.allow_downloads !== undefined) query.allow_downloads = String(params.allow_downloads);

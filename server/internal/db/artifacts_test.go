@@ -1190,4 +1190,195 @@ func TestCreateAndPublishArtifactDraftTargetValidation(t *testing.T) {
 	}
 }
 
+func TestUpdateOwnerArtifactDraftReusesDraftAndGuardsOwnership(t *testing.T) {
+	d := open(t)
+	ctx := t.Context()
+	issuer := artifactRandID("hub_")
+	now := time.Now().UTC().Truncate(time.Second)
+
+	randSHA := func() string {
+		var b [32]byte
+		_, _ = rand.Read(b[:])
+		return hex.EncodeToString(b[:])
+	}
+	sha1 := randSHA()
+	sha2 := randSHA()
+	for _, sha := range []string{sha1, sha2} {
+		if err := d.UpsertArtifactBlobWithQuota(ctx, sha, 64, 1<<20, now); err != nil {
+			t.Fatalf("UpsertArtifactBlobWithQuota(%s): %v", sha, err)
+		}
+	}
+	manifest := func(sha string) json.RawMessage {
+		raw, _ := json.Marshal([]map[string]any{{"path": "index.html", "sha256": sha, "size_bytes": 64, "content_type": "text/html"}})
+		return raw
+	}
+
+	// Create one owner draft with maxPendingPerOwner = 1.
+	first, err := d.CreateArtifactDraft(ctx, ArtifactDraftInput{
+		DraftID: artifactRandID("drf_"), Issuer: issuer, OwnerSubject: "owner-a",
+		SourceKind: "owner_upload", Title: "Draft v1", Summary: "Initial",
+		NetworkLevel: "standard", ManifestJSON: manifest(sha1), ContentSHA256: "sha-v1",
+		TotalBytes: 64, FileCount: 1, SuggestedExpiryDays: 7,
+		ExpiresAt: now.Add(24 * time.Hour), Now: now,
+	}, 1)
+	if err != nil {
+		t.Fatalf("CreateArtifactDraft: %v", err)
+	}
+	prevHash := artifactRandID("prev_")
+	if err := d.CreateArtifactPreview(ctx, PublishedArtifactPreview{
+		TokenHash: prevHash, Issuer: issuer, OwnerSubject: "owner-a",
+		TargetKind: "draft", TargetID: first.DraftID, TargetRevision: first.Revision,
+		ExpiresAt: now.Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("CreateArtifactPreview: %v", err)
+	}
+
+	// Reusing the same draft updates it in place without creating a second draft or hitting quota.
+	updated, err := d.UpdateOwnerArtifactDraft(ctx, ArtifactDraftInput{
+		DraftID: first.DraftID, Issuer: issuer, OwnerSubject: "owner-a",
+		SourceKind: "owner_upload", Title: "Draft v2", Summary: "Edited",
+		NetworkLevel: "offline", AllowDownloads: true, ManifestJSON: manifest(sha2), ContentSHA256: "sha-v2",
+		TotalBytes: 128, FileCount: 1, SuggestedExpiryDays: 30,
+		ExpiresAt: now.Add(25 * time.Hour), Now: now.Add(time.Minute),
+	}, "")
+	if err != nil {
+		t.Fatalf("UpdateOwnerArtifactDraft: %v", err)
+	}
+	if updated.DraftID != first.DraftID || updated.Revision != first.Revision+1 || updated.Title != "Draft v2" || updated.SuggestedExpiryDays != 30 {
+		t.Fatalf("unexpected updated draft: %+v", updated)
+	}
+	// Stale preview token must be deleted on update.
+	if _, _, _, _, ok, err := d.ResolveArtifactPreview(ctx, prevHash, now.Add(time.Minute)); err != nil || ok {
+		t.Fatalf("old preview lookup ok=%v err=%v, want ok=false", ok, err)
+	}
+	// Only one pending draft exists for owner-a.
+	drafts, err := d.ListArtifactDraftsForOwner(ctx, issuer, "owner-a", now.Add(2*time.Minute))
+	if err != nil || len(drafts) != 1 || drafts[0].DraftID != first.DraftID {
+		t.Fatalf("pending drafts = %+v err=%v, want exactly 1 (%s)", drafts, err, first.DraftID)
+	}
+
+	// Cross-owner reuse fails closed with ErrArtifactNotFound.
+	if _, err := d.UpdateOwnerArtifactDraft(ctx, ArtifactDraftInput{
+		DraftID: first.DraftID, Issuer: issuer, OwnerSubject: "owner-b",
+		SourceKind: "owner_upload", Title: "Hijack",
+		NetworkLevel: "standard", ManifestJSON: manifest(sha2), ContentSHA256: "sha-v2",
+		TotalBytes: 64, FileCount: 1, SuggestedExpiryDays: 7,
+		ExpiresAt: now.Add(24 * time.Hour), Now: now.Add(2 * time.Minute),
+	}, ""); !errors.Is(err, ErrArtifactNotFound) {
+		t.Fatalf("cross-owner update = %v, want ErrArtifactNotFound", err)
+	}
+
+	// Non-owner_upload draft cannot be overwritten via UpdateOwnerArtifactDraft.
+	asstDraft, err := d.CreateArtifactDraft(ctx, ArtifactDraftInput{
+		DraftID: artifactRandID("drf_asst_"), Issuer: issuer, OwnerSubject: "owner-a",
+		SourceKind: "assistant_tool", SourceManager: "assistant", Title: "Assistant Draft",
+		NetworkLevel: "standard", ManifestJSON: manifest(sha1), ContentSHA256: "sha-a",
+		TotalBytes: 64, FileCount: 1, SuggestedExpiryDays: 7,
+		ExpiresAt: now.Add(24 * time.Hour), Now: now.Add(2 * time.Minute),
+	}, 20)
+	if err != nil {
+		t.Fatalf("CreateArtifactDraft assistant: %v", err)
+	}
+	if _, err := d.UpdateOwnerArtifactDraft(ctx, ArtifactDraftInput{
+		DraftID: asstDraft.DraftID, Issuer: issuer, OwnerSubject: "owner-a",
+		SourceKind: "owner_upload", Title: "Overwrite",
+		NetworkLevel: "standard", ManifestJSON: manifest(sha2), ContentSHA256: "sha-b",
+		TotalBytes: 64, FileCount: 1, SuggestedExpiryDays: 7,
+		ExpiresAt: now.Add(24 * time.Hour), Now: now.Add(3 * time.Minute),
+	}, ""); !errors.Is(err, ErrArtifactNotFound) {
+		t.Fatalf("assistant draft update = %v, want ErrArtifactNotFound", err)
+	}
+
+	// Declining the draft causes subsequent reuse to fail with ErrArtifactDraftChanged.
+	if _, err := d.DeclineArtifactDraftForOwner(ctx, issuer, "owner-a", first.DraftID, updated.Revision, "", now.Add(3*time.Minute)); err != nil {
+		t.Fatalf("DeclineArtifactDraftForOwner: %v", err)
+	}
+	if _, err := d.UpdateOwnerArtifactDraft(ctx, ArtifactDraftInput{
+		DraftID: first.DraftID, Issuer: issuer, OwnerSubject: "owner-a",
+		SourceKind: "owner_upload", Title: "After Decline",
+		NetworkLevel: "standard", ManifestJSON: manifest(sha2), ContentSHA256: "sha-c",
+		TotalBytes: 64, FileCount: 1, SuggestedExpiryDays: 7,
+		ExpiresAt: now.Add(24 * time.Hour), Now: now.Add(4 * time.Minute),
+	}, ""); !errors.Is(err, ErrArtifactDraftChanged) {
+		t.Fatalf("declined draft update = %v, want ErrArtifactDraftChanged", err)
+	}
+}
+
+func TestRestoreArtifactVersionRejectsRevokedAndExpired(t *testing.T) {
+	d := open(t)
+	ctx := t.Context()
+	issuer := artifactRandID("hub_")
+	now := time.Now().UTC().Truncate(time.Second)
+
+	randSHA := func() string {
+		var b [32]byte
+		_, _ = rand.Read(b[:])
+		return hex.EncodeToString(b[:])
+	}
+	sha1 := randSHA()
+	sha2 := randSHA()
+	for _, sha := range []string{sha1, sha2} {
+		if err := d.UpsertArtifactBlobWithQuota(ctx, sha, 64, 1<<20, now); err != nil {
+			t.Fatalf("UpsertArtifactBlobWithQuota(%s): %v", sha, err)
+		}
+	}
+	manifest := func(sha string) json.RawMessage {
+		raw, _ := json.Marshal([]map[string]any{{"path": "index.html", "sha256": sha, "size_bytes": 64, "content_type": "text/html"}})
+		return raw
+	}
+
+	// Create and publish v1 and v2.
+	dr1, err := d.CreateArtifactDraft(ctx, ArtifactDraftInput{
+		DraftID: artifactRandID("drf_"), Issuer: issuer, OwnerSubject: "owner-a",
+		SourceKind: "owner_upload", Title: "Restore Guard", NetworkLevel: "standard",
+		ManifestJSON: manifest(sha1), ContentSHA256: "rg-v1", TotalBytes: 64, FileCount: 1,
+		SuggestedExpiryDays: 1, ExpiresAt: now.Add(24 * time.Hour), Now: now,
+	}, 20)
+	if err != nil {
+		t.Fatalf("CreateArtifactDraft v1: %v", err)
+	}
+	v1, err := d.PublishArtifactDraft(ctx, ArtifactPublishInput{
+		DraftID: dr1.DraftID, Issuer: issuer, OwnerSubject: "owner-a",
+		ExpectedRevision: dr1.Revision, ContentSHA256: dr1.ContentSHA256,
+		TokenHash: artifactRandID("th_rg_"), TokenSealed: "sealed",
+		ExpiresAt: artifactPtrTime(now.Add(2 * time.Hour)), ExpiresAtSet: true,
+		ByActor: "dev-a", MaxActivePerUser: 20, MaxVersions: 20, Now: now,
+	})
+	if err != nil {
+		t.Fatalf("PublishArtifactDraft v1: %v", err)
+	}
+	dr2, err := d.CreateArtifactDraft(ctx, ArtifactDraftInput{
+		DraftID: artifactRandID("drf_"), Issuer: issuer, OwnerSubject: "owner-a",
+		SourceKind: "owner_upload", TargetArtifactID: v1.ArtifactID, Title: "Restore Guard v2", NetworkLevel: "standard",
+		ManifestJSON: manifest(sha2), ContentSHA256: "rg-v2", TotalBytes: 64, FileCount: 1,
+		SuggestedExpiryDays: -1, ExpiresAt: now.Add(24 * time.Hour), Now: now.Add(time.Minute),
+	}, 20)
+	if err != nil {
+		t.Fatalf("CreateArtifactDraft v2: %v", err)
+	}
+	v2, err := d.PublishArtifactDraft(ctx, ArtifactPublishInput{
+		DraftID: dr2.DraftID, Issuer: issuer, OwnerSubject: "owner-a",
+		ExpectedRevision: dr2.Revision, ContentSHA256: dr2.ContentSHA256,
+		TokenHash: artifactRandID("th_rg_unused_"), TokenSealed: "sealed-unused",
+		ByActor: "dev-a", MaxActivePerUser: 20, MaxVersions: 20, Now: now.Add(2 * time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("PublishArtifactDraft v2: %v", err)
+	}
+
+	// Expired page cannot be restored.
+	if _, err := d.RestoreArtifactVersionForOwner(ctx, issuer, "owner-a", v2.ArtifactID, 1, v2.Revision, "dev-a", 20, now.Add(3*time.Hour)); !errors.Is(err, ErrArtifactNotActive) {
+		t.Fatalf("restore expired artifact = %v, want ErrArtifactNotActive", err)
+	}
+
+	// Revoked page cannot be restored.
+	revoked, err := d.RevokeArtifactForOwner(ctx, issuer, "owner-a", v2.ArtifactID, v2.Revision, "", now.Add(3*time.Minute))
+	if err != nil {
+		t.Fatalf("RevokeArtifactForOwner: %v", err)
+	}
+	if _, err := d.RestoreArtifactVersionForOwner(ctx, issuer, "owner-a", revoked.ArtifactID, 1, revoked.Revision, "dev-a", 20, now.Add(4*time.Minute)); !errors.Is(err, ErrArtifactNotActive) {
+		t.Fatalf("restore revoked artifact = %v, want ErrArtifactNotActive", err)
+	}
+}
+
 func artifactPtrTime(t time.Time) *time.Time { return &t }

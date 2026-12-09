@@ -1,6 +1,6 @@
 import type { MouseEvent } from "react";
-import { t } from "../../i18n";
-import type { ArtifactExpiryDays, ArtifactNetworkLevel, ArtifactSourceKind, ArtifactWarning } from "../../lib/artifacts";
+import { formatDate, t } from "../../i18n";
+import type { ArtifactExpiryChoice, ArtifactExpiryDays, ArtifactNetworkLevel, ArtifactSourceKind, ArtifactWarning } from "../../lib/artifacts";
 import { href, navigate, type Route } from "../../lib/router";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -38,6 +38,52 @@ export function expiryChoiceLabel(days: ArtifactExpiryDays): string {
     default:
       return t("artifacts.expiry_7d");
   }
+}
+
+export function formatCurrentExpiry(currentExpiresAt?: string, currentExpiryLongTerm?: boolean): string {
+  if (currentExpiryLongTerm) return t("artifacts.expiry_long_term");
+  if (currentExpiresAt) return formatDate(currentExpiresAt, { dateStyle: "medium", timeStyle: "short" });
+  return "";
+}
+
+export function ExpirySelectionNote({
+  isUpdate,
+  selected,
+  currentExpiresAt,
+  currentExpiryLongTerm,
+}: {
+  isUpdate: boolean;
+  selected: ArtifactExpiryChoice;
+  currentExpiresAt?: string;
+  currentExpiryLongTerm?: boolean;
+}) {
+  if (!isUpdate) return null;
+  const current = formatCurrentExpiry(currentExpiresAt, currentExpiryLongTerm);
+  const keepsCurrent = selected === null || (currentExpiryLongTerm === true && selected === 0);
+  if (keepsCurrent) {
+    return (
+      <p data-expiry-note="keep" className="text-label text-ink-3">
+        {current
+          ? t("artifacts.expiry_keeps_current", { current })
+          : t("artifacts.expiry_keeps_current_generic")}
+      </p>
+    );
+  }
+  const to = expiryChoiceLabel(selected);
+  return (
+    <p
+      role="status"
+      data-expiry-note="change"
+      className="flex items-start gap-1.5 rounded-control border border-orange/40 bg-orange-tint/40 px-2.5 py-1.5 text-label font-medium text-ink"
+    >
+      <Icon name="info" size={13} className="mt-0.5 shrink-0 text-orange" />
+      <span>
+        {current
+          ? t("artifacts.expiry_changes_from_to", { from: current, to })
+          : t("artifacts.expiry_changes_to", { to })}
+      </span>
+    </p>
+  );
 }
 
 export function fallbackReasonLabel(reason: string): string {

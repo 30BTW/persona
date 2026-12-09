@@ -360,4 +360,79 @@ describe("ArtifactDraftCard", () => {
     expect(host.textContent).toContain(t("artifacts.auto_update_opt_in_agent"));
     expect(host.textContent).not.toContain(t("artifacts.auto_update_opt_in"));
   });
+
+  it("keeps current expiry and summary on update drafts and shows plain expiry-change notice when changed (G5)", async () => {
+    const calls: { method: string; path: string; body?: unknown }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input, "http://hub.example.com");
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) : undefined;
+      calls.push({ method, path: url.pathname, body });
+      if (url.pathname === "/api/v1/artifact-drafts/drf_upd_1/publish" && method === "POST") {
+        return jsonResponse({
+          artifact: {
+            artifact_id: "art_existing_1",
+            title: "Release Notes",
+            summary: "Quarterly summary",
+            status: "active",
+            expired: false,
+            current_version: 2,
+            revision: 2,
+            network_level: "standard",
+            allow_downloads: false,
+            entry_path: "index.html",
+            content_sha256: "1111111111111111111111111111111111111111111111111111111111111111",
+            total_bytes: 512,
+            file_count: 1,
+            auto_update_enabled: false,
+            can_toggle_auto_update: true,
+            expires_at: "2026-12-10T01:00:00Z",
+            view_count: 5,
+            url: "https://pages.example.com/s/pub_tok_existing/",
+            created_at: "2026-12-09T01:00:00Z",
+            updated_at: "2026-12-09T01:30:00Z",
+          },
+        });
+      }
+      return jsonResponse({});
+    }));
+
+    const ix = makeInteraction({
+      draft_id: "drf_upd_1",
+      target_artifact_id: "art_existing_1",
+      title: "Release Notes",
+      summary: "Quarterly summary",
+      suggested_expiry_days: -1,
+      current_expires_at: "2026-12-10T01:00:00Z",
+      warnings: [],
+    });
+
+    act(() => root.render(<ArtifactDraftCard ix={ix} fallback={<div>fallback</div>} />));
+    await flush();
+
+    // Summary is shown and "Keep current" is selected by default (NOT 7 days).
+    expect(host.textContent).toContain("Quarterly summary");
+    const keepBtn = host.querySelector<HTMLButtonElement>('[data-draft-expiry="keep"]')!;
+    expect(keepBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[data-expiry-note="keep"]')).not.toBeNull();
+    expect(host.querySelector('[data-expiry-note="change"]')).toBeNull();
+
+    // Selecting 7 days displays plain "Expiry changes from ... to 7 days."
+    const btn7 = host.querySelector<HTMLButtonElement>('[data-draft-expiry="7"]')!;
+    act(() => btn7.click());
+    await flush();
+    expect(btn7.getAttribute("aria-pressed")).toBe("true");
+    const changeNote = host.querySelector('[data-expiry-note="change"]');
+    expect(changeNote).not.toBeNull();
+    expect(changeNote?.textContent).toContain(t("artifacts.expiry_7d"));
+
+    // Switching back to Keep current omits expires_in_days when publishing.
+    act(() => keepBtn.click());
+    await flush();
+    act(() => host.querySelector<HTMLButtonElement>('[data-action="confirm-draft-publish"]')!.click());
+    await flush();
+
+    expect(calls[0]?.path).toBe("/api/v1/artifact-drafts/drf_upd_1/publish");
+    expect((calls[0]?.body as Record<string, unknown>).expires_in_days).toBeUndefined();
+  });
 });

@@ -665,6 +665,83 @@ func (d *DB) CreateArtifactDraft(ctx context.Context, in ArtifactDraftInput, max
 	return out, err
 }
 
+// UpdateOwnerArtifactDraft updates an existing pending owner_upload draft in place
+// (e.g. when the owner goes back from preview, edits options or files, and previews again)
+// without leaving an orphan pending draft or consuming an extra pending-draft slot.
+func (d *DB) UpdateOwnerArtifactDraft(ctx context.Context, in ArtifactDraftInput, credentialID string) (PublishedArtifactDraft, error) {
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if in.DraftID == "" {
+		return PublishedArtifactDraft{}, ErrArtifactNotFound
+	}
+	if in.EntryPath == "" {
+		in.EntryPath = "index.html"
+	}
+	if len(in.WarningsJSON) == 0 {
+		in.WarningsJSON = json.RawMessage(`[]`)
+	}
+	if in.ExpiresAt.IsZero() {
+		in.ExpiresAt = now.Add(7 * 24 * time.Hour)
+	}
+	var out PublishedArtifactDraft
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := lockArtifactSingleUser(ctx, tx, in.Issuer, in.OwnerSubject); err != nil {
+			return err
+		}
+		if err := lockArtifactHumanCredential(ctx, tx, in.Issuer, in.OwnerSubject, credentialID); err != nil {
+			return err
+		}
+		cur, err := scanPublishedDraft(tx.QueryRow(ctx, `SELECT `+selectDraftCols+` FROM published_artifact_drafts
+			WHERE issuer = $1 AND owner_subject = $2 AND draft_id = $3 FOR UPDATE`,
+			in.Issuer, in.OwnerSubject, in.DraftID))
+		if err != nil {
+			return err
+		}
+		if cur.SourceKind != "owner_upload" || cur.TargetArtifactID != in.TargetArtifactID {
+			return ErrArtifactNotFound
+		}
+		if cur.Status != "pending" || !cur.ExpiresAt.After(now) {
+			return ErrArtifactDraftChanged
+		}
+		if in.TargetArtifactID != "" {
+			var status string
+			var expiresAt *time.Time
+			err := tx.QueryRow(ctx, `SELECT status, expires_at FROM published_artifacts
+				WHERE issuer = $1 AND owner_subject = $2 AND artifact_id = $3 FOR SHARE`,
+				in.Issuer, in.OwnerSubject, in.TargetArtifactID).Scan(&status, &expiresAt)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrArtifactNotFound
+			}
+			if err != nil {
+				return err
+			}
+			if status != "active" || (expiresAt != nil && !expiresAt.After(now)) {
+				return ErrArtifactNotActive
+			}
+		}
+		out, err = scanPublishedDraft(tx.QueryRow(ctx, `UPDATE published_artifact_drafts
+			SET title = $2, summary = $3, network_level = $4, allow_downloads = $5,
+			    entry_path = $6, manifest_json = $7, content_sha256 = $8, total_bytes = $9, file_count = $10,
+			    warnings_json = $11, suggested_expiry_days = $12, fallback_reason = $13,
+			    revision = revision + 1, expires_at = $14, updated_at = $15
+			WHERE draft_id = $1
+			RETURNING `+selectDraftCols,
+			cur.DraftID,
+			in.Title, in.Summary, in.NetworkLevel, in.AllowDownloads,
+			in.EntryPath, in.ManifestJSON, in.ContentSHA256, in.TotalBytes, in.FileCount,
+			in.WarningsJSON, in.SuggestedExpiryDays, in.FallbackReason,
+			in.ExpiresAt, now))
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM published_artifact_previews WHERE target_kind = 'draft' AND target_id = $1`, cur.DraftID)
+		return err
+	})
+	return out, err
+}
+
 func (d *DB) BindArtifactDraftInteraction(ctx context.Context, issuer, managerID, draftID string, expectedRev int64, interactionID string, binding ArtifactInteractionBinding, now time.Time) error {
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -1191,6 +1268,9 @@ func (d *DB) RestoreArtifactVersionForOwnerCred(ctx context.Context, issuer, own
 		}
 		if cur.Revision != expectedRev {
 			return ErrArtifactRevisionConflict
+		}
+		if cur.Status != "active" || (cur.ExpiresAt != nil && !cur.ExpiresAt.After(now)) {
+			return ErrArtifactNotActive
 		}
 		var target PublishedArtifactVersion
 		err = tx.QueryRow(ctx, `SELECT artifact_id, version, title, network_level, allow_downloads,

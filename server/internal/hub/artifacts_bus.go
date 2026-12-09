@@ -642,7 +642,25 @@ func (h *Hub) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBus
 		return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "invalid_request", Message: "invalid source_kind"}
 	}
 
+	now := time.Now().UTC()
+
+	targetID := string(p.TargetArtifactID)
+	var target *db.PublishedArtifact
+	if targetID != "" {
+		found, err := s.GetArtifactForOwner(ctx, issuer, ownerSubject, targetID)
+		if err != nil {
+			if errors.Is(err, db.ErrArtifactNotFound) {
+				return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "not_found", Message: "target artifact not found"}
+			}
+			return assistantwire.ArtifactDraftSubmitResult{}, err
+		}
+		target = &found
+	}
+
 	title := strings.TrimSpace(p.Title)
+	if title == "" && target != nil {
+		title = target.Title
+	}
 	if title == "" {
 		title = "Untitled page"
 	}
@@ -650,6 +668,9 @@ func (h *Hub) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBus
 		title = title[:200]
 	}
 	summary := strings.TrimSpace(p.Summary)
+	if summary == "" && target != nil {
+		summary = target.Summary
+	}
 	if len(summary) > 1000 {
 		summary = summary[:1000]
 	}
@@ -663,7 +684,11 @@ func (h *Hub) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBus
 
 	netLevel := strings.ToLower(strings.TrimSpace(p.NetworkLevel))
 	if netLevel == "" {
-		netLevel = h.cfg.Artifacts.effectiveDefaultNetwork()
+		if target != nil {
+			netLevel = target.NetworkLevel
+		} else {
+			netLevel = h.cfg.Artifacts.effectiveDefaultNetwork()
+		}
 	}
 	if !validArtifactNetworkLevel(netLevel) {
 		return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "invalid_request", Message: "invalid network_level"}
@@ -677,40 +702,38 @@ func (h *Hub) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBus
 		allowDL = true
 	case assistantwire.ArtifactDownloadsDeny:
 		allowDL = false
+	default:
+		if target != nil {
+			allowDL = target.AllowDownloads
+		}
 	}
 	suggestedDays := 7
+	if target != nil {
+		suggestedDays = assistantwire.ArtifactExpiryKeepCurrent
+	}
 	if p.SuggestedExpiryDays != nil {
-		if _, valid := parseArtifactExpiryDays(*p.SuggestedExpiryDays, time.Now().UTC()); !valid {
+		if _, valid := parseArtifactExpiryDays(*p.SuggestedExpiryDays, now); !valid {
 			return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "invalid_expiry", Message: "invalid suggested_expiry_days"}
 		}
 		suggestedDays = *p.SuggestedExpiryDays
 	}
 
+	var currentExpiresAt time.Time
+	var currentExpiryLongTerm bool
+	if target != nil {
+		if target.ExpiresAt != nil {
+			currentExpiresAt = *target.ExpiresAt
+		}
+		currentExpiryLongTerm = target.ExpiresAt == nil
+	}
+
 	manifestJSON, _ := json.Marshal(entries)
 	warningsJSON, _ := json.Marshal(warnings)
 	contentSHA := computeArtifactContentSHA256(entries, netLevel, allowDL)
-	now := time.Now().UTC()
 
 	// Check whether updating an existing artifact is eligible for direct auto-update.
 	var fallbackReason string
-	targetID := string(p.TargetArtifactID)
-	if targetID != "" {
-		target, err := s.GetArtifactForOwner(ctx, issuer, ownerSubject, targetID)
-		if err != nil {
-			if errors.Is(err, db.ErrArtifactNotFound) {
-				return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "not_found", Message: "target artifact not found"}
-			}
-			return assistantwire.ArtifactDraftSubmitResult{}, err
-		}
-		// Default network/downloads to target's current policy when caller omitted them on update.
-		if strings.TrimSpace(p.NetworkLevel) == "" {
-			netLevel = target.NetworkLevel
-		}
-		if p.DownloadsPolicy == assistantwire.ArtifactDownloadsInherit {
-			allowDL = target.AllowDownloads
-		}
-		contentSHA = computeArtifactContentSHA256(entries, netLevel, allowDL)
-
+	if target != nil {
 		switch {
 		case h.artifacts.paused.Load():
 			fallbackReason = "globally_paused"
@@ -768,18 +791,22 @@ func (h *Hub) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBus
 					expTime = *updated.ExpiresAt
 				}
 				return assistantwire.ArtifactDraftSubmitResult{
-					Status:              assistantwire.ArtifactSubmitAutoUpdated,
-					ContentSHA256:       updated.ContentSHA256,
-					Warnings:            warnings,
-					NetworkLevel:        updated.NetworkLevel,
-					AllowDownloads:      updated.AllowDownloads,
-					SuggestedExpiryDays: suggestedDays,
-					FileCount:           updated.FileCount,
-					TotalBytes:          updated.TotalBytes,
-					ArtifactID:          assistantwire.ArtifactID(updated.ArtifactID),
-					Version:             updated.CurrentVersion,
-					URL:                 pubURL,
-					ExpiresAt:           expTime,
+					Status:                assistantwire.ArtifactSubmitAutoUpdated,
+					ContentSHA256:         updated.ContentSHA256,
+					Title:                 updated.Title,
+					Summary:               updated.Summary,
+					Warnings:              warnings,
+					NetworkLevel:          updated.NetworkLevel,
+					AllowDownloads:        updated.AllowDownloads,
+					SuggestedExpiryDays:   suggestedDays,
+					CurrentExpiresAt:      expTime,
+					CurrentExpiryLongTerm: updated.ExpiresAt == nil,
+					FileCount:             updated.FileCount,
+					TotalBytes:            updated.TotalBytes,
+					ArtifactID:            assistantwire.ArtifactID(updated.ArtifactID),
+					Version:               updated.CurrentVersion,
+					URL:                   pubURL,
+					ExpiresAt:             expTime,
 				}, nil
 			}
 			if !errors.Is(err, db.ErrArtifactAutoUpdateBlocked) {
@@ -839,19 +866,23 @@ func (h *Hub) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBus
 	}
 
 	return assistantwire.ArtifactDraftSubmitResult{
-		Status:               assistantwire.ArtifactSubmitPendingConfirmation,
-		DraftID:              assistantwire.ArtifactDraftID(draft.DraftID),
-		Revision:             draft.Revision,
-		ContentSHA256:        draft.ContentSHA256,
-		PreviewURL:           previewURL,
-		FallbackReason:       fallbackReason,
-		Warnings:             warnings,
-		NetworkLevel:         draft.NetworkLevel,
-		AllowDownloads:       draft.AllowDownloads,
-		SuggestedExpiryDays:  draft.SuggestedExpiryDays,
-		AllowAutoUpdateOptIn: draft.AllowAutoUpdateOptIn,
-		FileCount:            draft.FileCount,
-		TotalBytes:           draft.TotalBytes,
+		Status:                assistantwire.ArtifactSubmitPendingConfirmation,
+		DraftID:               assistantwire.ArtifactDraftID(draft.DraftID),
+		Revision:              draft.Revision,
+		ContentSHA256:         draft.ContentSHA256,
+		PreviewURL:            previewURL,
+		Title:                 draft.Title,
+		Summary:               draft.Summary,
+		FallbackReason:        fallbackReason,
+		Warnings:              warnings,
+		NetworkLevel:          draft.NetworkLevel,
+		AllowDownloads:        draft.AllowDownloads,
+		SuggestedExpiryDays:   draft.SuggestedExpiryDays,
+		CurrentExpiresAt:      currentExpiresAt,
+		CurrentExpiryLongTerm: currentExpiryLongTerm,
+		AllowAutoUpdateOptIn:  draft.AllowAutoUpdateOptIn,
+		FileCount:             draft.FileCount,
+		TotalBytes:            draft.TotalBytes,
 	}, nil
 }
 

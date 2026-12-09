@@ -77,7 +77,7 @@ func buildConfirmCard(
 	if submit.AllowDownloads {
 		dlLabel = i18n.T(lang, "artifacts.downloads_on")
 	}
-	expLabel := expiryLabel(lang, submit.SuggestedExpiryDays)
+	expMeta := expiryMetaLine(lang, targetID, submit)
 	if isAgent && caller.TodoTitle != "" {
 		fmt.Fprintf(&md, "- %s\n", i18n.T(lang, "artifacts.card_meta_task", i18n.Args{"task": escapeMarkdownInline(caller.TodoTitle)}))
 	}
@@ -85,7 +85,7 @@ func buildConfirmCard(
 		i18n.T(lang, "artifacts.card_meta_files", i18n.Args{"count": submit.FileCount, "size": formatByteSize(submit.TotalBytes)}),
 		i18n.T(lang, "artifacts.card_meta_network", i18n.Args{"level": netLabel}),
 		i18n.T(lang, "artifacts.card_meta_downloads", i18n.Args{"state": dlLabel}),
-		i18n.T(lang, "artifacts.card_meta_expiry", i18n.Args{"expiry": expLabel}),
+		expMeta,
 	)
 	if submit.FallbackReason != "" {
 		fmt.Fprintf(&md, "\n> %s\n", fallbackReasonText(lang, submit.FallbackReason))
@@ -111,28 +111,30 @@ func buildConfirmCard(
 
 	questionText := md.String()
 	toolInput, _ := json.Marshal(assistantwire.ArtifactConfirmCardPayload{
-		DraftID:              submit.DraftID,
-		Revision:             submit.Revision,
-		ContentSHA256:        submit.ContentSHA256,
-		PreviewURL:           submit.PreviewURL,
-		Title:                title,
-		Summary:              summary,
-		TargetArtifactID:     targetID,
-		NetworkLevel:         submit.NetworkLevel,
-		AllowDownloads:       submit.AllowDownloads,
-		SuggestedExpiryDays:  submit.SuggestedExpiryDays,
-		AllowAutoUpdateOptIn: submit.AllowAutoUpdateOptIn,
-		FileCount:            submit.FileCount,
-		TotalBytes:           submit.TotalBytes,
-		FallbackReason:       submit.FallbackReason,
-		Warnings:             submit.Warnings,
-		SourceKind:           caller.SourceKind,
-		SourceMachineID:      wireids.MachineID(caller.CanonMachine),
-		SourceMachineName:    caller.MachineName,
-		SourceSessionID:      wireids.SessionID(caller.SessionID),
-		SourceSessionTitle:   caller.SessionTitle,
-		SourceTodoID:         caller.TodoID,
-		SourceTodoTitle:      caller.TodoTitle,
+		DraftID:               submit.DraftID,
+		Revision:              submit.Revision,
+		ContentSHA256:         submit.ContentSHA256,
+		PreviewURL:            submit.PreviewURL,
+		Title:                 title,
+		Summary:               summary,
+		TargetArtifactID:      targetID,
+		NetworkLevel:          submit.NetworkLevel,
+		AllowDownloads:        submit.AllowDownloads,
+		SuggestedExpiryDays:   submit.SuggestedExpiryDays,
+		CurrentExpiresAt:      submit.CurrentExpiresAt,
+		CurrentExpiryLongTerm: submit.CurrentExpiryLongTerm,
+		AllowAutoUpdateOptIn:  submit.AllowAutoUpdateOptIn,
+		FileCount:             submit.FileCount,
+		TotalBytes:            submit.TotalBytes,
+		FallbackReason:        submit.FallbackReason,
+		Warnings:              submit.Warnings,
+		SourceKind:            caller.SourceKind,
+		SourceMachineID:       wireids.MachineID(caller.CanonMachine),
+		SourceMachineName:     caller.MachineName,
+		SourceSessionID:       wireids.SessionID(caller.SessionID),
+		SourceSessionTitle:    caller.SessionTitle,
+		SourceTodoID:          caller.TodoID,
+		SourceTodoTitle:       caller.TodoTitle,
 	})
 
 	ix := proto.Interaction{
@@ -190,6 +192,35 @@ func expiryLabel(lang i18n.Lang, days int) string {
 	default:
 		return i18n.T(lang, "artifacts.expiry_7d")
 	}
+}
+
+func currentExpiryLabel(lang i18n.Lang, submit assistantwire.ArtifactDraftSubmitResult) string {
+	if submit.CurrentExpiryLongTerm {
+		return expiryLabel(lang, 0)
+	}
+	if !submit.CurrentExpiresAt.IsZero() {
+		return submit.CurrentExpiresAt.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	return ""
+}
+
+func expiryMetaLine(lang i18n.Lang, targetID assistantwire.ArtifactID, submit assistantwire.ArtifactDraftSubmitResult) string {
+	if targetID == "" {
+		return i18n.T(lang, "artifacts.card_meta_expiry", i18n.Args{"expiry": expiryLabel(lang, submit.SuggestedExpiryDays)})
+	}
+	cur := currentExpiryLabel(lang, submit)
+	if submit.SuggestedExpiryDays == assistantwire.ArtifactExpiryKeepCurrent ||
+		(submit.CurrentExpiryLongTerm && submit.SuggestedExpiryDays == 0) {
+		if cur != "" {
+			return i18n.T(lang, "artifacts.card_meta_expiry_keep", i18n.Args{"current": cur})
+		}
+		return i18n.T(lang, "artifacts.card_meta_expiry_keep_generic")
+	}
+	next := expiryLabel(lang, submit.SuggestedExpiryDays)
+	if cur != "" {
+		return i18n.T(lang, "artifacts.card_meta_expiry_change", i18n.Args{"from": cur, "to": next})
+	}
+	return i18n.T(lang, "artifacts.card_meta_expiry_change_generic", i18n.Args{"to": next})
 }
 
 func fallbackReasonText(lang i18n.Lang, reason string) string {
