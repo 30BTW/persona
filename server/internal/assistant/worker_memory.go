@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -272,7 +273,7 @@ func (s *Service) goRecordWorkerDoneForTodo(ctx context.Context, t Todo, cwd str
 			s.logf("WARN worker memory todo %s: done turn has no stable transcript identity", t.ID)
 			return
 		}
-		_, reply := turnExchange(items)
+		_, reply := turnread.Exchange(items)
 		links := workerReportEvidenceLinks(items[index])
 		links = append(links, urlRe.FindAllString(reply, -1)...)
 		for _, a := range work.Work.Artifacts {

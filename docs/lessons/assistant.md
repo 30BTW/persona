@@ -1467,6 +1467,33 @@ Pre-upgrade active parks lack a comparable snapshot and retain their old budget 
   the direction, task, computer, exact command and wait on the card's first screen. `userApproval` scans the card's
   text, so a task's own words ("waiting for a reply") must not decide a command's scope.
 
+- A promise check must use successful tool-use/result pairs from the completed turn, not names mentioned in prose.
+  A failed call records no work. Only `agent_send` carrying a task counts as dispatch; an ordinary reply does not.
+  Keep the check advisory and preserve existing approval requirements, especially for scheduled work.
+
+- Replay observed deferred promises as complete replies: later arrangements and owner updates after a time prefix
+  can lack an explicit "I will". Keep quoted work titles matchable without treating quoted user speech as a promise,
+  and test successful same-turn to-do/follow-up suppression with the newly matched wording.
+
+- A successful dated `task_review` parking is durable follow-up work. Count its paired result with other recorded
+  actions; matching a specific review promise without counting that parking creates a needless reminder.
+
+- Package-level promise patterns use `lazyre.New`, including later additions: eager `regexp.MustCompile` also runs
+  in short-lived hook commands. Run the lazyre package guard alongside promise semantics when adding a pattern.
+
+- A promise reminder must not treat every mutation of an existing to-do as recording the new promise. Changing a due
+  date or title can concern unrelated work; only a non-empty `remind` among `todo_update` fields is explicit future
+  follow-up. Replay a missed live turn with its full tool sequence: action suppression runs before matching, and an
+  unrelated successful update can hide a matcher gap entirely. Match colloquial delayed checks after Markdown or a
+  short prefix, while retaining attribution, question, conditional and negation tests.
+
+- Tool folding changes the name stored on the transcript's `tool_use`, not whether the action happened. A live
+  `persona_tool_call` wrapping `todo_create` therefore bypassed every direct-name suppression rule and produced a false
+  reminder after a real to-do was created. Unfold accepted `persona_tool_call` / `persona_call` envelopes with
+  `compat.FoldInnerCall`, parse the inner arguments, and keep the outer `ToolUseID` for result pairing. Cover create,
+  conditional reminder updates, review verdicts and task-bearing `agent_send` through the envelope, and replay the
+  observed outer call at Module level. A unit table using only bare tool names cannot catch this deployment path.
+
 ## Worker follow-up after owner verification
 
 Owner verification freezes acceptance, not new supervisor instructions. Use the persisted assignment ledger to identify fresh work, preserve the existing owner check, and keep its stopped-worker wake separate from routine reminders. A transport receipt must only acknowledge a worker report after durable admission; retry the same report identity across reconnects. The node-local transport spool is not authoritative task state and must be excluded from Hub rollback.

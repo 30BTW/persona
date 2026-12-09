@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -136,7 +137,7 @@ func (s *Service) scheduledTodoSnapshot(ctx context.Context, task schedule.Task,
 			out.Unreadable[key] = true
 			continue
 		}
-		_, answer := turnExchange(items)
+		_, answer := turnread.Exchange(items)
 		if answer != "" && !schedule.ApiErrorText(answer) {
 			// Hash the pair, not a NUL-delimited string that JSONB cannot store.
 			out.Answers[key] = evidenceHash(answer)

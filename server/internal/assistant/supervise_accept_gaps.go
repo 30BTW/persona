@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -90,7 +91,7 @@ func (s *Service) acceptedGapError(ctx context.Context, t Todo, checks []assista
 		items, _, _, attributed := s.attributedTaskTurn(readCtx, t, agent)
 		var answer string
 		if attributed {
-			_, preview := turnExchange(items)
+			_, preview := turnread.Exchange(items)
 			answer = s.taskAnswer(readCtx, agent.MachineID, agent.SessionID, items, preview)
 		}
 		cancel()

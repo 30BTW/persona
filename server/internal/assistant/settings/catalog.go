@@ -89,6 +89,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"Applies to tasks opened from now on",
 			Value: "true or false",
 		},
+		"assistant.promise_check": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_promise_check"),
+			About: "on (the default): after a main or direction-lead reply with a narrow explicit follow-up promise and no recorded to-do, task dispatch, follow-up schedule or question card in the same turn, queue one advisory to record the work or explicitly decline it; never blocks or rewrites the reply",
+			Value: "true or false",
+		},
 		"assistant.approval_mirror_main": {
 			Title: "Show approvals in the main chat",
 			About: "on (the default): a non-private approval for a change in another Assistant conversation also appears in the main conversation; " +
@@ -890,6 +895,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.conversation_topics_context":         "title_conversation_topics_context",
 	"assistant.conversation_topics_auto":            "title_conversation_topics_auto",
 	"assistant.main_tasks_quiet":                    "title_main_tasks_quiet",
+	"assistant.promise_check":                       "title_promise_check",
 	"assistant.supervised_tasks_quiet_unread":       "title_supervised_tasks_quiet_unread",
 	"assistant.idle_auto_compact":                   "title_idle_auto_compact",
 	"assistant.idle_auto_compact_minutes":           "title_idle_auto_compact_minutes",

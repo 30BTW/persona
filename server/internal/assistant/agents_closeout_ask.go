@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -53,7 +54,7 @@ func (s *Service) planCloseoutAsk(ctx context.Context, machine string, c proto.S
 			return // the user stopped it: theirs to go on with
 		}
 	}
-	if _, reply := turnExchange(items); closeout.Has(reply) {
+	if _, reply := turnread.Exchange(items); closeout.Has(reply) {
 		return
 	}
 	at := time.Now().UTC()

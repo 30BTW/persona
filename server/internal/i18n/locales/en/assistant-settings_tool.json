@@ -1,4 +1,6 @@
 {
+  "title_promise_check": "Check follow-up promises",
+  "change_promise_check": "“Check follow-up promises”: {before} → {after}",
   "title_auto_fresh_segment": "Start new chat sections automatically",
   "describe_auto_fresh_segment": "{state}, {minutes} minutes idle, {count} history summaries",
   "auto_fresh_segment_changed": "These settings changed while this request was open. Review the current values and try again.",

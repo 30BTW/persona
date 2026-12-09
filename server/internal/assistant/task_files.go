@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -276,7 +277,7 @@ func (s *Service) taskAnswer(ctx context.Context, machine, sid string, items []p
 		full.FullSize > 0 || strings.TrimSpace(full.Text) == "" {
 		return text
 	}
-	return turnReplyText(full.Text, false)
+	return turnread.ReplyText(full.Text, false)
 }
 
 // lastTurnAnswer is the latest turn's answer whole (lastTurn with the paged tail read again).
@@ -285,6 +286,6 @@ func (s *Service) lastTurnAnswer(ctx context.Context, machine, sid string) strin
 	if !ok {
 		return ""
 	}
-	_, answer := turnExchange(items)
+	_, answer := turnread.Exchange(items)
 	return s.taskAnswer(ctx, machine, sid, items, answer)
 }

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -1358,7 +1359,7 @@ func (s *Service) recoverTurn(ctx context.Context, t Todo, last proto.Session) (
 		}
 	}
 	if known && e.of(last, end) {
-		s.taskInboxTurnEnded(ctx, current, last, items, silentTurn(items))
+		s.taskInboxTurnEnded(ctx, current, last, items, turnread.Silent(items))
 		if e.settled() {
 			return true
 		}
@@ -1404,7 +1405,7 @@ func (s *Service) recoverTurn(ctx context.Context, t Todo, last proto.Session) (
 	now, ok := s.turnOf(ctx, t.ID)
 	if !ok || !now.of(last, end) {
 		// A recipient may settle its event while a peer still works, without closing the task's stretch.
-		return settled == settleTaken && s.taskInboxTurnEnded(ctx, current, last, items, silentTurn(items))
+		return settled == settleTaken && s.taskInboxTurnEnded(ctx, current, last, items, turnread.Silent(items))
 	}
 	return now.State != turnDone || now.Judged != nil && now.deferredAction() == nil // resume pending actions even when the verdict landed
 }

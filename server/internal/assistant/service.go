@@ -39,6 +39,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
+	"github.com/nwverse/persona/server/internal/assistant/promisecheck"
+	"github.com/nwverse/persona/server/internal/assistant/promisecheck/promisecheckadapt"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/repomirrors"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
@@ -703,9 +705,10 @@ func New(o Options) *Service {
 	reg.Register(externalSourceRoutes{service: s})
 	reg.Register(externalWatchRoutes{service: s})
 	reg.Register(integrationRoutes{s: s})
-	reg.Register(source.NewModule(ownerWordsHost{s, s}))   // owner_messages (ownerwords/source; its host: owner_agent_words.go)
-	reg.Register(hometerm.NewModule(ownerWordsHost{s, s})) // home_terminal_read (#24424; listed: homeTerminalTools)
-	reg.Register(turnchanges.NewModule(s))                 // the Changed files card's switch (#23287)
+	reg.Register(source.NewModule(ownerWordsHost{s, s}))                                   // owner_messages (ownerwords/source; its host: owner_agent_words.go)
+	reg.Register(hometerm.NewModule(ownerWordsHost{s, s}))                                 // home_terminal_read (#24424; listed: homeTerminalTools)
+	reg.Register(turnchanges.NewModule(s))                                                 // the Changed files card's switch (#23287)
+	reg.Register(promisecheck.NewModule(s, promiseCheckHost{s, s}, promisecheckadapt.IDs)) // untracked follow-up promises
 	registerAiSearch(reg, s)
 	s.resourceRoutes()
 	s.repositoryRoutes()

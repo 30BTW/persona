@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/db"
@@ -366,7 +367,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 		// triage enabled. triageTurnModel reuses the read so the task can settle on the reported wait.
 		_, reply := s.triageRead(ctx, machine, c)
 		if reply == "" {
-			reply = turnReplyText(c.LastText, false) // as triageTurnModel reads it
+			reply = turnread.ReplyText(c.LastText, false) // as triageTurnModel reads it
 		}
 		if co, _, ok := closeout.Parse(reply); ok && closeoutWaitsOnPerson(co) {
 			w, by, personWait = nil, "", true
@@ -425,7 +426,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 	}
 	if e.WakeAt != nil && e.Work.On == proto.WaitExternal && e.Work.ResetsAt.IsZero() {
 		if !task.hasTaskRuntime() && ciWaitIntent(&e.Work) {
-			ask, reply, _ := s.lastTurnOf(ctx, machine, c.SessionID)
+			ask, reply, _ := turnread.LastOf(ctx, s, machine, c.SessionID)
 			startCIWatch(c, &e, time.Now(), ask, reply)
 		}
 		if e.Work.CI != nil {

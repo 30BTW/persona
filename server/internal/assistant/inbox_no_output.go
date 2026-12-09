@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -145,7 +146,7 @@ func (s *Service) taskInboxTurnEnded(ctx context.Context, t Todo, last proto.Ses
 			return false
 		}
 	}
-	ask, _ := turnExchange(items)
+	ask, _ := turnread.Exchange(items)
 	if ask == "" {
 		return false
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -461,6 +462,6 @@ func (s *Service) publishRuntimeStage(id string, st todoStage) {
 
 func (t Todo) waitReportedInTurn(items []proto.Item) bool {
 	_, last := splitLastTurn(items)
-	reply := taskReplyItem(last)
-	return taskapp.WaitReportedInTurn(t.Phase, t.WaitState, t.runtimeAt, last, turnReplyText(reply.Text, reply.FullSize > 0), reply.FullSize)
+	reply := turnread.ReplyItem(last)
+	return taskapp.WaitReportedInTurn(t.Phase, t.WaitState, t.runtimeAt, last, turnread.ReplyText(reply.Text, reply.FullSize > 0), reply.FullSize)
 }

@@ -1,4 +1,6 @@
 {
+  "title_promise_check": "检查后续承诺",
+  "change_promise_check": "「检查后续承诺」：{before} → {after}",
   "title_auto_fresh_segment": "自动开启新的对话分段",
   "describe_auto_fresh_segment": "{state}，空闲 {minutes} 分钟，整理历史摘要 {count} 次",
   "auto_fresh_segment_changed": "等待确认期间设置已改变。请查看当前设置后再试。",

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -954,7 +955,7 @@ func (s *Service) taskReplies(ctx context.Context, t Todo) (out []taskDoneReply,
 			unlinked = append(unlinked, unlinkedPane{MachineID: a.MachineID, SessionID: a.SessionID, LinkedAt: a.LinkedAt})
 			continue // the list's preview can predate the loss of the pane's binding
 		}
-		ask, text := turnExchange(items)
+		ask, text := turnread.Exchange(items)
 		text = s.taskAnswer(ctx, m.ID, a.SessionID, items, text)
 		from, source := taskTurnSource(t, items)
 		if source != "" {
@@ -984,14 +985,14 @@ func (s *Service) taskReplies(ctx context.Context, t Todo) (out []taskDoneReply,
 		if !r.structured {
 			r.pr = t.PRURL
 			if source == "" {
-				r.pr = s.ownedReplyPR(ctx, t, m.ID, a.SessionID, text, taskReplyItem(items).TS)
+				r.pr = s.ownedReplyPR(ctx, t, m.ID, a.SessionID, text, turnread.ReplyItem(items).TS)
 			}
 			r.otherPR = replyNamesOtherPR(text, r.pr)
 		}
 		if ask != "" && source == "" {
 			// The user's own follow-up in the task's session (not a side conversation): a short "done?" gets a short "yes,
 			// all done"; the report of the work is in the turn before, which the judge reads with it (#3111).
-			if _, before := turnExchange(earlier); before != "" && before != text {
+			if _, before := turnread.Exchange(earlier); before != "" && before != text {
 				r.Earlier = clipMiddle(before, 1500)
 				r.otherPR = r.otherPR || !r.structured && replyNamesOtherPR(before, r.pr)
 			}
@@ -1005,7 +1006,7 @@ func (s *Service) taskReplies(ctx context.Context, t Todo) (out []taskDoneReply,
 // Completion separately retains and gates its peer/injected provenance.
 func (s *Service) lastTurn(ctx context.Context, machine, sid string) (ask, answer string) {
 	items, _ := s.lastTurnItems(ctx, machine, sid)
-	return turnExchange(items)
+	return turnread.Exchange(items)
 }
 
 // lastTurnItems are the items of the agent's latest turn, as the node pages them (from its last user prompt on);
@@ -1049,80 +1050,9 @@ func splitLastTurn(items []proto.Item) (earlier, last []proto.Item) {
 	return nil, items
 }
 
-// turnExchange is what a turn's items say: the user's ask (its first user message; "" when none) and the agent's
-// last reply ("" when none).
-func turnExchange(items []proto.Item) (ask, answer string) {
-	for _, it := range items {
-		if it.Kind == proto.KindText && it.Role == "user" && strings.TrimSpace(it.Text) != "" {
-			ask = strings.TrimSpace(it.Text)
-			break
-		}
-	}
-	reply := taskReplyItem(items)
-	return ask, turnReplyText(reply.Text, reply.FullSize > 0)
-}
+const userStoppedNotice = turnread.UserStoppedNotice
 
-func taskReplyItem(items []proto.Item) proto.Item {
-	for i := len(items) - 1; i >= 0; i-- {
-		if it := items[i]; it.Kind == proto.KindText && it.Role == "assistant" && strings.TrimSpace(it.Text) != "" {
-			return it
-		}
-	}
-	return proto.Item{}
-}
-
-// Indentation is significant in a Markdown report. A clipped excerpt ending exactly at its rule
-// still has more text after it and cannot be read as the final report.
-func turnReplyText(text string, clipped bool) string {
-	if !strings.Contains(text, "### Persona ") {
-		return strings.TrimSpace(text)
-	}
-	if clipped {
-		if _, ok := textfmt.FinalWorkReport(text); ok {
-			return text + "\n…"
-		}
-	}
-	return text
-}
-
-// userStoppedNotice is the notice the transcript reader puts where the user stopped a turn (Claude Code's "[Request
-// interrupted by user]", Codex's turn_aborted; transcript/user_text.go, codex.go).
-const userStoppedNotice = transcript.InterruptedNotice
-
-// silentTurn: a turn the node could read (it has items, at least the prompt) in which the agent neither replied nor
-// called a tool. Claude Code ends a turn so, without an error, when the model service answers 200 with nothing in it
-// (it retries once with a hidden "no visible output" prompt, then stops); Codex's rollout maps to the same items.
-// Thinking alone is no output: the user sees nothing.
-func silentTurn(items []proto.Item) bool {
-	none, stopped := turnWithoutOutput(items)
-	return none && !stopped // stopped: the user stopped it (Esc), no failure to report
-}
-
-// turnWithoutOutput: a turn the node could read (none: it has items, at least the prompt) in which the agent neither
-// replied nor called a tool, and whether the transcript says it was stopped (the interrupted notice). Thinking alone
-// is no output.
-func turnWithoutOutput(items []proto.Item) (none, stopped bool) {
-	if len(items) == 0 {
-		return false, false // nothing to go by (an older node, a runtime that does not page items): not judged silent
-	}
-	for _, it := range items {
-		if it.Kind == proto.KindNotice && it.Text == userStoppedNotice {
-			stopped = true
-		}
-		if it.Role != "assistant" {
-			continue
-		}
-		switch it.Kind {
-		case proto.KindToolUse, proto.KindImage:
-			return false, stopped
-		case proto.KindText:
-			if strings.TrimSpace(it.Text) != "" {
-				return false, stopped
-			}
-		}
-	}
-	return true, stopped
-}
+func silentTurn(items []proto.Item) bool { return turnread.Silent(items) }
 
 // sameRequest: ask is the task's own prompt (as sent, maybe with context around it).
 func sameRequest(ask, prompt string) bool {
@@ -1711,7 +1641,7 @@ func (s *Service) advanceFromLastReplies(ctx context.Context, t Todo) {
 			if listed && isUnlinkedAgyPane(resolved, items) {
 				continue
 			}
-			_, text = turnExchange(items)
+			_, text = turnread.Exchange(items)
 			for i := len(items) - 1; i >= 0; i-- {
 				if it := items[i]; it.Role == "assistant" && it.Kind == proto.KindText && strings.TrimSpace(it.Text) == text {
 					replyAt = it.TS

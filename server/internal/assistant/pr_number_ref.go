@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -344,7 +345,7 @@ func (s *Service) attributedTaskTurn(ctx context.Context, t Todo, a TodoAgent) (
 		}
 	}
 	from, source := taskTurnSource(t, items)
-	ask, _ := turnExchange(items)
+	ask, _ := turnread.Exchange(items)
 	if source != "" || from == "" && ask != "" && !sameRequest(ask, t.Notes) {
 		return items, replyAt, clipped, false
 	}
@@ -372,7 +373,7 @@ func (s *Service) reportedTaskPR(ctx context.Context, t Todo, current string) (p
 			noPR = false
 			continue
 		}
-		_, text := turnExchange(items)
+		_, text := turnread.Exchange(items)
 		block := deliveryCloseout(text)
 		c, artifacts, ok := closeout.Parse(block)
 		if !ok {
