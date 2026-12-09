@@ -93,6 +93,10 @@ data class ChatChromeBindings(
     val preferHerdrTabName: Boolean = false,
     /** Independent session review and second-opinion API for this hub group; null when read-only or unavailable. */
     val review: persona.core.contracts.api.ReviewApi? = null,
+    /** Whether the assistant that owns this chat enabled collaboration roles in Labs. */
+    val collaborationRolesEnabled: Boolean = false,
+    val handoffTasks: persona.core.domain.tasks.TasksStore? = null,
+    val handoffManager: String = "",
 )
 
 /** Where a branch made by "Branch to new chat" opens: an assistant's branch is an assistant conversation, an agent's an agent chat. */

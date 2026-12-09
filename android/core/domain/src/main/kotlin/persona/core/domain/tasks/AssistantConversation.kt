@@ -135,6 +135,7 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
                 is ChatLine.Work -> (if (line.id == persona.core.domain.lines.LiveWorkId) liveRound
                     else roundOf[line.id.removePrefix("w-")] ?: line.steps.firstNotNullOfOrNull { roundOf[it.originalId()] })
                     ?.also { workRound[line.id] = it }
+                is ChatLine.Collaboration -> roundOf[line.call.use.id]
                 is ChatLine.Step -> workRound[line.groupId]
                 is ChatLine.End -> workRound[line.groupId]
                 is ChatLine.Viewed -> workRound["w-" + line.id.removePrefix("vi-")]
@@ -153,14 +154,16 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
                 val end = owners.lastIndexOf(id)
                 val members = lines.subList(i, end + 1)
                 i = end + 1
-                val live = members.any { it is ChatLine.Work && it.live }
+                val live = members.any { (it is ChatLine.Work && it.live) || (it is ChatLine.Collaboration && it.live) }
                 val (source, ordered) = rounds.getValue(id)
                 // A card review round always folds, as on the web: what it decided is the card's, not a message to the user.
                 if (source.kind != InternalCardReview.KIND && supervisionVisible(ordered, results, live)) { out += members; continue }
                 val lineId = BackgroundFolding.lineId(id)
                 val open = lineId in folding.open || ordered.any { it.id == folding.reveal }
-                out += ChatLine.Extra(lineId, BackgroundRound(lineId, source, live, open, members.toList()))
+                val record = members.filterNot { it is ChatLine.Collaboration }
+                out += ChatLine.Extra(lineId, BackgroundRound(lineId, source, live, open, record))
                 if (open) out += members
+                else out += members.filterIsInstance<ChatLine.Collaboration>()
             }
             return out
         }

@@ -59,11 +59,13 @@ data class ItemsQuery(
     val afterSeq: Int? = null,
     val fromSeq: Int? = null,
     val throughSeq: Int? = null,
+    val history: String? = null,
 ) {
     init {
         require(listOfNotNull(beforeSeq, afterSeq, fromSeq, throughSeq).all { it >= 0 })
         require((fromSeq == null) == (throughSeq == null))
         require(fromSeq == null || throughSeq!! >= fromSeq)
+        require(history == null || fromSeq != null)
         require(listOf(beforeSeq != null, afterSeq != null, fromSeq != null).count { it } <= 1)
     }
 }

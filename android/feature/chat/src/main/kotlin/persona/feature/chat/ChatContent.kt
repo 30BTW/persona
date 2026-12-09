@@ -580,6 +580,7 @@ internal fun ChatLineContent(
         is ChatLine.BotmuxReplies -> BotmuxRepliesLine(line)
         is ChatLine.ModeChange -> ModeChangeDivider(line.change, agentSession)
         is ChatLine.EngineChanged -> EngineChangeDivider(line.change)
+        is ChatLine.Collaboration -> CollaborationRoleRow(line, onToggle)
         // Glass: where the replies' model changed (#5055, ModelChanges.mark), as the transcript names both.
         is ChatLine.ModelChange -> {
             val from = persona.core.domain.lines.ModelChanges.replyModelName(line.from)

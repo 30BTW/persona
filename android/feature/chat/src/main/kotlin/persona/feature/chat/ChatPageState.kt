@@ -205,8 +205,12 @@ internal fun rememberChatPageLinks(key: SessionKey, chrome: ChatChromeBindings, 
     val mentionFolders = remember(chrome.files, key.machineId) {
         chrome.files?.let { files -> MentionFolders { dir, cwd -> files.directory(key.machineId, cwd, dir).entries } }
     }
+    val roleApi = chrome.assistantManagement?.takeIf { chrome.collaborationRolesEnabled }
+    val mentionRoles = remember(roleApi) {
+        roleApi?.let { api -> MentionRoles { api.modelRoles().roles } }
+    }
     val mentions = if (readOnly || !canSend) null
-        else ComposerMentions(mentionFiles, session?.cwd.orEmpty(), sessionList, key, taskMentions, mentionFolders)
+        else ComposerMentions(mentionFiles, session?.cwd.orEmpty(), sessionList, key, taskMentions, mentionFolders, mentionRoles)
     // An assistant conversation's cards answer through its hub's store (docs/assistant/assistant-views.md); elsewhere they only draw.
     val cardsHost = remember(tasks, key.sessionId, readOnly, canSend, chrome.onOpenMachineFile) {
         tasks?.let {
@@ -344,7 +348,7 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
     openWork: Set<String>, projection: persona.core.domain.lines.ChatSnapshot, feed: List<persona.core.contracts.FeedItem>,
     taskPlans: Map<String, TaskPlan>, taskCardProjection: Map<String, List<AssistantTaskCard>>,
     children: List<Session> = emptyList(), modeChanges: List<persona.core.contracts.ModeChange> = emptyList(),
-    modeChangesUntil: java.time.Instant? = null): ChatPageLines {
+    modeChangesUntil: java.time.Instant? = null, collaborationRoles: Boolean = false): ChatPageLines {
     val jumpItemState = remember { mutableStateOf<String?>(null) }
     var jumpItem by jumpItemState
     // Every style draws the hub's task records among the lines (#4339 C13) and folds supervision rounds inline.
@@ -378,7 +382,8 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
         loadedEarliest(snapshot.items, snapshot.hasOlder, snapshot.olderBoundaryKnown, snapshot.loading)
     }
     val baseLines = remember(assistantPresentation, search.selected, resolvedJumpItem, feed, tasks, taskPlans, taskTodos,
-        taskCardProjection, renderStyle, inlineRecords, nestedSubagents, viewedStrips, modelChanges, places, snapshot.hasOlder, earliest, openWork) {
+        taskCardProjection, renderStyle, inlineRecords, nestedSubagents, viewedStrips, modelChanges, places, snapshot.hasOlder,
+        earliest, openWork, collaborationRoles) {
         searchVisibleLines(assistantPresentation.foreground, search.selected?.itemId ?: resolvedJumpItem)
             .let {
                 when {
@@ -392,8 +397,12 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
             .let { persona.core.domain.lines.ChildSessionCards.lines(it, places, !snapshot.hasOlder, openWork) }
             // The strip of what a turn's work looked at is Glass's, as iOS draws it (#4339 C9); Brief and Board keep their lines.
             .let { if (viewedStrips) it else it.filterNot { line -> line is ChatLine.Viewed } }
-            .let { if (modelChanges) persona.core.domain.lines.ModelChanges.mark(it) else it }
-            .let { if (renderStyle == ChatRenderStyle.Agent) persona.core.domain.lines.EngineChanges.mark(it) else it }
+            .let { if (modelChanges) persona.core.domain.lines.ModelChanges.mark(it, collaborationRoles) else it }
+            .let {
+                if (renderStyle == ChatRenderStyle.Agent || collaborationRoles)
+                    persona.core.domain.lines.EngineChanges.mark(it, collaborationRoles, compactOnly = renderStyle != ChatRenderStyle.Agent)
+                else it
+            }
     }
     val applicableModeChanges = remember(renderStyle, modeChanges, earliest, modeChangesUntil) {
         if (renderStyle == ChatRenderStyle.Assistant || modeChanges.isEmpty()) emptyList()
@@ -1162,6 +1171,7 @@ internal fun rememberChatPageProjection(
     repository: ChatRepository? = null,
     detached: Boolean = false,
     outgoing: Int = 0,
+    collaborationRoles: Boolean = false,
 ): ChatPageProjection {
     val items = snapshot.items
     val emptyGuards = emptyResponseGuards(
@@ -1181,9 +1191,9 @@ internal fun rememberChatPageProjection(
     val olderBoundaryKnown = snapshot.olderBoundaryKnown
     val loading = snapshot.loading
     val projected by produceState(ProjectedTimeline(),
-        items, hasOlder, olderBoundaryKnown, loading, live, openWork, emptyGuards, projectionVersion) {
+        items, hasOlder, olderBoundaryKnown, loading, live, openWork, emptyGuards, projectionVersion, collaborationRoles) {
         val lines = withContext(Dispatchers.Default) {
-            timeline.lines(items, live, openWork.toSet(), emptyGuards)
+            timeline.lines(items, live, openWork.toSet(), emptyGuards, collaborationRoles)
         }
         value = ProjectedTimeline(lines, items, hasOlder, olderBoundaryKnown, loading)
         projectedFrom.value = items

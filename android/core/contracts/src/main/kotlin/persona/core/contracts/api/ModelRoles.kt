@@ -1,0 +1,71 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
+package persona.core.contracts.api
+
+import kotlinx.serialization.KeepGeneratedSerializer
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonTransformingSerializer
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import persona.core.contracts.WireSerializer
+
+const val SUPERVISE_ROLE = "supervise"
+const val MODEL_ROLE_LIMIT = 12
+
+@Serializable
+data class ModelRolesView(
+    val revision: Long = 0,
+    val roles: Map<String, ModelRole> = emptyMap(),
+)
+
+@KeepGeneratedSerializer
+@Serializable(with = ModelRoleSerializer::class)
+data class ModelRole(
+    val tier: ModelProfileTier = ModelProfileTier(),
+    @SerialName("built_in") val builtIn: Boolean = false,
+    @SerialName("effective_resolved") val resolved: ResolvedBinding? = null,
+    @SerialName("inherited") val inherit: Boolean = false,
+)
+
+/** The hub embeds the tier fields alongside the role's editor metadata. */
+object ModelRoleSerializer : JsonTransformingSerializer<ModelRole>(ModelRoleFieldsSerializer) {
+    private val roleFields = setOf("built_in", "effective_resolved", "inherited")
+
+    override fun transformDeserialize(element: JsonElement): JsonElement {
+        val row = element as? JsonObject ?: return element
+        return JsonObject(row.filterKeys(roleFields::contains) + ("tier" to row))
+    }
+
+    override fun transformSerialize(element: JsonElement): JsonElement {
+        val row = element as? JsonObject ?: return element
+        val tier = row["tier"] as? JsonObject ?: return row
+        return JsonObject(tier + row.filterKeys(roleFields::contains))
+    }
+}
+
+private object ModelRoleFieldsSerializer : WireSerializer<ModelRole>(ModelRole.generatedSerializer())
+
+data class ModelRoleSaveInput(
+    val revision: Long,
+    val tier: ModelProfileTier,
+    val previousId: String? = null,
+    val inherit: Boolean = false,
+) {
+    fun toJson(): JsonObject = buildJsonObject {
+        tier.toJson().forEach { (name, value) -> put(name, value) }
+        put("revision", revision)
+        previousId?.takeIf(String::isNotBlank)?.let { put("previous_id", it) }
+        if (inherit) put("inherit", true)
+    }
+}
+
+sealed interface ModelRoleSave {
+    data class Saved(val view: ModelRolesView) : ModelRoleSave
+    data object Conflict : ModelRoleSave
+}
+
+/** The selected assistant has not enabled collaboration roles. */
+class ModelRolesUnavailable : UnsupportedOperationException()

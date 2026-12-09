@@ -73,7 +73,7 @@ internal fun assistantListTailStatus(
 ): StatusLineState? {
     if (renderStyle != ChatRenderStyle.Assistant) return null
     // Every style renders live ticking WorkGroup rows for Assistant turns, so any live work line takes over the receipt.
-    val liveWorkShown = lines.any { line -> line is ChatLine.Work && line.live }
+    val liveWorkShown = lines.any { (it is ChatLine.Work && it.live) || (it is ChatLine.Collaboration && it.live) }
     return assistantChatFooterStatus(status, messages, composerDeliveries, sendReceipts, keptMessages, glass,
         workStarted = liveWorkShown)
 }

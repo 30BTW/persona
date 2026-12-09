@@ -2,6 +2,7 @@ package persona.core.contracts
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals

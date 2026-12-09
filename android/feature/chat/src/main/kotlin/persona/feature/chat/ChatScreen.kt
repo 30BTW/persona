@@ -499,7 +499,7 @@ private class ChatPageContext(
         if (currentProjectedFrom.value !== currentSnapshotItems.value ||
             !timeline.matchesLastProjection(
                 currentSnapshotItems.value, currentLive.value, currentOpenWork.value,
-                pageProjection.currentEmptyGuards.value,
+                pageProjection.currentEmptyGuards.value, inputs.chrome.collaborationRolesEnabled,
             )
         ) {
             pageAwait.projectionVersion.intValue++
@@ -512,7 +512,7 @@ private class ChatPageContext(
         if (currentProjectedFrom.value !== currentSnapshotItems.value ||
             !timeline.matchesLastProjection(
                 currentSnapshotItems.value, currentLive.value, currentOpenWork.value,
-                pageProjection.currentEmptyGuards.value,
+                pageProjection.currentEmptyGuards.value, inputs.chrome.collaborationRolesEnabled,
             )
         ) {
             pageAwait.projectionVersion.intValue++
@@ -790,6 +790,7 @@ private fun ChatPage(inputs: ChatPageInputs) {
     val pageProjection = rememberChatPageProjection(
         viewSnapshot, session, key, pageRequests.requests, pageAwait.live, pageHeaderFold.openWork,
         pageAwait.timeline, pageAwait.projectionVersion.intValue, flags.projectedFrom, repository, rewindEdit.branchView.viewingHistory || rewindEdit.inPlaceEdit.active != null, messages.size,
+        collaborationRoles = chrome.collaborationRolesEnabled,
     )
     val childCards = rememberChatChildren(key, session, sessionList, chrome, repository, forceRead = flags.overviewOpen.value)
     val pageModeChanges = rememberChatPageModeChanges(
@@ -801,10 +802,12 @@ private fun ChatPage(inputs: ChatPageInputs) {
         pageRequests.tasks, pageRequests.taskTodos.value, pageHeaderFold.search, pageHeaderFold.openWork,
         pageProjection.projection, rewindEdit.displayedFeed, rewindEdit.taskPlans, rewindEdit.taskCards,
         childCards.list, modeChanges = pageModeChanges.changes, modeChangesUntil = pageModeChanges.until,
+        collaborationRoles = chrome.collaborationRolesEnabled,
     )
     val earlierEngines = rememberEarlierEngines(
         repository, key, windows, sourceSnapshot,
         ready = snapshot.olderBoundaryKnown && !snapshot.hasOlder && !snapshot.loading,
+        collaborationRoles = chrome.collaborationRolesEnabled,
     )
     val asyncProjections = rememberChatPageAsyncProjections(
         liveItems, pageHeaderFold.search.visible, pageAwait.timeline, pageAwait.timelineVersion,
@@ -1053,6 +1056,13 @@ private fun ChatPageBodyHost(ctx: ChatPageContext) {
     val chrome = inputs.chrome
     val pageLinks = ctx.pageLinks
     val pageSubagents = ctx.pageSubagents
+    val handoffTasks = (chrome.handoffTasks ?: chrome.tasks).takeIf { chrome.collaborationRolesEnabled }
+    val canRunHandoff = !ctx.readOnly && !ctx.rewindEdit.branchView.viewingHistory
+    val handoffHost = remember(handoffTasks, inputs.repository, chrome.assistantManagement, ctx.key, chrome.handoffManager, canRunHandoff) {
+        handoffTasks?.let {
+            CompactHandoffHost(it, inputs.repository, chrome.assistantManagement, ctx.key, chrome.handoffManager, canAct = canRunHandoff)
+        }
+    }
     val rewindEdit = ctx.rewindEdit
     val jumpToCall = remember(pageLinks.callJumps) { pageLinks.callJumps::jump }
     CompositionLocalProvider(
@@ -1062,6 +1072,7 @@ private fun ChatPageBodyHost(ctx: ChatPageContext) {
         LocalChatPorts provides pageLinks.chatPorts,
         persona.core.designsystem.LocalAssistantCards provides pageLinks.cardsHost,
         LocalChatSubagents provides pageSubagents.subagentLinks,
+        LocalCompactHandoffHost provides handoffHost,
         LocalSubagentFolds provides pageSubagents.subagentFolds,
         LocalChatWorkflows provides pageSubagents.workflowCards,
         LocalChatTaskIndex provides ctx.projection.tasks,

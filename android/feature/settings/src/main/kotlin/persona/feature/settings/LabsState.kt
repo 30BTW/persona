@@ -46,6 +46,12 @@ internal enum class AssistantLabFlag(
         titleRes = R.string.settings_labs_agents_highlights_title,
         subtitleRes = R.string.settings_labs_agents_highlights_subtitle,
     ),
+    CollaborationRoles(
+        wireKey = "collaboration_roles",
+        defaultValue = false,
+        titleRes = R.string.settings_roles_title,
+        subtitleRes = R.string.settings_roles_labs_subtitle,
+    ),
 }
 
 internal fun AssistantConfig.labValue(flag: AssistantLabFlag): Boolean? = when (flag) {
@@ -53,6 +59,7 @@ internal fun AssistantConfig.labValue(flag: AssistantLabFlag): Boolean? = when (
     AssistantLabFlag.TodosV2 -> todosV2
     AssistantLabFlag.TimelineHighlights -> timelineHighlights
     AssistantLabFlag.AgentsHighlights -> agentsHighlights
+    AssistantLabFlag.CollaborationRoles -> collaborationRoles
 }
 
 internal fun labConfigUpdate(
@@ -75,6 +82,10 @@ internal fun labConfigUpdate(
     AssistantLabFlag.AgentsHighlights -> AssistantConfigUpdate(
         agentsHighlights = nextValue,
         expectedAgentsHighlights = expectedValue,
+    )
+    AssistantLabFlag.CollaborationRoles -> AssistantConfigUpdate(
+        collaborationRoles = nextValue,
+        expectedCollaborationRoles = expectedValue,
     )
 }
 
@@ -125,16 +136,31 @@ internal class LabsController(
     private val mutableState = MutableStateFlow(LabsUiState(config = initialConfig, configAuthoritative = false))
     val state: StateFlow<LabsUiState> = mutableState.asStateFlow()
     private var generation = 0L
+    private var rolesGeneration = 0L
 
     private fun ownerMatches(config: AssistantConfig): Boolean =
         config.manager.isNullOrBlank() || config.manager == owner
 
+    /** An assistant-settings refresh can arrive while this page has a read or write in flight. */
+    fun syncCollaborationRoles(snapshot: AssistantConfig) {
+        if (!ownerMatches(snapshot)) return
+        rolesGeneration++
+        if (state.value.config?.collaborationRoles == snapshot.collaborationRoles) return
+        mutableState.update {
+            it.copy(config = (it.config ?: snapshot).copy(collaborationRoles = snapshot.collaborationRoles))
+        }
+    }
+
+    private fun AssistantConfig.withLatestRoles(atStart: Long): AssistantConfig =
+        if (rolesGeneration == atStart) this else copy(collaborationRoles = state.value.config?.collaborationRoles)
+
     suspend fun load() {
         val client = api ?: return
         val loadGen = ++generation
+        val rolesAtStart = rolesGeneration
         mutableState.update { it.copy(loading = true, loadError = null) }
         try {
-            val loaded = client.config()
+            val loaded = client.config().withLatestRoles(rolesAtStart)
             if (loadGen != generation) return
             if (!ownerMatches(loaded)) {
                 mutableState.update { it.copy(loading = false, loadError = "") }
@@ -162,33 +188,33 @@ internal class LabsController(
         if (current == nextValue || flag in mutableState.value.savingFlags) return
 
         val writeGen = generation
+        val rolesAtStart = rolesGeneration
         mutableState.update { it.copy(savingFlags = it.savingFlags + flag, notice = null) }
-        try {
-            val updated = client.updateConfig(labConfigUpdate(flag, nextValue = nextValue, expectedValue = current))
+        val confirmed = try {
+            val response = client.updateConfig(labConfigUpdate(flag, nextValue = nextValue, expectedValue = current))
             if (writeGen != generation) return
+            val updated = response.withLatestRoles(rolesAtStart)
             if (!ownerMatches(updated) || updated.labValue(flag) != nextValue) {
-                refreshAfterMismatchOrConflict(client, writeGen, flag, R.string.settings_labs_save_unconfirmed)
-                return
+                refreshAfterMismatchOrConflict(client, writeGen, R.string.settings_labs_save_unconfirmed)
+            } else {
+                mutableState.update {
+                    it.copy(
+                        config = updated,
+                        configAuthoritative = true,
+                        notice = LabsNotice(LabsNoticeKind.Info, R.string.settings_labs_saved),
+                    )
+                }
+                updated
             }
-            mutableState.update {
-                it.copy(
-                    config = updated,
-                    configAuthoritative = true,
-                    savingFlags = it.savingFlags - flag,
-                    notice = LabsNotice(LabsNoticeKind.Info, R.string.settings_labs_saved),
-                )
-            }
-            syncBestEffort(updated, fromWrite = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (writeGen != generation) return
             if (isAssistantConfigurationConflict(e)) {
-                refreshAfterMismatchOrConflict(client, writeGen, flag, R.string.settings_labs_conflict)
+                refreshAfterMismatchOrConflict(client, writeGen, R.string.settings_labs_conflict)
             } else {
                 mutableState.update {
                     it.copy(
-                        savingFlags = it.savingFlags - flag,
                         notice = LabsNotice(
                             kind = LabsNoticeKind.Error,
                             messageRes = R.string.settings_labs_save_failed,
@@ -196,8 +222,12 @@ internal class LabsController(
                         ),
                     )
                 }
+                null
             }
+        } finally {
+            mutableState.update { it.copy(savingFlags = it.savingFlags - flag) }
         }
+        if (confirmed != null) syncBestEffort(confirmed, fromWrite = true)
     }
 
     fun dismissNotice() {
@@ -212,28 +242,25 @@ internal class LabsController(
     private suspend fun refreshAfterMismatchOrConflict(
         client: LabsAssistantApi,
         writeGen: Long,
-        flag: AssistantLabFlag,
         @StringRes messageRes: Int,
-    ) {
+    ): AssistantConfig? {
+        val rolesAtStart = rolesGeneration
         val refreshed = try {
-            client.config().takeIf(::ownerMatches)
+            client.config().withLatestRoles(rolesAtStart).takeIf(::ownerMatches)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
         }
-        if (writeGen != generation) return
+        if (writeGen != generation) return null
         mutableState.update {
             it.copy(
                 config = refreshed ?: it.config,
                 configAuthoritative = it.configAuthoritative || refreshed != null,
-                savingFlags = it.savingFlags - flag,
                 notice = LabsNotice(LabsNoticeKind.Error, messageRes),
             )
         }
-        if (refreshed != null) {
-            syncBestEffort(refreshed, fromWrite = true)
-        }
+        return refreshed
     }
 
     private suspend fun syncBestEffort(config: AssistantConfig, fromWrite: Boolean) {

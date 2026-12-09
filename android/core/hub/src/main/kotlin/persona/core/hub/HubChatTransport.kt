@@ -148,6 +148,7 @@ class HubChatTransport internal constructor(
                 query.fromSeq != null -> {
                     addQueryParameter("from_seq", query.fromSeq.toString())
                     addQueryParameter("through_seq", query.throughSeq.toString())
+                    query.history?.let { addQueryParameter("history", it) }
                 }
                 else -> {
                     addQueryParameter("turns", "2")

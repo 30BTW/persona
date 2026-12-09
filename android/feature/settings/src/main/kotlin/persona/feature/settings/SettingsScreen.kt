@@ -598,7 +598,8 @@ private fun SettingsPageContent(
             ?: ModelConfigurationPage(services.models.takeUnless { services.demo }, back,
                 onPurpose = { id, owner -> onNavigate?.invoke(persona.core.navigation.ModelPurposeRoute(id, owner)) ?: run { purposeManager = owner; purpose = id } },
                 providers = services.providers.takeUnless { services.demo }, onProviders = { open(SettingsPage.Providers) }, machines = machines,
-                execution = services.execution.takeUnless { services.demo })
+                execution = services.execution.takeUnless { services.demo }, assistant = services.assistant,
+                assistantManagement = services.assistantManagement.takeUnless { services.demo }, events = services.connection.events)
         "plugins" -> extension?.let { id -> ExtensionPage(services.extensions.takeUnless { services.demo }, id, onBack = { extension = null },
                 manager = extensionManager,
                 machines = services.sessions.machines,

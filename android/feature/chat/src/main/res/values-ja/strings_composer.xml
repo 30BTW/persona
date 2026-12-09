@@ -19,6 +19,10 @@
         <item quantity="other">%d 日</item>
     </plurals>
     <string name="chat_mention">ファイルまたはセッションを参照</string>
+    <string name="chat_mention_all">ロール、ファイル、セッションをメンション</string>
+    <string name="chat_mention_roles">コラボレーションロール</string>
+    <string name="chat_mention_reading_roles">ロールを読み込み中…</string>
+    <string name="chat_mention_no_match_any">一致する項目がありません</string>
     <string name="chat_mention_used_file">このセッションで使ったファイル</string>
     <string name="chat_mention_folder">フォルダ</string>
     <string name="chat_mention_session_folder">セッションのフォルダ</string>

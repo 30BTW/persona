@@ -82,7 +82,7 @@ fun ChatComposer(
     agentName: String = "Claude",
     /** False for a session whose source does not let the phone interrupt it: no stop while it works. */
     canInterrupt: Boolean = true,
-    /** The @ menu's files and sessions (iOS PromptItems); null: no @ button and no list while typing @. */
+    /** The @ menu's sources. Null hides the button and the list. */
     mentions: ComposerMentions? = null,
     /** A session picked in the @ menu, as the context that goes with the next message. */
     onMention: (ChatLinkContext) -> Unit = {},
@@ -417,17 +417,32 @@ fun ChatComposer(
     DisposableEffect(Unit) { onDispose { onMentionOpen(false) } }
     // A typed folder (New chat's page): read from the computer while the list is open.
     val browsing = rememberMentionListing(mentions, mention?.query)
-    val mentionRows = remember(mentions, mention?.query, browsing.listing) {
-        if (mentions != null && mention != null) mentionRows(mentions, mention.query, browsing.listing) else emptyList()
+    val roles = rememberMentionRoles(mentions?.roles, mention?.query)
+    val mentionRows = remember(mentions, mention?.query, browsing.listing, roles) {
+        if (mentions != null && mention != null) mentionRows(mentions, mention.query, browsing.listing, roles.orEmpty()) else emptyList()
+    }
+    val mentionLabel = mentions?.let { stringResource(if (it.roles == null) R.string.chat_mention else R.string.chat_mention_all) }
+    val emptyMention = mention?.let {
+        when {
+            roles == null -> R.string.chat_mention_reading_roles
+            browsing.reading -> R.string.chat_mention_reading_folder
+            browsing.browse != null -> R.string.chat_mention_no_match_folder
+            mentions?.roles != null -> R.string.chat_mention_no_match_any
+            else -> R.string.chat_mention_no_match
+        }
     }
     val usedFile = stringResource(R.string.chat_mention_used_file)
     val folderWord = stringResource(R.string.chat_mention_folder)
     val sessionFolderWord = stringResource(R.string.chat_mention_session_folder)
-    // With tasks in the list each group says what a pick does: iOS's "Message a Task", then the files and sessions.
+    // Headings say what a pick does when the menu offers more than files and sessions.
+    val roleSection = stringResource(R.string.chat_mention_roles)
     val taskSection = stringResource(R.string.chat_tasks_mention_title)
-    val otherSection = stringResource(R.string.chat_mention).takeIf { mentionRows.any { it is MentionRow.Task } }
+    val otherSection = stringResource(R.string.chat_mention).takeIf {
+        mentionRows.any { it is MentionRow.Role || it is MentionRow.Task }
+    }
     val mentionItems = mentionRows.map { row ->
         when (row) {
+            is MentionRow.Role -> ComposerSuggestion("@${row.handle}", row.detail, key = row.key, section = roleSection)
             is MentionRow.Task -> ComposerSuggestion(row.task.title, row.task.place, key = row.key, flexible = true,
                 section = taskSection, status = row.task.status)
             is MentionRow.File -> {
@@ -452,6 +467,7 @@ fun ChatComposer(
         val row = mentionRows.firstOrNull { it.key == picked.key } ?: return
         state.beginEdit()
         when (row) {
+            is MentionRow.Role -> state.value = replaceMention(state.value, token, row.insert)
             // The @word goes; the next message goes to the task (iOS `TaskMentionList`), as its Message sets it.
             is MentionRow.Task -> { onMentionTask(row.task.id); state.value = replaceMention(state.value, token, "") }
             is MentionRow.File -> state.value = replaceMention(state.value, token, row.insert)
@@ -542,8 +558,8 @@ fun ChatComposer(
             }
             if (expanded) {
                 // The + sheet opens the same mention picker. Keep the direct entry while the + sheet is disabled by sending.
-                if (mentions != null && (!compactShell || sending))
-                    JIconButton(PhIcons.At, stringResource(R.string.chat_mention), ::startMention, enabled = enabled)
+                if (mentionLabel != null && (!compactShell || sending))
+                    JIconButton(PhIcons.At, mentionLabel, ::startMention, enabled = enabled)
                 leading?.invoke(this)
             }
         },
@@ -603,8 +619,7 @@ fun ChatComposer(
                 onPick = ::pick,
                 mentionItems = mentionItems,
                 onPickMention = ::pickMention,
-                mention = mention,
-                browsing = browsing,
+                emptyMention = emptyMention,
                 hint = hint,
             )
         },
@@ -638,7 +653,7 @@ fun ChatComposer(
     }
     if (menu) ChatActionsSheet(onDismiss = { menu = false }, title = stringResource(R.string.chat_composer_menu_title),
         actions = composerMenuActions(session, state, service, working, canClear, useMainCommands, currentImageLimits,
-            mentions, extensionPrompts, onCommand, onPhotos = { room ->
+            mentionLabel, extensionPrompts, onCommand, onPhotos = { room ->
                 launchPicker { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo) to room) }
             }, onCamera = ::takePhoto, onFiles = { launchPicker { files.launch(arrayOf("*/*")) } },
             onMention = ::startMention, onClear = { confirmClear = true }))
@@ -673,8 +688,7 @@ private fun ChatComposerAccessory(
     onPick: (SlashCommand) -> Unit,
     mentionItems: List<ComposerSuggestion>,
     onPickMention: (ComposerSuggestion) -> Unit,
-    mention: MentionToken?,
-    browsing: MentionListing,
+    emptyMention: Int?,
     hint: LoopHint?,
 ) {
     CompactAccessoryStack(gap = Tokens.Space.xs) {
@@ -710,17 +724,14 @@ private fun ChatComposerAccessory(
                 }
             },
             modifier = Modifier.padding(vertical = Tokens.Space.xs))
-        // The @ menu: Persona's open tasks, files this chat used, the session folder's entries, then other sessions; a word
-        // that matches nothing says so. On Glass it grows in and out in iOS's state motion, rising from the field, as the
+        // The @ menu: collaboration roles when enabled, open tasks, files, the session folder's entries and other sessions.
+        // On Glass it grows in and out in iOS's state motion, rising from the field, as the
         // lines over New chat's composer step aside for it (`NeedsStepAside`).
         Column(Modifier.fillMaxWidth().then(if (PersonaTheme.style == AppStyle.Glass && !PersonaTheme.reduceMotion)
             Modifier.animateContentSize(PersonaTheme.motion.enter(), Alignment.BottomStart) else Modifier)) {
             ComposerSuggestions(mentionItems, onPick = onPickMention, modifier = Modifier.padding(vertical = Tokens.Space.xs))
-            if (mention != null && mentionItems.isEmpty()) Text(stringResource(when {
-                    browsing.reading -> R.string.chat_mention_reading_folder
-                    browsing.browse != null -> R.string.chat_mention_no_match_folder
-                    else -> R.string.chat_mention_no_match
-                }), Modifier.padding(vertical = Tokens.Space.xs), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
+            if (emptyMention != null && mentionItems.isEmpty()) Text(stringResource(emptyMention),
+                Modifier.padding(vertical = Tokens.Space.xs), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
         }
         hint?.let { Text(it.text, style = PersonaTheme.type.caption, color = if (it.missing) PersonaTheme.palette.cautionText else PersonaTheme.palette.ink2) }
     }
@@ -735,7 +746,7 @@ private fun composerMenuActions(
     canClear: Boolean,
     useMainCommands: Boolean,
     imageLimits: ImageLimits,
-    mentions: ComposerMentions?,
+    mentionLabel: String?,
     extensionPrompts: List<persona.core.contracts.api.ExtensionQuickPrompt>,
     onCommand: (String) -> Unit,
     onPhotos: (Int) -> Unit,
@@ -756,7 +767,7 @@ private fun composerMenuActions(
         add(JAction(stringResource(R.string.chat_composer_take_photo), enabled = service != null && photoRoom) { onCamera() })
         add(JAction(stringResource(R.string.chat_composer_files), enabled = service != null) { onFiles() })
         // iOS's Mention a File or Session, after the attachments (`AttachMoreSection.common`): where the composer has an @ list.
-        if (mentions != null) add(JAction(stringResource(R.string.chat_mention), onClick = onMention))
+        if (mentionLabel != null) add(JAction(mentionLabel, onClick = onMention))
         // An Agent's quick messages go out at once and /clear asks first. The main sheet offers neither /clear nor its
         // quick messages: the command stays in the "/" list and the title menu (#18013).
         extensionPrompts.forEach { prompt -> add(JAction(prompt.title) { state.fillQuickPrompt(prompt) }) }

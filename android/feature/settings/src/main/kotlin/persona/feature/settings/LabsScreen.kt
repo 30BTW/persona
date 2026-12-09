@@ -80,7 +80,14 @@ internal fun LabsPage(
     val styleStore = LocalAppStyleStore.current
     val canLoad = !services.demo && assistant.offline == null && scopedApi != null && connection == ConnectionState.Online
 
-    LabsLoadEffect(controller, owner, canLoad)
+    LaunchedEffect(controller, seededConfig?.collaborationRoles, snapshot?.managerId) {
+        if (snapshot?.managerId == owner) {
+            controller.syncCollaborationRoles(seededConfig ?: AssistantConfig(manager = owner))
+        }
+    }
+    LaunchedEffect(controller, owner, canLoad) {
+        if (canLoad) controller.load()
+    }
 
     val pushGradingApi = rememberPushGradingApi(services)
     val requestManager = assistant.choice.manager
@@ -113,17 +120,6 @@ internal fun LabsPage(
             }
         } else null,
     )
-}
-
-@Composable
-private fun LabsLoadEffect(
-    controller: LabsController,
-    owner: String,
-    canLoad: Boolean,
-) {
-    LaunchedEffect(controller, owner, canLoad) {
-        if (canLoad) controller.load()
-    }
 }
 
 @Composable
@@ -357,12 +353,13 @@ private fun DeviceNativeInboxRow(styleStore: AppStyleStore) {
 
 internal fun AssistantSnapshot.toSeededLabsConfig(owner: String): AssistantConfig? {
     if (managerId != owner) return null
-    if (integrationsV2 == null && todosV2 == null && timelineHighlights == null && agentsHighlights == null) return null
+    if (integrationsV2 == null && todosV2 == null && timelineHighlights == null && agentsHighlights == null && collaborationRoles == null) return null
     return AssistantConfig(
         manager = owner,
         integrationsV2 = integrationsV2,
         todosV2 = todosV2,
         timelineHighlights = timelineHighlights,
         agentsHighlights = agentsHighlights,
+        collaborationRoles = collaborationRoles,
     )
 }

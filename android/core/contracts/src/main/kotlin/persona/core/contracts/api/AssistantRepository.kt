@@ -70,6 +70,8 @@ data class AssistantSnapshot(
     val visualAnswersDensity: String? = null,
     /** Borderless intelligent UI v1 Lab flag (`intelligent_ui_v1` on `GET /api/v1/assistant`); null when omitted by an older hub. */
     val intelligentUiV1: Boolean? = null,
+    /** The selected assistant's collaboration roles trial. Null until confirmed or on an older hub. */
+    val collaborationRoles: Boolean? = null,
 ) {
     /**
      * What each current leader's row shows (the tree's `running` and `counts.needs_you`, #4352, #6626), by conversation
@@ -90,6 +92,7 @@ data class AssistantSnapshot(
     val timelineHighlightsEnabled: Boolean get() = timelineHighlights == true
     /** Effective Agents Highlights tab mode; absent/null on older hubs safely degrades to false. */
     val agentsHighlightsEnabled: Boolean get() = agentsHighlights == true
+    val collaborationRolesEnabled: Boolean get() = collaborationRoles == true
     /** Effective Phase 1 intelligent UI v1 container mode; absent/null on older hubs safely degrades to false. */
     val intelligentUiV1Enabled: Boolean get() = intelligentUiV1 == true
     /** Effective visual answers density (`auto`, `compact`, `text_only`). */

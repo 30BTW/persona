@@ -61,7 +61,7 @@ object ModelChanges {
      * neither gets a divider nor ends the run. The same model written another way is no change, nor are two ids the
      * chat names alike.
      */
-    fun mark(lines: List<ChatLine>): List<ChatLine> {
+    fun mark(lines: List<ChatLine>, collaborationRoles: Boolean = false): List<ChatLine> {
         val exchanges = exchanges(lines)
         if (exchanges.size < 2) return lines
         val inserts = HashMap<Int, ChatLine.ModelChange>()
@@ -72,7 +72,7 @@ object ModelChanges {
             val from = previous
             previous = model to identity
             if (from == null || from.second.canonical == identity.canonical || from.second.name == identity.name ||
-                exchange.user?.let { EngineChanges.of(lines[it]) } != null) continue
+                exchange.user?.let { EngineChanges.of(lines[it], collaborationRoles) } != null) continue
             val at = exchange.user?.let { it + 1 } ?: exchange.start
             inserts[at] = ChatLine.ModelChange("mc-" + lines[exchange.user ?: exchange.start].id, from.first, model)
         }
@@ -120,6 +120,7 @@ object ModelChanges {
             is ChatLine.Row -> { see(line.row.item); line.row.steps.forEach { see(it) } }
             is ChatLine.Work -> line.steps.forEach { see(it) }
             is ChatLine.Step -> see(line.step)
+            is ChatLine.Collaboration -> see(line.call.use)
             else -> Unit
         }
         return latest?.item?.model?.trim()

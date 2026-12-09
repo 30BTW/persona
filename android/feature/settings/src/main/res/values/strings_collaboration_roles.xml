@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_roles_title">Collaboration roles</string>
+    <string name="settings_roles_labs_subtitle">Use @roles to ask the assistant to delegate work. Turning this off keeps your roles and past work.</string>
+    <string name="settings_roles_card_title">Collaboration roles (@role)</string>
+    <string name="settings_roles_add">Add role</string>
+    <string name="settings_roles_edit">Edit role</string>
+    <string name="settings_roles_identity">Role name</string>
+    <string name="settings_roles_handle">Handle</string>
+    <string name="settings_roles_name">Display name</string>
+    <string name="settings_roles_description">When to use this role</string>
+    <string name="settings_roles_binding">Model setup</string>
+    <string name="settings_roles_runtime">Runtime</string>
+    <string name="settings_roles_choose_runtime">Choose a runtime</string>
+    <string name="settings_roles_inherit">Follow the supervision model default</string>
+    <string name="settings_roles_prompt">Role instructions (optional)</string>
+    <string name="settings_roles_fallbacks">Fallbacks (%1$d)</string>
+    <string name="settings_roles_fallback">Fallback %1$d</string>
+    <string name="settings_roles_add_fallback">Add fallback</string>
+    <string name="settings_roles_handle_name">%1$s · %2$s</string>
+    <string name="settings_roles_limit">You can add up to %1$d custom roles.</string>
+    <string name="settings_roles_invalid_handle">Use 1–24 lowercase letters, numbers, hyphens, or underscores.</string>
+    <string name="settings_roles_duplicate_handle">This handle is already in use.</string>
+    <string name="settings_roles_text_limit">Use up to %1$d characters.</string>
+    <string name="settings_roles_description_line">Keep the description on one line.</string>
+    <string name="settings_roles_invalid_model">Enter a valid model ID.</string>
+    <string name="settings_roles_load_failed">Couldn’t load roles. %1$s</string>
+    <string name="settings_roles_save_failed">Couldn’t save the role change. %1$s</string>
+    <string name="settings_roles_conflict">Roles changed on another device. Reload the saved roles before editing.</string>
+    <string name="settings_roles_reload">Discard edits and reload</string>
+    <string name="settings_roles_saved">Role saved</string>
+    <string name="settings_roles_deleted">Role deleted</string>
+    <string name="settings_roles_delete">Delete role</string>
+    <string name="settings_roles_confirm_delete">Delete %1$s?</string>
+</resources>

@@ -204,6 +204,7 @@ internal data class EarlierEngineLine(val window: EngineHistoryWindow, val line:
 /** Build each session's rows on its own sequence axis. A tool result cannot bind to a call in another engine. */
 internal fun earlierEngineLines(
     plan: EngineHistoryPlan, open: Set<EngineLineKey>, folds: Map<EngineLineKey, List<Item>>, showModelChanges: Boolean,
+    collaborationRoles: Boolean = false,
 ): List<EarlierEngineLine> = plan.sections.flatMap { (window, items) ->
     val rows = items.flatMap { item ->
         folds[EngineLineKey(window, item.id)]?.mapIndexed { index, expanded ->
@@ -211,8 +212,8 @@ internal fun earlierEngineLines(
         } ?: listOf(item.asLineItem())
     }
     val openWork = open.filter { it.window == window }.mapTo(mutableSetOf()) { it.item }
-    val lines = chatLines(rows, LineOptions(openWork = openWork, stale = true)).lines
-    val marked = EngineChanges.mark(if (showModelChanges) ModelChanges.mark(lines) else lines)
+    val lines = chatLines(rows, LineOptions(openWork = openWork, stale = true, collaborationRoles = collaborationRoles)).lines
+    val marked = EngineChanges.mark(if (showModelChanges) ModelChanges.mark(lines, collaborationRoles) else lines, collaborationRoles)
     marked.asReversed().map { EarlierEngineLine(window, it) }
 }
 
@@ -239,6 +240,7 @@ internal fun rememberEarlierEngines(
     windows: List<EngineHistoryWindow>,
     live: ChatSnapshot,
     ready: Boolean,
+    collaborationRoles: Boolean = false,
 ): EarlierEnginePresentation? {
     if (windows.isEmpty()) return null
     val store = remember(repository, current, windows) { EarlierEngineHistory(repository) }
@@ -251,8 +253,8 @@ internal fun rememberEarlierEngines(
     }
     val open = store.open
     val folds = store.folds
-    val lines by produceState(emptyList<EarlierEngineLine>(), plan.sections, open, folds) {
-        value = withContext(Dispatchers.Default) { earlierEngineLines(plan, open, folds, showModelChanges = true) }
+    val lines by produceState(emptyList<EarlierEngineLine>(), plan.sections, open, folds, collaborationRoles) {
+        value = withContext(Dispatchers.Default) { earlierEngineLines(plan, open, folds, showModelChanges = true, collaborationRoles) }
     }
     return EarlierEnginePresentation(lines, plan.next, store.loading, store.failed, plan.missing, {
         plan.next?.let { next -> scope.launch { store.load(next, current, live) } }

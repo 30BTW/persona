@@ -155,6 +155,8 @@ data class AssistantConfig(
      */
     @Serializable(with = StrictOptionalBooleanSerializer::class)
     @SerialName("agents_highlights") val agentsHighlights: Boolean? = null,
+    @Serializable(with = StrictOptionalBooleanSerializer::class)
+    @SerialName("collaboration_roles") val collaborationRoles: Boolean? = null,
     /**
      * Visual answers density preference (`visual_answers_density` on `GET` / `PUT /api/v1/assistant`):
      * `auto` (default), `compact` (collapse complex visuals behind an expand control), or `text_only` (plain-text fallback).
@@ -357,6 +359,8 @@ data class AssistantConfigUpdate(
     @SerialName("agents_highlights") val agentsHighlights: Boolean? = null,
     /** Optimistic-lock expected current value for `agents_highlights`; serialized only when non-null. */
     @SerialName("expected_agents_highlights") val expectedAgentsHighlights: Boolean? = null,
+    @SerialName("collaboration_roles") val collaborationRoles: Boolean? = null,
+    @SerialName("expected_collaboration_roles") val expectedCollaborationRoles: Boolean? = null,
     /** Visual answers density (`auto` / `compact` / `text_only`); null leaves the setting unchanged. */
     @SerialName("visual_answers_density") val visualAnswersDensity: String? = null,
     /** Optimistic-lock expected current value for `visual_answers_density`. */

@@ -77,7 +77,7 @@ internal fun messageModel(raw: String, from: String? = null, user: Boolean = fal
     // already strips the block from the written text, so only drop it from the rendered contexts.
     val (parsedContexts, written) = parseContexts(raw)
     val contexts = parsedContexts.filterNot {
-        it.isInterjectContext() || (user && EngineChanges.fromContext(it) != null)
+        it.isInterjectContext() || (user && EngineChanges.fromContext(it, collaborationRoles = true) != null)
     }
     // Only the exact tag the hub ends a card's answer with, only on the user's own message.
     val card = if (user) persona.core.domain.views.PersonaActionTag.split(written) else null

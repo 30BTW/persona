@@ -1596,7 +1596,7 @@ private fun ProfileTierEditorCard(
 }
 
 @Composable
-private fun ProfileModelField(
+internal fun ProfileModelField(
     value: String,
     inheritedModel: String,
     defaultLabel: String,

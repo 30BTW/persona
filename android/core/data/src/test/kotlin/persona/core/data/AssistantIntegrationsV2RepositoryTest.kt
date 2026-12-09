@@ -1,6 +1,7 @@
 package persona.core.data
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -21,6 +22,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.contracts.Machine
+import persona.core.contracts.AssistantSettingsChangedEvent
 import persona.core.contracts.Session
 import persona.core.contracts.api.AssistantConfig
 import persona.core.contracts.api.AssistantManagerChoice
@@ -63,6 +65,40 @@ class AssistantIntegrationsV2RepositoryTest {
 
     private fun connection(transport: InboxAssistantTransport): InboxAssistantConnection = object : InboxAssistantConnection {
         override val current: StateFlow<InboxAssistantTransport?> = MutableStateFlow(transport)
+    }
+
+    @Test fun collaborationRolesUpdateOnlyOnEventsForTheSelectedAssistant() = runTest {
+        var enabled: Boolean? = false
+        val reads = mutableListOf<String?>()
+        val transport = FakeTransport { manager ->
+            reads += manager
+            buildJsonObject {
+                put("conversations", buildJsonArray { })
+                enabled?.let { put("collaboration_roles", it) }
+            }
+        }
+        val events = MutableSharedFlow<AssistantSettingsChangedEvent>(extraBufferCapacity = 1)
+        AssistantManagerChoice.choose("hub", "work", "assistant")
+        val bgScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repo = RealAssistantRepository(connection(transport), sessions(), bgScope, events = events)
+        bgScope.advanceUntilIdle()
+        assertEquals(listOf("work"), reads)
+        assertFalse(repo.assistant.value.collaborationRolesEnabled)
+
+        enabled = true
+        events.tryEmit(AssistantSettingsChangedEvent("assistant"))
+        bgScope.advanceUntilIdle()
+        assertEquals(listOf("work"), reads)
+        events.tryEmit(AssistantSettingsChangedEvent("work"))
+        bgScope.advanceUntilIdle()
+        assertEquals(listOf("work", "work"), reads)
+        assertTrue(repo.assistant.value.collaborationRolesEnabled)
+
+        enabled = null
+        events.tryEmit(AssistantSettingsChangedEvent("work"))
+        bgScope.advanceUntilIdle()
+        assertNull(repo.assistant.value.collaborationRoles)
+        assertFalse(repo.assistant.value.collaborationRolesEnabled)
     }
 
     @Test fun decodesModernTrueFalseOlderHubAbsentAndMalformedSafely() = runTest {

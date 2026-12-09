@@ -23,6 +23,10 @@
         <item quantity="other">%d days</item>
     </plurals>
     <string name="chat_mention">Mention a file or session</string>
+    <string name="chat_mention_all">Mention a role, file, or session</string>
+    <string name="chat_mention_roles">Collaboration roles</string>
+    <string name="chat_mention_reading_roles">Loading roles…</string>
+    <string name="chat_mention_no_match_any">No matches</string>
     <string name="chat_mention_used_file">File this session used</string>
     <string name="chat_mention_folder">Folder</string>
     <string name="chat_mention_session_folder">Session folder</string>

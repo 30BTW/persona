@@ -12,7 +12,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import android.content.res.Resources
 import persona.core.contracts.Machine
+import persona.core.contracts.ModelProfileChangedEvent
+import persona.core.contracts.ServerEvent
+import persona.core.contracts.api.AssistantManagement
+import persona.core.contracts.api.AssistantRepository
 import persona.core.contracts.api.ExecutionConfig
+import persona.core.contracts.api.ManagerRoster
 import persona.core.contracts.api.ModelConfiguration
 import persona.core.contracts.api.ModelPurpose
 import persona.core.contracts.api.ProviderSetup
@@ -24,6 +29,9 @@ import persona.core.domain.models.OrchestratorModelLogic
 import persona.core.navigation.LocalDetailKey
 import persona.core.navigation.ModelPurposeRoute
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.filterIsInstance
 
 /**
  * Settings › Model configuration (docs/assistant/model-config.md): each AI use of the hub with what is in effect for it. The hub owns the
@@ -36,20 +44,28 @@ internal fun ModelConfigurationPage(
     providers: ProviderSetup? = null, onProviders: (() -> Unit)? = null,
     machines: List<Machine> = emptyList(),
     execution: ExecutionConfig? = null,
+    assistant: AssistantRepository? = null,
+    assistantManagement: AssistantManagement? = null,
+    events: Flow<ServerEvent>? = null,
 ) {
-    val owner = currentAssistant().id
+    val owner = currentAssistant().id.ifBlank { ManagerRoster.ASSISTANT_MANAGER }
     val default = LocalManagerRoster.current?.defaultManagerId
+    val snapshot = assistant?.assistant?.collectAsState()?.value
+    val rolesEnabled = snapshot?.managerId == owner && snapshot.collaborationRoles == true
+    val rolesApi = remember(assistantManagement, owner, rolesEnabled) {
+        assistantManagement?.takeIf { rolesEnabled }?.forManager(owner)
+    }
     key(models, owner) {
         ModelConfigurationDetails(models, onBack, { onPurpose(it, owner) },
             remember(providers, owner, default) { providers?.namingOwner(owner, default) }, owner, onProviders, machines,
-            remember(execution, owner, default) { execution?.namingOwner(owner, default) })
+            remember(execution, owner, default) { execution?.namingOwner(owner, default) }, rolesApi, events)
     }
 }
 
 @Composable
 private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () -> Unit, onPurpose: (String) -> Unit,
     providers: ProviderSetup?, owner: String, onProviders: (() -> Unit)?, machines: List<Machine>,
-    execution: ExecutionConfig? = null) {
+    execution: ExecutionConfig?, rolesApi: AssistantManagement?, events: Flow<ServerEvent>?) {
     if (models == null) {
         JListPage(title = stringResource(R.string.settings_home_models), onBack = onBack) {
             item { JNotice(stringResource(R.string.settings_src_model_demo)) }
@@ -67,6 +83,10 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
     val profilesModel = remember(scopedModels) { ModelProfilesModel(scopedModels) }
     val state by model.state.collectAsState()
     val profilesState by profilesModel.state.collectAsState()
+    val rolesModel = remember(rolesApi) { rolesApi?.let(::CollaborationRolesModel) }
+    val rolesState = rolesModel?.state?.collectAsState()?.value
+    val rolesScope = if (rolesModel != null) rememberCoroutineScope() else null
+    var roleEditor by remember(rolesModel) { mutableStateOf<RoleEditorSession?>(null) }
     val scope = rememberCoroutineScope()
     val feedback = LocalAppFeedback.current
     val res = LocalResources.current
@@ -88,6 +108,15 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
     LaunchedEffect(model, profilesModel) {
         val _ = launch { model.load() }
         val _ = launch { val _ = profilesModel.load() }
+    }
+    LaunchedEffect(rolesModel, events, default) {
+        if (rolesModel != null) {
+            launch { rolesModel.load() }
+            events?.filterIsInstance<ModelProfileChangedEvent>()?.collect { event ->
+                val eventOwner = event.manager?.takeIf(String::isNotBlank) ?: default ?: ManagerRoster.ASSISTANT_MANAGER
+                if (eventOwner == owner) rolesModel.load()
+            }
+        }
     }
     if (executionSubpage == "runtimes" && execution != null) {
         RuntimesPage(execution = execution, onBack = { executionSubpage = null }, owner = owner)
@@ -132,12 +161,14 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
     val catalog = state.catalog
     val groups = catalog?.let { modelPurposeGroups(res, it.purposes, it.providers, query) }.orEmpty()
     val detail = LocalDetailKey.current
-    val refreshing = (state.loading || profilesState.loading) && (catalog != null || profilesState.view != null)
+    val refreshing = (state.loading || profilesState.loading || rolesState?.loading == true) &&
+        (catalog != null || profilesState.view != null)
     fun refreshAll() {
         scope.launch {
             launch { model.load() }
             launch { profilesModel.load() }
         }
+        if (rolesModel != null) rolesScope?.launch { rolesModel.load() }
     }
     JListPage(title = stringResource(R.string.settings_src_model_title), onBack = onBack, refreshing = refreshing, onRefresh = ::refreshAll,
         actions = {
@@ -161,6 +192,13 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
                     }
                 },
             )
+            if (rolesState != null && rolesScope != null) {
+                collaborationRolesSection(
+                    state = rolesState,
+                    onOpen = { roleEditor = it; rolesModel.clearError() },
+                    onReload = { rolesScope.launch { rolesModel.load() } },
+                )
+            }
         }
         modelProfilesSection(
             res = res,
@@ -243,6 +281,39 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
                     Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.s))
             }
         }
+    }
+    val editor = roleEditor
+    if (editor != null && rolesModel != null && rolesState != null && rolesScope != null && catalog != null) {
+        val binding = RoleBindingCatalog(catalog.providers, scopedModels, scopedProviders,
+            catalog.purposes.firstOrNull { it.id == "agent.new" }?.machineId)
+        CollaborationRoleEditor(
+            editor = editor,
+            state = rolesState,
+            binding = binding,
+            onSave = { draft -> rolesScope.launch {
+                if (rolesModel.save(editor, draft)) {
+                    roleEditor = null
+                    feedback?.notice(res.getString(R.string.settings_roles_saved))
+                    launch { model.load() }
+                    launch { profilesModel.load() }
+                }
+            } },
+            onDelete = { rolesScope.launch {
+                if (rolesModel.delete(editor)) {
+                    roleEditor = null
+                    feedback?.notice(res.getString(R.string.settings_roles_deleted))
+                    launch { model.load() }
+                    launch { profilesModel.load() }
+                }
+            } },
+            onReload = { rolesScope.launch {
+                val fresh = rolesModel.load() ?: return@launch
+                roleEditor = if (editor.id == null) RoleEditorSession(fresh.revision) else {
+                    fresh.roles[editor.id]?.let { RoleEditorSession(fresh.revision, editor.id, it) }
+                }
+            } },
+            onClose = { roleEditor = null; rolesModel.clearError() },
+        )
     }
 }
 

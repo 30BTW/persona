@@ -48,10 +48,10 @@ fun rememberStarterMentions(vararg inputs: Any?): StarterMentions {
 
 /**
  * What New chat's @ list offers: [sessions] (it leaves out Persona's conversations) and, with [folders], the folder a
- * typed absolute or `~` path names; no tasks, files or folder of its own.
+ * typed absolute or `~` path names. [roles] comes from the Assistant's Labs setting.
  */
-fun starterMentionSource(sessions: List<Session>, folders: MentionFolders?): ComposerMentions =
-    ComposerMentions(files = emptyList(), cwd = "", sessions = sessions, except = null, folders = folders)
+fun starterMentionSource(sessions: List<Session>, folders: MentionFolders?, roles: MentionRoles? = null): ComposerMentions =
+    ComposerMentions(files = emptyList(), cwd = "", sessions = sessions, except = null, folders = folders, roles = roles)
 
 /** The sessions picked in New chat's @ list, over its composer as a chat's quote cards; Remove takes one out. */
 @Composable

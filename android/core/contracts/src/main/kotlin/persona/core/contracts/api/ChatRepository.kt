@@ -84,6 +84,10 @@ interface ChatRepository {
      */
     suspend fun loadRange(session: SessionKey, fromSeq: Int, throughSeq: Int): List<Item> = emptyList()
 
+    /** One authorized page of the history generation named by a compact handoff. */
+    suspend fun handoffRangePage(session: SessionKey, fromSeq: Int, throughSeq: Int, history: String?): ItemsResponse =
+        throw UnsupportedOperationException("Handoff source unavailable")
+
     /** Implementations fetch authenticated bytes; presentation owns decoding and caching. */
     suspend fun loadImage(session: SessionKey, itemId: String): ByteArray =
         throw UnsupportedOperationException("Image unavailable")

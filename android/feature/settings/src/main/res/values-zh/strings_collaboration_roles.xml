@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_roles_title">协作角色</string>
+    <string name="settings_roles_labs_subtitle">用 @角色 请求助手分派工作。关闭后会保留已保存的角色和历史记录。</string>
+    <string name="settings_roles_card_title">协作角色（@角色）</string>
+    <string name="settings_roles_add">新增角色</string>
+    <string name="settings_roles_edit">编辑角色</string>
+    <string name="settings_roles_identity">角色名称</string>
+    <string name="settings_roles_handle">角色标识</string>
+    <string name="settings_roles_name">显示名称</string>
+    <string name="settings_roles_description">适用场景</string>
+    <string name="settings_roles_binding">模型配置</string>
+    <string name="settings_roles_runtime">运行时</string>
+    <string name="settings_roles_choose_runtime">选择运行时</string>
+    <string name="settings_roles_inherit">跟随督办模型的默认设置</string>
+    <string name="settings_roles_prompt">角色指令（选填）</string>
+    <string name="settings_roles_fallbacks">备选项（%1$d）</string>
+    <string name="settings_roles_fallback">备选项 %1$d</string>
+    <string name="settings_roles_add_fallback">添加备选项</string>
+    <string name="settings_roles_handle_name">%1$s · %2$s</string>
+    <string name="settings_roles_limit">最多可以添加 %1$d 个自定义角色。</string>
+    <string name="settings_roles_invalid_handle">请输入 1–24 个小写字母、数字、连字符或下划线。</string>
+    <string name="settings_roles_duplicate_handle">这个角色标识已被使用。</string>
+    <string name="settings_roles_text_limit">最多可输入 %1$d 个字符。</string>
+    <string name="settings_roles_description_line">请将描述写在一行内。</string>
+    <string name="settings_roles_invalid_model">请输入有效的模型 ID。</string>
+    <string name="settings_roles_load_failed">无法加载角色。%1$s</string>
+    <string name="settings_roles_save_failed">无法保存角色变更。%1$s</string>
+    <string name="settings_roles_conflict">其他设备已更改角色。请先重新加载已保存的角色再编辑。</string>
+    <string name="settings_roles_reload">放弃编辑并重新加载</string>
+    <string name="settings_roles_saved">已保存角色</string>
+    <string name="settings_roles_deleted">已删除角色</string>
+    <string name="settings_roles_delete">删除角色</string>
+    <string name="settings_roles_confirm_delete">删除 %1$s？</string>
+</resources>

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_roles_title">コラボレーションロール</string>
+    <string name="settings_roles_labs_subtitle">@ロールでアシスタントに作業の割り当てを依頼できます。オフにしてもロールと履歴は保持されます。</string>
+    <string name="settings_roles_card_title">コラボレーションロール（@ロール）</string>
+    <string name="settings_roles_add">ロールを追加</string>
+    <string name="settings_roles_edit">ロールを編集</string>
+    <string name="settings_roles_identity">ロール名</string>
+    <string name="settings_roles_handle">ハンドル</string>
+    <string name="settings_roles_name">表示名</string>
+    <string name="settings_roles_description">このロールを使う場面</string>
+    <string name="settings_roles_binding">モデル設定</string>
+    <string name="settings_roles_runtime">ランタイム</string>
+    <string name="settings_roles_choose_runtime">ランタイムを選択</string>
+    <string name="settings_roles_inherit">監督モデルの既定値に従う</string>
+    <string name="settings_roles_prompt">ロールへの指示（任意）</string>
+    <string name="settings_roles_fallbacks">代替候補（%1$d）</string>
+    <string name="settings_roles_fallback">代替候補 %1$d</string>
+    <string name="settings_roles_add_fallback">代替候補を追加</string>
+    <string name="settings_roles_handle_name">%1$s · %2$s</string>
+    <string name="settings_roles_limit">カスタムロールは最大 %1$d 件まで追加できます。</string>
+    <string name="settings_roles_invalid_handle">英小文字、数字、ハイフン、アンダースコアを 1～24 文字で入力してください。</string>
+    <string name="settings_roles_duplicate_handle">このハンドルはすでに使われています。</string>
+    <string name="settings_roles_text_limit">%1$d 文字以内で入力してください。</string>
+    <string name="settings_roles_description_line">説明は 1 行で入力してください。</string>
+    <string name="settings_roles_invalid_model">有効なモデル ID を入力してください。</string>
+    <string name="settings_roles_load_failed">ロールを読み込めませんでした。%1$s</string>
+    <string name="settings_roles_save_failed">ロールの変更を保存できませんでした。%1$s</string>
+    <string name="settings_roles_conflict">別のデバイスでロールが変更されました。編集する前に保存済みのロールを再読み込みしてください。</string>
+    <string name="settings_roles_reload">編集を破棄して再読み込み</string>
+    <string name="settings_roles_saved">ロールを保存しました</string>
+    <string name="settings_roles_deleted">ロールを削除しました</string>
+    <string name="settings_roles_delete">ロールを削除</string>
+    <string name="settings_roles_confirm_delete">%1$s を削除しますか？</string>
+</resources>

@@ -414,6 +414,32 @@ class HttpTasksApi internal constructor(
         null
     }
 
+    override suspend fun todoHandoffs(id: String): List<persona.core.contracts.api.TodoContextHandoff> =
+        streamGet(path("todos", id, "handoffs"), persona.core.contracts.api.TodoHandoffList.serializer()) {
+            persona.core.contracts.api.TodoHandoffList()
+        }.first.handoffs
+
+    override suspend fun requestTodoHandoff(
+        id: String,
+        request: persona.core.contracts.api.TodoHandoffRequest,
+    ): persona.core.contracts.api.TodoContextHandoff {
+        val body = JsonCodec.encodeToJsonElement(persona.core.contracts.api.TodoHandoffRequest.serializer(), request)
+        try {
+            return JsonCodec.decodeFromJsonElement<persona.core.contracts.api.TodoHandoffResponse>(
+                call(path("todos", id, "handoff"), "POST", body, slow = true),
+            ).handoff
+        } catch (failure: HubFailure) {
+            // A start refusal can still return the persisted receipt and its delivery outcome.
+            if (!request.preview) {
+                val record = failure.body?.let {
+                    runCatching { JsonCodec.decodeFromString<persona.core.contracts.api.TodoHandoffResponse>(it).handoff }.getOrNull()
+                }
+                if (record?.deliveryStatus != null) return record
+            }
+            throw failure
+        }
+    }
+
     // A new to-do is the current assistant's (the client names it on `POST todos`), or the one the caller named for it
     // (a RequestManager: an agent's own assistant when it is linked at once; "" the default's).
     override suspend fun createTodo(title: String, notes: String, due: TodoDue?): Todo =

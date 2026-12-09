@@ -336,6 +336,12 @@ data object DirectionsEvent : ServerEvent
  */
 data object AssistantPagesEvent : ServerEvent
 
+@Serializable
+data class AssistantSettingsChangedEvent(val manager: String? = null) : ServerEvent
+
+@Serializable
+data class ModelProfileChangedEvent(val manager: String? = null) : ServerEvent
+
 /**
  * The hub's navigation record changed (`PUT /api/v1/navigation`, docs/protocol/protocol.md "Navigation"):
  * carries whichever of `start`, `pages`, and `overview` changed so every device updates at once.
@@ -486,6 +492,8 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             }
             "directions" -> DirectionsEvent
             "assistant_pages" -> AssistantPagesEvent
+            "assistant_settings" -> input.json.decodeFromJsonElement<AssistantSettingsChangedEvent>(obj)
+            "model_profile" -> input.json.decodeFromJsonElement<ModelProfileChangedEvent>(obj)
             "navigation" -> decodeNavigationEvent(obj)
             "workspace_board" -> decodeWorkspaceBoardEvent(obj)
             "workspace_board_settings" -> decodeWorkspaceBoardSettingsEvent(obj)
@@ -562,6 +570,8 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             is WorkspaceBoardSettingsEvent -> "workspace_board_settings" to output.json.encodeToJsonElement(value)
             DirectionsEvent -> "directions" to JsonObject(emptyMap())
             AssistantPagesEvent -> "assistant_pages" to JsonObject(emptyMap())
+            is AssistantSettingsChangedEvent -> "assistant_settings" to output.json.encodeToJsonElement(value)
+            is ModelProfileChangedEvent -> "model_profile" to output.json.encodeToJsonElement(value)
             is TaskPlanEvent -> "task_plan" to output.json.encodeToJsonElement(value)
             is AssistantViewEvent -> "assistant_view" to output.json.encodeToJsonElement(value)
             is AssistantViewActionEvent -> "assistant_view_action" to output.json.encodeToJsonElement(value)

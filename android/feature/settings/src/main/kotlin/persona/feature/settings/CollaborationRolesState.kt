@@ -1,0 +1,182 @@
+package persona.feature.settings
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import persona.core.contracts.api.AssistantManagement
+import persona.core.contracts.api.MODEL_ROLE_LIMIT
+import persona.core.contracts.api.ModelProfileTier
+import persona.core.contracts.api.ModelProfileTierCandidate
+import persona.core.contracts.api.ModelRole
+import persona.core.contracts.api.ModelRoleSave
+import persona.core.contracts.api.ModelRoleSaveInput
+import persona.core.contracts.api.ModelRolesView
+import persona.core.contracts.api.SUPERVISE_ROLE
+import persona.core.designsystem.failureReasonText
+import persona.core.domain.models.ModelPanel
+
+internal const val MAX_ROLE_CANDIDATES = 6
+private const val MAX_DISPLAY_NAME = 80
+private const val MAX_DESCRIPTION = 500
+private const val MAX_PROMPT = 2_000
+private val roleHandle = Regex("^[a-z0-9_-]{1,24}$")
+
+internal data class RoleEditorSession(val revision: Long, val id: String? = null, val role: ModelRole? = null) {
+    val builtIn: Boolean get() = id == SUPERVISE_ROLE || role?.builtIn == true
+    val canDelete: Boolean get() = id != null && !builtIn
+    val savedCandidates: List<ModelProfileTierCandidate> get() =
+        role?.tier?.let { it.candidates.ifEmpty { listOf(it.firstCandidate()) } }.orEmpty()
+}
+
+internal fun ModelRolesView.canAddRole(): Boolean =
+    roles.count { (id, role) -> id != SUPERVISE_ROLE && !role.builtIn } < MODEL_ROLE_LIMIT
+
+internal data class RoleDraft(
+    val handle: String,
+    val name: String,
+    val description: String,
+    val prompt: String,
+    val inherit: Boolean,
+    val candidates: List<ModelProfileTierCandidate>,
+) {
+    val id: String get() = handle.trim().removePrefix("@")
+
+    fun validation(view: ModelRolesView, editor: RoleEditorSession): ResText? = when {
+        !roleHandle.matches(id) -> ResText.of(R.string.settings_roles_invalid_handle)
+        id != editor.id && (id == SUPERVISE_ROLE || id in view.roles) -> ResText.of(R.string.settings_roles_duplicate_handle)
+        editor.builtIn && id != editor.id -> ResText.of(R.string.settings_roles_duplicate_handle)
+        editor.id == null && !view.canAddRole() -> ResText.of(R.string.settings_roles_limit, MODEL_ROLE_LIMIT)
+        name.trim().runeCount() > MAX_DISPLAY_NAME -> ResText.of(R.string.settings_roles_text_limit, MAX_DISPLAY_NAME)
+        description.any { it == '\n' || it == '\r' } -> ResText.of(R.string.settings_roles_description_line)
+        description.trim().runeCount() > MAX_DESCRIPTION -> ResText.of(R.string.settings_roles_text_limit, MAX_DESCRIPTION)
+        prompt.trim().runeCount() > MAX_PROMPT -> ResText.of(R.string.settings_roles_text_limit, MAX_PROMPT)
+        !inherit && candidates.any { it.launcher.isBlank() && it.runtime.isNullOrBlank() && it.channel.isNullOrBlank() } ->
+            ResText.of(R.string.settings_roles_choose_runtime)
+        !inherit && candidates.withIndex().any { (index, candidate) ->
+            val model = candidate.model
+            !model.isNullOrBlank() && model != editor.savedCandidates.getOrNull(index)?.model && ModelPanel.typedModelId(model) == null
+        } ->
+            ResText.of(R.string.settings_roles_invalid_model)
+        else -> null
+    }
+
+    fun input(editor: RoleEditorSession): ModelRoleSaveInput {
+        val bindings = if (inherit) emptyList() else candidates.mapIndexed { index, candidate ->
+            if (candidate.model == editor.savedCandidates.getOrNull(index)?.model) candidate
+            else candidate.copy(model = candidate.model?.trim()?.takeIf(String::isNotBlank))
+        }
+        val first = bindings.firstOrNull() ?: ModelProfileTierCandidate()
+        val previous = editor.role?.tier ?: ModelProfileTier()
+        return ModelRoleSaveInput(
+            revision = editor.revision,
+            tier = previous.copy(
+                launcher = first.launcher,
+                runtime = first.runtime,
+                channel = first.channel,
+                model = first.model,
+                effort = first.effort,
+                speed = first.speed,
+                permissionMode = first.permissionMode,
+                orchestrator = first.orchestrator,
+                displayName = name.trim(),
+                description = description.trim(),
+                prompt = prompt.trim(),
+                candidates = bindings.takeIf { it.size > 1 }.orEmpty(),
+            ),
+            previousId = editor.id?.takeIf { it != id },
+            inherit = inherit,
+        )
+    }
+
+    companion object {
+        fun from(editor: RoleEditorSession): RoleDraft {
+            val tier = editor.role?.tier ?: ModelProfileTier()
+            return RoleDraft(
+                handle = editor.id.orEmpty(),
+                name = tier.displayName.orEmpty(),
+                description = tier.description.orEmpty(),
+                prompt = tier.prompt.orEmpty(),
+                inherit = editor.role?.inherit == true,
+                candidates = editor.savedCandidates.ifEmpty { listOf(tier.firstCandidate()) },
+            )
+        }
+    }
+}
+
+private fun String.runeCount(): Int = codePointCount(0, length)
+
+internal data class CollaborationRolesState(
+    val view: ModelRolesView? = null,
+    val loading: Boolean = false,
+    val working: Boolean = false,
+    val error: ResText? = null,
+)
+
+/** The editor carries the revision it opened on. A refresh must never rebase its draft silently. */
+internal class CollaborationRolesModel(private val api: AssistantManagement) {
+    private val mutable = MutableStateFlow(CollaborationRolesState())
+    val state = mutable.asStateFlow()
+    private val requests = Mutex()
+
+    suspend fun load(): ModelRolesView? = requests.withLock {
+        mutable.update { it.copy(loading = true, error = null) }
+        try {
+            api.modelRoles().also { result -> mutable.update { it.copy(view = result) } }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            mutable.update { it.copy(error = ResText.of(R.string.settings_roles_load_failed, failureReasonText(error))) }
+            null
+        } finally {
+            mutable.update { it.copy(loading = false) }
+        }
+    }
+
+    fun clearError() = mutable.update { it.copy(error = null) }
+
+    suspend fun save(editor: RoleEditorSession, draft: RoleDraft): Boolean {
+        val view = state.value.view ?: return false
+        draft.validation(view, editor)?.let { problem ->
+            mutable.update { it.copy(error = problem) }
+            return false
+        }
+        return edit(editor) { api.saveModelRole(draft.id, draft.input(editor)) }
+    }
+
+    suspend fun delete(editor: RoleEditorSession): Boolean {
+        val id = editor.id ?: return false
+        val saved = state.value.view?.roles?.get(id) ?: return false
+        if (!editor.canDelete || saved.builtIn) return false
+        return edit(editor) { api.deleteModelRole(id, editor.revision) }
+    }
+
+    private suspend fun edit(editor: RoleEditorSession, mutate: suspend () -> ModelRoleSave): Boolean = requests.withLock {
+        if (state.value.view?.revision != editor.revision) {
+            mutable.update { it.copy(error = ResText.of(R.string.settings_roles_conflict)) }
+            return@withLock false
+        }
+        mutable.update { it.copy(working = true, error = null) }
+        try {
+            when (val result = mutate()) {
+                is ModelRoleSave.Saved -> {
+                    mutable.update { it.copy(view = result.view) }
+                    true
+                }
+                ModelRoleSave.Conflict -> {
+                    mutable.update { it.copy(error = ResText.of(R.string.settings_roles_conflict)) }
+                    false
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            mutable.update { it.copy(error = ResText.of(R.string.settings_roles_save_failed, failureReasonText(error))) }
+            false
+        } finally {
+            mutable.update { it.copy(working = false) }
+        }
+    }
+}

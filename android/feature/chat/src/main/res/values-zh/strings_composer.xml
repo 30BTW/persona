@@ -19,6 +19,10 @@
         <item quantity="other">%d 天</item>
     </plurals>
     <string name="chat_mention">引用文件或会话</string>
+    <string name="chat_mention_all">提及角色、文件或会话</string>
+    <string name="chat_mention_roles">协作角色</string>
+    <string name="chat_mention_reading_roles">正在加载角色…</string>
+    <string name="chat_mention_no_match_any">没有匹配项</string>
     <string name="chat_mention_used_file">本会话用过的文件</string>
     <string name="chat_mention_folder">文件夹</string>
     <string name="chat_mention_session_folder">会话目录</string>

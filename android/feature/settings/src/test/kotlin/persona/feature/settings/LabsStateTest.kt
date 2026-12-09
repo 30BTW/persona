@@ -1,6 +1,8 @@
 package persona.feature.settings
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -35,6 +37,7 @@ class LabsStateTest {
                 todosV2 = update.todosV2 ?: current.todosV2,
                 timelineHighlights = update.timelineHighlights ?: current.timelineHighlights,
                 agentsHighlights = update.agentsHighlights ?: current.agentsHighlights,
+                collaborationRoles = update.collaborationRoles ?: current.collaborationRoles,
             )
             current = next
             return next
@@ -54,6 +57,7 @@ class LabsStateTest {
                 todosV2 = true,
                 timelineHighlights = false,
                 agentsHighlights = false,
+                collaborationRoles = false,
             ),
         )
         val synced = mutableListOf<Pair<AssistantConfig, Boolean>>()
@@ -83,6 +87,38 @@ class LabsStateTest {
         controller.toggle(AssistantLabFlag.AgentsHighlights, true)
         assertEquals(AssistantConfigUpdate(agentsHighlights = true, expectedAgentsHighlights = false), api.updates[3])
         assertEquals(true, controller.state.value.valueOf(AssistantLabFlag.AgentsHighlights))
+
+        val roleFlag = AssistantLabFlag.CollaborationRoles
+        assertFalse(roleFlag.defaultValue)
+        assertEquals(false, controller.state.value.valueOf(roleFlag))
+        controller.toggle(roleFlag, true)
+        assertEquals(AssistantConfigUpdate(collaborationRoles = true, expectedCollaborationRoles = false), api.updates.last())
+        assertEquals(true, synced.last().first.collaborationRoles)
+        controller.toggle(roleFlag, false)
+        assertEquals(AssistantConfigUpdate(collaborationRoles = false, expectedCollaborationRoles = true), api.updates.last())
+        assertEquals(false, controller.state.value.valueOf(roleFlag))
+    }
+
+    @Test fun liveCollaborationRoleChangesWinOverEarlierReadsForTheirOwnerOnly() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val response = CompletableDeferred<AssistantConfig>()
+        val flag = AssistantLabFlag.CollaborationRoles
+        val api = object : LabsAssistantApi {
+            override suspend fun config(): AssistantConfig {
+                started.complete(Unit)
+                return response.await()
+            }
+            override suspend fun updateConfig(update: AssistantConfigUpdate): AssistantConfig = error("Unexpected write")
+        }
+        val controller = LabsController("work", api, initialConfig = AssistantConfig(manager = "work", collaborationRoles = false))
+        val load = launch { controller.load() }
+        started.await()
+        controller.syncCollaborationRoles(AssistantConfig(manager = "other", collaborationRoles = true))
+        assertEquals(false, controller.state.value.valueOf(flag))
+        controller.syncCollaborationRoles(AssistantConfig(manager = "work", collaborationRoles = true))
+        response.complete(AssistantConfig(manager = "work", collaborationRoles = false))
+        load.join()
+        assertEquals(true, controller.state.value.valueOf(flag))
     }
 
     @Test fun conflict409AutoRefreshesAuthoritativeConfigAndShowsNonSilentNotice() = runTest {

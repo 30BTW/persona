@@ -206,7 +206,8 @@ fun ChatDestination(
     val context = LocalContext.current.applicationContext
     val services = remember(context) { EntryPointAccessors.fromApplication(context, ChatServices::class.java) }
     val requested = SessionKey(route.machineId, route.sessionId)
-    val wiring by remember(services, requested) { services.chatWiring().bindingsFor(requested) }.collectAsStateWithLifecycle()
+    val source = services.chatWiring()
+    val wiring by remember(source, requested) { source.bindingsFor(requested) }.collectAsStateWithLifecycle()
     if (wiring == null) { androidx.compose.material3.CircularProgressIndicator(); return }
     val metadata by services.sessions().sessions.collectAsStateWithLifecycle()
     val routingState = wiring?.connection?.state?.collectAsStateWithLifecycle()?.value
@@ -224,8 +225,9 @@ fun ChatDestination(
     }
     val session = home.key
     val shownMetadata = metadata + home.rows
+    val shownSession = shownMetadata.firstOrNull { it.key == session }
     val managerChoice by AssistantManagerChoice.current.collectAsStateWithLifecycle()
-    val managerId = shownMetadata.firstOrNull { it.key == session }?.manager ?: managerChoice.shown
+    val managerId = shownSession?.manager ?: managerChoice.shown
     val assistantManagement = remember(wiring?.assistantManagement, managerId) {
         wiring?.assistantManagement?.forManager(managerId)
     }
@@ -236,6 +238,13 @@ fun ChatDestination(
     // The hub's leader conversations fold their background rounds in the Assistant tab too (#6595): the repository's
     // snapshot follows the selected manager, the same one this assistant surface belongs to.
     val assistantSnapshot by services.assistantRepository().assistant.collectAsStateWithLifecycle()
+    val selectedWiring by source.current.collectAsStateWithLifecycle()
+    val machines by services.sessions().machines.collectAsStateWithLifecycle()
+    val roleSession = shownSession ?: historySession?.takeIf { it.key == session }
+    val collaborationRoles = wiring?.scope?.let { it == selectedWiring?.scope && it.hubId == managerChoice.hubId } == true &&
+        assistantSnapshot.collaborationRolesForChat(
+            session, roleSession?.manager, machines.firstOrNull { it.id == session.machineId }?.manager, managerId,
+        )
     val style = renderStyle ?: if (route.kind == persona.core.navigation.ConversationKind.Assistant ||
         shownMetadata.any { it.key == session && it.assistant }) ChatRenderStyle.Assistant else ChatRenderStyle.Agent
     val sharingManager = shownMetadata.firstOrNull { it.key == session }?.manager?.takeIf { it.isNotBlank() }
@@ -318,7 +327,10 @@ fun ChatDestination(
                     onOpenPath = if (canOpenFilePath) ({ path, line -> open(path, line) }) else null,
                     onOpenMachineFile = if (canOpenMachineFile) ({ machineId, path -> openMachineFile(machineId, path) }) else null,
                     tasks = wiring?.tasks?.takeIf { style == ChatRenderStyle.Assistant && !historyReadOnly },
+                    handoffTasks = wiring?.tasks,
+                    handoffManager = managerId.orEmpty(),
                     assistantManagement = assistantManagement,
+                    collaborationRolesEnabled = collaborationRoles,
                     execution = executionConfig,
                     mainConversation = assistantSnapshot.mainSession?.sessionId,
                     leaderConversations = assistantSnapshot.leaders.toSet(),

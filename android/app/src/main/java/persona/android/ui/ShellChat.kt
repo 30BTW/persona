@@ -85,6 +85,11 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
     }
     // The hub's leader conversations drive the chat's background-round fold (#6595), scoped to this manager.
     val assistantSnapshot by session.assistant.assistant.collectAsStateWithLifecycle()
+    val machines by session.sessions.machines.collectAsStateWithLifecycle()
+    val collaborationRoles = wiring?.scope?.let { it.path == session.identity && it.hubId == managerChoice.hubId } == true &&
+        assistantSnapshot.collaborationRolesForChat(
+            key, metadata?.manager, machines.firstOrNull { it.id == key.machineId }?.manager, managerId,
+        )
     val agentPreferences by remember(session) { session.preferences.snapshots }
         .collectAsStateWithLifecycle(persona.feature.agents.AgentsPreferencesSnapshot())
     val waiting = rememberWaitingRequests(session, sessions)
@@ -156,8 +161,11 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
                     lookupRows = home.rows,
                     worktrees = wiring?.worktrees,
                     assistantManagement = assistantManagement,
+                    collaborationRolesEnabled = collaborationRoles,
                     execution = executionConfig,
                     mainConversation = assistantSnapshot.mainSession?.sessionId,
+                    handoffTasks = wiring?.tasks,
+                    handoffManager = managerId.orEmpty(),
                     leaderConversations = assistantSnapshot.leaders.toSet(),
                     onOpenSession = { navigator.navigate(ChatRoute(it.machineId, it.sessionId)) },
                     onOpenSubagent = { navigator.navigate(ChatRoute(it.machineId, it.sessionId, ConversationKind.Agent, subagentDetail = true)) },

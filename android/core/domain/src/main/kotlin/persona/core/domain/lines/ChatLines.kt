@@ -504,7 +504,9 @@ internal class LineBuilder(val liveId: String?, val waitingId: String? = null, v
             val open = workOpen(id, options)
             val laterWork = open && last >= 0 && seg.rows.subList(last + 1, seg.rows.size).any {
                 when (it.type) {
-                    "tools" -> true
+                    "tools" -> !options.collaborationRoles || it.steps.any { step ->
+                        step !is WorkItem.Tool || CollaborationCalls.role(step.call) == null
+                    }
                     "notice" -> !it.isCompaction
                     "thinking" -> !it.item?.text.isNullOrBlank()
                     else -> false
@@ -522,15 +524,45 @@ internal class LineBuilder(val liveId: String?, val waitingId: String? = null, v
                 seg.rows.indices.filter { it > last && seg.rows[it].isCompaction }.toSet()
             val rows = seg.rows.filterIndexed { i, _ -> i != tail && i !in after }
             val steps = workItems(rows)
-            if (!live && steps.isNotEmpty() && steps.all { it is WorkItem.Thought && it.item.compaction != null }) {
+            val roles = if (!options.collaborationRoles) emptyMap() else buildMap {
+                for (step in steps.filterIsInstance<WorkItem.Tool>()) {
+                    CollaborationCalls.role(step.call)?.let {
+                        val row = ChatLine.Collaboration(step.call, it, live, open = false)
+                        put(step.id, row.copy(open = workOpen(row.id, options)))
+                    }
+                }
+            }
+            val ordinary = if (roles.isEmpty()) steps else steps.filterNot { it.id in roles }
+            val compactionsOnly = !live && ordinary.isNotEmpty() &&
+                ordinary.all { it is WorkItem.Thought && it.item.compaction != null }
+            if (compactionsOnly && roles.isEmpty()) {
                 // Only compactions: dividers across the chat, no work line to open.
                 addAll(rows.filter { it.isCompaction }.map { ChatLine.Row(it) })
-            } else if (steps.isNotEmpty() || live) {
-                add(ChatLine.Work(id, steps, live, seg.user?.start ?: (if (k == 0) wokeAt else null) ?:
-                    seg.rows.firstOrNull()?.start ?: turn.start, seg.rows.lastOrNull()?.end, open))
+            } else {
+                val work = if (ordinary.isNotEmpty() || (steps.isEmpty() && live)) {
+                    ChatLine.Work(id, ordinary, live, seg.user?.start ?: (if (k == 0) wokeAt else null) ?:
+                        seg.rows.firstOrNull()?.start ?: turn.start, seg.rows.lastOrNull()?.end, open)
+                } else null
+                if (roles.isEmpty()) {
+                    work?.let(::add)
+                } else {
+                    // Keep the role rows in order around the first ordinary step of the single work summary.
+                    var summary = work
+                    for (step in steps) {
+                        val role = roles[step.id]
+                        when {
+                            role != null -> add(role)
+                            compactionsOnly -> rows.firstOrNull { it.id == step.id }?.let { add(ChatLine.Row(it)) }
+                            else -> {
+                                summary?.let(::add)
+                                summary = null
+                            }
+                        }
+                    }
+                }
             }
             // Between the work and the answer: what the work looked at.
-            ViewedImages.of(steps).takeIf { it.isNotEmpty() }?.let { add(ChatLine.Viewed("vi-" + id.removePrefix("w-"), it)) }
+            ViewedImages.of(ordinary).takeIf { it.isNotEmpty() }?.let { add(ChatLine.Viewed("vi-" + id.removePrefix("w-"), it)) }
             // Final text and the collapsed preview share the same slot.
             seg.rows.getOrNull(tail)?.let { add(ChatLine.Row(it, contentKey = "$id/latest-text")) }
             // Then what it sent to Lark (a BotMux session), after the turn's last words (web SegmentView).
@@ -549,6 +581,7 @@ internal class LineBuilder(val liveId: String?, val waitingId: String? = null, v
                 !isLoopTick(userItem.item) &&
                 !isLocalCommandTurn(userItem.item, photos, steps) &&
                 botmux.isEmpty() &&
+                roles.isEmpty() &&
                 !hasNonTextAssistantOutput(seg.rows, steps, turn.ordered)
             ) {
                 add(ChatLine.EmptyResponse("empty-" + userItem.id, userItem))

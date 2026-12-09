@@ -594,6 +594,16 @@ class TasksStore(
         todo
     }
 
+    suspend fun readHandoff(todo: String, id: String, manager: String): persona.core.contracts.api.TodoContextHandoff? =
+        withManager(todoHandoffOwner(todo, manager)) { api.todoHandoffs(todo).firstOrNull { it.id == id } }
+
+    suspend fun requestHandoff(todo: String, manager: String, request: persona.core.contracts.api.TodoHandoffRequest):
+        persona.core.contracts.api.TodoContextHandoff =
+        withManager(todoHandoffOwner(todo, manager)) { api.requestTodoHandoff(todo, request) }
+
+    private fun todoHandoffOwner(todo: String, manager: String): String =
+        _todos.value.firstOrNull { it.id == todo }?.manager ?: manager
+
     /**
      * Keeps the hub's latest answer for the next start, one write at a time (two reads can answer out of order); a failed
      * write only costs that start its first paint.

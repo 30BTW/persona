@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -31,11 +33,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import persona.core.contracts.ModelProfileChangedEvent
+import persona.core.contracts.ServerEvent
 import persona.core.contracts.api.*
 import persona.core.designsystem.*
 import persona.core.navigation.LocalDetailKey
 import persona.core.navigation.ModelPurposeRoute
 import java.io.File
+import java.nio.file.Files
 
 /** Real model-page disclosure and owner routing; captures are Native JVM evidence, not device screenshots. */
 @RunWith(AndroidJUnit4::class)
@@ -46,6 +51,15 @@ class ModelConfigurationScreenTest {
     @Before fun start() = AssistantManagerChoice.choose("example-hub", "work", "assistant")
     @After fun reset() = AssistantManagerChoice.reset()
     private fun out(): File = File(System.getProperty("persona.shots") ?: "build/model-configuration-shots").also { it.mkdirs() }
+    private val roleShots by lazy {
+        val directory = System.getProperty("persona.shots")?.let(::File) ?: Files.createTempDirectory("persona-collaboration-roles-shots").toFile()
+        directory.also { it.mkdirs() }
+    }
+
+    private fun captureRoleShot(tag: String, name: String) {
+        val bitmap = rule.onNodeWithTag(tag).assertIsDisplayed().captureToImage().asAndroidBitmap()
+        File(roleShots, "$name.png").outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+    }
 
     private val roster = ManagerRoster(listOf(
         HubManager("assistant", "Personal", online = true, isDefault = true),
@@ -133,6 +147,143 @@ class ModelConfigurationScreenTest {
         rule.onNodeWithText(label(R.string.settings_providers_title)).assertDoesNotExist()
         rule.onNodeWithText(label(R.string.settings_model_add_provider)).assertDoesNotExist()
         rule.onNodeWithText(label(R.string.settings_model_how_runs_detail)).assertIsDisplayed()
+    }
+
+    @Test fun collaborationRolesUseOnlyTheEnabledSelectedAssistantAndFollowTheDailyModels() {
+        val config = object : ModelConfiguration by models {
+            override suspend fun profiles() = ModelProfilesView(profiles = listOf(ModelProfile("default", "Everyday")))
+        }
+        val snapshot = MutableStateFlow(AssistantSnapshot(managerId = "work", collaborationRoles = false))
+        val assistant = object : AssistantRepository {
+            override val assistant = snapshot
+            override suspend fun refresh() = Unit
+        }
+        val supervise = ModelRole(tier = ModelProfileTier(launcher = "local", description = "Review the work"), builtIn = true, inherit = true)
+        val saved = ModelRolesView(9, mapOf(SUPERVISE_ROLE to supervise, "organize" to ModelRole(ModelProfileTier(launcher = "local"))))
+        val roles = RoleCatalogFixture(saved)
+        val events = MutableSharedFlow<ServerEvent>(extraBufferCapacity = 2)
+        rule.setContent {
+            CompositionLocalProvider(LocalManagerRoster provides roster) {
+                PersonaTheme(reduceMotion = true) {
+                    ModelConfigurationPage(config, onBack = {}, onPurpose = { _, _ -> }, assistant = assistant,
+                        assistantManagement = roles, events = events)
+                }
+            }
+        }
+        val card = rule.onNodeWithTag("collaboration-roles-card")
+        card.assertDoesNotExist()
+        assertEquals(0, roles.reads)
+        rule.runOnIdle { snapshot.value = AssistantSnapshot(managerId = "work") }
+        card.assertDoesNotExist()
+        assertEquals(0, roles.reads)
+        rule.runOnIdle { snapshot.value = AssistantSnapshot(managerId = "assistant", collaborationRoles = true) }
+        card.assertDoesNotExist()
+        assertEquals(0, roles.reads)
+
+        rule.runOnIdle { snapshot.value = AssistantSnapshot(managerId = "work", collaborationRoles = true) }
+        card.assertIsDisplayed()
+        val overview = rule.onNodeWithTag("model-effective-overview").fetchSemanticsNode().boundsInRoot
+        val roleBounds = card.fetchSemanticsNode().boundsInRoot
+        val profiles = rule.onNodeWithText(label(R.string.settings_model_profiles_title)).fetchSemanticsNode().boundsInRoot
+        assertTrue(overview.bottom <= roleBounds.top)
+        assertTrue(roleBounds.bottom <= profiles.top)
+        assertEquals(listOf("work"), roles.scopedManagers)
+
+        rule.runOnIdle { events.tryEmit(ModelProfileChangedEvent("assistant")) }
+        rule.waitForIdle()
+        assertEquals(1, roles.reads)
+        rule.runOnIdle { events.tryEmit(ModelProfileChangedEvent("work")) }
+        rule.waitUntil { roles.reads == 2 }
+
+        rule.onNodeWithTag("collaboration-role-supervise").performClick()
+        rule.onNodeWithTag("collaboration-role-editor").assertIsDisplayed()
+        rule.onNodeWithTag("collaboration-role-handle").assertHasNoClickAction()
+        rule.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("collaboration-role-handle"))).assertDoesNotExist()
+        rule.onNodeWithTag("collaboration-role-delete").assertDoesNotExist()
+        rule.runOnIdle { snapshot.value = snapshot.value.copy(collaborationRoles = false) }
+        card.assertDoesNotExist()
+        rule.onNodeWithTag("collaboration-role-editor").assertDoesNotExist()
+        rule.runOnIdle { events.tryEmit(ModelProfileChangedEvent("work")) }
+        rule.waitForIdle()
+        assertEquals(2, roles.reads)
+        assertEquals(saved, roles.view)
+        assertTrue(roles.saves.isEmpty() && roles.deletes.isEmpty())
+
+        rule.runOnIdle { snapshot.value = snapshot.value.copy(collaborationRoles = true) }
+        rule.onNodeWithTag("collaboration-role-organize").assertIsDisplayed()
+        assertEquals(3, roles.reads)
+    }
+
+    @Test fun collaborationRolesAndEditorRenderAcrossThemesAndTextSizes() {
+        val launcher = ModelProvider("launcher.local", "Local runtime")
+        val config = object : ModelConfiguration by models {
+            override suspend fun catalog() = ModelCatalog(purposes, listOf(launcher))
+        }
+        val assistant = object : AssistantRepository {
+            override val assistant = MutableStateFlow(AssistantSnapshot(managerId = "work", collaborationRoles = true))
+            override suspend fun refresh() = Unit
+        }
+        val role = ModelRole(ModelProfileTier(launcher = "local", displayName = "Trip planner",
+            description = "Compare routes and put the choices into a short itinerary.", model = "example-model", speed = "fast"))
+        val roles = RoleCatalogFixture(ModelRolesView(17, mapOf("travel" to role,
+            SUPERVISE_ROLE to ModelRole(tier = ModelProfileTier(launcher = "local", description = "Check the result"), builtIn = true))))
+        var dark by mutableStateOf(false)
+        var style by mutableStateOf(AppStyle.Glass)
+        var fontScale by mutableStateOf(1f)
+        rule.setContent {
+            CompositionLocalProvider(LocalManagerRoster provides roster, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
+                    Box(Modifier.width(400.dp).height(900.dp).testTag("collaboration-models-shot")) {
+                        ModelConfigurationPage(config, onBack = {}, onPurpose = { _, _ -> }, assistant = assistant,
+                            assistantManagement = roles)
+                    }
+                }
+            }
+        }
+        for (look in AppStyle.entries) for (night in listOf(false, true)) for (scale in listOf(1f, 2f)) {
+            rule.runOnIdle { style = look; dark = night; fontScale = scale }
+            val suffix = "${look.name.lowercase()}-${if (night) "dark" else "light"}-${if (scale == 1f) "default" else "large"}"
+            captureRoleShot("collaboration-models-shot", "roles-$suffix")
+            rule.onNodeWithTag("collaboration-role-travel").performClick()
+            captureRoleShot("collaboration-role-editor", "editor-$suffix")
+            rule.onNodeWithTag("collaboration-role-cancel").performClick()
+            rule.onNodeWithTag("collaboration-role-editor").assertDoesNotExist()
+        }
+    }
+
+    @Test fun labsShowsTheOffAndUnsupportedRoleSwitchInBothThemes() {
+        var dark by mutableStateOf(false)
+        var supported by mutableStateOf(true)
+        rule.setContent {
+            PersonaTheme(darkTheme = dark, reduceMotion = true) {
+                Box(Modifier.width(400.dp).height(900.dp).testTag("collaboration-labs-shot")) {
+                    LabsPageContent(
+                        assistantName = "Persona",
+                        assistantOffline = false,
+                        demo = false,
+                        apiAvailable = true,
+                        uiState = LabsUiState(config = AssistantConfig(
+                            integrationsV2 = true,
+                            todosV2 = true,
+                            timelineHighlights = false,
+                            agentsHighlights = false,
+                            collaborationRoles = if (supported) false else null,
+                        )),
+                        styleStore = null,
+                        onToggle = { _, _ -> },
+                        onRetry = {},
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        val flag = rule.onNodeWithTag("labs-toggle-collaboration_roles")
+        for (night in listOf(false, true)) for (modern in listOf(true, false)) {
+            rule.runOnIdle { dark = night; supported = modern }
+            flag.assertIsDisplayed().assertIsOff()
+            if (modern) flag.assertIsEnabled() else flag.assertIsNotEnabled()
+            captureRoleShot("collaboration-labs-shot", "labs-${if (night) "dark" else "light"}-${if (modern) "off" else "legacy"}")
+        }
     }
 
     @Test fun searchKeepsMatchingUsesReachableWithoutOpeningAdvanced() {

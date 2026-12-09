@@ -56,6 +56,9 @@ interface TasksApi {
     suspend fun todoHistory(cursor: TodoHistoryCursor): TodoHistoryPage = TodoHistoryPage(emptyList())
     /** A single to-do, including one beyond the default list window. */
     suspend fun todo(id: String): Todo? = null
+    suspend fun todoHandoffs(id: String): List<TodoContextHandoff> = emptyList()
+    suspend fun requestTodoHandoff(id: String, request: TodoHandoffRequest): TodoContextHandoff =
+        throw UnsupportedOperationException("To-do handoffs unavailable")
     /** A new to-do (`POST /api/v1/todos`), due at [due] when given (`due_at` or `due_date`: the calendar's tap, #4200). */
     suspend fun createTodo(title: String, notes: String = "", due: persona.core.contracts.TodoDue? = null): Todo = error("createTodo not implemented")
     /** A new to-do with optional bound repositories (`repository_bindings`). */

@@ -68,6 +68,7 @@ import persona.feature.chat.ChatComposerState
 import persona.feature.chat.ChatDraftEditor
 import persona.feature.chat.LargeWindowComposer
 import persona.feature.chat.MentionFolders
+import persona.feature.chat.MentionRoles
 import persona.feature.chat.StarterQuoteCards
 import persona.feature.chat.rememberChatComposerState
 import persona.feature.chat.rememberStarterMentions
@@ -1347,8 +1348,10 @@ private fun AssistantBottomComposer(ctx: AssistantPageContext, shellLines: List<
             MentionFolders { dir, cwd -> files.directory(mentionMachine, cwd, dir).entries }
         }
     }
+    val roleApi = ctx.pageManagement?.takeIf { ctx.snapshot.collaborationRoles == true && !inputs.demo }
+    val roles = remember(roleApi) { roleApi?.let { api -> MentionRoles { api.modelRoles().roles } } }
     val mentions = if (ctx.mentionsHere) inputs.mentionSessions?.collectAsStateWithLifecycle()?.value
-        ?.let { starterMentionSource(it, folders) } else null
+        ?.let { starterMentionSource(it, folders, roles) } else null
     val homeForwards = if (active == null) persona.feature.chat.ForwardPlacements.home else emptyList()
     val homePhotoHandoffs = if (active == null) persona.feature.chat.ForwardPlacements.homePhotoHandoffs() else emptyMap()
     val assistantImageLimits = persona.core.designsystem.LocalHubImageLimits.current.forAgent(null)

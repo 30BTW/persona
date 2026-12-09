@@ -26,6 +26,9 @@ interface AssistantManagement {
     // Where the assistant runs (Settings › Assistant). Defaults keep transports and fakes written before the page compiling.
     suspend fun config(): AssistantConfig = throw UnsupportedOperationException("Assistant settings unavailable")
     suspend fun updateConfig(update: AssistantConfigUpdate): AssistantConfig = throw UnsupportedOperationException("Assistant settings unavailable")
+    suspend fun modelRoles(): ModelRolesView = throw ModelRolesUnavailable()
+    suspend fun saveModelRole(id: String, input: ModelRoleSaveInput): ModelRoleSave = throw ModelRolesUnavailable()
+    suspend fun deleteModelRole(id: String, revision: Long): ModelRoleSave = throw ModelRolesUnavailable()
     /** `GET /api/v1/assistant/settings/model-led-bundle`: recommended companion settings & bound dirs; null on 404. */
     suspend fun modelLedBundlePreview(): ModelLedBundlePreview? = null
     /** `POST /api/v1/assistant/settings/model-led-bundle`: switches to model_led and applies selected companion settings/trust dirs. */

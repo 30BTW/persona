@@ -68,6 +68,29 @@ class HttpTasksApiTest {
         }
     }
 
+    @Test fun compactHandoffPreviewAndConfirmationKeepTheSameOperationAndReadRefusedReceipt() = runBlocking {
+        MockWebServer().use { server ->
+            val api = api(server)
+            server.enqueue(MockResponse().setBody("""{"handoffs":[{"id":"saved","summary":"Prior handoff"}]}"""))
+            assertEquals("saved", api.todoHandoffs("todo/one").single().id)
+            assertEquals("/api/v1/todos/todo%2Fone/handoffs", server.takeRequest().path)
+            val rerun = persona.core.contracts.api.TodoHandoffRequest("same-operation", tier = "review", rerun = true)
+            server.enqueue(MockResponse().setBody("""{"handoff":{"id":"preview","summary":"Check the notes"}}"""))
+            assertEquals("Check the notes", api.requestTodoHandoff("todo/one", rerun.copy(preview = true)).summary)
+            val preview = server.takeRequest()
+            assertEquals("POST", preview.method)
+            assertEquals("/api/v1/todos/todo%2Fone/handoff", preview.path)
+            assertEquals("""{"operation_id":"same-operation","tier":"review","rerun":true,"preview":true}""", preview.body.readUtf8())
+            server.enqueue(MockResponse().setResponseCode(409).setBody(
+                """{"error":"Refused","handoff":{"id":"saved","delivery_status":"rejected","delivery_error":"Computer offline"}}""",
+            ))
+            val refused = api.requestTodoHandoff("todo/one", rerun)
+            assertEquals(persona.core.contracts.api.HandoffDeliveryStatus.Rejected, refused.deliveryStatus)
+            assertEquals("Computer offline", refused.deliveryError)
+            assertEquals("""{"operation_id":"same-operation","tier":"review","rerun":true}""", server.takeRequest().body.readUtf8())
+        }
+    }
+
     @Test fun aDecisionIsAnsweredThroughTheAcceptRouteWithItsOptionOrResponse() = runBlocking {
         MockWebServer().use { server ->
             val askedAt = "2026-11-01T09:00:00.123Z"
