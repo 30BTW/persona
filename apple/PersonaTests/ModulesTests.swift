@@ -31,7 +31,7 @@ struct ModulesTests {
         #expect(off.composerAction(id: "glasses") == nil)
         let sources = PromptItems.attachments(camera: true, modules: off.composerActions).map(\.id)
         #expect(sources == ["photo", "camera", "file"])
-        let rows = AttachMoreSection.common(camera: {}, scan: {}, modules: off.composerActions, open: { _ in }, mention: {}).flatMap(\.rows).map(\.id)
+        let rows = AttachMenuSection.common(camera: {}, scan: {}, modules: off.composerActions, open: { _ in }, mention: {}).flatMap(\.rows).map(\.id)
         #expect(!rows.contains("attach-glasses"))
         #expect(rows == ["composer-menu-camera", "composer-menu-scan", "composer-menu-mention"])
     }
@@ -44,7 +44,7 @@ struct ModulesTests {
         if case .symbol(let name) = sources[2].icon { #expect(name == Theme.Icon.glasses) } else { Issue.record("not a symbol") }
         #expect(sources[2].name == String(localized: "Glasses Photo"))
         var opened: [String] = []
-        let rows = AttachMoreSection.common(camera: {}, scan: {}, modules: on.composerActions, open: { opened.append($0.id) }, mention: {}).flatMap(\.rows)
+        let rows = AttachMenuSection.common(camera: {}, scan: {}, modules: on.composerActions, open: { opened.append($0.id) }, mention: {}).flatMap(\.rows)
         #expect(rows.map(\.id) == ["composer-menu-camera", "composer-menu-scan", "attach-glasses", "composer-menu-mention"])
         let glasses = rows[2]
         #expect(glasses.title == String(localized: "Glasses Photo"))

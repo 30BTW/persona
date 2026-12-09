@@ -7316,7 +7316,7 @@ struct Composer: View, Equatable {
     private var promptCommands: [PromptCommand] {
         // The main conversation adds `/clear` (#5100). The quick messages, /loop, /permissions, saved prompts (#9436) and extension prompts stay.
         var commands = PromptItems.commands(clear: canClear && !offersMainClear && !status.isActive && !clearing, loop: canLoop,
-                                            permissions: canPickPermissions)
+                                            permissions: canPickPermissions, includeMaintenance: composerOffersMaintenance)
             + PromptItems.saved(savedPrompts.prompts)
             + declarations.prompts.map {
             PromptCommand(String(localized: "/extension/\($0.title)", comment: "Menu name of a prompt an extension adds"), detail: $0.ownerName, insert: $0.text)
@@ -7328,6 +7328,14 @@ struct Composer: View, Equatable {
             commands.append(PromptCommand(MainClearCommand.word, detail: String(localized: "Clear the chat and start over")))
         }
         return commands
+    }
+
+    private var composerOffersMaintenance: Bool {
+        #if os(iOS)
+        !assistantChrome
+        #else
+        true
+        #endif
     }
 
     /// Quick messages and /clear in the + menu (`ComposerRow`, and an agent's in the shell).
@@ -7361,7 +7369,7 @@ struct Composer: View, Equatable {
         let assistant = model.session(key)?.assistant == true
         let agentList = !shellChat && !assistant && plain
         // The prompt bar has its own "/" menu; this list is the shell's and the plain input line's.
-        let mainList = offersMainClear && plain
+        let mainList = isMainAssistantChat && plain
         let saved = plain ? savedPrompts.prompts : []
         if assistant, !mainList {
             var base = (!shellChat && plain && canPickPermissions) ? [SlashMenuRow.permissions] : []
@@ -7373,7 +7381,7 @@ struct Composer: View, Equatable {
         return SlashMenuRow.slashRows(draft: text, picked: slashPicked, showsList: agentList || mainList,
                                        model: model.session(key)?.takesModelCommand == true, permissions: canPickPermissions,
                                        loop: canLoop, agentClear: canClear && !status.isActive && !clearing, mainClear: offersMainClear,
-                                       saved: saved)
+                                       saved: saved, includeMaintenance: composerOffersMaintenance)
     }
 
     /// A "/" row picked: its text in the box to send or edit, as on the web; an agent's /clear asks first, as the + menu's.
@@ -7747,14 +7755,14 @@ struct Composer: View, Equatable {
                                  send: { deliverOrGate() }) {
                     #if os(iOS)
                     // The iPhone's tap opens the panel, its touch and hold this menu; the iPad's + is the menu, with
-                    // Photos and Files first. The rest is the panel's More tab (#3225).
+                    // Photos and Files first.
                     if attachOpener == nil {
                         Section {
                             Button { showPhotos = true } label: { Label("Photos", systemImage: Theme.Icon.photos) }
                             Button { showFiles = true } label: { Label("Files", systemImage: Theme.Icon.file) }
                         }
                     }
-                    AttachMenuItems(sections: attachMoreSections)
+                    AttachMenuItems(sections: attachMenuSections)
                     #else
                     Button { showPhotos = true } label: { Label("Photos", systemImage: Theme.Icon.photos) }
                     if CameraPicker.isAvailable {
@@ -7877,7 +7885,9 @@ struct Composer: View, Equatable {
                     Button { showFiles = true } label: { Label("Files", systemImage: Theme.Icon.file) }
                     voiceMenuItem
                     extensionPrompts
+                    #if !os(iOS)
                     quickCommands
+                    #endif
                 }
             }
         }
@@ -8090,46 +8100,30 @@ struct Composer: View, Equatable {
     }
 
     #if os(iOS)
-    private var attachHost: AttachSheetHost<AttachMoreRows> {
+    private var attachHost: AttachSheetHost {
         // past the hub's pictures a pick goes as a file (`add`), so the panel takes as many as the files have room for too
         AttachSheetHost(panel: attachPanel, caption: textBinding,
                         photoRoom: model.imageLimits(key.group).roomLeft(holding: images.count) + max(0, FileAttachments.most - files.items.count),
                         videoRoom: max(0, VideoAttachments.most - videos.items.count),
                         camera: CameraPicker.isAvailable ? { showCamera = true } : nil,
-                        files: { showFiles = true }, allPhotos: { showPhotos = true }, showsMore: true,
-                        more: { AttachMoreRows(panel: attachPanel, sections: attachMoreSections) },
+                        scan: DocumentScanner.isAvailable ? { showScan = true } : nil,
+                        files: { showFiles = true }, allPhotos: { showPhotos = true },
+                        reference: { action in
+                            switch action {
+                            case .mention: typeMention()
+                            case .pick(let kind): contextPick = kind
+                            }
+                        },
                         finish: attachFinished)
     }
 
-    /// What + offers besides photos and files (#3225), one list for three places: the panel's More tab, the iPhone's touch
-    /// and hold on +, and the iPad's + menu under Photos and Files. The most used first (the menu puts it nearest the
-    /// finger): the camera and (Persona's main conversation) Meeting Recording, Mention, an Agent's Quick Commands, then
-    /// extension prompts. No voice or call rows (#9887 one button): the composer's phone icon is the one voice entry.
-    /// Rows a chat or device can never use are left out; an Agent's /clear while it works is dimmed. The main
-    /// conversation's /clear stays in "/" and the title menu, never this attachment list (#18013).
-    private var attachMoreSections: [AttachMoreSection] {
-        var sections = AttachMoreSection.common(camera: CameraPicker.isAvailable ? { showCamera = true } : nil,
+    /// The attachment menu on iPhone (touch and hold) and on iPad (tap).
+    private var attachMenuSections: [AttachMenuSection] {
+        var sections = AttachMenuSection.common(camera: CameraPicker.isAvailable ? { showCamera = true } : nil,
                                                 scan: DocumentScanner.isAvailable ? { showScan = true } : nil,
                                                 modules: Modules.registry.composerActions, open: { moduleSheet = $0 },
-                                                // As the sidebar's (#3723): records the meeting with Recordings open, or opens the one running.
-                                                // Not with the hub's recording module off (#15214).
-                                                meeting: isMain && RecordingModule.allowance.offersWrites
-                                                    ? { Task { await MeetingRecorder.shared.startMeeting(inForeground: true) } } : nil,
                                                 mention: { typeMention() }, context: { contextPick = $0 })
-        if !shellChat || offersMainClear {
-            var rows = SlashCommand.commands(loop: canLoop).map { cmd in
-                AttachMoreRow(id: "attach-command-\(cmd.title)", title: cmd.title, symbol: cmd.symbol, word: cmd.word) {
-                    if cmd.drafts { startDraft(cmd.text) } else { Task { await sendText(cmd.text) } }
-                }
-            }
-            if !offersMainClear, canClear {
-                rows.append(AttachMoreRow(id: "attach-clear", title: String(localized: "Clear Context /clear"), symbol: Theme.Icon.clearContext,
-                                          word: "/clear", destructive: true, disabled: status.isActive || clearing) { confirmClear = true })
-            }
-            sections.append(AttachMoreSection(id: "commands", title: String(localized: "Quick Commands [Chat View c813e6]"), rows: rows,
-                                              symbol: Theme.Icon.quickCommands))
-        }
-        if let prompts = AttachMoreSection.prompts(declarations.prompts, fill: { prompt in
+        if let prompts = AttachMenuSection.prompts(declarations.prompts, fill: { prompt in
             text = ExtensionTextContributions.filling(prompt)
             selection = TextSelection(insertionPoint: text.endIndex)
             focused = true
@@ -8292,15 +8286,15 @@ struct SlashCommand: Identifiable {
     var word: String
     var detail: String
     var text: String
-    /// Picking it only types `text` into the box, to be finished before sending (/loop); the others send at once from
-    /// the + menu.
+    /// Picking it only drafts the text in the legacy menu (/loop).
     var drafts = false
+    var maintenance = false
     var id: String { word }
 
     static let all: [SlashCommand] = [
         SlashCommand(title: String(localized: "Continue", comment: "Slash command title: let the agent keep going"), symbol: "forward", word: String(localized: "/continue", comment: "Slash command word the user can type"), detail: String(localized: "Let it keep going"), text: String(localized: "Continue")),
-        SlashCommand(title: String(localized: "Compact Context /compact"), symbol: Theme.Icon.collapseAll, word: "/compact", detail: String(localized: "Compact context"), text: "/compact"),
-        SlashCommand(title: String(localized: "View Context /context"), symbol: "chart.pie", word: "/context", detail: String(localized: "View context"), text: "/context"),
+        SlashCommand(title: String(localized: "Compact Context /compact"), symbol: Theme.Icon.collapseAll, word: "/compact", detail: String(localized: "Compact context"), text: "/compact", maintenance: true),
+        SlashCommand(title: String(localized: "View Context /context"), symbol: "chart.pie", word: "/context", detail: String(localized: "View context"), text: "/context", maintenance: true),
         SlashCommand(title: String(localized: "Commit and Push"), symbol: "arrow.up.doc", word: String(localized: "/commit", comment: "Slash command word the user can type"), detail: String(localized: "Commit by the conventions and push"), text: String(localized: "Commit the current changes following the conventions and push them", comment: "Message sent to the agent when the command is picked")),
         SlashCommand(title: String(localized: "Report Progress"), symbol: Theme.Icon.list, word: String(localized: "/report", comment: "Slash command word the user can type"), detail: String(localized: "Report progress and what's left"), text: String(localized: "Briefly report your progress so far and what's left", comment: "Message sent to the agent when the command is picked")),
     ]
@@ -8310,7 +8304,10 @@ struct SlashCommand: Identifiable {
                                    text: LoopCommand.text, drafts: true)
 
     /// What a session's composer offers: /loop only to Claude agents (`LoopCommand.offered`).
-    static func commands(loop: Bool) -> [SlashCommand] { loop ? all + [Self.loop] : all }
+    static func commands(loop: Bool, includeMaintenance: Bool = true) -> [SlashCommand] {
+        let commands = includeMaintenance ? all : all.filter { !$0.maintenance }
+        return loop ? commands + [Self.loop] : commands
+    }
 }
 
 /// Over the composer while the draft is a /loop command: what it will repeat and how often, or what it still lacks
@@ -8372,10 +8369,12 @@ struct SlashMenuRow: Identifiable, Equatable {
     /// The rows an agent's chat offers: /model where the phone can pick one, /permissions where its mode can be switched
     /// (`SessionModes.offersPermissionsCommand`), /loop for a Claude agent (`LoopCommand.offered`), /clear where the pane
     /// takes it.
-    static func rows(model: Bool, permissions: Bool = false, loop: Bool = false, clear: Bool) -> [SlashMenuRow] {
-        let quick = SlashCommand.all.sorted { (order.firstIndex(of: $0.word) ?? order.count) < (order.firstIndex(of: $1.word) ?? order.count) }
+    static func rows(model: Bool, permissions: Bool = false, loop: Bool = false, clear: Bool,
+                     includeMaintenance: Bool = true) -> [SlashMenuRow] {
+        let quick = SlashCommand.commands(loop: false, includeMaintenance: includeMaintenance)
+            .sorted { (order.firstIndex(of: $0.word) ?? order.count) < (order.firstIndex(of: $1.word) ?? order.count) }
         var out = quick.map { SlashMenuRow(word: $0.word, detail: $0.detail, text: $0.text) }
-        if model { out.append(.model) }
+        if model, includeMaintenance { out.append(.model) }
         if permissions { out.append(.permissions) }
         if loop { out.append(.loop) }
         if clear { out.append(.clear) }
@@ -8387,9 +8386,11 @@ struct SlashMenuRow: Identifiable, Equatable {
     /// `saved`: the current assistant's saved prompts (#9436), after the chat's own commands, in their list's order; a chat
     /// with no commands of its own (`showsList` false) still lists them, as the web does.
     static func slashRows(draft: String, picked: String?, showsList: Bool, model: Bool, permissions: Bool = false, loop: Bool,
-                          agentClear: Bool, mainClear: Bool, saved: [SavedPrompt] = []) -> [SlashMenuRow] {
+                          agentClear: Bool, mainClear: Bool, saved: [SavedPrompt] = [], includeMaintenance: Bool = true) -> [SlashMenuRow] {
         guard showsList || !saved.isEmpty, draft.hasPrefix("/"), draft != picked else { return [] }
-        var listed = showsList ? rows(model: model, permissions: permissions, loop: loop, clear: agentClear && !mainClear) : []
+        var listed = showsList
+            ? rows(model: model, permissions: permissions, loop: loop, clear: agentClear && !mainClear, includeMaintenance: includeMaintenance)
+            : []
         if showsList, mainClear, !listed.contains(where: { $0.word == Self.clear.word }) { listed.append(.clear) }
         listed += saved.map(Self.saved)
         return matching(draft, in: listed)

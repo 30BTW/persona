@@ -47,9 +47,12 @@ final class ComposerAccessibilityTests: XCTestCase {
         XCTAssertTrue(plus.isHittable, "+ is not hittable (\(what))")
 
         plus.tap()
-        XCTAssertTrue(app.buttons["照片"].waitForExistence(timeout: 5), "the + menu did not open (\(what))")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap() // closes the menu
-        XCTAssertTrue(app.buttons["照片"].waitForNonExistence(timeout: 5), "the + menu stayed open (\(what))")
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let photos = app.buttons[phone ? "attach-tab-media" : "照片"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 5), "the + control did not open (\(what))")
+        if phone { app.buttons["attach-close"].tap() }
+        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap() }
+        XCTAssertTrue(photos.waitForNonExistence(timeout: 5), "the + control stayed open (\(what))")
 
         guard field.exists else { return }
         // At the end of what is there: a tap in the middle put the cursor before a draft an earlier run left, and the

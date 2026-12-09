@@ -5,6 +5,21 @@ import UIKit
 import PersonaWire
 
 struct AssistantTopBarTests {
+    @Test func sessionActionsKeepStableIdentifiersAndFollowAvailability() {
+        let full = AssistantSessionAction.available(hasCompactionEndpoint: true, takesContextCommands: true, canInterrupt: true)
+        #expect(full == [.switchModel, .compact, .viewContext, .interrupt, .info, .copyID])
+        #expect(full.map(\.accessibilityID) == [
+            "assistant-session-switch-model", "assistant-session-compact", "assistant-session-view-context",
+            "assistant-session-interrupt", "assistant-session-info", "assistant-session-copy-id",
+        ])
+        let legacy = AssistantSessionAction.available(hasCompactionEndpoint: false, takesContextCommands: true, canInterrupt: false)
+        #expect(legacy == [.switchModel, .compact, .viewContext, .info, .copyID])
+        let compactOnly = AssistantSessionAction.available(hasCompactionEndpoint: true, takesContextCommands: false, canInterrupt: false)
+        #expect(compactOnly == [.switchModel, .compact, .info, .copyID])
+        let unsupported = AssistantSessionAction.available(hasCompactionEndpoint: false, takesContextCommands: false, canInterrupt: false)
+        #expect(unsupported == [.switchModel, .info, .copyID])
+    }
+
     /// The chat chip's launcher submenus (#1644): the IDs typed before come marked, and "Other Model…" is offered for
     /// Claude Code and Codex launchers only.
     @MainActor @Test func theChipKnowsTypedModels() throws {

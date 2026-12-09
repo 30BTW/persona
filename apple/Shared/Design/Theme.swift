@@ -1073,15 +1073,12 @@ nonisolated enum Theme {
         static let badgeInset: CGFloat = 3
         static let badgeRing: CGFloat = 1.5
         static let badgeTarget: CGFloat = 45
-        /// The tab bar: a pill at the sheet's foot, a tab's cell, its icon. A pill for five or more tabs is the screen
-        /// less `barInset` each side.
+        /// The two-tab pill at the sheet's foot leaves `barInset` on both sides.
         static let barInset: CGFloat = 22
         static let barHeight: CGFloat = 62
-        static let barTab: CGFloat = 72
         static let barIcon: CGFloat = 30
         static let barLensInset: CGFloat = 3
-        /// The pill's width for two, three and four tabs.
-        static let barWidths: [CGFloat] = [160, 240, 300]
+        static let barWidth: CGFloat = 240
         static let thumbnailScale: CGFloat = 3
         /// How many photos a page of the grid asks the library for at a time.
         static let fetchLimit = 600

@@ -120,20 +120,19 @@ final class AssistantTopBarTests: XCTestCase {
                       "the main conversation did not open:\n\(app.debugDescription)")
         shot(app, "chat")
         avatar(app).tap()
-        for item in ["知识库", "详细信息", "拷贝目录", "拷贝信息", "拷贝会话 ID", "会话信息"] {
+        for item in ["知识库", "详细信息"] {
             XCTAssertTrue(app.buttons[item].waitForExistence(timeout: 3), "no \(item) in the avatar's menu:\n\(app.debugDescription)")
         }
         XCTAssertFalse(app.buttons["回到主对话"].exists, "already on the main conversation")
         shot(app, "menu")
+        openDeveloperMenu(app)
         app.buttons["拷贝目录"].tap()
         copied(app, "已拷贝工作目录")
         shot(app, "copied")
         avatar(app).tap()
+        openDeveloperMenu(app)
         app.buttons["拷贝信息"].tap()
         copied(app, "已拷贝对话信息")
-        avatar(app).tap()
-        app.buttons["拷贝会话 ID"].tap()
-        copied(app, "已拷贝会话 ID")
 
         avatar(app).tap()
         app.buttons["详细信息"].tap()
@@ -145,6 +144,28 @@ final class AssistantTopBarTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["知识库"].waitForExistence(timeout: 5), "知识库 did not open:\n\(app.debugDescription)")
         backToMain(app, from: "知识库")
         XCTAssertTrue(avatar(app).waitForExistence(timeout: 5), "not back on the chat")
+    }
+
+    @MainActor private func openDeveloperMenu(_ app: XCUIApplication) {
+        if app.buttons["拷贝目录"].exists { return }
+        let developer = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "assistant-developer-menu", "开发者")).firstMatch
+        XCTAssertTrue(developer.waitForExistence(timeout: 5), app.debugDescription)
+        developer.tap()
+    }
+
+    @MainActor func testAvatarHoldOpensConversationActions() {
+        let app = launch(main)
+        defer { app.terminate() }
+        let face = app.buttons["assistant-sidebar-button"].firstMatch
+        XCTAssertTrue(face.waitForExistence(timeout: 15), app.debugDescription)
+        face.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["切换模型"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["会话信息"].exists)
+        let copyID = app.buttons["拷贝会话 ID"]
+        XCTAssertTrue(copyID.exists)
+        copyID.tap()
+        copied(app, "已拷贝会话 ID")
     }
 
     /// New Chat on the right; Chat History on the left opens the sidebar, a conversation there closes it and switches.

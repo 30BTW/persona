@@ -1821,7 +1821,7 @@ struct TypingIndicator: View {
 
 /// Composer for a conversation that does not exist yet, sent through `send` (it starts the conversation). In the shell
 /// it is a conversation's composer (#3805): `ShellComposerBar`, the iPhone's attach panel on a tap of + and its menu on
-/// touch and hold (#3225), the iPad's + menu, and the same rows (`AttachMoreSection.common`). What differs is what a
+/// touch and hold (#3225), the iPad's + menu, and the same attachment rows (`AttachMenuSection.common`). What differs is what a
 /// conversation that is not there yet cannot have: it keeps its text, quotes and attachments in `StarterDraft`, picks the
 /// launcher, mode and effort to start with (`StarterModesMenu`), and offers no voice call. Elsewhere (Health, the Mac,
 /// visionOS) the chat's input line (`ComposerRow`).
@@ -1948,14 +1948,13 @@ struct StarterComposer: View {
     }
 
     #if os(iOS)
-    /// What + offers besides photos and files, as in a conversation (`AttachMoreSection.common`): an agent's quick
-    /// commands are not Persona's.
-    private var moreSections: [AttachMoreSection] {
-        var sections = AttachMoreSection.common(camera: CameraPicker.isAvailable ? { showCamera = true } : nil,
+    /// The attachment menu on iPhone (touch and hold) and on iPad (tap).
+    private var attachMenuSections: [AttachMenuSection] {
+        var sections = AttachMenuSection.common(camera: CameraPicker.isAvailable ? { showCamera = true } : nil,
                                                 scan: DocumentScanner.isAvailable ? { showScan = true } : nil,
                                                 modules: Modules.registry.composerActions, open: { moduleSheet = $0 }, mention: { typeMention() },
                                                 context: { contextPick = $0 })
-        if let prompts = AttachMoreSection.prompts(declarations.prompts, fill: { prompt in
+        if let prompts = AttachMenuSection.prompts(declarations.prompts, fill: { prompt in
             text = ExtensionTextContributions.filling(prompt)
             selection = TextSelection(insertionPoint: text.endIndex)
             focused = true
@@ -1976,14 +1975,20 @@ struct StarterComposer: View {
     }
 
     #if os(iOS)
-    private var attachHost: AttachSheetHost<AttachMoreRows> {
+    private var attachHost: AttachSheetHost {
         // past the hub's pictures a pick goes as a file (`add`), so the panel takes as many as the files have room for too
         AttachSheetHost(panel: attachPanel, caption: textBinding,
                         photoRoom: limits.roomLeft(holding: images.count) + max(0, FileAttachments.most - files.items.count),
                         videoRoom: max(0, VideoAttachments.most - videos.items.count),
                         camera: CameraPicker.isAvailable ? { showCamera = true } : nil,
-                        files: { showFiles = true }, allPhotos: { showPhotos = true }, showsMore: true,
-                        more: { AttachMoreRows(panel: attachPanel, sections: moreSections) }) { outcome in
+                        scan: DocumentScanner.isAvailable ? { showScan = true } : nil,
+                        files: { showFiles = true }, allPhotos: { showPhotos = true },
+                        reference: { action in
+                            switch action {
+                            case .mention: typeMention()
+                            case .pick(let kind): contextPick = kind
+                            }
+                        }) { outcome in
             switch outcome {
             case .then(let picks, let action):
                 Task { await draft.held.addPicked(picks, machine: machine, model: model, limits: limits, dest: uploadDest) }
@@ -2091,7 +2096,7 @@ struct StarterComposer: View {
                             Button { showFiles = true } label: { Label("Files", systemImage: Theme.Icon.file) }
                         }
                     }
-                    AttachMenuItems(sections: moreSections)
+                    AttachMenuItems(sections: attachMenuSections)
                     #else
                     attachments
                     #endif

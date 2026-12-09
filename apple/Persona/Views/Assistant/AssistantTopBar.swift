@@ -7,10 +7,35 @@ nonisolated func assistantModelOption(_ id: String?, in models: [AgentModelOptio
     return models.first { $0.id == id } ?? models.first { ($0.aliases ?? []).contains(id) }
 }
 
+#if os(iOS)
+nonisolated enum AssistantSessionAction: String, CaseIterable, Identifiable {
+    case switchModel = "switch-model"
+    case compact
+    case viewContext = "view-context"
+    case interrupt
+    case info
+    case copyID = "copy-id"
+
+    var id: String { rawValue }
+    var accessibilityID: String { "assistant-session-\(rawValue)" }
+
+    static func available(hasCompactionEndpoint: Bool, takesContextCommands: Bool, canInterrupt: Bool) -> [Self] {
+        allCases.filter { action in
+            switch action {
+            case .compact: hasCompactionEndpoint || takesContextCommands
+            case .viewContext: takesContextCommands
+            case .interrupt: canInterrupt
+            case .switchModel, .info, .copyID: true
+            }
+        }
+    }
+}
+#endif
+
 /// The Persona tab's top bar (docs/apple/ios.md「Persona top bar and sidebar」), floating over the conversation with a fog under it
 /// instead of a solid bar: Chat History (the sidebar) on the left, Persona's face and name in the middle, New Chat on the right.
-/// The face opens a menu: Knowledge, Details (the profile), the copy items (the working directory, a block of facts to
-/// paste to another agent, the session id), the launcher, the session info card, Interrupt. While the hub is out of reach
+/// The large face opens the profile on iOS. Touch and hold to open conversation actions, also available from the
+/// title menu when the avatar is the sidebar button. While the hub is out of reach
 /// the name pill shows the spinner and Waiting for Network / Connecting… / Updating….
 struct AssistantTopBar: View {
     @Environment(AppModel.self) private var model
@@ -191,7 +216,7 @@ struct AssistantTopBar: View {
     private var drawerRow: some View {
         let link = model.connection.shown
         return HStack(alignment: .top) {
-            ShellPersonaButton(id: "assistant-sidebar-button", action: openSidebar)
+            sidebarFace
                 .overlay(alignment: .topTrailing) { SidebarWaitingBadge() }
             Spacer(minLength: Theme.Space.s)
             Menu { menuItems(link) } label: {
@@ -231,6 +256,16 @@ struct AssistantTopBar: View {
     }
     #endif
 
+    private var sidebarFace: some View {
+        ShellPersonaButton(id: "assistant-sidebar-button", action: openSidebar)
+            #if os(iOS)
+            .contextMenu {
+                if let key { sessionActions(key) }
+            }
+            .accessibilityHint(key == nil ? "" : String(localized: "Touch and hold for conversation actions."))
+            #endif
+    }
+
     /// ChatGPT's top bar: the persona's face (the drawer; a mark while the inbox has something for the user), the
     /// switch, New Chat.
     @ViewBuilder private var shellBar: some View {
@@ -247,7 +282,7 @@ struct AssistantTopBar: View {
         @Bindable var model = model
         let link = model.connection.shown
         return ShellSideRail(edge: edge) {
-            ShellPersonaButton(id: "assistant-sidebar-button", action: openSidebar)
+            sidebarFace
             if canShare {
                 ShellCircleButton(symbol: Theme.Icon.share, label: String(localized: "Share conversation [Assistant Sharing]"), id: "assistant-top-share") {
                     showShare = true
@@ -269,7 +304,7 @@ struct AssistantTopBar: View {
         @Bindable var model = model
         let link = model.connection.shown
         return HStack(alignment: .top) {
-            ShellPersonaButton(id: "assistant-sidebar-button", action: openSidebar)
+            sidebarFace
             Spacer(minLength: Theme.Space.s)
             ShellSwitch(tab: $model.selectedTab) { menuItems(link) }
             Spacer(minLength: Theme.Space.s)
@@ -427,8 +462,7 @@ struct AssistantTopBar: View {
             .contentShape(.capsule)
     }
 
-    /// The face over the name pill; both are the menu's button. A copy's confirmation covers the pill for a moment
-    /// (beside the menu, not on it: anything attached to a Menu becomes part of its button and its label).
+    /// The face over the name pill. A copy's confirmation covers the pill for a moment.
     private var face: some View {
         ZStack(alignment: .bottom) {
             menu
@@ -463,35 +497,45 @@ struct AssistantTopBar: View {
 
     private var menu: some View {
         let link = model.connection.shown
-        return Menu { menuItems(link) } label: {
-            VStack(spacing: -7) {
-                TopBarDot(key: key, machineID: machineID)
-                    .shadow(color: Theme.persona.opacity(0.3), radius: 8, y: 3)
-                ZStack {
-                    if link != .online {
-                        ConnectionLabel(phase: link, compact: true).transition(.opacity)
-                    } else {
-                        Text(name).font(Theme.Font.labelStrong).lineLimit(1).transition(.opacity)
-                    }
-                }
-                .padding(.horizontal, Theme.Space.m)
-                .scaledFrame(height: Theme.Size.icon)
-                .scaledFrame(maxWidth: Theme.Size.box200)
-                .fixedSize() // as wide as the name, at most 200
-                // Not the glass `surface`: inside a Menu's label the glass spreads over the whole label (face included).
-                .background(.regularMaterial, in: .capsule)
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-                .animation(Theme.Motion.standard, value: link)
-                .opacity(hint == nil ? 1 : 0)
-            }
-            .contentShape(.rect)
+        return Group {
+            #if os(iOS)
+            Button(action: openProfile) { faceLabel(link) }
+                .contextMenu { menuItems(link, inlineSessionActions: true) }
+                .accessibilityHint("Opens the profile. Touch and hold for conversation actions.")
+            #else
+            Menu { menuItems(link) } label: { faceLabel(link) }
+                .menuStyle(.button)
+                .accessibilityHint("Knowledge, details, copy directory and chat info")
+            #endif
         }
-        .menuStyle(.button)
         .buttonStyle(.plain)
         .accessibilityLabel(link != .online ? String(localized: "\(name), \(ConnectionLabel.text(link, hubRestarting: model.hubUpdate?.restarting == true))") : name)
-        .accessibilityHint("Knowledge, details, copy directory and chat info")
         .accessibilityIdentifier("persona-avatar")
         .connectionDetails($showLink)
+    }
+
+    private func faceLabel(_ link: ConnectionStatus.Phase) -> some View {
+        VStack(spacing: -7) {
+            TopBarDot(key: key, machineID: machineID)
+                .shadow(color: Theme.persona.opacity(0.3), radius: 8, y: 3)
+            ZStack {
+                if link != .online {
+                    ConnectionLabel(phase: link, compact: true).transition(.opacity)
+                } else {
+                    Text(name).font(Theme.Font.labelStrong).lineLimit(1).transition(.opacity)
+                }
+            }
+            .padding(.horizontal, Theme.Space.m)
+            .scaledFrame(height: Theme.Size.icon)
+            .scaledFrame(maxWidth: Theme.Size.box200)
+            .fixedSize() // as wide as the name, at most 200
+            // Not the glass `surface`: inside a Menu's label the glass spreads over the whole label (face included).
+            .background(.regularMaterial, in: .capsule)
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+            .animation(Theme.Motion.standard, value: link)
+            .opacity(hint == nil ? 1 : 0)
+        }
+        .contentShape(.rect)
     }
 
     /// The pill's name: the assistant's on the main conversation and the new-conversation page, a side conversation's
@@ -600,7 +644,126 @@ struct AssistantTopBar: View {
 
     private var cwd: String { AssistantCopyText.cwd(key, in: model) }
 
-    @ViewBuilder private func menuItems(_ link: ConnectionStatus.Phase) -> some View {
+    @ViewBuilder private func modelPickerMenu(_ key: SessionKey, title: String) -> some View {
+        if model.keepsConversationModelPick(key.group) {
+            Button { showModelSheet = true } label: {
+                Label(title, systemImage: Theme.Icon.model)
+            }
+        } else {
+            Menu {
+                Section("From the Next Message, Use") {
+                    // The conversation's own launcher (for Main Chat the one in Settings › Assistant): no pick of this chat's.
+                    Button { pickDefault() } label: {
+                        if model.assistantLaunchers[key] == nil, pickedModel == nil { Label("Default: \(defaultLauncher)", systemImage: Theme.Icon.done) }
+                        else { Text("Default: \(defaultLauncher)") }
+                    }
+                    ForEach(launchers.filter { Self.canPickDirectly($0, for: session) }) { l in
+                        Menu {
+                            Button { pick(l.name, model: nil) } label: {
+                                if l.name == launcher, pickedModel == nil { Label("Default Model", systemImage: Theme.Icon.done) } else { Text("Default Model") }
+                            }
+                            ForEach((modelOptions[l.name] ?? []).filter { $0.custom != true }) { m in
+                                modelButton(l.name, m)
+                            }
+                            let typed = (modelOptions[l.name] ?? []).filter { $0.custom == true }
+                            if !typed.isEmpty {
+                                Section("Typed Before") { ForEach(typed) { m in modelButton(l.name, m) } }
+                            }
+                            if Self.offersTypedModel(l, features: model.hubFeatures) {
+                                let picked = l.name == launcher ? pickedModel : nil
+                                let other = picked.flatMap { p in assistantModelOption(p, in: modelOptions[l.name] ?? []) == nil ? p : nil }
+                                Section {
+                                    Button { typingFor = l.name } label: {
+                                        // A typed pick that isn't listed (yet) is checked here, by its ID.
+                                        if let other { Label { Text("Other Model…"); Text(other) } icon: { ThemedIcon(Theme.Icon.done) } }
+                                        else { Label("Other Model…", systemImage: Theme.Icon.keyboard) }
+                                    }
+                                    .accessibilityIdentifier("assistant-model-other-\(l.name)")
+                                }
+                            }
+                        } label: {
+                            let title = [l.name, Fmt.model(l.model)].compactMap { $0 }.joined(separator: " · ")
+                            // No "Just Once": the pick stays with this chat, from the next message on (#7513).
+                            if l.name == launcher { Label(title, systemImage: Theme.Icon.done) } else { Text(title) }
+                        }
+                        // A nested menu keeps the items it was first built with: the list read after the bar
+                        // came up, an ID typed or forgotten since, or another pick builds it again.
+                        .id([launcher, pickedModel ?? ""] + (modelOptions[l.name] ?? []).map(\.id))
+                    }
+                }
+            } label: { Label(title, systemImage: Theme.Icon.model) }
+            // This one too keeps the items it was first built with (its launchers' submenus among them): built
+            // again when a list comes in or changes, or a pick does.
+            .id(launcherMenuID)
+        }
+    }
+
+    #if os(iOS)
+    @ViewBuilder private func sessionActions(_ key: SessionKey) -> some View {
+        let current = session
+        let actions = AssistantSessionAction.available(
+            hasCompactionEndpoint: model.canCompact(key),
+            takesContextCommands: current?.isClaude == true && current?.canSend == true,
+            canInterrupt: current?.status.isActive == true && current?.canInterrupt == true
+        )
+        ForEach(actions) { action in
+            sessionAction(action, key: key)
+                .accessibilityIdentifier(action.accessibilityID)
+        }
+    }
+
+    @ViewBuilder private func sessionAction(_ action: AssistantSessionAction, key: SessionKey) -> some View {
+        switch action {
+        case .switchModel:
+            modelPickerMenu(key, title: String(localized: "Switch model"))
+        case .compact:
+            if model.canCompact(key) {
+                CompactContextMenuItem(key: key)
+            } else {
+                contextCommand("/compact", title: "Compact context", icon: Theme.Icon.compactContext, key: key)
+            }
+        case .viewContext:
+            contextCommand("/context", title: "View context", icon: Theme.Icon.context, key: key)
+        case .interrupt:
+            interruptMenuItem(key)
+        case .info:
+            sessionInfoMenuItem
+        case .copyID:
+            copySessionIDMenuItem(key)
+        }
+    }
+
+    /// Claude's own context commands also work on hubs without the compaction endpoint.
+    private func contextCommand(_ text: String, title: LocalizedStringKey, icon: String, key: SessionKey) -> some View {
+        Button { Task { await model.send(key, text: text) } } label: {
+            Label(title, systemImage: icon)
+        }
+        .disabled(!model.allowSend(key))
+    }
+    #endif
+
+    private func interruptMenuItem(_ key: SessionKey) -> some View {
+        Button { Task { await model.interrupt(key) } } label: {
+            Label("Interrupt [Composer Buttons f9d193]", systemImage: Theme.Icon.interrupt)
+        }
+    }
+
+    private var sessionInfoMenuItem: some View {
+        Button { showInfo = true } label: {
+            Label("Session Info", systemImage: Theme.Icon.info)
+        }
+    }
+
+    private func copySessionIDMenuItem(_ key: SessionKey) -> some View {
+        Button { copy(key.sessionID, String(localized: "Session ID Copied")) } label: {
+            Label(String(localized: "Copy Session ID [Assistant Sidebar f24fb3]"), systemImage: Theme.Icon.id)
+        }
+    }
+
+    @ViewBuilder private func menuItems(_ link: ConnectionStatus.Phase, inlineSessionActions: Bool = false) -> some View {
+        #if os(iOS)
+        if inlineSessionActions, let key { Section { sessionActions(key) } }
+        #endif
         // Only this conversation's things: the hub is picked in the sidebar's assistant switcher, with its assistants (#12594).
         Section(menuTitle) {
             if canShare {
@@ -649,75 +812,34 @@ struct AssistantTopBar: View {
             Section { MainConversationMenu(key: key, includeCompact: false) } // Clear context, New Main Chat… (#1762, #5100)
         }
         if let key {
-            Section {
-                if model.keepsConversationModelPick(key.group) {
-                    Button { showModelSheet = true } label: {
-                        Label("Launcher: \(launcher)", systemImage: Theme.Icon.model)
+            #if os(iOS)
+            if !inlineSessionActions {
+                Section {
+                    Menu { sessionActions(key) } label: {
+                        Label("Conversation Actions", systemImage: Theme.Icon.quickCommands)
                     }
-                } else {
-                    Menu {
-                        Section("From the Next Message, Use") {
-                            // The conversation's own launcher (for Main Chat the one in Settings › Assistant): no pick of this chat's.
-                            Button { pickDefault() } label: {
-                                if model.assistantLaunchers[key] == nil, pickedModel == nil { Label("Default: \(defaultLauncher)", systemImage: Theme.Icon.done) }
-                                else { Text("Default: \(defaultLauncher)") }
-                            }
-                            ForEach(launchers.filter { Self.canPickDirectly($0, for: session) }) { l in
-                                Menu {
-                                    Button { pick(l.name, model: nil) } label: {
-                                        if l.name == launcher, pickedModel == nil { Label("Default Model", systemImage: Theme.Icon.done) } else { Text("Default Model") }
-                                    }
-                                    ForEach((modelOptions[l.name] ?? []).filter { $0.custom != true }) { m in
-                                        modelButton(l.name, m)
-                                    }
-                                    let typed = (modelOptions[l.name] ?? []).filter { $0.custom == true }
-                                    if !typed.isEmpty {
-                                        Section("Typed Before") { ForEach(typed) { m in modelButton(l.name, m) } }
-                                    }
-                                    if Self.offersTypedModel(l, features: model.hubFeatures) {
-                                        let picked = l.name == launcher ? pickedModel : nil
-                                        let other = picked.flatMap { p in assistantModelOption(p, in: modelOptions[l.name] ?? []) == nil ? p : nil }
-                                        Section {
-                                            Button { typingFor = l.name } label: {
-                                                // A typed pick that isn't listed (yet) is checked here, by its ID.
-                                                if let other { Label { Text("Other Model…"); Text(other) } icon: { ThemedIcon(Theme.Icon.done) } }
-                                                else { Label("Other Model…", systemImage: Theme.Icon.keyboard) }
-                                            }
-                                            .accessibilityIdentifier("assistant-model-other-\(l.name)")
-                                        }
-                                    }
-                                } label: {
-                                    let title = [l.name, Fmt.model(l.model)].compactMap { $0 }.joined(separator: " · ")
-                                    // No "Just Once": the pick stays with this chat, from the next message on (#7513).
-                                    if l.name == launcher { Label(title, systemImage: Theme.Icon.done) } else { Text(title) }
-                                }
-                                // A nested menu keeps the items it was first built with: the list read after the bar
-                                // came up, an ID typed or forgotten since, or another pick builds it again.
-                                .id([launcher, pickedModel ?? ""] + (modelOptions[l.name] ?? []).map(\.id))
-                            }
-                        }
-                    } label: { Label("Launcher: \(launcher)", systemImage: Theme.Icon.model) }
-                    // This one too keeps the items it was first built with (its launchers' submenus among them): built
-                    // again when a list comes in or changes, or a pick does.
-                    .id(launcherMenuID)
-                }
-                if session?.status.isActive == true {
-                    Button { Task { await model.interrupt(key) } } label: { Label("Interrupt [Composer Buttons f9d193]", systemImage: Theme.Icon.interrupt) }
+                    .accessibilityIdentifier("assistant-session-actions")
                 }
             }
+            #else
+            Section {
+                modelPickerMenu(key, title: String(localized: "Launcher: \(launcher)"))
+                if session?.status.isActive == true { interruptMenuItem(key) }
+            }
+            #endif
         }
         Section {
             Menu {
-                if key != nil {
-                    Button { showInfo = true } label: {
-                        Label("Session Info", systemImage: Theme.Icon.info)
-                    }
-                }
+                #if !os(iOS)
+                if key != nil { sessionInfoMenuItem }
                 CompactContextMenuItem(key: key)
+                #endif
                 Button { copy(cwd, String(localized: "Working Directory Copied")) } label: { Label("Copy Directory", systemImage: Theme.Icon.folder) }
                 Button { copy(infoText, String(localized: "Chat Info Copied")) } label: { Label("Copy Info", systemImage: Theme.Icon.copy) }
                 if let key {
-                    Button { copy(key.sessionID, String(localized: "Session ID Copied")) } label: { Label(String(localized: "Copy Session ID [Assistant Sidebar f24fb3]"), systemImage: Theme.Icon.id) }
+                    #if !os(iOS)
+                    copySessionIDMenuItem(key)
+                    #endif
                     // What the chat last went through, structure only (ChatTrace): to paste into a report.
                     Button { copy(ChatTrace.shared.text(key), String(localized: "Diagnostics copied")) } label: { Label(String(localized: "Copy Diagnostics"), systemImage: Theme.Icon.diagnostics) }
                 }
@@ -757,6 +879,12 @@ struct AssistantTopBar: View {
     private func copy(_ text: String, _ done: String) {
         UIPasteboard.general.string = text
         Haptics.success()
+        #if os(iOS)
+        if shell != nil || drawerTitle {
+            model.toast = Toast(done, style: .success)
+            return
+        }
+        #endif
         hint = done
         AccessibilityNotification.Announcement(done).post()
     }
