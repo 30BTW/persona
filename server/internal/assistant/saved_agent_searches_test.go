@@ -278,7 +278,7 @@ func TestSavedAgentSearchConflictsBoundsAndTimestamps(t *testing.T) {
 	}
 }
 func TestSavedAgentSearchStoreFailuresKeepData(t *testing.T) {
-	for _, st := range []Store{nil, &memStore{}} {
+	for _, st := range []Store{nil, struct{ Store }{&memStore{}}} { // a store without CompareSetting
 		s, _ := savedSearchService(st)
 		for _, method := range []string{"GET", "POST"} {
 			w := serve(s, method, savedSearchPath, `{"revision":"0","action":"add","name":"x","query":"y"}`)

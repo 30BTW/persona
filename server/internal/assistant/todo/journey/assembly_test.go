@@ -238,7 +238,9 @@ func TestTodoJourneyHTTPAssembly(t *testing.T) {
 		t.Fatal("journey route is not registered through assistant.New and assistantwire.Routes")
 	}
 
-	created := time.Date(2026, 12, 5, 7, 0, 0, 0, time.UTC)
+	// The service reads the real clock: created is a day ago, so the lifecycle set below (expiring at created+96h) is
+	// still live when the journey is read. A fixed date expired on 2026-12-09 and turned the next action into "expired".
+	created := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Second)
 	mustAssembly(t, database.CreateTodo(ctx, db.TodoRow{ID: "journey-parent", Title: "Parent", CreatedAt: created, UpdatedAt: created}))
 	mustAssembly(t, database.CreateTodo(ctx, db.TodoRow{ID: "journey-target", Title: "Assemble journey", CreatedAt: created, UpdatedAt: created,
 		Origin: "journey-origin", PartOf: "journey-parent", After: []string{}}))
