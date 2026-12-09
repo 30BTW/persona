@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { ipcMain, net, protocol, shell, app } from "electron";
 import type { BrowserWindow } from "electron";
 import { parseConnectInput } from "./connect-input.js";
+import { DesktopIPCOwner } from "./ipc-owner.js";
 import type { HubPin } from "./tls-pin.js";
 import { externalBrowserURL } from "./urls.js";
 import type { HubAddress } from "./urls.js";
@@ -37,6 +38,8 @@ export interface ConnectResponse {
   readonly suggestedHub?: string;
 }
 
+const setupIPCOwner = new DesktopIPCOwner();
+
 /** Setup is a local shell window. Its sender is validated again on every privileged action. */
 export function installSetupIPC(window: BrowserWindow, deps: {
   readonly hub: () => HubAddress | undefined;
@@ -45,9 +48,11 @@ export function installSetupIPC(window: BrowserWindow, deps: {
   readonly connect: (raw: string) => Promise<ConnectResponse>;
   readonly onVerifiedLinkPin?: (pin: HubPin) => void;
 }): () => void {
-  const fromSetup = (sender: Electron.WebContents, frame: Electron.WebFrameMain | null): boolean => sender === window.webContents && !window.isDestroyed() && frame === sender.mainFrame && sender.getURL() === SETUP_URL;
+  const fromSetup = (sender: Electron.WebContents, frame: Electron.WebFrameMain | null): boolean =>
+    !window.isDestroyed() && sender === window.webContents && !sender.isDestroyed() && frame === sender.mainFrame && sender.getURL() === SETUP_URL;
   // Setup owns separate channels: closing it must not remove the hub window's login-item handlers.
   const names = ["desktop:hub-get", "desktop:hub-set", "desktop:open-external", "desktop:link-status", "desktop:link-command", "desktop:setup-login-get", "desktop:setup-login-set"];
+  const releaseOwnership = setupIPCOwner.install();
   for (const name of names) ipcMain.removeHandler(name);
   ipcMain.handle("desktop:hub-get", async event => {
     if (!fromSetup(event.sender, event.senderFrame)) return { address: "" };
@@ -108,5 +113,8 @@ export function installSetupIPC(window: BrowserWindow, deps: {
     }
     return result;
   });
-  return () => { for (const name of names) ipcMain.removeHandler(name); };
+  return () => {
+    if (!releaseOwnership()) return;
+    for (const name of names) ipcMain.removeHandler(name);
+  };
 }
