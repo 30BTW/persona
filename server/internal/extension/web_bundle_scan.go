@@ -1,6 +1,7 @@
 package extension
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -13,10 +14,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"golang.org/x/net/html"
-	"golang.org/x/text/encoding/unicode"
 )
 
 // The signals the manager's scanner emits, as staticScanFinding.Kind.
@@ -197,18 +200,11 @@ func scanUnlistedWebFile(root, name string, byName int, scripts bool, probe []by
 	if !info.Mode().IsRegular() {
 		return webPackageError("invalid_path", name)
 	}
-	var kind int
-	for {
-		n, err := io.ReadFull(file, probe)
-		if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
-			return err
-		}
-		head := webText(string(probe[:n]))
-		kind = sniffWebContent(head)
-		if err != nil || strings.TrimSpace(head) != "" {
-			break
-		}
+	head, err := readWebProbe(file, probe)
+	if err != nil {
+		return err
 	}
+	kind := sniffWebContent(head)
 	switch kind {
 	case webJS:
 		if !scripts {
@@ -257,12 +253,144 @@ func webKindByName(name string) int {
 	}
 }
 
+const (
+	webEncRaw = iota
+	webEncUTF16LE
+	webEncUTF16BE
+)
+
+func utf16Unit(a, b byte, bigEndian bool) uint16 {
+	if bigEndian {
+		return uint16(a)<<8 | uint16(b)
+	}
+	return uint16(b)<<8 | uint16(a)
+}
+
+func decodeUTF16Chunk(data []byte, bigEndian, eof bool) (string, []byte) {
+	n := len(data)
+	rem := 0
+	if !eof {
+		if n%2 == 1 {
+			rem = 1
+			n--
+		}
+		if n >= 2 {
+			last := utf16Unit(data[n-2], data[n-1], bigEndian)
+			if last >= 0xd800 && last <= 0xdbff {
+				rem += 2
+				n -= 2
+			}
+		}
+	}
+	units := make([]uint16, 0, n/2)
+	for i := 0; i+1 < n; i += 2 {
+		units = append(units, utf16Unit(data[i], data[i+1], bigEndian))
+	}
+	var out strings.Builder
+	out.Grow(len(units))
+	for _, r := range utf16.Decode(units) {
+		out.WriteRune(r)
+	}
+	if eof && n%2 == 1 {
+		out.WriteRune(utf8.RuneError)
+	}
+	return out.String(), data[n : n+rem]
+}
+
+func trimLeadingSpaceBytes(b []byte) []byte {
+	for len(b) > 0 {
+		r, size := utf8.DecodeRune(b)
+		if r == utf8.RuneError && size == 1 {
+			break
+		}
+		if !unicode.IsSpace(r) {
+			break
+		}
+		b = b[size:]
+	}
+	return b
+}
+
+// readWebProbe detects any initial BOM once, skips leading Unicode whitespace across chunk boundaries
+// (including UTF-16 and split multi-byte UTF-8 sequences), and collects up to webProbeBytes of decoded
+// non-whitespace content for content sniffing.
+func readWebProbe(r io.Reader, probe []byte) (string, error) {
+	if len(probe) < 8 {
+		probe = make([]byte, webProbeBytes)
+	}
+	enc := webEncRaw
+	first := true
+	var carry [4]byte
+	carryN := 0
+	var out strings.Builder
+	for out.Len() < webProbeBytes {
+		n, err := io.ReadFull(r, probe)
+		if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+			return "", err
+		}
+		eof := err != nil
+		var rawBuf []byte
+		if carryN == 0 {
+			rawBuf = probe[:n]
+		} else {
+			rawBuf = make([]byte, carryN+n)
+			copy(rawBuf, carry[:carryN])
+			copy(rawBuf[carryN:], probe[:n])
+			carryN = 0
+		}
+		if first {
+			first = false
+			if bytes.HasPrefix(rawBuf, []byte("\x00asm")) {
+				return "\x00asm", nil
+			}
+			switch {
+			case bytes.HasPrefix(rawBuf, []byte("\xff\xfe")):
+				enc = webEncUTF16LE
+				rawBuf = rawBuf[2:]
+			case bytes.HasPrefix(rawBuf, []byte("\xfe\xff")):
+				enc = webEncUTF16BE
+				rawBuf = rawBuf[2:]
+			case bytes.HasPrefix(rawBuf, []byte("\xef\xbb\xbf")):
+				rawBuf = rawBuf[3:]
+			}
+		}
+		var text string
+		if enc == webEncRaw {
+			if out.Len() == 0 {
+				rawBuf = trimLeadingSpaceBytes(rawBuf)
+				if !eof && len(rawBuf) > 0 && len(rawBuf) < utf8.UTFMax && !utf8.FullRune(rawBuf) {
+					carryN = copy(carry[:], rawBuf)
+					continue
+				}
+			}
+			text = string(rawBuf)
+		} else {
+			var rem []byte
+			text, rem = decodeUTF16Chunk(rawBuf, enc == webEncUTF16BE, eof)
+			carryN = copy(carry[:], rem)
+			if out.Len() == 0 {
+				text = strings.TrimLeftFunc(text, unicode.IsSpace)
+			}
+		}
+		if text != "" {
+			out.WriteString(text)
+		}
+		if eof {
+			break
+		}
+	}
+	return out.String(), nil
+}
+
 // Decode the BOMs that browsers recognize before tokenizing a text asset.
 func webText(s string) string {
-	if strings.HasPrefix(s, "\xff\xfe") || strings.HasPrefix(s, "\xfe\xff") {
-		if decoded, err := unicode.UTF16(unicode.LittleEndian, unicode.ExpectBOM).NewDecoder().String(s); err == nil {
-			return decoded
-		}
+	if strings.HasPrefix(s, "\xff\xfe") {
+		decoded, _ := decodeUTF16Chunk([]byte(s[2:]), false, true)
+		return decoded
+	}
+	if strings.HasPrefix(s, "\xfe\xff") {
+		decoded, _ := decodeUTF16Chunk([]byte(s[2:]), true, true)
+		return decoded
 	}
 	return strings.TrimPrefix(s, "\ufeff")
 }
@@ -357,21 +485,31 @@ type webFileScan struct {
 
 func scanWebFile(dir, name, b string) []staticScanFinding {
 	byName := webKindByName(name)
-	head := strings.TrimSpace(strings.TrimPrefix(b, "\ufeff"))
-	byContent := sniffWebContent(webText(head[:min(len(head), webProbeBytes)]))
+	var probe [webProbeBytes]byte
+	head, _ := readWebProbe(strings.NewReader(b), probe[:])
+	byContent := sniffWebContent(head)
 	scan := webFileScan{dir: dir, name: name, found: map[string]bool{}}
+	var text string
+	decoded := false
+	decode := func() string {
+		if !decoded {
+			text = webText(b)
+			decoded = true
+		}
+		return text
+	}
 	if byName == webJS || byContent == webJS {
 		scan.found[StaticScriptFile] = true
-		scan.script(webText(b))
+		scan.script(decode())
 	}
 	if byName == webWASM || byContent == webWASM {
 		scan.found[StaticDynamicCode] = true
 	}
 	if byName == webHTML || byName == webSVG || byContent == webHTML || byContent == webSVG {
-		scan.markup(webText(b))
+		scan.markup(decode())
 	}
 	if byName == webCSS {
-		scan.css(webText(b))
+		scan.css(decode())
 	}
 	var findings []staticScanFinding
 	for _, kind := range slices.Sorted(maps.Keys(scan.found)) {

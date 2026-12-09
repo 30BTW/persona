@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -817,4 +818,97 @@ func TestWebBundleNodeProgramScripts(t *testing.T) {
 	writeWebTestFile(t, scripts, "node/run.mjs", "export const example = 1;\n")
 	_, err = verifyWebPackage(t.Context(), builtin, scripts, "linux-amd64")
 	requireWebError(t, err, "undeclared_asset", "node/run.mjs")
+}
+
+func encodeUTF16WithBOM(s string, bigEndian bool) string {
+	units := utf16.Encode([]rune(s))
+	buf := make([]byte, 2+len(units)*2)
+	if bigEndian {
+		buf[0], buf[1] = 0xfe, 0xff
+		for i, u := range units {
+			buf[2+2*i] = byte(u >> 8)
+			buf[2+2*i+1] = byte(u)
+		}
+	} else {
+		buf[0], buf[1] = 0xff, 0xfe
+		for i, u := range units {
+			buf[2+2*i] = byte(u)
+			buf[2+2*i+1] = byte(u >> 8)
+		}
+	}
+	return string(buf)
+}
+
+func TestWebBundleScanRejectsUTF16AndProbeBoundaryBypasses(t *testing.T) {
+	t.Run("unlisted assets", func(t *testing.T) {
+		for _, tc := range []struct {
+			caseName, fileName, body string
+		}{
+			{
+				caseName: "ascii whitespace straddling probe boundary HTML",
+				fileName: "assets/padded.data",
+				body:     strings.Repeat(" ", webProbeBytes-1) + "<!DOCTYPE html><script>void 0</script>",
+			},
+			{
+				caseName: "ascii whitespace straddling probe boundary JS",
+				fileName: "misc/padded.dat",
+				body:     strings.Repeat(" ", webProbeBytes-2) + "const example = () => 1;",
+			},
+			{
+				caseName: "utf8 multibyte whitespace split across probe boundary",
+				fileName: "assets/nbsp.data",
+				body:     strings.Repeat(" ", webProbeBytes-1) + "\xc2\xa0<!DOCTYPE html><main>Example</main>",
+			},
+			{
+				caseName: "utf16le leading whitespace past first probe chunk",
+				fileName: "assets/utf16le-padded.data",
+				body:     encodeUTF16WithBOM(strings.Repeat(" ", webProbeBytes)+`<svg onload="void 0"/>`, false),
+			},
+			{
+				caseName: "utf16be leading whitespace past first probe chunk",
+				fileName: "assets/utf16be-padded.data",
+				body:     encodeUTF16WithBOM(strings.Repeat(" ", webProbeBytes)+"<!DOCTYPE html><main>Example</main>", true),
+			},
+			{
+				caseName: "utf16le leading whitespace straddling first probe boundary",
+				fileName: "assets/utf16le-straddle.data",
+				body:     encodeUTF16WithBOM(strings.Repeat(" ", webProbeBytes/2-2)+"<!DOCTYPE html><script>void 0</script>", false),
+			},
+		} {
+			t.Run(tc.caseName, func(t *testing.T) {
+				reg, _, _ := newTestRegistry(t)
+				dir := webPackageFixture(t, "1.0.0", "static", map[string]string{"index.html": "<main>Example</main>"})
+				writeWebTestFile(t, dir, tc.fileName, tc.body)
+				_, err := reg.Preview(t.Context(), dir, "")
+				requireWebError(t, err, "undeclared_asset", tc.fileName)
+			})
+		}
+	})
+
+	t.Run("declared static bundle", func(t *testing.T) {
+		for _, tc := range []struct {
+			caseName, fileName, body, key string
+		}{
+			{
+				caseName: "utf16le padded non-html asset invoking privileged bridge",
+				fileName: "payload.txt",
+				body:     encodeUTF16WithBOM(strings.Repeat(" ", webProbeBytes)+"<script>persona.callAction('save')</script>", false),
+				key:      "static_bridge",
+			},
+			{
+				caseName: "utf16be padded non-html asset referencing another bundle",
+				fileName: "payload.txt",
+				body:     encodeUTF16WithBOM(strings.Repeat(" ", webProbeBytes)+`<script src="../../privileged/page/app.js"></script>`, true),
+				key:      "cross_bundle",
+			},
+		} {
+			t.Run(tc.caseName, func(t *testing.T) {
+				reg, _, _ := newTestRegistry(t)
+				files := map[string]string{"index.html": "<main>Example</main>"}
+				files[tc.fileName] = tc.body
+				_, err := reg.Preview(t.Context(), webPackageFixture(t, "1.0.0", "static", files), "")
+				requireWebError(t, err, tc.key, tc.fileName)
+			})
+		}
+	})
 }
