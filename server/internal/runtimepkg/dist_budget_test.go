@@ -415,7 +415,12 @@ func TestDistBudget(t *testing.T) {
 	// Packed runtime drift after the #27161 accounting (opencode supervision
 	// hardening #27265 and the shell-gates/grok/opencode fixes) nets +293 B
 	// (494,230 B -> 494,523 B, Go 1.27.1 at c8ed6fc72e; issue #27219).
-	const budget = 494_523
+	// Subsequent runtime fixes on main (#27307, #27334, #27361, #27368, #27383, #27403, #27426)
+	// brought main to 494,855 B (+332 B at c27b0529e1); filtering deleted/probe conversations,
+	// deduplicating mixed-case UUIDs, and preserving sessionMeta.cwd for recentlyCreated rows in
+	// Desktop listHistory (`integrations/antigravity/lib/desktop.js`, #27476) adds 124 B
+	// (494,855 B -> 494,979 B).
+	const budget = 494_979
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

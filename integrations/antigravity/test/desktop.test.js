@@ -2029,3 +2029,131 @@ test('desktop clears stale archivedIds when a conversation is unarchived directl
   const resolved = await node.peer.call('session.resolve_call', { kind: 'cli', tool_name: 'web_publish' })
   assert.deepEqual(resolved, { session_id: sessionId, matches: 1 })
 })
+
+test('listHistory filters deleted/probe conversations, deduplicates mixed-case UUIDs, and preserves recentlyCreated cwd (#27476)', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-history-filter-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const node = await startFakeNode(t)
+  const nowIso = new Date().toISOString()
+
+  const probeId = '11111111-1111-4222-8333-111111111111'
+  const deletedTopId = '22222222-1111-4222-8333-222222222222'
+  const deletedStateId = '33333333-1111-4222-8333-333333333333'
+  const archivedId = '44444444-1111-4222-8333-444444444444'
+  const mixedDiskId = 'bbbbbbbb-1111-4222-8333-444444444444'
+  const mixedHubId = mixedDiskId.toUpperCase()
+  const mixedTrajId = 'BbBbBbBb-1111-4222-8333-444444444444'
+  const freshId = 'eeeeeeee-1111-4222-8333-eeeeeeeeeeee'
+
+  // Put brain/<uuid> dirs on disk for probe, deleted, archived, and lowercase mixed-case conversation.
+  for (const id of [probeId, deletedTopId, deletedStateId, archivedId, mixedDiskId]) {
+    mkdirSync(join(dir, 'brain', id), { recursive: true })
+  }
+
+  let deleteFreshOnHub = false
+  const workspaceCwd = '/tmp/desktop-custom-workspace'
+  const mixedWorkspaceCwd = '/tmp/desktop-mixed-case-ws'
+
+  const runtime = createDesktopRuntime({
+    dir,
+    socketPath: node.path,
+    refreshMs: 0,
+    workingPollMs: 0,
+    hubCacheMs: 0,
+    discover: async () => ({ pid: 5301, httpPort: 51237, csrfToken: 'tok' }),
+    conversationCall: async (_hub, method, params) => {
+      if (method === 'ListConversations') {
+        const conversations = [
+          { id: probeId, metadata: { createTime: nowIso, tags: ['persona-probe'] }, annotations: { title: 'Probe' }, state: { updateTime: nowIso } },
+          { id: deletedTopId, deleted: true, metadata: { createTime: nowIso }, annotations: { title: 'Deleted Top' }, state: { updateTime: nowIso } },
+          { id: deletedStateId, metadata: { createTime: nowIso }, annotations: { title: 'Deleted State' }, state: { deleted: true, updateTime: nowIso } },
+          { id: archivedId, metadata: { createTime: nowIso }, annotations: { title: 'Kept Archived', archived: true }, state: { updateTime: nowIso } },
+          { id: mixedHubId, metadata: { createTime: nowIso }, annotations: { title: 'Hub Enriched Title', archived: true }, state: { updateTime: nowIso } },
+        ]
+        if (deleteFreshOnHub) {
+          conversations.push({ id: freshId.toUpperCase(), deleted: true, metadata: { createTime: nowIso }, state: { updateTime: nowIso } })
+        }
+        return { conversations }
+      }
+      if (method === 'CreateConversation') {
+        return {
+          conversation: {
+            id: freshId,
+            metadata: { createTime: nowIso },
+            annotations: { title: params?.title || 'Fresh Session' },
+            state: { runState: 'RUN_STATE_IDLE', updateTime: nowIso },
+          },
+        }
+      }
+      if (method === 'ListModels') return { models: [] }
+      return {}
+    },
+    call: async (_hub, method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            [mixedTrajId]: {
+              summary: 'Traj Summary',
+              lastModifiedTime: nowIso,
+              stepCount: 7,
+              workspaces: [{ workspaceFolderAbsoluteUri: 'file://' + mixedWorkspaceCwd }],
+            },
+          },
+        }
+      }
+      return {}
+    },
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  await node.ready
+
+  // Start a fresh session in a custom workspace; it stays in recentlyCreated (not on disk / not in ListConversations).
+  await node.peer.call('session.start', { cwd: workspaceCwd, title: 'Fresh Session' })
+
+  const hist = await node.peer.call('sessions.history', {
+    since: new Date(Date.now() - 86400e3).toISOString(),
+    until: new Date(Date.now() + 86400e3).toISOString(),
+    limit: 50,
+  })
+  const rows = hist.rows
+  const idsLower = rows.map(r => r.session_id.toLowerCase())
+
+  // 1. Deleted and persona-probe conversations must be excluded even though brain/<uuid> dirs exist on disk.
+  assert.ok(!idsLower.includes('desktop-agy-' + probeId), 'probe conversation leaked into sessions.history')
+  assert.ok(!idsLower.includes('desktop-agy-' + deletedTopId), 'deleted conversation leaked into sessions.history')
+  assert.ok(!idsLower.includes('desktop-agy-' + deletedStateId), 'state.deleted conversation leaked into sessions.history')
+
+  // Archived conversations stay in history marked archived: true.
+  const archivedRow = rows.find(r => r.session_id === 'desktop-agy-' + archivedId)
+  assert.ok(archivedRow, 'archived conversation should remain in sessions.history')
+  assert.equal(archivedRow.archived, true)
+
+  // 2. Mixed-case UUID across brain/<uuid>, hub ListConversations, and trajectories must deduplicate and enrich.
+  const mixedRows = rows.filter(r => r.session_id.toLowerCase() === 'desktop-agy-' + mixedDiskId)
+  assert.equal(mixedRows.length, 1, `expected 1 deduplicated row for mixed-case UUID, got ${mixedRows.length}`)
+  assert.equal(mixedRows[0].session_id, 'desktop-agy-' + mixedDiskId)
+  assert.equal(mixedRows[0].title, 'Hub Enriched Title')
+  assert.equal(mixedRows[0].archived, true)
+  assert.equal(mixedRows[0].cwd, mixedWorkspaceCwd)
+  assert.equal(mixedRows[0].rev, 7)
+
+  // 3. recentlyCreated fallback must preserve sessionMeta.cwd instead of hardcoding homedir().
+  const freshRow = rows.find(r => r.session_id === 'desktop-agy-' + freshId)
+  assert.ok(freshRow, 'recentlyCreated session missing from sessions.history')
+  assert.equal(freshRow.cwd, workspaceCwd)
+  assert.equal(freshRow.space_id, workspaceCwd)
+  assert.equal(freshRow.space_name, 'desktop-custom-workspace')
+
+  // 4. If a recentlyCreated conversation is deleted on the hub (even with different UUID case), exclude it too.
+  deleteFreshOnHub = true
+  const histAfterDelete = await node.peer.call('sessions.history', {
+    since: new Date(Date.now() - 86400e3).toISOString(),
+    until: new Date(Date.now() + 86400e3).toISOString(),
+    limit: 50,
+  })
+  assert.ok(
+    !histAfterDelete.rows.some(r => r.session_id.toLowerCase() === 'desktop-agy-' + freshId),
+    'deleted recentlyCreated conversation leaked into sessions.history',
+  )
+})
