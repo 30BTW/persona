@@ -12,6 +12,7 @@ import { engineSwitchOf, type EngineSwitch } from "./engine-switch";
 import { IMAGE_EXTS, isImagePath } from "./files";
 import { injectedOf } from "./injected";
 import { markModelChanges, markReplyModels, type ModelChange, type ReplyModel } from "./model-change";
+import { backgroundFoldCategory, backgroundNewsNotice, foldsMainChatBackground, receiptOf, type BackgroundFoldCategory } from "./main-chat-fold";
 import { sourceKey, sourceOf, userSourceSentinel } from "./message-source";
 import { attachedAgentNotices, taskCalls } from "./task-association";
 import { addUsage, countUsage, itemUsage, markFirstUsage, type TurnUsage } from "./turn-usage";
@@ -831,24 +832,32 @@ function newTurn(id: string): Turn {
 }
 
 /** Only Persona's visibility tools, not similarly named tools on unrelated MCP servers. */
-export function supervisionTool(rawName?: string): "notify_user" | "ask_user" | "supervision_finish" | "task_review" | undefined {
+export function supervisionTool(rawName?: string): "notify_user" | "ask_user" | "supervision_finish" | "task_review" | "ask_escalate" | undefined {
   const name = canonicalMcpToolName(rawName);
   const bare = name?.startsWith("mcp__") && isPersonaTool(name) ? name.slice(name.lastIndexOf("__") + 2) : name;
-  return bare === "notify_user" || bare === "ask_user" || bare === "supervision_finish" || bare === "task_review" ? bare : undefined;
+  return bare === "notify_user" || bare === "ask_user" || bare === "supervision_finish" || bare === "task_review" || bare === "ask_escalate" ? bare : undefined;
 }
 
-/** Visibility is round-wide and derived again after every page merge. Arguments alone never prove success. */
-function supervisionDisposition(ordered: Item[], results: ReadonlyMap<string, Item> | undefined, active: boolean): "user" | "silent" | undefined {
+/** Visibility is round-wide and derived again after every page merge. Arguments alone never prove success. `newsFolds`:
+ *  full-caliber folding, where an explicit P1 notify_user without the owner's own words is background news, not a
+ *  promotion — the same reading the category makes. */
+function supervisionDisposition(ordered: Item[], results: ReadonlyMap<string, Item> | undefined, active: boolean, newsFolds = false): "user" | "silent" | undefined {
   let silent = false;
   for (const use of ordered) {
-    if (use.supervisionUser || use.fold?.supervision_user || injectedOf(use)?.level === "user") return "user";
+    if (use.supervisionUser || use.supervision_user || use.fold?.supervision_user || injectedOf(use)?.level === "user") return "user";
     if (use.kind !== "tool_use") continue;
     const name = supervisionTool(use.tool_name);
     if (!name) continue;
     const result = use.tool_use_id ? results?.get(use.tool_use_id) : undefined;
     if (result?.is_error) continue;
-    // A waiting question is user-facing before its receipt arrives.
-    if (name === "ask_user" && (active || result) || name === "notify_user" && result) return "user";
+    // A waiting question is user-facing before its receipt arrives; a notify_user rings the owner unless, under full
+    // folding, it is an explicit P1 notice without the owner's own words (lib/main-chat-fold.ts backgroundNewsNotice).
+    if (name === "ask_user" && (active || result) || name === "notify_user" && result && !(newsFolds && backgroundNewsNotice(use))) return "user";
+    // An internal custody-chain ask_escalate climb reports `{"background": true}`: the owner is not asked.
+    if (name === "ask_escalate") {
+      if (!result || receiptOf(result)?.background !== true) return "user";
+      continue;
+    }
     if (!result) continue;
     let receipt: { background?: boolean; visibility?: string } | undefined;
     try { receipt = JSON.parse(stripToolResultTimestampHeaders(result.text ?? "")); } catch { /* Legacy receipts carry no flags. */ }
@@ -895,12 +904,25 @@ export function backgroundSource(it: Item): MessageSource | undefined {
   if (kind === "conversation" || kind === "patrol" || kind === "notice" || kind === "followup") return source;
 }
 
+/** Full-caliber folding's round opener (lib/main-chat-fold.ts): also a scheduled task's, an extension event's or a
+ *  task notice's input, which the older rules never fold on their own. An unknown kind (a meeting…) opens no round. */
+const FOLD_SOURCES: ReadonlySet<string> = new Set(["conversation", "patrol", "followup", "notice", "scheduled_task", "extension"]);
+function fullFoldSource(it: Item): MessageSource | undefined {
+  if (!isUserInput(it) || it.kind !== "text") return undefined;
+  const injected = injectedOf(it);
+  // A task notice keeps its dedicated row everywhere else; folding opens a round here so its done state can fold.
+  if (injected?.kind === "task_notice") return { kind: "notice", title: injected.title };
+  const source = turnSource(it, injected);
+  return source && FOLD_SOURCES.has(source.kind) ? source : undefined;
+}
+
 function isSupervisionInput(item: Item): boolean {
   return item.source?.kind === "supervision" || injectedOf(item)?.state === "supervise";
 }
 
-/** `background`: background rounds are separate rounds like supervision ones (a queued real message never joins them). */
-export function buildBlocks(items: readonly Item[], background = false): Block[] {
+/** `background`: background rounds are separate rounds like supervision ones (a queued real message never joins them).
+ *  `wide`: full-caliber folding, where a scheduled task's or extension event's input opens its own round too. */
+export function buildBlocks(items: readonly Item[], background = false, wide = false): Block[] {
   const blocks: Block[] = [];
   let cur: Turn | null = null;
   let lastUserEntry = "";
@@ -925,7 +947,7 @@ export function buildBlocks(items: readonly Item[], background = false): Block[]
       const prev: Item | undefined = cur ? cur.ordered[cur.ordered.length - 1] : undefined;
       // Supervision is a separate round even when queued. A later real message must never join its fold.
       const sameMessage = prev && isUserInput(prev) && entry === lastUserEntry;
-      const supervision = isSupervisionInput(it) || (background && !!backgroundSource(it));
+      const supervision = isSupervisionInput(it) || (background && (wide ? fullFoldSource(it) : backgroundSource(it)) !== undefined);
       const supervising = supervisionRound;
       if (cur && (sameMessage || (it.queued && !supervision && !supervising))) {
         cur.users.push(it);
@@ -1020,7 +1042,10 @@ export type ChatLine =
    *  background round's (another conversation, a scheduled task, a follow-up); absent for supervision. */
   | { kind: "supervision"; id: string; lines: ChatLine[]; live: boolean; source?: MessageSource;
     /** Main only: this round and its feed interval belong in Background activity. */
-    activity?: true; start?: string; until?: string }
+    activity?: true; start?: string; until?: string;
+    /** Full-caliber folding's classification (lib/main-chat-fold.ts), for the inline background grouping; absent under the older
+     *  rules, where only supervision-shaped rounds fold. */
+    foldCategory?: BackgroundFoldCategory }
   /** A message (or none), one work row for what the agent did after it, the agent's last words. */
   | { kind: "segment"; id: string; seg: Segment; live: boolean }
   /** A notice of its own line, such as a wake, an interruption or a /compact command. `onDivider`: an upstream
@@ -1044,6 +1069,10 @@ export interface ChatLinesOptions {
   main?: boolean;
   /** The main conversation opted in to folding ordinary nonempty relay replies. Explicit promotions stay visible. */
   foldRoutineRelayReplies?: boolean;
+  /** The hub's push grading switch. With `main` and `background` on, the main chat folds every background category
+   *  lib/main-chat-fold.ts names (patrol/follow-up runs, scheduled tasks, extension info, done task notices), not only
+   *  supervision and relays; off or absent keeps the older rules exactly. Fail-visible signals always stay. */
+  pushGrading?: boolean;
   /** The current session needs attention, even if its latest completed reply came from a relay. */
   latestReplyNeedsAttention?: boolean;
   /** The items may predate what the transcript holds: a cached page shown before the hub's newest page landed, or after
@@ -1122,10 +1151,14 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
   const attached = attachedAgentNotices(items);
   const feed = withoutReplayedInputs(items).filter((i) => !attached.has(i.id));
   const background = opts.background === true;
-  const blocks = buildBlocks(foldCompactions(feed), background);
+  // Full-caliber background folding (lib/main-chat-fold.ts, #7711): the main chat with both switches on folds every
+  // category that module names, not only supervision and relayed rounds; anything else keeps the older rules exactly.
+  const fullFold = foldsMainChatBackground({ isMain: opts.main, foldBackground: background, pushGrading: opts.pushGrading });
+  const blocks = buildBlocks(foldCompactions(feed), background, fullFold);
   const source = feed.at(-1);
+  // The latest reply the session needs attended (a failed turn, a blocked session): never folded away by either path.
+  const attentionReply = opts.latestReplyNeedsAttention && (opts.foldRoutineRelayReplies || fullFold) ? feed.findLast(isAnswerText)?.id : undefined;
   // The live exchange is the owner of the latest source item, not the last drawn block.
-  const attentionReply = opts.latestReplyNeedsAttention && opts.foldRoutineRelayReplies ? feed.findLast(isAnswerText)?.id : undefined;
   const latestTurn = (opts.live || opts.needsYou || opts.statusUnknown || opts.confirmingEmpty) && source
     ? blocks.find((b) => b.kind === "turn" && (b.turn.ordered.some((i) => i.id === source.id) || b.turn.trailing.some((i) => i.id === source.id)))
     : undefined;
@@ -1140,9 +1173,23 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
   let round: { lines: ChatLine[]; ordered: Item[]; live: boolean; source?: MessageSource } | undefined;
   const flush = (until?: string) => {
     if (!round) return;
-    const disposition = supervisionDisposition(round.ordered, results, round.live || opts.needsYou === true && round.ordered.at(-1) === source);
+    const waitingOnOwner = opts.needsYou === true && round.ordered.at(-1) === source;
+    const disposition = supervisionDisposition(round.ordered, results, round.live || waitingOnOwner, fullFold);
     const triage = opts.main && !round.source;
     const relay = round.source?.kind === "conversation";
+    const needsAttention = attentionReply !== undefined && round.ordered.some((i) => i.id === attentionReply);
+    if (fullFold && !waitingOnOwner && !needsAttention && disposition !== "user") {
+      // Undefined for anything fail-visible: such a round falls through to the older rules and stays open.
+      const fold = backgroundFoldCategory({ items: round.ordered, source: round.source, results });
+      if (fold) {
+        out.push({
+          kind: "supervision", id: round.lines[0].id, lines: round.lines, live: round.live, source: round.source,
+          foldCategory: fold, activity: true, start: round.ordered.find((i) => i.ts)?.ts, until,
+        });
+        round = undefined;
+        return;
+      }
+    }
     if (disposition === "user" || !triage && !round.live && hasBackgroundReply(round.ordered, disposition === "silent" || opts.foldRoutineRelayReplies === true && relay, attentionReply)) {
       if (opts.main && disposition === "user" && relay) {
         for (const line of round.lines) {
@@ -1171,7 +1218,9 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
     if (b.kind === "turn" && b.turn.users.length) {
       flush(b.turn.users[0]?.ts);
       const supervision = b.turn.users.some(isSupervisionInput);
-      const source = !supervision && background ? backgroundSource(b.turn.users[0]) : undefined;
+      const source = !supervision && background
+        ? (fullFold ? fullFoldSource(b.turn.users[0]) : backgroundSource(b.turn.users[0]))
+        : undefined;
       if (supervision || source) round = { lines: [], ordered: [], live: false, source };
     }
     if (b.kind === "row") {

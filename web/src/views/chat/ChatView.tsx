@@ -183,6 +183,7 @@ import { FALLBACK_UNAVAILABLE, recoveryExhausted } from "../../lib/model-fallbac
 import { BASE } from "../../lib/base";
 import { usageLimitLabel } from "../../lib/usage-limit";
 import { displayLines, getFeedState, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, retainFeedConversation, routeTodoId, sendRouted, setFeedClearFloor, setRoute, startOfDay, useEarlierFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
+import { foldsMainChatBackground } from "../../lib/main-chat-fold";
 import { splitBackgroundActivity } from "../../lib/quiet-activity";
 import { CardConversation } from "../../ui/AssistantCard";
 import { CardReplyPlaces, cardReplyPlaces } from "../../lib/card-reply-place";
@@ -199,6 +200,7 @@ import { lazyDialog, lazyOverlay } from "../LazyOverlay";
 import type { ReviewDraftInput } from "../../sharing/ReviewShareDialog";
 import { AssistantUpdateSlot } from "./AssistantUpdateSlot";
 import { ConversationTopicsSlot } from "./ConversationTopicsSlot";
+import { BackgroundFoldGroup } from "./BackgroundFoldGroup";
 import { PinnedAnchorSlot } from "./PinnedAnchorSlot";
 import type { ReturnPosition } from "./PinnedAnchorBar";
 import { registerPinJumper, type MessagePin, type PinJumpTarget } from "../../lib/message-pins";
@@ -2611,6 +2613,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const foldBackground = useStore((s) =>
     foldsBackgroundRounds(sid, s.assistant ?? (mainCache ? { main: sid } : undefined)));
   const foldRoutineRelayReplies = useStore((s) => assistant && sid === s.assistant?.main && s.assistant.fold_routine_relay_replies);
+  // The hub's push grading switch (same standard the phone grades pushes by, #7711): with background folding on, the
+  // main chat folds every category lib/main-chat-fold.ts names. Off, only supervision and relayed rounds fold.
+  const pushGrading = useStore((s) => s.pushGrading);
+  const inlineBackgroundFold = foldsMainChatBackground({ isMain, foldBackground, pushGrading });
   const latestReplyNeedsAttention = Boolean(turnFailure || relayNeedsAttention(session));
   // A reload shows the cached page before the hub's newest page comes (a stalled hub held that read across several
   // reloads, #16214), keeps it when the read failed, shows a degraded durable fallback (`live.partial`), or holds the
@@ -2627,8 +2633,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // what the latest replies were picked to run on, for their footers (#26534): never the pick for the next message
   const askedModel = session?.requested_model || undefined;
   const allLines = useMemo(
-    () => stabilizeLines(lastLines.current, chatLines(displayItems, { live: !viewingHistory && lastLive && !outgoing, background: foldBackground, main: isMain, collaborationRoles, foldRoutineRelayReplies, latestReplyNeedsAttention, stale, needsYou: waitingOnUser, statusUnknown: stateUnknown, confirmingEmpty: compactingTail, asked: askedModel })),
-    [displayItems, viewingHistory, lastLive, outgoing, foldBackground, isMain, collaborationRoles, foldRoutineRelayReplies, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown, compactingTail, askedModel],
+    () => stabilizeLines(lastLines.current, chatLines(displayItems, { live: !viewingHistory && lastLive && !outgoing, background: foldBackground, main: isMain, collaborationRoles, foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale, needsYou: waitingOnUser, statusUnknown: stateUnknown, confirmingEmpty: compactingTail, asked: askedModel })),
+    [displayItems, viewingHistory, lastLive, outgoing, foldBackground, isMain, collaborationRoles, foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown, compactingTail, askedModel],
   );
   lastLines.current = allLines;
   // The timeline split and the assistant display use the same history boundary: one feed walk per items change.
@@ -2646,10 +2652,18 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const scoped = holdUnanchoredFeed ? NO_FEED : through === false ? displayFeed : Number.isFinite(through) ? displayFeed.filter((item) => Date.parse(item.at) <= through) : NO_FEED;
     return splitBackgroundActivity(allLines, scoped, historyFrom);
   }, [allLines, displayFeed, historyFrom, detached, displayItems, holdUnanchoredFeed]);
+  const activityFeedByLine = useMemo(() => {
+    if (!inlineBackgroundFold || !quiet.activity.length) return undefined;
+    return new Map(quiet.activity.map((entry) => [entry.line.id, entry.feed]));
+  }, [inlineBackgroundFold, quiet.activity]);
+  const timelineSource = useMemo(() => {
+    if (!inlineBackgroundFold) return quiet.timeline;
+    return allLines.filter((line) => line.kind !== "supervision" || !line.activity || line.foldCategory !== undefined);
+  }, [inlineBackgroundFold, quiet.timeline, allLines]);
   const backgroundTail = quiet.timeline.at(-1) !== allLines.at(-1);
   const settledTranscript = !detached && !viewingHistory && !working && !lastLive && !waitingOnUser && !stale;
   const errorSession = settledTranscript && !backgroundTail ? session : undefined;
-  const rawTimeline = useMemo(() => withSessionTurnError(quiet.timeline, errorSession), [quiet.timeline, errorSession]);
+  const rawTimeline = useMemo(() => withSessionTurnError(timelineSource, errorSession), [timelineSource, errorSession]);
   // Before declaring a settled trailing turn "No response returned", force one bounded, deduplicated full-page reread
   // so in-place completions written at an already-covered seq (such as Antigravity PLANNER_RESPONSE RUNNING -> DONE)
   // are recovered instead of flashing an empty-response fallback, and hold a brief post-working settle window so a
@@ -4376,8 +4390,13 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               {earlier.host && <Suspense fallback={null}><EarlierStretches {...earlier.host} offscreen={offscreen} /></Suspense>}
               {assistant
                 ? groupedAssistantLines.flatMap((d) => [
-                    ...failedBefore(d.kind === "chat" ? d.id : ""),
-                    d.kind === "handoff_run" ? (
+                    ...(d.kind === "background_group" ? d.lines.flatMap((l) => failedBefore(l.id)) : failedBefore(d.kind === "chat" ? d.id : "")),
+                    d.kind === "background_group" ? (
+                      <BackgroundFoldGroup key={d.id} id={d.id} lines={d.lines} feedByLine={activityFeedByLine} mid={mid} sid={sid}
+                        expandFold={viewingHistory ? NO_EXPAND_FOLD : tr.expandFold} streamingFor={viewingHistory ? undefined : wordsFor}
+                        latestReplyId={!viewingHistory && latestReply && d.lines.some((l) => l.id === latestReplyLine?.id) ? latestReply.id : undefined}
+                        dockTurnClock={(!viewingHistory && dockTurnClock) || undefined} liveLabel={(!viewingHistory && liveLabel) || undefined} />
+                    ) : d.kind === "handoff_run" ? (
                       <HandoffFeedRun key={d.id} items={d.items} renderOther={renderSimplifiedFeedLine} />
                     ) : d.kind === "inbox_forward_run" ? (
                       <InboxForwardFeedRun key={d.id} items={d.items} />

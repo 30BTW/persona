@@ -10,6 +10,11 @@ export interface BackgroundActivityRound {
 
 const ROUND_FEED: ReadonlySet<FeedItem["kind"]> = new Set(["task", "routed", "answered"]);
 
+/** A round in Background activity: quiet supervision, or any round lib/main-chat-fold.ts classified (both mark `activity`). */
+function isBackgroundRound(line: ChatLine): line is QuietRound {
+  return line.kind === "supervision" && (line.activity === true || line.foldCategory !== undefined);
+}
+
 /** Feed written during a background round: [its first input, the next real input). Other cards never move. */
 function inRound(item: FeedItem, line: QuietRound): boolean {
   if (!ROUND_FEED.has(item.kind)) return false;
@@ -28,7 +33,7 @@ export function splitBackgroundActivity(lines: ChatLine[], feed: FeedItem[], fro
   const activity: BackgroundActivityRound[] = [];
   const hidden = new Set<string>();
   for (const line of lines) {
-    if (line.kind !== "supervision" || !line.activity) {
+    if (!isBackgroundRound(line)) {
       timeline.push(line);
       continue;
     }

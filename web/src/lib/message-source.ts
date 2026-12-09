@@ -23,6 +23,9 @@ function sourceMetadata(raw: string): { found: boolean; source?: MessageSource }
         kind: meta.kind,
         ...(typeof meta.conversation_id === "string" ? { conversation_id: meta.conversation_id } : {}),
         ...(typeof meta.title === "string" ? { title: meta.title } : {}),
+        ...(typeof meta.push === "string" ? { push: meta.push } : {}),
+        ...(typeof meta.schedule_run_id === "string" ? { schedule_run_id: meta.schedule_run_id } : {}),
+        ...(typeof meta.task_result_turn_id === "string" ? { task_result_turn_id: meta.task_result_turn_id } : {}),
       } };
     } catch { return { found: true }; }
   }
@@ -56,6 +59,24 @@ export function legacyConversationSource(raw: string): MessageSource | undefined
 export function isRelayContext(context: { kind: string; title?: string; text: string }): boolean {
   const body = RELAY_BODY.exec(context.text.trim());
   return context.kind === "context" && /^来自对话「.*」$/u.test(context.title ?? "") && Boolean(body && body[1] === body[5]); // i18n-ignore: canonical relay title
+}
+
+// The quote block the hub renders right after a relay's own context (prompts.ParseRelayQuoteID): its attributes carry
+// only the kind and the owner's message id, in that order, so ordinary words a model pasted into its text never pass.
+const OWNER_REQUEST_ATTRS = /^\s*kind="owner-request"\s+message_id="[^"]*"\s*$/;
+
+/** Whether the input carries the canonical owner-request quote a relayed request adds: a `<persona-context
+ *  kind="owner-request" message_id="…">` block directly after the relay envelope, as the hub renders it. That marks the
+ *  owner's own directed words inside another conversation's `conversation_send`, so the round is not background news. */
+export function hasOwnerRequestContext(raw: string): boolean {
+  let relay = false;
+  for (const context of leadingContexts(raw)) {
+    if (relay) return OWNER_REQUEST_ATTRS.test(context.attrs);
+    const title = RELAY_TITLE.exec(context.attrs);
+    const body = RELAY_BODY.exec(context.text);
+    relay = /\bkind="context"/.test(context.attrs) && Boolean(title && body && body[1] === body[5]);
+  }
+  return false;
 }
 
 /** Explicit provenance wins, then durable metadata, injected compatibility, and complete legacy relay templates. */

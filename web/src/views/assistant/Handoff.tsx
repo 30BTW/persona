@@ -12,6 +12,8 @@ import { stateOf, when } from "../../lib/format";
 import { stateName, waitName } from "../../lib/state-labels";
 import { taskSessionLookup, useStore, type State } from "../../lib/store";
 import { PHONE, useMedia } from "../../lib/viewport";
+import type { BackgroundFoldCategory } from "../../lib/main-chat-fold";
+import type { ChatLine } from "../../lib/turns";
 import type { Session } from "../../lib/types";
 import { cx, useNow } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -389,10 +391,16 @@ export function planTaskTodo(plan: TaskPlan, i: number, todos: Todo[]): string |
   return bare.length === 1 && made.length === 1 ? made[0]!.id : undefined;
 }
 
+export type BackgroundFoldLine = Extract<ChatLine, { kind: "supervision" }> & { foldCategory: BackgroundFoldCategory };
+
 export type GroupedDisplayLine =
   | DisplayLine
   | { kind: "handoff_run"; id: string; items: FeedItem[] }
-  | { kind: "inbox_forward_run"; id: string; items: FeedItem[] };
+  | { kind: "inbox_forward_run"; id: string; items: FeedItem[] }
+  | { kind: "background_group"; id: string; lines: BackgroundFoldLine[] };
+
+const isBackgroundFoldDisplay = (d: DisplayLine): d is Extract<DisplayLine, { kind: "chat" }> & { line: BackgroundFoldLine } =>
+  d.kind === "chat" && d.line.kind === "supervision" && d.line.foldCategory !== undefined;
 
 const isHandoffFeedKind = (item: FeedItem) => item.kind === "plan" || item.kind === "task";
 
@@ -406,12 +414,30 @@ export function isInboxAutoForward(item: FeedItem): boolean {
   return text.startsWith("Inbox auto-forward (");
 }
 
-/** Coalesces consecutive plan/task cards and inbox auto-forward notices, including single carried-over tasks. */
+/** Coalesces consecutive background fold rounds (bridging empty day dividers), plan/task cards, and inbox auto-forward notices. */
 export function groupAssistantLines(lines: readonly DisplayLine[]): GroupedDisplayLine[] {
   const out: GroupedDisplayLine[] = [];
   let i = 0;
   while (i < lines.length) {
     const cur = lines[i]!;
+    if (isBackgroundFoldDisplay(cur)) {
+      const grouped: BackgroundFoldLine[] = [cur.line];
+      let j = i + 1;
+      let bridgedDay: DisplayLine | undefined;
+      while (j < lines.length) {
+        let k = j, lastDay: DisplayLine | undefined;
+        while (k < lines.length && lines[k]!.kind === "day") lastDay = lines[k++]!;
+        const next = lines[k];
+        if (!next || !isBackgroundFoldDisplay(next)) break;
+        grouped.push(next.line);
+        if (lastDay) bridgedDay = lastDay;
+        j = k + 1;
+      }
+      out.push({ kind: "background_group", id: cur.line.id, lines: grouped });
+      if (bridgedDay && j < lines.length && lines[j]!.kind !== "day") out.push(bridgedDay);
+      i = j;
+      continue;
+    }
     if (cur.kind === "feed" && isHandoffFeedKind(cur.item)) {
       let j = i + 1;
       while (j < lines.length) {
