@@ -35,7 +35,7 @@ import { useThrottledText } from "./stream/throttle";
 import { whenIdle } from "./stream/idle";
 import { createWordFadeState, rememberShown, remainingMs, shownBefore, type WordFadeState } from "./stream/wordFade";
 import { cachedMarkdown, markdownCache, markdownKey } from "./markdown-cache";
-import { MarkdownFileLinks, MarkdownOverride } from "./markdown-context";
+import { MarkdownFileLinks, MarkdownOverride, MarkdownPartStart } from "./markdown-context";
 import { MarkdownText } from "./markdown-text";
 import "./markdown-links.css";
 import "./stream/stream.css";
@@ -1140,7 +1140,9 @@ function LongMarkdown({ text, ...props }: RenderProps) {
           }
           // Keep the first definition in source order when more than one span defines the same label.
           const prefix = part.text.includes("[") && definitions.length + part.text.length <= MAX_RICH_TEXT_CHARS ? definitions : "";
-          return <RichMarkdown key={part.start} {...props} text={prefix + part.text} />;
+          return <MarkdownPartStart.Provider key={part.start} value={part.start}>
+            <RichMarkdown {...props} text={prefix + part.text} />
+          </MarkdownPartStart.Provider>;
         }
         const proseClass = `prose-j ${props.small ? "prose-sm" : ""} ${props.compact ? "prose-compact" : ""}`;
         if ("card" in part) {
