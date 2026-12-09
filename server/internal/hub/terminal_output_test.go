@@ -126,7 +126,7 @@ func terminalOutputNoCalls(t *testing.T, ch <-chan devicewire.TerminalOutputCall
 	}
 }
 
-func terminalOutputResponse(t *testing.T, c *client, want terminalOutputStatus) terminalOutputReply {
+func terminalOutputResponse(t *testing.T, c *client, want string) terminalOutputReply {
 	t.Helper()
 	for {
 		raw := terminalOutputRead(t, c.out)

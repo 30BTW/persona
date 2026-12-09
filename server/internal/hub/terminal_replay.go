@@ -1,22 +1,21 @@
 package hub
 
-type terminalReplayStatus string
-
+// Status values for terminalReplayReply.Status on the wire.
 const (
-	terminalReplayCaughtUp terminalReplayStatus = "caught_up"
-	terminalReplayRebuild  terminalReplayStatus = "full_rebuild"
-	terminalReplayGone     terminalReplayStatus = "watch_gone"
+	terminalReplayCaughtUp = "caught_up"
+	terminalReplayRebuild  = "full_rebuild"
+	terminalReplayGone     = "watch_gone"
 )
 
 type terminalReplayReply struct {
-	Type      string               `json:"type"`
-	MachineID string               `json:"machine_id"`
-	SessionID string               `json:"session_id"`
-	RequestID string               `json:"request_id,omitempty"`
-	Status    terminalReplayStatus `json:"status"`
-	Epoch     string               `json:"epoch,omitempty"`
-	EndSeq    int                  `json:"end_seq"`
-	Frames    []termFrame          `json:"frames"`
+	Type      string      `json:"type"`
+	MachineID string      `json:"machine_id"`
+	SessionID string      `json:"session_id"`
+	RequestID string      `json:"request_id,omitempty"`
+	Status    string      `json:"status"`
+	Epoch     string      `json:"epoch,omitempty"`
+	EndSeq    int         `json:"end_seq"`
+	Frames    []termFrame `json:"frames"`
 }
 
 // terminalReplay snapshots the kept frames in the lock that orders live output.

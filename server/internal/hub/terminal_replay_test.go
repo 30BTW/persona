@@ -20,7 +20,7 @@ func TestTerminalReplaySnapshot(t *testing.T) {
 		terminalOutputRead(t, rig.watches)
 		terminalOutputRead(t, controller.out) // terminal_control active
 
-		request := func(c *client, asked, epoch string, after int, status terminalReplayStatus, want ...int) {
+		request := func(c *client, asked, epoch string, after int, status string, want ...int) {
 			t.Helper()
 			terminalOutputCommand(t, h, t.Context(), c, map[string]any{
 				"type": "terminal_replay", "machine_id": asked, "session_id": "s1",
