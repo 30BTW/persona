@@ -114,9 +114,61 @@ class LeanDevBuildCallersTests(unittest.TestCase):
         self.assertEqual([p for p in listed if not p.startswith('scripts/test/')], ['scripts/app/sim.sh'])
 
     def test_sim_sh_builds_lean_unless_asked_for_the_watch(self):
-        sim = (ROOT / 'scripts/app/sim.sh').read_text()
-        self.assertIn('--with-watch) LEAN=NO', sim)
-        self.assertIn('PERSONA_LEAN_DEV_BUILD=$LEAN xcodegen generate', sim)
+        launcher = ROOT / 'scripts/app/sim.sh'
+        with tempfile.TemporaryDirectory(prefix='persona-sim-caller-') as temporary:
+            root = Path(temporary)
+            script = root / 'scripts/app/sim.sh'
+            core_scripts = root / 'native/app-core/scripts'
+            # These commands are created in the fixture and never read from the source tree.
+            stubs = {
+                root / 'scripts/persona_config.py': '',
+                root / 'scripts/persona_identity.py': '',
+                core_scripts / 'build-apple.sh': '#!/bin/bash\nexit 0\n',
+                script.with_name('sim-boot.sh'): '#!/bin/bash\nprintf "%s\\n" "$1"\n',
+                root / 'bin/xcodegen': '''#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+
+call = {
+    "args": sys.argv[1:],
+    "lean": os.environ.get("PERSONA_LEAN_DEV_BUILD"),
+    "slot": os.environ.get("PERSONA_HEAVY_SLOT_HELD", "").partition(":")[0],
+}
+Path("xcodegen-call.json").write_text(json.dumps(call))
+sys.exit(37)
+''',
+            }
+            for path, contents in stubs.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(contents)
+                path.chmod(0o755)
+            shutil.copyfile(launcher, script)
+            shutil.copyfile(ROOT / 'scripts/heavy_slot.py', root / 'scripts/heavy_slot.py')
+            for executable in ('dirname', 'python3'):
+                (root / 'bin' / executable).symlink_to(shutil.which(executable))
+            apple = root / 'apple'
+            apple.mkdir()
+            capture = apple / 'xcodegen-call.json'
+            # Stop at generation. Only the fixture tools are on PATH, with an isolated slot directory.
+            env = {
+                'PATH': str(root / 'bin'),
+                'SIM': 'fixture-sim',
+                'PERSONA_XCODE_RUNNER': str(root / 'unused-runner'),
+                'PERSONA_HEAVY_SLOT_DIR': str(root / 'slots'),
+                'PERSONA_HEAVY_SLOT_TIMEOUT': '0',
+            }
+            for args, lean in (([], 'YES'), (['--with-watch'], 'NO')):
+                with self.subTest(args=args):
+                    capture.unlink(missing_ok=True)
+                    result = subprocess.run(['/bin/bash', str(script), *args], env=env,
+                                            capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, 37, result.stderr)
+                    self.assertEqual(json.loads(capture.read_text()),
+                                     {'args': ['generate', '-q'], 'lean': lean, 'slot': 'xcode'})
+
+        sim = launcher.read_text()
         self.assertIn('build-apple.sh --simulator', sim)
         # The launch arguments still reach the app, without the flag.
         self.assertIn('${ARGS[@]+"${ARGS[@]}"}', sim)
