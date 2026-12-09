@@ -365,7 +365,9 @@ func TestDistBudget(t *testing.T) {
 	// Correcting the chain to the measured generated size at the 2026-12-09 beta.10 preflight source
 	// (622cc99fa7, reproduced at main e263c54547): 468,722 B + 2,206 B = 470,928 B. Raise by the measured
 	// amount rather than weakening the gate (issue #26590).
-	const budget = 470_928
+	// Clearing stale archivedIds in `integrations/antigravity/lib/desktop.js` when conversations are unarchived
+	// directly in Antigravity Desktop (#26705) adds 91 B (470,928 B -> 471,019 B).
+	const budget = 471_019
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
