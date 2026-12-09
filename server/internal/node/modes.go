@@ -228,6 +228,14 @@ func (n *Node) setProcModelEffort(p *assistantProc, effort string, setProcEffort
 	if setProcEffort {
 		p.effort = effort
 	}
+	next := p.model
+	next.Effort = effort
+	if sameTurn(p.model, next) {
+		// auto after the model's default ("" from the hub, effortLevel null on the wire) is the same turn: the
+		// execution and its fingerprint stay what the hub sent, or the next send of it would read as a switch.
+		p.mu.Unlock()
+		return
+	}
 	p.model.Effort = effort
 	launcher, model, hasFP := p.launcher, p.model, p.fingerprint != ""
 	p.mu.Unlock()
