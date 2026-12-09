@@ -8,9 +8,9 @@
   },
   "files": {
     "src/cold-history.ts": {
-      "srcSha256": "02abb1172b505cec3ea2bed3dc3a06b2381c96a25f9aafb9783ac400ff70bf12",
+      "srcSha256": "55c6e20b7b9460023b0cd50bcfe8de6cd69e88a74e717213606014a5a26e0689",
       "out": "lib/cold-history.js",
-      "outSha256": "cdda505e5e65b80f0c6d20ee07767ce22859c075a1bfa2f7fdca17aa4a55959f"
+      "outSha256": "1094c6bd1269faf7f4f8734a32af77a798ea44fe45bb160065708ef86e4641f7"
     },
     "src/errors.ts": {
       "srcSha256": "e564400e616cce6800aeb4dc91f6bdd0f947d7507b95a13091f33805193db0d4",

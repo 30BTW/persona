@@ -465,13 +465,14 @@ test('coldTailPage serves turns, cursor reads, and fold ranges and stays fail-cl
   // Unit check: fail-closed when partial tail has only automated prompts (no real isPagePrompt) so turns=1 does not lie.
   const cache = createColdHistoryCache()
   const syntheticItems = []
+  const replyPad = 'r'.repeat(16_000)
   for (let i = 1; i <= 600; i++) {
     syntheticItems.push({
       id: `${i}#0`,
       seq: i,
       role: i === 1 ? 'user' : i % 2 === 0 ? 'assistant' : 'user',
       kind: 'text',
-      text: i === 1 ? 'Real user prompt' : i % 2 === 0 ? `Reply ${i}` : '<persona-wake>auto</persona-wake>',
+      text: i === 1 ? 'Real user prompt' : i % 2 === 0 ? `Reply ${i} ${replyPad}` : '<persona-wake>auto</persona-wake>',
     })
   }
   cache.saveTail('k', { key: 'k' }, { items: syntheticItems, history: 'h1', toSeq: 600 })

@@ -380,7 +380,13 @@ func TestDistBudget(t *testing.T) {
 	// `integrations/antigravity/lib/background.js` (#26753) adds 55 B (473,909 B -> 473,964 B).
 	// Aligning Antigravity ACP background task liveness with ACP process lifetime and session load boundaries
 	// (`integrations/antigravity/lib/{acp,background,runtime}.js`, #17132) adds 624 B (473,964 B -> 474,588 B).
-	const budget = 474_588
+	// Scaling Antigravity companion huge active sessions — O(1) sampled interior anchor verification with
+	// cross-cursor verification sharing, 16 MiB Never-Drop rolling tails with single-pass slideBy and
+	// turn-aware lightweight coldHistory, sparse step checkpoint byte-slice paging with 2-slot paging leases,
+	// 4-tier priority queue, and incremental navHighlightIndex for compact user_inputs/highlights
+	// (`antigravity/lib/{cold-history,map,runtime}.js`) — adds 16,540 B (474,588 B -> 491,128 B, measured
+	// with Go 1.27.1).
+	const budget = 491_128
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
