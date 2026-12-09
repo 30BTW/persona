@@ -267,11 +267,27 @@ function truthy(v: unknown): boolean {
   return false;
 }
 
-function exprEqual(a: unknown, b: unknown): boolean {
+function exprEqual(a: unknown, b: unknown, depth = 0): boolean {
+  if (a === b) return true;
   const na = toNumber(a);
   const nb = toNumber(b);
-  if (na !== null && nb !== null) return na === nb;
-  return a === b;
+  if (na !== null || nb !== null) return na !== null && nb !== null && na === nb;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length || depth > EXPR_DEPTH_MOST * 2) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!exprEqual(a[i], b[i], depth + 1)) return false;
+    }
+    return true;
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keysA = Object.keys(a);
+    if (keysA.length !== Object.keys(b).length || depth > EXPR_DEPTH_MOST * 2) return false;
+    for (const k of keysA) {
+      if (!hasOwn(b, k) || !exprEqual(a[k], b[k], depth + 1)) return false;
+    }
+    return true;
+  }
+  return false;
 }
 
 function exprString(v: unknown): string {
@@ -498,11 +514,13 @@ function evalCall(
     }
     case "fmt": {
       if (vals.length === 0) return "";
-      let tpl = exprString(vals[0]);
-      for (let i = 1; i < vals.length; i++) {
-        tpl = tpl.replaceAll(`{${i - 1}}`, exprString(vals[i]));
-      }
-      return tpl;
+      const tpl = exprString(vals[0]);
+      if (vals.length === 1) return tpl;
+      const replacements = vals.slice(1).map(exprString);
+      return tpl.replace(/\{(0|[1-9]\d*)\}/g, (match, rawIdx: string) => {
+        const idx = Number(rawIdx);
+        return idx < replacements.length ? replacements[idx] : match;
+      });
     }
     case "concat":
       return vals.map(exprString).join("");
@@ -521,12 +539,14 @@ function evalCall(
       if (vals.length < 1) return "";
       const n = toNumber(vals[0]);
       if (n === null) return "";
+      const scaled = n * 100;
+      if (!Number.isFinite(scaled)) return "";
       let digits = 0;
       if (vals.length >= 2) {
         const d = toNumber(vals[1]);
         if (d !== null) digits = Math.max(0, Math.min(10, Math.trunc(d)));
       }
-      return `${(n * 100).toFixed(digits)}%`;
+      return `${scaled.toFixed(digits)}%`;
     }
     case "get": {
       let cur: unknown = model;

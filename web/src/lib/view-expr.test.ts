@@ -61,6 +61,36 @@ describe("UI v14 $expr evaluator — all 28 allowlisted pure ops", () => {
     expect(evalExpr({ $expr: ["percent", 0.1979, 1] }).value).toBe("19.8%");
   });
 
+  it("performs single-pass fmt substitution without re-interpolating placeholders or JS $ patterns", () => {
+    expect(evalExpr({ $expr: ["fmt", "{0}: {1}", "Cost {1}", "$50"] }).value).toBe("Cost {1}: $50");
+    expect(evalExpr({ $expr: ["fmt", "{0}", "{1}{1}", "{2}{2}", "x"] }).value).toBe("{1}{1}");
+    expect(evalExpr({ $expr: ["fmt", "Price: {0} / {1}", "$$50", "$& raw"] }).value).toBe("Price: $$50 / $& raw");
+    expect(evalExpr({ $expr: ["fmt", "{0} {01} {5}", "a", "b"] }).value).toBe("a {01} {5}");
+  });
+
+  it("compares arrays and plain objects structurally in eq/ne and guards percent overflow", () => {
+    const model = {
+      xs: [1, 2],
+      expected: [2, 3],
+      otherArr: [2, 3, 4],
+      a: { x: 1, y: [true, "ok"] },
+      b: { y: [true, "ok"], x: 1 },
+      c: { x: 1, y: [false, "ok"] },
+      d: { x: 1, y: [true, "ok"], extra: 0 },
+      arrLike: { "0": 2, "1": 3 },
+    };
+    expect(evalExpr({ $expr: ["eq", ["map", ["get", "xs"], ["add", ["get", "$item"], 1]], ["get", "expected"]] }, model).value).toBe(true);
+    expect(evalExpr({ $expr: ["ne", ["map", ["get", "xs"], ["add", ["get", "$item"], 1]], ["get", "expected"]] }, model).value).toBe(false);
+    expect(evalExpr({ $expr: ["eq", ["get", "expected"], ["get", "otherArr"]] }, model).value).toBe(false);
+    expect(evalExpr({ $expr: ["eq", ["get", "a"], ["get", "b"]] }, model).value).toBe(true);
+    expect(evalExpr({ $expr: ["ne", ["get", "a"], ["get", "b"]] }, model).value).toBe(false);
+    expect(evalExpr({ $expr: ["eq", ["get", "a"], ["get", "c"]] }, model).value).toBe(false);
+    expect(evalExpr({ $expr: ["eq", ["get", "a"], ["get", "d"]] }, model).value).toBe(false);
+    expect(evalExpr({ $expr: ["eq", ["get", "expected"], ["get", "arrLike"]] }, model).value).toBe(false);
+    expect(evalExpr({ $expr: ["percent", 1e308, 1] }).value).toBe("");
+    expect(evalExpr({ $expr: ["percent", -1e308, 1] }).value).toBe("");
+  });
+
   it("evaluates all 5 array & lookup operators (get, len, map, index, lookup)", () => {
     const model = {
       batch: 32,
