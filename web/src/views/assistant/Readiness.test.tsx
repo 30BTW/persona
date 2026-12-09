@@ -161,7 +161,7 @@ describe("the main conversation's readiness", () => {
     expect(note).toContain("仅粘贴 API Key 而未连接电脑时，暂时无法开始使用");
     expect(note).toContain("先添加一台");
     expect(textarea().value).toBe("");
-    expect(host.textContent).not.toContain("今天我有哪些会");
+    expect(host.textContent).not.toContain("整理今天的会议");
   });
 
   it("shows how to sign in the CLI, not the desktop app, for a signed-out Claude Code (#9366)", async () => {
@@ -211,10 +211,10 @@ describe("the main conversation's readiness", () => {
     fake.features = [];
     readiness = null;
     await render();
-    await until(() => host.textContent?.includes("今天我有哪些会"));
+    await until(() => host.textContent?.includes("整理今天的会议"));
     expect(host.querySelector('[data-testid="readiness-card"]')).toBeNull();
     expect(host.querySelector('[data-testid="composer-blocked"]')).toBeNull();
-    expect(host.textContent).toContain("今天我有哪些会");
+    expect(host.textContent).toContain("整理今天的会议");
     expect(calls).not.toContain("GET /api/v1/assistant/readiness");
   });
 

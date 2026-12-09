@@ -164,7 +164,7 @@ describe("the leader conversations in the sidebar", () => {
       help.click();
       await vi.dynamicImportSettled();
     });
-    expect(document.getElementById(help.getAttribute("aria-describedby")!)?.textContent).toContain("置顶对话");
+    expect(document.getElementById(help.getAttribute("aria-describedby")!)?.textContent).toContain("不含主对话、置顶");
     expect(recentHeading().getAttribute("aria-expanded")).toBe("true");
   });
 
