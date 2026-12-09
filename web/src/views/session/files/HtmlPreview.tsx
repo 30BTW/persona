@@ -1,16 +1,32 @@
 // An HTML file shown as a page (docs/web/web.md "HTML preview", #1413): in a sandboxed frame with scripts and the network
 // off; each can be turned on for this file while it is open. lib/html-preview.ts has the policy.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type HTMLAttributeReferrerPolicy } from "react";
 import { errorText, fileDownloadURL, READ_TIMEOUT_MS } from "../../../lib/api";
 import { useArtifactsEnabled } from "../../../lib/artifacts-availability";
 import { boundedBlobReader } from "../../../lib/bounded-blob";
 import { inlineSiblings } from "../../../lib/html-inline";
-import { previewDocument, relativeRefs, sandboxFor } from "../../../lib/html-preview";
+import { hasScripts, previewDocument, relativeRefs, sandboxFor, type PreviewPolicy } from "../../../lib/html-preview";
 import { navigate } from "../../../lib/router";
 import { cx, IconButton, Loading, toast } from "../../../ui/atoms";
 import { t } from "../../../i18n";
 
-export function HtmlPreview({ html, title, mid, path }: { html: string; title: string; mid: string; path: string }) {
+export function HtmlPreview({
+  html,
+  title,
+  mid,
+  path,
+  sandbox = sandboxFor,
+  referrerPolicy,
+  onReload,
+}: {
+  html: string;
+  title: string;
+  mid: string;
+  path: string;
+  sandbox?: (policy: PreviewPolicy) => string;
+  referrerPolicy?: HTMLAttributeReferrerPolicy;
+  onReload?: () => void;
+}) {
   const [scripts, setScripts] = useState(false);
   const [network, setNetwork] = useState(false);
   const [reloads, setReloads] = useState(0);
@@ -19,6 +35,7 @@ export function HtmlPreview({ html, title, mid, path }: { html: string; title: s
   const policy = { scripts, network };
   // Changing the sandbox policy requires a new browsing context before any scripts can run.
   const frameKey = `${reloads}:${scripts}:${network}`;
+  const hasPageScripts = useMemo(() => hasScripts(html), [html]);
   const local = useMemo(() => relativeRefs(html), [html]);
   // files beside the page, read from the machine and put into it: the frame has no address to load them from
   const [inlined, setInlined] = useState<{ html: string; loaded: number; missing: number } | null>(null);
@@ -89,8 +106,31 @@ export function HtmlPreview({ html, title, mid, path }: { html: string; title: s
         <button type="button" aria-pressed={network} onClick={() => setNetwork(!network)} className={chip(network)}>
           {t("session-files-htmlpreview.network")}
         </button>
-        <IconButton icon="retry" label={t("session-files-htmlpreview.reload")} onClick={() => setReloads((n) => n + 1)} />
+        <IconButton
+          icon="retry"
+          label={t("session-files-htmlpreview.reload")}
+          onClick={() => {
+            setReloads((n) => n + 1);
+            onReload?.();
+          }}
+        />
       </div>
+      {!scripts && hasPageScripts && (
+        <div
+          role="status"
+          data-testid="html-scripts-blocked-banner"
+          className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-inset px-3 py-1.5 text-[12px] text-ink-2"
+        >
+          <span className="min-w-0">{t("session-files-htmlpreview.scripts_blocked_hint")}</span>
+          <button
+            type="button"
+            onClick={() => setScripts(true)}
+            className="h-6 shrink-0 rounded-[6px] bg-orange-tint px-2.5 text-[12px] font-medium whitespace-nowrap text-orange transition-colors hover:opacity-90"
+          >
+            {t("session-files-htmlpreview.enable_scripts")}
+          </button>
+        </div>
+      )}
       {!inlined ? (
         <div className="flex flex-1 items-center justify-center bg-inset">
           <Loading label={t("session-files-htmlpreview.loading_local", { count: local })} />
@@ -99,7 +139,8 @@ export function HtmlPreview({ html, title, mid, path }: { html: string; title: s
         <iframe
           key={frameKey}
           title={title}
-          sandbox={sandboxFor(policy)}
+          sandbox={sandbox(policy)}
+          referrerPolicy={referrerPolicy}
           srcDoc={srcDoc}
           className="min-h-0 w-full flex-1 border-0 bg-white"
         />

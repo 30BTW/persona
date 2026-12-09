@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { apiBlob, enc, errorText, fileDownloadURL, isAbort } from "../../lib/api";
 import { dirName, fileName } from "../../lib/files";
-import { htmlTabSandbox, rewriteHtmlForSandboxedTab } from "../../lib/html-tab-preview";
+import { rewriteHtmlTabLinks, sandboxForTab } from "../../lib/html-tab-preview";
 import { href, onLinkClick, type Route } from "../../lib/router";
 import { useStore } from "../../lib/store";
 import { Button, IconButton, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { HtmlPreview } from "../session/files/HtmlPreview";
 
 type Preview = { status: "loading" } | { status: "ready"; html: string; title: string } | { status: "error"; message: string };
 
@@ -27,7 +28,7 @@ export function HtmlFileView({ mid, path, onToggleSidebar }: { mid: string; path
       .then((blob) => blob.text())
       .then((html) => {
         if (signal.aborted) return;
-        const prepared = rewriteHtmlForSandboxedTab(html, mid, path, (target) => fileDownloadURL(mid, target, undefined, { inline: true }));
+        const prepared = rewriteHtmlTabLinks(html, mid, path, (target) => fileDownloadURL(mid, target, undefined, { inline: true }));
         setPreview({ status: "ready", ...prepared });
       })
       .catch((error: unknown) => {
@@ -77,7 +78,15 @@ export function HtmlFileView({ mid, path, onToggleSidebar }: { mid: string; path
         </div>
       )}
       {preview.status === "ready" && (
-        <iframe title={title} srcDoc={preview.html} sandbox={htmlTabSandbox} referrerPolicy="no-referrer" className="min-h-0 w-full flex-1 border-0 bg-white" />
+        <HtmlPreview
+          html={preview.html}
+          title={title}
+          mid={mid}
+          path={path}
+          sandbox={sandboxForTab}
+          referrerPolicy="no-referrer"
+          onReload={() => setAttempt((n) => n + 1)}
+        />
       )}
     </div>
   );

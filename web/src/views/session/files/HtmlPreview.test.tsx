@@ -178,3 +178,54 @@ describe("HtmlPreview sibling files", () => {
     expect(frame()?.getAttribute("srcdoc")).toContain("background: rgb(1, 2, 3)");
   });
 });
+
+describe("HtmlPreview script notice and custom sandbox", () => {
+  it("shows a one-click enable banner only when executable scripts are blocked", async () => {
+    render({ html: '<html><body><script type="application/json">{"a":1}</script><div>static</div></body></html>' });
+    await flush();
+    expect(host.querySelector('[data-testid="html-scripts-blocked-banner"]')).toBeNull();
+
+    render({ html: "<html><body><div id='root'></div><script>window.boot = true;</script></body></html>" });
+    await flush();
+    const banner = host.querySelector('[data-testid="html-scripts-blocked-banner"]');
+    expect(banner).not.toBeNull();
+    const before = frame()!;
+    expect(before.getAttribute("sandbox")).not.toContain("allow-scripts");
+    expect(before.getAttribute("srcdoc")).toContain("script-src 'none'");
+
+    const enableBtn = banner!.querySelector("button")!;
+    expect(enableBtn.textContent?.trim()).toBe(t("session-files-htmlpreview.enable_scripts"));
+    await act(async () => enableBtn.click());
+    await flush();
+
+    expect(host.querySelector('[data-testid="html-scripts-blocked-banner"]')).toBeNull();
+    const after = frame()!;
+    expect(after).not.toBe(before);
+    expect(after.getAttribute("sandbox")).toContain("allow-scripts");
+    expect(after.getAttribute("sandbox")).not.toContain("allow-same-origin");
+    expect(after.getAttribute("srcdoc")).toContain("script-src 'unsafe-inline' 'unsafe-eval'");
+  });
+
+  it("supports custom sandbox callback, referrerPolicy, and onReload handler", async () => {
+    const onReload = vi.fn();
+    act(() =>
+      root.render(
+        <HtmlPreview
+          html="<html><body>hi</body></html>"
+          title="tab"
+          mid="m1"
+          path="/w/tab.html"
+          sandbox={(p) => `${p.scripts ? "allow-scripts " : ""}allow-top-navigation-by-user-activation`}
+          referrerPolicy="no-referrer"
+          onReload={onReload}
+        />,
+      ),
+    );
+    await flush();
+    expect(frame()?.getAttribute("sandbox")).toBe("allow-top-navigation-by-user-activation");
+    expect(frame()?.getAttribute("referrerpolicy")).toBe("no-referrer");
+    const reload = host.querySelector(`button[aria-label="${t("session-files-htmlpreview.reload")}"]`) as HTMLButtonElement;
+    await act(async () => reload.click());
+    expect(onReload).toHaveBeenCalledTimes(1);
+  });
+});

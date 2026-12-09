@@ -13,5 +13,7 @@
   "publish": "发布",
   "reload": "重新加载",
   "loading_local_one": "正在读取同目录文件 · {count} 个",
-  "loading_local_other": "正在读取同目录文件 · {count} 个"
+  "loading_local_other": "正在读取同目录文件 · {count} 个",
+  "scripts_blocked_hint": "此页面包含脚本，当前安全预览模式已默认拦截，交互或动态内容将不会显示。",
+  "enable_scripts": "启用脚本"
 }

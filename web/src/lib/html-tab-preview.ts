@@ -1,10 +1,16 @@
 import { dirName, resolveRef } from "./files";
-import { previewDocument, sandboxFor } from "./html-preview";
+import { previewDocument, sandboxFor, type PreviewPolicy } from "./html-preview";
 import { htmlFileViewPath, isHtmlFilePath } from "./machine-route";
 
-// Use the file viewer's default isolation. A user click can take this tab to the next report.
-const policy = { scripts: false, network: false };
-export const htmlTabSandbox = `${sandboxFor(policy)} allow-top-navigation-by-user-activation`;
+const DEFAULT_TAB_POLICY: PreviewPolicy = { scripts: false, network: false };
+
+/** Returns the sandbox flags for the dedicated machine HTML tab viewer under the active policy. */
+export function sandboxForTab(policy: PreviewPolicy): string {
+  // Keep the same opaque-origin isolation as HtmlPreview while letting top-level report links navigate the tab.
+  return `${sandboxFor(policy)} allow-top-navigation-by-user-activation`;
+}
+
+export const htmlTabSandbox = sandboxForTab(DEFAULT_TAB_POLICY);
 
 /** Resolves a report link on the same machine and keeps its fragment for navigation. */
 export function resolveRelativeMachinePath(filePath: string, href: string): { path: string; hash: string } | null {
@@ -14,8 +20,8 @@ export function resolveRelativeMachinePath(filePath: string, href: string): { pa
   return { path, hash: hash < 0 ? "" : href.slice(hash) };
 }
 
-/** Prepares static report HTML for the sandboxed tab, including links to companion files. */
-export function rewriteHtmlForSandboxedTab(
+/** Sanitizes redirects/schemes and rewrites links inside a machine HTML file without baking in CSP/policy headers yet. */
+export function rewriteHtmlTabLinks(
   rawHtml: string,
   mid: string,
   filePath: string,
@@ -45,5 +51,17 @@ export function rewriteHtmlForSandboxedTab(
     link.setAttribute("rel", "noopener noreferrer");
   }
 
-  return { html: previewDocument(`<!doctype html>\n${doc.documentElement.outerHTML}`, policy), title: doc.title.trim() };
+  return { html: `<!doctype html>\n${doc.documentElement.outerHTML}`, title: doc.title.trim() };
+}
+
+/** Prepares report HTML for the sandboxed tab under the requested script/network policy, including links to companion files. */
+export function rewriteHtmlForSandboxedTab(
+  rawHtml: string,
+  mid: string,
+  filePath: string,
+  downloadUrlOf: (path: string) => string,
+  policy: PreviewPolicy = DEFAULT_TAB_POLICY,
+): { html: string; title: string } {
+  const rewritten = rewriteHtmlTabLinks(rawHtml, mid, filePath, downloadUrlOf);
+  return { html: previewDocument(rewritten.html, policy), title: rewritten.title };
 }

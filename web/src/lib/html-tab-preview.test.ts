@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { rewriteHtmlForSandboxedTab, resolveRelativeMachinePath } from "./html-tab-preview";
+import {
+  htmlTabSandbox,
+  resolveRelativeMachinePath,
+  rewriteHtmlForSandboxedTab,
+  rewriteHtmlTabLinks,
+  sandboxForTab,
+} from "./html-tab-preview";
 import { htmlFileViewPath, machineLocation } from "./machine-route";
 
 describe("HTML tab preview", () => {
@@ -50,5 +56,26 @@ describe("HTML tab preview", () => {
     expect(link("external").target).toBe("_blank");
     expect(link("external").rel).toBe("noopener noreferrer");
     expect(link("unsafe").hasAttribute("href")).toBe(false);
+  });
+
+  it("derives tab sandbox flags per policy while preserving top navigation and opaque origin", () => {
+    expect(htmlTabSandbox).toBe(sandboxForTab({ scripts: false, network: false }));
+    expect(htmlTabSandbox).toContain("allow-top-navigation-by-user-activation");
+    expect(htmlTabSandbox).not.toContain("allow-scripts");
+    expect(htmlTabSandbox).not.toContain("allow-same-origin");
+
+    const withScripts = sandboxForTab({ scripts: true, network: false });
+    expect(withScripts).toContain("allow-scripts");
+    expect(withScripts).toContain("allow-top-navigation-by-user-activation");
+    expect(withScripts).not.toContain("allow-same-origin");
+  });
+
+  it("rewrites tab links without forcing CSP headers until previewDocument applies the active policy", () => {
+    const raw = `<!doctype html><html><head><title>App</title><base href="https://example.com/"></head><body><a href="next.html">Next</a><script>boot()</script></body></html>`;
+    const linked = rewriteHtmlTabLinks(raw, "m1", "/app/index.html", (p) => `/dl?p=${encodeURIComponent(p)}`);
+    expect(linked.html).not.toContain("Content-Security-Policy");
+    expect(linked.html).toContain(htmlFileViewPath("m1", "/app/next.html"));
+    expect(rewriteHtmlForSandboxedTab(raw, "m1", "/app/index.html", (p) => p, { scripts: true, network: false }).html).toContain("script-src 'unsafe-inline'");
+    expect(rewriteHtmlForSandboxedTab(raw, "m1", "/app/index.html", (p) => p, { scripts: true, network: true }).html).not.toContain("Content-Security-Policy");
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cspFor, previewDocument, relativeRefs, sandboxFor } from "./html-preview";
+import { cspFor, hasScripts, previewDocument, relativeRefs, sandboxFor } from "./html-preview";
 
 describe("HTML preview policy", () => {
   it("keeps scripts and network off by default", () => {
@@ -53,5 +53,10 @@ describe("files beside the page", () => {
       `a{background:url("R(bg.png)")} b{src:url(data:x)} c{x:url("R(f.woff2)")}`,
     );
     expect(cssImports(`@import "base.css"; @import url(theme.css); a{}`)).toEqual(["base.css", "theme.css"]);
+  });
+
+  it("detects script tags safely even without a DOM parser", () => {
+    expect(hasScripts("<div>hello</div>")).toBe(false);
+    expect(hasScripts("<!doctype html><html><body><script>render()</script></body></html>")).toBe(true);
   });
 });
