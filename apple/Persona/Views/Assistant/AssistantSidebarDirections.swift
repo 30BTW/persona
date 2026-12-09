@@ -16,7 +16,7 @@ struct AssistantSidebarDirection<Head: View>: View {
     /// The direction's name as its row says it, for VoiceOver.
     var name: String
     var isShell: Bool
-    var openAgent: (SessionKey) -> Void
+    var onOpenAgent: (SessionKey) -> Void
     /// Whether the head is the open conversation, and the fill the sidebar marks that with.
     var selected: Bool
     var selectedFill: Color
@@ -36,7 +36,7 @@ struct AssistantSidebarDirection<Head: View>: View {
         self.direction = direction
         self.name = name
         self.isShell = isShell
-        self.openAgent = openAgent
+        self.onOpenAgent = openAgent
         self.selected = selected
         self.selectedFill = selectedFill
         self.lead = lead
@@ -60,7 +60,7 @@ struct AssistantSidebarDirection<Head: View>: View {
         if let direction, open {
             // Whether the filed rows and All › are drawn, and so whether "No open to-dos" still shows, is read by
             // `DirectionFiledRows` alone (P5): the tree's `sessions` and the moves out redraw only it.
-            DirectionFiledRows(direction: direction, name: name, inset: taskInset, lead: lead, openAgent: openAgent) {
+            DirectionFiledRows(direction: direction, name: name, inset: taskInset, lead: lead, openAgent: onOpenAgent) {
                 Text("No open to-dos")
                     .font(Theme.Font.secondary).foregroundStyle(.secondary).lineLimit(1)
                     .padding(.leading, taskInset)
@@ -75,7 +75,7 @@ struct AssistantSidebarDirection<Head: View>: View {
                     if openTasks.contains(task.id) {
                         ForEach(task.agentLines(opened: openAgents)) { line in
                             DirectionAgentRow(line: line, inset: taskInset, unfolded: openAgents.contains(line.id),
-                                              toggle: { openAgents.formSymmetricDifference([line.id]) }, open: openAgent)
+                                              toggle: { openAgents.formSymmetricDifference([line.id]) }, open: onOpenAgent)
                         }
                     }
                 }
@@ -263,7 +263,7 @@ struct DirectionFiledRows<Empty: View, Tasks: View>: View {
     var name: String
     var inset: CGFloat
     var lead: SessionKey?
-    var openAgent: (SessionKey) -> Void
+    var onOpenAgent: (SessionKey) -> Void
     let empty: Empty
     let tasks: Tasks
 
@@ -274,7 +274,7 @@ struct DirectionFiledRows<Empty: View, Tasks: View>: View {
         self.name = name
         self.inset = inset
         self.lead = lead
-        self.openAgent = openAgent
+        self.onOpenAgent = openAgent
         self.empty = empty()
         self.tasks = tasks()
     }
@@ -289,7 +289,7 @@ struct DirectionFiledRows<Empty: View, Tasks: View>: View {
         tasks
         if shows {
             ForEach(rows) { row in
-                DirectionFiledRow(row: row, inset: inset, open: openAgent)
+                DirectionFiledRow(row: row, inset: inset, open: onOpenAgent)
             }
             allRow
         }
