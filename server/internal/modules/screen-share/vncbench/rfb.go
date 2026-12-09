@@ -220,6 +220,8 @@ type client struct {
 	CursorSeen   atomic.Bool
 	ExtSeen      atomic.Bool
 
+	// cbMu synchronizes wrapping and reading OnUpdate / OnUpdateStart once Run is active.
+	cbMu sync.Mutex
 	// OnUpdate sees each update once it is drawn, with the framebuffer lock held.
 	OnUpdate func(u updateInfo)
 	// OnUpdateStart sees each update's header, before its rectangles are read.
@@ -614,6 +616,18 @@ func (c *client) Run() error {
 	}
 }
 
+func (c *client) wrapOnUpdate(wrap func(inner func(updateInfo)) func(updateInfo)) {
+	c.cbMu.Lock()
+	c.OnUpdate = wrap(c.OnUpdate)
+	c.cbMu.Unlock()
+}
+
+func (c *client) wrapOnUpdateStart(wrap func(inner func()) func()) {
+	c.cbMu.Lock()
+	c.OnUpdateStart = wrap(c.OnUpdateStart)
+	c.cbMu.Unlock()
+}
+
 func (c *client) update() error {
 	start := time.Now()
 	before := c.in.n.Load() - int64(c.r.Buffered()) - 1
@@ -622,8 +636,11 @@ func (c *client) update() error {
 		return err
 	}
 	count := int(binary.BigEndian.Uint16(h[1:]))
-	if c.OnUpdateStart != nil {
-		c.OnUpdateStart()
+	c.cbMu.Lock()
+	onUpdateStart := c.OnUpdateStart
+	c.cbMu.Unlock()
+	if onUpdateStart != nil {
+		onUpdateStart()
 	}
 	u := updateInfo{Start: start, Encodings: map[int32]int{}}
 	c.fbMu.Lock()
@@ -659,8 +676,11 @@ func (c *client) update() error {
 	}
 	u.End = time.Now()
 	u.Bytes = c.in.n.Load() - int64(c.r.Buffered()) - before
-	if c.OnUpdate != nil {
-		c.OnUpdate(u)
+	c.cbMu.Lock()
+	onUpdate := c.OnUpdate
+	c.cbMu.Unlock()
+	if onUpdate != nil {
+		onUpdate(u)
 	}
 	return nil
 }
