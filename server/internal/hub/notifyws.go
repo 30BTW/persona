@@ -143,15 +143,19 @@ func replyKey(sessionID, text, given string) string {
 	return "reply:" + sessionID + ":" + hex.EncodeToString(sum[:8])
 }
 
-func (h *Hub) notifyDecideFor(owner, notificationID, machineID, machine, sessionID, title, text string, todo assistantwire.NotifyTodo, relatedKey string) string {
+func (h *Hub) notifyDecideFor(owner, notificationID, machineID, machine, sessionID, title, text string, todo assistantwire.NotifyTodo, relatedKey string) (held string) {
 	key := strings.TrimSpace(relatedKey)
 	if _, id, _, ok := structuredPushKeyParts(key); !ok || id != todo.ID {
 		// One key a round: the same decision does not ring twice in 12 hours, but a new round of it (asked again) does.
 		key = "todo:" + todo.ID + "@" + todo.AskedAt.UTC().Format(time.RFC3339Nano)
 	}
-	if !h.push.claimTodoPush(key) {
+	todoReservation, ok := h.push.reserveTodoPush(key)
+	if !ok {
 		return interceptReasonDedup // the same to-do's decision rang and still waits on the owner
 	}
+	defer func() {
+		h.push.settleTodoPush(todoReservation, held == "")
+	}()
 	// To-do withdrawals use their own card ID so older apps keep them through interaction refreshes.
 	card := ""
 	if todo.ID != "" {
@@ -170,7 +174,7 @@ func (h *Hub) notifyDecideFor(owner, notificationID, machineID, machine, session
 	return h.notifyAcrossTransports(owner, "assistant", build, policy, "td_"+hex.EncodeToString(sum[:12]), card, wants).held
 }
 
-func (h *Hub) notifyInteractionFor(owner, notificationID string, ix proto.Interaction, machine string, linkCovered bool, level, key, depth, track string, gateClass assistantwire.PushGateClass) pushOutcome {
+func (h *Hub) notifyInteractionFor(owner, notificationID string, ix proto.Interaction, machine string, linkCovered bool, level, key, depth, track string, gateClass assistantwire.PushGateClass) (out pushOutcome) {
 	switch level {
 	case assistantwire.LevelP0, assistantwire.LevelP1, assistantwire.LevelP2:
 	default:
@@ -179,9 +183,13 @@ func (h *Hub) notifyInteractionFor(owner, notificationID string, ix proto.Intera
 	if key = strings.TrimSpace(key); key == "" {
 		key = "ix:" + ix.ID
 	}
-	if !h.push.claimTodoPushCard(key, ix.ID) {
+	todoReservation, ok := h.push.reserveTodoPushCard(key, ix.ID)
+	if !ok {
 		return pushOutcome{held: interceptReasonDedup}
 	}
+	defer func() {
+		h.push.settleTodoPush(todoReservation, out.held == "" && out.dropped == "")
+	}()
 	build := func(l i18n.Lang) map[string]any { return interactionPayloadAt(l, ix, machine, level) }
 	summary := ix.Summary
 	if ix.Private { // a Just me turn's card: what it asks stays in the app
