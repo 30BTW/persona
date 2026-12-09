@@ -138,7 +138,7 @@ def load(schema_dir: Path, schema_files: list[str], *, shared: tuple[str, ...] =
             raw[name] = (f, s)
 
     def resolve(ref: str, here: str) -> str:
-        m = re.fullmatch(r"(?:([a-z.-]+\.json))?#/\$defs/([A-Za-z0-9]+)", ref)
+        m = re.fullmatch(r"(?:([a-z0-9._-]+\.json))?#/\$defs/([A-Za-z0-9]+)", ref)
         if not m:
             raise SchemaError(f"{here}: $ref {ref!r}: only #/$defs/X and <file>.json#/$defs/X")
         f, name = m.group(1) or raw.get(here, (None,))[0], m.group(2)
@@ -474,12 +474,16 @@ def for_apps(defs: dict[str, Def]) -> dict[str, Def]:
 
     def refs(t: TypeRef):
         while t is not None:
-            if t.kind == "ref":
+            if t.ref:
                 yield t.ref
             t = t.of
 
     for d in apps.values():
         used = [r for t in [*(f.type for f in d.fields), *d.json_types] for r in refs(t)] + d.variants
+        if d.keyed:
+            used.append(d.keyed)
+        if d.union:
+            used.append(d.union)
         for r in used:
             if defs[r].side:
                 raise SchemaError(f"{d.name} refers to {r}, which is {defs[r].side}-side: the apps do not have it")
