@@ -179,7 +179,7 @@ func (c *catalog) providerModels(ctx context.Context, p *Provider) (providerMode
 		}
 		return out, nil
 	})
-	if err != nil {
+	if err != nil && v == nil {
 		return providerModels{}, err
 	}
 	return v.(providerModels), nil
