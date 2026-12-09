@@ -37,8 +37,13 @@ final class AssistantIdentityUITests: XCTestCase {
                                          "assistant-switcher", "assistant-sidebar", "助手")).firstMatch
     }
 
+    /// The sidebar's static header with one assistant (`AssistantStaticHeader`): its title, the assistant's name. On a
+    /// phone the drawer's identifier covers the header's own, as it does the switcher's above:
+    /// docs/lessons/ios.md "Presenting from a popover's row, and identifiers that cover".
     @MainActor private func staticHeader(_ app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any).matching(identifier: "assistant-title").firstMatch
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR (identifier == %@ AND elementType == %d AND label == %@)",
+                                                             "assistant-title", "assistant-sidebar",
+                                                             XCUIElement.ElementType.staticText.rawValue, "助手")).firstMatch
     }
 
     @MainActor func testSingleAssistantKeepsAStaticHeaderAndNavigation() throws {
