@@ -1538,8 +1538,15 @@ func shortTurnRetries(t *testing.T, base time.Duration) {
 // second time. The test's first manager is not stopped the way a process is, and what it still runs reads them.
 func restartedOn(t *testing.T, st Store) (*Service, *fakeHub) {
 	t.Helper()
+	return restartedOnTimed(t, st, shortSuperviseTimings)
+}
+
+// restartedOnTimed is restartedOn with times as the supervision timings, set before main is listed: a restored
+// digest can go out from there on.
+func restartedOnTimed(t *testing.T, st Store, times superviseTimings) (*Service, *fakeHub) {
+	t.Helper()
 	s, f := newTaskServiceOn(t, st)
-	shortSupervise(t, s)
+	superviseTimed(t, s, times)
 	f.mu.Lock()
 	f.hello.Assistant.MachineID = "server"
 	f.known["conv1"] = true
