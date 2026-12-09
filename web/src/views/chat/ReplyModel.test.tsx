@@ -1,7 +1,10 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
-import { chatLines } from "../../lib/turns";
+import { chatLines, type ChatLinesOptions } from "../../lib/turns";
 import type { Item } from "../../lib/types";
 import { ReplyModelLabel, replyModelText } from "./ReplyModel";
 import { SegmentView } from "./SegmentView";
@@ -12,9 +15,14 @@ const user = (seq: number, text: string): Item => ({ id: `u${seq}#0`, seq, role:
 const said = (seq: number, model: string, text: string): Item => ({ id: `a${seq}#0`, seq, role: "assistant", kind: "text", text, model });
 const switched = (seq: number, model: string): Item => ({ id: `n${seq}#0`, seq, role: "system", kind: "notice", text: `Set model to ${model}`, model_switch: model });
 const ROUTED = "model_api/seed-serving-dev-test-20261128";
+const ORCHESTRATOR = "gemini-pro-orchestrator-neon";
+const ANSWERED = "gemini-4-neon-high";
+const exchange = (seq: number, model: string): Item[] => [user(seq, `Question ${seq}`), said(seq + 1, model, `Answer ${seq}`)];
+const replyModels = (items: Item[], opts?: ChatLinesOptions) =>
+  chatLines(items, opts).flatMap((l) => l.kind === "segment" && l.seg.replyModel ? [l.seg.replyModel] : []);
 
-const draw = (items: Item[], asked?: string) =>
-  chatLines(items, { asked }).map((l) => (l.kind === "segment" ? renderToStaticMarkup(<SegmentView seg={l.seg} live={false} mid="m" sid="s" expandFold={async () => {}} />) : "")).join("");
+const draw = (items: Item[], asked?: string, replyModelAgent?: string) =>
+  chatLines(items, { asked, replyModelAgent }).map((l) => (l.kind === "segment" ? renderToStaticMarkup(<SegmentView seg={l.seg} live={false} mid="m" sid="s" expandFold={async () => {}} />) : "")).join("");
 
 describe("the reply's model label", () => {
   it("names the model that answered for people, quietly, its reported id on hover", () => {
@@ -35,8 +43,8 @@ describe("the reply's model label", () => {
   });
 
   it("a conversation re-routed by its gateway: every reply since says so, the pick by its name", () => {
-    const html = draw([user(1, "render a table"), said(2, ROUTED, "| a |")], "seed-ultrafast[1m]");
-    expect(html).toContain('data-reply-model="off"');
+    const html = draw([...exchange(1, ROUTED), ...exchange(3, ROUTED)], "seed-ultrafast[1m]");
+    expect(html.match(/data-reply-model="off"/g)).toHaveLength(2);
     expect(html).toContain("Seed Ultrafast");
   });
 
@@ -89,5 +97,125 @@ describe("the reply's model label", () => {
     expect(html).toContain('data-reply-model="off"');
     expect(html).toContain(t("chat-lines.reply_off", { answered: "Seed Serving Dev Test", picked: "Seed Lite" }));
     expect(html).not.toContain("`");
+  });
+});
+
+describe("Orchestrator reply attribution", () => {
+  const orchestratedModels = (items: Item[], opts?: ChatLinesOptions) =>
+    replyModels(items, { replyModelAgent: "agy", ...opts });
+  const other = "gemini-4-hydrogen-low";
+  const answers = [ANSWERED, other, ANSWERED, other];
+  const alternating = answers.flatMap((model, i) => exchange(i * 2 + 1, model));
+  const recorded = [switched(0, ORCHESTRATOR), ...alternating];
+  const pair = { answered: ANSWERED, picked: ORCHESTRATOR };
+  const fallback = (model: string) =>
+    ({ subtype: "model_refusal_fallback", original_model: ORCHESTRATOR, fallback_model: model, scope: "session" });
+  const refusal = (seq: number, model: string): Item =>
+    ({ id: `n${seq}#0`, seq, role: "system", kind: "notice", text: "Upstream refused", model_refusal: fallback(model) });
+
+  it("shows each alternating answer quietly under an explicit Orchestrator selection", () => {
+    expect(orchestratedModels(recorded)).toEqual(answers.map((answered) => ({ answered, picked: ORCHESTRATOR })));
+    const markup = draw(recorded, undefined, "agy");
+    expect(markup.match(/data-reply-model=""/g)).toHaveLength(4);
+    expect(markup).not.toContain('data-reply-model="off"');
+  });
+
+  it("opens both exact IDs from each quiet model label", async () => {
+    const models = orchestratedModels(recorded);
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    try {
+      await act(async () => root.render(<>{models.map((model, i) => <ReplyModelLabel key={i} model={model} />)}</>));
+      const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]'));
+      expect(buttons.map((button) => button.title)).toEqual(answers);
+      for (const [i, button] of buttons.entries()) {
+        await act(async () => {
+          button.click();
+          await import("./ReplyModelDetail");
+        });
+        const detail = document.querySelector('[data-reply-model-detail][role="dialog"]');
+        expect(Array.from(detail?.querySelectorAll("code") ?? [], (el) => el.textContent)).toEqual([answers[i], ORCHESTRATOR]);
+        expect(detail?.querySelector('button[aria-label]')).not.toBeNull();
+        await act(async () => button.click());
+      }
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps ordinary mismatch warnings when another or an unknown runtime uses the same selected ID", () => {
+    const items = [...exchange(1, ANSWERED), ...exchange(3, ANSWERED)];
+    for (const replyModelAgent of ["claude", undefined]) {
+      expect(replyModels(items, { asked: ORCHESTRATOR, replyModelAgent })).toEqual([
+        { ...pair, off: true }, { ...pair, off: true },
+      ]);
+    }
+  });
+
+  it("keeps recorded picks across role-model changes and restores warnings when leaving Orchestrator", () => {
+    const next = "gemini-pro-orchestrator-carbon";
+    const direct = "gemini-4-argon-medium";
+    const items = [
+      ...recorded, switched(9, next), ...exchange(10, ANSWERED), ...exchange(12, other),
+      switched(14, direct), ...exchange(15, ANSWERED), ...exchange(17, ANSWERED),
+    ];
+    expect(orchestratedModels(items, { asked: "another-model" })).toEqual([
+      ...answers.map((answered) => ({ answered, picked: ORCHESTRATOR })),
+      { answered: ANSWERED, picked: next }, { answered: other, picked: next },
+      { answered: ANSWERED, picked: direct, switched: direct, off: true },
+      { answered: ANSWERED, picked: direct, off: true },
+    ]);
+  });
+
+  it("uses a fresh live Orchestrator pick for the newest reply only", () => {
+    const historical = answers.map((answered) => ({ answered }));
+    expect(orchestratedModels(alternating, { asked: ORCHESTRATOR })).toEqual([
+      ...historical.slice(0, -1), { answered: other, picked: ORCHESTRATOR },
+    ]);
+    expect(orchestratedModels([...exchange(1, ANSWERED), ...exchange(3, ANSWERED)], { asked: ORCHESTRATOR })).toEqual([
+      { answered: ANSWERED }, pair,
+    ]);
+    expect(orchestratedModels(alternating, { asked: ORCHESTRATOR, stale: true })).toEqual(historical);
+    expect(orchestratedModels([...alternating, switched(9, ORCHESTRATOR)], { asked: ORCHESTRATOR })).toEqual(historical);
+    expect(orchestratedModels([...alternating, user(9, "Pending reply")], { asked: ORCHESTRATOR })).toEqual(historical);
+  });
+
+  it("does not carry current attribution over an engine handoff, even when the answering model is the same", () => {
+    const handoff = '<persona-context kind="engine-switch" from="claude" to="agy">Handoff</persona-context>';
+    const items = [
+      switched(0, ORCHESTRATOR), ...exchange(1, ANSWERED),
+      user(3, `${handoff}\n\nContinue here`), said(4, ANSWERED, "Continued"), ...exchange(5, ANSWERED),
+    ];
+    expect(orchestratedModels(items, { asked: ORCHESTRATOR })).toEqual([
+      { ...pair, switched: ORCHESTRATOR, off: true }, { answered: ANSWERED }, pair,
+    ]);
+  });
+
+  it.each([ANSWERED, other])("keeps the explicit fallback warning when the report is %s", (target) => {
+    const fallbackNotice = refusal(5, target);
+    const items = [switched(0, ORCHESTRATOR), ...exchange(1, ANSWERED), ...exchange(3, target), fallbackNotice, ...exchange(6, target)];
+    expect(orchestratedModels(items)).toEqual([
+      pair, { ...pair, answered: target, off: true }, { ...pair, answered: target, off: true },
+    ]);
+    expect(chatLines(items).some((l) => l.kind === "notice" && l.item.model_refusal === fallbackNotice.model_refusal)).toBe(true);
+    const next = target === ANSWERED ? other : ANSWERED;
+    expect(orchestratedModels([...items, ...exchange(8, next)]).at(-1)).toEqual({ ...pair, answered: next });
+  });
+
+  it("applies a matching active fallback only to the newest reply and only when the transcript is current", () => {
+    expect(orchestratedModels(recorded, { activeModelFallback: fallback(other) })).toEqual([
+      ...answers.slice(0, -1).map((answered) => ({ ...pair, answered })),
+      { ...pair, answered: other, off: true },
+    ]);
+    for (const options of [{ activeModelFallback: fallback(ANSWERED) }, { activeModelFallback: fallback(other), stale: true }]) {
+      expect(orchestratedModels(recorded, options)).toEqual(answers.map((answered) => ({ ...pair, answered })));
+    }
+    expect(orchestratedModels(alternating, { asked: other, activeModelFallback: fallback(other) })).toEqual([
+      ...answers.slice(0, -1).map((answered) => ({ answered })),
+      { ...pair, answered: other, off: true },
+    ]);
   });
 });

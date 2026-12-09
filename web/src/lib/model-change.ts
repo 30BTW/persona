@@ -3,8 +3,9 @@
 // the model picker; a reply whose model is unknown is skipped, and nothing goes inside an exchange.
 
 import { legacyEngineSwitch } from "./engine-switch";
-import { modelDisplayName, sameModelId } from "./model-display";
-import type { ChatLine, Segment } from "./turns";
+import { cleanModelRef, modelDisplayName, sameModelId } from "./model-display";
+import { isOrchestratorModelId } from "./orchestrator-models";
+import type { ChatLine, ChatLinesOptions, Segment } from "./turns";
 import type { Item } from "./types";
 
 /** The model the replies were written by before an exchange (`from`) and in it (`to`), as the transcript names them.
@@ -134,8 +135,8 @@ export function markModelChanges(lines: ChatLine[], collaborationRoles = true): 
 
 /** What an exchange's footer says of the model that wrote its reply (#26534, docs/web/web.md "Model names"): `answered`
  *  the id the transcript reports (the real upstream name, shown with the reply's model detail); `picked` the id that was
- *  asked for then, where known; `switched` the model a switch just before the exchange went to; `off` the reply was
- *  answered by another model than the one picked (a fallback, a re-route, a swap), which the reply says plainly. */
+ *  asked for then, where known; `switched` the model a switch just before the exchange went to; `off` the model
+ *  differs from the pick and this reply shows the warning. Orchestrator attribution can carry both IDs quietly. */
 export interface ReplyModel {
   answered: string;
   picked?: string;
@@ -147,57 +148,96 @@ export interface ReplyModel {
 const switchOf = (item: Item | undefined): string | undefined =>
   item?.role === "system" && item.kind === "notice" && typeof item.model_switch === "string" ? item.model_switch : undefined;
 
-/** `lines` with each visible exchange's reply model (Segment.replyModel). Which model was picked for a reply is known
- *  after a switch (its notice names it) and, for the replies since the model last changed, from `asked`: the model the
- *  conversation was last asked to run (Session.requested_model, never the pick for the next message). Before a change
- *  nothing explains (a launcher restarted, an older switch) it is unknown, and the footer names the model without
- *  comparing. While the latest exchange has no reply yet, `asked` may already be the next one's: nothing is compared
- *  with it then. A switch's notice draws nothing of its own (`onDivider`): the next reply says it. */
-export function markReplyModels(lines: ChatLine[], asked?: string): ChatLine[] {
+const orchestratorSelection = (agent: string | undefined, pick: string | undefined) =>
+  agent === "agy" && isOrchestratorModelId(cleanModelRef(pick));
+
+/** A recorded Orchestrator pick stays attached across answering model changes until a recorded switch. For ordinary
+ *  picks, an unexplained model change still ends the known run. Live `asked` can name the pick in the latest ordinary
+ *  run, but for Orchestrator it can only describe the newest reply because the answering model can change at any time.
+ *  A pending switch or unanswered exchange prevents using that live snapshot. The label shows known attribution;
+ *  only explicit fallback evidence turns an Orchestrator mismatch into a warning. */
+export function markReplyModels(
+  lines: ChatLine[],
+  { asked, replyModelAgent, activeModelFallback, stale }: Pick<ChatLinesOptions, "asked" | "replyModelAgent" | "activeModelFallback" | "stale"> = {},
+): ChatLine[] {
   const out = lines.slice();
-  const eras: { pick?: string; marked: boolean }[] = [{ marked: false }];
-  const marks: { at: number; answered: string; switched?: string; era: number }[] = [];
+  const latestEngineStart = lines.findLastIndex((line) => line.kind === "segment" && line.seg.engineSwitch);
+  let agent = latestEngineStart === -1 ? replyModelAgent : undefined;
+  const eras: { pick?: string; marked: boolean; agent?: string }[] = [{ marked: false, agent }];
+  const marks: { at: number; answered: string; switched?: string; era: number; fallback: boolean }[] = [];
   let pending: string | undefined;
   let previous: string | undefined;
+  let fallbackTo: string | undefined;
   let latestAnswered = false;
   out.forEach((line, i) => {
-    const switched = line.kind === "notice" ? switchOf(line.item) : undefined;
-    if (switched !== undefined) {
-      pending = switched;
-      out[i] = { ...line, onDivider: true } as ChatLine;
+    if (line.kind === "notice") {
+      const switched = switchOf(line.item);
+      if (switched !== undefined) {
+        pending = switched;
+        fallbackTo = undefined;
+        out[i] = { ...line, onDivider: true };
+      }
+      const refused = refusalSwitch(line.item);
+      if (refused) {
+        // The transcript places this notice after its exchange, including when the answering model stayed the same.
+        const lastReply = marks.at(-1);
+        if (latestAnswered && lastReply && sameModelId(lastReply.answered, refused.to)) lastReply.fallback = true;
+        if (line.item.model_refusal?.scope === "session") fallbackTo = refused.to;
+      }
       return;
     }
     if (line.kind !== "segment") return;
+    if (line.seg.engineSwitch) {
+      agent = (i === latestEngineStart ? replyModelAgent : undefined) ?? line.seg.engineSwitch.to;
+      eras.push({ marked: false, agent });
+      pending = undefined;
+      previous = undefined;
+      fallbackTo = undefined;
+    }
     const answered = replyModel(line.seg);
     latestAnswered = Boolean(answered);
     if (answered) {
       let to: string | undefined;
       if (pending !== undefined) {
         to = pending || undefined;
-        eras.push({ pick: to, marked: true });
+        eras.push({ pick: to, marked: true, agent });
         pending = undefined;
-      } else if (previous && !sameModelId(previous, answered) && modelIdentity(previous).canonical !== modelIdentity(answered).canonical) {
-        eras.push({ marked: false });
+      } else if (previous && !sameModelId(previous, answered) && modelIdentity(previous).canonical !== modelIdentity(answered).canonical &&
+          !orchestratorSelection(agent, eras.at(-1)?.pick)) {
+        eras.push({ marked: false, agent });
       }
-      marks.push({ at: i, answered, ...(to ? { switched: to } : {}), era: eras.length - 1 });
+      if (fallbackTo && !sameModelId(fallbackTo, answered)) fallbackTo = undefined;
+      marks.push({ at: i, answered, switched: to, era: eras.length - 1, fallback: Boolean(fallbackTo) });
       previous = answered;
     }
     // a switch inside the exchange's own work applies from the next one
     for (const st of line.seg.steps) {
       const inner = st.kind === "notice" ? switchOf(st.item) : undefined;
-      if (inner !== undefined) pending = inner;
+      if (inner !== undefined) {
+        pending = inner;
+        fallbackTo = undefined;
+      }
     }
   });
   const last = eras[eras.length - 1];
-  if (asked && latestAnswered && !last.marked) last.pick = asked;
+  const currentReply = latestAnswered && pending === undefined;
+  const latest = currentReply && !stale ? marks.at(-1) : undefined;
+  const currentFallback = latest && activeModelFallback?.subtype === "model_refusal_fallback" &&
+    activeModelFallback.fallback_model && sameModelId(activeModelFallback.fallback_model, latest.answered)
+    ? activeModelFallback : undefined;
+  const orchestratorAsk = orchestratorSelection(agent, asked) ? asked : undefined;
+  const fallbackAsk = orchestratorSelection(agent, currentFallback?.original_model) ? currentFallback?.original_model : undefined;
+  if (currentReply && !last.marked && !orchestratorAsk && !fallbackAsk) last.pick = asked;
   for (const m of marks) {
     const line = out[m.at];
     if (line.kind !== "segment") continue;
-    const pick = eras[m.era].pick;
+    const era = eras[m.era];
+    const pick = era.pick ?? (!era.marked && m === latest ? fallbackAsk ?? orchestratorAsk : undefined);
+    const orchestrated = orchestratorSelection(era.agent, pick);
     const rm: ReplyModel = { answered: m.answered };
     if (pick) rm.picked = pick;
-    if (m.switched) rm.switched = m.switched;
-    if (pick && !sameModelId(pick, m.answered)) rm.off = true;
+    if (m.switched && !orchestrated) rm.switched = m.switched;
+    if (pick && !sameModelId(pick, m.answered) && (!orchestrated || m.fallback || (m === latest && currentFallback))) rm.off = true;
     out[m.at] = { ...line, seg: { ...line.seg, replyModel: rm } };
   }
   return out;

@@ -1,8 +1,8 @@
 // The model that wrote a reply, under it (#26534, docs/web/web.md "Model names", docs/design/DESIGN_SYSTEM.md "Reply
-// model label"): its name for people, quiet; "Switched to …" on the first reply after a switch of the model, in place of
-// a message the owner never typed; and, when the model that answered is not the one picked (a fallback, a re-route, a
-// swap), said plainly in the warning colour: "Answered by X (you picked Y)", never silent. A click or tap opens the
-// detail (ReplyModelDetail, loaded then): the name the provider reported, exactly as it came, with a copy button.
+// model label"): its name for people, quiet; "Switched to …" for ordinary model switches; and model differences
+// called out by the reply projection, said plainly in the warning colour: "Answered by X (you picked Y)".
+// Orchestrated replies use the answering model's name. A click or tap opens the provider's exact reported ID
+// with a copy button and the picked model where known.
 import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { replyModelName, type ReplyModel } from "../../lib/model-change";
@@ -30,7 +30,7 @@ export function ReplyModelLabel({ model }: { model: ReplyModel }) {
     </Suspense>
   );
   if (model.off) {
-    // a swap is never quiet: a note in the warning colour that may take two lines on a phone, its details a button
+    // A note in the warning colour that may take two lines on a phone, its details a button.
     return (
       <div role="note" data-reply-model="off" className="flex w-fit max-w-full min-w-0 items-start gap-1.5 rounded-control bg-orange-tint px-2.5 py-1.5 text-label leading-[1.45] text-orange">
         <Icon name="warning" size={13} stroke={2} className="mt-px shrink-0" />

@@ -33,6 +33,10 @@ name one step away, never silent about a swap.
 - "Which pick applied to this reply" is only known after a switch notice or from `requested_model` for the replies
   since the model last changed. `model_pick` is the next message's pick: comparing old replies with it flags every
   reply wrong the moment the owner picks another model.
+- Historical windows use their own switch notices. A pending model switch must not let the live requested model
+  label older replies, even when the archived and current replies name the same answering model.
+- Antigravity Orchestrator can change the answering model without changing the selected model. Keep a recorded
+  Orchestrator selection across those responses. A live session snapshot alone only describes the newest reply.
 - Hiding a transcript row changes more than the screen: an older Claude Code's user-line `/model` is in its `/rewind`
   list (`transcript/rewindlist.go`), so only the newer system-line form becomes a notice. A notice placed in a turn
   stretches that turn's "Worked for" time; a switch closes the exchange before it instead.
