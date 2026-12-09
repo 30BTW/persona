@@ -158,6 +158,8 @@ targets:
         product: TasksKernel
       - package: TasksKernel
         product: PersonalTodos
+      - package: TasksKernel
+        product: TaskWorkspace
     # app-entitlements.yml or a later opt-in include selects the file. XcodeGen writes these properties there and derives
     # CODE_SIGN_ENTITLEMENTS from the same path.
     entitlements:
@@ -758,6 +760,8 @@ targets:
         product: TasksKernel
       - package: TasksKernel
         product: PersonalTodos
+      - package: TasksKernel
+        product: TaskWorkspace
       - target: Persona
       # The test bundle directly imports LiveCommunicationKit too; keep its symbols weak on a Mac.
       - sdk: LiveCommunicationKit.framework

@@ -2,6 +2,7 @@
 import PersonaWire
 import SwiftUI
 import TasksKernel
+import TaskWorkspace
 
 /// Independent SwiftUI slice for Core Tasks (`CoreTasksStore`).
 /// Consumes server-ordered rows, server-computed counts, cursor pagination (including `requiresRefresh`),
@@ -13,6 +14,20 @@ struct CoreTasksListView: View {
     @Binding var showCreate: Bool
     /// The list's search (#24893): kept on this page only, never saved, gone when the page goes.
     @State private var query = ""
+    /// List vs Direction Board when the active manager announces `module.task-workspace` (#27130).
+    /// Always defaults to `.list` so initial open never changes and never triggers an eager `/board` read.
+    @State private var viewMode: CoreTasksViewMode = .list
+
+    private var workspaceAvailable: Bool {
+        TasksKernelRouting.showsWorkspaceBoard(
+            workspaceAccess: session.workspaceAccess,
+            hasWorkspaceStore: session.workspaceStore != nil
+        )
+    }
+
+    private var effectiveViewMode: CoreTasksViewMode {
+        TasksKernelRouting.effectiveCoreViewMode(viewMode, workspaceAvailable: workspaceAvailable)
+    }
 
     private var showManagerBadge: Bool {
         if case .all = store.scope {
@@ -23,17 +38,48 @@ struct CoreTasksListView: View {
 
     var body: some View {
         VStack(spacing: Theme.Space.flush) {
-            CoreTasksFilterStrip(store: store)
+            if workspaceAvailable {
+                SegmentedChoice(
+                    String(localized: "View"),
+                    [
+                        (value: CoreTasksViewMode.list, label: String(localized: "List")),
+                        (value: CoreTasksViewMode.board, label: String(localized: "Board [Tasks Kernel]")),
+                    ],
+                    selection: $viewMode
+                )
+                .labelsHidden()
                 .padding(.horizontal, Theme.Space.page)
-                .padding(.vertical, Theme.Space.s)
+                .padding(.top, Theme.Space.s)
+                .accessibilityIdentifier("tasksKernel.core.viewMode")
+            }
 
-            content
-                .pageSearchable(text: $query, placement: TodoListView.searchPlacement,
-                                prompt: String(localized: "Search Tasks [Tasks Kernel]"))
+            if effectiveViewMode == .board, let workspaceStore = session.workspaceStore {
+                TaskWorkspaceBoardView(
+                    store: workspaceStore,
+                    coreStore: store,
+                    session: session,
+                    openDetail: openDetail,
+                    showCreate: $showCreate
+                )
+            } else {
+                CoreTasksFilterStrip(store: store)
+                    .padding(.horizontal, Theme.Space.page)
+                    .padding(.vertical, Theme.Space.s)
+
+                content
+                    .pageSearchable(text: $query, placement: TodoListView.searchPlacement,
+                                    prompt: String(localized: "Search Tasks [Tasks Kernel]"))
+            }
+        }
+        .onChange(of: workspaceAvailable) { _, available in
+            if !available && viewMode != .list {
+                viewMode = .list
+            }
         }
         // The managers search the whole list once typing pauses; "" (and a page opened again) reads it whole. A search
         // the hub refused stays on the loaded rows until the words are cleared.
-        .task(id: session.coreSearches ? TodoSearch.words(query) : "") {
+        .task(id: effectiveViewMode == .list && session.coreSearches ? TodoSearch.words(query) : "") {
+            guard effectiveViewMode == .list else { return }
             let words = session.coreSearches ? TodoSearch.words(query) : ""
             if words.isEmpty {
                 if !store.search.isEmpty || store.searchRefused { await store.send(.setSearch("")) }

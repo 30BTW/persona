@@ -93,6 +93,7 @@ DEPENDENCIES = {
         )),
         {"package": "TasksKernel", "product": "TasksKernel"},
         {"package": "TasksKernel", "product": "PersonalTodos"},
+        {"package": "TasksKernel", "product": "TaskWorkspace"},
     ],
     "PersonaTests": [
         {"package": "PersonaWire"},
@@ -102,6 +103,7 @@ DEPENDENCIES = {
         {"package": "PersonaAgentSwitch"},
         {"package": "TasksKernel", "product": "TasksKernel"},
         {"package": "TasksKernel", "product": "PersonalTodos"},
+        {"package": "TasksKernel", "product": "TaskWorkspace"},
         {"target": "Persona"},
         {"sdk": "LiveCommunicationKit.framework", "weak": True},
         {"package": "PersonaCore", "product": "PersonaCoreTestSupport"},

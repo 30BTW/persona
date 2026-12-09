@@ -19,6 +19,22 @@ nonisolated enum TasksKernelRouting {
     static func helloLacksContracts(_ features: Set<String>) -> Bool {
         !features.isEmpty && !features.contains("tasks_contracts_v1") && !features.contains("module.personal-todos")
     }
+
+    /// Whether the Core Tasks page offers the List / Board switch for Task Workspace.
+    static func showsWorkspaceBoard(workspaceAccess: TaskModuleAccess, hasWorkspaceStore: Bool) -> Bool {
+        workspaceAccess == .available && hasWorkspaceStore
+    }
+
+    /// Resolves the active Core Tasks view mode, collapsing back to List when Task Workspace is unavailable.
+    static func effectiveCoreViewMode(_ requested: CoreTasksViewMode, workspaceAvailable: Bool) -> CoreTasksViewMode {
+        workspaceAvailable ? requested : .list
+    }
+}
+
+/// View mode for Core Tasks when Task Workspace is available on the active manager.
+nonisolated enum CoreTasksViewMode: String, CaseIterable, Hashable, Sendable {
+    case list
+    case board
 }
 
 /// Top-level surface when both Core Tasks and Personal To-dos are active.
@@ -143,6 +159,49 @@ nonisolated enum TasksKernelFormat {
 
     static func isTerminal(_ phase: CoreTaskPhase) -> Bool {
         phase == .done || phase == .cancelled
+    }
+
+    static func isClosedBoardSection(_ key: TodoBoardSectionKey) -> Bool {
+        key == .done || key == .cancelled
+    }
+
+    static func boardSectionTitle(_ key: TodoBoardSectionKey) -> String {
+        switch key {
+        case .needsYou: String(localized: "Needs You [Tasks Kernel]")
+        case .canWait: String(localized: "Can Wait [Tasks Kernel]")
+        case .inProgress: String(localized: "In Progress [Tasks Kernel]")
+        case .pendingReview: String(localized: "Pending Review [Tasks Kernel]")
+        case .waiting: String(localized: "Waiting [Tasks Kernel]")
+        case .todo: String(localized: "To Do [Tasks Kernel]")
+        case .someday: String(localized: "Someday [Tasks Kernel]")
+        case .done: String(localized: "Done [Tasks Kernel]")
+        case .cancelled: String(localized: "Cancelled [Tasks Kernel]")
+        case .unknown: String(localized: "Other [Tasks Kernel]")
+        }
+    }
+
+    static func boardSectionTone(_ key: TodoBoardSectionKey) -> StatusTone {
+        switch key {
+        case .needsYou: StatusPalette.needsYou
+        case .inProgress: StatusPalette.working
+        case .canWait, .waiting: StatusPalette.backgroundWaiting
+        case .pendingReview, .done: StatusPalette.unread
+        case .todo, .someday, .cancelled, .unknown: StatusPalette.idle
+        }
+    }
+
+    static func boardSectionSymbol(_ key: TodoBoardSectionKey) -> String {
+        switch key {
+        case .needsYou: Theme.Icon.needsYou
+        case .inProgress: Theme.Icon.working
+        case .canWait, .waiting: Theme.Icon.time
+        case .pendingReview: Theme.Icon.supervised
+        case .todo: Theme.Icon.todo
+        case .someday: Theme.Icon.someday
+        case .done: Theme.Icon.successFilled
+        case .cancelled: Theme.Icon.end
+        case .unknown: Theme.Icon.dot
+        }
     }
 
     static func filterTitle(_ filter: CoreTaskFilter) -> String {

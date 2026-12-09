@@ -4,6 +4,7 @@ import Observation
 import PersonaWire
 import PersonalTodos
 import TasksKernel
+import TaskWorkspace
 
 /// Page-scoped coordinator for TasksKernel (Core Tasks) and PersonalTodos.
 /// Owns capability discovery, transport scoping, store lifecycle (rebuild on scope change, reset on leave),
@@ -21,6 +22,7 @@ final class TasksKernelSession {
     private(set) var discovery: TasksDiscovery? = nil
     private(set) var coreAccess: TaskReadAccess = .unannounced
     private(set) var personalAccess: TaskModuleAccess = .unannounced
+    private(set) var workspaceAccess: TaskModuleAccess = .unannounced
     private(set) var resolvedManager: TaskManagerID? = nil
     private(set) var activeScope: TaskScope = .all
     private(set) var managerNames: [TaskManagerID: String] = [:]
@@ -32,6 +34,8 @@ final class TasksKernelSession {
     /// the rows it has loaded.
     var coreSearches: Bool { discovery?.searches(activeScope) ?? false }
     private(set) var personalStore: PersonalTodosStore? = nil
+    private(set) var workspaceStore: TaskWorkspaceStore? = nil
+    private(set) var workspaceTaskSummaries: [TaskID: TaskSummary] = [:]
 
     private(set) var coreTimeline: TaskLoadState<CoreTaskTimeline> = .idle
     private(set) var personalCalendar: TaskLoadState<PersonalTodoCalendar> = .idle
@@ -47,6 +51,7 @@ final class TasksKernelSession {
     @ObservationIgnored private var activationGeneration = 0
     @ObservationIgnored private var timelineGeneration = 0
     @ObservationIgnored private var calendarGeneration = 0
+    @ObservationIgnored private var workspaceHydrateGeneration = 0
 
     init() {}
 
@@ -73,6 +78,7 @@ final class TasksKernelSession {
             activeScope = scopeKey.scope
             discoveryLoaded = false
             isFallbackToLegacy = false
+            workspaceAccess = .unannounced
         }
 
         if managerNames != managerDisplayNames {
@@ -104,12 +110,14 @@ final class TasksKernelSession {
         }
         let nextCoreAccess = nextDiscovery.core(for: scopeKey.scope)
         let nextPersonalAccess = effectiveManager.map { nextDiscovery.personalTodos(for: $0) } ?? .unannounced
+        let nextWorkspaceAccess = effectiveManager.map { nextDiscovery.taskWorkspace(for: $0) } ?? .unannounced
         let fallback = TasksKernelRouting.shouldFallbackToLegacy(core: nextCoreAccess, personal: nextPersonalAccess)
 
         discovery = nextDiscovery
         resolvedManager = effectiveManager
         coreAccess = nextCoreAccess
         personalAccess = nextPersonalAccess
+        workspaceAccess = nextWorkspaceAccess
         isFallbackToLegacy = fallback
         discoveryLoaded = true
 
@@ -151,6 +159,25 @@ final class TasksKernelSession {
             personalClient = nil
             personalCalendar = .idle
         }
+
+        guard generation == activationGeneration, currentScopeKey == scopeKey else { return }
+
+        // Task Workspace store lifecycle (isolated from Core Tasks and Personal To-dos).
+        // Mounted without an initial /board fetch; the Board view refreshes on demand.
+        if nextWorkspaceAccess == .available, let manager = effectiveManager {
+            if let existing = workspaceStore, existing.manager == manager {
+                await existing.send(.setDiscovery(nextDiscovery))
+            } else {
+                await workspaceStore?.send(.reset)
+                workspaceTaskSummaries = [:]
+                let wClient = TaskWorkspaceClient(transport: transport, manager: manager)
+                workspaceStore = TaskWorkspaceStore(client: wClient, discovery: nextDiscovery)
+            }
+        } else if workspaceStore != nil {
+            await workspaceStore?.send(.reset)
+            workspaceStore = nil
+            workspaceTaskSummaries = [:]
+        }
     }
 
     /// Resets and releases all retained store data when leaving the page (P9, P11).
@@ -161,17 +188,22 @@ final class TasksKernelSession {
         transport = nil
         coreClient = nil
         discovery = nil
+        workspaceAccess = .unannounced
         discoveryLoaded = false
     }
 
     private func teardownStoresOnly() async {
         timelineGeneration &+= 1
         calendarGeneration &+= 1
+        workspaceHydrateGeneration &+= 1
         await coreStore?.send(.reset)
         await personalStore?.send(.reset)
+        await workspaceStore?.send(.reset)
         coreStore = nil
         personalStore = nil
         personalClient = nil
+        workspaceStore = nil
+        workspaceTaskSummaries = [:]
         coreTimeline = .idle
         personalCalendar = .idle
     }
@@ -198,6 +230,47 @@ final class TasksKernelSession {
 
     func canWriteCoreTask(at address: TaskAddress) -> Bool {
         discovery?.core(for: .manager(address.manager)).canWrite ?? coreAccess.canWrite
+    }
+
+    func canWriteWorkspace(for manager: TaskManagerID) -> Bool {
+        workspaceAccess == .available && (discovery?.core(for: .manager(manager)).canWrite ?? coreAccess.canWrite)
+    }
+
+    /// Hydrates open Core `TaskSummary` rows for tasks referenced by the Task Workspace board when the active
+    /// `CoreTasksStore` window does not already include them (for example when the list is filtered to Closed).
+    func hydrateWorkspaceTasksIfNeeded(for board: TodoBoardProjection, manager: TaskManagerID) async {
+        guard let client = coreClient else { return }
+        let openIDs = TaskWorkspaceBoardProjection.openTaskIDs(in: board)
+        guard !openIDs.isEmpty else { return }
+
+        var known = Set(workspaceTaskSummaries.keys)
+        if let rows = coreStore?.list.value?.rows {
+            for row in rows where row.manager == manager {
+                known.insert(row.id)
+            }
+        }
+        guard !openIDs.isSubset(of: known) else { return }
+
+        workspaceHydrateGeneration &+= 1
+        let gen = workspaceHydrateGeneration
+        do {
+            let read = try await client.list(scope: .manager(manager), filter: .active, limit: 200)
+            guard gen == workspaceHydrateGeneration, workspaceStore?.manager == manager else { return }
+            if case .updated(let page, _) = read {
+                var merged = workspaceTaskSummaries
+                for task in page.tasks where task.manager == manager {
+                    merged[task.id] = task
+                }
+                workspaceTaskSummaries = merged
+            }
+        } catch {
+            // Board cards remain navigable and degrade cleanly if hydration is cancelled or unavailable.
+        }
+    }
+
+    private func refreshWorkspaceIfLoaded() async {
+        guard let store = workspaceStore, store.board.value != nil else { return }
+        await store.send(.refresh)
     }
 
     func displayName(for manager: TaskManagerID) -> String {
@@ -262,6 +335,7 @@ final class TasksKernelSession {
         )
         let written = try await client.create(input, for: manager, operationID: operationID)
         await coreStore?.send(.refresh)
+        await refreshWorkspaceIfLoaded()
         return written
     }
 
@@ -278,6 +352,7 @@ final class TasksKernelSession {
         let written = try await client.edit(input, at: address, expected: expectedRevision)
         await coreStore?.send(.openDetail(address))
         await coreStore?.send(.refresh)
+        await refreshWorkspaceIfLoaded()
         return written
     }
 
@@ -308,6 +383,7 @@ final class TasksKernelSession {
         try await client.delete(address, expected: expectedRevision)
         await closeCoreDetail()
         await coreStore?.send(.refresh)
+        await refreshWorkspaceIfLoaded()
     }
 
     /// Makes the task at `address` wait for `input` (#26743), then reads its page and the list again (both say what
