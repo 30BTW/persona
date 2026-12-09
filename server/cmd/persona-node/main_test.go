@@ -30,34 +30,43 @@ func TestPersonaNodeDoesNotLinkTheHubOrTheManager(t *testing.T) {
 		"internal/extmgr", "internal/db", "internal/relay", "internal/modules/voice", "internal/modules/mail", "internal/lark",
 		"internal/modules/lark", "internal/botport", "internal/apns", "internal/bus", "internal/workspaceboard",
 		"internal/usagesource", "internal/admin"}
+	// One go list -deps per platform, the five at once (in turn they took 11 s on the test machine's full run).
 	for _, target := range []string{"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/amd64", "windows/amd64"} {
-		goos, goarch, _ := strings.Cut(target, "/")
-		cmd := exec.Command(goBin, "list", "-deps", "-f", "{{.ImportPath}}", ".")
-		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch)
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("go list -deps (%s): %v", target, err)
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			checkNodeDeps(t, goBin, forbidden, target)
+		})
+	}
+}
+
+// checkNodeDeps fails t for each package persona-node links for target (GOOS/GOARCH) that it must not.
+func checkNodeDeps(t *testing.T, goBin string, forbidden []string, target string) {
+	goos, goarch, _ := strings.Cut(target, "/")
+	cmd := exec.Command(goBin, "list", "-deps", "-f", "{{.ImportPath}}", ".")
+	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list -deps (%s): %v", target, err)
+	}
+	for _, dep := range strings.Fields(string(out)) {
+		if linksDatabase(dep) { // no database driver either, wherever it comes from
+			t.Errorf("persona-node (%s) links the database package %s", target, dep)
 		}
-		for _, dep := range strings.Fields(string(out)) {
-			if linksDatabase(dep) { // no database driver either, wherever it comes from
-				t.Errorf("persona-node (%s) links the database package %s", target, dep)
-			}
-			rel, ok := strings.CutPrefix(dep, modulePath)
-			if !ok {
-				continue
-			}
-			if rel == "internal/modules/all" { // the manager's list; the node's is internal/modules/all/node
-				t.Errorf("persona-node (%s) links the manager's modules (%s): a node-side module goes into "+
-					"internal/modules/all/node (docs/architecture/core-and-modules.md \"The node's modules\")", target, dep)
-			}
-			if rel == "internal/modules/lark/larkgate" { // node-side gate rules leaf (internal/modules/all/node/lark.go)
-				continue
-			}
-			for _, f := range forbidden {
-				if rel == f || strings.HasPrefix(rel, f+"/") {
-					t.Errorf("persona-node (%s) depends on %s: the device's program reaches the manager only over the node "+
-						"protocol; move what it needs into internal/node, internal/nodecmd or a contract package", target, dep)
-				}
+		rel, ok := strings.CutPrefix(dep, modulePath)
+		if !ok {
+			continue
+		}
+		if rel == "internal/modules/all" { // the manager's list; the node's is internal/modules/all/node
+			t.Errorf("persona-node (%s) links the manager's modules (%s): a node-side module goes into "+
+				"internal/modules/all/node (docs/architecture/core-and-modules.md \"The node's modules\")", target, dep)
+		}
+		if rel == "internal/modules/lark/larkgate" { // node-side gate rules leaf (internal/modules/all/node/lark.go)
+			continue
+		}
+		for _, f := range forbidden {
+			if rel == f || strings.HasPrefix(rel, f+"/") {
+				t.Errorf("persona-node (%s) depends on %s: the device's program reaches the manager only over the node "+
+					"protocol; move what it needs into internal/node, internal/nodecmd or a contract package", target, dep)
 			}
 		}
 	}

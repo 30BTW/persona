@@ -15,7 +15,9 @@ import (
 
 func historyDB(t *testing.T) (*DB, string) {
 	t.Helper()
-	url := freshDatabase(t)
+	// A copy of the manager template this binary migrated once, the same schema as a fresh migration: migrating each
+	// database from nothing made TestManualConversationInputResolutionCASAuditAndIdempotency take 11 s under load.
+	url := migratedDatabase(t, ManagerSet)
 	d, err := Open(context.Background(), url, ManagerSet)
 	if err != nil {
 		t.Fatal(err)
