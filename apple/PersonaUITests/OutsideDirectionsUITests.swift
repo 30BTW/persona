@@ -34,20 +34,35 @@ final class OutsideDirectionsUITests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let allow = springboard.alerts.buttons["允许"].firstMatch // i18n-ignore: system notification prompt
         if allow.waitForExistence(timeout: 2) { allow.tap() }
+        let drawer = app.descendants(matching: .any)["assistant-drawer-close"].firstMatch
         let end = Date().addingTimeInterval(30)
-        while !bound.exists && Date() < end {
+        while !drawer.exists && Date() < end {
             if let menu = app.buttons.matching(identifier: "assistant-sidebar-button").allElementsBoundByIndex.first(where: \.isHittable) {
                 menu.tapCenter()
-                _ = bound.waitForExistence(timeout: 5)
+                _ = drawer.waitForExistence(timeout: 5)
             } else {
                 usleep(500_000)
             }
+        }
+        XCTAssertTrue(drawer.exists, "the drawer did not open:\n\(app.debugDescription)")
+        // At the largest text the places above Pinned fill the screen, and the drawer's lazy list makes the bound row only
+        // once it is scrolled into view (#23635's Overview row pushed it below the fold).
+        let scroller = app.collectionViews.matching(identifier: "assistant-sidebar").firstMatch
+        var swipes = 0
+        _ = bound.waitForExistence(timeout: 5)
+        while !bound.exists && swipes < 8 {
+            scroller.swipeUp(velocity: .slow)
+            swipes += 1
+            _ = bound.waitForExistence(timeout: 1)
         }
         XCTAssertTrue(bound.exists, "the bound outside direction is missing:\n\(app.debugDescription)")
         let treeDeadline = Date().addingTimeInterval(15)
         while !bound.label.contains("等你 2") && Date() < treeDeadline { usleep(200_000) } // i18n-ignore
         if !bound.label.contains("等你 2") { shot("outside-tree-timeout") } // i18n-ignore
         XCTAssertTrue(bound.label.contains("等你 2"), "the direction tree did not land: \(bound.label)\n\(app.debugDescription)") // i18n-ignore
+        // Back to the drawer's top, where the captures and the checks after launch start.
+        let top = app.buttons["sidebar-main"].firstMatch
+        for _ in 0..<(swipes > 0 ? 8 : 0) where !top.isHittable { scroller.swipeDown(velocity: .slow) }
     }
 
     @MainActor private func outside(_ name: String) -> XCUIElement {
