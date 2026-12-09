@@ -440,10 +440,13 @@ func (p *Proxy) checkOf(r *http.Request, ext string) *check {
 	return nil
 }
 
-// credential is the password of a request's Proxy-Authorization for User ("": none).
+// credential is the password of a request's single Proxy-Authorization header for User ("": none or invalid).
 func credential(r *http.Request) string {
-	auth := r.Header.Get("Proxy-Authorization")
-	scheme, b64, ok := strings.Cut(auth, " ")
+	vals := r.Header.Values("Proxy-Authorization")
+	if len(vals) != 1 {
+		return ""
+	}
+	scheme, b64, ok := strings.Cut(vals[0], " ")
 	if !ok || !strings.EqualFold(scheme, "Basic") {
 		return ""
 	}
@@ -451,8 +454,8 @@ func credential(r *http.Request) string {
 	if err != nil {
 		return ""
 	}
-	user, pass, _ := strings.Cut(string(raw), ":")
-	if user != User {
+	user, pass, ok := strings.Cut(string(raw), ":")
+	if !ok || user != User || pass == "" {
 		return ""
 	}
 	return pass
