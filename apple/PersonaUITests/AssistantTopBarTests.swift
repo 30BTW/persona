@@ -198,7 +198,7 @@ final class AssistantTopBarTests: XCTestCase {
         XCTAssertLessThan(mainRow.frame.minY, app.buttons["sidebar-inbox"].firstMatch.frame.minY, "the main conversation is not the first row")
         XCTAssertEqual(app.buttons.matching(identifier: "sidebar-main").count, 1, "the main conversation shows more than once")
         XCTAssertTrue(app.drawerSettingsButton.exists, "no Settings at the drawer's foot")
-        XCTAssertTrue(app.buttons["搜索对话"].exists, "no search button")
+        XCTAssertTrue(app.textFields["assistant-sidebar-search"].exists, "no search field at the drawer's foot")
         shot(app, "sidebar")
         // A conversation the user opened, in Recent: the morning brief's is that scheduled task's own, under Scheduled Tasks (#3566, #5197).
         let pick = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "帮我约周五")).firstMatch

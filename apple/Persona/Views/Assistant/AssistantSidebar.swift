@@ -849,6 +849,13 @@ struct AssistantSidebar: View {
     /// chats, and the drawer itself only the assistant's chats — every page is a card under More, so the drawer no
     /// longer lists the places to go. Only the whole drawer, never a column of the Sidebar layout.
     private var tabDrawer: Bool { shell?.tabBar == true && part == .whole && drawer != nil }
+    private var usesDrawerFooter: Bool {
+        #if os(iOS)
+        part.usesDrawerFooter(onPhone: UIDevice.current.userInterfaceIdiom == .phone, hasDrawer: drawer != nil)
+        #else
+        false
+        #endif
+    }
     /// Which part this draws (#6332): the whole sidebar, or one piece of the Sidebar layout's column, which lays the
     /// rows inside the Agents list and puts the head, the main conversation and the foot around it
     /// (`UnifiedSidebarColumn`).
@@ -883,7 +890,7 @@ struct AssistantSidebar: View {
         case .header: unifiedHeader
         case .main: unifiedMain
         case .rows: unifiedRows
-        case .footer: shellFooter
+        case .footer: if usesDrawerFooter { phoneDrawerFooter } else { shellFooter }
         #else
         case .header, .main, .rows, .footer: whole // the Sidebar layout is the iPhone's and the iPad's (#6332)
         #endif
@@ -931,6 +938,9 @@ struct AssistantSidebar: View {
                         spacesSection
                         VStack { Divider() }.padding(.horizontal, Theme.Space.m).padding(.vertical, Theme.Space.s) // a row lays a bare Divider out upright
                         conversations(all, archived: archived)
+                        if usesDrawerFooter, !isShell {
+                            AssistantProfileFooter(machineID: machineID, openProfile: openProfile, openSettings: nil)
+                        }
                     } else {
                         results(searchRows(all))
                     }
@@ -944,7 +954,11 @@ struct AssistantSidebar: View {
             .environment(\.defaultMinListRowHeight, 0)
             .contentMargins(.bottom, Theme.Space.l, for: .scrollContent)
             .scrollDismissesKeyboard(.interactively)
-            footer
+            if usesDrawerFooter {
+                phoneDrawerFooter
+            } else {
+                footer
+            }
         }
         #if os(iOS)
         // A column (the iPad's split, the open iPhone Duo) keeps out of the keyboard only while its own search field is
@@ -962,8 +976,7 @@ struct AssistantSidebar: View {
         .background {
             if let drawer {
                 SidebarClosed(drawer: drawer) {
-                    ui.query = ""
-                    ui.searchOpen = false
+                    ui.resetSearch()
                     searching = false
                 }
             }
@@ -1107,6 +1120,10 @@ enum AssistantSidebarPart {
     /// The Sidebar layout's pieces (`UnifiedSidebarColumn`): its head, the main conversation held over the list, the
     /// rows inside the Agents list, and the foot (New Chat, Settings).
     case header, main, rows, footer
+
+    func usesDrawerFooter(onPhone: Bool, hasDrawer: Bool) -> Bool {
+        onPhone && hasDrawer && (self == .whole || self == .footer)
+    }
 }
 
 /// What an `AssistantSidebar`'s parts share: the search's words, and what its rows opened (End…, Rename…, Pin, All Chats,
@@ -1116,6 +1133,11 @@ enum AssistantSidebarPart {
 @MainActor @Observable final class AssistantSidebarUI {
     var query = ""
     var searchOpen = false
+
+    func resetSearch() {
+        query = ""
+        searchOpen = false
+    }
     #if os(iOS)
     /// The search over the whole window: the Sidebar layout's one search from its foot (#4206).
     var fullSearch = false
@@ -1284,13 +1306,12 @@ extension AssistantSidebar {
     // MARK: Top: the name, search
 
     @ViewBuilder private var topBar: some View {
-        if ui.searchOpen {
+        if !usesDrawerFooter, ui.searchOpen {
             HStack(spacing: Theme.Space.m) {
                 searchField
                 Button("Cancel") {
                     withAnimation(Theme.Motion.state) {
-                        ui.query = ""
-                        ui.searchOpen = false
+                        ui.resetSearch()
                         searching = false
                     }
                 }
@@ -1328,7 +1349,7 @@ extension AssistantSidebar {
                     // The same button as the top bar's beside it (2026-11-04: on iPhone Duo open, this one stood lower
                     // and larger than Chat History / New Chat in the next column).
                     AssistantTopBar.circle(Theme.Icon.search, label: String(localized: "Search Chats [Assistant Sidebar 55c9e4]"), id: "assistant-sidebar-search", action: openSearch)
-                } else {
+                } else if !usesDrawerFooter {
                     Button(action: openSearch) {
                         ThemedIcon(Theme.Icon.search)
                             .font(Theme.Font.heading)
@@ -1376,10 +1397,7 @@ extension AssistantSidebar {
         } else {
             HStack(spacing: Theme.Space.s) {
                 ThemedIcon(Theme.Icon.search).font(Theme.Font.secondaryMedium).foregroundStyle(.secondary)
-                TextField(String(localized: "Search Chats [Assistant Sidebar 55c9e4]"), text: Bindable(ui).query)
-                    .focused($searching)
-                    .submitLabel(.search)
-                    .autocorrectionDisabled()
+                searchInput
                 if !ui.query.isEmpty {
                     Button { ui.query = "" } label: { ThemedIcon(Theme.Icon.clear).foregroundStyle(.tertiary) }
                         .buttonStyle(.plain)
@@ -1390,6 +1408,13 @@ extension AssistantSidebar {
             .scaledFrame(height: Theme.Size.avatar)
             .background(Theme.Fill.chip, in: .capsule)
         }
+    }
+
+    private var searchInput: some View {
+        TextField(String(localized: "Search Chats [Assistant Sidebar 55c9e4]"), text: Bindable(ui).query)
+            .focused($searching)
+            .submitLabel(.search)
+            .autocorrectionDisabled()
     }
 
     // MARK: Spaces (#13500)
@@ -1576,7 +1601,9 @@ extension AssistantSidebar {
 
     private var phoneActions: some View {
         VStack(alignment: .leading, spacing: 0) {
-            action(String(localized: "New Chat [Quick Actions ea4b29]"), Theme.Icon.conversation, id: "sidebar-new", run: newConversation)
+            if !usesDrawerFooter {
+                action(String(localized: "New Chat [Quick Actions ea4b29]"), Theme.Icon.conversation, id: "sidebar-new", run: newConversation)
+            }
             meetingRow
             publishedPagesRow
             starredRow
@@ -2406,6 +2433,71 @@ extension AssistantSidebar {
 
     private var machineID: String { model.assistantConfig?.machineID ?? model.hubMachineID }
 
+    /// Fixed outside the list so the drawer's keyboard inset lifts the field and leaves the results above it.
+    private var phoneDrawerFooter: some View {
+        HStack(spacing: Theme.Space.xs) {
+            if let openSettings {
+                footButton(Theme.Icon.settings, label: String(localized: "Settings"), id: "sidebar-settings") {
+                    searching = false
+                    openSettings()
+                }
+                .overlay(alignment: .topTrailing) { if onOpenExtension == nil { ExtensionSettingsBadge() } }
+            }
+            drawerSearch
+            footButton(Theme.Icon.compose, label: String(localized: "New Chat [Quick Actions ea4b29]"),
+                       id: "sidebar-new", ink: Theme.accent, action: newConversation)
+        }
+        .padding(Theme.Space.xs)
+        .surface(in: .capsule)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("assistant-sidebar-footer")
+        .padding(.horizontal, Theme.Space.m)
+        .padding(.vertical, Theme.Space.s)
+    }
+
+    private var drawerSearch: some View {
+        Group {
+            if part == .footer {
+                // The unified sidebar searches both Chats and Agents in the existing full-window field.
+                Button(action: openFullSearch) {
+                    HStack(spacing: Theme.Space.xs) {
+                        ThemedIcon(Theme.Icon.search).accessibilityHidden(true)
+                        Text("Search").lineLimit(1)
+                        Spacer(minLength: Theme.Space.xs)
+                    }
+                    .tapTargetHeight()
+                    .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("sidebar-search")
+            } else {
+                HStack(spacing: Theme.Space.xs) {
+                    ThemedIcon(Theme.Icon.search)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    searchInput
+                        .tapTargetHeight()
+                        .onSubmit { searching = false }
+                        .accessibilityIdentifier("assistant-sidebar-search")
+                    if !ui.query.isEmpty {
+                        Button { ui.query = "" } label: {
+                            ThemedIcon(Theme.Icon.clear)
+                                .foregroundStyle(.secondary)
+                                .tapTargetFrame()
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear Search")
+                    }
+                }
+            }
+        }
+        .font(Theme.Font.secondary)
+        .padding(.leading, Theme.Space.s)
+        .background(Theme.Fill.well, in: .capsule)
+    }
+
     /// Persona's face and name with where it runs (a tap: its profile), Settings on the right (the tab bar is hidden while
     /// the drawer is out).
     @ViewBuilder private var footer: some View {
@@ -2435,12 +2527,13 @@ extension AssistantSidebar {
     }
 
     /// A round button of the Sidebar layout's foot, in the capsule they share.
-    private func footButton(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
+    private func footButton(_ symbol: String, label: String, id: String, ink: Color = .primary, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             ThemedIcon(symbol)
                 .font(Theme.Font.heading)
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(ink)
                 .scaledFrame(width: Theme.Size.avatarL, height: Theme.Size.avatarL)
+                .frame(minWidth: Theme.Size.tapTarget, minHeight: Theme.Size.tapTarget)
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)

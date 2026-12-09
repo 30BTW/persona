@@ -97,10 +97,11 @@ struct ComposerHoldMic: View {
     /// The dictation bar is over it and shows the listening itself: the mic under it does not pulse (a hidden pulse still
     /// stepped the window's animations every frame).
     var quiet = false
+    var idleSymbol = Theme.Icon.dictate
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ComposerMicFace(listening: dictation.isListening && !hold.holding && !quiet)
+        ComposerMicFace(listening: dictation.isListening && !hold.holding && !quiet, idleSymbol: idleSymbol)
             // The mic gone under the finger (the page went away, or the box closed to a line of voice and stop), or the
             // touch taken away (a call, a system alert): what was heard goes into the draft (`MicPress`).
             .modifier(MicPress(holds: !dictation.isListening, tap: tapped,

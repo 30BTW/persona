@@ -36,13 +36,14 @@ final class ComposerAccessibilityTests: XCTestCase {
         let send = app.buttons["shell-composer-send"].firstMatch
         let stop = app.buttons["shell-composer-stop"].firstMatch
         let mic = app.buttons["shell-composer-mic"].firstMatch
+        let voice = app.buttons["shell-composer-voice"].firstMatch
         let field = app.descendants(matching: .any)["shell-composer-field"].firstMatch
         guard plus.waitForExistence(timeout: 15) else {
             attachScreen("no + (\(what))")
             return XCTFail("no + (\(what))\n\(composerTree())")
         }
         attachScreen(what)
-        XCTAssertTrue(send.exists || stop.exists || mic.exists, "no send, interrupt or dictation control (\(what))\n\(composerTree())")
+        XCTAssertTrue(send.exists || stop.exists || mic.exists || voice.exists, "no send, interrupt or speech control (\(what))\n\(composerTree())")
         XCTAssertTrue(field.exists, "no input field (\(what))\n\(composerTree())")
         XCTAssertTrue(plus.isHittable, "+ is not hittable (\(what))")
 

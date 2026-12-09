@@ -72,6 +72,53 @@ final class AssistantSwipeToQuoteTests: XCTestCase {
         try launch(layout: "tabs", appearance: appearance)
         swipeReply()
         try checkQuoted(appearance: appearance)
+        let snippet = quotes.staticTexts[answer].firstMatch
+        let close = quotes.buttons.firstMatch
+        XCTAssertTrue(close.isHittable)
+        XCTAssertGreaterThan(close.frame.midX, snippet.frame.midX)
+        XCTAssertEqual(close.frame.midY, snippet.frame.midY, accuracy: 4, "the reply preview spans more than one line")
+        XCTAssertLessThanOrEqual(quotes.frame.maxY, element("shell-composer-field").frame.minY + 1)
+        close.tap()
+        XCTAssertTrue(quotes.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(keyboard.exists, "removing the preview should keep the composer focused")
+    }
+
+    @MainActor func testIdleCapsuleSwapsSpeechForSendAndBack() throws {
+        try launch(layout: "tabs")
+        let field = element("shell-composer-field")
+        let add = element("shell-composer-add")
+        let send = app.buttons["shell-composer-send"].firstMatch
+        let speech = [element("shell-composer-mic"), element("shell-composer-voice")].filter(\.exists)
+        XCTAssertEqual(speech.count, 1, "the empty capsule should offer one speech control")
+        let trailing = try XCTUnwrap(speech.first)
+        XCTAssertTrue(add.isHittable && trailing.isHittable)
+        XCTAssertLessThan(add.frame.midX, field.frame.midX)
+        XCTAssertLessThan(field.frame.midX, trailing.frame.midX)
+        XCTAssertTrue(trailing.frame.minY...trailing.frame.maxY ~= field.frame.midY, "the speech control is outside the input line")
+        XCTAssertFalse(send.exists)
+
+        field.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let draft = "Plan a picnic"
+        field.typeText(draft)
+        XCTAssertEqual(field.value as? String, draft)
+        XCTAssertTrue(send.waitForExistence(timeout: 5) && send.isEnabled)
+        XCTAssertGreaterThan(send.frame.midX, field.frame.midX)
+        XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY + 1, "the keyboard covers Send")
+
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
+        XCTAssertTrue(send.waitForNonExistence(timeout: 5))
+        element("shell-composer-dismiss-keyboard").tapCenter()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(trailing.waitForExistence(timeout: 5) && trailing.isHittable)
+
+        field.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        field.typeText(draft)
+        XCTAssertTrue(send.waitForExistence(timeout: 5) && send.isEnabled)
+        // XCTest's default hit point can fall outside the circular control (see TapCenter).
+        send.tapCenter()
+        XCTAssertTrue(app.staticTexts[draft].firstMatch.waitForExistence(timeout: 5), "Send did not submit the draft")
     }
 
     @MainActor func testTabBarDrawerOwnsOnlyRightwardEdgeDrags() throws {

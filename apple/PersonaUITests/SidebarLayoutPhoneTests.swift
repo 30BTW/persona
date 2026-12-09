@@ -104,6 +104,20 @@ final class SidebarLayoutPhoneTests: XCTestCase {
         XCTAssertFalse(element("unified-sidebar").exists, "the Sidebar layout on a phone with nothing picked")
     }
 
+    @MainActor func testMergedDrawerFooterKeepsBothSearchScopes() {
+        launch(["-tab", "assistant"])
+        let open = element("assistant-sidebar-button")
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+        let search = app.buttons["sidebar-search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5) && search.isHittable)
+        XCTAssertLessThan(app.drawerSettingsButton.frame.midX, search.frame.midX)
+        XCTAssertLessThan(search.frame.midX, app.drawerNewChatButton.frame.midX)
+        search.tap()
+        XCTAssertTrue(element("full-search-field").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("full-search-scope").exists)
+    }
+
     /// An Agent's chat asked for from outside (a notification, a Live Activity, a link): the page, with the face.
     @MainActor func testAnAgentsChatFromOutsideIsThePage() {
         launch(["-tab", "dev", "-openSession", agent])

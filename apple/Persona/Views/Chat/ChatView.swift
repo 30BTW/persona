@@ -6363,7 +6363,7 @@ struct ChatView: View {
             let from = isUser ? String(localized: "Me") : (model.session(key)?.agentLabel ?? "Claude")
             let quote = ContextRef.quote(text, from: from, msg: id, part: part)
             guard let quotes = ContextRef.adding(quote, to: model.composerContexts[key] ?? []) else { return }
-            withAnimation(Theme.Motion.state) { model.composerContexts[key] = quotes }
+            withAnimation(Theme.Motion.reduced ? nil : Theme.Motion.state) { model.composerContexts[key] = quotes }
             model.composerFocus = key // ready to type the reply, as in Telegram
         }
         // A message that led with comments puts them back over the box as cards, the words in it (iOS; the web does the same).

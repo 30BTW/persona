@@ -221,6 +221,10 @@ struct QuoteBar: View {
     @Binding var refs: [ContextRef]
     /// Feishu's pages draw their own blue; elsewhere the style's accent.
     var tint: Color?
+    var compactReplies = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var transition: AnyTransition { reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity) }
 
     var body: some View {
         // Several forwarded together (#3838) are one row with a line each, and one × takes them all.
@@ -233,16 +237,17 @@ struct QuoteBar: View {
                                 rows: run.map(ForwardMessage.line), tint: tint, icon: Theme.Icon.forwardMessage, note: r.route,
                                 removeLabel: String(localized: "Remove Forward")) {
                         let ids = Set(run.map(\.id))
-                        withAnimation(Theme.Motion.state) { refs.removeAll { ids.contains($0.id) } }
+                        withAnimation(reduceMotion ? nil : Theme.Motion.state) { refs.removeAll { ids.contains($0.id) } }
                     }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(transition)
                 } else {
                     QuoteBarRow(heading: r.quoteHeading, summary: r.quoteSummary, lines: refs.count == 1 ? 2 : 1, tint: tint,
                                 icon: r.isForward ? Theme.Icon.forwardMessage : nil, note: r.route,
-                                removeLabel: r.isForward ? String(localized: "Remove Forward") : String(localized: "Remove Quote")) {
-                        withAnimation(Theme.Motion.state) { refs.removeAll { $0.id == r.id } }
+                                removeLabel: r.isForward ? String(localized: "Remove Forward") : String(localized: "Remove Quote"),
+                                compact: compactReplies && r.kind == "quote" && r.route == nil) {
+                        withAnimation(reduceMotion ? nil : Theme.Motion.state) { refs.removeAll { $0.id == r.id } }
                     }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(transition)
                 }
             }
         }
@@ -265,6 +270,7 @@ struct QuoteBarRow: View {
     var note: String? = nil
     /// What × says to VoiceOver (Feishu's reply: Cancel Reply).
     var removeLabel = String(localized: "Remove Quote")
+    var compact = false
     var remove: () -> Void
     @Environment(\.buiTheme) private var theme
 
@@ -272,14 +278,24 @@ struct QuoteBarRow: View {
         let bui = AppStyle.current.usesBeautifulUI
         let tint = tint ?? (bui ? theme.colors.accent : Theme.accent)
         HStack(spacing: Theme.Space.xs) {
-            QuoteLines(heading: heading, icon: icon, summary: summary, lines: lines, rows: rows, note: note, tint: tint,
-                       ink: bui ? theme.colors.ink2 : .secondary, rule: !bui)
-                .padding(.vertical, bui ? Theme.Space.s : Theme.Space.xxs)
-                .padding(.leading, bui ? Theme.Space.m : 0)
+            if compact {
+                HStack(spacing: Theme.Space.s) {
+                    Text(heading).font(Theme.Font.captionStrong).foregroundStyle(tint)
+                    Text(summary).font(Theme.Font.caption).foregroundStyle(bui ? theme.colors.ink2 : Color.secondary)
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, Theme.Space.m)
+            } else {
+                QuoteLines(heading: heading, icon: icon, summary: summary, lines: lines, rows: rows, note: note, tint: tint,
+                           ink: bui ? theme.colors.ink2 : .secondary, rule: !bui)
+                    .padding(.vertical, bui ? Theme.Space.s : Theme.Space.xxs)
+                    .padding(.leading, bui ? Theme.Space.m : 0)
+            }
             Button(action: remove) {
                 ThemedIcon(Theme.Icon.close).font(Theme.Font.labelStrong)
                     .foregroundStyle(bui ? theme.colors.ink3 : Color.secondary)
-                    .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
+                    .tapTargetFrame()
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -287,7 +303,9 @@ struct QuoteBarRow: View {
             .accessibilityIdentifier(removeLabel)
         }
         .background {
-            if bui {
+            if compact {
+                Capsule().fill(bui ? theme.colors.inset : Theme.Fill.well)
+            } else if bui {
                 RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(theme.colors.inset)
                     .overlay(alignment: .leading) { Rectangle().fill(tint).frame(width: Theme.Size.bar) }
                     .clipShape(.rect(cornerRadius: Theme.Radius.control, style: .continuous))
