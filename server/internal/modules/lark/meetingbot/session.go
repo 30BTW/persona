@@ -91,6 +91,7 @@ type session struct {
 	voiceMu        sync.Mutex
 	voiceParentCtx context.Context
 	voiceCancel    context.CancelFunc
+	voiceDone      chan struct{}
 	voiceStopping  bool
 	voiceWG        sync.WaitGroup
 

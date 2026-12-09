@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -681,6 +682,397 @@ func (s *Service) activeSessionForMeeting(meetingID string) *session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.byMeetingID[meetingID]
+}
+
+type scriptedVoiceConn struct {
+	mu            sync.Mutex
+	readySent     bool
+	readCh        chan scriptedVoiceFrame
+	writeBinCh    chan []byte
+	closeEntered  chan struct{}
+	allowClose    chan struct{}
+	closeOnce     sync.Once
+	closed        chan struct{}
+	readyReturned chan struct{}
+}
+
+type scriptedVoiceFrame struct {
+	isBin bool
+	data  []byte
+	err   error
+}
+
+func newScriptedVoiceConn(allowClose chan struct{}) *scriptedVoiceConn {
+	return &scriptedVoiceConn{
+		readCh:        make(chan scriptedVoiceFrame, 8),
+		writeBinCh:    make(chan []byte, 8),
+		closeEntered:  make(chan struct{}, 1),
+		allowClose:    allowClose,
+		closed:        make(chan struct{}),
+		readyReturned: make(chan struct{}, 1),
+	}
+}
+
+func (c *scriptedVoiceConn) Read(ctx context.Context) (bool, []byte, error) {
+	c.mu.Lock()
+	sendReady := !c.readySent
+	c.readySent = true
+	c.mu.Unlock()
+	if sendReady {
+		select {
+		case c.readyReturned <- struct{}{}:
+		default:
+		}
+		return false, []byte(`{"type":"ready","input_rate":16000,"output_rate":24000}`), nil
+	}
+	select {
+	case f := <-c.readCh:
+		return f.isBin, f.data, f.err
+	case <-c.closed:
+		return false, nil, errors.New("closed")
+	case <-ctx.Done():
+		return false, nil, ctx.Err()
+	}
+}
+
+func (c *scriptedVoiceConn) WriteText(context.Context, []byte) error { return nil }
+
+func (c *scriptedVoiceConn) WriteBinary(ctx context.Context, data []byte) error {
+	cp := append([]byte(nil), data...)
+	select {
+	case c.writeBinCh <- cp:
+		return nil
+	case <-c.closed:
+		return errors.New("closed")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (c *scriptedVoiceConn) Close() error {
+	c.closeOnce.Do(func() {
+		close(c.closed)
+		select {
+		case c.closeEntered <- struct{}{}:
+		default:
+		}
+		if c.allowClose != nil {
+			<-c.allowClose
+		}
+	})
+	return nil
+}
+
+type recordingAudioConn struct {
+	mu          sync.Mutex
+	frames      []extwire.MeetingAudioFrame
+	failType    extwire.MeetingAudioFrameType
+	failErr     error
+	speakFailed chan struct{}
+}
+
+func (c *recordingAudioConn) Read(context.Context) (bool, []byte, error) { return false, nil, nil }
+func (c *recordingAudioConn) WriteBinary(context.Context, []byte) error  { return nil }
+func (c *recordingAudioConn) Close() error                               { return nil }
+func (c *recordingAudioConn) WriteText(_ context.Context, raw []byte) error {
+	var f extwire.MeetingAudioFrame
+	if json.Unmarshal(raw, &f) == nil {
+		c.mu.Lock()
+		c.frames = append(c.frames, f)
+		fail := c.failType != "" && f.Type == c.failType
+		err := c.failErr
+		c.mu.Unlock()
+		if fail {
+			if c.speakFailed != nil {
+				select {
+				case c.speakFailed <- struct{}{}:
+				default:
+				}
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func TestMeetingBotVoiceLifecycleRestartAndSelfExit(t *testing.T) {
+	newVoiceTestSession := func(t *testing.T, dialVoice func(context.Context) (meetingVoiceConn, error), audioConn meetingAudioConn) (*session, *audioUplink, context.CancelFunc) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		capPort := newFakeCapturePort(true)
+		recID := "rec_voice_lc"
+		capPort.liveRooms[recID] = &recordingwire.RoomView{
+			State:     recordingwire.RoomReady,
+			MachineID: "m1",
+			SessionID: "room-lc",
+		}
+		host := &fakeHost{
+			t:         t,
+			runCtx:    ctx,
+			enabled:   true,
+			cap:       capPort,
+			dialVoice: dialVoice,
+		}
+		svc := NewService(host)
+		svc.SetVoiceTimings(5*time.Millisecond, 5*time.Millisecond)
+		feed := &fakeCaptureFeed{done: make(chan struct{})}
+		var writeMu sync.Mutex
+		up := newAudioUplink(audioConn, &writeMu, feed, extwire.MeetingAudioFrame{
+			Type:     extwire.MAFReady,
+			Protocol: extwire.MeetingAudioProtocolV2,
+		})
+		sess := &session{
+			svc:            svc,
+			capture:        capPort,
+			recordingID:    recID,
+			meetingID:      "m_voice_lc",
+			attendance:     recordingwire.AttendanceParticipant,
+			feed:           feed,
+			voiceParentCtx: ctx,
+			audioUplink:    up,
+		}
+		t.Cleanup(func() {
+			sess.stopVoiceSession(extwire.MAClearStop)
+			cancel()
+		})
+		return sess, up, cancel
+	}
+
+	t.Run("self-exit clears voiceCancel so reconnect restarts voice", func(t *testing.T) {
+		conn1 := newScriptedVoiceConn(nil)
+		conn2 := newScriptedVoiceConn(nil)
+		dialed := make(chan int, 4)
+		var dialN atomic.Int32
+		sess, up, _ := newVoiceTestSession(t, func(context.Context) (meetingVoiceConn, error) {
+			n := int(dialN.Add(1))
+			dialed <- n
+			if n == 1 {
+				return conn1, nil
+			}
+			return conn2, nil
+		}, &recordingAudioConn{})
+
+		sess.reconcileVoice()
+		select {
+		case n := <-dialed:
+			if n != 1 {
+				t.Fatalf("first dial = %d, want 1", n)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for initial voice dial")
+		}
+		waitUntil(t, "initial downlink tap installed", func() bool { return sess.audioTap() != nil })
+
+		// Simulate transient uplink loss without reconcileVoice cancelling first, then voice conn drops.
+		sess.mu.Lock()
+		sess.audioUplink = nil
+		sess.mu.Unlock()
+		conn1.readCh <- scriptedVoiceFrame{err: errors.New("voice eof")}
+
+		// Wait for runVoiceLoop to exit on its own via !SupportsSpeak().
+		sess.voiceWG.Wait()
+
+		// Uplink reconnects and reconcileVoice runs: voice must start again.
+		sess.setAudioUplink(up)
+		sess.reconcileVoice()
+
+		select {
+		case n := <-dialed:
+			if n != 2 {
+				t.Fatalf("second dial = %d, want 2", n)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("reconcileVoice did not restart voice after runVoiceLoop exited on its own")
+		}
+	})
+
+	t.Run("rapid toggle serializes teardown so old loop cannot clobber new downlink tap", func(t *testing.T) {
+		allowClose1 := make(chan struct{})
+		conn1 := newScriptedVoiceConn(allowClose1)
+		conn2 := newScriptedVoiceConn(nil)
+		dialed := make(chan int, 4)
+		var dialN atomic.Int32
+		sess, _, _ := newVoiceTestSession(t, func(context.Context) (meetingVoiceConn, error) {
+			n := int(dialN.Add(1))
+			dialed <- n
+			if n == 1 {
+				return conn1, nil
+			}
+			return conn2, nil
+		}, &recordingAudioConn{})
+
+		sess.reconcileVoice()
+		select {
+		case <-dialed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for first voice dial")
+		}
+		waitUntil(t, "conn1 downlink tap installed", func() bool { return sess.audioTap() != nil })
+
+		// Switch to listener; conn1 blocks inside Close() before its deferred setAudioDownlinkTap(nil).
+		sess.setAttendance(recordingwire.AttendanceListener)
+		select {
+		case <-conn1.closeEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("conn1.Close() was not entered on listener switch")
+		}
+
+		// Immediately switch back to participant while conn1 is still unwinding.
+		sess.setAttendance(recordingwire.AttendanceParticipant)
+
+		// The replacement loop must not start dialing until the previous loop finishes teardown.
+		select {
+		case n := <-dialed:
+			close(allowClose1)
+			t.Fatalf("second voice loop dialed (#%d) concurrently while first loop was still tearing down", n)
+		case <-time.After(50 * time.Millisecond):
+		}
+
+		// Unblock conn1 teardown; gen 2 must now dial cleanly and own the downlink tap.
+		close(allowClose1)
+
+		select {
+		case n := <-dialed:
+			if n != 2 {
+				t.Fatalf("second dial = %d, want 2", n)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for second voice dial")
+		}
+		select {
+		case <-conn2.readyReturned:
+		case <-time.After(2 * time.Second):
+			t.Fatal("conn2 never became ready")
+		}
+		waitUntil(t, "conn1 finished teardown and conn2 holds active tap", func() bool {
+			tap := sess.audioTap()
+			if tap == nil {
+				return false
+			}
+			tap([]byte{1, 2, 3, 4})
+			select {
+			case got := <-conn2.writeBinCh:
+				return len(got) == 4
+			default:
+				return false
+			}
+		})
+	})
+
+	t.Run("double rapid toggle preserves transitive serialization across canceled middle generation", func(t *testing.T) {
+		allowClose1 := make(chan struct{})
+		conn1 := newScriptedVoiceConn(allowClose1)
+		conn3 := newScriptedVoiceConn(nil)
+		dialed := make(chan int, 4)
+		var dialN atomic.Int32
+		sess, _, _ := newVoiceTestSession(t, func(context.Context) (meetingVoiceConn, error) {
+			n := int(dialN.Add(1))
+			dialed <- n
+			if n == 1 {
+				return conn1, nil
+			}
+			return conn3, nil
+		}, &recordingAudioConn{})
+
+		sess.reconcileVoice()
+		select {
+		case <-dialed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for first voice dial")
+		}
+		waitUntil(t, "conn1 downlink tap installed", func() bool { return sess.audioTap() != nil })
+
+		// Gen 1 -> off (blocked in conn1.Close) -> Gen 2 (waiting on done1) -> off (cancels Gen 2) -> Gen 3 (waiting on done2).
+		sess.setAttendance(recordingwire.AttendanceListener)
+		select {
+		case <-conn1.closeEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("conn1.Close() was not entered on listener switch")
+		}
+		sess.setAttendance(recordingwire.AttendanceParticipant) // Gen 2
+		sess.setAttendance(recordingwire.AttendanceListener)    // cancels Gen 2
+		sess.setAttendance(recordingwire.AttendanceParticipant) // Gen 3
+
+		// Gen 3 must still wait until Gen 1 finishes tearing down even though Gen 2 was canceled.
+		select {
+		case n := <-dialed:
+			close(allowClose1)
+			t.Fatalf("Gen 3 dialed (#%d) concurrently while Gen 1 was still tearing down", n)
+		case <-time.After(50 * time.Millisecond):
+		}
+
+		close(allowClose1)
+
+		select {
+		case n := <-dialed:
+			if n != 2 {
+				t.Fatalf("post-teardown dial = %d, want 2", n)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for Gen 3 voice dial after Gen 1 closed")
+		}
+		select {
+		case <-conn3.readyReturned:
+		case <-time.After(2 * time.Second):
+			t.Fatal("conn3 never became ready")
+		}
+		waitUntil(t, "Gen 3 owns active downlink tap", func() bool {
+			tap := sess.audioTap()
+			if tap == nil {
+				return false
+			}
+			tap([]byte{5, 6, 7, 8})
+			select {
+			case got := <-conn3.writeBinCh:
+				return len(got) == 4
+			default:
+				return false
+			}
+		})
+	})
+
+	t.Run("failed SpeakStart does not trigger spurious Clear on attempt exit", func(t *testing.T) {
+		audioConn := &recordingAudioConn{
+			failType:    extwire.MAFSpeakStart,
+			failErr:     errors.New("uplink write failed"),
+			speakFailed: make(chan struct{}, 1),
+		}
+		conn1 := newScriptedVoiceConn(nil)
+		conn1.readCh <- scriptedVoiceFrame{isBin: true, data: make([]byte, 320)}
+		var dialN atomic.Int32
+		sess, _, _ := newVoiceTestSession(t, func(ctx context.Context) (meetingVoiceConn, error) {
+			if dialN.Add(1) == 1 {
+				return conn1, nil
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}, audioConn)
+
+		sess.reconcileVoice()
+		select {
+		case <-audioConn.speakFailed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("SpeakStart was never attempted")
+		}
+		select {
+		case <-conn1.closeEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("conn1 did not close after SpeakStart failure")
+		}
+		// Wait until attempt 1 has completely unwound (second dial attempt entered or tap cleared).
+		waitUntil(t, "attempt 1 unwound", func() bool {
+			return dialN.Load() >= 2
+		})
+
+		audioConn.mu.Lock()
+		frames := append([]extwire.MeetingAudioFrame(nil), audioConn.frames...)
+		audioConn.mu.Unlock()
+		for _, f := range frames {
+			if f.Type == extwire.MAFClear {
+				t.Fatalf("unexpected MAFClear sent after failed SpeakStart: %+v", frames)
+			}
+		}
+	})
 }
 
 func TestMeetingBotCardSetAttendanceAndWebSync(t *testing.T) {

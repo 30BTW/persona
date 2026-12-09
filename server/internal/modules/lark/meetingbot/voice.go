@@ -98,6 +98,7 @@ func (sess *session) reconcileVoice() {
 	sess.mu.Lock()
 	stopping := sess.voiceStopping
 	want := !stopping &&
+		sess.capture != nil &&
 		sess.attendance == recordingwire.AttendanceParticipant &&
 		sess.audioUplink != nil && sess.audioUplink.SupportsSpeak()
 	parentCtx := sess.voiceParentCtx
@@ -105,11 +106,34 @@ func (sess *session) reconcileVoice() {
 
 	if want {
 		if sess.voiceCancel == nil && parentCtx != nil && parentCtx.Err() == nil {
+			prevDone := sess.voiceDone
 			vctx, cancel := context.WithCancel(parentCtx)
+			done := make(chan struct{})
 			sess.voiceCancel = cancel
+			sess.voiceDone = done
 			sess.voiceWG.Add(1)
 			go func() {
 				defer sess.voiceWG.Done()
+				var shouldReconcile bool
+				defer func() {
+					sess.voiceMu.Lock()
+					if sess.voiceDone == done {
+						sess.voiceCancel = nil
+						sess.voiceDone = nil
+						shouldReconcile = vctx.Err() == nil
+					}
+					sess.voiceMu.Unlock()
+					close(done)
+					if shouldReconcile {
+						sess.reconcileVoice()
+					}
+				}()
+				if prevDone != nil {
+					<-prevDone
+				}
+				if vctx.Err() != nil {
+					return
+				}
 				sess.runVoiceLoop(vctx)
 			}()
 		}
@@ -463,6 +487,9 @@ connected:
 				serr := up.SpeakStart(sctx, id, outputRate, text)
 				scancel()
 				if serr != nil {
+					stateMu.Lock()
+					speakOpened = false
+					stateMu.Unlock()
 					return serr
 				}
 				stateMu.Lock()
