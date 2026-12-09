@@ -17,6 +17,7 @@
   "tool_output": "Output",
   "show_output": "Show output",
   "tool_failed": "Failed",
+  "tool_unfinished": "Not finished",
   "tool_verb_run": "Ran",
   "tool_verb_read": "Read",
   "tool_verb_edit": "Edited",

@@ -101,6 +101,47 @@ describe("sharing uses the frozen HTTP contract", () => {
     }
   });
 
+  it("renders only non-empty tool results in the authenticated share preview", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await initI18n("en");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const message = {
+      message_id: "exec-1",
+      role: "assistant" as const,
+      text: "Done.",
+      execution: [
+        // Completed Codex MCP call whose result had no publishable text: the
+        // server records empty/whitespace-only result entries (completed-empty marker).
+        { kind: "tool" as const, tool_id: "t-image", name: "mcp__example__frame", arguments: "{}", results: [{ text: "" }, { text: "\n" }] },
+        { kind: "tool" as const, tool_id: "t-ok", name: "Bash", arguments: '{"command":"echo ok"}', results: [{ text: "ok output" }] },
+        // Genuinely pending call with no result record.
+        { kind: "tool" as const, tool_id: "t-pending", name: "Bash", arguments: '{"command":"sleep"}' },
+      ],
+    };
+    try {
+      await act(async () => root.render(createElement(PlainMessage, { message })));
+      // The work disclosure is folded and mounts its panel on click.
+      const toggle = host.querySelector<HTMLButtonElement>(".share-work button");
+      expect(toggle).not.toBeNull();
+      await act(async () => { toggle?.click(); await Promise.resolve(); });
+      for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); });
+
+      const pres = [...host.querySelectorAll("pre")].map((el) => el.textContent ?? "");
+      expect(pres).toContain("ok output");
+      // Empty and whitespace-only marker results (and the pending call) must not
+      // produce an empty/blank result block; the preview filters with trim().
+      expect(pres.some((text) => text.trim().length === 0)).toBe(false);
+      expect(host.textContent).toContain("mcp__example__frame");
+      expect(host.textContent).toContain("ok output");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      await initI18n("zh-Hans");
+    }
+  });
+
   it.each([
     { lang: "en", kind: "agent", message: "Couldn't retrieve a copy of this link. Your previously shared links were kept." },
     { lang: "zh-Hans", kind: "assistant", message: "无法取回这个链接。此前分享的链接已保留。" },

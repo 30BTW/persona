@@ -14,6 +14,7 @@
   "tool_output": "输出",
   "show_output": "查看输出",
   "tool_failed": "失败",
+  "tool_unfinished": "未完成",
   "tool_verb_run": "运行了",
   "tool_verb_read": "读取了",
   "tool_verb_edit": "编辑了",

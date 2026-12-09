@@ -245,10 +245,19 @@ function executionDisclosure(
   for (const item of execution) {
     if (item.kind === "tool") {
       const summaryInfo = formatToolSummary(item, t);
-      const entry = element("section", undefined, summaryInfo.failed ? "share-work-entry share-work-tool is-error" : "share-work-entry share-work-tool");
+      const entryClasses = ["share-work-entry", "share-work-tool"];
+      if (summaryInfo.failed) entryClasses.push("is-error");
+      if (summaryInfo.unfinished) entryClasses.push("is-unfinished");
+      const entry = element("section", undefined, entryClasses.join(" "));
 
       const head = element("div", undefined, "share-tool-row-head");
-      const dot = element("span", undefined, summaryInfo.failed ? "share-tool-dot is-error" : "share-tool-dot");
+      const dotClasses = ["share-tool-dot"];
+      if (summaryInfo.failed) {
+        dotClasses.push("is-error");
+      } else if (summaryInfo.unfinished) {
+        dotClasses.push("is-pending");
+      }
+      const dot = element("span", undefined, dotClasses.join(" "));
       dot.setAttribute("aria-hidden", "true");
       head.append(dot);
 
@@ -261,6 +270,9 @@ function executionDisclosure(
       }
       if (summaryInfo.failed) {
         head.append(element("span", t("public-share.tool_failed"), "share-tool-error-badge"));
+      }
+      if (summaryInfo.unfinished) {
+        head.append(element("span", t("public-share.tool_unfinished"), "share-tool-unfinished-badge"));
       }
       entry.append(head);
 

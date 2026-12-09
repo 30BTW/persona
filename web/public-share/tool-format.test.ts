@@ -87,6 +87,38 @@ describe("public-share tool summary formatting", () => {
     expect(failed.failureSummary).toContain("permission denied");
   });
 
+  it("marks a tool call with no result entry as unfinished without throwing", () => {
+    const pending = formatToolSummary(
+      {
+        kind: "tool",
+        tool_id: "t-pending",
+        name: "Bash",
+        arguments: JSON.stringify({ command: "npm test -- --run" }),
+        results: [],
+      },
+      en,
+    );
+    expect(pending.unfinished).toBe(true);
+    expect(pending.outputs).toEqual([]);
+    expect(pending.failed).toBe(false);
+    expect(pending.verb).toBe("Ran");
+    expect(pending.target).toBe("npm test -- --run");
+
+    // A payload that omitted the results field entirely (older server shape).
+    const missing = formatToolSummary(
+      { kind: "tool", tool_id: "t-missing", name: "Read", arguments: '{"file_path":"README.md"}' } as unknown as Parameters<typeof formatToolSummary>[0],
+      zh,
+    );
+    expect(missing.unfinished).toBe(true);
+    expect(missing.verb).toBe("读取了");
+
+    const finished = formatToolSummary(
+      { kind: "tool", tool_id: "t-done", name: "Bash", arguments: '{"command":"echo ok"}', results: [{ text: "ok" }] },
+      en,
+    );
+    expect(finished.unfinished).toBe(false);
+  });
+
   it("falls back safely on non-JSON or hostile arguments", () => {
     const raw = formatToolSummary(
       {

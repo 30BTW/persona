@@ -569,6 +569,9 @@ function MessageChoice({ message, type, name, checked, disabled, onChange }: { m
 }
 export function PlainMessage({ message: m }: { message: PublicMessage }) {
   return <article><div className="share-label">{t(m.role === "user" ? "public-share.user" : "public-share.assistant")}</div><div className="share-markdown"><MarkdownOnDemand text={m.text} small sharePreview /></div>
-    {!!m.execution?.length && <Disclosure className="share-work" panelClassName="flex flex-col gap-2">{m.execution.map((item, index) => <div className="share-box" key={index}>{item.kind === "tool" ? <><strong>{item.name}</strong><p>{label("arguments")}</p><pre>{item.arguments}</pre><p>{label("results")}</p>{(item.results ?? []).map((r, i) => <pre key={i}>{r.text}</pre>)}</> : <>{item.kind === "agent" && <strong>{label("agent_work")}</strong>}<div className="share-markdown"><MarkdownOnDemand text={item.text} small sharePreview /></div></>}</div>)}</Disclosure>}
+    {!!m.execution?.length && <Disclosure className="share-work" panelClassName="flex flex-col gap-2">{m.execution.map((item, index) => {
+      const visibleResults = item.kind === "tool" ? (item.results ?? []).filter((r) => r.text.trim().length > 0) : [];
+      return <div className="share-box" key={index}>{item.kind === "tool" ? <><strong>{item.name}</strong><p>{label("arguments")}</p><pre>{item.arguments}</pre>{visibleResults.length > 0 && <><p>{label("results")}</p>{visibleResults.map((r, i) => <pre key={i}>{r.text}</pre>)}</>}</> : <>{item.kind === "agent" && <strong>{label("agent_work")}</strong>}<div className="share-markdown"><MarkdownOnDemand text={item.text} small sharePreview /></div></>}</div>;
+    })}</Disclosure>}
   </article>;
 }

@@ -1415,3 +1415,95 @@ func TestShareInspectPreviewUniqueMessageIDsAndAttribute(t *testing.T) {
 		t.Fatalf("ownership-claim confirm = %d %+v, want 200", code, cOut)
 	}
 }
+
+// TestPublicShareResultlessToolKeepsPageWhole is the DB-backed end of the
+// unfinished-tool fix: a sealed share whose assistant turn carries a tool call
+// with no result entry must still serve HTTP 200 with an explicit empty results
+// array on that tool. Before the fix the strict public viewer rejected such a
+// payload and replaced the whole page with its error state; the current viewer
+// tolerates the shape and marks the call unfinished.
+func TestPublicShareResultlessToolKeepsPageWhole(t *testing.T) {
+	ctx := context.Background()
+	dsn := os.Getenv(dbtest.Env)
+	if dsn == "" {
+		t.Skip("test database is required")
+	}
+	store, err := db.Open(ctx, dsn, db.AllSets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	owner := db.SessionShareOwnership{Machine: "synthetic-resultless-machine", SessionID: "synthetic-resultless-session", Issuer: "synthetic-resultless-authority", Subject: "50000000-0000-4000-8000-000000000001", Incarnation: "synthetic-resultless-incarnation", Generation: "synthetic-resultless-generation"}
+	owner, err = store.AttributeSession(ctx, owner, "synthetic-admin", "Synthetic resultless acceptance", "synthetic-checkpoint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := devicewire.ShareAuthority{Issuer: owner.Issuer, Machine: owner.Machine, Generation: owner.Generation}
+	handle := make([]byte, 16)
+	if _, err = rand.Read(handle); err != nil {
+		t.Fatal(err)
+	}
+	d := New(Options{Store: store})
+	d.cfg = devicewire.Config{ShareAuthorities: map[string]devicewire.ShareAuthority{owner.Machine: a}, SharePublicOrigin: "http://share.example.test:18661", ShareRoutingHandle: handle}
+	token, err := d.mintShareToken(handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sealedShare{
+		Owner:     owner,
+		Authority: a,
+		Excluded:  map[string]bool{},
+		Meta:      shareMetadata{ID: "synthetic-resultless-share", Title: "Resultless tool", Revision: 1, ContentVersion: 1, Status: "active", Publication: "frozen", Tools: true, OpenAt: shareOpenAtStart, Created: time.Now().UTC(), Updated: time.Now().UTC(), Expires: time.Now().Add(time.Hour)},
+		Messages: []devicewire.ShareProjectionMessage{{
+			Identity: "synthetic-resultless-turn",
+			Message: devicewire.PublicShareMessage{
+				ID:   "synthetic-resultless-msg",
+				Role: devicewire.PublicShareRoleAssistant,
+				Text: "Still running.",
+				Execution: []devicewire.ShareExecution{{
+					Kind:      devicewire.ShareExecutionKindTool,
+					ToolID:    "synthetic-resultless-tool",
+					Name:      "Bash",
+					Arguments: `{"command":"npm test"}`,
+					Results:   nil,
+				}},
+			},
+		}},
+	}
+	row := db.ShareRow{ID: s.Meta.ID, Issuer: owner.Issuer, Subject: owner.Subject, Machine: owner.Machine, Session: owner.SessionID, Hash: shareHash([]byte(token)), Active: true, TargetKind: db.ShareTargetAgent}
+	if err = store.ShareTransaction(ctx, func(tx *db.ShareTx) error { return saveSealed(tx, row, s) }); err != nil {
+		t.Fatal(err)
+	}
+	mux := d.Handler(http.NotFoundHandler())
+	r := httptest.NewRequest(http.MethodGet, "/api/public/agent-shares/"+token, nil)
+	r = r.WithContext(devicewire.WithCaller(r.Context(), devicewire.Caller{Kind: devicewire.CallerKindAnonymous}))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("public read status = %d body=%s", w.Code, w.Body.String())
+	}
+	var out map[string]any
+	if err = json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	msgs, ok := out["messages"].([]any)
+	if !ok || len(msgs) != 1 {
+		t.Fatalf("messages = %#v", out["messages"])
+	}
+	exec, ok := msgs[0].(map[string]any)["execution"].([]any)
+	if !ok || len(exec) != 1 {
+		t.Fatalf("execution = %#v", msgs[0])
+	}
+	tool := exec[0].(map[string]any)
+	if tool["name"] != "Bash" {
+		t.Fatalf("pending tool missing from response: %v", tool)
+	}
+	results, ok := tool["results"].([]any)
+	if !ok {
+		t.Fatalf("public wire must carry a results array for the pending tool: %s", w.Body.String())
+	}
+	if len(results) != 0 {
+		t.Fatalf("pending results = %v, want an empty array", results)
+	}
+	t.Log("result-less tool public read serves 200 with an explicit empty results array PASS")
+}

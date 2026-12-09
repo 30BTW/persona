@@ -18,6 +18,8 @@ export interface ToolPresentation {
   extraArgs?: string;
   /** Formatted non-empty tool outputs for the collapsed details disclosure. */
   outputs: string[];
+  /** True when the call has no result entry at all (still running, interrupted, or result never arrived). */
+  unfinished: boolean;
   /** True when tool output indicates an error, refusal, or non-zero exit. */
   failed: boolean;
   /** Concise single-line failure excerpt shown in the summary when failed. */
@@ -195,9 +197,13 @@ function detectFailure(outputs: readonly string[]): { failed: boolean; summary?:
 }
 
 export function formatToolSummary(item: ToolExecution, t: Translator): ToolPresentation {
-  const outputs = item.results
+  const resultEntries = Array.isArray(item.results) ? item.results : [];
+  const outputs = resultEntries
     .map((res) => formatToolPayload(res.text))
     .filter((text) => text.trim().length > 0);
+  // No result entry means the call never finished from the share's perspective;
+  // a result that only formats to empty text still counts as a completed call.
+  const unfinished = resultEntries.length === 0;
   const failure = detectFailure(outputs);
   const normalized = item.name.trim().toLowerCase();
   const obj = parseJsonObject(item.arguments);
@@ -212,6 +218,7 @@ export function formatToolSummary(item: ToolExecution, t: Translator): ToolPrese
       ...(isShortSingleLine ? { target: rawArg } : {}),
       ...(!isShortSingleLine && rawArg ? { extraArgs: rawArg } : {}),
       outputs,
+      unfinished,
       failed: failure.failed,
       ...(failure.summary ? { failureSummary: failure.summary } : {}),
     };
@@ -231,6 +238,7 @@ export function formatToolSummary(item: ToolExecution, t: Translator): ToolPrese
       ...(desc && desc !== cmd ? { note: desc } : {}),
       extraArgs: formatRemainingArgs(obj, consumed),
       outputs,
+      unfinished,
       failed: failure.failed,
       ...(failure.summary ? { failureSummary: failure.summary } : {}),
     };
@@ -260,6 +268,7 @@ export function formatToolSummary(item: ToolExecution, t: Translator): ToolPrese
       ...(target ? { target } : {}),
       extraArgs: formatRemainingArgs(obj, consumed),
       outputs,
+      unfinished,
       failed: failure.failed,
       ...(failure.summary ? { failureSummary: failure.summary } : {}),
     };
@@ -278,6 +287,7 @@ export function formatToolSummary(item: ToolExecution, t: Translator): ToolPrese
       ...(file ? { target: file } : {}),
       extraArgs: formatRemainingArgs(obj, consumed),
       outputs,
+      unfinished,
       failed: failure.failed,
       ...(failure.summary ? { failureSummary: failure.summary } : {}),
     };
@@ -295,6 +305,7 @@ export function formatToolSummary(item: ToolExecution, t: Translator): ToolPrese
       ...(file ? { target: file } : {}),
       extraArgs: formatRemainingArgs(obj, consumed),
       outputs,
+      unfinished,
       failed: failure.failed,
       ...(failure.summary ? { failureSummary: failure.summary } : {}),
     };
@@ -318,6 +329,7 @@ export function formatToolSummary(item: ToolExecution, t: Translator): ToolPrese
       ...(target ? { target } : {}),
       extraArgs: formatRemainingArgs(obj, consumed),
       outputs,
+      unfinished,
       failed: failure.failed,
       ...(failure.summary ? { failureSummary: failure.summary } : {}),
     };
@@ -335,6 +347,7 @@ export function formatToolSummary(item: ToolExecution, t: Translator): ToolPrese
       ...(dir ? { target: dir } : {}),
       extraArgs: formatRemainingArgs(obj, consumed),
       outputs,
+      unfinished,
       failed: failure.failed,
       ...(failure.summary ? { failureSummary: failure.summary } : {}),
     };
@@ -348,6 +361,7 @@ export function formatToolSummary(item: ToolExecution, t: Translator): ToolPrese
       ...(url ? { target: url } : {}),
       extraArgs: formatRemainingArgs(obj, consumed),
       outputs,
+      unfinished,
       failed: failure.failed,
       ...(failure.summary ? { failureSummary: failure.summary } : {}),
     };
@@ -360,6 +374,7 @@ export function formatToolSummary(item: ToolExecution, t: Translator): ToolPrese
     ...(target ? { target } : {}),
     extraArgs: formatRemainingArgs(obj, consumed),
     outputs,
+    unfinished,
     failed: failure.failed,
     ...(failure.summary ? { failureSummary: failure.summary } : {}),
   };

@@ -2,7 +2,7 @@
 export type ShareTargetKind = "agent" | "assistant";
 export type ShareOpenAt = "start" | "latest";
 export type Selection = { mode: "all" } | { mode: "from"; from_message_id: string } | { mode: "individual"; message_ids: string[] };
-export type Execution = { kind: "text"; text: string } | { kind: "tool"; tool_id: string; name: string; arguments: string; results: { text: string }[] } | { kind: "agent"; tool_id: string; text: string };
+export type Execution = { kind: "text"; text: string } | { kind: "tool"; tool_id: string; name: string; arguments: string; /** Absent or empty for a tool call that has no result yet (still running, interrupted, or result never arrived). */ results?: { text: string }[] } | { kind: "agent"; tool_id: string; text: string };
 export interface PublicMessage {
   message_id: string;
   role: "user" | "assistant";

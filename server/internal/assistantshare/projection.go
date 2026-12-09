@@ -665,8 +665,9 @@ type toolCall struct {
 }
 
 // execution is the call as share work details, sanitized like an Agent session's tool calls
-// (transcript/share_projection.go); ok is false when any part of it cannot be published. A call with no result is
-// left out too: an empty results list leaves the wire (omitempty), and readers refuse a tool call without one.
+// (transcript/share_projection.go); ok is false when any part of it cannot be published.
+// Assistant-conversation shares publish only calls that have at least one result, so a call
+// with no result is left out.
 func (c toolCall) execution() (devicewire.ShareExecution, bool) {
 	if c.leftOut || len(c.results) == 0 {
 		return devicewire.ShareExecution{}, false

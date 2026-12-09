@@ -398,6 +398,11 @@ body {
   opacity: 1;
 }
 
+.share-tool-dot.is-pending {
+  background: var(--orange);
+  opacity: 1;
+}
+
 .share-tool-verb {
   font-size: 0.8125rem;
   font-weight: 600;
@@ -429,6 +434,10 @@ body {
   border-color: color-mix(in srgb, var(--red) 35%, var(--line));
 }
 
+.share-work-tool.is-unfinished .share-tool-target {
+  border-color: color-mix(in srgb, var(--orange) 35%, var(--line));
+}
+
 .share-tool-error-badge {
   display: inline-flex;
   align-items: center;
@@ -436,6 +445,18 @@ body {
   border-radius: 999px;
   background: color-mix(in srgb, var(--red) 12%, transparent);
   color: var(--red);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.share-tool-unfinished-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.0625rem 0.4375rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--orange) 12%, transparent);
+  color: var(--orange);
   font-size: 0.6875rem;
   font-weight: 600;
   white-space: nowrap;

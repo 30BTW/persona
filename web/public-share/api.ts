@@ -73,13 +73,19 @@ function execution(input: unknown): Execution {
   const e = record(input);
   if (e.kind === "text") return { kind: "text", text: text(e.text) };
   if (e.kind === "agent") return { kind: "agent", tool_id: text(e.tool_id, 256), text: text(e.text) };
-  if (e.kind === "tool" && Array.isArray(e.results) && e.results.length <= 100) {
+  if (e.kind === "tool") {
+    // Older snapshots and producers built before ShareExecution's custom JSON
+    // marshaler omit the field (the DTO tag is omitempty); the current server
+    // always sends a results array. Absence or null means "not finished", not a
+    // malformed page: normalize to an empty list so the call still renders.
+    const rawResults = e.results === undefined || e.results === null ? [] : e.results;
+    if (!Array.isArray(rawResults) || rawResults.length > 100) throw new PublicReadError(0, "invalid_response");
     return {
       kind: "tool",
       tool_id: text(e.tool_id, 256),
       name: text(e.name, 256),
       arguments: text(e.arguments),
-      results: e.results.map((r) => ({ text: text(record(r).text) })),
+      results: rawResults.map((r) => ({ text: text(record(r).text) })),
     };
   }
   throw new PublicReadError(0, "invalid_response");

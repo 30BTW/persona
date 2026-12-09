@@ -2,6 +2,7 @@ package devicewire
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -338,6 +339,32 @@ type ShareExecution struct {
 }
 type ShareResult struct {
 	Text string `json:"text"`
+}
+
+// MarshalJSON keeps the public share wire contract stable: a tool execution
+// always carries a "results" array, including when the call has no result yet
+// (a session shared while the tool was still running, an interrupted turn, or a
+// result that never arrived). Older strict viewers rejected a tool without a
+// results array and replaced the whole page with their error state; current
+// viewers also tolerate the omitted field. Encoding the array explicitly keeps
+// every producer on one shape, and an empty list means "no result yet". Text
+// and agent steps keep the struct's omitempty shape.
+func (e ShareExecution) MarshalJSON() ([]byte, error) {
+	type shareExecutionAlias ShareExecution
+	if e.Kind == ShareExecutionKindTool {
+		results := e.Results
+		if results == nil {
+			results = []ShareResult{}
+		}
+		return json.Marshal(struct {
+			shareExecutionAlias
+			Results []ShareResult `json:"results"`
+		}{
+			shareExecutionAlias: shareExecutionAlias(e),
+			Results:             results,
+		})
+	}
+	return json.Marshal(shareExecutionAlias(e))
 }
 
 // PublicShareMessageID identifies one message inside a share. Snapshots and

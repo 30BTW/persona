@@ -321,6 +321,7 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 				}
 				var results []devicewire.ShareResult
 				badResult := false
+				hasResultRecord := item.Result != nil
 				if item.Result != nil {
 					for _, part := range item.Result.Content {
 						if part.Type != "text" {
@@ -337,6 +338,19 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 				}
 				if badResult {
 					continue
+				}
+				// A result record, or a terminal failure (status "failed" or a
+				// present non-null error, matching the in-app Codex parser), means
+				// the call has ended. An ended call with no publishable text gets
+				// the same completed-empty marker as an image-only result; only a
+				// call with neither result nor terminal outcome stays zero-results
+				// and reads as "Not finished".
+				endedWithoutText := hasResultRecord || codexMcpCallEnded(item)
+				if endedWithoutText && len(results) == 0 {
+					// Keep one empty result entry so readers distinguish a
+					// completed call with no text output from a call with no
+					// result record yet (zero entries -> "Not finished").
+					results = append(results, devicewire.ShareResult{})
 				}
 				current.work = append(current.work, devicewire.ShareExecution{Kind: devicewire.ShareExecutionKindTool, ToolID: devicewire.ShareToolID(shareDigest([]byte(item.ID))), Name: ShareDisplayText(name), Arguments: ShareDisplayText(arguments), Results: results})
 			default:
@@ -358,4 +372,18 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 	out.Complete = true
 	out.Frontier = f
 	return out, nil
+}
+
+// codexMcpCallEnded reports whether an MCP tool-call record reached a terminal
+// failure without a result payload. The share projection only reads completed
+// records; a failed Codex call carries status "failed" and/or an error object
+// instead of result, matching the terminal rule in codex.go's McpToolCall map.
+func codexMcpCallEnded(item *codexItem) bool {
+	if item == nil {
+		return false
+	}
+	if item.Status == "failed" {
+		return true
+	}
+	return len(item.Error) > 0 && string(item.Error) != "null"
 }

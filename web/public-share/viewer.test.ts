@@ -125,6 +125,60 @@ describe("public sharing transport", () => {
     expect(() => publicPage({ ...page(), messages: [{ ...page().messages[0], text: "x".repeat(32769) }] })).toThrow();
   });
 
+  it("accepts a tool call without a results array as an unfinished call instead of rejecting the whole page", () => {
+    // The Go DTO tags Results with omitempty: a tool call whose result never
+    // arrived (shared while running, interrupted, or lost) reaches the page
+    // with no "results" field at all. The page must still project and render.
+    const raw = {
+      ...page(),
+      messages: [
+        {
+          message_id: "m-1",
+          role: "assistant",
+          text: "Working on it.",
+          execution: [
+            { kind: "tool", tool_id: "t-running", name: "Bash", arguments: '{"command":"npm test"}' },
+            { kind: "tool", tool_id: "t-done", name: "Read", arguments: '{"file_path":"README.md"}', results: [{ text: "ok" }] },
+          ],
+        },
+      ],
+    };
+    const projected = publicPage(raw);
+    const tools = projected.messages[0].execution?.filter((e) => e.kind === "tool");
+    expect(tools).toHaveLength(2);
+    const running = tools?.[0];
+    expect(running?.kind).toBe("tool");
+    if (running?.kind === "tool") expect(running.results).toEqual([]);
+    const done = tools?.[1];
+    if (done?.kind === "tool") expect(done.results).toEqual([{ text: "ok" }]);
+
+    // An explicit null list is the same wire absence.
+    const withNull = publicPage({
+      ...page(),
+      messages: [
+        {
+          message_id: "m-2",
+          role: "assistant",
+          text: "Still running.",
+          execution: [{ kind: "tool", tool_id: "t-null", name: "Bash", arguments: "{}", results: null }],
+        },
+      ],
+    });
+    const nullTool = withNull.messages[0].execution?.[0];
+    expect(nullTool?.kind).toBe("tool");
+    if (nullTool?.kind === "tool") expect(nullTool.results).toEqual([]);
+
+    // A present but malformed results list is still an invalid response.
+    expect(() =>
+      publicPage({
+        ...page(),
+        messages: [
+          { message_id: "m-3", role: "assistant", text: "x", execution: [{ kind: "tool", name: "Bash", arguments: "{}", results: "nope" }] },
+        ],
+      }),
+    ).toThrow(PublicReadError);
+  });
+
   it("builds directional pagination and deep-link query strings accurately", () => {
     expect(buildPublicQuery({ mode: "initial", limit: 30 }).toString()).toBe("from=default&limit=30");
     expect(buildPublicQuery({ mode: "start", limit: 20 }).toString()).toBe("from=start&limit=20");

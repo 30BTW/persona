@@ -3139,6 +3139,16 @@ It renders escaped plain text (no HTML, links, images or cards), keeps work deta
 (live) or 30 seconds (static), pauses in hidden tabs and hides old content until it revalidates, and clears on a
 404 or at local expiry. It stores neither the link nor the content. The main app's service worker passes `/share`,
 `/share-assets` and `/public-share` through untouched, so an installed app never answers a share link with its shell.
+Tool executions keep one stable wire contract: the server's `ShareExecution` JSON always encodes a `results` array for
+a tool call (an empty array when the call has no result yet — shared while running, interrupted, or a result that
+never arrived), and the viewer also accepts an omitted field or an explicit `null` from older snapshots instead of
+rejecting the page. Each tool row is a readable verb/target summary; a call with zero result entries gets an amber
+pending dot and a localized **Not finished** badge (`public-share.tool_unfinished` in en, zh-Hans and ja), while
+output-detected failures keep the red **Failed** badge. A result record that exists but has no publishable text (for
+example an image-only or empty-content MCP result) is a completed call: the projection records one empty result entry
+and the row is not marked unfinished. In Agent-session shares a result-less call is shown like every other tool and
+never blanks the page; assistant-conversation shares continue to omit result-less calls during projection, because
+that pipeline publishes only calls with at least one result.
 
 ## Subscription usage (bottom of the sidebar, #2432)
 
