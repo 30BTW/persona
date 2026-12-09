@@ -34,6 +34,7 @@ struct LarkThreadView: View {
     @State private var fileRequest: (url: String, name: String)?
     /// What is typed in the box, kept as the thread's draft (LarkDrafts) until it is sent.
     @State private var text = ""
+    @State private var selection: TextSelection?
     @State private var senderState = OutboundSenderSelectionState()
     /// Picked with the @ picker since the last send.
     @State private var mentions: [LarkMention] = []
@@ -149,7 +150,7 @@ struct LarkThreadView: View {
                         }
                         .padding(.horizontal, Theme.Space.m)
                     }
-                    LarkComposer(placeholder: String(localized: "Reply to topic"), text: $text, focused: $boxFocused, boxID: "lark.thread.box", sendID: "lark.thread.send",
+                    LarkComposer(placeholder: String(localized: "Reply to topic"), text: $text, selection: $selection, focused: $boxFocused, boxID: "lark.thread.box", sendID: "lark.thread.send",
                                  attachmentPicker: canAttach ? { photo in if photo { showPhotos = true } else { showFiles = true } } : nil,
                                  canAddAttachments: attachments.count < LarkAttachment.selectionLimit,
                                  hasAttachments: !attachments.isEmpty, preparingAttachment: preparingAttachment,
@@ -336,6 +337,7 @@ struct LarkThreadView: View {
         // One animation for the box shrinking back to a line and the row coming in: the list's bottom inset moves with
         // the row, so the list does not drop first and then rise.
         withAnimation(Theme.Motion.standard) {
+            selection = nil
             text = ""
             mentions = []
             outgoing.append(o)

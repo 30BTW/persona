@@ -112,6 +112,7 @@ struct LarkChatView: View {
     @State private var problem: LarkLoadProblem?
     /// What is typed in the box; with `replyTo`, kept as the chat's draft (LarkDrafts) until it is sent.
     @State private var text: String
+    @State private var selection: TextSelection?
     /// Available outbound sender identities for this conversation (`GET /api/v1/messaging/{source}/conversations/{id}/senders`).
     @State private var senderState = OutboundSenderSelectionState()
     /// The message Reply picked: quoted over the box and by what is sent next.
@@ -700,7 +701,7 @@ struct LarkChatView: View {
                 .padding(.horizontal, Theme.Space.m)
             }
             // What is sent to a topic group is a new topic (a reply goes into its thread from the topic's card).
-            LarkComposer(placeholder: isTopic ? String(localized: "Post a topic") : String(localized: "Replying to \(conversation.name)"), text: $text, focused: $composerFocused,
+            LarkComposer(placeholder: isTopic ? String(localized: "Post a topic") : String(localized: "Replying to \(conversation.name)"), text: $text, selection: $selection, focused: $composerFocused,
                          replyTo: replyTo, cancelReply: { replyTo = nil },
                          attachmentPicker: { pickAttachment(photo: $0) },
                          canAddAttachments: supportsAttachments && encryptionDraft == nil && attachments.count < LarkAttachment.selectionLimit,
@@ -1470,6 +1471,7 @@ struct LarkChatView: View {
                 // Animated like the rows the outbox just added: the box shrinking back to a line (and the quote bar
                 // going) moves the list's bottom inset with them, so the list does not drop first and then rise.
                 withAnimation(Theme.Motion.standard) {
+                    selection = nil
                     text = ""
                     replyTo = nil
                     mentions = []

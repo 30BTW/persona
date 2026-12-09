@@ -125,6 +125,7 @@ struct GitHubThreadView: View {
         let words = GitHubThread.quoting(quoted, reply: text.trimmingCharacters(in: .whitespacesAndNewlines))
         Task {
             if await model.reply(words, to: nil) {
+                selection = nil
                 text = ""
                 quoted = nil
                 Haptics.success()

@@ -7379,7 +7379,7 @@ struct Composer: View, Equatable {
         let caret = focused ? PathInsert.range(selection, in: text)?.lowerBound : nil
         let r = MentionToken.typing(in: text, caret: caret ?? text.utf16.count)
         text = r.text
-        selection = .cursor(utf16: r.caret)
+        selection = .cursor(utf16: r.caret, in: text)
         focused = true
     }
 
@@ -7472,7 +7472,7 @@ struct Composer: View, Equatable {
     private func startDirectionClear(_ raw: String) -> Bool {
         guard let action = directionClear, MainClearCommand.isCommand(raw, attachments: ridingAlong) else { return false }
         if action.canRetry { action.retry() } else { action.start() }
-        if text == raw { text = "" }
+        clearSentDraft(ifMatching: raw)
         return true
     }
 
@@ -7491,6 +7491,7 @@ struct Composer: View, Equatable {
     }
 
     private func performMainClear() async {
+        selection = nil
         text = ""
         let ok = await model.clearMainContext()
         if !ok { text = MainClearCommand.word }
@@ -7875,7 +7876,7 @@ struct Composer: View, Equatable {
             guard let draft = UserDefaults.standard.string(forKey: "openMentionMenu") else { return }
             try? await Task.sleep(for: .seconds(4))
             text = draft.hasPrefix("@") ? draft : "@"
-            selection = .cursor(utf16: text.utf16.count)
+            selection = .cursor(utf16: text.utf16.count, in: text)
             focused = true
         }
         .task { // `-showLoopDraft "/loop 10m check CI"`: that draft in the box, with its line (#2601, screenshots)
@@ -8113,13 +8114,19 @@ struct Composer: View, Equatable {
         if let gate { gate.action() } else { Task { await sendText(text) } }
     }
 
+    private func clearSentDraft(ifMatching raw: String) {
+        guard text == raw else { return }
+        selection = nil
+        text = ""
+    }
+
     @discardableResult
     private func sendText(_ raw: String) async -> Bool {
         if startDirectionClear(raw) { return true }
         // `/permissions` typed and sent opens the mode list, as picking it does; nothing goes to the agent (#6513). With
         // anything attached it is a message (#7996 review).
         if SessionModes.opensPermissions(raw, offered: canPickPermissions, attached: hasAttachments) {
-            if raw == text { text = "" }
+            clearSentDraft(ifMatching: raw)
             showPermissions = true
             return true
         }
@@ -8129,6 +8136,7 @@ struct Composer: View, Equatable {
                 return false
             }
             let restoring = raw
+            selection = nil
             text = ""
             let ok = await model.clearMainContext()
             if !ok { text = restoring }
@@ -8161,14 +8169,14 @@ struct Composer: View, Equatable {
         // Routed to a task ("Tell “xx”"): straight to its agent, not to Persona (docs/assistant/unified-entry.md「指向谁」).
         // Not with videos: they are on this conversation's machine, the task's agent may be on another.
         if images.isEmpty, files.isEmpty, key.group == (model.hub?.group ?? ""), TasksStore.shared.sendRouted(key.sessionID, text: message) {
-            if raw == text { text = "" }
+            clearSentDraft(ifMatching: raw)
             model.composerContexts[key] = nil
             model.composerComments[key] = nil
             return true
         }
         // On screen at once; the request runs in the background (a failure turns the bubble into "Resend").
         guard model.sendNow(key, text: message, images: images.map(\.1), isOwnerComposer: true) else { return false }
-        if raw == text { text = "" }
+        clearSentDraft(ifMatching: raw)
         #if os(iOS)
         if text.isEmpty, key == model.assistantMain { replySpeechContext?.sentDraft() }
         #endif

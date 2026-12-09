@@ -384,7 +384,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
 
     /// The draft's field: one view in both shapes, so focus and the IME's marked text survive the change.
     private var field: some View {
-        TextField("", text: $text, selection: fieldSelection, axis: .vertical)
+        TextField("", text: $text, selection: fieldSelection.fitting($text), axis: .vertical)
             // The field's name and identifier on the field itself, before the placeholder drawn over it: applied after the
             // overlay, they also went to the placeholder, a second `shell-composer-field` element in the tree, listed
             // first (#8002).
@@ -926,7 +926,7 @@ private struct ComposerPageEditor: View {
                         .padding(.horizontal, Theme.Space.l)
                         .accessibilityIdentifier("composer-page-quotes")
                 }
-                TextEditor(text: $text, selection: $cursor)
+                TextEditor(text: $text, selection: $cursor.fitting($text))
                     .readingContent()
                     .font(Theme.Font.body)
                     .focused($focused)
@@ -991,6 +991,7 @@ private struct ComposerPageEditor: View {
         guard !sent else { return }
         sent = true
         commitTyped()
+        cursor = nil
         send()
     }
 

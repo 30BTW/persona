@@ -67,7 +67,7 @@ struct MentionMenuTests {
 
     @Test func aSelectedRangeIsNotTyping() {
         let text = "see @src"
-        #expect(MentionToken.at(text, selection: .cursor(utf16: 8))?.query == "src")
+        #expect(MentionToken.at(text, selection: .cursor(utf16: 8, in: text))?.query == "src")
         #expect(MentionToken.at(text, selection: nil)?.query == "src") // none reported yet: the end
         let range = TextSelection(range: text.index(text.startIndex, offsetBy: 4)..<text.endIndex)
         #expect(MentionToken.at(text, selection: range) == nil)

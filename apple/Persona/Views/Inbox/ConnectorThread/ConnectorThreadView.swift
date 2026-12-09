@@ -160,6 +160,7 @@ struct ConnectorThreadView: View {
         let quote = replyTo
         Task {
             if await model.reply(words, to: quote) {
+                selection = nil
                 text = ""
                 replyTo = nil
                 Haptics.success()

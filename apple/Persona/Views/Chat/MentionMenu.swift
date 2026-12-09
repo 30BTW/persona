@@ -10,7 +10,7 @@ import SwiftUI
 // (`PromptComposer`).
 
 /// The `@word` being typed just before the caret (the web's `mentionAt`): at the start or after whitespace, so an
-/// e-mail address is not one. Offsets count UTF-16, as `PathInsert` and `TextSelection.cursor(utf16:)` do.
+/// e-mail address is not one. Offsets count UTF-16, as `PathInsert` and `TextSelection.cursor(utf16:in:)` do.
 nonisolated struct MentionToken: Equatable, Sendable {
     /// The `@`.
     var start: Int
@@ -465,7 +465,7 @@ struct ComposerMentionMenu: View {
         }
         let r = token.replacing(in: text, with: insert)
         text = r.text
-        selection = .cursor(utf16: r.caret)
+        selection = .cursor(utf16: r.caret, in: text)
     }
 }
 

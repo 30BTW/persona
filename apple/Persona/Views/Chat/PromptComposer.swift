@@ -105,7 +105,11 @@ struct PromptComposer: View {
                     // Return Key Sends (#8178): as the bar's send, which empties the draft after; not while its @ or / list is up.
                     .returnSends(text: $text, canSend: !disabled && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasAttachments),
                                  paused: bar.token != nil || bar.isSourceMenuOpen || bar.isModelMenuOpen) {
-                        stopDictation(); commitTyped(); send(); text = ""
+                        stopDictation()
+                        commitTyped()
+                        send()
+                        selection = nil
+                        text = ""
                     }
                     #endif
                     .mask { SendCutout(cut: stopping, control: Self.control, inset: Self.barInset).fill(style: FillStyle(eoFill: true)) }

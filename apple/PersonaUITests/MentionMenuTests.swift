@@ -32,6 +32,25 @@ final class MentionMenuTests: XCTestCase {
         return app
     }
 
+    @MainActor func testSendClearsComposerWithoutCrashing() {
+        let app = launch(["-tab", "dev", "-openSession", Self.review])
+        let field = composer(app)
+        field.tap()
+        clear(field)
+        let marker = "send \(UUID().uuidString.prefix(6))"
+        field.typeText(marker)
+        XCTAssertTrue(wait(field, marker))
+
+        let send = app.buttons["shell-composer-send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        send.tap()
+
+        XCTAssertTrue(waitEmpty(field), "the sent draft stayed in the composer")
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(field.exists)
+        XCTAssertNotNil(waitSent(marker), "the message did not reach the mock hub")
+    }
+
     @MainActor func testFilesFilterAndAPickTypesThePath() {
         let app = launch(["-tab", "dev", "-openSession", Self.review])
         let field = composer(app)

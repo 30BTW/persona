@@ -1,3 +1,4 @@
+import BeautifulUI
 import SwiftUI
 
 /// The composer's input line, shared by an agent's chat (`Composer`) and a new assistant conversation
@@ -39,7 +40,7 @@ struct ComposerRow<MenuItems: View>: View {
                         .padding(.trailing, Theme.Space.xs)
                         .padding(.top, Theme.Space.s)
                 }
-                TextField("", text: $text, selection: $selection, axis: .vertical)
+                TextField("", text: $text, selection: $selection.fitting($text), axis: .vertical)
                     .accessibilityLabel(placeholder)
                     .readingContent() // what is typed grows past the interface's cap, as in Messages
                     .font(Theme.Font.body)

@@ -1915,6 +1915,7 @@ struct StarterComposer: View {
     private func submit() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if offersClear, MainClearCommand.isCommand(t, attachments: attachedCount) {
+            selection = nil
             text = ""
             return
         }
@@ -1927,6 +1928,7 @@ struct StarterComposer: View {
         focused = false
         if let shell { shell.effort = starterModels.retained(shell.effort, source: effortSource) }
         send(draft.message(t, files: ready), images.map(\.1))
+        selection = nil
         draft.sent()
     }
 
@@ -2021,7 +2023,7 @@ struct StarterComposer: View {
         let caret = focused ? PathInsert.range(selection, in: text)?.lowerBound : nil // an unfocused field's is stale
         let r = MentionToken.typing(in: text, caret: caret ?? text.utf16.count)
         text = r.text
-        selection = .cursor(utf16: r.caret)
+        selection = .cursor(utf16: r.caret, in: text)
         focused = true
     }
 
@@ -2146,7 +2148,7 @@ struct StarterComposer: View {
             guard shell != nil, let draft = UserDefaults.standard.string(forKey: "openMentionMenu") else { return }
             try? await Task.sleep(for: .seconds(4))
             text = draft.hasPrefix("@") ? draft : "@"
-            selection = .cursor(utf16: text.utf16.count)
+            selection = .cursor(utf16: text.utf16.count, in: text)
             focused = true
         }
         #endif
@@ -2271,6 +2273,7 @@ struct BeautifulStarterComposer: View {
                                let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
                                let attached = images.count + draft.held.ready.count + videos.items.count + quotes.count
                                if offersClear, MainClearCommand.isCommand(t, attachments: attached) {
+                                   selection = nil
                                    text = ""
                                    return
                                }
@@ -2285,6 +2288,7 @@ struct BeautifulStarterComposer: View {
                                    return
                                }
                                send(draft.message(t, files: draft.held.ready), images.map(\.1))
+                               selection = nil
                                draft.sent()
                            })
         }
