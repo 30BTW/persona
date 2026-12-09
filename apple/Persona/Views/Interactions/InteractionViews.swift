@@ -92,7 +92,9 @@ extension Interaction {
         return kind == .elicitation && elicitation?.isURL == true ? Theme.Icon.link : kind.symbol
     }
 
-    /// Describe the actual remembered rule, not just the command or file in this request.
+    /// Describe the actual remembered rule, not just the command or file in this request. A shell grant is the whole
+    /// tool (`tool:Bash`) for the conversation with no read-only narrowing, so its caption says it reaches every later
+    /// command, ones that change or delete files included (#28030, matching the web's `always_scope_commands`).
     var alwaysScopeDetail: String? {
         if let alwaysLabel, !alwaysLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return alwaysLabel }
         let keys = alwaysKeys ?? []
@@ -104,7 +106,9 @@ extension Interaction {
             return String(localized: "All file edits in this directory in this conversation")
         }
         if keys.isEmpty || keys.allSatisfy({ $0 == "tool:" + (toolName ?? "") }) {
-            if toolName == "Bash" { return String(localized: "All commands in this conversation") }
+            if toolName == "Bash" {
+                return String(localized: "Every shell command in this conversation, not only this one — including later commands that change or delete files")
+            }
             return String(localized: "All uses of this tool in this conversation")
         }
         return String(localized: "The approved scope remains allowed in this conversation")

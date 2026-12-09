@@ -28608,29 +28608,6 @@
         }
       }
     },
-    "All commands in this conversation": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All commands in this conversation"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この会話内のすべてのコマンド"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这段对话里的所有命令"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "All computers": {
       "extractionState": "manual",
       "localizations": {
@@ -93141,6 +93118,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "定时任务和跟进每跑一次（包括失败和跳过的）都记在这里。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Every shell command in this conversation, not only this one — including later commands that change or delete files": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every shell command in this conversation, not only this one — including later commands that change or delete files"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話内のすべてのシェルコマンド（表示中のこのコマンドだけでなく、後でファイルを変更・削除するコマンドも含む）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这段对话里的所有命令，不只是这一条，也包括之后会修改或删除文件的命令"
           }
         }
       },
