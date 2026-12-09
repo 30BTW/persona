@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -171,13 +170,13 @@ func (s *Service) changeHiddenAgentDirs(ctx context.Context, action string, v js
 	if err != nil {
 		return nil, err
 	}
-	m, ok := s.fleetMachine(strings.TrimSpace(in.Machine))
+	m, ok := s.fleetMachine(strings.TrimSpace(in.Machine()))
 	if !ok {
-		return nil, fmt.Errorf("no machine %q", in.Machine)
+		return nil, fmt.Errorf("no machine %q", in.Machine())
 	}
-	p, ok := proto.CleanDirPattern(in.Pattern)
+	p, ok := proto.CleanDirPattern(in.Pattern())
 	if !ok || !proto.ValidDirPattern(p) {
-		return nil, fmt.Errorf("bad pattern %q: a path or glob starting with / or ~/, or a folder name glob starting with *", in.Pattern)
+		return nil, fmt.Errorf("bad pattern %q: a path or glob starting with / or ~/, or a folder name glob starting with *", in.Pattern())
 	}
 	rules, _, err := s.agentDirs.HiddenAgentDirs(ctx, m.ID)
 	if err != nil {
@@ -187,28 +186,28 @@ func (s *Service) changeHiddenAgentDirs(ctx context.Context, action string, v js
 	if err != nil {
 		return nil, err
 	}
-	if plan.NoopSummary != "" {
-		return &ownChange{summary: plan.NoopSummary}, nil
+	if plan.Noop() != "" {
+		return &ownChange{summary: plan.Noop()}, nil
 	}
 	ch := &ownChange{
-		summary:  plan.Summary,
-		cardText: func(l i18n.Lang) string { return i18n.T(l, plan.CardKey, plan.Args) },
+		summary:  plan.Summary(),
+		cardText: plan.CardText,
 		apply: func(ctx context.Context) (string, error) {
 			// The edit is made on the rules as they are then, so a change made meanwhile is kept.
 			if _, err := s.agentDirs.EditHiddenAgentDirs(ctx, m.ID, plan.Edit); err != nil {
 				return "", err
 			}
-			return plan.Applied, nil
+			return plan.Applied(), nil
 		},
 	}
 	if s.confirmedFleetMachine(ctx, m.ID) {
 		ch.reversible = &reversibleSetting{
-			before: plan.Before, after: plan.After, restoreArgs: plan.RestoreArgs,
+			before: plan.Before(), after: plan.After(), restoreArgs: plan.RestoreArgs(),
 			customSave: func(ctx context.Context) (string, error) {
 				if _, err := s.agentDirs.EditHiddenAgentDirs(ctx, m.ID, plan.CheckedEdit); err != nil {
 					return "", err
 				}
-				return plan.Applied, nil
+				return plan.Applied(), nil
 			},
 		}
 	}

@@ -101,22 +101,32 @@ func ParseBlockedHerdrInput(action string, v json.RawMessage) (machine, rawSessi
 	}
 }
 
-// BlockedHerdrPlan holds the validated card, edit, and reversible audit metadata for agents.blocked_herdr_sessions.
-type BlockedHerdrPlan struct {
-	NoopSummary string
-	Summary     string
-	CardKey     string
-	Args        i18n.Args
-	Applied     string
-	Before      json.RawMessage
-	After       json.RawMessage
-	RestoreArgs json.RawMessage
-	Edit        func([]string) ([]string, error)
-	CheckedEdit func([]string) ([]string, error)
+// AgentRulePlan is one validated change to a machine's Agent rules (agents.blocked_herdr_sessions, whose list is
+// []string, or agents.hidden_dirs, []proto.HiddenAgentDir): the card, the edit, and the reversible audit's metadata. A
+// plan whose Noop is not "" changes nothing.
+type AgentRulePlan[T any] struct {
+	noop, summary, cardKey, applied string
+	args                            i18n.Args
+	before, after, restoreArgs      json.RawMessage
+	edit, checkedEdit               func(T) (T, error)
 }
 
+func (p *AgentRulePlan[T]) Noop() string                 { return p.noop }
+func (p *AgentRulePlan[T]) Summary() string              { return p.summary }
+func (p *AgentRulePlan[T]) CardText(l i18n.Lang) string  { return i18n.T(l, p.cardKey, p.args) }
+func (p *AgentRulePlan[T]) Applied() string              { return p.applied }
+func (p *AgentRulePlan[T]) Before() json.RawMessage      { return p.before }
+func (p *AgentRulePlan[T]) After() json.RawMessage       { return p.after }
+func (p *AgentRulePlan[T]) RestoreArgs() json.RawMessage { return p.restoreArgs }
+
+// Edit makes the change on the rules as they are now, keeping a change made meanwhile.
+func (p *AgentRulePlan[T]) Edit(now T) (T, error) { return p.edit(now) }
+
+// CheckedEdit makes the change only if the rules still read as they did when the plan was made, else ErrStale.
+func (p *AgentRulePlan[T]) CheckedEdit(now T) (T, error) { return p.checkedEdit(now) }
+
 // PlanBlockedHerdrChange builds the change plan for blocking or unblocking one named herdr session.
-func PlanBlockedHerdrChange(action, machineID, machineName, session string, blocked []string) (*BlockedHerdrPlan, error) {
+func PlanBlockedHerdrChange(action, machineID, machineName, session string, blocked []string) (*AgentRulePlan[[]string], error) {
 	listed := slices.Contains(blocked, session)
 	if machineName == "" {
 		machineName = machineID
@@ -125,24 +135,24 @@ func PlanBlockedHerdrChange(action, machineID, machineName, session string, bloc
 	switch action {
 	case "add":
 		if listed {
-			return &BlockedHerdrPlan{NoopSummary: session + " is already blocked on " + machineID + "."}, nil
+			return &AgentRulePlan[[]string]{noop: session + " is already blocked on " + machineID + "."}, nil
 		}
 		restore, _ := json.Marshal(map[string]any{"action": "remove", "key": BlockedHerdrSessionsKey, "value": machineID + ":" + session})
-		return &BlockedHerdrPlan{
-			Summary:     "Block named herdr session " + session + " on " + machineID,
-			CardKey:     "assistant-herdr_sessions.block",
-			Args:        args,
-			Applied:     "Blocked named herdr session " + session + " on " + machineID + ". Use remove with \"" + machineID + ":" + session + "\" to undo.",
-			Before:      json.RawMessage("false"),
-			After:       json.RawMessage("true"),
-			RestoreArgs: restore,
-			Edit: func(now []string) ([]string, error) {
+		return &AgentRulePlan[[]string]{
+			summary:     "Block named herdr session " + session + " on " + machineID,
+			cardKey:     "assistant-herdr_sessions.block",
+			args:        args,
+			applied:     "Blocked named herdr session " + session + " on " + machineID + ". Use remove with \"" + machineID + ":" + session + "\" to undo.",
+			before:      json.RawMessage("false"),
+			after:       json.RawMessage("true"),
+			restoreArgs: restore,
+			edit: func(now []string) ([]string, error) {
 				if slices.Contains(now, session) {
 					return now, nil
 				}
 				return append(now, session), nil
 			},
-			CheckedEdit: func(now []string) ([]string, error) {
+			checkedEdit: func(now []string) ([]string, error) {
 				if slices.Contains(now, session) {
 					return nil, fmt.Errorf("%w: agents.blocked_herdr_sessions changed concurrently", approvalops.ErrStale)
 				}
@@ -154,18 +164,18 @@ func PlanBlockedHerdrChange(action, machineID, machineName, session string, bloc
 			return nil, fmt.Errorf("%s is not blocked on %s (get lists the blocked sessions)", session, machineID)
 		}
 		restore, _ := json.Marshal(map[string]any{"action": "add", "key": BlockedHerdrSessionsKey, "value": map[string]any{"machine": machineID, "session": session}})
-		return &BlockedHerdrPlan{
-			Summary:     "Unblock named herdr session " + session + " on " + machineID,
-			CardKey:     "assistant-herdr_sessions.unblock",
-			Args:        args,
-			Applied:     "Unblocked named herdr session " + session + " on " + machineID + ".",
-			Before:      json.RawMessage("true"),
-			After:       json.RawMessage("false"),
-			RestoreArgs: restore,
-			Edit: func(now []string) ([]string, error) {
+		return &AgentRulePlan[[]string]{
+			summary:     "Unblock named herdr session " + session + " on " + machineID,
+			cardKey:     "assistant-herdr_sessions.unblock",
+			args:        args,
+			applied:     "Unblocked named herdr session " + session + " on " + machineID + ".",
+			before:      json.RawMessage("true"),
+			after:       json.RawMessage("false"),
+			restoreArgs: restore,
+			edit: func(now []string) ([]string, error) {
 				return slices.DeleteFunc(now, func(x string) bool { return x == session }), nil
 			},
-			CheckedEdit: func(now []string) ([]string, error) {
+			checkedEdit: func(now []string) ([]string, error) {
 				if !slices.Contains(now, session) {
 					return nil, fmt.Errorf("%w: agents.blocked_herdr_sessions changed concurrently", approvalops.ErrStale)
 				}
@@ -178,15 +188,18 @@ func PlanBlockedHerdrChange(action, machineID, machineName, session string, bloc
 
 // HiddenAgentDirInput is the decoded payload for agents.hidden_dirs add/remove.
 type HiddenAgentDirInput struct {
-	Machine    string
-	Pattern    string
-	RuleAction string // "" leaves an existing rule's, a new one blocks
-	Enabled    bool
+	machine    string
+	pattern    string
+	ruleAction string // "" leaves an existing rule's, a new one blocks
+	enabled    bool
 }
+
+func (in HiddenAgentDirInput) Machine() string { return in.machine }
+func (in HiddenAgentDirInput) Pattern() string { return in.pattern }
 
 // ParseHiddenAgentDirInput decodes an add/remove payload for agents.hidden_dirs.
 func ParseHiddenAgentDirInput(action string, v json.RawMessage) (HiddenAgentDirInput, error) {
-	in := HiddenAgentDirInput{Enabled: true}
+	in := HiddenAgentDirInput{enabled: true}
 	switch action {
 	case "add":
 		var a struct {
@@ -198,12 +211,12 @@ func ParseHiddenAgentDirInput(action string, v json.RawMessage) (HiddenAgentDirI
 		if err := json.Unmarshal(v, &a); err != nil {
 			return HiddenAgentDirInput{}, errors.New(`value must be {"machine", "pattern", "action"?, "enabled"?}`)
 		}
-		in.Machine, in.Pattern, in.RuleAction = a.Machine, a.Pattern, strings.TrimSpace(a.Action)
-		if in.RuleAction != "" && in.RuleAction != proto.AgentDirBlock && in.RuleAction != proto.AgentDirHide {
+		in.machine, in.pattern, in.ruleAction = a.Machine, a.Pattern, strings.TrimSpace(a.Action)
+		if in.ruleAction != "" && in.ruleAction != proto.AgentDirBlock && in.ruleAction != proto.AgentDirHide {
 			return HiddenAgentDirInput{}, fmt.Errorf(`action must be %q or %q, not %q`, proto.AgentDirBlock, proto.AgentDirHide, a.Action)
 		}
 		if a.Enabled != nil {
-			in.Enabled = *a.Enabled
+			in.enabled = *a.Enabled
 		}
 	case "remove":
 		var id string
@@ -211,35 +224,21 @@ func ParseHiddenAgentDirInput(action string, v json.RawMessage) (HiddenAgentDirI
 			return HiddenAgentDirInput{}, errors.New(`remove takes "<machine id>:<pattern>"`)
 		}
 		var ok bool
-		if in.Machine, in.Pattern, ok = strings.Cut(id, ":"); !ok {
+		if in.machine, in.pattern, ok = strings.Cut(id, ":"); !ok {
 			return HiddenAgentDirInput{}, fmt.Errorf(`remove takes "<machine id>:<pattern>", got %q`, id)
 		}
 	}
 	return in, nil
 }
 
-// HiddenAgentDirPlan holds the validated card, edit, and reversible audit metadata for agents.hidden_dirs.
-type HiddenAgentDirPlan struct {
-	NoopSummary string
-	Summary     string
-	CardKey     string
-	Args        i18n.Args
-	Applied     string
-	Before      json.RawMessage
-	After       json.RawMessage
-	RestoreArgs json.RawMessage
-	Edit        func([]proto.HiddenAgentDir) ([]proto.HiddenAgentDir, error)
-	CheckedEdit func([]proto.HiddenAgentDir) ([]proto.HiddenAgentDir, error)
-}
-
 // PlanHiddenAgentDirChange computes the rule edit, card metadata, and reversible snapshot for agents.hidden_dirs.
-func PlanHiddenAgentDirChange(action, machineID, machineName, pattern string, in HiddenAgentDirInput, rules []proto.HiddenAgentDir) (*HiddenAgentDirPlan, error) {
+func PlanHiddenAgentDirChange(action, machineID, machineName, pattern string, in HiddenAgentDirInput, rules []proto.HiddenAgentDir) (*AgentRulePlan[[]proto.HiddenAgentDir], error) {
 	at := slices.IndexFunc(rules, func(r proto.HiddenAgentDir) bool { return r.Pattern == pattern })
 	if machineName == "" {
 		machineName = machineID
 	}
 	args := i18n.Args{"machine": machineName, "path": pattern}
-	want := in.RuleAction
+	want := in.ruleAction
 	switch {
 	case want != "":
 	case at >= 0:
@@ -257,27 +256,27 @@ func PlanHiddenAgentDirChange(action, machineID, machineName, pattern string, in
 		edit = func(now []proto.HiddenAgentDir) ([]proto.HiddenAgentDir, error) {
 			return slices.DeleteFunc(now, func(r proto.HiddenAgentDir) bool { return r.Pattern == pattern }), nil
 		}
-	case at >= 0 && rules[at].Enabled == in.Enabled && rules[at].Action == want:
-		return &HiddenAgentDirPlan{
-			NoopSummary: fmt.Sprintf("%s is already an Agent folder rule on %s: %s, %s.", pattern, machineID, want, map[bool]string{true: "on", false: "off"}[in.Enabled]),
+	case at >= 0 && rules[at].Enabled == in.enabled && rules[at].Action == want:
+		return &AgentRulePlan[[]proto.HiddenAgentDir]{
+			noop: fmt.Sprintf("%s is already an Agent folder rule on %s: %s, %s.", pattern, machineID, want, map[bool]string{true: "on", false: "off"}[in.enabled]),
 		}, nil
 	default:
 		switch {
-		case !in.Enabled && at < 0:
+		case !in.enabled && at < 0:
 			key = "add_off"
 		case at < 0:
 			key = want // "block" or "hide"
 		case rules[at].Action != want:
 			key = "to_" + want // the action switched, the rule on or off as asked
 		default:
-			key = map[bool]string{true: "switch_on", false: "switch_off"}[in.Enabled]
+			key = map[bool]string{true: "switch_on", false: "switch_off"}[in.enabled]
 		}
 		edit = func(now []proto.HiddenAgentDir) ([]proto.HiddenAgentDir, error) {
 			if i := slices.IndexFunc(now, func(r proto.HiddenAgentDir) bool { return r.Pattern == pattern }); i >= 0 {
-				now[i].Enabled, now[i].Action = in.Enabled, want
+				now[i].Enabled, now[i].Action = in.enabled, want
 				return now, nil
 			}
-			return append(now, proto.HiddenAgentDir{Pattern: pattern, Enabled: in.Enabled, Action: want}), nil
+			return append(now, proto.HiddenAgentDir{Pattern: pattern, Enabled: in.enabled, Action: want}), nil
 		}
 	}
 	var beforeRule *proto.HiddenAgentDir
@@ -287,7 +286,7 @@ func PlanHiddenAgentDirChange(action, machineID, machineName, pattern string, in
 	}
 	var afterRule *proto.HiddenAgentDir
 	if action != "remove" {
-		afterRule = &proto.HiddenAgentDir{Pattern: pattern, Enabled: in.Enabled, Action: want}
+		afterRule = &proto.HiddenAgentDir{Pattern: pattern, Enabled: in.enabled, Action: want}
 	}
 	var restoreArgs json.RawMessage
 	if beforeRule == nil {
@@ -299,16 +298,16 @@ func PlanHiddenAgentDirChange(action, machineID, machineName, pattern string, in
 	}
 	beforeRaw, _ := json.Marshal(beforeRule)
 	afterRaw, _ := json.Marshal(afterRule)
-	return &HiddenAgentDirPlan{
-		Summary:     "Agent folder rule " + pattern + " on " + machineID + ": " + key,
-		CardKey:     "assistant-hidden_dirs." + key,
-		Args:        args,
-		Applied:     "Done (" + key + " " + pattern + " on " + machineID + "). The same action with the opposite switch, or remove, undoes it.",
-		Before:      beforeRaw,
-		After:       afterRaw,
-		RestoreArgs: restoreArgs,
-		Edit:        edit,
-		CheckedEdit: func(now []proto.HiddenAgentDir) ([]proto.HiddenAgentDir, error) {
+	return &AgentRulePlan[[]proto.HiddenAgentDir]{
+		summary:     "Agent folder rule " + pattern + " on " + machineID + ": " + key,
+		cardKey:     "assistant-hidden_dirs." + key,
+		args:        args,
+		applied:     "Done (" + key + " " + pattern + " on " + machineID + "). The same action with the opposite switch, or remove, undoes it.",
+		before:      beforeRaw,
+		after:       afterRaw,
+		restoreArgs: restoreArgs,
+		edit:        edit,
+		checkedEdit: func(now []proto.HiddenAgentDir) ([]proto.HiddenAgentDir, error) {
 			i := slices.IndexFunc(now, func(r proto.HiddenAgentDir) bool { return r.Pattern == pattern })
 			if (beforeRule == nil && i >= 0) || (beforeRule != nil && (i < 0 || now[i] != *beforeRule)) {
 				return nil, fmt.Errorf("%w: agents.hidden_dirs changed concurrently", approvalops.ErrStale)

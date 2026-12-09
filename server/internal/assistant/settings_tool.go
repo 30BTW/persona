@@ -896,7 +896,7 @@ func (s *Service) applyAutomaticReversibleSetting(ctx context.Context, call Tool
 	card := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: call.MachineID, SessionID: call.SessionID,
 		Private: s.justMeNow(call.MachineID, call.SessionID), Summary: proposal}
 	return settings.AutoReversible(ctx, s.fleetStore(), s.logf,
-		settings.AutoReversibleSave[Settings]{Update: s.updateSettingsChecked, Changed: s.settingsChanged},
+		settings.NewAutoReversibleSave(s.updateSettingsChecked, s.settingsChanged),
 		card, key, action, switchKey, class,
 		r.toolName, r.operation, r.restoreTool, r.restoreArgs, r.before, r.after, r.checkRaw,
 		r.applied, r.customSave, r.afterSave, r.assign, r.current)

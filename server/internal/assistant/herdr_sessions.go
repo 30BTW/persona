@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -74,27 +73,27 @@ func (s *Service) changeBlockedHerdrSessions(ctx context.Context, action string,
 	if err != nil || plan == nil {
 		return nil, err
 	}
-	if plan.NoopSummary != "" {
-		return &ownChange{summary: plan.NoopSummary}, nil
+	if plan.Noop() != "" {
+		return &ownChange{summary: plan.Noop()}, nil
 	}
 	ch := &ownChange{
-		summary:  plan.Summary,
-		cardText: func(l i18n.Lang) string { return i18n.T(l, plan.CardKey, plan.Args) },
+		summary:  plan.Summary(),
+		cardText: plan.CardText,
 		apply: func(ctx context.Context) (string, error) {
 			if _, err := s.herdrSessions.EditBlockedHerdrSessions(ctx, m.ID, plan.Edit); err != nil {
 				return "", err
 			}
-			return plan.Applied, nil
+			return plan.Applied(), nil
 		},
 	}
 	if s.confirmedFleetMachine(ctx, m.ID) {
 		ch.reversible = &reversibleSetting{
-			before: plan.Before, after: plan.After, restoreArgs: plan.RestoreArgs,
+			before: plan.Before(), after: plan.After(), restoreArgs: plan.RestoreArgs(),
 			customSave: func(ctx context.Context) (string, error) {
 				if _, err := s.herdrSessions.EditBlockedHerdrSessions(ctx, m.ID, plan.CheckedEdit); err != nil {
 					return "", err
 				}
-				return plan.Applied, nil
+				return plan.Applied(), nil
 			},
 		}
 	}

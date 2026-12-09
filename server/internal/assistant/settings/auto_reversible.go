@@ -12,8 +12,14 @@ import (
 
 // AutoReversibleSave is the settings-store write a skipped card performs under the owner's lock.
 type AutoReversibleSave[S any] struct {
-	Update  func(ctx context.Context, assign func(*S) error, check func(S) error) (S, error)
-	Changed func(ctx context.Context)
+	update  func(ctx context.Context, assign func(*S) error, check func(S) error) (S, error)
+	changed func(ctx context.Context)
+}
+
+// NewAutoReversibleSave is the write update makes under the owner's lock, changed told after it unless a custom save ran.
+func NewAutoReversibleSave[S any](update func(ctx context.Context, assign func(*S) error, check func(S) error) (S, error),
+	changed func(ctx context.Context)) AutoReversibleSave[S] {
+	return AutoReversibleSave[S]{update: update, changed: changed}
 }
 
 // AutoReversible runs one audited, cardless reversible setting change through the write-ahead history writer. It
@@ -60,7 +66,7 @@ func AutoReversible[S any](ctx context.Context, store any, logf func(string, ...
 		if len(checkRaw) > 0 {
 			wantBefore = checkRaw
 		}
-		_, err := save.Update(ctx, func(v *S) error { return assign(v) }, func(v S) error {
+		_, err := save.update(ctx, func(v *S) error { return assign(v) }, func(v S) error {
 			if !bytes.Equal(current(v), wantBefore) {
 				return fmt.Errorf("%w: %s changed concurrently", approvalops.ErrStale, key)
 			}
@@ -72,7 +78,7 @@ func AutoReversible[S any](ctx context.Context, store any, logf func(string, ...
 		return "", err
 	}
 	if customSave == nil {
-		save.Changed(ctx)
+		save.changed(ctx)
 	}
 	if afterSave != nil {
 		afterSave(ctx)
