@@ -12,6 +12,7 @@ import Testing
 /// once, as it ends up, from the start. The views are hosted in a window, as `AnswerPartsLookTests` does: the table
 /// fits its columns after a first layout, and MarkdownUI spaces its blocks after one.
 @MainActor
+@Suite(.serialized)
 struct ReplyBlockHeightTests {
     /// Three columns, empty cells, a first column that fits on one line where there is room and wraps where there is
     /// not, and a paragraph after the table: the shape of the table the bug was reported on, in made-up words.
@@ -76,13 +77,15 @@ struct ReplyBlockHeightTests {
     @Observable final class Shown {
         var width: CGFloat
         var text: String
+        var typeSize: DynamicTypeSize
         /// The height offered to the reply; nil: what it needs.
         var offer: CGFloat?
 
-        init(width: CGFloat, text: String, offer: CGFloat? = nil) {
+        init(width: CGFloat, text: String, offer: CGFloat? = nil, typeSize: DynamicTypeSize = .large) {
             self.width = width
             self.text = text
             self.offer = offer
+            self.typeSize = typeSize
         }
     }
 
@@ -108,6 +111,7 @@ struct ReplyBlockHeightTests {
                 Markdown(MarkdownMemo.content(shown.text))
                     .markdownTheme(.persona)
                     .markdownSoftBreakMode(.lineBreak)
+                    .environment(\.dynamicTypeSize, shown.typeSize)
             }
             .frame(width: shown.width, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
@@ -205,6 +209,32 @@ struct ReplyBlockHeightTests {
             #expect(s.content.width > s.bounds.width + 1, "nothing to scroll to: \(s)")
             #expect(abs(s.content.height - s.bounds.height) <= 1, "cut: shows \(s.bounds.height) pt of \(s.content.height) pt")
         }
+    }
+
+    @Test(arguments: [DynamicTypeSize.large, .accessibility5])
+    func mixedStrongTableKeepsItsScrollingViewportInsideTheReply(typeSize: DynamicTypeSize) async throws {
+        let width: CGFloat = 280
+        let views = try await scrollViews(Shown(width: width, text: MarkdownTableTests.mixed, typeSize: typeSize))
+        let viewport = try #require(views.first)
+        #expect(views.count == 1)
+        #expect(viewport.bounds.width <= width)
+        #expect(viewport.content.width > viewport.bounds.width)
+        #expect(abs(viewport.content.height - viewport.bounds.height) <= 1)
+    }
+
+    @Test func scrollingCellsKeepTheirWrappedLinesAtLargestTextSize() async throws {
+        let short = """
+        | 批次 | 范围 | 状态 | 去向 |
+        | --- | --- | --- | --- |
+        | 甲 **A** | 乙 **B** | 丙 **C** | 丁 **D** |
+        """
+        let width: CGFloat = 280
+        let shortViews = try await scrollViews(Shown(width: width, text: short, typeSize: .accessibility5))
+        let wrappedViews = try await scrollViews(Shown(width: width, text: MarkdownTableTests.mixed, typeSize: .accessibility5))
+        let oneLine = try #require(shortViews.first)
+        let wrapped = try #require(wrappedViews.first)
+        #expect(wrapped.bounds.height > oneLine.bounds.height)
+        #expect(abs(wrapped.content.height - wrapped.bounds.height) <= 1)
     }
 
     /// The four-column table after a paragraph, then a phone's width, as the reply settles: as tall as when drawn there

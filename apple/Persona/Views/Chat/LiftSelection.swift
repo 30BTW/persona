@@ -1798,7 +1798,7 @@ enum ReplyText {
         // scroll views at all).
         let table = Markdown(SingleTildeEscape.apply(source))
             .markdownBlockStyle(\.table) { config in
-                FittedTable.drawn(config.label)
+                FittedTable.framed(FittedTable.drawn(config.label))
                     .environment(\.tableColumns, plan)
                     .environment(\.tableColumnAlignments, m.alignments)
             }

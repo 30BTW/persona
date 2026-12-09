@@ -2,6 +2,7 @@ import Foundation
 import MarkdownUI
 import SwiftUI
 import Testing
+import UIKit
 @testable import Persona
 
 /// Column bounds of a reply's table (`TablePlan`): a table that fits keeps each column between its narrowest piece and its
@@ -79,9 +80,9 @@ struct TablePlanTests {
         #expect(!p.scrolls && p.maximum.last == 500)
     }
 
-    /// The cells' padding and rules beside the words: what the columns' text width is taken from.
+    /// Four cells, three gaps and the Grid's two pads.
     @Test func chromeOfFourColumns() {
-        #expect(TablePlan.chrome(columns: 4) == 4 * (TablePlan.cellPadding + TablePlan.border) + 3 * TablePlan.border)
+        #expect(TablePlan.chrome(columns: 4) == 4 * 2 * Theme.Space.s + 5 * Theme.Size.hairline)
     }
 
     /// MarkdownUI draws `<br>` in a cell as a line break: the cell is as wide as its widest line, and the break is no word.
@@ -121,5 +122,94 @@ struct TablePlanTests {
         let ones = MarkdownTableText.measure("| n |\n| --: |\n| 111111 |", fontSize: 15).natural
         let eights = MarkdownTableText.measure("| n |\n| --: |\n| 888888 |", fontSize: 15).natural
         #expect(ones == eights)
+    }
+}
+
+struct MarkdownTableTests {
+    static let mixed = """
+    | 批次 | 范围 | 状态 | 去向 |
+    | --- | --- | --- | --- |
+    | 甲 **ReleaseWW** | 乙 **ReviewWW** | 丙 **PreviewWW** | 丁 **DeliveryWW** |
+    """
+
+    @Test(arguments: [CGFloat(15), CGFloat(26)])
+    func strongWordsInCJKCellsCanMakeTheTableScroll(fontSize: CGFloat) {
+        let table = Self.mixed
+        let regular = MarkdownTableText.measure(table.replacingOccurrences(of: "**", with: ""), fontSize: fontSize)
+        let strong = MarkdownTableText.measure(MarkdownContent(table).renderMarkdown(), fontSize: fontSize)
+        let regularMinimum = regular.minimum.reduce(0, +)
+        let strongMinimum = strong.minimum.reduce(0, +)
+        func plan(_ measure: MarkdownTableText.Measure, available: CGFloat) -> TablePlan {
+            TablePlan.fit(natural: measure.natural, minimum: measure.minimum, whole: measure.whole, available: available)
+        }
+
+        #expect(strongMinimum > regularMinimum)
+        #expect(!plan(regular, available: regularMinimum).scrolls)
+        #expect(plan(strong, available: regularMinimum).scrolls)
+        #expect(plan(strong, available: strongMinimum.nextDown).scrolls)
+        #expect(!plan(strong, available: strongMinimum).scrolls)
+    }
+
+    @Test func onlyTheStrongRunGetsTheStrongerWeight() {
+        func measure(_ cell: String) -> MarkdownTableText.Measure {
+            MarkdownTableText.measure("| t |\n| --- |\n| \(cell) |", fontSize: 26)
+        }
+        let regular = measure("WWW 稳定交付 ReleaseWW")
+        let mixed = measure("__WWW__ 稳定交付 ReleaseWW")
+        let strong = measure("**WWW 稳定交付 ReleaseWW**")
+
+        #expect(mixed.natural[0] > regular.natural[0])
+        #expect(mixed.natural[0] < strong.natural[0])
+        #expect(mixed.minimum == regular.minimum)
+    }
+
+    @Test func aStrongRunAfterALineBreakKeepsItsWidth() {
+        func measure(_ cell: String) -> MarkdownTableText.Measure {
+            MarkdownTableText.measure("| t |\n| --- |\n| \(cell) |", fontSize: 26)
+        }
+        let lastLine = measure("交付 **ReleaseWW**")
+        let broken = measure("状态<br>交付 **ReleaseWW**")
+        #expect(broken.natural == lastLine.natural && broken.minimum == lastLine.minimum)
+    }
+
+    @MainActor
+    @Test(arguments: [ColorScheme.light, .dark])
+    func firstLayoutClipsTheTableBeforeItKnowsTheWidth(scheme: ColorScheme) throws {
+        let previous = FittedTable.recentWidth
+        defer { FittedTable.recentWidth = previous }
+        FittedTable.recentWidth = 640
+        let width = 220
+        let view = Markdown(MarkdownContent(Self.mixed))
+            .markdownTheme(.persona)
+            .frame(width: CGFloat(width), alignment: .leading)
+            .padding(.trailing, 48)
+            .environment(\.colorScheme, scheme)
+            .environment(\.dynamicTypeSize, .large)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let image = try #require(renderer.cgImage)
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = try #require(CGContext(
+            data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+
+        let edge = width * 2
+        var inside = 0
+        var outside = 0
+        for offset in stride(from: 3, to: pixels.count, by: 4) where pixels[offset] != 0 {
+            if (offset / 4) % image.width < edge { inside += 1 } else { outside += 1 }
+        }
+        #expect(inside > 0)
+        #expect(outside == 0, "the table drew \(outside) pixels past the offered width")
+
+        func alpha(x: Int, row: Int) -> UInt8 { pixels[(row * image.width + x) * 4 + 3] }
+        let edgeRow = try #require((0..<image.height).first { row in
+            (0..<edge).contains { alpha(x: $0, row: row) != 0 }
+        })
+        #expect(alpha(x: 0, row: edgeRow) == 0)
+        #expect(alpha(x: edge - 1, row: edgeRow) == 0)
     }
 }

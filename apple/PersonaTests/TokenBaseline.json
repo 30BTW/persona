@@ -32,9 +32,6 @@
     "hstackSpacing" : 2,
     "padding" : 1
   },
-  "Persona\/Views\/Chat\/MarkdownTable.swift" : {
-    "hstackSpacing" : 1
-  },
   "Persona\/Views\/Chat\/MessageMenu.swift" : {
     "hstackSpacing" : 1
   },
