@@ -2,7 +2,7 @@
 // systemPrompt, never through user text or shared workspace instructions.
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, writeFile, readFile, realpath, rm, readdir, lstat, rename } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile, readFile, readlink, realpath, rm, readdir, lstat, rename } from 'node:fs/promises'
 import { join, relative, resolve, isAbsolute, dirname, basename, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { RpcError } from '../../runtime-sdk/index.js'
@@ -16,6 +16,32 @@ const OWNER_KIND = 'persona-opencode-policy'
 const refusal = () => new RpcError('OpenCode could not apply isolated follow-up instructions. Nothing was sent.', 'assistant_supervision_runtime')
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const contained = (parent, path) => { const rel = relative(parent, path); return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith('../') && !isAbsolute(rel)) }
+const MAX_SYMLINK_HOPS = 40
+
+async function canonicalPath(target, hops = 0) {
+  if (hops > MAX_SYMLINK_HOPS) throw refusal()
+  const resolved = resolve(target)
+  try {
+    return await realpath(resolved)
+  } catch (error) {
+    if (error.code === 'ELOOP') throw refusal()
+    if (error.code !== 'ENOENT') throw error
+  }
+  const parent = dirname(resolved)
+  if (parent === resolved) return resolved
+  const canonicalParent = await canonicalPath(parent, hops)
+  const candidate = join(canonicalParent, basename(resolved))
+  try {
+    const info = await lstat(candidate)
+    if (info.isSymbolicLink()) {
+      const linkTarget = await readlink(candidate)
+      return canonicalPath(resolve(canonicalParent, linkTarget), hops + 1)
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  return candidate
+}
 
 export function supportsSystemPrompt(capabilities) {
   // ACP: {} advertises append; mode only lists additional delivery modes.
@@ -43,22 +69,11 @@ export function createSupervisionStore({ home, bin, env, directory, run = runFil
     rootReady ??= (async () => {
       const persona = resolve(home, '.persona')
       if (contained(persona, root)) throw refusal()
-      const actualPersona = await realpath(persona).catch(() => persona)
-      // Resolve existing ancestors before creating anything: a symlink from
-      // the configured root must not create a directory in shared Persona data.
-      let ancestor = root
-      const missing = []
-      for (;;) {
-        try {
-          const actual = await realpath(ancestor)
-          if (contained(actualPersona, resolve(actual, ...missing))) throw refusal()
-          break
-        } catch (error) {
-          if (error.code !== 'ENOENT') throw error
-          missing.unshift(basename(ancestor)); ancestor = dirname(ancestor)
-        }
-      }
+      // Resolve existing ancestors and symlinks (including dangling targets) before creating anything:
+      // a symlink from home or the configured root must not create a directory in shared Persona data.
+      if (contained(await canonicalPath(persona), await canonicalPath(root))) throw refusal()
       await mkdir(root, { recursive: true, mode: 0o700 })
+      const actualPersona = await canonicalPath(persona)
       const actualRoot = await realpath(root)
       if (contained(actualPersona, actualRoot)) throw refusal()
     })()
@@ -94,8 +109,8 @@ export function createSupervisionStore({ home, bin, env, directory, run = runFil
     // Do not create a policy directory merely to close an ordinary disk chat.
     let entries
     try {
-      const persona = await realpath(join(home, '.persona')).catch(() => resolve(home, '.persona'))
-      if (contained(resolve(home, '.persona'), root) || contained(persona, await realpath(root))) throw refusal()
+      const persona = resolve(home, '.persona')
+      if (contained(persona, root) || contained(await canonicalPath(persona), await canonicalPath(root))) throw refusal()
       entries = await readdir(root, { withFileTypes: true })
     } catch (error) { if (error.code === 'ENOENT') return []; throw error }
     const result = []

@@ -115,6 +115,47 @@ test('supervision containment rejects ".."-prefixed directories and symlinks ins
   await sibling.stop()
 })
 
+test('supervision containment rejects symlinked home and dangling symlinks into ~/.persona before ~/.persona exists', async (t) => {
+  if (process.platform === 'win32') return
+  const base = await mkdtemp(join(tmpdir(), 'opencode-policy-symlink-'))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const realHome = join(base, 'real-home')
+  const linkHome = join(base, 'link-home')
+  await mkdir(realHome, { recursive: true })
+  await symlink(realHome, linkHome)
+
+  // Case 1: symlinked home while ~/.persona does not yet exist, directory uses realHome path.
+  const viaRealHome = createSupervisionStore({ home: linkHome, directory: join(realHome, '.persona', 'policies'), bin: 'fake', env: {} })
+  t.after(() => viaRealHome.stop())
+  await assert.rejects(viaRealHome.create('policy'), (error) => error.code === 'assistant_supervision_runtime')
+  await assert.rejects(stat(join(realHome, '.persona')), { code: 'ENOENT' })
+  await assert.rejects(viaRealHome.collectStale(), (error) => error.code === 'assistant_supervision_runtime')
+  await assert.rejects(viaRealHome.removeForSession('native-a'), (error) => error.code === 'assistant_supervision_runtime')
+
+  // Case 2: dangling symlink pointing into a not-yet-existing ~/.persona subdirectory.
+  const danglingLink = join(base, 'dangling-policy-link')
+  await symlink(join(realHome, '.persona', 'policies'), danglingLink)
+  const viaDangling = createSupervisionStore({ home: realHome, directory: join(danglingLink, 'nested'), bin: 'fake', env: {} })
+  t.after(() => viaDangling.stop())
+  await assert.rejects(viaDangling.create('policy'), (error) => error.code === 'assistant_supervision_runtime')
+  await assert.rejects(stat(join(realHome, '.persona')), { code: 'ENOENT' })
+  await assert.rejects(viaDangling.collectStale(), (error) => error.code === 'assistant_supervision_runtime')
+
+  // Case 3: ~/.persona itself is a dangling symlink pointing outside home, and directory targets inside it.
+  const extPersona = join(base, 'external-persona')
+  await symlink(extPersona, join(realHome, '.persona'))
+  const viaExternalPersona = createSupervisionStore({ home: linkHome, directory: join(extPersona, 'policies'), bin: 'fake', env: {} })
+  t.after(() => viaExternalPersona.stop())
+  await assert.rejects(viaExternalPersona.create('policy'), (error) => error.code === 'assistant_supervision_runtime')
+  await assert.rejects(stat(extPersona), { code: 'ENOENT' })
+
+  // Positive control: directory outside ~/.persona with symlinked home still succeeds.
+  const safe = createSupervisionStore({ home: linkHome, directory: join(realHome, 'safe-policies'), bin: 'fake', env: {} })
+  t.after(() => safe.stop())
+  const record = await safe.create('allowed policy')
+  assert.equal(await readFile(record.file, 'utf8'), 'allowed policy')
+})
+
 test('ACP append is advertised by an object, never by unknown/boolean capabilities or override alone', () => {
   for (const value of [undefined, null, false, true, [], 'yes']) assert.equal(supportsSystemPrompt({ sessionCapabilities: { systemPrompt: value } }), false)
   for (const value of [{}, { mode: { override: {} } }]) assert.equal(supportsSystemPrompt({ sessionCapabilities: { systemPrompt: value } }), true)
