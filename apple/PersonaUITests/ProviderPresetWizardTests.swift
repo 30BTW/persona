@@ -86,10 +86,22 @@ final class ProviderPresetWizardTests: XCTestCase {
         XCTAssertTrue(e.exists && e.isHittable, "no \(id):\n\(app.debugDescription)")
     }
 
-    /// Scrolls back to the top of the sheet.
+    /// Scrolls back to the top of the sheet and waits for the motion to settle.
+    /// A swipe issued while the list is already at its top can drag the sheet itself; while the
+    /// rubber-band/settle animation runs XCTest cannot resolve the row's activation point
+    /// ("Activation point invalid and no suggested hit points", #26719). Poll hittability with
+    /// short run-loop pauses after each swipe and assert the settled state, matching `reveal()`.
     @MainActor private func top(_ app: XCUIApplication, _ id: String) {
         let e = element(app, id)
-        for _ in 0..<6 where !(e.exists && e.isHittable) { app.swipeDown() }
+        for _ in 0..<6 where !(e.exists && e.isHittable) {
+            app.swipeDown()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline && !(e.exists && e.isHittable) {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+        }
+        XCTAssertTrue(e.exists && e.isHittable, "no \(id) at the top after scrolling:\n\(app.debugDescription)")
     }
 
     /// A: the main conversation's Claude Code answers one try, then (another hub) it is not logged in.
