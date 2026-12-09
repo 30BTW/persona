@@ -2879,10 +2879,10 @@ func planArgs(readonly bool) json.RawMessage {
 	return raw
 }
 
-// waitFor returns as soon as ok holds; the long cap only matters on a machine loaded enough to starve the goroutine being waited on.
+// waitFor returns as soon as ok holds, so work a test needs finished beyond ok gets a wait of its own; the long cap only matters on a machine loaded enough to starve the goroutine being waited on.
 func waitFor(t testing.TB, what string, ok func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) { // sleep-ok: poll interval of a deadline loop; moved unchanged from tasks_test.go (#22546)
+	for start := time.Now(); time.Since(start) < 30*time.Second; time.Sleep(min(time.Since(start)+time.Millisecond, 10*time.Millisecond)) { // sleep-ok: poll interval of a deadline loop, doubling from 1 ms to 10 ms: most conditions hold within a few ms (#26136)
 		if ok() {
 			return
 		}
