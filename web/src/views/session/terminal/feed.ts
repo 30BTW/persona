@@ -203,6 +203,13 @@ function savedFontSize(): number {
   return Number.isFinite(n) && n >= FONT_SIZES.min && n <= FONT_SIZES.max ? n : FONT_SIZES.default;
 }
 
+/** The socket is same-origin. Only loopback verifies locality for the browser. */
+function terminalPace(coarse: boolean, hostname: string): "desktop_local" | "desktop_remote" | "mobile" {
+  if (coarse) return "mobile";
+  if (["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname)) return "desktop_local";
+  return "desktop_remote";
+}
+
 export class TerminalFeed {
   private view: FeedView;
   private listeners = new Set<() => void>();
@@ -539,6 +546,10 @@ export class TerminalFeed {
     return { machine_id: this.mid, session_id: this.sid };
   }
 
+  private subscription(): Record<string, unknown> {
+    return { type: "terminal_subscribe", ...this.ids(), pace: terminalPace(Boolean(this.coarse?.matches), location.hostname) };
+  }
+
   private has(feature: string) {
     return getState().features.includes(feature);
   }
@@ -633,7 +644,7 @@ export class TerminalFeed {
     if (!usableGrid(g)) return;
     this.subscribed = this.everSubscribed = true;
     this.asked = Date.now();
-    const msg: Record<string, unknown> = { type: "terminal_subscribe", ...this.ids(), control: { cols: g.cols, rows: g.rows }, fit: true };
+    const msg: Record<string, unknown> = { ...this.subscription(), control: { cols: g.cols, rows: g.rows }, fit: true };
     if (this.takeover) msg.takeover = true;
     this.takeover = false;
     send(msg);
@@ -643,12 +654,12 @@ export class TerminalFeed {
   private viewOnly() {
     this.subscribed = this.everSubscribed = true;
     this.asked = null;
-    send({ type: "terminal_subscribe", ...this.ids() });
+    send(this.subscription());
   }
 
   private subscribeNow(continuing: boolean) {
     this.subscribed = this.everSubscribed = true;
-    const msg: Record<string, unknown> = { type: "terminal_subscribe", ...this.ids() };
+    const msg = this.subscription();
     const fresh = !(continuing && this.order.epoch);
     if (!fresh) {
       msg.epoch = this.order.epoch;

@@ -210,6 +210,26 @@ describe("terminal WebGL surfaces", () => {
     expect(repaint).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    { kind: "null", viewport: null },
+    { kind: "a short array", viewport: new Int32Array([0, 0, 125]) },
+  ])("skips the canvas size correction when VIEWPORT is $kind", async ({ viewport }) => {
+    vi.stubGlobal("devicePixelRatio", 1.25);
+    const { repaint } = open();
+    await settle();
+    const canvas = gpu.addons[0].canvas!;
+    const { getParameter } = currentContext();
+    getParameter.mockReturnValue(viewport);
+    canvas.style.width = "100px";
+    canvas.style.height = "80px";
+    canvas.width = 100;
+    canvas.height = 80;
+    await settle();
+    expect(getParameter).toHaveBeenCalledOnce();
+    expect([canvas.width, canvas.height]).toEqual([100, 80]);
+    expect(repaint).toHaveBeenCalledOnce();
+  });
+
   it("backs off twice for a loss notification, then leaves that instance on DOM", async () => {
     const { changed, host } = open();
     await settle();

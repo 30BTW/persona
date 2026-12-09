@@ -126,6 +126,7 @@ describe("the side panel's terminal when the hub link drops", () => {
 
   afterEach(() => {
     feed?.dispose();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -151,6 +152,7 @@ describe("the side panel's terminal when the hub link drops", () => {
   });
 
   it("restores a polling page's view-only presence when the hub reconnects", async () => {
+    vi.stubGlobal("location", new URL("https://hub.example.com"));
     feed = new TerminalFeed("m1", "s1");
     await feed.mount(document.createElement("div"), document.createElement("div"));
     emit("terminal", { machine_id: "m1", session_id: "s1", error: "unsupported stream", unsupported: true });
@@ -160,7 +162,39 @@ describe("the side panel's terminal when the hub link drops", () => {
     // read by screen: not taken over through the hub (no control asked), typed into through /keys (#19343)
     expect(feed.snapshot().control).toBe("off");
     expect(feed.driving).toBe(true);
-    expect(hub.sent).toEqual([{ type: "terminal_subscribe", machine_id: "m1", session_id: "s1" }]);
+    expect(hub.sent).toEqual([{ type: "terminal_subscribe", machine_id: "m1", session_id: "s1", pace: "desktop_remote" }]);
+  });
+
+  it.each([
+    { host: "localhost", coarse: true, pace: "mobile" },
+    { host: "hub.example.com", coarse: true, pace: "mobile" },
+    { host: "localhost", coarse: false, pace: "desktop_local" },
+    { host: "127.0.0.1", coarse: false, pace: "desktop_local" },
+    { host: "[::1]", coarse: false, pace: "desktop_local" },
+    { host: "hub.example.com", coarse: false, pace: "desktop_remote" },
+    { host: "host.localhost", coarse: false, pace: "desktop_remote" },
+    { host: "192.0.2.10", coarse: false, pace: "desktop_remote" },
+  ])("sends $pace for each subscription at $host (coarse: $coarse)", async ({ host, coarse, pace }) => {
+    vi.stubGlobal("location", new URL(`https://${host}`));
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: coarse && query === "(pointer: coarse)", addEventListener() {}, removeEventListener() {},
+    }));
+    feed = new TerminalFeed("m1", "s1");
+    const base = { type: "terminal_subscribe", machine_id: "m1", session_id: "s1", pace };
+    const control = { cols: 100, rows: 30 };
+
+    await feed.mount(document.createElement("div"), document.createElement("div"));
+    expect(hub.sent).toEqual([{ ...base, control }]);
+
+    hub.sent = [];
+    // The UI offers fitting on touch only. Check the fitted request's payload for all profiles.
+    feed["fitNow"]();
+    expect(hub.sent).toEqual([{ ...base, control, fit: true }]);
+
+    emit("terminal", { machine_id: "m1", session_id: "s1", error: "unsupported stream", unsupported: true });
+    hub.sent = [];
+    emit("hello", {});
+    expect(hub.sent).toEqual([base]);
   });
 
   it("uses the host's selected mono family each time the single-pane terminal mounts", async () => {

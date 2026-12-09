@@ -236,7 +236,9 @@ export class TerminalWebgl {
     if (Math.abs(canvas.width - width) <= 1 && Math.abs(canvas.height - height) <= 1) return;
     // Chromium can report CSS pixels in the device box at an emulated DPR. Xterm 0.19 resizes the canvas to
     // that box without updating its GL viewport. Restore the grid's backing size, allowing ordinary rounding.
-    const [, , viewportWidth, viewportHeight] = context.getParameter(context.VIEWPORT) as Int32Array;
+    const viewport = context.getParameter(context.VIEWPORT) as Int32Array | null;
+    if (!viewport || viewport.length < 4) return;
+    const [, , viewportWidth, viewportHeight] = viewport;
     if (Math.abs(viewportWidth - width) > 1 || Math.abs(viewportHeight - height) > 1) return;
     canvas.width = viewportWidth;
     canvas.height = viewportHeight;

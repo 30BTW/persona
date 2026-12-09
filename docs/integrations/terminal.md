@@ -180,6 +180,10 @@ sets the minimum time between writes when there is output to send.
 | `desktop_remote` | 16 ms |
 | `mobile`, omitted or unrecognized | 30 ms |
 
+Web sends the hint on every subscription, including fit and view-only requests. A coarse primary pointer selects
+`mobile`, using the same pointer test as terminal fitting. Desktop web uses `desktop_local` on exact loopback hosts
+(`localhost`, `127.0.0.1`, `::1`, `[::1]`) and `desktop_remote` on other hosts.
+
 The hub chooses the fastest active viewer's target for the shared watch. It includes the hint on `terminal.watch`.
 When viewers join, leave or change their hint, a capable node applies the new target in place, keeping the epoch and
 sequence. Each viewer has a bounded outbound queue. A viewer that falls behind disconnects and can resume from its
