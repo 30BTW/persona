@@ -2817,3 +2817,118 @@ func TestHeldOnlyFailedReadsInARowLeaveItToTheOwner(t *testing.T) {
 		t.Fatalf("left to the owner after failures not in a row: %+v", r)
 	}
 }
+
+// Revoking a device credential while an unclear held message is being checked must not race with heldCheck and let
+// heldUnconfirmed overwrite signed_out back to unconfirmed, nor allow a retried check to send after sign-out.
+func TestHeldRevocationDuringCheckPreservesSignedOut(t *testing.T) {
+	t.Run("unclear_failed_reads", func(t *testing.T) {
+		st := newHeldMem()
+		a := putHeld(t, st, "s1", "a", db.HeldFailed, db.HeldUnclear, time.Now().Add(-time.Hour))
+		st.mu.Lock()
+		row := st.rows[a]
+		row.CredentialID = "signed-out"
+		st.rows[a] = row
+		st.mu.Unlock()
+
+		d, _ := heldDevices(t, st, time.Hour)
+		n := &heldNode{itemsFail: errors.New("transcript unreadable")}
+		up := make(chan struct{})
+		laterMachine(t, d, "mac", "Studio Mac", n, up)
+		close(up)
+		eventually(t, 5*time.Second, "first failed read", func() bool { return n.itemReads() == 1 })
+		heldIdle(t, d)
+
+		for i := 2; i < heldCheckTries; i++ {
+			d.held.mu.Lock()
+			d.held.rowLocked("mac", a).checked = time.Time{}
+			d.held.mu.Unlock()
+			heldTicks(t, d, 1)
+			if reads := n.itemReads(); reads != i {
+				t.Fatalf("read %d: got %d", i, reads)
+			}
+		}
+
+		// Hold the final check mid-flight so credential revocation arrives while r.checking is true.
+		gate, reading := make(chan struct{}), make(chan struct{}, 1)
+		n.mu.Lock()
+		n.itemsGate = gate
+		n.reading = reading
+		n.mu.Unlock()
+		d.held.mu.Lock()
+		d.held.rowLocked("mac", a).checked = time.Time{}
+		d.held.mu.Unlock()
+		d.heldWake("mac")
+		<-reading
+
+		raw, err := json.Marshal(bus.DeviceCredential{ID: "signed-out"})
+		if err != nil || !d.Event(bus.EventCredentialRevoked, raw) {
+			t.Fatalf("revocation event: %v", err)
+		}
+
+		n.mu.Lock()
+		n.itemsGate = nil
+		n.mu.Unlock()
+		close(gate)
+		heldIdle(t, d)
+
+		if r := st.all()[0]; r.State != db.HeldFailed || r.Failure != db.HeldSignedOut {
+			t.Fatalf("stored row after check finished = %+v, want failed/signed_out", r)
+		}
+		rows := d.HeldMessages("mac", i18n.En)["s1"]
+		if len(rows) != 1 || rows[0].State != proto.UndeliveredFailed || !rows[0].DeleteOnly {
+			t.Fatalf("in-memory held row = %+v, want failed DeleteOnly", rows)
+		}
+		if ok, _, err := st.RetryHeldOperation(context.Background(), a, time.Now()); err != nil || ok {
+			t.Fatalf("signed-out row must not be retryable in store: ok=%v err=%v", ok, err)
+		}
+	})
+
+	t.Run("retried_known_unseen_not_sent", func(t *testing.T) {
+		st := newHeldMem()
+		a := putHeld(t, st, "s1", "a", db.HeldFailed, db.HeldUnclear, time.Now().Add(-time.Hour))
+		st.mu.Lock()
+		row := st.rows[a]
+		row.CredentialID = "signed-out"
+		var call devicewire.NodeCall
+		_ = json.Unmarshal(row.Call, &call)
+		call.Caller.CredentialID = "signed-out"
+		row.Call, _ = json.Marshal(call)
+		st.rows[a] = row
+		st.mu.Unlock()
+
+		d, _ := heldDevices(t, st, time.Hour)
+		gate, reading := make(chan struct{}), make(chan struct{})
+		n := &heldNode{
+			echo: func(proto.SessionEchoParams) proto.SessionEchoState {
+				close(reading)
+				<-gate
+				return proto.EchoKnownUnseen
+			},
+		}
+		up := make(chan struct{})
+		laterMachine(t, d, "mac", "Studio Mac", n, up)
+		if found, err := d.HeldRetry(context.Background(), "s1", "a"); !found || err != nil {
+			t.Fatalf("retry: %v %v", found, err)
+		}
+		close(up)
+		<-reading
+
+		raw, err := json.Marshal(bus.DeviceCredential{ID: "signed-out"})
+		if err != nil || !d.Event(bus.EventCredentialRevoked, raw) {
+			t.Fatalf("revocation event: %v", err)
+		}
+		close(gate)
+		heldIdle(t, d)
+
+		if got := n.sent(); len(got) != 0 {
+			t.Fatalf("revoked message was sent after check: %v", got)
+		}
+		if r := st.all()[0]; r.State != db.HeldFailed || r.Failure != db.HeldSignedOut {
+			t.Fatalf("stored row = %+v, want failed/signed_out", r)
+		}
+		rows := d.HeldMessages("mac", i18n.En)["s1"]
+		if len(rows) != 1 || rows[0].State != proto.UndeliveredFailed || !rows[0].DeleteOnly {
+			t.Fatalf("in-memory held row = %+v, want failed DeleteOnly", rows)
+		}
+	})
+}
