@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/protectedapps"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -62,6 +63,10 @@ var passwordScriptMarkers = []string{
 	"axsecuretextfield",
 }
 
+// passwordTypeAttrRe matches CSS attribute selectors, JS comparisons, and object/attribute assignments that specify
+// type=password with optional whitespace or comparison/attribute-match operators.
+var passwordTypeAttrRe = lazyre.New(`\btype\s*(?:===?|==|[~|^$*]?=|:)\s*['"]?password\b`)
+
 // IsTool reports whether tool is one of Persona's built-in device-control approval tools.
 func IsTool(tool string) bool {
 	switch tool {
@@ -80,12 +85,28 @@ func IsReadOnlyTool(tool string) bool {
 // IsPasswordOrSecretApp reports whether bundleID or name identifies a password manager, Keychain Access, or a system
 // password/Touch ID authorization prompt.
 func IsPasswordOrSecretApp(bundleID, name string) bool {
-	id := strings.ToLower(strings.TrimSpace(bundleID))
-	n := strings.ToLower(strings.TrimSpace(name))
-	if passwordSecretBundleIDs[id] || passwordSecretBundleIDs[n] {
+	return isPasswordOrSecretToken(bundleID) || isPasswordOrSecretToken(name)
+}
+
+func isPasswordOrSecretToken(s string) bool {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return false
+	}
+	if passwordSecretBundleIDs[s] {
 		return true
 	}
-	return slices.Contains(passwordSecretAppNames, n) || slices.Contains(passwordSecretAppNames, id)
+	if after, ok := strings.CutPrefix(s, "name:"); ok {
+		s = strings.TrimSpace(after)
+		if s == "" {
+			return false
+		}
+		if passwordSecretBundleIDs[s] {
+			return true
+		}
+	}
+	s = strings.TrimSpace(strings.TrimSuffix(s, ".app"))
+	return slices.Contains(passwordSecretAppNames, s) || strings.HasPrefix(s, "1password ")
 }
 
 // ComputerDecisionClass returns the owner DecisionClass for a computer_state or computer_run call when it touches a
@@ -103,35 +124,31 @@ func ComputerDecisionClass(tool string, bundleIDs, appNames []string, args json.
 			return proto.DecisionInPerson
 		}
 	}
-	var a struct {
-		App    string          `json:"app"`
-		Script string          `json:"script"`
-		Steps  json.RawMessage `json:"steps"`
-	}
-	if len(args) > 0 && json.Unmarshal(args, &a) == nil {
-		if a.App != "" && IsPasswordOrSecretApp(a.App, a.App) {
+	if m := rawJSONObject(args); m != nil {
+		app := rawStringField(m, "app")
+		if app != "" && IsPasswordOrSecretApp(app, app) {
 			return proto.DecisionInPerson
 		}
 		if tool == "computer_run" {
-			if a.Script != "" {
-				apps, _ := protectedapps.ScriptApps(a.Script)
-				for _, app := range apps {
-					if IsPasswordOrSecretApp(app, app) {
+			if script := rawStringField(m, "script"); script != "" {
+				apps, _ := protectedapps.ScriptApps(script)
+				for _, a := range apps {
+					if IsPasswordOrSecretApp(a, a) {
 						return proto.DecisionInPerson
 					}
 				}
-				if scriptTouchesPasswordOrSecret(a.Script) {
+				if scriptTouchesPasswordOrSecret(script) {
 					return proto.DecisionInPerson
 				}
 			}
-			if len(a.Steps) > 0 {
-				apps, _ := protectedapps.StepsApps(a.App, a.Steps)
-				for _, app := range apps {
-					if IsPasswordOrSecretApp(app, app) {
+			if steps := m["steps"]; len(steps) > 0 {
+				apps, _ := protectedapps.StepsApps(app, steps)
+				for _, a := range apps {
+					if IsPasswordOrSecretApp(a, a) {
 						return proto.DecisionInPerson
 					}
 				}
-				if scriptTouchesPasswordOrSecret(string(a.Steps)) {
+				if jsonTouchesPasswordOrSecret(steps) {
 					return proto.DecisionInPerson
 				}
 			}
@@ -193,15 +210,24 @@ func OwnerDecisionClass(ix proto.Interaction) proto.DecisionClass {
 	case "computer_state", "computer_run":
 		return ComputerDecisionClass(ix.ToolName, nil, nil, ix.ToolInput)
 	case "browser_run":
-		var in struct {
-			Script string `json:"script"`
-		}
-		if len(ix.ToolInput) > 0 && json.Unmarshal(ix.ToolInput, &in) == nil {
-			return BrowserScriptDecisionClass(in.Script)
+		if m := rawJSONObject(ix.ToolInput); m != nil {
+			if script := rawStringField(m, "script"); script != "" {
+				return BrowserScriptDecisionClass(script)
+			}
 		}
 	case "iphone_do":
-		var a proto.IPhoneApproval
-		if len(ix.ToolInput) > 0 && json.Unmarshal(ix.ToolInput, &a) == nil {
+		if m := rawJSONObject(ix.ToolInput); m != nil {
+			var a proto.IPhoneApproval
+			if appObj := rawJSONObject(m["app"]); appObj != nil {
+				a.App.BundleID = rawStringField(appObj, "bundle_id")
+				a.App.Name = rawStringField(appObj, "name")
+			}
+			if targetObj := rawJSONObject(m["target"]); targetObj != nil {
+				a.Target = &proto.IPhoneElementRef{
+					Role: rawStringField(targetObj, "role"),
+				}
+			}
+			a.Needs = rawStringSliceField(m, "needs")
 			return IPhoneApprovalDecisionClass(&a)
 		}
 	}
@@ -263,5 +289,71 @@ func scriptTouchesPasswordOrSecret(s string) bool {
 			return true
 		}
 	}
+	return passwordTypeAttrRe.MatchString(lower)
+}
+
+func jsonTouchesPasswordOrSecret(raw json.RawMessage) bool {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return scriptTouchesPasswordOrSecret(string(raw))
+	}
+	return anyTouchesPasswordOrSecret(v)
+}
+
+func anyTouchesPasswordOrSecret(v any) bool {
+	switch x := v.(type) {
+	case string:
+		return scriptTouchesPasswordOrSecret(x)
+	case []any:
+		for _, elem := range x {
+			if anyTouchesPasswordOrSecret(elem) {
+				return true
+			}
+		}
+	case map[string]any:
+		for k, val := range x {
+			if scriptTouchesPasswordOrSecret(k) || anyTouchesPasswordOrSecret(val) {
+				return true
+			}
+		}
+	}
 	return false
+}
+
+func rawJSONObject(raw json.RawMessage) map[string]json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	return m
+}
+
+func rawStringField(m map[string]json.RawMessage, key string) string {
+	var s string
+	if raw, ok := m[key]; ok && json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	return ""
+}
+
+func rawStringSliceField(m map[string]json.RawMessage, key string) []string {
+	raw, ok := m[key]
+	if !ok {
+		return nil
+	}
+	var elems []json.RawMessage
+	if json.Unmarshal(raw, &elems) != nil {
+		return nil
+	}
+	out := make([]string, 0, len(elems))
+	for _, elem := range elems {
+		var s string
+		if json.Unmarshal(elem, &s) == nil {
+			out = append(out, s)
+		}
+	}
+	return out
 }

@@ -192,3 +192,153 @@ func TestOwnerRefusalRequired(t *testing.T) {
 		t.Fatal("mutating computer_run with send word was not refused")
 	}
 }
+
+func TestOwnerGateBypasses(t *testing.T) {
+	now := time.Now().UTC()
+	allow := true
+	good := proto.Resolution{Allow: &allow, AnsweredBy: proto.AnsweredByAssistant, Reason: "auto"}
+
+	// 1. Synthetic "name:" bundle-ID prefix, ".app" suffix, and versioned 1Password names.
+	for _, tc := range [][2]string{
+		{"name:1password", ""},
+		{"name:keychain access", ""},
+		{"name:com.1password.1password", ""},
+		{"", "1Password 7"},
+		{"", "1Password 8"},
+		{"", "1Password.app"},
+		{"", "Keychain Access.app"},
+		{"", "Passwords.app"},
+		{"", "Bitwarden.app"},
+	} {
+		if !IsPasswordOrSecretApp(tc[0], tc[1]) {
+			t.Errorf("IsPasswordOrSecretApp(%q, %q) = false, want true", tc[0], tc[1])
+		}
+	}
+	for _, tc := range [][2]string{
+		{"name:calculator", "Calculator.app"},
+		{"name:notes", "Notes.app"},
+	} {
+		if IsPasswordOrSecretApp(tc[0], tc[1]) {
+			t.Errorf("IsPasswordOrSecretApp(%q, %q) = true, want false", tc[0], tc[1])
+		}
+	}
+
+	// 2. Case-folded duplicate keys, sibling type errors, JSON-escaped steps, and spaced selectors.
+	cases := []struct {
+		name      string
+		tool      string
+		input     string
+		wantClass proto.DecisionClass
+	}{
+		{
+			name:      "computer_state case-folded APP overwrite",
+			tool:      "computer_state",
+			input:     `{"app":"1Password","APP":"Calculator"}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "computer_state sibling type error",
+			tool:      "computer_state",
+			input:     `{"app":"1Password","script":123}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "computer_run case-folded SCRIPT overwrite",
+			tool:      "computer_run",
+			input:     `{"script":"await cua.getApp('1Password')","SCRIPT":"noop"}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "computer_run case-folded STEPS overwrite",
+			tool:      "computer_run",
+			input:     `{"steps":[{"type_text":{"role":"AXSecureTextField","text":"x"}}],"STEPS":[]}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "computer_run sibling type error beside steps",
+			tool:      "computer_run",
+			input:     `{"app":123,"steps":[{"click":{"app":"1Password"}}]}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "computer_run JSON-escaped quotes in steps",
+			tool:      "computer_run",
+			input:     `{"steps":[{"click":{"selector":"input[type=\"password\"]"}}]}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "computer_run JSON unicode escape in steps",
+			tool:      "computer_run",
+			input:     `{"steps":[{"type_text":{"role":"AX\u0053ecureTextField","text":"x"}}]}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "browser_run case-folded SCRIPT overwrite",
+			tool:      "browser_run",
+			input:     `{"script":"await page.fill('input[type=\"password\"]', 'x')","SCRIPT":"noop"}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "browser_run spaced CSS password selector",
+			tool:      "browser_run",
+			input:     `{"script":"await page.fill('input[type = \"password\"]', 'x')"}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "browser_run JS password type comparison",
+			tool:      "browser_run",
+			input:     `{"script":"if (el.type === 'password') el.value = 'x'"}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "iphone_do case-folded NEEDS overwrite",
+			tool:      "iphone_do",
+			input:     `{"needs":["payment"],"NEEDS":[]}`,
+			wantClass: proto.DecisionMoney,
+		},
+		{
+			name:      "iphone_do case-folded APP overwrite",
+			tool:      "iphone_do",
+			input:     `{"app":{"name":"1Password"},"APP":{"name":"Notes"}}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "iphone_do case-folded TARGET overwrite",
+			tool:      "iphone_do",
+			input:     `{"target":{"role":"secure_text_field"},"TARGET":{"role":"button"}}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "iphone_do sibling type error beside needs",
+			tool:      "iphone_do",
+			input:     `{"needs":["password"],"target":123}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "iphone_do nested case-folded NAME overwrite",
+			tool:      "iphone_do",
+			input:     `{"app":{"name":"1Password","NAME":"Notes"}}`,
+			wantClass: proto.DecisionInPerson,
+		},
+		{
+			name:      "iphone_do nested case-folded ROLE overwrite",
+			tool:      "iphone_do",
+			input:     `{"target":{"role":"secure_text_field","ROLE":"button"}}`,
+			wantClass: proto.DecisionInPerson,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ix := proto.Interaction{
+				ID: "ix_bypass", Kind: proto.IxPermission, ToolName: tc.tool,
+				ToolInput: json.RawMessage(tc.input), CreatedAt: now, ExpiresAt: now.Add(time.Minute),
+			}
+			if got := OwnerDecisionClass(ix); got != tc.wantClass {
+				t.Errorf("OwnerDecisionClass = %q, want %q", got, tc.wantClass)
+			}
+			if SupervisorAllowed(ix, good, now) {
+				t.Errorf("SupervisorAllowed = true, want false")
+			}
+		})
+	}
+}
