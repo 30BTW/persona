@@ -3,6 +3,8 @@ package devices
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -88,13 +90,27 @@ func (m *Machine) setLiveRepliesEngines(ctx context.Context, choices map[string]
 	if m.d.opts.Store == nil {
 		return i18n.Err("devices-api.no_store")
 	}
+	values := make(map[string]any, len(choices))
 	for engine, on := range choices {
 		key := liveRepliesKey(m.cfg.ID)
 		if engine != "claude" {
 			key = liveRepliesEngineKey(m.cfg.ID, engine)
 		}
-		if err := m.d.opts.Store.PutSetting(ctx, key, on); err != nil {
+		values[key] = on
+	}
+	if batch, ok := m.d.opts.Store.(interface {
+		PutSettings(context.Context, map[string]any) error
+	}); ok {
+		if err := batch.PutSettings(ctx, values); err != nil {
 			return err
+		}
+	} else {
+		// Store's minimal interface predates batch writes. The production db.DB takes the transactional path above;
+		// a lightweight Store without PutSettings keeps the legacy per-key behavior.
+		for key, value := range values {
+			if err := m.d.opts.Store.PutSetting(ctx, key, value); err != nil {
+				return err
+			}
 		}
 	}
 	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -162,13 +178,17 @@ func (d *Devices) putLiveRepliesGeneral(w http.ResponseWriter, r *http.Request, 
 		writeErr(w, http.StatusBadRequest, i18n.Err("devices-api.need_engines"))
 		return
 	}
+	if claude, ok := in.Engines["claude"]; in.On != nil && ok && *in.On != claude {
+		writeErr(w, http.StatusBadRequest, errors.New("live replies on and engines.claude disagree"))
+		return
+	}
 	choices := map[string]bool{}
 	if in.On != nil {
 		choices["claude"] = *in.On
 	}
 	for engine, on := range in.Engines {
 		if !slices.Contains(liveRepliesEngines, engine) {
-			writeErr(w, http.StatusBadRequest, i18n.Err("devices-api.need_engines"))
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("unknown live replies engine %q", engine))
 			return
 		}
 		choices[engine] = on

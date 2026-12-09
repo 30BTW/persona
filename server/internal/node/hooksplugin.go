@@ -107,9 +107,16 @@ func (n *Node) setLiveReplies(on bool) {
 
 // setAgyLiveReplies is node.configure live_replies' Antigravity entry (Settings › Live replies, #26900). Antigravity
 // gets no --plugin-dir: the switch covers its ACP stream (session.delta, runtimes_events.go) and the landed-step
-// activity its rows show (applyAgyActivity). One already running is not restarted; the next step it lands follows the
-// setting at once.
-func (n *Node) setAgyLiveReplies(on bool) { n.live.agyOff.Store(!on) }
+// activity its rows show (applyAgyActivity). One already running is not restarted. A real flip pokes every session-list
+// watcher so existing terminal rows show or clear that activity at once instead of waiting for another step to land.
+func (n *Node) setAgyLiveReplies(on bool) {
+	if n.live.agyOff.Swap(!on) == !on {
+		return
+	}
+	for _, sig := range n.signalSnapshot() {
+		sig.poke(false)
+	}
+}
 
 // pluginFiles is a plugin named name with hooks as files, by path under its directory; its version is the hooks' hash,
 // so it changes when they do.

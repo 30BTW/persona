@@ -139,17 +139,23 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 			return
 		}
 		n.runtimes.agyWorkDelta(h, p.SessionID)
+		// TTFT is turn telemetry, not live-reply fan-out: record it even when the hub is absent or the delta is suppressed.
+		if p.Text != "" {
+			n.ttft.firstToken(p.SessionID, time.Now(), "")
+		}
 		if n.peer == nil {
 			return
 		}
 		// Antigravity's ACP stream is live replies like Claude's (#26900): the machine's switch for the engine settles
 		// whether its text goes out at all, and, as for a Claude session's live text (livereply.go), only a session the
 		// hub watches is told: a chat nobody has open gets no full text. Its turns' presence above is kept either way.
-		if h.agent() == agyAgent && (n.live.agyOff.Load() || !n.runtimes.watchedOn(h, p.SessionID)) {
-			return
-		}
-		if p.Text != "" {
-			n.ttft.firstToken(p.SessionID, time.Now(), "")
+		// A watched session's empty delta still goes out after the switch turns off: it clears text already sent without
+		// revealing any new content.
+		if h.agent() == agyAgent {
+			watched := n.runtimes.watchedOn(h, p.SessionID)
+			if !watched || n.live.agyOff.Load() && p.Text != "" {
+				return
+			}
 		}
 		n.deltaMu.Lock()
 		_ = n.peer.Notify("session.delta", params)

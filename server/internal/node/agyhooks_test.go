@@ -465,7 +465,7 @@ func TestAgyPostToolUsePreservesLifecycle(t *testing.T) {
 		}
 		// Each landed step bumps toolReports, so the list follows it (#26900); the lifecycle fields stay.
 		if got.toolReports != prev.toolReports+1 {
-			t.Fatalf("tool reports %d, want %d", got.toolReports, prev.toolReports+2)
+			t.Fatalf("tool reports %d, want %d", got.toolReports, prev.toolReports+1)
 		}
 		got.toolReports = prev.toolReports
 		n.hookReport("w1:p1", "PostToolUse", hookConvA)
