@@ -64,7 +64,7 @@
     <string name="settings_search_advanced_aliases">高级 助手管理 助手 设备 配对</string>
     <string name="settings_home_labs">实验室</string>
     <string name="settings_home_labs_detail">试用功能</string>
-    <string name="settings_search_labs_aliases">实验室 实验功能 试用 预览 原生对话 原生聊天 收件箱 统一集成 待办 时间轴 推荐 Highlights Labs</string>
+    <string name="settings_search_labs_aliases">实验室 实验功能 试用 预览 原生对话 原生聊天 收件箱 待办 时间轴 推荐 Highlights Labs</string>
     <string name="settings_hide_agent_introduced_unread">减少 Agent 引入会话的未读提示</string>
     <string name="settings_hide_agent_introduced_unread_hint">默认跳过由 Agent（Codex、Antigravity、Claude 或 Persona）自行引入会话的完成推送，并在「完成未看」中将其隐藏；需要你确认的审批、提问与报错仍会正常提醒。此设置会在你的设备间同步。</string>
     <string name="settings_hide_agent_introduced_unread_saving">正在保存未读降噪设置…</string>

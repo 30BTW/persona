@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import persona.core.contracts.api.AssistantRepository
-import persona.core.contracts.api.AssistantSnapshot
 import persona.core.contracts.api.ChannelManagement
 import persona.core.contracts.api.ConnectorsManagement
 import persona.core.contracts.api.CurrentAssistant
@@ -22,23 +21,6 @@ import persona.core.contracts.api.MailAccount
 import persona.core.designsystem.MailAccess
 import persona.core.designsystem.Status
 import persona.core.navigation.SettingsPage
-
-/**
- * Resolves whether unified Integrations & Extensions (`integrations_v2`) is active for [assistantId].
- * Modern Hubs emit `integrations_v2: true` by default (or `false` when opted out); older Hubs that
- * omit the field safely degrade to `false` (legacy four-entry layout), matching Web `integrations/model.ts`.
- */
-internal fun resolveIntegrationsV2(
-    snapshot: AssistantSnapshot?,
-    assistantId: String,
-    demo: Boolean = false,
-): Boolean {
-    if (demo || snapshot == null) return false
-    if (assistantId.isNotBlank() && snapshot.managerId.isNotBlank() && snapshot.managerId != assistantId) {
-        return false
-    }
-    return snapshot.unifiedIntegrationsEnabled
-}
 
 internal enum class IntegrationCapability(val sortRank: Int) {
     Channels(0),

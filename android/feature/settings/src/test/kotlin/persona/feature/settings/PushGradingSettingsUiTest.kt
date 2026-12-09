@@ -331,7 +331,6 @@ class PushGradingSettingsUiTest {
         override suspend fun applyAssistantConfig(owner: String, config: AssistantConfig) {
             if (mutable.value.managerId == owner) {
                 mutable.value = mutable.value.copy(
-                    integrationsV2 = config.integrationsV2,
                     todosV2 = config.todosV2,
                     timelineHighlights = config.timelineHighlights,
                     agentsHighlights = config.agentsHighlights,

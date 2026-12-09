@@ -122,7 +122,6 @@ class RealAssistantRepository(
             conversationTagFilters = data["conversation_tag_filters"]?.let {
                 JsonCodec.decodeFromJsonElement<ConversationTagFilters>(it)
             } ?: ConversationTagFilters.Unsupported,
-            integrationsV2 = data.strictBooleanOrNull("integrations_v2"),
             todosV2 = data.strictBooleanOrNull("todos_v2"),
             timelineHighlights = data.strictBooleanOrNull("timeline_highlights"),
             agentsHighlights = data.strictBooleanOrNull("agents_highlights"),
@@ -529,7 +528,6 @@ class RealAssistantRepository(
             val isSelected = connection.current.value === transport && currentChoice.shown == targetOwner
             val snapshot = if (isSelected) base else cached[key] ?: return@withLock
             val updated = snapshot.copy(
-                integrationsV2 = config.integrationsV2,
                 todosV2 = config.todosV2,
                 timelineHighlights = config.timelineHighlights,
                 agentsHighlights = config.agentsHighlights,
@@ -888,7 +886,6 @@ class RealAssistantRepository(
                 put("main", snapshot.mainSession?.sessionId.orEmpty())
                 put("conversations", JsonArray(snapshot.conversations.map { JsonCodec.encodeToJsonElement(it) }))
                 snapshot.backgroundSupervisor?.let { put("background_supervisor", it) }
-                snapshot.integrationsV2?.let { put("integrations_v2", it) }
                 snapshot.todosV2?.let { put("todos_v2", it) }
                 snapshot.timelineHighlights?.let { put("timeline_highlights", it) }
                 snapshot.agentsHighlights?.let { put("agents_highlights", it) }

@@ -360,41 +360,6 @@ class AssistantConfigTest {
         }
     }
 
-    @Test fun integrationsV2RoundTripsModernTrueFalseAndOlderHubAbsence(): Unit = runBlocking {
-        MockWebServer().use { server ->
-            val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient()).forManager("work")
-
-            server.enqueue(MockResponse().setBody("""{"manager":"work","integrations_v2":true}"""))
-            val modernDefault = api.config()
-            assertEquals(true, modernDefault.integrationsV2)
-            assertTrue(modernDefault.unifiedIntegrationsEnabled)
-            val getReq = server.takeRequest()
-            assertEquals("work", getReq.getHeader(ManagerHeader))
-            assertEquals("work", getReq.requestUrl?.queryParameter(ManagerQuery))
-
-            server.enqueue(MockResponse().setBody("""{"manager":"work","integrations_v2":false}"""))
-            val savedOff = api.updateConfig(AssistantConfigUpdate(integrationsV2 = false))
-            val putOff = server.takeRequest()
-            assertEquals("PUT", putOff.method)
-            assertEquals("""{"integrations_v2":false}""", putOff.body.readUtf8())
-            assertEquals(false, savedOff.integrationsV2)
-            assertFalse(savedOff.unifiedIntegrationsEnabled)
-
-            server.enqueue(MockResponse().setBody("""{"manager":"work","timezone":"UTC","integrations_v2":false}"""))
-            val sparse = api.updateConfig(AssistantConfigUpdate(timezone = "UTC"))
-            val putSparse = server.takeRequest()
-            assertEquals("""{"timezone":"UTC"}""", putSparse.body.readUtf8())
-            assertEquals(false, sparse.integrationsV2)
-
-            server.enqueue(MockResponse().setBody("""{"manager":"work"}"""))
-            val olderHub = api.config()
-            assertNull(olderHub.integrationsV2)
-            assertFalse(olderHub.unifiedIntegrationsEnabled)
-            server.takeRequest()
-            Unit
-        }
-    }
-
     @Test fun labsFlagsCasRoundTripAndPropagate409ConfigurationConflict(): Unit = runBlocking {
         MockWebServer().use { server ->
             val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient()).forManager("assistant")
@@ -403,7 +368,6 @@ class AssistantConfigTest {
                 """{"manager":"assistant","integrations_v2":true,"todos_v2":true,"timeline_highlights":false,"agents_highlights":false}""",
             ))
             val initial = api.config()
-            assertEquals(true, initial.integrationsV2)
             assertEquals(true, initial.todosV2)
             assertEquals(false, initial.timelineHighlights)
             assertEquals(false, initial.agentsHighlights)

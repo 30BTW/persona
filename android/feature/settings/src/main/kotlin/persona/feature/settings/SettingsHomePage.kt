@@ -9,7 +9,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation3.runtime.NavKey
-import kotlinx.coroutines.launch
 import persona.core.contracts.api.*
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
@@ -89,14 +88,10 @@ internal fun SettingsHomePage(
     selected: NavKey?, onOpen: (SettingsPage) -> Unit, onNavigate: ((NavKey) -> Unit)?, onClose: (() -> Unit)?,
     onDemo: (() -> Unit)?, onExitDemo: (() -> Unit)?,
     footer: @Composable () -> Unit,
-    integrationsV2: Boolean? = null,
 ) {
     val context = LocalContext.current
     val resources = context.resources
     val assistant = currentAssistant()
-    val assistantSnapshot = services.assistant?.assistant?.collectAsState()?.value
-    val unifiedIntegrations = integrationsV2 ?: resolveIntegrationsV2(assistantSnapshot, assistant.id, services.demo)
-    SyncAssistantIntegrationsMode(services.assistant, services.demo, connection, assistant.id)
     var defaultDigitalAssistant by remember(context) { mutableStateOf(DigitalAssistantSettings.isDefaultAssistant(context)) }
     val digitalAssistantChoice = services.digitalAssistantModel?.choice?.collectAsState()?.value
     val digitalAssistantSubtitle = digitalAssistantChoice?.takeUnless { it.isDefault }?.fullLabel
@@ -105,7 +100,7 @@ internal fun SettingsHomePage(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         defaultDigitalAssistant = DigitalAssistantSettings.isDefaultAssistant(context)
     }
-    val legacyIntegrationEntries = listOfNotNull(
+    val integrationsSearchEntries = listOfNotNull(
         pageEntry(SettingsPage.Connectors, R.string.settings_section_connectors, PersonaIcons.link, R.string.settings_home_connectors_detail, R.string.settings_search_connectors_aliases),
         // Inbox Sources (#5308): the same pages as the Inbox menu, every source, once the hub reports inbox_sources.
         if (!inboxSources) null else HomeEntry(
@@ -114,16 +109,6 @@ internal fun SettingsHomePage(
             R.string.settings_search_inbox_sources_aliases),
         if (!extensionsAvailable) null else pageEntry(SettingsPage.Extensions, R.string.settings_section_extensions, PersonaIcons.skills, R.string.settings_home_extensions_detail, R.string.settings_search_extensions_aliases, extensionSummary),
         if (!channelsAvailable) null else pageEntry(SettingsPage.Channels, R.string.settings_src_channels_title, PersonaIcons.channels, R.string.settings_home_channels_detail),
-    )
-    val unifiedIntegrationEntry = pageEntry(
-        SettingsPage.Integrations,
-        R.string.settings_home_integrations,
-        PersonaIcons.skills,
-        R.string.settings_home_integrations_detail,
-        R.string.settings_search_integrations_aliases,
-        value = ChannelText.listSummary(resources, channelList).takeIf { ChannelText.hasProblem(channelList) } ?: extensionSummary,
-    )
-    val integrationsSearchEntries = if (!unifiedIntegrations) emptyList() else legacyIntegrationEntries + listOfNotNull(
         if (!extensionsAvailable || onNavigate == null) null else HomeEntry(
             ExtensionMarketRoute,
             R.string.settings_ext_market,
@@ -139,14 +124,18 @@ internal fun SettingsHomePage(
             HomeEntry(SavedPromptsRoute, R.string.settings_home_prompts, PersonaIcons.document, R.string.settings_home_prompts_detail, R.string.settings_search_prompts_aliases)
         },
         pageEntry(SettingsPage.StandingAuthorizations, R.string.settings_standing_title, PersonaIcons.privacy, aliases = R.string.settings_standing_search_aliases),
-    ) + (if (unifiedIntegrations) listOf(unifiedIntegrationEntry) else emptyList()) +
-        (if (unifiedIntegrations) emptyList() else legacyIntegrationEntries.takeWhile { it.key != SettingsPageRoute(SettingsPage.Channels) }) +
-        listOfNotNull(
-            if (!knowledgeSelectionAvailable) null else pageEntry(SettingsPage.KnowledgeSelection, R.string.settings_knowledge_selection_title, PersonaIcons.knowledge,
-                R.string.settings_knowledge_selection_subtitle, R.string.settings_knowledge_selection_search_aliases),
-            if (unifiedIntegrations || !channelsAvailable) null else pageEntry(SettingsPage.Channels, R.string.settings_src_channels_title, PersonaIcons.channels, R.string.settings_home_channels_detail),
-            pageEntry(SettingsPage.AgentSettings, R.string.settings_home_agents, PersonaIcons.agents, R.string.settings_home_agents_detail, R.string.settings_search_agents_aliases),
-        ) + moduleEntries(persona.core.moduleapi.LocalModuleSettingsPages.current.takeIf { onNavigate != null }.orEmpty())
+        pageEntry(
+            SettingsPage.Integrations,
+            R.string.settings_home_integrations,
+            PersonaIcons.skills,
+            R.string.settings_home_integrations_detail,
+            R.string.settings_search_integrations_aliases,
+            value = ChannelText.listSummary(resources, channelList).takeIf { ChannelText.hasProblem(channelList) } ?: extensionSummary,
+        ),
+        if (!knowledgeSelectionAvailable) null else pageEntry(SettingsPage.KnowledgeSelection, R.string.settings_knowledge_selection_title, PersonaIcons.knowledge,
+            R.string.settings_knowledge_selection_subtitle, R.string.settings_knowledge_selection_search_aliases),
+        pageEntry(SettingsPage.AgentSettings, R.string.settings_home_agents, PersonaIcons.agents, R.string.settings_home_agents_detail, R.string.settings_search_agents_aliases),
+    ) + moduleEntries(persona.core.moduleapi.LocalModuleSettingsPages.current.takeIf { onNavigate != null }.orEmpty())
     val deviceEntries = listOf(
         pageEntry(SettingsPage.General, R.string.settings_home_general, PersonaIcons.settings, R.string.settings_home_general_detail, R.string.settings_search_general_aliases, updateValue),
         pageEntry(SettingsPage.Appearance, R.string.settings_style_title, PersonaIcons.lightMode, aliases = R.string.settings_search_appearance_aliases, value = PersonaTheme.style.label),
@@ -289,33 +278,5 @@ internal fun SettingsHomePage(
             JEmptyState(stringResource(R.string.settings_search_empty), stringResource(R.string.settings_search_empty_detail), icon = PersonaIcons.search)
         }
         if (!searching) item { footer() }
-    }
-}
-
-/** Keeps the current assistant's `integrations_v2` flag fresh when Settings opens or resumes. */
-@Composable
-private fun SyncAssistantIntegrationsMode(
-    assistant: AssistantRepository?,
-    demo: Boolean,
-    connection: ConnectionState,
-    assistantId: String,
-) {
-    if (assistant == null || demo) return
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(assistant, connection, assistantId) {
-        if (connection == ConnectionState.Online) {
-            try { assistant.refresh() }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) {}
-        }
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if (connection == ConnectionState.Online) {
-            scope.launch {
-                try { assistant.refresh() }
-                catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (_: Exception) {}
-            }
-        }
     }
 }

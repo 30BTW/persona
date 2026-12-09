@@ -55,11 +55,6 @@ data class AssistantSnapshot(
     val conversationOrder: List<String>? = null,
     /** Exact tag-filter entries/order; unsupported on a hub that omitted the field, automatic when its entries are null. */
     val conversationTagFilters: ConversationTagFilters = ConversationTagFilters.Unsupported,
-    /**
-     * Unified Integrations & Extensions flag (`integrations_v2` on `GET /api/v1/assistant`, #14802 / #17954):
-     * modern hubs report `true` by default or `false` when opted out; null when omitted by an older hub.
-     */
-    val integrationsV2: Boolean? = null,
     /** Unified To-dos & Tasks flag (`todos_v2` on `GET /api/v1/assistant`, #14538); null when omitted by an older hub. */
     val todosV2: Boolean? = null,
     /** Chat timeline highlights flag (`timeline_highlights` on `GET /api/v1/assistant`, #18813); null when omitted by an older hub. */
@@ -84,8 +79,6 @@ data class AssistantSnapshot(
     fun externalDirection(id: String): ExternalDirection? =
         if (directionTree != null) directionTree.direction(id)?.external else externalDirections[id]
 
-    /** Effective unified Integrations & Extensions mode; absent/null on older hubs safely degrades to false. */
-    val unifiedIntegrationsEnabled: Boolean get() = integrationsV2 == true
     /** Effective unified To-dos & Tasks mode; absent/null on older hubs safely degrades to false. */
     val todosV2Enabled: Boolean get() = todosV2 == true
     /** Effective chat timeline highlights mode; absent/null on older hubs safely degrades to false. */

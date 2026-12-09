@@ -64,7 +64,7 @@
     <string name="settings_search_advanced_aliases">advanced assistants managers devices pairing</string>
     <string name="settings_home_labs">Labs</string>
     <string name="settings_home_labs_detail">Trial features</string>
-    <string name="settings_search_labs_aliases">labs experimental trials preview native chats inbox integrations todos timeline highlights agents</string>
+    <string name="settings_search_labs_aliases">labs experimental trials preview native chats inbox todos timeline highlights agents</string>
     <string name="settings_hide_agent_introduced_unread">Quiet Agent-introduced sessions</string>
     <string name="settings_hide_agent_introduced_unread_hint">Skip finished notifications and hide sessions introduced by Agents (Codex, Antigravity, Claude, or Persona) from Unread by default. Approvals and questions always stay visible. Syncs across your devices.</string>
     <string name="settings_hide_agent_introduced_unread_saving">Saving Unread noise setting…</string>

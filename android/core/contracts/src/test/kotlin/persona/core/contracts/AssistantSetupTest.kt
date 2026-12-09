@@ -356,78 +356,45 @@ class AssistantSetupTest {
         assertEquals(listOf("m1|/srv/app|edit"), req.getValue("directory_keys").jsonArray.map { it.jsonPrimitive.content })
     }
 
-    @Test fun integrationsV2DistinguishesTrueFalseAndMissingOlderHub() {
-        val olderHub = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { })
-        assertNull(olderHub.integrationsV2)
-        assertFalse(olderHub.unifiedIntegrationsEnabled)
-
-        val explicitNull = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { put("integrations_v2", JsonNull) })
-        assertNull(explicitNull.integrationsV2)
-        assertFalse(explicitNull.unifiedIntegrationsEnabled)
-
-        val enabled = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { put("integrations_v2", true) })
-        assertEquals(true, enabled.integrationsV2)
-        assertTrue(enabled.unifiedIntegrationsEnabled)
-
-        val optedOut = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { put("integrations_v2", false) })
-        assertEquals(false, optedOut.integrationsV2)
-        assertFalse(optedOut.unifiedIntegrationsEnabled)
-
-        assertFalse("sparse update omits integrations_v2",
-            "integrations_v2" in JsonCodec.encodeToJsonElement(AssistantConfigUpdate(timezone = "UTC")).jsonObject)
-        val writeOff = JsonCodec.encodeToJsonElement(AssistantConfigUpdate(integrationsV2 = false)).jsonObject
-        assertEquals(setOf("integrations_v2"), writeOff.keys)
-        assertEquals(false, writeOff.getValue("integrations_v2").jsonPrimitive.boolean)
-
-        assertFalse(AssistantSnapshot(integrationsV2 = null).unifiedIntegrationsEnabled)
-        assertFalse(AssistantSnapshot(integrationsV2 = false).unifiedIntegrationsEnabled)
-        assertTrue(AssistantSnapshot(integrationsV2 = true).unifiedIntegrationsEnabled)
+    @Test fun assistantConfigIgnoresRetiredIntegrationsFlag() {
+        val withFlag = JsonCodec.decodeFromString<AssistantConfig>(
+            """{"manager":"work","timezone":"UTC","integrations_v2":true}""",
+        )
+        val withoutFlag = JsonCodec.decodeFromString<AssistantConfig>("""{"manager":"work","timezone":"UTC"}""")
+        assertEquals(AssistantConfig(manager = "work", timezone = "UTC"), withFlag)
+        assertEquals(withFlag, withoutFlag)
     }
 
-    @Test fun allFourLabsFlagsAndExpectedCasFieldsDecodeStrictlyAndSerializeSparsely() {
+    @Test fun labsFlagsAndExpectedCasFieldsDecodeStrictlyAndSerializeSparsely() {
         val olderHub = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { })
-        assertNull(olderHub.integrationsV2)
         assertNull(olderHub.todosV2)
         assertNull(olderHub.timelineHighlights)
         assertNull(olderHub.agentsHighlights)
-        assertFalse(olderHub.unifiedIntegrationsEnabled)
         assertFalse(olderHub.todosV2Enabled)
         assertFalse(olderHub.timelineHighlightsEnabled)
         assertFalse(olderHub.agentsHighlightsEnabled)
 
         // Malformed non-boolean values degrade safely to null rather than crashing config reads.
         val malformed = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject {
-            put("integrations_v2", "true")
             put("todos_v2", 1)
             put("timeline_highlights", buildJsonObject { })
             put("agents_highlights", JsonNull)
         })
-        assertNull(malformed.integrationsV2)
         assertNull(malformed.todosV2)
         assertNull(malformed.timelineHighlights)
         assertNull(malformed.agentsHighlights)
 
         val modern = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject {
-            put("integrations_v2", true)
             put("todos_v2", false)
             put("timeline_highlights", true)
             put("agents_highlights", false)
         })
-        assertEquals(true, modern.integrationsV2)
         assertEquals(false, modern.todosV2)
         assertEquals(true, modern.timelineHighlights)
         assertEquals(false, modern.agentsHighlights)
-        assertTrue(modern.unifiedIntegrationsEnabled)
         assertFalse(modern.todosV2Enabled)
         assertTrue(modern.timelineHighlightsEnabled)
         assertFalse(modern.agentsHighlightsEnabled)
-
-        val integrationsCas = JsonCodec.encodeToJsonElement(
-            AssistantConfigUpdate(integrationsV2 = false, expectedIntegrationsV2 = true),
-        ).jsonObject
-        assertEquals(setOf("integrations_v2", "expected_integrations_v2"), integrationsCas.keys)
-        assertEquals(false, integrationsCas.getValue("integrations_v2").jsonPrimitive.boolean)
-        assertEquals(true, integrationsCas.getValue("expected_integrations_v2").jsonPrimitive.boolean)
 
         val todosCas = JsonCodec.encodeToJsonElement(
             AssistantConfigUpdate(todosV2 = false, expectedTodosV2 = true),
@@ -454,12 +421,10 @@ class AssistantSetupTest {
         assertTrue(empty.isEmpty())
 
         val snapshot = AssistantSnapshot(
-            integrationsV2 = true,
             todosV2 = true,
             timelineHighlights = false,
             agentsHighlights = true,
         )
-        assertTrue(snapshot.unifiedIntegrationsEnabled)
         assertTrue(snapshot.todosV2Enabled)
         assertFalse(snapshot.timelineHighlightsEnabled)
         assertTrue(snapshot.agentsHighlightsEnabled)

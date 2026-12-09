@@ -29,7 +29,6 @@ internal fun settingsFormerEntryAliases(resources: Resources, page: SettingsPage
         SettingsPage.Advanced -> listOf(R.string.settings_managers_title, R.string.settings_devices_title)
         SettingsPage.Labs -> listOf(
             R.string.settings_update_v7_native_title,
-            R.string.settings_labs_integrations_v2_title,
             R.string.settings_labs_todos_v2_title,
             R.string.settings_labs_timeline_highlights_title,
             R.string.settings_labs_agents_highlights_title,

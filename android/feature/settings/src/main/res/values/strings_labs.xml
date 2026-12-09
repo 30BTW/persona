@@ -6,8 +6,6 @@
     <string name="settings_labs_section_device">This device</string>
     <string name="settings_labs_assistant_scope_caption">Synced to the selected assistant across your devices. Changes are reversible without losing data.</string>
     <string name="settings_labs_device_scope_caption">Applies to this device only. Turn off anytime to switch back.</string>
-    <string name="settings_labs_integrations_v2_title">Unified Integrations &amp; Extensions</string>
-    <string name="settings_labs_integrations_v2_subtitle">On by default. Manage connectors, channels, inbox sources, and extensions in one place. Turn off anytime to restore the four separate entries.</string>
     <string name="settings_labs_todos_v2_title">New To-dos &amp; Tasks</string>
     <string name="settings_labs_todos_v2_subtitle">On by default. Uses the unified to-do and task workflow for this assistant. Turn off anytime to return to the previous version and keep your data.</string>
     <string name="settings_labs_timeline_highlights_title">Highlight important turns in chat timeline</string>

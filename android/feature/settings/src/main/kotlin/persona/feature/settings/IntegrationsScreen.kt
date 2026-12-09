@@ -59,7 +59,7 @@ import persona.core.navigation.SettingsPage
 import persona.core.navigation.SettingsPageRoute
 
 /**
- * Settings › Integrations & Extensions (`integrations_v2`, #18024 / #14802):
+ * Settings › Integrations & Extensions (#18024 / #14802):
  * unifies chat channels, built-in & hub connectors, inbox sources, installed extensions, UI slots,
  * and the extension market behind one attention-driven overview while drilling directly into
  * Android's existing detail screens.

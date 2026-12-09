@@ -6,8 +6,6 @@
     <string name="settings_labs_section_device">このデバイス</string>
     <string name="settings_labs_assistant_scope_caption">選択中のアシスタントに同期され、すべてのデバイスに反映されます。データを失わずにいつでも元に戻せます。</string>
     <string name="settings_labs_device_scope_caption">このデバイスにのみ適用されます。いつでもオフにして元に戻せます。</string>
-    <string name="settings_labs_integrations_v2_title">統合された連携と拡張機能</string>
-    <string name="settings_labs_integrations_v2_subtitle">デフォルトでオンです。コネクタ、チャンネル、受信箱のソース、拡張機能を 1 か所で管理します。いつでもオフにして元の 4 項目に戻せます。</string>
     <string name="settings_labs_todos_v2_title">新しい ToDo とタスク</string>
     <string name="settings_labs_todos_v2_subtitle">デフォルトでオンです。このアシスタントで統合された ToDo・タスク画面を使います。いつでもオフにしてデータを保持したまま以前のバージョンに戻せます。</string>
     <string name="settings_labs_timeline_highlights_title">チャットタイムラインで重要なやり取りを強調表示</string>

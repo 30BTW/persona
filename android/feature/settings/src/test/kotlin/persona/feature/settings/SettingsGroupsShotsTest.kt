@@ -153,7 +153,7 @@ class SettingsGroupsShotsTest {
         // 1. The current assistant's: its head, its rows in their order, its footnote.
         rule.onNodeWithText("助手的设置").assertExists()
         rule.onNodeWithText("只显示「助手」自己的内容。要改别的助手，先切换过去。").assertExists()
-        val first = listOf("模型", "助手资料", "常用提示词", "连接器", "扩展", "Agent")
+        val first = listOf("模型", "助手资料", "常用提示词", "集成与扩展", "Agent")
         first.zipWithNext().forEach { (a, b) -> assertTrue("$a before $b", top(a) < top(b)) }
         // 2. This device's (aligned with Web General/Appearance/Advanced + mobile rows), then 3. the hub's.
         assertTrue(top("Agent") < top("这台设备"))

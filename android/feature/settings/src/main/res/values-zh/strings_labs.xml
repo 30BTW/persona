@@ -6,8 +6,6 @@
     <string name="settings_labs_section_device">本设备</string>
     <string name="settings_labs_assistant_scope_caption">同步到当前选中助手，在所有设备上生效。随时可无损切换回默认设置。</string>
     <string name="settings_labs_device_scope_caption">仅对本设备生效，随时关闭即可恢复。</string>
-    <string name="settings_labs_integrations_v2_title">统一集成与扩展</string>
-    <string name="settings_labs_integrations_v2_subtitle">默认开启。在同一页面管理连接器、渠道、收件箱来源与扩展；随时关闭即可恢复原四个独立入口，数据完整保留。</string>
     <string name="settings_labs_todos_v2_title">新版待办与任务</string>
     <string name="settings_labs_todos_v2_subtitle">默认开启。为当前助手启用新版待办与任务流；随时关闭即可无损返回旧版，所有数据完整保留。</string>
     <string name="settings_labs_timeline_highlights_title">对话时间轴区分重要轮次</string>

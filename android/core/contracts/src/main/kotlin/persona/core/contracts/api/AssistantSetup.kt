@@ -132,12 +132,6 @@ data class AssistantConfig(
     /** Routine supervision batching interval in minutes (`supervision_batch_minutes` on `GET` / `PUT /api/v1/assistant`). */
     @SerialName("supervision_batch_minutes") val supervisionBatchMinutes: Int? = null,
     /**
-     * Unified Integrations & Extensions (`integrations_v2` on `GET` / `PUT /api/v1/assistant`, #14802 / #17954):
-     * modern hubs report `true` by default (or `false` when opted out); null from an older hub that omits it.
-     */
-    @Serializable(with = StrictOptionalBooleanSerializer::class)
-    @SerialName("integrations_v2") val integrationsV2: Boolean? = null,
-    /**
      * Unified To-dos & Tasks workflow (`todos_v2` on `GET` / `PUT /api/v1/assistant`, #14538):
      * modern hubs report `true` by default (or `false` when opted out); null from an older hub that omits it.
      */
@@ -249,9 +243,6 @@ data class AssistantConfig(
             return count
         }
 
-    /** Whether unified Integrations & Extensions is active; safely degrades to false when omitted by an older hub. */
-    val unifiedIntegrationsEnabled: Boolean get() = integrationsV2 == true
-
     /** Whether unified To-dos & Tasks is active; safely degrades to false when omitted by an older hub. */
     val todosV2Enabled: Boolean get() = todosV2 == true
 
@@ -343,10 +334,6 @@ data class AssistantConfigUpdate(
     @SerialName("orchestration_policy") val orchestrationPolicy: OrchestrationPolicy? = null,
     /** Explicit owner confirmation flag required by the hub when escalating `orchestration_policy` to `autonomous`. */
     @SerialName("confirm_autonomous") val confirmAutonomous: Boolean? = null,
-    /** Unified Integrations & Extensions toggle (`integrations_v2`, #14802); null leaves the setting unchanged. */
-    @SerialName("integrations_v2") val integrationsV2: Boolean? = null,
-    /** Optimistic-lock expected current value for `integrations_v2`; serialized only when non-null. */
-    @SerialName("expected_integrations_v2") val expectedIntegrationsV2: Boolean? = null,
     /** Unified To-dos & Tasks toggle (`todos_v2`, #14538); null leaves the setting unchanged. */
     @SerialName("todos_v2") val todosV2: Boolean? = null,
     /** Optimistic-lock expected current value for `todos_v2`; serialized only when non-null. */

@@ -93,7 +93,7 @@ class SettingsHomeGroupsTest {
         }
         rule.waitForIdle()
         // Assistant group promotes Saved Prompts directly after Assistant profile.
-        val assistantOrder = listOf("Models", "Assistant profile", "Saved Prompts", "Connectors", "Agent")
+        val assistantOrder = listOf("Models", "Assistant profile", "Saved Prompts", "Integrations & Extensions", "Agent")
         assistantOrder.zipWithNext().forEach { (a, b) -> assertTrue("$a before $b", top(a) < top(b)) }
         // Device group aligns with Web General/Appearance/Advanced while preserving mobile-exclusive items.
         val deviceOrder = listOf("This device", "General", "Appearance", "Notifications and background", "Default digital assistant", "Storage", "Advanced")

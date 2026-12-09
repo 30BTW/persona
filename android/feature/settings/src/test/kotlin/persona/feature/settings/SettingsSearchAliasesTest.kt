@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,7 +44,6 @@ class SettingsSearchAliasesTest {
                 R.string.settings_home_labs,
                 listOf(
                     R.string.settings_update_v7_native_title,
-                    R.string.settings_labs_integrations_v2_title,
                     R.string.settings_labs_todos_v2_title,
                     R.string.settings_labs_timeline_highlights_title,
                     R.string.settings_labs_agents_highlights_title,
@@ -60,6 +60,20 @@ class SettingsSearchAliasesTest {
                     assertTrue("$language: $query must find $page", settingsSearchMatches(query, resources.getString(title), aliases = aliases))
                 }
             }
+        }
+    }
+
+    @Test fun retiredIntegrationQueriesDoNotFindLabsInAnyLanguage() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val formerAliases = mapOf("en" to "integrations", "zh-CN" to "统一集成", "ja" to "拡張機能")
+        for ((language, query) in formerAliases) {
+            val config = Configuration(context.resources.configuration).apply { setLocale(Locale.forLanguageTag(language)) }
+            val resources = context.createConfigurationContext(config).resources
+            val title = resources.getString(R.string.settings_home_labs)
+            val subtitle = resources.getString(R.string.settings_home_labs_detail)
+            val aliases = resources.getString(R.string.settings_search_labs_aliases) + " " +
+                settingsFormerEntryAliases(resources, SettingsPage.Labs)
+            assertFalse("$language: $query should not find Labs", settingsSearchMatches(query, title, subtitle, aliases))
         }
     }
 }
