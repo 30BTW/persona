@@ -143,7 +143,7 @@ func TestTodoContextHandoffClaudeToCodexAndProfileSwitch(t *testing.T) {
 			if h.Generator != handoffGeneratorDeterministicV2 || h.Strategy != handoffStrategyFreshFull {
 				t.Fatalf("unexpected generator/strategy: %+v", h)
 			}
-			if h.DeliveryStatus != handoffDeliveryAccepted || h.TargetSession.String() != replacement.SessionID || h.DeliveredAt == nil {
+			if h.DeliveryStatus != handoffDeliveryAccepted || h.TargetSession.String() != replacement.SessionID || h.DeliveredAt.IsZero() {
 				t.Fatalf("delivery not recorded as accepted: %+v", h)
 			}
 			if h.SourceSession != "agent01" || h.SourceLauncher != "claude" || h.TargetLauncher != tc.targetLauncher {
@@ -632,7 +632,7 @@ func TestTodoContextHandoffRejectionIdempotencyConcurrencyUnknownAndGaps(t *test
 			t.Fatalf("expected 409 target_start_rejected, got %d %s", w.Code, w.Body.String())
 		}
 		rejected := decodeTodoHandoffResponse(t, w)
-		if rejected.Handoff.DeliveryStatus != handoffDeliveryRejected || !strings.Contains(rejected.Handoff.DeliveryError, "codex is missing") {
+		if rejected.Handoff.DeliveryStatus != handoffDeliveryRejected || !strings.Contains(string(rejected.Handoff.DeliveryError), "codex is missing") {
 			t.Fatalf("rejected handoff metadata mismatch: %+v", rejected.Handoff)
 		}
 		// To-do stays open and recoverable with brief and historical link preserved.

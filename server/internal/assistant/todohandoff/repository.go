@@ -140,12 +140,20 @@ func todoContextHandoffToRow(h assistantwire.TodoContextHandoff) db.TodoContextH
 		MissingSources: ms,
 		Metadata:       meta,
 		SupersedesID:   string(h.SupersedesID),
-		DeliveryStatus: h.DeliveryStatus,
-		DeliveryError:  h.DeliveryError,
+		DeliveryStatus: string(h.DeliveryStatus),
+		DeliveryError:  string(h.DeliveryError),
 		CreatedAt:      h.CreatedAt,
 		UpdatedAt:      h.UpdatedAt,
-		DeliveredAt:    h.DeliveredAt,
+		DeliveredAt:    deliveredAt(h.DeliveredAt),
 	}
+}
+
+// deliveredAt is the row's delivered_at: NULL for a delivery never accepted (the wire's zero time).
+func deliveredAt(at time.Time) *time.Time {
+	if at.IsZero() {
+		return nil
+	}
+	return &at
 }
 
 func todoContextHandoffFromRow(r db.TodoContextHandoffRow) assistantwire.TodoContextHandoff {
@@ -168,11 +176,13 @@ func todoContextHandoffFromRow(r db.TodoContextHandoffRow) assistantwire.TodoCon
 		Summary:        r.Summary,
 		MissingSources: []assistantwire.HandoffGap{},
 		SupersedesID:   assistantwire.TodoHandoffID(r.SupersedesID),
-		DeliveryStatus: r.DeliveryStatus,
-		DeliveryError:  r.DeliveryError,
+		DeliveryStatus: assistantwire.TodoHandoffDeliveryStatus(r.DeliveryStatus),
+		DeliveryError:  assistantwire.TodoHandoffDeliveryError(r.DeliveryError),
 		CreatedAt:      r.CreatedAt,
 		UpdatedAt:      r.UpdatedAt,
-		DeliveredAt:    r.DeliveredAt,
+	}
+	if r.DeliveredAt != nil {
+		h.DeliveredAt = *r.DeliveredAt
 	}
 	if len(r.SourceRanges) > 0 {
 		_ = json.Unmarshal(r.SourceRanges, &h.SourceRanges)
