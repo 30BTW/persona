@@ -273,11 +273,19 @@ func TestPairAndInstallRefuseBeforeSaving(t *testing.T) {
 	sshAlways := func(c *link.Config) {
 		c.SSH = &link.SSH{Server: "user@example.com", Target: "127.0.0.1:18663", Always: true}
 	}
+	savedBadProxy := func(c *link.Config) {
+		sshAlways(c)
+		c.Proxy = badProxy
+	}
 	proxyOnly := func(c *link.Config) { c.ProxyAlways = true }
 	loopbackOnly := func(c *link.Config) { c.Endpoints = []link.Endpoint{{URL: "https://127.0.0.1:18662", Kind: "lan"}} }
 	isErr := func(target error) func(error) bool { return func(err error) bool { return errors.Is(err, target) } }
 	sshDefault := func(err error) bool {
 		return err != nil && strings.Contains(link.ErrorText(i18n.Terminal(), err), "--no-ssh-always")
+	}
+	sshInvalid := func(err error) bool {
+		var se *link.SSHError
+		return errors.As(err, &se) && se.Code == link.SSHInvalid
 	}
 	cases := []struct {
 		name  string
@@ -297,6 +305,13 @@ func TestPairAndInstallRefuseBeforeSaving(t *testing.T) {
 		{"saved proxy-only mode, loopback link", proxyOnly, []string{"--ssh", "user@example.com", "--proxy", newProxy}, loopbackLink, isErr(link.ErrSSHAlwaysProxyAlways)},
 		// The proxy URL is checked before this line's --no-ssh-always turns the saved Always use SSH off.
 		{"--no-ssh-always, unusable proxy", sshAlways, []string{"--ssh", "user@example.com", "--no-ssh-always", "--proxy", badProxy, "--proxy-always"}, noAddresses, isErr(errBadProxy)},
+		{"--no-ssh-always, unusable saved proxy", savedBadProxy, []string{"--ssh", "user@example.com", "--no-ssh-always", "--proxy-always"}, noAddresses, isErr(errBadProxy)},
+		{"--no-ssh-always, unusable saved proxy on install", savedBadProxy, []string{"--ssh", "user@example.com", "--no-ssh-always", "--proxy-always"}, "", isErr(errBadProxy)},
+		// SSH server and target are validated before proxy flags mutate link.json.
+		{"invalid ssh server with proxy", sshAlways, []string{"--ssh", "-oProxyCommand=x", "--no-ssh-always", "--proxy", newProxy, "--proxy-always"}, noAddresses, sshInvalid},
+		{"invalid ssh server with proxy on install", sshAlways, []string{"--ssh", "-oProxyCommand=x", "--no-ssh-always", "--proxy", newProxy, "--proxy-always"}, "", sshInvalid},
+		{"invalid ssh target with proxy", sshAlways, []string{"--ssh", "user@example.com", "--ssh-target", "bad:port", "--no-ssh-always", "--proxy", newProxy, "--proxy-always"}, noAddresses, sshInvalid},
+		{"invalid ssh target with proxy on install", sshAlways, []string{"--ssh", "user@example.com", "--ssh-target", "bad:port", "--no-ssh-always", "--proxy", newProxy, "--proxy-always"}, "", sshInvalid},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

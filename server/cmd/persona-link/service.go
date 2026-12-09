@@ -199,12 +199,18 @@ func install(e *env, args []string) error {
 				return link.NewTextError("link-cli.ssh_flags_require_server", nil)
 			}
 			always := flags.always
-			if !flags.alwaysSet {
-				if c, err := link.Read(e.configPath()); err == nil {
+			var eps []link.Endpoint
+			if c, err := link.Read(e.configPath()); err == nil {
+				eps = c.Endpoints
+				if !flags.alwaysSet {
 					always = link.AllLoopback(c.Endpoints)
 				}
 			}
-			ssh = &link.SSH{Server: flags.server, Target: flags.target, Always: always}
+			var err error
+			ssh, err = link.NormalizeSSH(flags.server, flags.target, always, eps)
+			if err != nil {
+				return err
+			}
 		}
 		if err := flags.saveProxy(e, ssh); err != nil {
 			return err

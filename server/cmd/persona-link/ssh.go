@@ -111,8 +111,12 @@ func (f routeFlags) saveProxy(e *env, ssh *link.SSH) error {
 	case ssh != nil && ssh.Always: // a default: check refuses --ssh-always
 		return link.NewTextError("link-cli.proxy_always_ssh_default", nil)
 	}
-	if on && f.proxy.set {
-		if _, err := link.ParseProxy(f.proxy.value); err != nil {
+	if on {
+		raw := saved.Proxy
+		if f.proxy.set {
+			raw = f.proxy.value
+		}
+		if _, err := link.ParseProxy(raw); err != nil {
 			return err
 		}
 	}
@@ -137,11 +141,15 @@ func (f routeFlags) build(rawLink string) (*link.SSH, error) {
 		return nil, link.NewTextError("link-cli.ssh_flags_require_server", nil)
 	}
 	always := f.always
-	if !f.alwaysSet {
-		_, defAlways, ok := link.PairSSHDefaults(rawLink)
-		if ok {
+	var eps []link.Endpoint
+	if defTarget, defAlways, ok := link.PairSSHDefaults(rawLink); ok {
+		if !f.alwaysSet {
 			always = defAlways
 		}
+		eps = []link.Endpoint{{URL: "https://" + defTarget}}
+	}
+	if _, err := link.NormalizeSSH(f.server, f.target, always, eps); err != nil {
+		return nil, err
 	}
 	return &link.SSH{Server: f.server, Target: f.target, Always: always}, nil
 }
