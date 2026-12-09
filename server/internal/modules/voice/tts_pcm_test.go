@@ -654,16 +654,19 @@ func TestTTSClientHeaderAndIdleTimeouts(t *testing.T) {
 	})
 
 	t.Run("long steady stream outlives both header and idle timeouts", func(t *testing.T) {
-		// 5 chunks spaced 30ms apart = ~150ms total (> 80ms headerTimeout and > 80ms idleTimeout).
+		// Chunks 10ms apart against 300ms timeouts: the stream lasts at least 400ms, longer than both, so a header
+		// timer left running after the headers, or an idle timer not re-armed per read, cuts it. The gap is a thirtieth
+		// of the idle timeout, so a stall of either side under a whole-suite load does not (30ms against 80ms did, #27937).
+		const chunks, gap, timeout = 41, 10 * time.Millisecond, 300 * time.Millisecond
 		chunk := buildTestPCM(80, 1)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "audio/pcm")
 			w.Header().Set("X-Audio-Sample-Rate", "16000")
 			w.WriteHeader(http.StatusOK)
 			fl := w.(http.Flusher)
-			tk := time.NewTicker(30 * time.Millisecond)
+			tk := time.NewTicker(gap)
 			defer tk.Stop()
-			for i := range 5 {
+			for i := range chunks {
 				if i > 0 {
 					select {
 					case <-tk.C:
@@ -679,19 +682,23 @@ func TestTTSClientHeaderAndIdleTimeouts(t *testing.T) {
 
 		cli := newTTSClient(ttsClientConfig{
 			speechURL:     srv.URL + "/v1/audio/speech",
-			headerTimeout: 80 * time.Millisecond,
-			idleTimeout:   80 * time.Millisecond,
+			headerTimeout: timeout,
+			idleTimeout:   timeout,
 			httpClient:    srv.Client(),
 		})
 		var got int
+		began := time.Now()
 		if err := cli.streamPCM(context.Background(), "Long steady stream.", "voice-a", func(pcm []byte, _ int) error {
 			got += len(pcm)
 			return nil
 		}); err != nil {
 			t.Fatalf("steady stream should not time out: %v", err)
 		}
-		if got != len(chunk)*5 {
-			t.Fatalf("got %d bytes, want %d", got, len(chunk)*5)
+		if took := time.Since(began); took <= timeout {
+			t.Fatalf("stream took %v, not longer than the %v timeouts it should outlive", took, timeout)
+		}
+		if got != len(chunk)*chunks {
+			t.Fatalf("got %d bytes, want %d", got, len(chunk)*chunks)
 		}
 	})
 }
