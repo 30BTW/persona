@@ -505,6 +505,7 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
     var needsYou: [Row] = []
     /// Calm To Verify (`user_check`) rows, separated from urgent Needs You (#23511).
     var verify: [Row] = []
+    var verificationBatch: AcceptAllVerifications.Request?
     var running: [Row] = []
     /// The not-started to-dos whose dispatch is still in flight; computed with the split, not again in each row's body.
     var starting: Set<String> = []
@@ -682,6 +683,8 @@ struct AssistantActionBar: View {
     /// The open tray's rows, measured: the tray is as tall as they are, up to its cap.
     @State private var listHeight: CGFloat = 0
     @State private var removing: TodoItem?
+    @State private var acceptAllConfirmation: AcceptAllVerifications.Request?
+    @State private var acceptingAll: AcceptAllVerifications.Request?
     /// Needs You's rows opened in place into their answerable card (`Row.id`), and the ones whose card was drawn once:
     /// a card stays in the tree (folded to nothing) after it closes, so a PlanCard's remember choice and a MessageCard's
     /// edit are still there when the row opens again.
@@ -703,7 +706,7 @@ struct AssistantActionBar: View {
 
     var body: some View {
         let _ = minute
-        let content = Self.content(conversation, key: key)
+        let content = Self.content(conversation, key: key, includeVerificationBatch: open == .verify)
         let row = entryRow
         let inMain = conversation == AppModel.shared.assistantMain?.sessionID && AppModel.shared.api != nil
         let dockIDs = dock != nil ? QuestionDock.cards(own: dockOwn, conversation: conversation).map(\.id) : []
@@ -758,7 +761,10 @@ struct AssistantActionBar: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // No fade of its own: the chat runs on behind the bar and fades out there (`FooterFog`, #3696).
-        .onChange(of: conversation) { open = nil; wrapUpOpen = false; expanded = []; drawn = []; planChoices = [:] }
+        .onChange(of: conversation) {
+            open = nil; wrapUpOpen = false; expanded = []; drawn = []; planChoices = [:]
+            acceptAllConfirmation = nil
+        }
         // One tray at a time: Needs You's, In Progress' or Finished's opening closes Wrap Up.
         .onChange(of: open) { if open == nil { expanded = []; drawn = []; planChoices = [:] } else { wrapUpOpen = false } }
         // The owner opened the summary (its entry, or its line in the transcript): what it shows no longer needs their look,
@@ -801,6 +807,17 @@ struct AssistantActionBar: View {
         }
         #endif
         .confirmTaskRemoval($removing)
+        .accessibleConfirmationDialog(
+            Text("Accept \(acceptAllConfirmation?.items.count ?? 0) tasks?"),
+            isPresented: Binding(get: { acceptAllConfirmation != nil }, set: { if !$0 { acceptAllConfirmation = nil } }),
+            titleVisibility: .visible, hasCancel: true, requiresVisibleCancel: true, presenting: acceptAllConfirmation
+        ) { request in
+            Button("Accept All", role: .destructive) { Task { await acceptAll(request) } }
+                .accessibilityIdentifier("action-tray.accept-all.confirm")
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Questions, decisions, and approvals still need individual attention.")
+        }
         .tabActiveTask {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
@@ -811,17 +828,20 @@ struct AssistantActionBar: View {
         .accessibilityIdentifier("action-bar")
     }
 
-    static func content(_ conversation: String, key: SessionKey? = nil) -> ActionTrayContent {
+    static func content(_ conversation: String, key: SessionKey? = nil, includeVerificationBatch: Bool = false) -> ActionTrayContent {
         let store = TasksStore.shared
         let model = AppModel.shared
         let isMain = !(model.assistantMain?.sessionID ?? "").isEmpty && conversation == model.assistantMain?.sessionID
-        let todos = store.todos.values.sorted { ($0.createdAt ?? .distantPast, $0.id) > ($1.createdAt ?? .distantPast, $1.id) }
+        let interactions = model.aggregatePendingInteractions
+        let group = model.hub?.group ?? ""
+        let todosByID = store.todos
+        let todos = todosByID.values.sorted { ($0.createdAt ?? .distantPast, $0.id) > ($1.createdAt ?? .distantPast, $1.id) }
         // Only the tasks' own agents, which is all a task's status reads, and the agents going on as the dock had them: the
         // bar must not follow every agent's push (AllSessionsReadersTests, #3446).
         let entries = AssistantEntries.split(
-            conversation: conversation, main: model.assistantMain?.sessionID, group: model.hub?.group ?? "", todos: todos,
+            conversation: conversation, main: model.assistantMain?.sessionID, group: group, todos: todos,
             sessions: todos.filter { $0.doneAt == nil || $0.failedToStart }.flatMap { store.sessions($0) },
-            interactions: model.aggregatePendingInteractions, plans: store.plans,
+            interactions: interactions, plans: store.plans,
             feed: store.feed(conversation), restored: TodoRestores.load(), going: model.goingAgents,
             views: TodoStore.shared.views,
             // the hub's fields, the inbox's word on the item, and Later
@@ -834,6 +854,10 @@ struct AssistantActionBar: View {
             .filter { !isMain || Supervision.directUserRequest($0) }
             .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
         var content = ActionTrayContent(entries, asks: asks.map { .init(id: $0.id, title: $0.askLine(includeToolName: false) ?? $0.title) })
+        if includeVerificationBatch, model.api != nil {
+            content.verificationBatch = AcceptAllVerifications.request(conversation: conversation, main: model.assistantMain?.sessionID,
+                group: group, rows: content.verify, todos: todosByID, interactions: interactions)
+        }
         // The main conversation, while it folds background rounds, groups Needs You by supervising conversation.
         content.groupNeedsYou(conversation == model.assistantMain?.sessionID && model.mainBackgroundFolded,
                               conversation: conversation, origin: { store.todos[$0]?.origin },
@@ -908,77 +932,157 @@ struct AssistantActionBar: View {
         .accessibilityIdentifier("action-bar.\(tray.rawValue)")
     }
 
+    @ViewBuilder private func trayHeader(_ title: String, tray: ActionTray, content: ActionTrayContent) -> some View {
+        // The count uses the quiet ink that still reads at 4.5:1 (#25573).
+        let heading = (Text(title).foregroundStyle(.primary)
+            + Text(CountBadge.text(content.count(tray)).map { " · \($0)" } ?? "").foregroundStyle(Theme.Reply.secondaryInk))
+            .font(Theme.Font.sectionHeader).monospacedDigit().lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("action-tray.title")
+        let finished = finishedLink(tray, content: content)
+        let board = Button {
+            open = nil
+            store.showBoard = true
+        } label: {
+            HStack(spacing: Theme.Space.xxs) {
+                Text("All Tasks [Action Tray]").lineLimit(1)
+                ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.caption)
+            }
+            .font(Theme.Font.captionMedium).foregroundStyle(.secondary).fixedSize()
+            .tapTargetHeight()
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("action-tray.board")
+        let close = Button {
+            withAnimation(Theme.Motion.state) { open = nil }
+        } label: {
+            ThemedIcon(Theme.Icon.close).font(Theme.Font.captionStrong).foregroundStyle(.secondary)
+                .scaledFrame(width: Theme.Size.wellXS, height: Theme.Size.wellXS)
+                .contentShape(.rect)
+                .tapTargetOutset(.all)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Close")
+        .accessibilityIdentifier("action-tray.close")
+
+        let batch = acceptingAll?.conversation == conversation ? acceptingAll : content.verificationBatch
+        if tray == .verify, let batch {
+            let accept = acceptAllButton(batch)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Theme.Space.s) {
+                    heading.fixedSize()
+                    Spacer(minLength: Theme.Space.s)
+                    finished
+                    accept
+                    board
+                    close
+                }
+                VStack(alignment: .trailing, spacing: Theme.Space.flush) {
+                    HStack(spacing: Theme.Space.s) {
+                        heading
+                        Spacer(minLength: Theme.Space.s)
+                        finished
+                        close
+                    }
+                    HStack(spacing: Theme.Space.s) {
+                        accept
+                        board
+                    }
+                }
+            }
+        } else {
+            HStack(spacing: Theme.Space.s) {
+                heading
+                Spacer(minLength: Theme.Space.s)
+                finished
+                if tray != .summary { board }
+                close
+            }
+        }
+    }
+
+    @ViewBuilder private func finishedLink(_ tray: ActionTray, content: ActionTrayContent) -> some View {
+        if content.offersFinishedLink(for: tray) {
+            Button {
+                Haptics.tap()
+                withAnimation(Theme.Motion.state) { open = .finished }
+            } label: {
+                HStack(spacing: Theme.Space.xs) {
+                    if content.finished.contains(where: \.fresh) {
+                        StatusDot(state: .unread, size: Theme.Size.dot)
+                    }
+                    Text(ActionTray.finished.title)
+                    if let text = CountBadge.text(content.count(.finished)) { Text(text).monospacedDigit() }
+                }
+                .dockCapsule()
+                .fixedSize()
+                .tapTargetHeight()
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("action-tray.finished-link")
+        }
+    }
+
+    private func acceptAllButton(_ request: AcceptAllVerifications.Request) -> some View {
+        Button {
+            Haptics.tap()
+            acceptAllConfirmation = request
+        } label: {
+            HStack(spacing: Theme.Space.xs) {
+                if acceptingAll != nil {
+                    ProgressView().controlSize(.mini).tint(Theme.onSolid).accessibilityHidden(true)
+                }
+                Text("Accept All \(request.items.count)")
+            }
+            .dockCapsule(.selected)
+            .fixedSize()
+            .tapTargetHeight()
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(acceptingAll != nil)
+        .accessibilityValue(acceptingAll == nil ? Text(verbatim: "") : Text("Working"))
+        .accessibilityIdentifier("action-tray.accept-all")
+    }
+
+    private func acceptAll(_ request: AcceptAllVerifications.Request) async {
+        guard acceptingAll == nil else { return }
+        let model = AppModel.shared
+        guard let api = model.api else {
+            model.toast = Toast(String(localized: "Not connected to a hub [Todo Store 04f822]"), style: .error)
+            return
+        }
+        acceptingAll = request
+        defer {
+            acceptingAll = nil
+            store.reloadTodos()
+        }
+        do {
+            let reply = try await api.acceptVerifications(conversation: request.conversation, items: request.items)
+            if reply.remaining == 0 {
+                model.toast = Toast(String(localized: "\(reply.verified) verified"), style: .success)
+            } else {
+                model.toast = Toast(String(localized: "\(reply.verified) verified · \(reply.remaining) still to review"))
+            }
+        } catch let error as APIError where error.status == 404 {
+            model.toast = Toast(String(localized: "Accept All needs a hub update. You can still accept tasks one by one."))
+        } catch {
+            model.toast = Toast(String(localized: "Couldn't accept tasks. Try again or accept them one by one."), style: .error)
+        }
+    }
+
     private func tray(_ tray: ActionTray, _ content: ActionTrayContent) -> some View {
         let rows = content.rows(tray)
         // Summary's tray is named by its card (#25535): "While you were away · 3".
         let title = tray == .summary ? content.summary?.view.title.flatMap { $0.isEmpty ? nil : $0 } ?? tray.title : tray.title
         let empty = tray == .summary ? content.summary == nil : rows.isEmpty && (tray != .running || content.shelved.isEmpty)
         return VStack(alignment: .leading, spacing: 0) {
-            // One header for every tray (the web's since #24591): the title and its entry's count, the tray's own action
-            // (Finished's link), All Tasks › (not Summary's: it is no list of tasks) and ×.
-            HStack(spacing: Theme.Space.s) {
-                // The title in the primary ink and its count in the quiet ink that still reads at 4.5:1 (the web's
-                // `font-semibold` ink and `text-ink-3`, #25573); `.secondary` / `.tertiary` measured about 3:1 and 2:1.
-                (Text(title).foregroundStyle(.primary)
-                    + Text(CountBadge.text(content.count(tray)).map { " · \($0)" } ?? "").foregroundStyle(Theme.Reply.secondaryInk))
-                    .font(Theme.Font.sectionHeader).monospacedDigit().lineLimit(1)
-                    .accessibilityIdentifier("action-tray.title")
-                Spacer(minLength: Theme.Space.s)
-                if content.offersFinishedLink(for: tray) {
-                    Button {
-                        Haptics.tap()
-                        withAnimation(Theme.Motion.state) { open = .finished }
-                    } label: {
-                        HStack(spacing: Theme.Space.xs) {
-                            if content.finished.contains(where: \.fresh) {
-                                StatusDot(state: .unread, size: Theme.Size.dot)
-                            }
-                            Text(ActionTray.finished.title)
-                            if let text = CountBadge.text(content.count(.finished)) { Text(text).monospacedDigit() }
-                        }
-                        .dockCapsule()
-                        .fixedSize()
-                        .tapTargetHeight()
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("action-tray.finished-link")
-                }
-                // The board has everything; of what finished, the trays list only the last 24 hours' (Finished).
-                // A quiet word and its ›, not a capsule: the board, which has every task (#5392's finger height).
-                if tray != .summary {
-                    Button {
-                        open = nil
-                        store.showBoard = true
-                    } label: {
-                        HStack(spacing: Theme.Space.xxs) {
-                            Text("All Tasks [Action Tray]").lineLimit(1)
-                            ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.caption)
-                        }
-                        .font(Theme.Font.captionMedium).foregroundStyle(.secondary).fixedSize()
-                        .tapTargetHeight()
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("action-tray.board")
-                }
-                // × as the fold's circle (the cards' fold), its middle on the rows' › column; a finger's size around it.
-                Button {
-                    withAnimation(Theme.Motion.state) { open = nil }
-                } label: {
-                    ThemedIcon(Theme.Icon.close).font(Theme.Font.captionStrong).foregroundStyle(.secondary)
-                        .scaledFrame(width: Theme.Size.wellXS, height: Theme.Size.wellXS)
-                        .contentShape(.rect)
-                        .tapTargetOutset(.all)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
-                .accessibilityIdentifier("action-tray.close")
-            }
-            // No vertical padding: the 44 pt targets are the row's height, as the capsule and its padding were.
-            .tapTargetHeight()
-            .padding(.leading, Theme.Space.m)
-            .padding(.trailing, Theme.Space.s)
+            trayHeader(title, tray: tray, content: content)
+                .tapTargetHeight()
+                .padding(.leading, Theme.Space.m)
+                .padding(.trailing, Theme.Space.s)
             if empty {
                 Text(tray.empty).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(2)
                     .padding(.horizontal, Theme.Space.m)

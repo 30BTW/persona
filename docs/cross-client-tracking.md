@@ -41,7 +41,7 @@
 | [extension-compose-handoff](#extension-compose-handoff) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [new-agent-pin-default-model](#new-agent-pin-default-model) | `P2` | `sync-fix` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [reply-language-translate-button](#reply-language-translate-button) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
-| [main-accept-all-verifications](#main-accept-all-verifications) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `shipped` |
+| [main-accept-all-verifications](#main-accept-all-verifications) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [assistant-watches](#assistant-watches) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [file-archive-preview](#file-archive-preview) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [home-terminal-space](#home-terminal-space) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
@@ -517,13 +517,13 @@
 4. **Client status**:
    - **Server** (`shipped`): `POST /api/v1/todos/accept-verifications` accepts only plain verification rounds in the main conversation and reports each item.
    - **Web** (`shipped`): Accept all button in the main conversation's To verify tray.
-   - **iOS** (`gap`): Implementation drafted for the Needs You tray in a separate PR; it still needs an Xcode build and simulator screenshots.
+   - **iOS** (`shipped`): Accept All in the main conversation's To Verify tray, with confirmation, result counts and a fallback on older hubs.
    - **Android** (`gap`): Tray has no Accept all; owners verify one by one.
    - **Harmony** (`shipped`): `AcceptVerifications.ts`, `AssistantFeed.ets`, and `Conversation.ets` offer confirmed Accept all in the main conversation's verification tray calling `POST /api/v1/todos/accept-verifications`.
 5. **Exit bar**: iOS, Android and HarmonyOS offer Accept all in the main conversation's verification tray against the same hub route.
 6. **Evidence**:
-   - Issues: [#21863](https://github.com/nwverse/persona/issues/21863)
-   - Paths: `server/internal/assistant/todo_accept_verifications.go`, `web/src/lib/accept-verifications.ts`, `web/src/views/assistant/AssistantTrayContents.tsx`, `harmony/entry/src/main/ets/core/AcceptVerifications.ts`, `harmony/entry/src/main/ets/models/AssistantFeed.ets`, `harmony/entry/src/main/ets/components/Conversation.ets`, `docs/assistant/todos.md`
+   - Issues: [#21863](https://github.com/nwverse/persona/issues/21863), [#26839](https://github.com/nwverse/persona/issues/26839)
+   - Paths: `server/internal/assistant/todo_accept_verifications.go`, `web/src/lib/accept-verifications.ts`, `web/src/views/assistant/AssistantTrayContents.tsx`, `apple/Persona/Views/Assistant/Tasks/AcceptAllVerifications.swift`, `apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift`, `apple/PersonaTests/AcceptAllVerificationsTests.swift`, `harmony/entry/src/main/ets/core/AcceptVerifications.ts`, `harmony/entry/src/main/ets/models/AssistantFeed.ets`, `harmony/entry/src/main/ets/components/Conversation.ets`, `docs/assistant/todos.md`
 
 ### assistant-watches
 

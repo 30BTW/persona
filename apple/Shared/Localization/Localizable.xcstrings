@@ -15618,6 +15618,52 @@
         }
       }
     },
+    "%lld verified": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld verified"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld件を確認済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已通过 %1$lld 项"
+          }
+        }
+      }
+    },
+    "%lld verified · %lld still to review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld verified · %2$lld still to review"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld件を確認済み · 残り%2$lld件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已通过 %1$lld 项 · 还有 %2$lld 项待验收"
+          }
+        }
+      }
+    },
     "%lld videos [Queue Strip]": {
       "localizations": {
         "en": {
@@ -21136,6 +21182,98 @@
           "stringUnit": {
             "state": "translated",
             "value": "録音から AI が作成しました。重要な内容は確認してください。"
+          }
+        }
+      }
+    },
+    "Accept %lld tasks?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accept %1$lld tasks?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld件のタスクを承認しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认通过 %1$lld 项待办？"
+          }
+        }
+      }
+    },
+    "Accept All": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accept All"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて承認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部通过"
+          }
+        }
+      }
+    },
+    "Accept All %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accept All %1$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld件をすべて承認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部通过 %1$lld 项"
+          }
+        }
+      }
+    },
+    "Accept All needs a hub update. You can still accept tasks one by one.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accept All needs a hub update. You can still accept tasks one by one."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一括承認にはハブの更新が必要です。タスクは個別に承認できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新 Hub 后即可全部通过。你仍可逐项验收。"
           }
         }
       }
@@ -43867,6 +44005,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法加载网页数据"
+          }
+        }
+      }
+    },
+    "Couldn't accept tasks. Try again or accept them one by one.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't accept tasks. Try again or accept them one by one."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスクを承認できませんでした。もう一度試すか、個別に承認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能完成验收。请重试，或逐项验收。"
           }
         }
       }
@@ -133086,6 +133247,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Questions, decisions, and approvals still need individual attention.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questions, decisions, and approvals still need individual attention."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "質問、判断、承認依頼は個別に対応してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "问题、决策和审批仍需逐项处理。"
+          }
+        }
+      }
     },
     "monitoring [Still Running]": {
       "comment": "One thing a closed task's Agent still runs, after “is still” (the web's todos.still_running_*)",

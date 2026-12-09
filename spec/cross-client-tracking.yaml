@@ -945,8 +945,8 @@ items:
         status: shipped
         note: Accept all button in the main conversation's To verify tray.
       ios:
-        status: gap
-        note: Implementation drafted for the Needs You tray in a separate PR; it still needs an Xcode build and simulator screenshots.
+        status: shipped
+        note: Accept All in the main conversation's To Verify tray, with confirmation, result counts and a fallback on older hubs.
       android:
         status: gap
         note: Tray has no Accept all; owners verify one by one.
@@ -955,11 +955,14 @@ items:
         note: "`AcceptVerifications.ts`, `AssistantFeed.ets`, and `Conversation.ets` offer confirmed Accept all in the main conversation's verification tray calling `POST /api/v1/todos/accept-verifications`."
     exit_bar: iOS, Android and HarmonyOS offer Accept all in the main conversation's verification tray against the same hub route.
     evidence:
-      issues: [21863]
+      issues: [21863, 26839]
       paths:
         - server/internal/assistant/todo_accept_verifications.go
         - web/src/lib/accept-verifications.ts
         - web/src/views/assistant/AssistantTrayContents.tsx
+        - apple/Persona/Views/Assistant/Tasks/AcceptAllVerifications.swift
+        - apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift
+        - apple/PersonaTests/AcceptAllVerificationsTests.swift
         - harmony/entry/src/main/ets/core/AcceptVerifications.ts
         - harmony/entry/src/main/ets/models/AssistantFeed.ets
         - harmony/entry/src/main/ets/components/Conversation.ets

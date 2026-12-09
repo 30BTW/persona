@@ -2677,8 +2677,10 @@ requires a new user action. Earlier messages and cards open on request from the 
 oldest edge. An older message link opens a focused window without expanding the default transcript.
 
 For owners clearing routine verifications (#21863), **Accept all N** sits beside **All** in the main conversation's
-To verify tray (iOS: its Needs you tray) only when two or more plain verifications wait. Acceptance cannot be undone
-from the app, so it asks once (`askConfirm` on the web, a confirmation dialog on Apple) with the count in the title, a
+To Verify tray only when two or more plain verifications wait. On iOS (#26839) it sits beside **All Tasks** in the
+dedicated To Verify tray (#23511). The existing title and controls share one row when space permits. On a narrower
+layout, **Accept All N** and **All Tasks** sit together below the title so their labels stay intact. Acceptance cannot be undone
+from the app, so it asks once (`askConfirm` on the web, a native alert with visible Cancel on iOS) with the count in the title, a
 message saying decisions, questions and approvals stay for one-by-one answers, and a button that repeats the verb
 (**Accept all**). The button shows its busy state at once; the result toast says how many were accepted and how many
 are left to look at one by one. The hub decides which items qualify, so the client never widens the set.

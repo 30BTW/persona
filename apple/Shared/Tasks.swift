@@ -1519,6 +1519,26 @@ nonisolated func subagentsSummaryLine(_ subagents: [String]) -> String? {
 
 // MARK: - Endpoints
 
+nonisolated struct AcceptVerificationItem: Encodable, Equatable, Sendable {
+    let todoID: String
+    let askedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case todoID = "todo_id"
+        case askedAt = "asked_at"
+    }
+}
+
+nonisolated struct AcceptVerificationsReply: Decodable, Sendable {
+    let accepted: Int
+    let handled: Int
+    let skipped: Int
+    let failed: Int
+
+    var verified: Int { accepted + handled }
+    var remaining: Int { skipped + failed }
+}
+
 nonisolated extension APIClient {
     struct FeedResponse: Decodable, Sendable {
         var items: [FeedItem]
@@ -1694,6 +1714,17 @@ nonisolated extension APIClient {
                                      body: Body(askedAt: askedAt, option: option, response: response),
                                      timeout: Self.todoCloseConfirmWait)
         return (try? JSON.decoder.decode(Reply.self, from: data))?.stillRunning.flatMap { $0.isSaid ? $0 : nil }
+    }
+
+    /// Accepts the displayed verification rounds in the main conversation (#21863).
+    func acceptVerifications(conversation: String, items: [AcceptVerificationItem]) async throws -> AcceptVerificationsReply {
+        struct Body: Encodable {
+            let conversation: String
+            let items: [AcceptVerificationItem]
+        }
+        return try await manager(managerID ?? shownManager).post(
+            "/api/v1/todos/accept-verifications", body: Body(conversation: conversation, items: items),
+            timeout: Self.todoCloseConfirmWait, as: AcceptVerificationsReply.self)
     }
 
     /// Don't handle on a decision row (`decision_review`, docs/protocol/protocol.md): the round `reviewAt` stays hidden from
