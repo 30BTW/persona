@@ -417,3 +417,108 @@ func TestReadonlyTaskSafeBashHardeningBypasses(t *testing.T) {
 		})
 	}
 }
+
+func TestReadonlyCmdGitRefAndTextFilters(t *testing.T) {
+	cwd := "/code/app"
+	allowed := []struct {
+		name string
+		cmd  string
+	}{
+		{"git branch bare", `git branch`},
+		{"git branch show-current", `git branch --show-current`},
+		{"git branch all verbose", `git branch -avv`},
+		{"git branch list pattern", `git branch --list 'fix/*'`},
+		{"git branch short list", `git branch -l 'feat/*'`},
+		{"git branch merged inline", `git branch --merged=main`},
+		{"git branch format space", `git branch --format '%(refname:short) %(objectname:short)'`},
+		{"git tag bare", `git tag`},
+		{"git tag list sorted", `git tag -l --sort=-v:refname 'v*'`},
+		{"git tag list with lines", `git tag --list -n1`},
+		{"git symbolic-ref short HEAD", `git symbolic-ref --short HEAD`},
+		{"git symbolic-ref quiet HEAD", `git symbolic-ref -q HEAD`},
+		{"git rev-list count range", `git rev-list --count origin/main..HEAD`},
+		{"git rev-list max count grep", `git rev-list -n 5 --grep 'foo$' HEAD`},
+		{"git show-ref heads", `git show-ref --heads`},
+		{"git show-ref verify", `git show-ref --verify --quiet refs/heads/main`},
+		{"git name-rev HEAD", `git name-rev --name-only HEAD`},
+		{"git for-each-ref format", `git for-each-ref --format '%(refname:short)' --count 10 refs/heads`},
+		{"egrep workspace file", `egrep -n 'foo|bar' server/main.go`},
+		{"fgrep workspace file", `fgrep -n 'a[0]' server/main.go`},
+		{"pipeline rg sort uniq tr cut", `rg -n 'TODO' server | sort -u | uniq -c | tr -s ' ' | cut -d' ' -f2`},
+		{"sort key and separator", `sort -t: -k2,2n server/data.txt`},
+		{"sort long flags", `sort --unique --reverse --numeric-sort server/data.txt`},
+		{"sort stdin dash", `sort -r -`},
+		{"uniq count single file", `uniq -c server/data.txt`},
+		{"uniq stdin dash", `uniq -d -`},
+		{"cut delimiter fields", `cut -d/ -f1-2 server/paths.txt`},
+		{"cut long flags", `cut --only-delimited --delimiter=: --fields=1 server/data.txt`},
+		{"tr character classes", `tr '[:upper:]' '[:lower:]'`},
+		{"tr delete single set", `tr -d '\r'`},
+		{"tr double-dash literal dash", `tr -- - _`},
+	}
+	for _, tc := range allowed {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tc.cmd})
+			if !Safe(raw, cwd) {
+				t.Fatalf("expected safe readonly command to be allowed: %q", tc.cmd)
+			}
+		})
+	}
+
+	blocked := []struct {
+		name string
+		cmd  string
+	}{
+		{"git branch create", `git branch new-branch`},
+		{"git branch create with -a", `git branch -a new-branch`},
+		{"git branch delete -d", `git branch -d old-branch`},
+		{"git branch delete -D", `git branch -D old-branch`},
+		{"git branch rename -m", `git branch -m old new`},
+		{"git branch copy -c", `git branch -c old new`},
+		{"git branch --delete", `git branch --delete old-branch`},
+		{"git branch --set-upstream-to", `git branch --set-upstream-to=origin/main`},
+		{"git branch --list secret path", `git branch --list '../.env'`},
+		{"git tag create", `git tag v1.0.0`},
+		{"git tag annotate", `git tag -a v1.0.0 -m release`},
+		{"git tag delete", `git tag -d v1.0.0`},
+		{"git tag --delete", `git tag --delete v1.0.0`},
+		{"git tag --file", `git tag -F /etc/passwd v1.0.0`},
+		{"git tag --list secret", `git tag -l '../.env'`},
+		{"git symbolic-ref update", `git symbolic-ref HEAD refs/heads/other`},
+		{"git symbolic-ref delete -d", `git symbolic-ref -d HEAD`},
+		{"git symbolic-ref --delete", `git symbolic-ref --delete HEAD`},
+		{"git symbolic-ref -m", `git symbolic-ref -m msg HEAD`},
+		{"git rev-list --output", `git rev-list --output=/tmp/out HEAD`},
+		{"git rev-list secret arg", `git rev-list HEAD -- .env`},
+		{"git for-each-ref secret arg", `git for-each-ref .env`},
+		{"egrep -f pattern file", `egrep -f /etc/passwd server/main.go`},
+		{"fgrep -R recursive deref", `fgrep -R secret .`},
+		{"sort -o output file", `sort -o out.txt server/data.txt`},
+		{"sort bundled -uo output", `sort -uo out.txt server/data.txt`},
+		{"sort attached -o", `sort -oout.txt server/data.txt`},
+		{"sort --output", `sort --output=out.txt server/data.txt`},
+		{"sort --compress-program", `sort --compress-program=sh server/data.txt`},
+		{"sort --files0-from", `sort --files0-from=/etc/passwd`},
+		{"sort -T tempdir", `sort -T /tmp server/data.txt`},
+		{"sort secret file", `sort .env`},
+		{"uniq two operands writes output", `uniq server/in.txt server/out.txt`},
+		{"uniq stdin to output file", `uniq - server/out.txt`},
+		{"uniq -c two operands", `uniq -c server/in.txt server/out.txt`},
+		{"uniq secret file", `uniq .env`},
+		{"uniq unknown flag", `uniq -X server/in.txt`},
+		{"cut secret file", `cut -f1 .env`},
+		{"cut parent traversal", `cut -d/ -f1 ../secret.txt`},
+		{"cut unknown flag", `cut -x server/data.txt`},
+		{"tr zero operands", `tr`},
+		{"tr three operands", `tr a b c`},
+		{"tr unknown flag", `tr -x a b`},
+	}
+	for _, tc := range blocked {
+		t.Run("block/"+tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tc.cmd})
+			if Safe(raw, cwd) {
+				t.Fatalf("expected unsafe command to be blocked: %q", tc.cmd)
+			}
+		})
+	}
+}
