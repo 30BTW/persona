@@ -2397,3 +2397,160 @@ test('listSessions deduplicates mixed-case UUIDs and archive clears lowercase ve
   releaseBlockedList?.()
   await waitUntil('archived mixed-case session removed', () => (node.last('runtime.sessions')?.sessions?.length ?? 1) === 0)
 })
+
+test('start, listHistory, exclusion probe, rename, and unarchive canonicalize mixed-case hub IDs (#28049)', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-canonical-all-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const node = await startFakeNode(t)
+  const createdUpper = 'BBBBBBBB-1111-4222-8333-444444444444'
+  const createdLower = createdUpper.toLowerCase()
+  const directArchivedUpper = 'DDDDDDDD-1111-4222-8333-444444444444'
+  const directArchivedLower = directArchivedUpper.toLowerCase()
+  const archivedHubUpper = 'CCCCCCCC-1111-4222-8333-444444444444'
+  const archivedHubLower = archivedHubUpper.toLowerCase()
+  const nowIso = new Date().toISOString()
+
+  let directArchivedInDesktop = false
+  let archivedHubArchived = true
+  const getConvIds = []
+  const updateCalls = []
+
+  const runtime = createDesktopRuntime({
+    dir,
+    home: '/workspace/home',
+    socketPath: node.path,
+    refreshMs: 0,
+    workingPollMs: 0,
+    hubCacheMs: 0,
+    discover: async () => ({ pid: 5409, httpPort: 51249, csrfToken: 'tok' }),
+    conversationCall: async (_hub, method, params) => {
+      if (method === 'ListModels') return { models: [{ id: 'pro', displayName: 'Pro', default: true }] }
+      if (method === 'CreateConversation') {
+        return {
+          conversation: {
+            id: createdUpper,
+            metadata: { createTime: nowIso },
+            state: { runState: 'RUN_STATE_IDLE', updateTime: nowIso },
+          },
+        }
+      }
+      if (method === 'ListConversations') {
+        const list = []
+        if (!directArchivedInDesktop) {
+          list.push({
+            id: directArchivedUpper,
+            metadata: { createTime: nowIso },
+            annotations: { title: 'Direct Archive Target', archived: false },
+            state: { runState: 'RUN_STATE_IDLE', updateTime: nowIso },
+          })
+        }
+        if (params?.includeArchived || !archivedHubArchived) {
+          list.push({
+            id: archivedHubUpper,
+            metadata: { createTime: nowIso },
+            annotations: { title: 'Hub History Row', archived: archivedHubArchived },
+            state: { runState: 'RUN_STATE_IDLE', updateTime: nowIso },
+          })
+        }
+        return { conversations: list }
+      }
+      if (method === 'GetConversation') {
+        getConvIds.push(params?.conversationId)
+        // Strict case-sensitive hub: only the original uppercase ID succeeds.
+        if (params?.conversationId === directArchivedUpper) {
+          return {
+            conversation: {
+              id: directArchivedUpper,
+              metadata: { createTime: nowIso },
+              annotations: { title: 'Direct Archive Target', archived: directArchivedInDesktop },
+              state: { runState: 'RUN_STATE_IDLE', updateTime: nowIso },
+            },
+          }
+        }
+        if (params?.conversationId === archivedHubUpper) {
+          return {
+            conversation: {
+              id: archivedHubUpper,
+              metadata: { createTime: nowIso },
+              annotations: { title: 'Hub History Row', archived: archivedHubArchived },
+              state: { runState: 'RUN_STATE_IDLE', updateTime: nowIso },
+            },
+          }
+        }
+        throw new Error('conversation not found for non-hub casing: ' + params?.conversationId)
+      }
+      if (method === 'UpdateConversation') {
+        updateCalls.push(params)
+        if (params?.conversationId === archivedHubUpper && params?.annotations?.archived === false) {
+          archivedHubArchived = false
+        }
+        return {}
+      }
+      return {}
+    },
+    call: async (_hub, method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            [directArchivedLower]: { summary: 'Direct Archive Target', lastModifiedTime: nowIso, stepCount: 3 },
+          },
+        }
+      }
+      return {}
+    },
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  await node.ready
+
+  // Seed convIds with directArchivedUpper via initial ListConversations.
+  await runtime.pushNow()
+  await waitUntil('direct-archive target listed with canonical lowercase id', () =>
+    (node.last('runtime.sessions')?.sessions || []).some(r => r.session_id === 'desktop-agy-' + directArchivedLower))
+
+  // 1. start() canonicalizes mixed-case hub ID, retains hub casing for UpdateConversation, and keeps sessionMeta/recentlyCreated aligned with listSessions().
+  const started = await node.peer.call('session.start', {
+    cwd: '/workspace/project-alpha',
+    title: 'Initial Title',
+    model: 'pro',
+  })
+  assert.equal(started.session.session_id, 'desktop-agy-' + createdLower)
+
+  await runtime.pushNow()
+  await waitUntil('started session listed with canonical lowercase id and preserved meta', () => {
+    const rows = node.last('runtime.sessions')?.sessions || []
+    return rows.some(r => r.session_id === 'desktop-agy-' + createdLower)
+  })
+  const listed = node.last('runtime.sessions').sessions.find(r => r.session_id === 'desktop-agy-' + createdLower)
+  assert.equal(listed.cwd, '/workspace/project-alpha')
+  assert.equal(listed.started_by_persona, true)
+  assert.equal(listed.model, 'pro')
+
+  // Rename using uppercase or lowercase session_id sends retained hub ID and updates cached meta/recentlyCreated.
+  await node.peer.call('session.rename', { session_id: 'desktop-agy-' + createdUpper, title: 'Renamed Title' })
+  assert.deepEqual(updateCalls.at(-1), { conversationId: createdUpper, annotations: { title: 'Renamed Title' } })
+  await runtime.pushNow()
+  await waitUntil('renamed title reflected in listSessions', () =>
+    node.last('runtime.sessions')?.sessions?.some(r => r.session_id === 'desktop-agy-' + createdLower && r.title === 'Renamed Title'))
+
+  // 2. Archived directly in Desktop (omitted from ListConversations, still in trajectories under lowerId):
+  // the conv === null GetConversation exclusion probe must use retained hub casing (directArchivedUpper) and exclude it.
+  directArchivedInDesktop = true
+  await runtime.pushNow()
+  await waitUntil('exclusion probe uses retained hub ID and filters directly archived session', () =>
+    getConvIds.includes(directArchivedUpper) &&
+    !(node.last('runtime.sessions')?.sessions || []).some(r => r.session_id === 'desktop-agy-' + directArchivedLower))
+
+  // 3. listHistory() emits canonical lowercase session_id for hub-only uppercase archived rows and retains convIds so unarchive() sends archivedHubUpper.
+  const hist = await node.peer.call('sessions.history', {
+    since: new Date(Date.now() - 86400e3).toISOString(),
+    until: new Date(Date.now() + 86400e3).toISOString(),
+    limit: 20,
+  })
+  const histRow = hist.rows.find(r => r.session_id === 'desktop-agy-' + archivedHubLower)
+  assert.ok(histRow, `expected lowercase history row, got ${hist.rows.map(s => s.session_id).join(', ')}`)
+  assert.equal(histRow.archived, true)
+
+  await node.peer.call('session.unarchive', { session_id: 'desktop-agy-' + archivedHubLower })
+  assert.deepEqual(updateCalls.at(-1), { conversationId: archivedHubUpper, annotations: { archived: false } })
+})
