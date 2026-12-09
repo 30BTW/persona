@@ -233,15 +233,19 @@ func (c *Controller) step(ctx context.Context, cl *call, i int, st Step, resume 
 		}
 	}
 
+	rules := c.ruleSet()
+	needScreen := needsScreen(st) ||
+		(st.Action == ActLaunch || st.Action == ActTerminate) && len(rules.SelfNames) > 0 && !listed(rules.SelfApps, st.App)
 	var scr *Screen
 	var tg resolved
-	if needsScreen(st) && !cl.noTree {
+	if needScreen && !cl.noTree {
 		var err error
 		if scr, err = c.current(ctx, cl, deadline); code(err) == CodeUnsupported {
 			cl.noTree = true
 		} else if err != nil {
 			return fail(DeliveryNotSent, "not attempted: the screen could not be read first: "+err.Error())
 		}
+		rules = c.ruleSet()
 	}
 	switch {
 	case cl.noTree && (st.Target.named() || st.To.named()):
@@ -265,7 +269,7 @@ func (c *Controller) step(ctx context.Context, cl *call, i int, st Step, resume 
 	if sized == nil {
 		sized = &Screen{Size: cl.info.Size}
 	}
-	v := c.ruleSet().Check(st, touchOf(st, tg, sized), scr)
+	v := rules.Check(st, touchOf(st, tg, sized), scr)
 	if v.Refused != "" {
 		return fail(DeliveryNotSent, "refused: "+v.Refused)
 	}
