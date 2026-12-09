@@ -312,6 +312,12 @@ const SHARED_INDEX: SearchGroup[] = [
   { tab: "devices", group: t("settings.revoke"), anchor: "devices" },
   { tab: "devices", group: t("settings-connectdevice.add"), anchor: "devices" },
   { tab: "devices", group: t("settings-browser-extension.title"), hint: words(t("settings-browser-extension.download"), t("settings-browser-extension.setup"), "Chrome", "Chromium"), anchor: "browser-extension" },
+  {
+    tab: "persona",
+    group: t("settings-park-watch.auto_approve"),
+    hint: t("settings-park-watch.hint"),
+    anchor: "park-watch-auto-approve",
+  },
 ];
 
 /** General › Optional features follows the registry, including modules switched off on this browser. */

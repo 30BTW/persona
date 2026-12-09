@@ -875,6 +875,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.QuestionTimeoutMinutes != nil {
 			v.QuestionTimeoutMinutes = in.QuestionTimeoutMinutes
 		}
+		if in.ParkWatchAutoApprove != nil {
+			v.ParkWatchAutoApprove = in.ParkWatchAutoApprove
+		}
 		if in.SupervisionTriage != nil {
 			v.SupervisionTriage = in.SupervisionTriage
 		}

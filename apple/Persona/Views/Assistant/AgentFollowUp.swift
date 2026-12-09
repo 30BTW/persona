@@ -630,6 +630,7 @@ struct AgentFollowUpView: View {
                 orchestrationSection(s)
                 followUpSection(s)
                 digestSection(s)
+                ParkWatchAutoApproveSection(state: s)
                 tidyingSection(s)
                 terminalsSection(s)
                 if page.namesShown { namesSection(s) }

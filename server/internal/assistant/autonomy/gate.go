@@ -286,6 +286,14 @@ func evaluatePersonaSettingsCard(ix proto.Interaction) GateDecision {
 		if strings.EqualFold(key, settings.DiscoveredOptInKey) {
 			return "", "discovered_opt_in_owner_approval_required"
 		}
+		if strings.EqualFold(key, settings.ParkWatchAutoApproveKey) {
+			switch strings.ToLower(strings.TrimSpace(it.Action)) {
+			case "get", "list":
+				// Reading the current value stays cardless like every other settings read.
+			default:
+				return "", "park_watch_auto_approve_owner_approval_required"
+			}
+		}
 		if strings.EqualFold(key, settings.OrchestrationPolicyKey) {
 			val := bytes.TrimSpace(it.Value)
 			after := strings.TrimSpace(it.After)

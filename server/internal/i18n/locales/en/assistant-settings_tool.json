@@ -162,6 +162,8 @@
   "change_pr_events_route_to_agent": "“Route PR events directly to the bound to-do Agent”: {before} → {after}",
   "title_main_supervises_own_tasks": "The main chat supervises its own tasks",
   "change_main_supervises_own_tasks": "“The main chat supervises its own tasks”: {before} → {after}",
+  "title_park_watch_auto_approve": "Allow all permitted command watches without approval",
+  "change_park_watch_auto_approve": "“Allow all permitted command watches without approval”: {before} → {after}",
   "title_background_supervisor_keeps_context": "The background supervisor keeps every round in context",
   "change_background_supervisor_keeps_context": "“The background supervisor keeps every round in context”: {before} → {after}",
   "title_main_handoff_skips_background": "A new main chat carries over only my own conversation",

@@ -987,7 +987,7 @@ internal class AssistantSettingsState(
 
     // ------------------------------------------------------------------ High-frequency governance
 
-    private suspend fun updateGovernanceConfig(
+    internal suspend fun updateGovernanceConfig(
         requireOwnerMatch: Boolean = false,
         optimistic: (AssistantConfig) -> AssistantConfig,
         rollback: (AssistantConfig) -> AssistantConfig,

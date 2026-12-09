@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -124,17 +125,45 @@ type parkWatchAsk struct {
 	Target, Wake, Reason string
 }
 
-// approveParkWatch admits w when it needs no approval or the exact computer and command were approved before. Otherwise
-// it raises one approval card, never parks, and says so. The card goes to an internal reviewer first (park_watch_route.go):
-// a read-only query is the reviewer's to approve, anything else only the owner approves after the reviewer escalates it
-// or its hold runs out. Only a conversation with no reviewer at all keeps the older owner card.
+// parkWatchAutoApproveOn is assistant.park_watch_auto_approve: off unless explicitly true.
+func parkWatchAutoApproveOn(v Settings) bool {
+	return v.ParkWatchAutoApprove != nil && *v.ParkWatchAutoApprove
+}
+
+// parkWatchAutoApproveKey is the settings catalog key used by the log messages below.
+const parkWatchAutoApproveKey = settings.ParkWatchAutoApproveKey
+
+// parkWatchAllowedBySetting applies the independent opt-in switch to both low and high risk, never to forbidden or an
+// unknown risk. Callers reclassify immediately before this so a revoked operator allowlist cannot survive a restart.
+func (s *Service) parkWatchAllowedBySetting(ctx context.Context, w *parkWatch) bool {
+	if w == nil || w.Risk != "low" && w.Risk != "high" {
+		return false
+	}
+	return parkWatchAutoApproveOn(s.settings(ctx))
+}
+
+// approveParkWatch admits w when it needs no approval, the owner's switch allows it, or the exact computer and command
+// were approved before. Otherwise it raises one approval card, never parks, and says so. The card goes to an internal
+// reviewer first (park_watch_route.go): a read-only query is the reviewer's to approve, anything else only the owner
+// approves after the reviewer escalates it or its hold runs out. Only a conversation with no reviewer at all keeps the
+// older owner card.
 func (s *Service) approveParkWatch(ctx context.Context, ask parkWatchAsk, w *parkWatch) error {
+	if w == nil {
+		return errors.New("evidence.watch is required")
+	}
 	s.parkWatchApprovedRisk(w)
+	if w.Risk == "forbidden" {
+		return errors.New("watch command refused: forbidden")
+	}
 	st, ok := s.store().(parkWatchStore)
 	if !ok {
 		return errors.New("watch requires durable storage")
 	}
 	if w.Risk == "low" {
+		return nil
+	}
+	if s.parkWatchAllowedBySetting(ctx, w) {
+		s.logf("watch approval automatically allowed by %s: computer %s, command %q", parkWatchAutoApproveKey, w.Machine, clip(w.Command, 500))
 		return nil
 	}
 	approved, err := st.ParkWatchApproved(ctx, w.Machine, w.Command)
@@ -311,11 +340,20 @@ func (s *Service) checkParkWatch(ctx context.Context, st parkWatchStore, row db.
 		return
 	}
 	s.parkWatchApprovedRisk(&w)
+	if w.Risk == "forbidden" {
+		row.Stopped = true
+		_, _ = st.FinishParkWatch(ctx, row)
+		return
+	}
 	if row.WakeKey != "" {
 		s.wakeParkWatch(ctx, row, prev)
 		return
 	}
-	if w.Risk != "low" {
+	settingAllowed := w.Risk != "low" && s.parkWatchAllowedBySetting(ctx, &w)
+	if settingAllowed {
+		s.logf("task %s: watch execution automatically allowed by %s: computer %s, command %q", row.TodoID, parkWatchAutoApproveKey, w.Machine, clip(w.Command, 500))
+	}
+	if w.Risk != "low" && !settingAllowed {
 		approved, err := st.ParkWatchApproved(ctx, w.Machine, w.Command)
 		if err != nil || !approved {
 			return

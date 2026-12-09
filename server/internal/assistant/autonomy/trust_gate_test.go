@@ -132,6 +132,14 @@ func TestEvaluatePreparedCardCoreAllowlistAndRedlines(t *testing.T) {
 			wantKind: assistantwire.AutonomousActionPersonaSettings,
 		},
 		{
+			name: "persona_settings_watch_auto_approve_read_allowed",
+			ix: proto.Interaction{
+				Kind: proto.IxPermission, ToolName: settings.ToolName,
+				ToolInput: json.RawMessage(`{"key":"assistant.park_watch_auto_approve","action":"get"}`),
+			},
+			wantKind: assistantwire.AutonomousActionPersonaSettings,
+		},
+		{
 			name: "persona_settings_downgrade_allowed",
 			ix: proto.Interaction{
 				Kind: proto.IxPermission, ToolName: settings.ToolName,
@@ -286,6 +294,20 @@ func TestEvaluatePreparedCardCoreAllowlistAndRedlines(t *testing.T) {
 			ix: proto.Interaction{
 				Kind: proto.IxPermission, ToolName: settings.ToolName,
 				ToolInput: json.RawMessage(`{"action":"batch","changes":[{"key":"assistant.task_lessons","action":"set","value":true},{"key":"assistant.orchestration_policy","action":"set","value":"autonomous"}]}`),
+			},
+		},
+		{
+			name: "park_watch_auto_approve_self_escalation_single",
+			ix: proto.Interaction{
+				Kind: proto.IxPermission, ToolName: settings.ToolName,
+				ToolInput: json.RawMessage(`{"key":"assistant.park_watch_auto_approve","action":"set","value":true}`),
+			},
+		},
+		{
+			name: "park_watch_auto_approve_self_escalation_batch",
+			ix: proto.Interaction{
+				Kind: proto.IxPermission, ToolName: settings.ToolName,
+				ToolInput: json.RawMessage(`{"action":"batch","changes":[{"key":"assistant.task_lessons","action":"set","value":true},{"key":"assistant.park_watch_auto_approve","action":"set","value":true}]}`),
 			},
 		},
 		{

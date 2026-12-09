@@ -187,6 +187,8 @@ data class AssistantConfig(
     /** Follow-up behavior while replying (`interject_background`, #3278, #23266): false = queue (default), true = send immediately; null on older hubs. */
     @SerialName("interject_background") val interjectBackground: Boolean? = null,
     // High-frequency governance settings (all nullable: omitted by older hubs, hidden when null).
+    /** Opt-in: non-forbidden command watches need no approval card; null on older hubs. */
+    @SerialName("park_watch_auto_approve") val parkWatchAutoApprove: Boolean? = null,
     @SerialName("readonly_mode") val readonlyMode: String? = null,
     @SerialName("start_requested_tasks") val startRequestedTasks: Boolean? = null,
     @SerialName("delivery_gate") val deliveryGate: String? = null,
@@ -379,6 +381,8 @@ data class AssistantConfigUpdate(
     @SerialName("todos_v2_digest_window_minutes") val todosV2DigestWindowMinutes: Int? = null,
     /** Follow-up behavior while replying (`interject_background`, #3278, #23266); null leaves unchanged. */
     @SerialName("interject_background") val interjectBackground: Boolean? = null,
+    /** Opt-in: non-forbidden command watches need no approval card; null on older hubs. */
+    @SerialName("park_watch_auto_approve") val parkWatchAutoApprove: Boolean? = null,
     @SerialName("readonly_mode") val readonlyMode: String? = null,
     @SerialName("start_requested_tasks") val startRequestedTasks: Boolean? = null,
     @SerialName("delivery_gate") val deliveryGate: String? = null,

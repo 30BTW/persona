@@ -751,6 +751,11 @@ private fun SettingsHome(
             if (governance != null) {
                 assistantGovernanceSections(state, config, owner, governance)
             }
+            parkWatchAutoApproveSection(
+                config = config,
+                busy = state.busy,
+                onToggle = { on -> scope.launch { val _ = controller.setParkWatchAutoApprove(on) } },
+            )
 
             item("zone") { JSectionHeader(stringResource(R.string.assistant_settings_zone)) }
             val hubZone = config.timezone?.takeIf { it.isNotBlank() }

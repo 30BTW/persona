@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	DiscoveredOptInKey  = "execution.discovered_opt_in"
-	PromptWorkerSlimKey = "assistant.prompt_worker_slim"
+	DiscoveredOptInKey      = "execution.discovered_opt_in"
+	PromptWorkerSlimKey     = "assistant.prompt_worker_slim"
+	ParkWatchAutoApproveKey = "assistant.park_watch_auto_approve"
 )
 
 // ManagerEntry gives a manager setting its catalog description. The owner binds the key to the supported actions.
@@ -590,6 +591,18 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"Applies from the next check (every 30 seconds), to questions already waiting too",
 			Value: "a whole number from 0 to 1440 minutes",
 		},
+		ParkWatchAutoApproveKey: {
+			Title: "Allow all permitted command watches without approval",
+			About: "off (the default): command watches keep the usual reviewer and owner approval cards, except built-in " +
+				"read-only queries and commands already approved for the same computer and exact command. on: every watch " +
+				"command except the commands Persona already forbids is admitted without a card, including commands that " +
+				"would otherwise need the owner. Forbidden credential and secret-path reads, destructive or privileged " +
+				"operations, redirection and shell pipelines stay refused. The switch applies to new admissions and restored " +
+				"watches at their next execution; turning it off restores the usual approval requirement. Only the owner " +
+				"can change this key: even in autonomous mode persona_settings asks for the owner's card. Execution timeouts " +
+				"and watch round limits never change. Each automatic admission is written to the hub log",
+			Value: "true or false",
+		},
 		"assistant.background_supervisor_keeps_context": {
 			Title: "The background supervisor keeps every round in context",
 			About: "off (the default): each round of the background supervisor starts from its first turn, in the same conversation: " +
@@ -896,6 +909,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.stale_todo_brief_after_minutes":      "title_stale_todo_brief_after_minutes",
 	"assistant.stale_todo_owner_after_minutes":      "title_stale_todo_owner_after_minutes",
 	"assistant.question_timeout_minutes":            "title_question_timeout_minutes",
+	ParkWatchAutoApproveKey:                         "title_park_watch_auto_approve",
 	"model_profiles.bindings":                       "title_model_bindings",
 	"model_profiles.tiers":                          "title_model_tiers",
 	DiscoveredOptInKey:                              "title_execution_discovered_opt_in",

@@ -46,6 +46,7 @@ SOURCE_DIRS = ["Persona", "Shared", "Vision", "PersonaWatch", "PersonaWidgets", 
                "Packages/PersonaKit/Sources", "Packages/PersonaWire/Sources"]
 CATALOGS = [
     "Shared/Localization/Localizable.xcstrings",
+    "Shared/Localization/ParkWatchAutoApprove.xcstrings",
     "Persona/Intents/AppShortcuts.xcstrings",
     "Persona/Resources/InfoPlist.xcstrings",
     "Vision/Resources/InfoPlist.xcstrings",

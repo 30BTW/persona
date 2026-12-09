@@ -185642,10 +185642,16 @@
           }
         },
         "ja": {
-          "stringUnit": { "state": "translated", "value": "Herdr のアイドル状態のエージェント端末を閉じる" }
+          "stringUnit": {
+            "state": "translated",
+            "value": "Herdr のアイドル状態のエージェント端末を閉じる"
+          }
         },
         "zh-Hans": {
-          "stringUnit": { "state": "translated", "value": "自动回收停下 Agent 的终端" }
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动回收停下 Agent 的终端"
+          }
         }
       }
     },
@@ -185844,10 +185850,16 @@
           }
         },
         "ja": {
-          "stringUnit": { "state": "translated", "value": "端末を閉じるまでの猶予時間" }
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末を閉じるまでの猶予時間"
+          }
         },
         "zh-Hans": {
-          "stringUnit": { "state": "translated", "value": "终端回收宽限期" }
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端回收宽限期"
+          }
         }
       }
     },

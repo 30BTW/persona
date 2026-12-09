@@ -403,6 +403,11 @@ func (s *Service) allOwnSettings() []ownSetting {
 				return fmt.Sprint(questionTimeoutMinutesOf(s.settings(ctx))), nil
 			},
 			set: s.setQuestionTimeoutMinutes},
+		{Setting: settings.ManagerEntry("assistant.park_watch_auto_approve", getSet),
+			get: func(ctx context.Context) (string, error) {
+				return fmt.Sprint(parkWatchAutoApproveOn(s.settings(ctx))), nil
+			},
+			set: s.setParkWatchAutoApprove},
 		{Setting: settings.ManagerEntry("assistant.background_supervisor_keeps_context", getSet),
 			get: func(ctx context.Context) (string, error) {
 				return fmt.Sprint(backgroundKeepsContext(s.settings(ctx))), nil
@@ -1700,6 +1705,14 @@ func (s *Service) setMainSupervisesOwnTasks(ctx context.Context, v json.RawMessa
 	}, func(v *Settings) **bool { return &v.MainSupervisesOwnTasks },
 		"assistant.main_supervises_own_tasks is %v for the signals raised from now on (open tasks keep running; what the "+
 			"background supervisor was already sent it finishes).")
+}
+
+func (s *Service) setParkWatchAutoApprove(ctx context.Context, v json.RawMessage) (*ownChange, error) {
+	return s.setBoolSetting(ctx, v, func(ctx context.Context) bool { return parkWatchAutoApproveOn(s.settings(ctx)) },
+		"assistant.park_watch_auto_approve is unchanged", func(l i18n.Lang, before, after string) string {
+			return i18n.T(l, "assistant-settings_tool.change_park_watch_auto_approve", i18n.Args{"before": before, "after": after})
+		}, func(v *Settings) **bool { return &v.ParkWatchAutoApprove },
+		"assistant.park_watch_auto_approve is %v from the next watch admission or execution on; commands Persona forbids are still refused.")
 }
 
 func (s *Service) setBackgroundSupervisorKeepsContext(ctx context.Context, v json.RawMessage) (*ownChange, error) {

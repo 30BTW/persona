@@ -162,6 +162,8 @@
   "change_pr_events_route_to_agent": "「将 PR 事件直接路由到绑定的待办 Agent」：{before} → {after}",
   "title_main_supervises_own_tasks": "主对话自己督办它派出的任务",
   "change_main_supervises_own_tasks": "「主对话自己督办它派出的任务」：{before} → {after}",
+  "title_park_watch_auto_approve": "所有未禁止的监控命令免审批",
+  "change_park_watch_auto_approve": "「所有未禁止的监控命令免审批」：{before} → {after}",
   "title_background_supervisor_keeps_context": "后台督办对话保留之前每一轮",
   "change_background_supervisor_keeps_context": "「后台督办对话保留之前每一轮」：{before} → {after}",
   "title_main_handoff_skips_background": "新主对话只带上我自己的对话",

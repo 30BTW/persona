@@ -34,6 +34,7 @@ import { captureTaskTrustScope, emitTaskTrust, taskTrustLedger } from "../../lib
 import { ModelLedBundleEntryRow } from "../settings/ModelLedBundleEntry";
 import { AutonomousConfirmDialog, OrchestrationPolicyRow, type OrchestrationPolicy } from "../settings/OrchestrationPolicyControl";
 import { resolveWorkspaceCleanupRetention, WorkspaceCleanupRetentionRow } from "../settings/WorkspaceCleanupRetention";
+import { ParkWatchAutoApprove } from "../settings/ParkWatchAutoApprove";
 
 const ModelLedBundleDialog = lazyPage(() => import("../settings/ModelLedBundleDialog").then((m) => m.ModelLedBundleDialog));
 
@@ -475,6 +476,8 @@ function AutomationPageInner({
           </Suspense>
         </PageBoundary>
       </Group>
+
+      <ParkWatchAutoApprove manager={manager} profile={info} onSaved={(saved) => setInfo((current) => current ? { ...current, ...saved } : current)} />
 
       {/* 2. Conversation & follow-up flow: consolidates legacy single-switch cards & footers */}
       {!info && !error ? (

@@ -1,5 +1,39 @@
 schema_version: 1
 items:
+  - id: park-watch-auto-approve
+    title: Default-off automatic command-watch approval
+    priority: P2
+    kind: feature
+    client_changes:
+      - Expose `assistant.park_watch_auto_approve` through `persona_settings` and the sparse Assistant settings API.
+      - Show a reversible advanced Agent-automation switch on Web, Apple and Android with localized forbidden-command boundaries.
+    impact: Owners can reduce repeated watch approval cards without relaxing Persona's forbidden-command rules.
+    rollout: Default off. When on, non-forbidden watch commands are admitted without reviewer or owner cards; forbidden commands, timeouts and round scoping are unchanged. Draft PR pending deployment and native visual verification.
+    clients:
+      server:
+        status: experiment
+        note: Admission and restored-execution checks enforce the switch and log automatic admissions; focused regression and mutation checks pass. Pending integration deployment.
+      web:
+        status: experiment
+        note: Standard and Settings v2 automation rows save and read back the switch; focused settings tests and typecheck pass. Light/dark visual review remains.
+      ios:
+        status: experiment
+        note: Agent Follow-Up exposes the switch and sparse write; localized catalog check passes. Xcode build, simulator screenshots and Watch visual verification remain on a macOS host.
+      android:
+        status: experiment
+        note: Assistant governance exposes the switch with en/zh-Hans/ja resources; translation check passes. JDK 21/Gradle compilation and visual verification remain.
+      harmony:
+        status: gap
+        note: No native switch yet; the shared server setting remains available through `persona_settings` and other clients.
+    exit_bar: Deploy the server setting, verify App/Web/Android controls in light and dark, and either add the Harmony control or record its product decision.
+    evidence:
+      issues: [26458]
+      paths:
+        - server/internal/assistant/park_watch.go
+        - server/internal/assistant/profile.go
+        - web/src/views/settings-v2/AutomationPage.tsx
+        - apple/Persona/Views/Assistant/AgentFollowUp.swift
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/settings/AssistantGovernanceSections.kt
   - id: task-dependencies-and-one-todo-home
     title: Task dependencies by title, and one home for every to-do
     priority: P1
