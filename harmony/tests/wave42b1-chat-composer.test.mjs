@@ -12,7 +12,7 @@ const RES_ROOT = join(HARMONY_ROOT, 'entry/src/main/resources');
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('.ts') && specifier.startsWith('.')) {
+    if (context.parentURL?.endsWith('.ts') && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     }
     return next(specifier, context);

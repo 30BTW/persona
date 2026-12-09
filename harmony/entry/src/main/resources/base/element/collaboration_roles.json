@@ -10,7 +10,7 @@
     { "name": "collaboration_role_description", "value": "Usage description" },
     { "name": "collaboration_role_execution", "value": "Model setup" },
     { "name": "collaboration_role_runtime", "value": "Runtime" },
-    { "name": "collaboration_role_choose_runtime", "value": "Choose a runtime" },
+    { "name": "collaboration_role_choose_runtime", "value": "Choose an Agent and source for each setup." },
     { "name": "collaboration_role_inherit", "value": "Follow the Assistant model" },
     { "name": "collaboration_role_prompt", "value": "Optional instructions" },
     { "name": "collaboration_role_show_fallbacks", "value": "Show fallbacks" },
@@ -30,6 +30,13 @@
     { "name": "collaboration_role_deleted", "value": "Role deleted" },
     { "name": "collaboration_role_builtin", "value": "This built-in role cannot be deleted." },
     { "name": "collaboration_role_invalid_response", "value": "Couldn't read the collaboration roles." },
-    { "name": "collaboration_role_conflict", "value": "Roles changed elsewhere. Close and reopen the editor to review the latest version." }
+    { "name": "collaboration_role_conflict", "value": "Roles changed elsewhere. Close and reopen the editor to review the latest version." },
+    { "name": "collaboration_role_make_default", "value": "Default for new tasks" },
+    { "name": "collaboration_role_choose_agent", "value": "Choose an Agent" },
+    { "name": "collaboration_role_choose_source", "value": "Choose a source" },
+    { "name": "collaboration_role_native_source", "value": "Built-in" },
+    { "name": "collaboration_role_default_badge", "value": "Default" },
+    { "name": "model_provider_hidden", "value": "{name} (hidden)" },
+    { "name": "phone_model_manual_agent_defaults", "value": "New Agent defaults" }
   ]
 }

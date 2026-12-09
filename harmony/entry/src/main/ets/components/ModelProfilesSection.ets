@@ -1,5 +1,6 @@
 import { Colors } from '../design/Colors';
 import { ButtonStyles, SelectStyles } from '../design/Controls';
+import { modelProviderOptionLabels } from '../core/ModelProviderLabels';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneSectionTitle, PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
@@ -884,6 +885,21 @@ export struct ModelProfileSheet {
     return values.map((v: string): SelectOption => ({ value: v }));
   }
 
+  private purposeProviderCandidates(purposeId: string): ModelProviderInfo[] {
+    return candidateProvidersForPurpose(purposeId, this.purposes, this.providers, this.draft.purposes[purposeId].provider);
+  }
+
+  private purposeProviderOptions(purposeId: string): SelectOption[] {
+    const labels = modelProviderOptionLabels(this.purposeProviderCandidates(purposeId), tr('model_provider_hidden'));
+    return this.selectOptions([tr('mp_follow_default')].concat(Array.from(labels.values())));
+  }
+
+  private purposeProviderValue(purposeId: string): string {
+    const id = this.draft.purposes[purposeId].provider;
+    if (!id) return tr('mp_follow_default');
+    return modelProviderOptionLabels(this.purposeProviderCandidates(purposeId), tr('model_provider_hidden')).get(id) || id;
+  }
+
   @Builder private effortSelect(levels: string[], current: string, onChange: (effort: string) => void) {
     Select(this.selectOptions([tr('mp_follow_default')].concat(levels.map(profileEffortLabel))))
       .attributeModifier(SelectStyles.inline)
@@ -1345,18 +1361,16 @@ export struct ModelProfileSheet {
 
                 if (this.draft.purposes[purposeId]?.included) {
                   Column({ space: Tokens.spaceXs }) {
-                    Select(this.selectOptions([tr('mp_follow_default')].concat(
-                      candidateProvidersForPurpose(purposeId, this.purposes, this.providers, this.draft.purposes[purposeId].provider)
-                        .map((p: ModelProviderInfo): string => p.name)
-                    )))
+                    Select(this.purposeProviderOptions(purposeId))
                       .attributeModifier(SelectStyles.inline)
-                      .value(
-                        this.draft.purposes[purposeId].provider
-                          ? (this.providers.find((p: ModelProviderInfo): boolean => p.id === this.draft.purposes[purposeId].provider)?.name || this.draft.purposes[purposeId].provider)
-                          : tr('mp_follow_default')
-                      )
+                      .width('100%')
+                      .constraintSize({ minHeight: Tokens.controlTouch })
+                      .responseRegion({ width: '100%', height: '100%' })
+                      .optionWidth(OptionWidthMode.FIT_TRIGGER)
+                      .accessibilityText(tr('model_provider') + ' · ' + this.purposeProviderValue(purposeId))
+                      .value(this.purposeProviderValue(purposeId))
                       .onSelect((idx: number) => {
-                        const candidates = candidateProvidersForPurpose(purposeId, this.purposes, this.providers, this.draft.purposes[purposeId].provider);
+                        const candidates = this.purposeProviderCandidates(purposeId);
                         const nextProvider = idx <= 0 ? '' : (candidates[idx - 1]?.id || '');
                         this.mutatePurpose(purposeId, (entry: ModelProfilePurposeDraft) => {
                           entry.provider = nextProvider;

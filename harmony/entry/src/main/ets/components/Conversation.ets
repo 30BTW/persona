@@ -90,7 +90,8 @@ import { ConversationQuestionCard } from './QuestionContextCard';
 import { AgentPendingCards } from './AgentPendingCards';
 import { DelegatedCard, ReanswerSheet } from './DelegateViews';
 import type { DelegatedAnswer } from '../core/DelegateDecisions';
-import { AssistantFeedModel } from '../models/AssistantFeed';
+import { AssistantFeedModel, resolveFeedPlan } from '../models/AssistantFeed';
+import { directStartFeedIds } from '../core/AssistantDispatch';
 import { ChatAttachments, ChatAttachment } from '../models/ChatAttachments';
 import { AttachmentStrip } from './AttachmentStrip';
 import { common } from '@kit.AbilityKit';
@@ -2100,7 +2101,7 @@ export struct Conversation {
     }
     return false;
   }
-  @Monitor('feed.items', 'feed.hasLoaded', 'feed.feedUnavailable', 'feed.views', 'feed.viewBlocks', 'feed.todos') feedChanged(): void { this.syncTimeline(); this.timelinePositionChanged(); }
+  @Monitor('feed.items', 'feed.plans', 'feed.hasLoaded', 'feed.feedUnavailable', 'feed.views', 'feed.viewBlocks', 'feed.todos') feedChanged(): void { this.syncTimeline(); this.timelinePositionChanged(); }
   @Monitor('active', 'model.selected', 'model.connected') feedContextChanged(): void {
     this.turnReviewOpen = false;
     this.turnReviewChanges = undefined;
@@ -3014,12 +3015,16 @@ export struct Conversation {
     const inputs: TimelineMessage[] = displayMessages.map((message: ChatMessage): TimelineMessage => {
       messages.set(message.id, message); return { id: message.id, role: message.role, at: message.at };
     });
-    const activities: TimelineCard[] = displayFeed.filter((item: Record<string, Object>): boolean => {
+    const visibleFeed = displayFeed.filter((item: Record<string, Object>): boolean => {
       const kind = Wire.text(item, 'kind');
-      const allowTaskCarryover = kind === 'task' && isHandoverTaskFeedItem(item);
-      return (allowTaskCarryover || !['task', 'today'].includes(kind)) &&
+      return kind !== 'today' &&
         (view.viewing_history || !this.model.feedInBackground(kind, Date.parse(Wire.text(item, 'at'))));
-    })
+    });
+    const planIndex = this.feed.plans as Record<string, Record<string, Object>>;
+    const directStartIds = directStartFeedIds(visibleFeed, (item: Record<string, Object>): Record<string, Object> | undefined =>
+      resolveFeedPlan(item, planIndex, Wire.text(item, 'conversation', this.feed.conversationId)));
+    const activities: TimelineCard[] = visibleFeed.filter((item: Record<string, Object>): boolean =>
+      Wire.text(item, 'kind') !== 'task' || isHandoverTaskFeedItem(item) || directStartIds.has(Wire.text(item, 'id')))
       .map((item: Record<string, Object>): TimelineCard => { const id = Wire.text(item, 'id'), stamp = Date.parse(Wire.text(item, 'at')); cards.set(id, item); return { id: id, at: Number.isFinite(stamp) ? stamp : 0 }; });
     const lines = mergeConversationTimeline(inputs, activities).map((entry) => new ConversationLine(entry.id, messages.get(entry.messageId), cards.get(entry.cardId)));
     const report = transcriptRecord(this.currentSessionData?.plan);

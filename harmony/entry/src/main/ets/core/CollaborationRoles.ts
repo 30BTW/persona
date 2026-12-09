@@ -21,6 +21,7 @@ export interface CollaborationRole extends ModelProfileTier {
   readonly builtIn: boolean;
   readonly inherited: boolean;
   readonly prompt: string;
+  readonly resolvedProviderId: string;
   readonly resolvedProvider: string;
   readonly resolvedModel: string;
   readonly resolvedEffort: string;
@@ -29,6 +30,9 @@ export interface CollaborationRole extends ModelProfileTier {
 export interface CollaborationRoleCatalog {
   readonly revision: number;
   readonly roles: CollaborationRole[];
+  readonly defaultRole?: string;
+  // An empty string still announces support. Older hubs omit the field.
+  readonly effectiveDefaultRole?: string;
 }
 
 export interface CollaborationRoleDraft {
@@ -43,6 +47,7 @@ export interface CollaborationRoleDraft {
 export interface CollaborationRoleInput {
   readonly revision: number;
   readonly previousId: string;
+  readonly makeDefault?: boolean;
   readonly displayName: string;
   readonly description: string;
   readonly prompt: string;
@@ -92,15 +97,27 @@ export function parseCollaborationRoleCatalog(raw: Record<string, Object>): Coll
       builtIn: id === SUPERVISE_ROLE || row['built_in'] === true,
       inherited: row['inherited'] === true,
       prompt: field(row, 'prompt'),
+      resolvedProviderId: field(resolved, 'provider'),
       resolvedProvider: field(resolved, 'provider_name'),
       resolvedModel: field(resolved, 'model_name') || field(resolved, 'model'),
       resolvedEffort: field(resolved, 'effort')
     });
   }
+  const configured = raw['default_role'];
+  const effective = raw['effective_default_role'];
   return {
     revision: revision,
-    roles: roles.sort((a: CollaborationRole, b: CollaborationRole): number => Number(b.builtIn) - Number(a.builtIn))
+    roles: roles.sort((a: CollaborationRole, b: CollaborationRole): number => Number(b.builtIn) - Number(a.builtIn)),
+    defaultRole: typeof configured === 'string' && isValidTierName(configured) ? configured : undefined,
+    effectiveDefaultRole: typeof effective === 'string' && (effective === '' || isValidTierName(effective))
+      ? effective : undefined
   };
+}
+
+export function collaborationRoleDispatchSupported(
+  labsEnabled: boolean, catalog: CollaborationRoleCatalog | null
+): boolean {
+  return labsEnabled && catalog?.effectiveDefaultRole !== undefined;
 }
 
 export function modelRoleSummary(role: CollaborationRole): string {
@@ -204,6 +221,7 @@ export async function saveCollaborationRole(
   if (!inherited && !primary) throw new Error('collaboration_role_choose_runtime');
   const body: Record<string, Object> = inherited ? { launcher: '', inherit: true } : candidateBody(primary);
   body['revision'] = input.revision;
+  if (id !== SUPERVISE_ROLE && input.makeDefault !== undefined) body['default'] = input.makeDefault;
   body['display_name'] = input.displayName.trim();
   body['description'] = input.description.trim();
   body['prompt'] = input.prompt.trim();

@@ -34,6 +34,7 @@ import { activityFeedRound, splitBackgroundRounds } from '../core/BackgroundActi
 import type { TailBranchSummary, ViewerRole } from '../core/RewindEdit';
 import type { MentionContextPayload } from '../core/MentionMenu';
 import {
+  collaborationRoleDispatchSupported,
   deleteCollaborationRole as removeModelRole,
   readCollaborationRoles,
   saveCollaborationRole as putModelRole
@@ -3896,6 +3897,10 @@ export class ClientModel {
   collaborationRolesEnabledFor(owner: string): boolean {
     return this.collaborationRolesEnabled && this.viewerRole === 'full' &&
       (!owner || owner === this.collaborationRolesManager());
+  }
+
+  collaborationRoleDispatchSupported(): boolean {
+    return collaborationRoleDispatchSupported(this.collaborationRolesEnabledFor(''), this.collaborationRoleCatalog);
   }
 
   private clearCollaborationRoleCatalog(): void {

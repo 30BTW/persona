@@ -81,7 +81,9 @@ import {
 } from '../core/AssistantCardText';
 import { ClientModel } from '../models/ClientModel';
 import { deviceFeatures } from '../models/DeviceFeatures';
-import { AssistantFeedModel, PlanEditTask } from '../models/AssistantFeed';
+import { AssistantFeedModel, PlanEditTask, resolveFeedPlan } from '../models/AssistantFeed';
+import type { DispatchLink } from '../core/AssistantDispatch';
+import { decodeDirectStartReceipt, decodePlanDispatchBinding, dispatchBindingLabel, receiptDispatchLink } from '../core/AssistantDispatch';
 import { NavigationContext } from '../models/NavigationContext';
 import { DecisionPager, orderedDecisions } from '../models/DecisionPager';
 import { Decision, ResourceRow, Wire } from '../models/Wire';
@@ -157,6 +159,28 @@ class TaskQuestionRow {
   readonly at:number;
   constructor(todoId:string,title:string,agent:ResourceRow,card:AgentDecisionCard,at:number) {
     this.todoId=todoId; this.title=title; this.agent=agent; this.card=card; this.at=at;
+  }
+}
+
+interface DirectStartPresentation {
+  readonly title: string;
+  readonly binding: string;
+  readonly state: string;
+  readonly status: string;
+  readonly destination?: ResourceRow;
+}
+
+@ComponentV2
+struct DispatchBindingLine {
+  @Require @Param binding: string;
+  @Param compact: boolean = false;
+
+  build() {
+    Text(this.binding)
+      .fontSize(Tokens.typeSize('secondary', this.compact))
+      .minFontScale(Tokens.typeMinScale('secondary'))
+      .maxFontScale(Tokens.typeMaxScale('secondary'))
+      .fontColor(Colors.secondary).width('100%')
   }
 }
 
@@ -1508,13 +1532,50 @@ export struct AssistantCards {
     return Wire.text(item,'ref') || (Array.isArray(item['tasks']) && Wire.text(item,'state') ? Wire.text(item,'id') : '');
   }
   private plan(item: Record<string, Object>): Record<string, Object> {
-    const id = this.planId(item), current = Wire.record(this.feed.plans[id]);
-    if (Object.keys(current).length > 0) return current;
-    const snapshot = Wire.object(this.itemBody(item), 'plan');
-    return Wire.text(snapshot, 'id') === id ? snapshot : Wire.payload([], []);
+    const id = this.planId(item);
+    if (!id) return {};
+    if (Array.isArray(item['tasks']) && Wire.text(item, 'state')) {
+      return Wire.record(this.feed.plans[id] || item);
+    }
+    const plans = this.feed.plans as Record<string, Record<string, Object>>;
+    const snapshot = resolveFeedPlan(item, plans, Wire.text(item, 'conversation', this.feed.conversationId));
+    return snapshot && Wire.text(snapshot, 'id') === id ? snapshot : {};
   }
   private planTasks(item: Record<string, Object>): Record<string, Object>[] { return Wire.rows(this.plan(item), 'tasks'); }
   private planState(item: Record<string, Object>): string { return Wire.text(this.plan(item), 'state', 'unknown'); }
+  private planReceiptAt(item: Record<string, Object>): string {
+    return Wire.text(item, 'at') || Wire.text(this.plan(item), 'created_at');
+  }
+  private dispatchTodo(id: string): Record<string, Object> {
+    return this.allFeedTodos().find((todo: Record<string, Object>) => Wire.text(todo, 'id') === id) || {};
+  }
+  private dispatchSession(link: DispatchLink | undefined): ResourceRow | undefined {
+    if (!link) return undefined;
+    return this.model.sessions.find((row: ResourceRow): boolean => row.machine === link.machineId &&
+      (row.session || row.id) === link.sessionId && (!row.group || row.group === this.model.profile.id) &&
+      (!row.manager || row.manager === this.feed.owner));
+  }
+  private planDispatchLabel(task: Record<string, Object>, at: string): string {
+    if (!at || Wire.bool(task, 'skipped') || Object.keys(Wire.object(task, 'covered_by')).length > 0) return '';
+    const todo = this.dispatchTodo(Wire.text(task, 'todo_id'));
+    const link = receiptDispatchLink(todo, at);
+    return dispatchBindingLabel(decodePlanDispatchBinding(task), this.model.collaborationRolesEnabled,
+      link, this.dispatchSession(link)?.readData());
+  }
+  private planDispatchLines(item: Record<string, Object>): string[] {
+    if (this.planState(item) !== 'started') return [];
+    const tasks = this.planTasks(item);
+    const at = this.planReceiptAt(item);
+    const lines: string[] = [];
+    for (const task of tasks) {
+      const binding = this.planDispatchLabel(task, at);
+      if (binding) lines.push(tasks.length === 1 ? binding : Wire.text(task, 'title', tr('assistant_feed_task')) + ' · ' + binding);
+    }
+    return lines;
+  }
+  @Computed get displayedPlanDispatchLines(): string[] {
+    return this.item ? this.planDispatchLines(this.item) : [];
+  }
   private planCardDraftTasks(item: Record<string, Object>): SecondOpinionDraftTask[] {
     return draftTasksFromRawPlanTasks(this.planTasks(item));
   }
@@ -1673,14 +1734,20 @@ export struct AssistantCards {
             .maxFontScale(Tokens.typeMaxScale('secondary'))
             .fontFeature(Tokens.tabularNumerals)
             .fontColor(Colors.secondary).width('100%')
+          ForEach(this.displayedPlanDispatchLines, (line: string) => {
+            DispatchBindingLine({ binding: line, compact: this.environment.isCompactSlab })
+          }, (line: string, index: number) => String(index) + ':' + line)
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         SymbolGlyph(Symbols.expand).fontSize(Tokens.cappedFontVp('secondary', this.environment.fontScale, this.environment.isCompactSlab)).fontColor([Colors.secondary])
       }.width('100%').alignItems(VerticalAlign.Center)
     }.buttonStyle(ButtonStyleMode.NORMAL).backgroundColor(Colors.styleCard || Colors.sheetBackground).borderRadius(Tokens.card)
       .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: Tokens.card })
       .shadow(PhoneStyle.cardElevation(this.environment.dark))
-      .padding(Tokens.page).width('100%').enabled(this.active).onClick(() => { Haptics.tap(); this.openDetail(item); })
-      .id('assistant.detail.plan.' + Wire.text(item, 'id')).accessibilityText(tr('assistant_detail_view_plan') + ' ' + this.planSummaryTitle(item) + (this.planTasks(item).length > 1 ? ' ' + this.planSummaryMore(item) : ''))
+      .padding(Tokens.page).width('100%').constraintSize({ minHeight: Tokens.touch }).enabled(this.active)
+      .onClick(() => { Haptics.tap(); this.openDetail(item); })
+      .id('assistant.detail.plan.' + Wire.text(item, 'id')).accessibilityText(
+        [tr('assistant_detail_view_plan'), this.planSummaryTitle(item), this.planSummaryMore(item), ...this.displayedPlanDispatchLines]
+          .filter((line: string): boolean => !!line).join(' · '))
   }
 
   @Builder planMenu(item: Record<string, Object>) {
@@ -1725,8 +1792,8 @@ export struct AssistantCards {
             .fontColor($r('sys.color.font_secondary'))
         }.width('100%')
         ForEach(this.planTasks(item), (task: Record<string, Object>, index: number) => {
-          this.plannedTask(task, index)
-        }, (task: Record<string, Object>, index: number) => this.planTaskKey(task, index))
+          this.plannedTask(task, index, this.planState(item) === 'started' ? this.planReceiptAt(item) : '')
+        }, (task: Record<string, Object>, index: number) => this.planTaskKey(task, index) + ':' + this.planState(item))
         if (this.planState(item) === 'started') {
           this.planSettledSection(item)
         }
@@ -1807,12 +1874,15 @@ export struct AssistantCards {
       this.taskDoneWhen(task).join('\u001f'),
       this.taskBriefSource(task).join('\u001f'),
       Wire.text(task, 'launcher'),
+      Wire.text(task, 'todo_id'),
+      JSON.stringify(task['resolved']),
+      JSON.stringify(task['dispatch']),
       Wire.text(task, 'prompt'),
       Wire.text(task, 'error')
     ].join('\u001e'));
   }
 
-  @Builder plannedTask(task: Record<string, Object>, index: number) {
+  @Builder plannedTask(task: Record<string, Object>, index: number, receiptAt: string) {
     Column({ space: Tokens.page }) {
       Text((index + 1).toString() + '. ' + Wire.text(task, 'title', tr('assistant_feed_task')))
         .fontSize(Tokens.typeSize('pageTitle', this.environment.isCompactSlab))
@@ -1820,6 +1890,9 @@ export struct AssistantCards {
         .maxFontScale(Tokens.typeMaxScale('pageTitle'))
         .fontFeature(Tokens.tabularNumerals)
         .fontWeight(FontWeight.Medium).fontColor(Colors.ink).width('100%')
+      if (this.planDispatchLabel(task, receiptAt)) {
+        DispatchBindingLine({ binding: this.planDispatchLabel(task, receiptAt), compact: this.environment.isCompactSlab })
+      }
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(Tokens.gap), cross: LengthMetrics.vp(Tokens.gap) } }) {
         if (Wire.text(task, 'machine')) Text(this.machineLabel(Wire.text(task, 'machine')))
           .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
@@ -4682,6 +4755,72 @@ export struct AssistantCards {
       .backgroundColor($r('sys.color.comp_background_tertiary'))
   }
 
+  @Computed get directStartReceipt(): DirectStartPresentation | undefined {
+    return this.directStartPresentation(this.item);
+  }
+
+  private directStartPresentation(item: Record<string, Object> | undefined): DirectStartPresentation | undefined {
+    if (!item) return undefined;
+    const receipt = decodeDirectStartReceipt(item);
+    if (!receipt) return undefined;
+    const todoId = receipt.todoId;
+    const todo = this.dispatchTodo(todoId);
+    const link = receiptDispatchLink(todo, Wire.text(item, 'at'));
+    const session = this.dispatchSession(link);
+    const binding = dispatchBindingLabel(receipt.binding, this.model.collaborationRolesEnabled, link, session?.readData());
+    const card = this.feed.taskCards.find((row: Record<string, Object>): boolean => Wire.text(row, 'todo_id') === todoId);
+    const state = card ? Wire.text(card, 'state') : '';
+    const status = state && state !== 'not_started' && state !== 'unknown' ? this.stateLabel(state)
+      : link ? '' : tr('activity_starting');
+    return {
+      title: Wire.text(todo, 'title') || tr('assistant_feed_task'),
+      binding, state, status,
+      destination: session || this.feed.openTodo(todoId)
+    };
+  }
+
+  private openDirectStart(): void {
+    if (!this.active) return;
+    const destination = this.directStartPresentation(this.item)?.destination;
+    if (!destination) return;
+    if (destination.kind === 'session') this.onOpenSession(destination);
+    else this.onOpenTodo(destination);
+  }
+
+  @Builder directStartCard(item: Record<string, Object>) {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Row({ space: Tokens.spaceS }) {
+        SymbolGlyph(Symbols.agent)
+          .fontSize(Tokens.symbolFont).fontColor([Colors.secondary]).accessibilityLevel('no')
+        Column({ space: Tokens.fine }) {
+          Text(this.directStartReceipt?.title || '')
+            .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('cardTitle'))
+            .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+            .fontWeight(FontWeight.Medium).fontColor(Colors.ink).width('100%')
+          if (this.directStartReceipt?.binding) {
+            DispatchBindingLine({ binding: this.directStartReceipt!.binding, compact: this.environment.isCompactSlab })
+          }
+          if (this.directStartReceipt?.status) Text(this.directStartReceipt!.status)
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontColor(this.directStartReceipt?.state === 'failed' ? Colors.danger : Colors.secondary).width('100%')
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        if (this.directStartReceipt?.destination) SymbolGlyph(Symbols.expand)
+          .fontSize(Tokens.cappedFontVp('secondary', this.environment.fontScale, this.environment.isCompactSlab))
+          .fontColor([Colors.secondary]).accessibilityLevel('no')
+      }.width('100%').padding(Tokens.inset).alignItems(VerticalAlign.Center)
+    }
+      .width('100%').padding(0).constraintSize({ minHeight: Tokens.touch })
+      .backgroundColor(Colors.surface).borderRadius(Tokens.radiusCard)
+      .border({ width: PhoneStyle.surfaceEdgeWidth(Tokens.hairline), color: PhoneStyle.cardBorder(this.environment.dark), radius: Tokens.radiusCard })
+      .enabled(this.active && !!this.directStartReceipt?.destination)
+      .accessibilityText([this.directStartReceipt?.title, this.directStartReceipt?.binding, this.directStartReceipt?.status]
+        .filter((line: string | undefined): boolean => !!line).join(' · '))
+      .onClick(() => this.openDirectStart()).id('assistant.dispatch.task.' + Wire.text(item, 'id'))
+  }
+
   private carryoverTodos(): readonly Record<string, Object>[] {
     return this.feed.directoryTodos.length > 0 ? this.feed.directoryTodos : this.feed.todos;
   }
@@ -4829,7 +4968,10 @@ export struct AssistantCards {
         AssistantViewCard({ model: this.model, feed: this.feed, item: item, cardKey: this.cardKey(item), active: this.active, onLink: (address: string) => this.onLink(address), onOpenResource: (address: string) => this.openCardResource(address) })
       }
     }
-    else if (Wire.text(item, 'kind') === 'task') this.taskCarryover(item)
+    else if (Wire.text(item, 'kind') === 'task') {
+      if (this.directStartReceipt) this.directStartCard(item)
+      else this.taskCarryover(item)
+    }
     else if (Wire.text(item, 'kind') === 'plan') { if (this.detailOnly) this.planCard(item); else this.planSummary(item) }
     else if (Wire.text(item, 'kind') === 'receipt') { if (this.detailOnly) this.receipt(item); else this.receiptSummary(item) }
     else if (Wire.text(item,'kind')==='brief' || Wire.text(item,'kind')==='today') AssistantBriefCard({model:this.model,feed:this.feed,item:item,active:this.active,onOpenTriage:() => this.onOpenTriage(),onOpen:(row:ResourceRow) => this.onOpenResource(row),onOpenRunningTray:() => this.openTodayRunningTray(),onPreparePrompt:(promptText:string) => this.prepareTodayPrompt(promptText),onLink:(address:string) => { if (address.startsWith('persona://') && assistantCardResource(address, this.model.profile.id, this.feed.owner, this.model.sessions.concat(this.model.conversations))) this.openCardResource(address); else if (this.onScopedLink) this.onScopedLink(address, this.feed.owner); else this.onLink(address); }})

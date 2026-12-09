@@ -2,6 +2,7 @@ import { DeviceMark } from '../design/DeviceMark';
 import type { MachinePlatform } from '../models/DeviceIdentity';
 import { machinePlatform } from '../models/DeviceIdentity';
 import { bindingPermission } from '../core/PhoneSettingsPermissions';
+import { modelProviderInfos, modelProviderOptionLabels } from '../core/ModelProviderLabels';
 import { PhoneSectionTitle, PhoneStyle } from '../design/PhoneStyle';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { Symbols } from '../design/Symbols';
@@ -469,13 +470,8 @@ export struct SettingsPage {
     });
   }
   private providerOptions(): SelectOption[] {
-    const values: SelectOption[] = [];
-    const inherited: SelectOption = { value: tr('automatic') }; values.push(inherited);
-    for (const provider of this.purposeProviders()) {
-      const option: SelectOption = { value: Wire.text(provider, 'name', Wire.text(provider, 'id')) };
-      values.push(option);
-    }
-    return values;
+    return this.selectOptions([tr('automatic')].concat(this.purposeProviders.map((provider: Record<string, Object>): string =>
+      this.purposeProviderLabel(Wire.text(provider, 'id')))));
   }
   private modeOptionsFor(field: string): string[] {
     if (field === 'service_tier') return speedOptionsForSession(this.model.selected.data()).map((opt: SpeedOption) => opt.id);
@@ -512,17 +508,28 @@ export struct SettingsPage {
     if (!value && field === 'model') return tr('unknown');
     return value ? this.modeName(field, value) : tr('automatic');
   }
-  private purposeProviders(): Record<string, Object>[] {
+  @Computed get purposeProviders(): Record<string, Object>[] {
     const purpose = this.management.purpose, kind = Wire.text(purpose, 'kind', 'launcher');
     const ids = Wire.strings(purpose, 'provider_ids');
-    return this.management.providers.filter((item: Record<string, Object>) =>
-      ids.length ? ids.includes(Wire.text(item, 'id')) : Wire.text(item, 'kind', 'launcher') === kind);
+    const currentId = this.management.purposeDraft.provider;
+    const effectiveId = Wire.text(Wire.object(purpose, 'effective'), 'provider');
+    return this.management.providers.filter((item: Record<string, Object>): boolean => {
+      const id = Wire.text(item, 'id');
+      const listed = ids.length ? ids.includes(id) : Wire.text(item, 'kind', 'launcher') === kind;
+      return listed && (!Wire.bool(item, 'hidden') || id === currentId || id === effectiveId);
+    });
+  }
+  @Computed get purposeProviderLabels(): Map<string, string> {
+    return modelProviderOptionLabels(modelProviderInfos(this.purposeProviders), tr('model_provider_hidden'));
+  }
+  private purposeProviderLabel(id: string): string {
+    if (!id) return tr('automatic');
+    const provider = this.management.providers.find((item: Record<string, Object>): boolean => Wire.text(item, 'id') === id);
+    return this.purposeProviderLabels.get(id) || Wire.text(provider || {}, 'name', id);
   }
   private providerIndex(): number {
     const id = this.management.purposeDraft.provider;
-    if (!id) return 0;
-    const index = this.purposeProviders().findIndex((item: Record<string, Object>) => Wire.text(item, 'id') === id);
-    return index < 0 ? 0 : index + 1;
+    return id ? this.purposeProviders.findIndex((item: Record<string, Object>): boolean => Wire.text(item, 'id') === id) + 1 : 0;
   }
   private modelIndex(): number {
     const index = this.management.providerModels.findIndex((item: Record<string, Object>) =>
@@ -848,6 +855,17 @@ export struct SettingsPage {
     }
     this.openDetail('model_purpose', new ManagementRow(purposeId, Wire.text(rowData, 'name', defaultTitle), Wire.text(rowData, 'description'), rowData), resolvedManager);
   }
+  @Computed get dailyModelRows(): Record<string, Object>[] {
+    const rows = this.management.modelCatalogRows();
+    return this.model.collaborationRoleDispatchSupported()
+      ? rows.filter((row: Record<string, Object>): boolean => Wire.text(row, 'id') !== 'agent.new') : rows;
+  }
+
+  @Computed get manualAgentPurpose(): Record<string, Object> | undefined {
+    if (!this.model.collaborationRoleDispatchSupported()) return undefined;
+    return this.management.modelCatalogRows().find((row: Record<string, Object>): boolean => Wire.text(row, 'id') === 'agent.new');
+  }
+
   @Builder modelCatalogPage() {
     List({space:8}) {
       if (this.management.loading) ListItem() { LoadingProgress().height(30).width(30) }
@@ -864,9 +882,9 @@ export struct SettingsPage {
           .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
           .onClick(()=>{this.loadSettingsPage();})
       } }
-      if (this.management.modelCatalogRows().length) {
+      if (this.dailyModelRows.length) {
         ListItem() { PhoneSectionTitle({text:tr('collaboration_daily_models')}) }
-        ForEach(this.management.modelCatalogRows(),(row:Record<string,Object>)=>{
+        ForEach(this.dailyModelRows,(row:Record<string,Object>)=>{
           ListItem() {
             Button({type:ButtonType.Normal}) {
               Row({space:10}) {
@@ -968,6 +986,19 @@ export struct SettingsPage {
       }
       this.safetyApprovalSection()
       ListItem() { PhoneSectionTitle({text:tr('phone_settings_advanced')}) }
+      if (this.manualAgentPurpose) {
+        ListItem() {
+          Button(tr('phone_model_manual_agent_defaults'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .constraintSize({ minHeight: Tokens.controlTouch })
+            .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+            .onClick((): void => {
+              const purpose = this.manualAgentPurpose;
+              if (purpose) this.openPurpose(purpose);
+            }).id('model-purpose-manual-agent-defaults')
+        }
+      }
       ListItem() {
         Button(tr('phone_model_provider_keys'),{buttonStyle:ButtonStyleMode.TEXTUAL})
           .constraintSize({minHeight:Tokens.controlBar})
@@ -995,16 +1026,21 @@ export struct SettingsPage {
           ListItem() { ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: tr('purpose'),
             secondaryText: Wire.text(this.management.purpose, 'name', Wire.text(this.management.purpose, 'id')) }) }) }
           ListItem() { ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: tr('model_provider'),
-            secondaryText: Wire.text(this.modelProvider(), 'name', Wire.text(this.modelProvider(), 'id', tr('automatic'))) }) }) }
+            secondaryText: this.purposeProviderLabel(Wire.text(this.modelProvider(), 'id')) }) }) }
             .enabled(this.fieldSupported('provider'))
           if (this.fieldSupported('provider')) ListItem() {
             Select(this.providerOptions()).attributeModifier(SelectStyles.inline)
-              .selected(this.providerIndex()).value(this.providerIndex() === 0 ? tr('automatic') : Wire.text(this.purposeProviders()[this.providerIndex() - 1], 'name', Wire.text(this.purposeProviders()[this.providerIndex() - 1], 'id')))
+              .width('100%')
+              .constraintSize({ minHeight: Tokens.controlTouch })
+              .responseRegion({ width: '100%', height: '100%' })
+              .optionWidth(OptionWidthMode.FIT_TRIGGER)
+              .accessibilityText(tr('model_provider') + ' · ' + this.purposeProviderLabel(this.management.purposeDraft.provider))
+              .selected(this.providerIndex()).value(this.purposeProviderLabel(this.management.purposeDraft.provider))
               .onSelect((index: number) => {
-                const provider = index === 0 ? '' : Wire.text(this.purposeProviders()[index - 1], 'id');
+                const provider = index === 0 ? '' : Wire.text(this.purposeProviders[index - 1], 'id');
                 this.management.changePurposeDraft('provider', provider);
                 this.management.loadPurposeModels(this.model);
-              })
+              }).id('model-purpose-provider')
           }
           ListItem() { ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: tr('model_id'),
             secondaryText: this.management.purposeDraft.model || Wire.text(Wire.object(this.management.purpose, 'effective'), 'model', tr('automatic')) }) }) }

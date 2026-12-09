@@ -2,7 +2,7 @@
 // Ported from apple/Persona/Views/Chat/AssistantModelSheet.swift and web/src/lib/conversation-switch.ts.
 // Strict ArkTS compatible and host-testable.
 
-import { legacyProduct } from './WireCompatibility';
+import { legacyProduct } from './WireCompatibility.ts';
 
 export const ASSISTANT_MODEL_PICK_FEATURE: string = 'assistant_model_pick';
 export const ASSISTANT_SEGMENTS_FEATURE: string = 'assistant_segments';
@@ -128,7 +128,7 @@ export function normalizeAgentID(raw: string): string {
   return id || 'claude';
 }
 
-function knownEngineOrEmpty(raw: string, emptyIsClaude: boolean = false): string {
+export function knownEngineOrEmpty(raw: string, emptyIsClaude: boolean = false): string {
   if (!raw || !raw.trim()) return emptyIsClaude ? 'claude' : '';
   const id = normalizeAgentID(raw);
   return KNOWN_ENGINES.has(id) ? id : '';

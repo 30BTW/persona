@@ -10,7 +10,7 @@
     { "name": "collaboration_role_description", "value": "用途说明" },
     { "name": "collaboration_role_execution", "value": "模型设置" },
     { "name": "collaboration_role_runtime", "value": "运行环境" },
-    { "name": "collaboration_role_choose_runtime", "value": "选择运行环境" },
+    { "name": "collaboration_role_choose_runtime", "value": "为每组配置选择 Agent 和来源。" },
     { "name": "collaboration_role_inherit", "value": "跟随助理模型" },
     { "name": "collaboration_role_prompt", "value": "可选指令" },
     { "name": "collaboration_role_show_fallbacks", "value": "显示备选方案" },
@@ -30,6 +30,13 @@
     { "name": "collaboration_role_deleted", "value": "角色已删除" },
     { "name": "collaboration_role_builtin", "value": "此内置角色无法删除。" },
     { "name": "collaboration_role_invalid_response", "value": "无法读取协作角色。" },
-    { "name": "collaboration_role_conflict", "value": "角色已在别处更新。请关闭并重新打开编辑器，查看最新版本。" }
+    { "name": "collaboration_role_conflict", "value": "角色已在别处更新。请关闭并重新打开编辑器，查看最新版本。" },
+    { "name": "collaboration_role_make_default", "value": "作为新任务的默认角色" },
+    { "name": "collaboration_role_choose_agent", "value": "选择 Agent" },
+    { "name": "collaboration_role_choose_source", "value": "选择来源" },
+    { "name": "collaboration_role_native_source", "value": "官方自带" },
+    { "name": "collaboration_role_default_badge", "value": "默认" },
+    { "name": "model_provider_hidden", "value": "{name}（已隐藏）" },
+    { "name": "phone_model_manual_agent_defaults", "value": "新建 Agent 的默认设置" }
   ]
 }

@@ -847,7 +847,11 @@ test('Demo Personal To-dos simulate the scoped contract and create one independe
   assert.equal(calendar.entries.find(entry => entry.id === id)?.day, created.due_date);
   await demo.callPersonalTodo(buildPersonalTodoItemRequest(manager, id, 'PATCH', { done: false }));
   assert.ok(parsePersonalTodoItemResponse(await demo.callPersonalTodo(buildPersonalTodoSomedayRequest(manager, id, true)), id).someday_until);
-  assert.ok(!parsePersonalTodoItemResponse(await demo.callPersonalTodo(buildPersonalTodoSomedayRequest(manager, id, false)), id).someday_until);
+  const cleared = await demo.callPersonalTodo(buildPersonalTodoSomedayRequest(manager, id, false));
+  assert.equal(Object.hasOwn(cleared.item, 'someday_until'), false);
+  await demo.callPersonalTodo(buildPersonalTodoSomedayRequest(manager, id, true));
+  const reopened = await demo.callPersonalTodo(buildPersonalTodoItemRequest(manager, id, 'PATCH', { done: false }));
+  assert.equal(Object.hasOwn(reopened.item, 'someday_until'), false);
   assert.ok(parsePersonalTodoItemResponse(await demo.callPersonalTodo(buildPersonalTodoRestoreRequest(manager, id)), id).restored_at);
 
   const delegate = buildPersonalTodoDelegateRequest(manager, id);

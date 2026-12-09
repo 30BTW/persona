@@ -10,7 +10,7 @@
     { "name": "collaboration_role_description", "value": "用途の説明" },
     { "name": "collaboration_role_execution", "value": "モデル設定" },
     { "name": "collaboration_role_runtime", "value": "実行環境" },
-    { "name": "collaboration_role_choose_runtime", "value": "実行環境を選択" },
+    { "name": "collaboration_role_choose_runtime", "value": "各設定の Agent とソースを選択してください。" },
     { "name": "collaboration_role_inherit", "value": "アシスタントのモデルに従う" },
     { "name": "collaboration_role_prompt", "value": "追加の指示（任意）" },
     { "name": "collaboration_role_show_fallbacks", "value": "予備の設定を表示" },
@@ -30,6 +30,13 @@
     { "name": "collaboration_role_deleted", "value": "ロールを削除しました" },
     { "name": "collaboration_role_builtin", "value": "この組み込みロールは削除できません。" },
     { "name": "collaboration_role_invalid_response", "value": "共同作業のロールを読み込めませんでした。" },
-    { "name": "collaboration_role_conflict", "value": "ロールが別の場所で更新されました。編集画面を開き直して最新版を確認してください。" }
+    { "name": "collaboration_role_conflict", "value": "ロールが別の場所で更新されました。編集画面を開き直して最新版を確認してください。" },
+    { "name": "collaboration_role_make_default", "value": "新しいタスクの既定にする" },
+    { "name": "collaboration_role_choose_agent", "value": "Agent を選択" },
+    { "name": "collaboration_role_choose_source", "value": "ソースを選択" },
+    { "name": "collaboration_role_native_source", "value": "組み込み" },
+    { "name": "collaboration_role_default_badge", "value": "既定" },
+    { "name": "model_provider_hidden", "value": "{name}（非表示）" },
+    { "name": "phone_model_manual_agent_defaults", "value": "新規 Agent の既定値" }
   ]
 }

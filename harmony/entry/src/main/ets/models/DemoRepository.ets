@@ -6827,13 +6827,17 @@ export class DemoRepository extends HubRepository {
       }
       if (method === 'PATCH') {
         this.todosRoute(['todos', id], {}, method, omitFields(body, ['section', 'checklist']));
-        const live = this.todosData.find((row: DemoRecord) => Wire.text(row, 'id') === id)!;
+        const index = this.todosData.findIndex((row: DemoRecord) => Wire.text(row, 'id') === id);
+        let live = this.todosData[index];
         for (const field of ['section', 'checklist']) {
           if (Wire.has(body, field)) live[field] = body[field];
         }
         if (Wire.has(body, 'done')) {
           if (Wire.bool(body, 'done')) live['done_at'] = now;
-          else delete live['someday_until'];
+          else {
+            live = omitFields(live, ['someday_until']);
+            this.todosData[index] = live;
+          }
         }
         live['updated_at'] = now;
         return demoRecord(['item'], [this.demoPersonalTodo(live)]);
@@ -6842,11 +6846,15 @@ export class DemoRepository extends HubRepository {
     if (parts.length === 3) {
       const action = parts[2];
       if (action === 'someday' && (method === 'PUT' || method === 'DELETE')) {
+        let updated = todo;
         if (method === 'PUT') {
           if (Wire.text(todo, 'done_at')) throw new HttpFailure(409, 'todo_closed');
           todo['someday_until'] = Wire.text(body, 'until', '9999-12-31T23:59:59Z');
-        } else delete todo['someday_until'];
-        return demoRecord(['item'], [this.demoPersonalTodo(todo)]);
+        } else {
+          updated = omitFields(todo, ['someday_until']);
+          this.todosData[this.todosData.indexOf(todo)] = updated;
+        }
+        return demoRecord(['item'], [this.demoPersonalTodo(updated)]);
       }
       if (action === 'restored' && method === 'PUT') {
         todo['restored_at'] = now;
