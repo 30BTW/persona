@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -10,6 +11,8 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/execpoolhost"
 )
+
+const savedDirectionWithoutNotes = `{"conv_former":{"name":"Release planning","by":"user","at":"2026-01-02T00:00:00Z","ended_at":"2026-01-03T00:00:00Z"}}`
 
 type moduleUsageProbe struct {
 	moduleSeedStore
@@ -50,19 +53,21 @@ func TestTaskModuleSeedWithSettingsOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		configured bool
-		notes      string
+		directions string
 		want       []string
 	}{
 		{name: "empty store"},
+		{name: "empty direction book", directions: `{}`},
 		{name: "workspace configured", configured: true, want: []string{taskWorkspaceModule}},
-		{name: "notes for a former direction", notes: "Review the release checklist", want: []string{taskWorkspaceModule}},
+		{name: "notes for a former direction", directions: `{"conv_former":{"notes":"Review the release checklist"}}`, want: []string{taskWorkspaceModule}},
+		{name: "former direction without notes", directions: savedDirectionWithoutNotes, want: []string{taskWorkspaceModule}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			memory := &platformtest.MemStore{}
 			st := struct{ moduleSeedStore }{memory}
-			if tc.notes != "" {
-				if err := st.PutSetting(ctx, DirectionsKey, map[string]map[string]string{"former": {"notes": tc.notes}}); err != nil {
+			if tc.directions != "" {
+				if err := st.PutSetting(ctx, DirectionsKey, json.RawMessage(tc.directions)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -104,9 +109,9 @@ func TestTaskModuleSeedReadFailureKeepsOnlyAffectedModulesOn(t *testing.T) {
 		}
 	})
 
-	t.Run("direction notes read fails after a successful SQL probe", func(t *testing.T) {
+	t.Run("direction book read fails after a successful SQL probe", func(t *testing.T) {
 		memory := &platformtest.MemStore{}
-		memory.FailKey(DirectionsKey, errors.New("direction notes unavailable"))
+		memory.FailKey(DirectionsKey, errors.New("direction book unavailable"))
 		probe := &moduleUsageProbe{moduleSeedStore: memory}
 		assertSeedModules(t, SeedModuleSwitch(t.Context(), probe, db.ModuleSwitch{}, true, false, t.Logf), taskWorkspaceModule)
 		assertTaskModuleSeeded(t, memory, false)

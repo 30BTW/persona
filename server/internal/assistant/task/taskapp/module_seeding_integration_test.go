@@ -27,13 +27,14 @@ func TestTaskModuleGrandfatheringPostgres(t *testing.T) {
 	both := modapi.TasksExperimentModules()
 
 	for _, tc := range []struct {
-		name     string
-		rows     string
-		settings string
-		notes    string
-		want     []string
+		name       string
+		rows       string
+		settings   string
+		directions string
+		want       []string
 	}{
 		{name: "explicit personal to-do", rows: personalTodo, want: []string{personal}},
+		{name: "undated legacy personal to-do", rows: `INSERT INTO todos (id, title) VALUES ('checklist', 'Buy stamps')`, want: []string{personal}},
 		{name: "legacy due time", rows: `INSERT INTO todos (id, title, due_at) VALUES ('due', 'Due', now())`, want: []string{personal}},
 		{name: "legacy due date", rows: `INSERT INTO todos (id, title, due_date) VALUES ('due', 'Due', current_date)`, want: []string{personal}},
 		{name: "legacy reminder", rows: `INSERT INTO todos (id, title, remind_at) VALUES ('reminder', 'Reminder', now())`, want: []string{personal}},
@@ -43,19 +44,20 @@ func TestTaskModuleGrandfatheringPostgres(t *testing.T) {
 		{name: "Reminders import ledger", rows: `INSERT INTO todo_imports (source, external_id, fingerprint, created_at, updated_at)
 			VALUES ('reminders', 'removed-item', 'fingerprint', now(), now())`, want: []string{personal}},
 		{name: "leaders", settings: `,"leaders":["leader"]`, want: []string{workspace}},
-		{name: "direction notes", notes: `{"former-leader":{"notes":"Keep the release checklist current"}}`, want: []string{workspace}},
+		{name: "direction notes", directions: `{"former-leader":{"notes":"Keep the release checklist current"}}`, want: []string{workspace}},
+		{name: "former direction with cleared notes", directions: `{"former-leader":{"notes":"  ","notes_in_effect":"Old notes"}}`, want: []string{workspace}},
 		{name: "outside direction", rows: outsideDirection, want: []string{workspace}},
-		{name: "child task", rows: `INSERT INTO todos (id, title, part_of) VALUES ('child', 'Child', 'parent')`, want: []string{workspace}},
+		{name: "Agent child task", rows: `INSERT INTO todos (id, title, part_of, origin) VALUES ('child', 'Child', 'parent', 'conversation')`, want: []string{workspace}},
 		{name: "attention preference row", rows: `INSERT INTO tw_attention_prefs VALUES (true, 0)`, want: []string{workspace}},
 		{name: "owner words triage", settings: `,"owner_words_triage_enabled":true`, want: []string{workspace}},
 		{name: "pending review SLA", settings: `,"todos_v2_pending_review_sla_hours":0`, want: []string{workspace}},
 		{name: "can wait SLA", settings: `,"todos_v2_can_wait_sla_hours":72`, want: []string{workspace}},
 		{name: "digest window", settings: `,"todos_v2_digest_window_minutes":30`, want: []string{workspace}},
 		{name: "quiet hours", settings: `,"todos_v2_quiet_hours":"22:00-08:00"`, want: []string{workspace}},
-		{name: "default preferences and cleared notes", settings: `,"owner_words_triage_enabled":false,
+		{name: "default preferences and empty direction book", settings: `,"owner_words_triage_enabled":false,
 			"todos_v2_pending_review_sla_hours":24,"todos_v2_can_wait_sla_hours":48,
 			"todos_v2_digest_window_minutes":0,"todos_v2_quiet_hours":" "`,
-			notes: `{"former-leader":{"notes":"  ","notes_in_effect":"Old notes"}}`},
+			directions: `{}`},
 		{name: "scheduled tasks, asks and concerns", rows: `INSERT INTO todos (id, title, item_type, kind, part_of, origin, plan_id, external_run, due_at) VALUES
 			('flat', 'Flat task', 'task', '', '', '', '', NULL, now()),
 			('ask:old', 'Old ask', 'personal', '', '', '', '', NULL, now()),
@@ -72,8 +74,8 @@ func TestTaskModuleGrandfatheringPostgres(t *testing.T) {
 			ctx := t.Context()
 			mustSeedSetting(t, store.TruncateForTest(ctx))
 			mustSeedSetting(t, store.PutSetting(ctx, "assistant", json.RawMessage(`{"tasks_kernel":true`+tc.settings+`}`)))
-			if tc.notes != "" {
-				mustSeedSetting(t, store.PutSetting(ctx, "assistant.directions", json.RawMessage(tc.notes)))
+			if tc.directions != "" {
+				mustSeedSetting(t, store.PutSetting(ctx, "assistant.directions", json.RawMessage(tc.directions)))
 			}
 			if tc.rows != "" {
 				seedTaskModuleRows(t, store, tc.rows)

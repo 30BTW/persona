@@ -20,7 +20,6 @@ func (d *DB) TasksKernelModuleUsage(ctx context.Context) (TasksKernelModuleUsage
 			AND (t.item_type = 'personal' OR (
 				t.item_type IS DISTINCT FROM 'task'
 				AND t.origin = '' AND t.plan_id = '' AND t.external_run IS NULL
-				AND (t.due_at IS NOT NULL OR t.due_date IS NOT NULL OR t.remind_at IS NOT NULL OR t.someday_until IS NOT NULL)
 				AND NOT EXISTS (SELECT 1 FROM todo_agents a WHERE a.todo_id = t.id)
 			))
 		),
