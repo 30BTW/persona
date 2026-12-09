@@ -69,7 +69,9 @@ internal fun isAssistantSettingsPage(page: String): Boolean =
 /** Whether the settings destination [key] is one of the current assistant's (its pages and what they open). */
 fun isAssistantSettingsDestination(key: androidx.navigation3.runtime.NavKey): Boolean = when (key) {
     is persona.core.navigation.SettingsPageRoute -> key.page in assistantPages
-    persona.core.navigation.AssistantSettingsRoute, persona.core.navigation.SavedPromptsRoute, is persona.core.navigation.ModelPurposeRoute, is persona.core.navigation.ModelProviderRoute,
+    persona.core.navigation.AssistantSettingsRoute, persona.core.navigation.SavedPromptsRoute,
+    persona.core.navigation.AssistantRepositoriesRoute, persona.core.navigation.AssistantSkillsRoute,
+    is persona.core.navigation.ModelPurposeRoute, is persona.core.navigation.ModelProviderRoute,
     is persona.core.navigation.ExtensionRoute, is persona.core.navigation.ExtensionUiRoute, persona.core.navigation.ExtensionMarketRoute,
     is persona.core.navigation.ExtensionCatalogRoute, persona.core.navigation.ExtensionMarketsRoute, is persona.core.navigation.ConnectorRoute,
     is persona.core.navigation.ChannelRoute -> true

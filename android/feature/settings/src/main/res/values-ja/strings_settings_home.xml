@@ -23,7 +23,7 @@
     <string name="settings_search_about_aliases">アプリ バージョン 更新 APK インストール</string>
     <string name="settings_search_connection_aliases">ハブ サーバー 状態 診断 ネットワーク ペアリング アドレス</string>
     <string name="settings_search_appearance_aliases">スタイル テーマ 色 ダーク ライト 外観 密度 コンパクト 余白 サイドバー 分ける まとめる サイドバーのアイコン モノクロ カラー 要対応 自動展開 メインチャット Return Enter キーボード 送信</string>
-    <string name="settings_search_assistant_aliases">アシスタント 自動の進捗確認メッセージ フォロー 常駐メモリ メモリ容量 4 KB 8 KB 16 KB タイムゾーン</string>
+    <string name="settings_search_assistant_aliases">アシスタント メモリ 自動整理 私について ペルソナ 定期タスク 自動の進捗確認メッセージ フォロー 常駐メモリ メモリ容量 4 KB 8 KB 16 KB タイムゾーン</string>
     <string name="settings_model_add_provider">プロバイダーを追加</string>
     <string name="settings_model_how_runs">モデルの実行方法</string>
     <string name="settings_model_how_runs_detail">モデルプロバイダーで認証情報や接続方法を管理します。モデルを変更しても、表示や有効な機能は変わりません。</string>
@@ -89,4 +89,20 @@
     <string name="settings_integrations_demo_notice">Hub に接続すると、チャットチャンネル、コネクタ、受信箱のソース、拡張機能を管理できます。</string>
     <string name="settings_integrations_status_available">利用可能</string>
     <string name="settings_integrations_status_needs_permission">承認が必要</string>
+    <string name="settings_group_preferences">環境設定</string>
+    <string name="settings_group_intelligence">インテリジェンス</string>
+    <string name="settings_group_capabilities">機能</string>
+    <string name="settings_group_system">システム</string>
+    <string name="settings_group_system_footer">どのアシスタントを選んでいても、このデバイスとハブに共通の設定です。</string>
+    <string name="settings_home_automation">自動化</string>
+    <string name="settings_home_automation_detail">セッションの振り分けと自動フォロー</string>
+    <string name="settings_search_automation_aliases">自動化 振り分け セッション振り分け 自動フォロー 自動継続 定期実行 スケジュール</string>
+    <string name="settings_home_permissions_detail">継続的な権限と安全境界</string>
+    <string name="settings_search_sent_aliases">あなたの名前で送信 送信記録 履歴 権限 安全 監査</string>
+    <string name="settings_home_repositories">リポジトリ</string>
+    <string name="settings_home_repositories_detail">連携した Git リポジトリとタスクワークフロー</string>
+    <string name="settings_search_repositories_aliases">リポジトリ コードリポジトリ Git GitHub GitLab ワークフロー</string>
+    <string name="settings_home_skills">スキル</string>
+    <string name="settings_home_skills_detail">このアシスタントで利用できる組み込み・カスタムスキル</string>
+    <string name="settings_search_skills_aliases">スキル 組み込みスキル カスタムスキル CLI プロンプト</string>
 </resources>

@@ -1,8 +1,10 @@
 package persona.feature.settings
 
 import androidx.navigation3.runtime.NavKey
+import persona.core.navigation.AssistantRepositoriesRoute
 import persona.core.navigation.AssistantRoute
 import persona.core.navigation.AssistantSettingsRoute
+import persona.core.navigation.AssistantSkillsRoute
 import persona.core.navigation.ChatRoute
 import persona.core.navigation.ConnectorRoute
 import persona.core.navigation.ManagerRoute
@@ -86,7 +88,8 @@ class SettingsNavigationTest {
             assertEquals(page.name, page in assistants, isAssistantSettingsDestination(SettingsPageRoute(page)))
             assertEquals(page.name, page in assistants, isAssistantSettingsPage(page.toInitialPage()))
         }
-        listOf(AssistantSettingsRoute, SavedPromptsRoute, ModelPurposeRoute("agent.triage", "m-2"), ConnectorRoute("github", "m-2"))
+        listOf(AssistantSettingsRoute, AssistantRepositoriesRoute, AssistantSkillsRoute, SavedPromptsRoute,
+            ModelPurposeRoute("agent.triage", "m-2"), ConnectorRoute("github", "m-2"))
             .forEach { assertTrue("$it", isAssistantSettingsDestination(it)) }
         listOf(SettingsRoute, ManagerRoute("m-2")).forEach { assertFalse("$it", isAssistantSettingsDestination(it)) }
         assertTrue(isAssistantSettingsPage("connector/github"))
@@ -102,6 +105,12 @@ class SettingsNavigationTest {
         val promptsSheet = mutableListOf<NavKey>(SettingsRoute, SavedPromptsRoute)
         assertTrue(closeAssistantSettings(promptsSheet))
         assertEquals(listOf<NavKey>(SettingsRoute), promptsSheet)
+        val reposSheet = mutableListOf<NavKey>(SettingsRoute, AssistantRepositoriesRoute)
+        assertTrue(closeAssistantSettings(reposSheet))
+        assertEquals(listOf<NavKey>(SettingsRoute), reposSheet)
+        val skillsSheet = mutableListOf<NavKey>(SettingsRoute, AssistantSkillsRoute)
+        assertTrue(closeAssistantSettings(skillsSheet))
+        assertEquals(listOf<NavKey>(SettingsRoute), skillsSheet)
         // A tab a link pushed Settings › Mail onto (its add form in place): back to the chat it came from.
         val tab = mutableListOf<NavKey>(AssistantRoute, ChatRoute("server", "s1"), SettingsPageRoute(SettingsPage.Mail))
         assertTrue(closeAssistantSettings(tab))

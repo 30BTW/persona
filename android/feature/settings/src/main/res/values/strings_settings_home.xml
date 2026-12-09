@@ -23,7 +23,7 @@
     <string name="settings_search_about_aliases">app version check update APK install</string>
     <string name="settings_search_connection_aliases">Hub server status diagnostics network pairing address</string>
     <string name="settings_search_appearance_aliases">style theme color dark light density compact margins appearance sidebar separate merged sidebar icons monochrome colored needs you auto open main chat tray return enter keyboard send</string>
-    <string name="settings_search_assistant_aliases">assistant profile supervision mode follow-up standing memory 4 KB 8 KB 16 KB timezone quiet dashboards</string>
+    <string name="settings_search_assistant_aliases">assistant profile memory dreaming about me persona notes routine scheduled supervision mode follow-up standing memory 4 KB 8 KB 16 KB timezone quiet dashboards</string>
     <string name="settings_model_add_provider">Add provider</string>
     <string name="settings_model_how_runs">How models run</string>
     <string name="settings_model_how_runs_detail">Manage credentials and how each provider connects in Model providers. Changing a model does not change your interface or enabled features.</string>
@@ -89,4 +89,20 @@
     <string name="settings_integrations_demo_notice">Connect to a Hub to manage chat channels, connectors, inbox sources, and extensions.</string>
     <string name="settings_integrations_status_available">Available</string>
     <string name="settings_integrations_status_needs_permission">Needs approval</string>
+    <string name="settings_group_preferences">Preferences</string>
+    <string name="settings_group_intelligence">Intelligence</string>
+    <string name="settings_group_capabilities">Capabilities</string>
+    <string name="settings_group_system">System</string>
+    <string name="settings_group_system_footer">Applies to this device and Hub whichever assistant is current.</string>
+    <string name="settings_home_automation">Automation</string>
+    <string name="settings_home_automation_detail">Session triage and automatic follow-up</string>
+    <string name="settings_search_automation_aliases">automation triage follow-up auto continue wake closeout schedule routine</string>
+    <string name="settings_home_permissions_detail">Long-term permissions and safety boundaries</string>
+    <string name="settings_search_sent_aliases">sent as you outgoing messages records safety permissions audit</string>
+    <string name="settings_home_repositories">Repositories</string>
+    <string name="settings_home_repositories_detail">Bound Git repositories and task workflows</string>
+    <string name="settings_search_repositories_aliases">repositories repository repo repos git github gitlab codebase workflow</string>
+    <string name="settings_home_skills">Skills</string>
+    <string name="settings_home_skills_detail">Built-in and custom skills for this assistant</string>
+    <string name="settings_search_skills_aliases">skills skill cli builtin custom prompt slash</string>
 </resources>

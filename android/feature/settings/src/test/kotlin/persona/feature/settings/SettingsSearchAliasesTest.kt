@@ -20,6 +20,8 @@ class SettingsSearchAliasesTest {
         val entries = listOf(
             Triple(SettingsPage.ModelConfig, R.string.settings_home_models, listOf(R.string.settings_providers_title, R.string.settings_src_model_title)),
             Triple(SettingsPage.AgentSettings, R.string.settings_home_agents, listOf(R.string.settings_row_claude, R.string.settings_row_codex, R.string.settings_row_agy, R.string.settings_triage_title)),
+            Triple(SettingsPage.Triage, R.string.settings_home_automation, listOf(R.string.settings_triage_title)),
+            Triple(SettingsPage.StandingAuthorizations, R.string.settings_standing_title, listOf(R.string.settings_sent_title)),
             Triple(
                 SettingsPage.NotificationBackground,
                 R.string.settings_notification_background_title,

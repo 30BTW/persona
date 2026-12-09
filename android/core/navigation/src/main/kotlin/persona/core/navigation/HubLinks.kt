@@ -212,6 +212,10 @@ object HubLinks {
             "models" -> HubPage.Screen(query.value("purpose")?.let { ModelPurposeRoute(it, manager) }
                 ?: SettingsPageRoute(SettingsPage.ModelConfig))
             "prompts" -> HubPage.Screen(SavedPromptsRoute)
+            "repositories" -> HubPage.Screen(AssistantRepositoriesRoute)
+            "skills" -> HubPage.Screen(AssistantSkillsRoute)
+            "automation" -> HubPage.Screen(SettingsPageRoute(SettingsPage.Triage))
+            "safety", "permissions" -> HubPage.Screen(SettingsPageRoute(SettingsPage.StandingAuthorizations))
             "general" -> HubPage.Screen(SettingsPageRoute(SettingsPage.General))
             "appearance" -> HubPage.Screen(SettingsPageRoute(SettingsPage.Appearance))
             "advanced" -> HubPage.Screen(SettingsPageRoute(SettingsPage.Advanced))

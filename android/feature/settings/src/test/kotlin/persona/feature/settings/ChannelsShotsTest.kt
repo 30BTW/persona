@@ -202,10 +202,11 @@ class ChannelsShotsTest {
         rule.onNodeWithText("渠道").assertDoesNotExist()
         rule.onNodeWithText("连接器").assertDoesNotExist()
         rule.onNodeWithText("扩展").assertDoesNotExist()
+        val computer = rule.onNode(hasText("Agent") and hasClickAction())
+            .performScrollTo().fetchSemanticsNode().boundsInRoot
         val integrationsRow = rule.onNode(hasText("集成与扩展") and hasClickAction())
             .performScrollTo().fetchSemanticsNode().boundsInRoot
-        val computer = rule.onNode(hasText("Agent") and hasClickAction()).fetchSemanticsNode().boundsInRoot
-        assertTrue(integrationsRow.bottom <= computer.top)
+        assertTrue(computer.bottom <= integrationsRow.top)
     }
 
     @Test fun channelSearchWorksWithoutExtensionsAndTracksCapabilityChanges() {

@@ -9,6 +9,8 @@ internal fun settingsFormerEntryAliases(resources: Resources, page: SettingsPage
     val names = when (page) {
         SettingsPage.ModelConfig -> listOf(R.string.settings_providers_title, R.string.settings_row_models, R.string.settings_src_model_title)
         SettingsPage.AgentSettings -> listOf(R.string.settings_row_claude, R.string.settings_row_codex, R.string.settings_row_agy, R.string.settings_triage_title)
+        SettingsPage.Triage -> listOf(R.string.settings_triage_title)
+        SettingsPage.StandingAuthorizations -> listOf(R.string.settings_sent_title)
         SettingsPage.NotificationBackground -> listOf(
             R.string.settings_ready_notifications, R.string.settings_capsule_title,
             R.string.settings_row_background, R.string.settings_desktops_banner, R.string.settings_desktops_mute,
