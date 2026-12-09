@@ -257,8 +257,9 @@ func (p *assistantProc) holdsLocked(w assistantInput) bool {
 // assistantSettle is how long a process that is not working (workingLocked) prints nothing before the node takes it for
 // settled. Claude Code starts a turn of its own for a background task's notification right after a turn's result or
 // its task list emptying (measured on 2.1.322: its init 7 ms after the result, 26 ms after the list emptied), and
-// nothing shows that turn before its init: stopping the process in between would cut it off.
-const assistantSettle = time.Second
+// nothing shows that turn before its init: stopping the process in between would cut it off. A variable only so that a
+// test whose steps follow each other within microseconds can wait out a shorter one (shortSettle).
+var assistantSettle = time.Second
 
 // settledLocked: p is not working and printed nothing for assistantSettle (p.mu held). A round's process reports itself
 // working until then (assistantSessions), so the manager keeps supervision messages for it in its relay queue

@@ -332,6 +332,15 @@ func TestRoundProcessWorkingKeepsSupervisionQueued(t *testing.T) {
 	}
 }
 
+// shortSettle has the node take a quiet process for settled after d instead of assistantSettle's second, until t ends.
+// Call it before t starts a process: the settle timers read it.
+func shortSettle(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := assistantSettle
+	assistantSettle = d
+	t.Cleanup(func() { assistantSettle = old })
+}
+
 // begun has p's Claude Code say what Claude Code 2.1.322 says of a message within milliseconds of its write, queued and
 // then started, for every message it has said nothing of yet: the one whose turn p runs now (measured: also for a
 // message to an idle process).
@@ -353,6 +362,9 @@ func begun(n *Node, p *assistantProc) {
 // (measured on 2.1.322: started 3 ms after the turn before it ended, the first token seconds later): nothing replaces
 // the process under it, and nothing it was given is lost.
 func TestAStartedTurnIsNotCut(t *testing.T) {
+	// Every step that ends a turn and starts the next is fed in one read, while quiet() says 0: only the waits for the
+	// settles get shorter (three of a second each made this test 12 s in a loaded whole-package run).
+	shortSettle(t, 200*time.Millisecond)
 	// startedIn writes text into p as a message Claude Code queues behind the turn running, ends that turn and starts
 	// the message's turn, which stops before the model's first token.
 	startedIn := func(t *testing.T, n *Node, p *assistantProc, send func()) {
