@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -36,49 +37,64 @@ const (
 	termGiveUp = 4
 )
 
-// termMinGap: frames closer together than this go out as one. herdr emits a frame per change up to every ~16 ms
-// (60 a second: a build log, vim scrolling); the phone takes ~12 ms a frame, so it gets at most ~33. Claude Code
-// redraws about every 110 ms while it streams, which passes untouched; the first frame after a quiet spell goes out
-// at once (typing echoes are not held back).
-var termMinGap = 30 * time.Millisecond
-
-// frameGate merges frames that come within termMinGap of the last one sent, or while one is still being written:
-// the diffs' bytes run on (they are VT output, applied in order), a whole frame drops the diffs before it. What is
-// held goes out when the gap is up and the link has taken the frame before it.
+// frameGate merges frames while a write is in flight or within one pacing interval of the last write. Diffs
+// are VT bytes applied in order. A whole frame replaces whatever waited before it. After a quiet spell the
+// first frame goes straight to the writer.
 //
-// Sending runs off the caller (the host's reader): a slow link (a computer the hub reaches through a proxy, ~160 ms
-// and a few hundred KB/s, 2026-11-01) used to block the reader on every write, so frames queued behind each other and
-// the phone kept drawing the past while the user scrolled. Now they merge while the link is busy, and when what waits
-// outgrows a whole screen, refresh (control streams of a host that can redraw) asks for a whole frame to replace it:
-// a slow link carries the latest screen, not every step on the way there.
+// The host reader can run ahead of a write. Waiting diffs larger than a screen prompt a redraw when supported.
+// If the backlog keeps growing, the reader waits for room so the gate can retain the ordered bytes on any host.
 type frameGate struct {
-	mu       sync.Mutex
-	idle     *sync.Cond
-	send     func(host.Frame)
-	refresh  func() // optional: ask the host for a whole frame of the screen as it is now
-	minGap   time.Duration
-	last     time.Time
-	busy     bool // a send is being written
-	closed   bool // stream ended: reject further puts, arm no timers
-	pending  *host.Frame
-	timer    *time.Timer
-	timerGen uint64
-	whole    int  // bytes of the last whole frame: what a screen costs on the wire
-	asked    bool // refresh asked, no whole frame since
+	mu         sync.Mutex
+	idle       *sync.Cond
+	space      chan struct{} // waiters at the backlog limit, released when space opens or the gate closes
+	stop       <-chan struct{}
+	send       func(host.Frame)
+	refresh    func() // optional: ask the host for a whole frame of the screen as it is now
+	minGap     time.Duration
+	pressure   time.Duration
+	last       time.Time
+	busy       bool // a send is being written
+	closed     bool // stream ended: reject further puts, arm no timers
+	pending    *queuedTermFrame
+	timer      *time.Timer
+	timerGen   uint64
+	whole      int  // bytes of the last whole frame: what a screen costs on the wire
+	asked      bool // refresh asked, no whole frame since
+	refreshing bool // the host call requesting a whole frame is still in flight
 }
 
 func (g *frameGate) gap() time.Duration {
-	if g.minGap > 0 {
-		return g.minGap
-	}
-	return termMinGap
+	return max(g.baseGap(), g.pressure)
 }
+
+func (g *frameGate) baseGap() time.Duration {
+	if g.minGap == 0 {
+		return devicewire.TerminalPace("").Gap()
+	}
+	return g.minGap
+}
+
+const maxPacingGap = 60 * time.Millisecond
 
 // gateBudget: waiting diffs past this (or past a whole screen, when that is larger) ask for a whole frame instead.
 const gateBudget = 16 << 10
 
 func (g *frameGate) put(f host.Frame) {
 	g.mu.Lock()
+	// Keep at most this budget plus one input chunk queued, even if a redraw is unavailable or delayed.
+	for !g.closed && !f.Full && g.pending != nil && g.pending.size() >= max(g.whole, termReplayLimit) {
+		if g.space == nil {
+			g.space = make(chan struct{})
+		}
+		space := g.space
+		g.mu.Unlock()
+		select {
+		case <-space:
+		case <-g.stop:
+			return
+		}
+		g.mu.Lock()
+	}
 	defer g.mu.Unlock()
 	if g.closed {
 		return
@@ -86,28 +102,67 @@ func (g *frameGate) put(f host.Frame) {
 	if f.Full {
 		g.whole, g.asked = len(f.Data), false
 	}
-	if g.pending == nil {
-		if g.busy {
-			g.pending = &f
-			return
+	if g.pending == nil && !g.busy && time.Since(g.last) >= g.gap() {
+		if time.Since(g.last) >= maxPacingGap {
+			g.pressure = 0
 		}
-		if wait := g.gap() - time.Since(g.last); wait > 0 {
-			g.pending = &f
-			g.armLocked(wait)
-			return
-		}
-		g.start(f)
+		g.start(queuedTermFrame{Frame: f})
 		return
 	}
-	if f.Full {
-		*g.pending = f
+	if g.pending == nil || f.Full {
+		g.pending = &queuedTermFrame{Frame: f}
+		g.signalSpaceLocked()
+	} else {
+		g.pending.merge(f)
+	}
+	g.refreshPendingLocked()
+	if !g.busy {
+		g.armLocked(g.gap() - time.Since(g.last))
+	}
+}
+
+func (g *frameGate) refreshPendingLocked() {
+	if g.refresh == nil || g.asked || g.pending == nil {
 		return
 	}
-	g.pending.Data = joinFrameData(g.pending.Data, f.Data)
-	g.pending.Width, g.pending.Height = f.Width, f.Height
-	if g.busy && g.refresh != nil && !g.asked && !g.pending.Full && len(g.pending.Data) > max(g.whole, gateBudget) {
-		g.asked = true
-		go g.refresh()
+	waiting := g.pending.size()
+	if g.pending.Full {
+		waiting -= g.whole
+	}
+	if waiting > max(g.whole, gateBudget) {
+		g.requestRefreshLocked(g.refresh)
+	}
+}
+
+// requestRefreshLocked keeps redraw requests ordered before the final resize that gives the pane back.
+func (g *frameGate) requestRefreshLocked(refresh func()) bool {
+	if g.closed || g.refreshing {
+		return false
+	}
+	g.asked, g.refreshing = true, true
+	go func() {
+		refresh()
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.refreshing = false
+		if g.idle != nil {
+			g.idle.Broadcast()
+		}
+	}()
+	return true
+}
+
+// setGap changes the pace of this stream, including a frame already waiting for its turn.
+func (g *frameGate) setGap(gap time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed || g.minGap == gap {
+		return
+	}
+	g.minGap = gap
+	if g.timer != nil {
+		g.stopTimerLocked()
+		g.armLocked(g.gap() - time.Since(g.last))
 	}
 }
 
@@ -141,24 +196,31 @@ func (g *frameGate) onTimer(gen uint64) {
 		g.mu.Unlock()
 		return
 	}
-	f := *g.pending
-	g.pending, g.busy, g.last = nil, true, time.Now()
+	f := g.takePendingLocked()
 	g.mu.Unlock()
 	g.deliver(f, false)
 }
 
 // start sends f on a goroutine of its own and keeps sending what waited meanwhile. Called with g.mu held.
-func (g *frameGate) start(f host.Frame) {
+func (g *frameGate) start(f queuedTermFrame) {
 	g.busy, g.last = true, time.Now()
 	go g.deliver(f, false)
 }
 
 // deliver sends f and drains queued frames. When drain is true (or the gate is closed), it sends all buffered
 // frames immediately without arming a rate-limit timer.
-func (g *frameGate) deliver(f host.Frame, drain bool) {
+func (g *frameGate) deliver(f queuedTermFrame, drain bool) {
 	for {
-		g.send(f)
+		frame := f.output()
+		started := time.Now()
+		g.send(frame)
+		elapsed := time.Since(started)
 		g.mu.Lock()
+		// Give a contended writer time to catch up. Quicker writes decay the estimate back to the profile target.
+		g.pressure = g.pressure * 3 / 4
+		if g.pending != nil && elapsed >= g.baseGap()/2 {
+			g.pressure = max(g.pressure, 2*min(elapsed, maxPacingGap/2))
+		}
 		if g.pending == nil {
 			g.done()
 			return
@@ -170,8 +232,22 @@ func (g *frameGate) deliver(f host.Frame, drain bool) {
 				return
 			}
 		}
-		f, g.pending, g.last = *g.pending, nil, time.Now()
+		f = g.takePendingLocked()
 		g.mu.Unlock()
+	}
+}
+
+func (g *frameGate) takePendingLocked() queuedTermFrame {
+	f := *g.pending
+	g.pending, g.busy, g.last = nil, true, time.Now()
+	g.signalSpaceLocked()
+	return f
+}
+
+func (g *frameGate) signalSpaceLocked() {
+	if g.space != nil {
+		close(g.space)
+		g.space = nil
 	}
 }
 
@@ -189,13 +265,13 @@ func (g *frameGate) flush() {
 	g.drain(false, true)
 }
 
-// close ends the gate: further puts are ignored, any timer is stopped, any send under way completes, and
-// already-buffered frames are sent before close returns.
+// close ends the gate: further puts are ignored, any timer is stopped, and writes and redraw requests finish
+// before close returns.
 func (g *frameGate) close() {
 	g.drain(true, true)
 }
 
-// discard ends the gate without sending buffered frames, waiting for any send under way to finish.
+// discard ends the gate without sending buffered frames, waiting for any write or redraw already in progress.
 func (g *frameGate) discard() {
 	g.drain(true, false)
 }
@@ -204,6 +280,7 @@ func (g *frameGate) drain(closeGate, sendPending bool) {
 	g.mu.Lock()
 	if closeGate {
 		g.closed = true
+		g.signalSpaceLocked()
 		if !sendPending {
 			g.pending = nil
 		}
@@ -212,7 +289,7 @@ func (g *frameGate) drain(closeGate, sendPending bool) {
 	if g.idle == nil {
 		g.idle = sync.NewCond(&g.mu)
 	}
-	for g.busy {
+	for g.busy || (closeGate && g.refreshing) {
 		g.idle.Wait()
 	}
 	g.stopTimerLocked()
@@ -220,19 +297,45 @@ func (g *frameGate) drain(closeGate, sendPending bool) {
 		g.mu.Unlock()
 		return
 	}
-	f := *g.pending
-	g.pending, g.busy, g.last = nil, true, time.Now()
+	f := g.takePendingLocked()
 	g.mu.Unlock()
 	g.deliver(f, true)
 }
 
-func joinFrameData(a, b string) string {
-	x, err1 := base64.StdEncoding.DecodeString(a)
-	y, err2 := base64.StdEncoding.DecodeString(b)
-	if err1 != nil || err2 != nil {
-		return a + b // not ours to fix; keep both
+// queuedTermFrame keeps host bytes intact across UTF-8 and escape sequence boundaries. It decodes only on a
+// merge and encodes only when the combined frame leaves the queue.
+type queuedTermFrame struct {
+	host.Frame
+	decoded []byte
+}
+
+func (f *queuedTermFrame) size() int {
+	return len(f.Data) + base64.StdEncoding.EncodedLen(len(f.decoded))
+}
+
+func (f *queuedTermFrame) merge(next host.Frame) {
+	f.Width, f.Height = next.Width, next.Height
+	if f.decoded == nil {
+		decoded, err := base64.StdEncoding.DecodeString(f.Data)
+		if err != nil {
+			f.Data += next.Data // preserve the host's bytes even when it emits invalid base64
+			return
+		}
+		f.decoded, f.Data = decoded, ""
 	}
-	return base64.StdEncoding.EncodeToString(append(x, y...))
+	decoded, err := base64.StdEncoding.AppendDecode(f.decoded, []byte(next.Data))
+	if err != nil {
+		f.Data, f.decoded = base64.StdEncoding.EncodeToString(f.decoded)+next.Data, nil
+		return
+	}
+	f.decoded = decoded
+}
+
+func (f queuedTermFrame) output() host.Frame {
+	if f.decoded != nil {
+		f.Data = base64.StdEncoding.EncodeToString(f.decoded)
+	}
+	return f.Frame
 }
 
 type termStream struct {
@@ -243,6 +346,8 @@ type termStream struct {
 	mu    sync.Mutex
 	ctl   host.Control
 	lease time.Time
+	gap   time.Duration // persists when an observe opens a new epoch
+	gate  *frameGate
 	// leaseFor is termLease when terminalControl made the stream (0 for an observing one, which has no lease):
 	// controlLoop outlives the call that started it, so neither it nor leaseOver reads the package variable again.
 	leaseFor time.Duration
@@ -257,6 +362,24 @@ type termStream struct {
 }
 
 type termSize struct{ cols, rows int }
+
+func (s *termStream) setPace(pace devicewire.TerminalPace) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gap = pace.Gap()
+	if s.gate != nil {
+		s.gate.setGap(s.gap)
+	}
+}
+
+func (s *termStream) setGate(gate *frameGate) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gate = gate
+	if gate != nil {
+		gate.setGap(s.gap)
+	}
+}
 
 // letGo ends the control: at home (host.Releaser) unless it is handed over or herdr already ended it.
 func (s *termStream) letGo(c host.Control) {
@@ -338,7 +461,7 @@ type termControl struct {
 // out: the hub then knows the phone only watches). A terminal no host can stream is fitted to the app's size instead
 // when the app can drive it so (ctl.Fit) and its host can (host.Fitter), answering fitted; otherwise it stays
 // unsupported, and whatever this session's terminal had at an app's size goes back.
-func (n *Node) terminalWatch(ctx context.Context, id string, ctl *termControl) (map[string]any, error) {
+func (n *Node) terminalWatch(ctx context.Context, id string, ctl *termControl, hint ...devicewire.TerminalPace) (map[string]any, error) {
 	if n.isAssistantSession(id) {
 		return nil, fmt.Errorf("session %s has no terminal", id)
 	}
@@ -362,9 +485,13 @@ func (n *Node) terminalWatch(ctx context.Context, id string, ctl *termControl) (
 		n.endFit(id)
 		return nil, errNoTermStream
 	}
+	var pace devicewire.TerminalPace
+	if len(hint) != 0 {
+		pace = hint[0]
+	}
 	if ctl != nil && ctl.Cols > 0 && ctl.Rows > 0 {
 		if c, cref, err := paneCap[host.Controller](n, pane); err == nil && c.CanControl() {
-			return n.terminalControl(ctx, id, c, cref, *ctl)
+			return n.terminalControl(ctx, id, c, cref, *ctl, pace.Gap())
 		}
 	}
 	cols, rows, err := st.PaneSize(ctx, ref)
@@ -374,10 +501,10 @@ func (n *Node) terminalWatch(ctx context.Context, id string, ctl *termControl) (
 	// The stream outlives this request but not the connection: a resident node makes a new Node per hub
 	// connection, and one left running on the old one would observe (or hold the attach slot) for good (#5331).
 	sctx, cancel := context.WithCancel(rpc.ConnContext(ctx))
-	s := &termStream{cancel: cancel}
+	s := &termStream{cancel: cancel, gap: pace.Gap()}
 	n.setTermStream(id, s)
 	go n.terminalLoop(sctx, id, s)
-	return map[string]any{"cols": cols, "rows": rows, "control": false}, nil
+	return map[string]any{"cols": cols, "rows": rows, "control": false, "pacing": true}, nil
 }
 
 // setTermStream makes s the session's stream, stopping the one before it.
@@ -419,7 +546,7 @@ func (n *Node) termStreamOf(id string) *termStream {
 
 // terminalControl takes the session's terminal at the phone's size. The stream before it (an observe) stops first,
 // so its frames are not mixed into the new epoch; when the slot is busy the hub starts an observe again.
-func (n *Node) terminalControl(ctx context.Context, id string, ctlr host.Controller, pane host.PaneRef, p termControl) (map[string]any, error) {
+func (n *Node) terminalControl(ctx context.Context, id string, ctlr host.Controller, pane host.PaneRef, p termControl, gap time.Duration) (map[string]any, error) {
 	var home termSize
 	handedOver := false
 	if old := n.termStreamOf(id); old != nil {
@@ -441,10 +568,11 @@ func (n *Node) terminalControl(ctx context.Context, id string, ctlr host.Control
 		home = paneHome(ctx, ctlr, pane)
 	}
 	sctx, cancel := context.WithCancel(rpc.ConnContext(ctx)) // ends with the connection, as terminalWatch's (#5331)
-	s := &termStream{cancel: cancel, lease: time.Now(), leaseFor: termLease, home: home}
+	s := &termStream{cancel: cancel, lease: time.Now(), leaseFor: termLease, home: home, gap: gap}
 	epoch := strconv.FormatInt(time.Now().UnixNano(), 36)
 	frames, replay := 0, 0
-	gate := &frameGate{minGap: termMinGap, send: func(f host.Frame) {
+	gate := &frameGate{stop: sctx.Done()}
+	gate.send = func(f host.Frame) {
 		if s.isLeaving() {
 			return
 		}
@@ -460,16 +588,16 @@ func (n *Node) terminalControl(ctx context.Context, id string, ctlr host.Control
 		}
 		if replay > termReplayLimit {
 			// A resize to the same size: herdr sends a whole frame, the programs see no change (no SIGWINCH).
-			replay = 0
 			if c := s.driver(); c != nil {
-				go func() { _ = c.Resize(f.Width, f.Height) }()
+				gate.mu.Lock()
+				if gate.requestRefreshLocked(func() { _ = c.Resize(f.Width, f.Height) }) {
+					replay = 0
+				}
+				gate.mu.Unlock()
 			}
 		}
-	}, refresh: func() {
-		if r, ok := s.driver().(host.Redrawer); ok {
-			_ = r.Redraw()
-		}
-	}}
+	}
+	s.setGate(gate)
 	// Not sctx: a control ends with its context, which would beat controlLoop's letGo to it and leave the pane at the
 	// phone's size. controlLoop ends it whenever sctx ends (the connection included, #5331); starting is bounded by
 	// the host (herdr: controlWait).
@@ -488,9 +616,15 @@ func (n *Node) terminalControl(ctx context.Context, id string, ctlr host.Control
 	s.mu.Lock()
 	s.ctl = c
 	s.mu.Unlock()
+	if r, ok := c.(host.Redrawer); ok {
+		gate.mu.Lock()
+		gate.refresh = func() { _ = r.Redraw() }
+		gate.refreshPendingLocked()
+		gate.mu.Unlock()
+	}
 	n.setTermStream(id, s)
 	go n.controlLoop(sctx, id, s, gate)
-	return map[string]any{"cols": p.Cols, "rows": p.Rows, "control": true}, nil
+	return map[string]any{"cols": p.Cols, "rows": p.Rows, "control": true, "pacing": true}, nil
 }
 
 // paneHome is the size the pane's programs see before a phone takes it (host.Streamer's PaneSize: herdr's is the
@@ -634,7 +768,7 @@ func (n *Node) terminalLoop(ctx context.Context, id string, s *termStream) {
 	fails := 0
 	var why error
 	for ctx.Err() == nil {
-		frames, err := n.observeOnce(ctx, id)
+		frames, err := n.observeOnce(ctx, id, s)
 		if ctx.Err() != nil {
 			return
 		}
@@ -670,7 +804,7 @@ func (n *Node) terminalLoop(ctx context.Context, id string, s *termStream) {
 
 // observeOnce streams one epoch: from a whole frame until the pane changes size, herdr ends it or the replay is full.
 // Returns how many frames went out.
-func (n *Node) observeOnce(ctx context.Context, id string) (int, error) {
+func (n *Node) observeOnce(ctx context.Context, id string, s *termStream) (int, error) {
 	pane, err := n.terminalPane(ctx, id)
 	if err != nil {
 		return 0, err
@@ -702,7 +836,7 @@ func (n *Node) observeOnce(ctx context.Context, id string) (int, error) {
 	}()
 	epoch := strconv.FormatInt(time.Now().UnixNano(), 36)
 	frames, replay := 0, 0
-	gate := &frameGate{minGap: termMinGap, send: func(f host.Frame) {
+	gate := &frameGate{stop: octx.Done(), send: func(f host.Frame) {
 		frames++
 		if f.Full {
 			replay = 0
@@ -717,6 +851,8 @@ func (n *Node) observeOnce(ctx context.Context, id string) (int, error) {
 			cancel()
 		}
 	}}
+	s.setGate(gate)
+	defer s.setGate(nil)
 	err = st.Observe(octx, ref, cols, rows, gate.put)
 	gate.close() // stops future puts and timers, waits for any send under way, and drains what is held
 	gate.mu.Lock()

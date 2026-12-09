@@ -103,7 +103,7 @@ func TestTerminalWatchStreamsFramesAndStartsOver(t *testing.T) {
 	if len(got) < 4 {
 		t.Fatalf("events = %+v", got)
 	}
-	// The two diffs come right after the whole frame: they go out as one (termMinGap), "d1" + "d2".
+	// The two diffs come right after the whole frame and go out as one, "d1" + "d2".
 	a, b := got[0], got[2]
 	if a.Event != "terminal.frame" || !a.Full || a.Seq != 1 || a.Cols != 80 || a.Data != "RlVMTA==" ||
 		got[1].Seq != 2 || got[1].Full || got[1].Data != base64.StdEncoding.EncodeToString([]byte("d1d2")) {

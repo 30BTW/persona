@@ -287,7 +287,8 @@ func TestFitGivenBackWhenTheEngineSwitches(t *testing.T) {
 	}
 	n.endTermStreams("the machine's terminal engine changed")
 	waitFor(t, "the computer's size back", sizeIs(o, 120, 40))
-	if e := endOf(events()); e == nil || !e.Control {
+	waitFor(t, "the terminal end event", func() bool { return endOf(events()) != nil })
+	if e := endOf(events()); !e.Control {
 		t.Fatalf("end = %+v", e)
 	}
 }

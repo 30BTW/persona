@@ -168,15 +168,32 @@ Now the right half is written separately (`putRightHalf`), clearing only the nex
 Measured on a lab pane on 2026-10-29 (the tables, the per-segment breakdown and the retest after #48 are in `docs/archive/integrations/terminal-records.md`):
 - typing echo through the production hub has a median of about 37 ms;
 - the phone parses, wraps and draws a frame in about 12 ms (`TerminalFrameCostTests`);
-- Claude Code redraws about every 110 ms while streaming. Node, hub and WebSocket neither accumulate nor throttle frames, so that cadence is Claude's own.
+- Claude Code redraws about every 110 ms while streaming, which is slower than the pacing intervals below.
 
-The tunable end is fast-changing panes (Codex-like 60 fps TUIs, long logs run through `!`, vim paging): herdr then emits a frame every 16 ms, and at about 12 ms per frame (16 ms at p95) the phone would have almost no idle time if every frame were forwarded. The node coalesces with `termMinGap = 30 ms`:
-- First frame after quiet is sent immediately (typing echo doesn't wait).
-- Subsequent frames within 30 ms merge: concatenate delta bytes; a full frame discards preceding deltas. Send at the end of 30 ms.
-- Flush accumulated frames when the stream ends.
-- No extra frames while idle. Claude's roughly 110 ms cadence is unaffected.
+For people watching or driving a terminal from Agents, the target depends on the optional `pace` hint on
+`terminal_subscribe`. A fast-changing pane can provide roughly 60 frames per second with classic herdr. The target
+sets the minimum time between writes when there is output to send.
 
-`TestFrameGateMergesBurstsOnly` guarantees correctness. Every session measured was Claude, which never saturated the window; recheck with an Agent redrawing tens of frames per second (Codex-like).
+| Hint | Target interval |
+| --- | --- |
+| `desktop_local` | 8 ms |
+| `desktop_remote` | 16 ms |
+| `mobile`, omitted or unrecognized | 30 ms |
+
+The hub chooses the fastest active viewer's target for the shared watch. It includes the hint on `terminal.watch`.
+When viewers join, leave or change their hint, a capable node applies the new target in place, keeping the epoch and
+sequence. Each viewer has a bounded outbound queue. A viewer that falls behind disconnects and can resume from its
+last sequence, while other viewers keep receiving frames.
+
+The first frame after idle goes straight to the writer, so a typing echo pays no coalescing delay. While output is
+continuous, the node measures how long writes take and whether more frames arrived during the write. A contended
+slow write can widen the interval up to 60 ms. Faster writes bring it back toward the profile target. A transport
+write can itself take longer than 60 ms.
+
+The node joins waiting deltas as bytes, including chunks that split a UTF-8 character or a VT escape sequence. A
+full frame replaces the waiting frames it covers. The last buffered frame still goes out after output stops, and
+normal stream teardown drains pending frames before reporting the end. The deterministic Go tests exercise these
+paths with a simulated clock and transport.
 
 ## 11. Phone control: real phone dimensions (option A)
 
@@ -352,9 +369,13 @@ Under control, each key or wheel movement needs that round trip before echo; una
 
 1. **Synchronous node frame sending**: `frameGate` held its lock while calling `peer.Notify`, directly writing stdout. Slow links blocked writes and herdr reading,
    queuing frames in order while the phone kept drawing old screens. Time-only 30 ms merging concatenated deltas without reducing bytes.
-   Sending now uses a separate goroutine: frames arriving during a write merge, sent immediately afterward. If pending deltas exceed one screen (last full-frame size, at least 16 KB),
-   request a full redraw from herdr (`Control.Redraw`: same-size resize, invisible to the program) to replace them; slow links carry the latest screen, not every intermediate step.
-   At stream end, `flush` waits for the active write, sends the remainder, then reports `terminal.end` (`TestFrameGateWhileTheLinkIsBusy`, `TestFrameGateFlushWaitsForTheLink`).
+   Sending now uses a separate goroutine. Frames that arrive during a write merge and go out once the link and the
+   pacing interval allow. When waiting deltas exceed the last full-frame size or 16 KiB, whichever is larger, a
+   control stream that can redraw asks herdr for a full frame using a same-size resize. If the backlog reaches the
+   last full-frame size or 256 KiB, whichever is larger, the host reader waits for room. One incoming frame can
+   cross that limit. The reader can resume when the pending frame is sent or replaced by a full frame. This also
+   bounds the waiting buffer on observe streams and when a redraw is delayed.
+   At stream end, the gate waits for the active write and sends the remainder before the node reports `terminal.end`.
 2. **App sent N messages for N scroll rows**: `TerminalWheel` called back per row, `wheel` sent `terminal_input` per row. Hub/node already accept `scroll: N`, with node splitting into N wheel events beside herdr (section 16). Now one movement sends one message.
 3. **Glass over terminal**: in the glass style the terminal was a blur source for top bar, key bar and two edge areas, recalculated each frame.
    Terminal pages now use opaque panels in every style (`LocalGlassLevel provides GlassLevel.Solid`). Canvas no longer draws background rectangles/glyphs for default-background spaces,
