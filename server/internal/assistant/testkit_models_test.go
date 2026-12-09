@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -951,12 +952,15 @@ func launcherCall(t *testing.T, mux http.Handler, method, path, body string) (in
 }
 
 // noCatalog is a fake gateway without a model catalog. Since #25509 a read of the provider list starts a background
-// GET /v1/models per managed gateway; it answers that 404, so h sees only the calls under test.
+// GET /v1/models per managed gateway; it answers that and local node port probes 404, so h sees only the calls under test.
 func noCatalog(h http.HandlerFunc) http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle("/", h)
-	mux.Handle("GET /v1/models", http.NotFoundHandler())
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && (r.URL.Path == "/v1/models" || r.URL.Path == "/" && (r.UserAgent() == "persona-ports" || r.UserAgent() == compat.PortProbeAgent)) {
+			http.NotFound(w, r)
+			return
+		}
+		h(w, r)
+	})
 }
 
 // withFreshGatewayCatalog models a gateway that has already reported its models. Configuration reads in tests
@@ -1098,36 +1102,41 @@ func putLaunchers(t *testing.T, s *Service, list ...models.StoredLauncher) {
 type viaDevs struct {
 	Devices
 	calls atomic.Int32
+	viaMu sync.Mutex
 	err   error
 	saw   proto.ModelHTTPParams
 }
 
-func (d *viaDevs) Has(id string) bool { return id == "server" }
-
-func (d *viaDevs) Canonical(id string) string { return id }
-
-func (d *viaDevs) List() []devices.Summary { return nil }
-
-func (d *viaDevs) ConnectedAt(string) time.Time {
-	return time.Time{}
+func (d *viaDevs) setErr(err error) { d.viaMu.Lock(); d.err = err; d.viaMu.Unlock() }
+func (d *viaDevs) getErr() error    { d.viaMu.Lock(); defer d.viaMu.Unlock(); return d.err }
+func (d *viaDevs) lastSaw() proto.ModelHTTPParams {
+	d.viaMu.Lock()
+	defer d.viaMu.Unlock()
+	return d.saw
 }
+func (d *viaDevs) Has(id string) bool           { return id == "server" }
+func (d *viaDevs) Canonical(id string) string   { return id }
+func (d *viaDevs) List() []devices.Summary      { return nil }
+func (d *viaDevs) ConnectedAt(string) time.Time { return time.Time{} }
 func (d *viaDevs) CallNode(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error) {
 	d.calls.Add(1)
 	if method != proto.MethodModelHTTP || id != "server" {
 		return nil, fmt.Errorf("unexpected %s on %s", method, id)
 	}
-	if d.err != nil {
-		return nil, d.err
-	}
-	if err := json.Unmarshal(params, &d.saw); err != nil {
+	if err := d.getErr(); err != nil {
 		return nil, err
 	}
-	wireMethod := d.saw.Method
-	if wireMethod == "" {
-		wireMethod = http.MethodPost
+	var p proto.ModelHTTPParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, err
 	}
-	req, _ := http.NewRequestWithContext(ctx, wireMethod, d.saw.URL, bytes.NewReader(d.saw.Body))
-	req.Header = d.saw.Header
+	d.viaMu.Lock()
+	d.saw = p
+	d.viaMu.Unlock()
+	req, _ := http.NewRequestWithContext(ctx, cmp.Or(p.Method, http.MethodPost), p.URL, bytes.NewReader(p.Body))
+	if hdr := http.Header(p.Header).Clone(); hdr != nil {
+		req.Header = hdr
+	}
 	req.Header.Set("X-Sent-By", "node")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
