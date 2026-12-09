@@ -57,61 +57,244 @@ function readAnsiC(command, start) {
   return { text, end: i }
 }
 
+function scanHeredocBody(body, embedded) {
+  const n = body.length
+  let i = 0
+  while (i < n) {
+    if (body[i] === '\\' && i + 1 < n) {
+      i += 2
+      continue
+    }
+    if (body[i] === '$') {
+      const next = skipLineCont(body, i + 1)
+      if (body[next] === '(') {
+        const sub = readCommandSub(body, next + 1)
+        embedded.push(sub.body)
+        i = sub.end
+        continue
+      }
+    }
+    if (body[i] === '`') {
+      const sub = readBacktick(body, i + 1, false)
+      embedded.push(sub.body)
+      i = sub.end
+      continue
+    }
+    i++
+  }
+}
+
+function consumeHeredocs(command, start, heredocs, embedded) {
+  const n = command.length
+  let i = start
+  for (const hd of heredocs) {
+    const bodyStart = i
+    let bodyEnd = n
+    while (i < n) {
+      const nl = command.indexOf('\n', i)
+      const lineEnd = nl >= 0 ? nl : n
+      let line = command.slice(i, lineEnd)
+      if (hd.stripTabs) line = line.replace(/^\t+/, '')
+      if (line === hd.delim) {
+        bodyEnd = i
+        i = nl >= 0 ? nl + 1 : n
+        break
+      }
+      i = nl >= 0 ? nl + 1 : n
+    }
+    if (!hd.quoted && embedded) scanHeredocBody(command.slice(bodyStart, bodyEnd), embedded)
+  }
+  heredocs.length = 0
+  return i
+}
+
 function readCommandSub(command, start) {
   const n = command.length
   let i = start
   let depth = 1
+  let cmdPos = true
+  let word = ''
+  let hasWord = false
+  let wordQuoted = false
+  let expectHeredoc = false
+  let heredocStrip = false
+  const heredocs = []
+  const caseStack = []
+  const finishWord = () => {
+    if (!hasWord) return
+    if (expectHeredoc) {
+      heredocs.push({ delim: word, stripTabs: heredocStrip, quoted: wordQuoted })
+      expectHeredoc = false
+    } else {
+      const top = caseStack.at(-1)
+      if (top && top.depth === depth) {
+        if (top.stage === 'word') {
+          top.stage = 'in'
+        } else if (top.stage === 'in' && !wordQuoted && word === 'in') {
+          top.stage = 'pattern'
+        } else if ((top.stage === 'pattern' || (top.stage === 'body' && cmdPos)) && !wordQuoted && word === 'esac') {
+          caseStack.pop()
+          cmdPos = false
+        } else if (top.stage === 'body') {
+          if (cmdPos && !wordQuoted && word === 'case') caseStack.push({ depth, stage: 'word' })
+          cmdPos = !wordQuoted && (word === 'then' || word === 'do' || word === 'else' || word === 'elif' || word === '!' || word === '{')
+        }
+      } else {
+        if (cmdPos && !wordQuoted && word === 'case') caseStack.push({ depth, stage: 'word' })
+        cmdPos = !wordQuoted && (word === 'then' || word === 'do' || word === 'else' || word === 'elif' || word === '!' || word === '{')
+      }
+    }
+    word = ''
+    hasWord = false
+    wordQuoted = false
+  }
   while (i < n && depth > 0) {
     const ch = command[i]
+    if (ch === '#' && !hasWord) {
+      while (i < n && command[i] !== '\n') i++
+      continue
+    }
+    if (ch === '\n') {
+      finishWord()
+      expectHeredoc = false
+      cmdPos = true
+      i++
+      if (heredocs.length) i = consumeHeredocs(command, i, heredocs, null)
+      continue
+    }
+    if (/\s/.test(ch)) {
+      finishWord()
+      i++
+      continue
+    }
+    if (ch === '<' && command[i + 1] !== '(') {
+      finishWord()
+      if (command.startsWith('<<-', i)) {
+        expectHeredoc = true
+        heredocStrip = true
+        i += 3
+      } else if (command.startsWith('<<<', i)) {
+        i += 3
+      } else if (command[i + 1] === '<') {
+        expectHeredoc = true
+        heredocStrip = false
+        i += 2
+      } else {
+        i += (command[i + 1] === '&' || command[i + 1] === '>') ? 2 : 1
+      }
+      continue
+    }
+    if (ch === '>' && command[i + 1] !== '(') {
+      finishWord()
+      i += (command[i + 1] === '>' || command[i + 1] === '&' || command[i + 1] === '|') ? 2 : 1
+      continue
+    }
+    if (ch === ';' || ch === '&' || ch === '|') {
+      finishWord()
+      expectHeredoc = false
+      const top = caseStack.at(-1)
+      if (ch === ';' && (command[i + 1] === ';' || command[i + 1] === '&')) {
+        if (top && top.depth === depth && top.stage === 'body') top.stage = 'pattern'
+        i += command.startsWith(';;&', i) ? 3 : 2
+      } else {
+        i++
+      }
+      cmdPos = true
+      continue
+    }
+    if (ch === '(') {
+      finishWord()
+      const top = caseStack.at(-1)
+      if (!(top && top.depth === depth && top.stage === 'pattern')) {
+        depth++
+        cmdPos = true
+      }
+      i++
+      continue
+    }
+    if (ch === ')') {
+      finishWord()
+      const top = caseStack.at(-1)
+      if (top && top.depth === depth && top.stage === 'pattern') {
+        top.stage = 'body'
+        cmdPos = true
+        i++
+        continue
+      }
+      depth--
+      if (depth === 0) return { body: command.slice(start, i), end: i + 1 }
+      i++
+      continue
+    }
     if (ch === '\\' && i + 1 < n) {
+      if (command[i + 1] === '\n') {
+        i += 2
+        continue
+      }
+      hasWord = true
+      wordQuoted = true
+      word += command[i + 1]
       i += 2
       continue
     }
     if (ch === '$') {
       const next = skipLineCont(command, i + 1)
       if (command[next] === "'") {
-        i = readAnsiC(command, next + 1).end
+        hasWord = true
+        wordQuoted = true
+        const ansi = readAnsiC(command, next + 1)
+        word += ansi.text
+        i = ansi.end
         continue
       }
       if (command[next] === '(') {
+        hasWord = true
         i = readCommandSub(command, next + 1).end
         continue
       }
     }
     if (ch === "'") {
+      hasWord = true
+      wordQuoted = true
       i++
-      while (i < n && command[i] !== "'") i++
+      while (i < n && command[i] !== "'") word += command[i++]
       if (i < n) i++
       continue
     }
     if (ch === '"') {
+      hasWord = true
+      wordQuoted = true
       i++
       while (i < n && command[i] !== '"') {
-        if (command[i] === '\\' && i + 1 < n) i += 2
-        else if (command[i] === '$') {
+        if (command[i] === '\\' && i + 1 < n) {
+          word += command[i + 1]
+          i += 2
+        } else if (command[i] === '$') {
           const next = skipLineCont(command, i + 1)
           if (command[next] === '(') i = readCommandSub(command, next + 1).end
-          else i++
+          else {
+            word += command[i++]
+          }
         } else if (command[i] === '`') {
           i++
           while (i < n && command[i] !== '`') i += command[i] === '\\' && i + 1 < n ? 2 : 1
           if (i < n) i++
-        } else i++
+        } else {
+          word += command[i++]
+        }
       }
       if (i < n) i++
       continue
     }
     if (ch === '`') {
+      hasWord = true
       i++
       while (i < n && command[i] !== '`') i += command[i] === '\\' && i + 1 < n ? 2 : 1
       if (i < n) i++
       continue
     }
-    if (ch === '(') depth++
-    else if (ch === ')') {
-      depth--
-      if (depth === 0) return { body: command.slice(start, i), end: i + 1 }
-    }
+    hasWord = true
+    word += ch
     i++
   }
   return { body: command.slice(start, i), end: i }
@@ -185,6 +368,9 @@ function tokenizeShell(command) {
   let quoted = false
   let redirTarget = false
   let redirWord = false
+  let expectHeredoc = false
+  let heredocStrip = false
+  const heredocs = []
   let i = 0
   const n = command.length
   const endCommand = () => {
@@ -195,6 +381,10 @@ function tokenizeShell(command) {
   }
   const flush = (asRedir = false) => {
     if (hasToken) {
+      if (expectHeredoc) {
+        heredocs.push({ delim: cur, stripTabs: heredocStrip, quoted })
+        expectHeredoc = false
+      }
       tokens.push(cur)
       if (!asRedir && !redirTarget) args.push(cur)
       if (redirTarget) redirTarget = false
@@ -209,6 +399,10 @@ function tokenizeShell(command) {
   }
   while (i < n) {
     const ch = command[i]
+    if (ch === '#' && !hasToken) {
+      while (i < n && command[i] !== '\n') i++
+      continue
+    }
     if ((ch === '<' || ch === '>') && command[i + 1] === '(') {
       const sub = readCommandSub(command, i + 2)
       embedded.push(sub.body)
@@ -221,9 +415,21 @@ function tokenizeShell(command) {
       const isFd = hasToken && !quoted && (/^\d+$/.test(cur) || /^\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(cur))
       flush(isFd)
       if (ch === '<') {
-        if (command.startsWith('<<<', i) || command.startsWith('<<-', i)) i += 3
-        else if (command[i + 1] === '<' || command[i + 1] === '&' || command[i + 1] === '>') i += 2
-        else i++
+        if (command.startsWith('<<-', i)) {
+          expectHeredoc = true
+          heredocStrip = true
+          i += 3
+        } else if (command.startsWith('<<<', i)) {
+          i += 3
+        } else if (command[i + 1] === '<') {
+          expectHeredoc = true
+          heredocStrip = false
+          i += 2
+        } else if (command[i + 1] === '&' || command[i + 1] === '>') {
+          i += 2
+        } else {
+          i++
+        }
       } else {
         if (command[i + 1] === '>' || command[i + 1] === '&' || command[i + 1] === '|') i += 2
         else i++
@@ -239,10 +445,21 @@ function tokenizeShell(command) {
       redirWord = false
       continue
     }
-    if (/[;|&()\n]/.test(ch)) {
+    if (ch === '\n') {
       flush()
       redirTarget = false
       redirWord = false
+      expectHeredoc = false
+      endCommand()
+      i++
+      if (heredocs.length) i = consumeHeredocs(command, i, heredocs, embedded)
+      continue
+    }
+    if (/[;|&()]/.test(ch)) {
+      flush()
+      redirTarget = false
+      redirWord = false
+      expectHeredoc = false
       endCommand()
       i++
       continue

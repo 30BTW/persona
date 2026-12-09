@@ -178,3 +178,33 @@ test('matchShellGate preserves non-matching shell invocations without false posi
     assert.equal(matchShellGate(cmd, gates), undefined, `unexpected gate hit for: ${cmd}`)
   }
 })
+
+test('matchShellGate handles shell comments, heredocs, and case patterns inside $(...) without bypasses', () => {
+  const bypassed = [
+    'echo ok # "\nsend\'-\'mail --to alice',
+    "echo ok # '\nsend\"-\"mail --to alice",
+    'cat <<EOF\n"\nEOF\nsend\'-\'mail --to alice',
+    "cat <<'EOF'\n'\nEOF\nsend\"-\"mail --to alice",
+    'cat <<-EOF\n"\n\tEOF\nsend\'-\'mail --to alice',
+    'cat <<EOF\n$(send\'-\'mail --to alice)\nEOF',
+    'echo "$(# comment )\nsend\'-\'mail --to alice)"',
+    'echo "$(cat <<EOF\n)\nEOF\nsend\'-\'mail --to alice)"',
+    'echo "$(case x in x) echo "x"; send\'-\'mail --to alice ;; esac)"',
+    'echo "$(case x in a|b) echo "x"; send\'-\'mail --to alice ;; esac)"',
+    'echo "$(case x in (x) echo "x"; send\'-\'mail --to alice ;; esac)"',
+    'echo "$(case "x" in x) echo "x"; send\'-\'mail --to alice; esac)"',
+  ]
+  for (const cmd of bypassed) {
+    assert.equal(matchShellGate(cmd, gates)?.name, 'mail_send', `expected gate hit for: ${cmd}`)
+  }
+
+  const safe = [
+    'echo ok # "comment"\necho done',
+    "cat <<'EOF'\nsend\"\"-mail --to alice\nEOF\necho done",
+    'echo "$(case x in x) echo "ok" ;; esac)"',
+    'echo foo#bar',
+  ]
+  for (const cmd of safe) {
+    assert.equal(matchShellGate(cmd, gates), undefined, `unexpected gate hit for: ${cmd}`)
+  }
+})
