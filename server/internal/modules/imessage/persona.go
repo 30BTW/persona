@@ -187,14 +187,16 @@ func (c *Remote) look(ctx context.Context, changed func(connectorwire.Scope)) {
 		return
 	}
 	c.inboxMu.Lock()
+	if !c.AI() {
+		c.inboxMu.Unlock()
+		return
+	}
 	moved := !newest.Equal(c.newest)
 	same := slices.EqualFunc(things, c.things, func(a, b connectorwire.InboxThing) bool {
 		return a.Thread == b.Thread && a.Last == b.Last && a.Read == b.Read && a.Done == b.Done
 	})
 	c.newest = newest
-	if c.AI() {
-		c.things = things
-	}
+	c.things = things
 	c.inboxMu.Unlock()
 	if moved {
 		changed(connectorwire.ScopeChats)
@@ -253,6 +255,9 @@ func (c *Remote) thing(ctx context.Context, chat Chat) connectorwire.InboxThing 
 
 // context is a conversation's last messages as text, read once for each newest message.
 func (c *Remote) context(ctx context.Context, chat, last string) string {
+	if !c.AI() {
+		return ""
+	}
 	key := chat + "\n" + last
 	c.inboxMu.Lock()
 	text, ok := c.contexts[key]
@@ -266,10 +271,12 @@ func (c *Remote) context(ctx context.Context, chat, last string) string {
 	}
 	text = c.transcript(page.Messages)
 	c.inboxMu.Lock()
-	if len(c.contexts) > 200 {
-		c.contexts = map[string]string{}
+	if c.AI() {
+		if len(c.contexts) > 200 {
+			c.contexts = map[string]string{}
+		}
+		c.contexts[key] = text
 	}
-	c.contexts[key] = text
 	c.inboxMu.Unlock()
 	return text
 }

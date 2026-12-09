@@ -223,3 +223,80 @@ func TestHitsTextDoesNotAttributeNilSenderToMe(t *testing.T) {
 		t.Fatalf("unexpected search output:\n%s", out)
 	}
 }
+
+func TestSetAIFalseDuringInFlightLookDoesNotCacheOrSkipFutureSync(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	chatsJSON := chatsPage(now)
+
+	inOlder := make(chan struct{})
+	releaseOlder := make(chan struct{})
+	var once sync.Once
+	call := func(_ context.Context, method string, _, out any) error {
+		switch method {
+		case "connector.list":
+			return json.Unmarshal([]byte(`{"connectors":[{"id":"imessage","status":"ok"}]}`), out)
+		case "connector.chats":
+			return json.Unmarshal([]byte(chatsJSON), out)
+		case "connector.older":
+			once.Do(func() {
+				close(inOlder)
+				<-releaseOlder
+			})
+			return json.Unmarshal([]byte(olderPage), out)
+		default:
+			t.Fatalf("unexpected method %s", method)
+			return nil
+		}
+	}
+
+	c := NewRemote(Config{Machine: "m1"}, "Example Mac", call)
+	c.Zone = func() *time.Location { return time.UTC }
+	c.Check(ctx)
+
+	var scopesMu sync.Mutex
+	var scopes []string
+	changed := func(s connectorwire.Scope) {
+		scopesMu.Lock()
+		scopes = append(scopes, string(s))
+		scopesMu.Unlock()
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.look(ctx, changed)
+	}()
+
+	<-inOlder
+	c.SetAI(false)
+	close(releaseOlder)
+	<-done
+
+	scopesMu.Lock()
+	gotOff := append([]string(nil), scopes...)
+	scopes = nil
+	scopesMu.Unlock()
+	if len(gotOff) != 0 {
+		t.Errorf("in-flight look emitted scopes after SetAI(false): %v", gotOff)
+	}
+	c.inboxMu.Lock()
+	cached := len(c.contexts)
+	c.inboxMu.Unlock()
+	if cached != 0 {
+		t.Errorf("in-flight look repopulated c.contexts after SetAI(false): len=%d", cached)
+	}
+	if things, _ := c.Collect(ctx); len(things) != 0 {
+		t.Errorf("Collect after SetAI(false) = %d, want 0", len(things))
+	}
+
+	// Re-enabling AI must still emit ScopeChats and ScopeInbox for the messages that arrived.
+	c.SetAI(true)
+	c.look(ctx, changed)
+	scopesMu.Lock()
+	gotOn := append([]string(nil), scopes...)
+	scopesMu.Unlock()
+	if strings.Join(gotOn, ",") != "chats,inbox" {
+		t.Fatalf("scopes after re-enabling AI = %v, want [chats inbox]", gotOn)
+	}
+}
