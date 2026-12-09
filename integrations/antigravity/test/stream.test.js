@@ -50,8 +50,8 @@ test('AGY companion publishes background lifecycles and clears running work when
   mkdirSync(logs, { recursive: true })
   const file = join(logs, 'transcript.jsonl')
   const row = () => node.last('runtime.sessions')?.sessions.find(session => session.session_id === SESSION)
-  const started = new Date(Date.now() - 60_000).toISOString()
-  const ended = new Date().toISOString()
+  const started = new Date().toISOString()
+  const ended = new Date(Date.now() + 1_000).toISOString()
   const taskID = n => `${RAW}/task-${n}`
   const step = (step_index, type, data) => ({ step_index, type, created_at: started, ...data })
   const start = (index, n, description) => step(index, 'GENERIC', {
@@ -99,7 +99,16 @@ test('AGY companion publishes background lifecycles and clears running work when
 })
 
 test('AGY companion clears TimerCondition-cancelled and expired one-shot timers on quiet sessions', { timeout: 20_000 }, async (t) => {
-  const { node, directory } = await fixture(t)
+  const realNow = Date.now
+  // Model an ACP process and session that have been live for 60s so the 59s-old one-shot timer below
+  // falls inside the active ACP lifecycle while still crossing the 60s expiry grace window quickly.
+  const clockMock = t.mock.method(Date, 'now', () => realNow() - 60_000)
+  let node, directory
+  try {
+    ({ node, directory } = await fixture(t))
+  } finally {
+    clockMock.mock.restore()
+  }
   const logs = join(directory, 'config', 'brain', RAW, '.system_generated', 'logs')
   mkdirSync(logs, { recursive: true })
   const file = join(logs, 'transcript.jsonl')

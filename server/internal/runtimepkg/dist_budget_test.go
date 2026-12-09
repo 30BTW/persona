@@ -378,7 +378,9 @@ func TestDistBudget(t *testing.T) {
 	// commit 3280b58fb3) added 1,468 B without raising the budget (main a360c05565 measures 473,909 B).
 	// Reconciling Antigravity background-only server restart notices while preserving auto-resumed subagents in
 	// `integrations/antigravity/lib/background.js` (#26753) adds 55 B (473,909 B -> 473,964 B).
-	const budget = 473_964
+	// Aligning Antigravity ACP background task liveness with ACP process lifetime and session load boundaries
+	// (`integrations/antigravity/lib/{acp,background,runtime}.js`, #17132) adds 624 B (473,964 B -> 474,588 B).
+	const budget = 474_588
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

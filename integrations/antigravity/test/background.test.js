@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { extractBackground } from '../lib/background.js'
+import { backgroundRow, extractBackground, runningLimit } from '../lib/background.js'
 
 const conversation = '11111111-2222-4333-8444-555555555555'
 const id = `${conversation}/task-1`
@@ -1198,4 +1198,21 @@ test('AGY send_message refreshes invokedSubagents only for verified direct child
       assert.deepEqual([...res.invokedSubagents.entries()], [], `@children ${label} must not refresh invokedSubagents`)
     }
   }
+})
+
+test('extractBackground caps running at runningLimit while exposing full runningAll for lifecycle filtering', () => {
+  const total = runningLimit + 5
+  const steps = []
+  for (let i = 1; i <= total; i++) {
+    const ts = new Date(Date.parse(started) + i * 1000).toISOString()
+    steps.push(bgStep(i - 1, 'RUNNING', ts, i, `Task ${i}`))
+  }
+  const extracted = extractBackground(steps, conversation)
+  assert.equal(extracted.running.length, runningLimit)
+  assert.equal(extracted.runningAll.length, total)
+  assert.equal(extracted.runningAll[total - 1].id, `${conversation}/task-${total}`)
+  const row = backgroundRow({ ...extracted, running: extracted.runningAll }, true, Date.parse(started) + (total + 1) * 1000)
+  assert.equal(row.background.length, runningLimit)
+  assert.equal(row.background[0].id, `${conversation}/task-1`)
+  assert.equal(row.background[runningLimit - 1].id, `${conversation}/task-${runningLimit}`)
 })
