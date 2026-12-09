@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -419,16 +418,10 @@ func readCompletionsWithBreakdown(body io.Reader, onText func(string)) (Reply, o
 	var reply Reply
 	var bd outputBreakdown
 	var text strings.Builder
-	var data []string
 	finished, done := false, false
 	refusal := "" // the RefusalError reason once the model declines: refusal, or content_filter
-	consume := func() error {
-		if len(data) == 0 {
-			return nil
-		}
-		payload := strings.Join(data, "\n")
-		data = data[:0]
-		if payload == "[DONE]" {
+	consume := func(payload string) error {
+		if strings.TrimSpace(payload) == "[DONE]" {
 			done = true
 			return nil
 		}
@@ -501,28 +494,20 @@ func readCompletionsWithBreakdown(body io.Reader, onText func(string)) (Reply, o
 		}
 		return nil
 	}
-	scanner := bufio.NewScanner(body)
-	scanner.Buffer(make([]byte, 64<<10), 4<<20)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			if err := consume(); err != nil {
-				return Reply{}, bd, err
-			}
-			if done {
-				break
-			}
-		} else if value, ok := strings.CutPrefix(line, "data:"); ok {
-			data = append(data, strings.TrimPrefix(value, " "))
+	var eventErr error
+	if err := SSEEvents(body, func(payload string) bool {
+		if err := consume(payload); err != nil {
+			eventErr = err
+			return true
 		}
-	}
-	if err := scanner.Err(); err != nil {
+		return done
+	}); err != nil {
 		// reply already carries any usage/model chunks read before the cut: keep them for the usage hook rather than
 		// reporting the failed call as zero tokens. Its Text is still empty (assembled only after the scan).
 		return reply, bd, fmt.Errorf("ai: read stream: %w", err)
 	}
-	if err := consume(); err != nil {
-		return Reply{}, bd, err
+	if eventErr != nil {
+		return Reply{}, bd, eventErr
 	}
 	if !done && !finished {
 		return Reply{}, bd, fmt.Errorf("ai: stream ended without a completed reply: %w", io.ErrUnexpectedEOF)
