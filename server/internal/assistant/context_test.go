@@ -54,33 +54,20 @@ func TestSnapshotTaskListHintUsesGraduatedKernel(t *testing.T) {
 	e := newTodoEnv(t, nil)
 	e.create("Review the plan")
 	s := e.s
+	setSettings(t, s, func(cfg *Settings) { cfg.TasksKernel.state = labsOff })
 	cached := &prompts.Snapshot{OpenTodosLoaded: true, OpenTodosTotal: 2,
 		OpenTodos: []prompts.SnapshotOpenTodo{{ID: "todo_first", Title: "Review the plan"}}}
-	for _, tc := range []struct {
-		name, heading, tool string
-		setting             labsPreference
-	}{
-		{"default", "开放任务", "task_list", labsPreference{}},
-		{"enabled", "开放任务", "task_list", labsPreference{state: labsOn}},
-		{"saved opt-out", "开放任务", "task_list", labsPreference{state: labsOff}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			setSettings(t, s, func(cfg *Settings) { cfg.TasksKernel = tc.setting })
-			s.live.mu.Lock()
-			s.live.snap, s.live.at = cached, time.Now()
-			s.live.mu.Unlock()
-			ctx := t.Context()
-			got := s.contextSnapshot(ctx, "", false, nil)
-			hint := "（完整列表用 " + tc.tool + "）"
-			if !strings.Contains(got, "- "+tc.heading+"：共 2 件"+hint+"\n") ||
-				!strings.Contains(got, "；其余用 "+tc.tool+" 查\n") {
-				t.Errorf("cached snapshot list hints:\n%s", got)
-			}
-			cleared := s.directionClearSnapshot(ctx, "server", "owner")
-			if !strings.Contains(cleared, "- "+tc.heading+"：共 1 件"+hint+"\n") {
-				t.Errorf("first snapshot after direction clear:\n%s", cleared)
-			}
-		})
+	s.live.mu.Lock()
+	s.live.snap, s.live.at = cached, time.Now()
+	s.live.mu.Unlock()
+	ctx := t.Context()
+	got := s.contextSnapshot(ctx, "", false, nil)
+	if !strings.Contains(got, "- 开放任务：共 2 件（完整列表用 task_list）\n") || !strings.Contains(got, "；其余用 task_list 查\n") {
+		t.Errorf("cached snapshot list hints:\n%s", got)
+	}
+	cleared := s.directionClearSnapshot(ctx, "server", "owner")
+	if !strings.Contains(cleared, "- 开放任务：共 1 件（完整列表用 task_list）\n") {
+		t.Errorf("first snapshot after direction clear:\n%s", cleared)
 	}
 }
 

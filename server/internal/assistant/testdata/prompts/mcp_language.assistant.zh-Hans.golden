@@ -5536,7 +5536,7 @@
   },
   {
     "name": "todo_split",
-    "description": "Split an open to-do atomically (todos_v2). Children inherit direction_id and project and record split_from. Use only for an explicit split.",
+    "description": "Split an open to-do atomically. Children inherit direction_id and project and record split_from. Use only for an explicit split.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -5612,7 +5612,7 @@
   },
   {
     "name": "todo_merge",
-    "description": "Explicitly merge two open to-dos atomically (todos_v2). The target gains repository, PR and issue links, active blockers and decisions. Children move without cycles and prerequisites follow the target. The source closes with merged_into.",
+    "description": "Explicitly merge two open to-dos atomically. The target gains repository, PR and issue links, active blockers and decisions. Children move without cycles and prerequisites follow the target. The source closes with merged_into.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -5639,7 +5639,7 @@
   },
   {
     "name": "todo_external_run",
-    "description": "Track a to-do's work in another workflow system (todos_v2). Running or waiting counts as working. Done requests supervisor review. Failed or cancelled requests follow-up. Repeating an update is safe. Use a fresh run_id after a terminal status. Unlink keeps the to-do.",
+    "description": "Track a to-do's work in another workflow system. Running or waiting counts as working. Done requests supervisor review. Failed or cancelled requests follow-up. Repeating an update is safe. Use a fresh run_id after a terminal status. Unlink keeps the to-do.",
     "input_schema": {
       "type": "object",
       "required": [

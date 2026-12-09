@@ -1442,7 +1442,7 @@ func (s *Service) seedBookSessionViews(_ context.Context, cfg Settings) (map[str
 func (s *Service) snapshot(ctx context.Context) Snapshot {
 	cfg := s.settings(ctx)
 	views, view, titles, partial := s.seedBookSessionViews(ctx, cfg)
-	snap := Snapshot{Partial: partial, TasksKernel: cfg.tasksKernelOn()}
+	snap := Snapshot{Partial: partial, TasksKernel: true}
 	directions, ok := s.directionViews(ctx)
 	snap.Partial = snap.Partial || !ok
 	for id, d := range directions {

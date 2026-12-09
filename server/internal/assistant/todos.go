@@ -162,7 +162,7 @@ type Todo struct {
 	SplitFrom   string `json:"split_from,omitempty"`
 	MergedInto  string `json:"merged_into,omitempty"`
 	// ItemType: stored explicit 2-type classification ("personal" or "task"), or "" when unset (#15758).
-	// Emitted only on listedTodo when todos_v2=true so legacy/mobile wire payloads remain byte-identical when off.
+	// The list projection emits the classification on listedTodo.
 	ItemType string `json:"-"`
 	// When it is due (DueAt a moment, DueDate a day "2006-01-02" in the user's time zone; at most one), when the phone
 	// is reminded of it and whether it was, and its priority ("" normal, high, low): #1683, todo_plan.go. Clients that do
@@ -1505,7 +1505,7 @@ func (s *Service) todoRoutes() {
 			itemType := db.ItemTypeTask
 			plan.ItemType = &itemType
 		}
-		if in.ItemType != nil && (core || s.settings(r.Context()).todosV2On()) {
+		if in.ItemType != nil {
 			it, err := todoItemType(*in.ItemType)
 			if err != nil {
 				apierr.Write(w, http.StatusBadRequest, err)
@@ -1615,7 +1615,7 @@ func (s *Service) todoRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		if s.settings(r.Context()).todosV2On() && in.ItemType != nil {
+		if in.ItemType != nil {
 			it, err := todoItemType(*in.ItemType)
 			if err != nil {
 				apierr.Write(w, http.StatusBadRequest, err)

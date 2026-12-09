@@ -607,7 +607,7 @@ func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settin
 	mcpSettings := func(v Settings) settings.MCPToolSettings {
 		v = s.effective(ctx, v)
 		return settings.NewMCPToolSettings(v.ToolFolding, v.LoadAllTools, v.WorkGuide, v.Dashboards, v.OwnerReplyApproval,
-			v.todosV2On(), v.tasksKernelOn(), v.settingsV2On(), v.WaitUntil != nil && *v.WaitUntil, v.MachineID, v.Main, v.mainRouteMachine(),
+			v.settingsV2On(), v.WaitUntil != nil && *v.WaitUntil, v.MachineID, v.Main, v.mainRouteMachine(),
 			v.BackgroundSupervisor, cmp.Or(v.BackgroundSupervisorMachineID, v.MachineID), v.Leaders)
 	}
 	before := mcpSettings(v)
@@ -1497,9 +1497,9 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		PromptRuntimeSlim:               autonomy.BoolSetting(v.OrchestrationPolicy, "assistant.prompt_runtime_slim", v.PromptRuntimeSlim),
 		ConversationTopicsContext:       settings.BoolOn(v.ConversationTopicsContext),
 		ConversationTopicsAuto:          settings.BoolOn(v.ConversationTopicsAuto),
-		TasksKernel:                     v.tasksKernelOn(),
+		TasksKernel:                     true,
 		SettingsV2:                      v.settingsV2On(),
-		TodosV2:                         v.todosV2On(),
+		TodosV2:                         true,
 		TodosV2AutoSeen:                 v.todosV2AutoSeenMode(),
 		TodosV2PendingReviewSLAHours:    v.todosV2PendingReviewSLAHours(),
 		TodosV2CanWaitSLAHours:          v.todosV2CanWaitSLAHours(),

@@ -22,6 +22,7 @@ func TestCoreTaskToolLoading(t *testing.T) {
 		v.Leaders = []string{"lead0001"}
 		v.ToolFolding = ptr(false) // exercise DeferLoading marks
 		v.TasksKernel.state = labsOff
+		v.TodosV2 = new(false)
 	})
 	discover := func(ctx context.Context, session string) []proto.Tool {
 		t.Helper()
@@ -58,7 +59,7 @@ func TestCoreTaskToolLoading(t *testing.T) {
 					want = append(want, tool.Name)
 				}
 			}
-			for _, name := range []string{"todo_create", "todo_get", "todo_list", "todo_update"} {
+			for _, name := range []string{"todo_create", "todo_get", "todo_list", "todo_update", "todo_split", "todo_merge", "todo_external_run"} {
 				if !toolListed(tc.tools, name) || !s.isOwnTool(ctx, name) {
 					t.Errorf("legacy tool %s is unavailable", name)
 				}

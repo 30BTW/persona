@@ -411,7 +411,6 @@ type Snapshot struct {
 	RoutinesTotal   int                // all of them
 	Missed          []SnapshotMiss     // scheduled runs that failed or were skipped since yesterday 18:00, newest first
 	MissedTotal     int                // all of them (Missed is the newest six)
-	TasksKernel     bool               // use the Core task list for open-task lookups
 	Tasks           []SnapshotTask     // tasks opened from assistant conversations (task_plan), newest first
 	OpenTodos       []SnapshotOpenTodo // compact index of open todos, including personal todos
 	OpenTodosTotal  int                // all open todos; OpenTodos is bounded for very large lists

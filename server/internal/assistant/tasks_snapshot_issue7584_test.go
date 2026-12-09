@@ -82,7 +82,7 @@ func TestSnapshotOpenTodoRosterIncludesOldAdoptedPersonalAndParked(t *testing.T)
 			t.Errorf("rendered open-work roster lacks %s:\n%s", id, text)
 		}
 	}
-	if !strings.Contains(text, "开放待办：共 39 件（完整列表用 todo_list）") {
+	if !strings.Contains(text, "开放任务：共 39 件（完整列表用 task_list）") {
 		t.Errorf("open count missing:\n%s", text)
 	}
 }
@@ -117,7 +117,7 @@ func TestSnapshotTaskDetailsKeepOldAndOriginlessOpenTodos(t *testing.T) {
 	}
 }
 
-func TestSnapshotOpenTodoRosterCapsHugeListsWithTodoListHint(t *testing.T) {
+func TestSnapshotOpenTodoRosterCapsHugeListsWithTaskListHint(t *testing.T) {
 	s := newStorelessService(t, newFakeHub().withMachine())
 	ctx := context.Background()
 	for i := 0; i < snapshotOpenTodoLimit+7; i++ {
@@ -132,7 +132,7 @@ func TestSnapshotOpenTodoRosterCapsHugeListsWithTodoListHint(t *testing.T) {
 	if rows = snap.OpenTodos; total != snapshotOpenTodoLimit+7 || len(rows) != snapshotOpenTodoLimit {
 		t.Fatalf("rows/count = %d/%d", len(rows), total)
 	}
-	if !strings.Contains(text, "开放待办：共 107 件（完整列表用 todo_list）") || !strings.Contains(text, "其余用 todo_list 查") {
+	if !strings.Contains(text, "开放任务：共 107 件（完整列表用 task_list）") || !strings.Contains(text, "其余用 task_list 查") {
 		t.Fatalf("large roster lacks total or todo_list entrance:\n%s", text)
 	}
 	if runes(text) > snapshotBudget {
@@ -183,7 +183,7 @@ func TestFitSnapshotKeepsOpenTodoRosterWhenTaskDetailsAreOmitted(t *testing.T) {
 	s := bigSnapshot(fitNow)
 	s.OpenTodos, s.OpenTodosTotal, s.OpenTodosLoaded = rows, len(rows), true
 	got := fitSnapshot(s)
-	if !strings.Contains(got, "开放待办：共 26 件（完整列表用 todo_list）") {
+	if !strings.Contains(got, "开放任务：共 26 件（完整列表用 task_list）") {
 		t.Fatalf("open count disappeared:\n%s", got)
 	}
 	for _, row := range rows {
@@ -299,7 +299,7 @@ func TestSnapshotCountsAFailedStartOpenAsTheAppDoes(t *testing.T) {
 		t.Fatalf("open count = %d (%v), want the two recoverable starts and the open task", total, rows)
 	}
 	text := fitSnapshot(prompts.Snapshot{Now: now, Zone: "UTC", OpenTodos: rows, OpenTodosTotal: total, OpenTodosLoaded: true})
-	if !strings.Contains(text, "开放待办：共 3 件") || !strings.Contains(text, "todo_failed「fixture todo_failed」（没开起来）") ||
+	if !strings.Contains(text, "开放任务：共 3 件") || !strings.Contains(text, "todo_failed「fixture todo_failed」（没开起来）") ||
 		!strings.Contains(text, "todo_open「fixture todo_open」") || strings.Contains(text, "todo_open「fixture todo_open」（没开起来）") {
 		t.Fatalf("roster:\n%s", text)
 	}

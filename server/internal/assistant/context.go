@@ -114,7 +114,7 @@ func (s *Service) directionClearSnapshotWith(ctx context.Context, machine, sessi
 	loc := zoneOf(cfg.Timezone)
 	web := s.webBase(ctx)
 	open, total := s.snapshotOpenTodos(ctx, web)
-	snapshot := prompts.Snapshot{Now: time.Now().In(loc), Zone: loc.String(), NoPhone: true, TasksKernel: cfg.tasksKernelOn(),
+	snapshot := prompts.Snapshot{Now: time.Now().In(loc), Zone: loc.String(), NoPhone: true,
 		Tasks: s.snapshotTasksIncludingRecent(ctx, web, false), OpenTodos: open, OpenTodosTotal: total, OpenTodosLoaded: open != nil}
 	s.addSnapshotRoles(ctx, &snapshot)
 	if s.isMain(ctx, session) {
@@ -216,7 +216,6 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	cfg := s.settings(ctx)
 	out := *snap
 	out.Now = time.Now().In(zoneOf(cfg.Timezone))
-	out.TasksKernel = cfg.tasksKernelOn()
 	if main && !background {
 		s.addSourceSyncToSnapshot(ctx, &out)
 	}

@@ -24,7 +24,6 @@ func (s *Service) withToolFolding(ctx context.Context, self string, scene toolfo
 }
 func (s *Service) loadToolPlan(ctx context.Context, self string, tools []proto.Tool, deferring, folding bool, scene toolfold.Scene) ([]proto.Tool, bool) {
 	cfg := s.settings(ctx)
-	taskKernel := cfg.tasksKernelOn()
 	guide := deferring && cfg.workGuideOn() && toolSetOf(ctx) == ""
 	cleanRound := guide && s.schedule().CleanRoundSession(self)
 	loadAll := cfg.LoadAllTools != nil && *cfg.LoadAllTools
@@ -32,7 +31,7 @@ func (s *Service) loadToolPlan(ctx context.Context, self string, tools []proto.T
 	opts := []toolfold.Option{
 		toolfold.WithDeferring(deferring), toolfold.WithLeader(deferring && s.isLeader(ctx, self)),
 		toolfold.WithPageRoutine(deferring && s.isPageRoutineSession(ctx, self)), toolfold.WithGuide(guide),
-		toolfold.WithCleanRound(cleanRound), toolfold.WithTaskKernel(taskKernel), toolfold.WithSettingsV2(cfg.settingsV2On()),
+		toolfold.WithCleanRound(cleanRound), toolfold.WithTaskKernel(true), toolfold.WithSettingsV2(cfg.settingsV2On()),
 	}
 	if folding {
 		opts = append(opts, toolfold.WithFolding(true), toolfold.WithLoadAll(loadAll), toolfold.WithSizes(foldadapt.Sizes(tools)))

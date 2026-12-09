@@ -27,7 +27,7 @@ const (
 
 // snapshotOpenTodos is the compact index that keeps every ordinary-sized open todo discoverable: all of them, newest
 // first, and how many (scopeSnapshot shows a conversation the first snapshotOpenTodoLimit of its own). A failed start
-// is open as long as the app's To-dos count it open (snapshotFailedStarts), and marked as one.
+// is open as long as the app counts it open, and marked as one.
 func (s *Service) snapshotOpenTodos(ctx context.Context, web string) ([]prompts.SnapshotOpenTodo, int) {
 	if s.ensureTodosLoaded(ctx) != nil {
 		return nil, 0
@@ -54,7 +54,7 @@ func (s *Service) snapshotOpenTodos(ctx context.Context, web string) ([]prompts.
 	}
 	s.todos.mu.RUnlock()
 	cfg := s.settings(ctx)
-	if cfg.todosV2On() && len(failed) > 0 {
+	if len(failed) > 0 {
 		s.populateTodoActiveBlockers(ctx, all)
 	}
 	open := snapshotFailedStartsWithConfig(failed, all, time.Now(), s.location(ctx), cfg)
@@ -77,48 +77,30 @@ func (s *Service) snapshotOpenTodos(ctx context.Context, web string) ([]prompts.
 	return out, len(out)
 }
 
-// snapshotFailedStarts are those of failed (failed starts) that the app's To-dos count open (triageCountsAsOpen): one
-// that still waits on the owner (rule 1, younger than triageShelveAfter) and whose row's work did not finish in a related
-// to-do (triageSupersededFailedStarts over all). The snapshot's open count is the app's, so a failed start no longer
-// takes one off it (#10365).
-func snapshotFailedStarts(failed []Todo, all []listedTodo, now time.Time) map[string]bool {
-	return snapshotFailedStartsWithConfig(failed, all, now, nil, Settings{})
-}
-
+// snapshotFailedStartsWithConfig uses the same projection as the app to count failed starts that still need attention.
 func snapshotFailedStartsWithConfig(failed []Todo, all []listedTodo, now time.Time, loc *time.Location, cfg Settings) map[string]bool {
 	if len(failed) == 0 {
 		return nil
 	}
-	if cfg.todosV2On() {
-		facts := make([]projection.Facts, len(all))
-		for i := range all {
-			facts[i] = projectionFacts(all[i], nil, loc)
-			applyTodosV2FactsConfig(&facts[i], cfg)
-		}
-		views := projection.Views(facts, now)
-		viewByID := make(map[string]assistantwire.TodoSummary, len(all))
-		for i := range all {
-			viewByID[all[i].ID] = views[i]
-		}
-		open := make(map[string]bool, len(failed))
-		for _, t := range failed {
-			v, ok := viewByID[t.ID]
-			if !ok {
-				f := projectionFacts(listedTodo{Todo: t}, nil, loc)
-				applyTodosV2FactsConfig(&f, cfg)
-				v = projection.View(f, now)
-			}
-			if projectionViewCountsAsOpen(v) {
-				open[t.ID] = true
-			}
-		}
-		return open
+	facts := make([]projection.Facts, len(all))
+	for i := range all {
+		facts[i] = projectionFacts(all[i], nil, loc)
+		applyTodosV2FactsConfig(&facts[i], cfg)
 	}
-	superseded := triageSupersededFailedStarts(all, now)
+	views := projection.Views(facts, now)
+	viewByID := make(map[string]assistantwire.TodoSummary, len(all))
+	for i := range all {
+		viewByID[all[i].ID] = views[i]
+	}
 	open := make(map[string]bool, len(failed))
 	for _, t := range failed {
-		l := listedTodo{Todo: t}
-		if triageCountsAsOpen(t, triageTodo(l, nil, now, time.Time{}, nil, superseded[t.ID])) {
+		v, ok := viewByID[t.ID]
+		if !ok {
+			f := projectionFacts(listedTodo{Todo: t}, nil, loc)
+			applyTodosV2FactsConfig(&f, cfg)
+			v = projection.View(f, now)
+		}
+		if projectionViewCountsAsOpen(v) {
 			open[t.ID] = true
 		}
 	}
@@ -171,7 +153,7 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 	loc := zoneOf(cfg.Timezone)
 	asks := s.todoAsksInZone(ctx, loc, nil)
 	var blockersByTodo map[string][]assistantwire.TodoActiveBlocker
-	if cfg.todosV2On() && len(list) > 0 {
+	if len(list) > 0 {
 		tmp := make([]listedTodo, len(list))
 		for i := range list {
 			tmp[i] = listedTodo{Todo: list[i]}
@@ -247,7 +229,7 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 			if st == "not_started" || st == "followup" {
 				var gate *assistantwire.RepoGate
 				if bound := reposByTodo[t.ID]; len(bound) > 0 {
-					gate = snapshotRepoGate(t, bound, cfg.todosV2On())
+					gate = projectRepoGate(t, bound)
 				}
 				if prState := openPRSnapshotState(triageOpenPRs(t, now), gate); prState != "" {
 					st = prState
@@ -560,17 +542,14 @@ func snapshotDoneRuleWithConfig(t Todo, agents []proto.Session, ask *todoAsk, de
 		return proto.Session{}, false
 	}
 	lt := listedTodo{Todo: t, Ask: ask, DecisionReview: decision, ActiveBlockers: activeBlockers}
-	if cfg.todosV2On() {
-		sessions := make(map[[2]string]proto.Session, len(agents))
-		for _, c := range agents {
-			sessions[[2]string{c.MachineID, c.SessionID}] = c
-		}
-		f := projectionFacts(lt, sessions, loc)
-		applyTodosV2FactsConfig(&f, cfg)
-		view := projection.View(f, now)
-		return todoTriageFromProjectionView(lt, view, lookup).Rule, view.CanWait
+	sessions := make(map[[2]string]proto.Session, len(agents))
+	for _, c := range agents {
+		sessions[[2]string{c.MachineID, c.SessionID}] = c
 	}
-	return triageTodo(lt, lookup, now, time.Time{}, loc, false).Rule, false
+	f := projectionFacts(lt, sessions, loc)
+	applyTodosV2FactsConfig(&f, cfg)
+	view := projection.View(f, now)
+	return todoTriageFromProjectionView(lt, view, lookup).Rule, view.CanWait
 }
 
 // deliveryAwaitsReview is the snapshot's unaccepted live state at rest. A new working stretch is still work in

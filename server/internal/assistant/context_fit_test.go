@@ -183,7 +183,7 @@ func TestFitSnapshotHardCutKeepsOpenTodoCountAndEntrance(t *testing.T) {
 	if !strings.HasSuffix(got, "\n"+prompts.SnapshotCut()) {
 		t.Fatalf("fixture did not exercise the hard cut:\n%s", got)
 	}
-	if !strings.Contains(got, "开放待办：共 26 件（完整列表用 todo_list）") {
+	if !strings.Contains(got, "开放任务：共 26 件（完整列表用 task_list）") {
 		t.Fatalf("the hard cut lost the protected open-todo summary:\n%s", got)
 	}
 }

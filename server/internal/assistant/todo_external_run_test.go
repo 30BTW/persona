@@ -358,11 +358,8 @@ func TestTodoExternalRunKeepsProjectionWithSavedOptOut(t *testing.T) {
 	if last := triageLastActivity(listedTodo{Todo: got}, nil, time.Time{}, true); !last.Equal(runAt) {
 		t.Fatalf("v2 last activity ignored the external run: %v", last)
 	}
-	if todoHasWork(got, false) {
-		t.Fatal("rolled-back todoHasWork counted the external run")
-	}
-	if !todoHasWork(got, true) {
-		t.Fatal("v2 todoHasWork ignored the external run")
+	if !todoHasWork(got) {
+		t.Fatal("reopening ignored the active external run with saved opt-out")
 	}
 }
 
