@@ -789,20 +789,41 @@ func TestConversationSendUrgentPriorityAndInterject(t *testing.T) {
 			t.Fatalf("expected refusal for %s", raw)
 		}
 	}
-	// Default off: urgent still waits for the 2-minute owner quiet window.
-	s.relays.mu.Lock()
-	s.relays.st.Spoke = map[string]time.Time{"conv2": time.Now().UTC()}
-	s.relays.mu.Unlock()
+	// Default off: urgent has no standing of its own. The owner's turn in conv2 holds it like any other relay (no
+	// relay waits for owner silence after the turn since #27788, but the turn itself is still protected).
+	s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv2"})
 	if out, err := s.toolConversationSend(ctx, "conv1", json.RawMessage(`{"id":"conv2","text":"off-urgent","priority":"urgent"}`)); err != nil || !strings.Contains(out, "queued") || f.sentTo("conv2") != 0 {
-		t.Fatalf("default-off urgent should wait: out=%q err=%v sent=%d", out, err, f.sentTo("conv2"))
+		t.Fatalf("default-off urgent should wait for the owner's turn: out=%q err=%v sent=%d", out, err, f.sentTo("conv2"))
 	}
-	// Opt-in: urgent jumps the queue and skips the quiet window.
+	// Opt-in: urgent jumps the queue, but without the owner's quote it does not cut into the owner's turn.
 	setSettings(t, s, func(v *Settings) { v.UrgentRelay = true })
 	if out, err := s.toolConversationSend(ctx, "conv1", json.RawMessage(`{"id":"conv2","text":"on-p0","priority":"p0"}`)); err != nil || !strings.Contains(out, "queued") {
 		t.Fatalf("on-p0 send: out=%q err=%v", out, err)
 	}
-	waitFor(t, "p0 jumps ahead of normal queued message", func() bool { return f.sentTo("conv2") == 1 && s.queuedFor("conv2") == 1 })
-	if got, _ := f.lastSend(t)["text"].(string); !strings.Contains(got, "on-p0") || !strings.Contains(got, "p0") {
+	if sent := f.sentTo("conv2"); sent != 0 {
+		t.Fatalf("an unquoted p0 went into the owner's turn: sent=%d", sent)
+	}
+	// The owner's round runs and ends: the p0 goes in first, ahead of the older default-off message.
+	ownerRound := func(status string) {
+		sessions := []proto.Session{
+			{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+			{SessionID: "conv2", MachineID: "server", Assistant: true, Status: status, Title: "Worker"},
+		}
+		f.setSessions("server", sessions...)
+		s.setSessions("server", sessions)
+	}
+	ownerRound(proto.StatusWorking)
+	waitFor(t, "the owner's round seen working", func() bool {
+		s.relays.mu.Lock()
+		defer s.relays.mu.Unlock()
+		return s.relays.ownerTurns["conv2"].working
+	})
+	if sent := f.sentTo("conv2"); sent != 0 {
+		t.Fatalf("delivered during the owner's round: sent=%d", sent)
+	}
+	ownerRound(proto.StatusIdle)
+	waitFor(t, "p0 delivered once the owner's round ends", func() bool { return f.sentTo("conv2") >= 1 })
+	if got := f.sentTexts("conv2")[0]; !strings.Contains(got, "on-p0") || !strings.Contains(got, "p0") {
 		t.Fatalf("first delivered = %q, want on-p0 with priority banner", got)
 	}
 	// Opt-in interrupt from main reuses native preemption on a busy target.
