@@ -6,6 +6,7 @@ its private key, identity, or any notarization credential. Fixed identifiers
 keep macOS privacy grants across updates; hashes are generated afterward.
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -59,6 +60,30 @@ def sign_one(path, identity, verify=True):
             raise RuntimeError(f"{path.name}: unexpected designated requirement")
 
 
+NOTARY_STATUS = re.compile(r"^[A-Za-z ]{1,32}$")
+NOTARY_ID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def verify_notary_output(output, issuer=""):
+    text = (output or "").lstrip()
+    if not text.startswith("{"):
+        raise RuntimeError("Apple notarization did not return a valid JSON status")
+    try:
+        payload, _ = json.JSONDecoder().raw_decode(text)
+    except json.JSONDecodeError:
+        raise RuntimeError("Apple notarization did not return a valid JSON status") from None
+    if not isinstance(payload, dict):
+        raise RuntimeError("Apple notarization did not return a valid JSON status")
+    status = payload.get("status")
+    if status == "Accepted":
+        return
+    safe_status = status if isinstance(status, str) and NOTARY_STATUS.fullmatch(status) else "unknown"
+    submission_id = payload.get("id")
+    if isinstance(submission_id, str) and NOTARY_ID.fullmatch(submission_id) and submission_id != issuer:
+        raise RuntimeError(f"Apple notarization was not accepted (status={safe_status}, id={submission_id})")
+    raise RuntimeError(f"Apple notarization was not accepted (status={safe_status})")
+
+
 def notarize_files(files, key_id, issuer, key_text="", key_path=None):
     if not files:
         raise RuntimeError("no darwin command-line binaries to notarize")
@@ -97,7 +122,7 @@ def notarize_files(files, key_id, issuer, key_text="", key_path=None):
             submit_key = temp_key
 
         try:
-            run(
+            output = run(
                 [
                     "xcrun",
                     "notarytool",
@@ -109,10 +134,13 @@ def notarize_files(files, key_id, issuer, key_text="", key_path=None):
                     key_id,
                     "--issuer",
                     issuer,
+                    "--output-format",
+                    "json",
                     "--wait",
                 ],
                 secret=True,
             )
+            verify_notary_output(output, issuer=issuer)
         finally:
             if temp_key is not None and temp_key.exists():
                 temp_key.unlink()

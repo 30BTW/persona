@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import stat
@@ -67,7 +68,7 @@ class DarwinSigningTests(unittest.TestCase):
                         info.filename: stat.S_IMODE(info.external_attr >> 16)
                         for info in zf.infolist()
                     }
-                return ""
+                return json.dumps({"id": "11111111-2222-3333-4444-555555555555", "status": "Accepted"})
 
             with patch.object(sign_darwin_cli, "run", side_effect=run):
                 sign_darwin_cli.notarize_files(
@@ -84,6 +85,56 @@ class DarwinSigningTests(unittest.TestCase):
             self.assertFalse(observed["key_path"].exists())
             self.assertEqual(observed["zip_names"], ["persona-node-darwin-amd64", "personad-darwin-arm64"])
             self.assertEqual(observed["zip_modes"]["personad-darwin-arm64"], 0o755)
+
+    def test_notarize_requires_accepted_json_verdict(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / "personad-darwin-arm64"
+            binary.write_bytes(b"arm64-bytes")
+            accepted_argv = []
+
+            def fake_accepted(argv, secret=False):
+                accepted_argv.extend(argv)
+                return json.dumps({"id": "11111111-2222-3333-4444-555555555555", "status": "Accepted"}) + "\nxcrun: trailing warning\n"
+
+            with patch.object(sign_darwin_cli, "run", side_effect=fake_accepted):
+                sign_darwin_cli.notarize_files(
+                    [binary],
+                    key_id="KEY123",
+                    issuer="ISS456",
+                    key_text="-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----",
+                )
+            fmt_index = accepted_argv.index("--output-format")
+            self.assertEqual(accepted_argv[fmt_index + 1], "json")
+            self.assertEqual(accepted_argv[-1], "--wait")
+
+            rejected_outputs = (
+                json.dumps({"id": "22222222-3333-4444-5555-666666666666", "status": "Invalid", "message": "SECRET_RAW_DETAIL"}),
+                json.dumps({"id": "22222222-3333-4444-5555-666666666666", "status": "Rejected", "message": "SECRET_RAW_DETAIL"}),
+                json.dumps({"id": "22222222-3333-4444-5555-666666666666", "status": "In Progress", "message": "SECRET_RAW_DETAIL"}),
+                "",
+                "not-json SECRET_RAW_DETAIL",
+            )
+            for output in rejected_outputs:
+                key_seen = []
+
+                def fake_rejected(argv, secret=False, payload=output):
+                    key_seen.append(Path(argv[argv.index("--key") + 1]))
+                    return payload
+
+                with self.subTest(output=output), patch.object(sign_darwin_cli, "run", side_effect=fake_rejected):
+                    with self.assertRaises(RuntimeError) as cm:
+                        sign_darwin_cli.notarize_files(
+                            [binary],
+                            key_id="KEY123",
+                            issuer="ISS456",
+                            key_text="-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----",
+                        )
+                message = str(cm.exception)
+                for secret_text in ("SECRET_RAW_DETAIL", "KEY123", "ISS456", "PRIVATE KEY"):
+                    self.assertNotIn(secret_text, message)
+                self.assertEqual(len(key_seen), 1)
+                self.assertFalse(key_seen[0].exists())
 
     def test_notarize_requires_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
