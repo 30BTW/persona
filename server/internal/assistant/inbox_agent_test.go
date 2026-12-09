@@ -493,7 +493,7 @@ func TestInboxItemAboutATask(t *testing.T) {
 	if !h.Service.linkTask(ctx, it, h.Service.activeTasks(ctx)) {
 		t.Fatal("not linked")
 	}
-	if c := onlyCall(t, calls()); !strings.Contains(c.User, todo.ID+"：修登录崩溃") {
+	if c := onlyJudgeCall(t, calls()); !strings.Contains(c.User, todo.ID+"：修登录崩溃") {
 		t.Fatalf("the judge was not shown the task:\n%s", c.User)
 	}
 	if it.Agent == nil || it.Agent.TodoID != "" {
