@@ -58,6 +58,7 @@ type hubLink struct {
 	since      map[linkKey]int // what a subscription catches up from (a run's base, moved on by the lines seen: saw)
 	seen       map[linkKey]string
 	conn       *websocket.Conn
+	writer     *linkWriter
 	ctx        context.Context // active run's context (nil when stopped)
 	cancel     context.CancelFunc
 	lang       i18n.Lang
@@ -109,7 +110,7 @@ func (l *linkListener) close() {
 	delete(h.listeners, l)
 	var stop context.CancelFunc
 	if len(h.listeners) == 0 && h.cancel != nil {
-		stop, h.cancel, h.ctx, h.conn = h.cancel, nil, nil, nil
+		stop, h.cancel, h.ctx, h.conn, h.writer = h.cancel, nil, nil, nil, nil
 	}
 	h.mu.Unlock()
 	if stop != nil {
@@ -131,15 +132,14 @@ func (l *linkListener) watch(k linkKey, since int) {
 	if first || since < h.since[k] {
 		h.since[k] = since
 	}
-	conn := h.conn
+	if first && h.writer != nil {
+		h.writer.enqueue(linkSubMsg{typ: "subscribe", key: k, since: since})
+	}
 	if hub, ok := h.machineHub[k.machine]; ok && hub != "" && h.hubID != "" && hub != h.hubID && !h.elsewhere[k.machine] {
 		h.elsewhere[k.machine] = true
 		h.logf("hub link: %s is another hub's machine: its conversations are followed by the 5 s look only", k.machine)
 	}
 	h.mu.Unlock()
-	if first && conn != nil {
-		h.subscribe(conn, "subscribe", k, since)
-	}
 }
 
 func (l *linkListener) unwatch(k linkKey) {
@@ -164,19 +164,90 @@ func (h *hubLink) unwatchLocked(k linkKey) {
 	delete(h.subs, k)
 	delete(h.since, k)
 	delete(h.seen, k)
-	if conn := h.conn; conn != nil {
-		go h.subscribe(conn, "unsubscribe", k, 0)
+	if h.writer != nil {
+		h.writer.enqueue(linkSubMsg{typ: "unsubscribe", key: k})
 	}
 }
 
-func (h *hubLink) subscribe(conn *websocket.Conn, typ string, k linkKey, since int) {
-	f := map[string]any{"type": typ, "machine_id": k.machine, "session_id": k.session}
-	if typ == "subscribe" {
-		f["since_seq"], f["lazy_images"] = since, true
+type linkSubMsg struct {
+	typ   string
+	key   linkKey
+	since int
+}
+
+// linkWriter serializes outbound subscribe and unsubscribe frames for one WebSocket connection in the exact
+// order h.mu updated h.subs.
+type linkWriter struct {
+	conn *websocket.Conn
+	wake chan struct{}
+
+	mu     sync.Mutex
+	queue  []linkSubMsg
+	closed bool
+}
+
+func newLinkWriter(conn *websocket.Conn, initial []linkSubMsg) *linkWriter {
+	w := &linkWriter{conn: conn, wake: make(chan struct{}, 1), queue: initial}
+	if len(initial) > 0 {
+		w.wake <- struct{}{}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	return w
+}
+
+func (w *linkWriter) enqueue(msg linkSubMsg) {
+	w.mu.Lock()
+	if !w.closed {
+		w.queue = append(w.queue, msg)
+		select {
+		case w.wake <- struct{}{}:
+		default:
+		}
+	}
+	w.mu.Unlock()
+}
+
+func (w *linkWriter) stop() {
+	w.mu.Lock()
+	w.closed = true
+	w.queue = nil
+	w.mu.Unlock()
+}
+
+func (w *linkWriter) run(ctx context.Context) {
+	for {
+		w.mu.Lock()
+		if len(w.queue) == 0 {
+			w.mu.Unlock()
+			select {
+			case <-w.wake:
+				continue
+			case <-ctx.Done():
+				return
+			}
+		}
+		batch := w.queue
+		w.queue = nil
+		w.mu.Unlock()
+		for _, msg := range batch {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := writeLinkSub(ctx, w.conn, msg); err != nil {
+				_ = w.conn.CloseNow()
+				return
+			}
+		}
+	}
+}
+
+func writeLinkSub(parent context.Context, conn *websocket.Conn, msg linkSubMsg) error {
+	f := map[string]any{"type": msg.typ, "machine_id": msg.key.machine, "session_id": msg.key.session}
+	if msg.typ == "subscribe" {
+		f["since_seq"], f["lazy_images"] = msg.since, true
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	_ = writeJSON(ctx, conn, f)
+	return writeJSON(ctx, conn, f)
 }
 
 // run keeps the link up while there are listeners, waiting backoff between attempts.
@@ -223,27 +294,39 @@ func (h *hubLink) session(ctx context.Context) (connected bool, err error) {
 		h.mu.Unlock()
 		return false, ctx.Err()
 	}
+	initial := make([]linkSubMsg, 0, len(h.subs))
+	for k := range h.subs {
+		initial = append(initial, linkSubMsg{typ: "subscribe", key: k, since: h.since[k]})
+	}
+	w := newLinkWriter(conn, initial)
 	h.conn = conn
+	h.writer = w
 	if h.down {
 		h.logf("hub link: connected again")
 	}
 	h.down = false
-	subs := make(map[linkKey]int, len(h.subs))
-	for k := range h.subs {
-		subs[k] = h.since[k]
-	}
 	clear(h.seen)
 	h.mu.Unlock()
+	wctx, wcancel := context.WithCancel(ctx)
+	wdone := make(chan struct{})
+	go func() {
+		defer close(wdone)
+		w.run(wctx)
+	}()
 	defer func() {
 		h.mu.Lock()
 		if h.conn == conn {
 			h.conn = nil
 		}
+		if h.writer == w {
+			h.writer = nil
+		}
 		h.mu.Unlock()
+		w.stop()
+		wcancel()
+		_ = conn.CloseNow()
+		<-wdone
 	}()
-	for k, since := range subs {
-		h.subscribe(conn, "subscribe", k, since)
-	}
 	// Whatever happened while the link was down: everyone checks.
 	h.dispatch(linkEvent{})
 	for {

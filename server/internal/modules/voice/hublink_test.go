@@ -351,3 +351,54 @@ func TestHubLinkCloseClearsConnAndSupersededRunDoesNotMarkDown(t *testing.T) {
 		t.Fatalf("superseded run logged a bogus reconnect error: %s", gotLogs)
 	}
 }
+
+// Rapid unwatch/watch transitions on the same conversation key must arrive on the hub WebSocket in the exact
+// order h.subs changed, never allowing a later subscribe to overtake an earlier unsubscribe and leave the
+// hub unsubscribed while the listener still watches the key.
+func TestHubLinkSubscribeUnsubscribePreservesOrder(t *testing.T) {
+	srv, conns := startFakeHubWS(t, nil)
+	h := newHubLink(newHubClient(srv.URL, "t"), log.New(io.Discard, "", 0).Printf)
+
+	l := h.listen()
+	defer l.close()
+	k := linkKey{"m", "s1"}
+	l.watch(k, 0)
+
+	ws := <-conns
+	waitHubFrame(t, ws.frames, "subscribe", "s1")
+
+	readFrame := func() hubWSFrame {
+		t.Helper()
+		select {
+		case f := <-ws.frames:
+			return f
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for hub frame")
+			return hubWSFrame{}
+		}
+	}
+
+	for i := range 20 {
+		l.unwatch(k)
+		l.watch(k, i+1)
+
+		first := readFrame()
+		second := readFrame()
+		if first.Type != "unsubscribe" || second.Type != "subscribe" {
+			t.Fatalf("iteration %d: got wire order [%s, %s], want [unsubscribe, subscribe]", i, first.Type, second.Type)
+		}
+	}
+
+	// Verify the reverse transition (watch then unwatch) also preserves FIFO wire order.
+	k2 := linkKey{"m", "s2"}
+	for i := range 20 {
+		l.watch(k2, i)
+		l.unwatch(k2)
+
+		first := readFrame()
+		second := readFrame()
+		if first.Type != "subscribe" || second.Type != "unsubscribe" {
+			t.Fatalf("reverse iteration %d: got wire order [%s, %s], want [subscribe, unsubscribe]", i, first.Type, second.Type)
+		}
+	}
+}
