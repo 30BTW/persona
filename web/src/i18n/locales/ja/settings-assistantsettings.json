@@ -1,6 +1,6 @@
 {
   "fresh_section_title": "会話の続きに新しい区切りを自動で作る",
-  "fresh_section_hint": "長く続く会話の履歴が増え、やり取りが途切れたら、要約を引き継いで新しい区切りを作れます。以前のメッセージは同じ会話に残ります。",
+  "fresh_section_hint": "長く続く会話の履歴が増え、やり取りが途切れたら、Persona が要約を引き継いで新しい区切りを作れます。以前のメッセージは同じ会話に残ります。",
   "fresh_section_idle_minutes": "待ち時間（分）",
   "fresh_section_idle_minutes_hint": "タスクが終わった後は早めに区切ることがあります。",
   "fresh_section_min_compactions": "履歴の要約回数",

@@ -184,6 +184,12 @@ const SHARED_INDEX: SearchGroup[] = [
     ),
     anchor: "agents",
   },
+  {
+    tab: "persona",
+    group: path(t("settings-assistantsettings.agents_title"), t("settings-assistantsettings.wait_until")),
+    hint: t("settings-assistantsettings.wait_until_hint"),
+    anchor: "wait-until",
+  },
   { tab: "persona", group: t("settings-assistantsettings.inbox_todo_forward"), anchor: "inbox-todo-forward" },
   { tab: "persona", group: t("settings-assistantsettings.advanced_automation"), anchor: "advanced-automation" },
   ...([
