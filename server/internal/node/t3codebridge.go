@@ -207,10 +207,12 @@ var errT3CodeNoCLI = errors.New("这台电脑上找不到 t3 命令行")
 
 // t3codeBridgeState holds the in-process T3 Code bridge lifecycle on RuntimeHost.
 type t3codeBridgeState struct {
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	done   chan struct{}
-	status string
+	// lifecycleMu serializes start/stop transitions across unlocked waits (<-done); always acquired before mu.
+	lifecycleMu sync.Mutex
+	mu          sync.Mutex
+	cancel      context.CancelFunc
+	done        chan struct{}
+	status      string
 }
 
 // setT3CodeBridge starts or stops the T3 Code runtime bridge on rh.
@@ -220,6 +222,8 @@ func (rh *RuntimeHost) setT3CodeBridge(on bool) {
 		return
 	}
 	b := &rh.t3code
+	b.lifecycleMu.Lock()
+	defer b.lifecycleMu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.cancel != nil {
@@ -230,12 +234,15 @@ func (rh *RuntimeHost) setT3CodeBridge(on bool) {
 		base = context.Background()
 	}
 	ctx, cancel := context.WithCancel(base)
-	b.cancel, b.done, b.status = cancel, make(chan struct{}), ""
-	go rh.t3codeBridgeLoop(ctx, b.done)
+	done := make(chan struct{})
+	b.cancel, b.done, b.status = cancel, done, ""
+	go rh.t3codeBridgeLoop(ctx, done)
 }
 
 func (rh *RuntimeHost) stopT3CodeBridge(reason string) {
 	b := &rh.t3code
+	b.lifecycleMu.Lock()
+	defer b.lifecycleMu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.cancel == nil {

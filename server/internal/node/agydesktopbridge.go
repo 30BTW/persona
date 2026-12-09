@@ -53,15 +53,18 @@ var (
 var agyDesktopInstanceSeq atomic.Uint64
 
 type agyDesktopBridge struct {
-	mu         sync.Mutex
-	cancel     context.CancelFunc
-	done       chan struct{}
-	instance   string
-	pid        int
-	connected  bool // the companion started as instance has said hello on runtime.sock
-	wakeCh     chan struct{}
-	yieldGrace time.Duration
-	takeover   sync.Mutex
+	// lifecycleMu serializes setAgyDesktopBridge start/stop transitions across unlocked waits (<-done);
+	// always acquired before mu.
+	lifecycleMu sync.Mutex
+	mu          sync.Mutex
+	cancel      context.CancelFunc
+	done        chan struct{}
+	instance    string
+	pid         int
+	connected   bool // the companion started as instance has said hello on runtime.sock
+	wakeCh      chan struct{}
+	yieldGrace  time.Duration
+	takeover    sync.Mutex
 }
 
 // agyDesktopHub describes a live local Antigravity Desktop hub discovered from
@@ -112,6 +115,8 @@ func (rh *RuntimeHost) wakeAgyDesktopBridge() {
 
 func (rh *RuntimeHost) setAgyDesktopBridge(on bool) {
 	b := &rh.agyDesktop
+	b.lifecycleMu.Lock()
+	defer b.lifecycleMu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if on && agyDesktopBridgePlatform != "darwin" {
@@ -135,9 +140,11 @@ func (rh *RuntimeHost) setAgyDesktopBridge(on bool) {
 		base = context.Background()
 	}
 	ctx, cancel := context.WithCancel(base)
-	b.cancel, b.done = cancel, make(chan struct{})
-	b.wakeCh = make(chan struct{}, 1)
-	go rh.agyDesktopBridgeLoop(ctx, b.done, b.wakeCh)
+	done := make(chan struct{})
+	wakeCh := make(chan struct{}, 1)
+	b.cancel, b.done = cancel, done
+	b.wakeCh = wakeCh
+	go rh.agyDesktopBridgeLoop(ctx, done, wakeCh)
 }
 
 func agyDesktopDataDirs() []string {

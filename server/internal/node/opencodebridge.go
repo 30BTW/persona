@@ -49,15 +49,18 @@ var (
 var opencodeInstanceSeq atomic.Uint64
 
 type opencodeBridge struct {
-	mu         sync.Mutex
-	cancel     context.CancelFunc
-	done       chan struct{}
-	instance   string
-	bin        string
-	connected  bool // the companion started as instance has said hello on runtime.sock
-	wakeCh     chan struct{}
-	yieldGrace time.Duration
-	takeover   sync.Mutex
+	// lifecycleMu serializes setOpencodeBridge start/stop transitions across unlocked waits (<-done);
+	// always acquired before mu.
+	lifecycleMu sync.Mutex
+	mu          sync.Mutex
+	cancel      context.CancelFunc
+	done        chan struct{}
+	instance    string
+	bin         string
+	connected   bool // the companion started as instance has said hello on runtime.sock
+	wakeCh      chan struct{}
+	yieldGrace  time.Duration
+	takeover    sync.Mutex
 }
 
 func (rh *RuntimeHost) builtinOpencodeInstance() string {
@@ -91,6 +94,8 @@ func (rh *RuntimeHost) wakeOpencodeBridge() {
 
 func (rh *RuntimeHost) setOpencodeBridge(on bool) {
 	b := &rh.opencode
+	b.lifecycleMu.Lock()
+	defer b.lifecycleMu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if on == (b.cancel != nil) {
@@ -111,9 +116,11 @@ func (rh *RuntimeHost) setOpencodeBridge(on bool) {
 		base = context.Background()
 	}
 	ctx, cancel := context.WithCancel(base)
-	b.cancel, b.done = cancel, make(chan struct{})
-	b.wakeCh = make(chan struct{}, 1)
-	go rh.opencodeBridgeLoop(ctx, b.done, b.wakeCh)
+	done := make(chan struct{})
+	wakeCh := make(chan struct{}, 1)
+	b.cancel, b.done = cancel, done
+	b.wakeCh = wakeCh
+	go rh.opencodeBridgeLoop(ctx, done, wakeCh)
 }
 
 func opencodeBridgeDisabled() bool {

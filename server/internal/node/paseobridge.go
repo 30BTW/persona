@@ -546,9 +546,11 @@ func dirExists(p string) bool {
 
 // paseoBridge runs the bridge for a runtime host while the engine wants it.
 type paseoBridge struct {
-	mu     sync.Mutex
-	cancel context.CancelFunc // ends the running loop; nil while it does not run
-	done   chan struct{}
+	// lifecycleMu serializes start/stop transitions across unlocked waits (<-done); always acquired before mu.
+	lifecycleMu sync.Mutex
+	mu          sync.Mutex
+	cancel      context.CancelFunc // ends the running loop; nil while it does not run
+	done        chan struct{}
 	// status is why the last run could not start or ended, for node.info: what the bridge printed about it when it
 	// did (paseoExited), else the error. "" until a run fails; a run that starts leaves it, so a bridge that exits
 	// again and again keeps saying why while the next run starts.
@@ -572,6 +574,8 @@ func (rh *RuntimeHost) setPaseoBridge(on bool) {
 		return
 	}
 	b := &rh.paseo
+	b.lifecycleMu.Lock()
+	defer b.lifecycleMu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.cancel != nil {
@@ -582,12 +586,15 @@ func (rh *RuntimeHost) setPaseoBridge(on bool) {
 		base = context.Background()
 	}
 	ctx, cancel := context.WithCancel(base)
-	b.cancel, b.done, b.status, b.since, b.tail = cancel, make(chan struct{}), "", time.Time{}, nil
-	go rh.paseoBridgeLoop(ctx, b.done)
+	done := make(chan struct{})
+	b.cancel, b.done, b.status, b.since, b.tail = cancel, done, "", time.Time{}, nil
+	go rh.paseoBridgeLoop(ctx, done)
 }
 
 func (rh *RuntimeHost) stopPaseoBridge(reason string) {
 	b := &rh.paseo
+	b.lifecycleMu.Lock()
+	defer b.lifecycleMu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.cancel == nil {
