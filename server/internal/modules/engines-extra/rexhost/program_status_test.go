@@ -1,6 +1,7 @@
 package rexhost
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -171,4 +172,104 @@ func TestRexWatchProgramStatusUrgency(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("Watch urgency = %v, want %v", got, want)
 	}
+}
+
+func TestRexPromptProgramStatusAgents(t *testing.T) {
+	pane := host.PaneRef{Kind: host.Rex, ID: "block:b1"}
+
+	for _, tc := range []struct {
+		name, program, argv0, app string
+	}{
+		{"pi under node", "node", "node", "pi"},
+		{"opencode", "opencode", "opencode", "opencode"},
+		{"amp", "amp", "amp", "amp"},
+		{"droid", "droid", "droid", "droid"},
+		{"antigravity", "antigravity", "antigravity", "antigravity"},
+	} {
+		t.Run("accepts "+tc.name, func(t *testing.T) {
+			f := sampleRex()
+			f.procs["block:b1"] = fmt.Sprintf(`{"foreground":{"pid":42,"name":%q,"argv0":%q}}`, tc.program, tc.argv0)
+			f.statuses = map[string]string{
+				"block:b1": fmt.Sprintf(`{"records":[{"app":%q,"state":"idle","owner":{"pid":42,"name":%q}}]}`, tc.app, tc.program),
+			}
+			h := New(f.client())
+			if err := h.Prompt(t.Context(), pane, "hello\x1bworld"); err != nil {
+				t.Fatalf("Prompt(%s) = %v, want nil", tc.name, err)
+			}
+			events := f.calledMethod("block.event")
+			if len(events) != 1 || strings.Contains(events[0].stdin, "\x1b") {
+				t.Fatalf("paste calls = %+v", events)
+			}
+			if keys := f.calledMethod("send-key"); len(keys) != 1 {
+				t.Fatalf("send-key calls = %+v, want 1", keys)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name, process, statuses string
+		wantLookup              bool
+	}{
+		{"shell with stale record", `{"foreground":{"pid":42,"name":"bash","argv0":"-bash"}}`, `{"records":[{"app":"pi","state":"idle","owner":{"pid":42,"name":"bash"}}]}`, false},
+		{"exited foreground", `{"last_exit":{"exit_code":0},"foreground":null}`, `{"records":[{"app":"pi","state":"idle","owner":{"pid":42,"name":"node"}}]}`, false},
+		{"stale PID", `{"foreground":{"pid":42,"name":"node","argv0":"node"}}`, `{"records":[{"app":"pi","state":"idle","owner":{"pid":41,"name":"node"}}]}`, true},
+		{"reused PID", `{"foreground":{"pid":42,"name":"python3","argv0":"python3"}}`, `{"records":[{"app":"pi","state":"idle","owner":{"pid":42,"name":"node"}}]}`, true},
+		{"unattributed record", `{"foreground":{"pid":42,"name":"node","argv0":"node"}}`, `{"records":[{"app":"pi","state":"idle"}]}`, true},
+		{"non-agent app", `{"foreground":{"pid":42,"name":"make","argv0":"make"}}`, `{"records":[{"app":"make","state":"working","owner":{"pid":42,"name":"make"}}]}`, true},
+	} {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			f := sampleRex()
+			f.procs["block:b1"] = tc.process
+			f.statuses = map[string]string{"block:b1": tc.statuses}
+			h := New(f.client())
+			if _, err := h.Snapshot(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			f.mu.Lock()
+			f.calls = nil
+			f.mu.Unlock()
+			if err := h.Prompt(t.Context(), pane, "hi"); !errors.Is(err, host.ErrNotDelivered) {
+				t.Fatalf("Prompt(%s) = %v, want ErrNotDelivered", tc.name, err)
+			}
+			if len(f.calledMethod("block.event")) != 0 || len(f.calledMethod("send-key")) != 0 {
+				t.Fatalf("Prompt(%s) sent input despite rejection", tc.name)
+			}
+			lookedUp := slices.ContainsFunc(f.calledMethod("program_status"), func(c fakeRexCall) bool {
+				return slices.Contains(c.args, "block:b1")
+			})
+			if lookedUp != tc.wantLookup {
+				t.Errorf("program_status called = %v, want %v", lookedUp, tc.wantLookup)
+			}
+		})
+	}
+
+	t.Run("does not submit if OSC-7501 agent exits before enter", func(t *testing.T) {
+		f := sampleRex()
+		f.procs["block:b1"] = `{"foreground":{"pid":42,"name":"opencode","argv0":"opencode"}}`
+		f.statuses = map[string]string{
+			"block:b1": `{"records":[{"app":"opencode","state":"idle","owner":{"pid":42,"name":"opencode"}}]}`,
+		}
+		h := New(rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			out, err := f.run(ctx, bin, stdin, args...)
+			if slices.Contains(args, "block.event") {
+				f.mu.Lock()
+				f.procs["block:b1"] = `{"foreground":{"pid":42,"name":"zsh","argv0":"-zsh"}}`
+				f.mu.Unlock()
+			}
+			return out, err
+		}))
+		err := h.Prompt(t.Context(), pane, "hi")
+		if err == nil {
+			t.Fatal("Prompt succeeded after agent exited mid-paste")
+		}
+		if errors.Is(err, host.ErrNotDelivered) {
+			t.Fatalf("mid-paste exit should not claim ErrNotDelivered: %v", err)
+		}
+		if len(f.calledMethod("block.event")) != 1 {
+			t.Fatalf("paste calls = %d, want 1", len(f.calledMethod("block.event")))
+		}
+		if len(f.calledMethod("send-key")) != 0 {
+			t.Fatalf("send-key was called after agent exited to shell")
+		}
+	})
 }

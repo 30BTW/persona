@@ -562,7 +562,19 @@ func (h *Host) front(ctx context.Context, sid string, pane host.PaneRef) error {
 	if err != nil {
 		return rexInputErr(err)
 	}
-	if rexAgentKind(p.Foreground()) == "" {
+	fg := p.Foreground()
+	if fg == nil || rexShellOrHerdr(fg) {
+		return host.Mark(fmt.Errorf("rex: no agent runs in front of block %s", pane.ID), host.ErrNotDelivered)
+	}
+	if rexAgentKind(fg) != "" {
+		return nil
+	}
+	var a host.Agent
+	h.applyProgramStatus(ctx, sid, pane.ID, fg, &a)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if a.Agent == "" {
 		return host.Mark(fmt.Errorf("rex: no agent runs in front of block %s", pane.ID), host.ErrNotDelivered)
 	}
 	return nil
