@@ -1015,6 +1015,21 @@ Source percent signs are literal text, while catalog `%%` is an escaped percent.
 A catalog can be valid JSON and still fail every Apple consumer (#1123): inserting a complete string entry inside another entry's `localizations` makes the new key look like a locale with no `stringUnit`. The required en / zh-Hans / ja entries may remain valid, so checking only those languages misses it. Reject nested string entries in every locale object, keep new entries as siblings under `strings`, and verify that moving them preserves all translations.
 
 
+## A generic `StringProtocol` overload takes every literal from its `LocalizedStringKey` twin (2026-12-09, #27113)
+
+When a helper has two overloads, one taking `LocalizedStringKey` and one generic over `S: StringProtocol`, Swift sends every
+string literal to the generic one: a literal's default type is `String`, which fits `S` as it is, and Swift ranks that above
+converting it to `LocalizedStringKey`. The title becomes `Text(String)`, drawn verbatim and never looked up. From #10571
+until #27811, `accessibleConfirmationDialog` did this to 62 confirmation titles written as literals: in Chinese and
+Japanese they showed their English key ("Regenerate Persona's Files") over a translated message and buttons. The catalog
+held every key with its translations, so no catalog check failed; a UI test waiting for the Chinese title caught it.
+
+Mark the generic overload `@_disfavoredOverload`, as SwiftUI marks its own `Text(_: some StringProtocol)`: a literal then
+takes the `LocalizedStringKey` overload, and a `String` (`String(localized:)`, a name) still takes the generic one.
+`ConfirmationDialogRuleTests.aLiteralTitleIsLookedUp` keeps the shared rule's overloads disfavored. Before relying on a
+helper that takes text both ways, compile a few lines that call it with a literal and a `String` and print which overload
+ran.
+
 ## Asynchronous HTML sandbox loading and teardown (#2025)
 
 Rule-list compilation is asynchronous; calling only `stopLoading()` in `dismantleUIView` cannot stop an unfinished compilation from reloading the page later. Cancel the previous task and advance the generation on every load; after compilation, check both cancellation and generation. At teardown, remove scripts, message handlers and delegates, then clear the page. A pausable rule-list loader tests both late completion of an older compilation and completion after teardown, without depending on accidental compilation speed.

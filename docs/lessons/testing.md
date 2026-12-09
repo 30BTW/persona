@@ -1148,6 +1148,14 @@ Pin the visual style, not an alternate navigation tree. A shared launch helper t
   hidden (`DictationBar`'s `named`): still listed, but no lookup by label or identifier finds it. `DictationBarTests`
   checks that none of the bar's names is in the tree while it is off.
 
+## The bar's last button is not ⋯ in the Sidebar layout (2026-12-09, #27116)
+
+Built with the iOS 27 SDK, the To-dos page's ⋯ sits in the navigation bar's system overflow, `OverflowBarButtonItem`, and
+the page's own identifier (`todos.view`) is not in the tree. `TodosV1ListTests` then tapped "the bar's last hittable
+button". In the Sidebar layout XCUITest lists the bar's buttons as the title, the overflow and then the drawer's button,
+so the test opened the drawer and counted its 12 rows as the view menu's four sorts. Look the overflow up by
+`OverflowBarButtonItem`, and if it is missing take the trailing button by its frame (`maxX`), never by its index.
+
 ## XCUITest cannot tap while a list glides (2026-11-10, #3027)
 
 - **Every XCUITest gesture waits for the app to be idle, before and after**, and a scroll view gliding after a flick
