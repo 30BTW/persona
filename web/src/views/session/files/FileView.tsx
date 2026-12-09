@@ -29,13 +29,13 @@ import { Button, copyText, cx, IconButton, Loading, toast } from "../../../ui/at
 import { Icon } from "../../../ui/icons";
 import { Markdown } from "../../../ui/Markdown";
 import { MarkdownFileLinks } from "../../../ui/markdown-context";
-import { scrollBehavior } from "../../../ui/stream/motion";
 import { ImageViewer, type ViewerImage } from "../../chat/ImageViewer";
 import { useImagePinch, viewTransform } from "./image-pinch";
 import { PanelHeader, type PanelHeaderTitleButton } from "../../../ui/PanelHeader";
 import { TOKEN_CLASS } from "./file-data";
 import { GutterNumber, LineBox, useLinePick, type LinePick } from "./LineComment";
-import { BackHeader, Empty, FileGlyph, Segmented, useWindow } from "./parts";
+import { BackHeader, Empty, FileGlyph, Segmented, useStoredFlag, useWindow } from "./parts";
+import { CODE_WRAP_KEY, firstVisibleCodeLine, scrollToCodeLine, useWrappedWindow, WRAP_DIRECT_LIMIT } from "./code-wrap";
 import { HeaderActions, type HeaderAction } from "../../../ui/HeaderActions";
 import type { MenuItem } from "../../../ui/menu-model";
 import { parseNotebook } from "../../../lib/notebook";
@@ -695,22 +695,70 @@ function CodeView({ doc, file, text, line, lineTo, note, where, source, keep }: 
   const width = useMemo(() => lines.reduce((m, l) => Math.max(m, l.length > MAX_LINE ? MAX_LINE + 1 : columns(l)), 0), [lines]);
   const digits = String(Math.max(lines.length, 9)).length;
   const scroller = useRef<HTMLDivElement>(null);
-  const [start, end] = useWindow(scroller, lines.length, LH, PAD);
+  const [wrapped, setWrapped] = useStoredFlag(CODE_WRAP_KEY, false);
+  const wrappedWindowed = wrapped && lines.length > WRAP_DIRECT_LIMIT;
+  const fixedWin = useWindow(scroller, wrapped ? 0 : lines.length, LH, PAD);
+  const {
+    start: wrappedStart,
+    end: wrappedEnd,
+    topSpace: wrappedTop,
+    bottomSpace: wrappedBottom,
+    offsets: wrappedOffsets,
+    focusLine: focusWrappedLine,
+  } = useWrappedWindow(scroller, lines, {
+    enabled: wrappedWindowed,
+    digits,
+    lineHeight: LH,
+    pad: PAD,
+    maxLine: MAX_LINE,
+  });
+  const start = wrapped ? (wrappedWindowed ? wrappedStart : 0) : fixedWin[0];
+  const end = wrapped ? (wrappedWindowed ? wrappedEnd : lines.length) : fixedWin[1];
+  const topSpace = wrapped ? (wrappedWindowed ? wrappedTop : 0) : start * LH;
+  const bottomSpace = wrapped ? (wrappedWindowed ? wrappedBottom : 0) : (lines.length - end) * LH;
   if (lang) extendStates(lines, lang, states, end);
 
+  const pendingJump = useRef<{ line: number; align: "top" | "third"; smooth?: boolean } | null>(null);
+  const jumpTo = useCallback(
+    (targetLine: number, align: "top" | "third", smooth?: boolean) => {
+      const el = scroller.current;
+      if (!el || lines.length === 0) return;
+      const clamped = Math.max(1, Math.min(lines.length, targetLine));
+      const exact = scrollToCodeLine(el, clamped, {
+        wrapped,
+        pad: PAD,
+        lineHeight: LH,
+        align,
+        smooth,
+        offsets: wrappedOffsets,
+      });
+      if (exact) {
+        pendingJump.current = null;
+      } else {
+        pendingJump.current = { line: clamped, align, smooth };
+        focusWrappedLine(clamped);
+      }
+    },
+    [lines.length, wrapped, wrappedOffsets, focusWrappedLine],
+  );
+
   // Open at a line: read on until it is there, then put it a third of the way down and mark it.
-  const placed = useRef(false);
+  const placed = useRef<number | null>(null);
   const { more, next, loadingMore, pageError } = doc;
   useEffect(() => {
-    if (!line || placed.current) return;
+    if (!line) {
+      placed.current = null;
+      return;
+    }
+    if (placed.current === line) return;
     if (line > lines.length && next > 0 && !loadingMore && !pageError) void more();
   }, [line, lines.length, next, loadingMore, pageError, more]);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (!line || placed.current || !el || line > lines.length) return;
-    placed.current = true;
-    el.scrollTop = Math.max(0, PAD + (line - 1) * LH - el.clientHeight / 3);
-  }, [line, lines.length]);
+    if (!line || placed.current === line || !el || line > lines.length) return;
+    placed.current = line;
+    jumpTo(line, "third");
+  }, [line, lines.length, jumpTo]);
 
   // Opened without a line: back where it was last scrolled (its first line on screen), read on until that is there.
   const back = useRef(line || !keep ? 0 : (keptSpot(keep.mid, keep.path, keep.view)?.line ?? 0));
@@ -722,9 +770,50 @@ function CodeView({ doc, file, text, line, lineTo, note, where, source, keep }: 
     const want = back.current;
     if (!want || !el || (want > lines.length && next > 0 && !pageError)) return;
     back.current = 0;
-    el.scrollTop = PAD + (Math.min(want, lines.length) - 1) * LH;
-  }, [lines.length, next, pageError]);
-  useKeepScroll(scroller, keep, (el) => ({ line: Math.floor(Math.max(0, el.scrollTop - PAD) / LH) + 1 }), lines.length > 0);
+    jumpTo(Math.min(want, lines.length), "top");
+  }, [lines.length, next, pageError, jumpTo]);
+
+  // Refine pending jumps (after toggling wrap, or once a large wrapped file's window mounts the target row).
+  useLayoutEffect(() => {
+    const pending = pendingJump.current;
+    const el = scroller.current;
+    if (!pending || !el || lines.length === 0) return;
+    const clamped = Math.max(1, Math.min(lines.length, pending.line));
+    const exact = scrollToCodeLine(el, clamped, {
+      wrapped,
+      pad: PAD,
+      lineHeight: LH,
+      align: pending.align,
+      smooth: pending.smooth,
+      offsets: wrappedOffsets,
+    });
+    if (exact) {
+      pendingJump.current = null;
+      if (!wrapped) el.dispatchEvent(new Event("scroll"));
+    } else if (wrappedWindowed) {
+      focusWrappedLine(clamped);
+    }
+  }, [wrapped, wrappedWindowed, start, end, lines.length, wrappedOffsets, focusWrappedLine]);
+
+  useKeepScroll(
+    scroller,
+    keep,
+    (el) => ({ line: wrapped ? firstVisibleCodeLine(el, PAD, LH) : Math.floor(Math.max(0, el.scrollTop - PAD) / LH) + 1 }),
+    lines.length > 0,
+  );
+
+  const toggleWrap = () => {
+    const el = scroller.current;
+    if (el && el.scrollTop > 0 && lines.length > 0) {
+      const currentLine = wrapped
+        ? firstVisibleCodeLine(el, PAD, LH)
+        : Math.floor(Math.max(0, el.scrollTop - PAD) / LH) + 1;
+      pendingJump.current = { line: Math.max(1, Math.min(lines.length, currentLine)), align: "top" };
+    } else {
+      pendingJump.current = null;
+    }
+    setWrapped((w) => !w);
+  };
 
   // comments on lines (LineComment.tsx): the + in the gutter, the box under the code, the cards' numbers beside their lines
   const key = where.readOnly ? null : commentKey(where.mid, where.sid);
@@ -749,6 +838,7 @@ function CodeView({ doc, file, text, line, lineTo, note, where, source, keep }: 
         text={shown}
         tokens={tokens}
         cut={cut}
+        wrapped={wrapped}
         mark={line !== undefined && n >= line && n <= (lineTo ?? line)}
         picked={Boolean(picked && n >= picked.from && n <= picked.to)}
         gutter={key ? { pick, marked: marked.get(n) } : undefined}
@@ -758,7 +848,7 @@ function CodeView({ doc, file, text, line, lineTo, note, where, source, keep }: 
 
   return (
     <>
-      <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-line px-3 py-1.5 text-[11.5px] text-ink-3">
+      <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-line px-3 py-1 text-[11.5px] text-ink-3">
         <span className="whitespace-nowrap tabular-nums">{t("session-files-fileview.lines", { count: lines.length, n: formatNumber(lines.length) })}</span>
         <span>·</span>
         <span className="whitespace-nowrap">{bytes(file.size)}</span>
@@ -773,15 +863,43 @@ function CodeView({ doc, file, text, line, lineTo, note, where, source, keep }: 
             {n}
           </span>
         ))}
+        <button
+          type="button"
+          aria-label={t("ui-markdown.toggle_wrap")}
+          title={t("ui-markdown.toggle_wrap")}
+          aria-pressed={wrapped}
+          data-code-wrap
+          onClick={toggleWrap}
+          className={cx(
+            "touch-hit ml-auto inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 text-submeta transition-colors duration-150",
+            wrapped ? "bg-hover-2 text-ink" : "text-ink-3 hover:bg-hover-2 hover:text-ink focus-visible:text-ink",
+          )}
+        >
+          <Icon name="wrap" size={12.5} />
+          {t("ui-markdown.wrap")}
+        </button>
       </div>
       {lines.length === 0 ? (
         <Empty icon="read" title={t("session-files-fileview.empty_file")} />
       ) : (
-        <div ref={scroller} className="min-h-0 flex-1 overflow-auto bg-inset font-mono text-[12px]" style={{ lineHeight: `${LH}px` }} data-testid="file-code">
-          <div style={{ minWidth: `calc(${digits}ch + ${width}ch + 25px + 36px)`, paddingTop: PAD, paddingBottom: PAD }}>
-            <div style={{ height: start * LH }} />
+        <div
+          ref={scroller}
+          className="min-h-0 flex-1 overflow-auto bg-inset font-mono text-[12px]"
+          style={{ lineHeight: `${LH}px` }}
+          data-testid="file-code"
+          data-wrap={wrapped ? "true" : undefined}
+        >
+          <div
+            className={wrapped ? "w-full min-w-0" : undefined}
+            style={
+              wrapped
+                ? { paddingTop: PAD, paddingBottom: PAD }
+                : { minWidth: `calc(${digits}ch + ${width}ch + 25px + 36px)`, paddingTop: PAD, paddingBottom: PAD }
+            }
+          >
+            {topSpace > 0 && <div style={{ height: topSpace }} />}
             {rows}
-            <div style={{ height: (lines.length - end) * LH }} />
+            {bottomSpace > 0 && <div style={{ height: bottomSpace }} />}
             {doc.next > 0 && <MoreButton doc={doc} file={file} />}
           </div>
         </div>
@@ -796,8 +914,7 @@ function CodeView({ doc, file, text, line, lineTo, note, where, source, keep }: 
             pick.anchor
               ? undefined
               : () => {
-                  const el = scroller.current;
-                  if (el && pick.range) el.scrollTo({ top: Math.max(0, PAD + (pick.range.from - 1) * LH - el.clientHeight / 3), behavior: scrollBehavior() });
+                  if (pick.range) jumpTo(pick.range.from, "third", true);
                 }
           }
           onCancel={pick.clear}
@@ -815,7 +932,7 @@ function CodeView({ doc, file, text, line, lineTo, note, where, source, keep }: 
 
 const NO_PICK: LinePick = { range: null, anchor: null, bounds: null, sweeping: null, down: () => {}, enter: () => {}, clear: () => {} };
 
-function CodeRow({ n, digits, text, tokens, cut, mark, picked, gutter }: { n: number; digits: number; text: string; tokens: Token[]; cut: boolean; mark: boolean; picked: boolean; gutter?: { pick: LinePick; marked?: number } }) {
+function CodeRow({ n, digits, text, tokens, cut, wrapped, mark, picked, gutter }: { n: number; digits: number; text: string; tokens: Token[]; cut: boolean; wrapped: boolean; mark: boolean; picked: boolean; gutter?: { pick: LinePick; marked?: number } }) {
   const parts: React.ReactNode[] = [];
   let at = 0;
   for (const t of tokens) {
@@ -829,7 +946,11 @@ function CodeRow({ n, digits, text, tokens, cut, mark, picked, gutter }: { n: nu
   }
   if (at < text.length) parts.push(text.slice(at));
   return (
-    <div className={cx("group/row flex", (mark || picked) && "bg-accent-tint")} style={{ height: LH }} data-line={n}>
+    <div
+      className={cx("group/row flex", wrapped && "w-full min-w-0", (mark || picked) && "bg-accent-tint")}
+      style={wrapped ? { minHeight: LH } : { height: LH }}
+      data-line={n}
+    >
       <GutterNumber
         n={n}
         pick={gutter?.pick ?? NO_PICK}
@@ -838,7 +959,10 @@ function CodeRow({ n, digits, text, tokens, cut, mark, picked, gutter }: { n: nu
         className={cx("sticky left-0 shrink-0 border-r border-line pr-3 pl-3 text-right tabular-nums select-none", mark || picked ? "font-semibold text-accent-ink" : "bg-inset text-ink-3")}
         style={{ width: `calc(${digits}ch + 25px)`, ...(mark || picked ? { background: "linear-gradient(var(--accent-tint), var(--accent-tint)), var(--inset)" } : {}) }}
       />
-      <span data-file-code-text className="pr-6 pl-3 whitespace-pre text-ink">
+      <span
+        data-file-code-text
+        className={wrapped ? "min-w-0 flex-1 pr-4 pl-3 whitespace-pre-wrap break-words text-ink" : "pr-6 pl-3 whitespace-pre text-ink"}
+      >
         {parts}
         {cut && <span data-file-truncation-marker className="text-ink-3 select-none">{t("session-files-fileview.line_cut", { max: MAX_LINE })}</span>}
       </span>
