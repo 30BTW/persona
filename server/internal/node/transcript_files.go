@@ -299,7 +299,7 @@ func (n *Node) findOwnTranscriptPath(id string, pass *codexListPass) string {
 		}
 		return found
 	}
-	matches := n.globProjects("*", id+".jsonl")
+	matches := n.globProjectsInPass(pass, "*", id+".jsonl")
 	if known && !slices.Contains(matches, p) {
 		matches = append(matches, p)
 	}

@@ -360,6 +360,19 @@ func (n *Node) projectDirs() []string {
 	return n.projectDirsFor(n.existingClaudeDirs())
 }
 
+// projectDirsIn returns projectDirs shared for one list pass: every row's transcript lookup otherwise re-runs
+// existingClaudeDirs discovery (expiry probes + resolution) even though the root set is fixed for the rebuild.
+func (n *Node) projectDirsIn(pass *codexListPass) []string {
+	if pass == nil {
+		return n.projectDirs()
+	}
+	if !pass.claudeProjectDirsSet {
+		pass.claudeProjectDirs = n.projectDirs()
+		pass.claudeProjectDirsSet = true
+	}
+	return pass.claudeProjectDirs
+}
+
 // healthProjectDirs includes roots expiry removes from discovery. Expiry only affects session, usage and memory
 // discovery; it must not remove the health chat's transcript/memory deny rules from the main conversation.
 func (n *Node) healthProjectDirs() []string {
@@ -408,9 +421,18 @@ func (n *Node) projectDirsFor(roots []string) []string {
 
 // globProjects globs pattern (relative to a projects directory) in every projects directory.
 func (n *Node) globProjects(pattern ...string) []string {
+	return n.globProjectsInDirs(n.projectDirs(), pattern...)
+}
+
+// globProjectsInPass is globProjects with the projects-directory list shared by the list pass.
+func (n *Node) globProjectsInPass(pass *codexListPass, pattern ...string) []string {
+	return n.globProjectsInDirs(n.projectDirsIn(pass), pattern...)
+}
+
+func (n *Node) globProjectsInDirs(dirs []string, pattern ...string) []string {
 	n.projectGlobs.Add(1)
 	var out []string
-	for _, p := range n.projectDirs() {
+	for _, p := range dirs {
 		if n.sessionScope != nil && !sessionScopeWithin(n.sessionScope.claude, p) {
 			continue
 		}

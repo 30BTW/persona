@@ -824,6 +824,13 @@ type codexListPass struct {
 	liveClaudesSet bool
 	liveClaudes    []claudeProc
 	liveClaudeByID map[string]claudeProc
+	// claudeProjectDirs pins Node.projectDirs for one list rebuild. Every row's
+	// transcript lookup otherwise re-runs existingClaudeDirs discovery (expiry
+	// probes + resolution) even though the root set is fixed for the pass; with
+	// hundreds of rows and many ephemeral roots that is a metadata-syscall
+	// storm per rebuild (#27051).
+	claudeProjectDirsSet bool
+	claudeProjectDirs    []string
 }
 
 func (p *codexListPass) markHomeUnavailable(home string, failure codexHomeFailure) {
