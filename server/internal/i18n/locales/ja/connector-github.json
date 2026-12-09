@@ -1,3 +1,9 @@
 {
-  "device_unreachable": "ハブからgithub.comに接続できず、GitHubにログインできませんでした。ハブのネットワーク接続を確認してください。プロキシが必要な場合は、manager.jsonのgithub.proxyを設定してから再試行してください。"
+  "access_denied": "GitHubで承認がキャンセルされました",
+  "choose_device": "先に「デバイスコード」を選んでください",
+  "code_expired": "コードの有効期限が切れたため、新しいコードを発行しました",
+  "device_hint": "GitHubの確認ページでこのコードを入力して承認してください（承認ページには「GitHub CLI」と表示されます）。承認すると、ここで自動的に続行します。",
+  "device_unreachable": "ハブからgithub.comに接続できず、GitHubにログインできませんでした。ハブのネットワーク接続を確認してください。プロキシが必要な場合は、manager.jsonのgithub.proxyを設定してから再試行してください。",
+  "no_device_code": "GitHubからコードが返されませんでした（{reason}）",
+  "not_authorized": "GitHubで承認されませんでした（{reason}）"
 }

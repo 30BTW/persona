@@ -1,3 +1,9 @@
 {
-  "device_unreachable": "hub 连不上 github.com，未能登录 GitHub。请检查 hub 的网络；如果需要代理，可在 manager.json 配置 github.proxy 后重试。"
+  "access_denied": "在 GitHub 上取消了授权",
+  "choose_device": "先选「设备码登录」",
+  "code_expired": "验证码过期了，换了一个新的",
+  "device_hint": "在 GitHub 的验证页输入这个验证码并授权（授权页上显示的是「GitHub CLI」）；授权后这里会自动继续。",
+  "device_unreachable": "hub 连不上 github.com，未能登录 GitHub。请检查 hub 的网络；如果需要代理，可在 manager.json 配置 github.proxy 后重试。",
+  "no_device_code": "GitHub 没给验证码（{reason}）",
+  "not_authorized": "GitHub 没有授权（{reason}）"
 }

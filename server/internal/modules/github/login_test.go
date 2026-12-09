@@ -222,6 +222,53 @@ func TestDeviceLoginRefused(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unauthorized_client") || p.Step != "" || len(p.Fields) != 0 {
 		t.Fatalf("refused: %+v %v", p, err)
 	}
+	for _, lang := range i18n.Langs {
+		want := i18n.T(lang, "connector-github.no_device_code", i18n.Args{"reason": "unauthorized_client"})
+		if got := apierr.LocalizedBody(http.StatusBadGateway, "", err, lang)["error"]; got != want {
+			t.Errorf("%s: refused reads %q, want %q", lang, got, want)
+		}
+	}
+}
+
+// The device sign-in's hint, notes and refusals read in the request's language; a request without one reads the
+// hub's default language, as the text did before it moved into the catalog (#27382).
+func TestDeviceLoginLanguage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login/device/code":
+			_, _ = w.Write([]byte(`{"device_code":"dc1","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}`))
+		case "/login/oauth/access_token":
+			_, _ = w.Write([]byte(`{"error":"access_denied"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	for _, lang := range append([]i18n.Lang{""}, i18n.Langs...) {
+		t.Run(string(lang), func(t *testing.T) {
+			ctx := i18n.With(context.Background(), lang)
+			want := func(key string) string { return i18n.T(lang.Or(i18n.Default), key) }
+			c := New(Config{}, "", nil)
+			c.web, c.api = srv.URL, srv.URL
+			c.UseSecrets(&memSecrets{})
+			c.source = SourceMachine
+			if p, err := c.LoginStep(ctx, "device", nil); err != nil || p.Error != want("connector-github.choose_device") {
+				t.Fatalf("device step under a computer's gh: %+v %v", p, err)
+			}
+			c.source = SourceDevice
+			p, err := c.LoginStep(ctx, "", nil)
+			if err != nil || p.Hint != want("connector-github.device_hint") {
+				t.Fatalf("first step %+v %v", p, err)
+			}
+			p, err = c.LoginStep(ctx, "device", nil)
+			if err != nil || p.Error != want("connector-github.access_denied") || p.Hint != want("connector-github.device_hint") {
+				t.Fatalf("denied %+v %v", p, err)
+			}
+		})
+	}
+	if i18n.T(i18n.En, "connector-github.device_hint") == i18n.T(i18n.Default, "connector-github.device_hint") {
+		t.Fatal("the English hint is the default language's")
+	}
 }
 
 // Given back by an extension that held the id (#2830), the connector reads the sign-in again: the extension may have

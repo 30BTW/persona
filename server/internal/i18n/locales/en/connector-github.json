@@ -1,3 +1,9 @@
 {
-  "device_unreachable": "The hub couldn't reach github.com to sign in to GitHub. Check the hub's network connection. If it needs a proxy, configure github.proxy in manager.json, then retry."
+  "access_denied": "Authorization was canceled on GitHub",
+  "choose_device": "Choose “Device code” first",
+  "code_expired": "The code expired, so here is a new one",
+  "device_hint": "Enter this code on GitHub's verification page and authorize it (the authorization page shows “GitHub CLI”). Sign-in continues here on its own once you do.",
+  "device_unreachable": "The hub couldn't reach github.com to sign in to GitHub. Check the hub's network connection. If it needs a proxy, configure github.proxy in manager.json, then retry.",
+  "no_device_code": "GitHub didn't return a code ({reason})",
+  "not_authorized": "GitHub didn't authorize the sign-in ({reason})"
 }

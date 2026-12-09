@@ -60,7 +60,6 @@
   "internal/modules/github/archive.go": 9,
   "internal/modules/github/github.go": 18,
   "internal/modules/github/inbox.go": 28,
-  "internal/modules/github/login.go": 8,
   "internal/modules/github/rules.go": 17,
   "internal/modules/github/source.go": 7,
   "internal/modules/github/thread.go": 22,
