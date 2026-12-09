@@ -829,7 +829,11 @@ struct ChatView: View {
         .readinessSheets($readinessRoute)
         .onChange(of: showAssistantModel) { _, on in
             if on, assistantPanel == nil {
-                assistantPanel = AssistantModelPanelModel(key: key, machine: key.machineRef, defaultRule: conversationDefaultRule)
+                assistantPanel = AssistantModelPanelModel(
+                    key: key,
+                    machine: session?.executionMachineRef ?? key.machineRef,
+                    defaultRule: conversationDefaultRule
+                )
             }
         }
         .sheet(isPresented: $showAssistantModel, onDismiss: { assistantPanel = nil }) {
@@ -7265,27 +7269,55 @@ struct Composer: View, Equatable {
                                                                sessionAssistant: model.session(key)?.assistant == true),
             keepsPick: model.keepsConversationModelPick(key.group))
     }
-    private var assistantDefaultRule: AssistantModelChoice.DefaultRule {
+    @inline(never) private func assistantDefaultRuleFor(_ s: Session?) -> AssistantModelChoice.DefaultRule {
         AssistantModelChoice.defaultRule(isMain: isMainAssistantChat,
                                          supervisor: model.isBackgroundSupervisor(key.sessionID),
                                          leader: model.assistantLeaders.contains(key.sessionID),
-                                         origin: model.session(key)?.origin)
+                                         origin: s?.origin)
+    }
+    private var assistantDefaultRule: AssistantModelChoice.DefaultRule {
+        assistantDefaultRuleFor(model.session(key))
     }
     /// What this conversation's next message runs on: its own pick, its inheritance rule, then the running process.
-    private var assistantEffective: AssistantModelChoice.Effective? {
+    @inline(never) private func resolveAssistantEffective() -> (AssistantModelChoice.Effective, APIClient.LaunchersResponse?)? {
+        let s = model.session(key)
         guard AssistantModelChoice.isAssistantSession(isMain: isMainAssistantChat,
-                                                      sessionAssistant: model.session(key)?.assistant == true) else { return nil }
+                                                      sessionAssistant: s?.assistant == true) else { return nil }
         // The response cache is unobserved; this small revision is the redraw signal after a fresh hub answer.
         _ = model.assistantLauncherRevision
-        let rule = assistantDefaultRule
-        return AssistantModelChoice.effective(
-            session: model.session(key), response: model.cachedAssistantLaunchers(key.machineRef, main: true), rule: rule,
+        let rule = assistantDefaultRuleFor(s)
+        let machine = s?.executionMachineRef ?? key.machineRef
+        let response = model.cachedAssistantLaunchers(machine, main: rule.usesMainPurpose)
+        let effective = AssistantModelChoice.effective(
+            session: s,
+            response: response,
+            rule: rule,
             superviseResponse: rule == .supervise
-                ? model.cachedAssistantLaunchers(key.machineRef, purpose: "assistant.supervise") : nil)
+                ? model.cachedAssistantLaunchers(machine, purpose: "assistant.supervise") : nil)
+        return (effective, response)
+    }
+    private var assistantEffective: AssistantModelChoice.Effective? {
+        resolveAssistantEffective()?.0
     }
     /// The model name the composer title and the modes menu row both show, from the one effective setup.
-    private var assistantEffectiveName: String? {
-        assistantEffective.flatMap { AssistantModelChoice.displayName($0, response: model.cachedAssistantLaunchers(key.machineRef, main: true)) }
+    @inline(never) private var assistantEffectiveName: String? {
+        guard let (effective, response) = resolveAssistantEffective() else { return nil }
+        return AssistantModelChoice.displayName(effective, response: response)
+    }
+    @inline(never) private func assistantModelTaskID() -> String {
+        let s = model.session(key)
+        let rule = assistantDefaultRuleFor(s)
+        return "\(key.sessionID)-\(s?.assistant == true)-\(s?.effectiveMachineID ?? key.machineID)-\(rule)-\(model.assistantLauncherRequestRevision)"
+    }
+    @inline(never) private func refreshAssistantModels() async {
+        guard assistantModelPickAvailable else { return }
+        let s = model.session(key)
+        let machine = s?.executionMachineRef ?? key.machineRef
+        let rule = assistantDefaultRuleFor(s)
+        _ = try? await model.assistantLaunchers(machine, refresh: true, main: rule.usesMainPurpose)
+        if rule == .supervise {
+            _ = try? await model.assistantLaunchers(machine, refresh: true, purpose: "assistant.supervise")
+        }
     }
 
     @ViewBuilder private var extensionPrompts: some View {
@@ -8063,12 +8095,8 @@ struct Composer: View, Equatable {
         // Keep the effective conversation model fresh so the composer title matches what the next message runs (#6542):
         // re-read when the conversation changes or Model/Assistant settings change. A transcript rev would cancel this
         // request every streaming tick, so the AppModel invalidates the cache from assistant snapshots instead.
-        .task(id: "\(key.sessionID)-\(model.session(key)?.assistant == true)-\(model.assistantLauncherRequestRevision)") {
-            guard assistantModelPickAvailable else { return }
-            _ = try? await model.assistantLaunchers(key.machineRef, refresh: true, main: true)
-            if assistantDefaultRule == .supervise {
-                _ = try? await model.assistantLaunchers(key.machineRef, refresh: true, purpose: "assistant.supervise")
-            }
+        .task(id: assistantModelTaskID()) {
+            await refreshAssistantModels()
         }
         .onChange(of: picks) { _, items in
             guard !items.isEmpty else { return }

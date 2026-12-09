@@ -6623,7 +6623,8 @@ final class AppModel {
         do {
             try await api.putConversationModel(machine: key.machineID, conversation: key.sessionID,
                                                 body: APIClient.ConversationModelBody(launcher: pick.launcher, model: pick.model,
-                                                                                      effort: pick.effort, machineID: key.machineID))
+                                                                                      effort: pick.effort, machineID: key.machineID,
+                                                                                      runtime: pick.runtime, channel: pick.channel))
             Haptics.success()
             return true
         } catch {

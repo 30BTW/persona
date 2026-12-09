@@ -15,9 +15,24 @@ nonisolated enum AssistantModelChoice {
         case running
     }
 
-    /// Which setup a conversation with no saved pick runs on. Main chat, leaders and task conversations follow Main
-    /// chat; the supervisor has its own model purpose; every other Persona conversation keeps its own setup.
-    enum DefaultRule: Equatable { case main, own, supervise }
+    /// Which setup a conversation with no saved pick runs on. Main chat follows `assistant.main`; direction leaders and
+    /// task conversations follow the shared `assistant` default; the background supervisor has `assistant.supervise`;
+    /// every other Persona conversation keeps its own setup.
+    enum DefaultRule: Equatable {
+        case main, assistant, own, supervise
+
+        /// Only Main chat overlays the independent `assistant.main` binding on top of the shared `assistant` catalog.
+        var usesMainPurpose: Bool { self == .main }
+    }
+
+    /// One passthrough route exposed from `GET /api/v1/execution/catalog` (`execution:<channel>:<runtime>`).
+    struct ExecutionRoute: Identifiable, Equatable, Hashable, Sendable {
+        var id: String
+        var channel: String
+        var runtime: String
+        var title: String
+        var models: [AgentModel]
+    }
 
     /// What the conversation's next message runs on.
     struct Effective: Equatable {
@@ -26,19 +41,29 @@ nonisolated enum AssistantModelChoice {
         var model: String?
         var effort: String?
         var source: Source
+        var runtime: String? = nil
+        var channel: String? = nil
         var picked: Bool { source == .pick }
+        /// Canonical picker identity: concrete launcher name, else synthetic `execution:<channel>:<runtime>`.
+        var providerID: String {
+            if !launcher.isEmpty { return launcher }
+            if let channel = channel?.emptyAsNil, let runtime = runtime?.emptyAsNil {
+                return AssistantModelChoice.executionProviderID(channel: channel, runtime: runtime)
+            }
+            return channel?.emptyAsNil ?? runtime?.emptyAsNil ?? ""
+        }
     }
 
     /// The setup the next message runs on, as the hub decides it (the web's `assistantSetup`). A pick wins; with none,
-    /// the conversation's default rule decides between Main chat, `assistant.supervise`, and what a side chat started
-    /// with — keeping a running session's own setup when a configured default runs another engine or connection.
-    /// Before the picker answers, the running session is all there is.
+    /// the conversation's default rule decides between Main chat (`assistant.main`), shared `assistant`,
+    /// `assistant.supervise`, and what a side chat started with — keeping a running session's own setup when a
+    /// configured default runs another engine or connection. Before the picker answers, the running session is all there is.
     static func effective(session: Session?, response: APIClient.LaunchersResponse?,
                           rule: DefaultRule = .main, superviseResponse: APIClient.LaunchersResponse? = nil) -> Effective {
-        if let session, (session.modelPick?.launcher.isEmpty ?? true), rule != .own {
+        if let session, !(session.modelPick?.hasSelection ?? false), rule != .own {
             let def: LauncherDefault?
             switch rule {
-            case .main: def = response?.default
+            case .main, .assistant: def = response?.default
             case .supervise:
                 def = superviseResponse.map(\.default) ?? (superviseResponse == nil ? response?.default : nil)
             case .own: def = nil
@@ -90,9 +115,10 @@ nonisolated enum AssistantModelChoice {
     static func effective(launcher: String?, model: String?, effort: String?, pick: ModelPick?,
                           response: APIClient.LaunchersResponse?, rule: DefaultRule = .main,
                           superviseResponse: APIClient.LaunchersResponse? = nil) -> Effective {
-        if let pick, !pick.launcher.isEmpty {
+        if let pick, pick.hasSelection {
             return Effective(launcher: pick.launcher, model: pick.model?.emptyAsNil,
-                             effort: pick.effort?.emptyAsNil ?? effort, source: .pick)
+                             effort: pick.effort?.emptyAsNil ?? effort, source: .pick,
+                             runtime: pick.runtime?.emptyAsNil, channel: pick.channel?.emptyAsNil)
         }
         if rule == .own {
             // A side conversation does not silently change when Main chat's setting changes. Its session's launcher
@@ -102,10 +128,10 @@ nonisolated enum AssistantModelChoice {
         }
         let def: LauncherDefault?
         switch rule {
-        case .main: def = response?.default
+        case .main, .assistant: def = response?.default
         case .supervise:
-            // Nil means the separate purpose has not answered yet, so Main chat remains the temporary inherited value.
-            // An answered purpose with no default falls back to the session, never to an unrelated Main-chat model.
+            // Nil means the separate purpose has not answered yet, so the shared assistant default remains the temporary
+            // inherited value. An answered purpose with no default falls back to the session, never to an unrelated model.
             def = superviseResponse.map(\.default) ?? (superviseResponse == nil ? response?.default : nil)
         case .own: def = nil // returned above
         }
@@ -126,8 +152,9 @@ nonisolated enum AssistantModelChoice {
     }
 
     static func defaultRule(isMain: Bool, supervisor: Bool, leader: Bool, origin: String?) -> DefaultRule {
+        if isMain { return .main }
         if supervisor { return .supervise }
-        return followsDefault(isMain: isMain, supervisor: false, leader: leader, origin: origin) ? .main : .own
+        return (leader || origin == "task") ? .assistant : .own
     }
 
     /// Whether the hub calls this session a Persona Assistant conversation: Main chat's key or the `assistant` flag on
@@ -221,7 +248,8 @@ nonisolated enum AssistantModelChoice {
     }
 
     /// Web's descriptive picker eligibility; the hub re-attests it before executing the switch. Native Claude Code and
-    /// Codex keep their existing behavior. Every other runtime needs both Assistant and explicit supervision support.
+    /// Codex keep their existing behavior. Every other launcher (including Persona-managed Antigravity) needs both
+    /// Assistant and explicit supervision support (`web/src/lib/launcher-supervision.ts`).
     static func launcherSupervisionPolicy(_ target: Launcher) -> Bool {
         guard !target.name.isEmpty, !target.name.hasPrefix("persona_ext_") else { return false }
         let source = target.source ?? ""
@@ -230,9 +258,215 @@ nonisolated enum AssistantModelChoice {
         if native {
             if rawAgent.isEmpty { return true }
             let kind = agentID(rawAgent)
-            return kind == "claude" || kind == "codex"
+            if kind == "claude" || kind == "codex" { return true }
         }
         return target.assistant == true && target.supervisionPolicy == true
+    }
+
+    /// Whether a synthetic `execution:<channel>:<runtime>` passthrough route attests supervision support (matching Web's
+    /// `routeSupervisionPolicy`).
+    static func routeSupervisionPolicy(_ runtime: String?) -> Bool {
+        let trimmed = runtime?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else { return false }
+        let kind = agentID(trimmed)
+        return kind == "claude" || kind == "codex"
+    }
+
+    /// Upfront supervision gate for a concrete launcher: disabled when the conversation requires supervision and the
+    /// launcher does not attest it, except the conversation's currently active launcher stays selectable (matching Web).
+    static func supervisionIneligible(
+        supervisionRequired: Bool,
+        launcher: Launcher,
+        effective: Effective
+    ) -> Bool {
+        guard supervisionRequired, !launcherSupervisionPolicy(launcher) else { return false }
+        return launcher.name != effective.providerID
+    }
+
+    /// Upfront supervision gate for a passthrough execution route: disabled when supervision is required and the
+    /// route's runtime does not attest it, except the conversation's currently active route stays selectable.
+    static func routeSupervisionIneligible(
+        supervisionRequired: Bool,
+        route: ExecutionRoute,
+        effective: Effective
+    ) -> Bool {
+        guard supervisionRequired, !routeSupervisionPolicy(route.runtime) else { return false }
+        return !isCurrentRoute(route, effective: effective)
+    }
+
+    /// Explicit-switch check for both concrete launchers and 4D execution-route picks where `pick.launcher` is empty
+    /// (matching Web's `assistantSpecSwitchNeeded`).
+    static func specSwitchNeeded(
+        session: Session,
+        pick: ModelPick,
+        target: Launcher?,
+        targetEngine: String?
+    ) -> Bool {
+        if let target {
+            return switchNeeded(session: session, target: target)
+        }
+        let engine = targetEngine?.emptyAsNil ?? pick.runtime?.emptyAsNil ?? ""
+        if !engine.isEmpty, agentID(sessionEngine(session)) != agentID(engine) {
+            return true
+        }
+        if session.launcher?.hasPrefix("persona_ext_") == true { return true }
+        if session.sourceKind == "runtime", (pick.runtime?.emptyAsNil != nil || pick.channel?.emptyAsNil != nil) {
+            if let channel = pick.channel?.emptyAsNil, channel != session.sourceInstanceID {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Synthetic picker prefix for passthrough execution routes (`web/src/lib/execution-id.ts`).
+    static let executionProviderPrefix = "execution:"
+
+    private static let executionComponentAllowed: CharacterSet = {
+        var set = CharacterSet.alphanumerics
+        set.insert(charactersIn: "-_.!~*'()")
+        return set
+    }()
+
+    static func isExecutionProviderID(_ id: String?) -> Bool {
+        id?.hasPrefix(executionProviderPrefix) == true
+    }
+
+    static func executionProviderID(channel: String, runtime: String) -> String {
+        let encChannel = channel.addingPercentEncoding(withAllowedCharacters: executionComponentAllowed) ?? channel
+        let encRuntime = runtime.addingPercentEncoding(withAllowedCharacters: executionComponentAllowed) ?? runtime
+        return "\(executionProviderPrefix)\(encChannel):\(encRuntime)"
+    }
+
+    static func parseExecutionProviderID(_ id: String?) -> (channel: String, runtime: String)? {
+        guard let id, id.hasPrefix(executionProviderPrefix) else { return nil }
+        let rest = id.dropFirst(executionProviderPrefix.count)
+        guard let sep = rest.firstIndex(of: ":"), sep > rest.startIndex else { return nil }
+        let next = rest.index(after: sep)
+        guard next < rest.endIndex else { return nil }
+        guard let channel = String(rest[..<sep]).removingPercentEncoding,
+              let runtime = String(rest[next...]).removingPercentEncoding,
+              !channel.isEmpty, !runtime.isEmpty else {
+            return nil
+        }
+        return (channel, runtime)
+    }
+
+    static func isCurrentRoute(_ route: ExecutionRoute, effective: Effective) -> Bool {
+        if effective.providerID == route.id { return true }
+        if let ch = effective.channel?.emptyAsNil, let rt = effective.runtime?.emptyAsNil {
+            return ch == route.channel && agentID(rt) == agentID(route.runtime)
+        }
+        return false
+    }
+
+    static func selectedRouteModel(_ e: Effective, route: ExecutionRoute) -> String? {
+        guard isCurrentRoute(route, effective: e) else { return nil }
+        return e.model?.emptyAsNil ?? ""
+    }
+
+    /// Derives passthrough managed routes from `ExecutionCatalog` for `machine` (matching Web's
+    /// `passthroughModelProviders`).
+    static func passthroughRoutes(catalog: ExecutionCatalog?, machine: String?) -> [ExecutionRoute] {
+        guard let catalog else { return [] }
+        let machineEntry = machine.flatMap { id in catalog.machines.first { $0.machine == id } }
+        let allowedChannels = machineEntry?.channels.map(Set.init)
+        var routes: [ExecutionRoute] = []
+        for channel in catalog.channels {
+            if let allowedChannels, !allowedChannels.contains(channel.name) { continue }
+            guard channel.kind == "managed" else { continue }
+            let policyMode = channel.modelPolicy?.mode ?? ((channel.models?.isEmpty ?? true) ? "passthrough" : "fixed")
+            guard policyMode == "passthrough" else { continue }
+            let chLabel = channel.displayName?.emptyAsNil ?? channel.name
+            for runtime in channel.runtimes ?? [] where !runtime.isEmpty {
+                let models: [AgentModel] = (channel.models ?? []).compactMap { model in
+                    guard passthroughModelCompatible(catalog: catalog, channel: channel, runtime: runtime, model: model) else {
+                        return nil
+                    }
+                    let title = model.name?.emptyAsNil ?? SessionModes.modelName(model.canonical) ?? model.canonical
+                    return AgentModel(id: model.canonical, name: title, efforts: model.efforts, defaultEffort: model.defaultEffort)
+                }
+                routes.append(ExecutionRoute(
+                    id: executionProviderID(channel: channel.name, runtime: runtime),
+                    channel: channel.name,
+                    runtime: runtime,
+                    title: "\(chLabel) · \(runtimeLabel(runtime))",
+                    models: models
+                ))
+            }
+        }
+        return routes
+    }
+
+    private static func passthroughModelCompatible(
+        catalog: ExecutionCatalog,
+        channel: ExecutionChannelSupply,
+        runtime: String,
+        model: ExecutionChannelModel
+    ) -> Bool {
+        let verdicts = (catalog.verdicts ?? []).filter {
+            $0.spec.channel == channel.name && $0.spec.runtime == runtime && $0.spec.model == model.canonical
+        }
+        if !verdicts.isEmpty {
+            return verdicts.contains { $0.level != "blocked" }
+        }
+        let protocols = catalog.runtimes.first(where: { $0.runtime == runtime })?.protocols ?? []
+        if let edges = model.edges, !edges.isEmpty, !protocols.isEmpty {
+            return edges.contains { protocols.contains($0.protocol) }
+        }
+        return true
+    }
+
+    static func runtimeEfforts(catalog: ExecutionCatalog?, runtime: String?) -> [String]? {
+        guard let runtime = runtime?.trimmingCharacters(in: .whitespacesAndNewlines).emptyAsNil else { return nil }
+        let target = agentID(runtime)
+        return catalog?.runtimes.first(where: { agentID($0.runtime) == target })?.efforts
+    }
+
+    /// Resolves the thinking effort to send when picking or switching to `targetEngine` / `targetModel`.
+    /// Cross-engine switches only carry `currentEffort` when the target model or runtime explicitly advertises it;
+    /// incompatible or unverified efforts are cleared (`nil`) so the target engine uses its own default.
+    static func resolvedEffort(
+        currentEffort: String?,
+        currentEngine: String?,
+        targetEngine: String?,
+        targetModel: AgentModel?,
+        targetRuntimeEfforts: [String]?
+    ) -> String? {
+        guard let effort = currentEffort?.trimmingCharacters(in: .whitespacesAndNewlines).emptyAsNil,
+              effort != "auto" else {
+            return nil
+        }
+        let targetKind = targetEngine?.trimmingCharacters(in: .whitespacesAndNewlines).emptyAsNil.map { agentID($0) }
+        let sameEngine: Bool
+        if let currentEngine = currentEngine?.trimmingCharacters(in: .whitespacesAndNewlines).emptyAsNil,
+           let targetKind {
+            sameEngine = agentID(currentEngine) == targetKind
+        } else {
+            sameEngine = false
+        }
+        if let modelEfforts = targetModel?.efforts {
+            return modelEfforts.contains(effort) ? effort : nil
+        }
+        // An Antigravity effort-suffixed variant carries its effort in the model ID itself.
+        if targetKind == "agy", targetModel?.defaultEffort?.emptyAsNil != nil {
+            return nil
+        }
+        if let runtimeEfforts = targetRuntimeEfforts {
+            return runtimeEfforts.contains(effort) ? effort : nil
+        }
+        return sameEngine ? effort : nil
+    }
+
+    static func runtimeLabel(_ runtime: String) -> String {
+        switch agentID(runtime) {
+        case "claude": "Claude Code"
+        case "codex": "Codex"
+        case "agy": "Antigravity"
+        case "omp": "Oh My Pi"
+        case "pi": "Pi"
+        case "grok": "Grok"
+        default: otherEngineName(runtime)
+        }
     }
 
     private static func providerAgent(_ raw: String?, provider: String) -> String? {
@@ -353,11 +587,20 @@ nonisolated enum AssistantModelChoice {
     }
 
     /// The short name the composer button shows for the effective setup: the picked/configured model, else the
-    /// launcher's own model, else just the launcher.
-    static func displayName(_ e: Effective, response: APIClient.LaunchersResponse?) -> String? {
+    /// launcher's own model, else just the launcher (or execution route label).
+    static func displayName(_ e: Effective, response: APIClient.LaunchersResponse?,
+                            catalog: ExecutionCatalog? = nil) -> String? {
         let matched = response?.launchers.first { $0.name == e.launcher }
         let id = e.model?.emptyAsNil ?? matched?.model?.emptyAsNil
-        return id.flatMap { SessionModes.modelName($0) } ?? matched?.title ?? Launcher.builtinTitle(name: e.launcher)
+        if let named = id.flatMap({ SessionModes.modelName($0) }) { return named }
+        if let title = matched?.title { return title }
+        if !e.launcher.isEmpty { return Launcher.builtinTitle(name: e.launcher) }
+        if let channel = e.channel?.emptyAsNil {
+            let chLabel = catalog?.channels.first(where: { $0.name == channel })?.displayName?.emptyAsNil ?? channel
+            if let rt = e.runtime?.emptyAsNil { return "\(chLabel) · \(runtimeLabel(rt))" }
+            return chLabel
+        }
+        return e.runtime?.emptyAsNil.map(runtimeLabel)
     }
 }
 
@@ -376,6 +619,7 @@ final class AssistantModelPanelModel {
             APIClient.LaunchersResponse(launchers: [], default: nil, unavailable: nil)
         }
         var models: (_ machine: MachineRef, _ launcher: String, _ refresh: Bool) async throws -> LauncherModels
+        var executionCatalog: (_ machine: MachineRef) async throws -> ExecutionCatalog? = { _ in nil }
         var keep: (_ key: SessionKey, _ pick: ModelPick) async -> Bool
         var drop: (_ key: SessionKey) async -> Bool
         var canSwitch: (_ key: SessionKey) -> Bool = { _ in false }
@@ -386,12 +630,14 @@ final class AssistantModelPanelModel {
             throw APIError(status: 409, message: String(localized: "Switching connections is unavailable. Refresh the conversation and try again."))
         }
         var refreshAssistant: () async -> Void = {}
-        static var live: Deps {
-            Deps(
-                launchers: { try await AppModel.shared.assistantLaunchers($0, refresh: $1, main: true) },
+        static func live(for rule: AssistantModelChoice.DefaultRule = .main) -> Deps {
+            let usesMain = rule.usesMainPurpose
+            return Deps(
+                launchers: { try await AppModel.shared.assistantLaunchers($0, refresh: $1, main: usesMain) },
                 supervise: { try await AppModel.shared.assistantLaunchers($0, refresh: $1, purpose: "assistant.supervise") },
                 models: { try await AppModel.shared.api($0.group)?.launcherModels(machine: $0.id, launcher: $1, refresh: $2, purpose: "assistant")
                     ?? LauncherModels(agent: "", models: [], locked: nil, machine: nil) },
+                executionCatalog: { try await AppModel.shared.api($0.group)?.executionCatalog(machine: $0.id, purpose: "assistant") },
                 keep: { await AppModel.shared.keepConversationModel($0, pick: $1) },
                 drop: { await AppModel.shared.dropConversationModel($0) },
                 canSwitch: { AppModel.shared.features($0.group).contains("assistant_segments") },
@@ -409,6 +655,7 @@ final class AssistantModelPanelModel {
                 },
                 refreshAssistant: { await AppModel.shared.refreshAssistant() })
         }
+        static var live: Deps { live(for: .main) }
     }
 
     let key: SessionKey
@@ -416,6 +663,9 @@ final class AssistantModelPanelModel {
     let defaultRule: AssistantModelChoice.DefaultRule
     private(set) var response: APIClient.LaunchersResponse?
     private(set) var superviseResponse: APIClient.LaunchersResponse?
+    private(set) var executionCatalog: ExecutionCatalog?
+    /// Passthrough managed routes derived once from `executionCatalog` (P4: not in `body`).
+    private(set) var executionRoutes: [AssistantModelChoice.ExecutionRoute] = []
     private(set) var offeredLauncherNames: Set<String> = []
     private(set) var unavailableLauncherNames: Set<String> = []
     /// Each launcher's `/model` list, by launcher name.
@@ -430,20 +680,24 @@ final class AssistantModelPanelModel {
     /// The launcher a pick is in flight for, so its rows can dim; nil when idle.
     private(set) var busyLauncher: String?
     private(set) var canSwitch = false
+    /// Preloaded from `segments` when opening the panel so ineligible connections grey out upfront.
+    private(set) var supervisionRequired = false
     private(set) var switchPick: ModelPick?
     private(set) var switchDestination = ""
     private(set) var switchError: String?
     private(set) var switchUncertain = false
     private(set) var switching = false
+    @ObservationIgnored private var loadGeneration: UInt64 = 0
     @ObservationIgnored private var preparedSwitch: APIClient.ConversationSwitchRequest?
     @ObservationIgnored private let deps: Deps
 
-    init(key: SessionKey, machine: MachineRef, defaultRule: AssistantModelChoice.DefaultRule = .main, deps: Deps = .live) {
+    init(key: SessionKey, machine: MachineRef, defaultRule: AssistantModelChoice.DefaultRule = .main, deps: Deps? = nil) {
         self.key = key
         self.machine = machine
         self.defaultRule = defaultRule
-        self.deps = deps
-        canSwitch = deps.canSwitch(key)
+        let resolvedDeps = deps ?? .live(for: defaultRule)
+        self.deps = resolvedDeps
+        canSwitch = resolvedDeps.canSwitch(key)
     }
 
     func list(_ launcher: String) -> LauncherModels? { lists[launcher] }
@@ -453,45 +707,102 @@ final class AssistantModelPanelModel {
     func isMissing(_ launcher: String) -> Bool {
         response != nil && !offeredLauncherNames.contains(launcher) && !unavailableLauncherNames.contains(launcher)
     }
+    func isMissing(_ effective: AssistantModelChoice.Effective) -> Bool {
+        if AssistantModelChoice.isExecutionProviderID(effective.providerID) {
+            return response != nil && executionCatalog != nil && !executionRoutes.contains(where: { AssistantModelChoice.isCurrentRoute($0, effective: effective) })
+        }
+        return isMissing(effective.launcher)
+    }
     func error(_ launcher: String) -> String? { listErrors[launcher] }
     var unavailable: [UnavailableLauncher] { response?.unavailable ?? [] }
 
-    /// Reads the picker once, then each launcher's model list in turn (the node serves a cached list at once, so this
-    /// stays quick); each answer lands as it arrives.
+    /// Reads the picker once (alongside `segments` for upfront supervision eligibility and `/execution/catalog` for 4D
+    /// passthrough routes), then each launcher's model list in turn; each answer lands as it arrives.
     func load(refresh: Bool = false) async {
-        guard !loading else { return }
+        guard refresh || !loading else { return }
+        loadGeneration &+= 1
+        let generation = loadGeneration
         canSwitch = deps.canSwitch(key)
         loading = true
         loadError = nil
-        defer { loading = false }
+        defer {
+            if generation == loadGeneration { loading = false }
+        }
+        let initialCanSwitch = canSwitch
+        async let preloadedSegments: APIClient.ConversationSwitchState? = initialCanSwitch ? readSegments() : nil
+        async let preloadedCatalog: ExecutionCatalog? = readExecutionCatalog()
         do {
             let r = try await deps.launchers(machine, refresh)
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             canSwitch = deps.canSwitch(key)
             response = r
             offeredLauncherNames = Set(r.launchers.map(\.name))
             unavailableLauncherNames = Set((r.unavailable ?? []).map(\.name))
             if defaultRule == .supervise {
-                superviseResponse = try await deps.supervise(machine, refresh)
+                let sup = try await deps.supervise(machine, refresh)
+                guard !Task.isCancelled, generation == loadGeneration else { return }
+                superviseResponse = sup
             }
         } catch {
-            guard !error.isCancellation else { return }
+            guard !error.isCancellation, generation == loadGeneration else { return }
             loadError = error.shown
             return
         }
+        let segmentState: APIClient.ConversationSwitchState?
+        if initialCanSwitch {
+            segmentState = await preloadedSegments
+        } else if canSwitch {
+            segmentState = await readSegments()
+        } else {
+            segmentState = nil
+        }
+        guard !Task.isCancelled, generation == loadGeneration else { return }
+        if !canSwitch {
+            supervisionRequired = false
+        } else if let segmentState {
+            supervisionRequired = segmentState.supervisionRequired == true
+        }
+        let catalog = await preloadedCatalog
+        guard !Task.isCancelled, generation == loadGeneration else { return }
+        if let catalog {
+            executionCatalog = catalog
+            executionRoutes = AssistantModelChoice.passthroughRoutes(catalog: catalog, machine: machine.id)
+        } else if executionCatalog == nil {
+            executionRoutes = []
+        }
         for launcher in response?.launchers ?? [] {
-            await readList(launcher, refresh: refresh)
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            await readList(launcher, refresh: refresh, generation: generation)
         }
     }
 
-    private func readList(_ launcher: Launcher, refresh: Bool = false) async {
+    private func readSegments() async -> APIClient.ConversationSwitchState? {
+        do {
+            return try await deps.segments(key)
+        } catch {
+            return nil
+        }
+    }
+
+    private func readExecutionCatalog() async -> ExecutionCatalog? {
+        do {
+            return try await deps.executionCatalog(machine)
+        } catch {
+            return nil
+        }
+    }
+
+    private func readList(_ launcher: Launcher, refresh: Bool = false, generation: UInt64) async {
         let name = launcher.name
         do {
             let answer = try await deps.models(machine, name, refresh)
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             lists[name] = answer
             visibleLists[name] = AssistantModelChoice.visibleModels(answer)
             resolvedAliases[name] = AssistantModelChoice.selectionAliases(answer)
             listErrors[name] = nil
         } catch {
+            guard generation == loadGeneration else { return }
             if let e = error as? APIError, e.status == 404 {
                 // Older hub/node: no catalog, but the launcher's configured model is still a concrete choice.
                 lists[name] = LauncherModels(agent: launcher.runtimeAgent ?? "claude",
@@ -507,19 +818,54 @@ final class AssistantModelPanelModel {
         }
     }
 
+    private func currentEngine(session: Session?, effective: AssistantModelChoice.Effective) -> String? {
+        if let sessionEngine = AssistantModelChoice.sessionEngine(session) { return sessionEngine }
+        if let rt = effective.runtime?.emptyAsNil { return rt }
+        if let matched = response?.launchers.first(where: { $0.name == effective.launcher }) {
+            return AssistantModelChoice.launcherEngine(matched)
+        }
+        return effective.launcher.emptyAsNil
+    }
+
+    private func targetModel(for launcher: String, model: String?) -> AgentModel? {
+        guard let entries = list(launcher)?.models, !entries.isEmpty else { return nil }
+        if let id = model?.emptyAsNil {
+            let lower = id.lowercased()
+            return entries.first { $0.id.lowercased() == lower }
+                ?? entries.first { $0.resolved?.lowercased() == lower }
+                ?? entries.first { ($0.aliases ?? []).contains { $0.lowercased() == lower } }
+        }
+        return entries.first(where: \.isDefault)
+    }
+
     /// Keeps `model` (nil: its default) for `launcher`; returns whether the hub took it.
     func choose(launcher: String, model: String?, session: Session?) async -> Bool {
         canSwitch = deps.canSwitch(key)
         let current = AssistantModelChoice.effective(session: session, response: response, rule: defaultRule,
                                                      superviseResponse: superviseResponse)
         let launcherInfo = response?.launchers.first { $0.name == launcher }
+        if let launcherInfo,
+           AssistantModelChoice.supervisionIneligible(supervisionRequired: supervisionRequired,
+                                                      launcher: launcherInfo, effective: current) {
+            return false
+        }
         let fallback = launcherInfo.flatMap {
             AssistantModelChoice.configuredFallback($0, models: models(launcher), locked: list(launcher)?.locked)
         }
+        let sentModel = (fallback?.sendsDefault == true && model?.emptyAsNil == fallback?.id) ? nil : model?.emptyAsNil
+        let targetEngine = launcherInfo.flatMap { AssistantModelChoice.launcherEngine($0) }
+            ?? list(launcher)?.agent.emptyAsNil
+            ?? (session?.launcher == launcher ? AssistantModelChoice.sessionEngine(session) : launcher)
+        let sanitizedEffort = AssistantModelChoice.resolvedEffort(
+            currentEffort: current.effort,
+            currentEngine: currentEngine(session: session, effective: current),
+            targetEngine: targetEngine,
+            targetModel: targetModel(for: launcher, model: sentModel),
+            targetRuntimeEfforts: AssistantModelChoice.runtimeEfforts(catalog: executionCatalog, runtime: targetEngine)
+        )
         if let session, let launcherInfo, AssistantModelChoice.switchNeeded(session: session, target: launcherInfo) {
             if canSwitch {
-                let sentModel = (fallback?.sendsDefault == true && model?.emptyAsNil == fallback?.id) ? nil : model?.emptyAsNil
-                switchPick = ModelPick(launcher: launcher, model: sentModel, effort: current.effort?.emptyAsNil)
+                switchPick = ModelPick(launcher: launcher, model: sentModel, effort: sanitizedEffort)
                 switchDestination = launcherInfo.title
                 preparedSwitch = nil
                 switchError = nil
@@ -533,10 +879,56 @@ final class AssistantModelPanelModel {
                 return false // Cross-engine PUT /model would always return 409 launcher_other_kind.
             }
         }
-        guard let pick = AssistantModelChoice.pick(launcher: launcher, model: model, effort: current.effort, current: current,
+        guard let pick = AssistantModelChoice.pick(launcher: launcher, model: model, effort: sanitizedEffort, current: current,
                                                    aliases: selectionAliases(launcher), configuredModel: fallback?.id,
                                                    configuredIsDefault: fallback?.sendsDefault == true) else { return true }
         busyLauncher = launcher
+        defer { busyLauncher = nil }
+        return await deps.keep(key, pick)
+    }
+
+    /// Keeps or switches to a 4D passthrough execution route (`execution:<channel>:<runtime>`).
+    func chooseRoute(_ route: AssistantModelChoice.ExecutionRoute, model: String?, session: Session?) async -> Bool {
+        canSwitch = deps.canSwitch(key)
+        let current = AssistantModelChoice.effective(session: session, response: response, rule: defaultRule,
+                                                     superviseResponse: superviseResponse)
+        if AssistantModelChoice.routeSupervisionIneligible(supervisionRequired: supervisionRequired,
+                                                           route: route, effective: current) {
+            return false
+        }
+        let sentModel = model?.emptyAsNil
+        let resolvedModel = sentModel.flatMap { id in route.models.first { $0.id.lowercased() == id.lowercased() } }
+        let sanitizedEffort = AssistantModelChoice.resolvedEffort(
+            currentEffort: current.effort,
+            currentEngine: currentEngine(session: session, effective: current),
+            targetEngine: route.runtime,
+            targetModel: resolvedModel,
+            targetRuntimeEfforts: AssistantModelChoice.runtimeEfforts(catalog: executionCatalog, runtime: route.runtime)
+        )
+        let pick = ModelPick(launcher: "", model: sentModel, effort: sanitizedEffort,
+                             runtime: route.runtime, channel: route.channel)
+        if let session, AssistantModelChoice.specSwitchNeeded(session: session, pick: pick, target: nil, targetEngine: route.runtime) {
+            if canSwitch {
+                switchPick = pick
+                switchDestination = route.title
+                preparedSwitch = nil
+                switchError = nil
+                switchUncertain = false
+                return false
+            }
+            if AssistantModelChoice.isOtherEngine(
+                sessionAgent: AssistantModelChoice.sessionEngine(session),
+                launcherAgent: route.runtime
+            ) {
+                return false
+            }
+        }
+        if AssistantModelChoice.isCurrentRoute(route, effective: current),
+           (current.model?.emptyAsNil ?? "") == (sentModel ?? ""),
+           (current.effort?.emptyAsNil ?? "") == (sanitizedEffort ?? "") {
+            return true
+        }
+        busyLauncher = route.id
         defer { busyLauncher = nil }
         return await deps.keep(key, pick)
     }
@@ -554,7 +946,7 @@ final class AssistantModelPanelModel {
     func confirmSwitch(session: Session?) async -> Bool {
         guard let session, let pick = switchPick, !switching else { return false }
         switching = true
-        busyLauncher = pick.launcher
+        busyLauncher = pick.launcher.emptyAsNil ?? pick.channel ?? pick.runtime ?? ""
         switchError = nil
         var submitted = false
         defer {
@@ -568,17 +960,22 @@ final class AssistantModelPanelModel {
                     throw APIError(status: 409, message: String(localized: "Switching connections is unavailable. Refresh the conversation and try again."))
                 }
                 if state.supervisionRequired == true {
-                    let latest = try await deps.launchers(machine, true)
-                    guard let target = latest.launchers.first(where: { $0.name == pick.launcher }),
-                          AssistantModelChoice.launcherSupervisionPolicy(target) else {
+                    if !pick.launcher.isEmpty {
+                        let latest = try await deps.launchers(machine, true)
+                        guard let target = latest.launchers.first(where: { $0.name == pick.launcher }),
+                              AssistantModelChoice.launcherSupervisionPolicy(target) else {
+                            throw APIError(status: 409, message: String(localized: "This connection cannot receive separate task follow-up instructions."))
+                        }
+                    } else if !AssistantModelChoice.routeSupervisionPolicy(pick.runtime) {
                         throw APIError(status: 409, message: String(localized: "This connection cannot receive separate task follow-up instructions."))
                     }
                 }
                 preparedSwitch = APIClient.ConversationSwitchRequest(
                     operationID: UUID().uuidString.lowercased(), expectedEpoch: state.epoch,
-                    sourceMachineID: session.machineID, machineID: session.machineID,
+                    sourceMachineID: session.machineID, machineID: session.effectiveMachineID,
                     launcher: pick.launcher, model: pick.model, effort: pick.effort,
-                    permissionMode: session.permissionMode)
+                    permissionMode: session.permissionMode,
+                    runtime: pick.runtime, channel: pick.channel)
             }
             guard let request = preparedSwitch else { return false }
             submitted = true
@@ -601,7 +998,7 @@ final class AssistantModelPanelModel {
         }
     }
 
-    /// The conversation follows Model configuration › Main chat again.
+    /// The conversation follows its default model rule again.
     func followDefault() async -> Bool {
         busyLauncher = ""
         defer { busyLauncher = nil }
@@ -617,7 +1014,7 @@ struct AssistantModelSheet: View {
     let session: Session?
     var panel: AssistantModelPanelModel
     @Environment(\.dismiss) private var dismiss
-    @State private var typingFor: String?
+    @State private var typingTarget: TypingTarget?
 
     private var effective: AssistantModelChoice.Effective {
         AssistantModelChoice.effective(session: session, response: panel.response, rule: panel.defaultRule,
@@ -634,6 +1031,8 @@ struct AssistantModelSheet: View {
             String(localized: "This conversation has its own model. Undoing the pick makes its next messages use the setup it started with again.")
         case .supervise:
             String(localized: "This conversation has its own model. Following the default makes its next messages use Model configuration › Background supervisor again.")
+        case .assistant:
+            String(localized: "This conversation has its own model. Following the default makes its next messages use Model configuration › Assistant again.")
         case .main:
             String(localized: "This conversation has its own model. Following the default makes its next messages use Model configuration › Main chat again.")
         }
@@ -645,6 +1044,8 @@ struct AssistantModelSheet: View {
             String(localized: "This conversation's launcher is no longer available. Undo the pick or choose another launcher.")
         case .supervise:
             String(localized: "This conversation's launcher is no longer available. Follow the Background supervisor default or choose another launcher.")
+        case .assistant:
+            String(localized: "This conversation's launcher is no longer available. Follow the Assistant default or choose another launcher.")
         case .main:
             String(localized: "This conversation's launcher is no longer available. Follow the Main Chat default or choose another launcher.")
         }
@@ -677,10 +1078,10 @@ struct AssistantModelSheet: View {
                         Text(backFooter)
                     }
                 }
-                if panel.isMissing(effective.launcher) {
+                if panel.isMissing(effective) {
                     Section {
                         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                            Text(effective.launcher).font(Theme.Font.heading).foregroundStyle(.secondary)
+                            Text(effective.launcher.emptyAsNil ?? effective.providerID).font(Theme.Font.heading).foregroundStyle(.secondary)
                             if let model = effective.model {
                                 Text(SessionModes.modelName(model) ?? model)
                                     .font(Theme.Font.label).foregroundStyle(.secondary)
@@ -688,11 +1089,14 @@ struct AssistantModelSheet: View {
                             Text(missingRecovery)
                                 .font(Theme.Font.label).foregroundStyle(.secondary)
                         }
-                        .accessibilityIdentifier("assistantModel.missing.\(effective.launcher)")
+                        .accessibilityIdentifier("assistantModel.missing.\(effective.providerID)")
                     }
                 }
                 ForEach(panel.response?.launchers ?? []) { launcher in
                     section(launcher)
+                }
+                ForEach(panel.executionRoutes) { route in
+                    routeSection(route)
                 }
                 if !panel.unavailable.isEmpty {
                     Section(String(localized: "Unavailable here")) {
@@ -713,11 +1117,20 @@ struct AssistantModelSheet: View {
             }
             .refreshable { await panel.load(refresh: true) }
             .task { await panel.load() }
-            .sheet(item: Binding(get: { typingFor.map { TypingTarget(launcher: $0) } }, set: { typingFor = $0?.launcher })) { target in
-                TypedModelSheet(machine: panel.machine, launcher: target.launcher, purpose: "assistant",
-                                note: String(localized: "Used for this conversation's next messages, on every device.")) { id in
-                    Task {
-                        if await panel.choose(launcher: target.launcher, model: id, session: session) { dismiss() }
+            .sheet(item: $typingTarget) { target in
+                switch target {
+                case .launcher(let name):
+                    TypedModelSheet(machine: panel.machine, launcher: name, purpose: "assistant",
+                                    note: String(localized: "Used for this conversation's next messages, on every device.")) { id in
+                        Task {
+                            if await panel.choose(launcher: name, model: id, session: session) { dismiss() }
+                        }
+                    }
+                case .route(let route):
+                    TypedModelSheet(note: String(localized: "Used for this conversation's next messages, on every device.")) { id in
+                        Task {
+                            if await panel.chooseRoute(route, model: id, session: session) { dismiss() }
+                        }
                     }
                 }
             }
@@ -774,6 +1187,11 @@ struct AssistantModelSheet: View {
                 sessionAgent: AssistantModelChoice.sessionEngine(session),
                 launcherAgent: targetAgent
             )
+        let supervisionBlocked = AssistantModelChoice.supervisionIneligible(
+            supervisionRequired: panel.supervisionRequired,
+            launcher: launcher,
+            effective: effective
+        )
         Section {
             if otherEngine {
                 let from = session?.agentLabelHint?.emptyAsNil
@@ -783,6 +1201,11 @@ struct AssistantModelSheet: View {
                       systemImage: Theme.Icon.locked)
                     .font(Theme.Font.secondary).foregroundStyle(.secondary)
                     .accessibilityIdentifier("assistantModel.otherEngine.\(launcher.name)")
+            } else if supervisionBlocked {
+                Label(String(localized: "This connection cannot receive separate task follow-up instructions."),
+                      systemImage: Theme.Icon.locked)
+                    .font(Theme.Font.secondary).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("assistantModel.supervisionUnavailable.\(launcher.name)")
             } else {
                 // A real Default row comes from the catalog. Add one only when the current setup has no such row.
                 if selected != nil, configured == nil, !models.contains(where: { $0.isDefault }) {
@@ -818,7 +1241,7 @@ struct AssistantModelSheet: View {
                         }
                     }
                     if list.takesTypedModel, model.offersTypedModels(panel.key.group) {
-                        Button { typingFor = launcher.name } label: {
+                        Button { typingTarget = .launcher(launcher.name) } label: {
                             Label(String(localized: "Other Model…"), systemImage: Theme.Icon.keyboard).lineLimit(1)
                         }
                         .accessibilityIdentifier("assistantModel.other.\(launcher.name)")
@@ -837,6 +1260,78 @@ struct AssistantModelSheet: View {
         } header: {
             Text(launcher.title)
         }
+    }
+
+    @ViewBuilder
+    private func routeSection(_ route: AssistantModelChoice.ExecutionRoute) -> some View {
+        let selected = AssistantModelChoice.selectedRouteModel(effective, route: route)
+        let otherEngine = !panel.canSwitch
+            && !AssistantModelChoice.isCurrentRoute(route, effective: effective)
+            && AssistantModelChoice.isOtherEngine(
+                sessionAgent: AssistantModelChoice.sessionEngine(session),
+                launcherAgent: route.runtime
+            )
+        let supervisionBlocked = AssistantModelChoice.routeSupervisionIneligible(
+            supervisionRequired: panel.supervisionRequired,
+            route: route,
+            effective: effective
+        )
+        Section {
+            if otherEngine {
+                let from = session?.agentLabelHint?.emptyAsNil
+                    ?? AssistantModelChoice.otherEngineName(AssistantModelChoice.sessionEngine(session))
+                let to = AssistantModelChoice.otherEngineName(route.runtime)
+                Label(String(localized: "Switching from \(from) to \(to) needs a new conversation"),
+                      systemImage: Theme.Icon.locked)
+                    .font(Theme.Font.secondary).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("assistantModel.otherEngine.\(route.id)")
+            } else if supervisionBlocked {
+                Label(String(localized: "This connection cannot receive separate task follow-up instructions."),
+                      systemImage: Theme.Icon.locked)
+                    .font(Theme.Font.secondary).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("assistantModel.supervisionUnavailable.\(route.id)")
+            } else {
+                ForEach(route.models) { m in
+                    routeRow(route: route, modelID: m.id, title: m.displayName, detail: m.detail,
+                             ticked: selected == m.id)
+                }
+                if model.offersTypedModels(panel.key.group) {
+                    Button { typingTarget = .route(route) } label: {
+                        Label(String(localized: "Other Model…"), systemImage: Theme.Icon.keyboard).lineLimit(1)
+                    }
+                    .accessibilityIdentifier("assistantModel.other.\(route.id)")
+                }
+            }
+        } header: {
+            Text(route.title)
+        }
+    }
+
+    private func routeRow(route: AssistantModelChoice.ExecutionRoute, modelID: String, title: String,
+                          detail: String?, ticked: Bool) -> some View {
+        let second = launcherModelRowDetail(owner: route.channel, detail: detail)
+        return Button {
+            Haptics.tap()
+            Task {
+                if await panel.chooseRoute(route, model: modelID.isEmpty ? nil : modelID, session: session) {
+                    dismiss()
+                }
+            }
+        } label: {
+            HStack(spacing: Theme.Space.m) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text(title).font(Theme.Font.heading).foregroundStyle(.primary).lineLimit(1)
+                    if let second {
+                        Text(second).font(Theme.Font.label.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: Theme.Space.s)
+                if ticked { ThemedIcon(Theme.Icon.done).foregroundStyle(Theme.accent).fontWeight(.semibold) }
+            }
+            .contentShape(.rect)
+        }
+        .disabled(panel.busyLauncher != nil)
+        .accessibilityIdentifier("assistantModel.\(route.id).\(modelID.isEmpty ? "default" : modelID)")
     }
 
     private func row(launcher: String, modelID: String, title: String, detail: String?, ticked: Bool,
@@ -867,5 +1362,14 @@ struct AssistantModelSheet: View {
         .accessibilityIdentifier("assistantModel.\(launcher).\(modelID.isEmpty ? "default" : modelID)")
     }
 
-    private struct TypingTarget: Identifiable { let launcher: String; var id: String { launcher } }
+    private enum TypingTarget: Identifiable {
+        case launcher(String)
+        case route(AssistantModelChoice.ExecutionRoute)
+        var id: String {
+            switch self {
+            case .launcher(let name): "launcher:\(name)"
+            case .route(let route): route.id
+            }
+        }
+    }
 }

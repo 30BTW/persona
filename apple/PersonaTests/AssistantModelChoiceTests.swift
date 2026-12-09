@@ -204,9 +204,37 @@ struct AssistantModelChoiceTests {
         #expect(AssistantModelChoice.followsDefault(isMain: false, supervisor: false, leader: false, origin: "task"))
         #expect(!AssistantModelChoice.followsDefault(isMain: false, supervisor: false, leader: false, origin: "manual"))
         #expect(AssistantModelChoice.defaultRule(isMain: true, supervisor: false, leader: false, origin: nil) == .main)
-        #expect(AssistantModelChoice.defaultRule(isMain: false, supervisor: false, leader: true, origin: nil) == .main)
+        #expect(AssistantModelChoice.defaultRule(isMain: true, supervisor: false, leader: false, origin: nil).usesMainPurpose)
+        #expect(AssistantModelChoice.defaultRule(isMain: false, supervisor: false, leader: true, origin: nil) == .assistant)
+        #expect(!AssistantModelChoice.defaultRule(isMain: false, supervisor: false, leader: true, origin: nil).usesMainPurpose)
+        #expect(AssistantModelChoice.defaultRule(isMain: false, supervisor: false, leader: false, origin: "task") == .assistant)
+        #expect(!AssistantModelChoice.defaultRule(isMain: false, supervisor: false, leader: false, origin: "task").usesMainPurpose)
         #expect(AssistantModelChoice.defaultRule(isMain: false, supervisor: true, leader: false, origin: nil) == .supervise)
+        #expect(!AssistantModelChoice.defaultRule(isMain: false, supervisor: true, leader: false, origin: nil).usesMainPurpose)
         #expect(AssistantModelChoice.defaultRule(isMain: false, supervisor: false, leader: false, origin: "manual") == .own)
+        #expect(!AssistantModelChoice.defaultRule(isMain: false, supervisor: false, leader: false, origin: "manual").usesMainPurpose)
+    }
+
+    @Test func directionLeaderFollowsSharedAssistantDefaultInsteadOfMainChatDefault() {
+        let shared = response(default: def(launcher: "claude", model: "claude-sonnet-5-5", effort: "medium"))
+        let mainOnly = response(default: def(launcher: "claude", model: "claude-opus-5-5", effort: "high"))
+        let leaderRule = AssistantModelChoice.defaultRule(isMain: false, supervisor: false, leader: true, origin: nil)
+        #expect(leaderRule == .assistant)
+        #expect(!leaderRule.usesMainPurpose)
+        let leaderEffective = AssistantModelChoice.effective(
+            launcher: "claude", model: "claude-haiku-5-5", effort: "low",
+            pick: nil, response: shared, rule: leaderRule
+        )
+        #expect(leaderEffective == AssistantModelChoice.Effective(
+            launcher: "claude", model: "claude-sonnet-5-5", effort: "medium", source: .defaultValue
+        ))
+        let mainEffective = AssistantModelChoice.effective(
+            launcher: "claude", model: "claude-haiku-5-5", effort: "low",
+            pick: nil, response: AssistantModelChoice.mainCatalog(shared: shared, own: mainOnly), rule: .main
+        )
+        #expect(mainEffective == AssistantModelChoice.Effective(
+            launcher: "claude", model: "claude-opus-5-5", effort: "high", source: .defaultValue
+        ))
     }
 
     @Test func everyAssistantConversationCanPickWithoutChangingTheOlderHubGate() {
@@ -398,13 +426,202 @@ struct AssistantModelChoiceTests {
         #expect(!AssistantModelChoice.launcherSupervisionPolicy(
             Launcher(name: "agy", agent: "antigravity", assistant: true, source: "path")))
         #expect(!AssistantModelChoice.launcherSupervisionPolicy(
-            Launcher(name: "agy", agent: "antigravity", assistant: true, supervisionPolicy: true, source: "path")))
+            Launcher(name: "managed-agy-no-policy", agent: "antigravity", assistant: true, source: "persona")))
         #expect(!AssistantModelChoice.launcherSupervisionPolicy(
+            Launcher(name: "managed-agy-not-assistant", agent: "antigravity", supervisionPolicy: true, source: "persona")))
+        #expect(AssistantModelChoice.launcherSupervisionPolicy(
+            Launcher(name: "agy", agent: "antigravity", assistant: true, supervisionPolicy: true, source: "path")))
+        #expect(AssistantModelChoice.launcherSupervisionPolicy(
             Launcher(name: "managed-agy", agent: "antigravity", assistant: true, supervisionPolicy: true, source: "persona")))
         #expect(!AssistantModelChoice.launcherSupervisionPolicy(
             Launcher(name: "ordinary", agent: "antigravity", supervisionPolicy: true, source: "agy")))
         #expect(AssistantModelChoice.launcherSupervisionPolicy(
             Launcher(name: "agy", agent: "antigravity", assistant: true, supervisionPolicy: true, source: "agy")))
+
+        // Passthrough execution routes attest supervision for Claude and Codex only.
+        #expect(AssistantModelChoice.routeSupervisionPolicy("claude"))
+        #expect(AssistantModelChoice.routeSupervisionPolicy("codex"))
+        #expect(!AssistantModelChoice.routeSupervisionPolicy("agy"))
+        #expect(!AssistantModelChoice.routeSupervisionPolicy("antigravity"))
+        #expect(!AssistantModelChoice.routeSupervisionPolicy(""))
+        #expect(!AssistantModelChoice.routeSupervisionPolicy(nil))
+    }
+
+    @Test func upfrontSupervisionGateExemptsTheActiveConnectionAndMarksOthersIneligible() {
+        let incapable = Launcher(name: "agy-plain", agent: "antigravity", assistant: true, source: "agy")
+        let managedAgy = Launcher(name: "managed-agy", agent: "antigravity", assistant: true, supervisionPolicy: true, source: "persona")
+        let onClaude = AssistantModelChoice.Effective(launcher: "claude", model: "opus", effort: "high", source: .defaultValue)
+        let onIncapable = AssistantModelChoice.Effective(launcher: "agy-plain", model: "gemini", effort: nil, source: .own)
+
+        #expect(AssistantModelChoice.supervisionIneligible(supervisionRequired: true, launcher: incapable, effective: onClaude))
+        #expect(!AssistantModelChoice.supervisionIneligible(supervisionRequired: true, launcher: incapable, effective: onIncapable))
+        #expect(!AssistantModelChoice.supervisionIneligible(supervisionRequired: true, launcher: managedAgy, effective: onClaude))
+        #expect(!AssistantModelChoice.supervisionIneligible(supervisionRequired: false, launcher: incapable, effective: onClaude))
+
+        let claudeRoute = AssistantModelChoice.ExecutionRoute(
+            id: AssistantModelChoice.executionProviderID(channel: "gw", runtime: "claude"),
+            channel: "gw", runtime: "claude", title: "Gateway · Claude Code", models: []
+        )
+        let agyRoute = AssistantModelChoice.ExecutionRoute(
+            id: AssistantModelChoice.executionProviderID(channel: "gw", runtime: "agy"),
+            channel: "gw", runtime: "agy", title: "Gateway · Antigravity", models: []
+        )
+        let onAgyRoute = AssistantModelChoice.Effective(
+            launcher: "", model: "gemini", effort: nil, source: .pick, runtime: "agy", channel: "gw"
+        )
+        #expect(!AssistantModelChoice.routeSupervisionIneligible(supervisionRequired: true, route: claudeRoute, effective: onClaude))
+        #expect(AssistantModelChoice.routeSupervisionIneligible(supervisionRequired: true, route: agyRoute, effective: onClaude))
+        #expect(!AssistantModelChoice.routeSupervisionIneligible(supervisionRequired: true, route: agyRoute, effective: onAgyRoute))
+    }
+
+    @Test func resolvedEffortSanitizesIncompatibleAndUnverifiedCrossEngineEfforts() {
+        let codexModel = AgentModel(id: "gpt-5", name: "GPT-5", efforts: ["low", "medium", "high"])
+        let agyVariant = AgentModel(id: "gemini-3-pro-low", name: "Gemini 3 Pro (Low)", defaultEffort: "low")
+
+        // Cross-engine supported effort is preserved; unsupported effort is cleared.
+        #expect(AssistantModelChoice.resolvedEffort(
+            currentEffort: "high", currentEngine: "claude", targetEngine: "codex",
+            targetModel: codexModel, targetRuntimeEfforts: nil
+        ) == "high")
+        #expect(AssistantModelChoice.resolvedEffort(
+            currentEffort: "max", currentEngine: "claude", targetEngine: "codex",
+            targetModel: codexModel, targetRuntimeEfforts: nil
+        ) == nil)
+        // Cross-engine falls back to runtime efforts when model efforts are absent, and clears when unknown.
+        #expect(AssistantModelChoice.resolvedEffort(
+            currentEffort: "xhigh", currentEngine: "claude", targetEngine: "codex",
+            targetModel: nil, targetRuntimeEfforts: ["low", "medium", "high", "xhigh"]
+        ) == "xhigh")
+        #expect(AssistantModelChoice.resolvedEffort(
+            currentEffort: "max", currentEngine: "claude", targetEngine: "codex",
+            targetModel: nil, targetRuntimeEfforts: ["low", "medium", "high", "xhigh"]
+        ) == nil)
+        #expect(AssistantModelChoice.resolvedEffort(
+            currentEffort: "high", currentEngine: "claude", targetEngine: "codex",
+            targetModel: nil, targetRuntimeEfforts: nil
+        ) == nil)
+        // Auto effort and Antigravity variant models clear carried effort.
+        #expect(AssistantModelChoice.resolvedEffort(
+            currentEffort: "auto", currentEngine: "claude", targetEngine: "claude",
+            targetModel: nil, targetRuntimeEfforts: nil
+        ) == nil)
+        #expect(AssistantModelChoice.resolvedEffort(
+            currentEffort: "high", currentEngine: "agy", targetEngine: "agy",
+            targetModel: agyVariant, targetRuntimeEfforts: nil
+        ) == nil)
+        // Same-engine switch without target effort metadata keeps the running effort.
+        #expect(AssistantModelChoice.resolvedEffort(
+            currentEffort: "high", currentEngine: "claude", targetEngine: "claude",
+            targetModel: nil, targetRuntimeEfforts: nil
+        ) == "high")
+    }
+
+    @Test func sessionDecodesExecutionMachineIDWithFallbackToLogicalMachine() throws {
+        let switched = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"origin-mac","execution_machine_id":"target-box","session_id":"s1","assistant":true}"#.utf8))
+        #expect(switched.machineID == "origin-mac")
+        #expect(switched.executionMachineID == "target-box")
+        #expect(switched.effectiveMachineID == "target-box")
+        #expect(switched.executionMachineRef == MachineRef(id: "target-box"))
+
+        let local = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"origin-mac","session_id":"s2","assistant":true}"#.utf8))
+        #expect(local.executionMachineID == nil)
+        #expect(local.effectiveMachineID == "origin-mac")
+        #expect(local.executionMachineRef == MachineRef(id: "origin-mac"))
+
+        let malformed = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"origin-mac","execution_machine_id":123,"session_id":"s3","assistant":true}"#.utf8))
+        #expect(malformed.executionMachineID == nil)
+        #expect(malformed.effectiveMachineID == "origin-mac")
+    }
+
+    @Test func executionCatalogDecodesAndBuildsPassthroughRoutesForTheMachine() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/execution/catalog", json: """
+        {
+          "runtimes": [
+            {"runtime":"claude","protocols":["messages"],"efforts":["low","medium","high","max"],"managed":true},
+            {"runtime":"codex","protocols":["responses"],"efforts":["low","medium","high"],"managed":true},
+            {"runtime":"agy","protocols":["gemini"],"managed":true}
+          ],
+          "channels": [
+            {
+              "name":"gw",
+              "display_name":"Gateway",
+              "kind":"managed",
+              "runtimes":["claude","codex","agy"],
+              "model_policy":{"mode":"passthrough"},
+              "models":[
+                {"canonical":"claude-sonnet-5-5","name":"Sonnet 5.5","efforts":["low","high"],"edges":[{"protocol":"messages","tier":"native"}]},
+                {"canonical":"gpt-5","name":"GPT-5","efforts":["low","medium","high"],"edges":[{"protocol":"responses","tier":"native"}]},
+                {"canonical":"blocked-model","name":"Blocked","edges":[{"protocol":"messages","tier":"native"}]}
+              ]
+            },
+            {
+              "name":"fixed-gw",
+              "kind":"managed",
+              "runtimes":["claude"],
+              "model_policy":{"mode":"fixed"},
+              "models":[{"canonical":"opus"}]
+            },
+            {
+              "name":"other-box-gw",
+              "kind":"managed",
+              "runtimes":["claude"],
+              "model_policy":{"mode":"passthrough"},
+              "models":[{"canonical":"sonnet"}]
+            }
+          ],
+          "machines":[
+            {"machine":"box","online":true,"known":true,"runtimes":["claude","codex","agy"],"channels":["gw","fixed-gw"]}
+          ],
+          "verdicts":[
+            {"spec":{"runtime":"claude","channel":"gw","model":"blocked-model"},"level":"blocked","recommended":false}
+          ]
+        }
+        """)
+        let catalog = try #require(await hub.client.executionCatalog(machine: "box", purpose: "assistant"))
+        #expect(hub.sent("GET", "/api/v1/execution/catalog").first?.query == ["machine": "box", "purpose": "assistant"])
+        let routes = AssistantModelChoice.passthroughRoutes(catalog: catalog, machine: "box")
+        #expect(routes.map(\.id) == [
+            AssistantModelChoice.executionProviderID(channel: "gw", runtime: "claude"),
+            AssistantModelChoice.executionProviderID(channel: "gw", runtime: "codex"),
+            AssistantModelChoice.executionProviderID(channel: "gw", runtime: "agy"),
+        ])
+        #expect(routes[0].title == "Gateway · Claude Code")
+        #expect(routes[0].models.map(\.id) == ["claude-sonnet-5-5"])
+        #expect(routes[1].models.map(\.id) == ["gpt-5"])
+        #expect(routes[2].models.isEmpty)
+
+        // Older hubs responding 404 return nil cleanly (unregistered route returns 404 in FakeHub).
+        let legacyHub = FakeHub()
+        #expect(try await legacyHub.client.executionCatalog(machine: "box", purpose: "assistant") == nil)
+    }
+
+    @Test func routeModelPickAndSwitchRequestEncodeRuntimeAndChannel() throws {
+        let body = APIClient.ConversationModelBody(
+            launcher: "", model: "claude-sonnet-5-5", effort: "high",
+            machineID: "origin-mac", runtime: "claude", channel: "gw"
+        )
+        let bodyRaw = try JSONDecoder().decode([String: String].self, from: JSON.encoder.encode(body))
+        #expect(bodyRaw == [
+            "launcher": "", "model": "claude-sonnet-5-5", "effort": "high",
+            "runtime": "claude", "channel": "gw", "machine_id": "origin-mac",
+        ])
+
+        let req = APIClient.ConversationSwitchRequest(
+            operationID: "op-1", expectedEpoch: 3, sourceMachineID: "origin-mac", machineID: "target-box",
+            launcher: "", model: "gpt-5", effort: "high", permissionMode: "acceptEdits",
+            runtime: "codex", channel: "gw"
+        )
+        let reqObj = try #require(JSONSerialization.jsonObject(with: JSON.encoder.encode(req)) as? [String: Any])
+        #expect(reqObj["source_machine_id"] as? String == "origin-mac")
+        #expect(reqObj["machine_id"] as? String == "target-box")
+        #expect(reqObj["runtime"] as? String == "codex")
+        #expect(reqObj["channel"] as? String == "gw")
+        #expect(reqObj["launcher"] as? String == "")
+        #expect(reqObj["model"] as? String == "gpt-5")
     }
 
     @Test func explicitSwitchUsesPaseoProvidersAndExtensionConnectionIDs() throws {

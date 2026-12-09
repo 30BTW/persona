@@ -953,13 +953,181 @@ extension Launcher {
     }
 }
 
-/// The launcher / model / effort picked for one of the assistant's conversations, which its next messages run on
-/// (#5033, `model_pick` on the session; docs/assistant/model-config.md "A conversation's own model"). Absent: the
-/// conversation follows Model configuration › Main chat (the main one) or keeps what it started with.
+/// The launcher / model / effort (and optional 4D runtime/channel route) picked for one of the assistant's conversations,
+/// which its next messages run on (#5033, `model_pick` on the session; docs/assistant/model-config.md "A conversation's own
+/// model"). Absent: the conversation follows its default rule or keeps what it started with.
+/// Stored behind an immutable copy-on-write box so `Session` stays lean on Debug stacks (`MainPagesStackTests`).
 nonisolated struct ModelPick: Codable, Hashable, Sendable {
-    var launcher: String
-    var model: String?
-    var effort: String?
+    private final class Storage: Hashable, Sendable {
+        let launcher: String
+        let model: String?
+        let effort: String?
+        let runtime: String?
+        let channel: String?
+
+        init(launcher: String, model: String?, effort: String?, runtime: String?, channel: String?) {
+            self.launcher = launcher
+            self.model = model
+            self.effort = effort
+            self.runtime = runtime
+            self.channel = channel
+        }
+
+        static func == (lhs: Storage, rhs: Storage) -> Bool {
+            lhs === rhs || (
+                lhs.launcher == rhs.launcher &&
+                lhs.model == rhs.model &&
+                lhs.effort == rhs.effort &&
+                lhs.runtime == rhs.runtime &&
+                lhs.channel == rhs.channel
+            )
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(launcher)
+            hasher.combine(model)
+            hasher.combine(effort)
+            hasher.combine(runtime)
+            hasher.combine(channel)
+        }
+    }
+
+    private var storage: Storage
+
+    var launcher: String {
+        get { storage.launcher }
+        set { storage = Storage(launcher: newValue, model: model, effort: effort, runtime: runtime, channel: channel) }
+    }
+    var model: String? {
+        get { storage.model }
+        set { storage = Storage(launcher: launcher, model: newValue, effort: effort, runtime: runtime, channel: channel) }
+    }
+    var effort: String? {
+        get { storage.effort }
+        set { storage = Storage(launcher: launcher, model: model, effort: newValue, runtime: runtime, channel: channel) }
+    }
+    var runtime: String? {
+        get { storage.runtime }
+        set { storage = Storage(launcher: launcher, model: model, effort: effort, runtime: newValue, channel: channel) }
+    }
+    var channel: String? {
+        get { storage.channel }
+        set { storage = Storage(launcher: launcher, model: model, effort: effort, runtime: runtime, channel: newValue) }
+    }
+
+    init(launcher: String, model: String? = nil, effort: String? = nil,
+         runtime: String? = nil, channel: String? = nil) {
+        storage = Storage(launcher: launcher, model: model, effort: effort, runtime: runtime, channel: channel)
+    }
+
+    enum CodingKeys: String, CodingKey { case launcher, model, effort, runtime, channel }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let launcher = try c.decode(String.self, forKey: .launcher)
+        let model = try c.decodeIfPresent(String.self, forKey: .model)
+        let effort = try c.decodeIfPresent(String.self, forKey: .effort)
+        let runtime = try c.decodeIfPresent(String.self, forKey: .runtime)
+        let channel = try c.decodeIfPresent(String.self, forKey: .channel)
+        storage = Storage(launcher: launcher, model: model, effort: effort, runtime: runtime, channel: channel)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(launcher, forKey: .launcher)
+        try c.encodeIfPresent(model, forKey: .model)
+        try c.encodeIfPresent(effort, forKey: .effort)
+        try c.encodeIfPresent(runtime, forKey: .runtime)
+        try c.encodeIfPresent(channel, forKey: .channel)
+    }
+
+    /// True when the pick names either a concrete launcher or an explicit execution route dimension.
+    var hasSelection: Bool {
+        !launcher.isEmpty || !(runtime ?? "").isEmpty || !(channel ?? "").isEmpty
+    }
+}
+
+/// Four-dimension execution spec (`server/internal/proto/execspec.go`). Empty dimensions are inherited.
+nonisolated struct ExecutionSpec: Codable, Hashable, Sendable {
+    var runtime: String? = nil
+    var channel: String? = nil
+    var model: String? = nil
+    var effort: String? = nil
+}
+
+/// One runtime declaration from `GET /api/v1/execution/catalog`.
+nonisolated struct ExecutionRuntimeCapability: Decodable, Hashable, Sendable {
+    var runtime: String
+    var protocols: [String]? = nil
+    var efforts: [String]? = nil
+    var managed: Bool? = nil
+}
+
+/// One protocol edge declared on a managed channel model.
+nonisolated struct ExecutionChannelEdge: Decodable, Hashable, Sendable {
+    var `protocol`: String
+    var tier: String
+}
+
+/// One model entry offered by a channel in `ExecutionCatalog`.
+nonisolated struct ExecutionChannelModel: Decodable, Hashable, Sendable {
+    var canonical: String
+    var name: String? = nil
+    var efforts: [String]? = nil
+    var defaultEffort: String? = nil
+    var edges: [ExecutionChannelEdge]? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case canonical, name, efforts, edges
+        case defaultEffort = "default_effort"
+    }
+}
+
+/// Model-selection policy on a channel (`fixed` vs `passthrough`).
+nonisolated struct ExecutionModelPolicy: Decodable, Hashable, Sendable {
+    var mode: String
+}
+
+/// One channel supply from `GET /api/v1/execution/catalog`.
+nonisolated struct ExecutionChannelSupply: Decodable, Hashable, Sendable {
+    var name: String
+    var displayName: String? = nil
+    var kind: String
+    var runtime: String? = nil
+    var runtimes: [String]? = nil
+    var models: [ExecutionChannelModel]? = nil
+    var modelPolicy: ExecutionModelPolicy? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case name, kind, runtime, runtimes, models
+        case displayName = "display_name", modelPolicy = "model_policy"
+    }
+}
+
+/// Machine readiness entry in `ExecutionCatalog`.
+nonisolated struct ExecutionMachineReadiness: Decodable, Hashable, Sendable {
+    var machine: String
+    var name: String? = nil
+    var online: Bool
+    var known: Bool
+    var runtimes: [String]? = nil
+    var channels: [String]? = nil
+}
+
+/// Verdict for a `(runtime, channel, model, effort)` combination on a machine.
+nonisolated struct ExecutionCombinationVerdict: Decodable, Hashable, Sendable {
+    var spec: ExecutionSpec
+    var level: String
+    var tier: String? = nil
+    var recommended: Bool? = nil
+}
+
+/// `GET /api/v1/execution/catalog` response (`server/internal/proto/execspec.go`).
+nonisolated struct ExecutionCatalog: Decodable, Hashable, Sendable {
+    var runtimes: [ExecutionRuntimeCapability]
+    var channels: [ExecutionChannelSupply]
+    var machines: [ExecutionMachineReadiness]
+    var verdicts: [ExecutionCombinationVerdict]? = nil
 }
 
 /// A launcher or provider the main chat can't run on a machine, and why in the hub's words
@@ -1378,6 +1546,9 @@ nonisolated struct AgentArchiveSource: Codable, Hashable, Sendable {
 
 nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     var machineID: String
+    /// The computer currently executing this logical conversation when switched away from its logical `machineID`
+    /// (`execution_machine_id`); nil when running on `machineID` or from older hubs.
+    var executionMachineID: String? = nil
     var sessionID: String
     var title: String
     var cwd: String
@@ -1753,6 +1924,12 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     var sortDate: Date { (agentView.phase == .working ? stateSince : nil) ?? updatedAt ?? .distantPast }
     var key: SessionKey { SessionKey(group: group, machineID: machineID, sessionID: sessionID) }
     var machineRef: MachineRef { MachineRef(group: group, id: machineID) }
+    /// The computer that currently executes this conversation: `executionMachineID` when switched, else `machineID`.
+    var effectiveMachineID: String {
+        executionMachineID.flatMap { $0.isEmpty ? nil : $0 } ?? machineID
+    }
+    /// The `MachineRef` of the computer currently executing this conversation.
+    var executionMachineRef: MachineRef { MachineRef(group: group, id: effectiveMachineID) }
     /// The group it came from ("" = the default group).
     var group: String {
         get { hubGroup ?? "" }
@@ -2008,7 +2185,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         case repoRoot = "repo_root", worktree, branch
         case backgroundStalledSince = "background_stalled_since"
         case archiveSource = "archive_source"
-        case machineID = "machine_id", sessionID = "session_id", paneID = "pane_id", tabID = "tab_id",
+        case machineID = "machine_id", executionMachineID = "execution_machine_id", sessionID = "session_id", paneID = "pane_id", tabID = "tab_id",
              workspaceID = "workspace_id", agentName = "agent_name", startedByPersona = "started_by_persona", assistant, archived, deleted, guest, switching, pendingInput = "pending_input", state, view,
              assistantSpace = "space",
              spaceKind = "space_kind", host, alsoOpenIn = "also_open_in", spaceID = "space_id", spaceName = "space_name", spaceRole = "space_role", spaceIndex = "space_index", parentSpaceID = "parent_space_id",
@@ -2023,6 +2200,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         machineID = try c.decodeIfPresent(String.self, forKey: .machineID) ?? ""
+        executionMachineID = Self.lenientText(c, .executionMachineID)
         sessionID = try c.decode(String.self, forKey: .sessionID)
         runtime = try c.decodeIfPresent(String.self, forKey: .runtime)
         runtimeFallback = try c.decodeIfPresent(String.self, forKey: .runtimeFallback)

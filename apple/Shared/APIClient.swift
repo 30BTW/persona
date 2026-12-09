@@ -843,8 +843,21 @@ nonisolated struct APIClient: Sendable {
         var launcher: String
         var model: String?
         var effort: String?
+        var runtime: String? = nil
+        var channel: String? = nil
         var machineID: String
-        enum CodingKeys: String, CodingKey { case launcher, model, effort, machineID = "machine_id" }
+        init(launcher: String, model: String?, effort: String?, machineID: String,
+             runtime: String? = nil, channel: String? = nil) {
+            self.launcher = launcher
+            self.model = model
+            self.effort = effort
+            self.runtime = runtime
+            self.channel = channel
+            self.machineID = machineID
+        }
+        enum CodingKeys: String, CodingKey {
+            case launcher, model, effort, runtime, channel, machineID = "machine_id"
+        }
     }
 
     /// The optimistic-concurrency token for an explicit logical-conversation switch.
@@ -865,12 +878,28 @@ nonisolated struct APIClient: Sendable {
         var expectedEpoch: Int
         var sourceMachineID: String
         var machineID: String
+        var runtime: String? = nil
+        var channel: String? = nil
         var launcher: String
         var model: String?
         var effort: String?
         var permissionMode: String?
+        init(operationID: String, expectedEpoch: Int, sourceMachineID: String, machineID: String,
+             launcher: String, model: String?, effort: String?, permissionMode: String?,
+             runtime: String? = nil, channel: String? = nil) {
+            self.operationID = operationID
+            self.expectedEpoch = expectedEpoch
+            self.sourceMachineID = sourceMachineID
+            self.machineID = machineID
+            self.runtime = runtime
+            self.channel = channel
+            self.launcher = launcher
+            self.model = model
+            self.effort = effort
+            self.permissionMode = permissionMode
+        }
         enum CodingKeys: String, CodingKey {
-            case launcher, model, effort
+            case runtime, channel, launcher, model, effort
             case operationID = "operation_id"
             case expectedEpoch = "expected_epoch"
             case sourceMachineID = "source_machine_id"
@@ -1113,6 +1142,20 @@ nonisolated struct APIClient: Sendable {
         let client = purpose == "assistant" ? currentAssistantSettings() : self
         return try await client.get("/api/v1/machines/\(machine)/launchers",
                                     query: purpose.map { ["purpose": $0] } ?? [:], as: LaunchersResponse.self)
+    }
+
+    /// Reads the hub's four-dimension execution catalog (`GET /api/v1/execution/catalog`).
+    /// Returns nil when an older hub responds 404.
+    func executionCatalog(machine: String? = nil, purpose: String? = nil) async throws -> ExecutionCatalog? {
+        var query: [String: String] = [:]
+        if let machine, !machine.isEmpty { query["machine"] = machine }
+        if let purpose, !purpose.isEmpty { query["purpose"] = purpose }
+        let client = purpose == "assistant" ? currentAssistantSettings() : self
+        do {
+            return try await client.get("/api/v1/execution/catalog", query: query, as: ExecutionCatalog.self)
+        } catch let error as APIError where error.status == 404 {
+            return nil
+        }
     }
     /// Built-in catalog prices for the ids a turn used (`POST /api/v1/launchers/catalog`, #5426). An id the catalog
     /// leaves out is absent; a known id with no price is present and nil. Empty in, empty out.

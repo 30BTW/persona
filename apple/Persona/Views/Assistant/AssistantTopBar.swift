@@ -142,7 +142,11 @@ struct AssistantTopBar: View {
                         leader: model.assistantLeaders.contains(key.sessionID),
                         origin: session?.origin
                     )
-                    assistantModelPanel = AssistantModelPanelModel(key: key, machine: key.machineRef, defaultRule: rule)
+                    assistantModelPanel = AssistantModelPanelModel(
+                        key: key,
+                        machine: session?.executionMachineRef ?? key.machineRef,
+                        defaultRule: rule
+                    )
                 }
             }
             .sheet(isPresented: $showModelSheet, onDismiss: { assistantModelPanel = nil }) {

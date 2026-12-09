@@ -248484,6 +248484,28 @@
         }
       }
     },
+    "This conversation has its own model. Following the default makes its next messages use Model configuration › Assistant again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation has its own model. Following the default makes its next messages use Model configuration › Assistant again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話には専用のモデルがあります。デフォルトに戻すと、次のメッセージからは「モデル設定 › アシスタント」を使います。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个对话有自己的模型。跟随默认后，它的下一轮消息会重新使用「模型配置 › 助手」。"
+          }
+        }
+      }
+    },
     "This conversation has its own model. Following the default makes its next messages use Model configuration › Background supervisor again.": {
       "localizations": {
         "en": {
@@ -248685,6 +248707,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "此对话的上下文已封存，请改在新会话中继续。"
+          }
+        }
+      }
+    },
+    "This conversation's launcher is no longer available. Follow the Assistant default or choose another launcher.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation's launcher is no longer available. Follow the Assistant default or choose another launcher."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話のランチャーは利用できなくなりました。アシスタントのデフォルトに戻すか、別のランチャーを選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个对话的启动器已不可用。请跟随助手默认设置，或另选启动器。"
           }
         }
       }
