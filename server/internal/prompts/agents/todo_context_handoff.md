@@ -11,7 +11,7 @@ You are continuing existing to-do {{ctx .TodoID}} ({{ctx .TodoTitle}}) {{if .Bud
 - Replacement target: {{if .TargetMachine}}{{ctx .TargetMachine}} · {{end}}launcher {{ctx .TargetLauncher}}{{if .TargetAgent}} ({{ctx .TargetAgent}}){{end}}{{with .TargetModel}} · {{ctx .}}{{end}}{{with .TargetTier}} · @{{ctx .}}{{end}}
 {{- end}}
 {{- if .BudgetTokens}}
-- Compact handoff budget: {{.BudgetTokens}} estimated tokens ({{.ReservedTokens}} reserved for the new request and its context). Omitted or shortened transcript items: {{.OmittedItems}}.
+- Handoff budget: {{.BudgetTokens}} estimated tokens ({{.ReservedTokens}} reserved for the new request and its context). Omitted or shortened transcript items: {{.OmittedItems}}.
 {{- end}}
 {{- if .BriefRevision}}
 - Brief revision: {{ctx .BriefRevision}}

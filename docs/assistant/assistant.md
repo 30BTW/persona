@@ -2056,8 +2056,10 @@ explicit user-facing actions still follow the usual visibility rules.
   the user's question never folds away. Like a supervision round it lasts until the next genuine input; a queued user
   message never joins it, and recaps or compactions inside it stay inside. Other conversations and Agent sessions are not
   affected: a conversation another one opened shows its first message as before.
-- **Folded**: one muted line, `@<source> · Background round` (`· Running in the background` while it runs), that the
-  user can open and close at any time to see the full transcript, history included (super rule 2.4). A scheduled task's
+- **Folded**: one muted line names the source and shows the round's recorded outcome when available. Only a
+  collaboration role uses an `@` label. The row can be opened and closed at any time to see the full transcript,
+  history included (super rule 2.4). A source marked `owner_subscribed` or `owner_quoted` stays in the main transcript,
+  including the answer to an owner card reply. A scheduled task's
   prompt is never shown in the main chat while folding is on: its source block says only which task ran, closed or open.
   A supervisor message shows its text when opened.
 - **Completed silent rounds**: in the main conversation, a completed round with a successful silent finish, no live

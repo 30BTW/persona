@@ -277,10 +277,10 @@
     @apply flex min-w-0 flex-col items-start gap-1.5 rounded-card bg-inset p-3 text-ink-2;
   }
   .chat-source-label {
-    @apply max-w-full truncate font-medium text-accent-ink;
+    @apply max-w-full truncate font-medium text-ink-2;
     font-size: var(--chat-secondary);
   }
-  /* #23779: the @conversation title is also the button that opens the relay's source conversation; keep the label's
+  /* #23779: the conversation title is also the button that opens the relay's source conversation; keep the label's
      look and add the usual hover/focus affordance without a button chrome. */
   .chat-source-label-button {
     @apply cursor-pointer rounded-control border-0 bg-transparent p-0 text-left;

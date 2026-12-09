@@ -1379,7 +1379,11 @@ data class MessageSource(
     val kind: String = "",
     @SerialName("conversation_id") val conversationId: String? = null,
     val title: String? = null,
-)
+    @SerialName("owner_subscribed") val ownerSubscribed: Boolean = false,
+    @SerialName("owner_quoted") val ownerQuoted: Boolean = false,
+) {
+    val ownerVisible: Boolean get() = ownerSubscribed || ownerQuoted
+}
 
 object MessageSourceSerializer : WireSerializer<MessageSource>(MessageSource.generatedSerializer())
 

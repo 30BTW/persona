@@ -360,6 +360,7 @@ export struct CompactHandoffPanel {
 
   build() {
     Column({ space: Tokens.spaceS }) {
+      HandoffText({ value: tr('collab_handoff_summary') })
       HandoffText({ value: tr('collab_handoff_from').replace('{value}',
         this.endpoint(this.engineSwitch.from, this.handoff?.sourceTier || this.engineSwitch.fromTier || '', this.handoff?.sourceModel || '')) })
       HandoffText({ value: tr('collab_handoff_to').replace('{value}',

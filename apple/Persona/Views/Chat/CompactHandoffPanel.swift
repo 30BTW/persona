@@ -20,6 +20,9 @@ struct CompactHandoffPanel<Footer: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
+            Text("Handoff summary")
+                .font(Theme.Font.labelMedium)
+                .foregroundStyle(.secondary)
             LabeledContent {
                 Text(verbatim: endpoint(tier: record?.metadata.sourceTier ?? reference.fromTier, engine: handoff.from))
             } label: {
@@ -28,7 +31,7 @@ struct CompactHandoffPanel<Footer: View>: View {
             LabeledContent {
                 Text(verbatim: endpoint(tier: record?.metadata.targetTier ?? reference.toTier, engine: handoff.to))
             } label: {
-                Text("To [Compact Handoff]")
+                Text("To [Handoff]")
             }
 
             let summary = record?.summary.nonEmpty ?? fallback
@@ -114,7 +117,7 @@ struct CompactHandoffPanel<Footer: View>: View {
                     LabeledContent {
                         Text(verbatim: engineAndModel(handoff.to, target))
                     } label: {
-                        Text("To [Compact Handoff]")
+                        Text("To [Handoff]")
                     }
                 }
                 .foregroundStyle(.secondary)

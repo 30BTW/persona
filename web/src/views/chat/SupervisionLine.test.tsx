@@ -90,11 +90,12 @@ function seedMachines(machines: Machine[]) {
 }
 
 describe("quiet supervision rendering", () => {
-  it("defaults to one gray line, keeping a later queued user input in the open", () => {
+  it("defaults to a one-line outcome, keeping a later queued user input in the open", () => {
     draw([...initial, next]);
-    expect(toggle().textContent).toBe("@督办巡检 · 已在后台处理");
+    expect(toggle().textContent).toBe("@督办巡检 · Fictional result");
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
     expect(toggle().className).toContain("text-ink-2");
+    expect(toggle().className).toContain("pointer-coarse:min-h-11");
     expect(toggle().className).toContain("whitespace-nowrap");
     expect(host.textContent).not.toContain("Fictional final reply");
     expect(host.textContent).not.toContain("Original fictional input");
@@ -133,7 +134,7 @@ describe("quiet supervision rendering", () => {
     await openTrace();
     expect(host.querySelector('[data-answer="streaming"]')?.textContent).toBe("Fictional streamed reply");
     draw(initial);
-    expect(toggle().textContent).toBe("@督办巡检 · 已在后台处理");
+    expect(toggle().textContent).toBe("@督办巡检 · Fictional result");
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
   });
 
@@ -200,9 +201,9 @@ describe("quiet supervision rendering", () => {
     ["en", "@Supervision · Handled in the background"],
     ["zh-Hans", "@督办巡检 · 已在后台处理"],
     ["ja", "@進捗チェック · バックグラウンドで処理済み"],
-  ] as const)("localizes the %s compact line", async (lang, expected) => {
+  ] as const)("localizes the %s supervision fallback when there is no result", async (lang, expected) => {
     await initI18n(lang);
-    draw(initial);
+    draw([u]);
     expect(toggle().textContent).toBe(expected);
   });
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	preparedapproval "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -224,6 +225,20 @@ func TestInternalAsyncTerminalReceiptNeverClaimsOwnerAnswer(t *testing.T) {
 			t.Fatalf("unanswered question authorized a default: %s", text)
 		}
 		e.mustEnd(ix.ID, `{"cancel":true}`)
+	}
+}
+
+func TestInternalAsyncQuestionCanReceiveADirectOwnerAnswer(t *testing.T) {
+	e := newAskTodoEnv(t, nil)
+	ix, _ := e.askLater(`{"decision_scope":"internal","wait":false,"questions":[{"question":"Which shard?","options":[{"label":"Affected"},{"label":"All"}]}]}`)
+	e.mustEnd(ix.ID, `{"answers":{"Which shard?":"Affected"}}`)
+	got := e.told(ix.SessionID)
+	if len(got) != 1 || !strings.Contains(got[0], "Which shard? → Affected") {
+		t.Fatalf("owner answer was not delivered: %q", got)
+	}
+	in := prompts.ParseInjected(got[0])
+	if in == nil || in.State != "ask_answered" || in.Title != "Affected" {
+		t.Fatalf("owner answer was not projected as a card answer: %+v", in)
 	}
 }
 

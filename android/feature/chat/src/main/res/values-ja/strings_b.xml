@@ -295,6 +295,7 @@
     <string name="chat_source_scheduled_task">定期タスクから送信</string>
     <string name="chat_source_extension">拡張機能</string>
     <string name="chat_source_supervision">進捗確認</string>
+    <string name="chat_source_notice">タスク通知</string>
     <string name="chat_source_unknown">送信元</string>
     <string name="chat_source_expand">もっと見る</string>
     <string name="chat_source_collapse">折りたたむ</string>

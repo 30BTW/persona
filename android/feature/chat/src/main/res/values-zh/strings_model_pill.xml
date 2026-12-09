@@ -38,6 +38,8 @@
     <string name="chat_engine_switch_text_only">切换 Agent 时请发送纯文本。请先移除附件，或取消待执行的切换。</string>
     <string name="chat_engine_switch_view_handoff">查看交接内容</string>
     <string name="chat_engine_switch_handoff_title">交接内容</string>
+    <string name="chat_engine_switch_handoff_summary">交接单</string>
+    <string name="chat_engine_switch_handoff_label">交接</string>
     <string name="chat_modelpanel_engine_note">切换引擎会重建上下文，可能丢失内容</string>
     <string name="chat_modelpanel_switch_scheduled">已登记切换：下一条消息发出时，Agent 会换到 %1$s</string>
     <string name="chat_modelpanel_switch_title">切换此对话的连接？</string>

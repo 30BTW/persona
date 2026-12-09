@@ -2,11 +2,11 @@
   "string": [
     {
       "name": "labs_collaboration_roles_title",
-      "value": "协作角色"
+      "value": "协作角色与任务交接"
     },
     {
       "name": "labs_collaboration_roles_hint",
-      "value": "在此助手的对话中使用 @角色。关闭后会保留已保存的角色。"
+      "value": "用 @角色 选择协作者。切换角色或引擎时，将任务要求、进展、决定和来源一并交给接手方。"
     },
     {
       "name": "labs_collaboration_roles_unsupported",

@@ -22,7 +22,7 @@ describe("source messages in the actual transcript renderer", () => {
     const host = render([input(1, "Checks passed", kind)]);
     expect(host.querySelector("[data-user-bubble]")).toBeNull();
     expect(host.querySelector("[data-message-source]")?.getAttribute("data-message-source")).toBe(kind);
-    expect(host.textContent).toContain("@Build review");
+    expect(host.querySelector(".chat-source-label")?.textContent).toBe(kind === "supervision" ? "@Build review" : "Build review");
   });
 
   it("shows each scheduled check as a compact, non-user bubble with a reversible preview", async () => {

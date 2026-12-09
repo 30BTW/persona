@@ -3,6 +3,11 @@ import { chatLines } from "./turns";
 import { splitBackgroundActivity } from "./quiet-activity";
 import { backgroundFoldCategory, foldsMainChatBackground } from "./main-chat-fold";
 import { hasOwnerRequestContext } from "./message-source";
+import cardAnswer from "../../../server/internal/assistant/testdata/prompts/ask_later.answered.golden?raw";
+import partialCardAnswer from "../../../server/internal/assistant/testdata/prompts/ask_later.answered_in_part.golden?raw";
+import closedCard from "../../../server/internal/assistant/testdata/prompts/ask_later.closed.golden?raw";
+import expiredCard from "../../../server/internal/assistant/testdata/prompts/ask_later.expired.golden?raw";
+import expiredAfterUserSpoke from "../../../server/internal/assistant/testdata/prompts/ask_later.expired_after_user_wrote.golden?raw";
 import type { FeedItem } from "./feed";
 import type { Item, MessageSource } from "./types";
 
@@ -84,6 +89,52 @@ const roundOf = (items: Item[], source?: MessageSource) => {
   const results = new Map(items.filter((i) => i.kind === "tool_result" && i.tool_use_id).map((i) => [i.tool_use_id!, i]));
   return backgroundFoldCategory({ items, source, results });
 };
+
+const cardNotice = { kind: "notice", title: "Persona" };
+const cardInput = (text: string, extra: Partial<Item> = {}) => item(1, "user", "text", { text, source: cardNotice, ...extra });
+
+describe("owner card answer rounds", () => {
+  const retryPreludes = [
+    "The previous turn left this card unhandled. Take action in this turn. Check whether the user's choice was already carried out before proceeding, and tell the user the result.",
+    "上一个回合没有处理这张卡片。请在本回合处理。先核对用户选定的操作是否已执行，再继续处理并告诉用户结果。", // i18n-ignore: transcript marker
+    "前のターンでこのカードが処理されませんでした。このターンで対応してください。ユーザーが選んだ操作が実行済みか確認してから対応し、結果をユーザーに伝えてください。", // i18n-ignore: transcript marker
+  ];
+
+  it("recovers the server's historical card receipt with and without stored source context", () => {
+    const metadata = `<persona-context kind="message-source">\n${JSON.stringify(cardNotice)}\n</persona-context>\n\n`;
+    for (const text of [cardAnswer, partialCardAnswer, metadata + cardAnswer, ...retryPreludes.map((line) => `${line}\n\n${cardAnswer}`)]) {
+      expect(roundOf([cardInput(text), answer(2)], cardNotice)).toBeUndefined();
+    }
+    expect(roundOf([cardInput(cardAnswer, { client_msg_id: `segment-once:relay-${"a".repeat(24)}-retry` }), answer(2)], cardNotice)).toBeUndefined();
+  });
+
+  it("requires the real receipt and rejects user text and system-only endings", () => {
+    for (const text of [closedCard, expiredCard, expiredAfterUserSpoke, `> ${cardAnswer}`, `Quoted words\n\n${cardAnswer}`,
+      `${cardAnswer}\nThis was pasted afterwards.`, cardAnswer.replace(" → ", ": "),
+      `<persona-context kind="message-source">{"author":"user"}</persona-context>\n${cardAnswer}`]) {
+      expect(roundOf([cardInput(text), answer(2)], cardNotice)).toBe("notice");
+    }
+    expect(roundOf([cardInput(cardAnswer, { client_msg_id: "user-message" })], cardNotice)).toBe("notice");
+    const relayId = `relay-${"a".repeat(24)}`;
+    const receipt = `<persona-context kind="message-source">{"kind":"notice","relay_id":"${relayId}"}</persona-context>\n${cardAnswer}`;
+    expect(roundOf([cardInput(receipt, { client_msg_id: `segment-once:${relayId}` })], cardNotice)).toBeUndefined();
+    expect(roundOf([cardInput(receipt, { client_msg_id: `segment-once:${relayId}-retry` })], cardNotice)).toBe("notice");
+    expect(roundOf([cardInput(cardAnswer, { from: "side-chat" })], cardNotice)).toBe("notice");
+    expect(roundOf([cardInput(cardAnswer)], { kind: "notice", title: "Other task" })).toBe("notice");
+    expect(kinds(chatLines([mine(1, cardAnswer), answer(2)], on))).toEqual(["segment"]);
+  });
+
+  it.each([on, off])("shows the card and ongoing reply inline with push grading $pushGrading", (opts) => {
+    for (const input of [cardInput(cardAnswer), cardInput("Owner replied", { source: { ...cardNotice, owner_subscribed: true } })]) {
+      const working = chatLines([input, answer(2, "I have started.")], { ...opts, live: true });
+      expect(working).toMatchObject([{ kind: "segment", live: true, seg: { answer: { text: "I have started." } } }]);
+      const finish = call(2, "supervision_finish", { visibility: "silent" });
+      const lines = chatLines([input, finish, result(3, finish, '{"visibility":"silent"}'), answer(4), supervision(5), answer(6)], opts);
+      expect(lines[0]).toMatchObject({ kind: "segment", seg: { user: { source: cardNotice }, answer: { text: "The fictional checks are complete." } } });
+      if (opts.pushGrading) expect(lines[1]).toMatchObject({ kind: "supervision", foldCategory: "supervision" });
+    }
+  });
+});
 
 describe("foldsMainChatBackground", () => {
   it("needs the main conversation and both switches on", () => {
@@ -168,7 +219,11 @@ describe("backgroundFoldCategory", () => {
     expect(roundOf([extensionEvent(1, "warning"), answer(2)])).toBeUndefined();
     expect(roundOf([extensionEvent(1, "critical"), answer(2)])).toBeUndefined();
     expect(roundOf([taskNotice(1, "done"), answer(2)])).toBe("notice");
-    for (const state of ["needs", "failed", "interrupted"] as const) expect(roundOf([taskNotice(1, state), answer(2)])).toBeUndefined();
+    for (const state of ["needs", "failed", "interrupted"] as const) {
+      const input = { ...taskNotice(1, state), source: cardNotice };
+      expect(roundOf([input, answer(2)], cardNotice)).toBeUndefined();
+      expect(kinds(chatLines([input], on))).toEqual(["segment"]);
+    }
   });
 
   it("keeps any round with an owner signal visible (fail-visible)", () => {

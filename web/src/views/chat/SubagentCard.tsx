@@ -300,7 +300,7 @@ function SubagentCardView({
   if (role !== undefined) {
     return (
       <section className="min-w-0" data-collaboration-role={role} data-tool-use={use.tool_use_id} data-items={stepItems.map((item) => item.id).join(" ")}>
-        <CollaborationHeader name={launch?.preset_display_name || launch?.preset || role || t("chat-lines.collaborator")} running={running}
+        <CollaborationHeader kind="role" name={launch?.preset_display_name || launch?.preset || role || t("chat-lines.collaborator")} running={running}
           failed={status === "failed" || status === "stopped"}
           status={running ? t("chat-lines.supervision_running") : status === "completed" ? t("chat-lines.supervision_done") : undefined}
           open={open} controls={open ? detailId : undefined} onToggle={onToggle} meta={roleMeta} />

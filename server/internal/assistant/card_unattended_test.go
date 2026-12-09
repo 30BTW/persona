@@ -194,6 +194,23 @@ func TestScheduledConversationOwnerTurnKeepsImmediateApproval(t *testing.T) {
 	}
 }
 
+func TestPermissionTurnKeepsTheOwnerCardAnswerInteractive(t *testing.T) {
+	e, ix := unattendedPermissionEnv(t, OriginTask)
+	for _, tc := range []struct {
+		kind  string
+		owner bool
+	}{
+		{proto.SourceNotice, true},
+		{proto.SourcePatrol, false},
+	} {
+		e.f.setItems(proto.Item{ID: "input", Role: "user", Kind: proto.KindText, Text: "Continue with the next step.",
+			Source: &proto.MessageSource{Kind: tc.kind, OwnerSubscribed: true}})
+		if got := e.s.permissionTurnInput(context.Background(), ix); got.err != nil || got.owner != tc.owner {
+			t.Errorf("permission turn from %q = %+v, want owner %v", tc.kind, got, tc.owner)
+		}
+	}
+}
+
 func TestUnattendedPermissionMissingCurrentTurnClosesUnanswered(t *testing.T) {
 	e, ix := unattendedPermissionEnv(t, OriginTask)
 	e.f.mu.Lock()

@@ -1,7 +1,7 @@
-import { PERSONA_SERVERS } from "./compatibility";
+import { PERSONA_SERVERS, stripLeadingContextBlocks } from "./compatibility";
 import { parseAPIError } from "./api-errors";
 import { injectedOf } from "./injected";
-import { hasOwnerRequestContext } from "./message-source";
+import { hasOwnerRequestContext, sourceMetadataKind } from "./message-source";
 import type { Item, MessageSource } from "./types";
 
 // Full-caliber background folding in the main conversation (#7711's push grading): which rounds the owner need not see,
@@ -96,14 +96,59 @@ export interface BackgroundRound {
   results?: ReadonlyMap<string, Item>;
 }
 
+// The original ask_later receipt is the same in every locale. Only card_wake_retry's outer prelude is localized.
+const CARD_ANSWER_HEADER = /^🔔 你 \d{2}-\d{2} \d{2}:\d{2} 用 ask_user 问过用户（wait: false，当时没有等回答）：$/u; // i18n-ignore: transcript marker
+const CARD_ANSWER_MARKER = "用户在卡片上回答了："; // i18n-ignore: transcript marker
+const CARD_ANSWER_NEXT = "照用户的回答接着做，做了什么、还要用户做什么，简短告诉用户。"; // i18n-ignore: transcript marker
+const CARD_ANSWER_PARTIAL = "当时问了几个问题，上面没列出的用户没有答，需要的话再问（ask_user）。"; // i18n-ignore: transcript marker
+const CARD_ANSWER_FOOTER = "（这是 Persona 的通知，不是用户在这里发的消息。）"; // i18n-ignore: transcript marker
+const CARD_ANSWER_RETRY = new Set([
+  "The previous turn left this card unhandled. Take action in this turn. Check whether the user's choice was already carried out before proceeding, and tell the user the result.",
+  "上一个回合没有处理这张卡片。请在本回合处理。先核对用户选定的操作是否已执行，再继续处理并告诉用户结果。", // i18n-ignore: transcript marker
+  "前のターンでこのカードが処理されませんでした。このターンで対応してください。ユーザーが選んだ操作が実行済みか確認してから対応し、結果をユーザーに伝えてください。", // i18n-ignore: transcript marker
+]);
+const CARD_ANSWER_RELAY_ID = /^segment-once:relay-[a-f0-9]{24}(?:-retry)?$/;
+
+function cardAnswerBullets(text: string): string[] {
+  if (!text.startsWith("- ")) return [];
+  const bullets = text.slice(2).split("\n- ");
+  return bullets.every((entry) => !/\n(?! {6})/.test(entry)) ? bullets : [];
+}
+
+/** The complete manager-authored receipt can recover owner provenance from old Persona notices. */
+function hasHistoricalCardAnswer(input: Item): boolean {
+  const raw = input.text ?? "";
+  const clientId = input.client_msg_id;
+  if (input.from || clientId && !CARD_ANSWER_RELAY_ID.test(clientId)) return false;
+  const metadata = sourceMetadataKind(raw);
+  if (metadata.found && metadata.kind !== "notice" || clientId && metadata.relayId && clientId !== `segment-once:${metadata.relayId}`) return false;
+  const sections = stripLeadingContextBlocks(raw).trim().split("\n\n");
+  if (CARD_ANSWER_RETRY.has(sections[0])) sections.shift();
+  if (sections.length !== 4) return false;
+  const [questions, answers, next, footer] = sections;
+  const headerEnd = questions.indexOf("\n");
+  if (headerEnd < 0 || !CARD_ANSWER_HEADER.test(questions.slice(0, headerEnd))
+      || !cardAnswerBullets(questions.slice(headerEnd + 1)).length || footer !== CARD_ANSWER_FOOTER
+      || next !== CARD_ANSWER_NEXT && next !== CARD_ANSWER_NEXT + CARD_ANSWER_PARTIAL
+      || !answers.startsWith(CARD_ANSWER_MARKER + "\n")) return false;
+  const choices = cardAnswerBullets(answers.slice(CARD_ANSWER_MARKER.length + 1));
+  return choices.length > 0 && choices.every((choice) => choice.includes(" → "));
+}
+
+/** Owner provenance keeps the entire round inline, including while the assistant is still replying. */
+export function ownerVisibleBackgroundRound({ items, source }: BackgroundRound): boolean {
+  if (!source) return false;
+  if (source.owner_subscribed === true || source.owner_quoted === true) return true;
+  if (source.kind !== "notice" || source.title !== "Persona") return false;
+  const input = items.find((it) => it.role === "user" && it.kind === "text");
+  return !!input && hasHistoricalCardAnswer(input);
+}
+
 /** The category this round folds under; undefined (fail-visible) keeps it: an unknown source, an owner signal, an
  *  unmarked legacy reminder, or a notice that is not done. */
 export function backgroundFoldCategory(round: BackgroundRound): BackgroundFoldCategory | undefined {
   const { items, source, results } = round;
-  // Structured provenance outranks folding heuristics: either true flag explicitly keeps the round visible.
-  const explicitlyOwnerVisible =
-    source?.owner_subscribed === true || source?.owner_quoted === true;
-  if (!items.length || explicitlyOwnerVisible || ownerSignal(items, results)) return undefined;
+  if (!items.length || ownerVisibleBackgroundRound(round) || ownerSignal(items, results)) return undefined;
   const input = items.find((it) => it.role === "user" && it.kind === "text"), injected = input ? injectedOf(input) : null;
   if (source?.kind === "supervision" || !source && injected?.state === "supervise") return "supervision";
   // A relay carrying the owner's own quoted request is a directed request, not progress news.
@@ -112,6 +157,6 @@ export function backgroundFoldCategory(round: BackgroundRound): BackgroundFoldCa
   if (source?.kind === "patrol" || source?.kind === "followup") return source.push === "asked" || quietScheduledRun(items, results) ? "patrol" : undefined;
   if (source?.kind === "scheduled_task") return "scheduled_task";
   if (injected?.kind === "extension_event") return injected.state === "info" ? "extension" : undefined;
-  if (source?.kind === "notice") return "notice";
-  return injected?.kind === "task_notice" && injected.state === "done" ? "notice" : undefined;
+  if (injected?.kind === "task_notice") return injected.state === "done" ? "notice" : undefined;
+  return source?.kind === "notice" ? "notice" : undefined;
 }

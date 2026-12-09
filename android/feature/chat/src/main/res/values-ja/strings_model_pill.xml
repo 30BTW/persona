@@ -38,6 +38,8 @@
     <string name="chat_engine_switch_text_only">エージェントの切り替えにはテキストを送信してください。先に添付ファイルを外すか、切り替え予約を取り消してください。</string>
     <string name="chat_engine_switch_view_handoff">引き継ぎ内容を表示</string>
     <string name="chat_engine_switch_handoff_title">引き継ぎ内容</string>
+    <string name="chat_engine_switch_handoff_summary">引き継ぎ</string>
+    <string name="chat_engine_switch_handoff_label">引き継ぎ</string>
     <string name="chat_modelpanel_engine_note">エンジンを切り替えるとコンテキストが再構築され、内容が失われる場合があります</string>
     <string name="chat_modelpanel_switch_scheduled">切り替えを予約しました：次のメッセージでエージェントが %1$s に移ります</string>
     <string name="chat_modelpanel_switch_title">このチャットの接続を切り替えますか？</string>

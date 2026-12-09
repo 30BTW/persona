@@ -84,7 +84,7 @@ internal fun CompactHandoffReader(change: EngineChange, reference: CompactHandof
         }.distinct().sortedByDescending { it.omitted || it.truncated }
     }
     JFullScreen(onDismiss) {
-        JPage(stringResource(R.string.chat_engine_switch_handoff_title), onBack = onDismiss) { padding ->
+        JPage(stringResource(R.string.chat_engine_switch_handoff_summary), onBack = onDismiss) { padding ->
             LazyColumn(
                 contentPadding = PaddingValues(start = pagePadding, end = pagePadding,
                     top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),

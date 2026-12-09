@@ -1073,11 +1073,11 @@ leaves persisted roles and the supervision purpose binding in place. Existing pr
 
 原生协议兼容跟踪 #6192；本地状态与系统身份跟踪 #6152。Apple 的实现应遵循上述能力和字节约定；本清单不替它们宣称 Keychain、Intent、偏好、Shortcut、旧 controls、活动或 watch 在途数据已经验证。
 
-## Compact handoff for a to-do continuation (#26447)
+## Handoff for a to-do continuation (#26447)
 
 With the Collaboration roles trial on, new to-do handoffs may include source and target models and roles, `budget`, and omitted-range markers on the existing `source_ranges`. When off, cross-machine and cross-engine continuation use the original bounded text summary. The manager stores the new metadata in an additive column. An old record keeps its original summary and delivery receipt. Older clients ignore the metadata and can still read the saved summary.
 
-A new manager sends the complete compact handoff inline with the start and an optional `compact_handoff_id`. Older nodes use that same inline summary. A node can import it as a history item into a prepared replacement thread when the runtime supports native import. A method-not-found response keeps the inline block. An ambiguous outcome stops the start for reconciliation using its existing delivery operation, with no inline resend.
+A new manager sends the structured handoff inline with the start and an optional `compact_handoff_id`. Older nodes use that same inline summary. A node can import it as a history item into a prepared replacement thread when the runtime supports native import. A method-not-found response keeps the inline block. An ambiguous outcome stops the start for reconciliation using its existing delivery operation, with no inline resend.
 
 The owner handoff POST also accepts optional `rerun: true` with a role. Its artifact uses `strategy: "rerun_original_request"` and `summary` holds the verified opening request. Reruns use the ordinary fresh start on both old and new nodes. Older managers reject the extra request field, and clients surface that response rather than resending as a continuation.
 

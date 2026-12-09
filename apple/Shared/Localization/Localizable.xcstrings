@@ -305773,46 +305773,46 @@
         }
       }
     },
-    "Collaboration roles [Settings Labs]": {
+    "Collaboration roles and handoffs [Settings Labs]": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Collaboration roles"
+            "value": "Collaboration roles and handoffs"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "協働ロール"
+            "value": "協力ロールと引き継ぎ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "协作角色"
+            "value": "协作角色与任务交接"
           }
         }
       }
     },
-    "Off by default. Set up roles for different kinds of work and mention them in chat. [Settings Labs]": {
+    "Pass on task context when switching roles or engines. [Settings Labs]": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Off by default. Set up roles for different kinds of work and mention them in chat."
+            "value": "Off by default. Use @roles to choose who helps with a task. When work moves to another role or engine, hand over the request, progress, decisions, and source references."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "既定ではオフです。作業の種類に応じてロールを設定し、チャットでメンションできます。"
+            "value": "既定ではオフです。@ロールで担当を選べます。ロールやエンジンを切り替えるときは、依頼内容、進捗、決定事項、参照元を引き継げます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "默认关闭。为不同工作设置角色，并在聊天中提及它们。"
+            "value": "默认关闭。用 @角色 选择协作者。切换角色或引擎时，将任务要求、进展、决定和来源一并交给接手方。"
           }
         }
       }
@@ -306609,7 +306609,7 @@
         }
       }
     },
-    "To [Compact Handoff]": {
+    "To [Handoff]": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -307027,6 +307027,28 @@
         }
       }
     },
+    "Handoff [Chat Divider]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handoff"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引き継ぎ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交接"
+          }
+        }
+      }
+    },
     "Handoff summary": {
       "localizations": {
         "en": {
@@ -307038,13 +307060,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "引き継ぎの要約"
+            "value": "引き継ぎ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "交接摘要"
+            "value": "交接单"
           }
         }
       }

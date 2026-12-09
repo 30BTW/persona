@@ -13,6 +13,10 @@
       "value": "完了した静かなラウンドはここに保持され、確認できます。"
     },
     {
+      "name": "activity_task_notice",
+      "value": "タスク通知"
+    },
+    {
       "name": "activity_record",
       "value": "バックグラウンドで処理済み"
     },

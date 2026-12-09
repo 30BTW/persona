@@ -1,6 +1,10 @@
 {
   "string": [
     {
+      "name": "collab_handoff_summary",
+      "value": "Handoff summary"
+    },
+    {
       "name": "collab_handoff_label",
       "value": "Handoff"
     },

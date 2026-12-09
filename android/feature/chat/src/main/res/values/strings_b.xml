@@ -302,6 +302,7 @@
     <string name="chat_source_scheduled_task">Sent by a scheduled task</string>
     <string name="chat_source_extension">Extension</string>
     <string name="chat_source_supervision">Supervision</string>
+    <string name="chat_source_notice">Task notification</string>
     <string name="chat_source_unknown">Source</string>
     <string name="chat_source_expand">Show more</string>
     <string name="chat_source_collapse">Show less</string>

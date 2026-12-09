@@ -153,6 +153,7 @@ private extension ChatLine {
         var copy = self
         copy.showsSource = original.showsSource
         copy.hidesPrompt = original.hidesPrompt
+        copy.backgroundSummary = original.backgroundSummary
         copy.startsExchange = original.startsExchange
         copy.inFoldedRound = original.inFoldedRound
         copy.modelNames = original.modelNames

@@ -41,7 +41,7 @@ struct SourceMessage: View, Equatable {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.trailing, Theme.Space.xxl)
             .chatPinned(pinKey)
-            .messageActionBar(id: item.id, text: text, isUser: false, date: item.ts, from: source.mention, starItem: item)
+            .messageActionBar(id: item.id, text: text, isUser: false, date: item.ts, from: source.displayLabel, starItem: item)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("message-source-" + item.id)
             .task(id: open) {
@@ -60,9 +60,9 @@ struct SourceMessage: View, Equatable {
     private var content: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             if showsSource {
-                Text(verbatim: source.mention)
+                Text(verbatim: source.displayLabel)
                     .font(Theme.Font.captionStrong)
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(source.isCollaborationRole ? Theme.accent : .secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .accessibilityHint(source.origin ?? "")

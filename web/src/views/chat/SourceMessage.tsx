@@ -74,6 +74,9 @@ function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
     return () => setOpen(false);
   });
   const label = sourceLabel(msg.source!);
+  const role = msg.source!.kind === "supervision";
+  const header = role ? `@${label}` : label;
+  const headerClass = cx("chat-source-label", role && "text-accent-ink");
   const contexts = (full.text ? parseUserText(full.text).contexts : msg.contexts).filter((context) => context.kind !== "message-source" && !isRelayContext(context));
   const promoted = msg.promotedRelay === true;
   const collapsed = promoted && !open;
@@ -84,15 +87,15 @@ function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
           <button
             type="button"
             data-source-conversation-open={msg.source!.conversation_id}
-            className="chat-source-label chat-source-label-button"
+            className={cx(headerClass, "chat-source-label-button")}
             title={t("chat-messages.open_source_conversation", { name: label })}
             aria-label={t("chat-messages.open_source_conversation", { name: label })}
             onClick={() => openSourceConversation(msg.source!.conversation_id!)}
           >
-            @{label}
+            {header}
           </button>
         ) : (
-          <span className="chat-source-label" title={label}>@{label}</span>
+          <span className={headerClass} title={label}>{header}</span>
         )
       )}
       {!collapsed && <div ref={clamp.ref} className={cx("chat-source-body", !open && "line-clamp-3", !open && clamp.cut && FADE)} data-source-folded={long && !open || undefined}>

@@ -295,6 +295,7 @@
     <string name="chat_source_scheduled_task">由已安排任务发送</string>
     <string name="chat_source_extension">扩展</string>
     <string name="chat_source_supervision">督办</string>
+    <string name="chat_source_notice">任务通知</string>
     <string name="chat_source_unknown">来源</string>
     <string name="chat_source_expand">展开</string>
     <string name="chat_source_collapse">收起</string>

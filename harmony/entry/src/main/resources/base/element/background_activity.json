@@ -13,6 +13,10 @@
       "value": "Completed quiet rounds stay here for you to inspect."
     },
     {
+      "name": "activity_task_notice",
+      "value": "Task notification"
+    },
+    {
       "name": "activity_record",
       "value": "Handled in the background"
     },

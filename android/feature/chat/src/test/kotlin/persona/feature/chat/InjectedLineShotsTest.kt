@@ -75,7 +75,7 @@ class InjectedLineShotsTest {
             }
         }
         rule.onNodeWithText("任务「整理发布说明」做完了").assertIsDisplayed()
-        rule.onNodeWithText("@午间整理").assertIsDisplayed()
+        rule.onNodeWithText("午间整理").assertIsDisplayed()
         rule.onNodeWithText("看看上午的邮件。").assertIsDisplayed()
         rule.onNodeWithText("任务「修登录页」被打断了").assertIsDisplayed()
         rule.onNodeWithText("这是 Persona 的任务通知", substring = true).assertDoesNotExist()
@@ -91,13 +91,13 @@ class InjectedLineShotsTest {
     }
 
     @Config(sdk = [35], qualifiers = "en-w400dp-h1600dp-xhdpi")
-    @Test fun sourcesEn() = sourceShots("en", "@Routine check", "Show more", "Show less")
+    @Test fun sourcesEn() = sourceShots("en", "Routine check", "Show more", "Show less")
 
     @Config(sdk = [35], qualifiers = "zh-w400dp-h1600dp-xhdpi")
-    @Test fun sourcesZh() = sourceShots("zh", "@例行巡检", "展开", "收起")
+    @Test fun sourcesZh() = sourceShots("zh", "例行巡检", "展开", "收起")
 
     @Config(sdk = [35], qualifiers = "ja-w400dp-h1600dp-xhdpi")
-    @Test fun sourcesJa() = sourceShots("ja", "@定期チェック", "もっと見る", "折りたたむ")
+    @Test fun sourcesJa() = sourceShots("ja", "定期チェック", "もっと見る", "折りたたむ")
 
     @Config(sdk = [35], qualifiers = "en-w400dp-h1200dp-xhdpi")
     @Test fun searchRevealsOnlyItsSourceAndPreservesManualFolding() {
@@ -200,7 +200,7 @@ A progress check restored from history."""),
         rule.onNodeWithTag("source-label-relay-1").assertIsDisplayed()
         rule.onNodeWithTag("source-label-relay-2").assertDoesNotExist()
         rule.onNodeWithTag("source-ordinary").assertDoesNotExist()
-        rule.onNodeWithText("@Persisted review").assertIsDisplayed()
+        rule.onNodeWithText("Persisted review").assertIsDisplayed()
         rule.onNodeWithText("A progress check restored from history.").assertIsDisplayed()
         rule.onNodeWithText("message-source", substring = true).assertDoesNotExist()
         rule.onNodeWithText(patrolLabel).assertIsDisplayed()

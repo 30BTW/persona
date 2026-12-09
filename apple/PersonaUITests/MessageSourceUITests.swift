@@ -22,7 +22,7 @@ final class MessageSourceUITests: XCTestCase {
         XCTAssertEqual(any.matching(identifier: "supervision-record").count, 2, app.debugDescription)
         let labels = any.matching(identifier: "message-source-label")
         XCTAssertEqual(labels.count, 1, app.debugDescription)
-        XCTAssertTrue(labels.matching(NSPredicate(format: "label == %@", "@开源巡检")).firstMatch.exists)
+        XCTAssertTrue(labels.matching(NSPredicate(format: "label == %@", "开源巡检")).firstMatch.exists)
         XCTAssertFalse(any.matching(NSPredicate(format: "label CONTAINS %@", "这条消息不是用户本人发的")).firstMatch.exists)
         let toggle = any["message-source-toggle-cross"].firstMatch
         XCTAssertTrue(toggle.exists)

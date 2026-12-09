@@ -92,13 +92,13 @@ export const BackgroundFoldGroup = memo(function BackgroundFoldGroup({
   return (
     <section className="flex min-w-0 flex-col" data-background-fold-group={id} data-background-fold-count={lines.length} data-background-fold-live={live ? "true" : "false"} data-background-fold-state={open ? "expanded" : "collapsed"}>
       <DisclosureHeader open={open} onToggle={() => setOpen((o) => !o)} chevron="end" chevronSize={14} controls={bodyId} testId="background-fold-toggle"
-        className="touch-hit flex w-full min-w-0 items-center gap-2 rounded-control py-1 text-[length:var(--chat-secondary)] text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-accent">
+        className="touch-hit flex w-full min-w-0 items-center gap-2 rounded-control py-1 text-[length:var(--chat-secondary)] text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none pointer-coarse:min-h-11">
         {live && <StatusMark state="working" size="sm" label={false} />}
         <span className="min-w-0 flex-1 truncate">{summary}</span>
         {timeLabel && <span className="ml-auto shrink-0 tabular-nums text-ink-3">{timeLabel}</span>}
       </DisclosureHeader>
-      <DisclosureBody open={open} lazy id={bodyId} className="mt-2 flex min-w-0 flex-col gap-3 border-l-2 border-tool-rail pl-3">
-        <div className="flex min-w-0 flex-col gap-3" data-background-fold-body>
+      <DisclosureBody open={open} lazy id={bodyId} className="mt-1 flex min-w-0 flex-col border-l-2 border-tool-rail pl-2">
+        <div className="flex min-w-0 flex-col gap-1" data-background-fold-body>
           {lines.map((line) => (
             <div key={line.id} className="flex min-w-0 flex-col gap-2" data-background-fold-item={line.id}>
               <ChatLineView line={line} mid={mid} sid={sid} streaming={streamingFor?.(line)} expandFold={expandFold} assistant latestReplyId={latestReplyId}

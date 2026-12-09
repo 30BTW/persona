@@ -11,7 +11,7 @@ function* leadingContexts(raw: string): Generator<{ attrs: string; text: string 
   }
 }
 
-function sourceMetadata(raw: string): { found: boolean; source?: MessageSource } {
+function sourceMetadata(raw: string): { found: boolean; source?: MessageSource; relayId?: string } {
   for (const context of leadingContexts(raw)) {
     if (!/\bkind="message-source"/.test(context.attrs)) continue;
     try {
@@ -19,7 +19,7 @@ function sourceMetadata(raw: string): { found: boolean; source?: MessageSource }
       if (!data || typeof data !== "object" || Array.isArray(data)) return { found: true };
       const meta = data as Record<string, unknown>;
       if (meta.author === "user" || typeof meta.kind !== "string" || !meta.kind.trim()) return { found: true };
-      return { found: true, source: {
+      return { found: true, relayId: typeof meta.relay_id === "string" ? meta.relay_id : undefined, source: {
         kind: meta.kind,
         ...(typeof meta.conversation_id === "string" ? { conversation_id: meta.conversation_id } : {}),
         ...(typeof meta.title === "string" ? { title: meta.title } : {}),
@@ -41,9 +41,9 @@ export function userSourceSentinel(text: string): boolean {
 }
 
 /** Explicit persisted message-source metadata kind, when present (empty kind indicates user sentinel or malformed block). */
-export function sourceMetadataKind(text: string): { found: boolean; kind?: string } {
+export function sourceMetadataKind(text: string): { found: boolean; kind?: string; relayId?: string } {
   const metadata = sourceMetadata(text);
-  return { found: metadata.found, kind: metadata.source?.kind };
+  return { found: metadata.found, kind: metadata.source?.kind, ...(metadata.relayId && { relayId: metadata.relayId }) };
 }
 
 const unescape = (value: string) => value.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
@@ -96,8 +96,15 @@ export function sourceOf(item: Item, injected: Injected | null): MessageSource |
   return legacyConversationSource(item.text ?? "");
 }
 
+/** Hub placeholders carry no useful identity. Drop any leading mention mark on a source's display title. */
+export function specificSourceTitle(value: unknown): string | undefined {
+  const title = typeof value === "string" ? value.trim().replace(/^(?:@\s*)+/, "") : "";
+  return title && !/^(persona|supervision|督办巡检|進捗チェック)$/iu.test(title) ? title : undefined; // i18n-ignore: generic persisted titles
+}
+
 export function sourceLabel(source: MessageSource): string {
-  return source.title?.trim() || t(`chat-messages.source_${["conversation", "patrol", "followup", "supervision", "scheduled_task", "extension"].includes(source.kind) ? source.kind : "other"}`);
+  if (source.kind === "notice") return specificSourceTitle(source.title) ?? t("chat-lines.bg_cat_notice");
+  return specificSourceTitle(source.title) ?? t(`chat-messages.source_${["conversation", "patrol", "followup", "supervision", "scheduled_task", "extension"].includes(source.kind) ? source.kind : "other"}`);
 }
 
 /** Equal titles alone must not merge different originating conversations. */

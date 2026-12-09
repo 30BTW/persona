@@ -161,7 +161,7 @@ func lastBackgroundInput(items []proto.Item) (int, bool) {
 			return i, false
 		}
 		source := prompts.ItemSource(item)
-		if source == nil {
+		if source == nil || source.OwnerQuoted || source.Kind == proto.SourceNotice && source.OwnerSubscribed {
 			return i, false
 		}
 		switch source.Kind {

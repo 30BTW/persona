@@ -689,6 +689,7 @@ it("shows the handoff route and saved budget before disclosing execution metadat
   await mount({ sw: { ...makeSwitch(), handoffId: "handoff-example", todoId: "task-example" } });
   await flush();
 
+  expect(host.textContent).toContain("交接单");
   const route = host.querySelector("[data-handoff-route]");
   expect(Array.from(route?.querySelectorAll("dd") ?? [], (endpoint) => endpoint.textContent)).toEqual(["@fast", "@review"]);
   expect(host.querySelector('[role="meter"]')?.getAttribute("aria-valuemax")).toBe("16000");
@@ -725,10 +726,8 @@ it("loads the handoff computer's eligible launchers independently of the role ca
   const choice = (key: "handoff_choose_engine" | "handoff_choose_role") =>
     Array.from(host.querySelectorAll("button")).find((button) => button.textContent === t(`chat-engine.${key}`))!;
   const openChoice = async (key: Parameters<typeof choice>[0], expectedPath: string) => {
-    await act(async () => {
-      choice(key).click();
-      await vi.waitFor(() => expect(urls()).toEqual(expect.arrayContaining([expect.stringContaining(expectedPath)])));
-    });
+    await act(async () => choice(key).click());
+    await vi.waitFor(() => expect(urls()).toEqual(expect.arrayContaining([expect.stringContaining(expectedPath)])));
     expect(choice(key).getAttribute("aria-pressed")).toBe("true");
   };
   const options = () => Array.from(host.querySelectorAll("select option")).slice(1).map((option) => option.textContent);

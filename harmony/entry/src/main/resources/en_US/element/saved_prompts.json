@@ -186,7 +186,7 @@
     },
     {
       "name": "quick_tpl_handoff_text",
-      "value": "Write a crisp handoff note covering current state, modified files, verification run results, and remaining next steps."
+      "value": "Write a handoff note with the current state, modified files, verification results, and remaining next steps."
     }
   ]
 }

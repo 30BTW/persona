@@ -10,20 +10,24 @@ import (
 func TestBackgroundPlaceholderFoldsOnPageAndIncrementalWatch(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, answer, wantKind string
+		ownerSubscribed, ownerQuoted   bool
 	}{
-		{"supervision placeholder", proto.SourceSupervision, "No response requested.", proto.KindThinking},
-		{"scheduled placeholder", proto.SourcePatrol, " [no content]。 ", proto.KindThinking},
-		{"relay placeholder", proto.SourceConversation, "no content", proto.KindThinking},
-		{"notice placeholder", proto.SourceNotice, "No response requested.", proto.KindThinking},
-		{"substantive notice reply", proto.SourceNotice, "The release needs your approval.", proto.KindText},
-		{"substantive supervision reply", proto.SourceSupervision, "The backup passed verification.", proto.KindText},
-		{"phrase in a substantive reply", proto.SourceSupervision, "No response requested. That is what the log said.", proto.KindText},
-		{"direct input", "", "No response requested.", proto.KindText},
+		{"supervision placeholder", proto.SourceSupervision, "No response requested.", proto.KindThinking, false, false},
+		{"scheduled placeholder", proto.SourcePatrol, " [no content]。 ", proto.KindThinking, false, false},
+		{"relay placeholder", proto.SourceConversation, "no content", proto.KindThinking, false, false},
+		{"notice placeholder", proto.SourceNotice, "No response requested.", proto.KindThinking, false, false},
+		{"owner card answer placeholder", proto.SourceNotice, "No response requested.", proto.KindText, true, false},
+		{"owner quoted relay placeholder", proto.SourceConversation, "No response requested.", proto.KindText, false, true},
+		{"substantive notice reply", proto.SourceNotice, "The release needs your approval.", proto.KindText, false, false},
+		{"substantive supervision reply", proto.SourceSupervision, "The backup passed verification.", proto.KindText, false, false},
+		{"phrase in a substantive reply", proto.SourceSupervision, "No response requested. That is what the log said.", proto.KindText, false, false},
+		{"direct input", "", "No response requested.", proto.KindText, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ask := "Check the result."
 			if tc.source != "" {
-				ask = prompts.MessageSourceText(ask, &proto.MessageSource{Kind: tc.source, ConversationID: "peer"})
+				ask = prompts.MessageSourceText(ask, &proto.MessageSource{Kind: tc.source, ConversationID: "peer",
+					OwnerSubscribed: tc.ownerSubscribed, OwnerQuoted: tc.ownerQuoted})
 			}
 			lines := &tline{}
 			lines.user("u1", "", "An earlier question.", 1)

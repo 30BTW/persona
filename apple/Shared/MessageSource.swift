@@ -7,25 +7,34 @@ nonisolated struct MessageSource: Hashable, Sendable {
     var kind: String
     var conversationID: String?
     var title: String?
+    var ownerSubscribed = false
+    var ownerQuoted = false
+
+    var ownerVisible: Bool { ownerSubscribed || ownerQuoted }
+    var isCollaborationRole: Bool { kind == "supervision" }
 
     var identity: String { kind + "|" + (conversationID ?? title ?? "") }
     var automated: Bool { kind != "conversation" }
 
     var name: String {
-        if let title, !title.isEmpty { return title }
+        if let title, !title.isEmpty, title != "Persona" { return title }
         switch kind {
         case "conversation": return String(localized: "Conversation [Message Source]")
         case "patrol": return String(localized: "Patrol [Message Source]")
         case "followup": return String(localized: "Follow-up [Message Source]")
         case "scheduled_task": return String(localized: "Sent by a scheduled task")
         case "supervision": return String(localized: "Supervision [Message Source]")
+        case "notice": return String(localized: "Task Notifications")
         // A batch from a recorded meeting the session attends (#2981); its title is the meeting's name when it has one.
         case "meeting": return String(localized: "Meeting [Message Source]")
         default: return String(localized: "System [Message Source]")
         }
     }
 
-    var mention: String { kind == "scheduled_task" ? name : "@" + name }
+    var displayLabel: String {
+        let name = name
+        return isCollaborationRole && !name.hasPrefix("@") ? "@" + name : name
+    }
     var origin: String? {
         guard kind == "conversation", let title, !title.isEmpty else { return nil }
         return String(localized: "From conversation “\(title)” [Message Source]")
@@ -33,10 +42,7 @@ nonisolated struct MessageSource: Hashable, Sendable {
 
     static func of(_ item: Item) -> MessageSource? {
         guard item.role == "user", item.kind == .text else { return nil }
-        if let value = item.source, let kind = clean(string(value["kind"])) {
-            return MessageSource(kind: kind, conversationID: clean(string(value["conversation_id"])),
-                                 title: clean(string(value["title"])))
-        }
+        if let value = item.source, let source = decode(value) { return source }
         // Only unmarked runtime input is text-inferred. Explicit injected metadata still carries server provenance.
         let inferText = item.clientMsgID == nil && item.from == nil
         if inferText {
@@ -62,6 +68,13 @@ nonisolated struct MessageSource: Hashable, Sendable {
             return injected.detail.flatMap { $0.isEmpty ? nil : $0 } ?? injected.line
         }
         return legacyBody(item.cutText)
+    }
+
+    private static func decode(_ value: JSONValue) -> MessageSource? {
+        guard let kind = clean(string(value["kind"])) else { return nil }
+        return MessageSource(kind: kind, conversationID: clean(string(value["conversation_id"])),
+                             title: clean(string(value["title"])), ownerSubscribed: value["owner_subscribed"]?.bool == true,
+                             ownerQuoted: value["owner_quoted"]?.bool == true)
     }
 
     /// JSONValue.string deliberately coerces numbers/bools for generic UI; provenance requires actual strings.
@@ -127,11 +140,8 @@ nonisolated struct MessageSource: Hashable, Sendable {
             for block in HubNaming.findLeadingContextBlocks(raw).blocks {
                 if block.attributes.contains(#"kind="message-source""#) {
                     let value = try? JSONDecoder().decode(JSONValue.self, from: Data(block.body.utf8))
-                    guard string(value?["author"]) != "user", let kind = clean(string(value?["kind"])) else {
-                        return Metadata(found: true, source: nil)
-                    }
-                    return Metadata(found: true, source: MessageSource(kind: kind,
-                        conversationID: clean(string(value?["conversation_id"])), title: clean(string(value?["title"]))))
+                    guard let value, string(value["author"]) != "user" else { return Metadata(found: true, source: nil) }
+                    return Metadata(found: true, source: decode(value))
                 }
             }
             return Metadata(found: false, source: nil)

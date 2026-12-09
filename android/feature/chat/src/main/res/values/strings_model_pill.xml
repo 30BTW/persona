@@ -39,6 +39,8 @@
     <string name="chat_engine_switch_text_only">Send text to switch Agents. Remove the attachments or cancel the pending switch first.</string>
     <string name="chat_engine_switch_view_handoff">View handoff context</string>
     <string name="chat_engine_switch_handoff_title">Handoff context</string>
+    <string name="chat_engine_switch_handoff_summary">Handoff summary</string>
+    <string name="chat_engine_switch_handoff_label">Handoff</string>
     <string name="chat_modelpanel_engine_note">Switching engines rebuilds context and may lose content</string>
     <string name="chat_modelpanel_switch_scheduled">Switch scheduled: your next message moves the Agent to %1$s</string>
     <string name="chat_modelpanel_switch_title">Switch this conversation?</string>

@@ -3022,8 +3022,8 @@ In the assistant's **main** conversation and its **leader** conversations (`AppM
 `ChatLines.foldsBackground(…leaders:)`), a round whose first input comes from another conversation (source kind
 `conversation`), a scheduled follow-up (`followup` with the task's title; not a usage-limit continuation, a wake-up or an
 untitled follow-up, which continue the user's own work) or a scheduled task (`patrol`) folds like a quiet supervision round: one muted
-line, `@<source> · Background round` (`@<source> · Running in the background` while it runs), drawn by the same
-`SupervisionRecordLine`. `<source>` is the label the source mention uses (`MessageSource.name`). The source comes from
+line showing its source and recorded outcome, drawn by `SupervisionRecordLine`. Running or empty rounds use their
+status text. System sources use neutral labels and only collaboration roles use `@`. The source comes from
 `MessageSource.of`: `Item.source`, then the `message-source` metadata block, then the hub's `injected` mark. The round
 lasts until the next actual input; recaps and compactions inside stay inside. A message the user queued while it runs
 joins the same transcript turn, so `ChatLines.lines` cuts the turn at each input: the user's message and what follows it
@@ -3311,8 +3311,9 @@ announcement or per-message avatar.
   Exact scheduled envelopes reuse `Injected`; supervision requires both its exact header and non-user notice.
   App-sent text with `client_msg_id` is never heuristically reclassified. A bare clock, clipboard, title or quoted
   protocol example is not a source. This fallback is a presentation heuristic, not authentication.
-- The accent `@source` label appears only on the first adjacent row of the same source identity (kind + conversation
-  id, or title when no id exists). A reply, genuine user input, work row or date separator starts a new run. Grouping
+- A source label appears only on the first adjacent row of the same source identity (kind + conversation id, or
+  title when no id exists). System-source labels use the secondary text color and collaboration roles use the accent
+  and `@`. A reply, genuine user input, work row or date separator starts a new run. Grouping
   is prepared after final row ordering rather than in lazy-row lifecycle callbacks.
 - Long content starts at three lines with the shared fold's Show Full Text / Show Less (`DisclosureButton`, #23900); short
   messages have no extra control. The source side

@@ -70,7 +70,7 @@ extension ChatRow {
         switch self {
         case .user(let i):
             if let source = MessageSource.of(i) {
-                return MessageBarInfo(id: i.id, text: i.text ?? "", isUser: false, date: i.ts, pending: false, from: source.mention)
+                return MessageBarInfo(id: i.id, text: i.text ?? "", isUser: false, date: i.ts, pending: false, from: source.displayLabel)
             }
             if Injected.of(i) != nil || (i.text ?? "").hasPrefix("/loop") { return nil }
             if let from = i.from { return MessageBarInfo(id: i.id, text: i.text ?? "", isUser: false, date: i.ts, pending: false, from: from) }

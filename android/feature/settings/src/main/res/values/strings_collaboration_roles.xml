@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_roles_title">Collaboration roles</string>
-    <string name="settings_roles_labs_subtitle">Use @roles to ask the assistant to delegate work. Turning this off keeps your roles and past work.</string>
+    <string name="settings_roles_title">Collaboration roles and handoffs</string>
+    <string name="settings_roles_labs_subtitle">Use @roles to choose who helps with a task. When work moves to another role or engine, hand over the request, progress, decisions, and source references.</string>
     <string name="settings_roles_card_title">Collaboration roles (@role)</string>
     <string name="settings_roles_add">Add role</string>
     <string name="settings_roles_edit">Edit role</string>

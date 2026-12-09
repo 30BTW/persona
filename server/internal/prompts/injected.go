@@ -122,6 +122,14 @@ func ParseInjected(text string) *proto.Injected {
 	}
 	text = strings.TrimSpace(text)
 	head, rest, _ := strings.Cut(text, "\n")
+	if srcMeta != nil && srcMeta.Kind == proto.SourceNotice && srcMeta.OwnerSubscribed && !askLaterHeadRe.MatchString(head) {
+		for _, language := range []string{"en", "zh-Hans", "ja"} {
+			if head == strings.TrimSpace(RenderCardWakeRetry(CardWakeRetry{Language: language, OwnerAnswer: true})) {
+				head, rest, _ = strings.Cut(strings.TrimLeft(rest, "\r\n"), "\n")
+				break
+			}
+		}
+	}
 	switch {
 	case head == extEventHead:
 		if hasSrcMeta && (srcMeta == nil || srcMeta.Kind != proto.SourceExtension) {

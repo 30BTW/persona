@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_roles_title">コラボレーションロール</string>
-    <string name="settings_roles_labs_subtitle">@ロールでアシスタントに作業の割り当てを依頼できます。オフにしてもロールと履歴は保持されます。</string>
+    <string name="settings_roles_title">協力ロールと引き継ぎ</string>
+    <string name="settings_roles_labs_subtitle">@ロールで担当を選べます。ロールやエンジンを切り替えるときは、依頼内容、進捗、決定事項、参照元を引き継げます。</string>
     <string name="settings_roles_card_title">コラボレーションロール（@ロール）</string>
     <string name="settings_roles_add">ロールを追加</string>
     <string name="settings_roles_edit">ロールを編集</string>

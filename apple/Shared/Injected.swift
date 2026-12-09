@@ -46,7 +46,7 @@ nonisolated enum Supervision {
                         needsAttention: (Item) -> Bool = { _ in false },
                         replyFallback: Bool = true) -> Bool {
         if items.contains(where: { it in
-            it.supervisionUser == true || it.fold?.supervisionUser == true ||
+            it.supervisionUser == true || it.fold?.supervisionUser == true || MessageSource.of(it)?.ownerVisible == true ||
                 (Injected.of(it).map { $0.isSupervision && $0.level == "user" } ?? false)
         }) { return true }
         var silent = false
@@ -73,12 +73,13 @@ nonisolated enum Supervision {
         return !live && (!silent || attention) && reply.map(showReply) == true
     }
 
+    static func receipt(_ result: Item?) -> JSONValue? {
+        guard let result, result.isError != true, let text = result.text else { return nil }
+        return try? JSONDecoder().decode(JSONValue.self, from: Data(HubNaming.stripToolResultTimestampHeaders(text).utf8))
+    }
+
     private static func finishVisibility(_ result: Item) -> String? {
-        guard let text = result.text else { return nil }
-        let cleaned = HubNaming.stripToolResultTimestampHeaders(text)
-        guard let receipt = try? JSONDecoder().decode(JSONValue.self, from: Data(cleaned.utf8)),
-              case .string(let disposition)? = receipt["visibility"] else { return nil }
-        return disposition
+        receipt(result)?["visibility"]?.string
     }
 
     /// A pending card in the main conversation's own attention list, not an Agent's general Needs-you state.
@@ -90,7 +91,7 @@ nonisolated enum Supervision {
         return interaction.kind == .permission && interaction.ownerProposal == true
     }
 
-    private static func backgroundReply(_ items: [Item]) -> Item? {
+    static func backgroundReply(_ items: [Item]) -> Item? {
         // Display lines can put a tool before the latest text even when the tool came after that text.
         let last = items.lazy.filter { item in
             item.wake == true || item.modelRefusal != nil || isTurnInterrupt(item) ||

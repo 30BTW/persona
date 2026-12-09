@@ -1,6 +1,10 @@
 {
   "string": [
     {
+      "name": "collab_handoff_summary",
+      "value": "引き継ぎ"
+    },
+    {
       "name": "collab_handoff_label",
       "value": "引き継ぎ"
     },

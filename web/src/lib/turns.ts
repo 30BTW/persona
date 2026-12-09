@@ -12,7 +12,7 @@ import { engineSwitchOf, type EngineSwitch } from "./engine-switch";
 import { IMAGE_EXTS, isImagePath } from "./files";
 import { injectedOf } from "./injected";
 import { markModelChanges, markReplyModels, type ModelChange, type ReplyModel } from "./model-change";
-import { backgroundFoldCategory, backgroundNewsNotice, foldsMainChatBackground, receiptOf, type BackgroundFoldCategory } from "./main-chat-fold";
+import { backgroundFoldCategory, backgroundNewsNotice, foldsMainChatBackground, ownerVisibleBackgroundRound, receiptOf, type BackgroundFoldCategory } from "./main-chat-fold";
 import { sourceKey, sourceOf, userSourceSentinel } from "./message-source";
 import { attachedAgentNotices, taskCalls } from "./task-association";
 import { addUsage, countUsage, itemUsage, markFirstUsage, type TurnUsage } from "./turn-usage";
@@ -933,7 +933,7 @@ function fullFoldSource(it: Item): MessageSource | undefined {
   if (!isUserInput(it) || it.kind !== "text") return undefined;
   const injected = injectedOf(it);
   // A task notice keeps its dedicated row everywhere else; folding opens a round here so its done state can fold.
-  if (injected?.kind === "task_notice") return { kind: "notice", title: injected.title };
+  if (injected?.kind === "task_notice") return injected.state === "done" ? { kind: "notice", title: injected.title } : undefined;
   const source = turnSource(it, injected);
   return source && FOLD_SOURCES.has(source.kind) ? source : undefined;
 }
@@ -1198,7 +1198,7 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
   // not merely until one Turn closes; orphan continuation segments and live prose still belong to that round.
   // `absorbed`: its input was queued into the run of the owner's still-unanswered message (docs/assistant/assistant.md
   // "A user message absorbed mid-turn"), so its final reply is the owner's answer too.
-  let round: { lines: ChatLine[]; ordered: Item[]; live: boolean; source?: MessageSource; absorbed?: boolean } | undefined;
+  let round: { lines: ChatLine[]; ordered: Item[]; live: boolean; source?: MessageSource; absorbed?: boolean; ownerVisible: boolean } | undefined;
   const flush = (until?: string) => {
     if (!round) return;
     const waitingOnOwner = opts.needsYou === true && round.ordered.at(-1) === source;
@@ -1208,7 +1208,7 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
     // An absorbed round's final reply is the owner's answer: show it instead of folding it into Background activity.
     const answersOwner = round.absorbed && !round.live && hasBackgroundReply(round.ordered, false);
     const needsAttention = attentionReply !== undefined && round.ordered.some((i) => i.id === attentionReply);
-    if (fullFold && !answersOwner && !waitingOnOwner && !needsAttention && disposition !== "user") {
+    if (fullFold && !round.ownerVisible && !answersOwner && !waitingOnOwner && !needsAttention && disposition !== "user") {
       // Undefined for anything fail-visible: such a round falls through to the older rules and stays open.
       const fold = backgroundFoldCategory({ items: round.ordered, source: round.source, results });
       if (fold) {
@@ -1220,7 +1220,7 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
         return;
       }
     }
-    if (answersOwner || disposition === "user" || !triage && !round.live && hasBackgroundReply(round.ordered, disposition === "silent" || opts.foldRoutineRelayReplies === true && relay, attentionReply)) {
+    if (round.ownerVisible || answersOwner || disposition === "user" || !triage && !round.live && hasBackgroundReply(round.ordered, disposition === "silent" || opts.foldRoutineRelayReplies === true && relay, attentionReply)) {
       if (opts.main && disposition === "user" && relay) {
         for (const line of round.lines) {
           if (line.kind === "segment" && line.seg.user?.source?.kind === "conversation") line.seg.user.promotedRelay = true;
@@ -1236,7 +1236,7 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
   };
   const append = (lines: ChatLine[], ordered: Item[], live: boolean) => {
     if (!round) { out.push(...lines); return; }
-    for (const line of lines) if (line.kind === "segment") {
+    for (const line of lines) if (line.kind === "segment" && !round.ownerVisible) {
       line.seg.supervision = true;
       if (round.source && line.seg.user) line.seg.user.sourceInTrace = true;
     }
@@ -1258,7 +1258,8 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
         const owner = b.turn.users[0].queued && prev?.kind === "segment" && prev.seg.user && isOwnMessage(prev.seg.user) &&
           !prev.seg.answer && !prev.seg.cut ? prev.seg : undefined;
         if (owner) delete owner.emptyResponse;
-        round = { lines: [], ordered: [], live: false, source, absorbed: !!owner };
+        const ownerVisible = ownerVisibleBackgroundRound({ items: b.turn.users, source });
+        round = { lines: [], ordered: [], live: false, source, absorbed: !!owner, ownerVisible };
       }
     }
     if (b.kind === "row") {

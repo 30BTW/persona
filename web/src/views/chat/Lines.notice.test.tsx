@@ -50,7 +50,8 @@ it.each([false, true])("folds an Inbox relay without disguising it as an owner m
       const round = host.querySelector('[data-background-round="notice"]')!;
       const toggle = round.querySelector("button")!;
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      expect(round.textContent).toContain("@Task Release check");
+      expect(round.textContent).toContain("Task Release check");
+      expect(round.textContent).not.toContain("@Task Release check");
       expect(host.querySelector("[data-message-source]")).toBeNull();
       await act(async () => toggle.click());
       await act(async () => vi.dynamicImportSettled());
@@ -59,7 +60,8 @@ it.each([false, true])("folds an Inbox relay without disguising it as an owner m
     const toggle = card.querySelector("button")!;
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(card.querySelector("[data-source-folded]")).not.toBeNull();
-    expect(card.textContent).toContain("@Task Release check");
+    expect(card.textContent).toContain("Task Release check");
+    expect(card.textContent).not.toContain("@Task Release check");
     expect(card.querySelector("persona-untrusted-inbox-event")).toBeNull();
     await act(async () => toggle.click());
     expect(toggle.getAttribute("aria-expanded")).toBe("true");

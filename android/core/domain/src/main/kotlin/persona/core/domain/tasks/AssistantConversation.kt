@@ -50,10 +50,11 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
                                 (source?.kind == "followup" && !source.conversationId.isNullOrBlank()) ||
                                 (injected?.kind == "followup" && injected.state in setOf("once", "daily", "interval")) ||
                                 injected?.kind in setOf("routine", "patrol", "schedule"))
-                        val quietCandidate = !inline && (isSupervision || (supervisingConversation && isScheduledOrFollowup))
+                        val ownerVisible = source?.ownerVisible == true
+                        val quietCandidate = !ownerVisible && !inline && (isSupervision || (supervisingConversation && isScheduledOrFollowup))
                         // A round lasts until the next genuine input, a queued one included; a folded one is drawn, not moved.
                         // A routed internal card review (web #22683) folds whatever the background rounds switch says.
-                        round = folding?.let { f ->
+                        round = folding?.takeUnless { ownerVisible }?.let { f ->
                             InternalCardReview.of(item)?.messageSource
                                 ?: BackgroundFolding.supervision.takeIf { (inline || !supervisingConversation) && isSupervision }
                                 ?: BackgroundFolding.sourceOf(item)?.takeIf { f.rounds }
@@ -161,7 +162,8 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
                 val lineId = BackgroundFolding.lineId(id)
                 val open = lineId in folding.open || ordered.any { it.id == folding.reveal }
                 val record = members.filterNot { it is ChatLine.Collaboration }
-                out += ChatLine.Extra(lineId, BackgroundRound(lineId, source, live, open, record))
+                val summary = if (live) null else backgroundSummary(ordered, results, source)
+                out += ChatLine.Extra(lineId, BackgroundRound(lineId, source, live, open, record, summary))
                 if (open) out += members
                 else out += members.filterIsInstance<ChatLine.Collaboration>()
             }

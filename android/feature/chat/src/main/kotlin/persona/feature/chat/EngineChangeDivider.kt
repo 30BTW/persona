@@ -25,7 +25,11 @@ internal fun EngineChangeDivider(change: EngineChange) {
         ?: engineMark(change.from).name
     val to = compact?.toTier?.takeIf(String::isNotBlank)?.let { stringResource(R.string.chat_source_label, it.removePrefix("@")) }
         ?: engineMark(change.to).name
-    val badge = stringResource(if (change.resumed) R.string.chat_engine_switch_resumed else R.string.chat_engine_switch_summary)
+    val badge = stringResource(when {
+        compact != null -> R.string.chat_engine_switch_handoff_label
+        change.resumed -> R.string.chat_engine_switch_resumed
+        else -> R.string.chat_engine_switch_summary
+    })
     val label = listOfNotNull("$from → $to", change.model?.let(ModelChanges::replyModelName), badge).joinToString(" · ")
     val spoken = stringResource(R.string.chat_engine_switch_spoken, from, to, badge)
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {

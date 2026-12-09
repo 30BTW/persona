@@ -1,24 +1,26 @@
 import SwiftUI
 
 /// A quiet round keeps its full transcript, but occupies only one muted line until requested. With a `source` it is a
-/// background round of the main conversation (docs/apple/ios.md "Background rounds"): "@<source> · Reported from the
-/// background". The words say plainly what happened in the background (#6230), the same copy on every client.
+/// background round of the main conversation (docs/apple/ios.md "Background rounds"), headed by its source and outcome.
 struct SupervisionRecordLine: View {
     var live: Bool
     var open: Bool
     var source: MessageSource? = nil
+    var summary: String? = nil
     var toggle: () -> Void
 
     private var title: String {
+        let role = MessageSource(kind: "supervision")
+        if let summary { return (source ?? role).displayLabel + " · " + summary }
         guard let source else {
             return live ? String(localized: "Supervision record · running") : String(localized: "Supervision record")
         }
         let state = live ? String(localized: "Running in the background") : String(localized: "Background round")
-        return source.mention + " · " + state
+        return source.displayLabel + " · " + state
     }
 
     var body: some View {
-        ChatRecordDisclosure(title: title, open: open, identifier: source == nil ? "supervision-record" : "background-round", toggle: toggle)
+        ChatRecordDisclosure(title: title, open: open, identifier: source == nil ? "supervision-record" : "background-round", touchTarget: true, toggle: toggle)
     }
 }
 

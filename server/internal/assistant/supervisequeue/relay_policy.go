@@ -461,18 +461,15 @@ func CountRelayTurns(forward, backward []time.Time, since, now time.Time) int {
 // RelayMessageSource derives the proto.MessageSource label for a queued or direct relay message. ownerQuoted marks
 // the relays that carry the owner's own words: only a conversation_send / conversation_new whose quote the hub
 // verified against a message in the sending conversation, so it is read only where that source is built. Every other
-// source quoted nobody and leaves the flag false.
+// source quoted nobody and leaves that flag false. An owner card answer is a notice with owner-visible provenance.
 func RelayMessageSource(
 	tool, from, fromTitle, state, approvalResultFrom, approvalMarker string,
 	superviseTool, noticeTool, askAnswerTool, extensionEventTool, externalQuietTool string,
 	noticeTools []string,
-	standalonePermission, watchesCardWake, injectedNil, ownerQuoted bool,
+	standalonePermission, ownerAnswer, injectedNil, ownerQuoted bool,
 ) *proto.MessageSource {
 	if standalonePermission {
 		return &proto.MessageSource{Kind: proto.SourceSupervision}
-	}
-	if watchesCardWake {
-		return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"}
 	}
 	switch tool {
 	case "conversation_send", "conversation_new":
@@ -482,6 +479,9 @@ func RelayMessageSource(
 	case noticeTool:
 		return &proto.MessageSource{Kind: proto.SourceNotice, Title: cmp.Or(strings.TrimSpace(fromTitle), "Persona")}
 	case askAnswerTool:
+		if ownerAnswer {
+			return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona", OwnerSubscribed: true}
+		}
 		if approvalMarker == "" && !strings.HasPrefix(from, approvalResultFrom) && injectedNil {
 			return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"}
 		}

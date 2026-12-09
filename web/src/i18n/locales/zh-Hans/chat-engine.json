@@ -1,7 +1,7 @@
 {
   "handoff_title": "交接内容——切换时发送给新引擎的上下文摘要（不计入对话记录，仅在此展示）",
   "earlier_failed": "无法加载此对话较早的内容：{error}",
-  "handoff_summary": "精简交接单",
+  "handoff_summary": "交接单",
   "handoff_from": "交接来源",
   "handoff_to": "接力目标",
   "handoff_execution": "执行详情",

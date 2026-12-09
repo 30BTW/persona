@@ -222,7 +222,7 @@ func (s *Service) askLaterEnded(ctx context.Context, q *question, r proto.Resolu
 	title := "提问「" + clip(oneLine(questionLine(ix)), 40) + "」" // i18n-ignore: a label of the relay queue, as a task notice's
 	// The owner's answer goes in though they are talking in the conversation (relayMsg.Owner); a card that closed or
 	// ran out is the system's to tell and waits for them as any late answer does (relay_presence.go).
-	answered := r.AnsweredBy == "" && !r.Cancel && !r.Dismiss && len(r.Answers) > 0
+	answered := len(r.Answers) > 0 && r.Outcome() == proto.OutcomeAnswered
 	msg := relayMsg{From: a.TodoID, FromTitle: title, Tool: askAnswerTool, Text: text, At: time.Now().UTC(), Owner: answered}
 	if answered {
 		msg.CardQuestion, msg.CardAnswer = askAnswerSummary(ix, r)
@@ -305,7 +305,8 @@ func (s *Service) renderAskLater(ctx context.Context, ix proto.Interaction, r pr
 	}
 	switch {
 	case r.Cancel:
-	case !r.Dismiss && len(r.Answers) > 0:
+	case !r.Dismiss && !r.Late && len(r.Answers) > 0:
+		m.Internal = r.Outcome() != proto.OutcomeAnswered
 		for _, q := range ix.Questions {
 			if ans, ok := r.Answers[q.Question]; ok {
 				m.Answers = append(m.Answers, prompts.AskTodoChoice{Question: contextText(q.Question), Choice: contextText(ans)})

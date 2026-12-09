@@ -48,11 +48,11 @@ const renderTranscript = (items: Item[]) => {
 };
 
 describe("#23779 relay source block", () => {
-  it("renders the @conversation title as a button with the open-conversation label", () => {
+  it("renders the neutral conversation title as a button with the open-conversation label", () => {
     const host = renderTranscript([relayItem()]);
     const label = host.querySelector<HTMLButtonElement>("[data-source-conversation-open]");
     expect(label).not.toBeNull();
-    expect(label?.textContent).toContain("@Build review");
+    expect(label?.textContent).toBe("Build review");
     expect(label?.getAttribute("aria-label")).toContain("打开来源对话");
   });
 

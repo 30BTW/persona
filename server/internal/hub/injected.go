@@ -11,7 +11,7 @@ import (
 // withInjected marks, on items going to the apps, the user lines Persona wrote for the model (a task's notice, a
 // scheduled run, a wake-up…): the apps show one line instead of a bubble with the model's instructions in it
 // (docs/protocol/protocol.md "Messages injected by Persona"). Read off the text so old lines get it too.
-// App delivery IDs keep their messages user-authored. Internal logical supervision IDs can carry provenance.
+// App delivery IDs keep their messages user-authored. Internal logical relay IDs can carry provenance.
 // A task notice is tied to its task when the assistant's report names one open task by that title. A reply's language
 // (text_lang) comes from the node with the item and passes through unchanged.
 func (h *Hub) withInjected(items []proto.Item) []proto.Item {
@@ -28,7 +28,9 @@ func (h *Hub) withInjected(items []proto.Item) []proto.Item {
 		}
 		in := prompts.ParseInjected(it.Text)
 		logicalSupervision := logicalRelay && it.Source != nil && it.Source.Kind == proto.SourceSupervision
-		if in == nil || logicalRelay && !logicalSupervision && !prompts.IsApprovalResult(in) {
+		logicalOwnerCard := in != nil && in.Kind == proto.InjectedSystem && in.State == "ask_answered" &&
+			logicalRelay && it.Source != nil && it.Source.Kind == proto.SourceNotice && it.Source.OwnerSubscribed
+		if in == nil || logicalRelay && !logicalSupervision && !logicalOwnerCard && !prompts.IsApprovalResult(in) {
 			continue
 		}
 		if prompts.IsRoutedCardInjected(in) {

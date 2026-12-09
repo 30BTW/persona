@@ -26,6 +26,7 @@ import { lazyPage } from "../../lib/lazy-page";
 
 import { OverlayBoundary } from "../LazyOverlay";
 import { CollaborationHeader } from "./CollaborationHeader";
+import { summarizeBackgroundRound } from "./background-round-summary";
 
 export const APIErrorDetails = lazyPage(() => import("./APIErrorDetails").then((m) => m.APIErrorDetails));
 export const RefusalNotice = lazyPage(() => import("./RefusalNotice").then((m) => m.RefusalNotice));
@@ -133,12 +134,18 @@ function LineBody({ line, mid, sid, streaming, expandFold, assistant, launcher, 
   }
 }
 
-/** One gray line for a whole triage round; expansion uses the actual transcript renderer, not a lossy summary. */
+/** One readable outcome for a background round. Opening it shows the full transcript. */
 function SupervisionLine({ line, ...props }: LineProps & { line: Extract<ChatLine, { kind: "supervision" }> }) {
   const { scope } = useChatContext();
   const detail = useId();
   const [open, setOpen] = useExpanded(`${scope}supervision:${line.id}`);
   const ids = useMemo(() => lineItemIds(line), [line]);
+  const summary = useMemo(() => summarizeBackgroundRound(line), [line]);
+  const source = line.source ?? { kind: line.foldCategory ?? "supervision" };
+  const role = source.kind === "supervision";
+  const status = summary?.kind === "review" ? t(`chat-lines.bg_review_${summary.verdict}`, { title: summary.title })
+    : summary?.text ?? (role ? t(line.live ? "chat-lines.supervision_running" : "chat-lines.supervision_done") : undefined);
+  const name = sourceLabel(source);
   useReveal(scope, ids, () => {
     if (open) return;
     setOpen(true);
@@ -146,8 +153,7 @@ function SupervisionLine({ line, ...props }: LineProps & { line: Extract<ChatLin
   });
   return (
     <section className="flex min-w-0 flex-col gap-3" data-supervision={line.live ? "running" : "done"} data-background-round={line.source?.kind}>
-      <CollaborationHeader name={line.source ? sourceLabel(line.source) : t("chat-messages.source_supervision")} running={line.live}
-        status={line.source ? undefined : t(line.live ? "chat-lines.supervision_running" : "chat-lines.supervision_done")}
+      <CollaborationHeader name={name === status ? sourceLabel({ kind: source.kind }) : name} kind={role ? "role" : "source"} quiet running={line.live} status={status}
         open={open} controls={open ? detail : undefined} onToggle={() => setOpen((o) => !o)} />
       {open && <div id={detail}><Suspense fallback={null}><SupervisionTrace line={line} {...props} renderLine={LineBody} /></Suspense></div>}
     </section>

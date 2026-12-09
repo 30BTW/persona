@@ -38,7 +38,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .agentsHighlights: String(localized: "Agents Highlights tab [Settings Labs]")
         case .worktreeBuildCache: String(localized: "Warm worktree build cache [Settings Labs]")
-        case .collaborationRoles: String(localized: "Collaboration roles [Settings Labs]")
+        case .collaborationRoles: String(localized: "Collaboration roles and handoffs [Settings Labs]")
         case .settingsV2: String(localized: "New Settings layout [Settings Labs]")
         }
     }
@@ -50,7 +50,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         case .worktreeBuildCache:
             String(localized: "Off by default. Shares copy-on-write checkouts and warm Cargo target/ and Node node_modules/ caches across new Git worktrees without altering your source tree. [Settings Labs]")
         case .collaborationRoles:
-            String(localized: "Off by default. Set up roles for different kinds of work and mention them in chat. [Settings Labs]")
+            String(localized: "Pass on task context when switching roles or engines. [Settings Labs]")
         case .settingsV2:
             String(localized: "The new Settings layout is on by default. [Settings Labs]")
         }

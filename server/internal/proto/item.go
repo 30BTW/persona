@@ -570,10 +570,9 @@ type MessageSource struct {
 	ScheduleRunID string `json:"schedule_run_id,omitempty"`
 	// TaskResultTurnID is present on a dedicated result wake in its originating conversation.
 	TaskResultTurnID TaskResultTurnID `json:"task_result_turn_id,omitempty"`
-	// OwnerSubscribed marks a source the owner asked to hear from: an owner routine, follow-up or watch, as opposed to
-	// a dashboard refresh, a supervised to-do progress patrol, a device workout report or an internal background task.
-	// It is read-only metadata for deciding what reaches the owner; the runtime role is unchanged. Transcripts and
-	// clients written before the field lack it, and an absent key reads as false.
+	// OwnerSubscribed marks a source the owner asked to hear from (a routine, follow-up or watch), or a notice that
+	// carries their direct answer to a card. It is read-only metadata for deciding what reaches the owner; the runtime
+	// role is unchanged. Transcripts and clients written before the field lack it, and an absent key reads as false.
 	OwnerSubscribed bool `json:"owner_subscribed,omitempty"`
 	// OwnerQuoted marks a relay that carries the owner's own words, as the hub verified them against a message in the
 	// sending conversation (conversation_send / conversation_new quote). It says nothing about other sources: absent,

@@ -1,7 +1,7 @@
 {
   "handoff_title": "引き継ぎ内容——切り替え時に新しいエンジンへ送信されたコンテキスト要約（チャット履歴には含まれず、ここでのみ表示）",
   "earlier_failed": "この会話の以前の部分を読み込めませんでした：{error}",
-  "handoff_summary": "引き継ぎの概要",
+  "handoff_summary": "引き継ぎ",
   "handoff_from": "引き継ぎ元",
   "handoff_to": "引き継ぎ先",
   "handoff_execution": "実行の詳細",

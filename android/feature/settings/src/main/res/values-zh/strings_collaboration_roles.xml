@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_roles_title">协作角色</string>
-    <string name="settings_roles_labs_subtitle">用 @角色 请求助手分派工作。关闭后会保留已保存的角色和历史记录。</string>
+    <string name="settings_roles_title">协作角色与任务交接</string>
+    <string name="settings_roles_labs_subtitle">用 @角色 选择协作者。切换角色或引擎时，将任务要求、进展、决定和来源一并交给接手方。</string>
     <string name="settings_roles_card_title">协作角色（@角色）</string>
     <string name="settings_roles_add">新增角色</string>
     <string name="settings_roles_edit">编辑角色</string>

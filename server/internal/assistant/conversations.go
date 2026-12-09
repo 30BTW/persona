@@ -1155,7 +1155,7 @@ func (msg relayMsg) source() *proto.MessageSource {
 	return supervisequeue.RelayMessageSource(
 		msg.Tool, msg.From, msg.FromTitle, msg.State, approvalResultFrom, msg.ApprovalResultMarker,
 		superviseTool, noticeTool, askAnswerTool, extensionEventTool, externalQuietTool,
-		relayNoticeSourceTools, msg.standalonePermission(), msg.watchesCardWake(), prompts.ParseInjected(msg.Text) == nil,
+		relayNoticeSourceTools, msg.standalonePermission(), msg.Owner, prompts.ParseInjected(msg.Text) == nil,
 		msg.Quote != nil, // only a quote the hub verified for this sender (relay_quote.go) is the owner's words
 	)
 }

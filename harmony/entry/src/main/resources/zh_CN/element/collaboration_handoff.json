@@ -1,6 +1,10 @@
 {
   "string": [
     {
+      "name": "collab_handoff_summary",
+      "value": "交接单"
+    },
+    {
       "name": "collab_handoff_label",
       "value": "交接"
     },

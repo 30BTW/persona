@@ -41,7 +41,7 @@ struct EngineSwitchDividerView: View, Equatable {
     }
     private var hasSummary: Bool { handoff.compact != nil || !handoff.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var title: String {
-        handoff.compact == nil ? String(localized: "Switched from \(fromName) to \(toName)") : String(localized: "Handoff summary")
+        handoff.compact == nil ? String(localized: "Switched from \(fromName) to \(toName)") : String(localized: "Handoff [Chat Divider]")
     }
 
     private var rule: some View {

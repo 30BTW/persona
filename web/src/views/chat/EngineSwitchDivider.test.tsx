@@ -116,7 +116,12 @@ describe("EngineSwitchDivider", () => {
     expect(html).not.toContain("Handoff"); // no context chip titled with the block's title
   });
 
-  it("uses the original cross-engine divider and normal reply models when compact handoff is off", () => {
+  it("labels a structured task handoff in the divider", () => {
+    const html = renderToStaticMarkup(<EngineSwitchDivider sw={{ ...sw(), handoffId: "handoff-1", todoId: "task-1" }} id="x" mid="m" sid="s" />);
+    expect(html).toContain(">交接<");
+  });
+
+  it("uses the original cross-engine divider and normal reply models when collaboration roles are off", () => {
     const attrs = 'handoff_id="compact-1" todo_id="todo-1" from_tier="fast" to_tier="review" model="gpt-5.5"';
     const lines = (from: string) => chatLines([
       user(1, "Build a login page."), { ...said(2, "Done."), model: "gpt-5.4" },

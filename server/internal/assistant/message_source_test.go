@@ -87,10 +87,11 @@ func TestMessageSourcesInternalRelayNotices(t *testing.T) {
 			}
 		})
 	}
-	// Owner card-answer wakes stay Persona notices, while internal routed card reviews use supervision.
+	// Owner card answers carry owner-visible notice provenance; routed card reviews use supervision.
 	ownerAnswer := relayMsg{From: "ix_owner", FromTitle: "Persona", Tool: askAnswerTool, Owner: true, Text: "Owner answered"}
-	if got := ownerAnswer.source(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("owner card answer source = %+v, want %+v", got, want)
+	wantOwner := &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona", OwnerSubscribed: true}
+	if got := ownerAnswer.source(); !reflect.DeepEqual(got, wantOwner) {
+		t.Fatalf("owner card answer source = %+v, want %+v", got, wantOwner)
 	}
 	for _, tool := range []string{cardAgentPermission, cardAgentQuestion, cardConfirmOutbound, cardParkWatchApproval} {
 		routed := relayMsg{From: tool, FromTitle: "Bash", Tool: tool, Card: "ix_1", Internal: true, Text: "Review card"}

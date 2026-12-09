@@ -40,8 +40,8 @@ final class InjectedLineTests: XCTestCase {
         let notice = any["injected-task_notice"].firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 20), "no task notice line:\n\(app.debugDescription)")
         XCTAssertTrue(notice.label.contains("任务「整理发布说明」做完了"), notice.label)
-        let run = any.matching(identifier: "message-source-label").matching(NSPredicate(format: "label == %@", "@午间整理")).firstMatch
-        XCTAssertTrue(run.exists, "no scheduled source mention")
+        let run = any.matching(identifier: "message-source-label").matching(NSPredicate(format: "label == %@", "午间整理")).firstMatch
+        XCTAssertTrue(run.exists, "no scheduled source label")
         // The model's instructions are nowhere: neither the notice's nor the run's first line as typed.
         for text in ["这是 Persona 的任务通知", "你来决定要不要告诉用户", "Agent 最后说的", "⏰ 午间整理"] {
             XCTAssertFalse(any.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists, "shows 「\(text)」")

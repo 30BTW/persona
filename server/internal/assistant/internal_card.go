@@ -122,6 +122,11 @@ func (s *Service) permissionTurnInput(ctx context.Context, ix proto.Interaction)
 			continue
 		}
 		if source := prompts.ItemSource(it); source != nil {
+			// A directly answered card can continue an interactive turn. Scheduled
+			// sources can also be subscribed without a person starting this turn.
+			if source.Kind == proto.SourceNotice && source.OwnerSubscribed {
+				return turnInput{owner: true}
+			}
 			switch source.Kind {
 			case proto.SourcePatrol, proto.SourceFollowup, proto.SourceConversation, proto.SourceSupervision, proto.SourceExtension, proto.SourceNotice:
 				background = true

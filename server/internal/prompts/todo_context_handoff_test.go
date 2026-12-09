@@ -11,6 +11,8 @@ func TestRenderTodoContextHandoff(t *testing.T) {
 		OperationID:    "op_abcd",
 		TodoID:         "todo_1",
 		TodoTitle:      "Ship auth fix",
+		BudgetTokens:   16000,
+		ReservedTokens: 3000,
 		Strategy:       "fresh_full_summary",
 		Generator:      "deterministic_v1",
 		SourceMachine:  "box",
@@ -43,6 +45,7 @@ func TestRenderTodoContextHandoff(t *testing.T) {
 	for _, want := range []string{
 		"[To-do context handoff · internal context]",
 		"Handoff ID: handoff_1234",
+		"Handoff budget: 16000 estimated tokens (3000 reserved for the new request and its context).",
 		"operation op_abcd",
 		"strategy fresh_full_summary",
 		"generator deterministic_v1",

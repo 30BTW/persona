@@ -33,22 +33,25 @@ func TestRelayMessageSourceOwnerQuoted(t *testing.T) {
 	}
 }
 
-// The other early sources stay exactly as they were: standalone permission and watched card wake quote nobody.
-func TestRelayMessageSourceUnquotedSources(t *testing.T) {
+func TestRelayMessageSourceOwnerCardAnswer(t *testing.T) {
 	for _, tc := range []struct {
-		name                string
-		standalone, watches bool
-		wantKind            string
+		name, tool              string
+		standalone, ownerAnswer bool
+		wantKind                string
+		wantOwnerSubscribed     bool
 	}{
-		{"standalone permission", true, false, proto.SourceSupervision},
-		{"watched card wake", false, true, proto.SourceNotice},
+		{"standalone permission", "ask_answer", true, false, proto.SourceSupervision, false},
+		{"owner card answer", "ask_answer", false, true, proto.SourceNotice, true},
+		{"system card receipt", "ask_answer", false, false, proto.SourceNotice, false},
+		{"quiet task notice", "assistant_notice", false, false, proto.SourceNotice, false},
+		{"automated task follow-up", "task_end", false, false, proto.SourceNotice, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := RelayMessageSource("ask_answer", "conv-a", "Agent", "", "approval-origin", "",
+			got := RelayMessageSource(tc.tool, "conv-a", "Agent", "", "approval-origin", "",
 				"assistant_supervise", "assistant_notice", "ask_answer", "extension_event", "external_quiet",
-				nil, tc.standalone, tc.watches, true, true)
-			if got == nil || got.Kind != tc.wantKind || got.OwnerQuoted {
-				t.Fatalf("source = %+v, want kind %q with no quote", got, tc.wantKind)
+				[]string{"task_end"}, tc.standalone, tc.ownerAnswer, true, true)
+			if got == nil || got.Kind != tc.wantKind || got.OwnerQuoted || got.OwnerSubscribed != tc.wantOwnerSubscribed {
+				t.Fatalf("source = %+v, want kind %q, owner subscribed %v, no quote", got, tc.wantKind, tc.wantOwnerSubscribed)
 			}
 		})
 	}

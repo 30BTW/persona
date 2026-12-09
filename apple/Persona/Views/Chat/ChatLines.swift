@@ -242,7 +242,7 @@ struct ChatLines {
     /// titles those): Persona continuing the user's own work after a usage limit reset (`limit_continue`) or waking the
     /// chat for what it waits on (`wake`) carries the same source, and folding it would hide the answer to the user.
     static func backgroundSource(_ item: Item) -> MessageSource? {
-        guard let source = MessageSource.of(item), backgroundKinds.contains(source.kind) else { return nil }
+        guard let source = MessageSource.of(item), !source.ownerVisible, backgroundKinds.contains(source.kind) else { return nil }
         if source.kind == "followup" {
             let state = Injected.of(item)?.state
             if state == "limit_continue" || state == "wake" { return nil }
@@ -302,7 +302,9 @@ struct ChatLines {
             }, replyFallback: !(main && source == nil)) {
                 out += trace
             } else {
-                out.append(.supervision(id: "sv-" + first.id, lines: trace, live: running, source: source))
+                var line = ChatLine.supervision(id: "sv-" + first.id, lines: trace, live: running, source: source)
+                if !running { line.backgroundSummary = Self.backgroundSummary(evidence, results: results, source: source) }
+                out.append(line)
             }
         }
         for (index, block) in blocks.enumerated() {
@@ -348,6 +350,48 @@ struct ChatLines {
         if round != nil, active { running = true }
         flush()
         return Self.foldRecaps(Self.foldAPIErrors(out))
+    }
+
+    /// A short outcome for a closed round, generated once with the projection instead of by the row view.
+    static func backgroundSummary(_ items: [Item], results: [String: Item], source: MessageSource?) -> String? {
+        func prose(_ raw: String?) -> String? {
+            guard let raw, !raw.isEmpty else { return nil }
+            let words = Fmt.plain(MarkdownTableText.plain(HubNaming.stripContextBlocks(raw, replacement: " ")))
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard !words.isEmpty else { return nil }
+            return words.count > 96 ? String(words.prefix(95)) + "…" : words
+        }
+
+        var review: String?
+        for use in items.reversed() where use.kind == .toolUse {
+            let result = use.toolUseID.flatMap { results[$0] }
+            guard result?.isError != true else { continue }
+            let receipt = Supervision.receipt(result)
+            switch Supervision.tool(use.toolName) {
+            case "supervision_finish":
+                if let summary = prose(receipt?["summary"]?.string) ?? prose(use.toolInput?["summary"]?.string) {
+                    return summary
+                }
+            case "task_review":
+                if review == nil, result != nil, let verdict = use.toolInput?["verdict"]?.string,
+                   let title = prose(receipt?["task_title"]?.string ?? receipt?["title"]?.string ?? use.toolInput?["task_title"]?.string) {
+                    let round = receipt?["round"]?.int ?? use.toolInput?["round"]?.int
+                    let label = verdict == "rework" && (round ?? 0) < 1
+                        ? String(localized: "Changes requested")
+                        : ReviewText.verdict(verdict, round: round)
+                    review = label + " · " + title
+                }
+            default: break
+            }
+        }
+        if let review { return review }
+        for item in items.reversed() {
+            guard let injected = Injected.of(item), !injected.isSupervision else { continue }
+            for candidate in [injected.line, injected.title] {
+                if let summary = prose(candidate), summary != source?.name { return summary }
+            }
+        }
+        return prose(Supervision.backgroundReply(items)?.text)
     }
 
     /// Where a line starts an input: its transcript entry, and the input itself when the line is its text. A message's

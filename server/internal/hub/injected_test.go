@@ -172,6 +172,36 @@ func TestWithInjectedAskLater(t *testing.T) {
 	if got[0].Text != later {
 		t.Fatal("the text the model read changed")
 	}
+	source := &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona", OwnerSubscribed: true}
+	const relayID = "relay-0123456789abcdef01234567"
+	persisted := prompts.RelayMessageText(later, source, relayID)
+	retry := func(language string) string {
+		body := prompts.RenderCardWakeRetry(prompts.CardWakeRetry{Language: language, OwnerAnswer: true, Original: later})
+		return prompts.RelayMessageText(body, source, relayID+"-retry")
+	}
+	for _, tc := range []struct {
+		name, clientID, text string
+		want                 bool
+	}{
+		{"matching relay", proto.SegmentOnceIDPrefix + relayID, persisted, true},
+		{"matching English retry relay", proto.SegmentOnceIDPrefix + relayID + "-retry", retry("en"), true},
+		{"matching Chinese retry relay", proto.SegmentOnceIDPrefix + relayID + "-retry", retry("zh-Hans"), true},
+		{"matching Japanese retry relay", proto.SegmentOnceIDPrefix + relayID + "-retry", retry("ja"), true},
+		{"mismatched relay", proto.SegmentOnceIDPrefix + "relay-111111111111111111111111", persisted, false},
+		{"ordinary owner paste", "app-send-1", persisted, false},
+		{"protected owner paste", proto.SegmentOnceIDPrefix + relayID, prompts.ProtectUserMessage(persisted), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := proto.Item{Role: "user", Kind: proto.KindText, ClientMsgID: tc.clientID, Text: tc.text}
+			got := h.withInjected([]proto.Item{input})[0]
+			if marked := got.Source != nil && got.Source.OwnerSubscribed; marked != tc.want {
+				t.Fatalf("projected provenance = %+v, want owner mark %v", got.Source, tc.want)
+			}
+			if (got.Injected != nil) != tc.want || got.Injected != nil && got.Injected.State != "ask_answered" {
+				t.Fatalf("projected card = %+v, want answer %v", got.Injected, tc.want)
+			}
+		})
+	}
 	for l, want := range map[i18n.Lang]string{i18n.En: "You answered: 到家时", i18n.Ja: "回答しました：到家时"} {
 		if line := injectedLine(l, in); line != want {
 			t.Errorf("%s: %q, want %q", l, line, want)
