@@ -316,12 +316,14 @@ Chat page:
   This hub matches host + port, ignoring http/https: paired group addresses, active socket address, mesh endpoints, hello `public_url`; reverse-proxy subpath must match its prefix.
   Other sites, `/todos` board, `/inbox`, `/machines` and unmatched App routes, other hub groups' to-dos and Persona chats with unknown machine still use website cards. Watch messages render no links.
 - Quotes (#986, requested 2026-11-03, Telegram-style; `DesignSystem/QuoteViews.swift`):
-  - **Swipe left to quote** (#1058, Agents chats): drag own messages or Agent text replies left, not work rows.
+  - **Swipe left to quote** (#1058, #26355): drag your messages or text replies left in Agents chats and in Assistant
+    chats without a horizontal shell pager, including Tab Bar, Merged, and regular-width layouts. Work rows keep their own actions.
     - Bubble follows finger, reply icon revealed right; past `MessageSwipe.threshold` light haptic and accent-filled icon; farther motion rubber-bands.
     - Release springs back, adds quote strip, focuses input; below threshold does nothing.
-    - UIKit `LeftDragRecognizer` immediately fails unless initial motion is horizontal left; outer scroll views (list, shell paging) wait for failure, preserving vertical scroll and left-edge right-swipe Back.
+    - UIKit `LeftDragRecognizer` fails unless initial motion is horizontal left. Outer scroll views wait for that decision.
+      In Tab Bar layout, a right swipe starting less than 44 pt from the left edge opens the drawer on the chat root.
     - It also fails when the finger lands on something that scrolls sideways and still has room to the right (a wide table or code block, #5737, `DrawerPan.Coordinator.sidewaysScroller`): that scrolls; at its right end, on a table that fits, or on a plain reply the drag quotes (`SwipeWideContentTests`, `MOCK_WIDE=1`).
-    - Not enabled for assistant chats, whose left swipe belongs to shell paging.
+    - When the Separate layout mounts the horizontal pager, a left swipe in Assistant still pages to Agents.
   - **Above input**: long-press Quote, website Add as context and @session become strips inside input above text.
     Each has accent vertical line, title ("Quote Claude", "Quote your message", "Selected text · Page", "Session …"), summary, right ×.
     One quote has two summary lines; multiple stack with one each.

@@ -101,6 +101,7 @@ struct ShellView: View {
             ZStack {
                 if shell.assistantBuilt {
                     AssistantView()
+                        .environment(\.inHorizontalShellPager, true)
                         .modifier(ShellPageSlide(shell: shell, index: 0))
                 }
                 if shell.agentsBuilt {

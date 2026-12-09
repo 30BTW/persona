@@ -166,8 +166,7 @@ struct AssistantDrawerLayout<Sidebar: View, Page: View>: View {
     var backdrop: Color = Color(.secondarySystemBackground)
     /// The shell's Assistant | Agents strip: a drag sideways may page between them instead (`DrawerPan`).
     var pager: ShellPager? = nil
-    /// The Tab Bar layout (#24480): the drawer opens from the screen's left edge only, because the middle of the page
-    /// pages between the places (`DrawerPan.edgeOpens`).
+    /// The Tab Bar layout (#24480): the drawer opens from the screen's left edge only (`DrawerPan.edgeOpens`).
     var edgeOpens = false
     /// The Sidebar layout on a phone (#6332): what the sidebar opens is the page stack's first page, with no back, and a
     /// drag on it opens the drawer as on the root (`DrawerPan.firstPages`).
@@ -464,11 +463,8 @@ struct DrawerPan: UIGestureRecognizerRepresentable {
     /// In the shell: the Assistant | Agents strip. On Assistant a drag to the left pages to Agents (to the right is still the
     /// drawer); on Agents a drag to the right pages back to Assistant (the drawer opens from ☰ there).
     var pager: ShellPager? = nil
-    /// The Tab Bar layout (#24480): the places lie side by side in the bar's order, so the page under the finger has
-    /// somewhere to go on both sides and a drag to the right across it can no longer be the drawer's. The drawer opens
-    /// from the screen's left edge there (`band`), and nothing else does; the leftmost place, which has no page to its
-    /// left, simply stays put on a drag to the right across its middle (the owner's call, 2026-12-07). A page pushed
-    /// over a place keeps the system's own back edge, which is refused before this.
+    /// The Tab Bar layout opens the closed drawer with a rightward drag from the screen's left edge (`band`).
+    /// A page pushed over a place keeps the system's back swipe.
     var edgeOpens = false
     /// The Sidebar layout on a phone (#6332): a stack's first page is the sidebar's pick, not a page to go back from, so
     /// only a second page under the finger keeps the drag for its back swipe.
@@ -479,9 +475,12 @@ struct DrawerPan: UIGestureRecognizerRepresentable {
     /// do not swipe (#1244).
     static let edge: CGFloat = Theme.Space.xxl
 
-    /// How far in from the screen's left edge a drag still opens the drawer where only the edge does (`edgeOpens`):
-    /// the band the system's own back gesture reads, so the two are told apart the same way everywhere.
-    static let band: CGFloat = Theme.Space.xxl
+    /// How far in from the screen's left edge a drag still opens the drawer in Tab Bar layout (#26355).
+    static let band: CGFloat = Theme.Size.tapTarget
+
+    static func opensFromEdge(x: CGFloat, dx: CGFloat) -> Bool {
+        dx > 0 && x < band
+    }
 
     /// What a drag moves, decided when it starts.
     enum Mode { case drawer, pager }
@@ -524,9 +523,7 @@ struct DrawerPan: UIGestureRecognizerRepresentable {
                 #endif
                 return refused("pushed")
             }
-            // The edge is asked before the strip: on a middle place the strip has a page on either side, so a drag
-            // from the edge would page instead of opening the drawer.
-            if edgeOpens, dx > 0, start.x < DrawerPan.band {
+            if edgeOpens, DrawerPan.opensFromEdge(x: start.x, dx: dx) {
                 mode = .drawer
                 return Self.sidewaysScroller(at: start, in: view, towardsRight: false) ? refused("sideways scroller") : true
             }
@@ -542,9 +539,7 @@ struct DrawerPan: UIGestureRecognizerRepresentable {
                 mode = .pager
                 return true
             }
-            // Where only the edge opens the drawer, a drag across the middle is the strip's or it is nothing: on the
-            // leftmost place, which has no page to its left, a drag to the right stays put rather than opening the
-            // drawer, so one sentence says where the drawer comes from (the owner's call, 2026-12-07).
+            // In Tab Bar layout, the middle keeps its own gestures.
             guard !edgeOpens else { return refused("the drawer is the screen's edge here") }
             // The drawer: only to the right while closed, and not where the strip has a page to the left.
             guard dx > 0, pager.map({ $0.page == 0 }) ?? true else { return refused("direction") }

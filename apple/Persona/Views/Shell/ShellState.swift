@@ -359,6 +359,8 @@ nonisolated enum ShellRoute: Hashable, Sendable {
 
 extension EnvironmentValues {
     @Entry var shell: ShellState?
+    /// The Assistant page is inside the shell strip, where a leftward drag pages to Agents.
+    @Entry var inHorizontalShellPager = false
     /// The switch's pill follows the strip's position (only in `ShellMovingBar`).
     @Entry var shellPillFollowsStrip = false
 }

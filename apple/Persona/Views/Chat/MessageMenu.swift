@@ -40,9 +40,8 @@ final class MessageMenu {
     /// Quote: the text, the message's id, whether it is the user's own, and the part quoted (nil: the whole message;
     /// `ContextRef.selectionPart`: words picked in Select Text).
     @ObservationIgnored var quote: ((String, String, Bool, String?) -> Void)?
-    /// A message dragged to the left is quoted (Telegram's reply, #1058): Agents chats. The assistant's pages sit in
-    /// the shell's pager, whose own sideways swipe this would take. Observed: the chat turns it on as it appears, after
-    /// its first rows may have been drawn without it (they never got the drag, now and then).
+    /// A message dragged to the left is quoted (Telegram's reply, #1058) in Agents chats and in Assistant chats
+    /// outside the horizontal shell pager (#26355). Observed so visible rows update when the chat's navigation changes.
     var swipeQuotes = false
     @ObservationIgnored var edit: ((String) -> Void)?
     /// In-place edit or edit-as-new by message item id (#18238); falls back to `edit` when unset.
@@ -155,7 +154,7 @@ extension MessageMenu {
 #if os(iOS)
 /// A drag to the left on a message, Telegram's reply (#1058). It fails as soon as the finger goes another way, and
 /// the scroll views around it (the chat list, a pager) wait for that: scrolling starts as it always did, while a drag
-/// that does go left moves the message and not the list. The left edge's swipe back goes right, so never starts it.
+/// that does go left moves the message and not the list. The drawer and Back take right swipes from the left edge.
 /// On something in the message that scrolls sideways and can still go on to the right (a wide table or code block,
 /// #5737) it fails too, so that scrolls; at its right end, or anywhere else, the drag quotes.
 final class LeftDragRecognizer: UIPanGestureRecognizer {
@@ -170,7 +169,7 @@ final class LeftDragRecognizer: UIPanGestureRecognizer {
         if state == .possible, let start, let p = touches.first?.location(in: view) {
             let dx = p.x - start.x, dy = p.y - start.y
             if hypot(dx, dy) > MessageSwipe.decide {
-                guard dx < 0, abs(dx) > abs(dy) * MessageSwipe.slope, !scrollsInstead(at: start) else {
+                guard MessageSwipe.takes(dx: dx, dy: dy), !scrollsInstead(at: start) else {
                     state = .failed
                     return
                 }
@@ -397,6 +396,10 @@ enum MessageSwipe {
     static var threshold: CGFloat { Theme.Size.tapTarget * 1.5 }
     /// Past the threshold the message follows the finger at this rate (a rubber band).
     static let stretch: CGFloat = 0.25
+
+    static func takes(dx: CGFloat, dy: CGFloat) -> Bool {
+        -dx > abs(dy) * slope
+    }
 
     /// Where the message sits for a drag of `x` (≤ 0).
     static func offset(_ x: CGFloat) -> CGFloat {

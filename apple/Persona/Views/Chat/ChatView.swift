@@ -20,6 +20,10 @@ enum ChatStyle {
     case dev
     /// Chat (assistant): thoughts hidden, tool runs folded into one line, lives at the root of its tab.
     case assistant
+
+    func allowsSwipeQuotes(inHorizontalPager: Bool) -> Bool {
+        self == .dev || !inHorizontalPager
+    }
 }
 
 private struct RouteAttachmentPrompt: Equatable {
@@ -33,6 +37,7 @@ struct ChatView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.inHorizontalShellPager) private var inHorizontalShellPager
     /// The session on screen; the sibling strip can switch it to another agent in the same space.
     @State private var key: SessionKey
     var style: ChatStyle = .dev
@@ -882,6 +887,10 @@ struct ChatView: View {
         .sheet(item: $directionLink) { linkedDirectionMessage($0) }
         #endif
         .onAppear(perform: appeared)
+        .onChange(of: style.allowsSwipeQuotes(inHorizontalPager: inHorizontalShellPager) && !backgroundActivity,
+                  initial: true) { _, enabled in
+            if menu.swipeQuotes != enabled { menu.swipeQuotes = enabled }
+        }
         // The same chat was already open (the app left on it) when its "Done" notification was tapped: no new entry.
         .onChange(of: model.latestAnswerFor) { _, k in
             guard style == .dev, k == key, entered, takeLatestAnswer() else { return }
@@ -6357,7 +6366,6 @@ struct ChatView: View {
             withAnimation(Theme.Motion.state) { model.composerContexts[key] = quotes }
             model.composerFocus = key // ready to type the reply, as in Telegram
         }
-        if menu.swipeQuotes != (style == .dev) { menu.swipeQuotes = style == .dev }
         // A message that led with comments puts them back over the box as cards, the words in it (iOS; the web does the same).
         let putIntoComposer: (String) -> Void = { [model, key] text in
             if let split = MessageComments.inBubble(text) {
