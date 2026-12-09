@@ -145,7 +145,8 @@ func (u *updater) checkMode(ctx context.Context, preview bool) (*update.Publishe
 	if u.h.build.Channel == update.Docker {
 		return nil, u.checkImage(ctx)
 	}
-	src, sourceErr := u.releaseSource()
+	target, sourceErr := u.releaseTarget()
+	src := target.source
 	source := src.url
 	if sourceErr != nil {
 		u.setCheckState("failed", sourceErr.Error())
@@ -157,8 +158,8 @@ func (u *updater) checkMode(ctx context.Context, preview bool) (*update.Publishe
 	u.setCheckState("checking", "")
 	cctx, cancel := context.WithTimeout(ctx, updateRequestLimit)
 	defer cancel()
-	r, err := update.CheckChannel(cctx, u.client, source, u.selectedChannel(), u.h.build.Edition)
-	if err == nil && u.selectedBeta() {
+	r, err := update.CheckChannel(cctx, u.client, source, target.channel, u.h.build.Edition)
+	if err == nil && target.beta {
 		// A pointer only names the newest prerelease; download its immutable
 		// tag, never the pointer's own placeholder binaries.
 		pinned := update.BetaReleaseBase(source, r.Manifest)
@@ -180,6 +181,7 @@ func (u *updater) checkMode(ctx context.Context, preview bool) (*update.Publishe
 			checks, problem = u.candidatePreflight(ctx, r, "")
 		}
 		if err := u.admitUpdate(); err != nil {
+			u.setCheckState("idle", "")
 			return nil, err
 		}
 	}
@@ -233,9 +235,14 @@ func (u *updater) noteBehind(src updateSource, m *update.Manifest) {
 // carries (docs/operations/hub-update.md "The Android app"): nothing without an update source, or for a release without
 // one. It logs an APK it took, and a failure once, until what it finds changes (not every hour).
 func (u *updater) syncAndroid(ctx context.Context) {
-	source, sourceErr := u.androidSource()
+	target, sourceErr := u.releaseTarget()
+	source := target.source.url
 	if sourceErr != nil {
 		u.mu.Lock()
+		if u.developmentLocked() || u.betaLocked() != target.beta {
+			u.mu.Unlock()
+			return
+		}
 		note := "update: beta source: " + sourceErr.Error()
 		again := note == u.androidNote
 		u.androidNote = note
@@ -250,7 +257,7 @@ func (u *updater) syncAndroid(ctx context.Context) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, androidSyncLimit)
 	defer cancel()
-	result, r, err := update.SyncAndroid(cctx, u.client, source, filepath.Join(u.h.cfg.dir, "apps", "android", u.androidCacheDir()))
+	result, r, err := update.SyncAndroid(cctx, u.client, source, filepath.Join(u.h.cfg.dir, "apps", "android", target.cacheDir))
 	note := ""
 	switch {
 	case err != nil && r != nil:
@@ -261,6 +268,10 @@ func (u *updater) syncAndroid(ctx context.Context) {
 		note = fmt.Sprintf("update: the phones are offered the release's Android app %q (version code %d)", r.VersionName, r.VersionCode)
 	}
 	u.mu.Lock()
+	if u.developmentLocked() || u.betaLocked() != target.beta {
+		u.mu.Unlock()
+		return
+	}
 	again := note == u.androidNote
 	u.androidNote = note
 	u.mu.Unlock()
@@ -298,21 +309,20 @@ func (u *updater) freshRelease(ctx context.Context) {
 	if err := u.load(ctx); err != nil || u.selectedDevelopment() {
 		return
 	}
-	src, sourceErr := u.releaseSource()
-	source := src.url
-	if sourceErr != nil {
-		u.h.logf("update: beta source: %v", sourceErr)
-		return
-	}
-	if source == "" {
-		return
-	}
 	u.refreshing.Lock()
 	defer u.refreshing.Unlock()
 	now := time.Now()
 	u.mu.Lock()
 	if u.developmentLocked() {
 		u.mu.Unlock()
+		return
+	}
+	target, sourceErr := u.releaseTargetLocked()
+	if sourceErr != nil || target.source.url == "" {
+		u.mu.Unlock()
+		if sourceErr != nil {
+			u.h.logf("update: beta source: %v", sourceErr)
+		}
 		return
 	}
 	stale := now.Sub(u.releaseRead) >= releaseFreshFor && now.Sub(u.refreshTried) >= releaseRefreshEvery
@@ -325,9 +335,9 @@ func (u *updater) freshRelease(ctx context.Context) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, releaseRefreshLimit)
 	defer cancel()
-	r, err := update.CheckChannel(cctx, u.client, source, u.selectedChannel(), u.h.build.Edition)
-	if err == nil && u.selectedBeta() {
-		r.Source = update.BetaReleaseBase(source, r.Manifest)
+	r, err := update.CheckChannel(cctx, u.client, target.source.url, target.channel, u.h.build.Edition)
+	if err == nil && target.beta {
+		r.Source = update.BetaReleaseBase(target.source.url, r.Manifest)
 		if r.Source == "" {
 			err = errInvalidBetaVersion
 		}
@@ -339,8 +349,8 @@ func (u *updater) freshRelease(ctx context.Context) {
 	blocked := u.unreplaced(r.Manifest)
 	u.mu.Lock()
 	// An install-script request does not reserve the selected channel. Its
-	// release response must not replace a development candidate chosen meanwhile.
-	if u.developmentLocked() {
+	// release response must not replace a different channel chosen meanwhile.
+	if u.developmentLocked() || u.betaLocked() != target.beta {
 		u.mu.Unlock()
 		return
 	}
@@ -352,7 +362,7 @@ func (u *updater) freshRelease(ctx context.Context) {
 		u.setLocked("available", "", "")
 	}
 	u.mu.Unlock()
-	u.noteBehind(src, r.Manifest)
+	u.noteBehind(target.source, r.Manifest)
 	if available {
 		u.broadcastStatus()
 	}
