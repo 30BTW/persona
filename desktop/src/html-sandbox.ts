@@ -40,6 +40,11 @@ interface DetachedViewEntry {
   pendingNavigationURL: string | undefined;
 }
 
+interface DocumentAuthorization {
+  active: number;
+  tokens: number;
+}
+
 export interface HtmlSandboxControllerOptions {
   readonly getPin?: () => HubPin | undefined;
   readonly onEvent?: (event: DesktopHtmlSandboxEvent) => void;
@@ -70,7 +75,7 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
   private readonly trackedFrameIds = new Set<number>();
   private readonly views = new Map<string, DetachedViewEntry>();
   private readonly viewsByContents = new Map<WebContents, DetachedViewEntry>();
-  private readonly authorizedDocuments = new Map<string, number>();
+  private readonly authorizedDocuments = new Map<string, DocumentAuthorization>();
   private readonly preloadPath: string;
   private readonly getDetachedSession: () => Session;
   private readonly createView: (webPreferences: Electron.WebPreferences) => WebContentsView;
@@ -277,7 +282,7 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
       }
     } finally {
       if (entry.pendingNavigationURL === dataURL) entry.pendingNavigationURL = undefined;
-      this.revokeAuthorizedDocument(dataURL);
+      this.releaseAuthorizedDocument(dataURL);
     }
     return { ok: true };
   }
@@ -314,7 +319,7 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
         }
       } finally {
         if (entry.pendingNavigationURL === dataURL) entry.pendingNavigationURL = undefined;
-        this.revokeAuthorizedDocument(dataURL);
+        this.releaseAuthorizedDocument(dataURL);
       }
     }
     return { ok: true };
@@ -414,20 +419,32 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
   }
 
   private authorizeDocumentOnce(url: string): void {
-    this.authorizedDocuments.set(url, (this.authorizedDocuments.get(url) ?? 0) + 1);
+    const state = this.authorizedDocuments.get(url);
+    if (state) {
+      state.active++;
+      state.tokens++;
+    } else {
+      this.authorizedDocuments.set(url, { active: 1, tokens: 1 });
+    }
   }
 
-  private revokeAuthorizedDocument(url: string): void {
-    const remaining = (this.authorizedDocuments.get(url) ?? 0) - 1;
-    if (remaining <= 0) this.authorizedDocuments.delete(url);
-    else this.authorizedDocuments.set(url, remaining);
+  private releaseAuthorizedDocument(url: string): void {
+    const state = this.authorizedDocuments.get(url);
+    if (!state) return;
+    state.active--;
+    if (state.active <= 0) {
+      this.authorizedDocuments.delete(url);
+      return;
+    }
+    if (state.tokens > state.active) {
+      state.tokens = state.active;
+    }
   }
 
   private consumeAuthorizedDocument(url: string): boolean {
-    const count = this.authorizedDocuments.get(url) ?? 0;
-    if (count <= 0) return false;
-    if (count === 1) this.authorizedDocuments.delete(url);
-    else this.authorizedDocuments.set(url, count - 1);
+    const state = this.authorizedDocuments.get(url);
+    if (!state || state.tokens <= 0) return false;
+    state.tokens--;
     return true;
   }
 
