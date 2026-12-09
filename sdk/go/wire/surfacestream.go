@@ -67,13 +67,27 @@ func (r *SurfaceReducer) ReadOnly() bool {
 }
 
 // CanExecuteAction reports whether action a may run right now on this surface.
-// Local Action.set is permitted during streaming and after commit; persistent reply/open actions are blocked while ReadOnly.
+// Local Action.set (without submit/confirm) is permitted during streaming and after commit; persistent reply/open
+// actions are blocked while ReadOnly. Compound or empty actions are always rejected.
 func (r *SurfaceReducer) CanExecuteAction(a *Action) bool {
 	if a == nil || r.State == SurfaceStateAborted || r.State == SurfaceStateIdle {
 		return false
 	}
-	if a.Set != nil && len(a.Set.AdditionalProperties) > 0 {
-		return true
+	hasSet := a.Set != nil && len(a.Set.AdditionalProperties) > 0
+	kinds := 0
+	for _, yes := range []bool{a.Reply != "", a.Open != "", a.Push != nil, a.Pop, hasSet} {
+		if yes {
+			kinds++
+		}
+	}
+	if kinds != 1 {
+		return false
+	}
+	if hasSet {
+		return !a.Submit && a.Confirm == ""
+	}
+	if a.Submit && a.Reply == "" {
+		return false
 	}
 	if a.Reply != "" || a.Open != "" {
 		return !r.ReadOnly()
