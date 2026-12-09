@@ -34,6 +34,7 @@ import persona.core.domain.sort.NeedsYouRow
 import persona.core.domain.sort.displayTabName
 import persona.core.domain.sort.displayTitle
 import persona.feature.chat.AnswerDeliveryLine
+import persona.feature.chat.SupervisorHeldNote
 import java.time.Instant
 
 /** One row inside the Agents page's compact grouped Glass "Needs you" card (matching iOS `InteractionPreviewCard`). */
@@ -126,14 +127,16 @@ internal fun GlassNeedsYouCardRow(
     val type = PersonaTheme.type
     val res = agentResources()
     val expired = request.expired(now)
-    val enabled = online && !readOnly && approvable && !expired && !request.answerLocked && !RequestDeliveries.locks(delivery)
+    val supervisorHeld = request.isSupervisorHeld
+    val effectiveReadOnly = readOnly || supervisorHeld
+    val enabled = online && !effectiveReadOnly && approvable && !expired && !request.answerLocked && !RequestDeliveries.locks(delivery)
     val question = request.quickQuestion()
     val place = if (showsPlace) glassPlaceLine(request.sessionTitle, machine) else ""
     val permissionText = if (request.kind == "permission") request.permissionSummary().text.text() else ""
     val askLine = glassRequestAskLine(request, res, permissionText)
     val answer: (AnswerAction) -> Unit = { onAnswer(request, it, AnswerDraft(), false) }
     val blockedNote = when {
-        readOnly -> null
+        effectiveReadOnly -> null
         !approvable -> stringResource(R.string.agents_approve_blocked)
         !online && !expired -> stringResource(R.string.agents_request_offline)
         else -> null
@@ -205,7 +208,9 @@ internal fun GlassNeedsYouCardRow(
         }
         if (request.answerDeliveryState == null) delivery?.let { RequestDeliveryStatus(it) }
 
-        if (!readOnly) {
+        if (supervisorHeld && !readOnly) {
+            SupervisorHeldNote(compact = true)
+        } else if (!effectiveReadOnly) {
             when (request.kind) {
                 "permission" -> {
                     FlowRow(

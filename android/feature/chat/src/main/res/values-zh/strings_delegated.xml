@@ -29,4 +29,6 @@
     <string name="chat_delegate_field_reason">为什么要你定</string>
     <string name="chat_delegate_field_deadline">截止</string>
     <string name="chat_delegate_recommended">助手推荐</string>
+    <string name="chat_delegate_supervisor_held">督办者处理中</string>
+    <string name="chat_delegate_supervisor_held_hint">此请求由任务督办者决定，需要你处理时会转交给你。</string>
 </resources>

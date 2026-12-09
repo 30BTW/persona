@@ -29,4 +29,6 @@
     <string name="chat_delegate_field_reason">あなたが決める理由</string>
     <string name="chat_delegate_field_deadline">期限</string>
     <string name="chat_delegate_recommended">アシスタントのおすすめ</string>
+    <string name="chat_delegate_supervisor_held">監督者が対応中</string>
+    <string name="chat_delegate_supervisor_held_hint">このカードはタスクの監督者が判断します。あなたの判断が必要なときは回されます。</string>
 </resources>

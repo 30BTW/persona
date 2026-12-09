@@ -29,4 +29,6 @@
     <string name="chat_delegate_field_reason">Why you decide</string>
     <string name="chat_delegate_field_deadline">Deadline</string>
     <string name="chat_delegate_recommended">Assistant\'s pick</string>
+    <string name="chat_delegate_supervisor_held">Supervisor handling</string>
+    <string name="chat_delegate_supervisor_held_hint">The task\'s supervisor decides this card. It will be passed to you if it needs you.</string>
 </resources>

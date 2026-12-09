@@ -76,9 +76,9 @@ class HubInteractionCenter(
                         val previous = mutablePending.value.firstOrNull { it.id == incoming.id }
                         val stale = previous != null && laterTime(previous.createdAt, incoming.createdAt)
                         if (!stale && incoming.id !in discarded && !endedOccurrence(incoming, endedHere) && !earlierThanEnded(incoming, ended)) {
-                            // Looking is quiet. A handover or a genuinely newer occurrence is an arrival; an edit or replay is not.
+                            // Looking and supervisor-held cards stay quiet until handed over or escalated (#17453).
                             val replacement = previous != null && laterTime(incoming.createdAt, previous.createdAt)
-                            val announces = !incoming.isDelegating && (previous == null || previous.isDelegating || replacement)
+                            val announces = !incoming.delegating && (previous == null || previous.delegating || replacement)
                             // A live card may be raised again after a hub withdrawal. An older replay is rejected above,
                             // so accepting this event also lets a later snapshot keep the card the hub just raised.
                             ended.remove(incoming.id)

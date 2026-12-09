@@ -114,9 +114,10 @@ internal class NotificationDelivery(
             is InteractionEvent -> {
                 // A current snapshot is not a new arrival. Only redraw a notification this device already delivered,
                 // with the server's latest deadline and without notifying again for an unseen card.
-                if (event.interaction.isDisplayMirror || !event.interaction.canClarify || event.interaction.id !in showing()) return
+                if (event.interaction.isDisplayMirror || event.interaction.isSupervisorHeld || !event.interaction.canClarify || event.interaction.id !in showing()) return
                 interactions.refresh()
                 val current = interactions.pending.value.firstOrNull { it.id == event.interaction.id } ?: return
+                if (current.isSupervisorHeld) return
                 if (NotificationPolicy.expired(current)) { retractCard(current.id, current.createdAt); return }
                 val session = current.sessionKey.takeIf { it.machineId.isNotBlank() && it.sessionId.isNotBlank() }
                 if (session == null || !suppressed(session)) postInteraction(current, false, null)
@@ -139,7 +140,7 @@ internal class NotificationDelivery(
                     // is found by the event's own ids, and with no conversation of its own to be looking at, never held back.
                     val key = SessionKey(event.machineId, event.sessionId)
                     val ix = interactions.pending.value.firstOrNull { it.id == id && it.sessionKey == key } ?: return@deliver true
-                    if (ix.isDisplayMirror) return@deliver true
+                    if (ix.isDisplayMirror || ix.isSupervisorHeld) return@deliver true
                     if (NotificationPolicy.expired(ix)) { retractCard(id, ix.createdAt); return@deliver true }
                     if (session == null || !suppressed(session)) postInteraction(ix, event.quiet, settings.takeIf { deliveryId != null })
                 } else if (session == null || !suppressed(session)) {
@@ -162,7 +163,7 @@ internal class NotificationDelivery(
         sessions.refresh()
         interactions.refresh()
         val currentTime = now()
-        val pending = interactions.pending.value.filterNot { it.isDisplayMirror }.map { ix ->
+        val pending = interactions.pending.value.filterNot { it.isDisplayMirror || it.isSupervisorHeld }.map { ix ->
             ix to checkNotNull(settings[GroupKeys.namespaceOf(ix.machineId)]) {
                 "Notification preferences are not ready for the request's hub group"
             }

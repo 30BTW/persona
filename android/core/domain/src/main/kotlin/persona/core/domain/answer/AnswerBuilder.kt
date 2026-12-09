@@ -70,7 +70,7 @@ object AnswerBuilder {
         action: AnswerAction,
         draft: AnswerDraft = AnswerDraft(),
         context: AnswerContext = AnswerContext(),
-    ): AnswerResult = if (interaction.answerLocked) AnswerResult(allowed = false, draft = draft)
+    ): AnswerResult = if (interaction.answerLocked || interaction.isSupervisorHeld) AnswerResult(allowed = false, draft = draft)
         else AnswerAdapters.current().build(interaction, action, draft, context)
 }
 

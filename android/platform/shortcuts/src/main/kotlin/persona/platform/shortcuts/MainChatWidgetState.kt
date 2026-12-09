@@ -207,7 +207,7 @@ object MainChatWidgetState {
 
         val matchingPending = interactions
             .asSequence()
-            .filterNot { it.isDelegating }
+            .filterNot { it.delegating }
             .filter { ix ->
                 if (ix.sessionId.isBlank() || !hasSelectedGroupAnchor) return@filter false
                 if (GroupKeys.namespaceOf(ix.machineId) != selectedNamespace) return@filter false
@@ -438,7 +438,7 @@ object MainChatWidgetState {
 
         val matchingPending = interactions
             .asSequence()
-            .filterNot { it.isDelegating }
+            .filterNot { it.delegating }
             .filter { ix ->
                 ix.sessionId.isNotBlank() && (ix.sessionKey in ownedKeys || ix.homeKey in ownedKeys)
             }

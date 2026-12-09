@@ -132,7 +132,8 @@ internal fun SessionReviewCard(
             !readOnly &&
             !linkVisible &&
             blockedReason == null &&
-            !interaction.answerLocked
+            !interaction.answerLocked &&
+            !interaction.isSupervisorHeld
 
         fun submit(label: String) {
             if (!canAct || RequestExpiry.expired(interaction.expiresAt, Instant.now())) return
