@@ -23,6 +23,7 @@ Markers: `// i18n-ignore` at the end of the literal's line or alone on the line 
 values, matching hub or terminal text, logs, previews, DEBUG-only pages.
 """
 
+from bisect import bisect_right
 import glob
 import json
 import os
@@ -373,29 +374,161 @@ def ignored_lines(src):
     return marked
 
 
-def preview_lines(src):
+def _eval_release_condition(tokens):
+    """Evaluate a Swift #if/#elseif condition in Release builds (DEBUG = False, all other flags unknown)."""
+    n, pos = len(tokens), [0]
+
+    def parse_or():
+        val = parse_and()
+        while pos[0] + 1 < n and tokens[pos[0]] == "|" and tokens[pos[0] + 1] == "|":
+            pos[0] += 2
+            rhs = parse_and()
+            if val is True or rhs is True:
+                val = True
+            elif val is False and rhs is False:
+                val = False
+            else:
+                val = None
+        return val
+
+    def parse_and():
+        val = parse_not()
+        while pos[0] + 1 < n and tokens[pos[0]] == "&" and tokens[pos[0] + 1] == "&":
+            pos[0] += 2
+            rhs = parse_not()
+            if val is False or rhs is False:
+                val = False
+            elif val is True and rhs is True:
+                val = True
+            else:
+                val = None
+        return val
+
+    def parse_not():
+        if pos[0] < n and tokens[pos[0]] == "!":
+            pos[0] += 1
+            val = parse_not()
+            return None if val is None else not val
+        return parse_atom()
+
+    def parse_atom():
+        if pos[0] >= n:
+            return None
+        tok = tokens[pos[0]]
+        if tok == "(":
+            pos[0] += 1
+            val = parse_or()
+            if pos[0] < n and tokens[pos[0]] == ")":
+                pos[0] += 1
+                return val
+            return None
+        pos[0] += 1
+        if pos[0] < n and tokens[pos[0]] == "(":
+            # Compiler condition call such as os(iOS), canImport(UIKit), swift(>=5.9).
+            depth = 0
+            while pos[0] < n:
+                if tokens[pos[0]] == "(":
+                    depth += 1
+                elif tokens[pos[0]] == ")":
+                    depth -= 1
+                    pos[0] += 1
+                    if depth == 0:
+                        return None
+                    continue
+                pos[0] += 1
+            return None
+        if tok == "DEBUG":
+            return False
+        return None
+
+    if not tokens:
+        return None
+    result = parse_or()
+    return result if pos[0] == n else None
+
+
+def preview_lines(src, streams=None):
     """Lines inside `#Preview { … }` blocks and `#if DEBUG` … `#endif` regions are not UI that ships."""
-    lines, out, stack = src.split("\n"), set(), []
-    for i, l in enumerate(lines, 1):
-        s = l.strip()
-        if s.startswith("#if"):
-            stack.append("DEBUG" in s and "!" not in s)
-        elif s.startswith("#else") and stack:
-            stack[-1] = False
-        elif s.startswith("#endif") and stack:
-            stack.pop()
-        if any(stack):
-            out.add(i)
-    depth, opened = None, False
-    for i, l in enumerate(lines, 1):
-        if depth is None and l.lstrip().startswith("#Preview"):
-            depth, opened = 0, False
-        if depth is not None:
-            out.add(i)
-            depth += l.count("{") - l.count("}")
-            opened = opened or "{" in l
-            if opened and depth <= 0:
-                depth = None
+    tokens = (_swift_tokens(src) if streams is None else streams)[0]
+    line_starts = [0]
+    for m in re.finditer("\n", src):
+        line_starts.append(m.end())
+    total_lines = len(line_starts)
+
+    def line_of(offset):
+        return bisect_right(line_starts, offset)
+
+    by_line = {}
+    for tok in tokens:
+        by_line.setdefault(line_of(tok[2]), []).append(tok)
+
+    out = set()
+    # Stack entries: (branch_dead_in_release, any_earlier_branch_always_taken_in_release).
+    stack = []
+    for line_no in range(1, total_lines + 1):
+        line_tokens = by_line.get(line_no)
+        if line_tokens and len(line_tokens) >= 2 and line_tokens[0][0] == "code" and line_tokens[0][1] == "#" and \
+                line_tokens[1][0] == "code" and line_tokens[1][2] == line_tokens[0][3]:
+            directive = line_tokens[1][1]
+            if directive == "if":
+                val = (_eval_release_condition([t[1] for t in line_tokens[2:]])
+                       if all(t[0] == "code" for t in line_tokens[2:]) else None)
+                stack.append((val is False, val is True))
+            elif directive == "elseif" and stack:
+                _, prev_taken = stack[-1]
+                if prev_taken:
+                    stack[-1] = (True, True)
+                else:
+                    val = (_eval_release_condition([t[1] for t in line_tokens[2:]])
+                           if all(t[0] == "code" for t in line_tokens[2:]) else None)
+                    stack[-1] = (val is False, val is True)
+            elif directive == "else" and stack:
+                _, prev_taken = stack[-1]
+                stack[-1] = (prev_taken, prev_taken)
+            elif directive == "endif" and stack:
+                stack.pop()
+        if any(skipped for skipped, _ in stack):
+            out.add(line_no)
+
+    preview_start = None
+    preview_parens = 0
+    preview_depth = 0
+    preview_opened = False
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok[0] != "code":
+            i += 1
+            continue
+        text = tok[1]
+        if preview_start is None:
+            if text == "#" and i + 1 < len(tokens) and tokens[i + 1][0] == "code" and \
+                    tokens[i + 1][1] == "Preview" and tokens[i + 1][2] == tok[3]:
+                preview_start = line_of(tok[2])
+                preview_parens = 0
+                preview_depth = 0
+                preview_opened = False
+                i += 2
+                continue
+        elif not preview_opened:
+            if text == "(":
+                preview_parens += 1
+            elif text == ")" and preview_parens > 0:
+                preview_parens -= 1
+            elif text == "{" and preview_parens == 0:
+                preview_opened = True
+                preview_depth = 1
+        else:
+            if text == "{":
+                preview_depth += 1
+            elif text == "}":
+                preview_depth -= 1
+                if preview_depth == 0:
+                    out.update(range(preview_start, line_of(tok[2]) + 1))
+                    preview_start = None
+        i += 1
+    if preview_start is not None:
+        out.update(range(preview_start, total_lines + 1))
     return out
 
 
@@ -567,8 +700,8 @@ def source_problems(src, catalog_keys, rel="source"):
     """Validate source text against {table name: iterable of keys}; never match visible English aliases."""
     problems = []
     marked = ignored_lines(src)  # None: the whole file is ignored (`// i18n-ignore-file`)
-    skip = preview_lines(src)
     streams = _swift_tokens(src)
+    skip = preview_lines(src, streams=streams)
     notes = {(token[1].line, token[1].col) for tokens in streams for i, token in enumerate(tokens)
              if token[0] == "literal" and i >= 2 and tokens[i - 2][1] == "comment" and tokens[i - 1][1] == ":"}
     if marked is not None:
