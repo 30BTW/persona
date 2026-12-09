@@ -279,8 +279,16 @@ func safeReadonlyGit(args []string, cwd string) bool {
 					if matchesLongFlagPrefix(flag, "--resolve-git-dir", len("--resolve-g")) {
 						return false
 					}
+				case "diff":
+					if flag == "--word-diff-regex" && !hasVal {
+						if j+1 >= len(rest) {
+							return false
+						}
+						j++
+					}
 				case "log", "shortlog", "show":
-					if flag == "--grep" && !hasVal {
+					// On git shortlog, --committer (-c) is a boolean grouping flag (not a pattern filter) and shortlog has no diff output.
+					if (flag == "--grep" || flag == "--author" || (sub != "shortlog" && (flag == "--committer" || flag == "--word-diff-regex"))) && !hasVal {
 						if j+1 >= len(rest) {
 							return false
 						}
@@ -586,7 +594,7 @@ func safeReadonlySearch(args []string, cwd string, isRG bool) bool {
 		for _, f := range []string{
 			"-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not",
 			"--max-depth", "--max-columns", "--max-filesize", "--sort", "--sortr",
-			"-j", "--threads", "--engine", "-E", "--encoding", "--color", "--context",
+			"-j", "--threads", "--engine", "-E", "--encoding", "--color", "--context", "--replace",
 		} {
 			valueFlags[f] = true
 		}
