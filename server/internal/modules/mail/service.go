@@ -54,10 +54,12 @@ type Service struct {
 	// googleClientID is the iOS OAuth client used for "Sign in with Google" (hub.json google.client_id).
 	googleClientID string
 	// Outlook sign-in (microsoft.go): hub.json's default client ID and redirect, and the one the user entered
-	// (loaded from the settings once).
+	// (loaded from the settings once). msClientMu serializes setting writes and cache updates.
+	msClientMu                    accountCommitMutex
 	msDefaultClientID, msRedirect string
 	msClientID                    string
 	msClientLoaded                bool
+	msClientGen                   uint64
 	usedStates                    map[string]time.Time    // OAuth states already finished, against replays
 	googleProxy                   *url.URL                // hub.json google.proxy for Gmail traffic (proxy.go), nil = direct
 	googleHTTP                    *http.Client            // talks to Google's OAuth and Gmail API endpoints

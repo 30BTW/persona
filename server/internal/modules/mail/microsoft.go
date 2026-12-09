@@ -100,7 +100,7 @@ func (s *Service) redirectURI() string {
 // microsoftClient is the client ID in use: the one entered in the app, else hub.json's.
 func (s *Service) microsoftClient(ctx context.Context) (id, source string) {
 	s.mu.Lock()
-	cached, loaded := s.msClientID, s.msClientLoaded
+	cached, loaded, gen := s.msClientID, s.msClientLoaded, s.msClientGen
 	s.mu.Unlock()
 	if !loaded {
 		if recs, ok := s.store.recs.(settingRecords); ok {
@@ -112,7 +112,11 @@ func (s *Service) microsoftClient(ctx context.Context) (id, source string) {
 					}
 				}
 				s.mu.Lock()
-				s.msClientID, s.msClientLoaded = cached, true
+				if !s.msClientLoaded && s.msClientGen == gen {
+					s.msClientID, s.msClientLoaded = cached, true
+				} else {
+					cached = s.msClientID
+				}
 				s.mu.Unlock()
 			}
 		}
@@ -150,11 +154,14 @@ func (s *Service) SetMicrosoftClientID(ctx context.Context, id string) error {
 		}
 		v.Enc = enc
 	}
+	s.msClientMu.Lock()
+	defer s.msClientMu.Unlock()
 	if err := recs.PutSetting(ctx, microsoftClientSetting, v); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	s.msClientID, s.msClientLoaded = id, true
+	s.msClientGen++
 	s.mu.Unlock()
 	return nil
 }

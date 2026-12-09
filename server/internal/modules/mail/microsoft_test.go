@@ -12,7 +12,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/emersion/go-smtp"
 )
@@ -313,4 +315,125 @@ func TestOutlookSendsOverSMTPWithXOAUTH2(t *testing.T) {
 		!strings.Contains(err.Error(), "经过身份验证的 SMTP") {
 		t.Fatalf("SMTP AUTH off: %v", err)
 	}
+}
+
+type hookedSettingRecords struct {
+	*memRecords
+	setting    func(ctx context.Context, key string, out any) (bool, error)
+	putSetting func(ctx context.Context, key string, v any) error
+}
+
+func (r *hookedSettingRecords) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if r.setting != nil {
+		return r.setting(ctx, key, out)
+	}
+	return r.memRecords.Setting(ctx, key, out)
+}
+
+func (r *hookedSettingRecords) PutSetting(ctx context.Context, key string, v any) error {
+	if r.putSetting != nil {
+		return r.putSetting(ctx, key, v)
+	}
+	return r.memRecords.PutSetting(ctx, key, v)
+}
+
+func TestMicrosoftClientCacheConcurrency(t *testing.T) {
+	const (
+		clientA = "11111111-2222-3333-4444-555555555555"
+		clientB = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	)
+
+	t.Run("cold_read_does_not_clobber_concurrent_write", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s, recs := newOAuthService(t)
+			defer s.Close()
+
+			readDone := make(chan struct{})
+			releaseRead := make(chan struct{})
+			var reads atomic.Int32
+			s.store.recs = &hookedSettingRecords{
+				memRecords: recs,
+				setting: func(ctx context.Context, key string, out any) (bool, error) {
+					found, err := recs.Setting(ctx, key, out)
+					if reads.Add(1) == 1 {
+						close(readDone)
+						<-releaseRead
+					}
+					return found, err
+				},
+			}
+
+			ctx := context.Background()
+			readCfgCh := make(chan MicrosoftConfig, 1)
+			go func() {
+				readCfgCh <- s.MicrosoftConfig(ctx)
+			}()
+
+			<-readDone
+			if err := s.SetMicrosoftClientID(ctx, clientA); err != nil {
+				t.Fatalf("SetMicrosoftClientID: %v", err)
+			}
+			close(releaseRead)
+			<-readCfgCh
+
+			if got := s.MicrosoftConfig(ctx); !got.Configured || got.ClientID != clientA || got.Source != "app" {
+				t.Fatalf("MicrosoftConfig after cold read raced with write = %+v, want ClientID %q", got, clientA)
+			}
+		})
+	})
+
+	t.Run("concurrent_writes_keep_cache_consistent_with_store", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s, recs := newOAuthService(t)
+			defer s.Close()
+
+			firstPersisted := make(chan struct{})
+			releaseFirst := make(chan struct{})
+			var puts atomic.Int32
+			s.store.recs = &hookedSettingRecords{
+				memRecords: recs,
+				putSetting: func(ctx context.Context, key string, v any) error {
+					err := recs.PutSetting(ctx, key, v)
+					if puts.Add(1) == 1 {
+						close(firstPersisted)
+						<-releaseFirst
+					}
+					return err
+				},
+			}
+
+			ctx := context.Background()
+			errA := make(chan error, 1)
+			go func() {
+				errA <- s.SetMicrosoftClientID(ctx, clientA)
+			}()
+
+			<-firstPersisted
+			errB := make(chan error, 1)
+			go func() {
+				errB <- s.SetMicrosoftClientID(ctx, clientB)
+			}()
+
+			synctest.Wait()
+			close(releaseFirst)
+			if err := <-errA; err != nil {
+				t.Fatalf("SetMicrosoftClientID(A): %v", err)
+			}
+			if err := <-errB; err != nil {
+				t.Fatalf("SetMicrosoftClientID(B): %v", err)
+			}
+
+			cached := s.MicrosoftConfig(ctx)
+			reloaded, err := New(s.dir, recs)
+			if err != nil {
+				t.Fatalf("reload service: %v", err)
+			}
+			defer reloaded.Close()
+			stored := reloaded.MicrosoftConfig(ctx)
+
+			if cached.ClientID != stored.ClientID || cached.ClientID != clientB {
+				t.Fatalf("cache/store mismatch after concurrent writes: cached=%q stored=%q, want both %q", cached.ClientID, stored.ClientID, clientB)
+			}
+		})
+	})
 }
