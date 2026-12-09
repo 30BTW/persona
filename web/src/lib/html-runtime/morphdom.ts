@@ -102,8 +102,8 @@ function syncFormControlState(fromEl: Element, toEl: Element): void {
     const a = fromEl as HTMLInputElement;
     const b = toEl as HTMLInputElement;
     if (!isFocused) {
-      if (a.value !== b.value && b.hasAttribute("value")) a.value = b.value;
-      if (a.checked !== b.checked && b.hasAttribute("checked")) a.checked = b.checked;
+      if (a.type !== "file" && a.value !== b.value) a.value = b.value;
+      if (a.checked !== b.checked) a.checked = b.checked;
     }
   } else if (fromEl.tagName === "TEXTAREA" && toEl.tagName === "TEXTAREA") {
     const a = fromEl as HTMLTextAreaElement;
@@ -243,7 +243,8 @@ export interface ThrottledHtmlMorpher {
  * deferred until `commit()` is called upon stream close.
  */
 export function createThrottledHtmlMorpher(opts: ThrottledMorpherOptions): ThrottledHtmlMorpher {
-  const intervalMs = Math.min(MORPH_MAX_MS, Math.max(MORPH_MIN_MS, Math.round(opts.intervalMs ?? MORPH_DEFAULT_MS)));
+  const rawInterval = typeof opts.intervalMs === "number" && Number.isFinite(opts.intervalMs) ? opts.intervalMs : MORPH_DEFAULT_MS;
+  const intervalMs = Math.min(MORPH_MAX_MS, Math.max(MORPH_MIN_MS, Math.round(rawInterval)));
   let latestHtml: string | null = null;
   let lastAppliedAt = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -309,7 +310,7 @@ export function createThrottledHtmlMorpher(opts: ThrottledMorpherOptions): Throt
       }
     },
     commit(finalHtml?: string) {
-      if (disposed) return [];
+      if (disposed || committed) return [];
       if (timer !== null) {
         clearTimeout(timer);
         timer = null;
