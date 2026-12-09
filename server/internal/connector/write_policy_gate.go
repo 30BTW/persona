@@ -63,6 +63,12 @@ func (r *Registry) ledger() LedgerGuard {
 // batchKey is one batch: a conversation, a connector's action and the resource it writes.
 type batchKey struct{ conversation, connector, action, resource string }
 
+// batchOwner binds a prepared card to the specific pending batch entry it opened.
+type batchOwner struct {
+	key   batchKey
+	grant *batchGrant
+}
+
 type batchGrant struct {
 	pending  chan struct{} // closed once the first card is answered or detached; nil once granted
 	refused  bool          // the first card was not allowed (set before pending is closed): its waiters do not ask again
@@ -175,59 +181,64 @@ func (b *batchGrants) take(key batchKey, now time.Time) (LetThrough, *batchWait,
 		Expires: g.expires}, nil, true
 }
 
-// open starts the batch of key, its card about to be shown; false when someone else just did.
-func (b *batchGrants) open(key batchKey) bool {
+// open starts the batch of key, its card about to be shown; nil when someone else already holds it.
+func (b *batchGrants) open(key batchKey) *batchGrant {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.m == nil {
 		b.m = map[batchKey]*batchGrant{}
 	}
 	if _, ok := b.m[key]; ok {
-		return false
+		return nil
 	}
-	b.m[key] = &batchGrant{pending: make(chan struct{})}
-	return true
+	g := &batchGrant{pending: make(chan struct{})}
+	b.m[key] = g
+	return g
 }
 
 // settle ends the first card of key: allowed, the batch covers BatchApprovalMost-1 more writes until now+TTL; not,
 // it is gone and the calls that waited on it are refused with it (one decline, not one card each). Either way they go
-// on. When allowed is true after an earlier detach, it opens the batch grant for subsequent writes.
-func (b *batchGrants) settle(key batchKey, allowed bool, card string, now time.Time) time.Time {
+// on. owner identifies the pending entry opened by the caller's card so stale transitions after a detach never corrupt
+// a newer card's pending batch. When allowed is true after an earlier detach, it opens a fresh batch grant only when
+// no newer pending card or live grant currently owns key.
+func (b *batchGrants) settle(key batchKey, owner *batchGrant, allowed bool, card string, now time.Time) time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	g := b.m[key]
-	if g == nil {
-		if !allowed {
+	if !allowed {
+		if g == nil || g != owner || g.pending == nil {
 			return time.Time{}
 		}
-		if b.m == nil {
-			b.m = map[batchKey]*batchGrant{}
-		}
-		exp := now.Add(BatchApprovalTTL)
-		b.m[key] = &batchGrant{expires: exp, left: BatchApprovalMost - 1, card: card}
-		return exp
-	}
-	if g.pending == nil {
-		return time.Time{}
-	}
-	if !allowed {
 		g.refused = true
 		close(g.pending)
 		delete(b.m, key)
 		return time.Time{}
 	}
-	close(g.pending)
-	g.pending, g.expires, g.left, g.card = nil, now.Add(BatchApprovalTTL), BatchApprovalMost-1, card
-	return g.expires
+	if g != nil && g == owner && g.pending != nil {
+		close(g.pending)
+		g.pending, g.expires, g.left, g.card = nil, now.Add(BatchApprovalTTL), BatchApprovalMost-1, card
+		return g.expires
+	}
+	if g != nil {
+		if g.pending != nil || (now.Before(g.expires) && g.left > 0) {
+			return time.Time{}
+		}
+	}
+	if b.m == nil {
+		b.m = map[batchKey]*batchGrant{}
+	}
+	exp := now.Add(BatchApprovalTTL)
+	b.m[key] = &batchGrant{expires: exp, left: BatchApprovalMost - 1, card: card}
+	return exp
 }
 
 // detach releases any sibling calls waiting on the first card of key when that card detaches into the 24-hour waiting
-// window, without granting or permanently refusing the batch yet.
-func (b *batchGrants) detach(key batchKey) {
+// window, without granting or permanently refusing the batch yet. Only the owner of the live pending entry may detach it.
+func (b *batchGrants) detach(key batchKey, owner *batchGrant) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	g := b.m[key]
-	if g == nil || g.pending == nil {
+	if g == nil || g != owner || g.pending == nil {
 		return
 	}
 	g.detached = true

@@ -412,7 +412,7 @@ type gatePlan struct {
 	summary     string
 	// format is how the card draws summary: connectorwire.FormatMarkdown, or "" for literal text.
 	format string
-	batch  *batchKey
+	batch  *batchOwner
 }
 
 // prepareGate evaluates the write gate up to (but not including) displaying the phone approval card.
@@ -449,7 +449,7 @@ func prepareGate(ctx context.Context, rules []Rule, autoConfirm []AutoConfirmPol
 	case Allow:
 		return gatePlan{through: LetThrough{Kind: ThroughRule, Rule: rule, UserRule: rule != nil && rule.fromUser}}
 	case Confirm:
-		var batch *batchKey // the batch whose first card this is (write_policy_gate.go)
+		var batch *batchOwner // the batch whose first card this is (write_policy_gate.go)
 		// A declared write policy may let it through without a card (the hub's ledger guard) or join a batch the user
 		// already allowed, only when nothing else asks for a card (policyFor).
 		// The ledger's content stays in the hub, so the outbound privacy review is not asked for it; a batch's may
@@ -489,8 +489,10 @@ func prepareGate(ctx context.Context, rules []Rule, autoConfirm []AutoConfirmPol
 							Outcome: proto.OutcomeUnanswered, Nothing: name + " did not run"}), 0)
 						return gatePlan{result: &res}
 					}
-				case pol.batches.open(key):
-					batch = &key
+				default:
+					if g := pol.batches.open(key); g != nil {
+						batch = &batchOwner{key: key, grant: g}
+					}
 				}
 			}
 			notice = batchNotice(ctx, name, w.resource)
@@ -503,7 +505,7 @@ func prepareGate(ctx context.Context, rules []Rule, autoConfirm []AutoConfirmPol
 		if batch != nil {
 			// Describe failed or guarded auto-confirm let the call through without a card: close the pending batch
 			// without opening a user-approved batch grant.
-			pol.batches.settle(*batch, false, "", batchNow())
+			pol.batches.settle(batch.key, batch.grant, false, "", batchNow())
 		}
 		return plan
 	}

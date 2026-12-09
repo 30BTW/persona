@@ -519,7 +519,7 @@ type PreparedAction struct {
 
 	r       *Registry
 	through LetThrough
-	batch   *batchKey
+	batch   *batchOwner
 	batchMu sync.Mutex
 	settled bool
 	applied atomic.Bool
@@ -554,7 +554,7 @@ func (p *PreparedAction) Detach() {
 	if p.settled {
 		return
 	}
-	p.r.batches.detach(*p.batch)
+	p.r.batches.detach(p.batch.key, p.batch.grant)
 }
 
 // Discard closes any open batch without granting it when the card ends without approval.
@@ -568,7 +568,7 @@ func (p *PreparedAction) Discard() {
 		return
 	}
 	p.settled = true
-	p.r.batches.settle(*p.batch, false, "", batchNow())
+	p.r.batches.settle(p.batch.key, p.batch.grant, false, "", batchNow())
 }
 
 // Apply re-verifies connector availability and gate policy, settles any batch, executes the action
@@ -619,7 +619,7 @@ func (p *PreparedAction) Apply(ctx context.Context, cardID string) (proto.ToolRe
 		p.batchMu.Lock()
 		if !p.settled {
 			p.settled = true
-			p.r.batches.settle(*p.batch, true, cardID, batchNow())
+			p.r.batches.settle(p.batch.key, p.batch.grant, true, cardID, batchNow())
 		}
 		p.batchMu.Unlock()
 	}
