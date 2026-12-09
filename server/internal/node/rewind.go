@@ -235,6 +235,8 @@ func (n *Node) rewind(ctx context.Context, id string, o rewindOpts) (map[string]
 				}
 			}
 		}
+		n.invalidateRuntimeReadFlights(id)
+		defer n.invalidateRuntimeReadFlights(id)
 		finishAgy := n.runtimes.agyWorkBegin(h, "session.rewind", id)
 		err := h.peer.Call(cctx, "session.rewind", params, &res)
 		finishAgy(err, false)

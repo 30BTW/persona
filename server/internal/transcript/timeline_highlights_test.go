@@ -339,3 +339,55 @@ func TestTranscriptTimelineHighlightsOwnerOnlyDecisions(t *testing.T) {
 		})
 	}
 }
+
+func TestCompactHighlightIndexMatchesFullScanAcrossBackwardPages(t *testing.T) {
+	heavy := strings.Repeat("bash line\n", 1024)
+	items := []proto.Item{
+		{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "first"},
+		{ID: "b1-use", Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: "bash-1"},
+		{ID: "b1-res", Seq: 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "bash-1", Text: heavy},
+		{ID: "d1-use", Seq: 4, Role: "assistant", Kind: proto.KindToolUse, ToolName: "AskUserQuestion", ToolUseID: "dec-1"},
+		{ID: "d1-res", Seq: 5, Role: "user", Kind: proto.KindToolResult, ToolUseID: "dec-1", Text: "option A"},
+		{ID: "a1#0", Seq: 6, Role: "assistant", Kind: proto.KindText, Text: heavy},
+		{ID: "u2#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: "supervise", Source: &proto.MessageSource{Kind: proto.SourceSupervision}},
+		{ID: "rev-use", Seq: 11, Role: "assistant", Kind: proto.KindToolUse, ToolName: "mcp__persona__task_review", ToolUseID: "rev-1", ToolInput: json.RawMessage(`{"verdict":"needs_user","user_check":true}`)},
+		{ID: "rev-res", Seq: 12, Role: "user", Kind: proto.KindToolResult, ToolUseID: "rev-1", Text: `{"ok":true}`},
+		{ID: "b2-use", Seq: 13, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: "bash-straddle"},
+		{ID: "b2-res", Seq: 14, Role: "user", Kind: proto.KindToolResult, ToolUseID: "bash-straddle", Text: heavy},
+		{ID: "orphan-res", Seq: 15, Role: "user", Kind: proto.KindToolResult, ToolUseID: "no-such-use", Text: heavy},
+		{ID: "orphan-star", Seq: 16, Role: "user", Kind: proto.KindToolResult, ToolUseID: "no-such-use-2", Text: heavy},
+		{ID: "u3#0", Seq: 20, Role: "user", Kind: proto.KindText, Text: "/loop check"},
+		{ID: "pend-use", Seq: 21, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: "pend-1"},
+	}
+	pending := []string{"pend-1"}
+	starred := []string{"b2-res", "orphan-star"}
+
+	// Feed pages backward in 3-item chunks so tool_use/tool_result pairs straddle boundaries.
+	col := NewCompactHighlightIndex(pending, starred)
+	for end := len(items); end > 0; end -= 3 {
+		start := max(0, end-3)
+		col.Add(items[start:end])
+	}
+	got := col.Index("h-stream")
+	wantPos := UserInputPositionsWithHighlights(items, true, pending, starred)
+	want := proto.UserInputIndex{Total: len(wantPos), Inputs: wantPos, History: "h-stream"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("CompactHighlightIndex mismatch:\ngot:  %+v\nwant: %+v", got, want)
+	}
+	if !col.irrelevantToolUse["bash-1"] || !col.irrelevantToolUse["bash-straddle"] {
+		t.Fatalf("expected built-in Bash tools to be classified irrelevant, got %v", col.irrelevantToolUse)
+	}
+	if col.EventCount() != 10 {
+		t.Fatalf("retained event count = %d, want 10 (b1-use/b1-res/a1#0/b2-use/orphan-res must be pruned)", col.EventCount())
+	}
+
+	// Zero-value CompactHighlightIndex must work safely without panicking on Add/Index.
+	var zero CompactHighlightIndex
+	zero.Add(items)
+	zeroIdx := zero.Index("h-zero")
+	wantZeroPos := UserInputPositionsWithHighlights(items, true, nil, nil)
+	wantZero := proto.UserInputIndex{Total: len(wantZeroPos), Inputs: wantZeroPos, History: "h-zero"}
+	if !reflect.DeepEqual(zeroIdx, wantZero) {
+		t.Fatalf("zero-value CompactHighlightIndex mismatch:\ngot:  %+v\nwant: %+v", zeroIdx, wantZero)
+	}
+}

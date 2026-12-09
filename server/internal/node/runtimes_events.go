@@ -122,6 +122,7 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 			last = max(last, *p.ToSeq)
 		}
 		n.runtimes.pushed(p.SessionID, last, p.History, p.FromSeq != nil && *p.FromSeq == 0)
+		n.runtimeUserInputsFlights.invalidate(p.SessionID)
 		if n.peer != nil {
 			raw := n.echoedRaw(p.SessionID, params, "items") // echo.go
 			raw = n.toolViews.attachRaw(p.SessionID, raw, "items", true)

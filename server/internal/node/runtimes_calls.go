@@ -343,11 +343,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 	case "session.items":
 		if p.UserInputs {
 			defer n.enterRuntimeForeground(h)()
-			if p.Highlights {
-				index, err := n.runtimeUserInputsWithHighlights(ctx, p.SessionID, p.BeforeSeq, p.MetaOnly, p.PendingToolUseIDs, p.StarredItemIDs, readItems)
-				return index, err, true
-			}
-			index, err := n.runtimeUserInputs(ctx, p.SessionID, p.BeforeSeq, p.MetaOnly, readItems)
+			index, err := n.callRuntimeUserInputs(ctx, h, label, p)
 			return index, err, true
 		}
 		out, err := n.callRuntimeSessionItems(ctx, h, label, p, params)
@@ -400,7 +396,8 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				map[string]any{"retryable": false, "reason": "inbox_direct_runtime_send_forbidden"},
 			), true
 		}
-		n.runtimeItemsFlights.invalidate(p.SessionID)
+		n.invalidateRuntimeReadFlights(p.SessionID)
+		defer n.invalidateRuntimeReadFlights(p.SessionID)
 		if !caps.Send {
 			return nil, errRuntimeUnsupported(label, "从手机发消息"), true
 		}
@@ -536,6 +533,8 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			return nil, errRuntimeUnsupported(label, "中断"), true
 		}
 		// A runtime that waited for the turn to end says so (settled); one that only asked it to stop does not.
+		n.invalidateRuntimeReadFlights(p.SessionID)
+		defer n.invalidateRuntimeReadFlights(p.SessionID)
 		finishAgy := n.runtimes.agyWorkBegin(h, method, p.SessionID)
 		out, err := call("session.interrupt", map[string]any{"session_id": p.SessionID})
 		finishAgy(err, runtimeAnswerFlag(out, "settled"))
@@ -814,12 +813,16 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if keep := bytes.TrimSpace(edit.Keep); len(keep) > 0 && !bytes.Equal(keep, []byte("null")) {
 			editParams["keep"] = edit.Keep
 		}
+		n.invalidateRuntimeReadFlights(p.SessionID)
+		defer n.invalidateRuntimeReadFlights(p.SessionID)
 		out, err := call(method, editParams)
 		return out, err, true
 	case "session.queue.send_now":
 		if !caps.QueueSendNow || strings.Contains(p.SessionID, subagentSep) {
 			return nil, errRuntimeUnsupported(label, "这个操作"), true
 		}
+		n.invalidateRuntimeReadFlights(p.SessionID)
+		defer n.invalidateRuntimeReadFlights(p.SessionID)
 		sentAt := time.Now()
 		finishAgy := n.runtimes.agyWorkBegin(h, method, p.SessionID)
 		_, err := call(method, map[string]any{"session_id": p.SessionID})
@@ -1047,6 +1050,14 @@ func normalizeSessionItemsKey(conn *runtimeConn, sessionID string, params json.R
 		sessionID:  sessionID,
 		normParams: string(canonical),
 	}, true
+}
+
+func (n *Node) invalidateRuntimeReadFlights(sessionID string) {
+	if n == nil || sessionID == "" {
+		return
+	}
+	n.runtimeItemsFlights.invalidate(sessionID)
+	n.runtimeUserInputsFlights.invalidate(sessionID)
 }
 
 func (g *runtimeItemsFlightGroup) invalidate(sessionID string) {

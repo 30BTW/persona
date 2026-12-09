@@ -1027,3 +1027,137 @@ func TestLogicalBackwardPagingShortCircuitsAutomatedOnlySession(t *testing.T) {
 		t.Fatalf("unexpected page: len=%d has_more=%v", len(page.Items), page.HasMore)
 	}
 }
+
+func TestAgyLazyImageHistoryPageServesFromPostgresWithoutLazyImages(t *testing.T) {
+	const (
+		agyCLI     = "agy-11111111-2222-4333-8444-555555555555"
+		agyDesktop = "desktop-agy-11111111-2222-4333-8444-555555555555"
+		claudeSID  = "22222222-3333-4444-8555-666666666666"
+		agyTrunc   = "agy-33333333-4444-4555-8666-777777777777"
+		agyTool    = "agy-44444444-5555-4666-8777-888888888888"
+	)
+
+	var mu sync.Mutex
+	nodeCalls := map[string]int{}
+	h := newHistoryTestHarness(t, func(_ string, method string, raw json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			SessionID string `json:"session_id"`
+			ItemID    string `json:"item_id"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		mu.Lock()
+		nodeCalls[method+":"+p.SessionID]++
+		mu.Unlock()
+		switch method {
+		case assistant.DeviceSessionItems:
+			return json.Marshal(map[string]any{
+				"items": []proto.Item{
+					{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "hydrated"},
+					{ID: "img2", Seq: 2, Role: "user", Kind: proto.KindImage, Image: &proto.Image{Mime: "image/png", Data: "aHlkcmF0ZWQ="}},
+				},
+				"has_more": false,
+				"history":  "h1",
+				"to_seq":   2,
+			})
+		case "session.image":
+			return json.Marshal(proto.Image{Mime: "image/png", Data: "bGl2ZS1ieXRlcw=="})
+		case "session.item":
+			return json.Marshal(proto.Item{ID: p.ItemID, Seq: 2, Role: "user", Kind: proto.KindToolResult, Text: "full-tool-output"})
+		default:
+			return nil, fmt.Errorf("unexpected method %s", method)
+		}
+	})
+
+	h.devs.setSessions("server", []proto.Session{
+		{SessionID: agyCLI, Cwd: "/work", Assistant: true, Rev: 10},
+		{SessionID: agyDesktop, Cwd: "/work", Assistant: true, Rev: 10},
+		{SessionID: claudeSID, Cwd: "/work", Assistant: true, Rev: 10},
+		{SessionID: agyTrunc, Cwd: "/work", Assistant: true, Rev: 10},
+		{SessionID: agyTool, Cwd: "/work", Assistant: true, Rev: 10},
+	})
+
+	seedLazy := func(sid string, items []proto.Item) {
+		t.Helper()
+		if err := h.store.PutConversationPage(t.Context(), db.ConversationPage{
+			MachineID: "server", SessionID: sid, History: "h1", Revision: 10,
+			FromSeq: 0, ThroughSeq: len(items), Tail: true, Items: items,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	lazyItems := []proto.Item{
+		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "look at this"},
+		{ID: "img2", Seq: 2, Role: "user", Kind: proto.KindImage, Image: &proto.Image{Mime: "image/png", Data: "", Lazy: true}},
+		{ID: "a3", Seq: 3, Role: "assistant", Kind: proto.KindText, Text: "looks good"},
+	}
+	seedLazy(agyCLI, lazyItems)
+	seedLazy(agyDesktop, lazyItems)
+	seedLazy(claudeSID, lazyItems)
+	// Antigravity image row that is ALSO incomplete for a non-lazy-image reason (FullSize > 0).
+	seedLazy(agyTrunc, []proto.Item{
+		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "look"},
+		{ID: "img2", Seq: 2, Role: "user", Kind: proto.KindImage, FullSize: 9000, Image: &proto.Image{Mime: "image/png", Data: "", Lazy: true}},
+	})
+	// Antigravity non-image incomplete tool_result row: session.item must still bypass Postgres.
+	seedLazy(agyTool, []proto.Item{
+		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "run"},
+		{ID: "tr2", Seq: 2, Role: "user", Kind: proto.KindToolResult, Text: "truncated", FullSize: 90000},
+	})
+
+	callCount := func(method, sid string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return nodeCalls[method+":"+sid]
+	}
+
+	// 1. CLI and Desktop Antigravity sessions with lazy images hit Postgres directly even when lazy_images=false.
+	for _, sid := range []string{agyCLI, agyDesktop} {
+		var page struct {
+			Items   []proto.Item `json:"items"`
+			History string       `json:"history"`
+		}
+		h.callNode(t, "server", assistant.DeviceSessionItems, map[string]any{"session_id": sid, "turns": 15}, &page)
+		if got := callCount(assistant.DeviceSessionItems, sid); got != 0 {
+			t.Fatalf("%s bypassed Postgres %d time(s) for lazy image with lazy_images=false, want 0", sid, got)
+		}
+		if len(page.Items) != 3 || page.Items[1].Image == nil || !page.Items[1].Image.Lazy || page.Items[1].Image.Data != "" {
+			t.Fatalf("%s unexpected durable page: %+v", sid, page.Items)
+		}
+	}
+
+	// 2. session.image for a lazy Antigravity image still bypasses Postgres to fetch live bytes.
+	var img proto.Image
+	h.callNode(t, "server", "session.image", map[string]any{"session_id": agyCLI, "item_id": "img2"}, &img)
+	if got := callCount("session.image", agyCLI); got != 1 || img.Data != "bGl2ZS1ieXRlcw==" {
+		t.Fatalf("session.image calls=%d img=%+v", got, img)
+	}
+
+	// 3. Non-Antigravity (Claude) incomplete lazy image with lazy_images=false STILL bypasses Postgres to hydrate bytes.
+	var claudePage struct {
+		Items []proto.Item `json:"items"`
+	}
+	h.callNode(t, "server", assistant.DeviceSessionItems, map[string]any{"session_id": claudeSID, "turns": 15}, &claudePage)
+	if got := callCount(assistant.DeviceSessionItems, claudeSID); got != 1 {
+		t.Fatalf("claude session nodeCalls=%d, want 1 (must bypass Postgres to hydrate image)", got)
+	}
+	if len(claudePage.Items) != 2 || claudePage.Items[1].Image == nil || claudePage.Items[1].Image.Data != "aHlkcmF0ZWQ=" {
+		t.Fatalf("claude hydrated page = %+v", claudePage.Items)
+	}
+
+	// 4. Antigravity image row incomplete for a non-lazy reason (FullSize > 0) STILL bypasses Postgres.
+	var truncPage struct {
+		Items []proto.Item `json:"items"`
+	}
+	h.callNode(t, "server", assistant.DeviceSessionItems, map[string]any{"session_id": agyTrunc, "turns": 15}, &truncPage)
+	if got := callCount(assistant.DeviceSessionItems, agyTrunc); got != 1 {
+		t.Fatalf("agy truncated image row nodeCalls=%d, want 1", got)
+	}
+
+	// 5. Antigravity non-image incomplete row STILL bypasses Postgres on session.item hydration.
+	var fullItem proto.Item
+	h.callNode(t, "server", "session.item", map[string]any{"session_id": agyTool, "item_id": "tr2"}, &fullItem)
+	if got := callCount("session.item", agyTool); got != 1 || fullItem.Text != "full-tool-output" {
+		t.Fatalf("agy incomplete non-image item calls=%d item=%+v", got, fullItem)
+	}
+}

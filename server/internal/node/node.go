@@ -46,16 +46,17 @@ import (
 )
 
 type Node struct {
-	cacheWarm           *assistantCachePool
-	pollExists          pollExistsCache
-	agyOutside          agyOutsideCache // the agy processes in terminals no engine runs (agyoutside.go)
-	agyModelPool        *agyModelRunPool
-	segmentStarts       segmentStarts
-	segmentInputs       segmentInputs
-	segmentAuth         segmentAuthLocks
-	runtimeUsage        runtimeUsageReports
-	runtimeItemsFlights runtimeItemsFlightGroup
-	runtimeBackfillGate runtimeReadGate // yields bulk runtime backfills to foreground reads/watches (runtime_read_sched.go)
+	cacheWarm                *assistantCachePool
+	pollExists               pollExistsCache
+	agyOutside               agyOutsideCache // the agy processes in terminals no engine runs (agyoutside.go)
+	agyModelPool             *agyModelRunPool
+	segmentStarts            segmentStarts
+	segmentInputs            segmentInputs
+	segmentAuth              segmentAuthLocks
+	runtimeUsage             runtimeUsageReports
+	runtimeItemsFlights      runtimeItemsFlightGroup
+	runtimeUserInputsFlights runtimeUserInputsFlightGroup
+	runtimeBackfillGate      runtimeReadGate // yields bulk runtime backfills to foreground reads/watches (runtime_read_sched.go)
 	// usageDirs resolves the directories the usage names, while this connection's manager keeps them (usage_dirs.go).
 	usageDirs usageDirsOn
 

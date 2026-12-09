@@ -198,9 +198,9 @@ func (s *Service) historySource(ctx context.Context, machine, method string, par
 	return s.call(context.WithValue(ctx, historySourceKey{}, true), machine, method, params, out)
 }
 
-// Desktop and CLI Antigravity companions both number transcript records from one.
+// Desktop, Remote, and CLI Antigravity companions number transcript records from one.
 func agyHistorySession(sid string) bool {
-	return agyCompanionIDRe.MatchString(strings.TrimPrefix(sid, "desktop-"))
+	return histguard.IsAgyHistorySession(sid)
 }
 
 // historyGeneration reads the current source token without ingesting a page.
@@ -713,7 +713,7 @@ func (s *Service) historyPage(ctx context.Context, st conversationHistoryStore, 
 	for _, row := range windowRows {
 		incomplete := !row.Complete || isIncompleteExternalToolRow(row.Item)
 		payloadIncomplete = payloadIncomplete || incomplete
-		if !p.LazyImages && row.Item.Image != nil && !row.Complete {
+		if histguard.NeedsLiveImageHydration(h.SessionID, p.LazyImages, row.Complete, row.SourceBytes, conversationlog.MaxItemBytes, row.Item) {
 			return nil, false, false, false
 		}
 		items = append(items, historyItem(row, h))
