@@ -552,7 +552,10 @@ func (e *Engine) GetRun(ctx context.Context, runID collabwire.GroupRunID) (colla
 //     relay_draft entries.
 func (e *Engine) PostMessage(ctx context.Context, req collabwire.PostMessageRequest) (collabwire.PostMessageResult, error) {
 	defer e.lock()()
+	return e.postMessageLocked(ctx, req, true)
+}
 
+func (e *Engine) postMessageLocked(ctx context.Context, req collabwire.PostMessageRequest, parseTextMentions bool) (collabwire.PostMessageResult, error) {
 	g, ok, err := e.store.GetGroup(ctx, req.GroupID)
 	if err != nil {
 		return collabwire.PostMessageResult{}, err
@@ -572,7 +575,11 @@ func (e *Engine) PostMessage(ctx context.Context, req collabwire.PostMessageRequ
 	if err != nil {
 		return collabwire.PostMessageResult{}, err
 	}
-	mentions := resolveMentions(req.Text, req.Mentions, members)
+	mentionText := ""
+	if parseTextMentions {
+		mentionText = req.Text
+	}
+	mentions := resolveMentions(mentionText, req.Mentions, members)
 
 	now := e.now()
 	msg := collabwire.GroupMessage{
@@ -1985,18 +1992,15 @@ func (e *Engine) AddAnnotation(ctx context.Context, req collabwire.AddAnnotation
 // at its current revision and the annotations on that revision (older revisions' do not carry over) as its referenced
 // context. It wakes the author and nobody else.
 func (e *Engine) RequestAuthorRevision(ctx context.Context, req collabwire.AuthorRevisionRequest) (collabwire.PostMessageResult, error) {
-	author, err := e.revisionAuthor(ctx, req)
+	defer e.lock()()
+	author, m, err := e.revisionAuthorLocked(ctx, req)
 	if err != nil {
 		return collabwire.PostMessageResult{}, err
 	}
 	if strings.TrimSpace(req.Text) == "" {
 		return collabwire.PostMessageResult{}, fmt.Errorf("%w: a revision request needs text", ErrInvalidInput)
 	}
-	m, _, err := e.store.GetMessage(ctx, req.GroupID, req.MessageID)
-	if err != nil {
-		return collabwire.PostMessageResult{}, err
-	}
-	return e.PostMessage(ctx, collabwire.PostMessageRequest{
+	return e.postMessageLocked(ctx, collabwire.PostMessageRequest{
 		GroupID:      req.GroupID,
 		SenderID:     req.ActorID,
 		Text:         req.Text,
@@ -2004,52 +2008,55 @@ func (e *Engine) RequestAuthorRevision(ctx context.Context, req collabwire.Autho
 		ReplyTo:      m.ID,
 		EvidenceRefs: []string{fmt.Sprintf("%s@%d", m.ID, max(1, m.Revision))},
 		ClientID:     req.ClientID,
-	})
+	}, false)
 }
 
 // RevisionAuthor is the member a revision request for req.MessageID would go to, with the checks RequestAuthorRevision
 // makes: the owner asks, an answering Agent wrote the message, and no run is in flight.
 func (e *Engine) RevisionAuthor(ctx context.Context, req collabwire.AuthorRevisionRequest) (collabwire.GroupMember, error) {
-	return e.revisionAuthor(ctx, req)
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	author, _, err := e.revisionAuthorLocked(ctx, req)
+	return author, err
 }
 
-func (e *Engine) revisionAuthor(ctx context.Context, req collabwire.AuthorRevisionRequest) (collabwire.GroupMember, error) {
+func (e *Engine) revisionAuthorLocked(ctx context.Context, req collabwire.AuthorRevisionRequest) (collabwire.GroupMember, collabwire.GroupMessage, error) {
 	g, ok, err := e.store.GetGroup(ctx, req.GroupID)
 	if err != nil {
-		return collabwire.GroupMember{}, err
+		return collabwire.GroupMember{}, collabwire.GroupMessage{}, err
 	}
 	if !ok {
-		return collabwire.GroupMember{}, fmt.Errorf("%w: group %s", ErrNotFound, req.GroupID)
+		return collabwire.GroupMember{}, collabwire.GroupMessage{}, fmt.Errorf("%w: group %s", ErrNotFound, req.GroupID)
 	}
 	actor, isMember, err := e.store.GetMember(ctx, req.GroupID, req.ActorID)
 	if err != nil {
-		return collabwire.GroupMember{}, err
+		return collabwire.GroupMember{}, collabwire.GroupMessage{}, err
 	}
 	if !isMember || actor.Role != collabwire.GroupMemberRoleOwner {
-		return collabwire.GroupMember{}, ErrUnauthorizedSpeaker
+		return collabwire.GroupMember{}, collabwire.GroupMessage{}, ErrUnauthorizedSpeaker
 	}
 	m, ok, err := e.store.GetMessage(ctx, req.GroupID, req.MessageID)
 	if err != nil {
-		return collabwire.GroupMember{}, err
+		return collabwire.GroupMember{}, collabwire.GroupMessage{}, err
 	}
 	if !ok || m.ReturnedAfterTakeover || m.Kind == collabwire.GroupMessageKindSystem || m.Kind == collabwire.GroupMessageKindRelayDraft {
-		return collabwire.GroupMember{}, fmt.Errorf("%w: message %s", ErrNotFound, req.MessageID)
+		return collabwire.GroupMember{}, collabwire.GroupMessage{}, fmt.Errorf("%w: message %s", ErrNotFound, req.MessageID)
 	}
 	author, isMember, err := e.store.GetMember(ctx, req.GroupID, m.SenderID)
 	if err != nil {
-		return collabwire.GroupMember{}, err
+		return collabwire.GroupMember{}, collabwire.GroupMessage{}, err
 	}
 	if !isMember || !isAutonomousAgent(author) {
-		return collabwire.GroupMember{}, fmt.Errorf("%w: %s does not answer in this group", ErrInvalidInput, m.SenderID)
+		return collabwire.GroupMember{}, collabwire.GroupMessage{}, fmt.Errorf("%w: %s does not answer in this group", ErrInvalidInput, m.SenderID)
 	}
 	if g.ActiveRunID != "" {
 		if r, found, err := e.store.GetRun(ctx, g.ActiveRunID); err != nil {
-			return collabwire.GroupMember{}, err
+			return collabwire.GroupMember{}, collabwire.GroupMessage{}, err
 		} else if found && (r.Status == collabwire.GroupRunStatusRunning || r.Status == collabwire.GroupRunStatusQueued) {
-			return collabwire.GroupMember{}, fmt.Errorf("%w: run %s is still in flight", ErrInvalidTransition, r.ID)
+			return collabwire.GroupMember{}, collabwire.GroupMessage{}, fmt.Errorf("%w: run %s is still in flight", ErrInvalidTransition, r.ID)
 		}
 	}
-	return author, nil
+	return author, m, nil
 }
 
 // MarkGroupRead records a participant's read position in a group without triggering any agent wakeups.
