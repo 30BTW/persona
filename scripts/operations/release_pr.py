@@ -73,12 +73,13 @@ def verify_pr(pr, repository, beta, merged=False, commit=None):
         raise ReleaseError("release PR metadata is missing")
     if pr.get("state") != ("MERGED" if merged else "OPEN") or pr.get("isDraft") is not False:
         raise ReleaseError("release PR must be open and non-draft" if not merged else "release PR must be merged and non-draft")
-    if pr.get("baseRefName") != "main" or pr.get("headRefOid") == "":
+    head_oid = pr.get("headRefOid")
+    if pr.get("baseRefName") != "main" or not isinstance(head_oid, str) or not SHA.fullmatch(head_oid):
         raise ReleaseError("release PR must target main")
     head_repo = pr.get("headRepository") or {}
     if head_repo.get("nameWithOwner") != repository:
         raise ReleaseError("a release PR must originate in the protected repository, not a fork")
-    if pr.get("author", {}).get("login") != "chyroc":
+    if (pr.get("author") or {}).get("login") != "chyroc":
         raise ReleaseError("only the administrator's release PR can publish")
     if merged and (pr.get("mergeCommit") or {}).get("oid") != commit:
         raise ReleaseError("main's merge result does not belong to this release PR")
@@ -137,7 +138,7 @@ def next_version(repository, beta, requested="", runner=subprocess.check_output,
 
 
 def feature_subject(subject):
-    if re.match(r"(?:feat|feature)(?:\([^)]*\))?\s*:", subject):
+    if re.match(r"(?:feat|feature)(?:\([^)]*\))?!?\s*:", subject, re.IGNORECASE):
         return True
     # Some client features use an imperative subject without Conventional Commits. Only recognize an
     # explicit addition, not every imperative verb: "Fix", "Test" and "Document" remain patch changes.
@@ -253,8 +254,16 @@ def sha256_stream(stream):
 
 
 def check_manifest_bytes(directory, item):
-    path = directory / item["name"]
-    if not path.is_file() or path.stat().st_size != item.get("size"):
+    if not isinstance(item, dict):
+        raise ReleaseError("a release download's manifest entry is invalid")
+    name = item.get("name")
+    size = item.get("size")
+    if (not isinstance(name, str) or not name or name in (".", "..")
+            or "/" in name or "\\" in name or Path(name).name != name):
+        raise ReleaseError("a release download's name is invalid")
+    path = directory / name
+    if (path.is_symlink() or not path.is_file()
+            or type(size) is not int or path.stat().st_size != size):
         raise ReleaseError("a release download's size differs from its manifest")
     with path.open("rb") as stream:
         if sha256_stream(stream) != item.get("sha256"):
@@ -278,6 +287,8 @@ def bind_cli_web(plan_path, directory):
         raise ReleaseError("the built manifest is not the release PR's exact version, source, build and channel")
     artifacts = []
     for path in sorted(directory.iterdir()):
+        if path.is_symlink():
+            raise ReleaseError("release downloads must contain only regular files: " + path.name)
         if not path.is_file():
             continue
         artifacts.append({"name": path.name, "path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
@@ -395,8 +406,11 @@ def find_release_pr(repository, tag, commit, gh="gh", runner=subprocess.run):
             continue
         if (pr.get("user") or {}).get("login") != "chyroc":
             continue
-        match = TITLE_VERSION.fullmatch((pr.get("title") or "").strip())
-        if match is None or match.group(1) != version:
+        try:
+            pr_version = release_title(pr.get("title", ""), channel == "beta")
+        except ReleaseError:
+            continue
+        if pr_version != version:
             continue
         merge_sha = pr.get("merge_commit_sha") or ""
         if merge_sha == commit:

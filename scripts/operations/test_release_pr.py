@@ -527,6 +527,72 @@ class ReleasePRTests(unittest.TestCase):
                 with self.subTest(title=title, beta=beta), self.assertRaises(release.ReleaseError):
                     release.release_title(title, beta)
 
+    def test_breaking_feat_subjects_trigger_minor_bump(self):
+        for subject in (
+            "feat!: replace legacy wire endpoint",
+            "feat(hub)!: drop unversioned RPC",
+            "Feat(web): add keyboard shortcut",
+        ):
+            with self.subTest(subject=subject):
+                self.assertTrue(release.feature_subject(subject))
+                self.assertEqual(release.stable_version("v0.9.1", [subject]), "0.10.0")
+
+    def test_verify_pr_rejects_null_author_and_missing_or_invalid_head_oid(self):
+        for change in ({"author": None}, {"headRefOid": None}, {"headRefOid": "not-a-sha"}):
+            with self.subTest(change=change), self.assertRaises(release.ReleaseError):
+                release.verify_pr(self.pr(**change), "nwverse/persona", True)
+
+    def test_check_manifest_bytes_rejects_traversal_symlinks_and_bool_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            downloads = root / "downloads"
+            downloads.mkdir()
+            raw = b"exact executable bytes"
+            packed = gzip.compress(raw, mtime=0)
+            outside = root / "outside.gz"
+            outside.write_bytes(packed)
+            good_outside = {
+                "name": "../outside.gz",
+                "size": len(packed),
+                "sha256": hashlib.sha256(packed).hexdigest(),
+                "binary_sha256": hashlib.sha256(raw).hexdigest(),
+            }
+            with self.assertRaises(release.ReleaseError):
+                release.check_manifest_bytes(downloads, good_outside)
+
+            link = downloads / "personad-linux-amd64.gz"
+            link.symlink_to(outside)
+            with self.assertRaises(release.ReleaseError):
+                release.check_manifest_bytes(downloads, {**good_outside, "name": "personad-linux-amd64.gz"})
+            link.unlink()
+
+            one_byte = downloads / "one.gz"
+            one_byte.write_bytes(b"x")
+            with self.assertRaises(release.ReleaseError):
+                release.check_manifest_bytes(downloads, {
+                    "name": "one.gz",
+                    "size": True,
+                    "sha256": hashlib.sha256(b"x").hexdigest(),
+                    "binary_sha256": "0" * 64,
+                })
+
+    def test_find_release_pr_enforces_exact_release_title_case(self):
+        pulls = [{
+            "number": 205,
+            "merged_at": "2026-11-30T10:00:00Z",
+            "draft": False,
+            "base": {"ref": "main"},
+            "head": {"repo": {"full_name": "nwverse/persona"}},
+            "user": {"login": "chyroc"},
+            "title": "RELEASE: v0.9.2",
+            "merge_commit_sha": COMMIT,
+        }]
+
+        def runner(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(pulls), stderr="")
+
+        self.assertIsNone(release.find_release_pr("nwverse/persona", "v0.9.2", COMMIT, runner=runner))
+
 
 if __name__ == "__main__":
     unittest.main()
