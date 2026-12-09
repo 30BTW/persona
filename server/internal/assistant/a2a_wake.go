@@ -23,6 +23,7 @@ const (
 	a2aOwnerTurnWaitingReason        = "Waiting for the owner's active turn in the receiving assistant conversation to finish."
 	a2aWakingWaitingReason           = "Waking the idle-released assistant conversation to deliver this request."
 	a2aWakeCoalescedWaitingReason    = "A wake for the receiving assistant conversation is already in progress; waiting for it to become live and idle."
+	a2aWakeModelWaitingReason        = "The receiving assistant conversation's model configuration could not be loaded for wake; waiting for it to become live and idle."
 )
 
 var (
@@ -37,15 +38,21 @@ var (
 	a2aWakeSenderMax = 10
 )
 
-// a2aWakeBook coordinates coalescing and rate limits for A2A wakes of idle-released
-// assistant conversations. Zero value is ready to use.
+type a2aWakeFailure struct {
+	until  time.Time
+	reason string
+}
+
+// a2aWakeBook coordinates coalescing, failure cooldowns, and rate limits for A2A wakes of
+// idle-released assistant conversations. Zero value is ready to use.
 type a2aWakeBook struct {
-	mu       sync.Mutex
-	nowFn    func() time.Time
-	inFlight map[a2aRef]bool
-	lastWake map[a2aRef]time.Time
-	byTarget map[a2aRef][]time.Time
-	bySender map[string][]time.Time
+	mu         sync.Mutex
+	nowFn      func() time.Time
+	inFlight   map[a2aRef]bool
+	lastWake   map[a2aRef]time.Time
+	failedWake map[a2aRef]a2aWakeFailure
+	byTarget   map[a2aRef][]time.Time
+	bySender   map[string][]time.Time
 }
 
 func (b *a2aWakeBook) clock() time.Time {
@@ -78,6 +85,24 @@ func (b *a2aWakeBook) isCoalescedLocked(target a2aRef, now time.Time) bool {
 		return true
 	}
 	return false
+}
+
+func (b *a2aWakeBook) failedCooldown(target a2aRef, now time.Time) (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.failedCooldownLocked(target, now)
+}
+
+func (b *a2aWakeBook) failedCooldownLocked(target a2aRef, now time.Time) (string, bool) {
+	f, ok := b.failedWake[target]
+	if !ok {
+		return "", false
+	}
+	if now.Before(f.until) {
+		return f.reason, true
+	}
+	delete(b.failedWake, target)
+	return "", false
 }
 
 func (b *a2aWakeBook) checkRate(target a2aRef, senderKey string, now time.Time) (time.Duration, string) {
@@ -116,6 +141,9 @@ func (b *a2aWakeBook) begin(target a2aRef, senderKey string, now time.Time) (boo
 	if b.isCoalescedLocked(target, now) {
 		return false, a2aWakeCoalescedWaitingReason
 	}
+	if reason, cooling := b.failedCooldownLocked(target, now); cooling {
+		return false, reason
+	}
 	if wait, reason := b.checkRateLocked(target, senderKey, now); wait > 0 {
 		return false, reason
 	}
@@ -133,6 +161,7 @@ func (b *a2aWakeBook) begin(target a2aRef, senderKey string, now time.Time) (boo
 	}
 	b.inFlight[target] = true
 	b.lastWake[target] = now
+	delete(b.failedWake, target)
 	b.byTarget[target] = append(b.byTarget[target], now)
 	if senderKey != "" {
 		b.bySender[senderKey] = append(b.bySender[senderKey], now)
@@ -140,12 +169,41 @@ func (b *a2aWakeBook) begin(target a2aRef, senderKey string, now time.Time) (boo
 	return true, ""
 }
 
-func (b *a2aWakeBook) finish(target a2aRef, senderKey string, startedAt time.Time, refundRate bool) {
+func (b *a2aWakeBook) finish(target a2aRef, senderKey string, startedAt time.Time, refundRate bool, failureReason string) {
+	var finishedAt time.Time
+	if refundRate {
+		finishedAt = b.clock()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.inFlight, target)
 	if !refundRate {
 		return
+	}
+	b.refundLocked(target, senderKey, startedAt)
+	cooldownBase := startedAt
+	if finishedAt.After(cooldownBase) {
+		cooldownBase = finishedAt
+	}
+	if b.failedWake == nil {
+		b.failedWake = map[a2aRef]a2aWakeFailure{}
+	}
+	b.failedWake[target] = a2aWakeFailure{
+		until:  cooldownBase.Add(a2aWakeCoalesceWindow),
+		reason: failureReason,
+	}
+}
+
+func (b *a2aWakeBook) abort(target a2aRef, senderKey string, startedAt time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.inFlight, target)
+	b.refundLocked(target, senderKey, startedAt)
+}
+
+func (b *a2aWakeBook) refundLocked(target a2aRef, senderKey string, startedAt time.Time) {
+	if last, ok := b.lastWake[target]; ok && last.Equal(startedAt) {
+		delete(b.lastWake, target)
 	}
 	if ts := b.byTarget[target]; len(ts) > 0 {
 		if idx := slices.IndexFunc(ts, func(t time.Time) bool { return t.Equal(startedAt) }); idx >= 0 {
@@ -168,6 +226,16 @@ func (b *a2aWakeBook) finish(target a2aRef, senderKey string, startedAt time.Tim
 }
 
 func (b *a2aWakeBook) pruneLocked(now time.Time) {
+	for target, at := range b.lastWake {
+		if !b.inFlight[target] && now.Sub(at) >= a2aWakeCoalesceWindow {
+			delete(b.lastWake, target)
+		}
+	}
+	for target, f := range b.failedWake {
+		if !now.Before(f.until) {
+			delete(b.failedWake, target)
+		}
+	}
 	for target, ts := range b.byTarget {
 		kept := ts[:0]
 		for _, at := range ts {
@@ -316,6 +384,9 @@ func (s *Service) a2aPlanDelivery(ctx context.Context, t *a2aTask, sess proto.Se
 		}
 		if wait, limitReason := s.a2aWakes.checkRate(to, a2aWakeSenderKey(t, true), now); wait > 0 {
 			return "", false, fmt.Errorf("%w: %s", errA2AUnavailable, limitReason)
+		}
+		if reason, cooling := s.a2aWakes.failedCooldown(to, now); cooling && reason != "" {
+			return reason, false, nil
 		}
 		return a2aWakingWaitingReason, false, nil
 	}
@@ -515,7 +586,8 @@ func a2aIsManagedWaitingReason(reason string) bool {
 		a2aSessionStoppedWaitingReason,
 		a2aOwnerTurnWaitingReason,
 		a2aWakingWaitingReason,
-		a2aWakeCoalescedWaitingReason:
+		a2aWakeCoalescedWaitingReason,
+		a2aWakeModelWaitingReason:
 		return true
 	}
 	return strings.HasPrefix(reason, "cannot wake the receiving assistant conversation:")

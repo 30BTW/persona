@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -966,5 +967,185 @@ func TestA2ATruthfulReasonsWhenUnableToWake(t *testing.T) {
 		mu.Lock()
 		*now = now.Add(a2aWakeCoalesceWindow + time.Second)
 		mu.Unlock()
+	})
+}
+
+func TestA2AFailedWakeCooldownPreservesTruthfulReason(t *testing.T) {
+	t.Run("node no-delivery wake failure preserves waiting reason across immediate re-process and retries after cooldown", func(t *testing.T) {
+		s, h, st, cfg, caller, target := a2aAssistantWakeFixture(t)
+		now, mu := a2aVirtualClock(s, time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC))
+		ctx := t.Context()
+
+		h.mu.Lock()
+		h.sendErr = &rpc.Error{Code: proto.CodeAgentStopped, Message: "stopped"}
+		h.mu.Unlock()
+
+		tk, err := s.a2aStart(ctx, st, cfg, caller, target, "fail-cool-1", "", "Try wake.", false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.a2aProcess(ctx, st, cfg, tk); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "failed wake records stopped waiting reason and clears in-flight", func() bool {
+			cur, err := decodeA2A(st.A2AGet(ctx, tk.ID))
+			return err == nil && cur != nil && cur.Events[0].Delivery == a2aQueued && !s.a2aWakes.isInFlight(target)
+		})
+
+		cur, err := decodeA2A(st.A2AGet(ctx, tk.ID))
+		if err != nil || cur == nil {
+			t.Fatalf("load task: %v", err)
+		}
+		if cur.Events[0].DeliveryReason != a2aAssistantStoppedWaitingReason {
+			t.Fatalf("initial failure reason = %q, want %q", cur.Events[0].DeliveryReason, a2aAssistantStoppedWaitingReason)
+		}
+		if s.a2aWakes.isCoalesced(target, s.a2aWakes.clock()) {
+			t.Fatal("failed wake left target marked as coalesced/in-progress")
+		}
+
+		// Simulate a2aLoop waking immediately on s.a2aSignal() inside the cooldown window:
+		// must NOT hot-loop a second RPC and must NOT overwrite DeliveryReason with "already in progress".
+		if err := s.a2aProcess(ctx, st, cfg, cur); err != nil {
+			t.Fatal(err)
+		}
+		if calls := len(h.sentCalls()); calls != 1 {
+			t.Fatalf("sent calls during failure cooldown = %d, want 1", calls)
+		}
+		afterReprocess, err := decodeA2A(st.A2AGet(ctx, tk.ID))
+		if err != nil || afterReprocess == nil {
+			t.Fatalf("reload task: %v", err)
+		}
+		if afterReprocess.Events[0].DeliveryReason != a2aAssistantStoppedWaitingReason {
+			t.Fatalf("reason after immediate re-process = %q, want %q", afterReprocess.Events[0].DeliveryReason, a2aAssistantStoppedWaitingReason)
+		}
+
+		// A new request planned during the cooldown must also see the truthful failure reason.
+		probe := a2aTask{A2ARow: db.A2ARow{Owner: caller.Owner, TargetMachine: target.Machine, TargetSession: target.Session}}
+		sess := s.a2aDecorated(h.sessions[target.Machine][0])
+		planned, _, err := s.a2aPlanDelivery(ctx, &probe, sess, s.a2aWakes.clock())
+		if err != nil {
+			t.Fatalf("a2aPlanDelivery: %v", err)
+		}
+		if planned != a2aAssistantStoppedWaitingReason {
+			t.Fatalf("a2aPlanDelivery during cooldown = %q, want %q", planned, a2aAssistantStoppedWaitingReason)
+		}
+
+		// Once cooldown expires and the node accepts wakes again, retry succeeds.
+		h.mu.Lock()
+		h.sendErr = nil
+		h.mu.Unlock()
+		mu.Lock()
+		*now = now.Add(a2aWakeCoalesceWindow)
+		mu.Unlock()
+		if err := s.a2aProcess(ctx, st, cfg, afterReprocess); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "retry wake after cooldown succeeds", func() bool {
+			got, err := decodeA2A(st.A2AGet(ctx, tk.ID))
+			return err == nil && got != nil && got.State == a2aWorking && got.Events[0].Delivery == a2aDelivered && len(h.sentCalls()) == 2
+		})
+	})
+
+	t.Run("failed wake model load preserves model-config reason during cooldown and retries after cooldown", func(t *testing.T) {
+		_, h, st, cfg, caller, target := a2aAssistantWakeFixture(t)
+		ctx := t.Context()
+		// Corrupt assistant.model_picks before a fresh Service loads it so a2aAssistantWakeModel fails cleanly.
+		if err := st.PutSetting(ctx, models.ModelPicksKey, "not-a-map"); err != nil {
+			t.Fatal(err)
+		}
+		s := New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)})
+		now, mu := a2aVirtualClock(s, time.Date(2026, 12, 9, 10, 5, 0, 0, time.UTC))
+
+		tk, err := s.a2aStart(ctx, st, cfg, caller, target, "fail-model-1", "", "Wake with unreadable pick.", false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.a2aProcess(ctx, st, cfg, tk); err != nil {
+			t.Fatal(err)
+		}
+		cur, err := decodeA2A(st.A2AGet(ctx, tk.ID))
+		if err != nil || cur == nil {
+			t.Fatal(err)
+		}
+		const wantReason = "The receiving assistant conversation's model configuration could not be loaded for wake; waiting for it to become live and idle."
+		if cur.Events[0].DeliveryReason != wantReason {
+			t.Fatalf("model failure reason = %q, want %q", cur.Events[0].DeliveryReason, wantReason)
+		}
+
+		// Re-process 1s later (inside cooldown): must preserve model failure reason and not claim wake in progress.
+		mu.Lock()
+		*now = now.Add(time.Second)
+		mu.Unlock()
+		if err := s.a2aProcess(ctx, st, cfg, cur); err != nil {
+			t.Fatal(err)
+		}
+		cur, err = decodeA2A(st.A2AGet(ctx, tk.ID))
+		if err != nil || cur == nil {
+			t.Fatal(err)
+		}
+		if cur.Events[0].DeliveryReason != wantReason {
+			t.Fatalf("model failure reason after 1s tick = %q, want %q", cur.Events[0].DeliveryReason, wantReason)
+		}
+
+		// Fix model picks and advance past cooldown: wake succeeds.
+		if err := st.PutSetting(ctx, models.ModelPicksKey, map[string]models.ModelPick{}); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		*now = now.Add(a2aWakeCoalesceWindow)
+		mu.Unlock()
+		if err := s.a2aProcess(ctx, st, cfg, cur); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "retry wake after model fix succeeds", func() bool {
+			got, err := decodeA2A(st.A2AGet(ctx, tk.ID))
+			return err == nil && got != nil && got.State == a2aWorking && got.Events[0].Delivery == a2aDelivered && len(h.sentCalls()) == 1
+		})
+	})
+
+	t.Run("aborted pre-launch a2aSave conflict does not install cooldown or claim wake in progress", func(t *testing.T) {
+		s, h, st, cfg, caller, target := a2aAssistantWakeFixture(t)
+		_, _ = a2aVirtualClock(s, time.Date(2026, 12, 9, 10, 10, 0, 0, time.UTC))
+		ctx := t.Context()
+
+		tk, err := s.a2aStart(ctx, st, cfg, caller, target, "save-conflict-1", "", "Wake with stale rev.", false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Advance the stored revision so the stale copy hits errA2AConflict in a2aSave before launching the wake RPC.
+		fresh, err := decodeA2A(st.A2AGet(ctx, tk.ID))
+		if err != nil || fresh == nil {
+			t.Fatal(err)
+		}
+		fresh.Events[0].WaitingSince = time.Now().UTC()
+		if err := s.a2aSave(ctx, st, fresh); err != nil {
+			t.Fatal(err)
+		}
+		stale := *tk
+		stale.Events = append([]a2aEvent(nil), tk.Events...)
+		stale.Events[0].WaitingSince = fresh.Events[0].WaitingSince
+
+		if err := s.a2aProcess(ctx, st, cfg, &stale); !errors.Is(err, errA2AConflict) {
+			t.Fatalf("stale a2aProcess err = %v, want errA2AConflict", err)
+		}
+		if len(h.sentCalls()) != 0 {
+			t.Fatalf("aborted save sent %d wake calls, want 0", len(h.sentCalls()))
+		}
+		if s.a2aWakes.isCoalesced(target, s.a2aWakes.clock()) {
+			t.Fatal("aborted save left target marked coalesced")
+		}
+
+		// Reloading and processing immediately (without advancing the clock) must launch the wake right away.
+		reloaded, err := decodeA2A(st.A2AGet(ctx, tk.ID))
+		if err != nil || reloaded == nil {
+			t.Fatal(err)
+		}
+		if err := s.a2aProcess(ctx, st, cfg, reloaded); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "immediate retry after save conflict wakes assistant", func() bool {
+			got, err := decodeA2A(st.A2AGet(ctx, tk.ID))
+			return err == nil && got != nil && got.State == a2aWorking && got.Events[0].Delivery == a2aDelivered && len(h.sentCalls()) == 1
+		})
 	})
 }

@@ -428,8 +428,10 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, t *a2aTask, i int
 		proceed, waitReason := s.a2aWakes.begin(to, senderKey, now)
 		if !proceed {
 			s.a2aHoldInTurn(ctx, t, i, to, from, sess) // it goes with the wake in flight's next one, or a tool call (M3)
-			if _, err := s.a2aSetWaitingReason(ctx, st, t, i, waitReason); err != nil {
-				return false, err
+			if waitReason != "" {
+				if _, err := s.a2aSetWaitingReason(ctx, st, t, i, waitReason); err != nil {
+					return false, err
+				}
 			}
 			return s.a2aExpireDelivery(ctx, st, t, i)
 		}
@@ -439,15 +441,15 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, t *a2aTask, i int
 		}
 		s.putConversationCategories(ctx, to.Machine, to.Session, params)
 		if err := s.a2aAssistantWakeModel(ctx, to.Machine, to.Session, params); err != nil {
-			s.a2aWakes.finish(to, senderKey, now, true)
-			if _, setErr := s.a2aSetWaitingReason(ctx, st, t, i, "The receiving assistant conversation's model configuration could not be loaded for wake; waiting for it to become live and idle."); setErr != nil {
+			s.a2aWakes.finish(to, senderKey, now, true, a2aWakeModelWaitingReason)
+			if _, setErr := s.a2aSetWaitingReason(ctx, st, t, i, a2aWakeModelWaitingReason); setErr != nil {
 				return false, setErr
 			}
 			return s.a2aExpireDelivery(ctx, st, t, i)
 		}
 		e.Delivery, e.Attempted, e.DeliveryReason = a2aSending, time.Now().UTC(), ""
 		if err := s.a2aSave(ctx, st, t); err != nil {
-			s.a2aWakes.finish(to, senderKey, now, true)
+			s.a2aWakes.abort(to, senderKey, now)
 			return false, err
 		}
 		more, wakeClaim := s.takeInTurnForWake(ctx, st, to.Session)
@@ -464,7 +466,7 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, t *a2aTask, i int
 				s.finishWakeInTurn(keep, st, wakeClaim, receipt, reason, noDelivery)
 				keepCancel()
 			}
-			s.a2aWakes.finish(to, senderKey, wakeAt, noDelivery)
+			s.a2aWakes.finish(to, senderKey, wakeAt, noDelivery, reason)
 			if sendErr != nil {
 				s.logf("A2A wake assistant %s: %v", taskID, sendErr)
 			}
