@@ -436,3 +436,15 @@ Two quiet ways a lane tested something other than what it changed:
   (`for i in 1 2 3; do git fetch -q origin && break; sleep 3; done`), and check `git branch --show-current` before
   editing. Edits that landed on the wrong branch move cleanly as a patch (`git diff > p; git checkout -- files;
   git checkout -b …; git apply -3 p`).
+
+## A gate only `merge-pr.sh` runs does not see a merge made on GitHub (2026-12-09, #26830)
+
+`scripts/hooks/merge-pr.sh` refuses a merge that grows the assistant root package, raises a baseline, leaks a private
+value and more, but it runs only on the machine that merges with it. No hosted check runs those gates on a PR, so a PR
+merged with GitHub's button skips them all. On one day nine such merges took the root package more than 2,000 test
+lines over its limit while `main` was already red, each of which `merge_assistant_root.py` refuses when run against
+its parent. A red guard on `main` that keeps growing is the sign: list the commits that grew it and run the gate on
+each against its parent.
+
+A one-off raise of such a count to `main`'s value (approved by the user) has to be measured right before the merge,
+not when the PR opens: `main` moved twice between the first measurement and the merge, once by 744 lines.

@@ -3656,3 +3656,20 @@ the core only through `modapi` and cannot import `assistant/todo/duegroups`. The
 module, and the board's table tests moved into `spec/fixtures/due-groups/cases.json`, which both packages' tests read
 (two time zones, the steps across a boundary, the machine's own zone, the empty answer's exact JSON). A change to either
 copy that the other does not make fails a test, which a note saying "keep these in step" would not do.
+
+## A program that needs a small part of a package it may not link: move the part, not the list (2026-12-09, #26848)
+
+The hub's Mac self-update needed `nodeupdate.OfficialSigned` (a codesign check) and `nodesign`'s signer, a few hundred
+lines that import only shared packages. Importing them linked the whole node update engine into persona-hub, and
+`TestPersonaHubDoesNotLinkTheManager` failed. Adding both packages to depguard's lists would have hidden the engine
+behind the hub too. The part moved instead into `internal/update`, which both programs already link
+(`update/macsign.go`, `update/macsign_official.go`); the node packages kept thin wrappers, and their tests, which
+replace the codesign runs, stayed unchanged.
+
+- Move the file with `git mv` and keep its code. `changed_ratchets.py` then reads the move and carries the file's
+  exported records to the new package (`TestDomainCarry`): the domain baseline's line leaves one package and the other's
+  count rises by the same number. Without a rename that git detects, the rise reads as a new record.
+- A shared package may already use the moved file's names (`update` had `Load` and a test helper `describe`): rename
+  with a prefix (`LoadMacSign`, `MacSigner`) and check every name the file and its tests declare against the package.
+- Build and vet the change merged with the latest `main` before merging: a new caller of an old name elsewhere breaks
+  the build only after the merge.

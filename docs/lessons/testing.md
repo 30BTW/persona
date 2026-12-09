@@ -1626,3 +1626,16 @@ same base and rerun the unchanged test. The traps that kept them red:
   it, so measure from whichever top is on screen.
 - **On a phone in the Separate layout** (what `launchPinned()` runs) the conversation menu is on the switch's Assistant
   segment (`shell-assistant`), not `persona-avatar`, and that menu's items reach the accessibility tree by name only.
+
+## Cutting lines from a package's tests without changing a test (2026-12-09, #26573, #26784)
+
+The `internal/assistant` root package's test lines may only go down (`TestAssistantRootOnlyShrinks`). Two ways took
+lines out with nothing about the tests changed, each checked by a machine rather than by reading:
+
+- **Layout only.** Runs of one-field-per-line keyed literals share lines, then `gofmt`. Compare the file's Go token
+  stream before and after (`go/scanner`, newline semicolons counted as semicolons, comments left out): identical
+  streams prove no test content moved. About 350 lines came out of nine files this way.
+- **Shared setup.** When a new test's subtests repeat their scaffolding, helpers take it, and the assertions stay
+  word for word. Fully reverting the fix the test guards may not compile (another test in the file calls a function the
+  fix added), so break the fix in a few specific ways instead and check that the original tests and the compacted ones
+  fail exactly the same subtests under each break.

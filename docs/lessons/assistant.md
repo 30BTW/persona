@@ -1625,3 +1625,17 @@ The Assistant's tray (which entry each task goes to, its group and each entry's 
   `AssistantTray` made the Kotlin guard refuse `AssistantTray`, so the type is `ConversationTray`.
 - The assistant root package may not grow, so the wiring paid for itself by moving a self-contained file out
   (`deploy_github_error.go` became `githubdiag`), call sites edited in place, in the same PR.
+
+## A retry that joins an attempt in flight must not hand on an outcome in doubt (2026-12-09, #26691)
+
+Conversation starts are deduplicated by `X-Persona-Op-Id` (`assistant/startops`): a request with the same op id as an
+attempt in flight waits for that attempt and gets its outcome. When the hub-manager bus dropped mid-start, the attempt
+ended in doubt (`502 node_unreachable`, receipt `unknown`), and a client's immediate retry that had joined it got that
+failure verbatim, while a retry a moment later reconciled through `start.status` and found the conversation that
+started (38 of 100 runs of the end-to-end test failed). A request that joined an attempt whose outcome is uncertain now
+goes round once more after it settles; the stored receipt makes that pass reconcile and never start a second time.
+Definite outcomes are handed on as before.
+
+The reconcile's own `start.status` call can also come too early: the hub hands a reconnecting manager requests on its
+new connection a moment before the manager's own calls can use it, and the call fails with `bus.ErrOffline`.
+`startops.UntilConnected` calls again on that error alone, for at most a few seconds.
