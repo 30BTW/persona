@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearTaskCache, getCachedTaskList } from "../../features/tasks";
 import { t } from "../../i18n";
 import { SIDEBAR_DEFAULT } from "../../lib/layout";
-import { MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
+import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
 import { resetRoster, setRoster } from "../../lib/managers";
 import { applyCompleteSessions, reset } from "../../lib/store";
 import { stateName } from "../../lib/state-labels";
@@ -485,7 +485,101 @@ describe("TasksBasicPage", () => {
     });
     await flush();
     expect(location.pathname).toBe("/tasks/todo_created");
-    expect(new Set(taskManagers)).toEqual(new Set([target]));
+    expect(new Set(taskManagers)).toEqual(new Set([target, "assistant"]));
+  });
+
+  it("opens the creation controls only after the roster advertises write routes", async () => {
+    const writes: { manager: string | null; body: unknown }[] = [];
+    const manager = { id: "assistant", name: "Default", online: true, tasks_contracts_v1: true };
+    const roster = { default: manager.id, managers: [manager] };
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/v1/managers") return json({ ...roster, managers: [] });
+      if (url === "/api/v1/tasks" && init?.method === "POST") {
+        writes.push({ manager: new Headers(init.headers).get(MANAGER_HEADER), body: JSON.parse(String(init.body)) });
+        return json({ task: { id: "created", manager: manager.id, title: "New task" } });
+      }
+      return json({ tasks: [{ id: "existing", manager: manager.id, title: "Existing task", phase: "idle" }] });
+    }));
+
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+
+    expect(host.textContent).toContain("Existing task");
+    expect(host.querySelector('[data-testid="tasks-new-btn"]')).toBeNull();
+    expect(host.querySelector('[data-testid="tasks-quick-add"]')).toBeNull();
+
+    act(() => setRoster(roster));
+    expect(host.querySelector('[data-testid="tasks-new-btn"]')).toBeNull();
+    expect(host.querySelector('[data-testid="tasks-quick-add"]')).toBeNull();
+    expect(writes).toEqual([]);
+
+    act(() => setRoster({ ...roster, managers: [{ ...manager, tasks_write_routes_v1: true }] }));
+    expect(host.querySelector('[data-testid="tasks-new-btn"]')).not.toBeNull();
+    const input = host.querySelector<HTMLInputElement>('[data-testid="tasks-quick-add-input"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "New task");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await flush();
+    expect(writes).toEqual([{ manager: manager.id, body: { title: "New task" } }]);
+  });
+
+  it("uses the linked manager for a same-ID detail and the selected manager for creation", async () => {
+    const current = { id: "assistant", name: "Default", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true };
+    const older = { id: "team-mgr", name: "Team", online: true };
+    const roster = { default: current.id, managers: [current] };
+    setRoster(roster);
+    const reads: (string | null)[] = [];
+    const fetcher = vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/v1/managers") return json(roster);
+      if (url === "/api/v1/tasks/shared") {
+        const manager = new Headers(init?.headers).get(MANAGER_HEADER);
+        reads.push(manager);
+        return json(makeRichDetail({ id: "shared", manager, title: `Task from ${manager}`, images: [] }));
+      }
+      return json({ tasks: [] });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    act(() => root.render(<TasksBasicPage selectedId="shared" manager={older.id} />));
+    await flush();
+    expect(host.querySelector('[data-testid="task-title-display"]')?.textContent).toBe(`Task from ${older.id}`);
+    expect(host.querySelector('[data-testid="task-toggle-done"]')).toBeNull();
+    expect(host.querySelector('[data-testid="tasks-new-btn"]')).not.toBeNull();
+
+    act(() => {
+      setRoster({ ...roster, managers: [current, older] });
+      chooseManager(older.id);
+      root.render(<TasksBasicPage selectedId="shared" manager={current.id} />);
+    });
+    await flush();
+    expect(reads).toEqual([older.id, current.id]);
+    expect(host.querySelector('[data-testid="task-title-display"]')?.textContent).toBe(`Task from ${current.id}`);
+    expect(host.querySelector('[data-testid="task-toggle-done"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="tasks-new-btn"]')).toBeNull();
+    expect(host.querySelector('[data-testid="tasks-quick-add"]')).toBeNull();
+    expect(fetcher.mock.calls.some(([url]) => url.startsWith("/api/v1/todos"))).toBe(false);
+  });
+
+  it.each([
+    { status: 403, code: "other_manager" },
+    { status: 503, code: "assistant_offline" },
+  ])("closes creation when the list read returns $code after advertising writes", async ({ status, code }) => {
+    const roster = {
+      default: "assistant",
+      managers: [{ id: "assistant", name: "Default", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true }],
+    };
+    setRoster(roster);
+    vi.stubGlobal("fetch", vi.fn((url: string) => url === "/api/v1/managers"
+      ? json(roster)
+      : json({ code, error: "List unavailable" }, status)));
+
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+    expect(host.querySelector('[data-testid="tasks-list-error"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="tasks-new-btn"]')).toBeNull();
+    expect(host.querySelector('[data-testid="tasks-quick-add"]')).toBeNull();
   });
 
   // The search (#25604): on the managers with `q` once typing pauses where the roster says they search; on the loaded
@@ -943,12 +1037,18 @@ describe("TasksBasicPage", () => {
   });
 
   it("creates tasks via inline top quick-add on Enter, refreshes list, keeps focus, and exposes View details toast action (P4-14d)", async () => {
+    const roster = {
+      default: "assistant",
+      managers: [{ id: "assistant", name: "Default", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true }],
+    };
+    setRoster(roster);
     let createdCount = 0;
     const createdTitles: string[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
         const url = String(input);
+        if (url === "/api/v1/managers") return json(roster);
         if (url === "/api/v1/tasks" && init?.method === "POST") {
           const body = JSON.parse(String(init.body)) as { title: string };
           createdCount++;

@@ -6,6 +6,7 @@ import type { CriterionStatus, Supervision, TaskReview } from "../../lib/supervi
 import { timeMs } from "../../lib/times";
 import { onTodoReadsChanged } from "../../lib/todo-read-changes";
 import type { Todo } from "../../lib/todos";
+import type { TargetTasksCapability } from "../tasks/target-capability";
 
 type Snapshot<T> = { data?: T; error?: unknown; loading: boolean };
 type Loader<T> = (signal: AbortSignal) => Promise<T>;
@@ -112,12 +113,32 @@ function useTodoReadOwner() {
   return useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
 }
 
-async function readTodo(id: string, manager: string | undefined, owner: string, signal: AbortSignal) {
+async function fetchTodo(id: string, manager: string | undefined, owner: string, signal?: AbortSignal) {
   const { todo } = await api<{ todo?: Todo }>(`/todos/${enc(id)}`, {
     signal, headers: stampedHeaders(manager), isAuthContextCurrent: () => owner === credentialOwner(),
   });
+  return todo;
+}
+
+async function readTodo(id: string, manager: string | undefined, owner: string, signal: AbortSignal) {
+  const todo = await fetchTodo(id, manager, owner, signal);
   if (owner !== credentialOwner() || todo?.id !== id) return null;
   return manager && todo.manager !== manager ? { ...todo, manager } : todo;
+}
+
+export type LegacyTaskDetail = Readonly<Pick<Todo, "id" | "title" | "notes" | "done_at"> & { manager: string }>;
+
+/** Read the display fields for one legacy task. The caller owns the read's lifetime. */
+export async function readLegacyTaskDetail(target: TargetTasksCapability, id: string, signal?: AbortSignal): Promise<LegacyTaskDetail | null> {
+  if (target.status !== "confirmed_legacy") return null;
+  const { manager } = target;
+  const owner = credentialOwner();
+  const todo = await fetchTodo(id, manager, owner, signal);
+  if (signal?.aborted || owner !== credentialOwner()) return null;
+  if (todo?.id !== id || (todo.manager && todo.manager !== manager)) {
+    throw new Error("Unexpected identity in legacy task detail response");
+  }
+  return { id, manager, title: todo.title, notes: todo.notes, done_at: todo.done_at };
 }
 
 const useDetailRead = createTodoReadCache<Todo | null>(64, true);
