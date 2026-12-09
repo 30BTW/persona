@@ -114,6 +114,7 @@ export class UpdateController {
 
   stop(): void {
     this.started = false;
+    this.checkGeneration += 1;
     if (this.timer !== undefined) this.deps.clearTimer(this.timer);
     this.timer = undefined;
   }
@@ -133,19 +134,27 @@ export class UpdateController {
     this.deps.changed(next);
   }
 
+  private canSchedule(): boolean {
+    return this.started && this.current.phase !== "ready";
+  }
+
   private tick(): void {
     this.timer = undefined;
-    if (!this.started || this.current.phase === "ready") return;
+    if (!this.canSchedule()) return;
     this.request(false);
+    if (!this.canSchedule()) return;
     this.timer = this.deps.setTimer(() => this.tick(), this.interval);
   }
 
   private request(manual: boolean): void {
     const idle = this.current.phase === "idle";
+    const generation = idle ? ++this.checkGeneration : this.checkGeneration;
     this.dispatch({ type: "check", manual });
-    if (!idle) return;
-    const generation = ++this.checkGeneration;
-    void Promise.resolve().then(() => this.deps.check()).then(
+    if (!idle || this.checkGeneration !== generation || this.current.phase !== "checking") return;
+    void Promise.resolve().then(() => {
+      if (this.checkGeneration !== generation) return;
+      return this.deps.check();
+    }).then(
       // A check that settles without saying "current" or "available" gave no answer.
       () => { if (this.checkGeneration === generation && this.current.phase === "checking") this.dispatch({ type: "failed" }); },
       () => { if (this.checkGeneration === generation) this.dispatch({ type: "failed" }); },
