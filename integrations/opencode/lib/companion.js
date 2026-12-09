@@ -526,6 +526,15 @@ export function createOpencodeCompanion(options = {}) {
     return db ?? null
   }
 
+  function resetDbIfClosed(err) {
+    if (/not an? (database|open)|closed/i.test(String(err?.message))) {
+      db = undefined
+      schemaKind = ''
+      partsFor = undefined
+      partsPresent = false
+    }
+  }
+
   async function queryRows(sql, ...params) {
     const d = await database()
     if (!d) return []
@@ -533,12 +542,7 @@ export function createOpencodeCompanion(options = {}) {
       return d.all(sql, ...params)
     } catch (err) {
       log(`persona: opencode query: ${err.message}`)
-      if (/not an? (database|open)|closed/i.test(String(err.message))) {
-        db = undefined
-        schemaKind = ''
-        partsFor = undefined
-        partsPresent = false
-      }
+      resetDbIfClosed(err)
       return []
     }
   }
@@ -970,17 +974,31 @@ export function createOpencodeCompanion(options = {}) {
     return row
   }
 
-  // Every root session of the detected schema, archived ones included, newest first. A query failure yields [] through
-  // queryRows; listHistory distinguishes an unusable database via database()/detectSchema and reports complete:false.
-  async function historyDbRows() {
-    const kind = await detectSchema()
+  // Every root session of the detected schema, archived ones included, newest first. Queries run directly on `d` so
+  // SQLite failures propagate to listHistory and produce complete:false with cached/live fallback rather than [] + complete:true.
+  function historyDbRows(d) {
+    let kind = schemaKind
+    if (!kind) {
+      const tables = new Set(d.all("select name from sqlite_master where type = 'table'").map((r) => r.name))
+      if (tables.has('session_v2') && tables.has('session_message')) {
+        schemaKind = 'v2'
+        if (db === d && tables.has('session_part')) {
+          partsFor = d
+          partsPresent = true
+        }
+        kind = 'v2'
+      } else if (tables.has('session') && tables.has('message') && tables.has('part')) {
+        schemaKind = 'v1'
+        kind = 'v1'
+      }
+    }
     if (kind === 'v2') {
-      return queryRows(
+      return d.all(
         'select id, title, directory, model, time_created, time_updated, time_archived from session_v2 where parent_id is null order by time_updated desc',
       )
     }
     if (kind === 'v1') {
-      return queryRows(
+      return d.all(
         'select id, title, directory, model, time_created, time_updated, time_archived from session where parent_id is null order by time_updated desc',
       )
     }
@@ -998,19 +1016,14 @@ export function createOpencodeCompanion(options = {}) {
         // companion can know is the ACP sessions it drives in memory. The disk catalog is not proven complete.
         complete = false
       } else {
-        for (const r of await historyDbRows()) {
+        for (const r of historyDbRows(d)) {
           if (!r?.id || seenIds.has(r.id)) continue
           seenIds.add(r.id)
           rows.push(historyRowFromDb(r))
         }
-        // Sessions this companion drives over ACP may not be flushed into opencode.db yet; merge them as listSessions does.
-        for (const [id, s] of live) {
-          if (closedSessions.has(id) || seenIds.has(id)) continue
-          seenIds.add(id)
-          rows.push(liveRow(s))
-        }
       }
     } catch (err) {
+      resetDbIfClosed(err)
       log(`persona: opencode list history: ${err.message}`)
       complete = false
       // Degrade to the last capped live catalog rather than answering an empty source.
@@ -1019,6 +1032,13 @@ export function createOpencodeCompanion(options = {}) {
         seenIds.add(r.id)
         rows.push(historyRowFromDb(r))
       }
+    }
+    // Sessions this companion drives over ACP may not be flushed into opencode.db yet (or opencode.db may be
+    // unavailable); always merge live in-memory sessions as listSessions does.
+    for (const [id, s] of live) {
+      if (closedSessions.has(id) || seenIds.has(id)) continue
+      seenIds.add(id)
+      rows.push(liveRow(s))
     }
     return rt.history(rows, params, { complete })
   }
