@@ -415,7 +415,13 @@ func (pl *plan) apply(fe *fileEdit) ([]byte, error) {
 	have := map[string]bool{}
 	for _, is := range f.Imports {
 		path, _ := strconv.Unquote(is.Path.Value)
-		have[path] = true
+		if is.Name == nil {
+			have[path] = true
+			continue
+		}
+		if pn, ok := pl.p.info.Defs[is.Name].(*types.PkgName); ok && pn.Name() == pn.Imported().Name() {
+			have[path] = true
+		}
 	}
 	var paths []string
 	for path := range fe.imports {
@@ -485,17 +491,23 @@ func (pl *plan) apply(fe *fileEdit) ([]byte, error) {
 // dropUnusedImports removes the file's original imports the rewritten source no longer names. It reads the names
 // type-checking gave them, so an import whose package name differs from its path's last element is judged right.
 func (pl *plan) dropUnusedImports(name string, out []byte) []byte {
-	names := map[string]string{} // path -> name in this file
+	type importKey struct{ path, alias string }
+	names := map[importKey]string{} // (path, explicit alias or "") -> name in this file
 	for _, is := range pl.p.files[name].Imports {
 		path, _ := strconv.Unquote(is.Path.Value)
+		alias := ""
 		var pn types.Object
 		if is.Name != nil {
+			alias = is.Name.Name
+			if alias == "_" || alias == "." {
+				continue
+			}
 			pn = pl.p.info.Defs[is.Name]
 		} else {
 			pn = pl.p.info.Implicits[is]
 		}
 		if pn != nil && pn.Name() != "_" && pn.Name() != "." {
-			names[path] = pn.Name()
+			names[importKey{path: path, alias: alias}] = pn.Name()
 		}
 	}
 	fset := token.NewFileSet()
@@ -521,7 +533,14 @@ func (pl *plan) dropUnusedImports(name string, out []byte) []byte {
 	}
 	for _, is := range f.Imports {
 		path, _ := strconv.Unquote(is.Path.Value)
-		if n, ok := names[path]; ok && !used[n] {
+		alias := ""
+		if is.Name != nil {
+			alias = is.Name.Name
+			if alias == "_" || alias == "." {
+				continue
+			}
+		}
+		if n, ok := names[importKey{path: path, alias: alias}]; ok && !used[n] {
 			var from, to token.Pos = is.Pos(), is.End()
 			if gd := whole[is]; gd != nil {
 				from, to = gd.Pos(), gd.End()
