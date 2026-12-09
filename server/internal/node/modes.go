@@ -249,19 +249,6 @@ func (n *Node) setProcModelEffort(p *assistantProc, effort string, setProcEffort
 	}
 }
 
-func (n *Node) persistModelEffort(id, effort string) {
-	if effort == "" || n.state == nil {
-		return
-	}
-	n.state.update(id, func(st *sessionState) bool {
-		if st.ModelEffort == effort {
-			return false
-		}
-		st.ModelEffort = effort
-		return true
-	})
-}
-
 // modeFlags are the claude flags starting a session with a mode / effort (values already validated).
 func modeFlags(mode, effort string) string {
 	var b strings.Builder
@@ -456,10 +443,20 @@ func (n *Node) persistModes(id, mode, effort string, explicit ...bool) {
 }
 
 func (n *Node) persistModesIn(id, cwd, mode, effort string, explicit ...bool) {
+	n.writeModes(id, cwd, mode, effort, len(explicit) > 0 && explicit[0], false)
+}
+
+// persistModesWithModelEffort is persistModesIn that also makes effort the session's ModelEffort, the effort its next
+// start runs with (#27730), in the same state write: one change of modes is one write.
+func (n *Node) persistModesWithModelEffort(id, cwd, mode, effort string, explicit bool) {
+	n.writeModes(id, cwd, mode, effort, explicit, true)
+}
+
+func (n *Node) writeModes(id, cwd, mode, effort string, explicit, modelEffort bool) {
 	if n.state == nil || id == "" || (mode == "" && effort == "") {
 		return
 	}
-	markExplicit := len(explicit) > 0 && explicit[0] && mode != ""
+	markExplicit := explicit && mode != ""
 	if cwd == "" {
 		if _, ok := n.state.get(id); !ok {
 			cwd = n.sessionCwd(id)
@@ -478,6 +475,9 @@ func (n *Node) persistModesIn(id, cwd, mode, effort string, explicit ...bool) {
 		}
 		if effort != "" && st.AppEffort != effort {
 			st.AppEffort, changed = effort, true
+		}
+		if modelEffort && effort != "" && st.ModelEffort != effort {
+			st.ModelEffort, changed = effort, true
 		}
 		return changed
 	})
@@ -648,8 +648,7 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 			p.mu.Unlock()
 			if effortRestart && !p.needsRestartFor(mode) {
 				n.noteModes(id, mode, effort)
-				n.persistModes(id, mode, effort, true)
-				n.persistModelEffort(id, effort)
+				n.persistModesWithModelEffort(id, "", mode, effort, true)
 				n.stopIdleForModeRestart(id, p)
 				n.notifySessions()
 				markChanged()
@@ -666,8 +665,7 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 				stopped, replaced := n.stopIdleForModeRestart(id, p)
 				if stopped || replaced || tui {
 					n.noteModes(id, "", effort)
-					n.persistModes(id, "", effort)
-					n.persistModelEffort(id, effort)
+					n.persistModesWithModelEffort(id, "", "", effort, false)
 					n.notifySessions()
 					markChanged()
 					return nil // an active or replaced process restarts with it at the next idle message
@@ -814,17 +812,14 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 			}
 		}
 		n.noteModes(id, mode, effort)
-		n.persistModes(id, mode, effort, true)
+		n.persistModesWithModelEffort(id, "", mode, effort, true)
 		if autoDegraded {
 			n.setAutoDegraded(id, true)
 		} else if requestedMode != "" {
 			n.setAutoDegraded(id, false)
 		}
-		if effort != "" {
-			if p != nil && p.alive() {
-				n.setProcModelEffort(p, effort, false)
-			}
-			n.persistModelEffort(id, effort)
+		if effort != "" && p != nil && p.alive() {
+			n.setProcModelEffort(p, effort, false)
 		}
 		n.notifySessions()
 		markChanged()
@@ -1625,7 +1620,6 @@ func (n *Node) recordAssistantMode(p *assistantProc, field, value string, explic
 	} else {
 		n.setProcModelEffort(p, value, true)
 		n.noteModes(p.id, "", value)
-		n.persistModesIn(p.id, p.cwd, "", value)
-		n.persistModelEffort(p.id, value)
+		n.persistModesWithModelEffort(p.id, p.cwd, "", value, false)
 	}
 }

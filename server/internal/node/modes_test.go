@@ -520,12 +520,14 @@ func TestAssistantAppModeWinsOverTranscript(t *testing.T) {
 	var saved []sessionState
 	n.state.persist = func(_ string, v sessionState) { saved = append(saved, v) }
 	n.state.put(id, sessionState{Launcher: "claude", Cwd: identity.AssistantDir(n.home)})
+	before := len(saved) // the put's own write
 
 	if err := n.setModes(context.Background(), id, "acceptEdits", "high"); err != nil {
 		t.Fatal(err)
 	}
-	if len(saved) != 2 || saved[1].AppMode != "acceptEdits" || saved[1].AppEffort != "high" || saved[1].Launcher != "claude" {
-		t.Fatalf("not persisted with the session state: %+v", saved)
+	// One change of modes is one state write (#27930), with the model effort in it (#27730).
+	if got := saved[before:]; len(got) != 1 || got[0].AppMode != "acceptEdits" || got[0].AppEffort != "high" || got[0].ModelEffort != "high" || got[0].Launcher != "claude" {
+		t.Fatalf("not persisted with the session state in one write: %+v", got)
 	}
 	n.modes = map[string]sessionModes{} // the node restarted: only the hub's state is left
 	m := quickMeta{mode: "default", modeAt: time.Now().Add(time.Hour), effort: "low", effortAt: time.Now().Add(time.Hour)}
@@ -534,8 +536,8 @@ func TestAssistantAppModeWinsOverTranscript(t *testing.T) {
 	}
 	// Setting the same again writes nothing.
 	n.persistModes(id, "acceptEdits", "")
-	if len(saved) != 2 {
-		t.Fatalf("rewrote an unchanged mode: %d", len(saved))
+	if len(saved) != before+1 {
+		t.Fatalf("rewrote an unchanged mode: %d writes", len(saved)-before)
 	}
 }
 
