@@ -684,7 +684,7 @@ func TestAgentReadsAndNotesDecisions(t *testing.T) {
 	userDecision := read.Decisions[0].ID
 
 	// The user's call is theirs to change: replacing it is refused, and it stays in effect.
-	if res := tool("s1", "todo_decision_add", `{"question":"先发哪个平台？","choice":"安卓","supersedes_id":"`+userDecision+`"}`); !res.IsError ||
+	if res := tool("s1", "todo_decision_add", `{"question":"先发哪个平台？","choice":"安卓","supersedes_id":"`+string(userDecision)+`"}`); !res.IsError ||
 		!strings.Contains(res.Content[0].Text, "the user's") {
 		t.Fatalf("replace the user's: %+v", res)
 	}
@@ -701,7 +701,7 @@ func TestAgentReadsAndNotesDecisions(t *testing.T) {
 		t.Fatalf("replace its own: %+v", res)
 	}
 	live := listDecisions(t, e, todoID, "")
-	if len(live) != 2 || live[0].ID != userDecision || live[1].Choice != "0312" || live[1].SupersedesID != own.ID {
+	if len(live) != 2 || live[0].ID != string(userDecision) || live[1].Choice != "0312" || live[1].SupersedesID != own.ID {
 		t.Fatalf("in effect: %+v", live)
 	}
 	if res := tool("s1", "todo_decisions", `{}`); !strings.Contains(res.Content[0].Text, `"by":"agent"`) ||
@@ -749,21 +749,6 @@ func TestAgentReadsAndNotesDecisions(t *testing.T) {
 	e.must("PATCH", "/api/v1/todos/"+todoID, `{"done":true}`)
 	if res := tool("s1", "todo_decisions", `{}`); res.IsError || !strings.Contains(res.Content[0].Text, "not working on an open todo") {
 		t.Fatalf("done todo: %+v", res)
-	}
-}
-
-func TestAgentDecisionHistoryUsesSnapshotCompletion(t *testing.T) {
-	doneAt := time.Date(2026, 12, 9, 8, 0, 0, 123456000, time.UTC)
-	const todoID = "todo-outcome"
-	decision := db.TodoDecisionRow{ID: "decision", TodoID: todoID, Source: db.DecisionOutcome,
-		SourceMessage: "outcome:" + todoID + ":" + doneAt.Format(time.RFC3339Nano) + "#o", CreatedAt: doneAt}
-	cachedOpen := Todo{ID: todoID}
-	if views := agentDecisionViews(cachedOpen, []db.TodoDecisionRow{decision}); len(views) != 1 || !views[0].Historical {
-		t.Fatalf("fixture did not expose the stale-open historical classification: %+v", views)
-	}
-	views := agentDecisionViews(agentDecisionTodo(cachedOpen, &db.TodoRow{ID: todoID, DoneAt: &doneAt}), []db.TodoDecisionRow{decision})
-	if len(views) != 1 || views[0].Historical || views[0].PhaseCompletedAt == nil || !views[0].PhaseCompletedAt.Equal(doneAt) {
-		t.Fatalf("current outcome should be marked against the snapshot completion: %+v", views)
 	}
 }
 

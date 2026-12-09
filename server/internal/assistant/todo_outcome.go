@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/todo/visual"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -66,24 +67,11 @@ func outcomeKey(todoID string, doneAt time.Time) string {
 
 // completionOfDecision recognizes only the rows written by outcomeDecisions, not manual or extension outcome notes.
 func completionOfDecision(d db.TodoDecisionRow) (time.Time, bool) {
-	if d.Source != db.DecisionOutcome {
-		return time.Time{}, false
-	}
-	key, ok := strings.CutPrefix(d.SourceMessage, "outcome:"+d.TodoID+":")
-	if !ok {
-		return time.Time{}, false
-	}
-	stamp, _, ok := strings.Cut(key, "#")
-	if !ok {
-		return time.Time{}, false
-	}
-	at, err := time.Parse(time.RFC3339Nano, stamp)
-	return at, err == nil
+	return visual.CompletionOfDecision(d)
 }
 
 func earlierPhase(t Todo, d db.TodoDecisionRow) (time.Time, bool) {
-	at, ok := completionOfDecision(d)
-	return at, ok && (t.DoneAt == nil || !at.Truncate(time.Microsecond).Equal(t.DoneAt.Truncate(time.Microsecond)))
+	return visual.EarlierPhase(t.DoneAt, d)
 }
 
 func earlierOutcomeSummary(t Todo, d db.TodoDecisionRow) (time.Time, bool) {

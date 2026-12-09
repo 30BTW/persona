@@ -232,6 +232,32 @@ func TestAgentTodoVisualToolEndToEnd(t *testing.T) {
 		!strings.Contains(rejected.Content[0].Text, "material changed") {
 		t.Fatalf("visual write based on pre-merge observations was not rejected: %+v", rejected)
 	}
+
+	// Complete only the database row, leaving the manager's cached todo open. The
+	// decision response must use the snapshot DoneAt, not that stale cache, when it
+	// classifies the current outcome as historical or current.
+	doneAt := time.Now().UTC().Truncate(time.Microsecond)
+	done := true
+	if _, err := database.UpdateTodo(ctx, "agent-visual-a", nil, nil, &done, doneAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.InsertTodoDecision(ctx, db.TodoDecisionRow{ID: "decision-current-outcome", TodoID: "agent-visual-a",
+		Source: db.DecisionOutcome, SourceMessage: "outcome:agent-visual-a:" + doneAt.Format(time.RFC3339Nano) + "#o",
+		CreatedAt: doneAt}); err != nil {
+		t.Fatal(err)
+	}
+	outcomeRead := agentMCPCall(t, service, "worker", "todo_decisions", map[string]any{})
+	var outcomeSnapshot struct {
+		Decisions []struct {
+			Historical       bool       `json:"historical"`
+			PhaseCompletedAt *time.Time `json:"phase_completed_at"`
+		} `json:"decisions"`
+	}
+	if err := json.Unmarshal([]byte(outcomeRead.Content[0].Text), &outcomeSnapshot); err != nil ||
+		len(outcomeSnapshot.Decisions) != 1 || outcomeSnapshot.Decisions[0].Historical ||
+		outcomeSnapshot.Decisions[0].PhaseCompletedAt == nil || !outcomeSnapshot.Decisions[0].PhaseCompletedAt.Equal(doneAt) {
+		t.Fatalf("snapshot completion was not used for current outcome metadata: %s, %v", outcomeRead.Content[0].Text, err)
+	}
 }
 
 type visualDevices struct {
