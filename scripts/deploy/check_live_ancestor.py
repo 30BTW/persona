@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 HEX_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 DESCRIBE_HASH_RE = re.compile(r"(?:-g|^)([0-9a-fA-F]{7,40})(-dirty)?-[0-9]{12}$")
-RELEASE_TAG_RE = re.compile(r"^(v[0-9][^-\s]*?)(-dirty)?-[0-9]{12}$")
+RELEASE_TAG_RE = re.compile(r"^(v[0-9][^\s]*?)(-dirty)?-[0-9]{12}$")
 DIRTY_VERSION_RE = re.compile(r"-dirty-[0-9]{12}$")
 MAX_LOG_COMMITS = 20
 FETCH_TIMEOUT_SECONDS = 20
@@ -257,9 +257,10 @@ def evaluate(
 
     raw_rev = (live_rev or "").strip()
     norm_rev, rev_dirty = normalize_sha(raw_rev)
-    ver_dirty = False
+    ver_dirty = bool(DIRTY_VERSION_RE.search((live_version or "").strip()))
     if not norm_rev and not raw_rev and live_version:
-        norm_rev, ver_dirty, _ = resolve_from_version(live_version, repo_dir)
+        norm_rev, resolved_dirty, _ = resolve_from_version(live_version, repo_dir)
+        ver_dirty = ver_dirty or resolved_dirty
 
     is_dirty = (live_modified or "").strip().lower() == "true" or rev_dirty or ver_dirty
     reasons = []  # type: List[str]

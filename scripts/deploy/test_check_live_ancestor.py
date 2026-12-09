@@ -273,6 +273,47 @@ class CheckLiveAncestorTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 2)
 
+    def test_prerelease_tag_version_and_dirty_live_version_with_rev(self):
+        self._git(self.repo, "tag", "v0.7.0-beta.2", self.c_base)
+
+        probe_beta = (
+            "PERSONA_LIVE_STATUS=present\n"
+            "PERSONA_LIVE_BIN_VERSION=v0.7.0-beta.2-202612090100\n"
+            "PERSONA_LIVE_PROBE_OK=1\n"
+        )
+        parsed = cla.parse_probe(probe_beta, str(self.repo))
+        self.assertEqual(parsed["live_rev"], self.c_base)
+        self.assertEqual(parsed["source"], "binary-version-tag")
+        self.assertEqual(parsed["live_modified"], "unknown")
+
+        res_clean = self._run_cli(
+            "--target", "box-a",
+            "--repo-dir", str(self.repo),
+            "--probe-stdin",
+            stdin_text=probe_beta,
+        )
+        self.assertEqual(res_clean.returncode, 0, res_clean.stderr)
+
+        probe_dirty_beta = (
+            "PERSONA_LIVE_STATUS=present\n"
+            "PERSONA_LIVE_BIN_VERSION=v0.7.0-beta.2-dirty-202612090100\n"
+            "PERSONA_LIVE_PROBE_OK=1\n"
+        )
+        parsed_dirty = cla.parse_probe(probe_dirty_beta, str(self.repo))
+        self.assertEqual(parsed_dirty["live_rev"], self.c_base)
+        self.assertEqual(parsed_dirty["source"], "binary-version-tag")
+        self.assertEqual(parsed_dirty["live_modified"], "true")
+
+        # Passing --live-rev with a dirty --live-version must still require dirty:<target>.
+        res_dirty_with_rev = self._run_cli(
+            "--target", "box-a",
+            "--repo-dir", str(self.repo),
+            "--live-rev", self.c_base,
+            "--live-version", "v0.7.0-beta.2-dirty-202612090100",
+        )
+        self.assertEqual(res_dirty_with_rev.returncode, 2)
+        self.assertIn("dirty:box-a", res_dirty_with_rev.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
