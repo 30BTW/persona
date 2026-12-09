@@ -425,7 +425,34 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
   const hasDimFilter = hasActiveDimensionFilters(dimFilters);
   const [includeDispatched, setIncludeDispatched] = useState(false);
   const toggleIncludeDispatched = useCallback(() => setIncludeDispatched((v) => !v), []);
-  const fullWorkTab = useFullAgentSessions(true, !hasDimFilter);
+  const { nav, track, reg, hover, hoverOver, highlight } = useGlide(activeKey);
+  const go = useGo(onNavigate);
+  const goShell = useGoShell(go, route);
+  const [savedPrimaryTab, setSavedPrimaryTab] = useState<PrimaryTab>(() => {
+    if (hasDimFilter) return "local";
+    const raw = storedValue(SIDEBAR_PRIMARY_TAB_KEY);
+    if (raw === "chats" || raw === "dispatched" || raw === "local") return raw;
+    return chats ? "chats" : "dispatched";
+  });
+  const prevDimFilter = useRef(hasDimFilter);
+  useEffect(() => {
+    const was = prevDimFilter.current;
+    prevDimFilter.current = hasDimFilter;
+    if (!was && hasDimFilter) {
+      storeValue(SIDEBAR_PRIMARY_TAB_KEY, "local");
+      setSavedPrimaryTab("local");
+    }
+  }, [hasDimFilter]);
+  const showWorkTabs = active && !(narrow && route.name === "agent-list");
+  const primaryTab: PrimaryTab = !chats && savedPrimaryTab === "chats"
+    ? (todosSupported === false ? "local" : "dispatched")
+    : !showWorkTabs && chats
+      ? "chats"
+      : todosSupported === false && savedPrimaryTab === "dispatched"
+        ? "local"
+        : savedPrimaryTab;
+  const needFullWork = primaryTab !== "chats" || hasDimFilter || Boolean(derivedPopover);
+  const fullWorkTab = useFullAgentSessions(needFullWork, !hasDimFilter);
   const rawWorkSessions = fullWorkTab.loaded || fullWorkTab.sessions.length > 0 ? fullWorkTab.sessions : agentSessions;
   const scopedWorkSessions = useScoped(rawWorkSessions);
   const dispatchedModel = useMemo(
@@ -457,32 +484,6 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     const unreadCount = listedChats.filter(unreadShown).length;
     return { chatsActiveCount: activeCount, chatsBadgeCount: activeCount > 0 ? activeCount : unreadCount };
   }, [listedChats]);
-  const { nav, track, reg, hover, hoverOver, highlight } = useGlide(activeKey);
-  const go = useGo(onNavigate);
-  const goShell = useGoShell(go, route);
-  const [savedPrimaryTab, setSavedPrimaryTab] = useState<PrimaryTab>(() => {
-    if (hasDimFilter) return "local";
-    const raw = storedValue(SIDEBAR_PRIMARY_TAB_KEY);
-    if (raw === "chats" || raw === "dispatched" || raw === "local") return raw;
-    return chats ? "chats" : "dispatched";
-  });
-  const prevDimFilter = useRef(hasDimFilter);
-  useEffect(() => {
-    const was = prevDimFilter.current;
-    prevDimFilter.current = hasDimFilter;
-    if (!was && hasDimFilter) {
-      storeValue(SIDEBAR_PRIMARY_TAB_KEY, "local");
-      setSavedPrimaryTab("local");
-    }
-  }, [hasDimFilter]);
-  const showWorkTabs = active && !(narrow && route.name === "agent-list");
-  const primaryTab: PrimaryTab = !chats && savedPrimaryTab === "chats"
-    ? (todosSupported === false ? "local" : "dispatched")
-    : !showWorkTabs && chats
-      ? "chats"
-      : todosSupported === false && savedPrimaryTab === "dispatched"
-        ? "local"
-        : savedPrimaryTab;
   const choosePrimaryTab = useCallback((tab: PrimaryTab) => {
     storeValue(SIDEBAR_PRIMARY_TAB_KEY, tab);
     setSavedPrimaryTab(tab);

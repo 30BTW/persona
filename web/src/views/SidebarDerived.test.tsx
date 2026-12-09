@@ -17,7 +17,7 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 
-import { refreshAssistant, reset, upsertSession } from "../lib/store";
+import { getState, refreshAssistant, reset, upsertSession } from "../lib/store";
 import { sidebarDerivedNav, writeSidebarDerivedNav } from "../lib/labs";
 import type { Session } from "../lib/types";
 import { Sidebar } from "./Sidebar";
@@ -101,5 +101,33 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     await flush();
 
     expect(host.querySelectorAll("[data-primary-tab]").length).toBe(0);
+  });
+
+  it("defers CompleteSessions (summary=0) while primaryTab is chats and enables it on dispatched", async () => {
+    getState().features = ["sessions_list"];
+    localStorage.setItem("persona.sidebarPrimaryTab", "chats");
+    await refreshAssistant();
+    writeSidebarDerivedNav(true);
+
+    const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
+    fetchMock.mockClear();
+
+    await act(async () => {
+      root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
+    });
+    await flush();
+
+    const fullCallsOnChats = fetchMock.mock.calls.filter(([u]) => String(u).includes("summary=0"));
+    expect(fullCallsOnChats.length).toBe(0);
+
+    const dispatchedTab = host.querySelector<HTMLButtonElement>('[data-primary-tab="dispatched"]');
+    expect(dispatchedTab).not.toBeNull();
+    await act(async () => {
+      dispatchedTab?.click();
+    });
+    await flush();
+
+    const fullCallsOnDispatched = fetchMock.mock.calls.filter(([u]) => String(u).includes("summary=0"));
+    expect(fullCallsOnDispatched.length).toBeGreaterThan(0);
   });
 });

@@ -814,3 +814,46 @@ describe("the hub withdrawing an answered card (#4877)", () => {
     expect(getState().answered.ix_a?.withdrawn).toBe(true);
   });
 });
+
+describe("lookUpTaskAgents bounded concurrency", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    reset();
+  });
+
+  it("looks up missing task agents concurrently with cap 4 rather than strictly sequentially", async () => {
+    reset();
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const resolvers: Array<() => void> = [];
+    vi.stubGlobal("localStorage", { getItem: () => "mock-token", setItem: () => {}, removeItem: () => {} });
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      const path = new URL(url, "http://x").pathname;
+      if (path === "/api/v1/todos") {
+        const agents = Array.from({ length: 6 }, (_, i) => ({ machine_id: "m1", session_id: `ag-${i}`, title: `Agent ${i}`, linked_at: "2026-12-06T00:00:00Z" }));
+        return Promise.resolve(new Response(JSON.stringify({ todos: [{ id: "td-1", title: "Parent", created_at: "2026-12-06T00:00:00Z", updated_at: "2026-12-06T00:00:00Z", agents }] }), { headers: { "Content-Type": "application/json" } }));
+      }
+      if (path === "/api/v1/sessions") {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        const sid = new URL(url, "http://x").searchParams.get("session_id")!;
+        return new Promise<Response>((resolve) => {
+          resolvers.push(() => {
+            inFlight -= 1;
+            resolve(new Response(JSON.stringify({ sessions: [{ machine_id: "m1", session_id: sid, title: sid, status: "idle", state: "idle", cwd: "" }] }), { headers: { "Content-Type": "application/json" } }));
+          });
+        });
+      }
+      return Promise.resolve(new Response("{}", { headers: { "Content-Type": "application/json" } }));
+    }));
+    getState().features = ["sessions_list", "sessions_lookup"];
+    await refreshTodos();
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    while (resolvers.length) resolvers.shift()!();
+    await new Promise((r) => setTimeout(r, 10));
+    while (resolvers.length) resolvers.shift()!();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(Object.keys(getState().taskRows).length).toBe(6);
+  });
+});
