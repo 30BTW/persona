@@ -133,7 +133,13 @@ func (c *Component) modelProfileSwitchLocked(ctx context.Context, id string, by 
 			}
 		}
 		image.Purposes[cat] = beforeBinding
-		writes[ModelRecordKey(cat)] = ModelRecord{Revision: purpose.Revision + 1, Binding: b}
+		oldPool := purpose.Pool
+		if oldPool == "" && poolPurpose(cat) {
+			if rec, err := c.ModelRecord(ctx, cat); err == nil {
+				oldPool = rec.Pool
+			}
+		}
+		writes[ModelRecordKey(cat)] = ModelRecord{Revision: purpose.Revision + 1, Binding: b, Pool: oldPool}
 		sw.Changed = append(sw.Changed, cat)
 	}
 	changedLaunchers := false
@@ -290,7 +296,7 @@ func (c *Component) modelProfileRollbackLocked(ctx context.Context, targetID str
 			continue
 		}
 		undo.Purposes[cat] = liveNormalized
-		writes[ModelRecordKey(cat)] = ModelRecord{Revision: r.Revision + 1, Binding: b}
+		writes[ModelRecordKey(cat)] = ModelRecord{Revision: r.Revision + 1, Binding: b, Pool: r.Pool}
 		sw.Changed = append(sw.Changed, cat)
 	}
 	changedLaunchers := false
