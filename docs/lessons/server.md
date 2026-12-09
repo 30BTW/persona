@@ -1,5 +1,14 @@
 # Lessons: hub / node and networking
 
+## Content from another service reaches jsonb with U+0000 in it (2026-12-09, #27789)
+
+A Lark message or document can carry U+0000. encoding/json writes it as `\u0000`, which jsonb refuses with `22P05`;
+malformed UTF-8 and lone surrogates need no such care, as encoding/json writes them as U+FFFD. The Lark sync commits a
+run's content and its cursors in one transaction, so one such message failed the whole run, left the cursors where
+they were, and every retry read the same batch and failed again. A jsonb column that holds text read from elsewhere goes
+through `sanitizeSettingJSONB` / `marshalSettingJSONB` at the write, and its test runs against PostgreSQL: an in-memory
+store takes the payload the database refuses.
+
 ## A `recover()` around the package's own code in a goroutine it starts (2026-12-09, #26864, #26945)
 
 #26864 coalesced identical `user_inputs` scans on the node into one background goroutine and turned a panic of that scan
