@@ -121,10 +121,9 @@ func (g *runtimeUserInputsFlightGroup) do(ctx context.Context, key runtimeUserIn
 				res proto.UserInputIndex
 				err error
 			)
+			// No recover: a panic here is the node's own scan failing, and it ends the node as it did when the scan ran
+			// on the request's goroutine (archguard recover-site).
 			defer func() {
-				if r := recover(); r != nil {
-					err = fmt.Errorf("runtime user inputs flight panic: %v", r)
-				}
 				flightCancel()
 				g.mu.Lock()
 				f.finished = true
