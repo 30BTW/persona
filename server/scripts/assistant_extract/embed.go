@@ -48,16 +48,36 @@ func (pl *plan) findEmbeds() error {
 			}
 		}
 	}
+	sharedParents := map[string]bool{}
 	for _, m := range sortedKeys(moves) {
 		shared := false
 		for s := range stays {
 			shared = shared || s == m || strings.HasPrefix(s, m+"/") || strings.HasPrefix(m, s+"/")
 		}
+		for p := range sharedParents {
+			shared = shared || strings.HasPrefix(m, p+"/")
+		}
 		if shared {
+			sharedParents[m] = true
 			pl.todo[filepath.Join(pl.o.dir, m)+": the set and the rest of the package both embed it: it stays; copy it"] = true
 			continue
 		}
-		pl.embeds = append(pl.embeds, embedMove{path: m, by: slices.Compact(moves[m])})
+		covered := false
+		for i := range pl.embeds {
+			if strings.HasPrefix(m, pl.embeds[i].path+"/") {
+				pl.embeds[i].by = append(pl.embeds[i].by, moves[m]...)
+				slices.Sort(pl.embeds[i].by)
+				pl.embeds[i].by = slices.Compact(pl.embeds[i].by)
+				covered = true
+				break
+			}
+		}
+		if covered {
+			continue
+		}
+		by := append([]string(nil), moves[m]...)
+		slices.Sort(by)
+		pl.embeds = append(pl.embeds, embedMove{path: m, by: slices.Compact(by)})
 	}
 	return nil
 }
