@@ -17,7 +17,8 @@ struct PublishedPagesView: View {
     @State private var previewTarget: WebPublishingPreviewTarget?
     @State private var shareTarget: PublishedLinkShareItem?
     @State private var reviewDraft: WebPublishing.DraftPreview?
-    @State private var showUpload = false
+    /// The upload sheet's model: a new page (the + button) or a new version of a live page (its row's menu).
+    @State private var upload: UploadArtifactModel?
     @State private var versionsArtifact: WebPublishing.Artifact?
     @State private var revokeCandidate: WebPublishing.Artifact?
     @State private var permanentDeleteCandidate: WebPublishing.Artifact?
@@ -79,7 +80,7 @@ struct PublishedPagesView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Haptics.tap()
-                        showUpload = true
+                        startUpload(target: nil)
                     } label: {
                         Label(String(localized: "Upload & Publish [Web Publishing]"), systemImage: Theme.Icon.add)
                     }
@@ -138,16 +139,8 @@ struct PublishedPagesView: View {
                 )
             )
         }
-        .sheet(isPresented: $showUpload) {
-            if let model, let config = model.config {
-                UploadArtifactSheet(
-                    config: config,
-                    model: model,
-                    onPublished: { artifact in
-                        model.replaceArtifact(artifact)
-                    }
-                )
-            }
+        .sheet(item: $upload) { upload in
+            UploadArtifactSheet(model: upload)
         }
         .sheet(item: $reviewDraft) { preview in
             if let model, let config = model.config {
@@ -383,7 +376,7 @@ struct PublishedPagesView: View {
                         message: isFiltered
                             ? String(localized: "Try another status filter or search term. [Web Publishing]")
                             : String(localized: "Ask your assistant to publish a page or upload an HTML file or static site archive to get started. [Web Publishing]"),
-                        action: isFiltered ? nil : (String(localized: "Upload & Publish [Web Publishing]"), { showUpload = true })
+                        action: isFiltered ? nil : (String(localized: "Upload & Publish [Web Publishing]"), { startUpload(target: nil) })
                     )
                     .padding(.vertical, Theme.Space.xl)
                     .listRowBackground(Color.clear)
@@ -404,6 +397,7 @@ struct PublishedPagesView: View {
                             onOpenPage: { openPage(artifact, model: model) },
                             onOpenInSafari: { openInSafari(artifact, model: model) },
                             onPageData: { dataArtifact = artifact },
+                            onUploadNewVersion: { startUpload(target: artifact) },
                             onPreview: { openPreview(of: artifact, model: model) },
                             onExtend: { lifetime in extend(artifact, to: lifetime, model: model) },
                             onDisableAutoUpdate: { disableAutoUpdate(artifact, model: model) },
@@ -460,6 +454,14 @@ struct PublishedPagesView: View {
         case .expired: return String(localized: "Expired [Web Publishing]")
         case .revoked: return String(localized: "Revoked [Web Publishing]")
         }
+    }
+
+    /// Opens the upload sheet for a new page, or for a new version of `target` (a live page; #26825).
+    private func startUpload(target: WebPublishing.Artifact?) {
+        guard let model, let config = model.config else { return }
+        if let target, !target.acceptsNewVersions { return }
+        Haptics.tap()
+        upload = UploadArtifactModel(config: config, target: target, deps: model.uploadDeps())
     }
 
     private func copyOwnerLink(of artifact: WebPublishing.Artifact, model: PublishedPagesModel) {
@@ -706,6 +708,7 @@ private struct PublishedArtifactRow: View {
     let onOpenPage: () -> Void
     let onOpenInSafari: () -> Void
     let onPageData: () -> Void
+    let onUploadNewVersion: () -> Void
     let onPreview: () -> Void
     let onExtend: (WebPublishing.Lifetime) -> Void
     let onDisableAutoUpdate: () -> Void
@@ -945,6 +948,12 @@ private struct PublishedArtifactRow: View {
                               systemImage: Theme.Icon.safari)
                     }
                     .accessibilityIdentifier("published-pages.menu.safari.\(artifact.id.rawValue)")
+                    if artifact.acceptsNewVersions {
+                        Button(action: onUploadNewVersion) {
+                            Label(String(localized: "Upload New Version [Web Publishing]"), systemImage: Theme.Icon.upload)
+                        }
+                        .accessibilityIdentifier("published-pages.menu.upload-version.\(artifact.id.rawValue)")
+                    }
                     Menu {
                         ForEach(WebPublishing.Lifetime.presets, id: \.self) { preset in
                             Button(WebPublishingText.lifetimeLabel(preset)) {
@@ -1027,13 +1036,36 @@ private struct PublishedPageVersionsSheet: View {
         model.busyActionByArtifact[artifact.id] != nil
     }
 
+    /// Only a page that is online can go back to an old version (the hub refuses others, `409 not_active`, #26812).
+    private var canRestore: Bool { artifact.acceptsNewVersions }
+
+    /// The version whose Restore was tapped, waiting for the owner to confirm.
+    @State private var restoreCandidate: WebPublishing.Version?
+
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    Text("Restoring creates a new version and turns auto-update off. Saved page data stays as it is. [Web Publishing]")
-                        .font(Theme.Font.caption)
-                        .foregroundStyle(.secondary)
+                    if canRestore {
+                        Text("Restoring creates a new version and turns auto-update off. Saved page data stays as it is. [Web Publishing]")
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        // Why there is no Restore: only a page that is online goes back to an old version.
+                        Text("This page isn't online. Republish it to go back to an earlier version. [Web Publishing]")
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("published-pages.versions.inactive")
+                    }
+                }
+                if let error = model.errorByArtifact[artifact.id], !error.isEmpty {
+                    Section {
+                        Text(error)
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(Theme.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("published-pages.versions.error")
+                    }
                 }
                 if isLoading && versions.isEmpty {
                     Section {
@@ -1062,6 +1094,34 @@ private struct PublishedPageVersionsSheet: View {
             }
             .task(id: artifact.id) {
                 await model.loadVersions(for: artifact.id)
+            }
+            .accessibleConfirmationDialog(
+                Text(WebPublishingText.restoreConfirmTitle(version: restoreCandidate?.version ?? 0)),
+                isPresented: Binding(get: { restoreCandidate != nil }, set: { if !$0 { restoreCandidate = nil } }),
+                titleVisibility: .visible,
+                hasCancel: true,
+                requiresVisibleCancel: true,
+                presenting: restoreCandidate
+            ) { version in
+                Button(WebPublishingText.restoreConfirmAction(version: version.version)) {
+                    restoreCandidate = nil
+                    restore(version)
+                }
+                .accessibilityIdentifier("published-pages.restore.confirm")
+                Button("Cancel", role: .cancel) { restoreCandidate = nil }
+            } message: { version in
+                Text(WebPublishingText.restoreConfirmMessage(version: version.version, of: artifact))
+            }
+        }
+    }
+
+    private func restore(_ version: WebPublishing.Version) {
+        Task {
+            if await model.restoreVersion(version.version, of: artifact) != nil {
+                Haptics.success()
+                appModel.toast = Toast(String(localized: "Restored version v\(version.version) [Web Publishing]"), style: .success)
+            } else {
+                Haptics.error()
             }
         }
     }
@@ -1092,15 +1152,10 @@ private struct PublishedPageVersionsSheet: View {
                 }
             }
             Spacer(minLength: Theme.Space.xs)
-            if !isCurrent {
+            if !isCurrent, canRestore {
                 Button {
                     Haptics.tap()
-                    Task {
-                        if await model.restoreVersion(version.version, of: artifact) != nil {
-                            Haptics.success()
-                            appModel.toast = Toast(String(localized: "Restored version v\(version.version) [Web Publishing]"), style: .success)
-                        }
-                    }
+                    restoreCandidate = version
                 } label: {
                     HStack(spacing: Theme.Space.xs) {
                         ThemedIcon(Theme.Icon.undo)

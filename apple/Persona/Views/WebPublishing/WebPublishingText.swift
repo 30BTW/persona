@@ -35,8 +35,83 @@ enum WebPublishingText {
         case .sevenDays: return String(localized: "7 days [Web Publishing]")
         case .thirtyDays: return String(localized: "30 days [Web Publishing]")
         case .longTerm: return String(localized: "Long-term [Web Publishing]")
+        case .keepCurrent: return String(localized: "Keep current [Web Publishing]")
         case .unknown: return String(localized: "7 days [Web Publishing]")
         }
+    }
+
+    /// The line under an update's lifetime choice (#26825): whether the page keeps its expiry, or what it changes from and
+    /// to, both sides in the same form (a date, or "no expiry date" for a long-term page).
+    struct ExpiryNote: Equatable {
+        let text: String
+        /// The expiry changes: drawn so it stands out, as the web does.
+        let changes: Bool
+    }
+
+    /// Nil for a new page, which has no expiry yet. `now` is when the new lifetime would start (the publish).
+    static func expiryNote(isUpdate: Bool, choice: WebPublishing.Lifetime, current: WebPublishing.CurrentExpiry,
+                           now: Date = .now) -> ExpiryNote? {
+        guard isUpdate else { return nil }
+        let days = (try? choice.days) ?? WebPublishing.Lifetime.keepCurrent.rawValue
+        if choice == .keepCurrent || days < 0 || (current == .never && choice == .longTerm) {
+            switch current {
+            case .on(let date):
+                let when = expiryDate(date)
+                return ExpiryNote(text: String(localized: "Expiry stays \(when). [Web Publishing]"), changes: false)
+            case .never:
+                return ExpiryNote(text: String(localized: "Stays with no expiry date. [Web Publishing]"), changes: false)
+            case .unknown:
+                return ExpiryNote(text: String(localized: "Keeps the page's current expiry. [Web Publishing]"), changes: false)
+            }
+        }
+        let next: Date? = choice == .longTerm ? nil : now.addingTimeInterval(TimeInterval(days) * 86_400)
+        let text: String
+        switch (current, next) {
+        case (.on(let from), .some(let to)):
+            // Two dates of one day differ only in their time: show it.
+            let time: Date.FormatStyle.TimeStyle = Calendar.current.isDate(from, inSameDayAs: to) ? .shortened : .omitted
+            let fromText = expiryDate(from, time: time)
+            let toText = expiryDate(to, time: time)
+            text = String(localized: "Expiry changes from \(fromText) to \(toText). [Web Publishing]")
+        case (.on(let from), .none):
+            let fromText = expiryDate(from)
+            text = String(localized: "Expiry changes from \(fromText) to no expiry date. [Web Publishing]")
+        case (.never, .some(let to)):
+            let toText = expiryDate(to)
+            text = String(localized: "Expiry changes from no expiry date to \(toText). [Web Publishing]")
+        case (.unknown, .some(let to)):
+            let toText = expiryDate(to)
+            text = String(localized: "Expiry changes to \(toText). [Web Publishing]")
+        case (.unknown, .none), (.never, .none):
+            text = String(localized: "Expiry changes to no expiry date. [Web Publishing]")
+        }
+        return ExpiryNote(text: text, changes: true)
+    }
+
+    /// A date in the expiry line, kept on one line (its spaces do not break), so "16 Dec 2026" never splits.
+    static func expiryDate(_ date: Date, time: Date.FormatStyle.TimeStyle = .omitted) -> String {
+        date.formatted(date: .abbreviated, time: time).replacingOccurrences(of: " ", with: "\u{00A0}")
+    }
+
+    /// A page that was taken down or expired meanwhile (`409 not_active`).
+    static var pageNotActiveMessage: String {
+        String(localized: "This page is no longer online, so it can't take a new version. Republish it first. [Web Publishing]")
+    }
+
+    static func restoreConfirmTitle(version: Int) -> String {
+        String(localized: "Restore Version \(version)? [Web Publishing]")
+    }
+
+    static func restoreConfirmAction(version: Int) -> String {
+        String(localized: "Restore Version \(version) [Web Publishing]")
+    }
+
+    /// What restoring does, said before it happens: a new version from the old one, at the same link.
+    static func restoreConfirmMessage(version: Int, of artifact: WebPublishing.Artifact) -> String {
+        let next = artifact.currentVersion + 1
+        let base = String(localized: "This makes a new version, v\(next), from v\(version). The public link stays the same. [Web Publishing]")
+        guard artifact.autoUpdateEnabled else { return base }
+        return base + " " + String(localized: "Auto-update turns off. [Web Publishing]")
     }
 
     static func networkLabel(_ level: WebPublishing.NetworkLevel) -> String {

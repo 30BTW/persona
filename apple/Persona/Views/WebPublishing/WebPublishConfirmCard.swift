@@ -370,18 +370,22 @@ struct WebPublishDraftDetailBody: View {
 
     private var optionsSection: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
-            VStack(alignment: .leading, spacing: Theme.Space.s) {
-                Text("Lifetime [Web Publishing]")
-                    .font(Theme.Font.captionStrong)
-                    .foregroundStyle(Theme.primaryText)
-                Picker(String(localized: "Lifetime [Web Publishing]"), selection: $model.selectedLifetime) {
-                    ForEach(WebPublishing.Lifetime.presets, id: \.self) { preset in
-                        Text(WebPublishingText.lifetimeLabel(preset)).tag(preset)
+            if model.payload.isUpdate {
+                updateLifetime
+            } else {
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                    Text("Lifetime [Web Publishing]")
+                        .font(Theme.Font.captionStrong)
+                        .foregroundStyle(Theme.primaryText)
+                    Picker(String(localized: "Lifetime [Web Publishing]"), selection: $model.selectedLifetime) {
+                        ForEach(WebPublishing.Lifetime.presets, id: \.self) { preset in
+                            Text(WebPublishingText.lifetimeLabel(preset)).tag(preset)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .disabled(model.isBusy)
+                    .accessibilityIdentifier("web-publish.lifetime-picker")
                 }
-                .pickerStyle(.segmented)
-                .disabled(model.isBusy)
-                .accessibilityIdentifier("web-publish.lifetime-picker")
             }
 
             if model.payload.allowAutoUpdateOptIn {
@@ -403,6 +407,31 @@ struct WebPublishDraftDetailBody: View {
         .padding(Theme.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
+    }
+
+    /// A new version: five choices (Keep current first) in a menu, and the line saying what happens to the expiry
+    /// (#26825). A new page keeps its segmented presets above.
+    private var updateLifetime: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            HStack(spacing: Theme.Space.s) {
+                Text("Lifetime [Web Publishing]")
+                    .font(Theme.Font.captionStrong)
+                    .foregroundStyle(Theme.primaryText)
+                Spacer(minLength: Theme.Space.xs)
+                Picker(String(localized: "Lifetime [Web Publishing]"), selection: $model.selectedLifetime) {
+                    ForEach(model.payload.lifetimeChoices, id: \.self) { choice in
+                        Text(WebPublishingText.lifetimeLabel(choice)).tag(choice)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .disabled(model.isBusy)
+                .accessibilityIdentifier("web-publish.lifetime-picker")
+            }
+            if let note = model.expiryNote() {
+                WebPublishExpiryNoteView(note: note)
+            }
+        }
     }
 
     private func publishedView(_ artifact: WebPublishing.Artifact) -> some View {
@@ -545,6 +574,39 @@ struct WebPublishDraftDetailBody: View {
     }
 }
 
+/// What happens to a live page's expiry (#26825): a quiet line when it stays, a tinted one when it changes, so a
+/// shorter lifetime is not picked by accident.
+struct WebPublishExpiryNoteView: View {
+    let note: WebPublishingText.ExpiryNote
+
+    var body: some View {
+        if note.changes {
+            HStack(alignment: .top, spacing: Theme.Space.xs) {
+                ThemedIcon(Theme.Icon.time)
+                    .font(Theme.Font.captionStrong)
+                    .foregroundStyle(Theme.cautionText)
+                    .accessibilityHidden(true)
+                Text(note.text)
+                    .font(Theme.Font.captionMedium)
+                    .foregroundStyle(Theme.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, Theme.Space.sm)
+            .padding(.vertical, Theme.Space.xs)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.softTint(Theme.caution), in: .rect(cornerRadius: Theme.Radius.badge, style: .continuous))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("web-publish.expiry-note.change")
+        } else {
+            Text(note.text)
+                .font(Theme.Font.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("web-publish.expiry-note.keep")
+        }
+    }
+}
+
 /// Prominent warning box for secret-looking content or asset warnings detected before publishing.
 struct WebPublishWarningsBox: View {
     let warnings: [WebPublishing.Warning]
@@ -592,50 +654,61 @@ struct WebPublishConfirmFooter: View {
     var model: WebPublishConfirmModel
     var onPublished: ((WebPublishing.Artifact) -> Void)? = nil
     var onDeclined: (() -> Void)? = nil
+    /// The upload sheet's review has no Don't Publish: closing the sheet discards its draft (#26825).
+    var showsDecline = true
 
     var body: some View {
         StackingButtonRow(spacing: Theme.Space.s) {
-            Button {
-                Haptics.tap()
-                Task {
-                    if await model.decline() {
-                        onDeclined?()
-                    }
-                }
-            } label: {
-                HStack(spacing: Theme.Space.xs) {
-                    if model.phase == .declining {
-                        ProgressView().controlSize(.small)
-                    }
-                    Text("Don't Publish [Web Publishing]").buttonLabelLine()
-                }
-                .frame(maxWidth: .infinity)
+            if showsDecline {
+                declineButton
             }
-            .themedButton()
-            .disabled(model.isBusy)
-            .accessibilityIdentifier("web-publish.decline")
-
-            Button {
-                Haptics.tap()
-                Task {
-                    if let artifact = await model.publish() {
-                        onPublished?(artifact)
-                    }
-                }
-            } label: {
-                HStack(spacing: Theme.Space.xs) {
-                    if model.phase == .publishing || model.phase == .reloading {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        ThemedIcon(Theme.Icon.web)
-                    }
-                    Text("Publish [Web Publishing]").buttonLabelLine()
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .themedButton(prominent: true)
-            .disabled(model.isBusy)
-            .accessibilityIdentifier("web-publish.confirm")
+            publishButton
         }
+    }
+
+    private var declineButton: some View {
+        Button {
+            Haptics.tap()
+            Task {
+                if await model.decline() {
+                    onDeclined?()
+                }
+            }
+        } label: {
+            HStack(spacing: Theme.Space.xs) {
+                if model.phase == .declining {
+                    ProgressView().controlSize(.small)
+                }
+                Text("Don't Publish [Web Publishing]").buttonLabelLine()
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .themedButton()
+        .disabled(model.isBusy)
+        .accessibilityIdentifier("web-publish.decline")
+    }
+
+    private var publishButton: some View {
+        Button {
+            Haptics.tap()
+            Task {
+                if let artifact = await model.publish() {
+                    onPublished?(artifact)
+                }
+            }
+        } label: {
+            HStack(spacing: Theme.Space.xs) {
+                if model.phase == .publishing || model.phase == .reloading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    ThemedIcon(Theme.Icon.web)
+                }
+                Text("Publish [Web Publishing]").buttonLabelLine()
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .themedButton(prominent: true)
+        .disabled(model.isBusy)
+        .accessibilityIdentifier("web-publish.confirm")
     }
 }

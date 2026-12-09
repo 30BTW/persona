@@ -20473,6 +20473,29 @@
       },
       "comment": "Plain-language reason a held notification stayed silent because a similar alert rang within 12 hours."
     },
+    "A single .html file, or a .zip with index.html and the files it uses. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A single .html file, or a .zip with index.html and the files it uses."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "単一の .html ファイル、または index.html と使用するファイルを含む .zip。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "单个 .html 文件，或包含 index.html 及其所用文件的 .zip。"
+          }
+        }
+      }
+    },
     "A source that is off is left out, and the review says so on its last page. What Persona reads is condensed each day into a few points by your model, and the review keeps only those points. Health data is never read.": {
       "comment": "Settings › Advanced › Weekly Review: the review's sources (#19125).",
       "localizations": {
@@ -38149,6 +38172,29 @@
         }
       }
     },
+    "Auto-update turns off. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-update turns off."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動更新はオフになります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动更新会关闭。"
+          }
+        }
+      }
+    },
     "Auto-update won't install this version: %@. If you're sure it's fine, update manually.": {
       "localizations": {
         "en": {
@@ -42671,29 +42717,6 @@
         }
       }
     },
-    "Bundle File [Web Publishing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bundle File"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "バンドルファイル"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "网页文件"
-          }
-        }
-      }
-    },
     "Bundle ID [Debug Info]": {
       "extractionState": "manual",
       "localizations": {
@@ -43548,6 +43571,29 @@
         }
       }
     },
+    "Choose a file or paste HTML to continue. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a file or paste HTML to continue."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "続けるには、ファイルを選ぶか HTML を貼り付けてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择文件或粘贴 HTML 后即可继续。"
+          }
+        }
+      }
+    },
     "Clear [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -43986,6 +44032,29 @@
       },
       "extractionState": "manual"
     },
+    "Content [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Content"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンテンツ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内容"
+          }
+        }
+      }
+    },
     "Couldn't Load Page Data [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -44028,6 +44097,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "未能完成验收。请重试，或逐项验收。"
+          }
+        }
+      }
+    },
+    "Couldn't read this file. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't read this file."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このファイルを読み込めませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取这个文件。"
           }
         }
       }
@@ -93373,6 +93465,144 @@
         }
       }
     },
+    "Expiry changes from %@ to %@. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expiry changes from %1$@ to %2$@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有効期限が %1$@ から %2$@ に変わります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "到期时间将从 %1$@ 改为 %2$@。"
+          }
+        }
+      }
+    },
+    "Expiry changes from %@ to no expiry date. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expiry changes from %@ to no expiry date."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有効期限が %@ から期限なしに変わります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "到期时间将从 %@ 改为不设到期。"
+          }
+        }
+      }
+    },
+    "Expiry changes from no expiry date to %@. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expiry changes from no expiry date to %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有効期限が期限なしから %@ に変わります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将从不设到期改为 %@ 到期。"
+          }
+        }
+      }
+    },
+    "Expiry changes to %@. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expiry changes to %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有効期限が %@ に変わります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "到期时间将改为 %@。"
+          }
+        }
+      }
+    },
+    "Expiry changes to no expiry date. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expiry changes to no expiry date."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有効期限が期限なしに変わります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将改为不设到期时间。"
+          }
+        }
+      }
+    },
+    "Expiry stays %@. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expiry stays %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有効期限は %@ のままです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "到期时间保持为 %@。"
+          }
+        }
+      }
+    },
     "Explain why you're denying…": {
       "extractionState": "manual",
       "localizations": {
@@ -94471,6 +94701,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "File [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件"
+          }
+        }
+      }
     },
     "Files %lld/%lld": {
       "localizations": {
@@ -116447,6 +116700,29 @@
         }
       }
     },
+    "Keep current [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep current"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のまま"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持不变"
+          }
+        }
+      }
+    },
     "Keep the task open and choose nothing; you can undo it [Decision Menu]": {
       "extractionState": "manual",
       "localizations": {
@@ -116742,6 +117018,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "このApple WatchとiPhoneに直近6時間だけ残します。音声は自分のデバイスに留まります。他の人を録音する前に同意を得てください。"
+          }
+        }
+      }
+    },
+    "Keeps the page's current expiry. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keeps the page's current expiry."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページの現在の有効期限を維持します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留网页当前的到期时间。"
           }
         }
       }
@@ -133248,6 +133547,144 @@
       },
       "extractionState": "manual"
     },
+    "Page HTML [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page HTML"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページの HTML"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网页 HTML"
+          }
+        }
+      }
+    },
+    "Page Published [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page Published"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページを公開しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网页已发布"
+          }
+        }
+      }
+    },
+    "Paste HTML [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste HTML"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTML を貼り付け"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴 HTML"
+          }
+        }
+      }
+    },
+    "Paste or type the page's HTML [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste or type the page's HTML"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページの HTML を貼り付けるか入力"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴或输入网页的 HTML"
+          }
+        }
+      }
+    },
+    "Publishes a new version at the same link. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Publishes a new version at the same link."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じリンクで新しいバージョンを公開します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将在同一链接下发布新版本。"
+          }
+        }
+      }
+    },
+    "Publishes a new version of “%@” at the same link. Earlier versions stay in Version History. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Publishes a new version of “%@” at the same link. Earlier versions stay in Version History."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」の新しいバージョンを同じリンクで公開します。以前のバージョンはバージョン履歴に残ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在同一链接下发布“%@”的新版本，旧版本仍保留在版本历史中。"
+          }
+        }
+      }
+    },
     "Questions, decisions, and approvals still need individual attention.": {
       "extractionState": "manual",
       "localizations": {
@@ -133267,6 +133704,351 @@
           "stringUnit": {
             "state": "translated",
             "value": "问题、决策和审批仍需逐项处理。"
+          }
+        }
+      }
+    },
+    "Remove File [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove File"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルを削除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除文件"
+          }
+        }
+      }
+    },
+    "Replace [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "置き換え"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更换"
+          }
+        }
+      }
+    },
+    "Restore Version %lld [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore v%lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "v%lld に復元"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回滚到 v%lld"
+          }
+        }
+      }
+    },
+    "Restore Version %lld? [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore v%lld?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "v%lld に復元しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回滚到 v%lld？"
+          }
+        }
+      }
+    },
+    "Review [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认发布"
+          }
+        }
+      }
+    },
+    "Stays with no expiry date. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stays with no expiry date."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "期限なしのままです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持不设到期时间。"
+          }
+        }
+      }
+    },
+    "Summary [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summary"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "概要"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "简介"
+          }
+        }
+      }
+    },
+    "The page didn't load. Try again, or open it in your browser. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The page didn't load. Try again, or open it in your browser."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページを読み込めませんでした。もう一度試すか、ブラウザで開いてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "页面没有加载出来。请重试，或在浏览器中打开。"
+          }
+        }
+      }
+    },
+    "This makes a new version, v%lld, from v%lld. The public link stays the same. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This makes a new version, v%1$lld, from v%2$lld. The public link stays the same."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "v%2$lld の内容から新しいバージョン v%1$lld を作成します。公開リンクは変わりません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将用 v%2$lld 的内容创建新版本 v%1$lld，公开链接保持不变。"
+          }
+        }
+      }
+    },
+    "This page is no longer online, so it can't take a new version. Republish it first. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page is no longer online, so it can't take a new version. Republish it first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このページは公開されていないため、新しいバージョンを追加できません。先に再公開してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此网页已不在线，无法添加新版本。请先重新发布。"
+          }
+        }
+      }
+    },
+    "This page isn't online. Republish it to go back to an earlier version. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page isn't online. Republish it to go back to an earlier version."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このページは公開されていません。以前のバージョンに戻すには、先に再公開してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此网页已不在线。重新发布后才能回滚到旧版本。"
+          }
+        }
+      }
+    },
+    "Title [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Title"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タイトル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标题"
+          }
+        }
+      }
+    },
+    "Upload New Version [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload New Version"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいバージョンをアップロード"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上传新版本"
+          }
+        }
+      }
+    },
+    "Version %lld published [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "v%lld published"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "v%lld を公開しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "v%lld 已发布"
+          }
+        }
+      }
+    },
+    "Version Published [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version Published"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいバージョンを公開しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新版本已发布"
           }
         }
       }
@@ -176812,29 +177594,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Preview & Continue [Web Publishing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preview & Continue"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "プレビューを作成して続行"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "生成预览并继续"
-          }
-        }
-      }
     },
     "Preview Closed": {
       "extractionState": "manual",
@@ -267051,29 +267810,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Upload a single .html file or a .zip containing index.html and static assets. [Web Publishing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Upload a single .html file or a .zip containing index.html and static assets."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "単一の .html ファイル、または index.html と静的アセットを含む .zip をアップロードしてください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "支持单个 .html 文件，或包含 index.html 与静态资源的 .zip 压缩包。"
-          }
-        }
-      }
     },
     "Upload from Files": {
       "extractionState": "manual",

@@ -35,17 +35,24 @@ nonisolated extension APIClient {
         try await getDecodedOffMain(Self.artifactDraftPath(id))
     }
 
-    /// Uploads the local file directly from disk. The Hub reads HTML or ZIP bytes with metadata in the query.
+    /// Uploads the local file directly from disk. The Hub reads HTML or ZIP bytes with metadata in the query. With
+    /// `options.draftID` the hub updates that pending draft in place instead of making another (#26812).
     @concurrent func createArtifactDraft(file: URL, options: WebPublishing.UploadOptions) async throws -> WebPublishing.DraftPreview {
         guard file.isFileURL else { throw WebPublishing.RequestError.unsupportedBundle }
         let contentType: String
         switch file.pathExtension.lowercased() {
-        case "html": contentType = "text/html"
+        case "html", "htm": contentType = "text/html"
         case "zip": contentType = "application/zip"
         default: throw WebPublishing.RequestError.unsupportedBundle
         }
         let data = try await uploadBytes(file: file, path: Self.artifactDraftsPath, query: options.query, contentType: contentType)
         return try JSON.decoder.decode(WebPublishing.DraftPreview.self, from: data)
+    }
+
+    /// A draft from HTML the owner pasted (#26825): the hub's JSON form of the same request, `html` with the options.
+    func createArtifactDraft(html: String, options: WebPublishing.UploadOptions) async throws -> WebPublishing.DraftPreview {
+        try await post(Self.artifactDraftsPath, body: try ArtifactDraftHTMLRequest(html: html, options: options),
+                       timeout: 60, as: WebPublishing.DraftPreview.self)
     }
 
     /// Pass the draft whose preview the owner reviewed, so the ID, revision, and digest stay bound together.
@@ -193,8 +200,11 @@ nonisolated extension WebPublishing {
         var summary: String? = nil
         var networkLevel: NetworkLevel? = nil
         var allowDownloads: Bool? = nil
+        /// Nil leaves it to the hub: a new page's default, or an update keeping its page's expiry.
         var lifetime: Lifetime? = nil
         var targetArtifactID: ArtifactID? = nil
+        /// The pending draft to update in place, kept when the owner went back to edit.
+        var draftID: DraftID? = nil
 
         fileprivate var query: [String: String] {
             get throws {
@@ -204,6 +214,7 @@ nonisolated extension WebPublishing {
                 values["allow_downloads"] = allowDownloads.map(String.init)
                 values["expires_in_days"] = try lifetime.map { String(try $0.days) }
                 values["target_artifact_id"] = targetArtifactID?.rawValue
+                values["draft_id"] = draftID?.rawValue
                 return values
             }
         }
@@ -235,6 +246,8 @@ nonisolated extension WebPublishing {
         case draftChanged
         case revisionConflict
         case notRevoked
+        /// The page was taken down or expired: it takes no new version and no restore.
+        case notActive
         case disabled
         case linkKeyUnavailable
     }
@@ -248,6 +261,7 @@ nonisolated extension APIError {
         case "draft_changed": return .draftChanged
         case "revision_conflict": return .revisionConflict
         case "not_revoked": return .notRevoked
+        case "not_active": return .notActive
         case "disabled": return .disabled
         case "link_key_unavailable": return .linkKeyUnavailable
         default: return nil
@@ -292,6 +306,38 @@ private nonisolated struct PublishArtifactRequest: Encodable, Sendable {
         case contentSHA256 = "content_sha256"
         case expiresInDays = "expires_in_days"
         case autoUpdate = "auto_update"
+    }
+}
+
+/// `POST /api/v1/artifact-drafts` as JSON: pasted HTML with the upload's options (nil fields are left out).
+private nonisolated struct ArtifactDraftHTMLRequest: Encodable, Sendable {
+    let html: String
+    let title: String
+    let summary: String?
+    let networkLevel: String?
+    let allowDownloads: Bool?
+    let suggestedExpiryDays: Int?
+    let targetArtifactID: String?
+    let draftID: String?
+
+    init(html: String, options: WebPublishing.UploadOptions) throws {
+        self.html = html
+        title = options.title
+        summary = options.summary
+        networkLevel = try options.networkLevel?.wireValue
+        allowDownloads = options.allowDownloads
+        suggestedExpiryDays = try options.lifetime.map { try $0.days }
+        targetArtifactID = options.targetArtifactID?.rawValue
+        draftID = options.draftID?.rawValue
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case html, title, summary
+        case networkLevel = "network_level"
+        case allowDownloads = "allow_downloads"
+        case suggestedExpiryDays = "suggested_expiry_days"
+        case targetArtifactID = "target_artifact_id"
+        case draftID = "draft_id"
     }
 }
 

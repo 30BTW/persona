@@ -32,9 +32,27 @@ nonisolated enum WebPublishing {
         case sevenDays = 7
         case thirtyDays = 30
         case longTerm = 0
-        case unknown = -1
+        /// A new version keeps its page's current expiry (`assistantwire.ArtifactExpiryKeepCurrent`, #26825): an update
+        /// draft's `suggested_expiry_days`. Never for a new page.
+        case keepCurrent = -1
+        /// A value this build does not know; never sent (no wire value is -2).
+        case unknown = -2
 
         static let presets: [Self] = [.oneDay, .sevenDays, .thirtyDays, .longTerm]
+        /// What a new version of a live page offers: keeping its expiry first, then the presets.
+        static let updateChoices: [Self] = [.keepCurrent] + presets
+
+        /// The lifetime a draft starts with: an update keeps its page's expiry unless the hub suggests another preset
+        /// (an update draft from an older hub suggests a preset, or none); anything else is 7 days.
+        static func normalized(_ suggested: Self?, isUpdate: Bool) -> Self {
+            if isUpdate, suggested == nil || suggested == .keepCurrent { return .keepCurrent }
+            if let suggested, presets.contains(suggested) { return suggested }
+            return .sevenDays
+        }
+
+        /// What a publish or an upload sends as its lifetime: nothing when an update keeps its page's expiry, so the
+        /// hub keeps it.
+        var publishedLifetime: Self? { self == .keepCurrent ? nil : self }
 
         init(from decoder: Decoder) throws {
             self = Self(rawValue: try decoder.singleValueContainer().decode(Int.self)) ?? .unknown
@@ -89,6 +107,25 @@ nonisolated enum WebPublishing {
 
         init(from decoder: Decoder) throws {
             self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    /// A live page's expiry as it is now, for an update's line "Expiry changes from … to …" (#26825).
+    enum CurrentExpiry: Equatable, Sendable {
+        case on(Date)
+        /// Long-term: the page has no expiry date.
+        case never
+        /// The hub did not say (an older hub).
+        case unknown
+
+        init(expiresAt: Date?, longTerm: Bool?) {
+            if longTerm == true {
+                self = .never
+            } else if let expiresAt {
+                self = .on(expiresAt)
+            } else {
+                self = .unknown
+            }
         }
     }
 
@@ -304,6 +341,17 @@ nonisolated enum WebPublishing {
             return .active
         }
 
+        /// Its expiry now: a page without `expires_at` is long-term.
+        var currentExpiry: CurrentExpiry {
+            expiresAt.map(CurrentExpiry.on) ?? .never
+        }
+
+        /// A new version can be uploaded, and an old one restored, only while the page is online: the hub refuses both
+        /// on a page that was taken down or expired (`409 not_active`, #26812).
+        var acceptsNewVersions: Bool {
+            effectiveStatus == .active
+        }
+
         /// Permanent deletion is allowed only after the page has already been taken down (`status == .revoked`).
         /// Live pages and expired-but-unrevoked pages do not expose permanent deletion.
         var canPermanentDelete: Bool {
@@ -436,6 +484,9 @@ nonisolated enum WebPublishing {
         let fileCount: Int
         let warnings: [Warning]
         let suggestedExpiryDays: Lifetime
+        /// The target page's expiry when this draft updates one (nil from an older hub).
+        let currentExpiresAt: Date?
+        let currentExpiryLongTerm: Bool?
         let fallbackReason: FallbackReason?
         let revision: Int64
         let publishedArtifactID: ArtifactID?
@@ -478,6 +529,8 @@ nonisolated enum WebPublishing {
             case totalBytes = "total_bytes"
             case fileCount = "file_count"
             case suggestedExpiryDays = "suggested_expiry_days"
+            case currentExpiresAt = "current_expires_at"
+            case currentExpiryLongTerm = "current_expiry_long_term"
             case fallbackReason = "fallback_reason"
             case publishedArtifactID = "published_artifact_id"
             case publishedVersion = "published_version"
@@ -526,7 +579,10 @@ nonisolated enum WebPublishing {
         let targetArtifactID: ArtifactID?
         let networkLevel: NetworkLevel
         let allowDownloads: Bool
+        /// The lifetime the draft starts with, normalized (`Lifetime.normalized`): `.keepCurrent` only on an update.
         let suggestedExpiryDays: Lifetime
+        /// The target page's expiry now, on an update (`.unknown` from an older hub and on a new page).
+        let currentExpiry: CurrentExpiry
         let allowAutoUpdateOptIn: Bool
         let fileCount: Int
         let totalBytes: Int64
@@ -556,8 +612,16 @@ nonisolated enum WebPublishing {
             !rawPreviewURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
 
+        /// A new version of a live page, not a new page.
+        var isUpdate: Bool { targetArtifactID != nil }
+
         var normalizedLifetime: Lifetime {
-            Lifetime.presets.contains(suggestedExpiryDays) ? suggestedExpiryDays : .sevenDays
+            Lifetime.normalized(suggestedExpiryDays, isUpdate: isUpdate)
+        }
+
+        /// What the lifetime picker offers for this draft.
+        var lifetimeChoices: [Lifetime] {
+            isUpdate ? Lifetime.updateChoices : Lifetime.presets
         }
 
         func validatedPreviewURL(config: Config, appURL: URL) -> URL? {
@@ -574,7 +638,10 @@ nonisolated enum WebPublishing {
             self.targetArtifactID = draft.targetArtifactID
             self.networkLevel = draft.networkLevel
             self.allowDownloads = draft.allowDownloads
-            self.suggestedExpiryDays = draft.suggestedExpiryDays
+            self.suggestedExpiryDays = Lifetime.normalized(draft.suggestedExpiryDays, isUpdate: draft.targetArtifactID != nil)
+            self.currentExpiry = draft.targetArtifactID == nil
+                ? .unknown
+                : CurrentExpiry(expiresAt: draft.currentExpiresAt, longTerm: draft.currentExpiryLongTerm)
             self.allowAutoUpdateOptIn = draft.allowAutoUpdateOptIn
             self.fileCount = draft.fileCount
             self.totalBytes = draft.totalBytes
@@ -613,12 +680,12 @@ nonisolated enum WebPublishing {
             let summary = summaryText.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
             let targetID = rawString(obj["target_artifact_id"]).flatMap { $0.isEmpty ? nil : ArtifactID($0) }
             let network = rawString(obj["network_level"]).flatMap(NetworkLevel.init(rawValue:)) ?? .standard
-            let suggested: Lifetime
-            if let days = obj["suggested_expiry_days"]?.int, let parsed = Lifetime(rawValue: days), Lifetime.presets.contains(parsed) {
-                suggested = parsed
-            } else {
-                suggested = .sevenDays
-            }
+            let suggested = Lifetime.normalized(obj["suggested_expiry_days"]?.int.flatMap(Lifetime.init(rawValue:)),
+                                                isUpdate: targetID != nil)
+            let currentExpiry: CurrentExpiry = targetID == nil
+                ? .unknown
+                : CurrentExpiry(expiresAt: rawString(obj["current_expires_at"]).flatMap(JSON.parseDate),
+                                longTerm: obj["current_expiry_long_term"]?.bool)
             let fileCount = max(obj["file_count"]?.int ?? 1, 0)
             let totalBytes: Int64
             if let bytesDouble = obj["total_bytes"]?.double, bytesDouble.isFinite,
@@ -651,6 +718,7 @@ nonisolated enum WebPublishing {
             self.networkLevel = network
             self.allowDownloads = obj["allow_downloads"]?.bool == true
             self.suggestedExpiryDays = suggested
+            self.currentExpiry = currentExpiry
             self.allowAutoUpdateOptIn = obj["allow_auto_update_opt_in"]?.bool == true
             self.fileCount = fileCount
             self.totalBytes = totalBytes

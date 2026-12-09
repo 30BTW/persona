@@ -210,6 +210,24 @@ Live interactive owner device only (as every owner artifact endpoint), answered 
 
 Artifact DTOs (`GET /api/v1/artifacts`, `GET /api/v1/artifacts/{id}` and every owner mutation) carry `state_bytes`, `state_key_count` and `owner_state_locked`. Hub Admin's listing carries per-page `state_bytes` and `state_key_count` and the hub's totals, never keys or values.
 
+### New versions and update drafts
+
+A new version of a live page is a draft with `target_artifact_id`: an upload (`POST /api/v1/artifact-drafts` with the HTML or
+ZIP bytes and the options in the query, or JSON with `html`), or a `web_publish` call that names the page. The hub refuses a
+page that was taken down or expired (`409 not_active`). What the request leaves out comes from the page: its title,
+summary, network level and downloads, and its expiry: the draft's `suggested_expiry_days` is `-1` (keep the current expiry),
+and its DTO and confirmation card carry the page's `current_expires_at`, or `current_expiry_long_term` for a page without
+one. Publishing it without `expires_in_days` (or with `-1`) keeps the expiry; any other value replaces it. `draft_id` (query
+or JSON) updates that pending `owner_upload` draft in place (`200` instead of `201`, a new revision), so a client whose owner
+goes back to edit leaves no second draft; a client declines its uncommitted draft when the owner cancels.
+`POST /api/v1/artifacts/{id}/restore` also answers `409 not_active` on a page that is not online (#26812).
+
+The clients (web `web/src/views/artifacts/PublishedPages.tsx`; iPhone `apple/Persona/Views/WebPublishing/UploadArtifactSheet.swift`
+with `UploadArtifactModel.swift`, #26825) use one upload form for a new page and a new version: an HTML file, a ZIP or pasted
+HTML, the lifetime in the same step (Keep current first for a new version, with a line that says the expiry stays or what it
+changes from and to), and Publish directly or Preview first; a draft with warnings always goes to review. Restore is offered
+only on a page that is online, after a confirmation that it makes a new version from the old one at the same link.
+
 ### Store API for assistant actions
 
 Assistant and Agent reads and writes go through the store in `server/internal/db` (`artifacts_state.go`), scoped by `(issuer, owner_subject, artifact_id)`: `GetArtifactState`, `GetArtifactStateMany`, `ListArtifactState`, `SetArtifactState` and `DeleteArtifactState` (with `By: db.ArtifactStateByAssistant` and the hub's `artifactStateLimits()`), returning `ErrArtifactStateConflict` (an `*ArtifactStateConflictError` with the current item), `ErrArtifactStateLocked`, `ErrArtifactStateQuotaExceeded`, `ErrArtifactStateValueTooLarge`, `ErrArtifactStateInvalidKey`, `ErrArtifactStateInvalidValue`, `ErrArtifactStateInvalidScope` or `ErrArtifactNotFound`. The read-only lock applies to page and assistant writes, not to the owner's app.

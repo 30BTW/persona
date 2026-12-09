@@ -1,6 +1,8 @@
 """MOCK_WEB_PUBLISHING=1 (scripts/mock/web_publishing_mock.py): published pages with page data and owner sign-in for the
 apps' screens (#26631). The claim link signs a browser in only on a top-level navigation, once; page data reads, deletes,
-clears and exports; the read-only lock needs the page's revision; sign-out of all pages ends every session."""
+clears and exports; the read-only lock needs the page's revision; sign-out of all pages ends every session. Drafts
+(#26825): a new version keeps the page's expiry unless told otherwise, a draft_id updates the draft in place, restore
+refuses a page that is not online, and the preview pages can be made to fail."""
 import json
 import socket
 import unittest
@@ -131,6 +133,64 @@ class WebPublishingMockTests(unittest.TestCase):
         _, _, changed = self.call("PATCH", "/api/v1/artifacts/art_trip", {"expected_revision": 4, "owner_state_locked": True})
         self.assertTrue(changed["artifact"]["owner_state_locked"])
         self.assertEqual(changed["artifact"]["revision"], 5)
+
+    def upload(self, path, data, content_type):
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("POST", path, body=data, headers={"Authorization": "Bearer mock", "Content-Type": content_type})
+        res = conn.getresponse()
+        payload = json.loads(res.read())
+        conn.close()
+        return res.status, payload
+
+    def test_a_new_version_keeps_the_expiry_and_a_draft_id_updates_the_draft_in_place(self):
+        _, _, before = self.call("GET", "/api/v1/artifacts/art_trip")
+        status, created = self.upload("/api/v1/artifact-drafts?title=Trip+checklist&target_artifact_id=art_trip",
+                                      b"<!doctype html><p>v4</p>", "text/html")
+        self.assertEqual(status, 201)
+        draft = created["draft"]
+        self.assertEqual(draft["suggested_expiry_days"], -1)
+        self.assertEqual(draft["summary"], "Packing and day plans")
+        self.assertEqual(draft["current_expires_at"], before["artifact"]["expires_at"])
+        self.assertTrue(created["preview_url"].endswith("/p/preview_%s/" % draft["draft_id"]))
+
+        status, _, reused = self.call("POST", "/api/v1/artifact-drafts", {
+            "draft_id": draft["draft_id"], "title": "Trip checklist", "target_artifact_id": "art_trip", "html": "<p>v4b</p>"})
+        self.assertEqual((status, reused["draft"]["draft_id"], reused["draft"]["revision"]), (200, draft["draft_id"], 2))
+        _, _, listed = self.call("GET", "/api/v1/artifact-drafts")
+        self.assertEqual([d["draft_id"] for d in listed["drafts"]], ["draft_card", draft["draft_id"]])
+
+        _, _, published = self.call("POST", "/api/v1/artifact-drafts/%s/publish" % draft["draft_id"], {
+            "expected_revision": 2, "content_sha256": reused["draft"]["content_sha256"], "confirmed": True, "auto_update": False})
+        page = published["artifact"]
+        self.assertEqual((page["current_version"], page["expires_at"]), (4, before["artifact"]["expires_at"]))
+        _, _, state = self.call("GET", "/mock/web_publishing")
+        self.assertIn("POST /api/v1/artifact-drafts/%s/publish expiry kept" % draft["draft_id"], state["calls"])
+
+    def test_decline_settles_a_draft_and_the_card_draft_leaves_the_conversation(self):
+        _, _, card = self.call("GET", "/api/v1/artifact-drafts/draft_card")
+        self.assertEqual(card["draft"]["target_artifact_id"], "art_trip")
+        status, _, declined = self.call("POST", "/api/v1/artifact-drafts/draft_card/decline", {"expected_revision": 1})
+        self.assertEqual((status, declined["draft"]["status"]), (200, "declined"))
+        _, _, state = self.call("GET", "/mock/web_publishing")
+        self.assertEqual(state["drafts"]["draft_card"], "declined")
+        status, _, _ = self.call("POST", "/api/v1/artifact-drafts/draft_card/decline", {"expected_revision": 1})
+        self.assertEqual(status, 409)
+
+    def test_restore_makes_a_new_version_only_on_a_page_that_is_online(self):
+        status, _, refused = self.call("POST", "/api/v1/artifacts/art_old/restore", {"version": 1, "expected_revision": 6})
+        self.assertEqual((status, refused["code"]), (409, "not_active"))
+        _, _, restored = self.call("POST", "/api/v1/artifacts/art_trip/restore", {"version": 1, "expected_revision": 4})
+        self.assertEqual(restored["artifact"]["current_version"], 4)
+        _, _, versions = self.call("GET", "/api/v1/artifacts/art_trip/versions")
+        self.assertEqual(versions["versions"][0]["by_kind"], "restore")
+
+    def test_preview_pages_can_fail(self):
+        self.call("GET", "/mock/web_publishing?preview_fail=502")
+        status, _, _ = self.call("GET", "/p/preview_draft_card/")
+        self.assertEqual(status, 502)
+        self.call("GET", "/mock/web_publishing?preview_fail=off")
+        status, _, _ = self.call("GET", "/p/preview_draft_card/")
+        self.assertEqual(status, 200)
 
 
 if __name__ == "__main__":

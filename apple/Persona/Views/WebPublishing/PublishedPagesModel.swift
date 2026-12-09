@@ -4,7 +4,7 @@ import Observation
 /// Logic model for the Published Pages management screen.
 /// Owns capability gating (`/api/v1/artifacts/config`), filtering, owner-link decryption,
 /// preview token validation, expiry/auto-update updates, version history & rollback,
-/// revocation, republishing, and `.html`/`.zip` draft uploads.
+/// revocation and republishing. Uploads run in `UploadArtifactModel`, which reports its drafts here.
 @MainActor
 @Observable
 final class PublishedPagesModel {
@@ -362,9 +362,11 @@ final class PublishedPagesModel {
         }
     }
 
+    /// Makes a new version from an old one, at the same link. Only a page that is online takes it (the hub answers
+    /// `409 not_active` otherwise): the list is read again so the page shows its state, and the reason stays on its row.
     @discardableResult
     func restoreVersion(_ version: Int, of artifact: WebPublishing.Artifact) async -> WebPublishing.Artifact? {
-        guard let api = deps?.api() else { return nil }
+        guard let api = deps?.api(), artifact.acceptsNewVersions else { return nil }
         busyActionByArtifact[artifact.id] = "restore-\(version)"
         errorByArtifact[artifact.id] = nil
         defer { busyActionByArtifact[artifact.id] = nil }
@@ -373,6 +375,10 @@ final class PublishedPagesModel {
             replaceArtifact(updated)
             await loadVersions(for: artifact.id)
             return updated
+        } catch let apiError as APIError where apiError.webPublishingConflict == .notActive {
+            await load(isRefresh: true)
+            errorByArtifact[artifact.id] = WebPublishingText.pageNotActiveMessage
+            return nil
         } catch {
             errorByArtifact[artifact.id] = error.localizedDescription
             return nil
@@ -498,16 +504,23 @@ final class PublishedPagesModel {
         }
     }
 
-    func uploadDraft(file: URL, options: WebPublishing.UploadOptions) async throws -> WebPublishing.DraftPreview {
-        guard let api = deps?.api() else {
-            throw APIError(status: 503, message: String(localized: "Not Connected"))
+    /// A draft the upload sheet saved: listed with the pending drafts (once, in front) while it is pending.
+    func notePendingDraft(_ draft: WebPublishing.Draft) {
+        pendingDrafts.removeAll { $0.id == draft.id }
+        if draft.status == .pending {
+            pendingDrafts.insert(draft, at: 0)
         }
-        let preview = try await api.createArtifactDraft(file: file, options: options)
-        if preview.draft.status == .pending {
-            pendingDrafts.removeAll { $0.id == preview.draft.id }
-            pendingDrafts.insert(preview.draft, at: 0)
-        }
-        return preview
+    }
+
+    /// The upload sheet's dependencies: this hub's API, and its drafts kept in this list.
+    func uploadDeps() -> UploadArtifactModel.Deps {
+        UploadArtifactModel.Deps(
+            api: { [weak self] in self?.deps?.api() },
+            appURL: { [weak self] in self?.deps?.appURL() },
+            onDraftSaved: { [weak self] draft in self?.notePendingDraft(draft) },
+            onDraftGone: { [weak self] id in self?.removePendingDraft(id) },
+            onPublished: { [weak self] artifact in self?.replaceArtifact(artifact) }
+        )
     }
 
     private func recomputeFiltered() {

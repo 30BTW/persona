@@ -367,7 +367,8 @@ struct AgentSharingMessageCard: View {
     }
 }
 
-private struct AgentSharingExecutionRow: View {
+/// One execution step of a shared message (internal so the preview's rendering can be checked in tests).
+struct AgentSharingExecutionRow: View {
     let item: AgentShareExecution
 
     var body: some View {
@@ -392,11 +393,12 @@ private struct AgentSharingExecutionRow: View {
                         .font(Theme.Font.code)
                         .foregroundStyle(.secondary)
                 }
-                if !results.isEmpty {
+                let shown = AgentShareToolResult.shown(results)
+                if !shown.isEmpty {
                     Text("Results [Agent Sharing]")
                         .font(Theme.Font.labelStrong)
                         .foregroundStyle(.secondary)
-                    ForEach(Array(results.enumerated()), id: \.offset) { _, result in
+                    ForEach(Array(shown.enumerated()), id: \.offset) { _, result in
                         Text(verbatim: result.text)
                             .font(Theme.Font.code)
                             .foregroundStyle(.secondary)

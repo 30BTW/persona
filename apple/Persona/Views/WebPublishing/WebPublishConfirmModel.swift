@@ -87,6 +87,11 @@ final class WebPublishConfirmModel {
         return .live(title: artifact.title, publicURL: launch?.publicURL ?? publicURL, claimURL: launch?.claimURL, ownerSignIn: signIn)
     }
 
+    /// Under the lifetime of an update: whether the page keeps its expiry or what it changes from and to (#26825).
+    func expiryNote(now: Date = .now) -> WebPublishingText.ExpiryNote? {
+        WebPublishingText.expiryNote(isUpdate: payload.isUpdate, choice: selectedLifetime, current: payload.currentExpiry, now: now)
+    }
+
     var hasSecretWarnings: Bool {
         payload.warnings.contains { $0.kind == .secretSuspected }
     }
@@ -127,7 +132,7 @@ final class WebPublishConfirmModel {
             if !latest.draft.allowAutoUpdateOptIn {
                 autoUpdate = false
             }
-            if !WebPublishing.Lifetime.presets.contains(selectedLifetime) {
+            if !payload.lifetimeChoices.contains(selectedLifetime) {
                 selectedLifetime = payload.normalizedLifetime
             }
             if latest.draft.status == .pending {
@@ -155,7 +160,8 @@ final class WebPublishConfirmModel {
                 id: payload.draftID,
                 expectedRevision: payload.revision,
                 contentSHA256: payload.contentSHA256,
-                lifetime: selectedLifetime,
+                // Keeping the page's expiry sends none, so the hub keeps it.
+                lifetime: selectedLifetime.publishedLifetime,
                 autoUpdate: payload.allowAutoUpdateOptIn ? autoUpdate : false
             )
             phase = .published(artifact)

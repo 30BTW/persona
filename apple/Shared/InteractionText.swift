@@ -32,6 +32,16 @@ nonisolated extension Interaction {
         guard isWebPublish else { return nil }
         return WebPublishing.ConfirmCardPayload(toolInput: toolInput)
     }
+
+    /// A web page to publish says it in one short line: the hub's summary ("Review and publish: Trip checklist"), else the
+    /// page's title. Never the card's question, which is the whole Markdown confirmation the card itself already shows
+    /// (#26825; the web's `interactionAsk`, #26812).
+    var webPublishAskLine: String? {
+        guard isWebPublish else { return nil }
+        if let short = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !short.isEmpty { return short }
+        if let title = webPublishPayload?.title.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return title }
+        return nil
+    }
 }
 
 /// The hand-off card (`secret_handoff`, docs/extensions/secret-providers.md "Who may approve a hand-off"): secret values
@@ -107,6 +117,7 @@ nonisolated extension Interaction {
     func askLine(includeToolName: Bool) -> String? {
         switch kind {
         case .question:
+            if isWebPublish, let line = webPublishAskLine { return line }
             return questions?.first?.question
         case .plan:
             return PlanText.title(plan ?? "")
@@ -232,6 +243,7 @@ nonisolated extension Interaction {
 
     /// The words a list row shows for this card: the question, else the summary, else the tool.
     var askPreview: String? {
+        if let line = webPublishAskLine { return line }
         if let question = questions?.first?.question.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty {
             return Fmt.plain(question)
         }

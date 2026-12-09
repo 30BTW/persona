@@ -72,6 +72,13 @@ nonisolated enum AgentShareSelection: Codable, Equatable, Sendable {
 
 nonisolated struct AgentShareToolResult: Codable, Equatable, Sendable {
     var text: String
+
+    /// The results a preview shows: a tool call that ended with nothing to publish is encoded as one result with empty
+    /// text (`{"results":[{"text":""}]}`, #26757), which shows no Results heading and no empty row. A call with no result
+    /// at all (`[]`, still running or interrupted) shows none either.
+    static func shown(_ results: [Self]) -> [Self] {
+        results.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
 }
 
 /// Tagged execution item attached to an assistant message when `show_tools` is enabled.

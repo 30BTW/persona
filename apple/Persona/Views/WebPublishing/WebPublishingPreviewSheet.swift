@@ -103,11 +103,16 @@ struct WebPublishingPreviewSheet: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Theme.pageBackground.opacity(0.6))
                     } else if let loadError {
+                        // Blocked or unreachable in the app, a page may still open in the browser (#26812): offer both.
                         EmptyStateView(
                             symbol: Theme.Icon.error,
                             title: String(localized: "Couldn't Load Preview [Web Publishing]"),
                             message: loadError,
-                            action: (String(localized: "Try Again [Web Publishing]"), { reload() })
+                            action: (String(localized: "Try Again [Web Publishing]"), { reload() }),
+                            secondaryAction: (externalActionTitle, {
+                                Haptics.tap()
+                                openInSafari()
+                            })
                         )
                         .padding(Theme.Space.l)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -144,14 +149,18 @@ struct WebPublishingPreviewSheet: View {
                     } label: {
                         ThemedIcon(Theme.Icon.safari)
                     }
-                    .accessibilityLabel(target.isLivePage && ownerSignIn != nil
-                                        ? String(localized: "Open in Safari as Owner [Web Publishing]")
-                                        : String(localized: "Open in Browser [Web Publishing]"))
+                    .accessibilityLabel(externalActionTitle)
                     .accessibilityIdentifier("web-publishing-preview-external")
                 }
             }
         }
         .accessibilityIdentifier("web-publishing-preview-sheet")
+    }
+
+    private var externalActionTitle: String {
+        target.isLivePage && ownerSignIn != nil
+            ? String(localized: "Open in Safari as Owner [Web Publishing]")
+            : String(localized: "Open in Browser [Web Publishing]")
     }
 
     /// Reloads the page itself: a claim link works once, so a live page reloads its public link (the sign-in it set
@@ -222,6 +231,12 @@ nonisolated enum PublishingWebNavigationGuard {
         let candidatePort = candidate.port ?? (scheme == "https" ? 443 : 80)
         let initialPort = initialURL.port ?? (initialScheme == "https" ? 443 : 80)
         return candidatePort == initialPort
+    }
+
+    /// The page's own document came back as an error (an expired preview link's 404, a proxy's 502): the view says it
+    /// could not load and offers the browser, instead of drawing the error page as if it were the preview.
+    static func isFailedDocument(statusCode: Int) -> Bool {
+        statusCode >= 400
     }
 }
 
@@ -298,6 +313,15 @@ private struct IsolatedPublishingWebView: UIViewRepresentable {
                     allowedOriginOf: initialURL
                 )
                 return allowed ? .allow : .cancel
+            }
+            return .allow
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+            if navigationResponse.isForMainFrame, let http = navigationResponse.response as? HTTPURLResponse,
+               PublishingWebNavigationGuard.isFailedDocument(statusCode: http.statusCode) {
+                // Shown once the error page finishes loading under it (didStartProvisionalNavigation cleared it before).
+                loadError = String(localized: "The page didn't load. Try again, or open it in your browser. [Web Publishing]")
             }
             return .allow
         }

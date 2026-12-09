@@ -5,7 +5,14 @@ MOCK_WEB_PUBLISHING=1 makes the mock hub a hub with web publishing whose publish
   - the owner API: GET /api/v1/artifacts/config, GET /api/v1/artifacts (with state_bytes, state_key_count and
     owner_state_locked), GET /api/v1/artifacts/{id}, GET …/{id}/link, …/{id}/versions, POST …/{id}/preview-token,
     PATCH /api/v1/artifacts/{id} (owner_state_locked with expected_revision), POST …/{id}/permanent-delete,
-    GET /api/v1/artifact-drafts (none);
+    POST …/{id}/restore (409 not_active on a page that is not online);
+  - drafts (#26825): GET /api/v1/artifact-drafts (the pending ones), POST /api/v1/artifact-drafts (HTML or ZIP bytes with
+    the options in the query, or JSON with `html`; `target_artifact_id` makes a new version that keeps the page's title,
+    summary and expiry unless told otherwise, `suggested_expiry_days: -1`; `draft_id` updates that pending draft in place,
+    200 instead of 201), GET …/{id}, POST …/{id}/publish (`expires_in_days` left out keeps an update's expiry) and
+    POST …/{id}/decline; HTML containing "sk-" gets a secret warning;
+  - an update confirmation card in Persona's main conversation (`ix_web_publish`, the web_publish tool's card for a new
+    version of Trip checklist that keeps its expiry);
   - page sign-in: POST /api/v1/artifacts/owner-session ({"artifact_id"} or {"return_to"}: public_url, claim_url with a
     60-second one-time code), POST /api/v1/artifacts/owner-sessions/revoke-all;
   - page data: GET /api/v1/artifacts/{id}/state (scope, prefix, limit, cursor), GET|DELETE …/state/item (scope, key,
@@ -17,16 +24,20 @@ MOCK_WEB_PUBLISHING=1 makes the mock hub a hub with web publishing whose publish
     preview page at /p/<token>/.
 Three made-up pages: Trip checklist (online, with data in both scopes), Reading tracker (online, no data) and Old
 launch notes (taken down, with data). GET /mock/web_publishing answers the sessions, the claim requests' headers and
-the API calls; ?reset=1 puts the fixtures back, ?refuse_claims=<n> makes the next n claim links sign nobody in (so a
+the API calls, and the drafts' states; ?reset=1 puts the fixtures back, ?preview_fail=drop|502|off makes the preview pages
+(/p/…) close the connection unanswered or answer 502 (off again with off), ?refuse_claims=<n> makes the next n claim links sign nobody in (so a
 page shows what its stored sign-in gives) and ?auto_sign_in=on makes a visitor page follow its own sign-in link at once
 (for the apps' handling of it; off again with off). scripts/mock/test_web_publishing_mock.py drives it.
 """
 import copy
+import hashlib
+import io
 import json
 import os
 import secrets
 import threading
 import time
+import zipfile
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
@@ -51,7 +62,7 @@ def _item(value, by, hours, rev=1):
 
 PAGES = [
     {"artifact_id": "art_trip", "token": "trip_token", "title": "Trip checklist", "summary": "Packing and day plans",
-     "status": "active", "revision": 4, "locked": False, "views": 23,
+     "status": "active", "revision": 4, "locked": False, "views": 23, "version": 3, "expires_in_days": 20,
      "state": {
          "mine": {
              "todos": _item([{"text": "Book the ferry", "done": True}, {"text": "Pack rain jackets", "done": False},
@@ -66,13 +77,24 @@ PAGES = [
          },
      }},
     {"artifact_id": "art_reading", "token": "reading_token", "title": "Reading tracker", "summary": "Books this winter",
-     "status": "active", "revision": 2, "locked": False, "views": 5, "state": {"mine": {}, "public-read": {}}},
+     "status": "active", "revision": 2, "locked": False, "views": 5, "version": 2, "expires_in_days": None,
+     "state": {"mine": {}, "public-read": {}}},
     {"artifact_id": "art_old", "token": "old_token", "title": "Old launch notes", "summary": "Retired page",
-     "status": "revoked", "revision": 6, "locked": True, "views": 41,
+     "status": "revoked", "revision": 6, "locked": True, "views": 41, "version": 2, "expires_in_days": 4,
      "state": {"mine": {"draft": _item({"lines": 12}, "owner_page", 200),
                         "votes": _item({"yes": 4, "no": 1}, "owner_page", 190)},
                "public-read": {"banner": _item("We launched!", "owner_app", 180)}}},
 ]
+
+
+def _later(days):
+    return (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _version(n, title, by, days, total=18432, files=3):
+    return {"version": n, "title": title, "network_level": "standard", "allow_downloads": False,
+            "content_sha256": "sha-%d" % n, "total_bytes": total, "file_count": files, "by_kind": by,
+            "created_at": _ts(days=days)}
 
 
 def _size(value):
@@ -80,13 +102,24 @@ def _size(value):
 
 
 class WebPublishing:
-    def __init__(self):
+    def __init__(self, hub=None):
         self.lock = threading.Lock()
+        self.hub = hub  # mock_hub.py's globals (scripts/mock/mock_domains.py Hub), for the confirmation card
         self.reset()
 
     def reset(self):
         with self.lock:
             self.pages = copy.deepcopy(PAGES)
+            for p in self.pages:
+                days = p.pop("expires_in_days")
+                p["expires_at"] = None if days is None else _later(days)
+                p["versions"] = [_version(n, p["title"], "owner" if n == 1 else "assistant_confirmed", 12 - n * 3)
+                                 for n in range(p["version"], 0, -1)]
+            self.drafts = {}  # draft_id -> the draft's record (see draft_record)
+            self.next_draft = 1
+            self.preview_fail = "off"  # ?preview_fail=drop|502|off: how the preview pages (/p/…) answer
+            self.card_draft()
+            self.add_card()
             self.claims = {}  # code -> {artifact_id, return_to, expires}
             self.sessions = {}  # sid -> {"revoked": bool}
             self.claim_requests = []  # what each claim request carried
@@ -122,11 +155,12 @@ class WebPublishing:
         active = p["status"] == "active"
         return {
             "artifact_id": p["artifact_id"], "title": p["title"], "summary": p["summary"], "status": p["status"],
-            "expired": False, "current_version": 3, "revision": p["revision"], "network_level": "standard",
-            "allow_downloads": False, "entry_path": "index.html", "content_sha256": "sha-" + p["artifact_id"],
+            "expired": False, "current_version": p["version"], "revision": p["revision"],
+            "network_level": p.get("network", "standard"), "allow_downloads": p.get("allow_downloads", False),
+            "entry_path": "index.html", "content_sha256": "sha-%s-%d" % (p["artifact_id"], p["version"]),
             "total_bytes": 18432, "file_count": 3, "auto_update_enabled": False, "can_toggle_auto_update": True,
             "view_count": p["views"], "url": (self.origin(h) + "/s/" + p["token"] + "/") if active else None,
-            "expires_at": _ts(days=-30), "revoked_at": None if active else _ts(days=6),
+            "expires_at": p["expires_at"], "revoked_at": None if active else _ts(days=6),
             "revoked_by_kind": None if active else "owner", "created_at": _ts(days=12), "updated_at": _ts(days=1),
             "state_bytes": u["mine_bytes"] + u["public_read_bytes"], "state_key_count": u["mine_keys"] + u["public_read_keys"],
             "owner_state_locked": p["locked"],
@@ -156,8 +190,228 @@ class WebPublishing:
         with self.lock:
             return h.send_json({"artifacts": [self.dto(h, p) for p in self.pages], "globally_paused": False})
 
-    def drafts(self, h, req):
-        return h.send_json({"drafts": []})
+    # ---- drafts (#26825) ----
+
+    def card_draft(self):
+        """The draft behind Persona's update card (ix_web_publish): the assistant's new version of Trip checklist."""
+        trip = self.page("art_trip")
+        self.drafts["draft_card"] = {
+            "id": "draft_card", "source": "assistant_tool", "status": "pending", "title": trip["title"],
+            "summary": trip["summary"], "network": "standard", "allow_downloads": False, "target": "art_trip",
+            "suggested": -1, "sha": "sha-draft-card", "bytes": 21504, "files": 3, "warnings": [], "revision": 1,
+            "created": _ts(hours=1), "updated": _ts(hours=1)}
+
+    def add_card(self):
+        """Persona's main conversation waits on the web_publish card for the draft above, as the hub builds it
+        (server/internal/assistant/webpublishadapt/card.go): an update that keeps the page's expiry."""
+        if self.hub is None:
+            return
+        trip, d = self.page("art_trip"), self.drafts["draft_card"]
+        origin = "http://localhost:%d" % self.hub.PORT
+        expiry = trip["expires_at"].replace("T", " ")[:16] + " UTC"
+        question = ("**%s**\n\n%s\n\n- Files: 3 (21.0 KB)\n- Network: Standard\n- Downloads: Blocked\n"
+                    "- Expiry: Keeps current (%s)\n\n[Open preview](%s/p/preview_draft_card/)\n\n"
+                    "Review the preview above, then choose whether to publish this page.") % (
+            trip["title"], trip["summary"], expiry, origin)
+        card = {
+            "id": "ix_web_publish", "machine_id": "server", "session_id": "b2e4d6f8-0000-4000-8000-000000000001",
+            "session_title": "Persona", "kind": "question", "created_at": _ts(hours=0), "expires_at": _later(1),
+            "tool_name": "web_publish", "summary": "Review and publish: %s" % trip["title"], "format": "markdown",
+            "can_cancel": True, "no_hand_back": True, "outward_write": True,
+            "questions": [{"header": "Publish page", "question": question, "multi_select": False, "options": [
+                {"label": "Publish", "description": "Publish this draft and generate a public link."},
+                {"label": "Publish & auto-update in this chat",
+                 "description": "Publish now and auto-update later edits from this conversation (rollback supported)."},
+                {"label": "Don't publish", "description": "Decline this draft without creating a public link."}]}],
+            "tool_input": {
+                "draft_id": d["id"], "revision": d["revision"], "content_sha256": d["sha"],
+                "preview_url": origin + "/p/preview_draft_card/", "title": d["title"], "summary": d["summary"],
+                "target_artifact_id": "art_trip", "network_level": "standard", "allow_downloads": False,
+                "suggested_expiry_days": -1, "current_expires_at": trip["expires_at"], "allow_auto_update_opt_in": True,
+                "file_count": d["files"], "total_bytes": d["bytes"], "source_kind": "assistant_tool"}}
+        ixs = self.hub.INTERACTIONS
+        ixs[:] = [x for x in ixs if x.get("id") != card["id"]] + [card]
+
+    def draft_dto(self, h, d):
+        out = {"draft_id": d["id"], "source_kind": d["source"], "allow_auto_update_opt_in": d["source"] != "owner_upload",
+               "status": d["status"], "title": d["title"], "network_level": d["network"],
+               "allow_downloads": d["allow_downloads"], "entry_path": "index.html", "content_sha256": d["sha"],
+               "total_bytes": d["bytes"], "file_count": d["files"], "warnings": d["warnings"],
+               "suggested_expiry_days": d["suggested"], "revision": d["revision"], "expires_at": _later(1),
+               "created_at": d["created"], "updated_at": d["updated"]}
+        if d["summary"]:
+            out["summary"] = d["summary"]
+        if d["source"] == "assistant_tool":
+            out["source_conversation"] = "b2e4d6f8-0000-4000-8000-000000000001"
+            out["interaction_id"] = "ix_web_publish"
+        target = self.page(d["target"]) if d["target"] else None
+        if d["target"]:
+            out["target_artifact_id"] = d["target"]
+        if target is not None:
+            if target["expires_at"]:
+                out["current_expires_at"] = target["expires_at"]
+            else:
+                out["current_expiry_long_term"] = True
+        if d.get("published_artifact_id"):
+            out["published_artifact_id"] = d["published_artifact_id"]
+            out["published_version"] = d["published_version"]
+        return out
+
+    def preview_url(self, h, d):
+        return self.origin(h) + "/p/preview_" + d["id"] + "/" if d["status"] == "pending" else ""
+
+    def list_drafts(self, h, req):
+        with self.lock:
+            return h.send_json({"drafts": [self.draft_dto(h, d) for d in self.drafts.values() if d["status"] == "pending"]})
+
+    def draft_one(self, h, req):
+        with self.lock:
+            d = self.drafts.get(req.match["id"])
+            if d is None:
+                return h.send_json({"error": "Not found", "code": "not_found"}, 404)
+            return h.send_json({"draft": self.draft_dto(h, d), "preview_url": self.preview_url(h, d)})
+
+    def create_draft(self, h, req):
+        q = {k: v[0] for k, v in req.query.items()}
+        ctype = h.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        opts = {"title": q.get("title", "").strip(), "network": q.get("network", ""), "target": q.get("target_artifact_id", ""),
+                "draft_id": q.get("draft_id", "")}
+        summary = q.get("summary") if "summary" in q else None
+        downloads = q.get("allow_downloads")
+        downloads = None if downloads is None else downloads == "true"
+        days = int(q["expires_in_days"]) if q.get("expires_in_days", "").lstrip("-").isdigit() else None
+        files, raw = 1, req.body or b""
+        if ctype == "application/zip":
+            try:
+                files = max(1, len([n for n in zipfile.ZipFile(io.BytesIO(raw)).namelist() if not n.endswith("/")]))
+            except zipfile.BadZipFile:
+                return h.send_json({"error": "This archive could not be read.", "code": "invalid_request"}, 400)
+        elif ctype in ("application/json", ""):
+            body = req.json()
+            raw = (body.get("html") or "").encode()
+            for key, name in (("title", "title"), ("network_level", "network"), ("target_artifact_id", "target"),
+                              ("draft_id", "draft_id")):
+                if body.get(key):
+                    opts[name] = str(body[key]).strip()
+            if "summary" in body:
+                summary = body["summary"]
+            if "allow_downloads" in body:
+                downloads = bool(body["allow_downloads"])
+            if body.get("suggested_expiry_days") is not None:
+                days = int(body["suggested_expiry_days"])
+        elif ctype != "text/html":
+            return h.send_json({"error": "Upload an HTML file or a ZIP.", "code": "invalid_request"}, 400)
+        if not raw.strip():
+            return h.send_json({"error": "Add an HTML file, a ZIP or HTML text.", "code": "invalid_request"}, 400)
+        with self.lock:
+            target = None
+            if opts["target"]:
+                target = self.page(opts["target"])
+                if target is None:
+                    return h.send_json({"error": "This published page or draft was not found.", "code": "not_found"}, 404)
+                if target["status"] != "active":
+                    return h.send_json({"error": "This published page is not active.", "code": "not_active"}, 409)
+            d = None
+            if opts["draft_id"]:
+                d = self.drafts.get(opts["draft_id"])
+                if d is None or d["source"] != "owner_upload":
+                    return h.send_json({"error": "This published page or draft was not found.", "code": "not_found"}, 404)
+                if d["status"] != "pending":
+                    return h.send_json({"error": "This draft changed. Preview it again.", "code": "draft_changed"}, 409)
+            fields = {
+                "title": opts["title"] or (target["title"] if target else "Untitled page"),
+                "summary": (summary.strip() if summary is not None else (target["summary"] if target else "")),
+                "network": opts["network"] or (target.get("network", "standard") if target else "standard"),
+                "allow_downloads": downloads if downloads is not None else (target.get("allow_downloads", False) if target else False),
+                "target": opts["target"], "suggested": days if days is not None else (-1 if target else 7),
+                "sha": hashlib.sha256(raw).hexdigest(), "bytes": len(raw), "files": files, "updated": _ts(),
+                "warnings": [{"kind": "secret_suspected", "rule": "api-key", "file": "index.html", "line": 1,
+                              "snippet": "sk-…", "message": "Looks like an API key"}] if b"sk-" in raw else []}
+            if d is None:
+                draft_id = "draft_up%d" % self.next_draft
+                self.next_draft += 1
+                d = dict(fields, id=draft_id, source="owner_upload", status="pending", revision=1, created=_ts())
+                self.drafts[draft_id] = d
+                status = 201
+            else:
+                d.update(fields)
+                d["revision"] += 1
+                status = 200
+            self.note("POST", "/api/v1/artifact-drafts" + (" draft_id=" + opts["draft_id"] if opts["draft_id"] else "") +
+                      (" target=" + opts["target"] if opts["target"] else "") +
+                      (" expires_in_days=%d" % days if days is not None else ""))
+            return h.send_json({"draft": self.draft_dto(h, d), "preview_url": self.preview_url(h, d)}, status)
+
+    def settle_card(self, d):
+        if d["id"] == "draft_card":
+            ix = self.hub.INTERACTIONS if self.hub is not None else []
+            ix[:] = [x for x in ix if x.get("id") != "ix_web_publish"]
+
+    def publish_draft(self, h, req):
+        body = req.json()
+        with self.lock:
+            d = self.drafts.get(req.match["id"])
+            if d is None:
+                return h.send_json({"error": "Not found", "code": "not_found"}, 404)
+            if d["status"] != "pending" or body.get("expected_revision") != d["revision"] or body.get("content_sha256") != d["sha"]:
+                return h.send_json({"error": "This draft changed. Preview it again.", "code": "draft_changed"}, 409)
+            days = body.get("expires_in_days")
+            if d["target"]:
+                p = self.page(d["target"])
+                if p is None or p["status"] != "active":
+                    return h.send_json({"error": "This published page is not active.", "code": "not_active"}, 409)
+                p["version"] += 1
+                p["versions"].insert(0, _version(p["version"], d["title"], "owner" if d["source"] == "owner_upload"
+                                                 else "assistant_confirmed", 0, d["bytes"], d["files"]))
+            else:
+                n = len(self.pages) + 1
+                p = {"artifact_id": "art_new%d" % n, "token": "new%d_token" % n, "status": "active", "revision": 0,
+                     "locked": False, "views": 0, "version": 1, "expires_at": None, "state": {"mine": {}, "public-read": {}},
+                     "versions": [_version(1, d["title"], "owner", 0, d["bytes"], d["files"])]}
+                self.pages.insert(0, p)
+                if days is None:
+                    days = d["suggested"]
+            if days is not None and days != -1:
+                p["expires_at"] = None if days == 0 else _later(days)
+            p.update(title=d["title"], summary=d["summary"], network=d["network"], allow_downloads=d["allow_downloads"])
+            p["revision"] += 1
+            d.update(status="published", published_artifact_id=p["artifact_id"], published_version=p["version"])
+            self.settle_card(d)
+            self.note("POST", req.path + (" expires_in_days=%s" % days if "expires_in_days" in body else " expiry kept"))
+            return h.send_json({"artifact": self.dto(h, p)})
+
+    def decline_draft(self, h, req):
+        body = req.json()
+        with self.lock:
+            d = self.drafts.get(req.match["id"])
+            if d is None:
+                return h.send_json({"error": "Not found", "code": "not_found"}, 404)
+            if d["status"] != "pending" or body.get("expected_revision") != d["revision"]:
+                return h.send_json({"error": "This draft changed. Preview it again.", "code": "draft_changed"}, 409)
+            d["status"] = "declined"
+            self.settle_card(d)
+            self.note("POST", req.path)
+            return h.send_json({"draft": self.draft_dto(h, d)})
+
+    def restore(self, h, req):
+        body = req.json()
+        with self.lock:
+            p = self.page(req.match["id"])
+            if p is None:
+                return h.send_json({"error": "Not found", "code": "not_found"}, 404)
+            if p["status"] != "active":
+                return h.send_json({"error": "This published page is not active.", "code": "not_active"}, 409)
+            if body.get("expected_revision") != p["revision"]:
+                return h.send_json({"error": "This page changed elsewhere. Refresh and try again.", "code": "revision_conflict"}, 409)
+            old = next((v for v in p["versions"] if v["version"] == body.get("version")), None)
+            if old is None:
+                return h.send_json({"error": "Not found", "code": "not_found"}, 404)
+            p["version"] += 1
+            p["versions"].insert(0, dict(_version(p["version"], old["title"], "restore", 0, old["total_bytes"], old["file_count"]),
+                                         note="Restored from v%d" % old["version"]))
+            p["revision"] += 1
+            self.note("POST", req.path + " v%d" % old["version"])
+            return h.send_json({"artifact": self.dto(h, p)})
 
     def one(self, h, req):
         with self.lock:
@@ -181,12 +435,11 @@ class WebPublishing:
         return h.send_json({"url": self.origin(h) + "/s/" + p["token"] + "/"})
 
     def versions(self, h, req):
-        return h.send_json({"versions": [
-            {"version": 3, "title": "Trip checklist", "network_level": "standard", "allow_downloads": False,
-             "content_sha256": "sha-3", "total_bytes": 18432, "file_count": 3, "by_kind": "assistant_confirmed",
-             "created_at": _ts(days=1)},
-            {"version": 1, "title": "Trip checklist", "network_level": "standard", "allow_downloads": False,
-             "content_sha256": "sha-1", "total_bytes": 9216, "file_count": 2, "by_kind": "owner", "created_at": _ts(days=12)}]})
+        with self.lock:
+            p = self.page(req.match["id"])
+            if p is None:
+                return h.send_json({"error": "Not found", "code": "not_found"}, 404)
+            return h.send_json({"versions": list(p["versions"])})
 
     def preview_token(self, h, req):
         return h.send_json({"preview_url": self.origin(h) + "/p/preview_" + req.match["id"] + "/",
@@ -374,6 +627,11 @@ class WebPublishing:
             return self.send_page(h, 404, "<h1>404</h1>")
 
     def preview(self, h, req):
+        if self.preview_fail == "drop":  # the preview's host unreachable: the connection closes unanswered
+            h.close_connection = True
+            return None
+        if self.preview_fail == "502":
+            return self.send_page(h, 502, "<h1>502 Bad Gateway</h1>")
         return self.send_page(h, 200, PREVIEW_HTML)
 
     def state(self, h, req):
@@ -384,8 +642,12 @@ class WebPublishing:
                 self.refuse_claims = int(req.query["refuse_claims"][0])
             if "auto_sign_in" in req.query:
                 self.auto_sign_in = req.query["auto_sign_in"][0] == "on"
+            if "preview_fail" in req.query:
+                self.preview_fail = req.query["preview_fail"][0] if req.query["preview_fail"][0] in ("drop", "502") else "off"
             return h.send_json({"sessions": [{"revoked": s["revoked"]} for s in self.sessions.values()],
-                                "claim_requests": list(self.claim_requests), "calls": list(self.calls)})
+                                "claim_requests": list(self.claim_requests), "calls": list(self.calls),
+                                "drafts": {k: d["status"] for k, d in self.drafts.items()},
+                                "preview_fail": self.preview_fail})
 
 
 PAGE_HTML = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -418,10 +680,15 @@ def register(d):
     d.help(HELP)
     if MODE != "1":
         return
-    wp = WebPublishing()
+    wp = WebPublishing(d.hub)
     d.route("GET", "/api/v1/artifacts/config", wp.config)
     d.route("GET", "/api/v1/artifacts", wp.list)
-    d.route("GET", "/api/v1/artifact-drafts", wp.drafts)
+    d.route("GET", "/api/v1/artifact-drafts", wp.list_drafts)
+    d.route("POST", "/api/v1/artifact-drafts", wp.create_draft)
+    d.route("GET", r"/api/v1/artifact-drafts/(?P<id>[A-Za-z0-9_-]+)", wp.draft_one)
+    d.route("POST", r"/api/v1/artifact-drafts/(?P<id>[A-Za-z0-9_-]+)/publish", wp.publish_draft)
+    d.route("POST", r"/api/v1/artifact-drafts/(?P<id>[A-Za-z0-9_-]+)/decline", wp.decline_draft)
+    d.route("POST", r"/api/v1/artifacts/(?P<id>[A-Za-z0-9_-]+)/restore", wp.restore)
     d.route("POST", "/api/v1/artifacts/owner-session", wp.owner_session)
     d.route("POST", "/api/v1/artifacts/owner-sessions/revoke-all", wp.revoke_all)
     d.route("GET", r"/api/v1/artifacts/(?P<id>[A-Za-z0-9_-]+)/state", wp.state_list)
