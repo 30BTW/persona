@@ -266,15 +266,23 @@ func (s *Service) smtpSend(ctx context.Context, a *MailAccount, from string, rcp
 		client = r.c
 	}
 	defer client.Close()
+	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
+	defer stop()
 	client.CommandTimeout = networkTimeout
 	client.SubmissionTimeout = networkTimeout
 
 	_ = client.Hello(ehloName)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if auth, err := s.smtpAuth(ctx, a); err != nil {
 		return err
 	} else if auth != nil {
 		if err := client.Auth(auth); err != nil {
+			if !stop() {
+				return ctx.Err()
+			}
 			return fmt.Errorf("smtp: auth: %w", err)
 		}
 	}
@@ -288,18 +296,30 @@ func (s *Service) smtpSend(ctx context.Context, a *MailAccount, from string, rcp
 		mailOpts = &smtp.MailOptions{UTF8: true}
 	}
 	if err := client.Mail(from, mailOpts); err != nil {
+		if !stop() {
+			return ctx.Err()
+		}
 		return fmt.Errorf("smtp: mail from: %w", err)
 	}
 	for _, rcpt := range rcpts {
 		if err := client.Rcpt(rcpt, nil); err != nil {
+			if !stop() {
+				return ctx.Err()
+			}
 			return fmt.Errorf("smtp: rcpt %s: %w", rcpt, err)
 		}
 	}
 	w, err := client.Data()
 	if err != nil {
+		if !stop() {
+			return ctx.Err()
+		}
 		return fmt.Errorf("smtp: data: %w", err)
 	}
 	if _, err := w.Write(raw); err != nil {
+		if !stop() {
+			return ctx.Err()
+		}
 		return fmt.Errorf("smtp: write body: %w", err)
 	}
 	if err := w.Close(); err != nil {
@@ -308,6 +328,9 @@ func (s *Service) smtpSend(ctx context.Context, a *MailAccount, from string, rcp
 		// may have taken it: sent again, it would go twice (#9166).
 		var refused *smtp.SMTPError
 		if !errors.As(err, &refused) {
+			if !stop() {
+				return fmt.Errorf("smtp: finish body: %w: %w", ErrMaybeSent, ctx.Err())
+			}
 			return fmt.Errorf("smtp: finish body: %w: %w", ErrMaybeSent, err)
 		}
 		return fmt.Errorf("smtp: finish body: %w", err)
@@ -357,14 +380,22 @@ func (s *Service) checkSMTP(ctx context.Context, a *MailAccount) error {
 		return fmt.Errorf("dial %s: %w", addr, err)
 	}
 	defer client.Close()
+	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
+	defer stop()
 	client.CommandTimeout = networkTimeout
 
 	_ = client.Hello(ehloName)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	auth, err := s.smtpAuth(ctx, a)
 	if err != nil {
 		return err
 	}
 	if err := client.Auth(auth); err != nil {
+		if !stop() {
+			return ctx.Err()
+		}
 		return smtpLoginErr(a, err)
 	}
 	// The login was accepted, which is what the check is for. QUIT is only a goodbye: a server that hangs up
