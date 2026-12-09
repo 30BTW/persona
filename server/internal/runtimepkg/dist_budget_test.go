@@ -404,7 +404,15 @@ func TestDistBudget(t *testing.T) {
 	// Rolling back permission mode, effort, and failed model restores consistently in `applySessionOptions`
 	// and clearing stale `appliedModel` before reverting an effort-triggered family switch
 	// (`integrations/antigravity/lib/runtime.js`, #27068) adds 346 B (492,190 B -> 492,536 B).
-	const budget = 492_536
+	// Handling shell redirections in `matchShellGate` (`integrations/runtime-sdk/lib/shell-gates.js`, #27154)
+	// adds 374 B (492,536 B -> 492,910 B, measured with Go 1.27.1).
+	// Fast-failing unreadable Antigravity sessions with `retryable: false` (including pre-spawn `sendTurn`
+	// fast-fail with direct self-heal, post-`loadSession` `resumed` guard, and `discardPending`/`deferredStarts`
+	// cleanup), retiring dedicated assistant/inbox ACP workers on `session_unreadable`, excluding empty/0-step
+	// DB-less zombies, protecting active loaded `session.start` and fresh external sessions, and marking
+	// historical DB-less transcripts read-only with cached `conversations/` detection in
+	// `integrations/antigravity/lib/runtime.js` adds 1,320 B (492,910 B -> 494,230 B, measured with Go 1.27.1).
+	const budget = 494_230
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
