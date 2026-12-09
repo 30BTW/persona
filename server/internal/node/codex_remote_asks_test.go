@@ -544,3 +544,56 @@ func TestCodexRemotePlanFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexRemotePlanExitOmitsReasoningEffortForNoEffortModel(t *testing.T) {
+	n, hub, f, c, id := codexRemoteAskFixture(t)
+	f.mu.Lock()
+	f.models = map[string]any{"data": []any{
+		map[string]any{"id": "gpt-5", "model": "gpt-5", "defaultReasoningEffort": "high", "supportedReasoningEfforts": []any{
+			map[string]any{"reasoningEffort": "low"}, map[string]any{"reasoningEffort": "high"}}},
+		map[string]any{"id": "no-effort-model", "model": "no-effort-model", "supportedReasoningEfforts": []any{}},
+	}}
+	f.threadModel = "gpt-5"
+	f.threadEffort = "high"
+	f.reject, f.rejectCode = "thread/settings/update", -32601
+	f.response = func(method string, p map[string]any) (any, bool) {
+		switch {
+		case method == "thread/read" && p["includeTurns"] == true:
+			return codexRemotePlanRead("idle", "planning"), true
+		case method == "thread/prepareApprovedPlan":
+			return map[string]any{"prompt": "Execute the approved plan."}, true
+		}
+		return nil, false
+	}
+	f.mu.Unlock()
+	c.loadModels()
+	if err := c.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := n.setModelAndModes(t.Context(), id, "no-effort-model", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	hub.mu.Lock()
+	hub.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Approve: &yes} }
+	hub.mu.Unlock()
+
+	codexRemotePendingPlan(t, c, hub)
+	waitFor(t, "plan continuation started", func() bool {
+		cur := threadOf(c, remoteRaw)
+		return cur.turn == "turn-1" && !cur.startingPersonaTurn
+	})
+	turns := f.sent("turn/start")
+	if len(turns) != 1 {
+		t.Fatalf("plan continuation turns = %v", turns)
+	}
+	turn := turns[0]
+	mode, _ := turn["collaborationMode"].(map[string]any)
+	settings, _ := mode["settings"].(map[string]any)
+	if turn["model"] != "no-effort-model" || settings["model"] != "no-effort-model" {
+		t.Fatalf("plan continuation model = %v (settings=%v)", turn["model"], settings)
+	}
+	if _, hasEffort := settings["reasoning_effort"]; hasEffort {
+		t.Fatalf("plan continuation attached stale reasoning_effort for no-effort model: %v", settings)
+	}
+}

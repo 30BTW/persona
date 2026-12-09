@@ -176,6 +176,7 @@ func (n *Node) codexEffortNow(id string, c *codexRemote, t remoteThread, rollout
 // connection (conn: its generation) and thread it was made on.
 type codexPending struct {
 	model, effort, conn, thread string
+	clearEffort                 bool
 }
 
 func (n *Node) codexPendingTurn(id string, c *codexRemote, t remoteThread) (model, effort string) {
@@ -235,11 +236,14 @@ func (n *Node) mergeCodexPending(id, conn, thread, model, effort string, clearEf
 	}
 	if model != "" {
 		next.model = model
+		next.clearEffort = false
 	}
 	if clearEffort {
 		next.effort = ""
+		next.clearEffort = true
 	} else if effort != "" {
 		next.effort = effort
+		next.clearEffort = false
 	}
 	if next.model == "" && next.effort == "" {
 		m.Codex = nil
@@ -388,10 +392,13 @@ func (n *Node) metaOf(id string) quickMeta {
 
 // codexTurnSettingsTaken: a turn/start carried the pending model and/or effort; the thread runs with them from now on.
 func (n *Node) codexTurnSettingsTaken(id string, c *codexRemote, thread, model, effort string) {
+	clearEffort := false
 	n.mu.Lock()
 	if m, ok := n.modes[id]; ok && m.Codex != nil {
 		if model != "" && m.Codex.model == model {
+			clearEffort = m.Codex.clearEffort
 			m.Codex.model = ""
+			m.Codex.clearEffort = false
 		}
 		if effort != "" && m.Codex.effort == effort {
 			m.Codex.effort = ""
@@ -402,7 +409,10 @@ func (n *Node) codexTurnSettingsTaken(id string, c *codexRemote, thread, model, 
 		n.modes[id] = m
 	}
 	n.mu.Unlock()
-	c.noteThreadSettings(thread, model, effort, effort != "")
+	if !clearEffort && model != "" && effort == "" && len(c.efforts(model)) == 0 {
+		clearEffort = true
+	}
+	c.noteThreadSettings(thread, model, effort, effort != "" || clearEffort)
 }
 
 // codexEffortTaken: a turn/start carried the pending effort; the thread runs with it from now on.
