@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
@@ -634,7 +635,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	waiting := map[string]bool{}
 	asking := map[string]proto.Interaction{} // a session's card: its own before the manager's
 	for _, p := range s.fleet.interactions {
-		if p.ix.MachineID != machine || machine == mainMachine && p.ix.SessionID == mainSession && !directUserInteraction(p.ix) {
+		if p.ix.MachineID != machine || machine == mainMachine && p.ix.SessionID == mainSession && !cardpolicy.DirectUserInteraction(p.ix) {
 			continue
 		}
 		if !p.displayInteraction().NeedsAnswer() {

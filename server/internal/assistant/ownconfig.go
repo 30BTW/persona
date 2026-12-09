@@ -49,6 +49,7 @@ type ownConfig struct {
 		MemoryDreaming                bool                     `json:"memory_dreaming"`
 		CompleteAgentlessTodos        bool                     `json:"complete_agentless_todos"`
 		AutoApproveReversibleSettings bool                     `json:"auto_approve_reversible_settings"`
+		InternalFleetAutonomy         bool                     `json:"internal_fleet_autonomy"`
 		SupervisionBatchMinutes       *int                     `json:"supervision_batch_minutes"`
 		TaskExecutionWaitSeconds      *int                     `json:"task_execution_wait_seconds"`
 		TaskExecutionLegacyFallback   *bool                    `json:"task_execution_legacy_fallback"`
@@ -104,7 +105,7 @@ func readOwnConfig(file string) (ownConfig, error) {
 		return c, nil
 	}
 	b, err := managerconf.Sections(file, "project_review", "assistant.assistant_rewind_enabled", "assistant.command_gate", "assistant.auto_fresh_segment",
-		"assistant.closed_worktree_ttl_hours")
+		"assistant.closed_worktree_ttl_hours", "assistant.internal_fleet_autonomy")
 	if err != nil {
 		if os.IsNotExist(err) {
 			return c, nil
@@ -143,6 +144,7 @@ func (c ownConfig) over(h Hello) Hello {
 	// This approval bypass is manager-file-only: unlike legacy hello sections, a missing assistant section must not
 	// preserve a value supplied by the hub.
 	h.Assistant.AutoApproveReversibleSettings = c.Assistant != nil && c.Assistant.AutoApproveReversibleSettings
+	h.Assistant.InternalFleetAutonomy = c.Assistant != nil && c.Assistant.InternalFleetAutonomy
 	if a := c.Assistant; a != nil {
 		h.Assistant.MemoryDreaming = a.MemoryDreaming
 		h.Assistant.CompleteAgentlessTodos = a.CompleteAgentlessTodos

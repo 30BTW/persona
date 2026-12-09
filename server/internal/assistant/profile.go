@@ -1264,26 +1264,29 @@ type assistantView struct {
 	NotesEffective             string             `json:"notes_effective"`  // what the assistant is told about the user
 	MainTasksQuiet             bool               `json:"main_tasks_quiet"` // in effect (the setting's own is left out while unset)
 	SupervisedTasksQuietUnread bool               `json:"supervised_tasks_quiet_unread"`
-	ApprovalPlainExplain       bool               `json:"approval_plain_explain"`
-	PromptWorkerSlim           bool               `json:"prompt_worker_slim"`
-	ApprovalMirrorMain         bool               `json:"approval_mirror_main"`
-	ApprovalMirrorTools        []string           `json:"approval_mirror_tools"`
-	IdleAutoCompact            bool               `json:"idle_auto_compact"`
-	IdleAutoCompactMinutes     int                `json:"idle_auto_compact_minutes"`
-	IdleAutoCompactTokens      int                `json:"idle_auto_compact_tokens"`
-	MainAutoCompactTokens      int                `json:"main_auto_compact_tokens"`
-	MainAutoCompactTurnEnd     bool               `json:"main_auto_compact_turn_end"`
-	IdleAutoRotate             bool               `json:"idle_auto_rotate"`
-	IdleAutoRotateMinutes      int                `json:"idle_auto_rotate_minutes"`
-	IdleAutoRotateTurns        int                `json:"idle_auto_rotate_turns"`
-	IdleAutoRotateDays         int                `json:"idle_auto_rotate_days"`
-	AgyIdleAutoCompact         bool               `json:"agy_idle_auto_compact"`
-	AgyIdleAutoCompactMinutes  int                `json:"agy_idle_auto_compact_minutes"`
-	AgyIdleAutoCompactTokens   int                `json:"agy_idle_auto_compact_tokens"`
-	CacheKeepalive             bool               `json:"cache_keepalive"`
-	CacheKeepaliveMinutes      int                `json:"cache_keepalive_minutes"`
-	CacheKeepaliveMax          int                `json:"cache_keepalive_max"`
-	IdleReleaseMinutes         int                `json:"idle_release_minutes"`
+	// InternalFleetAutonomy is manager.json's assistant.internal_fleet_autonomy in effect (read only: the settings
+	// page shows the switch's state here, and only PUT /api/v1/settings/fleet-autonomy changes it).
+	InternalFleetAutonomy     bool     `json:"internal_fleet_autonomy"`
+	ApprovalPlainExplain      bool     `json:"approval_plain_explain"`
+	PromptWorkerSlim          bool     `json:"prompt_worker_slim"`
+	ApprovalMirrorMain        bool     `json:"approval_mirror_main"`
+	ApprovalMirrorTools       []string `json:"approval_mirror_tools"`
+	IdleAutoCompact           bool     `json:"idle_auto_compact"`
+	IdleAutoCompactMinutes    int      `json:"idle_auto_compact_minutes"`
+	IdleAutoCompactTokens     int      `json:"idle_auto_compact_tokens"`
+	MainAutoCompactTokens     int      `json:"main_auto_compact_tokens"`
+	MainAutoCompactTurnEnd    bool     `json:"main_auto_compact_turn_end"`
+	IdleAutoRotate            bool     `json:"idle_auto_rotate"`
+	IdleAutoRotateMinutes     int      `json:"idle_auto_rotate_minutes"`
+	IdleAutoRotateTurns       int      `json:"idle_auto_rotate_turns"`
+	IdleAutoRotateDays        int      `json:"idle_auto_rotate_days"`
+	AgyIdleAutoCompact        bool     `json:"agy_idle_auto_compact"`
+	AgyIdleAutoCompactMinutes int      `json:"agy_idle_auto_compact_minutes"`
+	AgyIdleAutoCompactTokens  int      `json:"agy_idle_auto_compact_tokens"`
+	CacheKeepalive            bool     `json:"cache_keepalive"`
+	CacheKeepaliveMinutes     int      `json:"cache_keepalive_minutes"`
+	CacheKeepaliveMax         int      `json:"cache_keepalive_max"`
+	IdleReleaseMinutes        int      `json:"idle_release_minutes"`
 
 	AutoFreshSegment *autoFreshSegmentView `json:"auto_fresh_segment,omitempty"`
 	// StartRequestedTasks is in effect, like MainTasksQuiet.
@@ -1460,12 +1463,13 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	policy := supervisionDigestPolicyOf(v)
 	staleThresholds := staleTodoThresholdsOf(v)
 	out := assistantView{MachineHandoffs: machineHandoffs && sp == "", WorkspaceNamingVersion: workspacenaming.Version, EffectiveWorkspaceRules: effectiveRules, SystemDefaults: new(workspacenaming.Defaults()), Settings: v, Manager: s.managerIdentity(), PermissionDefaults: s.permissionDefaults(), Conversations: []proto.Session{}, NotesEffective: s.notes(ctx), MainTasksQuiet: quietOn(v.MainTasksQuiet), SupervisedTasksQuietUnread: v.supervisedTasksQuietUnreadOn(),
-		TodoReadMetadata:     todoReadMetadataOf(v),
-		ApprovalPlainExplain: v.ApprovalPlainExplain != nil && *v.ApprovalPlainExplain,
-		PromptWorkerSlim:     autonomy.BoolSetting(v.OrchestrationPolicy, settings.PromptWorkerSlimKey, v.PromptWorkerSlim),
-		ApprovalMirrorMain:   quietOn(v.ApprovalMirrorMain),
-		ApprovalMirrorTools:  approvalMirrorToolNames(v),
-		StartRequestedTasks:  quietOn(v.StartRequestedTasks), RecordingDays: recordingAudioDaysOf(v), RecordingAudioDays: recordingAudioDaysOf(v),
+		InternalFleetAutonomy: s.hello(ctx).Assistant.InternalFleetAutonomy,
+		TodoReadMetadata:      todoReadMetadataOf(v),
+		ApprovalPlainExplain:  v.ApprovalPlainExplain != nil && *v.ApprovalPlainExplain,
+		PromptWorkerSlim:      autonomy.BoolSetting(v.OrchestrationPolicy, settings.PromptWorkerSlimKey, v.PromptWorkerSlim),
+		ApprovalMirrorMain:    quietOn(v.ApprovalMirrorMain),
+		ApprovalMirrorTools:   approvalMirrorToolNames(v),
+		StartRequestedTasks:   quietOn(v.StartRequestedTasks), RecordingDays: recordingAudioDaysOf(v), RecordingAudioDays: recordingAudioDaysOf(v),
 		HerdrTerminalReclaim:      quietOn(v.HerdrTerminalReclaim),
 		HerdrTerminalGraceMinutes: herdrTerminalGraceMinutes(v),
 		RecordingTextDays:         recordingTextDaysOf(v), MinutesDays: kb.MinutesDaysFor(minutesDaysSetting(v), recordingTextDaysOf(v)),

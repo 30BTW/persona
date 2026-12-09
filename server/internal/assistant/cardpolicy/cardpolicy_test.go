@@ -104,3 +104,35 @@ func TestDecisionSourcesAndPushLevel(t *testing.T) {
 		t.Fatal("category-0 card must be P1")
 	}
 }
+
+// TestDirectUserInteraction is the main conversation's card rule: agent plans, ordinary permissions and terminal
+// dialogs belong to the supervisor; an owner proposal, a detachable command-gate permission, or a six-class owner
+// permission is the owner's own.
+func TestDirectUserInteraction(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ix   proto.Interaction
+		want bool
+	}{
+		{name: "question", ix: proto.Interaction{Kind: proto.IxQuestion}, want: true},
+		{name: "elicitation", ix: proto.Interaction{Kind: proto.IxElicitation}, want: true},
+		{name: "owner proposal", ix: proto.Interaction{Kind: proto.IxPermission, OwnerProposal: true}, want: true},
+		{name: "detachable command permission", ix: proto.Interaction{Kind: proto.IxPermission, Detachable: true}, want: true},
+		{name: "in-person decision class permission", ix: proto.Interaction{Kind: proto.IxPermission, DecisionClass: proto.DecisionInPerson}, want: true},
+		{name: "outward write permission", ix: proto.Interaction{Kind: proto.IxPermission, OutwardWrite: true}, want: true},
+		{name: "secret permission", ix: proto.Interaction{Kind: proto.IxPermission, Secret: true}, want: true},
+		{name: "fields permission", ix: proto.Interaction{Kind: proto.IxPermission, Fields: []proto.Field{{Key: "k", Label: "L"}}}, want: true},
+		{name: "delegating in-person permission", ix: proto.Interaction{Kind: proto.IxPermission, DecisionClass: proto.DecisionInPerson, Delegating: true}},
+		{name: "delegating detachable permission", ix: proto.Interaction{Kind: proto.IxPermission, Detachable: true, Delegating: true}},
+		{name: "agent permission", ix: proto.Interaction{Kind: proto.IxPermission}},
+		{name: "plan", ix: proto.Interaction{Kind: proto.IxPlan}},
+		{name: "terminal dialog", ix: proto.Interaction{Kind: proto.IxScreen}},
+		{name: "delegating question", ix: proto.Interaction{Kind: proto.IxQuestion, Delegating: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DirectUserInteraction(tc.ix); got != tc.want {
+				t.Fatalf("DirectUserInteraction=%v, want %v", got, tc.want)
+			}
+		})
+	}
+}

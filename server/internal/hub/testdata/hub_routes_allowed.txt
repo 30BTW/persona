@@ -124,6 +124,7 @@ GET /api/v1/sessions/{mid}/{sid}/items/{iid}/image
 GET /api/v1/sessions/{mid}/{sid}/items/{iid}/visualization
 GET /api/v1/sessions/{mid}/{sid}/screen
 GET /api/v1/settings/account-language # account-wide assistant/hub language, full credentials only (locale_http.go)
+GET /api/v1/settings/fleet-autonomy # the owner's own switch in the built-in manager's manager.json, owner's signed-in device only (settings_fleet_autonomy.go)
 GET /api/v1/skills
 GET /api/v1/ws
 GET {bus.Path}
@@ -273,6 +274,7 @@ PUT /api/v1/pins
 PUT /api/v1/push/ln-mode # push grading switch, legacy alias (push_grading.go)
 PUT /api/v1/push/grading # push grading switch, neutral alias of ln-mode (push_grading.go)
 PUT /api/v1/settings/account-language # account-wide assistant/hub language, full credentials only (locale_http.go)
+PUT /api/v1/settings/fleet-autonomy # the owner's own switch in the built-in manager's manager.json, audited, owner's signed-in device only (settings_fleet_autonomy.go)
 
 # Phone write delivery receipts (full credentials only).
 GET /api/v1/phone/write-queue

@@ -1283,6 +1283,10 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 	if c.ownerExplicitlyRequestedRecurring(ctx, consentReq) {
 		return commitNew(ctx, false)
 	}
+	if c.internalScheduleMaySkipCard(ctx, consentReq) {
+		c.internalScheduleAudit(consentReq)
+		return commitNew(ctx, false)
+	}
 	return c.confirmRecurringTask(ctx, consentReq, func(applyCtx context.Context, _ proto.Resolution) (string, error) {
 		return commitNew(applyCtx, true)
 	})
@@ -1562,6 +1566,11 @@ func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title, 
 		Previous:      &prevCopy,
 	}
 	if c.ownerExplicitlyRequestedRecurring(ctx, consentReq) {
+		reply, err := commitOwn(ctx, false)
+		return reply, true, err
+	}
+	if c.internalScheduleMaySkipCard(ctx, consentReq) {
+		c.internalScheduleAudit(consentReq)
 		reply, err := commitOwn(ctx, false)
 		return reply, true, err
 	}
@@ -2287,6 +2296,10 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 				return "The owner did not approve the pre-run command. The routine was not changed.", nil
 			}
 		}
+		return commitRoutine(ctx, false)
+	}
+	if s.internalScheduleMaySkipCard(ctx, consentReq) {
+		s.internalScheduleAudit(consentReq)
 		return commitRoutine(ctx, false)
 	}
 	return s.confirmRecurringTask(ctx, consentReq, func(applyCtx context.Context, _ proto.Resolution) (string, error) {

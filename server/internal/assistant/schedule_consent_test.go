@@ -259,6 +259,22 @@ func TestScheduleConsentCurrentTurnOwnerRequestDirect(t *testing.T) {
 	})
 }
 
+// The owner's own words count without the phrasing the checker once knew: "至少一个小时要去巡视一遍" scheduled a
+// 1h follow-up in that very turn and still got a card (#4902986).
+func TestScheduleConsentColloquialFrequencyIsDirect(t *testing.T) {
+	f := newFakeHub().withMachine()
+	svc := newStorelessService(t, f)
+	setTasks(svc)
+	attestScheduleOwnerTurn(t, svc, f, "server", "chat-1", "至少一个小时要去巡视一遍")
+	args, _ := json.Marshal(map[string]any{"every": "1h", "title": "巡检", "prompt": "检查部署", "push": "asked", "user_requested": true})
+	if out, err := svc.runTool(t.Context(), "server", "chat-1", "schedule_followup", args); err != nil || !strings.Contains(out, "Scheduled ") {
+		t.Fatalf("expected a direct followup, out=%q err=%v", out, err)
+	}
+	if pending := svc.pendingInteractions(); len(pending) != 0 {
+		t.Fatalf("expected no card, got %+v", pending)
+	}
+}
+
 // Case 2: Model-inferred recurring creates require a phone confirmation card,
 // whether the model omits user_requested or falsely sets user_requested: true.
 func TestScheduleConsentModelInferredRequiresCard(t *testing.T) {

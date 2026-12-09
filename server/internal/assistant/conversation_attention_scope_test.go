@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -270,7 +271,7 @@ func TestMainConversationWaitingCountAndExactItems(t *testing.T) {
 	}
 	var exact []string
 	for _, ix := range cards {
-		if ix.MachineID == "server" && ix.SessionID == "conv1" && directUserInteraction(ix) {
+		if ix.MachineID == "server" && ix.SessionID == "conv1" && cardpolicy.DirectUserInteraction(ix) {
 			exact = append(exact, ix.ID)
 		}
 	}

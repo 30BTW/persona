@@ -200,3 +200,22 @@ func PushLevelForSource(source string, cat int, ix proto.Interaction) string {
 	}
 	return assistantwire.LevelP1
 }
+
+// DirectUserInteraction is the main conversation's card rule: agent plans, ordinary permissions and terminal dialogs
+// belong to the supervisor, while an owner proposal, a detachable assistant command-gate permission, or a six-class
+// owner permission (typed DecisionClass, outward write, secret, or form fields) is the owner's own to approve (a
+// supervisor cannot answer an assistant-owned interaction). It moved here from the root package, which keeps no room
+// for it (docs/server/architecture.md "The assistant root package").
+func DirectUserInteraction(ix proto.Interaction) bool {
+	if ix.Delegating || !ix.NeedsAnswer() {
+		return false
+	}
+	switch ix.Kind {
+	case proto.IxQuestion, proto.IxElicitation:
+		return true
+	case proto.IxPermission:
+		return ix.OwnerProposal || ix.Detachable || ix.DecisionClass.Valid() || ix.OutwardWrite || ix.Secret || len(ix.Fields) > 0
+	default:
+		return false
+	}
+}

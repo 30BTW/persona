@@ -51,6 +51,13 @@ var (
 		`周期(?:任务|性|巡检|检查|执行|运行)`,                    // i18n-ignore: matches owner's Chinese recurring request
 		`定期|例行(?:任务|检查|巡检)?|循环(?:任务|执行|运行)`,         // i18n-ignore: matches owner's Chinese recurring request
 		`工作日.{0,6}(?:点|\d{1,2}:\d{2}|早|晚|上午|下午|定时)`, // i18n-ignore: matches owner's Chinese recurring request
+		// A frequency asked as a span plus a count ("至少一个小时要去巡视一遍", "一小时巡检一次",
+		// "两个小时看一次"): the owner names how often, in words no 每/定时/定期 prefix carries.  The span
+		// carries no 内/之后, so a one-off ("一小时内看一遍", "一小时之后看一次") still reads as one, and
+		// the count (一次/一遍/一趟/一回) is what makes it a frequency at all.
+		`(?:至少|最少|起码)?\s*(?:\d+|[一二两三四五六七八九十半几]+)\s*个?\s*(?:小时|钟头|分钟|天|日|周|星期)\s*(?:至少|要|需要|得|就|都|必须)?\s*(?:去|来|帮我|帮忙|给我)?\s*(?:巡|检查|查|看|盯|跑|扫|过)[^\n。！？!?]{0,8}?(?:一次|一遍|一趟|一回)`, // i18n-ignore: matches owner's Chinese frequency request
+		`(?:\d+|[一二两三四五六七八九十半几]+)\s*个?\s*(?:小时|钟头|分钟|天|日|周)\s*(?:一次|一遍|一趟|一回)`,                                                                                                    // i18n-ignore: matches owner's Chinese frequency request
+		`(?:每|隔)\s*(?:\d+|[一二两三四五六七八九十半几]+)?\s*个?\s*(?:小时|钟头|分钟|半天|天|日|周|月)[^\n。！？!?]{0,12}?(?:一次|一遍|一趟|一回)`,                                                                      // i18n-ignore: matches owner's Chinese frequency request
 		// English recurrence / routine / cron phrasing
 		`\bevery\s+(?:day|morning|evening|night|afternoon|noon|hour|minute|week|weekday|workday|weekend|month|year|mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday|other\s+\w+|\d+\s*(?:m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks)|half\s+(?:an\s+)?hour)\b`,
 		`\b(?:daily|weekly|monthly|yearly|annually|hourly|weekdays|workdays|recurring|periodically|periodic|cron|routine|routines)\b`,
