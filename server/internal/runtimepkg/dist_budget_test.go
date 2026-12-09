@@ -367,7 +367,12 @@ func TestDistBudget(t *testing.T) {
 	// amount rather than weakening the gate (issue #26590).
 	// Clearing stale archivedIds in `integrations/antigravity/lib/desktop.js` when conversations are unarchived
 	// directly in Antigravity Desktop (#26705) adds 91 B (470,928 B -> 471,019 B).
-	const budget = 471_019
+	// Throttling repeated/oscillating `summary_behind` unknown-status log churn, coalescing concurrent
+	// `createColdStartGate()` waits onto a single-flight window with adaptive cooldown backoff and busy-source
+	// reporting, attributing ACP `SIGTERM`/exit logs with explicit teardown reasons, and adding UTC RFC3339
+	// timestamps to `companion.mjs` (`antigravity/{companion.mjs,lib/{acp,runtime,start-gate}.js}`, #26408)
+	// adds 1,381 B (471,019 B -> 472,400 B, measured with Go 1.27.1).
+	const budget = 472_400
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

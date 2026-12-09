@@ -58,9 +58,9 @@
       "outSha256": "c7597f91afcb47b6c4428ab4cb4948e5fb93bef6e930fcf13260f7c7c81c012c"
     },
     "src/start-gate.ts": {
-      "srcSha256": "3dcc2352b33b35d9069774a3028cf1f69f07b22c357594a2f9acc7a9a696c7d6",
+      "srcSha256": "e135765729612c9100de690c3bd3d086635be39805de89adf0100fd3310c8b03",
       "out": "lib/start-gate.js",
-      "outSha256": "a1326cffd9334afe347bcb14e8904dfa2f7b2dcde350be747e731d2c5fabda4f"
+      "outSha256": "79f077bee97bfc43d62ffb15e9af7382998b4e84198f457360fd96de0a21ac43"
     },
     "src/summary-db.ts": {
       "srcSha256": "09aae78c978c006b26dfe0ec504ac73ff68a2e4cd3b7dd7b39d865b03a8ddff0",

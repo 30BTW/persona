@@ -163,3 +163,109 @@ test('readCpuCores takes the scheduler parallelism and a cgroup v2 CPU quota', (
   assert.equal(readCpuCores({ platform: 'win32', availableParallelism: () => { throw new Error('x') }, cpus: () => [1, 2, 3] }), 3)
   assert.ok(Number.isNaN(readCpuCores({ platform: 'win32', availableParallelism: () => 0, cpus: () => [] })))
 })
+
+test('createColdStartGate coalesces concurrent callers into one wait/log window and reports busy source (#26408)', async () => {
+  const gate = createColdStartGate({ cooldownMs: 5_000 })
+  const logs = []
+  const startedAt = performance.now()
+  const [a, b, c] = await Promise.all([
+    gate.wait({ busy: () => 'tracked', signal: new AbortController().signal, maxMs: 70, pollMs: 15, log: (m) => logs.push(m) }),
+    gate.wait({ busy: () => 'tracked', signal: new AbortController().signal, maxMs: 70, pollMs: 15, log: (m) => logs.push(m) }),
+    gate.wait({ busy: () => 'tracked', signal: new AbortController().signal, maxMs: 70, pollMs: 15, log: (m) => logs.push(m) }),
+  ])
+  const elapsed = performance.now() - startedAt
+  assert.deepEqual([a, b, c], ['timeout', 'timeout', 'timeout'])
+  assert.ok(elapsed >= 60 && elapsed < 250, `concurrent waits should share one window, elapsed=${elapsed}`)
+  const events = logs.map((l) => JSON.parse(l))
+  assert.deepEqual(events, [
+    { event: 'agy_cold_start_gate', outcome: 'waiting', maxMs: 70, source: 'tracked' },
+    { event: 'agy_cold_start_gate', outcome: 'timeout', source: 'tracked' },
+  ])
+})
+
+test('createColdStartGate spares remaining concurrent waiters when one caller aborts and cancels cleanly when all abort (#26408)', async () => {
+  const gate = createColdStartGate({ cooldownMs: 5_000 })
+  const logs = []
+  let busy = 'external_native_working'
+  const ac1 = new AbortController()
+  const ac2 = new AbortController()
+  const p1 = gate.wait({ busy: () => busy, signal: ac1.signal, maxMs: 300, pollMs: 15, log: (m) => logs.push(m) })
+  const p2 = gate.wait({ busy: () => busy, signal: ac2.signal, maxMs: 300, pollMs: 15, log: (m) => logs.push(m) })
+  setTimeout(() => ac1.abort(new Error('caller-1-cancelled')), 20)
+  setTimeout(() => { busy = false }, 55)
+  await assert.rejects(p1, /caller-1-cancelled/)
+  assert.equal(await p2, 'idle')
+  const events = logs.map((l) => JSON.parse(l))
+  assert.deepEqual(events, [
+    { event: 'agy_cold_start_gate', outcome: 'waiting', maxMs: 300, source: 'external_native_working' },
+    { event: 'agy_cold_start_gate', outcome: 'idle' },
+  ])
+
+  // If all callers abort, no timeout is logged and sustained cooldown is not armed.
+  logs.length = 0
+  busy = 'tracked'
+  const ac3 = new AbortController()
+  const p3 = gate.wait({ busy: () => busy, signal: ac3.signal, maxMs: 300, pollMs: 15, log: (m) => logs.push(m) })
+  setTimeout(() => ac3.abort(new Error('only-caller-aborted')), 20)
+  await assert.rejects(p3, /only-caller-aborted/)
+  assert.deepEqual(logs.map((l) => JSON.parse(l)), [
+    { event: 'agy_cold_start_gate', outcome: 'waiting', maxMs: 300, source: 'tracked' },
+  ])
+  const after = await gate.wait({ busy: () => busy, signal: new AbortController().signal, maxMs: 40, pollMs: 15, log: (m) => logs.push(m) })
+  assert.equal(after, 'timeout')
+})
+
+test('createColdStartGate applies adaptive cooldown backoff on consecutive timeouts and resets on idle (#26408)', async () => {
+  let clock = 1000
+  const gate = createColdStartGate({ cooldownMs: 100, maxCooldownMs: 400, now: () => clock })
+  const logs = []
+  let busy = 'external_native_working'
+
+  // 1st timeout arms 100ms cooldown (clock advances past deadline inside busy check).
+  let polls = 0
+  assert.equal(await gate.wait({
+    busy: () => { if (++polls > 1) clock += 50; return busy },
+    signal: new AbortController().signal,
+    maxMs: 40,
+    pollMs: 5,
+    log: (m) => logs.push(m),
+  }), 'timeout')
+  // Within 100ms cooldown -> skipped_sustained with source.
+  clock += 80
+  assert.equal(await gate.wait({ busy: () => busy, signal: new AbortController().signal, maxMs: 40, pollMs: 5, log: (m) => logs.push(m) }), 'skipped_sustained')
+  assert.equal(JSON.parse(logs.at(-1)).source, 'external_native_working')
+
+  // Past 1st 100ms cooldown -> 2nd consecutive timeout arms 200ms cooldown.
+  clock += 30
+  polls = 0
+  assert.equal(await gate.wait({
+    busy: () => { if (++polls > 1) clock += 50; return busy },
+    signal: new AbortController().signal,
+    maxMs: 40,
+    pollMs: 5,
+    log: (m) => logs.push(m),
+  }), 'timeout')
+  // At +150ms (past base 100ms, within 200ms backed-off cooldown) -> still skipped_sustained.
+  clock += 150
+  assert.equal(await gate.wait({ busy: () => busy, signal: new AbortController().signal, maxMs: 40, pollMs: 5, log: (m) => logs.push(m) }), 'skipped_sustained')
+
+  // Idle check clears both cooldown and consecutive backoff counter.
+  busy = false
+  assert.equal(await gate.wait({ busy: () => busy, signal: new AbortController().signal, maxMs: 40, pollMs: 5 }), 'idle')
+  busy = 'tracked'
+  polls = 0
+  assert.equal(await gate.wait({
+    busy: () => { if (++polls > 1) clock += 50; return busy },
+    signal: new AbortController().signal,
+    maxMs: 40,
+    pollMs: 5,
+  }), 'timeout')
+  clock += 110
+  polls = 0
+  assert.equal(await gate.wait({
+    busy: () => { if (++polls > 1) clock += 50; return busy },
+    signal: new AbortController().signal,
+    maxMs: 40,
+    pollMs: 5,
+  }), 'timeout', 'after idle reset, cooldown returns to base 100ms instead of staying backed off at 200ms')
+})

@@ -615,3 +615,67 @@ test('close releases summary lag cache and timer, cache size is bounded by maxSu
   await delay(150)
   assert.equal(fx.runtime._debugStats().summaryLagTimerCount, 0)
 })
+
+test('throttles repeated and minor-oscillation summary_behind unknown-status logs while reporting significant jumps, other reasons, recovery, and post-throttle updates (#26408)', { timeout: 15_000 }, async (t) => {
+  const ID6 = '11111111-2222-4333-8444-555555555556'
+  const behindSteps = (label) => [
+    { step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', created_at: AT, content: label },
+    { step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: AT, content: `${label} reply` },
+  ]
+  const fx = await setupRuntime(t, {
+    sessions: [
+      { rawId: ID1, steps: behindSteps('S1'), summary: { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 1 } },
+      { rawId: ID2, steps: behindSteps('S2'), summary: { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 2 } },
+      { rawId: ID3, steps: behindSteps('S3'), summary: { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 2 } },
+      { rawId: ID4, steps: behindSteps('S4'), summary: { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 2 } },
+      { rawId: ID5, steps: behindSteps('S5'), summary: { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 2 } },
+      { rawId: ID6, steps: behindSteps('S6'), summary: { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 2 } },
+    ],
+    runtimeOptions: { summaryBehindGraceMs: 0, unknownReportThrottleMs: 2000 },
+  })
+  const unknownLogs = () => fx.logs.filter((m) => m.startsWith('agy unknown status:'))
+
+  // Initial persistent summary_behind logs once.
+  assert.deepEqual(unknownLogs(), ['agy unknown status: summary_behind 1'])
+
+  // Unchanged repeated poll emits nothing.
+  await fx.refresh(ID1, 'Poll 1')
+  assert.deepEqual(unknownLogs(), ['agy unknown status: summary_behind 1'])
+
+  // Minor ±1 oscillation (1 -> 2 -> 1 -> 2) within the throttle window is suppressed.
+  fx.upsert(ID2, { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 1 })
+  await fx.refresh(ID2, 'Lag 2')
+  fx.upsert(ID2, { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 2 })
+  await fx.refresh(ID2, 'Back to 1')
+  fx.upsert(ID2, { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 1 })
+  await fx.refresh(ID2, 'Lag 2 again')
+  assert.deepEqual(unknownLogs(), ['agy unknown status: summary_behind 1'], 'minor ±1 summary_behind oscillations must be throttled')
+
+  // After throttle window elapses while count differs (still 2), it logs once.
+  await delay(2100)
+  await fx.refresh(ID2, 'After throttle')
+  assert.deepEqual(unknownLogs(), [
+    'agy unknown status: summary_behind 1',
+    'agy unknown status: summary_behind 2',
+  ])
+
+  // Non-summary_behind reason change (e.g. no_summary) logs immediately without waiting for throttle.
+  fx.removeSummary(ID3)
+  await fx.refresh(ID3, 'Missing summary')
+  assert.equal(unknownLogs().at(-1), 'agy unknown status: no_summary 1, summary_behind 2')
+
+  // Restoring ID3 clears no_summary and logs immediately.
+  fx.upsert(ID3, { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 2 })
+  await fx.refresh(ID3, 'Restored summary')
+  assert.equal(unknownLogs().at(-1), 'agy unknown status: summary_behind 2')
+
+  // Significant jump in summary_behind (2 -> 6, delta 4 >= max(4, ceil(2*0.5))) logs immediately within throttle window.
+  for (const id of [ID3, ID4, ID5, ID6]) fx.upsert(id, { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 1 })
+  await fx.refresh(ID6, 'Spike to 6')
+  assert.equal(unknownLogs().at(-1), 'agy unknown status: summary_behind 6')
+
+  // Full recovery to none logs immediately even within throttle window.
+  for (const id of [ID1, ID2, ID3, ID4, ID5, ID6]) fx.upsert(id, { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 2 })
+  await fx.refresh(ID1, 'All recovered')
+  assert.equal(unknownLogs().at(-1), 'agy unknown status: none')
+})

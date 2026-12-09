@@ -162,6 +162,8 @@ async function testCompanionFlags(t, flags, source) {
   assert.equal(node.hello.agent, 'agy')
   assert.equal(node.hello.launcher, 'agy-alt')
   await until('startup log line', () => stderr.join('').includes('persona-agy-alt: started Alt Agy (agy-alt) runtime for Persona'))
+  const startLine = stderr.join('').split('\n').find((line) => line.includes('persona-agy-alt: started Alt Agy (agy-alt) runtime for Persona'))
+  assert.match(startLine, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z persona-agy-alt: started Alt Agy \(agy-alt\) runtime for Persona$/, 'companion.mjs logs must carry a UTC RFC3339 timestamp prefix')
 }
 for (const [flags, source] of [[[], 'external'], [['--parent-stdin'], 'builtin'], [['--source', 'custom'], 'custom'], [['--parent-stdin', '--companion-source', 'external'], 'external']]) {
   test('companion.mjs forwards CLI flags: ' + source + flags.join(' '), (t) => testCompanionFlags(t, flags, source))

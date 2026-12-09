@@ -45,8 +45,10 @@ export interface ReadCpuCoresOptions {
   cpus?: () => unknown[];
 }
 
+export type ColdStartBusyResult = boolean | string;
+
 export interface WaitForColdStartOptions {
-  busy: (startedAt?: number) => boolean;
+  busy: (startedAt?: number) => ColdStartBusyResult;
   signal: AbortSignal;
   log?: (line: string) => void;
   maxMs?: number;
@@ -54,6 +56,12 @@ export interface WaitForColdStartOptions {
 }
 
 export type ColdStartOutcome = "skipped" | "idle" | "timeout" | "skipped_sustained";
+
+export interface CreateColdStartGateOptions {
+  cooldownMs?: number;
+  maxCooldownMs?: number;
+  now?: () => number;
+}
 
 export interface ColdStartGate {
   wait(options: WaitForColdStartOptions): Promise<ColdStartOutcome>;
@@ -232,6 +240,17 @@ export function resolveSharedAcpMax({
   };
 }
 
+function busySourceOf(value: ColdStartBusyResult): string {
+  return typeof value === "string" ? value : "";
+}
+
+function abortErrorOf(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) return signal.reason;
+  const err = new Error("The operation was aborted");
+  err.name = "AbortError";
+  return err;
+}
+
 // This is a courtesy window, not an inter-process lock. Never extend the deadline
 // when activity changes: a new user message must eventually start even if busy.
 export async function waitForColdStart({
@@ -247,28 +266,42 @@ export async function waitForColdStart({
   }
   const deadline = performance.now() + maxMs;
   let waiting = false;
-  while (!signal.aborted && performance.now() < deadline && busy()) {
+  let lastSource = "";
+  let curBusy: ColdStartBusyResult = false;
+  while (!signal.aborted && performance.now() < deadline && (curBusy = busy())) {
+    lastSource = busySourceOf(curBusy) || lastSource;
     if (!waiting) {
       waiting = true;
-      log(JSON.stringify({ event: "agy_cold_start_gate", outcome: "waiting", maxMs }));
+      log(JSON.stringify({ event: "agy_cold_start_gate", outcome: "waiting", maxMs, ...(lastSource ? { source: lastSource } : {}) }));
     }
     await delay(Math.min(pollMs, Math.max(0, deadline - performance.now())), undefined, { signal });
   }
   signal.throwIfAborted();
   if (!waiting) return "idle";
-  const outcome: ColdStartOutcome = performance.now() >= deadline && busy() ? "timeout" : "idle";
-  log(JSON.stringify({ event: "agy_cold_start_gate", outcome }));
+  const finalBusy = performance.now() >= deadline ? busy() : false;
+  const outcome: ColdStartOutcome = finalBusy ? "timeout" : "idle";
+  const outSource = outcome === "timeout" ? busySourceOf(finalBusy) || lastSource : "";
+  log(JSON.stringify({ event: "agy_cold_start_gate", outcome, ...(outSource ? { source: outSource } : {}) }));
   return outcome;
 }
 
-// Coalesces concurrent cold starts onto one courtesy window and skips repeated full-window waits
-// while sustained long-running work remains active until an idle check clears the cooldown.
+// Coalesces concurrent cold starts onto one single-flight courtesy window and backs off repeated
+// full-window waits while sustained long-running work remains active until an idle check clears it.
 export function createColdStartGate({
   cooldownMs = 60_000,
+  maxCooldownMs,
   now = () => performance.now(),
-}: { cooldownMs?: number; now?: () => number } = {}): ColdStartGate {
+}: CreateColdStartGateOptions = {}): ColdStartGate {
+  const capCooldownMs = Math.max(cooldownMs, maxCooldownMs ?? cooldownMs * 4);
   let sustainedUntil = 0;
-  let activeDeadline = 0;
+  let consecutiveTimeouts = 0;
+  let generation = 0;
+  let inFlight: {
+    deadline: number;
+    controller: AbortController;
+    waiters: Set<symbol>;
+    promise: Promise<ColdStartOutcome>;
+  } | null = null;
   return {
     async wait({
       busy,
@@ -280,42 +313,120 @@ export function createColdStartGate({
       signal?.throwIfAborted?.();
       if (!(maxMs > 0)) return "skipped";
       const gateStartedAt = Date.now();
-      if (!busy(gateStartedAt)) {
-        sustainedUntil = 0;
-        activeDeadline = 0;
+      const firstBusy = busy(gateStartedAt);
+      if (!firstBusy) {
+        if (!inFlight) {
+          sustainedUntil = 0;
+          consecutiveTimeouts = 0;
+        }
         return "idle";
       }
+      const source = busySourceOf(firstBusy);
       const startAt = now();
       if (sustainedUntil > startAt) {
-        log(JSON.stringify({ event: "agy_cold_start_gate", outcome: "skipped_sustained", maxMs }));
+        log(JSON.stringify({ event: "agy_cold_start_gate", outcome: "skipped_sustained", maxMs, ...(source ? { source } : {}) }));
         return "skipped_sustained";
       }
-      const deadline = activeDeadline > startAt ? Math.min(activeDeadline, startAt + maxMs) : startAt + maxMs;
-      if (deadline > activeDeadline) activeDeadline = deadline;
-      let waiting = false;
-      while (!signal.aborted && now() < deadline && busy(gateStartedAt)) {
-        if (!waiting) {
-          waiting = true;
-          log(JSON.stringify({ event: "agy_cold_start_gate", outcome: "waiting", maxMs }));
+      let flight = inFlight;
+      if (!flight) {
+        const gen = generation;
+        const controller = new AbortController();
+        const deadline = startAt + maxMs;
+        const waiters = new Set<symbol>();
+        const created: NonNullable<typeof inFlight> = {
+          deadline,
+          controller,
+          waiters,
+          promise: Promise.resolve("idle"),
+        };
+        flight = created;
+        inFlight = created;
+        created.promise = (async (): Promise<ColdStartOutcome> => {
+          let waiting = false;
+          let lastSource = source;
+          try {
+            let curBusy: ColdStartBusyResult = firstBusy;
+            while (!controller.signal.aborted && now() < deadline && curBusy) {
+              lastSource = busySourceOf(curBusy) || lastSource;
+              if (!waiting) {
+                waiting = true;
+                log(JSON.stringify({ event: "agy_cold_start_gate", outcome: "waiting", maxMs, ...(lastSource ? { source: lastSource } : {}) }));
+              }
+              await delay(Math.min(pollMs, Math.max(0, deadline - now())), undefined, { signal: controller.signal });
+              curBusy = busy(gateStartedAt);
+            }
+            if (controller.signal.aborted) return "idle";
+            const stillBusy = waiting ? curBusy : busy(gateStartedAt);
+            if (!stillBusy) {
+              if (gen === generation) {
+                sustainedUntil = 0;
+                consecutiveTimeouts = 0;
+              }
+              if (waiting) log(JSON.stringify({ event: "agy_cold_start_gate", outcome: "idle" }));
+              return "idle";
+            }
+            lastSource = busySourceOf(stillBusy) || lastSource;
+            if (gen === generation) {
+              const backoffMs = Math.min(capCooldownMs, cooldownMs * 2 ** Math.min(consecutiveTimeouts, 6));
+              consecutiveTimeouts++;
+              sustainedUntil = now() + backoffMs;
+            }
+            if (waiting) log(JSON.stringify({ event: "agy_cold_start_gate", outcome: "timeout", ...(lastSource ? { source: lastSource } : {}) }));
+            return "timeout";
+          } catch (err) {
+            if (controller.signal.aborted) return "idle";
+            throw err;
+          } finally {
+            if (inFlight === created) inFlight = null;
+          }
+        })();
+      }
+      const token = Symbol();
+      flight.waiters.add(token);
+      const callerDeadline = startAt + maxMs;
+      const ownCapMs = callerDeadline < flight.deadline ? Math.max(0, callerDeadline - now()) : -1;
+      let onAbort: (() => void) | undefined;
+      let capTimer: ReturnType<typeof setTimeout> | undefined;
+      const detach = () => {
+        clearTimeout(capTimer);
+        if (onAbort) signal.removeEventListener("abort", onAbort);
+        flight.waiters.delete(token);
+        if (flight.waiters.size === 0 && !flight.controller.signal.aborted) {
+          if (inFlight === flight) inFlight = null;
+          flight.controller.abort();
         }
-        await delay(Math.min(pollMs, Math.max(0, deadline - now())), undefined, { signal });
+      };
+      try {
+        if (signal.aborted) {
+          detach();
+          signal.throwIfAborted();
+        }
+        const races: Promise<ColdStartOutcome>[] = [flight.promise];
+        races.push(new Promise<ColdStartOutcome>((_, reject) => {
+          onAbort = () => {
+            detach();
+            reject(abortErrorOf(signal));
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+        }));
+        if (ownCapMs >= 0) {
+          races.push(new Promise<ColdStartOutcome>((resolve) => {
+            capTimer = setTimeout(() => resolve("timeout"), ownCapMs);
+            capTimer.unref?.();
+          }));
+        }
+        const outcome = await Promise.race(races);
+        signal.throwIfAborted();
+        return outcome;
+      } finally {
+        detach();
       }
-      signal.throwIfAborted();
-      const stillBusy = busy(gateStartedAt);
-      if (!stillBusy) {
-        sustainedUntil = 0;
-        activeDeadline = 0;
-        if (waiting) log(JSON.stringify({ event: "agy_cold_start_gate", outcome: "idle" }));
-        return "idle";
-      }
-      sustainedUntil = now() + cooldownMs;
-      if (activeDeadline <= deadline) activeDeadline = 0;
-      if (waiting) log(JSON.stringify({ event: "agy_cold_start_gate", outcome: "timeout" }));
-      return "timeout";
     },
     reset(): void {
+      generation++;
       sustainedUntil = 0;
-      activeDeadline = 0;
+      consecutiveTimeouts = 0;
+      inFlight = null;
     },
   };
 }

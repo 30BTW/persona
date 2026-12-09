@@ -446,3 +446,51 @@ it('a failed gate can retry without leaking a startup flight', TIMEOUT, async (t
   await client.ensureStarted()
   assert.ok(client.proc?.pid)
 })
+
+it('attributes ACP exit logs for shutdown, idle, capacity, stale recycle, and unexpected SIGTERM (#26408)', TIMEOUT, async (t) => {
+  // 1. recycle('idle', true) -> reason=idle
+  const r1 = fakeClient(t, 'ok')
+  await r1.client.ensureStarted()
+  await r1.client.recycle('idle', true)
+  assert.ok(
+    r1.logs.some((line) => /agy acp exited \(code=null, sig=SIGTERM, reason=idle\)/.test(line)),
+    `expected idle reason in logs: ${JSON.stringify(r1.logs)}`,
+  )
+
+  // 2. recycle with explicit stale kill reason -> reason=stale:...
+  await r1.client.ensureStarted()
+  await r1.client.recycle('the Antigravity CLI binary was updated', false, 'stale:the Antigravity CLI binary was updated')
+  assert.ok(
+    r1.logs.some((line) => line.includes('agy acp exited (code=null, sig=SIGTERM, reason=stale:the Antigravity CLI binary was updated)')),
+    `expected stale reason in logs: ${JSON.stringify(r1.logs)}`,
+  )
+
+  // 3. stop() default -> reason=shutdown
+  await r1.client.ensureStarted()
+  await r1.client.stop()
+  assert.ok(
+    r1.logs.some((line) => line.includes('agy acp exited (code=null, sig=SIGTERM, reason=shutdown)')),
+    `expected shutdown reason in logs: ${JSON.stringify(r1.logs)}`,
+  )
+
+  // 4. stop(undefined, 'capacity') -> reason=capacity
+  const r2 = fakeClient(t, 'ok')
+  await r2.client.ensureStarted()
+  await r2.client.stop(undefined, 'capacity')
+  assert.ok(
+    r2.logs.some((line) => line.includes('agy acp exited (code=null, sig=SIGTERM, reason=capacity)')),
+    `expected capacity reason in logs: ${JSON.stringify(r2.logs)}`,
+  )
+
+  // 5. External SIGTERM without _kill -> reason=unexpected (while preserving _forget Error message format)
+  const r3 = fakeClient(t, 'ok')
+  await r3.client.ensureStarted()
+  const child = r3.client.proc
+  const exited = once(child, 'exit')
+  child.kill('SIGTERM')
+  await exited
+  assert.ok(
+    r3.logs.some((line) => line.includes('agy acp exited (code=null, sig=SIGTERM, reason=unexpected)')),
+    `expected unexpected reason in logs: ${JSON.stringify(r3.logs)}`,
+  )
+})
