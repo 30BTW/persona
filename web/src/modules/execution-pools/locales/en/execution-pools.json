@@ -48,5 +48,16 @@
   "pool_fetch_err_quota": "Upstream quota exhausted. Try again later or switch routes ({detail}).",
   "pool_fetch_err_offline": "No online computer available to fetch models ({detail}).",
   "pool_fetch_err_auth": "Local sign-in is not ready or returned no models ({detail}). Check CLI sign-in on that computer or type a model ID.",
-  "pool_fetch_err_gateway": "Failed to fetch models ({detail})."
+  "pool_fetch_err_gateway": "Failed to fetch models ({detail}).",
+  "pool_board_title": "Where pools are used",
+  "pool_board_hint": "Features and modules that choose a saved execution pool.",
+  "pool_group_bound": "{bound}/{total} set",
+  "pool_group_refs": "{count} references",
+  "pool_kind_api_short": "API",
+  "pool_panel_summary": "{count} using {pools} pools",
+  "pool_panel_loading": "Loading…",
+  "pool_panel_failed": "Could not load this panel.",
+  "pool_used_by": "Used by: {names}",
+  "pool_used_by_count": "Used by {count}",
+  "pool_used_by_separator": ", "
 }

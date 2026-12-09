@@ -48,5 +48,16 @@
   "pool_fetch_err_quota": "クォータ上限に達しました。しばらくしてから再試行するかルートを切り替えてください ({detail})。",
   "pool_fetch_err_offline": "モデルを取得できるオンラインのコンピュータがありません ({detail})。",
   "pool_fetch_err_auth": "ローカルサインインの準備ができていないかモデルが返りませんでした ({detail})。CLI サインインを確認するかモデル ID を手入力してください。",
-  "pool_fetch_err_gateway": "モデルの取得に失敗しました ({detail})。"
+  "pool_fetch_err_gateway": "モデルの取得に失敗しました ({detail})。",
+  "pool_board_title": "プールの利用箇所",
+  "pool_board_hint": "保存済みプールを参照している機能とモジュール。",
+  "pool_group_bound": "{bound}/{total} 設定済み",
+  "pool_group_refs": "{count} 件の参照",
+  "pool_kind_api_short": "API",
+  "pool_panel_summary": "{count} 件が {pools} 個のプールを使用",
+  "pool_panel_loading": "読み込み中…",
+  "pool_panel_failed": "パネルを読み込めませんでした。",
+  "pool_used_by": "参照元: {names}",
+  "pool_used_by_count": "{count} 件の参照",
+  "pool_used_by_separator": "、"
 }
