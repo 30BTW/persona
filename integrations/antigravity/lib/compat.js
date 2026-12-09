@@ -9,6 +9,8 @@ import { selfPackage } from '../../runtime-sdk/lib/package.js'
 export function contextOpening(text) {
   return /^(?:<persona-context\b|<jarvis-context\b)/.test(text)
 }
+// A file reference in a message: the previous tag still marks files in older transcripts, so its literal stays here.
+export const fileTagPattern = '(?:persona-file|jarvis-file)'
 // Keep the old explicit override's spelling here, rather than spreading it across tests and callers.
 export const legacyDaemonBinOption = ['jar', 'visdBin'].join('')
 

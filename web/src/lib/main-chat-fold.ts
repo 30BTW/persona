@@ -24,9 +24,12 @@ export function foldsMainChatBackground(s: MainChatFoldSwitches): boolean {
   return s.isMain === true && s.foldBackground === true && s.pushGrading === true;
 }
 
+// Antigravity's single-underscore names for Persona's MCP servers (mcp_<server>_<tool>, mcp_<server>_<hex>_<tool>).
+const AGY_PERSONA_MCP_RE = new RegExp(`^mcp_(${[...PERSONA_SERVERS].join("|")})(?:_[0-9a-fA-F]{8,16})?_([a-z][a-z0-9_]*)$`);
+
 /** A tool's bare name when it is one of Persona's own (mcp__persona__x, Antigravity's mcp_persona_x, or a bare x). */
 function personaBareTool(rawName?: string): string | undefined {
-  const agy = rawName && /^mcp_(persona|jarvis)(?:_[0-9a-fA-F]{8,16})?_([a-z][a-z0-9_]*)$/.exec(rawName);
+  const agy = rawName && AGY_PERSONA_MCP_RE.exec(rawName);
   const name = agy ? `mcp__${agy[1]}__${agy[2]}` : rawName;
   if (!name?.startsWith("mcp__")) return name;
   const rest = name.slice(5), i = rest.lastIndexOf("__");
