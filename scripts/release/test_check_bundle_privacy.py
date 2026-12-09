@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -500,6 +501,122 @@ class GoDependenciesTests(unittest.TestCase):
                 self.assertEqual(cbp.public_archive_dependencies("personad", True), {"tailscale.com"})
                 self.assertEqual(cbp.public_archive_dependencies("other.exe", True), set())
                 self.assertEqual(cbp.public_archive_dependencies("other", True), set())
+
+    def scan_dir(self, directory, words=(), public=True, config=None, dependencies=DEPENDENCIES):
+        output = io.StringIO()
+        args = ["check_bundle_privacy.py"] + (["--whole-short"] if public else []) + [str(directory)]
+        with patch.object(sys, "argv", args), patch.object(cbp.pc, "module_paths", return_value=None), \
+                patch.object(cbp.pc, "terms", return_value=(words, set())), \
+                patch.object(cbp.persona_config, "load", return_value=config or {}), \
+                patch.object(cbp, "go_dependencies", return_value=dependencies), redirect_stdout(output):
+            try:
+                cbp.main()
+            except SystemExit as error:
+                return error.code, output.getvalue()
+        return 0, output.getvalue()
+
+    def test_release_archives_scan_non_executable_files_without_go_dependency_exemptions(self):
+        with tempfile.TemporaryDirectory(prefix="bundle-privacy-archive-") as directory:
+            root = Path(directory)
+            tar_dir = root / "tar"
+            tar_dir.mkdir()
+            with tarfile.open(tar_dir / "release.tar.gz", "w:gz") as archive:
+                payload = ("contact " + EMAIL + "\n").encode()
+                info = tarfile.TarInfo("Persona-0.6.0-linux-amd64/README.md")
+                info.size = len(payload)
+                archive.addfile(info, io.BytesIO(payload))
+            code, output = self.scan_dir(tar_dir)
+            self.assertNotEqual(code, 0, output)
+            self.assertIn("email", output)
+
+            zip_dir = root / "zip"
+            zip_dir.mkdir()
+            with zipfile.ZipFile(zip_dir / "release.zip", "w") as archive:
+                archive.writestr("Persona-0.6.0-windows-amd64/config.json", '{"host":"privatehost"}')
+            code, output = self.scan_dir(zip_dir, words=("privatehost",))
+            self.assertNotEqual(code, 0, output)
+            self.assertIn("private value", output)
+
+            dep_dir = root / "dep"
+            dep_dir.mkdir()
+            with tarfile.open(dep_dir / "release.tar.gz", "w:gz") as archive:
+                payload = CONTACT.encode()
+                info = tarfile.TarInfo("Persona-0.6.0-linux-amd64/notes.txt")
+                info.size = len(payload)
+                archive.addfile(info, io.BytesIO(payload))
+            code, output = self.scan_dir(dep_dir, dependencies=DEPENDENCIES)
+            self.assertNotEqual(code, 0, output)
+            self.assertIn("email", output)
+
+            cli_dir = root / "cli"
+            cli_dir.mkdir()
+            with tarfile.open(cli_dir / "release.tar.gz", "w:gz") as archive:
+                payload = CONTACT.encode()
+                info = tarfile.TarInfo("Persona-0.6.0-linux-amd64/personad")
+                info.size = len(payload)
+                archive.addfile(info, io.BytesIO(payload))
+            code, output = self.scan_dir(cli_dir, dependencies=DEPENDENCIES)
+            self.assertEqual(code, 0, output)
+
+    def test_release_archives_fail_closed_on_symlinks_and_oversized_members(self):
+        with tempfile.TemporaryDirectory(prefix="bundle-privacy-unsafe-archive-") as directory:
+            root = Path(directory)
+
+            tar_sym_dir = root / "tar-sym"
+            tar_sym_dir.mkdir()
+            with tarfile.open(tar_sym_dir / "release.tar.gz", "w:gz") as archive:
+                info = tarfile.TarInfo("Persona-0.6.0-linux-amd64/link")
+                info.type = tarfile.SYMTYPE
+                info.linkname = "/etc/passwd"
+                archive.addfile(info)
+            with self.assertRaises(ValueError):
+                list(cbp.archive_members(str(tar_sym_dir / "release.tar.gz")))
+            code, output = self.scan_dir(tar_sym_dir)
+            self.assertNotEqual(code, 0, output)
+            self.assertIn("invalid release archive", output)
+
+            zip_sym_dir = root / "zip-sym"
+            zip_sym_dir.mkdir()
+            with zipfile.ZipFile(zip_sym_dir / "release.zip", "w") as archive:
+                zinfo = zipfile.ZipInfo("Persona-0.6.0-windows-amd64/link")
+                zinfo.external_attr = (stat.S_IFLNK | 0o777) << 16
+                archive.writestr(zinfo, "/etc/passwd")
+            with self.assertRaises(ValueError):
+                list(cbp.archive_members(str(zip_sym_dir / "release.zip")))
+            code, output = self.scan_dir(zip_sym_dir)
+            self.assertNotEqual(code, 0, output)
+            self.assertIn("invalid release archive", output)
+
+            oversized_zip = root / "oversized.zip"
+            with zipfile.ZipFile(oversized_zip, "w") as archive:
+                archive.writestr("Persona-0.6.0-windows-amd64/personad.exe", b"x")
+            real_infolist = zipfile.ZipFile.infolist
+
+            def fake_infolist(archive_self):
+                entries = real_infolist(archive_self)
+                for entry in entries:
+                    entry.file_size = 512 * 1024 * 1024 + 1
+                return entries
+
+            with patch.object(zipfile.ZipFile, "infolist", fake_infolist):
+                with self.assertRaises(ValueError):
+                    list(cbp.archive_members(str(oversized_zip)))
+
+            oversized_tar = root / "oversized.tar.gz"
+            with tarfile.open(oversized_tar, "w:gz") as archive:
+                info = tarfile.TarInfo("Persona-0.6.0-linux-amd64/personad")
+                info.size = 1
+                archive.addfile(info, io.BytesIO(b"x"))
+            real_iter = tarfile.TarFile.__iter__
+
+            def fake_iter(archive_self):
+                for entry in real_iter(archive_self):
+                    entry.size = 512 * 1024 * 1024 + 1
+                    yield entry
+
+            with patch.object(tarfile.TarFile, "__iter__", fake_iter):
+                with self.assertRaises(ValueError):
+                    list(cbp.archive_members(str(oversized_tar)))
 
     def scan(self, text, words=(), public=True, config=None, dependencies=DEPENDENCIES):
         with tempfile.TemporaryDirectory(prefix="bundle-privacy-test-") as directory:
