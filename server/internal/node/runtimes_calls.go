@@ -22,8 +22,9 @@ import (
 )
 
 // claimMethods are the calls that ask the connected runtimes about a session nobody claimed yet: what the apps do
-// with a session they show (open it, page it, send to it, stop it).
-var claimMethods = map[string]bool{"session.send": true, "session.items": true, "session.item": true, "session.image": true,
+// with a session they show (open it, page it, send to it, switch its modes, stop it).
+var claimMethods = map[string]bool{"session.send": true, proto.MethodSessionSendUnseen: true, "session.modes": true,
+	"session.items": true, "session.item": true, "session.image": true,
 	proto.MethodSessionInputPreviews: true, proto.MethodSessionItemsWindow: true,
 	"session.visualization": true, "session.fork": true,
 	"session.watch": true, "session.info": true, "session.interrupt": true}
