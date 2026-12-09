@@ -92,15 +92,15 @@ var (
 	})
 	// cliErrorPrefix matches agy's non-status warning errors ("⚠ Error: ...", "⚠ API error: ..."), single- or multi-line.
 	cliErrorPrefix = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?is)^⚠ (?:api )?error:\s*(.+)$`)
+		return regexp.MustCompile(`(?is)^⚠\x{FE0F}?\s+(?:api )?error:\s*(.+)$`)
 	})
 	// cliErrorStreamInterrupted matches agy's known stream-interrupted sentinel strings (with or without a leading "⚠ ").
 	cliErrorStreamInterrupted = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?is)^(?:⚠\s+)?(api error:\s*the stream was interrupted\b.*|the stream was interrupted\.?(?:\s+please continue\b.*)?)$`)
+		return regexp.MustCompile(`(?is)^(?:⚠\x{FE0F}?\s+)?(api error:\s*the stream was interrupted\b.*|the stream was interrupted\.?(?:\s+please continue\b.*)?)$`)
 	})
 	// cliErrorExecTerminated matches agy's execution-terminated sentinel string (with or without a leading "⚠ ").
 	cliErrorExecTerminated = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?is)^(?:⚠\s+)?(agent execution terminated due to error(?:\.?$|:\s*.+$))`)
+		return regexp.MustCompile(`(?is)^(?:⚠\x{FE0F}?\s+)?(agent execution terminated due to error(?:\.?$|:\s*.+$))`)
 	})
 )
 
