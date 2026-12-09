@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRuntime, Peer, SUBPROTOCOL } from '../index.js'
-import { WsConnection } from '../lib/listen.js'
+import { upgrade, WsConnection } from '../lib/listen.js'
 import { until } from '../testing/fake-node.js'
 
 // The node's end of a daemon connection: a WebSocket client wrapped as the socket wire.js's Peer reads, so the test
@@ -457,4 +457,146 @@ test('WsConnection rejects RSV bits, 1-byte Close, and fragmented or >125 contro
   assert.ok(payloadLen <= 125, 'close control frame payload must stay <= 125 bytes')
   assert.equal(sock.written[0].readUInt16BE(2), 1002)
   assert.equal(sock.written[0].subarray(4).toString('utf8'), '😀'.repeat(30))
+})
+
+test('WsConnection guards socket error forwarding, unwritable/throwing send, end() failure and timer cleanup', (t) => {
+  // 1. Socket 'error' without an error listener on WsConnection must not crash; with one it forwards.
+  const quietSock = fakeSocket()
+  const quietConn = new WsConnection(quietSock)
+  assert.doesNotThrow(() => quietSock.emit('error', new Error('ECONNRESET')))
+  assert.equal(quietConn.destroyed, false)
+
+  const listenedSock = fakeSocket()
+  const listenedConn = new WsConnection(listenedSock)
+  const seenErrors = []
+  listenedConn.on('error', (err) => seenErrors.push(err.message))
+  listenedSock.emit('error', new Error('EPIPE'))
+  assert.deepEqual(seenErrors, ['EPIPE'])
+
+  // 2. Half-closed / unwritable sockets return false from send() without writing.
+  const endedSock = fakeSocket()
+  endedSock.writableEnded = true
+  const endedConn = new WsConnection(endedSock)
+  assert.equal(endedConn.write('hello'), false)
+  assert.equal(endedSock.written.length, 0)
+
+  const unwritableSock = fakeSocket()
+  unwritableSock.writable = false
+  const unwritableConn = new WsConnection(unwritableSock)
+  assert.equal(unwritableConn.write('hello'), false)
+  assert.equal(unwritableSock.written.length, 0)
+
+  // Synchronous socket.write() throw returns false and closes cleanly once.
+  const writeThrowSock = fakeSocket()
+  writeThrowSock.write = () => { throw new Error('EPIPE sync') }
+  const writeThrowConn = new WsConnection(writeThrowSock)
+  let writeThrowClosed = 0
+  writeThrowConn.on('close', () => { writeThrowClosed++ })
+  assert.equal(writeThrowConn.write('hello'), false)
+  assert.equal(writeThrowConn.destroyed, true)
+  assert.equal(writeThrowClosed, 1)
+
+  // 3. Throwing socket.end() must still finish() and emit 'close'.
+  const endThrowSock = fakeSocket()
+  endThrowSock.end = () => { throw new Error('end failed') }
+  const endThrowConn = new WsConnection(endThrowSock)
+  let endThrowClosed = 0
+  endThrowConn.on('close', () => { endThrowClosed++ })
+  assert.doesNotThrow(() => endThrowConn.end())
+  assert.equal(endThrowConn.destroyed, true)
+  assert.equal(endThrowClosed, 1)
+
+  // Fallback 1s destroy timer in end() must be cleared when the socket closes cleanly.
+  const timers = []
+  const origSetTimeout = globalThis.setTimeout
+  const origClearTimeout = globalThis.clearTimeout
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (ms === 1000) {
+      const handle = { fn, cleared: false, unref() { return this } }
+      timers.push(handle)
+      return handle
+    }
+    return origSetTimeout(fn, ms, ...args)
+  })
+  t.mock.method(globalThis, 'clearTimeout', (handle) => {
+    if (handle && typeof handle === 'object' && 'cleared' in handle) {
+      handle.cleared = true
+      return
+    }
+    return origClearTimeout(handle)
+  })
+
+  const timedSock = fakeSocket()
+  const timedConn = new WsConnection(timedSock)
+  timedConn.end()
+  assert.equal(timers.length, 1, 'end() arms one fallback destroy timer')
+  assert.equal(timers[0].cleared, false)
+  timedSock.emit('close')
+  assert.equal(timers[0].cleared, true, 'socket close must clear the fallback destroy timer')
+
+  // If socket.end() emits 'close' synchronously, no uncleared timer should remain.
+  const syncCloseSock = fakeSocket()
+  syncCloseSock.end = () => { syncCloseSock.emit('close') }
+  const syncCloseConn = new WsConnection(syncCloseSock)
+  syncCloseConn.end()
+  assert.equal(timers.filter((h) => !h.cleared).length, 0)
+})
+
+test('WsConnection drains buffered upgrade head frames before emitting close on fast socket close', async () => {
+  // Text frame in upgrade head followed immediately by socket 'close' before microtask runs.
+  const sock1 = fakeSocket()
+  const conn1 = new WsConnection(sock1, frame(0x1, Buffer.from('from-head')))
+  const events1 = []
+  conn1.on('data', (m) => events1.push(['data', m]))
+  conn1.on('close', () => events1.push(['close']))
+  sock1.emit('close')
+  await Promise.resolve()
+  assert.deepEqual(events1, [
+    ['data', 'from-head\n'],
+    ['close'],
+  ])
+
+  // Text frame + Close frame in upgrade head followed immediately by socket 'close'.
+  const sock2 = fakeSocket()
+  const head2 = Buffer.concat([frame(0x1, Buffer.from('final-msg')), frame(0x8, Buffer.from([0x03, 0xe8]))])
+  const conn2 = new WsConnection(sock2, head2)
+  const events2 = []
+  conn2.on('data', (m) => events2.push(['data', m]))
+  conn2.on('close', () => events2.push(['close']))
+  sock2.emit('close')
+  await Promise.resolve()
+  assert.deepEqual(events2, [
+    ['data', 'final-msg\n'],
+    ['close'],
+  ])
+  assert.equal(sock2.written.length, 0, 'must not write a close frame back to an already-closed socket')
+})
+
+test('upgrade() destroys the socket and returns null when 101 write fails or socket is unwritable', () => {
+  const validReq = {
+    method: 'GET',
+    headers: {
+      authorization: 'Bearer secret',
+      upgrade: 'websocket',
+      'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+      'sec-websocket-version': '13',
+      'sec-websocket-protocol': SUBPROTOCOL,
+    },
+  }
+
+  // Synchronous throw during 101 write.
+  const throwingSock = fakeSocket()
+  throwingSock.write = () => { throw new Error('EPIPE on 101') }
+  assert.equal(upgrade(validReq, throwingSock, Buffer.alloc(0), { token: 'secret' }), null)
+  assert.equal(throwingSock.destroyed, true)
+
+  // Already unwritable / ended sockets before 101 write.
+  for (const patch of [{ writableEnded: true }, { writable: false }, { destroyed: true }]) {
+    const sock = Object.assign(fakeSocket(), patch)
+    let wrote = false
+    sock.write = () => { wrote = true; return true }
+    assert.equal(upgrade(validReq, sock, Buffer.alloc(0), { token: 'secret' }), null)
+    assert.equal(wrote, false)
+    assert.equal(sock.destroyed, true)
+  }
 })
