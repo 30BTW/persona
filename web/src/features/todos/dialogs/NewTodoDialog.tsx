@@ -17,7 +17,7 @@ import { dayKey, parseDayKey } from "../../../lib/todo-calendar";
 import type { ReorganizeDirectionOption } from "../../../lib/todo-reorganize";
 import { createTodo } from "../../../lib/todos";
 import { Button, Dialog, Spinner, toast } from "../../../ui/atoms";
-import { AttachmentTray } from "../../../ui/AttachmentTray";
+import { ViewableAttachmentTray } from "../../../ui/ViewableAttachmentTray";
 import { NewTodoRepositoryBindings, useRepositoryRequestContext } from "../../../ui/TaskRepositoryBindingsEditor";
 import type { CalendarSlot } from "../../../views/TodoCalendar";
 
@@ -396,7 +396,7 @@ export function NewTodoDialog({
           <p className="mt-1 text-submeta text-ink-3">{t("todos.images_hint", { max: TODO_IMAGE_LIMIT })}</p>
           {attachments.length + preparing.length > 0 && (
             <div className="mt-2">
-              <AttachmentTray attachments={[...attachments, ...preparing]} onRemove={busy ? undefined : removeImage} />
+              <ViewableAttachmentTray attachments={[...attachments, ...preparing]} onRemove={busy ? undefined : removeImage} />
               {preparing.length > 0 && (
                 <p role="status" data-testid="todo-images-preparing" className="mt-1.5 flex items-center gap-1.5 text-submeta text-ink-3">
                   <Spinner />

@@ -332,7 +332,7 @@ describe("New Agent preparation ownership", () => {
     await attach("second.png", true);
     // the viewer measures its stage; jsdom has no ResizeObserver
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-    const opener =(name: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${t("newagent.attachment_open", { name })}"]`);
+    const opener =(name: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${t("ui-viewableattachmenttray.open", { name })}"]`);
     const viewer = () => document.querySelector<HTMLElement>("[role=dialog][data-viewer-backdrop]");
     const preview = document.querySelector<HTMLImageElement>('img[alt="second.png"]')!.getAttribute("src");
     expect(opener("notes.txt")).toBeNull();

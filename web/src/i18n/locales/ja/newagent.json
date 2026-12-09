@@ -71,7 +71,6 @@
   "prompt_placeholder_keys": "何をさせますか…（{keys}で起動）",
   "add_files": "画像またはファイルを追加",
   "attach_hint": "画像やファイルは貼り付けかドロップで追加 · 起動後にバックグラウンドで送信",
-  "attachment_open": "「{name}」を開く",
   "permission_mode": "権限モード",
   "permission_mode_hint": "権限モードはチャット中にも変更できます。「フルアクセス」は新規作成時にのみ選べます。",
   "permission_mode_resolved": "「{mode}」で開始します。{detail}",

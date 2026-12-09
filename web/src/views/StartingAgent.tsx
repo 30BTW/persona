@@ -6,7 +6,7 @@ import { namedLauncher, providerIdNote, providerLabel, providerTitle, useProvide
 import { navigate, type Route } from "../lib/router";
 import { useStore, putLaunch } from "../lib/store";
 import { releaseAttachments, type LocalAttachment } from "../lib/attachments";
-import { AttachmentTray } from "../ui/AttachmentTray";
+import { ViewableAttachmentTray } from "../ui/ViewableAttachmentTray";
 import { Button, Loading } from "../ui/atoms";
 import { askConfirm } from "../ui/confirm";
 import { Icon } from "../ui/icons";
@@ -172,7 +172,7 @@ export function StartingAgentView({
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[760px] flex-col gap-7 px-5 pt-6 pb-10 sm:px-8">
           {(launch.text || launch.attachments.length > 0) && <div className="flex flex-col items-end gap-1.5 pl-[12%]">
-            <AttachmentTray attachments={launch.attachments} onRemove={editable ? onRemoveAttachment : undefined} />
+            <ViewableAttachmentTray attachments={launch.attachments} onRemove={editable ? onRemoveAttachment : undefined} />
             {launch.text && <div className="max-w-full rounded-[14px] bg-user-bubble px-3.5 py-2 text-[14px] leading-[1.55] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{launch.text}</div>}
           </div>}
           {launch.phase === "failed" ? <div role="alert" className="flex flex-col items-start gap-3">

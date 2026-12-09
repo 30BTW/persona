@@ -178,6 +178,8 @@ describe("New to-do images", () => {
     await openNew();
     await pick([file("first.png"), file("second.png")]);
     expect([...dialog().querySelectorAll("img")].map((img) => img.alt)).toEqual(["first.png", "second.png"]);
+    // each opens full size before the to-do is created (#26878)
+    expect(dialog().querySelectorAll(`button[aria-label="${t("ui-viewableattachmenttray.open", { name: "first.png" })}"], button[aria-label="${t("ui-viewableattachmenttray.open", { name: "second.png" })}"]`)).toHaveLength(2);
     const removes = [...dialog().querySelectorAll("button")].filter((b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").includes(t("todos.remove")));
     expect(removes.length).toBe(2);
     await act(async () => removes[0].click());

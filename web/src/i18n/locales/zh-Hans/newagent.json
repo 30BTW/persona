@@ -71,7 +71,6 @@
   "prompt_placeholder_keys": "你想让它做什么…（{keys} 启动）",
   "add_files": "添加图片或文件",
   "attach_hint": "粘贴或拖入图片和文件 · 启动后在后台发送",
-  "attachment_open": "打开「{name}」",
   "permission_mode": "权限模式",
   "permission_mode_hint": "权限模式可在对话中随时切换，但「完全访问」仅可在启动时选择。",
   "permission_mode_resolved": "将以「{mode}」启动。{detail}",
