@@ -218,6 +218,22 @@ func prepareBundle(raw []bundleFile, limits bundleLimits) ([]bundleFile, []assis
 	return files, entries, nil
 }
 
+func canUnwrapZipTopDir(head string) bool {
+	if head == "" || head == "." || head == ".." {
+		return false
+	}
+	for i := 0; i < len(head); i++ {
+		if head[i] < 0x20 || head[i] == 0x7f {
+			return false
+		}
+	}
+	low := strings.ToLower(head)
+	if low == "__persona" || low == "__state" {
+		return false
+	}
+	return !isCredentialPath(head)
+}
+
 func extractZipArchive(raw []byte, limits bundleLimits) ([]bundleFile, error) {
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
@@ -280,7 +296,7 @@ func extractZipArchive(raw []byte, limits bundleLimits) ([]bundleFile, error) {
 			break
 		}
 		head, rest, hasSlash := strings.Cut(e.name, "/")
-		if !hasSlash || head == "" || rest == "" {
+		if !hasSlash || !canUnwrapZipTopDir(head) || rest == "" {
 			allSharePrefix = false
 			continue
 		}
