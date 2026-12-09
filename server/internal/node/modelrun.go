@@ -289,6 +289,23 @@ func codexModelRunArgs(p proto.ModelRunParams, dir string) ([]string, error) {
 	return append(args, "-"), nil // Read the prompt from stdin.
 }
 
+// modelRunCodexCommand uses native execution when possible and preserves shell launchers otherwise.
+func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args []string, dir string, input *os.File) (*exec.Cmd, error) {
+	if cmd, handled, err := n.nativeModelRunCodexCommand(ctx, launcher, args, dir, input); handled {
+		return cmd, err
+	}
+	command := codexShellWith(n.launcherForScript(launcher)+localShellArgs(args), "")
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = loginShell(ctx, command)
+		cmd.Dir, cmd.Stdin = dir, input
+	} else {
+		cmd = loginShell(ctx, "cd "+scriptPath(dir)+" && "+command+" < "+scriptPath(input.Name()))
+	}
+	cmd.Env = append(cmd.Environ(), modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin)...)
+	return cmd, nil
+}
+
 // modelRunCodex executes a single isolated turn via `codex exec`.
 func (n *Node) modelRunCodex(ctx context.Context, p proto.ModelRunParams, dir string, timedOut error) (proto.ModelRunAnswer, error) {
 	args, err := codexModelRunArgs(p, dir)
@@ -296,25 +313,19 @@ func (n *Node) modelRunCodex(ctx context.Context, p proto.ModelRunParams, dir st
 		return proto.ModelRunAnswer{}, err
 	}
 	args = append(args[:len(args)-1], "-c", "include_apply_patch_tool=false", "-")
-	for i, arg := range args {
-		args[i] = localShellQuote(arg)
-	}
-
 	in, err := writeTempFile(dir, "prompt.md", p.Prompt)
 	if err != nil {
 		return proto.ModelRunAnswer{}, err
 	}
-	cmd := loginShell(ctx, "cd "+scriptPath(dir)+" && "+codexShellWith(n.launcherForScript(p.Launcher)+" "+strings.Join(args, " "), "")+" < "+scriptPath(in))
-	if runtime.GOOS == "windows" {
-		input, openErr := os.Open(in)
-		if openErr != nil {
-			return proto.ModelRunAnswer{}, openErr
-		}
-		defer input.Close()
-		cmd = loginShell(ctx, codexShellWith(n.launcherForScript(p.Launcher)+" "+strings.Join(args, " "), ""))
-		cmd.Dir, cmd.Stdin = dir, input
+	input, err := os.Open(in)
+	if err != nil {
+		return proto.ModelRunAnswer{}, err
 	}
-	cmd.Env = append(cmd.Environ(), modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin)...)
+	defer input.Close()
+	cmd, err := n.modelRunCodexCommand(ctx, p.Launcher, args, dir, input)
+	if err != nil {
+		return proto.ModelRunAnswer{}, err
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	killGroupOnCancel(cmd)

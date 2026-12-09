@@ -315,6 +315,8 @@ func TestModelRunCodexQuotaAndRateLimitOnBash(t *testing.T) {
 		t.Fatal(err)
 	}
 	exe := filepath.Join(binDir, "codex")
+	// Exercise the shell compatibility route even on Windows with a native Codex installed.
+	withCodexLaunchers(t, map[string][]string{"codex": {exe}})
 	t.Setenv("HOME", home)
 	t.Setenv("SHELL", sh)
 	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
