@@ -1,5 +1,14 @@
 # Lessons: web UI and interactions
 
+## A box that scrolls itself needs every ancestor to stop growing (#27121)
+
+Personal To-dos put the shared calendar in a page container with `overflow-y-auto` and a child without `min-h-0`, so
+the day's 1,152 px axis stretched the page instead of scrolling inside its own box. Nothing looked broken in a test:
+the calendar's `scrollTop = …` (open at the moment or the first to-do) silently hit a box with nothing to scroll, the
+day opened at 0:00, and its head and All day row scrolled away with the page. A view that scrolls inside itself (an
+axis, a board) needs `min-h-0` on every flex ancestor and no scrolling ancestor; check it in a browser by comparing the
+inner box's `scrollHeight` with its `clientHeight` after the page loads.
+
 ## Apply Markdown rendering limits to blocks (#26219)
 
 An oversized card can make a reply exceed the parser's budget even when its prose is short. Split card fences with the Hub's

@@ -823,7 +823,8 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
         <div
           className={cx(
             "flex min-h-0 min-w-0 flex-1 flex-col px-4 py-4 sm:px-6",
-            view === "board" ? "overflow-hidden" : "overflow-y-auto",
+            // the board and the calendar scroll inside themselves (the calendar's axis, #27121), the list as a page
+            view === "board" || view === "calendar" ? "overflow-hidden" : "overflow-y-auto",
           )}
           onClick={(e) => {
             if (selectedItem && e.target === e.currentTarget) {
@@ -837,7 +838,7 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
               view === "board"
                 ? "min-h-0 max-w-none"
                 : view === "calendar"
-                  ? "max-w-5xl"
+                  ? "min-h-0 max-w-5xl"
                   : "max-w-3xl",
             )}
           >
