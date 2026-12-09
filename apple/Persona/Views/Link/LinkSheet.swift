@@ -60,6 +60,12 @@ nonisolated struct ContextRef: Identifiable, Hashable, Sendable, Codable {
     /// assistant_interject_test.go): model instructions in a context block, never a quote the owner picked (#6595).
     static let interjectTitle = "插话" // i18n-ignore: canonical hub prompt title
 
+    private static let legacyCompactionRecoveryTitles: Set<String> = [
+        "Compaction recovery",
+        "压缩恢复块", // i18n-ignore: canonical persisted prompt title
+        "圧縮後の復元", // i18n-ignore: canonical persisted prompt title
+    ]
+
     /// The hub's side-conversation wrapping (server/internal/prompts/assistant/side_conversation.md, #24294): a separate
     /// request to an Agent that holds another conversation's task. Its note for the Agent is no ref, and its standalone
     /// marker is never drawn, wherever it is in the text; `sideRequest` reads them for the bubble's line.
@@ -86,15 +92,23 @@ nonisolated struct ContextRef: Identifiable, Hashable, Sendable, Codable {
             for am in attrRe.matches(in: block.attributes, range: NSRange(location: 0, length: attrs.length)) {
                 a[attrs.substring(with: am.range(at: 1))] = unescape(attrs.substring(with: am.range(at: 2)))
             }
+            let kind = a["kind"] ?? "context"
             // Provenance and protected-user sentinels are transport metadata, never selectable context cards.
-            guard a["kind"] != "message-source" else { continue }
+            guard kind != "message-source" else { continue }
             // The hub's interject note is instructions for the model, not an owner-bubble quote (#6595).
-            guard (a["kind"] ?? "context") != "context" || a["title"] != interjectTitle else { continue }
+            guard kind != "context" || a["title"] != interjectTitle else { continue }
             // The hub's side-conversation note is for the Agent: the bubble's line says what it means (#24294).
-            guard a["kind"] != sideRequestKind else { continue }
+            guard kind != sideRequestKind else { continue }
+            guard kind != "compaction-recovery" else { continue }
+            // Match Web: old recovery headers carry a checkpoint and omit the URL that picked quotes serialize.
+            if kind == "context", a["url"] == nil,
+               let checkpoint = a["checkpoint"], !checkpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               a["title"].map(legacyCompactionRecoveryTitles.contains) ?? true {
+                continue
+            }
             let extra = a.filter { !Self.ownAttributes.contains($0.key) }
             let decodedBody = ContextText.fromBlock(block.body).trimmingCharacters(in: .whitespacesAndNewlines)
-            refs.append(ContextRef(kind: a["kind"] ?? "context", title: a["title"] ?? "", url: a["url"] ?? "",
+            refs.append(ContextRef(kind: kind, title: a["title"] ?? "", url: a["url"] ?? "",
                                    text: decodedBody, msg: a["msg"] ?? "", part: a["part"],
                                    extra: extra.isEmpty ? nil : extra))
         }

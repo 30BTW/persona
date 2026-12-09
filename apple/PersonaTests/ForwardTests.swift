@@ -147,6 +147,35 @@ struct ForwardTests {
         #expect(cut != long && !cut.hasSuffix("x"))
     }
 
+    @MainActor @Test func aForwardKeepsPickedContextAndDropsRecovery() async throws {
+        let quote = ContextRef(kind: "context", title: "Trip notes", url: "", text: "Confirmed dates")
+        let raw = """
+            <persona-context kind="compaction-recovery">
+            New recovery record
+            <attached_images>
+            /tmp/recovery.png
+            </attached_images>
+            </persona-context>
+            <persona-context kind="context" title="Compaction recovery" checkpoint="cp-1">Old recovery record</persona-context>
+            \(quote.xml)
+
+            What should I book?
+            """
+        let item = Item(id: "u1", seq: 1, ts: nil, role: "user", kind: .text, text: raw)
+        let bar = try #require(ChatRow.user(item).pickBar)
+        #expect(bar.pickLabel == "What should I book?")
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) })
+        let draft = ChatView.forwardDraft(bar, key: Self.key, model: model, menu: MessageMenu())
+        let expected = "> \(quote.quoteHeading)\n> Confirmed dates\n\nWhat should I book?"
+        #expect(draft.pieces.flatMap(\.images).isEmpty)
+        #expect(draft.share?.text == expected)
+        #expect(draft.previews.map(\.text) == [expected])
+        let sent = try await draft.complete()
+        #expect(sent.refs.map(\.text) == [expected])
+    }
+
     @Test func theCardAndTheRouteNameTheComputers() {
         let now = Date(timeIntervalSince1970: 1_762_827_840)
         let ref = ForwardMessage.ref("x", from: Self.source(time: now.addingTimeInterval(-60)))

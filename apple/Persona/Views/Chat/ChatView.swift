@@ -6455,11 +6455,14 @@ struct ChatView: View {
                 return relayed ? MessageSource.body(whole) : whole.text ?? ""
             }
         }
-        let share = menu.shareMessage(text: bar.text, isUser: bar.isUser, date: bar.date)
+        // A picked user row supplies transcript text to the single-message share card.
+        let shareText = role == .user || role == .other ? ForwardMessage.body(bar.text, limit: .max) : bar.text
+        let share = menu.shareMessage(text: shareText, isUser: bar.isUser, date: bar.date)
         // A forwarded photo is decoded off the main actor and no larger than a picked one, as the composer will send it
         // (`MessagePhotos.payload`; docs/apple/performance.md, P8).
         let side = MessagePhotos.maxSide
-        return ForwardDraft(source: source, raw: raw, full: full, images: bar.isUser ? UserBubble.imagePaths(raw) : [],
+        let images = bar.isUser ? UserBubble.imagePaths(ContextRef.parse(raw).rest) : []
+        return ForwardDraft(source: source, raw: raw, full: full, images: images,
                             loadImage: { [model, cwd = s?.cwd] path in
                                 guard let data = try? await model.api(key.group)?.fileBytes(machine: key.machineID, path: path, cwd: cwd)
                                 else { return nil }

@@ -86,7 +86,8 @@ extension ChatRow {
 extension MessageBarInfo {
     /// What VoiceOver reads for the message's row while selecting: its words on one line, the first 200 characters.
     var pickLabel: String {
-        let words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let shown = isUser || from != nil ? ContextRef.parse(text).rest : text
+        let words = shown.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return words.count > 200 ? String(words.prefix(200)) + "…" : words
     }
 }

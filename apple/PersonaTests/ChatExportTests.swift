@@ -97,6 +97,28 @@ struct ChatExportTests {
         #expect(me.hasPrefix("Me") && !me.contains("["), "the catalog has the line's format: \(me)")
     }
 
+    @Test func imageAndCopiedMarkdownKeepPickedContextAndDropRecovery() async throws {
+        let quote = ContextRef(kind: "context", title: "Trip notes", url: "", text: "Confirmed dates")
+        let raw = """
+            <persona-context kind="compaction-recovery">New recovery record</persona-context>
+            <persona-context kind="context" checkpoint="cp-1">Old recovery record</persona-context>
+            \(quote.xml)
+
+            What should I **book**?
+            """
+        let source = ForwardMessage.Source(key: SessionKey(machineID: "computer", sessionID: "session"), item: "u1",
+                                           role: .user, author: "Me", chat: "Trip planning")
+        let piece = ForwardDraft.Piece(source: source, raw: "Truncated message", full: { raw })
+        let messages = try await ChatExportRenderer.messages([piece])
+        let expected = "> \(quote.quoteHeading)\n> Confirmed dates\n\nWhat should I **book**?"
+        let prepared = try ChatExportRenderer.prepare(messages, title: "Trip planning", agent: "Persona",
+                                                      options: .init(questions: false, heading: true, dark: false, redactMode: .off))
+        #expect(prepared.messages.map(\.text) == [expected])
+        let name = String(localized: "Me")
+        let author = String(localized: "\(name): [Copied Messages]")
+        #expect(ExportText.copy(messages) == "\(author)\n\(expected)")
+    }
+
     // MARK: Parts
 
     @Test func picturesOnLinesOfTheirOwnAreOneRunAsTheChatReadsThem() {
