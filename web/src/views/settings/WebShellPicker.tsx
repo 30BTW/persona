@@ -1,6 +1,6 @@
 import { t } from "../../i18n";
 import { BASE } from "../../lib/base";
-import { useDeclaredList } from "../../lib/extension-declared";
+import { useDeclaredResult } from "../../lib/extension-declared";
 
 export interface ExtensionWebShell {
   extension: string;
@@ -19,8 +19,8 @@ function webShellCookieName(secure: boolean): string {
   return secure ? HOST_COOKIE_NAME : PLAIN_COOKIE_NAME;
 }
 
-export function useWebShells(): ExtensionWebShell[] {
-  return useDeclaredList<ExtensionWebShell>("web-shells", "web_shells");
+export function useWebShells(skip = false): ExtensionWebShell[] {
+  return useDeclaredResult<ExtensionWebShell>("web-shells", "web_shells", 0, { skip }).items;
 }
 
 export function readWebShellCookie(

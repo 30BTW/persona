@@ -14,6 +14,7 @@ const profileReads = vi.hoisted(() => vi.fn((manager: string) => ({
   tasks_kernel: viewport.tasksKernel,
 })));
 const webShellReads = vi.hoisted(() => vi.fn());
+const apiReads = vi.hoisted(() => vi.fn());
 vi.hoisted(() => {
   // a phone matches the narrow queries; a wide screen the wide ones (the list beside an item, from 900 px)
   window.matchMedia = ((query: string) => ({ get matches() { return /min-width/.test(query) ? !viewport.phone : viewport.phone; }, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
@@ -87,6 +88,7 @@ vi.mock("../lib/api", async (original) => ({
   ...(await original<typeof import("../lib/api")>()),
   api: (path: string, options?: RequestInit) => {
     const manager = new Headers(options?.headers).get("X-Persona-Manager");
+    apiReads(path, manager);
     if (path.endsWith("/-/web-shells")) webShellReads();
     return Promise.resolve(path === "/assistant" && manager ? profileReads(manager) : { accounts: [] });
   },
@@ -105,6 +107,7 @@ vi.mock("./settings/Integrations", () => ({
       <button type="button" data-integrations-kb onClick={() => onSettings?.("settings/knowledge#knowledge-items", integrationManager(route.scope))} />
       <button type="button" data-integrations-connector onClick={() => onSettings?.("settings/connectors/github", viewport.selected)} />
       <button type="button" data-settings-conflict onClick={() => onSettings?.("settings/connectors/github@home?manager=home#github", "work")} />
+      <button type="button" data-settings-owned-link onClick={() => onSettings?.("settings/connectors/github@work?filter=data#github", "work")} />
     </div>
   ),
 }));
@@ -115,10 +118,12 @@ import { initI18n, t } from "../i18n";
 import { Settings } from "./Settings";
 import { chooseManager, chosenManager, resetManagerChoice } from "../lib/manager-choice";
 import { navigate } from "../lib/router";
+import { writeSettingsScrollMode } from "../lib/settings/scroll-mode";
 import type { IntegrationsProps } from "./settings/Integrations";
 import { integrationHref, integrationManager } from "../lib/settings-href";
 import { loadPages } from "../lib/lazy-page";
 import { FROM_LIST, openedFromSub } from "./settings/nav";
+import { SettingsV2Shell } from "./settings-v2/SettingsV2Shell";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -164,6 +169,71 @@ const popped = (go: () => void) => act(async () => {
   await pop;
 });
 const category = (label: string) => [...nav().querySelectorAll("button")].find((button) => button.textContent?.startsWith(label))!;
+
+describe("Settings v2 integration ownership", () => {
+  const renderV2 = () => root.render(<SettingsV2Shell onToggleSidebar={() => {}} />);
+  const currentHref = () => location.pathname + location.search + location.hash;
+  const conflict = () => host.querySelector("[data-integrations-unavailable]");
+
+  beforeEach(() => {
+    viewport.extraFeatures = ["extensions"];
+    apiReads.mockClear();
+  });
+
+  it("rejects conflicting bookmarks before any reads, even in continuous scroll mode", async () => {
+    const url = "/settings?tab=integrations&manager=home&manager=work&integration=ext:example&filter=tools&safe_ui=1#account";
+    history.replaceState(null, "", url);
+    writeSettingsScrollMode(true);
+    await act(async () => renderV2());
+
+    expect(conflict()?.textContent).toContain(t("settings-integrations.link_conflict"));
+    expect(host.querySelector('[data-page="integrations"], [data-settings-scope-bar], [data-settings-v2-stream]')).toBeNull();
+    expect(currentHref()).toBe(url);
+    expect(apiReads).not.toHaveBeenCalled();
+  });
+
+  it("keeps both owners across an action, a cold mount, and browser Back and Forward", async () => {
+    const origin = "/settings?tab=integrations&manager=work&integration=ext:example&filter=tools&safe_ui=1#account";
+    history.replaceState(null, "", origin);
+    await act(async () => renderV2());
+    expect(host.querySelector('[data-page="integrations"][data-manager="work"]')).not.toBeNull();
+    apiReads.mockClear();
+
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-settings-conflict]")!.click());
+    const target = "/settings/connectors/github@home?manager=home&manager=work&safe_ui=1#github";
+    expect(currentHref()).toBe(target);
+    expect(conflict()).not.toBeNull();
+    expect(host.querySelector('[data-page="integrations"]')).toBeNull();
+    expect(apiReads).not.toHaveBeenCalled();
+
+    await act(async () => root.render(null));
+    await act(async () => renderV2());
+    expect(conflict()).not.toBeNull();
+    expect(currentHref()).toBe(target);
+    expect(apiReads).not.toHaveBeenCalled();
+
+    await popped(() => history.back());
+    expect(currentHref()).toBe(origin);
+    expect(host.querySelector('[data-page="integrations"][data-manager="work"]')).not.toBeNull();
+    apiReads.mockClear();
+    await popped(() => history.forward());
+    expect(currentHref()).toBe(target);
+    expect(conflict()).not.toBeNull();
+    expect(apiReads).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { action: "data-integrations-connector", filter: "tools", anchor: "" },
+    { action: "data-settings-owned-link", filter: "data", anchor: "#github" },
+  ])("keeps the linked assistant and $filter filter on an integration shortcut", async ({ action, filter, anchor }) => {
+    history.replaceState(null, "", "/settings?tab=integrations&manager=work&integration=ext:example&filter=tools&safe_ui=1");
+    await act(async () => renderV2());
+    await act(async () => host.querySelector<HTMLButtonElement>(`[${action}]`)!.click());
+    expect(location.search + location.hash).toBe(`?tab=integrations&manager=work&integration=connector%3Agithub%40work&filter=${filter}&safe_ui=1${anchor}`);
+    expect(host.querySelector('[data-page="integrations"][data-manager="work"]')?.getAttribute("data-open")).toBe("connector:github@work");
+    expect(chosenManager()).toBeNull();
+  });
+});
 
 describe("remembering the last Settings page", () => {
   const storageKey = "persona.settings.lastPage";

@@ -60,8 +60,6 @@ export interface IntegrationsPageProps {
   onOpenIntegration: (
     next: IntegrationsRoute,
     action?: "push" | "replace" | "root",
-    conflictingHref?: string,
-    anchor?: string,
   ) => void;
   onPageWide: (wide: boolean) => void;
   onOpenSettingsUrl: (url: string, owner?: string) => void;

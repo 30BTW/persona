@@ -11,7 +11,7 @@ let host: HTMLDivElement;
 let root: Root;
 
 vi.mock("../../lib/extension-declared", () => ({
-  useDeclaredList: () => mockShells,
+  useDeclaredResult: () => ({ items: mockShells, loaded: true }),
 }));
 
 describe("WebShellPicker", () => {

@@ -14,7 +14,11 @@ export function watchDeclaredList<T>(
   update: (items: T[]) => void, requested?: () => boolean,
 ): () => void {
   const request = latestRequest<Record<string, T[]>>(
-    (result) => update(Array.isArray(result?.[key]) ? result[key] : EMPTY),
+    (result) => {
+      const items = result?.[key];
+      if (Array.isArray(items)) update(items);
+    },
+    // A 404 confirms absence. A transport or server failure leaves the last answer in place.
     (error) => { if (error instanceof ApiError && error.status === 404) update(EMPTY); },
   );
   const load = () => {

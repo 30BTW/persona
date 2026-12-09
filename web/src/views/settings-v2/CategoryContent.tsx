@@ -28,6 +28,13 @@ const AdmissionSettingsPage = lazyPage(() =>
   import("./AdmissionSettingsPage").then((m) => m.AdmissionSettingsPage),
 );
 
+export interface CategoryNavigationOptions {
+  sub?: string | null;
+  view?: ModelsPage;
+  anchor?: string;
+  manager?: string;
+}
+
 export interface CategoryContentProps {
   category: V2CategoryId;
   sub: string | null;
@@ -43,8 +50,8 @@ export interface CategoryContentProps {
   integration: IntegrationsRoute | undefined;
   integrationsSplit: boolean;
   parentView: IntegrationView | undefined;
-  onNavigate: (cat: V2CategoryId, opts?: { sub?: string | null; view?: ModelsPage; anchor?: string }) => void;
-  onOpenIntegration: (next: IntegrationsRoute, action?: "push" | "replace" | "root", conflictingHref?: string, anchor?: string) => void;
+  onNavigate: (cat: V2CategoryId, opts?: CategoryNavigationOptions) => void;
+  onOpenIntegration: (next: IntegrationsRoute, action?: "push" | "replace" | "root") => void;
   onGoBack: () => void;
   onPageWide: (wide: boolean) => void;
   onOpenSettingsUrl: (url: string, owner?: string) => void;
@@ -71,6 +78,9 @@ export function CategoryContent({
   onPageWide,
   onOpenSettingsUrl,
 }: CategoryContentProps) {
+  const navigateForAssistant: CategoryContentProps["onNavigate"] = (cat, opts) =>
+    onNavigate(cat, { ...opts, manager: linkedManager });
+
   switch (category) {
     case "general":
       return <GeneralPage onModel={() => onNavigate("models", { sub: "translate", view: "uses" })} />;
@@ -81,12 +91,12 @@ export function CategoryContent({
     case "shortcuts":
       return <ShortcutSettings />;
     case "assistant":
-      return <AssistantPage manager={linkedManager} onIntegrations={() => onNavigate("integrations")} />;
+      return <AssistantPage manager={linkedManager} onIntegrations={() => navigateForAssistant("integrations")} />;
     case "memory":
       return (
         <MemoryPage
           manager={linkedManager}
-          onOpenPermissions={() => onNavigate("safety", { anchor: "safety-approvals" })}
+          onOpenPermissions={() => navigateForAssistant("safety", { anchor: "safety-approvals" })}
         />
       );
     case "knowledge":
@@ -104,9 +114,9 @@ export function CategoryContent({
       return (
         <AutomationPage
           manager={linkedManager}
-          onTriageModel={() => onNavigate("models", { sub: "agent.triage", view: "uses" })}
-          onOpenTaskWorkspace={() => onNavigate("modules", { sub: "task-workspace" })}
-          onOpenAdmission={() => onNavigate("automation", { sub: "admission" })}
+          onTriageModel={() => navigateForAssistant("models", { sub: "agent.triage", view: "uses" })}
+          onOpenTaskWorkspace={() => navigateForAssistant("modules", { sub: "task-workspace" })}
+          onOpenAdmission={() => navigateForAssistant("automation", { sub: "admission" })}
         />
       );
     case "safety":
@@ -118,7 +128,7 @@ export function CategoryContent({
           manager={manager}
           linkedManager={linkedManager}
           purpose={sub}
-          onNavigate={onNavigate}
+          onNavigate={navigateForAssistant}
         />
       );
     case "agents":

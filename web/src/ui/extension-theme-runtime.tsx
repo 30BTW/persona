@@ -54,7 +54,8 @@ export function ExtensionThemeRuntime({ picker, selected, select, publish }: Pro
   const manager = useStore((s) => {
     if (!wantContent || !s.features.includes("extensions")) return null;
     const profile = liveAssistantProfile();
-    return profile?.settings_v2 === true ? profile.manager ?? "" : null;
+    // An explicit Labs opt-out pauses customization. Older profiles can leave support to the catalog response.
+    return profile && profile.settings_v2 !== false ? profile.manager ?? "" : null;
   });
   const painter = contentPainter.useModule(manager !== null);
   const legacy = palettePainter.useModule(legacyRequested);

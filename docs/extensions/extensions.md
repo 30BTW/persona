@@ -5238,9 +5238,10 @@ when the preference is off or unavailable. The legacy Theme Color route lists en
 
 In Web **Settings › Appearance › Extension theme**, **Messages** lists these themes and **Theme color** lists legacy
 color-only themes when both are available. One choice is active at a time. **Default** restores the built-in
-appearance. Once the owning assistant confirms Settings v2 is enabled, Web reads the token catalog when Appearance
-opens or a saved token theme needs to be restored. It validates the full declaration, including both schemes and
-all supplied text colors, before applying it.
+appearance. Web uses the live assistant profile to scope token catalog reads when Appearance opens or a saved
+token theme needs to be restored. An explicit Settings v2 opt-out pauses these reads. If the profile omits the
+preference, the catalog response determines availability. Web validates the full declaration, including both
+schemes and all supplied text colors, before applying it.
 
 The theme gives an ordinary Markdown reply one reading surface, including its inline code, file links, quotes,
 code blocks, tables, formulas, images, and footnotes. Image controls and the shell toolbar use built-in styles.
@@ -5251,7 +5252,7 @@ The content and bubble palettes use their declared text and surface together whe
 dark. Without a supplied bubble palette, the bubble uses built-in colors.
 
 Disabling or uninstalling the theme, an empty result, or a 404 restores the built-in appearance and clears the
-missing selection. A temporary network error keeps the last valid theme for the same assistant. Turning off
+missing selection. A temporary network error or a server error keeps the last valid theme for the same assistant. Turning off
 Settings v2 or opening `/?safe_ui=1` restores built-in styling and keeps the saved choice. The choice
 is checked against the catalog before applying it again.
 

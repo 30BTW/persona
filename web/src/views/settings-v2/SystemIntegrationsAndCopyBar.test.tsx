@@ -781,4 +781,56 @@ describe("AssistantScopeBar multi-assistant portable copy (#23400)", () => {
     expect(errBox?.textContent).toContain("changed since preview");
     expect(document.body.querySelector('[data-testid="settings-copy-refresh"]')).not.toBeNull();
   });
+
+  it.each([
+    { step: "preview", status: 404, body: {} },
+    { step: "preview", status: 403, body: { code: "settings_v2_disabled" } },
+    { step: "apply", status: 404, body: {} },
+    { step: "apply", status: 403, body: { code: "settings_v2_disabled" } },
+  ])("invalidates a loaded preview when $step returns $status", async ({ step, status, body }) => {
+    const roster = {
+      default: "m-default",
+      managers: [makeManager("m-default", "Main", true, true), makeManager("m-work", "Work")],
+    };
+    setRoster(roster);
+    const copyPath = "/api/v1/assistant/settings/copy";
+    const preview = {
+      source: "m-default",
+      source_revision: "source-revision",
+      source_values: [{ key: "main_tasks_quiet", value: true }],
+      targets: [{ manager: "m-work", status: "ok", revision: "work-revision", changed_keys: ["main_tasks_quiet"] }],
+    };
+    let rejectCopy = false;
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.endsWith("/api/v1/managers")) return json(roster);
+      if (path.endsWith(`${copyPath}/preview`)) return rejectCopy ? json(body, status) : json(preview);
+      if (path.endsWith(copyPath)) return json(body, status);
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    await act(async () => root.render(<AssistantScopeBar assistantScoped />));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="settings-copy-open"]')!.click());
+    await flush();
+    const apply = document.querySelector<HTMLButtonElement>('[data-testid="settings-copy-apply"]')!;
+    const dialog = document.querySelector('[data-settings-copy-dialog]')!;
+    const key = (id: string) => dialog.querySelector(`[data-settings-copy-key="${id}"]`)!;
+    expect(apply.disabled).toBe(false);
+    expect(key("main_tasks_quiet").textContent).toContain(t("settings-v2.copy_value_on"));
+
+    rejectCopy = true;
+    await act(async () => {
+      if (step === "preview") key("idle_auto_compact").querySelector("input")!.click();
+      else apply.click();
+    });
+    await flush();
+
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(t("settings-v2.copy_unavailable"));
+    expect(key("main_tasks_quiet").textContent).toBe(t("settings-v2.copy_key_main_tasks_quiet"));
+    expect(apply.disabled).toBe(true);
+    await act(async () => apply.click());
+    const copyPaths = fetcher.mock.calls.map(([input]) => String(input)).filter((path) => path.includes("/api/v1/assistant"));
+    expect(copyPaths).toEqual([copyPath + "/preview", step === "preview" ? copyPath + "/preview" : copyPath]);
+  });
 });

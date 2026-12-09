@@ -65,11 +65,13 @@ function keyLabel(key: PortableCopyKey): string {
   return t(PORTABLE_KEY_LABEL[key]);
 }
 
+function isCopyUnavailable(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 404 || err.code === "settings_v2_disabled");
+}
+
 function copyErrorMessage(err: unknown): string {
-  if (err instanceof ApiError) {
-    if (err.status === 409) return t("settings-v2.copy_source_conflict");
-    if (err.code === "settings_v2_disabled" || err.status === 404) return t("settings-v2.copy_unavailable");
-  }
+  if (isCopyUnavailable(err)) return t("settings-v2.copy_unavailable");
+  if (err instanceof ApiError && err.status === 409) return t("settings-v2.copy_source_conflict");
   return errorText(err);
 }
 
@@ -189,6 +191,7 @@ function SettingsCopyDialog({
   const runPreview = useCallback(
     async (keys: PortableCopyKey[], resetTargetSelection: boolean) => {
       abortRef.current?.abort();
+      const seq = ++previewSeqRef.current;
       if (keys.length === 0 || targets.length === 0) {
         setPreview(null);
         setPreviewLoading(false);
@@ -198,7 +201,6 @@ function SettingsCopyDialog({
 
       const controller = new AbortController();
       abortRef.current = controller;
-      const seq = ++previewSeqRef.current;
 
       setPreviewLoading(true);
       setPreviewError("");
@@ -234,6 +236,7 @@ function SettingsCopyDialog({
       } catch (err) {
         if (isAbortError(err) || previewSeqRef.current !== seq) return;
         setPreview(null);
+        if (isCopyUnavailable(err)) setSourceValues({});
         setPreviewError(copyErrorMessage(err));
       } finally {
         if (previewSeqRef.current === seq) setPreviewLoading(false);
@@ -321,10 +324,16 @@ function SettingsCopyDialog({
         okCount > 0 ? "ok" : "info",
       );
     } catch (err) {
-      const msg = copyErrorMessage(err);
-      setApplyError(msg);
-      if (err instanceof ApiError && err.status === 409) {
-        setNeedsRefresh(true);
+      if (isCopyUnavailable(err)) {
+        ++previewSeqRef.current;
+        abortRef.current?.abort();
+        setPreview(null);
+        setSourceValues({});
+        setPreviewLoading(false);
+        setPreviewError(copyErrorMessage(err));
+      } else {
+        setApplyError(copyErrorMessage(err));
+        if (err instanceof ApiError && err.status === 409) setNeedsRefresh(true);
       }
     } finally {
       setApplying(false);

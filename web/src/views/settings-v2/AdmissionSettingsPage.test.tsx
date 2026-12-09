@@ -25,7 +25,7 @@ import { connectModuleHub, resetModulesForTest } from "../../core/module-host";
 import { forgetModuleSwitches } from "../../core/module-switch";
 import { initI18n, t } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
-import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
+import { MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { getState, reset as resetStore, subscribe } from "../../lib/store";
 import { BYTES_PER_GIB, type AdmissionView } from "./admission-api";
@@ -237,6 +237,46 @@ describe("Settings v2 AdmissionSettingsPage", () => {
     expect(globalMem.placeholder).toContain("2 GiB");
     const machineMem = host.querySelector<HTMLInputElement>('[data-admission-input="machine-laptop-min-memory"]')!;
     expect(machineMem.placeholder).toContain("3 GiB");
+  });
+
+  it("keeps the linked assistant on Admission, after a cold mount, and on return to Automation", async () => {
+    const admissionReads: (string | null)[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      const manager = new Headers(init?.headers).get(MANAGER_HEADER);
+      if (path.endsWith("/assistant/admission")) {
+        admissionReads.push(manager);
+        return json(makeView());
+      }
+      if (path.endsWith("/assistant")) return json({ manager, start_requested_tasks: true });
+      if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
+      if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }, { id: "work", name: "Work" }] });
+      return json({});
+    }));
+
+    const mountShell = async () => {
+      await act(async () => root.render(<SettingsV2Shell onToggleSidebar={() => {}} />));
+      await act(async () => vi.dynamicImportSettled());
+      await flush();
+    };
+    history.replaceState(null, "", "/settings?tab=automation&manager=work&safe_ui=1#admission-gate");
+    await mountShell();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-settings-row="admission-gate"]')!.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    expect(location.search).toBe("?tab=automation&sub=admission&manager=work&safe_ui=1");
+    expect(admissionReads).toEqual(["work"]);
+    expect(host.querySelector("[data-safe-ui-banner]")).not.toBeNull();
+
+    await act(async () => root.render(null));
+    await mountShell();
+    expect(admissionReads).toEqual(["work", "work"]);
+    expect(host.querySelector('[data-settings-v2-page="automation-admission"]')).not.toBeNull();
+
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-settings-subpage-back]")!.click());
+    expect(location.search).toBe("?tab=automation&manager=work&safe_ui=1");
+    expect(host.querySelector('[data-settings-row="admission-gate"]')).not.toBeNull();
   });
 
   it("adds an overnight window, converts GiB to bytes, and submits PUT with expected_revision", async () => {
