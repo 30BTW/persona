@@ -92,24 +92,26 @@ func (sess *session) markArtifactFetched(id, shareID, rawURL string) {
 func (sess *session) persistMaterials(ctx context.Context, items []pendingMaterial) {
 	sess.mu.Lock()
 	recID := sess.recordingID
-	startedAt := sess.startedAt
-	clock := sess.clock
 	sess.mu.Unlock()
 
 	for _, item := range items {
 		if item.isChat {
-			sess.persistChatMaterial(ctx, recID, startedAt, clock, item.chat, item.seenAt)
+			sess.persistChatMaterial(ctx, recID, item.chat, item.seenAt)
 		} else {
-			sess.persistShareMaterial(ctx, recID, startedAt, clock, item.share, item.seenAt)
+			sess.persistShareMaterial(ctx, recID, item.share, item.seenAt)
 		}
 	}
+}
+
+func (sess *session) eventTimestamp(raw int64, seenAt time.Time) (float64, time.Time) {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return eventTimestamp(raw, seenAt, sess.clock, sess.startedAt)
 }
 
 func (sess *session) persistShareMaterial(
 	ctx context.Context,
 	recID string,
-	startedAt time.Time,
-	clock *captionClock,
 	sh larkmeetingwire.ShareItem,
 	seenAt time.Time,
 ) {
@@ -119,7 +121,7 @@ func (sess *session) persistShareMaterial(
 		return
 	}
 	artID := shareArtifactID(shareID, rawURL)
-	atSec, wallTime := eventTimestamp(sh.TimeMs, seenAt, clock, startedAt)
+	atSec, wallTime := sess.eventTimestamp(sh.TimeMs, seenAt)
 
 	title := strings.TrimSpace(sh.Title)
 	var content, reason string
@@ -169,12 +171,10 @@ func (sess *session) persistShareMaterial(
 func (sess *session) persistChatMaterial(
 	ctx context.Context,
 	recID string,
-	startedAt time.Time,
-	clock *captionClock,
 	chat larkmeetingwire.ChatItem,
 	seenAt time.Time,
 ) {
-	atSec, wallTime := eventTimestamp(chat.TimeMs, seenAt, clock, startedAt)
+	atSec, wallTime := sess.eventTimestamp(chat.TimeMs, seenAt)
 	sharer := strings.TrimSpace(chat.Sender)
 	msgID := strings.TrimSpace(string(chat.MessageID))
 

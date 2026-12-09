@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -405,5 +406,138 @@ func TestSessionRecoveryKeepsArtifactsWithoutRefetching(t *testing.T) {
 	}
 	if docReads.Load() != 0 {
 		t.Fatalf("docReads = %d, want 0 (already persisted before restart)", docReads.Load())
+	}
+}
+
+type hookCapturePort struct {
+	*fakeCapturePort
+	onUpsert func()
+}
+
+func (h *hookCapturePort) UpsertArtifact(ctx context.Context, id string, in recordingwire.ArtifactUpsert) (recordingwire.Artifact, bool, error) {
+	if h.onUpsert != nil {
+		h.onUpsert()
+	}
+	return h.fakeCapturePort.UpsertArtifact(ctx, id, in)
+}
+
+type gateAudioConn struct {
+	ready   chan struct{}
+	release <-chan struct{}
+	sent    atomic.Bool
+}
+
+func (g *gateAudioConn) Read(ctx context.Context) (bool, []byte, error) {
+	if g.sent.CompareAndSwap(false, true) {
+		close(g.ready)
+		select {
+		case <-g.release:
+			return true, []byte{0x01, 0x02}, nil
+		case <-ctx.Done():
+			return false, nil, ctx.Err()
+		}
+	}
+	return false, nil, io.EOF
+}
+
+func (g *gateAudioConn) WriteText(context.Context, []byte) error { return nil }
+func (g *gateAudioConn) Close() error                            { return nil }
+
+func TestPersistMaterialsConcurrentAudioAnchor(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	baseTime := time.Date(2026, 11, 10, 14, 0, 0, 0, time.UTC)
+	items := []pendingMaterial{
+		{
+			isChat: true,
+			seenAt: baseTime.Add(10 * time.Second),
+			chat: larkmeetingwire.ChatItem{
+				MessageID: "om_race_1",
+				FileKey:   "file_race_1",
+				FileName:  "first.csv",
+				TimeMs:    baseTime.Add(10 * time.Second).UnixMilli(),
+			},
+		},
+		{
+			isChat: true,
+			seenAt: baseTime.Add(11 * time.Second),
+			chat: larkmeetingwire.ChatItem{
+				MessageID: "om_race_2",
+				FileKey:   "file_race_2",
+				FileName:  "second.csv",
+				TimeMs:    baseTime.Add(11 * time.Second).UnixMilli(),
+			},
+		},
+		{
+			isChat: false,
+			seenAt: baseTime.Add(12 * time.Second),
+			share: larkmeetingwire.ShareItem{
+				ShareID: "sh_race_3",
+				Title:   "Shared Deck",
+				TimeMs:  baseTime.Add(12 * time.Second).UnixMilli(),
+			},
+		},
+	}
+
+	for range 16 {
+		firstPersisted := make(chan struct{})
+		audioReady := make(chan struct{})
+		var releaseOnce sync.Once
+
+		rawCap := newFakeCapturePort(true)
+		capPort := &hookCapturePort{
+			fakeCapturePort: rawCap,
+			onUpsert: func() {
+				releaseOnce.Do(func() { close(firstPersisted) })
+			},
+		}
+
+		host := &fakeHost{
+			t:           t,
+			runCtx:      ctx,
+			ownerOpenID: "ou_owner",
+			botOpenID:   "ou_bot",
+			enabled:     true,
+			cap:         capPort,
+			dialAudio: func(context.Context, string) (meetingAudioConn, error) {
+				return &gateAudioConn{ready: audioReady, release: firstPersisted}, nil
+			},
+		}
+		svc := NewService(host)
+		svc.SetClock(func() time.Time { return baseTime.Add(5 * time.Second) })
+
+		sess := &session{
+			svc:         svc,
+			capture:     capPort,
+			recordingID: "rec_clock_race",
+			meetingID:   "7000111",
+			startedAt:   baseTime,
+			clock:       newCaptionClock(baseTime),
+		}
+
+		feed := newFakeCaptureFeed(recordingwire.CaptureCallbacks{})
+		var anchored atomic.Bool
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = sess.runAudioAttempt(ctx, feed, sess.meetingID, sess.recordingID, &anchored)
+		}()
+
+		<-audioReady
+		sess.persistMaterials(ctx, items)
+		wg.Wait()
+
+		if !anchored.Load() {
+			t.Fatal("expected audio stream to anchor captionClock")
+		}
+		arts, err := rawCap.Artifacts(ctx, sess.recordingID)
+		if err != nil {
+			t.Fatalf("Artifacts error: %v", err)
+		}
+		if len(arts) != 3 {
+			t.Fatalf("got %d persisted artifacts, want 3", len(arts))
+		}
 	}
 }
