@@ -1,0 +1,28 @@
+{
+  "string": [
+    {
+      "name": "labs_collaboration_roles_title",
+      "value": "Collaboration roles"
+    },
+    {
+      "name": "labs_collaboration_roles_hint",
+      "value": "Use @roles in this assistant’s chats. Turning this off keeps your saved roles."
+    },
+    {
+      "name": "labs_collaboration_roles_unsupported",
+      "value": "This hub version does not support collaboration roles."
+    },
+    {
+      "name": "labs_collaboration_roles_saving",
+      "value": "Saving collaboration roles setting…"
+    },
+    {
+      "name": "labs_collaboration_roles_saved",
+      "value": "Collaboration roles setting saved"
+    },
+    {
+      "name": "collaboration_role_mentions_loading",
+      "value": "Loading roles…"
+    }
+  ]
+}

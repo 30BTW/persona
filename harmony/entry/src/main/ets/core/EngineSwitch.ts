@@ -2,7 +2,7 @@
 // `<persona-context kind="engine-switch" ...>` divider parsing, read-only stretch slicing,
 // and `ModelChangeDivider` exchange boundary analysis. Strict ArkTS compatible.
 import type { TranscriptItem } from './Domain';
-import { legacyContextTag } from './WireCompatibility';
+import { legacyContextTag } from './WireCompatibility.ts';
 
 export const LAUNCHER_SWITCH_FEATURE: string = 'launcher_switch';
 export const ENGINE_SWITCH_FEATURE: string = 'engine_switch';
@@ -35,6 +35,10 @@ export interface EngineSwitchContext {
   model: string;
   resumed: boolean;
   text: string;
+  handoffId?: string;
+  todoId?: string;
+  fromTier?: string;
+  toTier?: string;
 }
 
 export interface ParsedEngineSwitchText {
@@ -180,22 +184,31 @@ function readXmlAttr(attrsRaw: string, attrName: string): string {
   return m ? unescapeXmlAttr(m[1]).trim() : '';
 }
 
-export function engineSwitchOf(kind: string, attrsRaw: string, innerBody: string): EngineSwitchContext | undefined {
+export function engineSwitchOf(kind: string, attrsRaw: string, innerBody: string, collaborationRoles: boolean = false): EngineSwitchContext | undefined {
   if (kind !== ENGINE_SWITCH_KIND) return undefined;
-  const from = readXmlAttr(attrsRaw, 'from').toLowerCase();
-  const to = readXmlAttr(attrsRaw, 'to').toLowerCase();
-  if (!from || !to || from === to) return undefined;
-  if (!SUPPORTED_ENGINES.includes(from) || !SUPPORTED_ENGINES.includes(to)) return undefined;
+  const from = readXmlAttr(attrsRaw, 'from');
+  const to = readXmlAttr(attrsRaw, 'to');
+  if (!from || !to) return undefined;
   const model = readXmlAttr(attrsRaw, 'model');
   const resumed = readXmlAttr(attrsRaw, 'resumed') === '1';
-  return { from, to, model, resumed, text: innerBody.trim() };
+  const handoffId = readXmlAttr(attrsRaw, 'handoff_id');
+  const todoId = readXmlAttr(attrsRaw, 'todo_id');
+  const text = innerBody.trim();
+  if (collaborationRoles && handoffId && todoId) {
+    return { from, to, model, resumed, text, handoffId, todoId,
+      fromTier: readXmlAttr(attrsRaw, 'from_tier'), toTier: readXmlAttr(attrsRaw, 'to_tier') };
+  }
+  const legacyFrom = from.toLowerCase();
+  const legacyTo = to.toLowerCase();
+  if (legacyFrom === legacyTo || !SUPPORTED_ENGINES.includes(legacyFrom) || !SUPPORTED_ENGINES.includes(legacyTo)) return undefined;
+  return { from: legacyFrom, to: legacyTo, model, resumed, text };
 }
 
 /**
  * Extracts leading `<persona-context kind="engine-switch" ...>...</persona-context>` blocks from user prompt text
  * while preserving non-engine `<persona-context>` blocks (forwards/quotes/workspaces) verbatim for Compatibility.ts.
  */
-export function parseEngineSwitchText(input: string): ParsedEngineSwitchText {
+export function parseEngineSwitchText(input: string, collaborationRoles: boolean = false): ParsedEngineSwitchText {
   let remaining = input || '';
   let captured: EngineSwitchContext | undefined = undefined;
   const preservedPrefix: string[] = [];
@@ -208,7 +221,7 @@ export function parseEngineSwitchText(input: string): ParsedEngineSwitchText {
     const attrs = m[2];
     const body = m[3];
     const kind = readXmlAttr(attrs, 'kind');
-    const sw = tag === 'persona-context' ? engineSwitchOf(kind, attrs, body) : undefined;
+    const sw = tag === 'persona-context' ? engineSwitchOf(kind, attrs, body, collaborationRoles) : undefined;
     if (sw && !captured) {
       captured = sw;
     } else {

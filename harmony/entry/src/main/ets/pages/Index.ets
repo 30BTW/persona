@@ -2133,68 +2133,47 @@ struct Index {
     this.openPickedChat(fallback);
   }
   @Builder weeklyReviewSheetContent() {
-    WithTheme({ theme: nativeLookTheme(this.look, this.model.style, this.environment.dark), colorMode: this.environment.dark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
-      ThemeScope({ systemControls: this.look.accentId === 'style' && usesSystemStyleColors(this.model.style),
-        styleID: phoneInterfaceStyleID(this.model.style),
-        interfaceAccent: deviceLookInterfaceTint(this.look.accentId,this.model.style,this.environment.dark,
-          this.environment.dark ? this.look.palette(this.model.style).dark : this.look.palette(this.model.style).light),
-        surfaces: deviceLookSurface(this.model.style, this.look.accentId, this.environment.dark, this.look.palette(this.model.style)),
-        selectedAccentInk: deviceLookSelectedFilterInk(this.look.palette(this.model.style), this.environment.dark) }) {
-        WeeklyReviewCallSheet({
-          model: this.model,
-          initialReviewId: this.weeklyReviewTargetId,
-          initialCallId: this.weeklyReviewCallId,
-          autoWalk: this.weeklyReviewAutoWalk,
-          onClose: () => {
-            this.weeklyReviewSheetShown = false;
-            this.weeklyReviewAutoWalk = false;
-          }
-        })
-      }
+    LookSheetScope({ model: this.model, look: this.look, env: this.environment }) {
+      WeeklyReviewCallSheet({
+        model: this.model,
+        initialReviewId: this.weeklyReviewTargetId,
+        initialCallId: this.weeklyReviewCallId,
+        autoWalk: this.weeklyReviewAutoWalk,
+        onClose: () => {
+          this.weeklyReviewSheetShown = false;
+          this.weeklyReviewAutoWalk = false;
+        }
+      })
     }
   }
   @Builder pushInterceptsSheetContent() {
-    WithTheme({ theme: nativeLookTheme(this.look, this.model.style, this.environment.dark), colorMode: this.environment.dark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
-      ThemeScope({ systemControls: this.look.accentId === 'style' && usesSystemStyleColors(this.model.style),
-        styleID: phoneInterfaceStyleID(this.model.style),
-        interfaceAccent: deviceLookInterfaceTint(this.look.accentId,this.model.style,this.environment.dark,
-          this.environment.dark ? this.look.palette(this.model.style).dark : this.look.palette(this.model.style).light),
-        surfaces: deviceLookSurface(this.model.style, this.look.accentId, this.environment.dark, this.look.palette(this.model.style)),
-        selectedAccentInk: deviceLookSelectedFilterInk(this.look.palette(this.model.style), this.environment.dark) }) {
-        PushInterceptsSheet({
-          model: this.model,
-          onOpenSession: (row: ResourceRow) => {
-            this.pushInterceptsSheetShown = false;
-            this.openPickedChat(row);
-          },
-          onOpenTodo: (todoId: string) => {
-            this.pushInterceptsSheetShown = false;
-            const todo = this.model.todos.find((r: ResourceRow) => r.id === todoId);
-            if (todo) this.openLinkedResource(todo);
-            else if (this.model.todosPageVisible()) this.openSpace('todo');
-          },
-          onOpenLink: (url: string) => {
-            this.pushInterceptsSheetShown = false;
-            this.openReader(url);
-          },
-          onClose: () => { this.pushInterceptsSheetShown = false; }
-        })
-      }
+    LookSheetScope({ model: this.model, look: this.look, env: this.environment }) {
+      PushInterceptsSheet({
+        model: this.model,
+        onOpenSession: (row: ResourceRow) => {
+          this.pushInterceptsSheetShown = false;
+          this.openPickedChat(row);
+        },
+        onOpenTodo: (todoId: string) => {
+          this.pushInterceptsSheetShown = false;
+          const todo = this.model.todos.find((r: ResourceRow) => r.id === todoId);
+          if (todo) this.openLinkedResource(todo);
+          else if (this.model.todosPageVisible()) this.openSpace('todo');
+        },
+        onOpenLink: (url: string) => {
+          this.pushInterceptsSheetShown = false;
+          this.openReader(url);
+        },
+        onClose: () => { this.pushInterceptsSheetShown = false; }
+      })
     }
   }
   @Builder ownerApprovalSheetContent() {
-    WithTheme({ theme: nativeLookTheme(this.look, this.model.style, this.environment.dark), colorMode: this.environment.dark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
-      ThemeScope({ systemControls: this.look.accentId === 'style' && usesSystemStyleColors(this.model.style),
-        styleID: phoneInterfaceStyleID(this.model.style),
-        interfaceAccent: deviceLookInterfaceTint(this.look.accentId,this.model.style,this.environment.dark,
-          this.environment.dark ? this.look.palette(this.model.style).dark : this.look.palette(this.model.style).light),
-        surfaces: deviceLookSurface(this.model.style, this.look.accentId, this.environment.dark, this.look.palette(this.model.style)),
-        selectedAccentInk: deviceLookSelectedFilterInk(this.look.palette(this.model.style), this.environment.dark) }) {
-        OwnerApprovalSheet({
-          model: this.model,
-          onClose: () => { this.ownerApprovalSheetShown = false; }
-        })
-      }
+    LookSheetScope({ model: this.model, look: this.look, env: this.environment }) {
+      OwnerApprovalSheet({
+        model: this.model,
+        onClose: () => { this.ownerApprovalSheetShown = false; }
+      })
     }
   }
   @Builder storageUsageSheetContent() {
@@ -2292,18 +2271,11 @@ struct Index {
     }
   }
   @Builder navigationOrderSheetContent() {
-    WithTheme({ theme: nativeLookTheme(this.look, this.model.style, this.environment.dark), colorMode: this.environment.dark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
-      ThemeScope({ systemControls: this.look.accentId === 'style' && usesSystemStyleColors(this.model.style),
-        styleID: phoneInterfaceStyleID(this.model.style),
-        interfaceAccent: deviceLookInterfaceTint(this.look.accentId,this.model.style,this.environment.dark,
-          this.environment.dark ? this.look.palette(this.model.style).dark : this.look.palette(this.model.style).light),
-        surfaces: deviceLookSurface(this.model.style, this.look.accentId, this.environment.dark, this.look.palette(this.model.style)),
-        selectedAccentInk: deviceLookSelectedFilterInk(this.look.palette(this.model.style), this.environment.dark) }) {
-        NavigationOrderSheet({
-          model: this.model,
-          onClose: () => { this.navigationOrderSheetShown = false; }
-        })
-      }
+    LookSheetScope({ model: this.model, look: this.look, env: this.environment }) {
+      NavigationOrderSheet({
+        model: this.model,
+        onClose: () => { this.navigationOrderSheetShown = false; }
+      })
     }
   }
   private phoneBottomBarRoom(): number { return !this.wide() ? computePhoneBottomBarRoomVp(this.look.phoneNavigation, this.environment.keyboardHeightPx, false) : 0; }

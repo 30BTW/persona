@@ -7,7 +7,7 @@ import { testFixture } from './support/test-resources.mjs';
 registerHooks({
   resolve(specifier, context, next) {
     if (context.parentURL?.endsWith('/ExtensionNavigation.ets') && specifier === './ClientModel') return {url:'mock:client',shortCircuit:true};
-    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {
+    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
       const base = new URL(specifier, context.parentURL);
       return {url:base.href+(existsSync(new URL(base.href+'.ts'))?'.ts':'.ets'),shortCircuit:true};
     }

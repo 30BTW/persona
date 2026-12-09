@@ -10,7 +10,7 @@ registerHooks({
     if (context.parentURL?.includes('/entry/src/main/ets/core/') && specifier.startsWith('.')) {
       return { url: new URL(specifier.endsWith('.ts') ? specifier : specifier + '.ts', context.parentURL).href, shortCircuit: true };
     }
-    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {
+    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
       const base = new URL(specifier, context.parentURL);
       return { url: base.href + (existsSync(new URL(base.href + '.ts')) ? '.ts' : '.ets'), shortCircuit: true };
     }

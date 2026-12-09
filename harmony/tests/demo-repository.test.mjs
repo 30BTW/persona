@@ -42,7 +42,7 @@ registerHooks({
     if (specifier === '../core/DemoRichMediaFixtures') return { url: new URL('../core/DemoRichMediaFixtures.ts', context.parentURL).href, shortCircuit: true };
     if (context.parentURL?.endsWith('.ets') && (specifier === '../core/OutboundSenders' || specifier === '../core/ClientLocale' || specifier === '../core/SupervisionFleet'))
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
-    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.'))
+    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.') && !specifier.endsWith('.ts'))
       return { url: new URL(specifier.endsWith('.ets') ? specifier : specifier + '.ets', context.parentURL).href, shortCircuit: true };
     return next(specifier, context);
   },

@@ -225,6 +225,17 @@ test('MentionMenu 3-group ordering shows Workspaces only for assistant chats and
   const agentRows = buildMentionRows({ ...baseInput, isAssistant: false });
   assert.deepEqual(agentRows.map((r) => r.group), ['files', 'files', 'sessions']);
 
+  const roles = [
+    { handle: 'audit', displayName: 'Audit', description: 'Review changes', modelSummary: 'Deep model' },
+    { handle: 'reviewer', displayName: 'Reviewer', description: '', modelSummary: 'Quick model' },
+  ];
+  const roleRows = buildMentionRows({ ...baseInput, isAssistant: true, query: 'review', roles });
+  assert.deepEqual(roleRows.slice(0, 2).map(({ title, detail, insert }) => ({ title, detail, insert })), [
+    { title: '@reviewer', detail: 'Quick model', insert: '@reviewer ' },
+    { title: '@audit', detail: 'Review changes', insert: '@audit ' },
+  ]);
+  assert.ok(buildMentionRows({ ...baseInput, isAssistant: true, query: './', roles }).every((row) => row.kind === 'file'));
+
   assert.equal(resolveMentionEmptyState(0, true, false), 'reading');
   assert.equal(resolveMentionEmptyState(0, false, true), 'no_match_in_folder');
   assert.equal(resolveMentionEmptyState(0, false, false), 'no_match');
@@ -284,6 +295,7 @@ test('MentionMenuModel enforces 120ms debounce, 32-entry folder LRU cache, hub w
     target: () => 'target-1',
     owns: (g, s) => g === gen && s === 'hub:1',
     isChat: () => true,
+    chatCollaborationRolesEnabled: () => false,
     repo: () => repo,
     machineName: () => 'My Mac',
     transcriptItems: () => [{ id: 't1#0', kind: 'tool_use', tool_input: { file_path: '/demo/ReleaseDesk/CHANGELOG.md' } }],

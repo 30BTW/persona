@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
 import { projectTranscriptRows, projectToolTurn, transcriptRecord } from '../entry/src/main/ets/core/Domain.ts';
+import { collaborationCall } from '../entry/src/main/ets/core/CollaborationTranscript.ts';
 import { isAgentInput, recordedDuration } from '../entry/src/main/ets/core/AgentEvents.ts';
 import { turnChangesFromWork, workStatusFailed, workToolArguments, workToolName, workToolStatus, workToolSubject } from '../entry/src/main/ets/core/WorkPresentation.ts';
 import { parseBranchGroup } from '../entry/src/main/ets/core/RewindEdit.ts';
@@ -45,7 +46,7 @@ class ChatMessage {
 
 const ProjectionHarness = new Function(
   'turnChangesFromWork', 'groupUserImages', 'transcriptItemSourceMachine', 'transcriptItemImageVersion', 'projectTranscriptRows', 'isAgentInput', 'recordedDuration', 'transcriptRecord', 'parseBranchGroup', 'ChatMessage', 'messageDisplay', 'parseMessageContent', 'parseReplyTokenUsage',
-  'Wire', 'return ' + stripTypeScriptTypes('class ProjectionHarness {' + method('projectMessages') + method('expandWork') + '}'),
+  'Wire', 'collaborationCall', 'return ' + stripTypeScriptTypes('class ProjectionHarness {' + method('projectMessages') + method('expandWork') + '}'),
 )(
   turnChangesFromWork, groupUserImages, transcriptItemSourceMachine, transcriptItemImageVersion, projectTranscriptRows, isAgentInput, recordedDuration, transcriptRecord, parseBranchGroup,
   ChatMessage,
@@ -53,6 +54,7 @@ const ProjectionHarness = new Function(
   text => ({ text, images: [], files: [] }),
   parseReplyTokenUsage,
   {text:(record,key) => record[key] || ''},
+  collaborationCall,
 );
 
 const configs = [
@@ -77,6 +79,7 @@ function projectionModel(agent = '') {
   return Object.assign(new ProjectionHarness(), {
     target: () => 'fixture-reading-target',
     sessionRow: () => ({data:() => ({agent})}),
+    chatCollaborationRolesEnabled: () => false,
     expandedAttachments:new Map(),
     itemTime: item => Date.parse(item.ts) || 0,
     workText: step => step.item?.text ?? '',

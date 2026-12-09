@@ -12,7 +12,7 @@ registerHooks({
       if (specifier === './HubRepository') return { url: 'mock:repository', shortCircuit: true };
       if (specifier === '../design/Strings') return { url: 'mock:strings', shortCircuit: true };
     }
-    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {
+    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
       const base = new URL(specifier, context.parentURL); return { url: base.href + (existsSync(new URL(base.href + '.ts')) ? '.ts' : '.ets'), shortCircuit: true };
     }
     return next(specifier, context);

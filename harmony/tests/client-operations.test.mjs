@@ -106,6 +106,126 @@ const { TodoWorkspace } = await import('../entry/src/main/ets/models/TodoWorkspa
 const createTodoWorkspace = testFixture(TodoWorkspace, workspace => workspace.close());
 
 const {clientLocale,setClientLanguage}=await import('../entry/src/main/ets/core/ClientLocale.ts');
+
+function collaborationRolesFixture(initial, manager = 'work') {
+  const model = createClient();
+  model.profile = new HubProfile('synthetic-hub');
+  model.profile.manager = manager;
+  model.rosterDefaultId = manager || 'work';
+  model.connected = true;
+  model.queueRefresh = () => {};
+  const state = { flag: initial, reads: [], calls: [] };
+  const reply = () => state.flag === undefined ? { manager: 'work' } : { manager: 'work', collaboration_roles: state.flag };
+  model.repository = {
+    async call(path, method, body, _operation, admit, _ack, _verify, _empty, _max, headers) {
+      assert.ok(!admit || admit());
+      state.calls.push({ path, method, body, headers });
+      if (path.startsWith('/api/v1/model-roles')) {
+        return state.reads.shift() ?? { revision: 3, roles: { review: { description: 'Review a draft' } } };
+      }
+      if (method === 'PUT') {
+        assert.equal(typeof body.collaboration_roles, 'boolean');
+        if (body.expected_collaboration_roles !== state.flag) throw new HttpFailure(409, 'configuration_conflict');
+        state.flag = body.collaboration_roles;
+        const accepted = reply();
+        if (state.delayWrite) await state.delayWrite;
+        return accepted;
+      }
+      return reply();
+    }
+  };
+  return { model, state };
+}
+
+test('collaboration roles use a per-assistant CAS and never query role routes while off or unsupported', async () => {
+  for (const initial of [undefined, false]) {
+    const { model, state } = collaborationRolesFixture(initial);
+    assert.equal(model.collaborationRolesEnabled, false);
+    await model.loadCollaborationRoles();
+    await model.refreshAssistantSettings();
+    assert.equal(model.collaborationRolesSupported, typeof initial === 'boolean');
+    await model.loadCollaborationRoles(true);
+    assert.equal(await model.deleteCollaborationRole('review', 3), false);
+    assert.equal(await model.saveCollaborationRole('review', {
+      revision: 3, previousId: 'review', displayName: '', description: '', prompt: '', inherit: false, candidates: []
+    }), false);
+    assert.equal(state.calls.filter(({ path }) => path.startsWith('/api/v1/model-roles')).length, 0);
+
+    assert.equal(await model.setCollaborationRoles(true), initial === false);
+    if (initial === undefined) {
+      assert.equal(state.calls.some(({ method }) => method === 'PUT'), false);
+      continue;
+    }
+    const added = state.calls.find(({ method }) => method === 'PUT');
+    assert.deepEqual(added, {
+      path: '/api/v1/assistant?manager=work',
+      method: 'PUT', body: { collaboration_roles: true, expected_collaboration_roles: false },
+      headers: { 'X-Persona-Manager': 'work' }
+    });
+    await model.loadCollaborationRoles();
+    assert.equal(model.collaborationRoleCatalog.roles[0].id, 'review');
+    assert.equal(await model.setCollaborationRoles(false), true);
+    assert.equal(model.collaborationRoleCatalog, null);
+    const afterOff = state.calls.length;
+    await model.loadCollaborationRoles(true);
+    assert.ok(state.calls.slice(afterOff).every(({ path }) => !path.startsWith('/api/v1/model-roles')));
+    assert.equal(await model.setCollaborationRoles(true), true);
+    await model.loadCollaborationRoles();
+    assert.equal(model.collaborationRoleCatalog.roles[0].id, 'review');
+  }
+});
+
+test('assistant settings events scope collaboration roles and invalidate in-flight catalogue reads on disable', async () => {
+  const { model, state } = collaborationRolesFixture(true, '');
+  await model.refreshAssistantSettings();
+  assert.equal(model.collaborationRolesEnabledFor('work'), true);
+  assert.equal(model.collaborationRolesEnabledFor('other'), false);
+  let finish;
+  state.reads.push(new Promise((resolve) => { finish = resolve; }));
+  const pending = model.loadCollaborationRoles();
+  state.flag = false;
+  const beforeForeignEvent = state.calls.length;
+  model.event(JSON.stringify({ type: 'assistant_settings', manager: 'other' }));
+  assert.equal(state.calls.length, beforeForeignEvent);
+  model.event(JSON.stringify({ type: 'assistant_settings', manager: 'work' }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(model.collaborationRolesEnabled, false);
+  finish({ revision: 3, roles: { review: { description: 'Review a draft' } } });
+  await pending;
+  assert.equal(model.collaborationRoleCatalog, null);
+  assert.equal(model.collaborationRoleLoading, false);
+});
+
+test('collaboration roles CAS conflict re-reads settings without overwriting the server value', async () => {
+  const { model, state } = collaborationRolesFixture(false);
+  await model.refreshAssistantSettings();
+  state.flag = true;
+  assert.equal(await model.setCollaborationRoles(true), false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(model.collaborationRolesConflict, true);
+  assert.equal(model.collaborationRolesEnabled, true);
+  assert.equal(state.calls.filter(({ method }) => method === 'PUT').length, 1);
+  assert.ok(state.calls.every(({ path }) => !path.startsWith('/api/v1/model-roles')));
+});
+
+test('a delayed collaboration roles CAS response cannot restore an already disabled catalogue', async () => {
+  const { model, state } = collaborationRolesFixture(false);
+  await model.refreshAssistantSettings();
+  let finish;
+  state.delayWrite = new Promise((resolve) => { finish = resolve; });
+  const pending = model.setCollaborationRoles(true);
+  assert.equal(state.flag, true);
+  state.flag = false;
+  model.event(JSON.stringify({ type: 'assistant_settings', manager: 'work' }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(model.collaborationRolesEnabled, false);
+  finish();
+  assert.equal(await pending, false);
+  assert.equal(model.collaborationRolesEnabled, false);
+  await model.loadCollaborationRoles(true);
+  assert.ok(state.calls.every(({ path }) => !path.startsWith('/api/v1/model-roles')));
+});
+
 function fixture() {
   setClientLanguage('default');
   const model = createClient();

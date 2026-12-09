@@ -1,0 +1,28 @@
+{
+  "string": [
+    {
+      "name": "labs_collaboration_roles_title",
+      "value": "コラボレーションロール"
+    },
+    {
+      "name": "labs_collaboration_roles_hint",
+      "value": "このアシスタントのチャットで @ロールを使えます。オフにしても保存済みのロールは保持されます。"
+    },
+    {
+      "name": "labs_collaboration_roles_unsupported",
+      "value": "このバージョンのハブはコラボレーションロールに対応していません。"
+    },
+    {
+      "name": "labs_collaboration_roles_saving",
+      "value": "コラボレーションロールの設定を保存しています…"
+    },
+    {
+      "name": "labs_collaboration_roles_saved",
+      "value": "コラボレーションロールの設定を保存しました"
+    },
+    {
+      "name": "collaboration_role_mentions_loading",
+      "value": "ロールを読み込んでいます…"
+    }
+  ]
+}

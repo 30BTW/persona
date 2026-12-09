@@ -55,6 +55,7 @@ import { PersonaEmptyState } from './PersonaEmptyState';
 import { NotificationSettingsPanel } from './NotificationSettingsSheet';
 import { TranslationSettingsSheet } from './TranslationSettingsSheet';
 import { ModelProfilesSection } from './ModelProfilesSection';
+import { CollaborationRolesSection } from './CollaborationRolesSection';
 import { SecretProviderSections } from './SecretCardsForm';
 import { Haptics } from '../platform/Haptics';
 import { toastCenter } from '../models/ToastCenter';
@@ -849,14 +850,6 @@ export struct SettingsPage {
   }
   @Builder modelCatalogPage() {
     List({space:8}) {
-      ListItem() {
-        ModelProfilesSection({
-          model: this.model,
-          purposes: this.management.catalogPurposes,
-          providers: this.management.providers,
-          onCatalogChanged: () => { this.loadSettingsPage(); }
-        })
-      }
       if (this.management.loading) ListItem() { LoadingProgress().height(30).width(30) }
       if (this.management.error) ListItem() { Column({space:6}) {
         Text(trError(this.management.error))
@@ -872,7 +865,7 @@ export struct SettingsPage {
           .onClick(()=>{this.loadSettingsPage();})
       } }
       if (this.management.modelCatalogRows().length) {
-        ListItem() { PhoneSectionTitle({text:tr('phone_model_choose_uses')}) }
+        ListItem() { PhoneSectionTitle({text:tr('collaboration_daily_models')}) }
         ForEach(this.management.modelCatalogRows(),(row:Record<string,Object>)=>{
           ListItem() {
             Button({type:ButtonType.Normal}) {
@@ -952,6 +945,27 @@ export struct SettingsPage {
           .maxFontScale(Tokens.typeMaxScale('secondary'))
           .fontColor(Colors.secondary).padding(16)
       } }
+      if (this.model.collaborationRolesEnabledFor('')) {
+        ListItem() {
+          CollaborationRolesSection({
+            model: this.model,
+            active: this.active,
+            providers: this.management.providers,
+            onChanged: () => { void this.loadSettingsPage(); }
+          })
+        }
+      }
+      ListItem() {
+        ModelProfilesSection({
+          model: this.model,
+          purposes: this.management.catalogPurposes,
+          providers: this.management.providers,
+          onCatalogChanged: () => {
+            void this.loadSettingsPage();
+            if (this.model.collaborationRolesEnabledFor('')) void this.model.loadCollaborationRoles(true);
+          }
+        })
+      }
       this.safetyApprovalSection()
       ListItem() { PhoneSectionTitle({text:tr('phone_settings_advanced')}) }
       ListItem() {

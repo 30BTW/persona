@@ -15,12 +15,14 @@ export struct MentionMenuOverlay {
   @Local private env: NativeEnvironment = nativeEnvironment;
 
   private rowSymbol(row: MentionRowItem): Resource {
+    if (row.kind === 'role') return Symbols.agents;
     if (row.kind === 'workspace') return Symbols.apps;
     if (row.kind === 'session') return Symbols.agents;
     return row.dir ? Symbols.folder : Symbols.document;
   }
 
   private rowTint(row: MentionRowItem): ResourceColor {
+    if (row.kind === 'role') return Colors.ai;
     if (row.kind === 'workspace') return Colors.ai;
     if (row.kind === 'session') return Colors.teal;
     return row.dir ? Colors.link : Colors.secondary;
@@ -28,12 +30,12 @@ export struct MentionMenuOverlay {
 
   @Builder emptyView() {
     Row({ space: Tokens.spaceS }) {
-      if (this.state.emptyState === 'reading') {
+      if (this.state.emptyState === 'reading' || this.state.emptyState === 'reading_roles') {
         LoadingProgress()
           .width(Tokens.spaceL)
           .height(Tokens.spaceL)
           .color(Colors.secondary)
-        Text(tr('mention_reading_folder'))
+        Text(tr(this.state.emptyState === 'reading_roles' ? 'collaboration_role_mentions_loading' : 'mention_reading_folder'))
           .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('secondary'))
           .maxFontScale(Tokens.typeMaxScale('secondary'))
@@ -132,7 +134,7 @@ export struct MentionMenuOverlay {
       this.onPick(row);
     })
     .accessibilityGroup(true)
-    .accessibilityText(row.badge ? row.title + ', ' + row.badge + (row.detail ? ', ' + row.detail : '') : row.title)
+    .accessibilityText(row.title + (row.badge ? ', ' + row.badge : '') + (row.detail ? ', ' + row.detail : ''))
     .id('mention.menu.row.' + String(index))
   }
 

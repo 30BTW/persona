@@ -1,5 +1,6 @@
 import type { TurnChangeSet } from '../core/WorkPresentation';
 import type { NextStepProposal, ToolTurnProjection, TranscriptItem } from '../core/Domain';
+import type { CollaborationCall } from '../core/CollaborationTranscript';
 
 // Decode untrusted JSON at the transport boundary. Unknown keys never become executable actions.
 import type { BranchGroupMeta } from '../core/RewindEdit';
@@ -351,6 +352,7 @@ export interface ConversationRecapItem {
 }
 
 export class ChatMessage {
+  collaboration?: CollaborationCall;
   turnChanges?: TurnChangeSet;
   botmux?: BotmuxMessage;
   id: string = '';
@@ -408,6 +410,7 @@ export class ChatMessage {
   /** Shallow copy with `turnChanges` omitted when the Hub toggle hides the Changed Files card. */
   withoutTurnChanges(): ChatMessage {
     const copy = new ChatMessage(this.id, this.role, this.text);
+    copy.collaboration = this.collaboration;
     copy.botmux = this.botmux;
     copy.recaps = this.recaps;
     copy.terminalRecap = this.terminalRecap;

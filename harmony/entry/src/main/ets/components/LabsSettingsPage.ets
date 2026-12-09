@@ -235,6 +235,17 @@ export struct LabsSettingsPage {
     }
   }
 
+  private async toggleCollaborationRoles(enabled: boolean): Promise<void> {
+    const owner = this.model;
+    const generation = owner.connectionGeneration(), scope = owner.scope();
+    if (!owner.collaborationRolesSupported || owner.collaborationRolesSaving || enabled === owner.collaborationRolesEnabled) return;
+    Haptics.tap();
+    const ok = await owner.setCollaborationRoles(enabled);
+    if (!this.mounted || owner !== this.model || !owner.owns(generation, scope)) return;
+    if (ok) toastCenter.success(tr('labs_collaboration_roles_saved'));
+    else if (!owner.collaborationRolesConflict) toastCenter.error(trError(owner.collaborationRolesError || 'failed'));
+  }
+
   private async toggleTasksKernel(nextValue: boolean): Promise<void> {
     if (!this.model.tasksKernelSupported || this.model.tasksKernelSaving || nextValue === this.model.tasksKernel) return;
     Haptics.tap();
@@ -620,7 +631,7 @@ export struct LabsSettingsPage {
 
       if (this.model.todosV2Conflict ||
         this.model.timelineHighlightsConflict || this.model.tasksKernelConflict ||
-        this.model.intelligentUIV1Conflict || this.model.visualAnswersDensityConflict) {
+        this.model.intelligentUIV1Conflict || this.model.visualAnswersDensityConflict || this.model.collaborationRolesConflict) {
         ListItem() {
           Column({ space: Tokens.spaceS }) {
             Row({ space: Tokens.spaceS }) {
@@ -651,6 +662,7 @@ export struct LabsSettingsPage {
                   Haptics.tap();
                   this.model.clearTodosV2Conflict();
                   this.model.clearTimelineHighlightsConflict();
+                  this.model.clearCollaborationRolesConflict();
                   this.model.clearTasksKernelConflict();
                   this.model.clearIntelligentUIV1Conflict();
                   this.model.clearVisualAnswersDensityConflict();
@@ -670,6 +682,7 @@ export struct LabsSettingsPage {
                   Haptics.selection();
                   this.model.clearTodosV2Conflict();
                   this.model.clearTimelineHighlightsConflict();
+                  this.model.clearCollaborationRolesConflict();
                   this.model.clearTasksKernelConflict();
                   this.model.clearIntelligentUIV1Conflict();
                   this.model.clearVisualAnswersDensityConflict();
@@ -1209,6 +1222,47 @@ export struct LabsSettingsPage {
           .shadow(PhoneStyle.cardElevation(this.env.dark))
         }
         .width('100%')
+      }
+
+      ListItem() {
+        Row({ space: Tokens.spaceM }) {
+          Column({ space: Tokens.spaceXs }) {
+            Text(tr('labs_collaboration_roles_title'))
+              .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('cardTitle'))
+              .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.ink)
+            Text(tr(!this.model.collaborationRolesSupported && !this.loading ?
+              'labs_collaboration_roles_unsupported' : 'labs_collaboration_roles_hint'))
+              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.secondary)
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          if (this.model.collaborationRolesSaving || (this.loading && !this.model.collaborationRolesSupported)) {
+            LoadingProgress()
+              .width(Tokens.spaceL)
+              .height(Tokens.spaceL)
+              .accessibilityText(tr(this.model.collaborationRolesSaving ? 'labs_collaboration_roles_saving' : 'loading'))
+          } else {
+            Toggle({ type: ToggleType.Switch, isOn: this.model.collaborationRolesEnabled })
+              .selectedColor(Colors.positive)
+              .enabled(this.model.collaborationRolesSupported && this.model.viewerRole === 'full' && this.model.connected)
+              .accessibilityText(tr('labs_collaboration_roles_title'))
+              .onChange((enabled: boolean) => { void this.toggleCollaborationRoles(enabled); })
+              .id('settings.labs.collaboration_roles')
+          }
+        }
+        .width('100%')
+        .constraintSize({ minHeight: Tokens.controlBar })
+        .padding(Tokens.spaceL)
+        .backgroundColor(Colors.surface)
+        .borderRadius(PhoneStyle.cardRadius)
+        .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
+        .shadow(PhoneStyle.cardElevation(this.env.dark))
       }
 
       ListItem() {

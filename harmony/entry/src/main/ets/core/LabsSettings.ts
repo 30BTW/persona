@@ -177,6 +177,22 @@ export function buildTimelineHighlightsTogglePayload(value: boolean, expected: b
   return payload;
 }
 
+/** A full snapshot without the field is an older hub. Events may carry a partial patch. */
+export function collaborationRolesFlag(
+  raw: Record<string, Object>, fullSnapshot: boolean, previous: boolean | null
+): boolean | null {
+  const flag = raw['collaboration_roles'];
+  if (typeof flag === 'boolean') return flag;
+  return fullSnapshot ? null : previous;
+}
+
+export function buildCollaborationRolesTogglePayload(value: boolean, expected: boolean): Record<string, Object> {
+  const payload: Record<string, Object> = {};
+  payload['collaboration_roles'] = value;
+  payload['expected_collaboration_roles'] = expected;
+  return payload;
+}
+
 export const SETTINGS_V2_DEFAULT: boolean = true;
 export const TASKS_KERNEL_DEFAULT: boolean = true;
 

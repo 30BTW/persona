@@ -162,7 +162,7 @@ import { WorkingArcSpinner } from './StatusMotionMarks';
 import { TurnChangesCard } from './WorkStepsCard';
 import { CloseoutCard } from './CloseoutCard';
 import { shownSessionCloseout, stripCloseoutBlock } from '../core/Closeout';
-import { WorkflowCallCard, WorkflowSection, SubagentCard } from './WorkflowSubagentCards';
+import { WorkflowCallCard, WorkflowSection, SubagentCard, CollaborationRoleRow } from './WorkflowSubagentCards';
 import { buildSubagentPayload, parseSessionSubagents, parseSessionWorkflows, shownWorkflows, workflowRunId } from '../core/WorkflowCards';
 import type { SubagentItem, WorkflowRun } from '../core/WorkflowCards';
 import { BotmuxExternalTriggerBanner, BotmuxMessagesView } from './BotmuxMessagesView';
@@ -1940,7 +1940,7 @@ export struct Conversation {
   revisionViewChanged(): void {
     this.syncTimeline();
   }
-  @Monitor('engineStretches.revision')
+  @Monitor('engineStretches.revision', 'model.collaborationRolesEnabled')
   engineStretchesChanged(): void {
     this.syncTimeline();
   }
@@ -2425,6 +2425,10 @@ export struct Conversation {
       this.revisions.updateItems(this.model.transcriptItems(), this.model.transcriptHistory(), this.model.tailBranches);
       this.revisionVersion = this.model.transcriptVersion;
     }
+  }
+  @Monitor('model.collaborationRolesEnabled', 'model.collaborationRoleCatalog', 'model.collaborationRoleLoading', 'model.viewerRole')
+  collaborationMentionsChanged(): void {
+    this.mentionMenu.syncRoleCandidates();
   }
   private messageEligibility(message: ChatMessage): RewindEligibility {
     const empty: RewindEligibility = {
@@ -3722,11 +3726,11 @@ export struct Conversation {
     }
     return this.sessionSubagents.filter((sub: SubagentItem) => !!sub.tool_use_id && toolIds.has(sub.tool_use_id));
   }
-  private openSubagentSession(sessionId: string): void {
+  private openSubagentSession(sessionId: string, machine: string = this.model.selected.machine, fromCollaboration: boolean = false): void {
     if (!sessionId || !this.active || !this.sendCurrent()) return;
     const subject = this.model.selected.group ? this.model.selected : this.model.selected.copy(this.model.profile.id);
-    const existing = this.model.sessionFamily(subject).rows.find((r: ResourceRow) =>
-      r.machine === this.model.selected.machine && (r.session || r.id) === sessionId);
+    const candidates = fromCollaboration ? this.model.sessions : this.model.sessionFamily(subject).rows;
+    const existing = candidates.find((r: ResourceRow) => r.machine === machine && (r.session || r.id) === sessionId);
     if (existing) {
       this.onRelated(existing, this.relatedReadingPosition());
       return;
@@ -3736,11 +3740,12 @@ export struct Conversation {
     const matchedWf = this.sessionWorkflows.flatMap((w: WorkflowRun) => w.agents)
       .find((a) => a.session_id === sessionId || a.id === sessionId);
     const agentInfo = matchedSub ?? matchedWf;
-    if (!agentInfo) return;
-    const payload = buildSubagentPayload(parentData, agentInfo);
-    const row = ResourceRow.from(payload, 'session');
+    if (!agentInfo && !fromCollaboration) return;
+    const row = agentInfo ? ResourceRow.from(buildSubagentPayload(parentData, agentInfo), 'session') :
+      new ResourceRow(sessionId, tr('collab_transcript_collaborator'), 'session');
+    if (!row.session) row.session = sessionId;
     row.group = this.model.profile.id;
-    row.machine = this.model.selected.machine;
+    row.machine = machine;
     row.manager = this.model.selected.manager || this.model.profile.manager;
     this.onRelated(row, this.relatedReadingPosition());
   }
@@ -4060,8 +4065,27 @@ export struct Conversation {
           },
           onLoad: () => { if (this.active) this.model.expandWork(entry.item.message!); } })
   }
+  private canUseCollaboration(message: ChatMessage | undefined): boolean {
+    return this.sendCurrent() && message?.ownerTarget === this.model.target() && this.model.chatCollaborationRolesEnabled();
+  }
   @Builder message(entry: RepeatItem<ConversationLine>) {
-    if (this.forwardState.isPicking(this.model) && this.forwardState.isEligible(this.model,entry.item.message!)) {
+    if (entry.item.message?.engineSwitch &&
+      (!entry.item.message.engineSwitch.handoffId || this.model.chatCollaborationRolesEnabled())) {
+      EngineSwitchDivider({ engineSwitch: entry.item.message!.engineSwitch!, identity: entry.item.id, model: this.model,
+        current: () => this.canUseCollaboration(entry.item.message),
+        canAct: !this.viewingHistory && !entry.item.message!.historical,
+      })
+    }
+    if (entry.item.message!.collaboration) {
+      if (this.model.chatCollaborationRolesEnabled()) {
+        Column() {
+          CollaborationRoleRow({ model: this.model, call: entry.item.message!.collaboration!, identity: entry.item.id,
+            current: () => this.canUseCollaboration(entry.item.message), canAct: !this.viewingHistory && !entry.item.message!.historical,
+            onOpenAgent: (machine: string, session: string) => this.openSubagentSession(session, machine || this.model.selected.machine, true),
+          })
+        }.width('100%').padding({ left: Tokens.page, right: Tokens.page })
+      }
+    } else if (this.forwardState.isPicking(this.model) && this.forwardState.isEligible(this.model,entry.item.message!)) {
       Row({space:8}) {
         this.pickMark(this.forwardState.isPicked(this.model,entry.item.message!),this.forwardState.isBrought(this.model,entry.item.message!))
         Column() { this.messageBody(entry) }.layoutWeight(1).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
@@ -4292,9 +4316,6 @@ export struct Conversation {
                     ConversationRecap({ model:this.model, message:entry.item.message!, active:this.active,
                       onSheetChange:(shown:boolean) => this.readingHeader?.overlay(this.headerOwner,'recap',shown), onLink:(address:string) => this.onLink(address) })
                   } else if (entry.item.message) {
-                    if (entry.item.message!.engineSwitch) {
-                      EngineSwitchDivider({ engineSwitch: entry.item.message!.engineSwitch!, identity: entry.item.id })
-                    }
                     this.message(entry)
                   }
                   else if (entry.item.card) {
@@ -4342,9 +4363,6 @@ export struct Conversation {
             .template('message_engine_switch', (entry: RepeatItem<ConversationLine>) => {
               ListItem() {
                 Column() {
-                  if (entry.item.message?.engineSwitch) {
-                    EngineSwitchDivider({ engineSwitch: entry.item.message!.engineSwitch!, identity: entry.item.id })
-                  }
                   this.message(entry)
                 }.width('100%')
               }.padding({ left: 0, right: 0 }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)

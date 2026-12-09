@@ -744,7 +744,7 @@ function parseTierCandidate(raw: Object | undefined): ModelProfileTierCandidate 
   };
 }
 
-function parseTier(raw: Object | undefined): ModelProfileTier {
+export function parseTier(raw: Object | undefined): ModelProfileTier {
   const rec = asRecord(raw);
   const rawCandidates = rec['candidates'];
   const candidates: ModelProfileTierCandidate[] = [];

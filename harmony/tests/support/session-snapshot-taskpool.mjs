@@ -20,6 +20,11 @@ export const taskpool = {
 export function registerSnapshotTaskpool() {
   registerHooks({
     resolve(specifier, context, next) {
+      if (context.parentURL?.endsWith('/ClientModel.ets') &&
+        (specifier === '../core/CollaborationRoles' || specifier === '../core/CollaborationTranscript'))
+        return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
+      if (context.parentURL?.endsWith('/Compatibility.ets') && specifier === '../core/EngineSwitch.ts')
+        return { url: new URL(specifier, context.parentURL).href, shortCircuit: true };
       if (specifier === '../platform/SessionSnapshotWorker') return { url: worker, shortCircuit: true };
       if (context.parentURL === worker && specifier === '@kit.ArkTS') return { url: import.meta.url, shortCircuit: true };
       if (context.parentURL === worker && specifier === '../core/SessionSnapshot')

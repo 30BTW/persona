@@ -42,11 +42,18 @@ export interface MentionSessionItem {
   readonly assistant: boolean;
 }
 
-export type MentionGroupKind = 'files' | 'workspaces' | 'sessions';
-export type MentionEmptyState = 'reading' | 'no_match_in_folder' | 'no_match' | '';
+export type MentionGroupKind = 'roles' | 'files' | 'workspaces' | 'sessions';
+export type MentionEmptyState = 'reading' | 'reading_roles' | 'no_match_in_folder' | 'no_match' | '';
+
+export interface MentionRoleItem {
+  readonly handle: string;
+  readonly displayName: string;
+  readonly description: string;
+  readonly modelSummary: string;
+}
 
 export interface MentionRowItem {
-  readonly kind: 'file' | 'workspace' | 'session';
+  readonly kind: 'role' | 'file' | 'workspace' | 'session';
   readonly group: MentionGroupKind;
   readonly id: string;
   readonly title: string;
@@ -90,6 +97,7 @@ export interface MentionBuildInput {
   readonly query: string;
   readonly cwd?: string;
   readonly isAssistant: boolean;
+  readonly roles?: readonly MentionRoleItem[];
   readonly selfKey?: string;
   readonly usedPaths: readonly string[];
   readonly dirEntries: readonly MentionFsEntry[];
@@ -285,7 +293,15 @@ function firstOfEachGroup(rows: readonly MentionRowItem[]): MentionRowItem[] {
   });
 }
 
-/** Builds ordered mention rows in 3 hairline-separated groups: Files -> Workspaces (assistant only) -> Sessions. */
+function roleMentionRank(role: MentionRoleItem, query: string): number {
+  const handle = role.handle.toLowerCase();
+  if (!query || handle === query) return 0;
+  if (handle.startsWith(query)) return 1;
+  if (handle.includes(query) || role.displayName.toLowerCase().includes(query)) return 2;
+  return role.description.toLowerCase().includes(query) ? 3 : -1;
+}
+
+/** Roles come first when supplied. Explicit file browsing continues to show only the current folder. */
 export function buildMentionRows(input: MentionBuildInput): MentionRowItem[] {
   const target = resolveMentionBrowseTarget(input.query, input.cwd);
   if (target !== null) {
@@ -315,6 +331,17 @@ export function buildMentionRows(input: MentionBuildInput): MentionRowItem[] {
   }
 
   const q = input.query.toLowerCase();
+  const roles = (input.roles ?? [])
+    .filter((role: MentionRoleItem) => roleMentionRank(role, q) >= 0)
+    .sort((a: MentionRoleItem, b: MentionRoleItem) => roleMentionRank(a, q) - roleMentionRank(b, q))
+    .map((role: MentionRoleItem): MentionRowItem => ({
+      kind: 'role',
+      group: 'roles',
+      id: 'role:' + role.handle,
+      title: '@' + role.handle,
+      detail: role.description.trim() || role.modelSummary,
+      insert: '@' + role.handle + ' '
+    }));
   const out: MentionRowItem[] = [];
   const used = new Set<string>();
 
@@ -425,7 +452,7 @@ export function buildMentionRows(input: MentionBuildInput): MentionRowItem[] {
   }
 
   const limited = input.query.trim().length > 0 ? out : firstOfEachGroup(out);
-  return limited.slice(0, MAX_MENTION_ROWS);
+  return roles.concat(limited).slice(0, MAX_MENTION_ROWS);
 }
 
 export function resolveMentionEmptyState(

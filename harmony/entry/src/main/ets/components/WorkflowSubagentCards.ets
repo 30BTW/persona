@@ -1,4 +1,10 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import type { CollaborationCall } from '../core/CollaborationTranscript';
+import { replyModelName } from '../core/EngineSwitch';
+import type { ClientModel } from '../models/ClientModel';
+import { ButtonStyles } from '../design/Controls';
+import { Disclosure } from './Disclosure';
+import { HandoffActions, HandoffText } from './CompactHandoffPanel';
 import {
   formatWorkflowDuration,
   workflowAgentDetail,
@@ -35,6 +41,65 @@ function formatCompactTokens(tokens: number): string {
   if (tokens < 1000) return String(tokens) + ' tok';
   if (tokens < 1000000) return (tokens / 1000).toFixed(tokens >= 10000 ? 0 : 1) + 'k tok';
   return (tokens / 1000000).toFixed(1) + 'M tok';
+}
+
+@ComponentV2
+export struct CollaborationRoleRow {
+  @Require @Param call: CollaborationCall;
+  @Require @Param model: ClientModel;
+  @Require @Param identity: string;
+  @Require @Param current: () => boolean;
+  @Param canAct: boolean = false;
+  @Event onOpenAgent: (machine: string, session: string) => void = () => {};
+  @Local private open: boolean = false;
+
+  private label(): string {
+    const handle = this.call.handle ? '@' + this.call.handle : tr('collab_transcript_collaborator');
+    const key = this.call.status === 'running' ? 'working' : this.call.status === 'failed' ? 'work_tool_failed' : 'done';
+    return handle + ' · ' + tr(key);
+  }
+
+  private execution(): string {
+    const speed = this.call.speed === 'fast' ? tr('collab_transcript_speed_fast') :
+      this.call.speed === 'standard' ? tr('collab_transcript_speed_standard') : this.call.speed;
+    return [replyModelName(this.call.model), speed].filter(value => !!value).join(' · ');
+  }
+
+  build() {
+    Column({ space: Tokens.spaceXs }) {
+      Disclosure({
+        open: this.open, label: this.label(), fullWidth: true, horizontalPadding: Tokens.spaceS,
+        tint: this.call.status === 'failed' ? Colors.danger : Colors.link,
+        onToggle: () => { this.open = !this.open; }, viewId: 'chat.collaboration.toggle.' + this.identity,
+      })
+      if (this.open) {
+        Column({ space: Tokens.spaceXs }) {
+          if (this.call.description) HandoffText({ value: this.call.description, tone: Colors.ink })
+          if (this.execution()) HandoffText({ value: this.execution() })
+          if (this.call.resultText) HandoffText({ value: this.call.resultText, selectable: true })
+          ForEach(this.call.reports, (report: string) => {
+            HandoffText({ value: report, selectable: true })
+          }, (report: string, index: number) => this.identity + ':' + String(index) + ':' + report)
+          if (this.canAct && this.call.session) {
+            Button(tr('collab_transcript_open_agent'))
+              .attributeModifier(ButtonStyles.quiet)
+              .onClick(() => { if (this.current()) this.onOpenAgent(this.call.machine, this.call.session); })
+          }
+          if (this.canAct && this.call.todo && this.call.status !== 'running') {
+            HandoffActions({ model: this.model, todo: this.call.todo,
+              machine: this.call.machine || this.model.selected.machine, current: this.current })
+          }
+        }
+        .width('100%')
+        .padding({ left: Tokens.inset, right: Tokens.inset, bottom: Tokens.inset })
+        .alignItems(HorizontalAlign.Start)
+      }
+    }
+    .width('100%')
+    .backgroundColor(Colors.subtle)
+    .border({ width: Tokens.divider, color: Colors.divider, radius: Tokens.radiusControl })
+    .id('chat.collaboration.' + this.identity)
+  }
 }
 
 @ComponentV2
