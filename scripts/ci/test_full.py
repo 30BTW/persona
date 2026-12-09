@@ -82,6 +82,12 @@ class FullTests(unittest.TestCase):
         self.assertEqual((events, result.returncode), ([], 0))
         self.assertIn("no lanes left to run", result.stdout)
 
+    def test_compile_is_a_server_precheck_not_a_duplicate_full_lane(self):
+        # server-build already runs the shared compile steps; full.sh must not run them twice.
+        result, events = self.full("server-compile", PERSONA_CI_FULL_JOBS="1")
+        self.assertEqual((result.returncode, events), (2, []))
+        self.assertIn("unknown lane server-compile", result.stderr)
+
     def test_unknown_names_and_bad_job_counts_are_refused(self):
         for env in ({"PERSONA_CI_FULL_INCLUDE": "webb"}, {"PERSONA_CI_FULL_EXCLUDE": "server"},
                     {"PERSONA_CI_FULL_JOBS": "two"}):

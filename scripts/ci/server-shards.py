@@ -415,6 +415,34 @@ def rest_batches(packages):
     return [packages[i::REST_BATCHES] for i in range(REST_BATCHES)]
 
 
+# Outer ci_run bounds for scripts/ci/affected.sh, whose package set varies with the diff instead of being a fixed
+# shard. A small closure gets 900 s (still above the old fixed 600 s bound); a run that lists a partitioned giant,
+# warms a large rest set or runs the repository guard tests gets 1800 s, the same outer bound as the managers shard
+# in server.sh. The partitioned set and warm threshold come from the same functions the test run itself uses, so the
+# budget cannot drift from what the run actually does. These are kill bounds, not targets: a passing small run is not
+# deliberately slowed, and every Go test keeps its own -timeout=10m.
+AFFECTED_TEST_BUDGET_SECONDS = 900
+AFFECTED_HEAVY_TEST_BUDGET_SECONDS = 1800
+AFFECTED_VET_BUDGET_SECONDS = 300
+AFFECTED_HEAVY_VET_BUDGET_SECONDS = 600
+# While a heavy affected run warms and lists large test binaries, its vet jobs must not add an unbounded number of
+# concurrent dependency compilers. Zero keeps Go's default for a small closure.
+AFFECTED_HEAVY_VET_WORKERS = 2
+
+
+def affected_budgets(packages, guards=False):
+    """The outer test/vet timeouts and vet package parallelism for one affected run. The guard command includes the
+    hub and assistant contract-test packages, so --guards is heavy even when the changed package list is small."""
+    rest, partitioned = go_partitions.split(packages)
+    heavy = bool(guards or partitioned or len(rest) >= REST_BATCH_MIN)
+    return {
+        "heavy": heavy,
+        "test_seconds": AFFECTED_HEAVY_TEST_BUDGET_SECONDS if heavy else AFFECTED_TEST_BUDGET_SECONDS,
+        "vet_seconds": AFFECTED_HEAVY_VET_BUDGET_SECONDS if heavy else AFFECTED_VET_BUDGET_SECONDS,
+        "vet_workers": AFFECTED_HEAVY_VET_WORKERS if heavy else 0,
+    }
+
+
 def commands(packages, shard, database_file, partitions=None, race=False):
     """The go test processes a shard runs at once: one or more batches for its other packages, and one more per
     partition of each partitioned package it has (go_partitions: internal/node in the node shard, internal/assistant

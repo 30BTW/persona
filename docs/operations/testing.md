@@ -166,6 +166,13 @@ test:core-only` leave the variable unset and still run everything. An explicitly
 contract. Each hosted lane repeats lint, typecheck and the production/core-only builds: this reduces wall-clock latency at
 the cost of repeated runner setup and compilation, not by dropping tests or raising a deadline (#14907).
 
+`scripts/ci/server.sh compile` is the optional first-stage compile precheck: it runs only the same Go formatting, server vet,
+server build and Windows build/vet steps that `build` and `all` run, then exits before Postgres and the test shards. It is not
+a separate hosted matrix shard or a `full.sh` lane, because `server-build` already includes those steps. It must never be
+treated as a replacement for `server-build`: the build-tag programs and tunnel tests, core-only smoke, module-omission
+builds, extension schema/SDK bundle, Go SDK tests, sample extensions and scheduled-job sample remain in `build` and `all`,
+and no test, privacy, repository guard or ratchet acceptance is moved into or out of the precheck.
+
 These planning estimates predate sharding and are not measured success claims; use job timestamps and each script's PASS/FAIL/TIMEOUT
 durations for an actual run. Parallelism reduces wall-clock latency but can increase total runner minutes through repeated setup and
 compilation. Cancellation reduces wasted old runs, not already-used minutes. Public-repository standard hosted runners do not consume
@@ -323,7 +330,12 @@ elsewhere (the gate runs web on a second slot when one is free).
   the privacy scan, the scripts suites a path selects, the web tests `vitest related` picks, site, sdk/ts, integrations,
   the ratchets.
 - **Full lanes instead**: a change to what selects or runs the checks (`affected.py`'s `FULL`: `scripts/ci/`, the
-  workflows, `go.mod`/`go.sum`, `build-tags.txt`, the test environment helpers) or one check-fast cannot plan.
+  workflows, `go.mod`/`go.sum`, `build-tags.txt`, the test environment helpers) or one check-fast cannot plan. Planning
+  uncertainty also fails closed: an unmapped source/build-manifest path that no non-scripts CI lane owns, a `server/`
+  path the current Go package graph cannot own (a deleted or unlisted package), a Go graph/list failure, an unreadable
+  plan, or check-fast's planning exit `2` selects the full lanes or explicitly invokes `full.sh`. Images, documents and
+  plain data that are not executable or build inputs may remain INFO. None of these paths removes the privacy scan, the
+  repository guards or the ratchets.
 
 ```sh
 python3 scripts/ci/affected.py plan                     # what this branch would run
@@ -336,9 +348,13 @@ bash scripts/ci/full.sh [server-node web ...]           # every lane, or some, o
 `gates` names the existing lanes (`server-build`, `server-managers`, `server-node`, `server-other`, `web`, `scripts`,
 `runtimes`) for a runner that takes whole lanes: the server shards holding an affected package, `web` and `runtimes`
 when the lane selection picks them, and `scripts` when check-fast plans more than the server's Go checks; `all` for a
-full run. The test Postgres runs with `fsync`, `synchronous_commit` and `full_page_writes` off: a disposable database
-needs no durability, and on a busy disk every commit waiting for the disk made the database the slowest part of the
-server shards.
+full run. The test Postgres runs with `max_connections=500` and with `fsync`, `synchronous_commit` and
+`full_page_writes` off: a disposable database needs no durability, and on a busy disk every commit waiting for the disk
+made the database the slowest part of the server shards. The affected Go test's outer budget is 900 s for a small
+package set and 1800 s when the run reaches a partitioned package, the large-rest warm threshold or the repository guard
+tests; vet gets 300 s or 600 s respectively, and a heavy run caps vet at two package builds while the shard warms and
+lists its large test binaries. `scripts/ci/server-shards.py` owns those thresholds from the same partition data as the
+test run; the inner Go test timeout remains 10 m.
 
 ## Count ratchets
 

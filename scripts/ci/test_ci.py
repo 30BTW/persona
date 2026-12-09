@@ -754,6 +754,61 @@ ci_run_step() {
                     self.assertNotIn("GOFLAGS=", command)
 
 
+class ServerCompileLaneTests(unittest.TestCase):
+    """compile is the four shared format/compile/vet steps and nothing else; build keeps every later acceptance."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="server-compile-lane-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        shutil.copyfile(Path(__file__).with_name("server.sh"), self.root / "server.sh")
+        copy_go_trimpath(self.root)
+        self.steps = self.root / "steps"
+        (self.root / "common.sh").write_text("""ci_run() { ci_run_step "$@"; }
+ci_run_step() {
+  printf '%s\\t%s\\t%s\\n' "$1" "$2" "${*:3}" >> "$FIXTURE_STEPS"
+}
+""")
+        self.environment = dict(os.environ, GOFLAGS="-mod=readonly", FIXTURE_STEPS=str(self.steps))
+
+    def trace(self, *arguments):
+        self.steps.write_text("")
+        result = subprocess.run(["bash", str(self.root / "server.sh"), *arguments], cwd=self.root,
+                               env=self.environment, capture_output=True, text=True, timeout=30)
+        rows = [line.split("\t", 2) for line in self.steps.read_text().splitlines()]
+        return result, rows
+
+    def test_compile_runs_exactly_the_four_shared_steps_and_no_fixture(self):
+        result, rows = self.trace("compile")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row[0] for row in rows],
+                         ["Go formatting", "Server vet", "Server build", "Windows node build and vet"])
+        self.assertEqual([row[1] for row in rows], ["120", "600", "600", "600"])
+        self.assertFalse(any("Postgres" in row[0] or "tests with Postgres" in row[0] for row in rows))
+
+    def test_build_uses_the_same_four_commands_and_keeps_every_later_step(self):
+        _, compile_rows = self.trace("compile")
+        result, build_rows = self.trace("build")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(build_rows[:4], compile_rows)
+        labels = [row[0] for row in build_rows]
+        for required in ("Server programs with build-tags.txt", "Tunnel tests with build-tags.txt",
+                         "Core-only hub smoke", "Builds without each module", "Extension schema and SDK bundle",
+                         "Go SDK tests", "Sample extension tests", "Core-only sample extension",
+                         "Scheduled job sample"):
+            self.assertIn(required, labels)
+        self.assertEqual(len(labels), len(set(labels)), labels)  # no step duplicated by the shared function
+
+    def test_unknown_lanes_and_extra_arguments_show_compile_in_usage(self):
+        for arguments in (("complie",), ("compile", "extra")):
+            with self.subTest(arguments=arguments):
+                result = subprocess.run(["bash", str(self.root / "server.sh"), *arguments], cwd=self.root,
+                                        env=self.environment, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("Usage: scripts/ci/server.sh [all|compile|build|", result.stderr)
+                self.assertIn("core-other]", result.stderr)
+
+
 class RunnerTests(unittest.TestCase):
     def invoke(self, command, timeout=5):
         return subprocess.run([sys.executable, str(Path(__file__).with_name("run.py")), "--label", "fixture", "--timeout", str(timeout), "--", sys.executable, "-c", command], capture_output=True, text=True, timeout=10)
