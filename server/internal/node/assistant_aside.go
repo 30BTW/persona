@@ -96,13 +96,13 @@ func (n *Node) assistantAsideRPC(ctx context.Context, p assistantAsideParams) (a
 	if m.Effort != "" && (m.agyEffortModel == "" || model == "" || agySameModel(model, m.agyEffortModel)) {
 		notedEffort = m.Effort
 	}
-	stateEffort := firstNonEmpty(st.AppEffort, st.ModelEffort)
+	modelEffort := st.ModelEffort
 	if model != "" && st.Model != "" && !agySameModel(model, st.Model) {
-		stateEffort = ""
+		modelEffort = ""
 	}
 	effort := ""
 	if !proto.IsOrchestratorModelID(model) {
-		effort = firstValidEffort(agent, parent.Effort, notedEffort, stateEffort)
+		effort = firstValidEffort(agent, parent.Effort, notedEffort, st.AppEffort, modelEffort)
 	}
 	if agent == agyAgent {
 		// A runtime's listed row may name neither its launcher nor its directory; the manager needs both to start the

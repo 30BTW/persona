@@ -439,4 +439,69 @@ func TestAssistantAsidePreservesModeEffortLauncherAndCwd(t *testing.T) {
 			t.Errorf("Effort = %q, want valid fallback high (invalid ultra skipped)", made.Effort)
 		}
 	})
+
+	t.Run("antigravity preserves conversation-level AppEffort on model switch and skips invalid AppEffort", func(t *testing.T) {
+		n, _ := runtimeNode(t)
+		agy := dialRuntime(t, n, map[string]any{"runtime": "agy", "agent": "agy", "launcher": "agy", "caps": map[string]any{"assistant": true, "start": true}})
+		const idSwitched = "agy-11111111-2222-4333-8444-555555555505"
+		const idInvalidApp = "agy-11111111-2222-4333-8444-555555555506"
+		n.state.put(idSwitched, sessionState{
+			Cwd:              "/work/agy5",
+			Launcher:         "agy",
+			Model:            "claude-opus-4-6",
+			AppEffort:        "medium",
+			ModelEffort:      "high",
+			RuntimeAssistant: true,
+		})
+		n.state.put(idInvalidApp, sessionState{
+			Cwd:              "/work/agy6",
+			Launcher:         "agy",
+			Model:            "gemini-4-neon-low",
+			AppEffort:        "ultra", // invalid for agy
+			ModelEffort:      "high",
+			RuntimeAssistant: true,
+		})
+		_ = agy.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
+			{
+				"session_id":  idSwitched,
+				"assistant":   true,
+				"source_kind": "runtime",
+				"agent":       "agy",
+				"status":      "idle",
+				"model":       "gemini-4-neon-low",
+			},
+			{
+				"session_id":  idInvalidApp,
+				"assistant":   true,
+				"source_kind": "runtime",
+				"agent":       "agy",
+				"status":      "idle",
+				"model":       "gemini-4-neon-low",
+			},
+		}})
+		waitFor(t, "antigravity rows listed", func() bool {
+			_, ok1 := n.sideParent(context.Background(), idSwitched)
+			_, ok2 := n.sideParent(context.Background(), idInvalidApp)
+			return ok1 && ok2
+		})
+
+		madeSwitched, err := n.assistantAsideRPC(context.Background(), assistantAsideParams{SessionID: idSwitched, NewSessionID: "unused", Title: "q"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if madeSwitched.Model != "gemini-4-neon-low" {
+			t.Errorf("Model = %q, want gemini-4-neon-low", madeSwitched.Model)
+		}
+		if madeSwitched.Effort != "medium" {
+			t.Errorf("Effort = %q, want preserved conversation-level AppEffort medium", madeSwitched.Effort)
+		}
+
+		madeFallback, err := n.assistantAsideRPC(context.Background(), assistantAsideParams{SessionID: idInvalidApp, NewSessionID: "unused", Title: "q"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if madeFallback.Effort != "high" {
+			t.Errorf("Effort = %q, want valid ModelEffort fallback high when AppEffort is engine-invalid", madeFallback.Effort)
+		}
+	})
 }
