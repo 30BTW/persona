@@ -3,6 +3,7 @@ package mail
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -215,4 +216,130 @@ func TestDialMailServerAtIPv6Literal(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestDialTCPCancelClosesHungHTTPConnectProxy(t *testing.T) {
+	startHungProxy := func(t *testing.T) (addr string, connectRead <-chan struct{}, peerClosed <-chan struct{}) {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		t.Cleanup(func() { ln.Close() })
+		readCh := make(chan struct{})
+		closedCh := make(chan struct{})
+		go func() {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			br := bufio.NewReader(c)
+			if _, err := http.ReadRequest(br); err != nil {
+				return
+			}
+			close(readCh)
+			_, _ = io.Copy(io.Discard, br)
+			close(closedCh)
+		}()
+		return ln.Addr().String(), readCh, closedCh
+	}
+
+	t.Run("direct_dialTCP_without_deadline", func(t *testing.T) {
+		addr, connectRead, peerClosed := startHungProxy(t)
+		proxyURL, err := url.Parse("http://" + addr)
+		if err != nil {
+			t.Fatalf("parse proxy url: %v", err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		errCh := make(chan error, 1)
+		go func() {
+			c, err := dialTCP(ctx, proxyURL, "imap.gmail.com:993")
+			if c != nil {
+				c.Close()
+			}
+			errCh <- err
+		}()
+
+		select {
+		case <-connectRead:
+		case <-time.After(2 * time.Second):
+			t.Fatal("hung proxy never received CONNECT request")
+		}
+		cancel()
+
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("dialTCP err = %v, want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("dialTCP did not return after context cancellation")
+		}
+
+		select {
+		case <-peerClosed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("canceled dialTCP left the HTTP CONNECT socket open")
+		}
+	})
+
+	t.Run("getConn_gmail_via_http_proxy", func(t *testing.T) {
+		addr, connectRead, peerClosed := startHungProxy(t)
+		s, err := New(t.TempDir(), newMemRecords())
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer s.Close()
+		if err := s.SetGoogleProxy("http://" + addr); err != nil {
+			t.Fatalf("SetGoogleProxy: %v", err)
+		}
+
+		acct := &MailAccount{
+			ID:           "acc_gmail_proxy_hung",
+			Email:        "me@gmail.com",
+			Username:     "me@gmail.com",
+			Password:     "secret",
+			Provider:     ProviderGmail,
+			Auth:         AuthPassword,
+			IMAPHost:     "imap.gmail.com",
+			IMAPPort:     993,
+			IMAPSecurity: "tls",
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		errCh := make(chan error, 1)
+		go func() {
+			c, err := s.getConn(ctx, acct)
+			if c != nil {
+				c.Close()
+			}
+			errCh <- err
+		}()
+
+		select {
+		case <-connectRead:
+		case <-time.After(2 * time.Second):
+			t.Fatal("hung proxy never received CONNECT request from getConn")
+		}
+		cancel()
+
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("getConn err = %v, want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("getConn did not return after context cancellation")
+		}
+
+		select {
+		case <-peerClosed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("canceled getConn left the HTTP CONNECT socket open")
+		}
+	})
 }

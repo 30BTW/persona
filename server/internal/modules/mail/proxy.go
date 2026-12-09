@@ -82,6 +82,7 @@ func dialTCP(ctx context.Context, proxy *url.URL, addr string) (net.Conn, error)
 	if err != nil {
 		return nil, &proxyError{proxy: proxy.Host, err: err}
 	}
+	stop := context.AfterFunc(ctx, func() { c.Close() })
 	if d, ok := ctx.Deadline(); ok {
 		c.SetDeadline(d)
 	}
@@ -91,7 +92,11 @@ func dialTCP(ctx context.Context, proxy *url.URL, addr string) (net.Conn, error)
 		req += "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(u.Username()+":"+pw)) + "\r\n"
 	}
 	if _, err := c.Write([]byte(req + "\r\n")); err != nil {
+		stopped := stop()
 		c.Close()
+		if !stopped {
+			return nil, &proxyError{proxy: proxy.Host, err: ctx.Err()}
+		}
 		return nil, &proxyError{proxy: proxy.Host, err: err}
 	}
 	// bufio reads ahead (16 bytes at the least, whatever size is asked): bytes of the tunnelled stream that came in
@@ -99,13 +104,22 @@ func dialTCP(ctx context.Context, proxy *url.URL, addr string) (net.Conn, error)
 	br := bufio.NewReader(c)
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
 	if err != nil {
+		stopped := stop()
 		c.Close()
+		if !stopped {
+			return nil, &proxyError{proxy: proxy.Host, err: ctx.Err()}
+		}
 		return nil, &proxyError{proxy: proxy.Host, err: err}
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		stop()
 		c.Close()
 		return nil, &proxyError{proxy: proxy.Host, addr: addr, err: errors.New(resp.Status)}
+	}
+	if !stop() {
+		c.Close()
+		return nil, &proxyError{proxy: proxy.Host, err: ctx.Err()}
 	}
 	c.SetDeadline(time.Time{})
 	if br.Buffered() > 0 {
