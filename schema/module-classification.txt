@@ -89,6 +89,7 @@ go server/internal/archguard/wirecount core
 go server/internal/assistant core
 go server/internal/assistant/a2acontinuation core
 go server/internal/assistant/a2adirectory core
+go server/internal/assistant/a2ahop core
 go server/internal/assistant/admissionline core
 go server/internal/assistant/agentdays core
 go server/internal/assistant/agentdelivery core
@@ -105,6 +106,7 @@ go server/internal/assistant/agentcomm core
 go server/internal/assistant/aisearch core
 go server/internal/assistant/archiveread core
 go server/internal/assistant/archiverecovery core
+go server/internal/assistant/asidepolicy core
 go server/internal/assistant/asktimeout core
 go server/internal/assistant/askround core
 go server/internal/assistant/askround/askroundwire core
