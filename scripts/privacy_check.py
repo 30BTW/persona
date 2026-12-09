@@ -77,10 +77,18 @@ SHARED_HOSTS = {"docs.google.com", "drive.google.com", "sites.google.com", "gith
 
 def url_term(url):
     """What of a URL value to look for: its host, or host + path on a shared host."""
-    rest = re.sub(r"^\w+://", "", url)
-    host = rest.split("/")[0].split(":")[0]
+    raw = url.strip()
+    if not raw:
+        return ""
+    try:
+        parts = urlsplit(raw if "://" in raw or raw.startswith("//") else "//" + raw)
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError:
+        return ""
+    if not host:
+        return ""
     if host in SHARED_HOSTS:
-        path = rest[len(rest.split("/")[0]):].split("?")[0].split("#")[0].rstrip("/")
+        path = parts.path.rstrip("/")
         return host + path if path else ""
     return host
 

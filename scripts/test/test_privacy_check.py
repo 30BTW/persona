@@ -1906,10 +1906,25 @@ class URLTermTests(unittest.TestCase):
         self.assertEqual(pc.url_term("https://docs.google.com/document/d/abc123/edit?usp=sharing"),
                          "docs.google.com/document/d/abc123/edit")
         self.assertEqual(pc.url_term("https://docs.google.com/"), "")
+        self.assertEqual(pc.url_term("https://DOCS.GOOGLE.COM/document/d/abc123/edit?usp=sharing"),
+                         "docs.google.com/document/d/abc123/edit")
+        self.assertEqual(pc.url_term("https://DOCS.GOOGLE.COM/"), "")
+        self.assertEqual(pc.url_term("https://docs.google.com./document/d/abc123/"),
+                         "docs.google.com/document/d/abc123")
 
     def test_an_own_host_is_the_host(self):
         self.assertEqual(pc.url_term("https://hub.example.test:18660/path"), "hub.example.test")
         self.assertEqual(pc.url_term("someone.github.io/privacy"), "someone.github.io")
+
+    def test_userinfo_query_fragment_ipv6_and_compound_schemes_extract_host(self):
+        self.assertEqual(pc.url_term("https://user:pass" + "@hub.example.test:8443/api"), "hub.example.test")
+        self.assertEqual(pc.url_term("https://user" + "@hub.example.test/api"), "hub.example.test")
+        self.assertEqual(pc.url_term("https://hub.example.test?token=abc"), "hub.example.test")
+        self.assertEqual(pc.url_term("https://hub.example.test#section"), "hub.example.test")
+        self.assertEqual(pc.url_term("https://[fd00::1]:8443/api"), "fd00::1")
+        self.assertEqual(pc.url_term("git+https://code.example.test/org/repo"), "code.example.test")
+        self.assertEqual(pc.url_term("//hub.example.test/api"), "hub.example.test")
+        self.assertEqual(pc.url_term("https://[invalid/api"), "")
 
 
 if __name__ == "__main__":
