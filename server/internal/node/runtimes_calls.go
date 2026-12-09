@@ -100,7 +100,7 @@ func (n *Node) runtimeFor(ctx context.Context, method, id string) (*runtimeConn,
 			n.runtimes.claim(c, id)
 			return c, nil
 		}
-		if rpcCode(err) == codeNotFound && strings.HasPrefix(id, c.id()+"-") {
+		if rpcCode(err) == codeNotFound && c.ownsSessionPrefix(id) {
 			gone = err
 		}
 	}
