@@ -54,6 +54,16 @@ func hasRelayFrom(s *Service, to, from, needle string) bool {
 	return false
 }
 
+// relayRouteDelivered reports whether an interaction's ask route has actually delivered its current rung to `to`.
+// That flag stays set after the relay queue head is retired, so it catches a fast delivery that has already left
+// the queue/Later/interaction scans hasRelayFrom reads (#27846).
+func relayRouteDelivered(s *Service, id, to string) bool {
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	p := s.fleet.interactions[id]
+	return p != nil && p.route != nil && p.route.at() == to && p.route.delivered
+}
+
 func withTurn(t *testing.T, e *routeEnv, input proto.Item) {
 	t.Helper()
 	e.f.mu.Lock()
