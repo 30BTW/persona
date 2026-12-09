@@ -29,6 +29,10 @@ type superviseFingerprint struct {
 	// permanent: the configured elapsed window decides when the same unchanged reminder may be told again. Older rows
 	// omit it and keep their task-lifetime behavior, preserving the default-off upgrade path.
 	Routine bool `json:"routine,omitempty"`
+	// Stale keeps an unplanned-stagnation fingerprint for the to-do's current phase even when the configurable
+	// digest policy would otherwise expire routine Notice fingerprints. A changed phase key changes Hash, and the
+	// Todo binding still lets closed-task pruning remove it.
+	Stale bool `json:"stale,omitempty"`
 }
 
 func digestFingerprint(e prompts.SuperviseEntry, g superviseSignal) (string, string) {
@@ -55,6 +59,13 @@ func digestFingerprint(e prompts.SuperviseEntry, g superviseSignal) (string, str
 		// and ackSupervisionDedupLocked resolves the exact same key without re-rendering.
 		key, _ := json.Marshal([]string{g.Todo, g.Kind, "handoff", g.Key})
 		sum := sha256.Sum256(key)
+		return string(key), hex.EncodeToString(sum[:])
+	}
+	if g.Kind == sigStaleTodo {
+		// Keep the current stagnation phase in one stable slot without sharing the long durable-wake condition that
+		// other supervision changes also edit.
+		key, _ := json.Marshal([]string{g.Todo, g.Kind})
+		sum := sha256.Sum256([]byte(g.Key))
 		return string(key), hex.EncodeToString(sum[:])
 	}
 	if g.todoV2Wake() || g.Kind == sigForegroundStalled {
@@ -198,7 +209,7 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 		window = policy.DedupWindow
 	}
 	for key, seen := range next {
-		if seen.Permanent || seen.Todo != "" && (!seen.Routine || !policy.Enabled) {
+		if seen.Permanent || seen.Stale || seen.Todo != "" && (!seen.Routine || !policy.Enabled) {
 			continue
 		}
 		if policy.Enabled && window == 0 || window > 0 && now.Sub(seen.At) >= window {
@@ -265,7 +276,7 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 			altKey, _ := digestFingerprint(entry, alt)
 			seen, ok = next[altKey]
 		}
-		if ok && seen.Hash == hash && (seen.Permanent || seen.Todo != "" && (!seen.Routine || !policy.Enabled) || (!policy.Enabled || window > 0) && now.Sub(seen.At) < window) {
+		if ok && seen.Hash == hash && (seen.Permanent || seen.Stale || seen.Todo != "" && (!seen.Routine || !policy.Enabled) || (!policy.Enabled || window > 0) && now.Sub(seen.At) < window) {
 			if seen.Permanent && seen.Key == "" {
 				continue // a delivered PR head is told once for good; a reserved Key still owes a delivery
 			}
@@ -288,8 +299,9 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 		}
 		fingerprint := superviseFingerprint{Hash: hash, At: now.UTC(), Key: signals[i].Key, Permanent: signals[i].Kind == sigAdmissionWait || signals[i].Kind == sigParkContactDue || signals[i].Kind == sigParkPRReviewDue || signals[i].Kind == sigPRConflict ||
 			signals[i].Kind == sigDraftPR || signals[i].Kind == sigParkedSummary || signals[i].Kind == sigPREvent || signals[i].Kind == sigPRMerged || signals[i].Kind == sigNeedsUserExternalInfo,
-			Routine: policy.Enabled && !signals[i].digestAtOnce()}
-		if signals[i].Kind == sigParkContactDue || signals[i].Kind == sigParkPRReviewDue || signals[i].Kind == sigAllStopped || signals[i].Kind == sigParkedSummary || signals[i].Kind == sigPREvent || signals[i].Kind == sigPRMerged || signals[i].Kind == sigNeedsUserExternalInfo || signals[i].Kind == sigRecovered || keptUntilChange(signals[i]) {
+			Routine: policy.Enabled && !signals[i].digestAtOnce(),
+			Stale:   signals[i].Kind == sigStaleTodo}
+		if signals[i].Kind == sigParkContactDue || signals[i].Kind == sigParkPRReviewDue || signals[i].Kind == sigAllStopped || signals[i].Kind == sigParkedSummary || signals[i].Kind == sigPREvent || signals[i].Kind == sigPRMerged || signals[i].Kind == sigNeedsUserExternalInfo || signals[i].Kind == sigRecovered || keptUntilChange(signals[i]) || signals[i].Kind == sigStaleTodo {
 			fingerprint.Todo = signals[i].Todo
 		}
 		if g := signals[i]; g.Kind == sigAdmissionWait || g.Kind == sigTodoReady || g.Kind == sigParentCloseout || g.Kind == sigOutageRecovery || g.Kind == sigTopicFollowup ||
@@ -342,7 +354,7 @@ func (s *Service) ackSupervisionDedupLocked(ctx context.Context, signals []super
 		}
 	}
 	next := maps.Clone(history)
-	changed := false
+	changed := ackStaleSupervisionDedup(next, signals, rendered)
 	for _, g := range signals {
 		if hasTodoDelivery(g) {
 			continue
@@ -383,6 +395,28 @@ func (s *Service) ackSupervisionDedupLocked(ctx context.Context, signals []super
 		}
 	}
 	b.dedup = next
+}
+
+func ackStaleSupervisionDedup(next map[string]superviseFingerprint, signals []superviseSignal, rendered []map[[2]string]string) bool {
+	changed := false
+	for _, g := range signals {
+		if g.Kind != sigStaleTodo {
+			continue
+		}
+		key, _ := digestFingerprint(prompts.SuperviseEntry{}, g)
+		if len(rendered) > 0 {
+			key = rendered[0][[2]string{g.id(), g.Key}]
+		}
+		if key == "" {
+			key, _ = digestFingerprint(prompts.SuperviseEntry{}, g)
+		}
+		if seen, ok := next[key]; ok && seen.Key != "" && seen.Key == g.Key {
+			seen.Key = ""
+			next[key] = seen
+			changed = true
+		}
+	}
+	return changed
 }
 
 // forgetSupervision releases only fingerprints still reserved by these exact signal keys. A newer signal can inherit

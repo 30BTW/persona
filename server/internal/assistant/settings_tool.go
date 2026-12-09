@@ -495,6 +495,7 @@ func (s *Service) allOwnSettings() []ownSetting {
 		s.trustSetting(),
 		s.urgentRulesSetting(), // urgent_call_rules.go
 	}
+	settings = append(settings, s.staleTodoOwnSettings()...)
 	settings = append(settings, s.idleAutoRotateSettings(getSet)...)
 	return append(settings, communicationSetting)
 }

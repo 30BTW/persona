@@ -549,6 +549,26 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "0 (the default) keeps the existing supervision gather and shared spacing. A nonzero interval batches routine signals independently for each final recipient conversation, anchored at that recipient's first routine signal. needs_you, ask, escalated, decide, decision_reply, park_decided, owner_cannot_answer, recheck, undecidable and failed bypass the batch after the existing 15-second gather; any one of them releases that recipient's whole digest. Due batches still use the recipient's existing busy queue",
 			Value: "a whole number from 0 to 1440 minutes",
 		},
+		"assistant.stale_todo_enabled": {
+			Title: "Stalled to-do supervision",
+			About: "on by default. Open to-dos with no Agent, current wait/decision, future reminder, prerequisite, queued start or linked future schedule reach the supervisor at the first threshold, the briefing at the second, and the owner at the third. Off suppresses all three paths, including queued signals and briefing rows",
+			Value: "true or false (default true)",
+		},
+		"assistant.stale_todo_after_minutes": {
+			Title: "Stalled to-do supervisor threshold",
+			About: "minutes since the last to-do update or supervision progress before one unchanged stagnation phase is sent to its supervisor. Must be no greater than the briefing and owner thresholds",
+			Value: "a whole number from 1 to 10080; default 1440",
+		},
+		"assistant.stale_todo_brief_after_minutes": {
+			Title: "Stalled to-do briefing threshold",
+			About: "minutes before an unplanned stalled to-do appears in morning/evening briefing waits. Must be no less than the supervisor threshold and no greater than the owner threshold",
+			Value: "a whole number from 1 to 10080; default 4320",
+		},
+		"assistant.stale_todo_owner_after_minutes": {
+			Title: "Stalled to-do owner escalation threshold",
+			About: "minutes before the owner receives a direct next-step decision for an unplanned stalled to-do. Must be no less than the briefing threshold",
+			Value: "a whole number from 1 to 10080; default 10080",
+		},
 		"assistant.question_timeout_minutes": {
 			Title: "Agents go on when nobody answers a question",
 			About: "0 (the default): an Agent's question waits until someone answers it, as before. A number of minutes: an " +
@@ -861,6 +881,10 @@ var CardTitleKeys = map[string]string{
 	"assistant.pr_events_route_to_agent":            "title_pr_events_route_to_agent",
 	"assistant.main_supervises_own_tasks":           "title_main_supervises_own_tasks",
 	"assistant.supervision_batch_minutes":           "title_supervision_batch_minutes",
+	"assistant.stale_todo_enabled":                  "title_stale_todo_enabled",
+	"assistant.stale_todo_after_minutes":            "title_stale_todo_after_minutes",
+	"assistant.stale_todo_brief_after_minutes":      "title_stale_todo_brief_after_minutes",
+	"assistant.stale_todo_owner_after_minutes":      "title_stale_todo_owner_after_minutes",
 	"assistant.question_timeout_minutes":            "title_question_timeout_minutes",
 	"model_profiles.bindings":                       "title_model_bindings",
 	"model_profiles.tiers":                          "title_model_tiers",

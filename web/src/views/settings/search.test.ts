@@ -374,6 +374,7 @@ describe("the settings search's index", () => {
       [/^shortcut-(.+)$/, "anchor={`shortcut-${s.id}`}", (id) => [...SHORTCUTS, ...LOCAL_SHORTCUTS].some((s) => s.id === id)],
       [/^knowledge-(.+)$/, "anchor={`knowledge-${kind}`}", (kind) => kind === "messages" || kind === "docs"],
       [/^settings-(.+)$/, "id={`settings-${id}`}", (id) => ["claude", "codex", "agy", "omp", "grok"].includes(id)],
+      [/^stale-todo-(after|brief-after|owner-after)-minutes$/, 'anchor={field.replaceAll("_", "-")}', () => true],
       [/^configuration-(.+)$/, "data-settings-row={`configuration-${doc.id}-${field.id}`}", (id) => id === `${TERMINAL_LABS_ID}-renderer` || id === "sidebar-derived-nav-derived_nav" || id === "assistant-todos-v2-todos_v2" || id === "assistant-tasks-kernel-tasks_kernel" || /^channel-routing-feishu-thread_(mode|idle_hours)$/.test(id) || id === "assistant-timeline-highlights-timeline_highlights" || id === "assistant-agents-highlights-agents_highlights" || id === "assistant-worktree-build-cache-worktree_build_cache"],
     ];
     const drawn = (anchor: string) =>

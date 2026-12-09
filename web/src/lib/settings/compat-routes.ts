@@ -70,6 +70,7 @@ const ANCHORED_CATEGORIES = {
     "relay-replies", "recent-task-chats", "next-suggestions", "dashboards", "main-auto-rotate",
     "dispatch-tasks", "start-requested", "workspace-preference", "workspace-cleanup-retention", "workspace-naming", "task-trust", "agents", "inbox-todo-forward",
     "advanced-automation", "main-supervises", "auto-supervision-mode", "supervision-triage", "delivery-gate",
+    "stale-todo-enabled", "stale-todo-after-minutes", "stale-todo-brief-after-minutes", "stale-todo-owner-after-minutes",
     "orchestration-policy", "claude-interactive", "model-led-bundle", "triage", "triage-decide", "triage-auto-continue",
     "triage-wake", "triage-tool-loop", "triage-closeout", "triage-closeout-ask", "triage-reply-reminder",
   ],

@@ -167,6 +167,10 @@ const SHARED_INDEX: SearchGroup[] = [
     ["auto_supervision_mode", "auto-supervision-mode"],
     ["supervision_triage", "supervision-triage"],
     ["supervision_digest", "supervision-digest"],
+    ["stale_todo_enabled", "stale-todo-enabled"],
+    ["stale_todo_supervisor", "stale-todo-after-minutes"],
+    ["stale_todo_brief", "stale-todo-brief-after-minutes"],
+    ["stale_todo_owner", "stale-todo-owner-after-minutes"],
     ["delivery_gate", "delivery-gate"],
     ["claude_interactive", "claude-interactive"],
   ] as const).map(([key, anchor]): SearchGroup => ({

@@ -59,7 +59,11 @@ const (
 	// answered the decision it raised (checkDecided), which did not go to the Agent.
 	sigCheck = "check"
 	// sigTodoReady: an open, unstarted dependent to-do has all of its after prerequisites satisfied (todo_after_ready.go, #12606).
-	sigTodoReady         = "todo_ready"
+	sigTodoReady = "todo_ready"
+	// sigStaleTodo: an open to-do, including one never dispatched, has no Agent, current owner/review wait,
+	// structured wake, reminder, prerequisite or queued start past the stale threshold. It is a supervisor review
+	// request, not an automatic dispatch or closure (stale_todo.go, #25853).
+	sigStaleTodo         = "stale_todo"
 	sigBlockersUnblocked = "blockers_unblocked" // the last persistent blocker on an open to-do cleared
 	sigMergeTrainTurn    = "mergetrain_turn"    // retired, decoded to discard previously queued promotions
 	sigWriteConflict     = "write_conflict"     // two dispatched tasks declared overlapping write scopes
@@ -274,7 +278,7 @@ func (g superviseSignal) userLevel() bool {
 	switch g.Kind {
 	case sigReview, sigHandoffResult, sigAgentSendReplies, sigCardlessWait, sigPRMerged, sigParentCloseout,
 		sigNeedsYou, sigAsk, sigDecide, sigEscalated, sigDecisionReply, sigRecheck,
-		sigUndecidable, sigDeliveryHold, sigOwnerCannot, sigNeedsUserExternalInfo,
+		sigUndecidable, sigDeliveryHold, sigOwnerCannot, sigNeedsUserExternalInfo, sigStaleTodo,
 		sigParkDecided, sigParkedDue, sigFailed, sigInterrupted, sigOrphaned, sigTimedOut, sigAllStopped, sigStuck, sigStuckEscalated:
 		return true
 	case sigStalled:
@@ -466,6 +470,12 @@ type superviseBook struct {
 	off              supervisionOff // the automatic-supervision switch's memory (supervise_switch.go)
 
 	resuming map[[2]string]struct{} // fingerprints of offline leader sends in flight, under dedupMu
+
+	// staleTodoMu guards lastStaleSweep. It is only an I/O throttle; durable per-phase delivery dedup lives in
+	// dedup/supervision_dedup and therefore survives restarts and manager replacement.
+	staleTodoMu    sync.Mutex
+	lastStaleSweep time.Time
+	staleOwnerMu   sync.Mutex // serializes the durable per-phase owner-notice ledger
 
 	// noMainSince is when digests started leaving signals waiting for a main conversation (zero: the last one left none
 	// waiting), noMainLogged when that was last logged (sendDigest).
@@ -1716,6 +1726,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 	s.startParkWatchSweep(ctx, now)
 	s.sweepTodoAfterReady(ctx)
 	s.sweepParentCloseout(ctx)
+	s.sweepStaleTodos(ctx, now)
 	if err := s.replayPRStatusClaims(ctx); err != nil {
 		s.logf("PR status: replay observations: %v", err)
 	}

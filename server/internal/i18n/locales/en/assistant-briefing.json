@@ -24,6 +24,8 @@
   "wait_kind_orphaned": "no agent left",
   "wait_kind_overdue": "past its agreed time",
   "wait_kind_stalled": "no progress",
+  "wait_kind_stale_todo": "stalled with no next step",
+  "wait_stale_no_next_step": "No Agent, structured wait or future check is recorded; review whether to dispatch, schedule a check, mark waiting or close it.",
   "private_card": "A private card is waiting for you",
   "disabled_line": "{title} · {direction} · off for {wait}",
   "disabled_unknown": "{title} · {direction} · disable time not recorded",

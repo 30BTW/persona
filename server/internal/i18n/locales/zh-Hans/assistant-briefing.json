@@ -24,6 +24,8 @@
   "wait_kind_orphaned": "没有 Agent 在跑",
   "wait_kind_overdue": "超过约定时间",
   "wait_kind_stalled": "没有进展",
+  "wait_kind_stale_todo": "长期无下一步",
+  "wait_stale_no_next_step": "没有 Agent、结构化等待或未来检查；可评估派发、约个检查时间、标记等待或关闭。",
   "private_card": "有一张私密卡在等你",
   "disabled_line": "{title} · {direction} · 已关闭 {wait}",
   "disabled_unknown": "{title} · {direction} · 关闭时间未记录",

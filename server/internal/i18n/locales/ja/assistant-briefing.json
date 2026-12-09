@@ -24,6 +24,8 @@
   "wait_kind_orphaned": "実行中の Agent なし",
   "wait_kind_overdue": "約束の時刻超過",
   "wait_kind_stalled": "進展なし",
+  "wait_kind_stale_todo": "次の手がないまま停滞",
+  "wait_stale_no_next_step": "Agent、構造化された待機、今後の確認が記録されていません。派遣、確認の予定、待機状態、クローズを検討してください。",
   "private_card": "プライベートカードが1件待っています",
   "disabled_line": "{title}・{direction}・オフにして {wait}",
   "disabled_unknown": "{title}・{direction}・オフにした時刻は未記録",

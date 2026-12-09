@@ -70,6 +70,10 @@ interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile {
   auto_supervision_messages?: boolean;
   auto_supervision_mode?: string;
   supervision_triage?: boolean;
+  stale_todo_enabled?: boolean;
+  stale_todo_after_minutes?: number;
+  stale_todo_brief_after_minutes?: number;
+  stale_todo_owner_after_minutes?: number;
   delivery_gate?: string;
   orchestration_policy?: string;
   task_lessons?: boolean;
@@ -415,6 +419,7 @@ function AutomationPageInner({
       typeof info.main_supervises_own_tasks === "boolean"
       || supervisionMode !== undefined
       || typeof info.supervision_triage === "boolean"
+      || typeof info.stale_todo_enabled === "boolean"
       || typeof info.delivery_gate === "string"
       || typeof info.orchestration_policy === "string"
       || typeof info.claude_interactive === "boolean"
@@ -944,6 +949,61 @@ function AutomationPageInner({
               />
             </Row>
           )}
+          {typeof info.stale_todo_enabled === "boolean" && (
+            <Row
+              anchor="stale-todo-enabled"
+              label={t("settings-assistantsettings.stale_todo_enabled")}
+              hint={t("settings-assistantsettings.stale_todo_enabled_hint")}
+              wrapHint
+              stackOnNarrow
+            >
+              <Switch
+                on={info.stale_todo_enabled === true}
+                disabled={readOnly || busyField === "stale_todo_enabled"}
+                onChange={(on) => void patchConfirmed(
+                  "stale_todo_enabled",
+                  { stale_todo_enabled: on },
+                  (r) => r.stale_todo_enabled === on,
+                  "settings-assistantsettings.stale_todo_unconfirmed",
+                )}
+                label={t("settings-assistantsettings.stale_todo_enabled")}
+              />
+            </Row>
+          )}
+          {typeof info.stale_todo_enabled === "boolean" && info.stale_todo_enabled && ([
+            { field: "stale_todo_after_minutes", labelKey: "stale_todo_supervisor", fallback: 1440 },
+            { field: "stale_todo_brief_after_minutes", labelKey: "stale_todo_brief", fallback: 4320 },
+            { field: "stale_todo_owner_after_minutes", labelKey: "stale_todo_owner", fallback: 10080 },
+          ] as const).map(({ field, labelKey, fallback }) => {
+            if (typeof info[field] !== "number") return null;
+            const label = t(`settings-assistantsettings.${labelKey}`);
+            return (
+              <Row
+                key={field}
+                anchor={field.replaceAll("_", "-")}
+                label={label}
+                hint={t(`settings-assistantsettings.${labelKey}_hint`)}
+                wrapHint
+                stackOnNarrow
+              >
+                <IntegerField
+                  value={info[field] ?? fallback}
+                  min={1}
+                  max={10080}
+                  label={label}
+                  largeTarget
+                  disabled={readOnly || busyField === field}
+                  onCommit={(minutes) => void patchConfirmed(
+                    field,
+                    { [field]: minutes },
+                    (r) => r[field] === minutes,
+                    "settings-assistantsettings.stale_todo_unconfirmed",
+                  )}
+                />
+                <span className="whitespace-nowrap">{t("settings-assistantsettings.supervision_digest_minutes")}</span>
+              </Row>
+            );
+          })}
           {typeof info.delivery_gate === "string" && (
             <Row
               anchor="delivery-gate"

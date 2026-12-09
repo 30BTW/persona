@@ -103,6 +103,10 @@ const fullAssistantProfile = {
   main_supervises_own_tasks: false,
   auto_supervision_mode: "all",
   supervision_triage: false,
+  stale_todo_enabled: true,
+  stale_todo_after_minutes: 1440,
+  stale_todo_brief_after_minutes: 4320,
+  stale_todo_owner_after_minutes: 10080,
   delivery_gate: "merged",
   orchestration_policy: "guided",
   claude_interactive: false,
@@ -345,6 +349,10 @@ describe("Settings v2 AutomationPage", () => {
     expect(host.querySelector('[data-settings-row="task-trust"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="agents"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="advanced-automation"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-row="stale-todo-enabled"]')).not.toBeNull();
+    expect(host.querySelector<HTMLInputElement>('[data-settings-row="stale-todo-after-minutes"] input')?.value).toBe("1440");
+    expect(host.querySelector<HTMLInputElement>('[data-settings-row="stale-todo-brief-after-minutes"] input')?.value).toBe("4320");
+    expect(host.querySelector<HTMLInputElement>('[data-settings-row="stale-todo-owner-after-minutes"] input')?.value).toBe("10080");
     expect(host.querySelector('[data-settings-group="triage"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="auto-compaction"]')).not.toBeNull();
 
@@ -381,6 +389,55 @@ describe("Settings v2 AutomationPage", () => {
     await act(async () => saveBtn.click());
     await flush();
     expect(puts).toContainEqual({ main_compact_window: 250000 });
+  });
+
+  it("saves the master switch and all three ordered stale-todo thresholds in Settings v2", async () => {
+    const puts: Record<string, unknown>[] = [];
+    installApiMock((_url, body) => {
+      puts.push(body);
+      return { ...fullAssistantProfile, ...body };
+    });
+    history.replaceState(null, "", "/settings?tab=automation#stale-todo-enabled");
+    await act(async () => {
+      root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    const toggle = host.querySelector<HTMLButtonElement>('[data-settings-row="stale-todo-enabled"] button[role="switch"]')
+      ?? host.querySelector<HTMLButtonElement>('[data-settings-row="stale-todo-enabled"] button');
+    expect(toggle).not.toBeNull();
+    await act(async () => toggle!.click());
+    await flush();
+    expect(puts).toContainEqual({ stale_todo_enabled: false });
+    expect(host.querySelector('[data-settings-row="stale-todo-after-minutes"]')).toBeNull();
+
+    await act(async () => toggle!.click());
+    await flush();
+    const input = host.querySelector<HTMLInputElement>('[data-settings-row="stale-todo-after-minutes"] input')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    input.focus();
+    await act(async () => {
+      setter.call(input, "1500");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      input.blur();
+    });
+    await flush();
+    expect(puts).toContainEqual({ stale_todo_after_minutes: 1500 });
+
+    // Invalid browser values are not submitted; the server remains the final ladder validator.
+    const brief = host.querySelector<HTMLInputElement>('[data-settings-row="stale-todo-brief-after-minutes"] input')!;
+    await act(async () => {
+      setter.call(brief, "0");
+      brief.dispatchEvent(new Event("input", { bubbles: true }));
+      brief.dispatchEvent(new Event("change", { bubbles: true }));
+      brief.blur();
+    });
+    await flush();
+    expect(puts.some((body) => body.stale_todo_brief_after_minutes === 0)).toBe(false);
   });
 
   it("switches orchestration policy across three tiers with explicit autonomous confirmation and one-click downgrade", async () => {

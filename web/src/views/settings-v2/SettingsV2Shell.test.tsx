@@ -487,6 +487,14 @@ describe("Settings v2 shell behavior", () => {
     expect(detectModifiedCategories().has("appearance")).toBe(false);
   });
 
+  it("marks Automation modified when stale-todo supervision differs from its defaults", () => {
+    expect(detectModifiedCategories({ stale_todo_enabled: true }).has("automation")).toBe(false);
+    expect(detectModifiedCategories({ stale_todo_after_minutes: 1440 }).has("automation")).toBe(false);
+    expect(detectModifiedCategories({ stale_todo_enabled: false }).has("automation")).toBe(true);
+    expect(detectModifiedCategories({ stale_todo_brief_after_minutes: 1000 }).has("automation")).toBe(true);
+    expect(detectModifiedCategories({ stale_todo_owner_after_minutes: 20000 }).has("automation")).toBe(true);
+  });
+
   it.each(["settings_v2", "tasks_kernel"])("marks Labs modified when %s is explicitly turned off", (field) => {
     expect(detectModifiedCategories({}).has("labs")).toBe(false);
     expect(detectModifiedCategories({ [field]: true }).has("labs")).toBe(false);

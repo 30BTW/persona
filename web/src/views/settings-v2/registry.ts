@@ -270,6 +270,12 @@ export function detectModifiedCategories(assistant?: Record<string, unknown> | n
     if (assistant.main_tasks_quiet === false || assistant.idle_auto_rotate === true) modified.add("general");
     if (assistant.kb_topics === true) modified.add("knowledge");
     if (assistant.auto_supervision_mode && assistant.auto_supervision_mode !== "all") modified.add("automation");
+    if (assistant.stale_todo_enabled === false
+      || assistant.stale_todo_after_minutes !== undefined && assistant.stale_todo_after_minutes !== 1440
+      || assistant.stale_todo_brief_after_minutes !== undefined && assistant.stale_todo_brief_after_minutes !== 4320
+      || assistant.stale_todo_owner_after_minutes !== undefined && assistant.stale_todo_owner_after_minutes !== 10080) {
+      modified.add("automation");
+    }
     if (typeof assistant.workspace_cleanup_retention === "string" && assistant.workspace_cleanup_retention && assistant.workspace_cleanup_retention !== "24h") {
       modified.add("automation");
     }
