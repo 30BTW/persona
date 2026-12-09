@@ -1,4 +1,4 @@
-import { FILE_RE, PERSONA_SERVERS, canonicalTool, replaceContextBlocks } from "./compatibility";
+import { FILE_RE, PERSONA_SERVERS, canonicalTool, replaceContextBlocks, type ContextBlockSpan } from "./compatibility";
 import { unescapeContextBody } from "./context-body";
 import { splitInlineTrailer } from "./inline-mentions";
 // Items → what the chat shows (docs/apple/ios.md "Information architecture"): every user message opens a segment; the segment shows
@@ -266,14 +266,36 @@ export function isInterjectContext(attrs: { kind?: string; title?: string }): bo
   return (attrs.kind ?? "context") === "context" && attrs.title === INTERJECT_TITLE;
 }
 
+const LEGACY_COMPACTION_RECOVERY_TITLES = new Set([
+  "Compaction recovery",
+  "压缩恢复块", // i18n-ignore: canonical persisted prompt title
+  "圧縮後の復元", // i18n-ignore: canonical persisted prompt title
+]);
+
+/** Old recovery headers carry a checkpoint and omit the URL attribute that picked quotes serialize. */
+function isCompactionRecoveryContext(attrs: { kind?: string; title?: string; url?: string; checkpoint?: string }): boolean {
+  return attrs.kind === "compaction-recovery"
+    || ((attrs.kind ?? "context") === "context" && Boolean(attrs.checkpoint?.trim()) && attrs.url === undefined
+      && (attrs.title === undefined || LEGACY_COMPACTION_RECOVERY_TITLES.has(attrs.title)));
+}
+
+/** Projects context blocks after removing system recovery. Without a projection, other blocks keep their wire text. */
+export function replaceUserContextBlocks(raw: string, project?: (block: ContextBlockSpan, attrs: Record<string, string>) => string): string {
+  return replaceContextBlocks(raw, (block, whole) => {
+    const attrs = tagAttrs(block.attrs);
+    if (isCompactionRecoveryContext(attrs)) return "";
+    return project ? project(block, attrs) : whole;
+  });
+}
+
 export function parseUserText(raw: string): { text: string; inlineTrailer?: string; contexts: Context[]; files: AttachedFile[]; photos: string[]; side?: SideRequest } {
   const contexts: Context[] = [];
   let side: SideRequest | undefined;
   const files: AttachedFile[] = [];
   const photos: string[] = [];
-  let text = replaceContextBlocks(withoutViewErrors(raw), (block) => {
-    const { kind, title, url, ...rest } = tagAttrs(block.attrs);
-    if (kind === "skill-instructions" || isInterjectContext({ kind, title })) return "";
+  let text = replaceUserContextBlocks(withoutViewErrors(raw), (block, attrs) => {
+    if (attrs.kind === "skill-instructions" || isInterjectContext(attrs)) return "";
+    const { kind, title, url, ...rest } = attrs;
     const words = unescapeContextBody(block.body).trim();
     // the hub's note for the Agent: the bubble's label says what it means, never a quote the owner picked
     if (kind === SIDE_REQUEST_KIND) {

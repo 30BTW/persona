@@ -34,7 +34,10 @@ func TestCompactRecoveryAssemblyAndByteBudget(t *testing.T) {
 			t.Fatalf("budget %d: %d bytes, valid=%v", budget, len(got), utf8.ValidString(got))
 		}
 		if budget >= 3072 {
-			for _, want := range []string{"压缩恢复块", "checkpoint-1", "todo/task1", "box/worker1", "direction/lead/notes", data.Decisions[0].Text, "message=m1", data.Pins[0].Text} {
+			if !strings.HasPrefix(got, `<persona-context kind="compaction-recovery" title="压缩恢复块" checkpoint="checkpoint-1">`+"\n") {
+				t.Fatalf("budget %d: unexpected recovery header %q", budget, strings.SplitN(got, "\n", 2)[0])
+			}
+			for _, want := range []string{"todo/task1", "box/worker1", "direction/lead/notes", data.Decisions[0].Text, "message=m1", data.Pins[0].Text} {
 				if !strings.Contains(html.UnescapeString(got), want) {
 					t.Errorf("budget %d lost %q", budget, want)
 				}
@@ -151,7 +154,7 @@ func TestCompactRecoveryTodoNotes(t *testing.T) {
 				session string
 				budget  int
 			}{{"main", 6144}, {"worker", 3072}} {
-				p := ContextParams{SessionID: scope.session, MachineID: "server", RecoveryID: "notes-checkpoint", RecoveryOnly: true}
+				p := ContextParams{SessionID: scope.session, MachineID: "server", RecoveryID: "cp-1", RecoveryOnly: true}
 				got := s.Context(ctx, p).Recovery
 				if budget := s.compactRecoveryBudget(ctx, p); budget != scope.budget || len(got) > budget || !utf8.ValidString(got) {
 					t.Errorf("%s recovery budget=%d, length=%d, valid UTF-8=%t", scope.session, budget, len(got), utf8.ValidString(got))

@@ -158,6 +158,33 @@ describe("parseUserText", () => {
     expect(parseUserText('<persona-context kind="context" title="插话记录" url="">x</persona-context>问').contexts).toHaveLength(1);
   });
 
+  it.each([
+    'kind="compaction-recovery"',
+    'kind="context" title="Compaction recovery" checkpoint="cp-1"',
+    'kind="context" title="压缩恢复块" checkpoint="cp-1"',
+    'kind="context" title="圧縮後の復元" checkpoint="cp-1"',
+    'title="Compaction recovery" checkpoint="cp-1"',
+    'kind="context" checkpoint="cp-1"',
+    'checkpoint="cp-1"',
+  ])("keeps only the picked quote in the bubble beside a recovery block (%s)", (attrs) => {
+    const raw = `<persona-context ${attrs}>\n[state | project] Private state\n</persona-context>\n`
+      + '<persona-context kind="context" title="Trip notes" url="">Confirmed dates</persona-context>\nWhat should I book?';
+    const shown = { text: "What should I book?", contexts: [{ kind: "context", title: "Trip notes", url: "", text: "Confirmed dates" }] };
+    expect(parseUserText(raw)).toMatchObject(shown);
+    const [seg] = segments([{ id: "u1#0", seq: 1, role: "user", kind: "text", text: raw }]);
+    expect(seg.user).toMatchObject(shown);
+  });
+
+  it.each([
+    'kind="context" title="Compaction recovery"',
+    'kind="context" title="Compaction recovery" checkpoint=" "',
+    'kind="context" title="Compaction recovery" checkpoint="cp-1" url=""',
+    'kind="context" title="Design notes" checkpoint="cp-1"',
+  ])("preserves a picked quote without the historical recovery attributes (%s)", (attrs) => {
+    const raw = `<persona-context ${attrs}>Quoted wording</persona-context>\nRevise this.`;
+    expect(parseUserText(raw)).toMatchObject({ text: "Revise this.", contexts: [{ kind: "context", text: "Quoted wording" }] });
+  });
+
   it("pulls out persona-context tags, alongside older persona-context ones (#3182)", () => {
     const p = parseUserText(
       '<persona-context kind="context" title="新" url="">a</persona-context>\n<persona-context kind="edit" title="旧">b</persona-context>\n问题',

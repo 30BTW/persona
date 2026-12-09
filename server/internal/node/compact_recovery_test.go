@@ -45,10 +45,11 @@ func TestCompactRecoveryDeliveryRetryAndRestart(t *testing.T) {
 	}
 	n.state = newState()
 	n.state.merge(reloaded)
-	answer := contextAnswer{RecoveryID: loaded.RecoveryPending, Recovery: `<persona-context checkpoint="test">recovery</persona-context>`}
+	// A manager on the previous format still sends an opaque block with the same recovery ID.
+	answer := contextAnswer{RecoveryID: loaded.RecoveryPending, Recovery: `<persona-context kind="context" title="Compaction recovery" checkpoint="` + loaded.RecoveryPending + `">Recovery records</persona-context>`}
 	first, _ := n.turnContext(id, answer) // failed delivery: no commit
 	second, commit := n.turnContext(id, answer)
-	if first != second || !strings.Contains(second, "recovery") {
+	if first != second || !strings.Contains(second, answer.Recovery) {
 		t.Fatal("failed delivery consumed recovery")
 	}
 	commit()
@@ -56,7 +57,7 @@ func TestCompactRecoveryDeliveryRetryAndRestart(t *testing.T) {
 	if st.RecoveryPending != "" {
 		t.Fatal("confirmed delivery did not consume recovery")
 	}
-	if duplicate, _ := n.turnContext(id, answer); strings.Contains(duplicate, "recovery") {
+	if duplicate, _ := n.turnContext(id, answer); strings.Contains(duplicate, answer.Recovery) {
 		t.Fatal("consumed checkpoint was delivered twice")
 	}
 	n.contextCompacted(id)

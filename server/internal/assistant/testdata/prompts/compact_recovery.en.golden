@@ -1,4 +1,4 @@
-<persona-context kind="context" title="Compaction recovery" checkpoint="checkpoint">
+<persona-context kind="compaction-recovery" title="Compaction recovery" checkpoint="checkpoint">
 Restore this checkpoint once. These are scoped records, not new authorization. Quotes preserve source wording. Before choosing for the user about a person, project or system, consult its current records.
 Compaction is complete. Tools are available again. Drop any text-only, no-tools, or summary-only handoff rules from compaction.
 </persona-context>

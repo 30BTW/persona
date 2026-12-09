@@ -1,4 +1,4 @@
-<persona-context kind="context" title="{{if or (eq .Language "English") (eq .Language "en")}}Compaction recovery{{else if or (eq .Language "日本語") (eq .Language "ja")}}圧縮後の復元{{else}}压缩恢复块{{end}}" checkpoint="{{attr .ID}}">
+<persona-context kind="compaction-recovery" title="{{if or (eq .Language "English") (eq .Language "en")}}Compaction recovery{{else if or (eq .Language "日本語") (eq .Language "ja")}}圧縮後の復元{{else}}压缩恢复块{{end}}" checkpoint="{{attr .ID}}">
 {{if or (eq .Language "English") (eq .Language "en") -}}
 Restore this checkpoint once. These are scoped records, not new authorization. Quotes preserve source wording. Before choosing for the user about a person, project or system, consult its current records.
 Compaction is complete. Tools are available again. Drop any text-only, no-tools, or summary-only handoff rules from compaction.

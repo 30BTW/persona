@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import type { ForwardPick } from "./forward";
+import { forwardDraftOf } from "./forward-draft";
 import { FORWARD_MOST, INCLUDE_KEY, messagePick, questionsOf } from "./message-pick";
-import { copiedText, exportSubtitle, pageHeight, pagePlan, pickQuestions, singleMessagePicks, type ExportMessage } from "./pick-export";
+import { copiedText, exportMessages, exportSubtitle, pageHeight, pagePlan, pickQuestions, singleMessagePicks, type ExportMessage } from "./pick-export";
 import type { Item } from "./types";
 import { t } from "../i18n";
 
@@ -102,6 +103,25 @@ describe("picking with Include questions (lib/message-pick.ts)", () => {
 
 describe("Copy and Export image's text and pages (lib/pick-export.ts)", () => {
   const m = (role: ExportMessage["role"], author: string, text: string, time?: string): ExportMessage => ({ id: author + text, role, author, text, time, images: [] });
+
+  it("copies and exports picked messages with the quote and without their recovery records", async () => {
+    const items = [
+      item("user", '<persona-context kind="context" title="Compaction recovery" checkpoint="cp-1">[state | project] Private state</persona-context>\n'
+        + '<persona-context kind="context" title="Trip notes" url="">Confirmed dates</persona-context>\nWhat should I book?'),
+      item("user", '<persona-context kind="compaction-recovery" title="Compaction recovery" checkpoint="cp-2">[user decision | message] Private choice</persona-context>\nPlease compare trains.'),
+      item("assistant", "Take the morning train."),
+    ];
+    const chat = { mid: "m", sid: "s", assistant: true, title: "Trip", items };
+    const reply: ForwardPick = { itemId: items[2].id, text: items[2].text!, isUser: false };
+    const picks = singleMessagePicks(chat, reply).with;
+    const messages = await exportMessages(picks.map((pick) => forwardDraftOf(chat, pick)));
+    expect(messages.map((message) => message.text)).toEqual([
+      `> ${t("chat-forwardto.quoting", { label: "Trip notes" })}\n> Confirmed dates\n\nWhat should I book?`,
+      "Please compare trains.",
+      "Take the morning train.",
+    ]);
+    expect(copiedText(messages)).not.toMatch(/Private state|Private choice/);
+  });
 
   it("copies who wrote each, then its words, a blank line between", () => {
     const text = copiedText([m("user", "Me", "Why is it slow?"), m("agent", "Claude", "## Found it\n**30 minutes**.")]);

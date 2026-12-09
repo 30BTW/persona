@@ -143,7 +143,7 @@ func TestTurnContextConversationTopicsIncrementalAndCompaction(t *testing.T) {
 			commit5()
 			n.contextCompacted(id)
 			st, _ := n.state.get(id)
-			recovery := `<persona-context kind="context" title="Compaction recovery" checkpoint="` + st.RecoveryPending + `">checkpoint body</persona-context>`
+			recovery := `<persona-context kind="compaction-recovery" title="Compaction recovery" checkpoint="` + st.RecoveryPending + `">checkpoint body</persona-context>`
 			blockAfterCompact, commitAfterCompact := n.turnContext(id, contextAnswer{
 				Text:       snap2,
 				RecoveryID: st.RecoveryPending,

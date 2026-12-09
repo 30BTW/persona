@@ -269,6 +269,7 @@ func TestBoundedCrossSegmentHandoffMultiRotationAntiSnowballUTF8(t *testing.T) {
 	userMessage := "Please continue with the verification checklist and preserve multi-byte text 🚀."
 	nestedNoise := `<persona-context kind="context" title="Conversation continuity">old nested block</persona-context>` +
 		"\n" + `<persona-context kind="context" title="Compaction recovery" checkpoint="cp-9">old recovery</persona-context>` +
+		"\n" + `<persona-context kind="compaction-recovery" title="Compaction recovery" checkpoint="cp-10">new recovery</persona-context>` +
 		"\n" + `&lt;persona-context kind="context" title="Escaped prior"&gt;escaped snowball&lt;/persona-context&gt;` +
 		"\n" + `<system-reminder>internal reminder</system-reminder>` +
 		"\n" + `<persona-view-errors>old view error</persona-view-errors>`
@@ -296,7 +297,7 @@ func TestBoundedCrossSegmentHandoffMultiRotationAntiSnowballUTF8(t *testing.T) {
 		if got := strings.Count(contextPrefix, "<persona-context"); got != 1 {
 			t.Fatalf("hop %d nested context tags detected: count=%d", hop, got)
 		}
-		for _, forbidden := range []string{"old nested block", "old recovery", "escaped snowball", "internal reminder", "old view error"} {
+		for _, forbidden := range []string{"old nested block", "old recovery", "new recovery", "escaped snowball", "internal reminder", "old view error"} {
 			if strings.Contains(contextPrefix, forbidden) {
 				t.Fatalf("hop %d leaked stripped block content %q", hop, forbidden)
 			}

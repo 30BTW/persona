@@ -1,4 +1,4 @@
-<persona-context kind="context" title="圧縮後の復元" checkpoint="checkpoint">
+<persona-context kind="compaction-recovery" title="圧縮後の復元" checkpoint="checkpoint">
 このチェックポイントを一度だけ復元してください。記録は新たな承認ではありません。引用は原文です。人・プロジェクト・システムについてユーザーに代わって判断する前に最新の記録を確認してください。
 圧縮は完了し、ツールは通常どおり使えます。圧縮時の制限（テキストのみ、ツール禁止、要約のみの引き継ぎ）は適用しないでください。
 </persona-context>

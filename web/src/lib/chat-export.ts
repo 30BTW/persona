@@ -2,6 +2,7 @@
 // hub page by page, whatever the page holds, and written as one document people can keep, paste or file. The rules of
 // the document are here, pure, with the words passed in, so spec/fixtures/chat-export (and later the apps) can check
 // the same file; the dialog (views/chat/ExportDialog.tsx) reads, shows the progress and saves.
+import { replaceUserContextBlocks } from "./turns";
 import type { Item, ItemsPage } from "./types";
 
 /** The words the document uses, in the reader's language (the dialog passes them from chat-export). */
@@ -141,13 +142,14 @@ export function transcriptMarkdown(items: readonly Item[], meta: ExportMeta, o: 
     if (it.kind === "fold" || it.kind === "recap") continue; // the folded work (off), the while-you-were-away recap
     if (it.role === "user" && (it.kind === "text" || (it.kind === "image" && !it.tool_use_id))) {
       const label = it.injected ? w.persona : it.from ? w.from(it.from) : w.you;
+      const text = replaceUserContextBlocks(it.text ?? "").trim();
       const body =
         it.kind === "image"
           ? `_[${w.image}]_`
           : it.injected
             ? [it.injected.line, it.injected.detail].map((s) => s?.trim()).filter(Boolean).join("\n\n")
-            : it.text?.trim()
-              ? it.text.trim() + cutNote(0, (it.full_size ?? 0) > 0)
+            : text
+              ? text + cutNote(0, (it.full_size ?? 0) > 0)
               : (it.full_size ?? 0) > 0
                 ? `_${w.cutUnknown}_`
                 : "";

@@ -184,6 +184,26 @@ afterEach(async () => {
 });
 
 describe("Share-Image Studio UI (#26357)", () => {
+  it("renders and copies a user message's quote without either format of recovery block", async () => {
+    const text = [
+      '<persona-context kind="compaction-recovery" title="Compaction recovery" checkpoint="cp-1">[state | project] Private state</persona-context>',
+      '<persona-context kind="context" title="Compaction recovery" checkpoint="cp-2">[rule | source] Private rule</persona-context>',
+      '<persona-context kind="context" title="Deployment notes" url="">Current retry policy</persona-context>',
+      userPick.text,
+    ].join("\n");
+    const source: ShareImageSource = { ...defaultSource, chat: { ...chat, items: [{ ...items[0], text }, items[1]] } };
+    act(() => root.render(<ExportImage source={source} onClose={() => {}} />));
+    await flushStudio();
+
+    const preview = document.querySelector("[data-share-preview-body]")?.textContent;
+    expect(preview).toContain("Current retry policy");
+    expect(preview).toContain(userPick.text);
+    expect(preview).not.toMatch(/Compaction recovery|Private state|Private rule/);
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="export-copy-text"]')!.click());
+    expect(clipboardText).toContain("Current retry policy");
+    expect(clipboardText).not.toMatch(/Compaction recovery|Private state|Private rule/);
+  });
+
   it("renders dual-column workbench, pure official Persona brand footer (no custom assistant name), custom footer note, and 4 footer layouts", async () => {
     act(() => root.render(<ExportImage source={defaultSource} onClose={() => {}} />));
     await flushStudio();

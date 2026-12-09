@@ -106,6 +106,19 @@ describe("the pieces", () => {
     expect(md).toContain("First part\n\nSecond part");
   });
 
+  it("exports the original quote and skips both recovery headers and bodies", () => {
+    const quote = '<persona-context kind="context" title="Trip notes" url="">Confirmed dates</persona-context>';
+    const text = [
+      '<persona-context kind="compaction-recovery" title="Compaction recovery" checkpoint="cp-1">[state | project] Private state</persona-context>',
+      '<persona-context kind="context" title="Compaction recovery" checkpoint="cp-2">[rule | source] Private rule</persona-context>',
+      quote,
+      "What should I book?",
+    ].join("\n");
+    const md = transcriptMarkdown([{ id: "u1", seq: 1, role: "user", kind: "text", text }], fixture.meta, { work: false, words, time: utc });
+    expect(md).toContain(`${quote}\nWhat should I book?`);
+    expect(md).not.toMatch(/Compaction recovery|Private state|Private rule/);
+  });
+
   it("names the file after the title and the day, without what file systems refuse", () => {
     const day = new Date(2026, 10, 14, 9);
     expect(exportFileName("Fix: login / logout?", day)).toBe("Fix login logout 2026-11-14.md");

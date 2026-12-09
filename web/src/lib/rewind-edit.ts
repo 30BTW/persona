@@ -14,7 +14,7 @@ import { itemHeaders } from "./manager-choice";
 import { sourceOf } from "./message-source";
 import { promptsOf, rewindDone, rewindSession, rewindTarget, type RewindReason, type RewindRestore, type RewindResult, type RewindTarget } from "./rewind";
 import { stateName } from "./state-labels";
-import { isInterjectContext, parseUserText, tagAttrs, withoutViewErrors, type UserMessage } from "./turns";
+import { isInterjectContext, parseUserText, replaceUserContextBlocks, tagAttrs, withoutViewErrors, type UserMessage } from "./turns";
 import type { BranchPayload, Item, Session, SessionCapabilities } from "./types";
 
 export type RewindEditActionLabel = "edit" | "edit_as_new" | "none";
@@ -355,7 +355,7 @@ function splitWireWrappers(raw: string): {
   prose: string;
   trailing: WireBlock[];
 } {
-  const source = splitInlineTrailer(withoutViewErrors(raw)).text;
+  const source = splitInlineTrailer(replaceUserContextBlocks(withoutViewErrors(raw))).text;
   const allBlocks = collectWireBlocks(source);
   let start = 0;
   let end = source.length;

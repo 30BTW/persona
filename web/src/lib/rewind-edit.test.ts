@@ -63,6 +63,16 @@ describe("prepareEditableMessage buildWireText", () => {
     expect(reparsed.contexts).toEqual(parsed.contexts);
   });
 
+  it.each(["compaction-recovery", "context"])("keeps the original quote when editing an input with recovery kind %s", (kind) => {
+    const recovery = `<persona-context kind="${kind}" title="Compaction recovery" checkpoint="cp-1">[state | project] Private state</persona-context>`;
+    const quote = '<persona-context kind="context" title="Trip notes" url="">Confirmed dates</persona-context>';
+    const raw = `${recovery}\n\n${quote}\n\nWhat should I book?`;
+    const target = prepareEditableMessage({ id: "u1", ...parseUserText(raw), rawInput: [userTextItem("u1", raw)] });
+
+    expect(target.editableText).toBe("What should I book?");
+    expect(target.buildWireText("Please compare trains.")).toBe(`${quote}\n\nPlease compare trains.`);
+  });
+
   it("preserves files, photos, quotes, and skill-instructions when editing inline-mention messages", () => {
     const skill = '<persona-context kind="skill-instructions" title="Review" url="">be strict</persona-context>';
     const fileCtx = '<persona-context kind="file" title="app.ts" url="src/app.ts">code</persona-context>';
