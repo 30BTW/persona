@@ -393,7 +393,12 @@ func TestDistBudget(t *testing.T) {
 	// the shared `fileTagPattern` literal in `integrations/antigravity/lib/compat.js` and builds the nav-index
 	// regex from it in `integrations/antigravity/lib/runtime.js`; the packed regular files grow 79 B
 	// (491,174 B -> 491,253 B, measured with Go 1.27.1; issue #26976).
-	const budget = 491_253
+	// Auto-allowing Inbox reads of persona data and installed skills for Antigravity (#26947, merged via
+	// #26958) adds the `isInboxKnowledgeReadAllowed` predicate plus its scoped-root helpers to the packed
+	// inbox-policy/runtime ESM; the measured packed total grows 556 B
+	// (491,253 B -> 491,809 B, Go 1.27.1 at c4b7761c9c). The ARK review on #26958 flagged the missing
+	// ceiling raise as its one non-blocking finding.
+	const budget = 491_809
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
