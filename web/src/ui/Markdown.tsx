@@ -41,6 +41,7 @@ import "./markdown-links.css";
 import "./stream/stream.css";
 import { ReplyQuote, ReplyStreaming, rehypeLinkedCode } from "./ReplyBlocks";
 import { CodeTerminal, isShellLanguage } from "./code-terminal";
+import { parseStandaloneAgentEmbedTag } from "../lib/agent-embed";
 
 // A link ends at whitespace or any non-ASCII character (Chinese text, full-width punctuation), without trailing
 // .,;:!? or an unbalanced ) ] (docs/lessons/ios.md: where a link ends). GFM's autolinks only end at whitespace, so
@@ -638,6 +639,9 @@ function OutwardLink({ href, children }: { href?: string; children?: React.React
 // A picture in outward words is never loaded: a link naming its host, in its own chunk with its words (OutwardImage.tsx).
 const OutwardImage = lazyPage(() => import("./OutwardImage").then((m) => m.OutwardImage));
 
+// Antigravity `<agent-embed src="file:///...html">` renderer: lazy-loaded so the first screen pays nothing.
+const AgentEmbed = lazyPage(() => import("./AgentEmbed").then((m) => m.AgentEmbed));
+
 /** What `outward` puts over the components: links that show where they go, pictures that are not loaded. */
 const OUTWARD_COMPONENTS: Components = {
   a: ({ href, children }) => <OutwardLink href={href}>{children}</OutwardLink>,
@@ -706,6 +710,59 @@ function rehypeTableBreaks() {
     });
   };
   return (tree: HastNode) => walk(tree, false);
+}
+
+// Convert standalone `<agent-embed src="file:///...html">` blocks into `<agent-embed>` elements before ReactMarkdown
+// escapes raw HTML. Code blocks and inline code are never touched; invalid paths stay literal text.
+export function rehypeAgentEmbeds() {
+  const embedElement = (raw: string): HastNode | null => {
+    const parsed = parseStandaloneAgentEmbedTag(raw);
+    if (!parsed) return null;
+    return {
+      type: "element",
+      tagName: "agent-embed",
+      properties: { dataPath: parsed.path, dataSrc: parsed.rawSrc },
+      children: [],
+    };
+  };
+  const standaloneParagraphEmbed = (node: HastNode): HastNode | null => {
+    if (node.type !== "element" || node.tagName !== "p" || !node.children?.length) return null;
+    let hasRaw = false;
+    let combined = "";
+    for (const child of node.children) {
+      if (child.type === "raw") {
+        hasRaw = true;
+        combined += child.value ?? "";
+      } else if (child.type === "text" && !(child.value ?? "").trim()) {
+        combined += child.value ?? "";
+      } else {
+        return null;
+      }
+    }
+    return hasRaw ? embedElement(combined) : null;
+  };
+  const walk = (node: HastNode) => {
+    if (!node.children) return;
+    if (node.type === "element" && (node.tagName === "pre" || node.tagName === "code")) return;
+    for (let i = 0; i < node.children.length; i++) {
+      const child = node.children[i];
+      if (child.type === "raw") {
+        const el = embedElement(child.value ?? "");
+        if (el) {
+          node.children[i] = el;
+          continue;
+        }
+      } else if (child.type === "element") {
+        const el = standaloneParagraphEmbed(child);
+        if (el) {
+          node.children[i] = el;
+          continue;
+        }
+        walk(child);
+      }
+    }
+  };
+  return (tree: HastNode) => walk(tree);
 }
 
 function handleInlineCodeCopy(e: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) {
@@ -926,6 +983,15 @@ function componentsFor(mid: string, cwd: string | undefined, readOnly = false): 
         return <ExternalImage {...props} />;
       },
     };
+    (c as Record<string, unknown>)["agent-embed"] = ({ node }: { node?: HastNode }) => {
+      const path = typeof node?.properties?.dataPath === "string" ? node.properties.dataPath : "";
+      if (!path) return null;
+      return (
+        <Suspense fallback={null}>
+          <AgentEmbed mid={mid} cwd={cwd} path={path} readOnly={readOnly || undefined} />
+        </Suspense>
+      );
+    };
     linkComponents.set(k, c);
     if (linkComponents.size > 64) linkComponents.delete(linkComponents.keys().next().value!);
   }
@@ -1081,15 +1147,16 @@ function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, skipFad
   // The step that lifts block pictures into runs, once the text names a web or (with `mid`) local picture (#9475, #12288).
   const wantsReplyImages = useMemo(() => !sharePreview && !outward && (mid ? /!\[[^\]\n]*\]\(/.test(text) : /!\[[^\]\n]*\]\(\s*<?https?:/i.test(text)), [text, mid, outward, sharePreview]);
   const images = useReplyImages(wantsReplyImages)?.rehypeReplyImages;
+  const wantsAgentEmbed = useMemo(() => !sharePreview && !outward && Boolean(mid) && /<agent-embed\b/i.test(text), [text, mid, outward, sharePreview]);
   const picturesContext = useMemo(() => ({ text, ask: Boolean(askImages), mid, cwd, replyItem }), [text, askImages, mid, cwd, replyItem]);
   // Streaming parses independent chunks. Keep the full labels until the whole message can disambiguate them.
   const rehypePlugins = useMemo<PluggableList>(
     () =>
       sharePreview
         ? [...(highlight ? [highlight] : [])]
-        : [...(images ? [[images, { local: Boolean(mid) }] as [typeof images, { local: boolean }]] : []), ...(katex ? [katex] : []), ...(highlight ? [highlight] : []), ...(key ? [rehypePathLinks(linkable, (path) => !streaming && stat(path)?.kind === "file")] : []), rehypeTableBreaks, rehypeLinkedCode, ...(over ? over.rehype : [])],
+        : [...(wantsAgentEmbed ? [rehypeAgentEmbeds] : []), ...(images ? [[images, { local: Boolean(mid) }] as [typeof images, { local: boolean }]] : []), ...(katex ? [katex] : []), ...(highlight ? [highlight] : []), ...(key ? [rehypePathLinks(linkable, (path) => !streaming && stat(path)?.kind === "file")] : []), rehypeTableBreaks, rehypeLinkedCode, ...(over ? over.rehype : [])],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [key, highlight, katex, images, Boolean(mid), streaming, over, sharePreview],
+    [key, highlight, katex, images, wantsAgentEmbed, Boolean(mid), streaming, over, sharePreview],
   );
   const urlTransform = sharePreview ? sharePreviewUrl : markdownUrl;
   // Keep the first parser (and its paragraph/selection) mounted when a stream settles. Parse the
@@ -1103,8 +1170,8 @@ function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, skipFad
     () =>
       chunks || !markdownCache.on
         ? null
-        : cachedMarkdown(markdownKey(md, `${sharePreview ? "sharePreview" : ""}|${outward ? "outward" : ""}|${katex ? "katex" : ""}|${highlight ? "highlight" : ""}|${images ? (mid ? "images:local" : "images") : ""}|${mid && ro ? "ro" : ""}|${key}${over ? over.key : ""}`, sharePreview ? undefined : mid, sharePreview ? undefined : cwd), { children: md, remarkPlugins, rehypePlugins, components, urlTransform }),
-    [chunks, md, sharePreview, outward, katex, highlight, images, ro, key, mid, cwd, remarkPlugins, rehypePlugins, components, urlTransform],
+        : cachedMarkdown(markdownKey(md, `${sharePreview ? "sharePreview" : ""}|${outward ? "outward" : ""}|${katex ? "katex" : ""}|${highlight ? "highlight" : ""}|${images ? (mid ? "images:local" : "images") : ""}|${wantsAgentEmbed ? "agent-embed" : ""}|${mid && ro ? "ro" : ""}|${key}${over ? over.key : ""}`, sharePreview ? undefined : mid, sharePreview ? undefined : cwd), { children: md, remarkPlugins, rehypePlugins, components, urlTransform }),
+    [chunks, md, sharePreview, outward, katex, highlight, images, wantsAgentEmbed, ro, key, mid, cwd, remarkPlugins, rehypePlugins, components, urlTransform],
   );
   return (
     <HighlightWanted.Provider value={fenced && inBlock}>

@@ -118,6 +118,11 @@ The client also includes the unmodified Latin variable WOFF2 subsets of Inter an
 Fontsource 5.3.0. Their SIL Open Font License 1.1 texts are included beside their sources in
 `web/src/ui/font-assets/` and in the generated `third-party-licenses.txt`.
 
+`web/public/agent-embed/tailwindcss.min.js` is an unmodified browser build of Tailwind CSS (MIT License,
+https://github.com/tailwindlabs/tailwindcss, mirrored from
+`https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js`) served on demand for sandboxed
+`<agent-embed>` views so they render offline under a strict `default-src 'none'` CSP.
+
 ## Ovis
 
 Parts of `server/internal/screen` (Claude Code input-box rules) are ported from Ovis, and
