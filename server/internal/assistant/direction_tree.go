@@ -508,12 +508,8 @@ func (s *Service) directionTreeParts(ctx context.Context, now time.Time) (*treeB
 	if reviewErr != nil {
 		s.logf("direction tree decision reviews: %v", reviewErr)
 	}
-	var states map[string]assistantwire.TodoDisplayState
-	var stateErr error
-	if cfg.todosV2On() {
-		states, stateErr = s.readTodoDisplays(ctx, all, now)
-		s.populateTodoReadiness(ctx, all, states, true, false)
-	}
+	states, stateErr := s.readTodoDisplays(ctx, all, now)
+	s.populateTodoReadiness(ctx, all, states, false)
 	s.populateTodoStartWaits(ctx, all, states, now, false)
 	asks := s.todoAsks(ctx) // once the to-dos are let go: it reads them itself
 	var undone []Todo
@@ -544,12 +540,9 @@ func (s *Service) directionTreeParts(ctx context.Context, now time.Time) (*treeB
 	heldOnly := s.heldOnlySessions()
 	loc := zoneOf(cfg.Timezone)
 	tb := newTreeBuild(s, cfg.Main, leads, all, lists, cards, heldOnly, reached, now, loc, cfg, states)
-	tb.loc = loc
 	tb.result = directionTreeResult{projects: projects, names: projectNames, namesOK: namesOK,
 		partial: !settingsOK || leadersErr != nil || reviewErr != nil || stateErr != nil}
-	if cfg.todosV2On() {
-		tb.effectiveDirs = tb.resolveEffectiveDirections(all, s.todoDirectionLabels(ctx, cfg))
-	}
+	tb.effectiveDirs = tb.resolveEffectiveDirections(all, s.todoDirectionLabels(ctx, cfg))
 	return tb, cfg, names
 }
 
@@ -576,32 +569,6 @@ func (tb *treeBuild) treeDeadlines() {
 			tb.noteTreeDeadline(park.Until)
 			if park.Handoff == nil && !park.DueAt.IsZero() && park.DueResends >= maxParkedDueResends {
 				tb.noteTreeDeadline(laterTime(park.DueAt, park.Until).Add(parkedDueResendAfter))
-			}
-		}
-		if !tb.todosV2 {
-			tb.noteTreeDeadline(placed.Last.Add(triageShelveAfter))
-			if due, ok := triageDueBy(todo.Todo, tb.loc); ok {
-				tb.noteTreeDeadline(due.Add(time.Nanosecond))
-			}
-			if pr := todo.PRStatus; pr != nil {
-				tb.noteTreeDeadline(pr.CheckedAt)
-				tb.noteTreeDeadline(pr.CheckedAt.Add(triagePRStatusFreshFor + time.Nanosecond))
-			}
-			for _, pr := range todo.OtherPRs {
-				tb.noteTreeDeadline(pr.CheckedAt)
-				tb.noteTreeDeadline(pr.CheckedAt.Add(triagePRStatusFreshFor + time.Nanosecond))
-			}
-		}
-	}
-	if !tb.todosV2 {
-		for _, session := range tb.sessions {
-			if !triageUsageLimit(session, tb.now) {
-				continue
-			}
-			if reset := session.TurnErrorResetsAt; reset != nil {
-				tb.noteTreeDeadline(reset.Add(triageLimitGrace + time.Nanosecond))
-			} else if session.Work != nil && !session.Work.ResetsAt.IsZero() {
-				tb.noteTreeDeadline(session.Work.ResetsAt.Add(triageLimitGrace + time.Nanosecond))
 			}
 		}
 	}
@@ -653,8 +620,7 @@ type treeBuild struct {
 	s             *Service
 	main          string
 	leads         []string
-	todosV2       bool
-	effectiveDirs map[string]string // todos_v2 effective direction_id by todo id
+	effectiveDirs map[string]string // effective direction ID by to-do ID
 	todos         map[string]listedTodo
 	placed        map[string]todoTriage
 	views         map[string]assistantwire.TodoSummary
@@ -664,7 +630,6 @@ type treeBuild struct {
 	open          []string           // the ids the To-dos page counts open, by id
 	reached       map[string]bool
 	now           time.Time
-	loc           *time.Location
 	result        directionTreeResult
 
 	sessions map[[2]string]proto.Session
@@ -697,7 +662,7 @@ type treeAttach struct {
 
 func newTreeBuild(s *Service, main string, leads []string, all []listedTodo, lists map[string][]proto.Session,
 	cards map[[2]string][]proto.Interaction, heldOnly map[[2]string]bool, reached map[string]bool, now time.Time, loc *time.Location, cfg Settings, states map[string]assistantwire.TodoDisplayState) *treeBuild {
-	tb := &treeBuild{s: s, main: main, leads: leads, todosV2: cfg.todosV2On(), todos: map[string]listedTodo{}, views: map[string]assistantwire.TodoSummary{},
+	tb := &treeBuild{s: s, main: main, leads: leads, todos: map[string]listedTodo{}, views: map[string]assistantwire.TodoSummary{},
 		carried: map[string]bool{}, heldOnly: heldOnly, reached: reached, now: now,
 		sessions: map[[2]string]proto.Session{}, lists: lists, listed: map[string]bool{}, codexKid: map[[2]string][]proto.Session{},
 		leaderAgent: map[[2]string][]string{}, workerAt: map[string]treeAttach{}, workersUnder: map[treeAttach][]string{}}
@@ -747,18 +712,12 @@ func newTreeBuild(s *Service, main string, leads []string, all []listedTodo, lis
 			tb.reviewing[all[i].ID] = true
 		}
 	})
-	if cfg.todosV2On() {
-		tb.placed = make(map[string]todoTriage, len(all))
-	} else {
-		tb.placed = triagePlace(all, look, now, loc)
-	}
+	tb.placed = make(map[string]todoTriage, len(all))
 	for _, t := range all {
 		v := tb.views[t.ID]
 		tb.index(t)
-		if cfg.todosV2On() {
-			tb.placed[t.ID] = todoTriageFromProjectionView(t, v, look)
-		}
-		if cfg.todosV2On() && projectionViewCountsAsOpen(v) || !cfg.todosV2On() && triageCountsAsOpen(t.Todo, tb.placed[t.ID]) {
+		tb.placed[t.ID] = todoTriageFromProjectionView(t, v, look)
+		if projectionViewCountsAsOpen(v) {
 			tb.open = append(tb.open, t.ID)
 		}
 	}
@@ -879,17 +838,9 @@ func (tb *treeBuild) taskOwner(t Todo) string {
 	return sup
 }
 
-// attributedDirection is shared by the board, open tree and ended-task reads in v2. Legacy reads use the supervisor.
-func (tb *treeBuild) attributedDirection(t Todo) string {
-	if tb.todosV2 {
-		return tb.effectiveDirs[t.ID]
-	}
-	return tb.taskOwner(t)
-}
-
 // directionOf places open work under a current leader or under the secretary.
 func (tb *treeBuild) directionOf(t Todo) string {
-	if id := tb.attributedDirection(t); id != "" && slices.Contains(tb.leads, id) {
+	if id := tb.effectiveDirs[t.ID]; id != "" && slices.Contains(tb.leads, id) {
 		return id
 	}
 	return ""

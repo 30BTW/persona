@@ -112,11 +112,8 @@ func (s *Service) setTodoBlockerPRFetcher(fn func(ctx context.Context, targetRef
 
 func newTodoBlockerID() string { return "blk_" + randomHex(16) }
 
-// AddTodoBlocker binds an explicit observable prerequisite when todos_v2 is enabled.
+// AddTodoBlocker binds an explicit observable prerequisite.
 func (s *Service) AddTodoBlocker(ctx context.Context, todoID, kind, targetRef, conditionJSON string) (*db.TodoBlockerRow, error) {
-	if !s.settings(ctx).todosV2On() {
-		return nil, nil
-	}
 	return s.bindTodoBlocker(ctx, todoID, kind, targetRef, conditionJSON)
 }
 
@@ -241,23 +238,6 @@ func (s *Service) reconcileTodoBlockersForPR(ctx context.Context, status TodoPRS
 	now := time.Now()
 	s.blockerReconcile.prs.record(norm, blockerPRFact(norm, status), true, now, now)
 	return s.reconcilePersistedTodoBlockers(ctx, norm)
-}
-
-// sharedActiveTodoBlockerGroups returns active blockers aggregated by shared target_ref (count >= 2)
-// when todos_v2 is enabled, or nil when todos_v2 is disabled.
-func (s *Service) sharedActiveTodoBlockerGroups(ctx context.Context) ([]todoBlockerSharedGroup, error) {
-	if s == nil || !s.settings(ctx).todosV2On() {
-		return nil, nil
-	}
-	st := s.todoBlockerDB()
-	if st == nil {
-		return nil, nil
-	}
-	rows, err := st.ListActiveTodoBlockers(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return sharedActiveTodoBlockers(rows), nil
 }
 
 func loadActiveBlockerRows(ctx context.Context, st todoBlockerStore, targetRef string) ([]db.TodoBlockerRow, error) {
@@ -385,7 +365,7 @@ func (s *Service) blockerObservation(ctx context.Context, edge db.TodoBlockerRow
 				ready = s.requestPrerequisiteAccepted(ctx, dep, downstream.PartOf)
 			} else {
 				var err error
-				_, ready, err = s.prerequisiteSatisfied(ctx, dep, downstream.RequireAcceptedAfter, s.settings(ctx).todosV2On())
+				_, ready, err = s.prerequisiteSatisfied(ctx, dep, downstream.RequireAcceptedAfter, true)
 				if err != nil {
 					return time.Time{}, nil, err
 				}
@@ -611,7 +591,7 @@ func (s *Service) blockerUnblockStillHolds(ctx context.Context, g superviseSigna
 	if err != nil {
 		return false, err
 	}
-	readiness, err := s.evaluateTodoReadiness(ctx, todo, task, rows, s.settings(ctx).todosV2On())
+	readiness, err := s.evaluateTodoReadiness(ctx, todo, task, rows)
 	return err == nil && readiness.ready(), err
 }
 

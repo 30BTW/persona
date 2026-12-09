@@ -30,7 +30,7 @@ type addTodoBlockerResponse struct {
 	Blocker todoBlockerHTTPItem `json:"blocker"`
 }
 
-// todoBlockersRoutes registers additive manual blocker CRUD endpoints strictly gated under todos_v2=true (#16198).
+// todoBlockersRoutes registers manual blocker routes for to-dos and Core tasks.
 func (s *Service) todoBlockersRoutes() {
 	s.handleTodoAndTask("POST /api/v1/todos/{id}/blockers", assistantwire.RouteTaskAddGate, func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
@@ -39,10 +39,6 @@ func (s *Service) todoBlockersRoutes() {
 		}
 		ctx := r.Context()
 		core := taskItemRequest(r)
-		if !core && !s.settings(ctx).todosV2On() {
-			apierr.Write(w, http.StatusConflict, errors.New("todo blockers require todos_v2 to be enabled"))
-			return
-		}
 		if err := s.ensureTodosLoaded(ctx); err != nil {
 			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
 			return
@@ -136,10 +132,6 @@ func (s *Service) finishTodoBlockerRoute(manual bool) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		core := taskItemRequest(r)
-		if !core && !s.settings(ctx).todosV2On() {
-			apierr.Write(w, http.StatusConflict, errors.New("todo blockers require todos_v2 to be enabled"))
-			return
-		}
 		if err := s.ensureTodosLoaded(ctx); err != nil {
 			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
 			return

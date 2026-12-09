@@ -77,10 +77,6 @@ func (s *Service) todoTopologyOpsRoutes() {
 			return
 		}
 		ctx := r.Context()
-		if !s.settings(ctx).todosV2On() {
-			apierr.Write(w, http.StatusConflict, errors.New("todo split requires todos_v2 to be enabled"))
-			return
-		}
 		var in todoSplitRequest
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxTodoTopologyBody)).Decode(&in); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
@@ -100,10 +96,6 @@ func (s *Service) todoTopologyOpsRoutes() {
 			return
 		}
 		ctx := r.Context()
-		if !s.settings(ctx).todosV2On() {
-			apierr.Write(w, http.StatusConflict, errors.New("todo merge requires todos_v2 to be enabled"))
-			return
-		}
 		var in todoMergeRequest
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxTodoTopologyBody)).Decode(&in); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
@@ -148,11 +140,8 @@ func normalizeTopologyPriority(raw string) (string, error) {
 	}
 }
 
-// splitTodo keeps the compatibility entry points under the To-dos v2 switch.
+// splitTodo serves the compatibility entry points.
 func (s *Service) splitTodo(ctx context.Context, sourceID string, in todoSplitRequest) (todoSplitResponse, error) {
-	if !s.settings(ctx).todosV2On() {
-		return todoSplitResponse{}, topology.NewConflict(errors.New("todo split requires todos_v2 to be enabled"))
-	}
 	return s.splitTodoTopology(ctx, sourceID, in)
 }
 
@@ -359,11 +348,8 @@ func splitSourceBlockers(ctx context.Context, st topology.Edges, sourceID string
 	return byID, nil
 }
 
-// mergeTodos keeps the compatibility entry points under the To-dos v2 switch.
+// mergeTodos serves the compatibility entry points.
 func (s *Service) mergeTodos(ctx context.Context, targetID string, in todoMergeRequest) (todoMergeResponse, error) {
-	if !s.settings(ctx).todosV2On() {
-		return todoMergeResponse{}, topology.NewConflict(errors.New("todo merge requires todos_v2 to be enabled"))
-	}
 	return s.mergeTodoTopology(ctx, targetID, in)
 }
 
@@ -637,9 +623,6 @@ func (w *todoTopologyWrite) repoLinks(ctx context.Context, todoID string) (repos
 // ---- Assistant MCP tool handlers ----
 
 func (s *Service) toolTodoSplit(ctx context.Context, args json.RawMessage) (string, error) {
-	if !s.settings(ctx).todosV2On() {
-		return "", errors.New("todo_split requires todos_v2 to be enabled")
-	}
 	var a struct {
 		ID       string                `json:"id"`
 		Children []todoSplitChildInput `json:"children"`
@@ -658,9 +641,6 @@ func (s *Service) toolTodoSplit(ctx context.Context, args json.RawMessage) (stri
 }
 
 func (s *Service) toolTodoMerge(ctx context.Context, args json.RawMessage) (string, error) {
-	if !s.settings(ctx).todosV2On() {
-		return "", errors.New("todo_merge requires todos_v2 to be enabled")
-	}
 	var a struct {
 		TargetID             string `json:"target_id"`
 		SourceID             string `json:"source_id"`

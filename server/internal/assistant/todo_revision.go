@@ -58,9 +58,9 @@ func (s *Service) todoCategoriesChanged() {
 	s.todosPushSoon()
 }
 
-// todoRevisionPrefs are the effective Labs settings that affect the list projection.
+// todoRevisionPrefs are the effective settings that affect the list projection.
 type todoRevisionPrefs struct {
-	V2            bool
+	V2            bool // retained in the settings fingerprint
 	FoldChildren  bool
 	PendingReview int
 	CanWait       int
@@ -72,9 +72,6 @@ type todoRevisionPrefs struct {
 }
 
 func todoRevisionPrefsOf(v Settings) todoRevisionPrefs {
-	if !v.todosV2On() {
-		return todoRevisionPrefs{Timezone: v.Timezone, RestartResume: v.restartAutoResumeOn()}
-	}
 	return todoRevisionPrefs{
 		V2: true, FoldChildren: v.todosV2FoldChildrenOn(),
 		PendingReview: v.todosV2PendingReviewSLAHours(), CanWait: v.todosV2CanWaitSLAHours(),

@@ -315,7 +315,7 @@ func (s *Service) viewedTodoRuns(ctx context.Context, id string, extension, lega
 		return listedTodo{}, nil, false, err
 	}
 	cfg, _ := s.settingsLastGood(ctx)
-	ids, hierarchy := s.todoDetailNeighborhood(id, legacy && cfg.todosV2On())
+	ids, hierarchy := s.todoDetailNeighborhood(id, legacy)
 	if ids == nil {
 		return listedTodo{}, nil, false, nil
 	}

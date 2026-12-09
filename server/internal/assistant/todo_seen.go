@@ -108,15 +108,13 @@ func sameTodoCompletion(current Todo, completed todoCompletion) bool {
 		sameTime(current.ReopenedAt, completed.reopenedAt)
 }
 
-// autoSeeAcceptedTodo settles an accepted autonomous to-do when todos_v2 is enabled (#14639, #16098):
+// autoSeeAcceptedTodo settles an accepted autonomous to-do (#14639, #16098):
 // it sets seen_at on the to-do and marks its finished linked worker sessions as read according to
-// todos_v2_auto_seen ("off", "subtasks", or "all_autonomous").
-// Never applies when todos_v2 is off, mode is "off", mode is "subtasks" on a top-level to-do,
-// audience != autonomous, user_check is true, outcome != done,
-// or the owner called Undo in this completion round (DELETE /api/v1/todos/{id}/seen -> AutoSeenUndone == true).
+// todos_v2_auto_seen ("off", "subtasks", or "all_autonomous"). The to-do must be done in the current
+// completion round, with no user check or Undo for that round.
 func (s *Service) autoSeeAcceptedTodo(ctx context.Context, completed todoCompletion, outcome string, userCheck bool) {
 	cfg := s.settings(ctx)
-	if userCheck || outcome != outcomeDone || !cfg.todosV2On() {
+	if userCheck || outcome != outcomeDone {
 		return
 	}
 	mode := cfg.todosV2AutoSeenMode()

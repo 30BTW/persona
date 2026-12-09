@@ -15,7 +15,6 @@ import (
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/routes"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -29,10 +28,7 @@ func (s *Service) taskReadRoutes() {
 	routes.Register(s.handle, s.tasksKernelEnabled, s.readTaskList, s.readTaskRevision, s.readTaskDetail, s.readTaskTimeline, s.todoImageHandler(writeTaskNotFound))
 }
 
-func (s *Service) tasksKernelEnabled(ctx context.Context) bool {
-	cfg, _ := s.settingsLastGood(ctx)
-	return cfg.tasksKernelOn()
-}
+func (s *Service) tasksKernelEnabled(context.Context) bool { return true }
 
 func (s *Service) taskManagerID() assistantwire.TaskManagerID {
 	return assistantwire.TaskManagerID(cmp.Or(s.id, assistantwire.AssistantID))
@@ -46,9 +42,6 @@ func (s *Service) readTaskListProjection(ctx context.Context, cfg Settings) ([]l
 	p := s.projectTodoReads(ctx, rows, s.todoViewNow(), nil, cfg, false, false)
 	if p.err != nil {
 		return nil, todoProjection{}, p.err
-	}
-	if p.taskListErr != nil {
-		return nil, todoProjection{}, p.taskListErr
 	}
 	applyTodoProjection(rows, p)
 	tasks := rows[:0]
@@ -103,59 +96,6 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	}
 	tasks, next := page.Slice(tasks, false)
 	routes.List(w, r, assistantwire.TaskList{Tasks: tasks, Counts: counts, NextCursor: next}, revision)
-}
-
-// With the legacy view disabled, persisted gates supply a Core wait for rows
-// whose own view is idle.
-func (s *Service) readTaskGateWaits(ctx context.Context, ids []string) map[string]*assistantwire.CoreTaskWait {
-	st := s.todoBlockerDB()
-	if st == nil {
-		return nil
-	}
-	edges, err := st.ListTodoReadinessBlockers(ctx, ids)
-	waits := make(map[string]*assistantwire.CoreTaskWait)
-	if err != nil {
-		rejectTodoListCache(ctx)
-		s.logf("task projection: read prerequisites: %v", err)
-		checking := &assistantwire.CoreTaskWait{Kind: assistantwire.TaskWaitKindExternal,
-			Reason: assistantwire.TaskWaitReason(s.checkingTodoPrerequisites(ctx).WaitingOn)}
-		for _, id := range ids {
-			waits[id] = checking
-		}
-		return waits
-	}
-	dependency := &assistantwire.CoreTaskWait{Kind: assistantwire.TaskWaitKindDependency}
-	for _, edge := range edges {
-		if edge.State == db.TodoBlockerStateActive {
-			waits[edge.TodoID] = dependency
-		}
-	}
-	return waits
-}
-
-// taskBlockedBy names, on each task waiting for other tasks, the tasks it waits for (the wait's blocked_by, #26743):
-// from the active blockers the projection read, or from the saved gates when it read none (todos_v2 off).
-func (s *Service) taskBlockedBy(ctx context.Context, list []listedTodo, tasks []taskReadProjection) {
-	var unread []string
-	for i := range tasks {
-		if taskview.WaitsOnTasks(tasks[i].summary.Wait) && list[i].ActiveBlockers == nil {
-			unread = append(unread, list[i].ID)
-		}
-	}
-	var saved map[string][]assistantwire.TodoActiveBlocker
-	if st := s.todoBlockerDB(); st != nil && len(unread) > 0 {
-		edges, err := st.ListTodoReadinessBlockers(ctx, unread)
-		if err != nil {
-			s.logf("task projection: read what tasks wait for: %v", err)
-		}
-		edge := func(i int) (string, string, string, string) {
-			return edges[i].TodoID, edges[i].Kind, edges[i].TargetRef, edges[i].State
-		}
-		saved = taskview.ActiveTodoBlockers(len(edges), edge, s.resolveBlockerTodos(ctx, taskview.TodoDoneTargets(len(edges), edge)))
-	}
-	for i := range tasks {
-		tasks[i].summary.Wait = taskview.NameBlockedBy(tasks[i].summary.Wait, list[i].ActiveBlockers, saved[list[i].ID])
-	}
 }
 
 // The revision shares the write counter and the existing live and clock-driven

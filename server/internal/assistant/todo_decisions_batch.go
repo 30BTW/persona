@@ -58,10 +58,6 @@ type batchDecisionResponse struct {
 func (s *Service) todoDecisionsBatchRoute() {
 	s.handle("GET /api/v1/todos/decisions/groups", func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		if !s.settings(ctx).todosV2On() {
-			apierr.WriteCode(w, http.StatusConflict, "todos_v2_disabled", errors.New("todos_v2 must be enabled to group pending decisions"))
-			return
-		}
 		if err := s.ensureTodosLoaded(ctx); err != nil {
 			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
 			return
@@ -273,7 +269,7 @@ func batchDecisionCandidate(todo Todo, ask *todoAsk) bool {
 
 func (s *Service) pendingDecisionGroups(ctx context.Context, isExtension bool) assistantwire.TodoDecisionGroupsResponse {
 	pending, titlesByID := s.pendingDecisionEntries(ctx, isExtension)
-	return s.groupPendingDecisions(ctx, pending, titlesByID, s.settings(ctx).todosV2On())
+	return s.groupPendingDecisions(ctx, pending, titlesByID, true)
 }
 
 func (s *Service) pendingDecisionEntries(ctx context.Context, isExtension bool) ([]pendingDecisionEntry, map[string]string) {
@@ -321,7 +317,7 @@ func (s *Service) pendingDecisionEntries(ctx context.Context, isExtension bool) 
 	return pending, titlesByID
 }
 
-func (s *Service) groupPendingDecisions(ctx context.Context, pending []pendingDecisionEntry, titlesByID map[string]string, includeBlockers bool) assistantwire.TodoDecisionGroupsResponse {
+func (s *Service) groupPendingDecisions(ctx context.Context, pending []pendingDecisionEntry, titlesByID map[string]string, _ bool) assistantwire.TodoDecisionGroupsResponse {
 	if len(pending) == 0 {
 		return assistantwire.TodoDecisionGroupsResponse{Groups: []assistantwire.TodoDecisionGroup{}, TotalPending: 0}
 	}
@@ -332,15 +328,13 @@ func (s *Service) groupPendingDecisions(ctx context.Context, pending []pendingDe
 	})
 
 	blockersByTodo := map[string][]db.TodoBlockerRow{}
-	if includeBlockers {
-		if bst := s.todoBlockerDB(); bst != nil {
-			if rows, err := bst.ListActiveTodoBlockers(ctx); err == nil {
-				for _, row := range rows {
-					if strings.TrimSpace(row.TargetRef) == "" {
-						continue
-					}
-					blockersByTodo[row.TodoID] = append(blockersByTodo[row.TodoID], row)
+	if bst := s.todoBlockerDB(); bst != nil {
+		if rows, err := bst.ListActiveTodoBlockers(ctx); err == nil {
+			for _, row := range rows {
+				if strings.TrimSpace(row.TargetRef) == "" {
+					continue
 				}
+				blockersByTodo[row.TodoID] = append(blockersByTodo[row.TodoID], row)
 			}
 		}
 	}

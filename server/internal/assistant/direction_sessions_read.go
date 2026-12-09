@@ -135,10 +135,7 @@ func (s *Service) serveDirectionRead(w http.ResponseWriter, r *http.Request) {
 		all = slices.DeleteFunc(slices.Clone(all), func(t listedTodo) bool { return hidden[t.ID] })
 	}
 	tb := s.directionOwners(all)
-	tb.todosV2 = cfg.todosV2On()
-	if tb.todosV2 {
-		tb.effectiveDirs = tb.resolveEffectiveDirections(all, s.directionNames(ctx, cfg, titles, true))
-	}
+	tb.effectiveDirs = tb.resolveEffectiveDirections(all, s.directionNames(ctx, cfg, titles, true))
 	tasks, more, cursorOK := tb.directionEndedTasks(id, query.Get("title"), query.Get("before"), min(limit, directionEndedTasksMaxPage))
 	if !cursorOK {
 		directionFilingRefusal(w, r, http.StatusConflict, "ended_task_not_found", errDirectionEndedTaskCursor)
@@ -592,7 +589,7 @@ func (tb *treeBuild) directionEndedTasks(direction, title, before string, limit 
 	var all []directionEndedTask
 	for _, id := range slices.Sorted(maps.Keys(tb.todos)) {
 		t := tb.todos[id].Todo
-		if tb.attributedDirection(t) != direction || t.DoneAt == nil && t.CancelledAt == nil || !t.closedForGood() && t.CancelledAt == nil {
+		if tb.effectiveDirs[t.ID] != direction || t.DoneAt == nil && t.CancelledAt == nil || !t.closedForGood() && t.CancelledAt == nil {
 			continue
 		}
 		if filter != "" && !strings.Contains(strings.ToLower(t.Title), filter) {

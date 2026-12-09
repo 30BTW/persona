@@ -47,7 +47,7 @@ func TestTodoBlockerReadinessRejectsUnavailablePrerequisites(t *testing.T) {
 				if err != nil || (!observed.IsZero()) != tc.satisfied {
 					t.Fatalf("observation with legacy_after=%v: at=%v, err=%v", legacy, observed, err)
 				}
-				got, err := s.evaluateTodoReadiness(ctx, candidate, PlanTask{}, []db.TodoBlockerRow{edge}, true)
+				got, err := s.evaluateTodoReadiness(ctx, candidate, PlanTask{}, []db.TodoBlockerRow{edge})
 				if err != nil || got.ready() != tc.satisfied {
 					t.Fatalf("readiness with legacy_after=%v: %+v, err=%v", legacy, got, err)
 				}
