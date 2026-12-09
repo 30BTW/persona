@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -191,21 +192,47 @@ func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a
 		p.mode = n.codexPermissionMode(id)
 		p.execution.Effort = prev.ModelEffort
 		if !isCodexWaitID(id) {
+			codexPath := n.codexPath(id)
+			if codexPath == "" {
+				return nil, clearUnsupported("the original Codex thread could not be located for recovery")
+			}
+			n.forgetMeta(codexPath)
 			m := n.metaOf(id)
-			p.execution.Model = cmp.Or(p.execution.Model, m.model)
-			p.execution.Effort = cmp.Or(p.execution.Effort, m.effort)
+			rolloutModel := m.model
+			if m.speed.Model != "" && !m.speed.At.Before(m.modelAt) {
+				rolloutModel = m.speed.Model
+			}
+			if rolloutModel != "" {
+				p.execution.Model = rolloutModel
+			}
+			if m.effort != "" {
+				p.execution.Effort = m.effort
+			}
 			if p.mode == "" && m.mode == "never" && m.sandbox == "danger-full-access" {
 				p.mode = proto.ModeBypass
 			}
-			if _, t, err := n.codexOwner(id); err == nil {
-				p.execution.Model = cmp.Or(t.model, p.execution.Model)
-				p.execution.Effort = cmp.Or(t.effort, p.execution.Effort)
+			if c, t, err := n.codexOwner(id); err == nil {
+				if liveModel := n.codexModelNow(id, c, t, ""); liveModel != "" {
+					p.execution.Model = liveModel
+				}
+				if liveEffort := cmp.Or(n.codexPendingEffort(id, c, t), t.effort); liveEffort != "" {
+					p.execution.Effort = liveEffort
+				}
+				if levels := c.efforts(p.execution.Model); len(levels) == 0 || (p.execution.Effort != "" && !slices.Contains(levels, p.execution.Effort)) {
+					p.execution.Effort = ""
+				}
+			} else if p.execution.Model != "" {
+				if entry, listed := codexModelEffortsIn(codexHomeOf(codexPath), p.execution.Model); listed {
+					if len(entry.levels) == 0 || (p.execution.Effort != "" && !slices.Contains(entry.levels, p.execution.Effort)) {
+						p.execution.Effort = ""
+					}
+				}
+			}
+			if p.execution.Model != prev.Model {
+				p.execution.Fingerprint = ""
 			}
 			if title == "" && m.titleManual {
 				p.title = m.title
-			}
-			if n.codexPath(id) == "" {
-				return nil, clearUnsupported("the original Codex thread could not be located for recovery")
 			}
 		}
 		if err := n.checkEngineLauncher(ctx, launcher, engine, p.execution.Model); err != nil {
@@ -218,11 +245,13 @@ func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a
 		}
 	case agyAgent:
 		p.cwd = n.agyCwd(id, a)
-		p.mode = cmp.Or(prev.AppMode, proto.ModeDefault)
+		n.mu.Lock()
+		modes := n.modes[id]
+		n.mu.Unlock()
+		p.mode = cmp.Or(modes.Mode, prev.AppMode, proto.ModeDefault)
 		if p.mode == "auto" && n.agyAutoModeUnavailable(launcher) {
 			return nil, clearUnsupported("the launcher cannot restart Antigravity in its current permission mode")
 		}
-		p.execution.Effort = prev.ModelEffort
 		p.agyConversation = n.agyConversation(id, a.PaneID)
 		if p.agyConversation == "" {
 			return nil, clearUnsupported("the original Antigravity conversation could not be identified for recovery")
@@ -234,6 +263,7 @@ func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a
 		if p.execution.Model == "" {
 			p.execution.Model = n.agyTranscriptModel(id, a.PaneID)
 		}
+		p.execution.Effort = n.clearAgyEffort(launcher, p.execution.Model, prev.ModelEffort, modes)
 		if err := n.checkEngineLauncher(ctx, launcher, engine, ""); err != nil {
 			return nil, asSwitchError(err, clearUnsupported)
 		}
@@ -245,6 +275,28 @@ func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a
 		return nil, clearUnsupported("the Agent's working directory could not be located")
 	}
 	return p, nil
+}
+
+func (n *Node) clearAgyEffort(launcher, model, prevEffort string, modes sessionModes) string {
+	if proto.IsOrchestratorModelID(model) {
+		return ""
+	}
+	if e := agyModelEffort(model); e != "" {
+		return e
+	}
+	effort := prevEffort
+	if modes.Effort != "" && (modes.agyEffortModel == "" || model == "" || agySameModel(model, modes.agyEffortModel)) {
+		effort = modes.Effort
+	} else if modes.Model != nil {
+		// setAgyPaneModes always reconciles effort on a model switch; an empty modes.Effort means none applies.
+		effort = ""
+	}
+	if model != "" && effort != "" {
+		if entry, found := n.agyCatalogFor(launcher, model); found && (len(entry.efforts) == 0 || !slices.Contains(entry.efforts, effort)) {
+			return ""
+		}
+	}
+	return effort
 }
 
 func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch, a host.Agent, h host.Host, ref host.PaneRef) (string, error) {
@@ -355,6 +407,7 @@ func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch,
 		n.state.setPane(p.id, "")
 		if p.engine == "codex" {
 			n.forgetCodexJoin(p.id)
+			n.setCodexPending(p.id, nil)
 		}
 		n.carryTodo(ctx, h, ref, a)
 		if launch, ok := h.(host.Launcher); ok && mark == p.id {
@@ -366,6 +419,13 @@ func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch,
 			st.AgyIdleUncompactable, st.AgyIdleCompacted = nil, nil
 			return true
 		})
+		n.mu.Lock()
+		delete(n.modes, p.id)
+		n.mu.Unlock()
+		if p.engine == agyAgent && p.execution.Effort != "" {
+			st, _ := n.state.get(p.id)
+			n.noteAgySwitch(p.id, "", "", cmp.Or(st.Model, p.execution.Model), p.execution.Effort, true)
+		}
 	}
 	n.switches().setPending(p.id, nil)
 	return fresh.SessionID, nil

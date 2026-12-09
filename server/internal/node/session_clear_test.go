@@ -347,3 +347,156 @@ func TestSessionClearAssistantRefused(t *testing.T) {
 		t.Fatalf("clear Assistant = %v, inputs %v", err, drove(f))
 	}
 }
+
+func appendRolloutLine(t *testing.T, path, line string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(line + "\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionClearCodexPreservesLiveSettings(t *testing.T) {
+	t.Run("rollout model and effort override startup", func(t *testing.T) {
+		n, f, home, cwd := clearCodexNode(t)
+		rollout := n.transcriptPath(sidB)
+		if rollout == "" {
+			t.Fatal("missing rollout path for sidB")
+		}
+		// Prime meta cache before appending a fresh live switch to verify cache invalidation.
+		_ = n.metaOf(sidB)
+		appendRolloutLine(t, rollout, cxSettingsLine("gpt-5.4", "low"))
+
+		files := codexComesUp(t, f, home, clearPaneID, true)
+		id := checkClearResult(t, n, f, sidB, cwd, switchedThread)
+		st, _ := n.state.get(id)
+		if st.Model != "gpt-5.4" || st.ModelEffort != "low" {
+			t.Fatalf("cleared Codex state = model %q effort %q, want gpt-5.4 / low", st.Model, st.ModelEffort)
+		}
+		got := files()
+		if len(got) != 1 {
+			t.Fatalf("Codex starts = %+v", got)
+		}
+		args := strings.Join(got[0].Argv, " ")
+		if !strings.Contains(args, "gpt-5.4") || !strings.Contains(args, "low") || strings.Contains(args, "gpt-6") || strings.Contains(args, "high") {
+			t.Fatalf("Codex args = %q, want gpt-5.4 and low", args)
+		}
+	})
+
+	t.Run("no-effort model drops stale startup effort", func(t *testing.T) {
+		n, f, home, cwd := clearCodexNode(t)
+		rollout := n.transcriptPath(sidB)
+		writeFile(t, filepath.Join(codexHomeOf(rollout), "models_cache.json"), cxModelsCache)
+		appendRolloutLine(t, rollout, cxSettingsLine("gpt-c", ""))
+
+		files := codexComesUp(t, f, home, clearPaneID, true)
+		id := checkClearResult(t, n, f, sidB, cwd, switchedThread)
+		st, _ := n.state.get(id)
+		if st.Model != "gpt-c" || st.ModelEffort != "" {
+			t.Fatalf("cleared Codex state = model %q effort %q, want gpt-c / empty", st.Model, st.ModelEffort)
+		}
+		got := files()
+		if len(got) != 1 {
+			t.Fatalf("Codex starts = %+v", got)
+		}
+		args := strings.Join(got[0].Argv, " ")
+		if !strings.Contains(args, "gpt-c") || strings.Contains(args, "model_reasoning_effort") {
+			t.Fatalf("Codex args = %q, want gpt-c without model_reasoning_effort", args)
+		}
+	})
+
+	t.Run("pending -32601 app-server settings override startup", func(t *testing.T) {
+		n, f, home, cwd := clearCodexNode(t)
+		codexHome := filepath.Join(home, ".codex")
+		n.codices = newCodexRegistry()
+		n.codices.scan = func() []codexProcess { return nil }
+		n.codices.config.LegacyHome = canonicalCodexHome(codexHome, n.home)
+		_, c := connectRemoteFixture(t, n, codexHome, "clear-pending", sidB)
+		n.mergeCodexPending(sidB, c.generation, sidB, "gpt-5.4", "minimal", false)
+
+		files := codexComesUp(t, f, home, clearPaneID, true)
+		id := checkClearResult(t, n, f, sidB, cwd, switchedThread)
+		st, _ := n.state.get(id)
+		if st.Model != "gpt-5.4" || st.ModelEffort != "minimal" {
+			t.Fatalf("cleared Codex state = model %q effort %q, want gpt-5.4 / minimal", st.Model, st.ModelEffort)
+		}
+		got := files()
+		if len(got) != 1 {
+			t.Fatalf("Codex starts = %+v", got)
+		}
+		args := strings.Join(got[0].Argv, " ")
+		if !strings.Contains(args, "gpt-5.4") || !strings.Contains(args, "minimal") {
+			t.Fatalf("Codex args = %q, want gpt-5.4 and minimal", args)
+		}
+	})
+}
+
+func TestSessionClearAgyPreservesLiveSettings(t *testing.T) {
+	t.Run("suffixed model and mode switch preserved and stale modes cleared", func(t *testing.T) {
+		n, f, cwd, id := clearAgyNode(t)
+		n.noteAgySwitch(id, "gemini-4-neon-low", "", "gemini-4-neon-low", "low", true)
+		n.noteModes(id, proto.ModeDefault, "")
+
+		cmds := agyComesUp(t, f, cwd, sidB, true)
+		checkClearResult(t, n, f, id, cwd, id)
+		st, _ := n.state.get(id)
+		if st.Model != "gemini-4-neon-low" || st.ModelEffort != "low" || st.AppMode != proto.ModeDefault {
+			t.Fatalf("fresh Antigravity state = model %q effort %q mode %q, want gemini-4-neon-low / low / default",
+				st.Model, st.ModelEffort, st.AppMode)
+		}
+		got := cmds()
+		if len(got) != 1 || !strings.Contains(got[0], "agy --model gemini-4-neon-low --effort low") || strings.Contains(got[0], "--mode plan") {
+			t.Fatalf("Antigravity starts = %q", got)
+		}
+		n.mu.Lock()
+		m := n.modes[id]
+		n.mu.Unlock()
+		if m.Model != nil || m.Mode != "" {
+			t.Fatalf("stale pre-clear modes remained on reused agy pane: %+v", m)
+		}
+	})
+
+	t.Run("unsuffixed effort switch preserved", func(t *testing.T) {
+		n, f, cwd, id := clearAgyNode(t)
+		n.state.update(id, func(st *sessionState) bool {
+			st.Model, st.ModelEffort, st.AppMode = "claude-sonnet-4-6", "low", proto.ModeDefault
+			return true
+		})
+		n.noteAgySwitch(id, "", "", "claude-sonnet-4-6", "high", true)
+
+		cmds := agyComesUp(t, f, cwd, sidB, true)
+		checkClearResult(t, n, f, id, cwd, id)
+		st, _ := n.state.get(id)
+		if st.Model != "claude-sonnet-4-6" || st.ModelEffort != "high" {
+			t.Fatalf("fresh Antigravity state = model %q effort %q, want claude-sonnet-4-6 / high", st.Model, st.ModelEffort)
+		}
+		got := cmds()
+		if len(got) != 1 || !strings.Contains(got[0], "agy --model claude-sonnet-4-6 --effort high") {
+			t.Fatalf("Antigravity starts = %q", got)
+		}
+	})
+
+	t.Run("switch to orchestrator drops stale startup effort", func(t *testing.T) {
+		n, f, cwd, id := clearAgyNode(t)
+		n.state.update(id, func(st *sessionState) bool {
+			st.Model, st.ModelEffort, st.AppMode = "claude-sonnet-4-6", "high", proto.ModeDefault
+			return true
+		})
+		n.noteAgySwitch(id, "orchestrator", "", "orchestrator", "", true)
+
+		cmds := agyComesUp(t, f, cwd, sidB, true)
+		checkClearResult(t, n, f, id, cwd, id)
+		st, _ := n.state.get(id)
+		if st.Model != "orchestrator" || st.ModelEffort != "" {
+			t.Fatalf("fresh Antigravity state = model %q effort %q, want orchestrator / empty", st.Model, st.ModelEffort)
+		}
+		got := cmds()
+		if len(got) != 1 || !strings.Contains(got[0], "agy --model orchestrator") || strings.Contains(got[0], "--effort") {
+			t.Fatalf("Antigravity starts = %q", got)
+		}
+	})
+}
