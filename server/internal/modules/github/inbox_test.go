@@ -415,3 +415,228 @@ func TestClosedIssuePopulatesThreadState(t *testing.T) {
 		t.Fatalf("reopened issue should restore ThreadState=open and empty Done, got %+v", reopened)
 	}
 }
+
+func TestDescribeCommentsPagination(t *testing.T) {
+	makeCommentPage := func(startID, count int, login string, base time.Duration) string {
+		items := make([]string, 0, count)
+		for i := range count {
+			id := startID + i
+			items = append(items, fmt.Sprintf(`{"id":%d,"user":{"login":%q},"body":"comment-%d","created_at":%q}`,
+				id, login, id, fixtureAt(base+time.Duration(i)*time.Second)))
+		}
+		return "[" + strings.Join(items, ",") + "]"
+	}
+
+	newServer := func(t *testing.T, handler http.HandlerFunc) *Connector {
+		t.Helper()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-RateLimit-Limit", "5000")
+			w.Header().Set("X-RateLimit-Remaining", "4000")
+			if r.URL.Path == "/user" {
+				_, _ = w.Write([]byte(`{"login":"me"}`))
+				return
+			}
+			handler(w, r)
+		}))
+		t.Cleanup(srv.Close)
+		c := New(Config{Auth: AuthConfig{FromMachine: "mac"}}, "Mac", (&machine{tokens: []string{oldToken}}).fetch)
+		c.api = srv.URL
+		c.check(context.Background())
+		return c
+	}
+
+	t.Run("follows Link rel last when issue comment count lags behind new page", func(t *testing.T) {
+		var commentPages []string
+		newestAt := fixtureAt(9*time.Hour + 5*time.Minute)
+		c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/notifications":
+				_, _ = w.Write([]byte("[" + note("31", "mention", "Issue", "https://api.github.com/repos/example-org/example-repo/issues/31", t2) + "]"))
+			case "/repos/example-org/example-repo/issues/31":
+				_, _ = w.Write([]byte(`{"title":"Lagging count","state":"open","user":{"login":"alice"},"body":"opener","html_url":"https://github.com/example-org/example-repo/issues/31","comments":100}`))
+			case "/repos/example-org/example-repo/issues/31/comments":
+				page := r.URL.Query().Get("page")
+				commentPages = append(commentPages, page)
+				if page == "2" {
+					_, _ = w.Write([]byte(`[{"id":101,"user":{"login":"carol"},"body":"newest page-2 reply","created_at":"` + newestAt + `"}]`))
+					return
+				}
+				w.Header().Set("Link", `<https://api.github.com/repos/example-org/example-repo/issues/31/comments?per_page=100&page=2>; rel="next", <https://api.github.com/repos/example-org/example-repo/issues/31/comments?per_page=100&page=2>; rel="last"`)
+				_, _ = w.Write([]byte(makeCommentPage(1, 100, "bob", 8*time.Hour)))
+			default:
+				http.NotFound(w, r)
+			}
+		})
+
+		if _, moved, err := c.poll(context.Background()); err != nil || !moved {
+			t.Fatalf("poll moved=%v err=%v", moved, err)
+		}
+		got := things(t, c)["example-org/example-repo#31"]
+		if got.Sender != "carol" || got.Preview != "newest page-2 reply" || messageLastTime(t, got.Last) != newestAt {
+			t.Fatalf("stale comment state: %+v", got)
+		}
+		for _, want := range []string{"newest page-2 reply", "comment-100", "comment-94"} {
+			if !strings.Contains(got.Context, want) {
+				t.Errorf("context missing %q:\n%s", want, got.Context)
+			}
+		}
+		if len(commentPages) != 2 || commentPages[0] != "1" || commentPages[1] != "2" {
+			t.Errorf("comment pages fetched = %v, want [1 2] without refetching page 1", commentPages)
+		}
+	})
+
+	t.Run("recovers when issue comment count overcounts past actual last page", func(t *testing.T) {
+		replyAt := fixtureAt(9*time.Hour + 10*time.Minute)
+		c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/notifications":
+				_, _ = w.Write([]byte("[" + note("32", "mention", "Issue", "https://api.github.com/repos/example-org/example-repo/issues/32", t2) + "]"))
+			case "/repos/example-org/example-repo/issues/32":
+				_, _ = w.Write([]byte(`{"title":"Deleted comments","state":"open","user":{"login":"alice"},"body":"opener","html_url":"https://github.com/example-org/example-repo/issues/32","comments":201}`))
+			case "/repos/example-org/example-repo/issues/32/comments":
+				if r.URL.Query().Get("page") == "1" {
+					_, _ = w.Write([]byte(`[{"id":3201,"user":{"login":"me"},"body":"already handled","created_at":"` + replyAt + `"}]`))
+					return
+				}
+				_, _ = w.Write([]byte(`[]`))
+			default:
+				http.NotFound(w, r)
+			}
+		})
+
+		if _, moved, err := c.poll(context.Background()); err != nil || !moved {
+			t.Fatalf("poll moved=%v err=%v", moved, err)
+		}
+		got := things(t, c)["example-org/example-repo#32"]
+		if got.Sender != "me" || got.Preview != "already handled" || got.Done != connectorwire.DoneReplied || messageLastTime(t, got.Last) != replyAt {
+			t.Fatalf("overcounted empty page dropped surviving reply: %+v", got)
+		}
+		if !strings.Contains(got.Context, "already handled") {
+			t.Errorf("context missing surviving reply:\n%s", got.Context)
+		}
+	})
+
+	t.Run("recovers multi-page overcount and backfills short final page without refetching page 1", func(t *testing.T) {
+		var commentPages []string
+		tailAt := fixtureAt(9*time.Hour + 20*time.Minute)
+		c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/notifications":
+				_, _ = w.Write([]byte("[" + note("33", "mention", "Issue", "https://api.github.com/repos/example-org/example-repo/issues/33", t2) + "]"))
+			case "/repos/example-org/example-repo/issues/33":
+				_, _ = w.Write([]byte(`{"title":"Overcounted multi-page","state":"open","user":{"login":"alice"},"body":"opener","html_url":"https://github.com/example-org/example-repo/issues/33","comments":301}`))
+			case "/repos/example-org/example-repo/issues/33/comments":
+				page := r.URL.Query().Get("page")
+				commentPages = append(commentPages, page)
+				switch page {
+				case "1":
+					w.Header().Set("Link", `<https://api.github.com/repos/example-org/example-repo/issues/33/comments?per_page=100&page=2>; rel="next", <https://api.github.com/repos/example-org/example-repo/issues/33/comments?per_page=100&page=2>; rel="last"`)
+					_, _ = w.Write([]byte(makeCommentPage(1, 100, "bob", 8*time.Hour)))
+				case "2":
+					_, _ = w.Write([]byte(`[{"id":101,"user":{"login":"bob"},"body":"comment-101","created_at":"` + fixtureAt(9*time.Hour+19*time.Minute) + `"},{"id":102,"user":{"login":"carol"},"body":"second page tail","created_at":"` + tailAt + `"}]`))
+				default:
+					_, _ = w.Write([]byte(`[]`))
+				}
+			default:
+				http.NotFound(w, r)
+			}
+		})
+
+		if _, moved, err := c.poll(context.Background()); err != nil || !moved {
+			t.Fatalf("poll moved=%v err=%v", moved, err)
+		}
+		got := things(t, c)["example-org/example-repo#33"]
+		if got.Sender != "carol" || got.Preview != "second page tail" || messageLastTime(t, got.Last) != tailAt {
+			t.Fatalf("multi-page overcount state: %+v", got)
+		}
+		for _, want := range []string{"second page tail", "comment-101", "comment-100", "comment-95"} {
+			if !strings.Contains(got.Context, want) {
+				t.Errorf("context missing %q:\n%s", want, got.Context)
+			}
+		}
+		if len(commentPages) != 3 || commentPages[0] != "4" || commentPages[1] != "1" || commentPages[2] != "2" {
+			t.Errorf("comment pages fetched = %v, want [4 1 2]", commentPages)
+		}
+	})
+
+	t.Run("backfills preceding page when final page has fewer than contextMoves comments", func(t *testing.T) {
+		tailAt := fixtureAt(9*time.Hour + 25*time.Minute)
+		c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/notifications":
+				_, _ = w.Write([]byte("[" + note("34", "mention", "Issue", "https://api.github.com/repos/example-org/example-repo/issues/34", t2) + "]"))
+			case "/repos/example-org/example-repo/issues/34":
+				_, _ = w.Write([]byte(`{"title":"Short final page","state":"open","user":{"login":"alice"},"body":"opener","html_url":"https://github.com/example-org/example-repo/issues/34","comments":102}`))
+			case "/repos/example-org/example-repo/issues/34/comments":
+				switch r.URL.Query().Get("page") {
+				case "2":
+					w.Header().Set("Link", `<https://api.github.com/repos/example-org/example-repo/issues/34/comments?per_page=100&page=1>; rel="prev", <https://api.github.com/repos/example-org/example-repo/issues/34/comments?per_page=100&page=1>; rel="first"`)
+					_, _ = w.Write([]byte(`[{"id":101,"user":{"login":"bob"},"body":"comment-101","created_at":"` + fixtureAt(9*time.Hour+24*time.Minute) + `"},{"id":102,"user":{"login":"carol"},"body":"comment-102","created_at":"` + tailAt + `"}]`))
+				case "1":
+					_, _ = w.Write([]byte(makeCommentPage(1, 100, "bob", 8*time.Hour)))
+				default:
+					_, _ = w.Write([]byte(`[]`))
+				}
+			default:
+				http.NotFound(w, r)
+			}
+		})
+
+		if _, moved, err := c.poll(context.Background()); err != nil || !moved {
+			t.Fatalf("poll moved=%v err=%v", moved, err)
+		}
+		got := things(t, c)["example-org/example-repo#34"]
+		if got.Sender != "carol" || got.Preview != "comment-102" {
+			t.Fatalf("short final page state: %+v", got)
+		}
+		for _, want := range []string{"comment-102", "comment-101", "comment-100", "comment-95"} {
+			if !strings.Contains(got.Context, want) {
+				t.Errorf("context missing %q:\n%s", want, got.Context)
+			}
+		}
+	})
+}
+
+func TestApplyNotificationsPrunesExpiredCIState(t *testing.T) {
+	f := &fakeNotifications{notifications: "[]"}
+	c := f.server(t)
+
+	now := time.Now().UTC()
+	expiredThread := ciThread("example-org/example-repo", "old-branch")
+	freshThread := ciThread("example-org/example-repo", "active-branch")
+
+	c.inbox.mu.Lock()
+	c.inbox.things = map[string]*connectorwire.InboxThing{
+		expiredThread: {Thread: expiredThread, At: now.Add(-forgetAfter - time.Hour)},
+		freshThread:   {Thread: freshThread, At: now.Add(-time.Hour)},
+	}
+	c.inbox.marks = map[string]*readMark{
+		expiredThread: {notified: now.Add(-forgetAfter - time.Hour)},
+		freshThread:   {notified: now.Add(-time.Hour)},
+	}
+	c.inbox.ci = map[string]*ciMeta{
+		expiredThread: {repo: "example-org/example-repo", branch: "old-branch"},
+		freshThread:   {repo: "example-org/example-repo", branch: "active-branch"},
+	}
+	c.inbox.mu.Unlock()
+
+	c.applyNotifications(context.Background(), nil, true, now)
+
+	c.inbox.mu.Lock()
+	defer c.inbox.mu.Unlock()
+	if _, ok := c.inbox.things[expiredThread]; ok {
+		t.Errorf("expired CI thread still in st.things")
+	}
+	if _, ok := c.inbox.marks[expiredThread]; ok {
+		t.Errorf("expired CI thread still in st.marks")
+	}
+	if _, ok := c.inbox.ci[expiredThread]; ok {
+		t.Errorf("expired CI thread leaked in st.ci")
+	}
+	if _, ok := c.inbox.things[freshThread]; !ok {
+		t.Errorf("fresh CI thread removed from st.things")
+	}
+	if _, ok := c.inbox.ci[freshThread]; !ok {
+		t.Errorf("fresh CI thread removed from st.ci")
+	}
+}

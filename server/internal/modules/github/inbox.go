@@ -408,6 +408,7 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, c
 		if now.Sub(t.At) > forgetAfter {
 			delete(st.things, thread)
 			delete(st.marks, thread)
+			delete(st.ci, thread)
 			continue
 		}
 		if m := st.marks[thread]; m != nil && m.missedAgain(t, !unread[thread] && !t.Read && t.Done == "", complete, oldest) {
@@ -561,9 +562,8 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 		it.Comments = iss.Comments
 	}
 	var moves, messages []move
-	var cs []remark
-	page := max(1, (it.Comments+99)/100)
-	if _, err := c.Get(ctx, fmt.Sprintf("/repos/%s/issues/%s/comments?per_page=100&page=%d", repo, number, page), &cs); err != nil {
+	cs, err := c.latestIssueComments(ctx, repo, number, it.Comments)
+	if err != nil {
 		return t, err
 	}
 	for _, cm := range cs {
@@ -697,6 +697,63 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 	}
 	t.Context = b.String()
 	return t, nil
+}
+
+// latestIssueComments reads the newest comments on an issue or PR, following Link pagination when
+// the reported comment count lags behind, recovering via page 1 when an overestimated page is empty,
+// and backfilling the preceding page when the final page has fewer than contextMoves entries.
+func (c *Connector) latestIssueComments(ctx context.Context, repo, number string, count int) ([]remark, error) {
+	base := fmt.Sprintf("/repos/%s/issues/%s/comments?per_page=100&page=", repo, number)
+	var cs []remark
+	page := max(1, (count+99)/100)
+	h, err := c.Get(ctx, base+strconv.Itoa(page), &cs)
+	if err != nil {
+		return nil, err
+	}
+	last, err := listLastPage(strings.Join(h.Values("Link"), ", "))
+	if err != nil {
+		return nil, err
+	}
+	var cachedPage int
+	var cached []remark
+	if last > page {
+		cachedPage, cached = page, cs
+		cs = nil
+		if _, err := c.Get(ctx, base+strconv.Itoa(last), &cs); err != nil {
+			return nil, err
+		}
+		page = last
+	} else if len(cs) == 0 && page > 1 {
+		var first []remark
+		h1, err := c.Get(ctx, base+"1", &first)
+		if err != nil {
+			return nil, err
+		}
+		last1, err := listLastPage(strings.Join(h1.Values("Link"), ", "))
+		if err != nil {
+			return nil, err
+		}
+		if last1 == 1 {
+			cs, page = first, 1
+		} else {
+			cachedPage, cached = 1, first
+			cs = nil
+			if _, err := c.Get(ctx, base+strconv.Itoa(last1), &cs); err != nil {
+				return nil, err
+			}
+			page = last1
+		}
+	}
+	if page > 1 && len(cs) < contextMoves {
+		var prev []remark
+		if cachedPage == page-1 {
+			prev = cached
+		} else if _, err := c.Get(ctx, base+strconv.Itoa(page-1), &prev); err != nil {
+			return nil, err
+		}
+		cs = append(prev, cs...)
+	}
+	return cs, nil
 }
 
 func hasLogin(us []user, login string) bool {
