@@ -181,6 +181,77 @@ func (n *Node) validAssistantModes(ctx context.Context, launcher, mode, effort s
 	return validModesFor(agent, mode, effort)
 }
 
+func (n *Node) validAssistantSessionModes(ctx context.Context, id, mode, effort string) error {
+	if err := validModes(mode, ""); err != nil {
+		return err
+	}
+	if effort == "" || slices.Contains(effortLevels, effort) {
+		return nil
+	}
+	if !slices.Contains(proto.CodexEffortLevels, effort) {
+		return validModes(mode, effort)
+	}
+	n.mu.Lock()
+	p := n.procs[id]
+	n.mu.Unlock()
+	if p != nil && p.alive() {
+		if p.agent == "codex" {
+			return nil
+		}
+		return validModes(mode, effort)
+	}
+	var launcher string
+	if n.state != nil {
+		if st, ok := n.state.get(id); ok {
+			launcher = st.Launcher
+		}
+	}
+	if launcher == "" && n.conversationAgent(id) == "codex" {
+		return nil
+	}
+	if err := n.validAssistantModes(ctx, launcher, mode, effort); err != nil {
+		if strings.Contains(err.Error(), "unknown effort level") {
+			return validModes(mode, effort)
+		}
+		return err
+	}
+	return nil
+}
+
+func (n *Node) setProcModelEffort(p *assistantProc, effort string, setProcEffort bool) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	if setProcEffort {
+		p.effort = effort
+	}
+	p.model.Effort = effort
+	launcher, model, hasFP := p.launcher, p.model, p.fingerprint != ""
+	p.mu.Unlock()
+	if hasFP && launcher != "" {
+		fp := n.executionFingerprint(launcher, model)
+		p.mu.Lock()
+		if p.model.Effort == effort {
+			p.fingerprint = fp
+		}
+		p.mu.Unlock()
+	}
+}
+
+func (n *Node) persistModelEffort(id, effort string) {
+	if effort == "" || n.state == nil {
+		return
+	}
+	n.state.update(id, func(st *sessionState) bool {
+		if st.ModelEffort == effort {
+			return false
+		}
+		st.ModelEffort = effort
+		return true
+	})
+}
+
 // modeFlags are the claude flags starting a session with a mode / effort (values already validated).
 func modeFlags(mode, effort string) string {
 	var b strings.Builder
@@ -545,10 +616,10 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 			return nil
 		}
 	}
-	if err := validModes(mode, effort); err != nil {
-		return err
-	}
 	if n.isAssistantSession(id) || isGuest {
+		if err := n.validAssistantSessionModes(ctx, id, mode, effort); err != nil {
+			return err
+		}
 		isInbox := n.assistantOrigin(id) == originInbox && !isGuest
 		if isInbox && mode == proto.ModePlan && n.conversationAgent(id) == traexAgent {
 			return refusal(proto.CodeModesUnsupported, "TRAE CLI Inbox does not support plan mode", map[string]any{"delivered": "none"})
@@ -568,6 +639,7 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 			if effortRestart && !p.needsRestartFor(mode) {
 				n.noteModes(id, mode, effort)
 				n.persistModes(id, mode, effort, true)
+				n.persistModelEffort(id, effort)
 				n.stopIdleForModeRestart(id, p)
 				n.notifySessions()
 				markChanged()
@@ -585,6 +657,7 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 				if stopped || replaced || tui {
 					n.noteModes(id, "", effort)
 					n.persistModes(id, "", effort)
+					n.persistModelEffort(id, effort)
 					n.notifySessions()
 					markChanged()
 					return nil // an active or replaced process restarts with it at the next idle message
@@ -737,22 +810,18 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 		} else if requestedMode != "" {
 			n.setAutoDegraded(id, false)
 		}
-		if p != nil && p.alive() {
-			if effort != "" {
-				p.mu.Lock()
-				p.model.Effort = effort
-				p.mu.Unlock()
-				if n.state != nil {
-					n.state.update(id, func(st *sessionState) bool {
-						st.ModelEffort = effort
-						return true
-					})
-				}
+		if effort != "" {
+			if p != nil && p.alive() {
+				n.setProcModelEffort(p, effort, false)
 			}
-		} // else: applied when the next message starts the process
+			n.persistModelEffort(id, effort)
+		}
 		n.notifySessions()
 		markChanged()
 		return nil
+	}
+	if err := validModes(mode, effort); err != nil {
+		return err
 	}
 	if n.codexPath(id) != "" || n.traexPath(id) != "" { // not driven through an app-server: no way to set either
 		return refusal(proto.CodeModesUnsupported, "Codex / TRAE CLI 的会话不支持在手机上改权限模式和思考强度", map[string]any{"delivered": "none"})
@@ -1537,27 +1606,16 @@ func (n *Node) recordAssistantMode(p *assistantProc, field, value string, explic
 		}
 	}
 	n = p.ownerOr(n)
-	p.mu.Lock()
 	if field == "mode" {
+		p.mu.Lock()
 		p.mode = value
-	} else {
-		p.effort, p.model.Effort = value, value
-	}
-	p.mu.Unlock()
-	if field == "mode" {
+		p.mu.Unlock()
 		n.noteModes(p.id, value, "")
 		n.persistModesIn(p.id, p.cwd, value, "", explicit...)
 	} else {
+		n.setProcModelEffort(p, value, true)
 		n.noteModes(p.id, "", value)
 		n.persistModesIn(p.id, p.cwd, "", value)
-		if n.state != nil {
-			n.state.update(p.id, func(st *sessionState) bool {
-				if st.ModelEffort == value {
-					return false
-				}
-				st.ModelEffort = value
-				return true
-			})
-		}
+		n.persistModelEffort(p.id, value)
 	}
 }
