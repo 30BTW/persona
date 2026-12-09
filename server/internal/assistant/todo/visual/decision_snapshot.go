@@ -97,11 +97,11 @@ func materialRevisionFallback(ctx context.Context, store any, todoID string) (st
 func BlockerViews(rows []db.TodoBlockerRow) []assistantwire.TodoAgentBlockerView {
 	out := make([]assistantwire.TodoAgentBlockerView, 0, len(rows))
 	for _, row := range rows {
-		view := assistantwire.TodoAgentBlockerView{ID: assistantwire.TodoAgentBlockerID(row.ID), Kind: row.Kind, TargetRef: row.TargetRef,
-			ConditionJSON: row.ConditionJSON, State: row.State, EdgeEpoch: row.EdgeEpoch, LegacyAfter: row.LegacyAfter}
+		view := assistantwire.TodoAgentBlockerView{ID: assistantwire.TodoAgentBlockerID(row.ID), Kind: assistantwire.TodoJourneyBlockerKind(row.Kind),
+			TargetRef: row.TargetRef, ConditionJSON: row.ConditionJSON, State: assistantwire.TodoJourneyBlockerState(row.State),
+			EdgeEpoch: row.EdgeEpoch, LegacyAfter: row.LegacyAfter}
 		if row.ResolvedAt != nil {
-			at := row.ResolvedAt.UTC()
-			view.ResolvedAt = &at
+			view.ResolvedAt = row.ResolvedAt.UTC()
 		}
 		out = append(out, view)
 	}
@@ -119,7 +119,7 @@ func DecisionViews(doneAt *time.Time, list []db.TodoDecisionRow) []assistantwire
 		view := assistantwire.TodoAgentDecisionView{ID: assistantwire.TodoAgentDecisionID(row.ID), Question: row.Question, Choice: row.Choice, Reason: row.Reason, By: by,
 			Supersedes: assistantwire.TodoAgentDecisionID(row.SupersedesID), At: row.CreatedAt.UTC().Format(time.RFC3339)}
 		if at, ok := CompletionOfDecision(row); ok {
-			view.PhaseCompletedAt, view.SourceSession = &at, row.SourceSession
+			view.PhaseCompletedAt, view.SourceSession = at, row.SourceSession
 			_, view.Historical = EarlierPhase(doneAt, row)
 		}
 		out = append(out, view)
