@@ -66,7 +66,7 @@ func TestMainConversationSaysPrivateProfileNeedsSignIn(t *testing.T) {
 	s := newStorelessService(t, f)
 	status, body := serveJSON(t, s, "POST", "/api/v1/assistant/conversations", "", `{"prompt":"你好","main":true}`)
 	if status != 409 || body["code"] != proto.TurnErrorNotLoggedIn ||
-		body["error"] != "这个对话的 Claude Code 配置还没有登录。请登录该配置，或者改用 API Key。" ||
+		body["error"] != "server 上这个对话的 Claude Code 配置还没有登录。请在 server 上登录该配置，或者改用 API Key。" ||
 		body["detail"] != raw || body["action"] != "connect_model" || body["machine_name"] != "server" || body["delivered"] != "none" {
 		t.Fatalf("%d %v", status, body)
 	}

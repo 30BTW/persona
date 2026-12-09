@@ -37,6 +37,9 @@ type assistantNode struct {
 	compacts   []string
 	compactErr error
 	sendErr    func(map[string]any) error
+	// startErr, when set, answers a new conversation's start (assistant.send with no session) instead of starting it:
+	// the node's refusal (assistant_start_refusal_test.go).
+	startErr func(map[string]any) error
 }
 
 func newAssistantNode(t *testing.T, h *Hub) *assistantNode {
@@ -114,6 +117,11 @@ func newAssistantNode(t *testing.T, h *Hub) *assistantNode {
 		case "assistant.send":
 			n.sends = append(n.sends, p)
 			id, _ := p["session_id"].(string)
+			if id == "" && n.startErr != nil {
+				if err := n.startErr(p); err != nil {
+					return nil, err
+				}
+			}
 			if id == "" {
 				n.made++
 				id = fmt.Sprintf("s%d", n.made)
