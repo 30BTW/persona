@@ -669,3 +669,76 @@ test("preload.cts gates htmlSandbox strictly on verified === true and main.ts wi
   assert.match(main, /if \(isSandboxedWindowOpen\(details\)\) return \{ action: "deny" \};/);
   assert.match(main, /htmlSandbox\.dispose\(\)/);
 });
+
+test("prepareDetachedHtmlDocument always injects strict CSP into the real head despite permissive meta, comments, attributes, or body tags", () => {
+  const hostCspNeedle = `<meta http-equiv="Content-Security-Policy" content="default-src 'none';`;
+
+  // Permissive CSP meta must not suppress host CSP injection (browsers intersect multiple CSP metas).
+  const permissive = `<html><head><meta http-equiv="Content-Security-Policy" content="default-src * 'unsafe-eval'"><script>eval('1')</script></head><body>ok</body></html>`;
+  const preparedPermissive = prepareDetachedHtmlDocument(permissive);
+  assert.ok(
+    preparedPermissive.startsWith(`<html><head>${hostCspNeedle}`),
+    "host CSP must be injected at the start of <head> even when document has its own CSP meta",
+  );
+
+  // Literal text or comment containing http-equiv=content-security-policy must not suppress host CSP.
+  const literalText = `<p>http-equiv="content-security-policy"</p>`;
+  const preparedLiteral = prepareDetachedHtmlDocument(literalText);
+  assert.ok(preparedLiteral.includes(hostCspNeedle), "literal text must not suppress host CSP");
+
+  // Leading HTML comments containing <head> or <html> must not capture CSP injection inside the comment.
+  const commentHead = `<!doctype html><!-- <head> --><html><!-- <head> --><head><title>t</title></head><body>x</body></html>`;
+  const preparedCommentHead = prepareDetachedHtmlDocument(commentHead);
+  assert.ok(
+    preparedCommentHead.startsWith(`<!doctype html><!-- <head> --><html><!-- <head> --><head>${hostCspNeedle}`),
+    "CSP must be injected after the real <head>, not inside leading comments",
+  );
+
+  const commentHtml = `<!-- <html> --><html><body><p>x</p></body></html>`;
+  const preparedCommentHtml = prepareDetachedHtmlDocument(commentHtml);
+  assert.ok(
+    preparedCommentHtml.startsWith(`<!-- <html> --><html><head>${hostCspNeedle}`),
+    "CSP must be injected after the real <html>, not inside a leading comment",
+  );
+
+  const abruptComment = `<!-- <head> --!><html><head></head></html>`;
+  const preparedAbrupt = prepareDetachedHtmlDocument(abruptComment);
+  assert.ok(
+    preparedAbrupt.startsWith(`<!-- <head> --!><html><head>${hostCspNeedle}`),
+    "HTML5 abruptly-closed comment must not capture CSP injection",
+  );
+
+  // Quoted '>' and '<head>' inside <html> attributes, plus unquoted HTML5 attribute containing '"'.
+  const quotedAttr = `<html data-x="> <head>"><head><p>x</p></head></html>`;
+  assert.ok(
+    prepareDetachedHtmlDocument(quotedAttr).startsWith(`<html data-x="> <head>"><head>${hostCspNeedle}`),
+    "quoted attribute containing '>' and '<head>' must not split the tag or divert CSP",
+  );
+
+  const unquotedQuote = `<html a=foo"><head><p>x</p></head><x a=">">`;
+  assert.ok(
+    prepareDetachedHtmlDocument(unquotedQuote).startsWith(`<html a=foo"><head>${hostCspNeedle}`),
+    "quote inside an unquoted HTML5 attribute must not swallow the real closing '>'",
+  );
+
+  // A stray <head> inside <body> or after body text must not cause injection inside <body> where CSP is ignored.
+  const bodyHead = `<body><script>eval('1')</script><head></head></body>`;
+  const preparedBodyHead = prepareDetachedHtmlDocument(bodyHead);
+  assert.ok(
+    preparedBodyHead.startsWith(`<!doctype html><html><head><meta charset="utf-8">${hostCspNeedle}`),
+    "stray <head> inside <body> must fall back to a real wrapping <head>",
+  );
+
+  const fragmentWithLaterHead = `<p>hi</p><head></head>`;
+  assert.ok(
+    prepareDetachedHtmlDocument(fragmentWithLaterHead).startsWith(`<!doctype html><html><head><meta charset="utf-8">${hostCspNeedle}`),
+    "later <head> after body fragment must not receive CSP inside body",
+  );
+
+  // Leading UTF-8 BOM and DOCTYPE are preserved before real <head>.
+  const bomDoc = `\uFEFF<!DOCTYPE html><html lang="en"><head><title>ok</title></head><body>hi</body></html>`;
+  assert.ok(
+    prepareDetachedHtmlDocument(bomDoc).startsWith(`\uFEFF<!DOCTYPE html><html lang="en"><head>${hostCspNeedle}`),
+    "leading BOM + DOCTYPE must still inject CSP into real <head>",
+  );
+});
