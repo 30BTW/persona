@@ -55,6 +55,14 @@ type meetingAudioConn = interface {
 	Close() error
 }
 
+// meetingVoiceConn matches botport.MeetingVoiceConn structurally so this module never imports botport.
+type meetingVoiceConn = interface {
+	Read(ctx context.Context) (isBinary bool, data []byte, err error)
+	WriteText(ctx context.Context, data []byte) error
+	WriteBinary(ctx context.Context, data []byte) error
+	Close() error
+}
+
 // Host is what the Lark meeting service asks of the extension manager (matching botport.MeetingHost).
 type Host interface {
 	BotClient() (client meetingClient, ownerOpenID, ownerChatID, botOpenID string, ok bool)
@@ -62,6 +70,7 @@ type Host interface {
 	Capture() recordingwire.Capture
 	HasMeetingAudio(kind string) bool
 	DialMeetingAudio(ctx context.Context, kind string) (meetingAudioConn, error)
+	DialVoice(ctx context.Context) (meetingVoiceConn, error)
 	MeetingPreferences(ctx context.Context) (transcription, attendance string)
 	RunContext() context.Context
 	Logf(format string, args ...any)
@@ -94,6 +103,8 @@ type Service struct {
 	cardRetryDelays    []time.Duration
 	eventsPageSize     int
 	audioRetry         time.Duration
+	voiceRetry         time.Duration
+	voiceRoomPoll      time.Duration
 	now                func() time.Time
 
 	startOnce sync.Once

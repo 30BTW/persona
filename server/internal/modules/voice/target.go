@@ -42,6 +42,9 @@ type startFrame struct {
 	// "dictation" (protocol 2) is an unbound, text-only dictation session (dictation.go). Any other mode is an ordinary call.
 	Mode        string `json:"mode"`
 	RecordingID string `json:"recording_id"`
+	// Continuous (protocol 2, mode "meeting"): stream continuous meeting room audio without push-to-talk
+	// talk frames and enable the remain_silent tool so the model decides when to answer or stay silent.
+	Continuous bool `json:"continuous,omitempty"`
 	// SpeechGate false: the user turned the user-speech gate off on this device (#5904, gate.go; true or absent: on).
 	// Only a full device's ordinary call can: another extension's call and a meeting call keep it. Said at all, the app
 	// has Send Anyway (conversation.sendsAnyway): an app from before #5904 says nothing.
@@ -75,7 +78,8 @@ type resumeRun struct {
 // (#9290): the app's hold frame pauses the upstream at once and nothing wakes it until the hold is off (suspend.go).
 // dictation (#2083): start mode dictation opens one unbound, text-only transcription session (dictation.go).
 // reply (#14932): paired reply{start/end} frames on protocol 2 calls when the upstream reports reply boundaries.
-var features = []string{"target", "runs", "asks", "resume", "suspend", "speak", "speech_gate", "meeting", "hold", "dictation", "reply"}
+// meeting_duplex: continuous full-duplex meeting calls (start mode "meeting" with continuous: true and remain_silent).
+var features = []string{"target", "runs", "asks", "resume", "suspend", "speak", "speech_gate", "meeting", "meeting_duplex", "hold", "dictation", "reply"}
 
 const (
 	// snapshotWait is how long the snapshot's parts that may be left out are waited for (docs/assistant/voice.md 4.5): it is

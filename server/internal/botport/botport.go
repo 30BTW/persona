@@ -151,6 +151,15 @@ type MeetingAudioConn = interface {
 	Close() error
 }
 
+// MeetingVoiceConn is one manager-side stream connection to the running voice extension (/ws),
+// declared as an unnamed alias so internal/modules/lark/meetingbot never imports botport.
+type MeetingVoiceConn = interface {
+	Read(ctx context.Context) (isBinary bool, data []byte, err error)
+	WriteText(ctx context.Context, data []byte) error
+	WriteBinary(ctx context.Context, data []byte) error
+	Close() error
+}
+
 // MeetingHost is what the Lark meeting service (internal/modules/lark/meetingbot) asks of the extension manager.
 type MeetingHost interface {
 	BotClient() (client MeetingClient, ownerOpenID, ownerChatID, botOpenID string, ok bool)
@@ -158,6 +167,7 @@ type MeetingHost interface {
 	Capture() recordingwire.Capture
 	HasMeetingAudio(kind string) bool
 	DialMeetingAudio(ctx context.Context, kind string) (MeetingAudioConn, error)
+	DialVoice(ctx context.Context) (MeetingVoiceConn, error)
 	MeetingPreferences(ctx context.Context) (transcription, attendance string)
 	RunContext() context.Context
 	Logf(format string, args ...any)

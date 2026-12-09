@@ -170,9 +170,10 @@ type conversation struct {
 	// reply is the model's reply under way (evReply's id) and replyVoiced whether audio of it came; silent are its last
 	// replies that were over without any: replies that only called a tool, whose user caption the measured service
 	// holds until that call's result (#5790).
-	reply       string
-	replyVoiced bool
-	silent      []string
+	reply        string
+	replyVoiced  bool
+	silencedTurn bool // current turn chose remain_silent: drop any late audio/text until next turn
+	silent       []string
 	// replying: a reply is under way (evReply until evTurnEnd). A response.create sent then is refused
 	// (conversation_already_has_active_response, realtime dialect): sendUp holds it back as createOwed and sends it once
 	// the reply is over. replyOpen tracks whether a protocol 2 reply{start} has been sent without its matching end;
@@ -264,7 +265,7 @@ func (pl *Plugin) converse(ctx context.Context, app *websocket.Conn, role string
 		}
 		return
 	}
-	if c.meeting != nil {
+	if c.meeting != nil && !c.meeting.continuous {
 		go c.feedSilence(silenceTick) // between Talk spans the upstream hears silence (meeting.go)
 	}
 	go c.reportLive() // the calls going on now (live_call.go): until ctx ends
@@ -443,7 +444,7 @@ func (c *conversation) negotiate(s *startFrame) error {
 	if meeting {
 		// The snapshot is the room's own turns, read from it: the app's recent may hold lines the room must not know
 		// (the meeting page shows Just me beside the room).
-		c.meeting, recording, recent = &meetingCall{recording: s.RecordingID}, s.RecordingID, nil
+		c.meeting, recording, recent = &meetingCall{recording: s.RecordingID, continuous: s.Continuous}, s.RecordingID, nil
 	}
 	c.prep = make(chan prepared, 1)
 	go func() { c.prep <- c.prepare(c.ctx, machine, session, recent, recording) }()

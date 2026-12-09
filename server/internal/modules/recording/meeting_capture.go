@@ -207,9 +207,12 @@ func (c capturePort) LiveSnapshot(ctx context.Context, id string) (recordingwire
 		Artifacts:         arts,
 		ArtifactsRev:      artsRev,
 	}
-	if rec.Conv != nil && rec.Conv.Capture != nil {
-		snap.CardMessageID = rec.Conv.Capture.CardMessageID
-		snap.CardChatID = rec.Conv.Capture.CardChatID
+	if rec.Conv != nil {
+		snap.Room = rec.Conv.RoomView()
+		if rec.Conv.Capture != nil {
+			snap.CardMessageID = rec.Conv.Capture.CardMessageID
+			snap.CardChatID = rec.Conv.Capture.CardChatID
+		}
 	}
 	if rec.MinutesState == recordingwire.MinutesReady {
 		if m, merr := e.Store.ReadMinutes(string(rec.ID)); merr == nil && m != nil {

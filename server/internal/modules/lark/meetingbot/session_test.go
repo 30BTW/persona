@@ -446,6 +446,7 @@ type fakeCapturePort struct {
 	liveTopics     map[string][]recordingwire.LiveTopic
 	liveHighlights map[string][]recordingwire.LiveHighlight
 	liveTitle      map[string]string
+	liveRooms      map[string]*recordingwire.RoomView
 }
 
 func newFakeCapturePort(hubReady bool) *fakeCapturePort {
@@ -464,6 +465,7 @@ func newFakeCapturePort(hubReady bool) *fakeCapturePort {
 		liveTopics:     map[string][]recordingwire.LiveTopic{},
 		liveHighlights: map[string][]recordingwire.LiveHighlight{},
 		liveTitle:      map[string]string{},
+		liveRooms:      map[string]*recordingwire.RoomView{},
 	}
 }
 
@@ -631,6 +633,10 @@ func (c *fakeCapturePort) LiveSnapshot(_ context.Context, id string) (recordingw
 		Complete:       c.completed[id],
 		Stopped:        c.stopped[id],
 	}
+	if rm := c.liveRooms[id]; rm != nil {
+		cp := *rm
+		snap.Room = &cp
+	}
 	if ac, ok := c.actives[id]; ok {
 		if snap.Title == "" {
 			snap.Title = ac.Title
@@ -770,6 +776,7 @@ type fakeHost struct {
 	prefAtt        string
 	noMeetingAudio bool
 	dialAudio      func(ctx context.Context, kind string) (meetingAudioConn, error)
+	dialVoice      func(ctx context.Context) (meetingVoiceConn, error)
 	lang           i18n.Lang
 	loc            *time.Location
 	webBase        string
@@ -797,6 +804,12 @@ func (h *fakeHost) DialMeetingAudio(ctx context.Context, kind string) (meetingAu
 		return nil, errors.New("no meeting audio provider")
 	}
 	return newIdleMeetingAudioConn(), nil
+}
+func (h *fakeHost) DialVoice(ctx context.Context) (meetingVoiceConn, error) {
+	if h.dialVoice != nil {
+		return h.dialVoice(ctx)
+	}
+	return nil, errors.New("no voice extension")
 }
 func (h *fakeHost) MeetingPreferences(context.Context) (string, string) { return h.prefTr, h.prefAtt }
 func (h *fakeHost) RunContext() context.Context                         { return h.runCtx }

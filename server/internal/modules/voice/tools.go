@@ -36,7 +36,7 @@ var toolLabels = map[string]string{
 // call's marks, which a meeting call does not read, meeting.go).
 func toolDecls(names []string, meeting bool, language ...string) []toolDecl {
 	out := make([]toolDecl, 0, len(names))
-	for _, n := range append(slices.Clone(toolNames), "delegate_task") {
+	for _, n := range append(slices.Clone(toolNames), "delegate_task", "remain_silent") {
 		if !slices.Contains(names, n) {
 			continue
 		}

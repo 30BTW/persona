@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/larkmeetingwire"
 	"github.com/nwverse/persona/server/internal/recordingwire"
@@ -86,6 +87,12 @@ type session struct {
 
 	audioCancel context.CancelFunc
 	audioWG     sync.WaitGroup
+
+	voiceMu        sync.Mutex
+	voiceParentCtx context.Context
+	voiceCancel    context.CancelFunc
+	voiceStopping  bool
+	voiceWG        sync.WaitGroup
 
 	cardNotifyCh chan struct{}
 	cardCancel   context.CancelFunc
@@ -497,6 +504,10 @@ func (sess *session) openFeed(ctx context.Context, recordingID, attendance strin
 	}
 	sess.mu.Lock()
 	sess.feed = feed
+	sess.voiceParentCtx = ctx
+	sess.onUplinkChange = func(_ bool) {
+		sess.reconcileVoice()
+	}
 	audioCtx, audioCancel := context.WithCancel(ctx)
 	sess.audioCancel = audioCancel
 	sess.mu.Unlock()
@@ -1043,6 +1054,7 @@ func (sess *session) wrapUp(ctx context.Context, reason string) {
 	defer cancel()
 
 	sess.stopCardLoop()
+	sess.stopVoiceSession(extwire.MAClearStop)
 	sess.stopAudioStream()
 
 	sess.mu.Lock()
@@ -1080,6 +1092,7 @@ func (sess *session) wrapUp(ctx context.Context, reason string) {
 // flushing any pending captions/page_token so restart recovery can seamlessly resume it.
 func (sess *session) detachOnShutdown() {
 	sess.stopCardLoop()
+	sess.stopVoiceSession(extwire.MAClearStop)
 	sess.stopAudioStream()
 
 	flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

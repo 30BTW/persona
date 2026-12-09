@@ -947,3 +947,24 @@ func TestVoiceHubJSONTTSWarnings(t *testing.T) {
 		}
 	}
 }
+
+func TestVoiceDialDisabledAndEnabled(t *testing.T) {
+	// Disabled / absent voice extension returns ErrNoVoice.
+	hOff := newTestManager(t)
+	hOff.store = newExtensionStore()
+	if _, _, err := hOff.VoiceDial(t.Context()); !errors.Is(err, ErrNoVoice) {
+		t.Fatalf("VoiceDial without running voice = %v, want ErrNoVoice", err)
+	}
+
+	// Enabled built-in voice extension accepts WebSocket dial on /ws.
+	entry := voiceEntry("talk")
+	h := voiceHub(t, newExtensionStore(), entry)
+	waitVoiceStatus(t, h, "talk", host.StateRunning)
+
+	conn, release, err := h.VoiceDial(t.Context())
+	if err != nil {
+		t.Fatalf("VoiceDial failed: %v", err)
+	}
+	_ = conn.CloseNow()
+	release()
+}

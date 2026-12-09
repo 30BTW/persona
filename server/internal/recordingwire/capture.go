@@ -86,6 +86,7 @@ type CaptureLiveSnapshot struct {
 	ArtifactsRev      int64
 	CardMessageID     CaptureCardID
 	CardChatID        CaptureChatID
+	Room              *RoomView
 	Minutes           *Minutes
 }
 

@@ -3,16 +3,23 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
+
+	"github.com/coder/websocket"
 
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 
 	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -554,4 +561,63 @@ func originOf(raw string) (string, bool) {
 		}
 	}
 	return scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port), true
+}
+
+// ErrNoVoice reports that no enabled voice extension is running for in-process full-duplex meeting voice.
+var ErrNoVoice = errors.New("no voice extension is running")
+
+// VoiceDial opens a WebSocket stream to the active voice extension's /ws endpoint over its own HTTP socket
+// (for internal manager features such as full-duplex online meeting voice). Calling done releases the
+// extension's open HTTP request lease once the stream ends.
+func (h *Manager) VoiceDial(ctx context.Context) (conn *websocket.Conn, done func(), err error) {
+	ps := h.extensions
+	if ps == nil {
+		return nil, nil, ErrNoVoice
+	}
+	var chosen *extension.Extension
+	for _, p := range ps.reg.List() {
+		if p == nil || p.Manifest == nil || p.Manifest.Kind() != "voice" || !p.Record.Enabled || p.Problem != "" {
+			continue
+		}
+		if chosen == nil || (ps.voiceID != "" && p.Record.ID == ps.voiceID) {
+			chosen = p
+		}
+	}
+	if chosen == nil {
+		return nil, nil, ErrNoVoice
+	}
+	hp := ps.get(chosen.Record.ID)
+	if hp == nil || hp.client == nil {
+		return nil, nil, fmt.Errorf("voice %s: %w", chosen.Record.ID, ErrNoVoice)
+	}
+	end := func() {}
+	if hp.proc != nil {
+		end, err = hp.proc.BeginHTTP(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("voice %s: %w (%v)", hp.id, ErrNoVoice, err)
+		}
+		if !hp.proc.Ready() {
+			end()
+			return nil, nil, fmt.Errorf("voice %s: %w", hp.id, ErrNoVoice)
+		}
+	}
+	header := http.Header{}
+	header.Set(extwire.HeaderRole, "full")
+	if lang := string(h.userLang()); lang != "" {
+		header.Set(extwire.HeaderLang, lang)
+	}
+	conn, res, err := websocket.Dial(ctx, "ws://plugin/ws", &websocket.DialOptions{
+		HTTPClient: hp.client,
+		HTTPHeader: header,
+	})
+	if err != nil {
+		end()
+		if res != nil {
+			return nil, nil, fmt.Errorf("voice %s: refused with %s", hp.id, res.Status)
+		}
+		return nil, nil, fmt.Errorf("voice %s: %w", hp.id, err)
+	}
+	conn.SetReadLimit(16 << 20)
+	var once sync.Once
+	return conn, func() { once.Do(end) }, nil
 }

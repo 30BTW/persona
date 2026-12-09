@@ -281,7 +281,7 @@ func (c *conversation) startSession(ctx context.Context, up upLink, w wire, p *P
 // (only the owner's name of in's owner fields, never their notes).
 func (c *conversation) instructions(in prompts.VoiceInstructions, tools []string) string {
 	if c.meeting != nil {
-		return fitMeeting(meetingInstructions(in, len(tools) > 0))
+		return fitMeeting(meetingInstructions(in, len(tools) > 0, c.meeting.continuous))
 	}
 	in.Tools = c.toolMode(tools)
 	return fitInstructions(in)
@@ -483,7 +483,10 @@ func (c *conversation) toolSet() []string {
 		return nil
 	case c.meeting != nil:
 		// A meeting call hands every question to the room, and has nothing else: the room may hear what a tool
-		// brings back (meeting.go).
+		// brings back (meeting.go). Continuous online meetings also declare remain_silent.
+		if c.meeting.continuous {
+			return meetingDuplexTools
+		}
 		return meetingTools
 	case c.version >= 2:
 		// Bound to a conversation: what hands work over goes to it (delegate_task); send_to_agent and ask_persona would
@@ -641,6 +644,9 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 		if c.tts != nil {
 			return nil // streaming TTS replaces upstream audio (including text-only refusal fallback)
 		}
+		if c.silencedTurn {
+			return nil
+		}
 		now := time.Now()
 		c.replyVoiced = true
 		if c.dropAudio && (now.Sub(c.lastAudio) > 1500*time.Millisecond || c.replyAfterCut(now)) {
@@ -666,7 +672,7 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 		}
 		return e.audio
 	case evUser:
-		c.dropAudio, c.cutAt = false, time.Time{}
+		c.dropAudio, c.cutAt, c.silencedTurn = false, time.Time{}, false
 		if c.tts != nil && !c.turnsEnd {
 			c.ttsDropText = false
 		}
@@ -677,6 +683,9 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 		}
 		c.userLineDone(c.userText(e.text, e.replace, e.final, spoke)) // a line the service ends itself (codex)
 	case evAssistant:
+		if c.silencedTurn {
+			return nil
+		}
 		if strings.TrimSpace(e.text) != "" && !(c.tts != nil && c.ttsDropText) {
 			c.modelActed(time.Now())
 		}
@@ -686,7 +695,8 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 		}
 	case evReply:
 		c.signals, c.turnsEnd = true, true
-		c.reply, c.replyVoiced = e.id, false
+		c.reply, c.replyVoiced, c.silencedTurn = e.id, false, false
+		c.dropAudio, c.cutAt = false, time.Time{}
 		c.replying = true
 		if c.tts != nil {
 			if c.ttsCurGen != 0 {
@@ -703,7 +713,8 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 			c.openReply(time.Now())
 		}
 	case evTurnEnd:
-		c.dropAudio, c.cutAt = false, time.Time{}
+		wasSilenced := c.silencedTurn
+		c.dropAudio, c.cutAt, c.silencedTurn = false, time.Time{}, false
 		c.turnsEnd = true
 		c.replying = false
 		if c.createOwed {
@@ -723,11 +734,11 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 			c.ttsReplyHadTurn = false
 			c.ttsDropText = false
 			c.ttsCutReply = ""
-			if !hadTurn && !wasCut && e.id != "" && e.id == c.reply && !c.replyVoiced {
+			if !hadTurn && !wasCut && !wasSilenced && e.id != "" && e.id == c.reply && !c.replyVoiced {
 				c.markSilentLocked(e.id)
 			}
 		} else {
-			if e.id != "" && e.id == c.reply && !c.replyVoiced {
+			if !wasSilenced && e.id != "" && e.id == c.reply && !c.replyVoiced {
 				c.markSilentLocked(e.id)
 			}
 			c.closeReply(false)
@@ -792,7 +803,9 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 	case evToolCall:
 		c.modelActed(time.Now())
 		c.closeUser()
-		c.pace.delegated = time.Now()
+		if compat.Tool(e.name) != "remain_silent" {
+			c.pace.delegated = time.Now()
+		}
 		c.count(func(l *callLog) { l.calls++ })
 		c.logf("function call %s (call %s, delegation %s, session %d)", compat.Tool(e.name), firstNonEmpty(e.callID, "-"),
 			firstNonEmpty(e.id, "-"), sessionNo(gen))

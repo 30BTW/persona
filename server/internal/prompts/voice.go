@@ -84,6 +84,8 @@ type VoiceMeeting struct {
 	Waiting []string
 	// TTS: external streaming TTS speaks this meeting call's text output (#17843, voice/tts_after_ack).
 	TTS bool
+	// Continuous: always-listening full-duplex online meeting call (no push-to-talk; model uses remain_silent when not addressed).
+	Continuous bool
 }
 
 func RenderVoiceMeeting(d VoiceMeeting) string { return render("voice/meeting", d) }
