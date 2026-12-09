@@ -177,8 +177,8 @@ func TestGPTMessagesDisableThinkingSucceedsForAgentTitleAndConversationTopics(t 
 			}
 
 			// 1. agent.title inherits kb and passes DisableThinking: true.
-			if gotTitle := s.tabNameWithTimeout(context.Background(), "fix the login crash on startup", 5*time.Second); gotTitle != "fix-login-crash" {
-				t.Fatalf("agent.title = %q, want fix-login-crash", gotTitle)
+			if gotTitle := s.tabNameWithTimeout(context.Background(), "fix the login crash on startup", 5*time.Second); gotTitle != "Fix Login Crash" {
+				t.Fatalf("agent.title = %q, want Fix Login Crash", gotTitle)
 			}
 
 			// 2. conversation topics uses kb directly and passes DisableThinking: true + BoundOutput: true.

@@ -39,6 +39,20 @@ func TestAgentWorktree(t *testing.T) {
 	if c, err := w.n.worktreeAdd(ctx, "", w.repo, "", "修登录"); err != nil || c.Branch != "persona/agent" {
 		t.Fatalf("no ASCII: %+v %v", c, err)
 	}
+	// Localized titles with leading bracket prefixes keep valid ASCII git branches and directory slugs.
+	for _, tc := range []struct {
+		hint       string
+		wantBranch string
+	}{
+		{"[体验测试] 复测：只读列出 ~/persona-test-hub 的文件", "persona/persona-test-hub"},
+		{"[体验测试] 只读列出测试目录的文件", "persona/agent"},
+		{"[体験テスト] テストディレクトリ一覧", "persona/agent"},
+		{"[Test] List files in hub", "persona/test-list-files-in-hub"},
+	} {
+		if got := agentBranch(tc.hint); got != tc.wantBranch {
+			t.Fatalf("agentBranch(%q) = %q, want %q", tc.hint, got, tc.wantBranch)
+		}
+	}
 	if _, err := w.n.worktreeAdd(ctx, "", t.TempDir(), "", "x"); codeOf(err) != "not_a_repository" {
 		t.Fatalf("not a repository: %v", err)
 	}

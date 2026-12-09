@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/titleguard"
 	"github.com/nwverse/persona/server/internal/assistant/titlelang"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -159,7 +160,10 @@ func ValidAgentName(title string) bool {
 	if title == "" || utf8.RuneCountInString(title) > agentNamingTitleRunes || badAgentName(title, "") || titlelang.IsSlugTitle(title) {
 		return false
 	}
-	if strings.ContainsAny(title, "\r\n<>`#") {
+	if tag, rest := titleguard.StripLeadingTag(title); tag != "" && (rest == "" || badAgentName(rest, "") || titlelang.IsSlugTitle(rest)) {
+		return false
+	}
+	if strings.ContainsAny(title, "\r\n<>`") || strings.HasPrefix(title, "#") {
 		return false
 	}
 	hasWords := false
@@ -205,7 +209,7 @@ func agentNameDue(v Settings, r agentNameRecord, c proto.Session, now time.Time,
 		}
 	} else if c.TitleManual || c.TitleSource == proto.TitleSourceManual || r.Manual || !knownAgentTitle(c) {
 		return false
-	} else if r.InitialTitle == "" && r.Changes == 0 && badAgentSessionName(c) && (r.Title == "" || !sameAgentNamingTitle(r.RawTitle, c)) {
+	} else if (r.InitialTitle == "" || titlelang.IsSlugTitle(r.InitialTitle)) && r.Changes == 0 && badAgentSessionName(c) && (r.Title == "" || !sameAgentNamingTitle(r.RawTitle, c)) {
 		return true
 	}
 	hours := agentNamingInterval(v)
@@ -560,6 +564,12 @@ func (s *Service) agentNameFromModel(ctx context.Context, machine, id string) (t
 	return s.agentNameFromDialogue(ctx, first, recent)
 }
 
+func finalizeAgentTitle(raw, first, lang string, firstLine bool) string {
+	return titleguard.FinalizeAgentTitle(raw, first, agentNamingTitleRunes, firstLine, func(cand string) bool {
+		return ValidAgentName(cand) && !titlelang.IsSlugForLanguage(cand, lang)
+	})
+}
+
 // agentNameFromDialogue asks the naming model for a session's name from its first user message and recent dialogue:
 // agentNameFromModel's call and check once the dialogue is read, and a desktop start's from what the start asked
 // (desktop_start_naming.go). reason is as agentNameFromModel's.
@@ -567,13 +577,14 @@ func (s *Service) agentNameFromDialogue(ctx context.Context, first, recent strin
 	if first == "" && recent == "" {
 		return "", agentNamingCtxReason(ctx, "no_dialogue")
 	}
+	lang := titlelang.Hint(titlelang.Source(first, recent))
 	reason = "model_call_failed"
-	reply, err := s.models().PurposeModel("inbox.triage").Chat(ctx, ai.Request{System: prompts.RenderAgentSessionName(), Messages: []ai.Message{{Role: ai.RoleUser, Content: prompts.RenderAgentSessionNameInput(prompts.AgentSessionNameInput{First: first, Recent: recent, Language: titlelang.Hint(titlelang.Source(first, recent))})}}, MaxTokens: 256, BoundOutput: true})
+	reply, err := s.models().PurposeModel("inbox.triage").Chat(ctx, ai.Request{System: prompts.RenderAgentSessionName(), Messages: []ai.Message{{Role: ai.RoleUser, Content: prompts.RenderAgentSessionNameInput(prompts.AgentSessionNameInput{First: first, Recent: recent, Language: lang})}}, MaxTokens: 256, BoundOutput: true})
 	if ai.IsNotConfigured(err) {
 		reason = "model_not_configured"
 	}
-	title = strings.TrimSpace(strings.Trim(strings.TrimSpace(reply.Text), "\"“”『』")) // i18n-ignore: punctuation normalization
-	if err == nil && (reply.Truncated || !ValidAgentName(title)) {
+	title = finalizeAgentTitle(reply.Text, first, lang, false)
+	if err == nil && (reply.Truncated || title == "") {
 		err = errors.New("invalid name")
 		reason = "invalid_name"
 		if reply.Truncated {

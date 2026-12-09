@@ -38,7 +38,7 @@ func TestShortTitleSitesDropThinkingLeaks(t *testing.T) {
 		t.Fatalf("normal todo title = %q, want 修复登录崩溃", got)
 	}
 
-	// agent.title: tabSlug must never turn monologue into "we-need-answer-title".
+	// agent.title: thinking leakage is dropped; ordinary titles stay readable.
 	f := newFakeHub()
 	f.tabReply = "We need answer title"
 	s := newTestService(t, f)
@@ -46,8 +46,8 @@ func TestShortTitleSitesDropThinkingLeaks(t *testing.T) {
 		t.Fatalf("leaked tab name = %q, want empty", got)
 	}
 	f.tabReply = "Fix Login Crash"
-	if got := s.tabNameWithTimeout(ctx, "fix the login crash", time.Second); got != "fix-login-crash" {
-		t.Fatalf("normal tab name = %q, want fix-login-crash", got)
+	if got := s.tabNameWithTimeout(ctx, "fix the login crash", time.Second); got != "Fix Login Crash" {
+		t.Fatalf("normal tab name = %q, want Fix Login Crash", got)
 	}
 
 	// assistant.title: a leak is never accepted as the topic, even with a known kind prefix; two leaks land on

@@ -3,8 +3,17 @@ package prompts
 // RenderJSONOnly is a system prompt with the line asking for a bare JSON object after it (tools/json_only).
 func RenderJSONOnly(system string) string { return render("tools/json_only", system) }
 
-// RenderTabName names a new agent's herdr tab after its first message (tools/tab_name).
+// RenderTabName names a new Agent session after its first task (tools/tab_name).
 func RenderTabName() string { return render("tools/tab_name", nil) }
+
+// TabNameInput carries the bounded starting task and an optional trusted language hint (tools/tab_name_input).
+type TabNameInput struct {
+	Prompt   string
+	Language string
+}
+
+// RenderTabNameInput renders the user message for naming a new Agent session (tools/tab_name_input).
+func RenderTabNameInput(v TabNameInput) string { return render("tools/tab_name_input", v) }
 
 // Translation gives the model the language of its instructions and the independently requested target.
 type Translation struct{ Language, Target string }

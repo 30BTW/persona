@@ -28,11 +28,26 @@ func TestHint(t *testing.T) {
 		{`Translate 『こんにちは』 to English`, "English"},
 		// Apostrophes inside contractions are not quote delimiters and must not change the hint.
 		{"Don't rename the file and summarize the meeting", "English"},
-		// The observed G16 Chinese request with embedded Latin product/path terms stays Chinese-dominant.
+		// Chinese requests with embedded ASCII paths, URLs, code or product names stay Chinese.
 		{"[体验测试] Agent 分享测试：请只读地列出 ~/persona-test-hub 目录下的文件", "Chinese"},
+		{"[体验测试] 复测：只读列出 ~/persona-test-hub 的文件…", "Chinese"},
+		{"[UX-Review] 只读列出 ~/persona-test-hub 的文件", "Chinese"},
+		{"检查 persona-test-hub/README.md 的配置", "Chinese"},
+		{"修一下 agent_naming.go 的 bug", "Chinese"},
 		{"请把这个报告翻译成日文并总结", "Chinese"},
+		// Leading bracket prefixes do not override the body language; tag-only falls back to the tag.
+		{"[体验测试] List the files in ~/persona-test-hub", "English"},
+		{"[Test] List files in ~/persona-test-hub", "English"},
+		{"[体验测试] ~/persona-test-hub", "Chinese"},
+		{"[体验测试]", "Chinese"},
+		// Japanese with Hiragana or Katakana+Kanji and embedded paths stays Japanese.
+		{"[体験テスト] ~/persona-test-hub のファイルを一覧表示して", "Japanese"},
+		{"[体験テスト] ~/persona-test-hub ファイル一覧", "Japanese"},
+		{"ログイン修正", "Japanese"},
 		{"List the files in ~/persona-test-hub and summarize them", "English"},
 		{"Fix the image export flow and add tests", "English"},
+		{"Translate 请把报告翻译成英文 to English", ""},
+		{"~/persona-test-hub", ""},
 		{"", ""},
 		{"~/---...", ""}, // symbols and punctuation only
 	}

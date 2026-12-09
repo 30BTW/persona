@@ -42,6 +42,121 @@ func LeadingTag(firstUser string) string {
 	return tag
 }
 
+// StripLeadingTag removes a valid user leading bracket prefix from s and returns the prefix and the
+// trimmed remainder. Media placeholders and overlong brackets are left untouched.
+func StripLeadingTag(s string) (tag, rest string) {
+	tag = LeadingTag(s)
+	if tag == "" {
+		return "", strings.TrimSpace(s)
+	}
+	loc := leadingTagRe.FindStringSubmatchIndex(s)
+	if len(loc) < 4 {
+		return "", strings.TrimSpace(s)
+	}
+	return tag, strings.TrimSpace(s[loc[3]:])
+}
+
+func tagInner(tag string) string {
+	return strings.TrimSpace(strings.Trim(strings.TrimSpace(tag), "[]【】")) // i18n-ignore: the label's brackets, as the owner typed them
+}
+
+func sameTag(a, b string) bool {
+	return a != "" && b != "" && strings.EqualFold(tagInner(a), tagInner(b))
+}
+
+// NormalizeAgentLine extracts a clean candidate title from a model reply: strips reasoning blocks,
+// drops chain-of-thought leakage, optionally takes the first non-empty line with folded spaces, and
+// trims surrounding quotation marks.
+func NormalizeAgentLine(raw string, firstLineOnly bool) string {
+	cleaned := StripThinking(raw)
+	if ReplyIsThinkingLeak(cleaned) {
+		return ""
+	}
+	if firstLineOnly {
+		cleaned = strings.Join(strings.Fields(FirstLine(cleaned)), " ")
+	} else {
+		cleaned = strings.TrimSpace(cleaned)
+	}
+	return strings.TrimSpace(strings.Trim(cleaned, "\"“”『』")) // i18n-ignore: punctuation normalization
+}
+
+// ApplyAgentTag preserves any leading bracket prefix the user wrote in firstUser on a generated Agent
+// title while keeping the combined title within maxRunes. It returns the assembled title and its
+// topic portion (after any leading tag). When the model already included the same tag (even with
+// different ASCII/full-width brackets or ASCII case), the user's exact prefix is kept without
+// duplication. A title consisting only of the tag yields ("", "").
+func ApplyAgentTag(title, firstUser string, maxRunes int) (final, topic string) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return "", ""
+	}
+	wantTag := LeadingTag(firstUser)
+	if wantTag == "" {
+		return title, title
+	}
+	gotTag, rest := StripLeadingTag(title)
+	if gotTag != "" && sameTag(gotTag, wantTag) {
+		if rest == "" {
+			return "", ""
+		}
+		if gotTag == wantTag && (maxRunes <= 0 || utf8.RuneCountInString(title) <= maxRunes) {
+			return title, rest
+		}
+		topic = rest
+	} else {
+		topic = title
+	}
+	if maxRunes > 0 {
+		if utf8.RuneCountInString(topic) > maxRunes {
+			return "", ""
+		}
+		room := maxRunes - utf8.RuneCountInString(wantTag) - 1
+		if room <= 0 {
+			return "", ""
+		}
+		topic = clipTitleRoom(topic, room)
+		if topic == "" {
+			return "", ""
+		}
+	}
+	return wantTag + " " + topic, topic
+}
+
+func clipTitleRoom(s string, max int) string {
+	runes := []rune(strings.TrimSpace(s))
+	if len(runes) <= max {
+		return string(runes)
+	}
+	cut := max
+	if isASCIIWordRune(runes[cut-1]) && isASCIIWordRune(runes[cut]) {
+		for i := cut - 1; i > max/2; i-- {
+			if runes[i] == ' ' {
+				cut = i
+				break
+			}
+		}
+	}
+	return strings.TrimRight(strings.TrimSpace(string(runes[:cut])), " -,:;/")
+}
+
+func isASCIIWordRune(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+}
+
+// FinalizeAgentTitle cleans a model's Agent title reply, preserves any leading bracket prefix the user
+// wrote in firstUser, and checks both the topic and the assembled title with valid.
+func FinalizeAgentTitle(raw, firstUser string, maxRunes int, firstLineOnly bool, valid func(string) bool) string {
+	cand := NormalizeAgentLine(raw, firstLineOnly)
+	if cand == "" || strings.HasPrefix(cand, "-") || strings.HasPrefix(cand, "#") || strings.ContainsAny(cand, "\r\n<>`") {
+		return ""
+	}
+	final, topic := ApplyAgentTag(cand, firstUser, maxRunes)
+	if final == "" || topic == "" || !valid(topic) || !valid(final) {
+		return ""
+	}
+	return final
+}
+
 // WithTag places the owner's bracket tag immediately before the topic of a "MMDD | kind | topic" title.
 func WithTag(title, tag string) string {
 	if tag == "" {

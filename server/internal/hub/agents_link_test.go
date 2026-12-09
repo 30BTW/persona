@@ -197,7 +197,7 @@ func TestAgentWorkOverTheBus(t *testing.T) {
 func TestAgentStartAsksTheManager(t *testing.T) {
 	h := newTestHub(t)
 	h.store = &newAgentStore{memStore: newMemStore(), b: assistantwire.ModelBinding{Provider: "launcher.work", Model: "m-1"}}
-	useModel(t, h, workModel(t, "fix-login"))
+	useModel(t, h, workModel(t, "修复登录页报错"))
 	m, n := workMachine(t, h)
 	m.mu.Lock()
 	m.info.Protocol = nodeproto.Version
@@ -267,8 +267,11 @@ func TestAgentStartAsksTheManager(t *testing.T) {
 	if p("launcher") != "" || p("model") != "" || p("tab_name") != "" {
 		t.Fatalf("a resume keeps what it runs on: %q %q %q", p("launcher"), p("model"), p("tab_name"))
 	}
-	// The Feishu card's start and an Agent started in the background ask for a tab name alone.
-	if got := h.autoTabName(context.Background(), "修一下登录页的报错"); got != "fix-login" {
+	// The Feishu card's start and an Agent started in the background ask for a localized title.
+	if got := h.autoTabName(context.Background(), "修一下登录页的报错"); got != "修复登录页报错" {
 		t.Fatalf("tab name %q", got)
+	}
+	if got := h.autoTabName(context.Background(), "[体验测试] 修一下登录页的报错"); got != "[体验测试] 修复登录页报错" {
+		t.Fatalf("prefixed tab name %q", got)
 	}
 }

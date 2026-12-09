@@ -33,14 +33,33 @@ func TestBadAgentNames(t *testing.T) {
 			t.Errorf("meaningful name rejected: %q", name)
 		}
 	}
-	for _, name := range []string{"请求重试机制", "请求限流", "请假审批", "整理测试目录文件", "List persona hub files"} {
+	for _, name := range []string{"请求重试机制", "请求限流", "请假审批", "整理测试目录文件", "List persona hub files", "[体验测试] 只读列出测试目录的文件"} {
 		if !ValidAgentName(name) {
 			t.Errorf("meaningful model name rejected: %q", name)
 		}
 	}
-	for _, name := range []string{"◐ 修复导出", "# 修复导出", "Claude Code", strings.Repeat("名", 41), "two\nlines", "<title>", "list-persona-hub-files", "list_persona_hub_files"} {
+	for _, name := range []string{"◐ 修复导出", "# 修复导出", "Claude Code", strings.Repeat("名", 41), "two\nlines", "<title>", "list-persona-hub-files", "list_persona_hub_files", "[体验测试] list-test-hub-files", "[体验测试]"} {
 		if ValidAgentName(name) {
 			t.Errorf("invalid model name accepted: %q", name)
+		}
+	}
+	for _, tc := range []struct{ first, reply, wantLang, want, wantReason string }{
+		{"[体验测试] 复测：只读列出 ~/persona-test-hub 的文件…", "只读列出测试目录的文件", "Chinese", "[体验测试] 只读列出测试目录的文件", ""},
+		{"[体验测试] 复测：只读列出 ~/persona-test-hub 的文件…", "list-test-hub-files", "Chinese", "", "invalid_name"},
+		{"[Test] List files in ~/persona-test-hub", "List test hub files", "English", "[Test] List test hub files", ""},
+		{"[体験テスト] ~/persona-test-hub のファイルを一覧表示", "テストディレクトリのファイル一覧", "Japanese", "[体験テスト] テストディレクトリのファイル一覧", ""},
+	} {
+		var userMsg string
+		s, _, _ := namingFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			var b struct{ Messages []struct{ Content string } }
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			if len(b.Messages) > 0 {
+				userMsg = b.Messages[0].Content
+			}
+			namingReply(w, tc.reply)
+		})
+		if got, reason := s.agentNameFromDialogue(context.Background(), tc.first, ""); got != tc.want || reason != tc.wantReason || !strings.Contains(userMsg, "<title_language>"+tc.wantLang+"</title_language>") {
+			t.Fatalf("first=%q reply=%q got=(%q,%q) want=(%q,%q) msg=%q", tc.first, tc.reply, got, reason, tc.want, tc.wantReason, userMsg)
 		}
 	}
 }
