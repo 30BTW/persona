@@ -57,7 +57,7 @@ func TestAskEscalateUnattendedCard(t *testing.T) {
 			if !wake.Done {
 				t.Fatal("handoff left an active reviewer wake")
 			}
-			if err := e.s.answeredApproval(context.Background(), "", "conv1", ix, true, "Reviewed before handoff"); err == nil {
+			if _, err := e.s.answeredApproval(context.Background(), "", "conv1", ix, true, "Reviewed before handoff"); err == nil {
 				t.Fatal("an answer admitted before the handoff could still approve the card")
 			}
 			e.f.setItems(cardWakeInput(first), proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Done."})

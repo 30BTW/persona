@@ -282,7 +282,7 @@ func (s *Service) delegateNow(ix proto.Interaction, forget func(), since time.Ti
 		s.logf("delegate %s: %v; asking the user", ix.ID, d.err)
 	case d.res.Answer:
 		// Noted since delegable: the agent has the answer at once and may ask the same again before this goes on.
-		ok, err := s.answerQuestion(ix.MachineID, ix.SessionID, ix.ID, d.res.Answers, d.res.Reason)
+		ok, _, err := s.answerQuestion(ctx, ix.MachineID, ix.SessionID, ix.ID, d.res.Answers, d.res.Reason, "")
 		if ok {
 			s.rememberDelegated(ix)
 		} else if err == nil {

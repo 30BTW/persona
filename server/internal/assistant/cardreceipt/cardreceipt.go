@@ -31,14 +31,18 @@ const (
 	ActorPolicy = "policy"
 	// ActorDefault is a deadline default or timeout assumption, not a live answer.
 	ActorDefault = "default"
+	// ActorAssistant is an assistant conversation whose exact custody position is not proven.
+	ActorAssistant = "assistant"
 )
 
-// Card kinds whose denial receipt is rendered, matching proto.Interaction kinds.
+// Card kinds whose outcomes are rendered, matching proto.Interaction kinds.
 const (
 	// KindPlan is an ExitPlanMode plan card.
 	KindPlan = "plan"
 	// KindPermission is a tool permission card.
 	KindPermission = "permission"
+	// KindQuestion is an AskUserQuestion card.
+	KindQuestion = "question"
 )
 
 // Deny renders the complete tool-error message for a denied plan or permission outcome. kind and actor are the
@@ -55,6 +59,44 @@ func Deny(lang i18n.Lang, kind, actor, feedback string) string {
 	b.WriteString(i18n.T(lang, "agent-receipts.feedback_label"))
 	b.WriteString(feedback)
 	return b.String()
+}
+
+// Attribution renders the non-owner attribution for an approval allow, plan approval or answered question. The
+// runtime already shows the tool result or the selected answers; this sentence adds only who decided and that it
+// was not the user. Owner, policy and default outcomes return "" because their native wording already says what
+// happened or the existing denial prefix covers them.
+func Attribution(lang i18n.Lang, kind, actor string) string {
+	switch actor {
+	case ActorDispatcher, ActorChain, ActorAssistant:
+	default:
+		return ""
+	}
+	var label string
+	switch actor {
+	case ActorChain:
+		label = i18n.T(lang, "agent-receipts.actor_chain")
+	case ActorAssistant:
+		label = i18n.T(lang, "agent-receipts.actor_assistant")
+	default:
+		label = i18n.T(lang, "agent-receipts.actor_dispatcher")
+	}
+	switch kind {
+	case KindPlan:
+		return i18n.T(lang, "agent-receipts.plan_approve_attribution", i18n.Args{"actor": label})
+	case KindQuestion:
+		return i18n.T(lang, "agent-receipts.question_answer_attribution", i18n.Args{"actor": label})
+	default:
+		return i18n.T(lang, "agent-receipts.perm_allow_attribution", i18n.Args{"actor": label})
+	}
+}
+
+// StampAttribution records the same attribution on the resolution that goes to the node. It never overwrites a
+// precise message a caller already supplied, and a failed answer call must not invoke it.
+func StampAttribution(lang i18n.Lang, kind, actor string, r *proto.Resolution) {
+	if r == nil || r.ReceiptMessage != "" {
+		return
+	}
+	r.ReceiptMessage = Attribution(lang, kind, actor)
 }
 
 // Prefix renders only the actor-attributed prefix for a denied outcome, without the feedback note. Each branch

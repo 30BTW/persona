@@ -355,7 +355,8 @@ func (s *Service) localFleetAppCall(ctx context.Context, p AppCall) (json.RawMes
 		SessionID     string            `json:"session_id"`
 		InteractionID string            `json:"interaction_id"`
 		Answers       map[string]string `json:"answers"`
-		Reason        string            `json:"reason"` // interactions.answer: why the assistant answered so (interaction_answer)
+		Reason        string            `json:"reason"`         // interactions.answer: why the assistant answered so (interaction_answer)
+		SourceSession string            `json:"source_session"` // manager-only: the trusted assistant conversation that answered
 		Resolution    proto.Resolution  `json:"resolution"`
 		Text          string            `json:"text"`
 		ClientMsgID   string            `json:"client_msg_id"`
@@ -377,7 +378,7 @@ func (s *Service) localFleetAppCall(ctx context.Context, p AppCall) (json.RawMes
 			out = map[string]any{"ok": false, "status": s.interactionOutcome(ctx, a.InteractionID)}
 		}
 	case assistantwire.InteractionsAnswer:
-		ok, err := s.answerQuestion(a.MachineID, a.SessionID, a.InteractionID, a.Answers, a.Reason)
+		ok, attributionSent, err := s.answerQuestion(ctx, a.MachineID, a.SessionID, a.InteractionID, a.Answers, a.Reason, a.SourceSession)
 		if errors.Is(err, errCodexAnswerQueued) {
 			out = map[string]any{"ok": true, "status": proto.AnswerQueued}
 			break
@@ -386,7 +387,7 @@ func (s *Service) localFleetAppCall(ctx context.Context, p AppCall) (json.RawMes
 			return nil, true, err
 		}
 		if ok {
-			out = map[string]any{"ok": true}
+			out = map[string]any{"ok": true, "attribution_sent": attributionSent}
 		} else {
 			out = map[string]any{"ok": false, "status": s.interactionOutcome(ctx, a.InteractionID)}
 		}

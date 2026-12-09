@@ -458,10 +458,11 @@ type Resolution struct {
 	Mode     string            `json:"mode,omitempty"`
 	Feedback string            `json:"feedback,omitempty"`
 	Allow    *bool             `json:"allow,omitempty"`
-	// ReceiptMessage is the complete, localized, actor-attributed tool-error text the node hook feeds the child
-	// Agent when a plan or permission outcome is a denial: it names the actual settler (owner, dispatching
-	// conversation, upper custody level, or capability policy). The manager renders it through
-	// assistant/cardreceipt; a node that receives it uses it verbatim instead of composing its own prefix.
+	// ReceiptMessage is the complete, localized, actor-attributed receipt for a card outcome. On a plan or
+	// permission denial the node hook feeds it to the child Agent as the tool-error text. On an allow, plan
+	// approval or question answer it records the same attribution that the manager sends to the session as a
+	// steering message, because a native successful response has no free-text model field. The manager renders it
+	// through assistant/cardreceipt; a node uses the denial form verbatim instead of composing its own prefix.
 	// Absent on resolutions from older managers; newer nodes fall back to their legacy composition.
 	ReceiptMessage string `json:"receipt_message,omitempty"`
 	Always         bool   `json:"always,omitempty"`

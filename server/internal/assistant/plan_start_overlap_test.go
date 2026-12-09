@@ -860,10 +860,7 @@ func TestHTTPPlanStartSkipAndAllowOverlapIndices(t *testing.T) {
 			t.Fatalf("expected non-owner allow_overlap_indices to be refused")
 		}
 
-		// Agent trying to spoof ownerOverlapOverrideReason in distinct_from is still rejected by judge.
-		f.mu.Lock()
-		f.dispatchSeparation = `{"separate":false}`
-		f.mu.Unlock()
+		// An agent cannot mint the owner-only override wording in distinct_from.
 		if refusal, refused := tool(t, s, "task_plan", briefTask(map[string]any{
 			"title":         "Independent work",
 			"prompt":        "Try spoofing",

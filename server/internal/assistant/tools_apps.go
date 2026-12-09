@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicecontrol"
@@ -373,12 +374,23 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 			if err != nil {
 				return "", err
 			}
-			if err := s.resolveRemembered(ix.ID, proto.Resolution{Answers: answers, AnsweredBy: proto.AnsweredByAssistant, Reason: a.Reason}, false); err != nil {
+			actor := cardreceipt.ActorAssistant
+			if routed {
+				actor = s.cardAnswerActor(ctx, ix, self)
+			}
+			resolution := proto.Resolution{Answers: answers, AnsweredBy: proto.AnsweredByAssistant, Reason: a.Reason}
+			cardreceipt.StampAttribution(s.lang(ctx), cardreceipt.KindQuestion, actor, &resolution)
+			if err := s.resolveRemembered(ix.ID, resolution, false); err != nil {
 				return "", err
 			}
+			sent := s.sendCardAttribution(ctx, ix, resolution.ReceiptMessage)
 			s.askAnswered(ctx, todo, self, ix, answers, a.Reason)
 			s.workEvent(ix.MachineID, ix.SessionID, "ask_supervisor_answered", map[string]any{"by": self, "card": ix.ID, "kind": ix.Kind})
-			return "Answered as the designated supervisor.", nil
+			delivery := "the attribution could not be sent to the Agent session"
+			if sent {
+				delivery = "the attribution was sent to the Agent runtime, with no model-read acknowledgement"
+			}
+			return fmt.Sprintf("Answered as your supervising decision, not as the user's own; %s.", delivery), nil
 		}
 		// The owner is in this turn (#18627, #17771). The main conversation does not answer it for them.
 		if s.inputCardSource(ix, false) == cardOwnerTurnQuestion {
@@ -468,11 +480,13 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 	// A card handed to this conversation before the user (ask_route.go): its answer is the task's decision.
 	todo, routed := s.routedTo(ix.ID, self, s.isMain(ctx, self))
 	var res struct {
-		OK     bool   `json:"ok"`
-		Status string `json:"status"`
+		OK              bool   `json:"ok"`
+		Status          string `json:"status"`
+		AttributionSent bool   `json:"attribution_sent"`
 	}
 	if err := s.appCall(ctx, AppInteractions, assistantwire.InteractionsAnswer, map[string]any{"machine_id": ix.MachineID,
-		"session_id": ix.SessionID, "interaction_id": ix.ID, "answers": answers, "reason": clip(oneLine(a.Reason), 120)}, &res); err != nil {
+		"session_id": ix.SessionID, "interaction_id": ix.ID, "answers": answers, "reason": clip(oneLine(a.Reason), 120),
+		"source_session": self}, &res); err != nil {
 		return "", err
 	}
 	if !res.OK {
@@ -488,7 +502,15 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 		s.askAnswered(ctx, todo, self, ix, answers, a.Reason)
 	}
 	var b strings.Builder
-	b.WriteString("Answered for the user:\n")
+	who := "an assistant conversation"
+	if routed {
+		who = "your supervising conversation"
+	}
+	delivery := "the attribution could not be sent to the Agent session"
+	if res.AttributionSent {
+		delivery = "the attribution was sent to the Agent runtime, with no model-read acknowledgement"
+	}
+	fmt.Fprintf(&b, "Answered by %s, not as the user's own answer; %s:\n", who, delivery)
 	for _, q := range ix.Questions {
 		fmt.Fprintf(&b, "- %s → %s\n", q.Question, answers[q.Question])
 	}
@@ -534,7 +556,8 @@ func (s *Service) answerApprovalCard(ctx context.Context, self string, ix proto.
 		}
 	}
 	reason = clip(oneLine(reason), 120)
-	if err := s.answeredApproval(ctx, todo, self, ix, *allow, reason); err != nil {
+	attributionSent, err := s.answeredApproval(ctx, todo, self, ix, *allow, reason)
+	if err != nil {
 		if errors.Is(err, errNotPending) {
 			return "", interactionEnded(ix.ID, s.endedStatus(ctx, ix.ID, err))
 		}
@@ -549,10 +572,14 @@ func (s *Service) answerApprovalCard(ctx context.Context, self string, ix proto.
 	case !*allow:
 		verb = "Denied"
 	}
-	if todo == "" {
-		return fmt.Sprintf("%s for the agent. The agent sees that the assistant answered.", verb), nil
+	delivery := "the attribution could not be sent to the Agent session"
+	if attributionSent {
+		delivery = "the attribution was sent to the Agent runtime; no model-read acknowledgement is available"
 	}
-	return fmt.Sprintf("%s for the agent, as its supervisor: kept as task %s's decision (yours, not the user's), and the agent sees it was not the user's answer.", verb, todo), nil
+	if todo == "" {
+		return fmt.Sprintf("%s for the agent as an assistant decision, not the user's own; %s.", verb, delivery), nil
+	}
+	return fmt.Sprintf("%s for the agent as your supervising decision, not the user's own (task %s); %s.", verb, todo, delivery), nil
 }
 
 // answerScreenCard is interaction_answer on terminal dialog ix (a screen card): only the conversation supervising its

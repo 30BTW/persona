@@ -185,7 +185,7 @@ func TestOrcaOwnerItemStaysWithTheOwner(t *testing.T) {
 	if df.delegateCalls() != 0 {
 		t.Fatalf("delegated %d times", df.delegateCalls())
 	}
-	ok, err := df.s.answerQuestion("mac", "s1", ix.ID, map[string]string{"用哪个分支？": "main"}, "because")
+	ok, _, err := df.s.answerQuestion(context.Background(), "mac", "s1", ix.ID, map[string]string{"用哪个分支？": "main"}, "because", "")
 	if ok || err == nil || !strings.Contains(err.Error(), "only the owner can answer") {
 		t.Fatalf("answerQuestion = %v, %v", ok, err)
 	}

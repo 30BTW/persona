@@ -110,7 +110,7 @@ func (s *Service) scanPlanRepositoryDuplicates(ctx context.Context, tasks []Plan
 			d := &t.DistinctFrom[j]
 			d.TodoID, d.Reason = strings.TrimSpace(d.TodoID), strings.TrimSpace(d.Reason)
 			if d.TodoID == "" || d.Reason == "" || distinct[d.TodoID] {
-				return nil, nil, fmt.Errorf("task %d: each distinct_from entry needs a unique todo_id and a nonempty reason", i+1)
+				return nil, nil, fmt.Errorf("task %d: distinct_from for todo_id %q needs a unique todo_id and a nonempty reason", i+1, d.TodoID)
 			}
 			distinct[d.TodoID] = true
 		}

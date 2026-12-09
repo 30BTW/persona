@@ -111,7 +111,6 @@ func TestSpaceTaskPlanTimeoutAndCapabilityCeilingAutoStart(t *testing.T) {
 	s.noInfoTag = false
 	setSettings(t, s, func(v *Settings) {
 		v.MachineID, v.Main = "server", "conv1"
-		v.Leaders = []string{"space-lead"}
 	})
 	f.mu.Lock()
 	f.known["space-member"], f.known["space-lead"] = true, true
@@ -121,7 +120,7 @@ func TestSpaceTaskPlanTimeoutAndCapabilityCeilingAutoStart(t *testing.T) {
 		proto.Session{SessionID: "space-member", MachineID: "server", Assistant: true, Space: "qa-plain", Status: proto.StatusIdle},
 		proto.Session{SessionID: "space-lead", MachineID: "server", Assistant: true, Space: "qa-plain", PermissionMode: "acceptEdits", Status: proto.StatusIdle},
 	)
-
+	spaceSupervised(s, "qa-plain", "space-lead")
 	// 1. Read-only task_plan from an ordinary space conversation auto-starts even when tagging fails/times out.
 	roArgs := planArgsWithOverrides(t, map[string]any{
 		"title": "Read space notes", "cwd": "/code/space-ro", "readonly": true, "permission": "plan",
@@ -133,17 +132,10 @@ func TestSpaceTaskPlanTimeoutAndCapabilityCeilingAutoStart(t *testing.T) {
 	if !strings.Contains(res, "without asking") {
 		t.Fatalf("readonly space task_plan reverted to Start card on tagging timeout: %s", res)
 	}
-
 	// 2. Space lead with acceptEdits (workspace) ceiling auto-starts a workspace writable plan.
 	workspaceArgs, err := json.Marshal(map[string]any{"tasks": []map[string]any{{
-		"title":      "Edit space report",
-		"prompt":     "Update report draft",
-		"machine":    "box",
-		"cwd":        "/code/space-ws",
-		"role":       "worker",
-		"readonly":   false,
-		"why":        "repository is on box",
-		"permission": "default",
+		"title": "Edit space report", "prompt": "Update report draft", "machine": "box", "cwd": "/code/space-ws",
+		"role": "worker", "readonly": false, "why": "repository is on box", "permission": "default",
 	}}})
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +147,13 @@ func TestSpaceTaskPlanTimeoutAndCapabilityCeilingAutoStart(t *testing.T) {
 	if !strings.Contains(res, "without asking") {
 		t.Fatalf("space lead within capability ceiling did not auto-start: %s", res)
 	}
-
+	ownerArgs := planArgsWithOverrides(t, map[string]any{
+		"title": "Pay for a space service", "cwd": "/code/space-pay", "permission": "default", "owner_step": "money",
+	})
+	res, err = s.taskPlanFrom(ctx, "server", "space-lead", ownerArgs, nil)
+	if err != nil || strings.Contains(res, "without asking") || !strings.Contains(res, "needs the user's Start") {
+		t.Fatalf("space supervisor owner_step bypassed Start: %s %v", res, err)
+	}
 	// 3. Space lead whose attested ceiling is prompting (workspace) cannot auto-start a bypassPermissions plan.
 	bypassArgs := planArgsWithOverrides(t, map[string]any{
 		"title": "Deploy service", "cwd": "/code/space-bypass", "readonly": false, "permission": "bypassPermissions",
@@ -167,5 +165,25 @@ func TestSpaceTaskPlanTimeoutAndCapabilityCeilingAutoStart(t *testing.T) {
 	}
 	if strings.Contains(res, "without asking") || !strings.Contains(res, "needs the user's Start") {
 		t.Fatalf("over-ceiling plan auto-started instead of waiting for Start: %s", res)
+	}
+	// 4. An ordinary space conversation and a registered guest, even the named supervisor, do not gain lead authority.
+	for _, guest := range []bool{false, true} {
+		session := "space-member"
+		if guest {
+			session = "space-lead"
+			if err := s.guestSet(ctx, "server", session, []string{"kb_read"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		args := planArgsWithOverrides(t, map[string]any{
+			"title": "Write a separate space report", "cwd": "/code/space-boundary", "readonly": false, "permission": "default",
+		})
+		res, err = s.taskPlanFrom(ctx, "server", session, args, nil)
+		if err != nil {
+			continue // a guest may be refused before planning; it must never auto-start
+		}
+		if strings.Contains(res, "without asking") || !strings.Contains(res, "needs the user's Start") {
+			t.Fatalf("guest=%v session %s gained supervisor start authority: %s", guest, session, res)
+		}
 	}
 }

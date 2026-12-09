@@ -150,6 +150,39 @@ func TestStampDenyResolution(t *testing.T) {
 	allowed := &proto.Resolution{Approve: &allow}
 	StampDenyResolution(i18n.En, KindPlan, allowed, nil)
 	if allowed.ReceiptMessage != "" {
-		t.Fatalf("allowed resolution must not stamp a receipt, got %q", allowed.ReceiptMessage)
+		t.Fatalf("allowed resolution must not stamp a deny receipt, got %q", allowed.ReceiptMessage)
+	}
+}
+
+func TestAttributionCoversEveryDecisionAndLocale(t *testing.T) {
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		for _, kind := range []string{KindPlan, KindPermission, KindQuestion} {
+			for _, actor := range []string{ActorDispatcher, ActorChain, ActorAssistant} {
+				got := Attribution(lang, kind, actor)
+				if got == "" || strings.Contains(got, "agent-receipts.") || strings.Contains(got, "{actor}") {
+					t.Errorf("%s/%s/%s: missing or unrendered attribution %q", lang, kind, actor, got)
+				}
+				if !strings.Contains(got, "not the user") && !strings.Contains(got, "不是用户本人") && !strings.Contains(got, "ユーザー本人") {
+					t.Errorf("%s/%s/%s: attribution does not deny user authorship: %q", lang, kind, actor, got)
+				}
+			}
+		}
+		if got := Attribution(lang, KindPermission, ActorOwner); got != "" {
+			t.Errorf("%s: owner allow must not get a non-user attribution: %q", lang, got)
+		}
+	}
+}
+
+func TestStampAttributionDoesNotOverwritePreciseReceipt(t *testing.T) {
+	r := &proto.Resolution{}
+	StampAttribution(i18n.ZhHans, KindQuestion, ActorDispatcher, r)
+	if r.ReceiptMessage == "" || !strings.Contains(r.ReceiptMessage, "派出你的对话") {
+		t.Fatalf("question attribution not stamped: %q", r.ReceiptMessage)
+	}
+	precise := "precise policy text"
+	r.ReceiptMessage = precise
+	StampAttribution(i18n.En, KindQuestion, ActorChain, r)
+	if r.ReceiptMessage != precise {
+		t.Fatalf("existing receipt overwritten: %q", r.ReceiptMessage)
 	}
 }

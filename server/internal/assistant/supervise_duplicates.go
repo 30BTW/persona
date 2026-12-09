@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // ---- duplicates ----
@@ -108,10 +108,10 @@ func dirsOverlap(a, b string) bool {
 	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
-// titleSimilarity is how alike two short titles are: the Dice coefficient of their character bigrams (spaces and
+// titleSimilarity is how alike two short titles are: the Dice coefficient of their character textfmt.Bigrams (spaces and
 // punctuation dropped, letters folded), 0 to 1.
 func titleSimilarity(a, b string) float64 {
-	ga, gb := bigrams(a), bigrams(b)
+	ga, gb := textfmt.Bigrams(a), textfmt.Bigrams(b)
 	if len(ga) == 0 || len(gb) == 0 {
 		return 0
 	}
@@ -127,22 +127,6 @@ func titleSimilarity(a, b string) float64 {
 		}
 	}
 	return 2 * float64(common) / float64(len(ga)+len(gb))
-}
-
-func bigrams(s string) []string {
-	var r []rune
-	for _, c := range strings.ToLower(s) {
-		if c == ' ' || c == '\t' || utf8.RuneLen(c) == 1 && !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') ||
-			strings.ContainsRune("，。、：；！？「」（）《》【】·…—", c) {
-			continue
-		}
-		r = append(r, c)
-	}
-	out := make([]string, 0, len(r))
-	for i := 0; i+1 < len(r); i++ {
-		out = append(out, string(r[i:i+2]))
-	}
-	return out
 }
 
 // reuseHint is an active agent on an open to-do the caller opened or supervises, working in the same directory as new

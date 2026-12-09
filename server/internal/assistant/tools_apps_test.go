@@ -254,14 +254,14 @@ func TestKBToolsKnowledgeBaseOff(t *testing.T) {
 func TestInteractionAnswerAnswersAQuestion(t *testing.T) {
 	s, f, q, ix := answerService(t)
 	out, err := runTool(s, "conv-assistant", "interaction_answer", answerArgs(" "+ix.ID+" ", map[string]string{"发吗？": "发"}))
-	if err != nil || out != "Answered for the user:\n- 发吗？ → 发" {
+	if err != nil || !strings.Contains(out, "not as the user's own answer") || !strings.HasSuffix(out, "- 发吗？ → 发") {
 		t.Fatalf("result: %q %v", out, err)
 	}
 	if q.answered[ix.ID]["发吗？"] != "发" {
 		t.Fatalf("answered: %v", q.answered)
 	}
 	if p := f.appParams(AppInteractions, assistantwire.InteractionsAnswer); len(p) != 1 || p[0]["machine_id"] != "mac" ||
-		p[0]["session_id"] != "abcdef12-agent" || p[0]["interaction_id"] != ix.ID {
+		p[0]["session_id"] != "abcdef12-agent" || p[0]["interaction_id"] != ix.ID || p[0]["source_session"] != "conv-assistant" {
 		t.Fatalf("answer params: %v", p)
 	}
 }

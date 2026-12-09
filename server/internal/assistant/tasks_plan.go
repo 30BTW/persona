@@ -548,15 +548,11 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	if scope == nil && slices.ContainsFunc(a.Tasks, func(t PlanTask) bool { return t.UserRequested }) && s.handedOver(sessionID) {
 		s.heldOutsideOwnKinds(ctx, machine, sessionID, a.Tasks)
 	}
-	// Supervisors orchestrate on the owner's behalf when the dispatching conversation holds a supervision role
-	// (main, direction/space lead, background supervisor, or an active supervision role) and its capability ceiling
-	// covers every task in the plan (unified dispatch and supervision design, section 3.4 / G5). User-configured
-	// Start gates (mainPlansWait, owner_step, request gates, and sensitive-default tracks such as health) still wait.
+	// Recognized supervisors orchestrate within their capability ceiling; owner_step, request gates, sensitive
+	// tracks and other explicit Start gates still wait.
 	orchestrates := scope == nil && s.planSupervisorOrchestrates(ctx, machine, sessionID, a.Tasks)
-	// A plan from a conversation hands its prompts to its own custody descendants (scene 3, privacy.Decide): tagging
-	// timeout uses only the source space's default categories, so a registered general space never falls back to
-	// waiting for Start; a track whose default categories confirm every hand-off (health) or an unknown track still
-	// waits for Start.
+	// Privacy tagging decides whether the hand-off's categories require owner confirmation. A registered general
+	// space does not wait merely because tagging timed out; sensitive or unknown tracks still wait.
 	var policy TrackPolicy
 	var space string
 	if scope == nil {
@@ -1130,9 +1126,7 @@ func (t *PlanTask) checkRole(byLeader bool) error {
 // its card (Notification.CardID), so the card is over everywhere at once (resolveCard).
 func (s *Service) planPushOver(id string) { s.resolveCard(id) }
 
-// planSupervisorOrchestrates says whether the dispatching conversation may auto-start tasks without asking the user to
-// click Start: the caller holds a supervision role (main unless mainPlansWait is set, direction/space lead, background
-// supervisor, or a recorded supervision role) AND its capability ceiling covers every task in tasks (design 3.4 / G5).
+// planSupervisorOrchestrates requires a supervision role and a ceiling covering every task.
 func (s *Service) planSupervisorOrchestrates(ctx context.Context, machine, sessionID string, tasks []PlanTask) bool {
 	if !s.hasPlanSupervisionRole(ctx, machine, sessionID) {
 		return false
@@ -1144,7 +1138,17 @@ func (s *Service) hasPlanSupervisionRole(ctx context.Context, machine, sessionID
 	if sessionID == "" {
 		return false
 	}
+	home := cmp.Or(machine, s.directionMachine(ctx, s.settings(ctx), sessionID))
+	if home != "" {
+		if _, guest, err := s.guestOf(ctx, home, sessionID); err != nil || guest {
+			return false // fail closed when guests cannot be ruled out
+		}
+	}
 	if s.isLeader(ctx, sessionID) {
+		return true
+	}
+	if space := s.conversationSpaces(ctx, []string{sessionID})[sessionID].space; space != "" &&
+		s.spaceSupervisor(ctx, space) == sessionID && s.liveSideSupervisor(ctx, sessionID) {
 		return true
 	}
 	if machine != "" {
@@ -1161,10 +1165,6 @@ func (s *Service) hasPlanSupervisionRole(ctx context.Context, machine, sessionID
 		if s.isBackground(ctx, sessionID) {
 			return true
 		}
-	}
-	home := machine
-	if home == "" {
-		home = s.directionMachine(ctx, s.settings(ctx), sessionID)
 	}
 	if home != "" {
 		if role, ok := s.workingSupervisionRole(ctx, home, sessionID); ok {

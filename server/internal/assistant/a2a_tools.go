@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/a2acontinuation"
 	"github.com/nwverse/persona/server/internal/assistant/a2adirectory"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
@@ -156,6 +157,9 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 		t, err = s.a2aGet(ctx, st, cfg, c, a.Task)
 	case "a2a_send":
 		if a.Task == "" {
+			if a.CWD == "" && (a.a2aRef.Machine == "" || a.a2aRef.Session == "") {
+				return nil, fmt.Errorf("%w: sending to an existing session needs machine_id and session_id; a session_id alone cannot identify its computer", errA2AInvalid)
+			}
 			var launch *a2aLaunch
 			if a.CWD != "" {
 				if err := s.guardRefusal(ctx, c.Ref.Machine, c.Ref.Session, "agent_start"); err != nil {
@@ -229,6 +233,18 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 		return nil, errA2AInvalid
 	}
 	if err != nil {
+		if name == "a2a_send" && t != nil && t.Launch != nil && t.Owner == c.Owner && a2aTerminal(t.State) {
+			to := t.target()
+			return nil, errors.New(a2acontinuation.Terminal(t.State, to.Machine, to.Session))
+		}
+		if name == "a2a_send" && a.Task == "" && a.CWD == "" && errors.Is(err, errA2AUnavailable) {
+			if link, ok := s.lookupSubagentLink(ctx, a.a2aRef.Machine, a.a2aRef.Session); ok && link.A2ATaskID != "" {
+				if lt, getErr := s.a2aGet(ctx, st, cfg, c, link.A2ATaskID); getErr == nil && lt.Owner == c.Owner &&
+					lt.Launch != nil && lt.target() == a.a2aRef {
+					return nil, errors.New(a2acontinuation.Unavailable(a.a2aRef.Machine, a.a2aRef.Session))
+				}
+			}
+		}
 		return nil, err
 	}
 	view := t.view()

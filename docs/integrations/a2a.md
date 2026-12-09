@@ -218,9 +218,12 @@ When the receiving Agent needs something from the sender, it reports an
 `a2a_send` using the same `task_id` and a new `message_id`. Once a task reaches
 a terminal state (`completed`, `failed`, or `canceled`), it is immutable and no
 longer accepts replies on the same `task_id` (sending with that `task_id` is
-rejected with an error explaining the terminal state; to send a follow-up or
-confirmation, start a new task without `task_id`, optionally reusing
-`context_id`). Persona also
+rejected with an error explaining the terminal state). For an ordinary peer,
+start a new task without `task_id`, optionally reusing `context_id`. An
+A2A-launched child does not accept a fresh unsolicited A2A task: continue its
+underlying Agent session with `agent_send` and the `machine` and `session_id`
+named in the error. A stopped Agent still follows `agent_send`'s resume and
+supervised-task requirements; `context_id` is not a reopen mechanism. Persona also
 supports this exchange through chat. The recipient can start its final reply
 with `A2A <task ID> input_required` or `A2A <task ID> failed` and put the
 question or reason on the following line. The sender can reply to a question

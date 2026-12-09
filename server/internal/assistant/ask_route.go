@@ -1396,39 +1396,61 @@ func (s *Service) askAnswered(ctx context.Context, todo, self string, ix proto.I
 	}
 }
 
-// answeredApproval allows (or denies) permission or plan card ix of task todo for its supervisor, conversation self,
-// and keeps that as the task's decision: the supervisor's call, made by self, never the user's. The agent gets it
-// marked as the assistant's answer (AnsweredBy), with reason.
-func (s *Service) answeredApproval(ctx context.Context, todo, self string, ix proto.Interaction, allow bool, reason string) error {
+// sendCardAttribution steers an allow/approve/answer attribution into the session; true means sent, not model-read.
+func (s *Service) sendCardAttribution(ctx context.Context, ix proto.Interaction, msg string) bool {
+	if strings.TrimSpace(msg) == "" {
+		return false
+	}
+	params := sendParams(ix.SessionID, msg, false)
+	params["steer"] = true
+	if err := s.call(context.WithoutCancel(ctx), ix.MachineID, DeviceSessionSend, params, nil); err != nil {
+		s.logf("card %s: attribution session send failed: %v", ix.ID, err)
+		return false
+	}
+	return true
+}
+
+// answeredApproval records a supervisor decision; its result reports whether the attribution reached the runtime.
+func (s *Service) answeredApproval(ctx context.Context, todo, self string, ix proto.Interaction, allow bool, reason string) (bool, error) {
+	actor := s.cardAnswerActor(ctx, ix, self)
 	r := proto.Resolution{AnsweredBy: proto.AnsweredByAssistant, Reason: autonomy.SanitizeSupervisorApprovalReason(reason)}
+	kind := cardreceipt.KindPermission
 	if ix.Kind == proto.IxPlan {
+		kind = cardreceipt.KindPlan
 		r.Approve = &allow
 		if allow {
 			r.Mode = "default"
 		} else {
 			r.Feedback = reason
-			r.ReceiptMessage = cardreceipt.Deny(s.lang(ctx), cardreceipt.KindPlan, s.cardAnswerActor(ctx, ix, self), reason)
 		}
 	} else {
 		r.Allow = &allow
 		if !allow {
 			r.Message = reason
-			r.ReceiptMessage = cardreceipt.Deny(s.lang(ctx), cardreceipt.KindPermission, s.cardAnswerActor(ctx, ix, self), reason)
 		}
+	}
+	if allow {
+		cardreceipt.StampAttribution(s.lang(ctx), kind, actor, &r)
+	} else {
+		r.ReceiptMessage = cardreceipt.Deny(s.lang(ctx), kind, actor, reason)
 	}
 	expected := &interactionExpectation{occurrence: &ix, supervisorDecision: true}
 	if err := s.resolveAnswerAt(context.Background(), ix.ID, r, false, nil, nil, expected); err != nil {
-		return err
+		return false, err
+	}
+	sent := !allow && r.ReceiptMessage != "" // denials already carry it as the native tool-error message
+	if allow {
+		sent = s.sendCardAttribution(ctx, ix, r.ReceiptMessage)
 	}
 	s.workEvent(ix.MachineID, ix.SessionID, "ask_supervisor_answered", map[string]any{"by": self, "todo": todo, "card": ix.ID, "kind": ix.Kind, "allow": allow})
 	st := s.todoDB()
 	if st == nil || todo == "" {
-		return nil
+		return sent, nil
 	}
 	l := s.lang(ctx)
 	q, c := decisionText(interactionQuestion(l, ix)), decisionText(resolutionText(l, ix, r))
 	if q == "" || c == "" {
-		return nil
+		return sent, nil
 	}
 	at := decisionNow()
 	insertCtx := s.cardThreadCtx(ctx, todo, ix)
@@ -1436,12 +1458,12 @@ func (s *Service) answeredApproval(ctx context.Context, todo, self string, ix pr
 		Reason: decisionText(reason), Source: db.DecisionAgent, SourceSession: self, SourceMessage: ix.ID, CreatedAt: at})
 	if err != nil {
 		s.logf("decisions: todo %s, card %s: %v", todo, ix.ID, err)
-		return nil
+		return sent, nil
 	}
 	if wrote {
 		s.decisionsChanged(ctx, todo, at)
 	}
-	return nil
+	return sent, nil
 }
 
 // answeredScreen picks option o of terminal dialog ix of task todo for its supervisor, conversation self, as

@@ -157,7 +157,6 @@ func TestDispatchChecklistReferenceIsNotScopeEvidence(t *testing.T) {
 	f.setSessions("box", proto.Session{SessionID: "previous", MachineID: "box", Agent: "claude", Status: proto.StatusWorking, State: proto.StateWorking})
 	f.mu.Lock()
 	f.dispatchMatch = `{"candidate":1,"proposed_evidence":"#19596","existing_evidence":"#19596"}`
-	f.dispatchSeparation = `{"separate":false}`
 	f.mu.Unlock()
 	for _, declared := range []bool{false, true} {
 		task := PlanTask{Title: "Repair fallback card delivery", Prompt: "Investigate missing fallback cards, related to #19596"}

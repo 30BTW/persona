@@ -69,10 +69,11 @@ func TestLeaderAnswersAnAsk(t *testing.T) {
 	e.noticeWith("lead1", "interaction_id=ix2")
 	res, err := runJSON(t, e.s, "lead1", "interaction_answer", map[string]any{"machine": "mac", "session_id": "worker-1",
 		"interaction_id": "ix2", "answers": map[string]any{"用哪个分支？": "feat/x"}, "reason": "任务就在 feat/x 上"})
-	if err != nil || !strings.Contains(res, "feat/x") {
+	if err != nil || !strings.Contains(res, "feat/x") || !strings.Contains(res, "attribution was sent to the Agent runtime") {
 		t.Fatalf("the leader's answer: %s %v", res, err)
 	}
-	if r := answerOf(t, got); r.Answers["用哪个分支？"] != "feat/x" || r.Reason != "任务就在 feat/x 上" {
+	if r := answerOf(t, got); r.Answers["用哪个分支？"] != "feat/x" || r.Reason != "任务就在 feat/x 上" ||
+		!strings.Contains(r.ReceiptMessage, "用户本人") {
 		t.Fatalf("the agent got %+v", r)
 	}
 	var list []db.TodoDecisionRow
@@ -306,11 +307,12 @@ func TestSupervisorDecidesAnApprovalWithoutADeadline(t *testing.T) {
 			}
 			res, err := runJSON(t, e.s, "lead1", "interaction_answer", map[string]any{"machine": "mac", "session_id": "worker-1",
 				"interaction_id": "ix1", "allow": true, "reason": "推任务分支在任务范围内"})
-			if err != nil || !strings.Contains(res, "not the user's") {
+			if err != nil || !strings.Contains(res, "not the user's") || !strings.Contains(res, "attribution was sent to the Agent runtime") {
 				t.Fatalf("the leader's allow: %s %v", res, err)
 			}
 			got := answerOf(t, answered)
-			if got.AnsweredBy == "" || got.Reason != "推任务分支在任务范围内" || got.UserAllowed() {
+			if got.AnsweredBy == "" || got.Reason != "推任务分支在任务范围内" || got.UserAllowed() ||
+				!strings.Contains(got.ReceiptMessage, "用户本人") {
 				t.Fatalf("the agent got the leader's answer as the user's: %+v", got)
 			}
 			if kind == proto.IxPermission && (got.Allow == nil || !*got.Allow) {
