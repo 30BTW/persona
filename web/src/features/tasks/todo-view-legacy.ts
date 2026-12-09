@@ -154,7 +154,7 @@ const RUN_PLACED: ReadonlySet<string> = new Set(["agent_running", "starting", "b
 /** The sections a step carries its parent into (the hub's stepOrder), and those a step's Can wait lifts it from. */
 const STEP_SECTIONS: ReadonlySet<string> = new Set(["needs_you", "working", "waiting", "can_wait"]);
 const CAN_WAIT_LIFTS: ReadonlySet<TriageSection> = new Set(["other", "just_done", "check", "shelved", "done"]);
-/** The sections a step's finished work lifts a parent with a stored state from: To do, as the hub reads it. */
+/** The sections a step's finished work (read from the step's stored state) lifts its parent from: To do, as the hub reads it. */
 const FINISHED_STEP_LIFTS: ReadonlySet<TriageSection> = new Set(["other", "shelved"]);
 /** lib/todo-triage.ts TRIAGE_SECTIONS, which this chunk may not import (view-legacy.test.ts keeps the two equal). */
 export const PAGE_ORDER: readonly TriageSection[] = ["waiting", "working", "parked", "other", "just_done", "check", "shelved", "done", "cancelled"];
@@ -167,8 +167,8 @@ export const BY_DESIGN: readonly { why: ByDesign; holds: (local: Triage, view: T
   // or Someday); the web counts its 48 h from the last activity and files it in Done (an open concern in Other open)
   { why: "failed_start", holds: (l, v, f) => f.failedLong && (l.rule === "failed_start" || AT_REST.has(l.rule)) && (v.section === "todo" || v.section === "someday") },
   // 3.4 "Steps roll up": the row carries its most urgent step's state (its line names the step) when that is ahead of
-  // its own; a step's Can wait lifts only a parent in To do, Just finished or Someday. A stored state also lets a
-  // step's finished work lead a parent in To do (#27083). The web reads the parent alone
+  // its own; a step's Can wait lifts only a parent in To do, Just finished or Someday. A step's stored state also lets
+  // its finished work lead a parent in To do, whether or not the parent has one (#27083, #27864). The web reads the parent alone
   {
     why: "steps",
     holds: (l, v) =>

@@ -279,3 +279,104 @@ func TestCanonicalParentReadsItsWholeSubtree(t *testing.T) {
 		}
 	})
 }
+
+// A parent with no stored state of its own, such as a project that only holds subtasks and never had an Agent, is read
+// by the legacy rules; a step's finished work lifts it from To do there as a canonical parent's does (#27864), so a
+// folded parent shows that something inside is ready.
+func TestParentWithNoStoredStateCarriesFinishedSteps(t *testing.T) {
+	now := stoppedRunsNow()
+	at := now.Add(-2 * time.Hour)
+	parent := func() Facts {
+		return Facts{ID: "todo_parent", Title: "Parent goal", CreatedAt: at.Add(-time.Hour), UpdatedAt: at, TodosV2: true}
+	}
+	node := func(id, partOf string, record *assistantwire.TodoDisplayState, runs ...[2]string) Facts {
+		f := taskWithRuns(id, record, at, runs...)
+		f.PartOf = partOf
+		return f
+	}
+	step := func(id string, record *assistantwire.TodoDisplayState, runs ...[2]string) Facts {
+		return node(id, "todo_parent", record, runs...)
+	}
+
+	t.Run("steps finished and unseen, none working: the parent is Just finished", func(t *testing.T) {
+		list := []Facts{parent(),
+			step("todo_a", runningRecord(), [2]string{"run-a", proto.StateUnread}),
+			step("todo_b", runningRecord(), [2]string{"run-b", proto.StateUnread}),
+			step("todo_c", idleRecord())}
+		rows := readRows(list, now)
+		v := rows[0].view
+		if rows[0].board != "pending_review" || v.Section != assistantwire.TodoListSectionJustFinished ||
+			v.Reason != assistantwire.TodoReasonFinishedUnseen || v.Line == nil || v.Line.Args["step"] != "Task todo_a" {
+			t.Fatalf("parent = %s/%+v, want pending_review led by Task todo_a", rows[0].board, v)
+		}
+		if v.Steps == nil || v.Steps.Total != 3 || v.Steps.Done != 0 || !v.Inactive.IsZero() {
+			t.Fatalf("parent steps = %+v, inactive %v; want 0/3 and no Inactive mark", v.Steps, v.Inactive)
+		}
+		views := make([]assistantwire.TodoSummary, len(rows))
+		for i := range rows {
+			views[i] = rows[i].view
+		}
+		if c := Counts(list, views); c.Sections.JustFinished != 1 || c.Sections.Todo != 0 {
+			t.Fatalf("counts = %+v, want the parent alone in Just finished", c.Sections)
+		}
+	})
+
+	t.Run("a grandchild finished and unseen reaches the parent", func(t *testing.T) {
+		list := []Facts{parent(),
+			step("todo_child", idleRecord()),
+			node("todo_grandchild", "todo_child", runningRecord(), [2]string{"run-g", proto.StateUnread})}
+		rows := readRows(list, now)
+		if rows[0].board != "pending_review" || rows[0].view.Section != assistantwire.TodoListSectionJustFinished {
+			t.Fatalf("parent = %s/%+v, want pending_review", rows[0].board, rows[0].view)
+		}
+	})
+
+	t.Run("a working step still leads", func(t *testing.T) {
+		list := []Facts{parent(),
+			step("todo_a", runningRecord(), [2]string{"run-a", proto.StateUnread}),
+			step("todo_b", runningRecord(), [2]string{"run-b", proto.StateWorking})}
+		rows := readRows(list, now)
+		if rows[0].view.Section != assistantwire.TodoListSectionWorking || rows[0].view.Line == nil ||
+			rows[0].view.Line.Args["step"] != "Task todo_b" {
+			t.Fatalf("parent = %s/%+v, want working led by Task todo_b", rows[0].board, rows[0].view)
+		}
+	})
+
+	t.Run("seen or delivered steps leave the parent in To do", func(t *testing.T) {
+		done := at.Add(-time.Hour)
+		delivered := step("todo_delivered", &assistantwire.TodoDisplayState{Section: "done", Lifecycle: "delivered", ExecutionState: "idle"})
+		delivered.DoneAt = &done
+		list := []Facts{parent(), delivered, step("todo_seen", runningRecord(), [2]string{"run-s", proto.StateIdle})}
+		rows := readRows(list, now)
+		if rows[0].view.Section != assistantwire.TodoListSectionTodo || rows[0].board == "pending_review" {
+			t.Fatalf("parent = %s/%+v, want To do", rows[0].board, rows[0].view)
+		}
+	})
+
+	t.Run("a parent put off or held by a blocker is not lifted", func(t *testing.T) {
+		until := now.Add(48 * time.Hour)
+		someday := parent()
+		someday.SomedayUntil = &until
+		blocked := parent()
+		blocked.BlockerWaits = []assistantwire.TodoWait{{Kind: assistantwire.TodoWaitKindTodoHandoff, WaitingOn: "Another task", Since: at}}
+		for _, tc := range []struct {
+			name string
+			p    Facts
+			want assistantwire.TodoListSection
+		}{{"someday", someday, assistantwire.TodoListSectionSomeday}, {"blocked", blocked, assistantwire.TodoListSectionWaiting}} {
+			list := []Facts{tc.p, step("todo_a", runningRecord(), [2]string{"run-a", proto.StateUnread})}
+			rows := readRows(list, now)
+			if rows[0].view.Section != tc.want || rows[0].board == "pending_review" {
+				t.Errorf("%s parent = %s/%+v, want %s", tc.name, rows[0].board, rows[0].view, tc.want)
+			}
+		}
+	})
+
+	t.Run("steps with no stored state roll up as before", func(t *testing.T) {
+		list := []Facts{parent(), step("todo_a", nil, [2]string{"run-a", proto.StateUnread})}
+		rows := readRows(list, now)
+		if rows[0].board == "pending_review" || rows[0].view.Section == assistantwire.TodoListSectionJustFinished {
+			t.Fatalf("legacy parent of a legacy step = %s/%+v, want the legacy rollup (no finished lift)", rows[0].board, rows[0].view)
+		}
+	})
+}

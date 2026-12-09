@@ -85,7 +85,10 @@ func (r *reading) place() placement {
 
 // legacyPlace is the old-client view and the upgrade path for rows with no materialized state.
 func (r *reading) legacyPlace() placement {
-	p := r.withSteps(r.legacyOwn())
+	// A gate, a blocker, a wait or a queued start below fills a row in To do; only a row with none of them may be led
+	// by a step's finished work.
+	held := r.f.TodosV2 && r.f.RepoGate != nil || len(r.f.BlockerWaits) > 0 || r.f.ledgerWait() != nil || !r.f.StartQueuedAt.IsZero()
+	p := r.withSteps(r.legacyOwn(), !held)
 	if p.Section != assistantwire.TodoListSectionTodo {
 		return p
 	}
@@ -949,8 +952,10 @@ type part struct {
 // step, and has no Inactive mark. A row in Needs you or Can wait lists the asks of the parent and of every open step
 // there, the leading part's first, then Needs you's before Can wait's, the oldest first: a step is never a row of its
 // own, so its asks are on its parent's, each id saying whose it is. seen compares with the latest activity of the parts
-// on the row. A closed parent stays done.
-func (r *reading) withSteps(own placement) placement {
+// on the row. A closed parent stays done. With finished, a parent in To do that no step leads is led by a step whose
+// finished work is still to look at (finishedWork), the rule canonicalStepRollup keeps for a parent with a stored state:
+// a parent that never had one, such as a project that only holds subtasks, is read here (#27864).
+func (r *reading) withSteps(own placement, finished bool) placement {
 	f := r.f
 	if len(f.Steps) == 0 {
 		return own
@@ -979,7 +984,11 @@ func (r *reading) withSteps(own placement) placement {
 	// The parts on the row: the one that leads it, then, on a row that lists asks, the others that are in Needs you or
 	// Can wait.
 	parts := []part{{placement: own, last: r.last}}
-	if i := leadingStep(own.Section, steps); i >= 0 {
+	i := leadingStep(own.Section, steps)
+	if i < 0 && finished && own.Section == assistantwire.TodoListSectionTodo {
+		i = slices.IndexFunc(steps, finishedWork)
+	}
+	if i >= 0 {
 		parts[0] = steps[i]
 	}
 	lead := parts[0]
@@ -1048,6 +1057,14 @@ func leadingStep(own assistantwire.TodoListSection, steps []part) int {
 		return -1
 	}
 	return lead
+}
+
+// finishedWork: a step whose finished work is still to look at, as its stored state reads it (Just finished, on the
+// board's pending review; canonicalStepRollup's rank 2). A step with no stored state never reads so, so the legacy
+// rollup of legacy rows is unchanged.
+func finishedWork(s part) bool {
+	return s.Section == assistantwire.TodoListSectionJustFinished &&
+		s.boardSection == string(assistantwire.TodoBoardSectionKeyPendingReview)
 }
 
 // holdsAsks: a section whose rows list asks.

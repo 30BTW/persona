@@ -1672,6 +1672,16 @@ progress. The projection now reads those rows from their runs (`unsettledStop` i
 and test the case where that event never comes. Compare a stuck view with the linked sessions (`GET /api/v1/sessions`)
 before trusting the stored state.
 
+## A rule in the canonical projection misses rows with no stored state (2026-12-10, #27864)
+
+#27083 taught `canonicalStepRollup` to lift a To-do parent to Just finished when a subtask's finished work is unseen.
+On a live hub the parents that needed it most stayed gray: a project that only holds subtasks never has an Agent
+linked, so it never gets a stored state, `readTodoDisplays` skips it, and the projection reads it through
+`legacyPlace` → `withSteps`, which had no such rule. Every projection rule that reads a parent has two homes: the
+canonical path and the legacy one that rows with no stored state still take. Add a rule to both, or say why one
+does not need it, and test a parent with `Canonical == nil` over canonical steps. Check which path a live row takes
+from its stored columns (`lifecycle`, `execution_state` on `todos`) before reasoning about the canonical code.
+
 ## A guard and the value it guards must be the same list (2026-12-09, #27079)
 
 `decisionAnswerEcho` checked `len(t.Agents) == 0` against a task's stored agent links, then handed `s.taskAgents(ctx, t)`

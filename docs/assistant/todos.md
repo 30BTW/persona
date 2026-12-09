@@ -2569,7 +2569,10 @@ Only the main conversation and the ones acting for it (the background supervisor
    unchanged. A to-do bound to an external run, one no Agent was ever linked to, and one with a run the hub does not
    list all keep `running`. A canonical parent reads its whole subtree, not one level: a working or waiting subtask
    leads it; otherwise, a To-do parent with a subtask in Just finished becomes Just finished, so a folded parent
-   shows that finished results are waiting inside.
+   shows that finished results are waiting inside. A parent with no stored state of its own, such as a project that
+   only holds subtasks and never had an Agent, is read by the legacy rules; they apply the same lift when the subtask
+   has a stored state and nothing holds the parent (a gate, blocker, wait or queued start), and leave legacy subtasks
+   as before (#27864).
 
    Lifecycle actions and execution writes go through the state store for either value of `todos_v2`. It writes the
    legacy completion, Someday, and receipt fields in the same transaction as the canonical values and supervision
