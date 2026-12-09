@@ -199,6 +199,14 @@
     {
       "name": "settings_v2_entry_count",
       "value": "{count} 项"
+    },
+    {
+      "name": "settings_v2_unpaired_hint",
+      "value": "配对 Hub 后可同步助手、模型和电脑；下方的本机偏好设置现在即可使用。"
+    },
+    {
+      "name": "settings_v2_demo_hint",
+      "value": "当前处于本地体验模式，本机偏好可直接调整；连接真实 Hub 后可管理助手与电脑。"
     }
   ]
 }

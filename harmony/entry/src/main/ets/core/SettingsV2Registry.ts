@@ -9,6 +9,8 @@ import { isHubModuleAllowed, RECORDING_MODULE_FEATURE } from './HubModules.ts';
 
 export type SettingsV2GroupId = 'preferences' | 'intelligence' | 'capabilities' | 'system';
 
+export type SettingsV2AccessMode = 'unpaired' | 'demo' | 'offline' | 'paired';
+
 export type SettingsV2CategoryId =
   | 'general'
   | 'appearance'
@@ -94,7 +96,6 @@ export interface SettingsV2SearchResults {
 }
 
 export interface SettingsV2AssistantSnapshot {
-  settings_v2?: boolean;
   todos_v2?: boolean;
   memory_dreaming?: boolean;
   agents_highlights?: boolean;
@@ -338,7 +339,7 @@ const ENTRIES: SettingsV2EntryMeta[] = [
   { id: 'phone', category: 'devices', titleKey: 'phone', assistantScoped: false, requiresPairedHub: true,
     searchTerms: ['this phone', 'phone data', '本机', 'この端末'] },
   { id: 'phone_pairing', category: 'devices', titleKey: 'phone_pairing', assistantScoped: false, requiresPairedHub: false,
-    searchTerms: ['pairing', 'pair', '配对', 'ペアリング'] },
+    searchTerms: ['pairing', 'pair', 'hub', 'connect', '配对', '连接', 'ペアリング', '接続'] },
   { id: 'diagnostics', category: 'devices', titleKey: 'diagnostics', assistantScoped: false, requiresPairedHub: false,
     searchTerms: ['diagnostics', 'connection diagnostics', '诊断', '診断'] },
   { id: 'node_update', category: 'devices', titleKey: 'admin_node_update', assistantScoped: false, requiresPairedHub: true,
@@ -377,7 +378,6 @@ function readRecordString(raw: Record<string, Object>, key: string): string | un
 export function assistantSnapshotFromRecord(raw?: Record<string, Object> | null): SettingsV2AssistantSnapshot {
   if (!raw) return {};
   return {
-    settings_v2: readRecordBool(raw, 'settings_v2'),
     todos_v2: readRecordBool(raw, 'todos_v2'),
     memory_dreaming: readRecordBool(raw, 'memory_dreaming'),
     agents_highlights: readRecordBool(raw, 'agents_highlights'),
@@ -423,18 +423,20 @@ export function hubUpdatePayloadFromRecord(raw?: Record<string, Object> | null):
 }
 
 /**
- * Returns `true` only when `assistant.settings_v2` is strictly `true`.
- * False, null, or undefined preserves legacy Settings UI unchanged.
+ * Classifies the active Settings connection state into a closed set across all four client states:
+ * - `demo`: local interactive demo workspace
+ * - `unpaired`: no paired Hub profile yet
+ * - `offline`: paired Hub currently unreachable
+ * - `paired`: paired Hub connected
  */
-export function isSettingsV2Enabled(assistantState?: SettingsV2AssistantSnapshot | null): boolean {
-  return assistantState?.settings_v2 === true;
-}
-
-/**
- * Raw record convenience helper matching `LabsSettings.ts` wire payloads.
- */
-export function isSettingsV2RecordEnabled(raw?: Record<string, Object> | null): boolean {
-  return !!raw && raw['settings_v2'] === true;
+export function resolveSettingsV2AccessMode(
+  hasProfile: boolean,
+  isDemo: boolean,
+  connected: boolean
+): SettingsV2AccessMode {
+  if (isDemo) return 'demo';
+  if (!hasProfile) return 'unpaired';
+  return connected ? 'paired' : 'offline';
 }
 
 export function settingsV2Groups(): SettingsV2GroupMeta[] {
@@ -678,8 +680,7 @@ export function modifiedSettingsV2Categories(
   if (ast.visual_answers_density && ast.visual_answers_density !== 'auto') {
     result.add('appearance');
   }
-  if (ast.settings_v2 === false ||
-      ast.tasks_kernel === false ||
+  if (ast.tasks_kernel === false ||
       ast.agents_highlights === true ||
       ast.timeline_highlights === true ||
       ast.intelligent_ui_v1 === true ||

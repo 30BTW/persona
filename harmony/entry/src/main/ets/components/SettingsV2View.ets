@@ -11,12 +11,14 @@ import { translationLanguageName } from '../core/ReplyTranslation';
 import { resolveSettingsLabelKey } from '../core/ShellRouteState';
 import {
   modifiedSettingsV2Categories,
+  resolveSettingsV2AccessMode,
   resolveSettingsV2CategoryDestination,
   resolveSettingsV2HubBadge,
   searchSettingsV2,
   settingsV2CategoryMeta,
   settingsV2EntriesInCategory,
   settingsV2Sections,
+  type SettingsV2AccessMode,
   type SettingsV2CategoryId,
   type SettingsV2CategoryMeta,
   type SettingsV2DeviceState,
@@ -830,6 +832,9 @@ export struct SettingsV2Home {
   @Param label: (page: string) => string = resolveSettingsLabelKey;
   @Event onOpen: (page: string) => void = () => {};
   @Event onStartFirstChat: () => void = () => {};
+  @Event onPair: () => void = () => {};
+  @Event onDemo: () => void = () => {};
+  @Event onExitDemo: () => void = () => {};
   @Event onQueryChange: (query: string) => void = () => {};
   @Event onDismissSearch: () => void = () => {};
 
@@ -932,6 +937,10 @@ export struct SettingsV2Home {
   private openCategory(category: SettingsV2CategoryId): void {
     const target = resolveSettingsV2CategoryDestination(category, this.visibilityContext);
     this.openEntry(target.page);
+  }
+
+  @Computed get accessMode(): SettingsV2AccessMode {
+    return resolveSettingsV2AccessMode(!!this.model.profile.id, this.model.demo, this.model.connected);
   }
 
   @Computed get visibilityContext(): SettingsV2VisibilityContext {
@@ -1322,6 +1331,248 @@ export struct SettingsV2Home {
     }
   }
 
+  @Builder unpairedCard() {
+    Column({ space: Tokens.spaceM }) {
+      Row({ space: Tokens.spaceM }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.qrcode'))
+            .fontSize('18vp')
+            .fontColor([Colors.ai])
+            .accessibilityLevel('no')
+        }
+        .width(34)
+        .height(34)
+        .borderRadius(Tokens.radiusControl)
+        .backgroundColor(Colors.aiWash)
+        .flexShrink(0)
+
+        Column({ space: Tokens.spaceXxs }) {
+          Text(tr('phone_connect_hub'))
+            .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('cardTitle'))
+            .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+            .fontWeight(600)
+            .fontColor(Colors.ink)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(tr('settings_v2_unpaired_hint'))
+            .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+            .fontColor(Colors.secondary)
+            .maxLines(4)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+
+      if (this.env.fontScale >= 1.3 || this.env.isCompactSlab) {
+        Column({ space: Tokens.spaceS }) {
+          Button(tr('craft_onboarding_action_pair_hub'), { type: ButtonType.Capsule })
+            .width('100%')
+            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
+            .backgroundColor(Colors.action)
+            .fontColor(Colors.onAction)
+            .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('buttonPrimary'))
+            .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
+            .fontWeight(FontWeight.Medium)
+            .accessibilityText(tr('craft_onboarding_action_pair_hub'))
+            .onClick(() => {
+              Haptics.tap();
+              this.onPair();
+            })
+            .id('settings_v2.unpaired.pair')
+          Button(tr('phone_local_demo'), { type: ButtonType.Capsule })
+            .width('100%')
+            .attributeModifier(ButtonStyles.secondaryFor(this.env.isCompactSlab))
+            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
+            .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+            .accessibilityText(tr('phone_local_demo'))
+            .onClick(() => {
+              Haptics.tap();
+              this.onDemo();
+            })
+            .id('settings_v2.unpaired.demo')
+        }
+        .width('100%')
+      } else {
+        Row({ space: Tokens.spaceS }) {
+          Button(tr('craft_onboarding_action_pair_hub'), { type: ButtonType.Capsule })
+            .layoutWeight(1)
+            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
+            .backgroundColor(Colors.action)
+            .fontColor(Colors.onAction)
+            .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('buttonPrimary'))
+            .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
+            .fontWeight(FontWeight.Medium)
+            .accessibilityText(tr('craft_onboarding_action_pair_hub'))
+            .onClick(() => {
+              Haptics.tap();
+              this.onPair();
+            })
+            .id('settings_v2.unpaired.pair')
+          Button(tr('phone_local_demo'), { type: ButtonType.Capsule })
+            .layoutWeight(1)
+            .attributeModifier(ButtonStyles.secondaryFor(this.env.isCompactSlab))
+            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
+            .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+            .accessibilityText(tr('phone_local_demo'))
+            .onClick(() => {
+              Haptics.tap();
+              this.onDemo();
+            })
+            .id('settings_v2.unpaired.demo')
+        }
+        .width('100%')
+      }
+    }
+    .width('100%')
+    .padding(Tokens.spaceM)
+    .backgroundColor(Colors.card(this.elevated))
+    .borderRadius(PhoneStyle.cardRadius)
+    .border({
+      width: PhoneStyle.surfaceEdgeWidth(0.5),
+      color: PhoneStyle.cardBorder(this.env.dark),
+      radius: PhoneStyle.cardRadius
+    })
+    .shadow(PhoneStyle.cardElevation(this.env.dark))
+    .id('settings_v2.unpaired_card')
+  }
+
+  @Builder demoCard() {
+    Column({ space: Tokens.spaceM }) {
+      Row({ space: Tokens.spaceM }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.wand_and_stars'))
+            .fontSize('18vp')
+            .fontColor([Colors.working])
+            .accessibilityLevel('no')
+        }
+        .width(34)
+        .height(34)
+        .borderRadius(Tokens.radiusControl)
+        .backgroundColor(Colors.workingWash)
+        .flexShrink(0)
+
+        Column({ space: Tokens.spaceXxs }) {
+          Row({ space: Tokens.spaceS }) {
+            Text(tr('local_demo'))
+              .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('cardTitle'))
+              .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+              .fontWeight(600)
+              .fontColor(Colors.ink)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            PersonaStatusPill({
+              tone: 'working',
+              label: tr('widget_demo_badge'),
+              showDot: false,
+              identity: 'settings_v2.demo_badge'
+            })
+          }
+          Text(tr('settings_v2_demo_hint'))
+            .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+            .fontColor(Colors.secondary)
+            .maxLines(4)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+
+      if (this.env.fontScale >= 1.3 || this.env.isCompactSlab) {
+        Column({ space: Tokens.spaceS }) {
+          Button(tr('leave_demo'), { type: ButtonType.Capsule })
+            .width('100%')
+            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
+            .backgroundColor(Colors.action)
+            .fontColor(Colors.onAction)
+            .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('buttonPrimary'))
+            .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
+            .fontWeight(FontWeight.Medium)
+            .accessibilityText(tr('leave_demo'))
+            .onClick(() => {
+              Haptics.tap();
+              this.onPair();
+            })
+            .id('settings_v2.demo.pair')
+          Button(tr('demo_mode_exit'), { type: ButtonType.Capsule })
+            .width('100%')
+            .attributeModifier(ButtonStyles.secondaryFor(this.env.isCompactSlab))
+            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
+            .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+            .accessibilityText(tr('demo_mode_exit'))
+            .onClick(() => {
+              Haptics.tap();
+              this.onExitDemo();
+            })
+            .id('settings_v2.demo.exit')
+        }
+        .width('100%')
+      } else {
+        Row({ space: Tokens.spaceS }) {
+          Button(tr('leave_demo'), { type: ButtonType.Capsule })
+            .layoutWeight(1)
+            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
+            .backgroundColor(Colors.action)
+            .fontColor(Colors.onAction)
+            .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('buttonPrimary'))
+            .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
+            .fontWeight(FontWeight.Medium)
+            .accessibilityText(tr('leave_demo'))
+            .onClick(() => {
+              Haptics.tap();
+              this.onPair();
+            })
+            .id('settings_v2.demo.pair')
+          Button(tr('demo_mode_exit'), { type: ButtonType.Capsule })
+            .layoutWeight(1)
+            .attributeModifier(ButtonStyles.secondaryFor(this.env.isCompactSlab))
+            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
+            .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+            .accessibilityText(tr('demo_mode_exit'))
+            .onClick(() => {
+              Haptics.tap();
+              this.onExitDemo();
+            })
+            .id('settings_v2.demo.exit')
+        }
+        .width('100%')
+      }
+    }
+    .width('100%')
+    .padding(Tokens.spaceM)
+    .backgroundColor(Colors.card(this.elevated))
+    .borderRadius(PhoneStyle.cardRadius)
+    .border({
+      width: PhoneStyle.surfaceEdgeWidth(0.5),
+      color: PhoneStyle.cardBorder(this.env.dark),
+      radius: PhoneStyle.cardRadius
+    })
+    .shadow(PhoneStyle.cardElevation(this.env.dark))
+    .id('settings_v2.demo_card')
+  }
+
   build() {
     Stack() {
       List({ space: Tokens.spaceM }) {
@@ -1333,16 +1584,26 @@ export struct SettingsV2Home {
           this.searchResultsView(this.searchResults)
         } else {
           if (!this.modifiedOnly) {
-            ListItem() {
-              ChecklistSettingsRow({
-                model: this.model,
-                elevated: this.elevated,
-                refreshRevision: this.checklistRefreshRev,
-                onOpen: () => {
-                  this.loadOnboardingPersistence();
-                  this.checklistOpen = true;
-                }
-              })
+            if (this.accessMode === 'unpaired') {
+              ListItem() {
+                this.unpairedCard()
+              }
+            } else if (this.accessMode === 'demo') {
+              ListItem() {
+                this.demoCard()
+              }
+            } else {
+              ListItem() {
+                ChecklistSettingsRow({
+                  model: this.model,
+                  elevated: this.elevated,
+                  refreshRevision: this.checklistRefreshRev,
+                  onOpen: () => {
+                    this.loadOnboardingPersistence();
+                    this.checklistOpen = true;
+                  }
+                })
+              }
             }
           }
 
@@ -1465,6 +1726,9 @@ export struct SettingsV2View {
   @Param label: (page: string) => string = resolveSettingsLabelKey;
   @Event onOpen: (page: string) => void = () => {};
   @Event onStartFirstChat: () => void = () => {};
+  @Event onPair: () => void = () => {};
+  @Event onDemo: () => void = () => {};
+  @Event onExitDemo: () => void = () => {};
   @Event onQueryChange: (query: string) => void = () => {};
   @Event onDismissSearch: () => void = () => {};
 
@@ -1486,6 +1750,9 @@ export struct SettingsV2View {
         showDismissSearch: this.showDismissSearch,
         label: this.label,
         onOpen: (page: string) => this.onOpen(page),
+        onPair: () => this.onPair(),
+        onDemo: () => this.onDemo(),
+        onExitDemo: () => this.onExitDemo(),
         onQueryChange: (q: string) => this.onQueryChange(q),
         onDismissSearch: () => this.onDismissSearch(),
         onStartFirstChat: () => this.onStartFirstChat()

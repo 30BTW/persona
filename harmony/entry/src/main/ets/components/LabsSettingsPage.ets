@@ -2,14 +2,10 @@ import { LengthMetrics } from '@kit.ArkUI';
 import {
   assistantProfilePathForManager,
   buildOwnerWordsTriageTogglePayload,
-  buildSettingsV2TogglePayload,
   buildTodosV2AttentionPatchPayload,
-  isConfigurationConflict,
   isOwnerWordsTriageSupported,
-  isSettingsV2Supported,
   isValidTodosV2QuietHours,
   LAB_ID_INTELLIGENT_UI_V1,
-  LAB_ID_SETTINGS_V2,
   LAB_ID_SIDEBAR_DERIVED_NAV,
   LAB_ID_TASKS_KERNEL,
   LAB_ID_TIMELINE_HIGHLIGHTS,
@@ -19,7 +15,6 @@ import {
   parseSidebarDerivedNavEnabled,
   parseVerifyDrawerEnabled,
   resolveOwnerWordsTriageEnabled,
-  resolveSettingsV2Enabled,
   serializeSidebarDerivedNavEnabled,
   serializeVerifyDrawerEnabled,
   setSidebarDerivedNavEnabled,
@@ -34,7 +29,6 @@ import {
   VisualAnswersDensity,
   visualAnswersDensityLabelKey
 } from '../core/LabsSettings';
-import { shouldShowSettingsCopyEntry } from '../core/SettingsCopy';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { PersonaSectionLabel } from '../design/NormalizedPrimitives';
@@ -45,11 +39,9 @@ import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
 import { settingsV2StateStore } from '../models/SettingsV2State';
 import { toastCenter } from '../models/ToastCenter';
-import { ResourceRow } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { HttpFailure } from '../platform/HubTransport';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
-import { SettingsCopySheet } from './SettingsCopySheet';
 
 @ComponentV2
 export struct LabsSettingsPage {
@@ -62,10 +54,6 @@ export struct LabsSettingsPage {
   @Local private quietHoursDraft: string = '';
   @Local private quietHoursDirty: boolean = false;
   @Local private quietHoursError: string = '';
-  @Local private settingsV2Supported: boolean = false;
-  @Local private settingsV2: boolean = false;
-  @Local private settingsV2Saving: boolean = false;
-  @Local private settingsV2Error: string = '';
   @Local private ownerWordsTriageSupported: boolean = false;
   @Local private ownerWordsTriageEnabled: boolean = false;
   @Local private ownerWordsTriageSaving: boolean = false;
@@ -74,7 +62,6 @@ export struct LabsSettingsPage {
   @Local private verifyDrawerSaving: boolean = false;
   @Local private sidebarDerivedNavEnabled: boolean = false;
   @Local private sidebarDerivedNavSaving: boolean = false;
-  @Local private settingsCopyOpen: boolean = false;
 
   private mounted: boolean = false;
   private loadSeq: number = 0;
@@ -145,7 +132,6 @@ export struct LabsSettingsPage {
       if (owner.tasksKernelSupported) seenToMark.push(LAB_ID_TASKS_KERNEL);
       if (owner.timelineHighlightsSupported) seenToMark.push(LAB_ID_TIMELINE_HIGHLIGHTS);
       if (owner.intelligentUIV1Supported) seenToMark.push(LAB_ID_INTELLIGENT_UI_V1);
-      if (this.settingsV2Supported) seenToMark.push(LAB_ID_SETTINGS_V2);
       if (seenToMark.length > 0) {
         owner.markLabsSeen(seenToMark).catch(() => undefined);
       }
@@ -165,19 +151,6 @@ export struct LabsSettingsPage {
 
   private activeManagerId(): string {
     return (this.model.profile.manager || this.model.rosterDefaultId || '').trim();
-  }
-
-  private activeManagerName(): string {
-    const id = this.activeManagerId();
-    const list = this.model.listedManagers();
-    for (let i = 0; i < list.length; i++) {
-      if (list[i].id === id && list[i].title) return list[i].title;
-    }
-    return id || tr('persona');
-  }
-
-  private listedManagerCount(): number {
-    return this.model.listedManagers().filter((r: ResourceRow) => !r.isInstallingManager()).length;
   }
 
   private readVerifyDrawerPref(owner: ClientModel, seq: number, generation: number, scope: string): void {
@@ -203,9 +176,6 @@ export struct LabsSettingsPage {
   private applyExtendedAssistantMetadata(assistant: Record<string, Object> | undefined): void {
     if (!assistant || Object.keys(assistant).length === 0) return;
     settingsV2StateStore.ingestAssistantRecord(this.model, assistant);
-    this.settingsV2Supported = isSettingsV2Supported(assistant);
-    this.settingsV2 = resolveSettingsV2Enabled(assistant, false);
-    this.settingsV2Error = '';
     this.ownerWordsTriageSupported = isOwnerWordsTriageSupported(assistant);
     this.ownerWordsTriageEnabled = resolveOwnerWordsTriageEnabled(assistant, false);
     this.ownerWordsTriageError = '';
@@ -282,60 +252,6 @@ export struct LabsSettingsPage {
     }
   }
 
-  private async toggleSettingsV2(nextValue: boolean): Promise<void> {
-    if (!this.settingsV2Supported || this.settingsV2Saving || nextValue === this.settingsV2) return;
-    const owner = this.model;
-    const generation = owner.connectionGeneration();
-    const scope = owner.scope();
-    const manager = this.activeManagerId();
-    const prev = this.settingsV2;
-
-    Haptics.tap();
-    this.settingsV2Saving = true;
-    this.settingsV2Error = '';
-    this.settingsV2 = nextValue;
-    try {
-      const repo = owner.repo();
-      const result = await repo.call(
-        assistantProfilePathForManager(manager),
-        'PUT',
-        buildSettingsV2TogglePayload(nextValue),
-        '',
-        undefined,
-        false,
-        undefined,
-        false,
-        undefined,
-        managerHeader(manager)
-      );
-      if (!this.mounted || owner !== this.model || !owner.owns(generation, scope)) return;
-      if (result['settings_v2'] !== nextValue) {
-        this.settingsV2 = prev;
-        this.settingsV2Error = 'failed';
-        toastCenter.error(tr('failed'));
-        return;
-      }
-      this.settingsV2 = nextValue;
-      settingsV2StateStore.ingestAssistantRecord(owner, result);
-      toastCenter.success(tr('labs_settings_v2_saved'));
-      owner.refreshAssistantSettings().catch(() => undefined);
-    } catch (error) {
-      if (!this.mounted || owner !== this.model || !owner.owns(generation, scope)) return;
-      this.settingsV2 = prev;
-      const msg = error instanceof HttpFailure ? (error.userMessage || error.code) : (error instanceof Error ? error.message : 'failed');
-      if (error instanceof HttpFailure && isConfigurationConflict(error.status, error.code)) {
-        this.settingsV2Error = 'labs_conflict_notice';
-      } else {
-        this.settingsV2Error = msg || 'failed';
-      }
-      toastCenter.error(trError(this.settingsV2Error));
-    } finally {
-      if (this.mounted && owner === this.model && owner.owns(generation, scope)) {
-        this.settingsV2Saving = false;
-      }
-    }
-  }
-
   private async toggleOwnerWordsTriage(nextValue: boolean): Promise<void> {
     if (!this.ownerWordsTriageSupported || this.ownerWordsTriageSaving || nextValue === this.ownerWordsTriageEnabled) return;
     const owner = this.model;
@@ -367,6 +283,7 @@ export struct LabsSettingsPage {
         ? result['owner_words_triage_enabled'] === true
         : nextValue;
       this.ownerWordsTriageEnabled = confirmed;
+      settingsV2StateStore.ingestAssistantRecord(owner, result);
       toastCenter.success(tr('labs_owner_words_triage_saved'));
       owner.refreshAssistantSettings().catch(() => undefined);
     } catch (error) {
@@ -428,17 +345,6 @@ export struct LabsSettingsPage {
         this.sidebarDerivedNavSaving = false;
       }
     }
-  }
-
-  @Builder settingsCopySheetBuilder() {
-    SettingsCopySheet({
-      model: this.model,
-      sourceManagerId: this.activeManagerId(),
-      sourceManagerName: this.activeManagerName(),
-      onClose: () => {
-        this.settingsCopyOpen = false;
-      }
-    })
   }
 
   @Builder visualDensityMenu() {
@@ -704,7 +610,6 @@ export struct LabsSettingsPage {
         (this.model.tasksKernelError && !this.model.tasksKernelConflict) ||
         (this.model.intelligentUIV1Error && !this.model.intelligentUIV1Conflict) ||
         (this.model.visualAnswersDensityError && !this.model.visualAnswersDensityConflict) ||
-        this.settingsV2Error ||
         this.ownerWordsTriageError) {
         ListItem() {
           Row({ space: Tokens.spaceS }) {
@@ -718,7 +623,6 @@ export struct LabsSettingsPage {
               (!this.model.tasksKernelConflict && this.model.tasksKernelError) ||
               (!this.model.intelligentUIV1Conflict && this.model.intelligentUIV1Error) ||
               (!this.model.visualAnswersDensityConflict && this.model.visualAnswersDensityError) ||
-              this.settingsV2Error ||
               this.ownerWordsTriageError
             ))
               .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
@@ -1555,156 +1459,6 @@ export struct LabsSettingsPage {
         }
         .width('100%')
       }
-
-      ListItem() {
-        Column({ space: 0 }) {
-          PersonaSectionLabel({ text: tr('labs_settings_v2_title') })
-          Column({ space: 0 }) {
-            Row({ space: Tokens.spaceM }) {
-              Column({ space: Tokens.spaceXxs }) {
-                Row({ space: Tokens.spaceS }) {
-                  Text(tr('labs_settings_v2_grad_title'))
-                    .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
-                    .minFontScale(Tokens.typeMinScale('cardTitle'))
-                    .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-                    .fontWeight(600)
-                    .fontColor(Colors.ink)
-                  if (this.settingsV2Supported && this.model.labsSeen !== null && !this.model.labsSeen.includes(LAB_ID_SETTINGS_V2)) {
-                    Text(tr('labs_new_badge'))
-                      .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
-                      .minFontScale(Tokens.typeMinScale('badge'))
-                      .maxFontScale(Tokens.typeMaxScale('badge'))
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(Colors.ai)
-                      .padding({ left: Tokens.spaceSm, right: Tokens.spaceSm, top: 2, bottom: 2 })
-                      .backgroundColor(Colors.aiWash)
-                      .borderRadius(Tokens.radiusCapsule)
-                  }
-                }
-                Text(tr('labs_settings_v2_grad_hint'))
-                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(Colors.secondary)
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
-
-              if (this.loading && !this.settingsV2Supported) {
-                LoadingProgress().width(24).height(24)
-              } else {
-                Toggle({ type: ToggleType.Switch, isOn: this.settingsV2 })
-                  .selectedColor(Colors.positive)
-                  .enabled(this.settingsV2Supported && !this.settingsV2Saving)
-                  .accessibilityText(tr('labs_settings_v2_grad_title'))
-                  .onChange((isOn: boolean) => {
-                    void this.toggleSettingsV2(isOn);
-                  })
-                  .id('settings.labs.settings_v2')
-              }
-            }
-            .width('100%')
-            .constraintSize({ minHeight: Tokens.controlBar })
-            .padding(Tokens.spaceL)
-
-            if (this.settingsV2Supported && !this.settingsV2) {
-              Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.spaceL })
-              Row({ space: Tokens.spaceS }) {
-                Button(tr('labs_reset_default'), { type: ButtonType.Capsule })
-                  .attributeModifier(ButtonStyles.secondaryFor(this.env.isCompactSlab))
-                  .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-                  .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-                  .constraintSize({ minHeight: Tokens.controlBar })
-                  .enabled(!this.settingsV2Saving)
-                  .accessibilityText(tr('labs_reset_default'))
-                  .onClick(() => {
-                    void this.toggleSettingsV2(true);
-                  })
-                  .id('settings.labs.settings_v2.reset')
-              }
-              .width('100%')
-              .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceS, bottom: Tokens.spaceS })
-            }
-
-            if (shouldShowSettingsCopyEntry(this.listedManagerCount(), this.settingsV2)) {
-              Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.spaceL })
-              Button({ type: ButtonType.Normal }) {
-                Row({ space: Tokens.spaceM }) {
-                  SymbolGlyph($r('sys.symbol.square_and_pencil'))
-                    .fontSize('18vp')
-                    .fontColor([Colors.iconAccent])
-                    .accessibilityLevel('no')
-                  Column({ space: Tokens.spaceXxs }) {
-                    Text(tr('settings_copy_to_others'))
-                      .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-                      .minFontScale(Tokens.typeMinScale('bodyUi'))
-                      .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-                      .fontColor(Colors.ink)
-                    Text(tr('settings_copy_isolation_note'))
-                      .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                      .minFontScale(Tokens.typeMinScale('caption'))
-                      .maxFontScale(Tokens.typeMaxScale('caption'))
-                      .fontColor(Colors.secondary)
-                      .maxLines(2)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
-                  SymbolGlyph(Symbols.expand).fontSize('13vp').fontColor([Colors.secondary]).accessibilityLevel('no')
-                }
-                .width('100%')
-                .constraintSize({ minHeight: Tokens.controlBar })
-                .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceM, bottom: Tokens.spaceM })
-              }
-              .width('100%')
-              .padding(0)
-              .backgroundColor(Color.Transparent)
-              .accessibilityGroup(true)
-              .accessibilityText(tr('settings_copy_to_others') + ' · ' + tr('settings_copy_isolation_note'))
-              .onClick(() => {
-                Haptics.tap();
-                this.settingsCopyOpen = true;
-              })
-              .id('settings.labs.settings_copy')
-            }
-
-            if (!this.settingsV2Supported && !this.loading) {
-              Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.spaceL })
-              Row({ space: Tokens.spaceS }) {
-                SymbolGlyph($r('sys.symbol.info_circle'))
-                  .fontSize('15vp')
-                  .fontColor([Colors.secondary])
-                  .accessibilityLevel('no')
-                Text(tr('labs_todos_v2_unsupported'))
-                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(Colors.secondary)
-                  .layoutWeight(1)
-              }
-              .width('100%')
-              .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceM, bottom: Tokens.spaceM })
-              .id('settings.labs.settings_v2.unsupported')
-            }
-
-            Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.spaceL })
-            Column({ space: Tokens.spaceS }) {
-              this.detailLine(tr('labs_scope_label'), tr('labs_settings_v2_scope'))
-              this.detailLine(tr('labs_activation_label'), tr('labs_settings_v2_activation'))
-              this.detailLine(tr('labs_rollback_label'), tr('labs_settings_v2_grad_rollback'))
-            }
-            .width('100%')
-            .padding(Tokens.spaceL)
-          }
-          .width('100%')
-          .backgroundColor(Colors.surface)
-          .borderRadius(PhoneStyle.cardRadius)
-          .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
-          .shadow(PhoneStyle.cardElevation(this.env.dark))
-        }
-        .width('100%')
-      }
     }
     .cachedCount(5)
     .width('100%')
@@ -1712,11 +1466,5 @@ export struct LabsSettingsPage {
     .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.inset, bottom: Tokens.spaceXl })
     .backgroundColor(Colors.grouped)
     .id('settings-labs-list')
-    .bindSheet($$this.settingsCopyOpen, this.settingsCopySheetBuilder(), {
-      height: SheetSize.LARGE,
-      showClose: false,
-      dragBar: true,
-      backgroundColor: Colors.sheetBackground
-    })
   }
 }

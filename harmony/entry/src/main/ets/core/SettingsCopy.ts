@@ -82,8 +82,8 @@ export function portableCopyKeyLabelKey(key: PortableCopyKey): string {
   return 'settings_copy_key_' + key;
 }
 
-export function shouldShowSettingsCopyEntry(managerCount: number, settingsV2Enabled: boolean): boolean {
-  return managerCount > 1 && settingsV2Enabled === true;
+export function shouldShowSettingsCopyEntry(managerCount: number): boolean {
+  return managerCount > 1;
 }
 
 export function buildSettingsCopyTargets(

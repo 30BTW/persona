@@ -5,7 +5,6 @@ import {
 import {
   assistantSnapshotFromRecord,
   hubUpdatePayloadFromRecord,
-  isSettingsV2Enabled,
   type SettingsV2AssistantSnapshot,
   type SettingsV2HubUpdatePayload
 } from '../core/SettingsV2Registry';
@@ -21,9 +20,9 @@ function scopeKeyFor(model?: ClientModel): string {
 }
 
 /**
- * Shared reactive state coordinator for Settings v2 enablement, assistant config snapshots,
- * and Hub update readiness status across `Index.ets`, `SettingsPage.ets`, `SettingsV2View.ets`,
- * and `LabsSettingsPage.ets` without modifying `ClientModel.ets`.
+ * Shared reactive state coordinator for assistant config snapshots and Hub update readiness status
+ * across `Index.ets`, `SettingsV2View.ets`, `LabsSettingsPage.ets`, `PhoneAgentSettingsPage.ets`,
+ * and `SettingsV2Subpages.ets` without modifying `ClientModel.ets`.
  */
 @ObservedV2
 export class SettingsV2StateStore {
@@ -55,14 +54,6 @@ export class SettingsV2StateStore {
       return this.assistantSnapshot;
     }
     return this.cachedSnapshots.get(key) || {};
-  }
-
-  /** Whether Settings v2 should replace the legacy Settings home for `model`. */
-  isEnabled(model?: ClientModel): boolean {
-    if (!model || !model.profile?.id || model.demo) {
-      return false;
-    }
-    return isSettingsV2Enabled(this.snapshotFor(model));
   }
 
   /** Returns current cached Hub update payload if active for `model`. */

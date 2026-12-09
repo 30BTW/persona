@@ -477,11 +477,15 @@ export struct PhoneSettingsDevicePages {
           if (this.model.machines.length > 0) this.action(tr('codex_dirs_manage'),'settings.hub.codex_dirs',()=>this.openMachineCodexDirs())
           this.action(tr('connect'),'settings.hub.add',()=>this.onPair())
         } else if (this.page==='phone_pairing') {
-          this.action(tr('net_pair_qr_header'),'settings.pairing.connect_qr',()=>{ this.postPairingTab='connect_qr'; this.postPairingOpen=true; })
+          if (this.model.profile.id && !this.model.demo) {
+            this.action(tr('net_pair_qr_header'),'settings.pairing.connect_qr',()=>{ this.postPairingTab='connect_qr'; this.postPairingOpen=true; })
+          }
           this.action(tr('connect'),'settings.pairing.connect',()=>this.onPair())
-          this.action(tr('phone_machines'),'settings.pairing.machines',()=>this.onOpen('machines'))
-          if (this.model.machines.length > 0) this.action(tr('codex_dirs_manage'),'settings.pairing.codex_dirs',()=>this.openMachineCodexDirs())
-          this.action(tr('devices'),'settings.pairing.devices',()=>this.onOpen('devices'))
+          if (this.model.profile.id && !this.model.demo) {
+            this.action(tr('phone_machines'),'settings.pairing.machines',()=>this.onOpen('machines'))
+            if (this.model.machines.length > 0) this.action(tr('codex_dirs_manage'),'settings.pairing.codex_dirs',()=>this.openMachineCodexDirs())
+            this.action(tr('devices'),'settings.pairing.devices',()=>this.onOpen('devices'))
+          }
         }
       }.width('100%').backgroundColor(Colors.card(this.elevated)).borderRadius(PhoneStyle.cardRadius).clip(true) }
       ListItem() {

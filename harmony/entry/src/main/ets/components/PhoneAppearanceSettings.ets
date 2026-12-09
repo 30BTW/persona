@@ -18,7 +18,6 @@ import { tr } from '../design/Strings';
 import { Haptics } from '../platform/Haptics';
 import { HAND_PREFERENCE_MODES, HandPreferenceMode } from '../core/HandPreference';
 import { nativeHandPreference, NativeHandPreference } from '../platform/NativeHandPreference';
-import { assistantProfilePathForManager, managerHeader, resolveSettingsV2Enabled } from '../core/LabsSettings';
 import { shouldShowSettingsCopyEntry } from '../core/SettingsCopy';
 import { SettingsCopySheet } from './SettingsCopySheet';
 
@@ -41,21 +40,17 @@ export struct PhoneAppearanceSettings {
     this.ownerScope = this.model.scope();
     this.ownerGeneration = this.model.connectionGeneration();
     this.model.loadNextSuggestions().catch(() => undefined);
-    void this.loadSettingsV2State();
   }
   @Monitor('model.profile', 'model.connected')
   nextSuggestionsOwnerChanged(): void {
     this.model.loadNextSuggestions().catch(() => undefined);
-    void this.loadSettingsV2State();
   }
-  aboutToDisappear(): void { this.owner = undefined; this.settingsV2Seq++; }
+  aboutToDisappear(): void { this.owner = undefined; }
   @Local textSize: PhoneTextSizePreference = phoneTextSize;
   @Local environment: NativeEnvironment = nativeEnvironment;
   @Local handPreference: NativeHandPreference = nativeHandPreference;
   @Local private pressedStyleKey: string = '';
-  @Local private settingsV2Enabled: boolean = false;
   @Local private settingsCopyOpen: boolean = false;
-  private settingsV2Seq: number = 0;
 
   private activeManagerId(): string {
     return (this.model.profile.manager || this.model.rosterDefaultId || '').trim();
@@ -70,42 +65,10 @@ export struct PhoneAppearanceSettings {
     return id || tr('persona');
   }
 
-  private async loadSettingsV2State(): Promise<void> {
-    const seq = ++this.settingsV2Seq;
-    const owner = this.model;
-    if (!owner.connected && !owner.demo) {
-      this.settingsV2Enabled = false;
-      return;
-    }
-    const generation = owner.connectionGeneration();
-    const scope = owner.scope();
-    const manager = this.activeManagerId();
-    try {
-      const assistant = await owner.repo().call(
-        assistantProfilePathForManager(manager),
-        'GET',
-        {},
-        '',
-        undefined,
-        false,
-        undefined,
-        false,
-        undefined,
-        managerHeader(manager)
-      );
-      if (seq !== this.settingsV2Seq || this.owner !== this.model || !owner.owns(generation, scope)) return;
-      this.settingsV2Enabled = resolveSettingsV2Enabled(assistant, false);
-    } catch (_) {
-      if (seq === this.settingsV2Seq && this.owner === this.model) {
-        this.settingsV2Enabled = false;
-      }
-    }
-  }
-
   private canShowSettingsCopy(): boolean {
-    if (!this.model.connected && !this.model.demo) return false;
+    if (!this.model.connected || this.model.demo) return false;
     const managerCount = this.model.listedManagers().filter((r: ResourceRow) => !r.isInstallingManager()).length;
-    return shouldShowSettingsCopyEntry(managerCount, this.settingsV2Enabled);
+    return shouldShowSettingsCopyEntry(managerCount);
   }
 
   @Builder settingsCopyRow() {

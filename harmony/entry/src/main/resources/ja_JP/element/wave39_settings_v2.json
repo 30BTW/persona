@@ -199,6 +199,14 @@
     {
       "name": "settings_v2_entry_count",
       "value": "{count} 項目"
+    },
+    {
+      "name": "settings_v2_unpaired_hint",
+      "value": "Hub をペアリングするとアシスタント、モデル、コンピュータを同期できます。下の端末設定は今すぐ利用できます。"
+    },
+    {
+      "name": "settings_v2_demo_hint",
+      "value": "ローカルデモモードを体験中です。端末設定はそのまま利用でき、実際の Hub に接続するとアシスタントやコンピュータを管理できます。"
     }
   ]
 }

@@ -10,10 +10,9 @@ import {
   formatSettingsV2CategoryPage,
   hubUpdatePayloadFromRecord,
   isSettingsV2CategoryPage,
-  isSettingsV2Enabled,
-  isSettingsV2RecordEnabled,
   modifiedSettingsV2Categories,
   parseSettingsV2CategoryPage,
+  resolveSettingsV2AccessMode,
   resolveSettingsV2CategoryDestination,
   resolveSettingsV2HubBadge,
   searchSettingsV2,
@@ -68,27 +67,24 @@ function defaultPairedContext(overrides = {}) {
   };
 }
 
-test('Settings v2 gating is strictly enabled only when assistant.settings_v2 === true', () => {
-  assert.equal(isSettingsV2Enabled(undefined), false);
-  assert.equal(isSettingsV2Enabled(null), false);
-  assert.equal(isSettingsV2Enabled({}), false);
-  assert.equal(isSettingsV2Enabled({ settings_v2: false }), false);
-  assert.equal(isSettingsV2Enabled({ settings_v2: true }), true);
-
-  assert.equal(isSettingsV2RecordEnabled(undefined), false);
-  assert.equal(isSettingsV2RecordEnabled({ settings_v2: 'true' }), false);
-  assert.equal(isSettingsV2RecordEnabled({ settings_v2: true }), true);
+test('Settings v2 classifies all four connection states and parses assistant snapshots without settings_v2 gating', () => {
+  assert.equal(resolveSettingsV2AccessMode(false, false, false), 'unpaired');
+  assert.equal(resolveSettingsV2AccessMode(false, false, true), 'unpaired');
+  assert.equal(resolveSettingsV2AccessMode(true, true, true), 'demo');
+  assert.equal(resolveSettingsV2AccessMode(false, true, false), 'demo');
+  assert.equal(resolveSettingsV2AccessMode(true, false, false), 'offline');
+  assert.equal(resolveSettingsV2AccessMode(true, false, true), 'paired');
 
   const snap = assistantSnapshotFromRecord({
-    settings_v2: true,
+    settings_v2: false,
     todos_v2: true,
     next_suggestions: false,
     default_permission_mode: 'acceptEdits'
   });
-  assert.equal(isSettingsV2Enabled(snap), true);
   assert.equal(snap.todos_v2, true);
   assert.equal(snap.next_suggestions, false);
   assert.equal(snap.default_permission_mode, 'acceptEdits');
+  assert.equal(modifiedSettingsV2Categories(snap, {}).has('labs'), false);
 });
 
 test('Settings v2 defines 4 flat groups with assistant scoping and all 17 categories', () => {
@@ -186,6 +182,19 @@ test('unpaired and demo visibility gating hides Hub-only groups cleanly', () => 
   );
   assert.equal(settingsV2EntriesInCategory('hub', demoCtx).length, 0);
   assert.equal(settingsV2EntriesInCategory('labs', demoCtx).length, 0);
+
+  // Local preferences, pairing, about, and diagnostics stay reachable and searchable when unpaired or in Demo mode.
+  const generalIds = settingsV2EntriesInCategory('general', demoCtx).map((e) => e.id);
+  assert.deepEqual(generalIds, ['phone_language_options', 'translation', 'navigation_order', 'storage', 'about']);
+  const appearanceIds = settingsV2EntriesInCategory('appearance', demoCtx).map((e) => e.id);
+  assert.deepEqual(appearanceIds, ['appearance', 'phone_look_color', 'phone_look_style', 'phone_look_scheme', 'phone_agent_layout']);
+  assert.deepEqual(settingsV2EntriesInCategory('notifications', demoCtx).map((e) => e.id), ['notifications']);
+  assert.deepEqual(settingsV2EntriesInCategory('devices', demoCtx).map((e) => e.id), ['phone_pairing', 'diagnostics']);
+  assert.ok(searchSettingsV2('hub', demoCtx, (k) => k).entries.some((m) => m.routePage === 'phone_pairing'));
+  assert.ok(searchSettingsV2('pair', demoCtx, (k) => k).entries.some((m) => m.routePage === 'phone_pairing'));
+  assert.ok(searchSettingsV2('连接', demoCtx, (k) => k).entries.some((m) => m.routePage === 'phone_pairing'));
+  assert.ok(searchSettingsV2('diagnostics', demoCtx, (k) => k).entries.some((m) => m.routePage === 'diagnostics'));
+  assert.ok(searchSettingsV2('about', demoCtx, (k) => k).entries.some((m) => m.routePage === 'about'));
 
   // Without optional features, gated capability items omit cleanly without breaking core entries.
   const minimalPaired = defaultPairedContext({
@@ -310,7 +319,6 @@ test('modified only detects customized assistant and device settings with zero d
   // Real modified server and device preferences mark exact matching categories.
   const modified = modifiedSettingsV2Categories(
     assistantSnapshotFromRecord({
-      settings_v2: false,
       main_tasks_quiet: false,
       owner_words_triage_enabled: true,
       memory_dreaming: true,
@@ -346,8 +354,9 @@ test('modified only detects customized assistant and device settings with zero d
   const filtered = settingsV2Sections(ctx, true, modified);
   assert.deepEqual(filtered.map((s) => s.group.id), ['preferences', 'intelligence', 'system']);
 
-  // Selective lab only -> only System group appears when Modified only is active.
-  const labsOnly = modifiedSettingsV2Categories({ settings_v2: false }, {});
+  // Selective lab only -> only System group appears when Modified only is active; older-Hub settings_v2: false is ignored.
+  assert.equal(modifiedSettingsV2Categories(assistantSnapshotFromRecord({ settings_v2: false }), {}).size, 0);
+  const labsOnly = modifiedSettingsV2Categories({ todos_v2: false }, {});
   assert.deepEqual([...labsOnly], ['labs']);
   const labsOnlySections = settingsV2Sections(ctx, true, labsOnly);
   assert.equal(labsOnlySections.length, 1);
@@ -454,22 +463,57 @@ test('SettingsV2View, SettingsPage, Index, and LabsSettingsPage obey design syst
   assert.match(v2View, /Tokens\.controlBar/);
   assert.match(v2View, /else if \(action === 'first_chat'\) this\.onStartFirstChat\(\);/);
 
-  // SettingsPage and Index gate behind settings_v2 while preserving legacy SettingsDirectory and weekly_review.
-  assert.match(settingsPage, /settingsV2Store\.isEnabled\(this\.model\)/);
-  assert.match(settingsPage, /isSettingsV2CategoryPage\(this\.page\)/);
+  // Unpaired and Demo cards render in SettingsV2View with clear pairing and demo exit actions.
+  assert.match(v2View, /resolveSettingsV2AccessMode\(/);
+  assert.match(v2View, /id\('settings_v2\.unpaired_card'\)/);
+  assert.match(v2View, /id\('settings_v2\.unpaired\.pair'\)/);
+  assert.match(v2View, /id\('settings_v2\.unpaired\.demo'\)/);
+  assert.match(v2View, /id\('settings_v2\.demo_card'\)/);
+  assert.match(v2View, /id\('settings_v2\.demo\.pair'\)/);
+  assert.match(v2View, /id\('settings_v2\.demo\.exit'\)/);
+
+  // SettingsPage and Index cut over to the single SettingsV2Home/SettingsV2View home without settings_v2 toggle gating.
+  assert.doesNotMatch(settingsPage, /settingsV2Store\.isEnabled/);
+  assert.match(settingsPage, /this\.page === '' \|\| this\.page === 'settings_v2' \|\| isSettingsV2CategoryPage\(this\.page\)/);
   assert.match(settingsPage, /else this\.delegatedPage\(\)/);
 
-  assert.match(indexSrc, /this\.settingsV2Store\.isEnabled\(this\.model\)/);
-  assert.match(indexSrc, /SettingsV2Home\(/);
-  assert.match(indexSrc, /SettingsDirectory\(/);
+  const settingsRootBlock = indexSrc.slice(
+    indexSrc.indexOf('@Builder private settingsRoot('),
+    indexSrc.indexOf('@Builder settingsList()')
+  );
+  assert.doesNotMatch(indexSrc, /settingsV2Store\.isEnabled/);
+  assert.match(settingsRootBlock, /SettingsV2Home\(/);
+  assert.doesNotMatch(settingsRootBlock, /SettingsDirectory\(/);
+  assert.match(settingsRootBlock, /onPair:\s*\(\)\s*=>\s*this\.pairFromSettings\(\)/);
+  assert.match(settingsRootBlock, /onDemo:\s*\(\)\s*=>/);
+  assert.match(settingsRootBlock, /onExitDemo:\s*\(\)\s*=>/);
   assert.match(indexSrc, /isSettingsV2CategoryPage\(this\.phoneSettingsPage\)/);
+  assert.match(indexSrc, /!this\.model\.profile\.id && \['notifications', 'translation', 'diagnostics'\]\.includes\(page\)/);
   assert.match(indexSrc, /if \(page === 'weekly_review'\) \{ this\.phoneSettingsShown = false; this\.spacesShown = false; this\.openWeeklyReviewSheet\(\); return; \}/);
 
-  // SettingsV2State queues forced/revision-bumped refreshes behind in-flight fetches.
+  // Legacy page keys (phone_settings_advanced, settings_v2, weekly_review) remain routable.
+  assert.match(indexSrc, /this\.phoneSettingsPage==='phone_settings_advanced'/);
+  assert.match(indexSrc, /this\.settingsKind\(param\)==='phone_settings_advanced'/);
+
+  // PhoneSettingsDevicePages keeps pairing connect action always reachable while gating Hub-only rows when unpaired/demo.
+  const devicePages = readFileSync(path.join(HARMONY_ROOT, 'entry/src/main/ets/components/PhoneSettingsDevicePages.ets'), 'utf8');
+  assert.match(devicePages, /this\.page==='phone_pairing'[\s\S]*?if \(this\.model\.profile\.id && !this\.model\.demo\)[\s\S]*?settings\.pairing\.connect/);
+
+  // SettingsV2State queues forced/revision-bumped refreshes behind in-flight fetches without an isEnabled gate.
   const stateSrc = readFileSync(path.join(HARMONY_ROOT, 'entry/src/main/ets/models/SettingsV2State.ets'), 'utf8');
   assert.match(stateSrc, /pendingAssistantSync/);
   assert.match(stateSrc, /inFlightAssistantRevision/);
+  assert.doesNotMatch(stateSrc, /isEnabled\(/);
 
-  // Labs toggle updates SettingsV2StateStore synchronously.
-  assert.match(labsSrc, /settingsV2StateStore\.ingestAssistantRecord\(owner, result\)/);
+  // Labs retires settings_v2 switch and duplicate SettingsCopySheet while keeping assistant snapshot sync.
+  assert.doesNotMatch(labsSrc, /settings\.labs\.settings_v2/);
+  assert.doesNotMatch(labsSrc, /toggleSettingsV2/);
+  assert.doesNotMatch(labsSrc, /SettingsCopySheet/);
+  assert.match(labsSrc, /settingsV2StateStore\.ingestAssistantRecord\(/);
+
+  // PhoneAppearanceSettings owns the single SettingsCopySheet entry without settings_v2 gating.
+  const appearanceSrc = readFileSync(path.join(HARMONY_ROOT, 'entry/src/main/ets/components/PhoneAppearanceSettings.ets'), 'utf8');
+  assert.match(appearanceSrc, /SettingsCopySheet\(/);
+  assert.doesNotMatch(appearanceSrc, /resolveSettingsV2Enabled/);
+  assert.doesNotMatch(appearanceSrc, /loadSettingsV2State/);
 });

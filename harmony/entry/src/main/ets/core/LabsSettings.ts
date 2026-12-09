@@ -17,7 +17,6 @@ export const LAB_ID_TODOS_V2: string = 'todos_v2';
 export const LAB_ID_TIMELINE_HIGHLIGHTS: string = 'timeline_highlights';
 export const LAB_ID_TASKS_KERNEL: string = 'tasks_kernel';
 export const LAB_ID_INTELLIGENT_UI_V1: string = 'intelligent_ui_v1';
-export const LAB_ID_SETTINGS_V2: string = 'settings_v2';
 export const LAB_ID_OWNER_WORDS_TRIAGE: string = 'owner_words_triage_enabled';
 export const LAB_ID_VERIFY_DRAWER: string = 'verify_drawer';
 export const VERIFY_DRAWER_STORAGE_KEY: string = 'persona.labs.verify_drawer';
@@ -193,7 +192,6 @@ export function buildCollaborationRolesTogglePayload(value: boolean, expected: b
   return payload;
 }
 
-export const SETTINGS_V2_DEFAULT: boolean = true;
 export const TASKS_KERNEL_DEFAULT: boolean = true;
 
 export function isTasksKernelSupported(raw: Record<string, Object> | undefined): boolean {
@@ -374,36 +372,6 @@ export function buildLabsSeenPayload(ids: readonly string[]): Record<string, Obj
 export function assistantProfilePathForManager(managerId: string): string {
   const clean = (managerId || '').trim();
   return '/api/v1/assistant' + (clean ? '?manager=' + encodeURIComponent(clean) : '');
-}
-
-export function isSettingsV2Supported(raw: Record<string, Object> | undefined): boolean {
-  if (!raw) return false;
-  return typeof raw['settings_v2'] === 'boolean';
-}
-
-/**
- * `settings_v2` graduated default-on on supporting Hubs (`#25006`): supporting Hubs send `settings_v2: true`
- * unless the user explicitly opted out (`false`). Older hubs omitting it remain on standard Settings (`false`).
- */
-export function resolveSettingsV2Enabled(raw: Record<string, Object> | undefined, fallback: boolean = false): boolean {
-  if (!raw) return fallback;
-  const flag = raw['settings_v2'];
-  if (typeof flag === 'boolean') return flag;
-  return fallback;
-}
-
-export function isSettingsV2OptedOut(raw: Record<string, Object> | undefined): boolean {
-  return !!raw && raw['settings_v2'] === false;
-}
-
-export function buildSettingsV2TogglePayload(value: boolean): Record<string, Object> {
-  const payload: Record<string, Object> = {};
-  payload['settings_v2'] = value;
-  return payload;
-}
-
-export function buildSettingsV2ResetPayload(): Record<string, Object> {
-  return buildSettingsV2TogglePayload(SETTINGS_V2_DEFAULT);
 }
 
 export function isOwnerWordsTriageSupported(raw: Record<string, Object> | undefined): boolean {

@@ -53,13 +53,11 @@ import {
 import {
   MAX_SKILL_IMPORT_ZIP_BYTES,
   ORCHESTRATION_POLICY_TIERS,
-  SETTINGS_V2_DEFAULT,
   TASKS_KERNEL_DEFAULT,
   buildModelLedBundleApplyPayload,
   buildOrchestrationPolicyPayload,
   buildReadSettingsUpdatePayload,
   buildRepositorySavePayload,
-  buildSettingsV2ResetPayload,
   buildSkillImportInstallPayload,
   buildSkillImportPreviewPayload,
   buildSkillImportRefOpPayload,
@@ -71,7 +69,6 @@ import {
   hasPendingModelLedBundleItems,
   isAutonomousConfirmationRequiredError,
   isKnownOrchestrationPolicy,
-  isSettingsV2OptedOut,
   isTasksKernelOptedOut,
   mergeModelLedBundleApplyIntoAssistant,
   modelLedBundleSettingLabelKey,
@@ -340,14 +337,10 @@ test('InboxSuggestionErrors formats external entity display and mail-thread grou
 
 // ── 3. Settings v2 Graduation, Repositories & Skills, Governance ─────────────────────────
 
-test('Settings v2 & Tasks Kernel graduation defaults and opted-out modified tracking', () => {
-  assert.equal(SETTINGS_V2_DEFAULT, true);
+test('Tasks Kernel graduation defaults and Settings v2 modified tracking without settings_v2 opt-out', () => {
   assert.equal(TASKS_KERNEL_DEFAULT, true);
-  assert.equal(isSettingsV2OptedOut({ settings_v2: false }), true);
-  assert.equal(isSettingsV2OptedOut({ settings_v2: true }), false);
   assert.equal(isTasksKernelOptedOut({ tasks_kernel: false }), true);
   assert.equal(isTasksKernelOptedOut({}), false);
-  assert.deepEqual(buildSettingsV2ResetPayload(), { settings_v2: true });
   assert.deepEqual(buildTasksKernelResetPayload(false), { tasks_kernel: true, expected_tasks_kernel: false });
 
   // Registry: Repositories & Skills added to Capabilities, saved_prompts in Skills, about_me in Memory
@@ -373,9 +366,9 @@ test('Settings v2 & Tasks Kernel graduation defaults and opted-out modified trac
   const searchRepos = searchSettingsV2('git', ctx, (k) => k);
   assert.ok(searchRepos.categories.some((c) => c.id === 'repositories'));
 
-  // modifiedSettingsV2Categories marks 'labs' on false, NOT on true; marks 'automation' on non-guided policy
+  // modifiedSettingsV2Categories ignores older-Hub settings_v2: false and marks 'labs' on tasks_kernel: false; marks 'automation' on non-guided policy
   const defaultMods = modifiedSettingsV2Categories(
-    assistantSnapshotFromRecord({ settings_v2: true, tasks_kernel: true, orchestration_policy: 'guided', notes: '' }),
+    assistantSnapshotFromRecord({ settings_v2: false, tasks_kernel: true, orchestration_policy: 'guided', notes: '' }),
     {}
   );
   assert.equal(defaultMods.has('labs'), false);
@@ -383,8 +376,7 @@ test('Settings v2 & Tasks Kernel graduation defaults and opted-out modified trac
 
   const customMods = modifiedSettingsV2Categories(
     assistantSnapshotFromRecord({
-      settings_v2: false,
-      tasks_kernel: true,
+      tasks_kernel: false,
       orchestration_policy: 'autonomous',
       notes: 'Owner prefers concise summaries'
     }),

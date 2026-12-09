@@ -199,6 +199,14 @@
     {
       "name": "settings_v2_entry_count",
       "value": "{count} items"
+    },
+    {
+      "name": "settings_v2_unpaired_hint",
+      "value": "Pair a Hub to sync your assistant, models, and computers. Local preferences below work right away."
+    },
+    {
+      "name": "settings_v2_demo_hint",
+      "value": "You are exploring local demo mode. Local preferences work here; connect a real Hub to manage assistants and computers."
     }
   ]
 }
