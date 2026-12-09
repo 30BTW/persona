@@ -4,6 +4,7 @@ import { errorText } from "../../lib/api";
 import { field, useFeed } from "../../lib/feed";
 import { safeWebURL } from "../../lib/format";
 import { openTask } from "../../lib/handoff";
+import { latestTaskConclusion, projectedWaitingReason } from "../../lib/needs-you-summary";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { putTodo, refreshTodos } from "../../lib/store";
 import { heldDelivery, interruption, updateTodo, type Todo, type TodoStatus, updateTodoReply } from "../../lib/todos";
@@ -11,6 +12,8 @@ import { sayStillRunning } from "../../lib/still-running";
 import { cx, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { progressOf, useTaskNow } from "./Tasks";
+import { latestReview } from "../../lib/supervision";
+import { TaskSourceLabel } from "./TaskSourceLabel";
 import { OpenEntry, retryTaskNow, ROW_ACTIONS, useRetrying, waitsLabel } from "./TaskRows";
 import { TaskWaitInfo } from "./TaskWaitInfo";
 
@@ -22,7 +25,7 @@ import { TaskWaitInfo } from "./TaskWaitInfo";
 export default function WaitingTaskRow({ rowKey, todo, status, countsOpenAttr, hideTitle = false }: { rowKey?: string; todo: Todo; status: TodoStatus; countsOpenAttr: { "data-counts-open"?: string }; hideTitle?: boolean }) {
   const task = useTaskNow(todo);
   const retrying = useRetrying(todo.id);
-  const summary = useFeed((s) => {
+  const summaryFeed = useFeed((s) => {
     const done = todo.origin ? s.feeds[todo.origin]?.findLast((it) => it.kind === "receipt" && it.ref === todo.id && field(it, "state") !== "failed") : undefined;
     return done ? field(done, "summary") : undefined;
   });
@@ -35,9 +38,23 @@ export default function WaitingTaskRow({ rowKey, todo, status, countsOpenAttr, h
   const canContinue = cutOff && (cut ? cut.canContinue : true);
   const hold = heldDelivery(todo);
   const approval = !cutOff && hold?.unblock === "user";
+  const projectedReason = projectedWaitingReason(todo);
+  const conclusion = latestTaskConclusion(todo);
+  const review = latestReview(todo.supervision);
+  const sourceConversation = todo.origin?.trim() || todo.supervision?.supervisor?.trim() || "";
+  const stopped = todo.view?.reason === "stopped_unfinished";
+  // Any Needs-you task that reached this fallback has no question or decision card to draw. The hub's projected
+  // reason covers stopped-unfinished and an external run waiting on the owner; without it the ledger conclusion
+  // still says what happened (#26204).
+  const summary = !cutOff && (todo.view?.section === "needs_you" || todo.view?.section === "can_wait" || stopped);
   const line = cutOff ? cut?.reason
     : approval ? hold.gate
-      : todo.supervision?.state === "pending_review" ? (summary && plainMarkdown(summary)) || progressOf(task?.lead)?.text : undefined;
+      : todo.supervision?.state === "pending_review" ? (summaryFeed && plainMarkdown(summaryFeed)) || progressOf(task?.lead)?.text
+        : summary ? projectedReason || conclusion || progressOf(task?.lead)?.text
+          : undefined;
+  const conclusionLine = summary && conclusion && conclusion !== line ? conclusion : "";
+  const reviewNote = summary && review?.note?.trim() && review.note.trim() !== conclusion ? review.note.trim() : "";
+  const stoppedHint = summary && !line && !conclusionLine && !reviewNote ? t("assistant-tasks.stopped_unfinished_hint") : "";
   const label = cut?.invalid ? t("lib-api-errors.invalid_label")
     : approval ? t("assistant-tasks.delivery_ok") // its own words: no permission card waits (#13191)
       : waitsLabel(todo, status, task?.status === status ? task.wait : undefined);
@@ -81,6 +98,14 @@ export default function WaitingTaskRow({ rowKey, todo, status, countsOpenAttr, h
         <span className={cx("shrink-0 text-xs", cutOff ? "text-ink" : "text-ink-2")}>{label}</span>
       </div>}
       {line && <div className={cx("text-xs", hideTitle ? "" : "pl-6", cut && !cut.canContinue ? "whitespace-normal" : "truncate", cutOff ? "text-ink" : "text-ink-2")}>{line}</div>}
+      {conclusionLine && <p data-needs-conclusion className={cx("whitespace-pre-wrap text-xs leading-relaxed text-ink-2 select-text [overflow-wrap:anywhere]", hideTitle ? "" : "pl-6")}>{conclusionLine}</p>}
+      {reviewNote && <p data-needs-review-note className={cx("whitespace-pre-wrap text-xs leading-relaxed text-ink-3 select-text [overflow-wrap:anywhere]", hideTitle ? "" : "pl-6")}>{reviewNote}</p>}
+      {stoppedHint && <p data-needs-conclusion className={cx("text-xs leading-relaxed text-ink-2", hideTitle ? "" : "pl-6")}>{stoppedHint}</p>}
+      {(summary || sourceConversation) && (
+        <div className={cx("flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1", hideTitle ? "" : "pl-6")}>
+          {sourceConversation && <TaskSourceLabel todo={todo} conversation="" className="inline-flex" />}
+        </div>
+      )}
       {approval && (
         <div data-card-keys className={cx(ROW_ACTIONS, "flex-wrap", hideTitle && "pl-0")}>
           <button type="button" data-open-task={todo.id} onClick={() => openTask(todo.id)} className="touch-hit inline-flex items-center gap-1 whitespace-nowrap font-semibold text-ink hover:underline">

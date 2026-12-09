@@ -359,6 +359,7 @@ function TaskProgressMeter({ meter: { value, total, source }, blocked, title, la
 /** The task's line in Needs you when no card of its agent stands for it: what it waits for (a waiting one's, `wait`,
  *  #11090). */
 export function waitsLabel(todo: Todo, status: TodoStatus, wait?: WaitReason): string {
+  if (todo.view?.reason === "stopped_unfinished") return t("assistant-tasks.stopped_unfinished_status");
   if (todo.wait != null) return waitSummary(todo.wait);
   if (todo.supervision?.state === "pending_review") return t("assistant-tasks.review_pending");
   if (todo.supervision?.state === "needs_user") return t("assistant-tasks.review_needs_user");

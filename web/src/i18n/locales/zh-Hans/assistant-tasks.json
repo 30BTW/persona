@@ -226,6 +226,8 @@
   "agent_stopped": "已停止",
   "todo_chip": "待办：{state}",
   "source_from": "来自 {name}",
+  "stopped_unfinished_hint": "Agent 尚未给出最终结果就停下了。打开任务查看最近结论，再决定下一步。",
+  "stopped_unfinished_status": "已停下，尚无最终结果",
   "todo_waiting_merge": "等待合并",
   "start_cause_connection_lost": "与该电脑的连接已断开",
   "start_cause_offline": "该电脑当前处于离线状态",

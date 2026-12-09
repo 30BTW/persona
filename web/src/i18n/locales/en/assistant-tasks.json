@@ -239,6 +239,8 @@
   "agent_stopped": "Stopped",
   "todo_chip": "To-do: {state}",
   "source_from": "from {name}",
+  "stopped_unfinished_hint": "The Agent stopped without a final report. Open the task to see its last result and decide the next step.",
+  "stopped_unfinished_status": "Stopped without a final report",
   "todo_waiting_merge": "Waiting to merge",
   "start_cause_connection_lost": "The connection to this computer dropped",
   "start_cause_offline": "This computer is offline",

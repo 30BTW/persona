@@ -116,6 +116,30 @@ describe("tray row and fold shapes (#24596)", () => {
     expect(host.querySelector("[data-failed-task=failed]")).not.toBeNull();
   });
 
+  it("tells a stopped unfinished task's wait and conclusion when opened (#26204)", async () => {
+    const stopped = makeTodo({
+      id: "stopped", title: "Review the archived path alias", origin: "conv-review",
+      view: { phase: "needs_you", section: "needs_you", reason: "stopped_unfinished", rank: 0, line: { key: "stopped_unfinished", args: { text: "Waiting for the review report" } } },
+      supervision: { supervisor: "conv-review", state: "accepted", reviews: [{ at, verdict: "accepted", reason: "Two blockers remain; the comment is published." }] },
+    });
+    await serveTodos([stopped]);
+    const rows = [needsTask(stopped, "follow_up")];
+    const open = new Set<string>();
+    const toggle = (key: string) => { if (!open.delete(key)) open.add(key); void renderTray("needs", entriesWith({ needsYou: rows }), rows, open, toggle); };
+    await renderTray("needs", entriesWith({ needsYou: rows }), rows, open, toggle);
+
+    const folded = host.querySelector<HTMLButtonElement>('[data-needs-row="task:stopped"]')!;
+    expect(folded.tagName).toBe("BUTTON");
+
+    await act(async () => folded.click());
+    await act(async () => { await import("./TaskDecision"); });
+    const card = host.querySelector("[data-waiting-task=stopped]")!;
+    expect(card.textContent).toContain("Waiting for the review report");
+    expect(card.textContent).toContain("Two blockers remain; the comment is published.");
+    expect(card.querySelector("[data-task-source]")?.getAttribute("data-task-source")).toBe("conv-review");
+    expect(card.querySelector("[data-needs-open-entry]")).not.toBeNull();
+  });
+
   it("uses the shared fold for Shelved and Not started, with a 44 px header (S06)", async () => {
     const shelved = makeTodo({ id: "old", title: "Stale work" });
     await serveTodos([shelved]);

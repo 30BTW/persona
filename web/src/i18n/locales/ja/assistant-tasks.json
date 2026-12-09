@@ -226,6 +226,8 @@
   "agent_stopped": "停止",
   "todo_chip": "ToDo：{state}",
   "source_from": "{name} から",
+  "stopped_unfinished_hint": "エージェントは最終報告を出さずに停止しました。タスクを開いて最新の結果を確認し、次の対応を決めてください。",
+  "stopped_unfinished_status": "最終報告なしで停止",
   "todo_waiting_merge": "マージ待ち",
   "start_cause_connection_lost": "このコンピューターとの接続が切れました",
   "start_cause_offline": "このコンピューターは現在オフラインです",
