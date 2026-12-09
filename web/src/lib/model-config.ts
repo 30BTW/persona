@@ -117,6 +117,8 @@ export interface ModelPurpose {
   usage?: ModelUsage;
   /** A direct API purpose's live circuit breaker (#20353): none before its first call since the hub started. */
   circuit?: PurposeModelHealth;
+  /** Optional node execution pool reference saved on this purpose (#26948), omitted when unset or when pools are off. */
+  pool?: string;
 }
 
 /** What a purpose's last failed call ran into, as the hub tells it from the error (`assistantwire.PurposeFailureKind`). */

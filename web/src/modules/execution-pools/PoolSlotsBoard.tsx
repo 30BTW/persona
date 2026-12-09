@@ -114,8 +114,8 @@ export function PoolSlotsBoard({ slots, ctx, pools, renderBinding, children }: B
   return (
     <div className="mx-auto max-w-3xl" data-testid="pool-slots-board">
       <header className="mb-4">
-        <h3 className="text-[15px] font-semibold text-ink">{t("execution-pools.pool_board_title")}</h3>
-        <p className="mt-1 text-[12.5px] text-ink-3">{t("execution-pools.pool_board_hint")}</p>
+        <h3 className="text-card-title font-semibold text-ink">{t("execution-pools.pool_board_title")}</h3>
+        <p className="mt-1 text-submeta text-ink-3">{t("execution-pools.pool_board_hint")}</p>
       </header>
       {children}
       {slots.groups.map((g) => {
@@ -135,14 +135,14 @@ export function PoolSlotsBoard({ slots, ctx, pools, renderBinding, children }: B
               onClick={() => toggle(key, g.defaultOpen ?? true)}
               className="group mb-1.5 flex w-full items-center gap-1.5 rounded-control px-1 py-0.5 text-left"
             >
-              <span className="text-[12px] font-medium text-ink-3 group-hover:text-ink-2">{t(g.labelKey)}</span>
+              <span className="text-submeta font-medium text-ink-3 group-hover:text-ink-2">{t(g.labelKey)}</span>
               <Icon
                 name="chevronRight"
                 size={10}
                 stroke={2}
                 className={cx("text-ink-3 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")}
               />
-              <span className="ml-auto text-[11.5px] text-ink-3" data-testid={`pool-slot-group-summary-${g.id}`}>
+              <span className="ml-auto text-submeta text-ink-3" data-testid={`pool-slot-group-summary-${g.id}`}>
                 {[
                   groupSettable.length ? t("execution-pools.pool_group_bound", { bound, total: groupSettable.length }) : "",
                   groupPanels.length ? t("execution-pools.pool_group_refs", { count: refs }) : "",
@@ -198,16 +198,16 @@ export function SlotRow({
     >
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <span className="truncate text-[13px] text-ink">{label}</span>
+          <span className="truncate text-meta text-ink">{label}</span>
           {apiOnly && (
-            <span className="shrink-0 rounded-full bg-accent-tint px-1.5 text-[10.5px] font-medium leading-[18px] text-accent-ink">
+            <span className="shrink-0 rounded-full bg-accent-tint px-1.5 py-0.5 text-submeta font-medium text-accent-ink">
               {t("execution-pools.pool_kind_api_short")}
             </span>
           )}
         </div>
-        <div className="mt-0.5 truncate text-[11.5px] text-ink-3">{hint}</div>
+        <div className="mt-0.5 truncate text-submeta text-ink-3">{hint}</div>
       </div>
-      <div className="flex shrink-0 items-center gap-2 text-[12.5px] text-ink-2 max-sm:w-full">{children}</div>
+      <div className="flex shrink-0 items-center gap-2 text-submeta text-ink-2 max-sm:w-full">{children}</div>
     </div>
   );
 }
@@ -252,11 +252,11 @@ function PanelRow({
         className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover"
       >
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] text-ink">{t(panel.titleKey)}</div>
-          <div className="mt-0.5 truncate text-[11.5px] text-ink-3">{t(panel.hintKey)}</div>
+          <div className="truncate text-meta text-ink">{t(panel.titleKey)}</div>
+          <div className="mt-0.5 truncate text-submeta text-ink-3">{t(panel.hintKey)}</div>
         </div>
         {refs && (
-          <span className="shrink-0 text-[12px] text-ink-3" data-testid={`pool-panel-summary-${panel.id}`}>
+          <span className="shrink-0 text-submeta text-ink-3" data-testid={`pool-panel-summary-${panel.id}`}>
             {t("execution-pools.pool_panel_summary", { count: refs.length, pools: distinct })}
           </span>
         )}
@@ -272,9 +272,9 @@ function PanelRow({
           {Panel ? (
             <Panel pools={pools} onChanged={onChanged} />
           ) : failed ? (
-            <p className="px-4 py-3 text-[12px] text-red">{t("execution-pools.pool_panel_failed")}</p>
+            <p className="px-4 py-3 text-submeta text-red">{t("execution-pools.pool_panel_failed")}</p>
           ) : (
-            <p className="px-4 py-3 text-[12px] text-ink-3">{t("execution-pools.pool_panel_loading")}</p>
+            <p className="px-4 py-3 text-submeta text-ink-3">{t("execution-pools.pool_panel_loading")}</p>
           )}
         </div>
       )}
@@ -290,7 +290,7 @@ export function PoolUsageBadge({ users }: { users: readonly string[] | undefined
       data-testid="pool-usage-badge"
       title={t("execution-pools.pool_used_by", { names: users.join(", ") })}
       aria-label={t("execution-pools.pool_used_by_count", { count: users.length })}
-      className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-ink-3"
+      className="inline-flex shrink-0 items-center gap-0.5 text-submeta text-ink-3"
     >
       <Icon name="link" size={10} stroke={2} />
       {users.length}
@@ -302,7 +302,7 @@ export function PoolUsageBadge({ users }: { users: readonly string[] | undefined
 export function PoolUsedByLine({ users }: { users: readonly string[] | undefined }) {
   if (!users?.length) return null;
   return (
-    <span data-testid="pool-used-by" className="inline-flex min-w-0 items-center gap-1 text-[12px] text-ink-3">
+    <span data-testid="pool-used-by" className="inline-flex min-w-0 items-center gap-1 text-submeta text-ink-3">
       <Icon name="link" size={11} stroke={2} className="shrink-0" />
       <span className="truncate">
         {t("execution-pools.pool_used_by", { names: users.join(t("execution-pools.pool_used_by_separator")) })}
