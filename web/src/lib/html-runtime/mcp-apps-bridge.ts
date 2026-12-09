@@ -74,6 +74,7 @@ export interface McpAppsHostBridge {
 }
 
 const SENSITIVE_KEY_PATTERN = /(cookie|authorization|hub_token|access_token|secret|password)/i;
+const FORBIDDEN_PROTO_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 function sanitizeToolValue(value: unknown, depth: number): unknown {
   if (Array.isArray(value)) {
@@ -91,7 +92,7 @@ export function sanitizeToolInput(input: Record<string, unknown>, depth = 0): Re
   if (depth > 6) return {};
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(input)) {
-    if (SENSITIVE_KEY_PATTERN.test(k)) continue;
+    if (FORBIDDEN_PROTO_KEYS.has(k) || SENSITIVE_KEY_PATTERN.test(k)) continue;
     if (Array.isArray(v)) {
       out[k] = sanitizeToolValue(v, depth + 1);
     } else if (v && typeof v === "object") {
@@ -133,7 +134,10 @@ function extractMessageText(params: Record<string, unknown> | undefined): string
  * Creates a SEP-1865 JSON-RPC 2.0 host bridge adapter bound to one mounted sandbox frame.
  */
 export function createMcpAppsHostBridge(handlers: McpAppsBridgeHandlers): McpAppsHostBridge {
-  const intervalMs = Math.min(MORPH_MAX_MS, Math.max(MORPH_MIN_MS, Math.round(handlers.partialIntervalMs ?? MORPH_DEFAULT_MS)));
+  const rawInterval = typeof handlers.partialIntervalMs === "number" && Number.isFinite(handlers.partialIntervalMs)
+    ? handlers.partialIntervalMs
+    : MORPH_DEFAULT_MS;
+  const intervalMs = Math.min(MORPH_MAX_MS, Math.max(MORPH_MIN_MS, Math.round(rawInterval)));
   let initialized = false;
   let streamingLocked = false;
   let disposed = false;
@@ -221,8 +225,12 @@ export function createMcpAppsHostBridge(handlers: McpAppsBridgeHandlers): McpApp
             sendResponse(id, undefined, { code: -32602, message: "ui/message requires non-empty text" });
             return true;
           }
-          const accepted = await handlers.onMessage(text);
-          sendResponse(id, { accepted, isError: !accepted });
+          try {
+            const accepted = await handlers.onMessage(text);
+            sendResponse(id, { accepted, isError: !accepted });
+          } catch {
+            sendResponse(id, undefined, { code: -32603, message: "Internal host error" });
+          }
           return true;
         }
 
@@ -236,8 +244,12 @@ export function createMcpAppsHostBridge(handlers: McpAppsBridgeHandlers): McpApp
             sendResponse(id, undefined, { code: -32602, message: "Link target is not allowed" });
             return true;
           }
-          const opened = await handlers.onOpenLink(url);
-          sendResponse(id, { opened, isError: !opened });
+          try {
+            const opened = await handlers.onOpenLink(url);
+            sendResponse(id, { opened, isError: !opened });
+          } catch {
+            sendResponse(id, undefined, { code: -32603, message: "Internal host error" });
+          }
           return true;
         }
 
