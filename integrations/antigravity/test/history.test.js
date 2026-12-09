@@ -5,7 +5,9 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { startFakeNode, until as waitUntil } from '../../runtime-sdk/testing/fake-node.js'
 import { createAgyRuntime } from '../lib/runtime.js'
 import { createDesktopRuntime } from '../lib/desktop.js'
@@ -245,4 +247,102 @@ test('historyMs rejects Go zero times including the space form V8 mis-parses as 
   assert.equal(historyMs(new Date(real)), Date.parse(real))
   assert.equal(historyMs(Date.parse(real)), Date.parse(real))
   assert.equal(historyMs(Number.NaN), 0)
+})
+
+function rawSummaryWithInteractionMode(mode) {
+  // field 17 (trajectory_metadata, wire type 2) -> { field 25 (interaction_mode, wire type 0) = mode }
+  const inner = Buffer.from([0xc8, 0x01, mode])
+  return Buffer.concat([Buffer.from([0x8a, 0x01, inner.length]), inner])
+}
+
+test('agy history reports complete=false when conversation_summaries.db is unreadable', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-history-bad-db-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const agyDir = join(home, 'agy')
+  mkdirSync(agyDir, { recursive: true })
+  writeTranscript(agyDir, U(51), 2)
+  writeFileSync(join(agyDir, 'conversation_summaries.db'), 'not a valid sqlite database')
+
+  const { n } = await startAgy(t, home, agyDir)
+  const page = await n.peer.call('sessions.history', {
+    since: iso(NOW - 30 * DAY), until: iso(NOW + DAY), limit: 200,
+  })
+  assert.equal(page.complete, false, 'unreadable conversation_summaries.db must report complete=false')
+  assert.deepEqual(page.rows.map((r) => r.session_id), ['agy-' + U(51)])
+})
+
+test('agy history filters deleted persona-check probes, unowned internal stubs, and unowned print-mode one-shots', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-history-filters-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const agyDir = join(home, 'agy')
+  const liveCwd = join(home, 'repo')
+  const deadProbeCwd = join(home, 'persona-check-deleted')
+  const deadOwnedProbeCwd = join(home, 'persona-check-owned-deleted')
+  mkdirSync(liveCwd, { recursive: true })
+  mkdirSync(join(agyDir, 'cache'), { recursive: true })
+
+  for (const id of [U(52), U(53), U(54), U(55), U(57)]) {
+    writeTranscript(agyDir, id, 2)
+  }
+  writeFileSync(
+    join(agyDir, 'brain', U(57), '.persona-session.json'),
+    JSON.stringify({
+      version: 1,
+      raw_id: U(57),
+      runtime: 'agy',
+      launcher: 'agy',
+      prefix: 'agy-',
+      created_at: NOW - 2 * DAY,
+      cwd: deadOwnedProbeCwd,
+      awaiting_first_message: false,
+      assistant: false,
+      deferred: false,
+    }) + '\n',
+  )
+  writeFileSync(
+    join(agyDir, 'cache', 'conversation_metadata.json'),
+    JSON.stringify({
+      conversations: {
+        [U(56)]: { is_internal: true, last_modified_time: iso(NOW - 2 * DAY) },
+      },
+    }),
+  )
+
+  const db = new DatabaseSync(join(agyDir, 'conversation_summaries.db'))
+  db.exec(`
+    CREATE TABLE conversation_summaries (
+      conversation_id TEXT PRIMARY KEY,
+      status TEXT,
+      not_fully_idle INTEGER,
+      killed INTEGER,
+      step_count INTEGER,
+      title TEXT,
+      workspace_uris TEXT,
+      last_modified_time TEXT,
+      raw_summary BLOB
+    )
+  `)
+  const insert = db.prepare(`
+    INSERT INTO conversation_summaries
+      (conversation_id, status, not_fully_idle, killed, step_count, title, workspace_uris, last_modified_time, raw_summary)
+    VALUES (?, 'IDLE', 0, 0, 2, ?, ?, ?, ?)
+  `)
+  const liveUris = JSON.stringify([pathToFileURL(liveCwd).href])
+  const deadProbeUris = JSON.stringify([pathToFileURL(deadProbeCwd).href])
+  insert.run(U(52), 'Real chat', liveUris, iso(NOW - 2 * DAY), rawSummaryWithInteractionMode(1))
+  insert.run(U(53), 'Probe chat', deadProbeUris, iso(NOW - 2 * DAY), rawSummaryWithInteractionMode(1))
+  insert.run(U(54), '', liveUris, iso(NOW - 2 * DAY), rawSummaryWithInteractionMode(2))
+  insert.run(U(55), 'Titled print chat', liveUris, iso(NOW - 2 * DAY), rawSummaryWithInteractionMode(2))
+  db.close()
+
+  const { n } = await startAgy(t, home, agyDir)
+  const page = await n.peer.call('sessions.history', {
+    since: iso(NOW - 30 * DAY), until: iso(NOW + DAY), limit: 200,
+  })
+  assert.equal(page.complete, true)
+  assert.deepEqual(
+    page.rows.map((r) => r.session_id).sort(),
+    ['agy-' + U(52), 'agy-' + U(55)].sort(),
+    'only the real interactive chat and titled print chat should appear in history',
+  )
 })
