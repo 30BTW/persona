@@ -9,7 +9,7 @@ import {
   type RecoveryBundle, type RecoveryCapability, type RecoveryCheck, type RecoveryOverview,
 } from "../../lib/recovery";
 import { t } from "../../i18n";
-import { Button, copyText, cx, IconButton, Loading, toast } from "../../ui/atoms";
+import { Button, copyText, cx, IconButton, Loading } from "../../ui/atoms";
 import { Disclosure } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
 import { Group, Pill, Row, RowFailed, SettingsHint } from "./SettingsParts";
@@ -203,7 +203,7 @@ function Command({ command }: { command: string }) {
     <div className="flex items-center gap-2 rounded-control bg-inset px-2.5 py-1.5 shadow-hairline">
       <code className="min-w-0 flex-1 break-all font-mono text-submeta text-ink select-all">{command}</code>
       <IconButton icon="copy" label={t("settings-recovery.copy_command")} size={24} iconSize={12}
-        onClick={() => void copyText(command).then(() => toast(t("settings-recovery.copied"), "ok"))} />
+        onClick={() => void copyText(command, { done: t("settings-recovery.copied") })} />
     </div>
   );
 }

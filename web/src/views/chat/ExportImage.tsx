@@ -1185,9 +1185,7 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
       deletedRoot,
     });
     if (!text) return;
-    if (await copyText(text)) {
-      toast(t("chat-exportimage.copied_redacted_text"), "ok");
-    }
+    await copyText(text, { done: t("chat-exportimage.copied_redacted_text") });
   };
 
   const handleReset = () => {

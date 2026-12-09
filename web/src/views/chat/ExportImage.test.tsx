@@ -7,6 +7,7 @@ import type { ForwardChat, ForwardPick } from "../../lib/forward";
 import type { ShareImageSelectionSource, ShareImageSource } from "../../lib/share-image";
 import { SHARE_REDACT_TERMS_KEY } from "../../lib/share-redact";
 import type { Item, Session } from "../../lib/types";
+import { dropToastsSaying, Toasts } from "../../ui/atoms";
 import {
   clampShareWidth,
   computeStageScale,
@@ -1176,5 +1177,30 @@ describe("unified lazy share-image entry (views/chat/share-image.ts)", () => {
     expect(document.querySelector("[data-export-selection='user']")?.textContent).toContain("configure retries");
     expect(document.querySelector('[data-opt="expandEdges"]')).toBeNull();
     expect(document.querySelector('[data-opt="includeQuestion"]')).toBeNull();
+  });
+
+  it("emits a single redacted-text copied toast instead of stacking a duplicate Copied toast", async () => {
+    act(() => root.render(<><ExportImage source={defaultSource} onClose={() => {}} /><Toasts /></>));
+    await flushStudio();
+    act(() => {
+      for (const span of document.querySelectorAll('[aria-live="polite"] > div span')) {
+        if (span.textContent) dropToastsSaying(span.textContent);
+      }
+    });
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_000);
+    try {
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[data-testid="export-copy-text"]')!.click();
+        await Promise.resolve();
+      });
+      const toasts = [...document.querySelectorAll('[aria-live="polite"] > div')].map((el) => el.textContent);
+      expect(toasts).toEqual(["Copied redacted text"]);
+    } finally {
+      nowSpy.mockRestore();
+      act(() => {
+        dropToastsSaying("Copied");
+        dropToastsSaying("Copied redacted text");
+      });
+    }
   });
 });

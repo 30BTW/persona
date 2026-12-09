@@ -842,7 +842,7 @@ function DockerRows({ s }: { s: HubUpdateStatus }) {
           <p className="text-[12.5px] leading-relaxed text-ink-3">{st.text}</p>
           <div className="mt-1 flex items-center gap-2 rounded-control bg-inset px-2.5 py-1.5 shadow-hairline">
             <code className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink select-all">{st.copy}</code>
-            <IconButton icon="copy" label={t("settings-hubsettings.copy")} size={24} iconSize={12} onClick={() => void copyText(st.copy).then(() => toast(t("settings-hubsettings.copied"), "ok"))} />
+            <IconButton icon="copy" label={t("settings-hubsettings.copy")} size={24} iconSize={12} onClick={() => void copyText(st.copy, { done: t("settings-hubsettings.copied") })} />
           </div>
         </div>
       ))}

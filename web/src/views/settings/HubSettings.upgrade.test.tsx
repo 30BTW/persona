@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fixture from "../../../../spec/fixtures/hub-upgrade/events.json";
 import { initI18n } from "../../i18n";
 import { ApiError } from "../../lib/api";
+import { dropToastsSaying, Toasts } from "../../ui/atoms";
 import {
   type HubUpdateBackup,
   type HubUpdateEvent,
@@ -664,6 +665,39 @@ describe("Settings › Hub controlled upgrade status UI", () => {
       }
       await act(async () => root.unmount());
       root = createRoot(host);
+    }
+  });
+
+  it("does not show a false copied toast when copying a Docker update command fails", async () => {
+    await initI18n("en");
+    dropToastsSaying("Copied");
+    dropToastsSaying("Couldn't copy");
+    const prevClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const prevExecCommand = document.execCommand;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn(async () => { throw new Error("denied"); }) },
+    });
+    document.execCommand = vi.fn(() => false);
+    try {
+      current = baseStatus({ channel: "docker", can_update: false });
+      await act(async () => root.render(<><HubSettings /><Toasts /></>));
+      const copyBtn = updateCard().querySelector<HTMLButtonElement>('button[aria-label="Copy"]');
+      expect(copyBtn).not.toBeNull();
+      await act(async () => {
+        copyBtn!.click();
+        await Promise.resolve();
+      });
+      const toasts = [...document.querySelectorAll('[aria-live="polite"] > div')].map((el) => el.textContent);
+      expect(toasts).toEqual(["Couldn't copy"]);
+    } finally {
+      if (prevClipboard) Object.defineProperty(navigator, "clipboard", prevClipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+      document.execCommand = prevExecCommand;
+      act(() => {
+        dropToastsSaying("Copied");
+        dropToastsSaying("Couldn't copy");
+      });
     }
   });
 });

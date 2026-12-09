@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import { ApiError } from "../../lib/api";
 import type { RecoveryCheck, RecoveryOverview } from "../../lib/recovery";
+import { dropToastsSaying, Toasts } from "../../ui/atoms";
 import { settingsAt, settingsHref, itemIsPage } from "./nav";
 
 const api = vi.hoisted(() => ({ overview: vi.fn(), inspect: vi.fn(), verify: vi.fn() }));
@@ -144,5 +145,37 @@ it.each([
     expect(host.innerHTML).not.toMatch(/#[0-9a-fA-F]{6}/);
     if (dark) await act(async () => root.unmount());
     if (dark) { host.remove(); host = document.createElement("div"); document.body.append(host); root = createRoot(host); }
+  }
+});
+
+it("does not show a false copied toast when copying a recovery command fails", async () => {
+  await initI18n("en");
+  dropToastsSaying("Copied");
+  dropToastsSaying("Couldn't copy");
+  const prevClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const prevExecCommand = document.execCommand;
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: vi.fn(async () => { throw new Error("denied"); }) },
+  });
+  document.execCommand = vi.fn(() => false);
+  try {
+    await act(async () => root.render(<><RecoverySettings onBack={() => {}} /><Toasts /></>));
+    const copyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Copy command"]');
+    expect(copyBtn).not.toBeNull();
+    await act(async () => {
+      copyBtn!.click();
+      await Promise.resolve();
+    });
+    const toasts = [...document.querySelectorAll('[aria-live="polite"] > div')].map((el) => el.textContent);
+    expect(toasts).toEqual(["Couldn't copy"]);
+  } finally {
+    if (prevClipboard) Object.defineProperty(navigator, "clipboard", prevClipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+    document.execCommand = prevExecCommand;
+    act(() => {
+      dropToastsSaying("Copied");
+      dropToastsSaying("Couldn't copy");
+    });
   }
 });

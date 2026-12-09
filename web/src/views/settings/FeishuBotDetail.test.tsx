@@ -16,6 +16,8 @@ const connectorList = vi.hoisted(() => ({ value: [] as HubConnector[], calls: 0,
 const connectorLogin = vi.hoisted(() => vi.fn());
 const setConnector = vi.hoisted(() => vi.fn());
 const bindChannel = vi.hoisted(() => vi.fn());
+const toastSpy = vi.hoisted(() => vi.fn());
+const copyTextSpy = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/channels", async (original) => ({
   ...(await original<typeof import("../../lib/channels")>()),
   bindChannel: (...args: unknown[]) => bindChannel(...args),
@@ -37,7 +39,17 @@ vi.mock("../../lib/connectors", async (original) => ({
   connectorLogin: (...args: unknown[]) => connectorLogin(...args),
   setConnector: (...args: unknown[]) => setConnector(...args),
 }));
-vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof import("../../ui/atoms")>()), toast: () => {} }));
+vi.mock("../../ui/atoms", async (original) => {
+  const actual = await original<typeof import("../../ui/atoms")>();
+  return {
+    ...actual,
+    toast: (...args: unknown[]) => toastSpy(...args),
+    copyText: (...args: Parameters<typeof actual.copyText>) => {
+      copyTextSpy(...args);
+      return actual.copyText(...args);
+    },
+  };
+});
 import { t } from "../../i18n";
 import enFeishuBotLocale from "../../i18n/locales/en/settings-feishubot.json";
 import jaFeishuBotLocale from "../../i18n/locales/ja/settings-feishubot.json";
@@ -117,6 +129,8 @@ beforeEach(() => {
   connectorLogin.mockReset();
   setConnector.mockReset();
   bindChannel.mockReset();
+  toastSpy.mockReset();
+  copyTextSpy.mockReset();
   visibility = "visible";
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ bindings: [] }))));
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
@@ -936,5 +950,40 @@ describe("topic group policies", () => {
     });
     await clickText(t("settings-feishubot.meetings_configure_button"));
     expect(host.textContent).toContain("Waiting for tenant admin review.");
+  });
+
+  it("delegates pairing code copy feedback to copyText without firing duplicate or false-success toasts", async () => {
+    const prevClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const prevExecCommand = document.execCommand;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn(async () => { throw new Error("denied"); }) },
+    });
+    document.execCommand = vi.fn(() => false);
+    try {
+      await open(saved({
+        owner: null,
+        pairing: { code: "123456", expires_at: Math.floor(Date.now() / 1000) + 300 },
+      }));
+      toastSpy.mockClear();
+      copyTextSpy.mockClear();
+      await clickText(t("settings-feishubot.copy_code"));
+      expect(copyTextSpy).toHaveBeenCalledWith("123456", { done: t("settings-feishubot.code_copied") });
+      expect(toastSpy).not.toHaveBeenCalled();
+
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: vi.fn(async () => {}) },
+      });
+      toastSpy.mockClear();
+      copyTextSpy.mockClear();
+      await clickText(t("settings-feishubot.copy_code"));
+      expect(copyTextSpy).toHaveBeenCalledWith("123456", { done: t("settings-feishubot.code_copied") });
+      expect(toastSpy).not.toHaveBeenCalled();
+    } finally {
+      if (prevClipboard) Object.defineProperty(navigator, "clipboard", prevClipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+      document.execCommand = prevExecCommand;
+    }
   });
 });
