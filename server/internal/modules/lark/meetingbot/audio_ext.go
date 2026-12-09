@@ -123,13 +123,22 @@ func (u *audioUplink) SpeakStart(ctx context.Context, utteranceID string, sample
 		u.mu.Unlock()
 		return errUplinkClosed
 	}
-	u.utterances[utteranceID] = &uplinkUtteranceState{text: strings.TrimSpace(initialText)}
+	st := &uplinkUtteranceState{text: strings.TrimSpace(initialText)}
+	u.utterances[utteranceID] = st
 	u.mu.Unlock()
-	return u.writeFrame(ctx, extwire.MeetingAudioFrame{
+	if err := u.writeFrame(ctx, extwire.MeetingAudioFrame{
 		Type:        extwire.MAFSpeakStart,
 		UtteranceID: extwire.MeetingAudioUtteranceID(utteranceID),
 		SampleRate:  sampleRate,
-	})
+	}); err != nil {
+		u.mu.Lock()
+		if cur, ok := u.utterances[utteranceID]; ok && cur == st && !cur.started {
+			delete(u.utterances, utteranceID)
+		}
+		u.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 func (u *audioUplink) WriteAudio(ctx context.Context, pcm []byte) error {
@@ -188,10 +197,23 @@ func (u *audioUplink) Clear(ctx context.Context, utteranceID string, reason extw
 }
 
 func (u *audioUplink) onSpeakingStart(utteranceID string, at float64) error {
-	if u == nil || u.feed == nil {
+	if u == nil || u.feed == nil || utteranceID == "" {
 		return nil
 	}
 	u.mu.Lock()
+	var (
+		prevActive  bool
+		prevStartAt float64
+		prevText    string
+	)
+	if prev := u.activeSpeaking; prev != "" && prev != utteranceID {
+		prevActive = true
+		if pst := u.utterances[prev]; pst != nil {
+			prevStartAt = pst.startAt
+			prevText = pst.text
+		}
+		delete(u.utterances, prev)
+	}
 	st, ok := u.utterances[utteranceID]
 	if !ok {
 		st = &uplinkUtteranceState{}
@@ -202,32 +224,53 @@ func (u *audioUplink) onSpeakingStart(utteranceID string, at float64) error {
 	text := st.text
 	u.activeSpeaking = utteranceID
 	u.mu.Unlock()
-	return u.feed.Speaking(true, at, text)
+	if prevActive {
+		endAt := at
+		if endAt < prevStartAt {
+			endAt = prevStartAt
+		}
+		if err := u.feed.Speaking(false, endAt, prevText); err != nil {
+			u.mu.Lock()
+			if u.activeSpeaking == utteranceID {
+				u.activeSpeaking = ""
+			}
+			delete(u.utterances, utteranceID)
+			u.mu.Unlock()
+			return err
+		}
+	}
+	if err := u.feed.Speaking(true, at, text); err != nil {
+		u.mu.Lock()
+		if u.activeSpeaking == utteranceID {
+			u.activeSpeaking = ""
+		}
+		delete(u.utterances, utteranceID)
+		u.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 func (u *audioUplink) onSpeakingEnd(utteranceID string, at float64, durationMs int) error {
-	if u == nil || u.feed == nil {
+	if u == nil || u.feed == nil || utteranceID == "" {
 		return nil
 	}
 	u.mu.Lock()
 	st := u.utterances[utteranceID]
 	delete(u.utterances, utteranceID)
 	wasActive := u.activeSpeaking == utteranceID
-	if wasActive {
-		u.activeSpeaking = ""
+	if !wasActive {
+		u.mu.Unlock()
+		return nil
 	}
-	var started bool
+	u.activeSpeaking = ""
 	var startAt float64
 	var text string
 	if st != nil {
-		started = st.started
 		startAt = st.startAt
 		text = st.text
 	}
 	u.mu.Unlock()
-	if !started && !wasActive {
-		return nil
-	}
 	endAt := at
 	if durationMs > 0 {
 		if byDur := startAt + float64(durationMs)/1000.0; byDur > endAt {

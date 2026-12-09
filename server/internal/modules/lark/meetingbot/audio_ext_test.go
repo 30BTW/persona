@@ -1064,3 +1064,83 @@ func TestAudioExtensionProtocol2UplinkSpeakingAndProtocol1Compat(t *testing.T) {
 		}
 	})
 }
+
+type noopMeetingAudioConn struct {
+	writeErr error
+}
+
+func (c *noopMeetingAudioConn) Read(context.Context) (bool, []byte, error) { return false, nil, nil }
+func (c *noopMeetingAudioConn) WriteText(context.Context, []byte) error    { return c.writeErr }
+func (c *noopMeetingAudioConn) WriteBinary(context.Context, []byte) error  { return c.writeErr }
+func (c *noopMeetingAudioConn) Close() error                               { return nil }
+
+func TestAudioUplinkSupersededSpeakingEndDoesNotCloseActive(t *testing.T) {
+	feed := &fakeCaptureFeed{done: make(chan struct{})}
+	var writeMu sync.Mutex
+	conn := &noopMeetingAudioConn{}
+	up := newAudioUplink(conn, &writeMu, feed, extwire.MeetingAudioFrame{
+		Type:     extwire.MAFReady,
+		Protocol: extwire.MeetingAudioProtocolV2,
+	})
+
+	ctx := t.Context()
+	if err := up.SpeakStart(ctx, "utt-1", 24000, "first"); err != nil {
+		t.Fatalf("SpeakStart utt-1: %v", err)
+	}
+	if err := up.onSpeakingStart("utt-1", 10.0); err != nil {
+		t.Fatalf("onSpeakingStart utt-1: %v", err)
+	}
+	if err := up.SpeakStart(ctx, "utt-2", 24000, "second"); err != nil {
+		t.Fatalf("SpeakStart utt-2: %v", err)
+	}
+	if err := up.onSpeakingStart("utt-2", 12.0); err != nil {
+		t.Fatalf("onSpeakingStart utt-2: %v", err)
+	}
+	// Delayed speaking_end for the superseded utterance must not close utt-2.
+	if err := up.onSpeakingEnd("utt-1", 12.5, 400); err != nil {
+		t.Fatalf("onSpeakingEnd utt-1: %v", err)
+	}
+	// Empty utterance ID must not match idle activeSpeaking == "".
+	if err := up.onSpeakingEnd("", 13.0, 0); err != nil {
+		t.Fatalf("onSpeakingEnd empty: %v", err)
+	}
+	if err := up.onSpeakingEnd("utt-2", 18.0, 6000); err != nil {
+		t.Fatalf("onSpeakingEnd utt-2: %v", err)
+	}
+
+	// Empty utterance ID on idle uplink must also emit nothing.
+	if err := up.onSpeakingEnd("", 19.0, 0); err != nil {
+		t.Fatalf("onSpeakingEnd empty idle: %v", err)
+	}
+
+	feed.mu.Lock()
+	evs := append([]fakeSpeakingEvent(nil), feed.speaking...)
+	feed.mu.Unlock()
+
+	want := []fakeSpeakingEvent{
+		{on: true, at: 10.0, text: "first"},
+		{on: false, at: 12.0, text: "first"},
+		{on: true, at: 12.0, text: "second"},
+		{on: false, at: 18.0, text: "second"},
+	}
+	if len(evs) != len(want) {
+		t.Fatalf("feed.Speaking events = %+v, want %+v", evs, want)
+	}
+	for i := range want {
+		if evs[i] != want[i] {
+			t.Fatalf("event[%d] = %+v, want %+v (all=%+v)", i, evs[i], want[i], evs)
+		}
+	}
+
+	// Failed SpeakStart must not leak an unstarted entry into u.utterances.
+	conn.writeErr = errors.New("broken pipe")
+	if err := up.SpeakStart(ctx, "utt-failed", 24000, "lost"); err == nil {
+		t.Fatal("SpeakStart with writeErr succeeded, want error")
+	}
+	up.mu.Lock()
+	_, leaked := up.utterances["utt-failed"]
+	up.mu.Unlock()
+	if leaked {
+		t.Fatal("failed SpeakStart leaked utt-failed in audioUplink.utterances")
+	}
+}
