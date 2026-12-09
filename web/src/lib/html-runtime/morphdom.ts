@@ -148,14 +148,22 @@ export function morphNode(fromNode: Node, toNode: Node): Node {
 
 /** Morphs the child list of `fromParent` to match `toParent` with keyed reuse. */
 export function morphChildren(fromParent: Element, toParent: Element): void {
+  const toChildren = Array.from(toParent.childNodes);
+  const targetKeys = new Set<string>();
+  for (const child of toChildren) {
+    const k = nodeKey(child);
+    if (k) targetKeys.add(k);
+  }
+
   const keyed = new Map<string, Element>();
   for (let i = 0; i < fromParent.childNodes.length; i++) {
     const child = fromParent.childNodes[i];
     const k = nodeKey(child);
-    if (k && child.nodeType === 1) keyed.set(k, child as Element);
+    if (k && child.nodeType === 1 && targetKeys.has(k) && !keyed.has(k)) {
+      keyed.set(k, child as Element);
+    }
   }
 
-  const toChildren = Array.from(toParent.childNodes);
   let curFrom = fromParent.firstChild;
 
   for (let i = 0; i < toChildren.length; i++) {
@@ -174,32 +182,32 @@ export function morphChildren(fromParent: Element, toParent: Element): void {
       continue;
     }
 
-    // Advance past keyed nodes that belong later in the target list.
-    while (curFrom && nodeKey(curFrom) && keyed.has(nodeKey(curFrom)!)) {
-      curFrom = curFrom.nextSibling;
-    }
-
     if (!curFrom) {
       fromParent.appendChild(target.cloneNode(true));
       continue;
     }
 
-    if (sameNodeKind(curFrom, target)) {
-      const next = curFrom.nextSibling;
-      morphNode(curFrom, target);
-      curFrom = next;
-    } else {
-      const next = curFrom.nextSibling;
-      fromParent.replaceChild(target.cloneNode(true), curFrom);
-      curFrom = next;
+    // Preserve keyed nodes still needed later in the target list by inserting before them.
+    const curKey = nodeKey(curFrom);
+    if (curKey && keyed.get(curKey) === curFrom) {
+      fromParent.insertBefore(target.cloneNode(true), curFrom);
+      continue;
     }
+
+    const next = curFrom.nextSibling;
+    if (!curKey && !k && sameNodeKind(curFrom, target)) {
+      morphNode(curFrom, target);
+    } else {
+      fromParent.replaceChild(target.cloneNode(true), curFrom);
+    }
+    curFrom = next;
   }
 
-  // Remove any leftover trailing nodes in `fromParent`.
-  while (fromParent.childNodes.length > toChildren.length) {
-    const last = fromParent.lastChild;
-    if (!last) break;
-    fromParent.removeChild(last);
+  // Remove any leftover trailing nodes from `curFrom` onward.
+  while (curFrom) {
+    const next = curFrom.nextSibling;
+    fromParent.removeChild(curFrom);
+    curFrom = next;
   }
 }
 

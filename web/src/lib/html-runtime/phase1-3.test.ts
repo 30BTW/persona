@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMcpAppsHostBridge, sanitizeToolInput, SEP_1865_PROTOCOL_VERSION } from "./mcp-apps-bridge";
-import { createThrottledHtmlMorpher, extractStreamingHtmlParts } from "./morphdom";
+import { createThrottledHtmlMorpher, extractStreamingHtmlParts, morphChildren } from "./morphdom";
 import { buildLane2CProxyUrl, buildNativeSandboxDocument, NATIVE_SANDBOX_CSP } from "./native-frame";
 import { frameShell } from "./sanitize";
 import {
@@ -218,6 +218,80 @@ describe("Phase 3: 50–100 ms throttled morphdom streaming diff", () => {
     morpher.dispose();
     container.remove();
     styleEl.remove();
+  });
+
+  it("reconciles keyed insertions, removals, and reorders in morphChildren without deleting live nodes or keeping stale ones", () => {
+    const runCase = (fromHtml: string, toHtml: string) => {
+      const from = document.createElement("div");
+      const to = document.createElement("div");
+      from.innerHTML = fromHtml;
+      to.innerHTML = toHtml;
+      const beforeA = from.querySelector("#a");
+      morphChildren(from, to);
+      return { from, beforeA };
+    };
+
+    // Insert new keyed node before retained keyed node while removing a trailing keyed node
+    const c1 = runCase('<div id="a">A</div><div id="b">B</div>', '<div id="c">C</div><div id="a">A2</div>');
+    expect(c1.from.innerHTML).toBe('<div id="c">C</div><div id="a">A2</div>');
+    expect(c1.from.querySelector("#a")).toBe(c1.beforeA);
+
+    // Insert unkeyed node before retained keyed node while removing another keyed node
+    const c2 = runCase('<div id="a">A</div><div id="b">B</div>', '<p>Intro</p><div id="a">A3</div>');
+    expect(c2.from.innerHTML).toBe('<p>Intro</p><div id="a">A3</div>');
+    expect(c2.from.querySelector("#a")).toBe(c2.beforeA);
+
+    // Replace removed keyed node with a new keyed node while keeping an unkeyed sibling
+    const c3 = runCase('<div id="a">A</div><p>X</p>', '<div id="b">B</div><p>Y</p>');
+    expect(c3.from.innerHTML).toBe('<div id="b">B</div><p>Y</p>');
+
+    // Swap two keyed nodes preserving both identities
+    const from4 = document.createElement("div");
+    const to4 = document.createElement("div");
+    from4.innerHTML = '<div id="a">A</div><div id="b">B</div>';
+    to4.innerHTML = '<div id="b">B2</div><div id="a">A2</div>';
+    const origA = from4.querySelector("#a");
+    const origB = from4.querySelector("#b");
+    morphChildren(from4, to4);
+    expect(from4.innerHTML).toBe('<div id="b">B2</div><div id="a">A2</div>');
+    expect(from4.querySelector("#a")).toBe(origA);
+    expect(from4.querySelector("#b")).toBe(origB);
+  });
+
+  it("reconciles keyed nodes and Object.prototype keys safely in buildNativeSandboxDocument streaming morph", () => {
+    const nonce = "n1234567890abcdef";
+    const srcDoc = buildNativeSandboxDocument({ html: "", nonce, tier: "lane2b", dark: false, streaming: true });
+    const match = /<script>([\s\S]*?)<\/script>/.exec(srcDoc);
+    expect(match).not.toBeNull();
+
+    let onMessage: ((e: { data: unknown }) => void) | null = null;
+    const fakeWin = {
+      parent: null,
+      addEventListener: (type: string, fn: (e: { data: unknown }) => void) => {
+        if (type === "message") onMessage = fn;
+      },
+    };
+    const doc = document.implementation.createHTMLDocument("");
+    doc.body.innerHTML = '<style id="__persona_morph_style"></style><div id="__persona_morph_root"></div>';
+    new Function("window", "document", match![1])(fakeWin, doc);
+    expect(onMessage).not.toBeNull();
+
+    const sendMorph = (html: string) => onMessage!({ data: { n: nonce, __personaHost: "morph", html } });
+    const root = doc.getElementById("__persona_morph_root")!;
+
+    sendMorph('<div id="a">A</div><div id="b">B</div>');
+    const origA = root.querySelector("#a");
+    sendMorph('<div id="c">C</div><div id="a">A2</div>');
+    expect(root.innerHTML).toBe('<div id="c">C</div><div id="a">A2</div>');
+    expect(root.querySelector("#a")).toBe(origA);
+
+    // Keys colliding with Object.prototype properties must not throw or corrupt the DOM
+    sendMorph('<div id="constructor">C1</div><div id="toString">T1</div>');
+    expect(root.innerHTML).toBe('<div id="constructor">C1</div><div id="toString">T1</div>');
+    const origCtor = root.querySelector("#constructor");
+    sendMorph('<div id="valueOf">V1</div><div id="constructor">C2</div>');
+    expect(root.innerHTML).toBe('<div id="valueOf">V1</div><div id="constructor">C2</div>');
+    expect(root.querySelector("#constructor")).toBe(origCtor);
   });
 });
 
