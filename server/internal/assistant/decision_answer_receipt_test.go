@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -283,4 +285,59 @@ func TestRecordedDecisionConfirmedWriteNeverRedelivers(t *testing.T) {
 		t.Fatalf("recovery resent confirmed answer: %d sends", sends)
 	}
 	s.waitWorkEvents()
+}
+
+// releaseTodoAgent releases the one agent link task id has: taskAgents then resolves none of its agents, while the
+// stored link stays in t.Agents (a released link is kept, the task's history).
+func releaseTodoAgent(t *testing.T, s *Service, id string) {
+	t.Helper()
+	s.todos.mu.Lock()
+	defer s.todos.mu.Unlock()
+	cur, ok := s.todos.todos[id]
+	if !ok || len(cur.Agents) != 1 {
+		t.Fatalf("task %s's links: %+v", id, cur)
+	}
+	released := time.Now()
+	cur.Agents[0].ReleasedAt = &released
+	delete(s.todos.activeBySession, [2]string{cur.Agents[0].MachineID, cur.Agents[0].SessionID})
+}
+
+// A receipt may have reached the Agent and needs reconciling before another send. Its task's only agent was released
+// meanwhile: t.Agents still names it, taskAgents no longer lists it. The echo then asked that released agent's
+// session with the empty list its guard had just approved, and the index past the end of pickTaskAgent took the whole
+// manager process down — a background goroutine, no recover (#27079). With no agent left to ask there is no answer
+// either way, so the receipt stays pending, never a claim of delivery.
+func TestRecordedDecisionEchoWithoutALiveAgentKeepsTheReceiptPending(t *testing.T) {
+	s, f, todo, _, a := recordedDecisionFixture(t)
+	// An answer whose transport result is in doubt: it may have reached the Agent, so it must reconcile first.
+	failSends(f, &rpc.Error{Code: devicewire.CodeDeadline, Message: "the node did not answer in time"})
+	if rec := answerAsk(s, todo.ID, map[string]string{}); rec.Code != http.StatusAccepted {
+		t.Fatalf("uncertain accept: %d %s", rec.Code, rec.Body)
+	}
+	if got := askOf(s, todo.ID).Answer; got == nil || got.Delivery != decisionAnswerPending || !got.NeedsReconcile {
+		t.Fatalf("receipt after an uncertain send: %+v", got)
+	}
+	sent := len(sentToAgent(f))
+
+	releaseTodoAgent(t, s, todo.ID)
+	if agents := s.taskAgents(context.Background(), todoNow(s, todo.ID)); len(agents) != 0 {
+		t.Fatalf("the released agent is still resolved: %+v", agents)
+	}
+	if err := s.deliverRecordedDecision(context.Background(), todo.ID, a.AskedAt); err != nil {
+		t.Fatalf("delivery with no agent to ask: %v", err)
+	}
+	if got := askOf(s, todo.ID).Answer; got == nil || got.Delivery != decisionAnswerPending || !got.NeedsReconcile {
+		t.Fatalf("receipt after an unanswerable echo: %+v", got)
+	}
+	if got := len(sentToAgent(f)); got != sent {
+		t.Fatalf("an unanswerable echo sent the answer anyway: %d -> %d sends", sent, got)
+	}
+}
+
+// No agent picks no agent: a caller that resolves none gets the zero Session it can refuse, rather than an index past
+// the end that a background goroutine cannot survive.
+func TestPickTaskAgentWithNoAgentsIsTheZeroSession(t *testing.T) {
+	if got := pickTaskAgent(nil); got.MachineID != "" || got.SessionID != "" {
+		t.Fatalf("pickTaskAgent(nil) = %+v, want the zero Session", got)
+	}
 }

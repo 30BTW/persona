@@ -1538,8 +1538,13 @@ func (s *Service) afterReviewClose(ctx context.Context, before Todo, row db.Todo
 }
 
 // pickTaskAgent is the agent of a task that most needs what is sent to it: one waiting for the user, then working,
-// then done unseen, then the latest.
+// then done unseen, then the latest. No agent picks no agent: every caller lists a task's agents and checks the list
+// before sending, and one that cannot must get the zero Session — an index past the end here reaches a background
+// goroutine with no recover, which takes the whole manager down with it (#27079).
 func pickTaskAgent(agents []proto.Session) proto.Session {
+	if len(agents) == 0 {
+		return proto.Session{}
+	}
 	rank := map[string]int{proto.StateNeedsYou: 0, proto.StateWorking: 1, proto.StateUnread: 2}
 	list := slices.Clone(agents)
 	sort.SliceStable(list, func(i, j int) bool {

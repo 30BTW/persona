@@ -406,10 +406,18 @@ func (s *Service) deliverDecisionAnswerOnce(ctx context.Context, id string, aske
 // unknown keeps the receipt pending. A session/machine lookup failure is also unknown, never proof of non-delivery.
 func (s *Service) decisionAnswerEcho(ctx context.Context, id string, a *acceptAsk) (seen, unknown bool, err error) {
 	t, ok := s.todoNow(id)
-	if !ok || len(t.Agents) == 0 {
+	if !ok {
 		return false, true, nil
 	}
-	lead := pickTaskAgent(s.taskAgents(ctx, t))
+	// One list for the guard and the choice. The stored links keep Agents that were released, dismissed, or left on a
+	// computer that cannot be asked, and taskAgents (which resolves them against the machines) leaves those out:
+	// guarding on t.Agents while choosing from the resolved list asked pickTaskAgent for an agent that was not there
+	// (#27079). No agent to ask is an unknown echo like any other: the receipt stays pending.
+	agents := s.taskAgents(ctx, t)
+	if len(agents) == 0 {
+		return false, true, nil
+	}
+	lead := pickTaskAgent(agents)
 	if lead.SessionID == "" {
 		return false, true, nil
 	}

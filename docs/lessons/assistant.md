@@ -1671,3 +1671,15 @@ progress. The projection now reads those rows from their runs (`unsettledStop` i
 `server/internal/assistant/todo/projection/canonical.go`). When you add a stored state, name the event that leaves it
 and test the case where that event never comes. Compare a stuck view with the linked sessions (`GET /api/v1/sessions`)
 before trusting the stored state.
+
+## A guard and the value it guards must be the same list (2026-12-09, #27079)
+
+`decisionAnswerEcho` checked `len(t.Agents) == 0` against a task's stored agent links, then handed `s.taskAgents(ctx, t)`
+to `pickTaskAgent`. The resolved list is not the stored one: `taskAgentsIn` leaves out links with `released_at` or
+`dismissed_at` set, and links on a machine that cannot be listed, while `t.Agents` still keeps them. A task whose only
+agent had been released therefore passed the guard and indexed past the end of an empty slice — in
+`scheduleDecisionAnswer`'s goroutine, which has no `recover`, so the panic ended the manager process and the hub
+restarted it into the same crash. Resolve once and judge the guard and the choice on that one list (`sendTaskInput` did);
+with no agent to ask, the echo is unknown and the receipt stays pending, never a claim of a delivery nobody can prove.
+`pickTaskAgent` now returns the zero `proto.Session` for an empty list too: a caller that resolves none must get an
+answer it can refuse, not a dead process.
