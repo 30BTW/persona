@@ -191,6 +191,7 @@
   "task_lessons": "Learn from finished tasks",
   "task_lessons_hint": "When a task needed corrections before it was accepted, Persona notes what to do better next time and tells the next Agents of the same project.",
   "task_lessons_footer": "Off by default. Each accepted task that needed corrections costs one background model call. The lessons are on each project's page in Knowledge, where you can edit or delete them.",
+  "task_lessons_unconfirmed": "The hub did not confirm the task lessons setting. Reload before trying again.",
   "close_ended_terminals": "Close an Agent's terminal when it ends",
   "close_ended_terminals_hint": "When an Agent Persona started is done, cancelled or quits, only its terminal-backed tab closes. Other tabs, busy Agents and terminals you opened yourself stay open; the conversation is kept and can be resumed",
   "agent_card_supervision": "Which Agents go to a supervisor first",

@@ -187,6 +187,7 @@
   "task_lessons": "从已完成的任务中总结经验",
   "task_lessons_hint": "当任务需要返工或修正才得以验收时，Persona 会记录改进要点，并同步给同一项目后续启动的 Agent。",
   "task_lessons_footer": "默认关闭。每项经过修正才验收的任务会触发一次后台模型调用。总结的经验保存在知识库对应的项目页面中，你可以随时编辑或删除。",
+  "task_lessons_unconfirmed": "服务端未能确认任务经验总结设置，请重新加载后再试。",
   "close_ended_terminals": "Agent 结束后自动关闭其终端",
   "close_ended_terminals_hint": "当 Persona 启动的 Agent 完成、被取消或自行退出时，仅关闭承接该 Agent 的终端标签页。其他标签页、运行中的 Agent 以及你手动打开的终端都会保留；对话记录也会保留，随时可以继续。",
   "agent_card_supervision": "哪些 Agent 的卡片先交由主管处理",
