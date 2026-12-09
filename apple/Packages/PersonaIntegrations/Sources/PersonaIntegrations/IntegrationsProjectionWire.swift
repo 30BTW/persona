@@ -280,10 +280,13 @@ public nonisolated enum IntegrationReason: Codable, Hashable, Sendable {
     case managedElsewhere
     case rateLimited
     case incompatible
+    case notConfigured
+    case signedOut
+    case noPermission
     /// A value this app does not know, kept as it came.
     case unknown(String)
 
-    public static let all: [IntegrationReason] = [.readFailed, .notConnected, .runtimeError, .managedElsewhere, .rateLimited, .incompatible]
+    public static let all: [IntegrationReason] = [.readFailed, .notConnected, .runtimeError, .managedElsewhere, .rateLimited, .incompatible, .notConfigured, .signedOut, .noPermission]
 
     public init(rawValue: String) {
         switch rawValue {
@@ -293,6 +296,9 @@ public nonisolated enum IntegrationReason: Codable, Hashable, Sendable {
         case "managed_elsewhere": self = .managedElsewhere
         case "rate_limited": self = .rateLimited
         case "incompatible": self = .incompatible
+        case "not_configured": self = .notConfigured
+        case "signed_out": self = .signedOut
+        case "no_permission": self = .noPermission
         default: self = .unknown(rawValue)
         }
     }
@@ -305,6 +311,9 @@ public nonisolated enum IntegrationReason: Codable, Hashable, Sendable {
         case .managedElsewhere: "managed_elsewhere"
         case .rateLimited: "rate_limited"
         case .incompatible: "incompatible"
+        case .notConfigured: "not_configured"
+        case .signedOut: "signed_out"
+        case .noPermission: "no_permission"
         case .unknown(let raw): raw
         }
     }

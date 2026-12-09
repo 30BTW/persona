@@ -37,9 +37,36 @@ const (
 	StateDisabled = "disabled"
 )
 
+// Stable in-process reason codes for Status.Reason when State alone is too coarse to tell "never set up" from a
+// configured source that is temporarily or permanently broken. They are diagnosis codes for the server's own
+// projection; clients see the mapped IntegrationAvailability reason instead.
+const (
+	// ReasonNeverConfigured: no credential or sign-in source has ever been chosen (the neutral connect entry).
+	ReasonNeverConfigured = "never_configured"
+	// ReasonOffline: a configured dependency (for example the computer supplying gh) is offline right now.
+	ReasonOffline = "offline"
+	// ReasonUnauthorized: a stored credential was rejected or revoked after setup.
+	ReasonUnauthorized = "unauthorized"
+	// ReasonSignedOut: a configured sign-in is missing or logged out (gh auth login gone, device login absent).
+	ReasonSignedOut = "signed_out"
+	// ReasonMissingMachine: the machine a connector was configured to read no longer exists.
+	ReasonMissingMachine = "missing_machine"
+	// ReasonMissingDependency: a required local program (for example gh) is not installed.
+	ReasonMissingDependency = "missing_dependency"
+	// ReasonBadConfiguration: the saved configuration is invalid (bad proxy, unknown host).
+	ReasonBadConfiguration = "bad_configuration"
+	// ReasonRuntimeError: the connector could not reach or read the service for another reason.
+	ReasonRuntimeError = "runtime_error"
+	// ReasonNoPermission: the account is signed in but lacks the required scopes/permissions.
+	ReasonNoPermission = "no_permission"
+)
+
 // Status is how a connector is doing, for Settings › Connectors and the assistant: only an ok connector offers tools.
 type Status struct {
 	State string `json:"state"`
+	// Reason is a stable in-process diagnosis code (see the Reason* constants); it is not serialized, because the
+	// public projection maps it to an IntegrationAvailability reason.
+	Reason string `json:"-"`
 	// LoginRefused is an in-process observation of explicit credential rejection.
 	// A signed-out display state may also mean the host computer is offline.
 	LoginRefused bool `json:"-"`

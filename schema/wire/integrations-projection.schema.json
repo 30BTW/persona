@@ -45,7 +45,7 @@
     "IntegrationReason": {
       "type": "string",
       "x-enum": "closed",
-      "enum": ["read_failed", "not_connected", "runtime_error", "managed_elsewhere", "rate_limited", "incompatible"]
+      "enum": ["read_failed", "not_connected", "runtime_error", "managed_elsewhere", "rate_limited", "incompatible", "not_configured", "signed_out", "no_permission"]
     },
     "IntegrationAvailability": {
       "type": "object",

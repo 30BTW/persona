@@ -105,7 +105,7 @@ func (h *Manager) IntegrationConnectors(ctx context.Context) ([]assistantwire.In
 	for _, c := range h.connectors.All() {
 		manifest := c.Manifest()
 		v := assistantwire.IntegrationConnectorRead{ID: assistantwire.IntegrationResourceID(c.ID()), Name: connector.DisplayName(ctx, c),
-			Availability: connectorIntegrationState(connector.StatusOf(ctx, c).State), Builtin: !manifest.Proxy,
+			Availability: connectorIntegrationState(connector.StatusOf(ctx, c)), Builtin: !manifest.Proxy,
 			StoresData: len(connector.Capabilities(c)) == 0 ||
 				manifest.Has(connector.CapArchive) || manifest.Has(connector.CapInbox) || manifest.InboxSwitch}
 		if owner := h.extensions.ownerOf(c); owner != nil {
@@ -227,7 +227,7 @@ func integrationLarkGatewayAvailability(ctx context.Context, gateway *hubExtensi
 	case status.Error != "":
 		return integrationUnavailable(assistantwire.IntegrationReasonRuntimeError)
 	case !*status.Configured:
-		return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateNeedsSetup}
+		return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateNeedsSetup, Reason: assistantwire.IntegrationReasonNotConfigured}
 	case !*status.Connected:
 		return integrationUnavailable(assistantwire.IntegrationReasonNotConnected)
 	default:
@@ -269,7 +269,7 @@ func (h *Manager) integrationMailAvailability(ctx context.Context) assistantwire
 	case err != nil:
 		return integrationReadFailed()
 	case len(accounts) == 0:
-		return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateNeedsSetup}
+		return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateNeedsSetup, Reason: assistantwire.IntegrationReasonNotConfigured}
 	}
 	for _, account := range accounts {
 		if account.Status == "error" {
@@ -308,18 +308,52 @@ func extensionIntegrationState(status string) assistantwire.IntegrationAvailabil
 	}
 }
 
-func connectorIntegrationState(status string) assistantwire.IntegrationAvailability {
-	switch status {
+// connectorIntegrationState maps a connector's coarse state plus its stable in-process reason to the catalog
+// availability. Only a connector the source marks ReasonNeverConfigured is the neutral "connect entry" setup state
+// with reason not_configured. A configured source that is offline, revoked, signed out, missing its machine or
+// dependency, or misconfigured is an unavailable outage so the Inbox health banner keeps reporting it. Connectors
+// that do not provide a granular reason keep the historic coarse needs_setup value without a reason.
+func connectorIntegrationState(st connector.Status) assistantwire.IntegrationAvailability {
+	switch st.State {
 	case connector.StateOK:
 		return integrationAvailable()
 	case connector.StateStarting:
 		return integrationUnavailable(assistantwire.IntegrationReasonNotConnected)
-	case connector.StateNotConfigured, connector.StateNotSignedIn, connector.StateNoPermission:
-		return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateNeedsSetup}
 	case connector.StateDisabled:
 		return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateDisabled}
 	case connector.StateRateLimited:
 		return integrationUnavailable(assistantwire.IntegrationReasonRateLimited)
+	case connector.StateNoPermission:
+		if st.Reason == connector.ReasonNoPermission {
+			return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateNeedsSetup, Reason: assistantwire.IntegrationReasonNoPermission}
+		}
+		return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateNeedsSetup}
+	case connector.StateNotConfigured:
+		switch st.Reason {
+		case connector.ReasonNeverConfigured:
+			return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateNeedsSetup, Reason: assistantwire.IntegrationReasonNotConfigured}
+		case connector.ReasonMissingMachine, connector.ReasonBadConfiguration:
+			// A configured-but-removed machine or an invalid saved configuration is a live problem, not the connect entry.
+			return integrationUnavailable(assistantwire.IntegrationReasonNotConnected)
+		default:
+			// A connector that has not adopted a granular reason keeps the historic coarse setup state.
+			return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateNeedsSetup}
+		}
+	case connector.StateNotSignedIn:
+		switch st.Reason {
+		case connector.ReasonNeverConfigured:
+			return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateNeedsSetup, Reason: assistantwire.IntegrationReasonNotConfigured}
+		case connector.ReasonOffline:
+			// The computer supplying the login is temporarily offline; reconnect is automatic when it returns.
+			return integrationUnavailable(assistantwire.IntegrationReasonNotConnected)
+		case connector.ReasonUnauthorized:
+			return integrationUnavailable(assistantwire.IntegrationReasonSignedOut)
+		case connector.ReasonSignedOut, connector.ReasonMissingDependency, connector.ReasonMissingMachine, connector.ReasonBadConfiguration:
+			return integrationUnavailable(assistantwire.IntegrationReasonNotConnected)
+		default:
+			// No granular reason (a connector that has not adopted Reason yet): preserve the coarse setup state.
+			return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateNeedsSetup}
+		}
 	default:
 		return integrationUnavailable(assistantwire.IntegrationReasonRuntimeError)
 	}

@@ -2276,6 +2276,17 @@ Clients use the existing settings routes for writes and for reading the settings
   reads and their counts. A row can also have a `capability_availability` entry for a failed or unready related resource.
   Detail returns 503 when the requested resource's source failed and the resource could not be resolved, and 404
   when that source answered and the resource is absent.
+- `availability.reason` is a closed machine-readable code. `not_configured` means the integration was never set up
+  (no credential or sign-in source chosen): the neutral connect entry owns it, so surfaces such as the Inbox source
+  banner stay silent. Every other non-available state is a configured source's problem and is reported: `signed_out`
+  (a credential is missing or was revoked after setup), `not_connected` (a dependency such as the computer supplying
+  `gh` is temporarily unreachable; the connector's internal `offline` diagnosis maps to this public reason),
+  `no_permission` (signed in but missing scopes), `rate_limited`, `runtime_error`, `read_failed`,
+  `managed_elsewhere` and `incompatible`. A connector that has not adopted the granular diagnosis still reports the
+  coarse `needs_setup` without a reason, which clients treat as ambiguous and do not treat as never-configured. GitHub
+  maps an offline `gh` host to `unavailable/not_connected`, a revoked credential to `unavailable/signed_out`, and a
+  missing/removed configured machine or `gh` to `unavailable/not_connected`; only a fresh device sign-in or absent
+  login is `needs_setup/not_configured`.
 - The host reports `module.lark` and `module.mail` in the service entries of `availability`. A service whose
   provider is off or excluded from the build is omitted from the catalog and counts. Its service detail can still
   report `module_off` for an older settings link such as `service/mail`. A readable saved subscription can still

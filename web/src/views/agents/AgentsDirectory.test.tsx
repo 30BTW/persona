@@ -93,6 +93,39 @@ describe("AgentsDirectory", () => {
     expect(row.textContent).toContain("1 pending approval");
   });
 
+  it("renders the latest-message line as plain text without Markdown marks while keeping paths and identifiers", () => {
+    const markdown = [
+      "`~/persona-test-hub` 顶层内容：",
+      "- **两个安装包**：`persona-testhub-app` 和 `persona-testhub-link`",
+      "- 配置见 `render_markdown` 与 snake_case_name",
+    ].join("\n");
+    const s1 = session({
+      session_id: "md-1",
+      title: "Inspect the test hub",
+      state: "idle",
+      status: "idle",
+      last_text: markdown,
+      updated_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+    });
+    Object.assign(getState(), { sessions: { "comp-a": [s1] }, interactions: [] });
+
+    act(() => {
+      root.render(<AgentsDirectory route={{ name: "agent-list" }} onNewAgent={() => {}} />);
+    });
+
+    const row = host.querySelector('[data-agent-directory-row="comp-a/md-1"]')!;
+    const line = row.querySelector("p")!.textContent ?? "";
+    expect(line).not.toContain("**");
+    expect(line).not.toContain("`");
+    expect(line).not.toContain("\n- ");
+    expect(line).toContain("~/persona-test-hub");
+    expect(line).toContain("两个安装包");
+    expect(line).toContain("persona-testhub-app");
+    // Underscores inside identifiers and paths are not emphasis marks.
+    expect(line).toContain("render_markdown");
+    expect(line).toContain("snake_case_name");
+  });
+
   it("lists multiple sessions sorted by urgency and supports state filters", () => {
     const idle = session({ session_id: "idle-1", title: "Finished notes", machine_id: "comp-b", state: "idle" });
     const working = session({ session_id: "work-1", title: "Refactor API client", machine_id: "comp-b", state: "working", status: "working" });

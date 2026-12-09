@@ -263,8 +263,17 @@ func New(cfg Config, machine string, fetch TokenSource) *Connector {
 	}
 	return &Connector{cfg: cfg, machine: machine, machineID: cfg.Auth.FromMachine, fetch: fetch, source: source, api: api,
 		web: "https://" + cfg.Host(), client: httpClient(cfg), opts: cfg.Inbox,
-		status: connectorwire.Status{State: connectorwire.StateNotSignedIn, Error: waiting}, poke: make(chan struct{}, 1),
+		status: connectorwire.Status{State: connectorwire.StateNotSignedIn, Reason: reasonForInitial(fetch), Error: waiting}, poke: make(chan struct{}, 1),
 		repoll: make(chan struct{}, 1)}
+}
+
+// reasonForInitial labels a brand-new device-flow connector (no token source chosen) as never configured; a
+// connector backed by a computer's gh login is already configured and its first probe decides the real reason.
+func reasonForInitial(fetch TokenSource) string {
+	if fetch == nil {
+		return connectorwire.ReasonNeverConfigured
+	}
+	return ""
 }
 
 // BuiltinGitHub marks the module's connector (githubwire.Connector).
@@ -375,7 +384,7 @@ func (c *Connector) check(ctx context.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if cred == c.acct.cred {
-		c.status.State, c.status.Error = c.explain(err)
+		c.status.State, c.status.Reason, c.status.Error = c.explain(err)
 		c.status.LoginRefused = errors.Is(err, errUnauthorized)
 	}
 }
@@ -384,30 +393,33 @@ func (c *Connector) check(ctx context.Context) {
 const notSignedIn = "还没登录 GitHub：在下面选一台电脑上的 gh 登录，或者用设备码登录"
 
 // explain turns an error into a state and one sentence for people.
-func (c *Connector) explain(err error) (string, string) {
+// explain turns an error into a state, a stable reason code and one sentence for people. The reason lets the
+// projection tell a never-configured source (neutral connect entry) from a configured one that is offline, signed
+// out, revoked or whose machine/tooling was removed: only the former may be treated as setup-only.
+func (c *Connector) explain(err error) (state, reason, message string) {
 	m := c.machine
 	switch {
 	case errors.Is(err, errBadProxy):
-		return connectorwire.StateNotConfigured, "manager.json 的 github.proxy 不对（要 http://[用户名:密码@]主机:端口）"
+		return connectorwire.StateNotConfigured, connectorwire.ReasonBadConfiguration, "manager.json 的 github.proxy 不对（要 http://[用户名:密码@]主机:端口）"
 	case errors.Is(err, errUnauthorized) && c.source == SourceDevice:
-		return connectorwire.StateNotSignedIn, "设备码登录失效了（在 GitHub 上撤销了授权？）：重新登录"
+		return connectorwire.StateNotSignedIn, connectorwire.ReasonUnauthorized, "设备码登录失效了（在 GitHub 上撤销了授权？）：重新登录"
 	case errors.Is(err, errNoDeviceLogin):
-		return connectorwire.StateNotSignedIn, notSignedIn
+		return connectorwire.StateNotSignedIn, connectorwire.ReasonNeverConfigured, notSignedIn
 	case errors.Is(err, ErrNoMachine):
-		return connectorwire.StateNotConfigured, "manager.json 的 github.auth.from_machine 不是已有的电脑"
+		return connectorwire.StateNotConfigured, connectorwire.ReasonMissingMachine, "manager.json 的 github.auth.from_machine 不是已有的电脑"
 	case errors.Is(err, ErrOffline):
-		return connectorwire.StateNotSignedIn, "GitHub 未授权（" + m + " 离线）：它连上后会自动再读"
+		return connectorwire.StateNotSignedIn, connectorwire.ReasonOffline, "GitHub 未授权（" + m + " 离线）：它连上后会自动再读"
 	case errors.Is(err, ErrNodeTooOld):
-		return connectorwire.StateError, m + " 的 personad 太旧，读不了 gh 登录：更新它（scripts/deploy/deploy.sh）"
+		return connectorwire.StateError, connectorwire.ReasonRuntimeError, m + " 的 personad 太旧，读不了 gh 登录：更新它（scripts/deploy/deploy.sh）"
 	case errors.Is(err, ErrNoGh):
-		return connectorwire.StateNotSignedIn, m + " 上没有 gh：在那台机器上装好 gh 并运行 gh auth login"
+		return connectorwire.StateNotSignedIn, connectorwire.ReasonMissingDependency, m + " 上没有 gh：在那台机器上装好 gh 并运行 gh auth login"
 	case errors.Is(err, ErrNotSignedIn):
-		return connectorwire.StateNotSignedIn, m + " 上的 gh 没有登录 " + c.cfg.Host() + "，或者登录存在钥匙串里、经 ssh 读不到：" +
+		return connectorwire.StateNotSignedIn, connectorwire.ReasonSignedOut, m + " 上的 gh 没有登录 " + c.cfg.Host() + "，或者登录存在钥匙串里、经 ssh 读不到：" +
 			"在那台机器上运行 gh auth login --insecure-storage"
 	case errors.Is(err, errUnauthorized):
-		return connectorwire.StateNotSignedIn, m + " 上的 gh 登录失效了：在那台机器上运行 gh auth login"
+		return connectorwire.StateNotSignedIn, connectorwire.ReasonUnauthorized, m + " 上的 gh 登录失效了：在那台机器上运行 gh auth login"
 	}
-	return connectorwire.StateError, "连不上 GitHub：" + Scrub(err.Error())
+	return connectorwire.StateError, connectorwire.ReasonRuntimeError, "连不上 GitHub：" + Scrub(err.Error())
 }
 
 var errUnauthorized = errors.New("GitHub says the token is not valid (401)")

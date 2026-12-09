@@ -101,6 +101,15 @@ const (
 	StateRateLimited                     = connectorwire.StateRateLimited
 	StateError                           = connectorwire.StateError
 	StateDisabled                        = connectorwire.StateDisabled
+	ReasonNeverConfigured                = connectorwire.ReasonNeverConfigured
+	ReasonOffline                        = connectorwire.ReasonOffline
+	ReasonUnauthorized                   = connectorwire.ReasonUnauthorized
+	ReasonSignedOut                      = connectorwire.ReasonSignedOut
+	ReasonMissingMachine                 = connectorwire.ReasonMissingMachine
+	ReasonMissingDependency              = connectorwire.ReasonMissingDependency
+	ReasonBadConfiguration               = connectorwire.ReasonBadConfiguration
+	ReasonRuntimeError                   = connectorwire.ReasonRuntimeError
+	ReasonNoPermission                   = connectorwire.ReasonNoPermission
 	ScopeChats                           = connectorwire.ScopeChats
 	ScopeItems                           = connectorwire.ScopeItems
 	ScopeInbox                           = connectorwire.ScopeInbox

@@ -201,6 +201,21 @@ describe("Login", () => {
     expect(field.getAttribute("aria-invalid")).toBe("true");
   });
 
+  it("does not reserve a permanent error slot under the field: the empty alert has no fixed height or top margin (#27390)", async () => {
+    act(() => root.render(<Login onDone={() => {}} />));
+    const slot = host.querySelector<HTMLElement>("#login-link-error")!;
+    expect(slot).not.toBeNull();
+    expect(slot.textContent).toBe("");
+    expect(slot.className).not.toContain("min-h-");
+    expect(slot.className).not.toContain("mt-2");
+    // Once an error appears it takes its natural height and the spacing returns.
+    const field = input(t("login.link_placeholder"));
+    type(field, "hello");
+    await submit(field);
+    expect(slot.textContent).toBe(t("login.err_link_format"));
+    expect(slot.className).toContain("mt-2");
+  });
+
   it("tells a foreign https URL without a token apart from a rejected sign-in link (G3)", async () => {
     act(() => root.render(<Login onDone={() => {}} />));
     const field = input(t("login.link_placeholder"));

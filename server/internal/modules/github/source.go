@@ -58,6 +58,7 @@ func (c *Connector) UseDevice() {
 	if changed {
 		c.scopes, c.scopesKnown = nil, false
 		c.status = statusWaiting(notSignedIn)
+		c.status.Reason = connectorwire.ReasonNeverConfigured
 	}
 	c.mu.Unlock()
 	c.kickCheck()

@@ -4,6 +4,7 @@ import { awaitsReply, justFinished } from "../../lib/agent-groups";
 import { useScopedInteractions, useScopedMachines } from "../../lib/current-assistant";
 import { backgroundWaiting, baseName, sessionPreview, sessionTitle, stateOf } from "../../lib/format";
 import { machineWithHub } from "../../lib/mesh";
+import { plainMarkdown } from "../../lib/plain-markdown";
 import { href, navigate, type Route } from "../../lib/router";
 import { rowLine } from "../../lib/row-line";
 import { runtimeAgents, runtimeOrder, supportsPagedAgents } from "../../lib/runtime-list";
@@ -251,7 +252,9 @@ export function AgentsDirectory({
             const machineName = machineWithHub(s.machine_id, machines);
             const folder = spaceLabel(s) || baseName(s.cwd);
             const rawPreview = rowLine(s, sessionIx[0], awaiting, finished);
-            const fallbackPreview = sessionPreview(s).trim();
+            // The fallback is the session's last words as raw Markdown; the card's one line shows the plain summary
+            // the sidebar rows already use (plainMarkdown), so marks never leak into the card (#27390).
+            const fallbackPreview = plainMarkdown(sessionPreview(s)).trim();
             const preview = rawPreview && !rawPreview.lead && fallbackPreview && rawPreview.text === stateName(st)
               ? undefined
               : rawPreview;
