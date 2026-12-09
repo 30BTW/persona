@@ -135,12 +135,17 @@ func SecretRunSudoOf(command string) SecretRunSudo {
 	var s SecretRunSudo
 	words := secretRunShellWords(command)
 	start, piped := true, false
-	for i, w := range words {
+	for i := 0; i < len(words); i++ {
+		w := words[i]
 		switch {
+		case w.redir:
+			if i+1 < len(words) && !words[i+1].op && !words[i+1].redir {
+				i++ // skip the redirection target without changing command-start or pipe state
+			}
 		case w.op:
 			start, piped = true, w.text == "|"
 		case !start:
-		case !w.quoted && path.Base(w.text) == "sudo":
+		case path.Base(w.text) == "sudo":
 			s.Calls++
 			s.WithoutStdin = s.WithoutStdin || !sudoReadsStdin(words[i+1:])
 			s.AfterPipe = s.AfterPipe || piped
@@ -172,12 +177,25 @@ func shellAssignment(w string) bool {
 	return true
 }
 
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // shellWord is a word of a one-line shell command: quotes removed (quoted when any part of it was quoted or escaped),
-// or an operator (; & | && || ( ) < > `) that ends a word and may start another command.
+// a command-separating operator (; & | && || ( ) `), or a redirection operator (< > >> >| >& <& <> << <<-).
 type shellWord struct {
 	text   string
 	quoted bool
 	op     bool
+	redir  bool
 }
 
 // secretRunShellWords splits command into words and operators, well enough to find the sudo it calls.
@@ -197,11 +215,31 @@ func secretRunShellWords(command string) []shellWord {
 		switch {
 		case c == ' ' || c == '\t':
 			flush()
+		case c == '<' || c == '>':
+			if inWord && !quoted && isDigits(cur.String()) {
+				// POSIX IO_NUMBER (e.g. 2>/dev/null, 2>&1) attaches to the redirection, not command args.
+				cur.Reset()
+				inWord = false
+			} else {
+				flush()
+			}
+			end := i + 1
+			if end < len(command) {
+				next := command[end]
+				if next == c || next == '&' || (c == '>' && next == '|') || (c == '<' && next == '>') {
+					end++
+					if c == '<' && next == '<' && end < len(command) && command[end] == '-' {
+						end++
+					}
+				}
+			}
+			out = append(out, shellWord{text: command[i:end], redir: true})
+			i = end - 1
 		case (c == '&' || c == '|') && i+1 < len(command) && command[i+1] == c:
 			flush()
 			out = append(out, shellWord{text: command[i : i+2], op: true})
 			i++
-		case strings.IndexByte(";&|()<>`", c) >= 0:
+		case strings.IndexByte(";&|()`", c) >= 0:
 			flush()
 			out = append(out, shellWord{text: string(c), op: true})
 		case c == '\\' && i+1 < len(command):
@@ -245,9 +283,23 @@ var sudoArgLong = map[string]bool{"--chdir": true, "--chroot": true, "--close-fr
 
 // sudoReadsStdin: the options at the start of words (what follows a sudo) include -S, a short cluster with S, or --stdin.
 func sudoReadsStdin(words []shellWord) bool {
+	wantArg := false
 	for i := 0; i < len(words); i++ {
+		if words[i].redir {
+			if i+1 < len(words) && !words[i+1].op && !words[i+1].redir {
+				i++
+			}
+			continue
+		}
+		if words[i].op {
+			return false
+		}
+		if wantArg {
+			wantArg = false
+			continue
+		}
 		w := words[i].text
-		if words[i].op || w == "--" || w == "-" || !strings.HasPrefix(w, "-") {
+		if w == "--" || w == "-" || !strings.HasPrefix(w, "-") {
 			return false
 		}
 		if strings.HasPrefix(w, "--") {
@@ -256,7 +308,7 @@ func sudoReadsStdin(words []shellWord) bool {
 				return true
 			}
 			if sudoArgLong[name] && !hasValue {
-				i++
+				wantArg = true
 			}
 			continue
 		}
@@ -266,7 +318,7 @@ func sudoReadsStdin(words []shellWord) bool {
 			}
 			if strings.IndexByte(sudoArgShort, w[j]) >= 0 {
 				if j == len(w)-1 {
-					i++ // its argument is the next word
+					wantArg = true // its argument is the next non-redirection word
 				}
 				break
 			}

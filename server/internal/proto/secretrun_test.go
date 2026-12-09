@@ -105,3 +105,42 @@ func TestSecretRunSudoOf(t *testing.T) {
 		}
 	}
 }
+
+func TestSecretRunSudoOfRedirectionsAndQuotedSudo(t *testing.T) {
+	for cmd, want := range map[string]SecretRunSudo{
+		"sudo -S cat /etc/hosts > /tmp/sudo":        {Calls: 1},
+		"echo ok > /tmp/sudo":                       {},
+		"cat < /usr/bin/sudo":                       {},
+		"2>/tmp/sudo":                               {},
+		">/tmp/out sudo -S id":                      {Calls: 1},
+		">/tmp/sudo sudo -S id":                     {Calls: 1},
+		"2>/dev/null sudo whoami":                   {Calls: 1, WithoutStdin: true},
+		"2>&1 sudo -S id":                           {Calls: 1},
+		">/tmp/a 2>/tmp/b sudo -S id":               {Calls: 1},
+		"sudo -S true && 2>/dev/null sudo rm -rf /": {Calls: 2, WithoutStdin: true},
+		"2 >/dev/null sudo whoami":                  {},
+		"'2'>/dev/null sudo whoami":                 {},
+		"echo x | 2>/dev/null sudo -S tee /etc/x":   {Calls: 1, AfterPipe: true},
+		"echo x | >/tmp/log sudo tee /etc/x":        {Calls: 1, WithoutStdin: true, AfterPipe: true},
+		"echo x 2>&1 | sudo -S tee /etc/x":          {Calls: 1, AfterPipe: true},
+		"sudo >/dev/null -S whoami":                 {Calls: 1},
+		"sudo 2>/dev/null -S whoami":                {Calls: 1},
+		"sudo 2>&1 -S whoami":                       {Calls: 1},
+		"sudo -u >/dev/null root -S whoami":         {Calls: 1},
+		"sudo -p >/dev/null -S whoami":              {Calls: 1, WithoutStdin: true},
+		"sudo -S id >/tmp/out 2>&1":                 {Calls: 1},
+		"'sudo' whoami":                             {Calls: 1, WithoutStdin: true},
+		`\sudo whoami`:                              {Calls: 1, WithoutStdin: true},
+		`"/usr/bin/sudo" -S whoami`:                 {Calls: 1},
+		"su'do' -S whoami":                          {Calls: 1},
+		`"" sudo whoami`:                            {},
+	} {
+		got := SecretRunSudoOf(cmd)
+		if got != want {
+			t.Errorf("SecretRunSudoOf(%q) = %+v, want %+v", cmd, got, want)
+		}
+		if gets := want.Calls == 1 && !want.WithoutStdin && !want.AfterPipe; got.GetsPassword() != gets {
+			t.Errorf("%q: GetsPassword = %v, want %v", cmd, got.GetsPassword(), gets)
+		}
+	}
+}
