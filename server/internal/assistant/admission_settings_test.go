@@ -5,7 +5,9 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -133,4 +135,195 @@ func TestAdmissionSettingCardSaysTheLinesThatChange(t *testing.T) {
 	if got := s.admissionSettings(context.Background()); len(got.Machines) != 0 || len(got.LauncherGroups) != 0 {
 		t.Fatalf("a refused card changed the setting: %+v", got)
 	}
+}
+
+type admissionTestStore struct {
+	*memStore
+	mu          sync.Mutex
+	failErr     error
+	onAdmission func() // optional hook invoked after reading assistant.admission
+}
+
+func (a *admissionTestStore) Setting(ctx context.Context, key string, dst any) (bool, error) {
+	if key == admissionSettingsKey {
+		a.mu.Lock()
+		err := a.failErr
+		hook := a.onAdmission
+		a.mu.Unlock()
+		if err != nil {
+			return false, err
+		}
+		found, readErr := a.memStore.Setting(ctx, key, dst)
+		if hook != nil {
+			hook()
+		}
+		return found, readErr
+	}
+	return a.memStore.Setting(ctx, key, dst)
+}
+
+func TestAdmissionSettingsCacheResilience(t *testing.T) {
+	t.Run("transient read failure keeps last-good settings and does not poison cache", func(t *testing.T) {
+		st := &admissionTestStore{memStore: &memStore{}}
+		s := New(Options{Hub: newFakeHub().withMachine(), Store: func() Store { return st }, Logf: testLogf(t)})
+		ctx := context.Background()
+
+		off, cap3 := false, 3
+		if err := st.PutSetting(ctx, admissionSettingsKey, AdmissionSettings{Enabled: &off, DirectionCap: &cap3}); err != nil {
+			t.Fatal(err)
+		}
+		got := s.admissionSettings(ctx)
+		if got.Enabled == nil || *got.Enabled || got.DirectionCap == nil || *got.DirectionCap != 3 {
+			t.Fatalf("primed settings = %+v, want enabled=false cap=3", got)
+		}
+
+		// Expire cache and inject a transient store read failure.
+		s.admission.mu.Lock()
+		s.admission.at = time.Now().Add(-admissionSettingsFresh - time.Second)
+		s.admission.mu.Unlock()
+		st.mu.Lock()
+		st.failErr = errors.New("database busy")
+		st.mu.Unlock()
+
+		fallback := s.admissionSettings(ctx)
+		if fallback.Enabled == nil || *fallback.Enabled || fallback.DirectionCap == nil || *fallback.DirectionCap != 3 {
+			t.Fatalf("transient error dropped last-good settings: %+v", fallback)
+		}
+		if s.admissionEnabled(ctx) {
+			t.Fatal("transient read error unexpectedly re-enabled admission gate")
+		}
+
+		// Once the store recovers, the next read must fetch the latest value immediately (cache TTL was not poisoned).
+		cap7 := 7
+		if err := st.PutSetting(ctx, admissionSettingsKey, AdmissionSettings{Enabled: &off, DirectionCap: &cap7}); err != nil {
+			t.Fatal(err)
+		}
+		st.mu.Lock()
+		st.failErr = nil
+		st.mu.Unlock()
+		recovered := s.admissionSettings(ctx)
+		if recovered.DirectionCap == nil || *recovered.DirectionCap != 7 {
+			t.Fatalf("after store recovery got %+v, want cap=7 immediately", recovered)
+		}
+	})
+
+	t.Run("cold read failure does not poison cache for subsequent healthy callers", func(t *testing.T) {
+		st := &admissionTestStore{memStore: &memStore{}}
+		s := New(Options{Hub: newFakeHub().withMachine(), Store: func() Store { return st }, Logf: testLogf(t)})
+		ctx := context.Background()
+
+		off, cap5 := false, 5
+		if err := st.PutSetting(ctx, admissionSettingsKey, AdmissionSettings{Enabled: &off, DirectionCap: &cap5}); err != nil {
+			t.Fatal(err)
+		}
+		st.mu.Lock()
+		st.failErr = context.Canceled
+		st.mu.Unlock()
+		_ = s.admissionSettings(ctx)
+
+		st.mu.Lock()
+		st.failErr = nil
+		st.mu.Unlock()
+		got := s.admissionSettings(ctx)
+		if got.Enabled == nil || *got.Enabled || got.DirectionCap == nil || *got.DirectionCap != 5 {
+			t.Fatalf("healthy caller after cold failure got %+v, want enabled=false cap=5", got)
+		}
+	})
+
+	t.Run("stale in-flight read cannot overwrite newer setAdmission update", func(t *testing.T) {
+		st := &admissionTestStore{memStore: &memStore{}}
+		s := New(Options{Hub: newFakeHub().withMachine(), Store: func() Store { return st }, Logf: testLogf(t)})
+		setSettings(t, s, func(v *Settings) { v.Main, v.Leaders = "main-1", nil })
+		ctx := context.Background()
+
+		cap2 := 2
+		if err := st.PutSetting(ctx, admissionSettingsKey, AdmissionSettings{DirectionCap: &cap2}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Start an admissionSettings read and pause it right after reading cap=2 from the store.
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		st.mu.Lock()
+		st.onAdmission = func() {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+		st.mu.Unlock()
+
+		staleDone := make(chan AdmissionSettings, 1)
+		go func() {
+			staleDone <- s.admissionSettings(ctx)
+		}()
+		select {
+		case <-entered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("stale read did not enter store")
+		}
+
+		// While the stale read is paused, apply an approved setAdmission change to cap=9.
+		st.mu.Lock()
+		st.onAdmission = nil
+		st.mu.Unlock()
+		setDone := make(chan string, 1)
+		go func() {
+			r := s.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "mac", SessionID: "main-1",
+				Arguments: json.RawMessage(`{"action":"set","key":"assistant.admission","value":{"direction_cap":9}}`)})
+			setDone <- r.Content[0].Text
+		}()
+		card, ok := awaitCard(s)
+		if !ok {
+			t.Fatal("no approval card")
+		}
+		yes := true
+		if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID,
+			Answer: json.RawMessage(mustMarshal(proto.Resolution{Allow: &yes}))}); err != nil {
+			t.Fatal(err)
+		}
+		if out := resultOf(t, setDone, 5*time.Second); !strings.Contains(out, "updated") {
+			t.Fatalf("setAdmission failed: %q", out)
+		}
+
+		// Release the stale read and verify the cache retains cap=9 instead of regressing to cap=2.
+		close(release)
+		var staleGot AdmissionSettings
+		select {
+		case staleGot = <-staleDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("stale read did not complete")
+		}
+		if staleGot.DirectionCap == nil || *staleGot.DirectionCap != 9 {
+			t.Fatalf("stale reader returned cap=%v, want newer cap=9", staleGot.DirectionCap)
+		}
+		after := s.admissionSettings(ctx)
+		if after.DirectionCap == nil || *after.DirectionCap != 9 {
+			t.Fatalf("cache regressed to %+v after stale read completed, want cap=9", after)
+		}
+	})
+
+	t.Run("getAdmission and setAdmission propagate store read errors", func(t *testing.T) {
+		st := &admissionTestStore{memStore: &memStore{}}
+		s := New(Options{Hub: newFakeHub().withMachine(), Store: func() Store { return st }, Logf: testLogf(t)})
+		setSettings(t, s, func(v *Settings) { v.Main, v.Leaders = "main-1", nil })
+		ctx := context.Background()
+
+		st.mu.Lock()
+		st.failErr = errors.New("storage unavailable")
+		st.mu.Unlock()
+
+		getRes := s.Tool(ctx, ToolCall{Name: "persona_settings",
+			Arguments: json.RawMessage(`{"action":"get","key":"assistant.admission"}`)})
+		if !getRes.IsError || !strings.Contains(getRes.Content[0].Text, "storage unavailable") {
+			t.Fatalf("getAdmission swallowed store error: isError=%v text=%q", getRes.IsError, getRes.Content[0].Text)
+		}
+
+		setRes := s.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "mac", SessionID: "main-1",
+			Arguments: json.RawMessage(`{"action":"set","key":"assistant.admission","value":{"direction_cap":4}}`)})
+		if !setRes.IsError || !strings.Contains(setRes.Content[0].Text, "storage unavailable") {
+			t.Fatalf("setAdmission swallowed store error: isError=%v text=%q", setRes.IsError, setRes.Content[0].Text)
+		}
+	})
 }

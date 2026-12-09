@@ -149,6 +149,7 @@ type admissionBook struct {
 	mu              sync.Mutex
 	cached          *AdmissionSettings
 	at              time.Time
+	gen             uint64
 	machineClaims   map[string]int
 	directionClaims map[string]int
 	groupClaims     map[string]int // by launcher group name
@@ -188,28 +189,51 @@ func (s *Service) tryClaimGroup(group string, active, capVal int) (func(), int, 
 	return release, inFlight, true
 }
 
-// admissionSettings reads the setting with the same short cache as the assistant's own settings; a storeless hub uses
-// the code defaults.
-func (s *Service) admissionSettings(ctx context.Context) AdmissionSettings {
+// readAdmissionSettings reads the setting with the same short cache and write-generation fencing as the assistant's
+// own settings (profile.go savedSettings). Store read errors are returned without overwriting or poisoning the cache;
+// a storeless hub uses the code defaults.
+func (s *Service) readAdmissionSettings(ctx context.Context) (AdmissionSettings, error) {
 	b := &s.admission
+	st := s.store()
 	b.mu.Lock()
-	if b.cached != nil && time.Since(b.at) < admissionSettingsFresh {
+	if b.cached != nil && (st == nil || time.Since(b.at) < admissionSettingsFresh) {
 		v := *b.cached
 		b.mu.Unlock()
-		return v
+		return v, nil
 	}
+	gen := b.gen
 	b.mu.Unlock()
 	var v AdmissionSettings
-	if st := s.store(); st != nil {
+	if st != nil {
 		if _, err := st.Setting(ctx, admissionSettingsKey, &v); err != nil {
 			s.logf("admission: settings: %v", err)
+			return AdmissionSettings{}, err
 		}
 	}
 	b.mu.Lock()
-	cp := v
-	b.cached, b.at = &cp, time.Now()
+	if b.gen == gen {
+		cp := v
+		b.cached, b.at = &cp, time.Now()
+	} else if b.cached != nil {
+		v = *b.cached
+	}
 	b.mu.Unlock()
-	return v
+	return v, nil
+}
+
+// admissionSettings reads the setting with last-good fallback on transient store errors (matching settingsLastGood):
+// a failed read never caches the zero value over previously loaded settings or poisons the cache for healthy callers.
+func (s *Service) admissionSettings(ctx context.Context) AdmissionSettings {
+	if v, err := s.readAdmissionSettings(ctx); err == nil {
+		return v
+	}
+	b := &s.admission
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cached != nil {
+		return *b.cached
+	}
+	return AdmissionSettings{}
 }
 
 func (s *Service) admissionEnabled(ctx context.Context) bool {
@@ -928,7 +952,11 @@ var humanBytes = admissionline.HumanBytes
 // getAdmission renders the whole admission setting for persona_settings (the code defaults fill every nil field, so
 // the reader always sees the effective lines).
 func (s *Service) getAdmission(ctx context.Context) (string, error) {
-	raw, err := json.Marshal(s.admissionSettings(ctx))
+	v, err := s.readAdmissionSettings(ctx)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(v)
 	if err != nil {
 		return "", err
 	}
@@ -949,7 +977,10 @@ func (s *Service) setAdmission(ctx context.Context, v json.RawMessage) (*ownChan
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
-	was := s.admissionSettings(ctx)
+	was, err := s.readAdmissionSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	before, _ := json.Marshal(was)
 	after, _ := json.Marshal(in)
 	if bytes.Equal(before, after) {
@@ -967,10 +998,11 @@ func (s *Service) setAdmission(ctx context.Context, v json.RawMessage) (*ownChan
 			if err := s.models().PutSetting(ctx, admissionSettingsKey, &in); err != nil {
 				return "", err
 			}
-			// Drop the cache so the next gate decision reads the new lines (the 5-second freshness window cannot hold
-			// an old setting past an approved change).
+			// Refresh the cache and bump gen so concurrent stale reads cannot overwrite the approved lines.
+			cp := in
 			s.admission.mu.Lock()
-			s.admission.cached, s.admission.at = nil, time.Time{}
+			s.admission.gen++
+			s.admission.cached, s.admission.at = &cp, time.Now()
 			s.admission.mu.Unlock()
 			s.wakePendingPlacement()
 			return "assistant.admission updated; the next execution-agent start uses the new lines.", nil
