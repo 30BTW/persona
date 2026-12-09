@@ -75,21 +75,30 @@ func (n *Node) assistantAsideRPC(ctx context.Context, p assistantAsideParams) (a
 		}
 		// Its only turn still running, or a transcript the copy cannot read: a record instead, below.
 	}
-	st, _ := n.state.get(parent.SessionID)
-	mode := parent.PermissionMode
-	if agent == "codex" {
-		mode = n.codexPermissionMode(parent.SessionID)
+	var st sessionState
+	if n.state != nil {
+		st, _ = n.state.get(parent.SessionID)
 	}
-	launcher, model, cwd, effort := parent.Launcher, firstNonEmpty(st.Model, parent.Model), parent.Cwd, parent.Effort
+	n.mu.Lock()
+	notedEffort := n.modes[parent.SessionID].Effort
+	n.mu.Unlock()
+	mode := firstNonEmpty(n.assistantModeOf(parent.SessionID), parent.PermissionMode)
+	if agent == "codex" {
+		mode = firstNonEmpty(n.codexPermissionMode(parent.SessionID), parent.PermissionMode)
+	}
+	launcher := firstNonEmpty(parent.Launcher, st.Launcher)
+	model := firstNonEmpty(st.Model, parent.Model)
+	cwd := firstNonEmpty(parent.Cwd, st.Cwd)
+	effort := firstNonEmpty(parent.Effort, notedEffort, st.AppEffort, st.ModelEffort)
+	if proto.IsOrchestratorModelID(model) {
+		effort = ""
+	}
 	if agent == agyAgent {
 		// A runtime's listed row may name neither its launcher nor its directory; the manager needs both to start the
 		// side on the same engine, so take them from the runtime and the node's own record.
-		mode = n.assistantModeOf(parent.SessionID)
 		if h := n.agyAsideRuntime(parent); h != nil {
 			launcher = firstNonEmpty(launcher, h.helloLauncher(), agyAgent)
 		}
-		cwd = firstNonEmpty(cwd, st.Cwd)
-		effort = firstNonEmpty(effort, st.AppEffort)
 	}
 	return assistantAsideResult{Record: n.sideRecord(ctx, parent), Agent: agent, Launcher: launcher, Model: model,
 		Parent: parent.SessionID, Cwd: cwd, PermissionMode: mode, Effort: effort, ConfigDir: st.ConfigDir}, nil

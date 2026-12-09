@@ -189,3 +189,152 @@ func TestAssistantAsideClaudeTools(t *testing.T) {
 		t.Fatal("side uses another execution policy")
 	}
 }
+
+func TestAssistantAsidePreservesModeEffortLauncherAndCwd(t *testing.T) {
+	t.Run("antigravity preserves listed mode, model effort, and custom launcher", func(t *testing.T) {
+		n, _ := runtimeNode(t)
+		agy := dialRuntime(t, n, map[string]any{"runtime": "agy", "agent": "agy", "launcher": "agy", "caps": map[string]any{"assistant": true, "start": true}})
+		const id = "agy-11111111-2222-4333-8444-555555555501"
+		n.state.put(id, sessionState{
+			Cwd:              "/work/agy",
+			Launcher:         "agy_custom",
+			Model:            "claude-opus-4-6",
+			ModelEffort:      "high",
+			RuntimeAssistant: true,
+		})
+		_ = agy.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{
+			"session_id":      id,
+			"assistant":       true,
+			"source_kind":     "runtime",
+			"agent":           "agy",
+			"status":          "idle",
+			"permission_mode": proto.ModePlan,
+		}}})
+		waitFor(t, "antigravity row listed", func() bool {
+			_, ok := n.sideParent(context.Background(), id)
+			return ok
+		})
+		made, err := n.assistantAsideRPC(context.Background(), assistantAsideParams{SessionID: id, NewSessionID: "unused", Title: "q"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if made.PermissionMode != proto.ModePlan {
+			t.Errorf("PermissionMode = %q, want %q", made.PermissionMode, proto.ModePlan)
+		}
+		if made.Effort != "high" {
+			t.Errorf("Effort = %q, want high", made.Effort)
+		}
+		if made.Launcher != "agy_custom" {
+			t.Errorf("Launcher = %q, want agy_custom", made.Launcher)
+		}
+		if made.Cwd != "/work/agy" {
+			t.Errorf("Cwd = %q, want /work/agy", made.Cwd)
+		}
+	})
+
+	t.Run("antigravity preserves noted live effort when runtime row omits it", func(t *testing.T) {
+		n, _ := runtimeNode(t)
+		agy := dialRuntime(t, n, map[string]any{"runtime": "agy", "agent": "agy", "launcher": "agy", "caps": map[string]any{"assistant": true, "start": true}})
+		const id = "agy-11111111-2222-4333-8444-555555555502"
+		n.state.put(id, sessionState{Cwd: "/work/agy2", Launcher: "agy", RuntimeAssistant: true})
+		n.noteModes(id, "acceptEdits", "medium")
+		_ = agy.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{
+			"session_id":      id,
+			"assistant":       true,
+			"source_kind":     "runtime",
+			"agent":           "agy",
+			"status":          "idle",
+			"cwd":             "/work/agy2",
+			"permission_mode": proto.ModeDefault,
+		}}})
+		waitFor(t, "antigravity row listed", func() bool {
+			_, ok := n.sideParent(context.Background(), id)
+			return ok
+		})
+		made, err := n.assistantAsideRPC(context.Background(), assistantAsideParams{SessionID: id, NewSessionID: "unused", Title: "q"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if made.PermissionMode != "acceptEdits" {
+			t.Errorf("PermissionMode = %q, want acceptEdits", made.PermissionMode)
+		}
+		if made.Effort != "medium" {
+			t.Errorf("Effort = %q, want medium", made.Effort)
+		}
+	})
+
+	t.Run("codex preserves listed mode, state effort, launcher, and cwd", func(t *testing.T) {
+		n, _ := runtimeNode(t)
+		const id = "44444444-3333-4444-8555-666666666601"
+		rolloutDir := filepath.Join(n.home, ".codex", "sessions", "2026", "12", "09")
+		if err := os.MkdirAll(rolloutDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		rollout := filepath.Join(rolloutDir, "rollout-2026-12-09T00-00-00-"+id+".jsonl")
+		if err := os.WriteFile(rollout, []byte(
+			`{"timestamp":"2026-12-09T00:00:00Z","type":"session_meta","payload":{"id":"`+id+`","cwd":"/work/codex"}}`+"\n"+
+				`{"timestamp":"2026-12-09T00:00:01Z","type":"turn_context","payload":{"cwd":"/work/codex","model":"gpt-5.4","approval_policy":"untrusted","sandbox_policy":{"type":"read-only"}}}`+"\n",
+		), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		n.mu.Lock()
+		n.paths[id] = rollout
+		n.mu.Unlock()
+		n.state.put(id, sessionState{
+			Cwd:         "/work/codex",
+			Launcher:    "codex_custom",
+			Model:       "gpt-5.4",
+			ModelEffort: "xhigh",
+		})
+		n.procs[id] = &assistantProc{id: id, agent: "codex", exited: make(chan struct{})}
+		made, err := n.assistantAsideRPC(context.Background(), assistantAsideParams{SessionID: id, NewSessionID: "unused", Title: "q"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if made.PermissionMode != proto.ModePlan {
+			t.Errorf("PermissionMode = %q, want %q", made.PermissionMode, proto.ModePlan)
+		}
+		if made.Effort != "xhigh" {
+			t.Errorf("Effort = %q, want xhigh", made.Effort)
+		}
+		if made.Launcher != "codex_custom" {
+			t.Errorf("Launcher = %q, want codex_custom", made.Launcher)
+		}
+		if made.Cwd != "/work/codex" {
+			t.Errorf("Cwd = %q, want /work/codex", made.Cwd)
+		}
+	})
+
+	t.Run("claude record fallback preserves mode, effort, launcher, and cwd", func(t *testing.T) {
+		n, _ := testNode(t)
+		const id = "55555555-3333-4444-8555-666666666602"
+		n.state.put(id, sessionState{
+			Cwd:         "/work/claude",
+			Launcher:    "claude_custom",
+			Model:       "opus",
+			AppMode:     proto.ModeDefault,
+			ModelEffort: "high",
+		})
+		// No transcript on disk: forkWith returns fork_unsupported and assistantAsideRPC falls back to a record.
+		n.procs[id] = &assistantProc{id: id, agent: "claude", busy: true, exited: make(chan struct{})}
+		made, err := n.assistantAsideRPC(context.Background(), assistantAsideParams{SessionID: id, NewSessionID: "66666666-3333-4444-8555-666666666602", Title: "q"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if made.SessionID != "" {
+			t.Fatalf("expected record fallback, got forked session %q", made.SessionID)
+		}
+		if made.PermissionMode != proto.ModeDefault {
+			t.Errorf("PermissionMode = %q, want %q", made.PermissionMode, proto.ModeDefault)
+		}
+		if made.Effort != "high" {
+			t.Errorf("Effort = %q, want high", made.Effort)
+		}
+		if made.Launcher != "claude_custom" {
+			t.Errorf("Launcher = %q, want claude_custom", made.Launcher)
+		}
+		if made.Cwd != "/work/claude" {
+			t.Errorf("Cwd = %q, want /work/claude", made.Cwd)
+		}
+	})
+}
