@@ -759,9 +759,9 @@ func (b *runtimeRegistry) agyTurnActive(h *runtimeConn, id string) bool {
 }
 
 // agyDrives: the calls that make the companion run agy on a conversation (or change it), as opposed to reading it.
-// session.seen is neither: the node answers it itself (node.go), and the app sends it on opening the chat (#22517).
+// session.seen and session.echo_status are neither: the node answers them itself (node.go) without driving agy (#22517).
 func agyDrives(method string) bool {
-	return !awayReads[method] && method != "session.unwatch" && method != "session.seen"
+	return !awayReads[method] && method != "session.unwatch" && method != "session.seen" && method != proto.MethodSessionEchoStatus
 }
 
 // codeAgyInTerminal refuses a call that would drive a conversation an agy in a terminal has open.
