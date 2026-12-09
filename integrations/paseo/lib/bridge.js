@@ -203,7 +203,16 @@ export function createPaseoBridge(deps = {}, options = {}) {
   const backWaiters = new Set()
   let runtimeOn = false
   let awayTimer
+  let settleTimer
+  let settleCancel
   let started = false
+  function clearSettle() {
+    clearTimeout(settleTimer)
+    settleTimer = undefined
+    const cancel = settleCancel
+    settleCancel = undefined
+    cancel?.()
+  }
 
   const meta = {
     runtime: RUNTIME,
@@ -753,6 +762,7 @@ export function createPaseoBridge(deps = {}, options = {}) {
   paseo.on('connected', (info) => void onPaseo(info))
   paseo.on('disconnected', (why) => {
     log(`paseo: disconnected (${why})`)
+    clearSettle()
     background.disconnect()
     // The live text ends with the connection: Paseo tells a new connection none of what was written meanwhile, nor the
     // end of a turn that ended meanwhile. What comes after the reconnect is a live text of its own.
@@ -761,6 +771,8 @@ export function createPaseoBridge(deps = {}, options = {}) {
       w.live = { key: '', text: '' }
     }
     clearTimeout(awayTimer)
+    awayTimer = undefined
+    if (!started) return
     // Paseo restarting (an update) comes back in seconds: the sessions stay meanwhile. Longer, and the engine is away.
     awayTimer = setTimeout(() => {
       if (paseo.connected || !runtimeOn) return
@@ -773,6 +785,9 @@ export function createPaseoBridge(deps = {}, options = {}) {
 
   async function onPaseo(info) {
     clearTimeout(awayTimer)
+    awayTimer = undefined
+    clearSettle()
+    if (!started) return
     const connection = ++connections
     const nativeBackground = info?.features?.agentBackgroundWork === true
     background.connect(nativeBackground)
@@ -780,22 +795,26 @@ export function createPaseoBridge(deps = {}, options = {}) {
     log(`paseo: connected to Paseo ${version || '(version unknown)'}`)
     try {
       const cfg = await paseo.request('get_daemon_config_request', {})
+      if (!started || connection !== connections) return
       configProviders = keepProviders(cfg?.config?.providers)
       await paseo.subscribe('session.events.set_subscription.request', { events: nativeBackground ? [...EVENTS, 'agent.background_work.update'] : EVENTS }, onSessionEvent)
+      if (!started || connection !== connections) return
       const snap = await paseo.request('get_providers_snapshot_request', {})
+      if (!started || connection !== connections) return
       entries = Array.isArray(snap?.entries) ? snap.entries : []
       providersChanged()
-      void settleProviders()
+      void settleProviders(connection)
       await loadAgents()
+      if (!started || connection !== connections) return
       // Its directory is read: what a request asked again after the reconnect waits for (whenBack).
-      if (connection === connections) {
-        setUp = connection
-        for (const w of backWaiters) w.done()
-      }
+      setUp = connection
+      for (const w of backWaiters) w.done()
       // Not needed to list and drive its agents: a Paseo that cannot say has its workspaces unlisted, as before.
       workspacesRead = false
       await loadWorkspaces().catch((err) => log(`paseo: reading its workspaces: ${err.message}`))
+      if (!started || connection !== connections) return
     } catch (err) {
+      if (!started || connection !== connections) return
       log(`paseo: reading its state: ${err.message}; connecting again`)
       paseo.ws?.close(4000, 'setup failed')
       return
@@ -825,6 +844,7 @@ export function createPaseoBridge(deps = {}, options = {}) {
    */
   async function readArchive() {
     await loadArchived()
+    if (!started) return
     archiveRead = true
     keepShared()
     rt.sessionsChanged()
@@ -834,11 +854,21 @@ export function createPaseoBridge(deps = {}, options = {}) {
    * Providers still loading their models (Paseo warms them up when asked): their update comes as an event; asked again
    * meanwhile too, so the form's models come even if it does not.
    */
-  async function settleProviders() {
-    for (let i = 0; i < 20 && paseo.connected && entries.some((e) => e?.enabled && e.status === 'loading'); i++) {
-      await new Promise((r) => setTimeout(r, 1500))
+  async function settleProviders(connection) {
+    for (let i = 0; i < 20 && started && connection === connections && paseo.connected && entries.some((e) => e?.enabled && e.status === 'loading'); i++) {
+      await new Promise((r) => {
+        settleCancel = r
+        settleTimer = setTimeout(() => {
+          settleTimer = undefined
+          settleCancel = undefined
+          r()
+        }, 1500)
+        settleTimer.unref?.()
+      })
+      if (!started || connection !== connections || !paseo.connected) return
       try {
         const snap = await paseo.request('get_providers_snapshot_request', {})
+        if (!started || connection !== connections) return
         if (Array.isArray(snap?.entries) && JSON.stringify(snap.entries) !== JSON.stringify(entries)) {
           entries = snap.entries
           providersChanged()
@@ -3098,9 +3128,15 @@ export function createPaseoBridge(deps = {}, options = {}) {
     },
     stop() {
       started = false
+      connections++
+      clearSettle()
       background.disconnect()
       clearTimeout(awayTimer)
+      awayTimer = undefined
       clearInterval(sweepTimer)
+      sweepTimer = undefined
+      for (const w of watches.values()) clearTimeout(w.timer)
+      watches.clear()
       for (const t of closedTimers) clearTimeout(t)
       closedTimers.clear()
       for (const t of lastTextTimers.values()) clearTimeout(t)

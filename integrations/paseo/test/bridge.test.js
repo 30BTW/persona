@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
@@ -3427,4 +3428,147 @@ test('sessions.history falls back to cached rows with complete:false when the ca
   assert.ok(row, 'the bridge answers the archived row it already cached')
   assert.equal(row.archived, true)
   assert.equal(row.updated_at, '2026-01-10T08:00:00.000Z')
+})
+
+test('stop during onPaseo setup does not restart the runtime or leak settleProviders and watch timers', async (t) => {
+  const node = await startFakeNode(t, { features: FEATURES })
+  const settleTimers = []
+  const origSetTimeout = globalThis.setTimeout
+  const origClearTimeout = globalThis.clearTimeout
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (ms === 1500) {
+      const handle = { fn, unrefCalled: false, cleared: false, unref() { this.unrefCalled = true } }
+      settleTimers.push(handle)
+      return handle
+    }
+    return origSetTimeout(fn, ms, ...args)
+  })
+  t.mock.method(globalThis, 'clearTimeout', (handle) => {
+    if (handle && typeof handle === 'object' && 'cleared' in handle) {
+      handle.cleared = true
+      return
+    }
+    return origClearTimeout(handle)
+  })
+
+  let rejectWorkspaces
+  let workspacesReached
+  const workspacesHeld = new Promise((r) => { workspacesReached = r })
+  let archivedReads = 0
+
+  const stubPaseo = new EventEmitter()
+  stubPaseo.connected = true
+  stubPaseo.ws = { close() {} }
+  stubPaseo.start = () => {}
+  stubPaseo.stop = () => {
+    stubPaseo.connected = false
+    rejectWorkspaces?.(new Error('the bridge stopped'))
+  }
+  stubPaseo.release = () => {}
+  stubPaseo.subscribe = async (type) => {
+    if (type === 'fetch_agents_request') return { subscriptionId: 'sub-agents', entries: [], pageInfo: { hasMore: false } }
+    if (type === 'fetch_workspaces_request') {
+      workspacesReached()
+      return new Promise((_, reject) => { rejectWorkspaces = reject })
+    }
+    return { subscriptionId: 'sub-events' }
+  }
+  stubPaseo.request = async (type, payload) => {
+    if (type === 'get_daemon_config_request') return { config: { providers: PROVIDERS } }
+    if (type === 'get_providers_snapshot_request') {
+      return { entries: [{ provider: 'grok', enabled: true, status: 'loading', models: [] }] }
+    }
+    if (type === 'fetch_agents_request') {
+      if (payload?.filter?.includeArchived === true) archivedReads++
+      return { entries: [], pageInfo: { hasMore: false } }
+    }
+    return {}
+  }
+
+  const bridge = createPaseoBridge({ paseo: stubPaseo, log: () => {} },
+    { socketPath: node.path, retryMs: 30, pushDelayMs: 5, refreshMs: 0, sweepMs: 0 })
+  t.after(() => bridge.stop())
+
+  bridge.start()
+  stubPaseo.emit('connected', { version: '0.14.0' })
+  await workspacesHeld
+
+  // Add a watch with a pending timer to confirm stop() clears it even when runtimeOn is false.
+  let watchTimerFired = false
+  const watchTimer = origSetTimeout(() => { watchTimerFired = true }, 10_000)
+  watchTimer.unref?.()
+  bridge.state.watches.set('paseo-watch-1', {
+    agentId: 'a1', transcript: false, sub: undefined, last: 0, safe: undefined, epoch: undefined,
+    timer: watchTimer, fetching: false, again: false, live: { key: '', text: '' },
+  })
+
+  bridge.stop()
+  await new Promise((r) => setImmediate(r))
+  await new Promise((r) => setImmediate(r))
+
+  assert.equal(archivedReads, 0, 'stopped bridge must not continue onPaseo into readArchive/rt.start')
+  assert.equal(node.hellos, 0, 'stopped bridge must not start runtime and dial the node')
+  assert.equal(bridge.state.watches.size, 0, 'stop() must clear watches map and timers')
+  assert.equal(watchTimerFired, false)
+  assert.equal(settleTimers.length, 1, 'loading provider should schedule settleProviders timer')
+  assert.equal(settleTimers[0].unrefCalled, true, 'settleProviders timer must be unref()d')
+  assert.equal(settleTimers[0].cleared, true, 'stop() must clear pending settleProviders timer')
+})
+
+test('stale onPaseo setup failure does not close a newer healthy Paseo WebSocket', async (t) => {
+  const node = await startFakeNode(t, { features: FEATURES })
+  let rejectFirstConfig
+  let firstConfigReached
+  const firstConfigHeld = new Promise((r) => { firstConfigReached = r })
+  let configCalls = 0
+
+  const ws1Closes = []
+  const ws2Closes = []
+  const ws1 = { close(code, reason) { ws1Closes.push([code, reason]) } }
+  const ws2 = { close(code, reason) { ws2Closes.push([code, reason]) } }
+
+  const stubPaseo = new EventEmitter()
+  stubPaseo.connected = true
+  stubPaseo.ws = ws1
+  stubPaseo.start = () => {}
+  stubPaseo.stop = () => { stubPaseo.connected = false }
+  stubPaseo.release = () => {}
+  stubPaseo.subscribe = async (type) => {
+    if (type === 'fetch_agents_request') return { subscriptionId: 'sub-agents-2', entries: [], pageInfo: { hasMore: false } }
+    if (type === 'fetch_workspaces_request') return { subscriptionId: 'sub-ws-2', entries: [], pageInfo: { hasMore: false } }
+    return { subscriptionId: 'sub-2' }
+  }
+  stubPaseo.request = async (type) => {
+    if (type === 'get_daemon_config_request') {
+      configCalls++
+      if (configCalls === 1) {
+        firstConfigReached()
+        return new Promise((_, reject) => { rejectFirstConfig = reject })
+      }
+      return { config: { providers: PROVIDERS } }
+    }
+    if (type === 'get_providers_snapshot_request') return { entries: ENTRIES }
+    if (type === 'fetch_agents_request') return { entries: [], pageInfo: { hasMore: false } }
+    return {}
+  }
+
+  const bridge = createPaseoBridge({ paseo: stubPaseo, log: () => {} },
+    { socketPath: node.path, retryMs: 30, pushDelayMs: 5, refreshMs: 0, sweepMs: 0 })
+  t.after(() => bridge.stop())
+
+  bridge.start()
+  stubPaseo.emit('connected', { version: '0.14.0' })
+  await firstConfigHeld
+
+  // A reconnect supersedes connection 1 with a new healthy WebSocket ws2.
+  stubPaseo.ws = ws2
+  stubPaseo.emit('connected', { version: '0.14.0' })
+  await node.ready
+
+  // Connection 1's earlier setup request now rejects; it must not close ws2.
+  rejectFirstConfig(new Error('stale setup failure'))
+  await new Promise((r) => setImmediate(r))
+  await new Promise((r) => setImmediate(r))
+
+  assert.deepEqual(ws2Closes, [], 'stale connection failure must not close the active healthy socket')
 })
