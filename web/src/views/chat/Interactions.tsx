@@ -22,7 +22,7 @@ import { isSessionReview } from "../../lib/types";
 import type { Interaction } from "../../lib/types";
 import type { TurnAsk } from "../../lib/turn-asks";
 import { answerLines } from "../../lib/answered";
-import { answerBlock, safeWebURL } from "../../lib/format";
+import { answerBlock, safeWebURL, sessionCan } from "../../lib/format";
 import { modeTitle, PERMISSION_MODE_IDS } from "../../lib/session-actions";
 import { interactionAsk } from "../../lib/inbox";
 import { plainMarkdown } from "../../lib/plain-markdown";
@@ -1300,14 +1300,14 @@ function SupervisorHeldCard({ ix }: { ix: Interaction }) {
 /** A message Claude Code held (#25941), as its own card: its own chunk, loaded only when such a card appears. */
 const HeldMessageCard = lazyPage(() => import("./HeldMessageCard").then((m) => m.HeldMessageCard));
 
-function ScreenCard({ ix }: { ix: Interaction }) {
+function ScreenCard({ ix, closeBelow }: { ix: Interaction; closeBelow: boolean }) {
   // The hub sets `command` only on a shell command's permission prompt (one choice, no free-text field).
-  const plain = <PlainScreenCard ix={ix} />;
+  const plain = <PlainScreenCard ix={ix} closeBelow={closeBelow} />;
   if (ix.dialog?.held) return <Suspense fallback={<fieldset disabled className="contents">{plain}</fieldset>}><HeldMessageCard ix={ix} /></Suspense>;
-  return isCommandPrompt(ix.dialog) ? <Suspense fallback={<fieldset disabled className="contents">{plain}</fieldset>}><CommandScreenCard ix={ix} /></Suspense> : plain;
+  return isCommandPrompt(ix.dialog) ? <Suspense fallback={<fieldset disabled className="contents">{plain}</fieldset>}><CommandScreenCard ix={ix} onCloseBlockedAgent={closeBelow ? null : undefined} /></Suspense> : plain;
 }
 
-function PlainScreenCard({ ix }: { ix: Interaction }) {
+function PlainScreenCard({ ix, closeBelow }: { ix: Interaction; closeBelow: boolean }) {
   const ime = useComposition();
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -1375,7 +1375,7 @@ function PlainScreenCard({ ix }: { ix: Interaction }) {
           </>
         )}
         </div>
-        <CloseBlockedAgent ix={ix} disabled={busy !== null} />
+        {!closeBelow && <CloseBlockedAgent ix={ix} disabled={busy !== null} />}
       </div>}
     >
       {/* long words (a command the hub did not read as one, #6638) fold to their first lines, so the choices under them
@@ -1599,14 +1599,19 @@ export function InteractionCard({ ix }: { ix: Interaction }) {
   // summary, which the store's complete rows never have)
   const child = useChildRow(ix.machine_id, ix.session_id);
   const block = useStore(() => answerBlock(ix, child ?? getSession(ix.machine_id, ix.session_id)));
+  const canClose = useStore(() => sessionCan(getSession(ix.machine_id, ix.session_id), "close"));
   const canApprove = block === null;
   const managerWork = ix.kind === "question" && (ix.tool_name === "persona_triage" || isSessionReview(ix));
   // an answer still on its way (the hub away, apiOp retrying) holds the card, also after leaving the chat and coming back
   const { pending, line } = usePendingLine(ix);
   // a card a task's supervisor holds is not the user's yet: what it asks, read-only, never its answers
   const held = supervisorHeld(ix);
+  // Pending answers, manager work and supervisor-held cards have their own status and controls.
+  const blockedReason = pending || managerWork || held ? null : block;
   useOwnerCardSeen(ix, !held);
   const renderer = useCardRenderer(ix.kind);
+  const screenClose = !held && !renderer && !["question", "plan", "permission", "elicitation"].includes(ix.kind) && !ix.dialog?.held && !ix.dialog?.multi;
+  const closeBelow = blockedReason !== null && screenClose;
   const decision = useContext(DecisionCardContext);
   const submittedQuestion = ix.kind === "question" && ix.agent === "codex" && ix.tool_name === "request_user_input_async" &&
     (ix.answer_delivery === "queued" || ix.answer_delivery === "unconfirmed");
@@ -1633,7 +1638,7 @@ export function InteractionCard({ ix }: { ix: Interaction }) {
     : ix.kind === "permission" ? <PermissionCardFrame key={ix.id} ix={ix} />
     : ix.kind === "elicitation" ? <PermissionCardFrame ix={ix} loading={<ElicitationLoading ix={ix} />}><ElicitationCard ix={ix} /></PermissionCardFrame>
     // a kind the core has no card for, drawn by the module that names it (core/module-host.ts `cardRenderers`)
-    : renderer ? <ModuleCard key={ix.id} module={renderer} interaction={ix} /> : <ScreenCard ix={ix} />;
+    : renderer ? <ModuleCard key={ix.id} module={renderer} interaction={ix} /> : <ScreenCard ix={ix} closeBelow={closeBelow} />;
   const marks = <InteractionMarks interaction={ix} />;
   // a permission card says it in its body (PermissionBody); a secret run's, hand-off's or command input's card has none,
   // so it says it here
@@ -1674,8 +1679,9 @@ export function InteractionCard({ ix }: { ix: Interaction }) {
             </DecisionCardContext.Provider>
             {!held && Boolean(ix.delegate?.links?.length) && <div data-delegate-links className="flex min-w-0 flex-col gap-1 px-1"><EvidenceLinks ask={{ links: ix.delegate?.links }} todoId="" /></div>}
             {!held && canApprove && ix.answer_delivery === "queued" && ix.can_interrupt_answer && <QueuedAnswerAction ix={ix} />}
-            {/* a manager work card still takes its local defer and dismiss here: no "can't answer here" line */}
-            {block && !pending && !managerWork && !held && <Suspense fallback={null}><CardBlockedLine ix={ix} block={block} /></Suspense>}
+            {blockedReason && <Suspense fallback={null}><CardBlockedLine ix={ix} block={blockedReason} /></Suspense>}
+            {/* Closing the agent is separate from answering the card, so it stays outside the disabled fieldset. */}
+            {closeBelow && <div className="flex min-w-0 flex-col items-start px-1 empty:hidden"><CloseBlockedAgent ix={ix} disabled={!canClose} /></div>}
             {!held && !submittedQuestion && underCard.line?.(canApprove ? ix : { ...ix, disabled: true })}
             </CardAbout.Provider>
           </AskedFrom.Provider>
