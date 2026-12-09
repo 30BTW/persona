@@ -38,7 +38,6 @@ struct DispatchHandoffCard: View {
     var showsRoles: Bool
     /// Two Agents of one task need different accessibility ids. One keeps `dispatch.task.<todo>`.
     var disambiguate = false
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var store: TasksStore { .shared }
 
     /// What the meta line under the title says.
@@ -67,8 +66,7 @@ struct DispatchHandoffCard: View {
         let shown = enriched(session: session, superseded: superseded)
         let meta = meta(entry: shown, todo: todo, session: session, superseded: superseded)
         let binding = Self.bindingLine(entry: shown, session: session, showsRoles: showsRoles)
-        DispatchHandoffCardBody(entry: shown, meta: meta, binding: binding, disambiguate: disambiguate,
-                                largeText: dynamicTypeSize.isAccessibilitySize).equatable()
+        DispatchHandoffCardBody(entry: shown, meta: meta, binding: binding, disambiguate: disambiguate).equatable()
     }
 
     nonisolated static func bindingLine(entry: DispatchedTasks.Entry, session: Session?, showsRoles: Bool) -> String? {
@@ -216,7 +214,6 @@ struct DispatchHandoffCardBody: View, Equatable {
     var meta: DispatchHandoffCard.Meta
     var binding: String?
     var disambiguate = false
-    var largeText: Bool
     private var store: TasksStore { .shared }
 
     private static let justNow = String(localized: "Just now")
@@ -249,11 +246,8 @@ struct DispatchHandoffCardBody: View, Equatable {
                 .background(Theme.Fill.well, in: .circle)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                let header = largeText
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Space.xs))
-                    : AnyLayout(HStackLayout(spacing: Theme.Space.s))
-                header {
-                    Text(entry.title).font(Theme.Font.bodyStrong).lineLimit(largeText ? nil : 1)
+                HStack(spacing: Theme.Space.s) {
+                    Text(entry.title).font(Theme.Font.bodyStrong).lineLimit(1)
                     if showsBadge { badge }
                 }
                 if let binding {
@@ -377,7 +371,7 @@ struct DispatchHandoffCardBody: View, Equatable {
         case .placementWait(let reason):
             Text(reason).font(Theme.Font.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         case .starting:
-            Text("Starting the agent").font(Theme.Font.caption).foregroundStyle(.tertiary).lineLimit(largeText ? nil : 1)
+            Text("Starting the agent").font(Theme.Font.caption).foregroundStyle(.tertiary).lineLimit(1)
         case .waitingPrerequisites(let titles):
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
