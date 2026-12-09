@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -494,4 +496,71 @@ func TestPiSessionIDFromTheReportedFile(t *testing.T) {
 func mustJSON(v any) []byte {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+func TestResumeInTerminalPreLaunchFailureClosesTabAndLeavesNoBinding(t *testing.T) {
+	psShell := windowsPowerShellPane
+	if runtime.GOOS == "windows" {
+		psShell = "pwsh.exe"
+	}
+	cases := []struct {
+		name         string
+		defaultShell string
+		wantErr      string
+		wantNoSend   bool
+	}{
+		{
+			name:    "launch.Run failure",
+			wantErr: "send failed",
+		},
+		{
+			name:         "windowsPaneShellError",
+			defaultShell: windowsCmdPane,
+			wantErr:      "PowerShell 7",
+			wantNoSend:   true,
+		},
+		{
+			name:         "powerShell runAgentCommand failure",
+			defaultShell: psShell,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			n, f, home := herdrNode(t)
+			f.reply("workspace.list", map[string]any{"workspaces": []any{map[string]any{"workspace_id": "w1", "label": filepath.Base(home)}}})
+			f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
+			f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": "w1:p2"}})
+			f.reply("pane.process_info", herdrFail{Code: "unsupported", Message: "no process info"})
+			f.reply("pane.send_input", herdrFail{Code: "pane_send_failed", Message: "send failed"})
+			if tc.defaultShell != "" {
+				writeFile(t, filepath.Join(home, ".config", "herdr", "config.toml"), "[terminal]\ndefault_shell = "+strconv.Quote(tc.defaultShell)+"\n")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			_, err := n.resumeInTerminal(ctx, home, []string{"pi", "--session", "example.jsonl"}, piSID, nil, nil)
+			if err == nil {
+				t.Fatal("resumeInTerminal unexpectedly succeeded")
+			}
+			if tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
+			}
+			if tc.wantNoSend && len(f.trace("pane.send_input")) != 0 {
+				t.Fatalf("pane.send_input called despite refused shell: %v", f.trace("pane.send_input"))
+			}
+			closed := f.trace("tab.close")
+			if len(closed) != 1 || !strings.Contains(closed[0], `"tab_id":"w1:t2"`) {
+				t.Fatalf("fresh tab w1:t2 was not closed on failure: tab.close=%v", closed)
+			}
+			n.mu.Lock()
+			bound := n.panes["w1:p2"]
+			n.mu.Unlock()
+			if bound != "" {
+				t.Fatalf("n.panes[w1:p2] = %q, want empty after failed resume", bound)
+			}
+			if stored := n.state.panes()["w1:p2"]; stored != "" {
+				t.Fatalf("state.panes()[w1:p2] = %q, want empty after failed resume", stored)
+			}
+		})
+	}
 }

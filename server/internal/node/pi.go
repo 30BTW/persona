@@ -145,9 +145,9 @@ func (n *Node) resumeInTerminal(ctx context.Context, cwd string, argv []string, 
 	}
 	shells := n.startPaneShells(ctx, launch, created)
 	if err := windowsPaneShellError(shells...); err != nil {
+		n.closeNewTab(ctx, launch, created, ws)
 		return nil, err
 	}
-	n.bindPane(pane, id) // the pane is this session's before herdr or the extension says so
 	cmd := n.agentStartCommand(localInvocation(n.bin, shellQuote)+" tab-start "+localShellQuote(file), shellQuote, shells...)
 	if powerShellPane(shells...) {
 		typed, err := n.runAgentCommand(ctx, launch, created, ws, "", cmd, shells...)
@@ -156,8 +156,10 @@ func (n *Node) resumeInTerminal(ctx context.Context, cwd string, argv []string, 
 		}
 		defer typed.done()
 	} else if err := launch.Run(ctx, created.Pane, cmd); err != nil {
+		n.closeNewTab(ctx, launch, created, ws)
 		return nil, fmt.Errorf("run %s: %w", argv[0], err)
 	}
+	n.bindPane(pane, id) // the pane is this session's before herdr or the extension says so
 	deadline := time.Now().Add(piResumeWait)
 	for {
 		if r, owner, ok := n.runtimes.rowOf(id); ok && isNewOwner(owner) && r.Status != proto.StatusOffline {
