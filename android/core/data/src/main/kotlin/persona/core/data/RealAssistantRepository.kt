@@ -63,7 +63,7 @@ class RealAssistantRepository(
     private var refreshVersion = 0L
     private val mutationVersions = mutableMapOf<String, Long>()
     private val appliedVersions = mutableMapOf<String, Long>()
-    private val roleSettingsVersions = mutableMapOf<String, Long>()
+    private val labSettingsVersions = mutableMapOf<String, Long>()
     private val activeRefreshes = mutableMapOf<Long, ActiveRefresh>()
     private var archiveIntentVersion = 0L
     private val pendingArchives = mutableMapOf<String, MutableMap<SessionKey, PendingArchive>>()
@@ -123,6 +123,7 @@ class RealAssistantRepository(
                 JsonCodec.decodeFromJsonElement<ConversationTagFilters>(it)
             } ?: ConversationTagFilters.Unsupported,
             todosV2 = data.strictBooleanOrNull("todos_v2"),
+            tasksKernel = data.strictBooleanOrNull("tasks_kernel"),
             timelineHighlights = data.strictBooleanOrNull("timeline_highlights"),
             agentsHighlights = data.strictBooleanOrNull("agents_highlights"),
             visualAnswersDensity = (data["visual_answers_density"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull,
@@ -237,7 +238,7 @@ class RealAssistantRepository(
                 request.takeIf { if (owner == null) it.manager == null else it.owner == owner }
             }.collectLatest { request ->
                 try {
-                    refreshCollaborationRoles(request)
+                    refreshLabSettings(request)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -529,6 +530,7 @@ class RealAssistantRepository(
             val snapshot = if (isSelected) base else cached[key] ?: return@withLock
             val updated = snapshot.copy(
                 todosV2 = config.todosV2,
+                tasksKernel = config.tasksKernel,
                 timelineHighlights = config.timelineHighlights,
                 agentsHighlights = config.agentsHighlights,
                 visualAnswersDensity = config.visualAnswersDensity ?: snapshot.visualAnswersDensity,
@@ -545,7 +547,7 @@ class RealAssistantRepository(
         }
     }
 
-    private suspend fun refreshCollaborationRoles(request: Request) {
+    private suspend fun refreshLabSettings(request: Request) {
         val version = lock.withLock {
             if (!selected(request) || restoredScope != request.key) return
             ++refreshVersion
@@ -555,8 +557,11 @@ class RealAssistantRepository(
             if (!selected(request) || restoredScope != request.key ||
                 version < maxOf(mutationVersions[request.key] ?: 0L, appliedVersions[request.key] ?: 0L)
             ) return
-            val updated = base.copy(collaborationRoles = data.strictBooleanOrNull("collaboration_roles"))
-            roleSettingsVersions[request.key] = version
+            val updated = base.copy(
+                collaborationRoles = data.strictBooleanOrNull("collaboration_roles"),
+                tasksKernel = data.strictBooleanOrNull("tasks_kernel"),
+            )
+            labSettingsVersions[request.key] = version
             cached[request.key] = updated
             publish(updated)
         }
@@ -760,14 +765,14 @@ class RealAssistantRepository(
                             newer
                         } else {
                             updateAssistantArchiveConvergence(request.key, fresh.conversations)
+                            val newerLabSettings = (labSettingsVersions[request.key] ?: 0L) > version
                             val rawSnapshot = fresh.copy(
                                 leaders = info.ids ?: fresh.leaders,
                                 directionNames = info.names,
                                 directionTree = info.tree,
                                 externalDirections = info.external,
-                                collaborationRoles = if ((roleSettingsVersions[request.key] ?: 0L) > version) {
-                                    base.collaborationRoles
-                                } else fresh.collaborationRoles,
+                                collaborationRoles = if (newerLabSettings) base.collaborationRoles else fresh.collaborationRoles,
+                                tasksKernel = if (newerLabSettings) base.tasksKernel else fresh.tasksKernel,
                             )
                             val snapshot = applyPendingArchives(request.key, rawSnapshot)
                             pruneConvergedArchives(request.key)
@@ -887,6 +892,7 @@ class RealAssistantRepository(
                 put("conversations", JsonArray(snapshot.conversations.map { JsonCodec.encodeToJsonElement(it) }))
                 snapshot.backgroundSupervisor?.let { put("background_supervisor", it) }
                 snapshot.todosV2?.let { put("todos_v2", it) }
+                snapshot.tasksKernel?.let { put("tasks_kernel", it) }
                 snapshot.timelineHighlights?.let { put("timeline_highlights", it) }
                 snapshot.agentsHighlights?.let { put("agents_highlights", it) }
             }, snapshot))

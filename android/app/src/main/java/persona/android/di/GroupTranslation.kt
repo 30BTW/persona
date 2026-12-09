@@ -485,12 +485,15 @@ internal fun AssistantConversations.inGroup(names: GroupNames, scope: CoroutineS
                 snapshot.leaders, snapshot.directionNames,
                 directionTree = snapshot.directionTree?.mapMachines(names::machineId),
                 backgroundSupervisor = snapshot.backgroundSupervisor, recentTaskChats = snapshot.recentTaskChats,
-                externalDirections = snapshot.externalDirections.mapValues { it.value.mapMachine(names::machineId) })
+                externalDirections = snapshot.externalDirections.mapValues { it.value.mapMachine(names::machineId) },
+                tasksKernel = snapshot.tasksKernel)
         }
         override val pinned = source.pinned.mapIn(scope) { keys -> keys.mapTo(LinkedHashSet(), names::key) }
         override suspend fun refresh() = source.refresh()
         override suspend fun updateRecentTaskChats(value: Boolean?) = source.updateRecentTaskChats(value)
         override suspend fun recentTaskChatsUpdater() = source.recentTaskChatsUpdater()
+        override suspend fun applyAssistantConfig(owner: String, config: persona.core.contracts.api.AssistantConfig) =
+            source.applyAssistantConfig(owner, config)
         override suspend fun beginConversationArchive(session: SessionKey, archived: Boolean) =
             source.beginConversationArchive(names.raw(session), archived)
         override suspend fun startConversation() = names.key(source.startConversation())

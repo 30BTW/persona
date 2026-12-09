@@ -8,6 +8,8 @@
     <string name="settings_labs_device_scope_caption">仅对本设备生效，随时关闭即可恢复。</string>
     <string name="settings_labs_todos_v2_title">新版待办与任务</string>
     <string name="settings_labs_todos_v2_subtitle">默认开启。为当前助手启用新版待办与任务流；随时关闭即可无损返回旧版，所有数据完整保留。</string>
+    <string name="settings_labs_tasks_kernel_title">分开显示任务与个人待办</string>
+    <string name="settings_labs_tasks_kernel_subtitle">默认开启。在支持此功能的设备上，任务与个人待办各有入口。随时关闭，已有条目会保留。</string>
     <string name="settings_labs_timeline_highlights_title">对话时间轴区分重要轮次</string>
     <string name="settings_labs_timeline_highlights_subtitle">默认关闭。在对话时间轴上突出显示待确认、出错、已收藏、确认点与成果交付轮次；随时关闭即可恢复，不影响对话历史。</string>
     <string name="settings_labs_agents_highlights_title">Agents 推荐视图（Highlights）</string>

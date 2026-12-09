@@ -243,6 +243,10 @@ data class HubManager(
     @SerialName("tasks_write_routes_v1") val tasksWriteRoutesV1: Boolean? = null,
     /** Task-to-Inbox governance capability (`tasks_inbox_v1`); absent while offline or on older builds. */
     @SerialName("tasks_inbox_v1") val tasksInboxV1: Boolean? = null,
+    /** The selected manager accepts a server-side Core Tasks search query. */
+    @SerialName("tasks_search_v1") val tasksSearchV1: Boolean? = null,
+    /** Live module features published by this manager, independent of saved module switches. */
+    @SerialName("module_features") val moduleFeatures: Set<String>? = null,
 ) {
     val isInstalling: Boolean get() = !installing.isNullOrBlank()
 }

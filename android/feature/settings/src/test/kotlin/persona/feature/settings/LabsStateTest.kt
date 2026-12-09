@@ -11,6 +11,7 @@ import org.junit.Test
 import persona.core.contracts.api.ASSISTANT_CONFIGURATION_CONFLICT_CODE
 import persona.core.contracts.api.AssistantConfig
 import persona.core.contracts.api.AssistantConfigUpdate
+import persona.core.contracts.api.FieldUpdate
 import persona.core.contracts.api.HubCodedFailure
 
 class LabsStateTest {
@@ -34,6 +35,11 @@ class LabsStateTest {
             updates += update
             val next = onUpdate?.invoke(update) ?: current.copy(
                 todosV2 = update.todosV2 ?: current.todosV2,
+                tasksKernel = when (val change = update.tasksKernel) {
+                    null -> current.tasksKernel
+                    FieldUpdate.Clear -> true
+                    is FieldUpdate.Set -> change.value
+                },
                 timelineHighlights = update.timelineHighlights ?: current.timelineHighlights,
                 agentsHighlights = update.agentsHighlights ?: current.agentsHighlights,
                 collaborationRoles = update.collaborationRoles ?: current.collaborationRoles,
@@ -46,6 +52,39 @@ class LabsStateTest {
     private class ConflictError(message: String = "setting changed") : Exception(message), HubCodedFailure {
         override val status: Int = 409
         override val code: String = ASSISTANT_CONFIGURATION_CONFLICT_CODE
+    }
+
+    @Test fun tasksKernelOptOutAndResetCompareAgainstTheConfirmedValue() = runTest {
+        val api = FakeLabsApi(AssistantConfig(manager = "work", tasksKernel = true))
+        val controller = LabsController("work", api)
+        val flag = AssistantLabFlag.TasksKernel
+        controller.load()
+        assertTrue(flag.defaultValue)
+        assertEquals(true, controller.state.value.valueOf(flag))
+
+        controller.toggle(flag, false)
+        assertEquals(false, controller.state.value.valueOf(flag))
+        controller.toggle(flag, true)
+        assertEquals(true, controller.state.value.valueOf(flag))
+        assertEquals(listOf(
+            AssistantConfigUpdate(tasksKernel = FieldUpdate.Set(false), expectedTasksKernel = true),
+            AssistantConfigUpdate(tasksKernel = FieldUpdate.Clear, expectedTasksKernel = false),
+        ), api.updates)
+    }
+
+    @Test fun tasksKernelResetConflictRefreshesTheSettingFromItsAssistant() = runTest {
+        lateinit var api: FakeLabsApi
+        api = FakeLabsApi(AssistantConfig(manager = "work", tasksKernel = false)) {
+            api.setServerConfig(AssistantConfig(manager = "work", tasksKernel = true))
+            throw ConflictError()
+        }
+        val controller = LabsController("work", api)
+        controller.load()
+        controller.toggle(AssistantLabFlag.TasksKernel, true)
+        assertEquals(AssistantConfigUpdate(tasksKernel = FieldUpdate.Clear, expectedTasksKernel = false), api.updates.single())
+        assertEquals(2, api.configCalls)
+        assertEquals(true, controller.state.value.valueOf(AssistantLabFlag.TasksKernel))
+        assertEquals(R.string.settings_labs_conflict, controller.state.value.notice?.messageRes)
     }
 
     @Test fun togglesEveryFlagWithExpectedCasAndSyncsImmediately() = runTest {

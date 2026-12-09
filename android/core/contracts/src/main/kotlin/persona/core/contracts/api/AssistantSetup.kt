@@ -137,6 +137,9 @@ data class AssistantConfig(
      */
     @Serializable(with = StrictOptionalBooleanSerializer::class)
     @SerialName("todos_v2") val todosV2: Boolean? = null,
+    /** Effective Task Kernel preference. Supporting assistants report the default as true. */
+    @Serializable(with = StrictOptionalBooleanSerializer::class)
+    @SerialName("tasks_kernel") val tasksKernel: Boolean? = null,
     /**
      * Experimental chat timeline highlights (`timeline_highlights` on `GET` / `PUT /api/v1/assistant`, #18813):
      * modern hubs report `false` by default (or `true` when opted in); null from an older hub that omits it.
@@ -246,6 +249,9 @@ data class AssistantConfig(
     /** Whether unified To-dos & Tasks is active; safely degrades to false when omitted by an older hub. */
     val todosV2Enabled: Boolean get() = todosV2 == true
 
+    /** An assistant that omits the setting still uses the legacy To-dos routes. */
+    val tasksKernelEnabled: Boolean get() = tasksKernel == true
+
     /** Whether chat timeline highlights are active; safely degrades to false when omitted by an older hub. */
     val timelineHighlightsEnabled: Boolean get() = timelineHighlights == true
 
@@ -338,6 +344,10 @@ data class AssistantConfigUpdate(
     @SerialName("todos_v2") val todosV2: Boolean? = null,
     /** Optimistic-lock expected current value for `todos_v2`; serialized only when non-null. */
     @SerialName("expected_todos_v2") val expectedTodosV2: Boolean? = null,
+    /** Clear restores the server default. Omit the field to leave the preference unchanged. */
+    @SerialName("tasks_kernel") val tasksKernel: FieldUpdate<Boolean>? = null,
+    /** Expected effective value for assistants that enforce the Tasks Kernel precondition. */
+    @SerialName("expected_tasks_kernel") val expectedTasksKernel: Boolean? = null,
     /** Chat timeline highlights toggle (`timeline_highlights`, #18813); null leaves the setting unchanged. */
     @SerialName("timeline_highlights") val timelineHighlights: Boolean? = null,
     /** Optimistic-lock expected current value for `timeline_highlights`; serialized only when non-null. */

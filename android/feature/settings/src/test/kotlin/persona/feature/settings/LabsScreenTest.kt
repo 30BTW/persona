@@ -1,20 +1,28 @@
 package persona.feature.settings
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +34,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import persona.core.contracts.Machine
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
@@ -42,6 +51,7 @@ import persona.core.contracts.api.AssistantRepository
 import persona.core.contracts.api.AssistantSnapshot
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.CurrentAssistant
+import persona.core.contracts.api.FieldUpdate
 import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.HubConnection
 import persona.core.contracts.api.AssistantManagerChoice
@@ -76,6 +86,7 @@ class LabsScreenTest {
             if (mutable.value.managerId == owner) {
                 mutable.value = mutable.value.copy(
                     todosV2 = config.todosV2,
+                    tasksKernel = config.tasksKernel,
                     timelineHighlights = config.timelineHighlights,
                     agentsHighlights = config.agentsHighlights,
                     collaborationRoles = config.collaborationRoles,
@@ -108,6 +119,11 @@ class LabsScreenTest {
                 val current = configs.getValue(manager)
                 val updated = current.copy(
                     todosV2 = update.todosV2 ?: current.todosV2,
+                    tasksKernel = when (val change = update.tasksKernel) {
+                        null -> current.tasksKernel
+                        FieldUpdate.Clear -> true
+                        is FieldUpdate.Set -> change.value
+                    },
                     timelineHighlights = update.timelineHighlights ?: current.timelineHighlights,
                     agentsHighlights = update.agentsHighlights ?: current.agentsHighlights,
                     collaborationRoles = update.collaborationRoles ?: current.collaborationRoles,
@@ -337,6 +353,48 @@ class LabsScreenTest {
             rule.onNodeWithTag("labs-toggle-${flag.wireKey}").assertIsNotEnabled().assertIsOff()
         }
         assertTrue(management.updates.isEmpty())
+    }
+
+    @Config(qualifiers = "en-w400dp-h900dp-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun tasksKernelUsesTheSelectedAssistantAndRestoresTheDefault() {
+        val repo = FakeAssistantRepo(AssistantSnapshot(managerId = "work", tasksKernel = true))
+        val management = FakeAssistantManagement(mutableMapOf("work" to AssistantConfig(manager = "work", tasksKernel = true)))
+        val service = services(assistant = repo, management = management)
+        var dark by mutableStateOf(false)
+        var fontScale by mutableFloatStateOf(1f)
+        rule.setContent {
+            val density = Density(LocalDensity.current.density, fontScale)
+            CompositionLocalProvider(LocalDensity provides density) {
+                PersonaTheme(darkTheme = dark, reduceMotion = true) {
+                    LabsPage(service, currentAssistantOf("work", "Work"), ConnectionState.Online, onBack = {})
+                }
+            }
+        }
+        val toggle = rule.onNodeWithTag("labs-toggle-tasks_kernel")
+        toggle.assertIsDisplayed().assertIsOn().performClick()
+        toggle.assertIsOff().performClick()
+        toggle.assertIsOn()
+        assertTrue(repo.assistant.value.tasksKernelEnabled)
+        assertEquals(listOf(
+            "work" to AssistantConfigUpdate(tasksKernel = FieldUpdate.Set(false), expectedTasksKernel = true),
+            "work" to AssistantConfigUpdate(tasksKernel = FieldUpdate.Clear, expectedTasksKernel = false),
+        ), management.updates)
+
+        System.getProperty("persona.tasksKernel.shots")?.let { directory ->
+            val output = File(directory).also { it.mkdirs() }
+            for ((size, scale) in listOf("default" to 1f, "large" to 2f)) {
+                for (scheme in listOf("light", "dark")) {
+                    rule.runOnIdle {
+                        fontScale = scale
+                        dark = scheme == "dark"
+                    }
+                    toggle.assertIsDisplayed()
+                    val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
+                    File(output, "labs-$scheme-$size.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }
+            }
+        }
     }
 
     @Test fun collaborationRolesTracksSelectedAssistantSettingAndWritesCas() {

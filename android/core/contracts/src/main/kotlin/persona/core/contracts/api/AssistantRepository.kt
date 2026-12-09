@@ -67,6 +67,8 @@ data class AssistantSnapshot(
     val intelligentUiV1: Boolean? = null,
     /** The selected assistant's collaboration roles trial. Null until confirmed or on an older hub. */
     val collaborationRoles: Boolean? = null,
+    /** Assistant-scoped Tasks Kernel preference. Absent on older assistants. */
+    val tasksKernel: Boolean? = null,
 ) {
     /**
      * What each current leader's row shows (the tree's `running` and `counts.needs_you`, #4352, #6626), by conversation
@@ -81,6 +83,7 @@ data class AssistantSnapshot(
 
     /** Effective unified To-dos & Tasks mode; absent/null on older hubs safely degrades to false. */
     val todosV2Enabled: Boolean get() = todosV2 == true
+    val tasksKernelEnabled: Boolean get() = tasksKernel == true
     /** Effective chat timeline highlights mode; absent/null on older hubs safely degrades to false. */
     val timelineHighlightsEnabled: Boolean get() = timelineHighlights == true
     /** Effective Agents Highlights tab mode; absent/null on older hubs safely degrades to false. */

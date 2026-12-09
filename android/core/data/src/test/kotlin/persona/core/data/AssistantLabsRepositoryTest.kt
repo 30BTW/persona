@@ -57,7 +57,7 @@ class AssistantLabsRepositoryTest {
         override val current: StateFlow<InboxAssistantTransport?> = MutableStateFlow(transport)
     }
 
-    @Test fun collaborationRolesUpdateOnlyOnEventsForTheSelectedAssistant() = runTest {
+    @Test fun labsUpdateOnlyOnEventsForTheSelectedAssistant() = runTest {
         var enabled: Boolean? = false
         val reads = mutableListOf<String?>()
         val transport = FakeTransport { manager ->
@@ -65,6 +65,7 @@ class AssistantLabsRepositoryTest {
             buildJsonObject {
                 put("conversations", buildJsonArray { })
                 enabled?.let { put("collaboration_roles", it) }
+                enabled?.let { put("tasks_kernel", !it) }
             }
         }
         val events = MutableSharedFlow<AssistantSettingsChangedEvent>(extraBufferCapacity = 1)
@@ -74,6 +75,7 @@ class AssistantLabsRepositoryTest {
         bgScope.advanceUntilIdle()
         assertEquals(listOf("work"), reads)
         assertFalse(repo.assistant.value.collaborationRolesEnabled)
+        assertTrue(repo.assistant.value.tasksKernelEnabled)
 
         enabled = true
         events.tryEmit(AssistantSettingsChangedEvent("assistant"))
@@ -83,12 +85,15 @@ class AssistantLabsRepositoryTest {
         bgScope.advanceUntilIdle()
         assertEquals(listOf("work", "work"), reads)
         assertTrue(repo.assistant.value.collaborationRolesEnabled)
+        assertEquals(false, repo.assistant.value.tasksKernel)
 
         enabled = null
         events.tryEmit(AssistantSettingsChangedEvent("work"))
         bgScope.advanceUntilIdle()
         assertNull(repo.assistant.value.collaborationRoles)
         assertFalse(repo.assistant.value.collaborationRolesEnabled)
+        assertNull(repo.assistant.value.tasksKernel)
+        assertFalse(repo.assistant.value.tasksKernelEnabled)
     }
 
     @Test fun decodesLabsFlagsStrictlyAndAppliesConfirmedConfigPerAssistant() = runTest {
@@ -98,6 +103,7 @@ class AssistantLabsRepositoryTest {
                 put("main", "assistant-main")
                 put("integrations_v2", true)
                 put("todos_v2", false)
+                put("tasks_kernel", true)
                 put("timeline_highlights", true)
                 put("agents_highlights", "true") // malformed string must degrade to null
                 put("conversations", buildJsonArray { })
@@ -116,6 +122,7 @@ class AssistantLabsRepositoryTest {
 
         repo.refresh()
         assertEquals(false, repo.assistant.value.todosV2)
+        assertTrue(repo.assistant.value.tasksKernelEnabled)
         assertEquals(true, repo.assistant.value.timelineHighlights)
         assertNull(repo.assistant.value.agentsHighlights)
 
@@ -125,11 +132,13 @@ class AssistantLabsRepositoryTest {
             AssistantConfig(
                 manager = "assistant",
                 todosV2 = true,
+                tasksKernel = false,
                 timelineHighlights = false,
                 agentsHighlights = true,
             ),
         )
         assertEquals(true, repo.assistant.value.todosV2)
+        assertEquals(false, repo.assistant.value.tasksKernel)
         assertEquals(false, repo.assistant.value.timelineHighlights)
         assertEquals(true, repo.assistant.value.agentsHighlights)
 
