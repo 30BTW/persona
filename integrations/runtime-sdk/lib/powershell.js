@@ -4,6 +4,14 @@ import { homedir } from 'node:os'
 import { win32 } from 'node:path'
 
 const checked = new Map()
+function envPathValue(env) {
+  const key = Object.keys(env).find(k => k.toUpperCase() === 'PATH')
+  return key ? env[key] : ''
+}
+function unquotePathDir(dir) {
+  const trimmed = dir.trim()
+  return trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed.slice(1, -1) : trimmed
+}
 function probeVersion(path, args, options) {
   return execFileSync(path, args, { ...options, windowsHide: true })
 }
@@ -20,7 +28,7 @@ function configuredShell(env) {
 export function powerShell({ env = process.env, configured, probe = probeVersion, file = statSync } = {}) {
   const explicit = env.PERSONA_PWSH || (configured ?? configuredShell(env))
   const candidates = explicit ? [explicit] : [
-    ...(env.PATH || env.Path || '').split(';').filter(Boolean).map(dir => win32.join(dir, 'pwsh.exe')),
+    ...(envPathValue(env) || '').split(';').map(unquotePathDir).filter(Boolean).map(dir => win32.join(dir, 'pwsh.exe')),
     ...[env.ProgramW6432, env.ProgramFiles, env.LOCALAPPDATA && win32.join(env.LOCALAPPDATA, 'Microsoft')].filter(Boolean).map(dir => win32.join(dir, 'PowerShell', '7', 'pwsh.exe')),
   ]
   for (const path of candidates) {
@@ -32,7 +40,12 @@ export function powerShell({ env = process.env, configured, probe = probeVersion
     try { info = file(path); if (!info.isFile()) throw new Error('not a file') } catch (err) { if (explicit) throw err; continue }
     const key = `${path.toLowerCase()}:${info.size}:${info.mtimeMs}`
     if (!checked.has(key)) {
-      probe(path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'if ($PSVersionTable.PSVersion.Major -lt 7) { exit 1 }'], { timeout: 5000, stdio: 'ignore', windowsHide: true })
+      try {
+        probe(path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'if ($PSVersionTable.PSVersion.Major -lt 7) { exit 1 }'], { timeout: 5000, stdio: 'ignore', windowsHide: true })
+      } catch (err) {
+        if (explicit) throw err
+        continue
+      }
       checked.set(key, true)
     }
     return path
@@ -46,6 +59,6 @@ export function powerShellEnvironment(path, env = process.env) {
   if (key) delete result[key]
   result.PERSONA_PWSH = path
   const dir = win32.dirname(path)
-  result.PATH = (prior || '').split(';')[0].toLowerCase() === dir.toLowerCase() ? prior : `${dir}${prior ? `;${prior}` : ''}`
+  result.PATH = unquotePathDir((prior || '').split(';')[0]).toLowerCase() === dir.toLowerCase() ? prior : `${dir}${prior ? `;${prior}` : ''}`
   return result
 }
