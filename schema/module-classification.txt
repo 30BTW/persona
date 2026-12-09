@@ -222,6 +222,8 @@ go server/internal/assistant/platform core
 go server/internal/assistant/platform/platformtest core
 go server/internal/assistant/prfacts core
 go server/internal/assistant/privacy core
+go server/internal/assistant/promisecheck core
+go server/internal/assistant/promisecheck/promisecheckadapt core
 go server/internal/assistant/pushgrade core
 go server/internal/assistant/readonlycmd core
 go server/internal/assistant/reconcile core
@@ -293,6 +295,7 @@ go server/internal/assistant/translatesegment core
 go server/internal/assistant/tray core
 go server/internal/assistant/traytell core
 go server/internal/assistant/turnchanges core
+go server/internal/assistant/turnread core
 go server/internal/assistant/undeliveredbg core
 go server/internal/assistant/usagelimit core
 go server/internal/assistant/views core
@@ -638,15 +641,6 @@ web web/src/components core
 web web/src/core core
 web web/src/features core
 web web/src/features/external-sources core
-web web/src/features/todos core
-web web/src/features/todos/categories core
-web web/src/features/todos/detail core
-web web/src/features/todos/dialogs core
-web web/src/features/todos/journey core
-web web/src/features/todos/list core
-web web/src/features/todos/model core
-web web/src/features/todos/testdata core
-web web/src/features/todos/traceflow core
 web web/src/features/tasks core
 web web/src/i18n core
 web web/src/i18n/locales core
