@@ -2,7 +2,11 @@ package node
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -16,7 +20,8 @@ import (
 // T3 Code starts a thread only with its first message (`t3 thread start` takes one; nothing makes an empty thread).
 // So such a start opens a waiting session of the bridge's own: idle, empty, in the project that holds the folder. Its
 // first message starts the thread, which then goes on under the waiting session's id, so the page that opened it, the
-// messages after it and the list keep one session.
+// messages after it and the list keep one session. The started ones are kept on disk (keepWaiting), so the thread goes on
+// under that id after the bridge or the node restarts too.
 
 // t3codeWaiting is a session opened with no first message.
 type t3codeWaiting struct {
@@ -119,6 +124,7 @@ func (b *t3codeBridge) firstMessage(ctx context.Context, sid, text string, pics 
 	}
 	b.rememberEffortLocked(th)
 	b.mu.Unlock()
+	b.keepWaiting()
 	b.wakeSoon()
 	return false, nil
 }
@@ -136,8 +142,10 @@ func (b *t3codeBridge) openedLocked() map[string]string {
 
 // waitingRowsLocked are the rows of the waiting sessions T3 Code does not list (yet), in id order, adding the started
 // ones to threadOf and byID (refresh's, holding the threads it listed). A started thread that T3 Code listed and no
-// longer does (archived, deleted) takes its session with it. b.mu held.
-func (b *t3codeBridge) waitingRowsLocked(threadOf map[string]string, byID map[string]t3codeThreadListed) []map[string]any {
+// longer does (archived, deleted) takes its session with it, but only when the list is complete: one cut short at
+// t3codeListMost leaves out older threads that are still there, and such a thread keeps its session, unlisted as the
+// other threads past the cap are, until it is listed again. b.mu held.
+func (b *t3codeBridge) waitingRowsLocked(threadOf map[string]string, byID map[string]t3codeThreadListed, complete bool) []map[string]any {
 	var out []map[string]any
 	for _, sid := range slices.Sorted(maps.Keys(b.waiting)) {
 		w := b.waiting[sid]
@@ -147,8 +155,10 @@ func (b *t3codeBridge) waitingRowsLocked(threadOf map[string]string, byID map[st
 			out = append(out, w.rowLocked(sid))
 		case listed:
 			w.listed = true
-		case w.listed:
+		case w.listed && complete:
 			delete(b.waiting, sid)
+		case w.listed: // past the cap: messages to it still go to its thread
+			threadOf[sid] = tid
 		default: // started, not listed yet
 			out = append(out, w.rowLocked(sid))
 			threadOf[sid] = tid
@@ -187,4 +197,110 @@ func (b *t3codeBridge) sessionOf(threadID string) string {
 		}
 	}
 	return t3codeSessionID(threadID)
+}
+
+// The link of a started thread to its waiting session outlives the bridge. The node restarts on every update and the
+// bridge again whenever T3 Code's server does; a new bridge that knew only the threads listed such a thread under its own
+// id, and whatever pointed at the waiting session's (a task's linked Agent, an open page, a pin) found nothing. So the
+// started waiting sessions are kept in t3code-waiting.json beside the runtime socket and read back when the bridge starts.
+
+// t3codeWaitingFile is the name of that file.
+const t3codeWaitingFile = "t3code-waiting.json"
+
+// t3codeWaitingKept is a started waiting session as the file keeps it.
+type t3codeWaitingKept struct {
+	SessionID string    `json:"session_id"`
+	ThreadID  string    `json:"thread_id"`
+	ProjectID string    `json:"project_id,omitempty"`
+	Since     time.Time `json:"since"`
+}
+
+// t3codeWaitingFileBody is the file: the started waiting sessions in id order.
+type t3codeWaitingFileBody struct {
+	Sessions []t3codeWaitingKept `json:"sessions"`
+}
+
+// keptWaitingLocked is the file's body for the waiting sessions that started a thread. b.mu held.
+func (b *t3codeBridge) keptWaitingLocked() []byte {
+	body := t3codeWaitingFileBody{Sessions: []t3codeWaitingKept{}}
+	for _, sid := range slices.Sorted(maps.Keys(b.waiting)) {
+		w := b.waiting[sid]
+		if w.thread.ThreadID == "" {
+			continue
+		}
+		body.Sessions = append(body.Sessions, t3codeWaitingKept{SessionID: sid, ThreadID: w.thread.ThreadID,
+			ProjectID: firstOf(w.thread.ProjectID, w.project.ID), Since: w.since})
+	}
+	raw, _ := json.Marshal(body)
+	return raw
+}
+
+// keepWaiting writes the started waiting sessions to the file when they changed since it was last written or read. A
+// failed write is tried again at the next change or refresh, and logged once until a write goes through again.
+func (b *t3codeBridge) keepWaiting() {
+	if b.waitFile == "" {
+		return
+	}
+	b.keepMu.Lock()
+	defer b.keepMu.Unlock()
+	b.mu.Lock()
+	raw := b.keptWaitingLocked()
+	b.mu.Unlock()
+	if string(raw) == b.kept {
+		return
+	}
+	if err := writeFileAtomic(b.waitFile, raw); err != nil {
+		if !b.keepFailing {
+			b.logf("t3code bridge: keeping the started waiting sessions: %v", err)
+		}
+		b.keepFailing = true
+		return
+	}
+	b.kept, b.keepFailing = string(raw), false
+}
+
+// loadWaiting reads back the started waiting sessions an earlier bridge kept, before the bridge runs. Each is taken as
+// listed before, so a thread T3 Code no longer lists (archived, deleted) takes its session with it there
+// (waitingRowsLocked), as it would have in the bridge that started it. A file that is there but cannot be read is left
+// as it is: this bridge keeps nothing rather than write over it. One that reads but does not parse is replaced at the
+// next change.
+func (b *t3codeBridge) loadWaiting() {
+	if b.waitFile == "" {
+		return
+	}
+	var body t3codeWaitingFileBody
+	switch raw, err := os.ReadFile(b.waitFile); {
+	case errors.Is(err, fs.ErrNotExist): // none kept yet
+	case err != nil:
+		b.logf("t3code bridge: reading the started waiting sessions: %v; keeping none until the bridge restarts", err)
+		b.waitFile = ""
+		return
+	default:
+		if err := json.Unmarshal(raw, &body); err != nil {
+			b.logf("t3code bridge: reading the started waiting sessions: %v", err)
+			body = t3codeWaitingFileBody{}
+		}
+	}
+	b.keepMu.Lock()
+	defer b.keepMu.Unlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	taken := map[string]bool{} // one session per thread: the first the file names
+	for _, w := range b.waiting {
+		taken[w.thread.ThreadID] = true
+	}
+	for _, k := range body.Sessions {
+		tid := strings.TrimSpace(k.ThreadID)
+		if !strings.HasPrefix(k.SessionID, t3codeWaitingPrefix) || !runtimeIDRe.MatchString(k.SessionID) || tid == "" ||
+			b.waiting[k.SessionID] != nil || taken[tid] {
+			continue
+		}
+		taken[tid] = true
+		b.waiting[k.SessionID] = &t3codeWaiting{project: t3codeProject{ID: k.ProjectID}, since: k.Since,
+			thread: t3codeThreadListed{ThreadID: tid, ProjectID: k.ProjectID}, listed: true}
+		b.threadOf[k.SessionID] = tid // a message before the first refresh goes to the thread too
+	}
+	// What the file now says, as this bridge would write it: unchanged, it is not written again, and with none kept no
+	// file is made.
+	b.kept = string(b.keptWaitingLocked())
 }

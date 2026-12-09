@@ -332,6 +332,10 @@ func (rh *RuntimeHost) runT3CodeBridge(ctx context.Context, st t3codeServerState
 	b := newT3CodeBridge(newT3CodeMCP(st.mcpEndpoint, sess.Token), bridgeEnd, rh.logger.Printf)
 	b.settings = st.settings
 	b.stateDB = st.stateDB
+	if rh.path != "" { // the started waiting sessions an earlier bridge kept, beside the runtime socket
+		b.waitFile = filepath.Join(filepath.Dir(rh.path), t3codeWaitingFile)
+	}
+	b.loadWaiting()
 	rh.setT3CodeStatus("")
 	ver := firstOf(st.ServerVersion, rh.version)
 	return b.run(ctx, ver)
@@ -421,6 +425,13 @@ type t3codeBridge struct {
 	waiting  map[string]*t3codeWaiting     // Persona session_id -> a start with no first message (t3codebridge_waiting.go)
 	efforts  map[string]*t3codeEffort      // T3 thread id -> the thinking effort Persona started it with (t3codebridge_modes.go)
 	pushed   string                        // last marshalled sessions list
+	// waitFile keeps the started waiting sessions across a restart of the bridge or the node (t3code-waiting.json
+	// beside the runtime socket; "" keeps none). keepMu orders its writes and guards kept, what was last written or read,
+	// and keepFailing, that the last write failed (logged once until one goes through).
+	waitFile    string
+	keepMu      sync.Mutex
+	kept        string
+	keepFailing bool
 
 	// fullAccessDownUntil: a full-access sign-in for an answer failed, and until then the questions of threads above
 	// the bridge's ceiling get no card (t3codebridge_questions.go). Guarded by mu.
@@ -531,7 +542,7 @@ func (b *t3codeBridge) refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	threads, err := b.listThreads(ctx)
+	threads, complete, err := b.listThreads(ctx)
 	if err != nil {
 		return err
 	}
@@ -564,14 +575,15 @@ func (b *t3codeBridge) refresh(ctx context.Context) error {
 		threadOf[sid] = th.ThreadID
 		byID[th.ThreadID] = th
 	}
-	out = append(out, b.waitingRowsLocked(threadOf, byID)...)
+	out = append(out, b.waitingRowsLocked(threadOf, byID, complete)...)
 	for tid, e := range b.efforts {
-		if _, ok := byID[tid]; !ok && e.listed { // listed once and no more (archived, deleted)
+		if _, ok := byID[tid]; !ok && e.listed && complete { // listed once and no more (archived, deleted)
 			delete(b.efforts, tid)
 		}
 	}
 	b.threadOf, b.projects, b.threads = threadOf, projects, byID
 	b.mu.Unlock()
+	b.keepWaiting() // a started thread no longer listed took its waiting session with it
 	if raw, err := json.Marshal(out); err == nil && string(raw) != b.pushed {
 		if b.peer.Notify("runtime.sessions", map[string]any{"sessions": out}) == nil {
 			b.pushed = string(raw)
@@ -602,8 +614,9 @@ func (b *t3codeBridge) listProjects(ctx context.Context) (map[string]t3codeProje
 	return out, nil
 }
 
-func (b *t3codeBridge) listThreads(ctx context.Context) ([]t3codeThreadListed, error) {
-	var out []t3codeThreadListed
+// listThreads lists T3 Code's threads, newest first, at most t3codeListMost of them. complete says the list holds every
+// thread: false when the cap, or a cursor that did not move on, cut it short, so a thread missing from it may still be there.
+func (b *t3codeBridge) listThreads(ctx context.Context) (out []t3codeThreadListed, complete bool, err error) {
 	cursor := 0
 	for len(out) < t3codeListMost {
 		var res struct {
@@ -612,18 +625,22 @@ func (b *t3codeBridge) listThreads(ctx context.Context) ([]t3codeThreadListed, e
 		}
 		args := map[string]any{"allProjects": true, "includeSubagents": false, "cursor": cursor, "limit": 100}
 		if err := b.mcp.call(ctx, "t3_thread_list", args, &res); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		out = append(out, res.Threads...)
-		if res.NextCursor == nil || *res.NextCursor <= cursor {
+		if res.NextCursor == nil {
+			complete = true
+			break
+		}
+		if *res.NextCursor <= cursor {
 			break
 		}
 		cursor = *res.NextCursor
 	}
 	if len(out) > t3codeListMost {
-		out = out[:t3codeListMost]
+		out, complete = out[:t3codeListMost], false
 	}
-	return out, nil
+	return out, complete, nil
 }
 
 // t3codeSessionID is the Persona session id of a T3 thread: "t3code-" and its id, "" when that is no valid id. A thread

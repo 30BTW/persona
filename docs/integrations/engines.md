@@ -672,8 +672,12 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   waiting session of the bridge's own (`t3code-new-<uuid>`, idle and empty, in the project that holds the directory;
   `node/t3codebridge_waiting.go`). Its first message is the `t3 thread start`, and the thread goes on under the waiting
   session's id, so the page that opened it, the messages after it and the list keep one session. A message sent while the
-  first one is starting the thread waits for it, then goes to that thread. Closing a waiting session forgets it. The link
-  lives in the bridge's memory: after the node or the bridge restarts, the thread is listed under its own `t3code-<thread id>`.
+  first one is starting the thread waits for it, then goes to that thread. Closing a waiting session forgets it. Once the thread
+  has started, the link is kept in `t3code-waiting.json` beside the runtime socket, so after the node or the bridge restarts
+  the thread goes on under the waiting session's id, and what points at that id (a task's linked agent, an open page) still
+  finds it. The file forgets a thread T3 Code no longer lists; the bridge lists only the 300 newest threads, and a thread
+  past them keeps its waiting session until it is listed again. A waiting session whose first message has not been sent
+  is kept only in memory and is gone after a restart.
 - **Pictures**: `t3 thread send` and `t3 thread start` take text only, so a message with pictures goes through T3 Code's MCP tools for
   outside clients (`node/t3codebridge_pictures.go`): each picture is announced with `t3_attachment_prepare_upload`, its bytes are POSTed to
   the upload address on the server's own origin, and `t3_thread_send_attachments` sends the message with them to its thread, or
