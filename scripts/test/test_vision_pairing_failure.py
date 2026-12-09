@@ -93,7 +93,7 @@ CI_ROOT="$1"; OUTPUT="$2"; DIAGNOSTICS="$3"
 SIM_NAME="fixture" vision_device=fixture vision_runtime=fixture
 ci_run() { return 65; }
 cleanup_device() { test -s "$DIAGNOSTICS/pairing-failure/Light/collection.json" && touch "$OUTPUT/cleaned"; }
-vision_pairing_case Light
+vision_journey_case Light pairing PairingReconnectTests PairAndReconnect MOCK_RESTART pairing paired restart-reconnected cold-reconnected
 """
         out = self.root / "owned"
         out.mkdir()
@@ -116,7 +116,7 @@ set -euo pipefail
 source "$1/scripts/ci/vision_pairing.sh"
 CI_ROOT="$1"; SOURCE="$2"; OUTPUT="$3"; DIAGNOSTICS="$4"
 SIM_NAME=fixture vision_device=fixture vision_runtime=fixture
-pairing_xcode=(xcodebuild)
+journey_xcode=(xcodebuild)
 ci_run() {
   case "$1" in
     Create*) echo synthetic-device ;;
@@ -126,7 +126,7 @@ ci_run() {
 }
 simulator_udid() { cat "$1"; }
 cleanup_device() { touch "$OUTPUT/cleaned"; }
-vision_pairing_case Light
+vision_journey_case Light pairing PairingReconnectTests PairAndReconnect MOCK_RESTART pairing paired restart-reconnected cold-reconnected
 """
         proc = subprocess.run(["bash", "-c", shell, "--", str(ROOT), str(self.root), str(out), str(self.root / "diagnostics")],
                               capture_output=True, text=True, timeout=30)

@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from vision_pairing_capture import phase_name
 import re
 import shutil
 import stat
@@ -98,7 +99,7 @@ def simulator_log(device, dest):
         return {"exit_code": code, "bytes": size, "tail_only": size > LOG_LIMIT}
 
 
-def collect(source, dest, device, started, status, *, reports=None, log_reader=simulator_log):
+def collect(source, dest, device, started, status, *, reports=None, log_reader=simulator_log, phases=()):
     if source.is_symlink() or not source.is_dir() or dest.is_symlink():
         raise ValueError("invalid evidence directory")
     dest.mkdir(parents=True, exist_ok=True)
@@ -108,7 +109,8 @@ def collect(source, dest, device, started, status, *, reports=None, log_reader=s
             manifest["files"][name] = operation()
         except OSError as error:
             manifest["files"][name] = {"error": type(error).__name__, "errno": error.errno}
-    for name in FILES:
+    names = FILES if not phases else ("hub.log", "capture.log", "device.log", *(phase_name(phase) + ".png" for phase in phases))
+    for name in names:
         path = source / name
         if path.is_file() and not path.is_symlink():
             export(name, lambda: str(archive_file(path, dest / name).name))
@@ -147,5 +149,6 @@ if __name__ == "__main__":
     parser.add_argument("device")
     parser.add_argument("started", type=int)
     parser.add_argument("status", type=int)
+    parser.add_argument("phases", nargs="*", type=phase_name)
     args = parser.parse_args()
-    collect(args.source, args.destination, args.device, args.started, args.status)
+    collect(args.source, args.destination, args.device, args.started, args.status, phases=args.phases)

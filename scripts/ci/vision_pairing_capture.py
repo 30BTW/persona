@@ -1,22 +1,28 @@
 import argparse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+import re
 import subprocess
 
 
-PHASES = {"pairing", "paired", "restart-reconnected", "cold-reconnected"}
+def phase_name(value):
+    if not re.fullmatch(r"[a-z][a-z0-9-]*", value):
+        raise argparse.ArgumentTypeError("expected a lowercase phase name")
+    return value
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("device")
     parser.add_argument("output", type=Path)
+    parser.add_argument("phases", nargs="+", type=phase_name)
     args = parser.parse_args()
+    phases = set(args.phases)
 
     class Capture(BaseHTTPRequestHandler):
         def do_POST(self):
             phase = self.path.removeprefix("/")
-            if phase not in PHASES:
+            if phase not in phases:
                 self.send_error(404)
                 return
             path = args.output / (phase + ".png")

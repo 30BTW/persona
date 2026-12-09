@@ -202,7 +202,7 @@ if [ "$LANE" = vision ]; then
     mkdir -p "$DIAGNOSTICS"
     cp "$OUTPUT/vision-demo.png" "$DIAGNOSTICS/vision-demo.png"
   fi
-  if [ "${PERSONA_TEST_VISION_PAIRING:-0}" = 1 ]; then
+  if [ "${PERSONA_TEST_VISION_PAIRING:-0}" = 1 ] || [ -n "${PERSONA_VISION_JOURNEY:-}" ]; then
     cleanup_device "$SIM" "$SIM_NAME" "$SIM_STARTED"
     SIM=""
     SIM_STARTED=0
