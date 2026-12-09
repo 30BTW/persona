@@ -53,11 +53,17 @@ func fillCurrentGitPlace(s *proto.Session, currentCwd string) {
 	}
 	cwd := filepath.Clean(currentCwd)
 	startCwd := filepath.Clean(s.Cwd)
-	if cwd == startCwd || samePath(cwd, startCwd) {
+	if cwd == startCwd || samePhysicalDir(cwd, startCwd) {
 		return
 	}
 	p := gitPlaces.lookup(cwd)
 	if p.worktree == "" {
+		return
+	}
+	// A separate clone/repository is not a linked worktree of the start repo: its git root differs from the start
+	// RepoRoot, and publishing it as current_worktree would make clients label it a worktree under the start project.
+	// Cross-repository navigation is out of scope for the linked-worktree fix, so leave the start place in that case.
+	if s.RepoRoot != "" && p.root != s.RepoRoot {
 		return
 	}
 	// Only a move to a different git working tree (the reported `cd` into a linked worktree) needs new wire fields:
@@ -69,9 +75,10 @@ func fillCurrentGitPlace(s *proto.Session, currentCwd string) {
 	s.SetCurrentGitPlace(realPath(cwd), p.worktree, p.branch)
 }
 
-// samePath reports whether two absolute paths name the same directory after symlink resolution, best effort. The
-// cheap lexical equality is checked by the caller first; this catches macOS /var vs /private/var spellings.
-func samePath(a, b string) bool {
+// samePhysicalDir reports whether two absolute paths name the same directory after symlink resolution, best effort. The
+// cheap lexical equality is checked by the caller first; this catches macOS /var vs /private/var spellings. The name
+// is distinct from the samePath helper in the Windows herdrlive tagged tests so `go test -tags herdrlive` links.
+func samePhysicalDir(a, b string) bool {
 	ra, errA := filepath.EvalSymlinks(a)
 	rb, errB := filepath.EvalSymlinks(b)
 	return errA == nil && errB == nil && ra == rb

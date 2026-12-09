@@ -99,6 +99,45 @@ func TestFillCurrentGitPlaceSameTreeSubfolderNoop(t *testing.T) {
 	}
 }
 
+// A separate clone of a different repository must not be published as a current worktree of the start repo (ARK P3):
+// its git root differs from the start RepoRoot, so the cross-repository navigation is left to the start place.
+func TestFillCurrentGitPlaceSeparateCloneNotAWorktree(t *testing.T) {
+	base := physicalTempDir(t)
+	writeGitFile(t, filepath.Join(base, ".git"), "")
+	repo := filepath.Join(base, "app")
+	writeGitFile(t, filepath.Join(repo, ".git", "HEAD"), "ref: refs/heads/main\n")
+	awaitGitPlace(t, gitPlaces, repo)
+	other := filepath.Join(base, "other-clone")
+	writeGitFile(t, filepath.Join(other, ".git", "HEAD"), "ref: refs/heads/dev\n")
+	awaitGitPlace(t, gitPlaces, other)
+
+	s := proto.Session{Cwd: repo, RepoRoot: repo, Worktree: repo, Branch: "main"}
+	fillCurrentGitPlace(&s, other)
+	if _, _, branch := s.CurrentGitPlace(); branch != "" {
+		t.Fatalf("separate repository published as current worktree: %+v", s.Hierarchy)
+	}
+}
+
+// Engine-specific current-cwd precedence (ARK P2): Codex rollouts freeze the startup cwd while ForegroundCwd tracks
+// the live shell, so Codex prefers the foreground cwd; Claude prefers the transcript's latest (post-cd) cwd.
+func TestCurrentCwdChoicePrecedence(t *testing.T) {
+	if got := currentCwdChoice("codex", "/fg", "/start"); got != "/fg" {
+		t.Fatalf("codex choice = %q, want foreground /fg", got)
+	}
+	if got := currentCwdChoice("codex", "", "/start"); got != "/start" {
+		t.Fatalf("codex without foreground = %q, want transcript /start", got)
+	}
+	if got := currentCwdChoice("claude", "/fg", "/latest"); got != "/latest" {
+		t.Fatalf("claude choice = %q, want transcript /latest", got)
+	}
+	if got := currentCwdChoice("claude", "/fg", ""); got != "/fg" {
+		t.Fatalf("claude without transcript = %q, want foreground /fg", got)
+	}
+	if got := currentCwdChoice("", "/fg", "/latest"); got != "/latest" {
+		t.Fatalf("default choice = %q, want transcript /latest", got)
+	}
+}
+
 // Assistant rows and empty/relative observations are ignored.
 func TestFillCurrentGitPlaceGuards(t *testing.T) {
 	repo := filepath.Join(physicalTempDir(t), "app")
