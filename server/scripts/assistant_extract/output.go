@@ -5,6 +5,7 @@ import (
 	"go/types"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -115,6 +116,48 @@ func (pl *plan) typeStr(t types.Type, inNew bool, im imports, rootTypes map[stri
 	case *types.Signature:
 		params, results, _ := pl.sigParts(t, inNew, im, rootTypes, false)
 		return "func(" + params + ")" + results
+	case *types.Struct:
+		if t.NumFields() == 0 {
+			return "struct{}"
+		}
+		fields := make([]string, t.NumFields())
+		for i := 0; i < t.NumFields(); i++ {
+			f := t.Field(i)
+			s := rec(f.Type())
+			if !f.Embedded() {
+				s = f.Name() + " " + s
+			}
+			if tag := t.Tag(i); tag != "" {
+				s += " " + strconv.Quote(tag)
+			}
+			fields[i] = s
+		}
+		return "struct{ " + strings.Join(fields, "; ") + " }"
+	case *types.Interface:
+		if t.NumEmbeddeds() == 0 && t.NumExplicitMethods() == 0 {
+			return "interface{}"
+		}
+		elems := make([]string, 0, t.NumEmbeddeds()+t.NumExplicitMethods())
+		for i := 0; i < t.NumEmbeddeds(); i++ {
+			elems = append(elems, rec(t.EmbeddedType(i)))
+		}
+		for i := 0; i < t.NumExplicitMethods(); i++ {
+			m := t.ExplicitMethod(i)
+			params, results, _ := pl.sigParts(m.Type().(*types.Signature), inNew, im, rootTypes, false)
+			elems = append(elems, m.Name()+"("+params+")"+results)
+		}
+		return "interface{ " + strings.Join(elems, "; ") + " }"
+	case *types.Union:
+		terms := make([]string, t.Len())
+		for i := 0; i < t.Len(); i++ {
+			term := t.Term(i)
+			s := rec(term.Type())
+			if term.Tilde() {
+				s = "~" + s
+			}
+			terms[i] = s
+		}
+		return strings.Join(terms, " | ")
 	case *types.Basic, *types.TypeParam:
 		return t.String()
 	}
