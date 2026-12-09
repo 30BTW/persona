@@ -12,6 +12,8 @@
 Every mode reads what Git records: a symlink is scanned as its link text, never the file it points to; --staged and
 --range take added, copied, modified, renamed and type-changed files (a file turned into a symlink); the tracked-files
 scan reads a tracked file the worktree lacks (sparse checkout, skip-worktree, deleted but not staged) from the index.
+While a merge is being committed (MERGE_HEAD), --staged takes only what the merge commit adds: the lines new relative
+to every parent (merge_new_lines), never a file staged as a merged branch already recorded it (#27805).
 
 What counts as private comes from this machine, never from the repo: the values of ~/.config/persona/config.json
 (hosts, hub address, machine names, Apple ids, emails), ~/.config/persona/private-words.txt (one word per line:
@@ -907,6 +909,77 @@ def commit_range(spec):
     return fork.stdout.decode().strip(), head
 
 
+def merge_parents():
+    """The parents of the merge commit being staged (HEAD, then every MERGE_HEAD line: more than one for an octopus
+    merge), or None when no merge is in progress. A MERGE_HEAD that cannot be read ends the scan (fail closed)."""
+    try:
+        where = subprocess.run(["git", "-C", ROOT, "rev-parse", "--git-path", "MERGE_HEAD"], capture_output=True,
+                               check=True).stdout.decode().rstrip("\n")
+        path = os.path.join(ROOT, where)
+        if not os.path.lexists(path):
+            return None
+        with open(path, "rb") as source:
+            heads = source.read().decode().split()
+        if not heads or not all(GIT_OID.fullmatch(h.encode()) for h in heads):
+            raise ValueError("invalid MERGE_HEAD")
+        return [git("rev-parse", "--verify", "-q", name + "^{commit}").decode().strip() for name in ["HEAD"] + heads]
+    except (OSError, UnicodeDecodeError, ValueError, subprocess.CalledProcessError):
+        sys.exit("privacy_check: cannot read the merge in progress; scan did not complete")
+
+
+HUNK = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.M)
+GITLINK = b"160000"
+
+
+def staged_changes(parent):
+    """{path: (status, old mode, new mode, old blob, new blob)} of every staged path that differs from parent, as
+    added, modified, renamed (git's default similarity) or type-changed: a renamed path keeps its old blob, so only
+    what changed in it counts. Deleted and unmerged paths have nothing to scan."""
+    fields = git("diff-index", "--cached", "-z", "-M", "--no-abbrev", parent).split(b"\0")
+    changes, i = {}, 0
+    while i < len(fields) - 1:
+        header = fields[i].split(b" ")
+        if len(header) != 5 or not header[0].startswith(b":"):
+            raise ValueError("invalid git diff-index output")
+        status = header[4][:1].decode()
+        names = 2 if status in "RC" else 1
+        path = fields[i + names].decode()
+        if status in "ACMRT":
+            changes[path] = (status, header[0][1:], header[1], header[2], header[3])
+        i += names + 1
+    return changes
+
+
+def added_lines(old, new):
+    """The 1-based line numbers of blob new that are not in blob old (git diff -U0, every file taken as text)."""
+    patch = git("diff", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", old.decode(), new.decode())
+    return {n for start, count in HUNK.findall(patch)
+            for n in range(int(start), int(start) + (1 if count == b"" else int(count)))}
+
+
+def merge_new_lines(parents):
+    """{path: (lines, new path)} of what a merge commit adds: the staged files that differ from every parent, each
+    with the line numbers that are new relative to every parent (the `++` lines of a combined diff; None: every line)
+    and whether no parent has the path. A file staged as one parent recorded it is no change of this commit and
+    absent, so a merge does not answer for what the merged branches already recorded (#27805)."""
+    changes = [staged_changes(parent) for parent in parents]
+    found = {}
+    for path in changes[0]:
+        if not all(path in change for change in changes[1:]):
+            continue  # one parent's version, staged as it was
+        lines = None
+        for change in changes:
+            status, old_mode, new_mode, old, new = change[path]
+            if status == "A" or GITLINK in (old_mode, new_mode) or not old.strip(b"0") or not new.strip(b"0"):
+                continue  # no text to compare with in this parent: every line is new to it
+            new_here = added_lines(old, new)
+            lines = new_here if lines is None else lines & new_here
+        new_path = all(change[path][0] in "ACR" for change in changes)
+        if lines is None or lines or new_path:
+            found[path] = (lines, new_path)
+    return found
+
+
 def git_config(key):
     """The value Git uses for key ("" when unset)."""
     result = subprocess.run(["git", "-C", ROOT, "config", "--get", key], capture_output=True, text=True)
@@ -976,7 +1049,14 @@ def main():
         except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
             governance = {}
     modules = module_paths()
-    if staged:
+    merge = merge_parents() if staged else None
+    if merge:
+        try:
+            merged = merge_new_lines(merge)
+        except (UnicodeDecodeError, ValueError, subprocess.CalledProcessError):
+            sys.exit("privacy_check: cannot read the merge in progress; scan did not complete")
+        files = list(merged)
+    elif staged:
         files = git("diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z").decode().split("\0")
     elif span:
         files = git("diff", "--name-only", "--diff-filter=ACMRT", "-z", span[0], span[1]).decode().split("\0")
@@ -1039,7 +1119,8 @@ def main():
         public = f.startswith(PUBLIC_DIRS)
         allowed = ([w for w in words if w not in public_words]
                    if public or f in PUBLIC_SITE_DOCS else words)
-        for w in problems(f, words):
+        lines, new_path = merged[f] if merge else (None, True)
+        for w in problems(f, words) if new_path else ():
             report(f, "path", w)
         if f in SKIP_FILES:
             continue
@@ -1070,7 +1151,9 @@ def main():
             text = modules.sub("", text)
         published_lines = governance if f in from_git or not os.path.islink(path) else {}
         public_attribution = (f in attribution and hashlib.sha256(data).hexdigest() == attribution[f])
-        for n, line in enumerate(text.splitlines(), 1):
+        numbered = enumerate(text.splitlines(), 1) if lines is None else (
+            (n, part) for n, line in enumerate(text.split("\n"), 1) if n in lines for part in line.splitlines())
+        for n, line in numbered:
             line_words = governance_words(f, line, allowed, sources, published_lines)
             for w in problems(line, line_words, emails=not public and not public_attribution):
                 report(f, n, w)

@@ -1695,6 +1695,158 @@ class RangeAndPushTests(unittest.TestCase):
                 self.assertRegex(result.stderr, r"^privacy_check: [^\n]*\n$")
 
 
+class MergeStagedTests(unittest.TestCase):
+    """--staged while a merge is being committed (#27805): what the merged branch recorded is its own business, so
+    only what the merge commit adds is scanned, the lines new relative to every parent."""
+
+    run_command = PrivacyCheckIntegrationTests.run_command
+    git = PrivacyCheckIntegrationTests.git
+    scan = PrivacyCheckIntegrationTests.scan
+    HIT = "private value (9 chars) from private-words.txt"
+
+    def setUp(self):
+        PrivacyCheckIntegrationTests.setUp(self)
+        words = self.home / ".config/persona/private-words.txt"
+        words.parent.mkdir(parents=True)
+        words.write_text("secretbox\n")
+        (self.repo / "shared.md").write_text("first line\nsecond line\nthird line\n")
+        (self.repo / "plain.md").write_text("a plain note\n")
+        self.git("add", "shared.md", "plain.md")
+        self.git("commit", "-q", "--no-verify", "-m", "base")
+        self.git("branch", "-M", "master")
+        self.git("checkout", "-q", "-b", "topic")
+
+    def commit(self, name, text, message="change"):
+        (self.repo / name).write_text(text)
+        self.git("add", name)
+        self.git("commit", "-q", "--no-verify", "-m", message)
+
+    def upstream(self, name, text):
+        """A commit on master, which the topic branch then merges."""
+        self.git("checkout", "-q", "master")
+        self.commit(name, text, message="upstream")
+        self.git("checkout", "-q", "topic")
+
+    def merge(self, conflict=False):
+        result = self.run_command("git", "merge", "--no-commit", "--no-ff", "master")
+        self.assertEqual(result.returncode != 0, conflict, result.stdout + result.stderr)
+        self.assertTrue(self.git("rev-parse", "-q", "--verify", "MERGE_HEAD").stdout.strip())
+
+    def assert_clean(self, result):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("privacy_check: clean", result.stdout)
+
+    def assert_hits(self, result, *where):
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(sorted(result.stdout.splitlines()), sorted("%s: %s" % (w, self.HIT) for w in where))
+        # The kind and origin, never the value (a path hit names its file, which holds it).
+        shown = [l for l in result.stdout.splitlines() if ":path: " not in l]
+        self.assertNotIn("secretbox", "\n".join(shown) + result.stderr)
+
+    def test_a_file_the_merged_branch_brings_in_unchanged_passes(self):
+        self.commit("mine.md", "my own clean change\n")
+        self.upstream("upstream.md", "published upstream on secretbox\n")
+        self.upstream("shared.md", "first line\nsecond line on secretbox\nthird line\n")
+        self.merge()
+        staged = self.git("diff", "--cached", "--name-only").stdout.split()
+        self.assertEqual(sorted(staged), ["shared.md", "upstream.md"])  # what the old scan read whole
+        self.assert_clean(self.scan("--staged"))
+        # The real hook lets the merge commit through, and pre-push's range scan only reads the branch's own change.
+        self.git("commit", "-q", "--no-edit")
+        self.assert_clean(self.scan("--range", "master..HEAD"))
+
+    def test_an_auto_merged_file_keeps_only_each_sides_lines(self):
+        self.commit("shared.md", "first line, topic edit\nsecond line\nthird line\n")
+        self.upstream("shared.md", "first line\nsecond line\nthird line on secretbox\n")
+        self.merge()
+        self.assertEqual((self.repo / "shared.md").read_text(),
+                         "first line, topic edit\nsecond line\nthird line on secretbox\n")
+        self.assert_clean(self.scan("--staged"))
+
+    def conflict(self):
+        self.commit("shared.md", "first line\nsecond line, topic side\nthird line\n")
+        self.upstream("shared.md", "first line\nsecond line, upstream side on secretbox\nthird line\n")
+        self.merge(conflict=True)
+
+    def test_a_resolution_that_keeps_the_merged_sides_value_passes(self):
+        self.conflict()
+        self.commit_resolution("first line\nsecond line, upstream side on secretbox\nsecond line, topic side\n"
+                               "third line\n")
+        self.assert_clean(self.scan("--staged"))
+
+    def test_a_resolution_that_writes_a_new_value_fails(self):
+        self.conflict()
+        self.commit_resolution("first line\nsecond line, upstream side on secretbox\nresolved on secretbox too\n"
+                               "third line\n")
+        self.assert_hits(self.scan("--staged"), "shared.md:3")  # line 2 is the merged side's own
+        # The real pre-commit hook refuses the merge commit.
+        self.assertNotEqual(self.run_command("git", "commit", "-q", "--no-edit").returncode, 0)
+        self.assertTrue(self.git("rev-parse", "-q", "--verify", "MERGE_HEAD").stdout.strip())
+
+    def commit_resolution(self, text):
+        (self.repo / "shared.md").write_text(text)
+        self.git("add", "shared.md")
+
+    def test_a_file_changed_or_added_while_merging_fails(self):
+        self.upstream("upstream.md", "published upstream on secretbox\n")
+        self.merge()
+        (self.repo / "plain.md").write_text("a plain note\nedited during the merge on secretbox\n")
+        (self.repo / "added.md").write_text("clean\nadded during the merge on secretbox\n")
+        (self.repo / "secretbox.md").write_text("clean text, listed name\n")
+        (self.repo / "upstream.md").write_text("published upstream on secretbox\nand secretbox again\n")
+        self.git("add", "plain.md", "added.md", "secretbox.md", "upstream.md")
+        result = self.scan("--staged")
+        self.assert_hits(result, "plain.md:2", "added.md:2", "secretbox.md:path", "upstream.md:2")
+
+    def test_a_renamed_file_answers_only_for_its_new_lines(self):
+        body = ["line %d of a longer note" % n for n in range(1, 11)]
+        self.commit("long.md", "\n".join(body) + "\n")
+        self.commit("long.md", "\n".join(body + ["topic addition"]) + "\n")
+        self.git("checkout", "-q", "master")
+        self.git("merge", "-q", "--ff-only", "topic~1")
+        self.git("mv", "long.md", "moved.md")
+        self.git("commit", "-q", "--no-verify", "-m", "upstream rename")
+        self.commit("moved.md", "\n".join(["line 1 upstream on secretbox"] + body[1:]) + "\n", message="upstream edit")
+        self.git("checkout", "-q", "topic")
+        self.merge()
+        self.assertEqual((self.repo / "moved.md").read_text().splitlines()[-1], "topic addition")
+        self.assert_clean(self.scan("--staged"))
+        (self.repo / "moved.md").write_text((self.repo / "moved.md").read_text() + "last line on secretbox\n")
+        self.git("add", "moved.md")
+        self.assert_hits(self.scan("--staged"), "moved.md:12")
+
+    def test_an_octopus_merge_skips_what_any_merged_branch_recorded(self):
+        self.git("checkout", "-q", "-b", "other", "master")
+        self.commit("other.md", "from another branch on secretbox\n")
+        self.upstream("upstream.md", "published upstream on secretbox\n")
+        result = self.run_command("git", "merge", "--no-commit", "--no-ff", "master", "other")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len((self.repo / ".git/MERGE_HEAD").read_text().split()), 2)
+        self.assert_clean(self.scan("--staged"))
+        (self.repo / "other.md").write_text("from another branch on secretbox\nplus secretbox\n")
+        self.git("add", "other.md")
+        self.assert_hits(self.scan("--staged"), "other.md:2")
+
+    def test_an_unreadable_merge_state_fails_closed(self):
+        self.upstream("upstream.md", "clean\n")
+        self.merge()
+        (self.repo / ".git/MERGE_HEAD").write_text("not a commit\n")
+        result = self.scan("--staged")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("scan did not complete", result.stderr)
+
+    def test_an_ordinary_staged_change_is_still_scanned_whole(self):
+        self.upstream("upstream.md", "published upstream on secretbox\n")
+        (self.repo / "plain.md").write_text("a plain note\nstaged on secretbox\n")
+        self.git("add", "plain.md")
+        self.assert_hits(self.scan("--staged"), "plain.md:2")
+        self.git("commit", "-q", "--no-verify", "-m", "mine")
+        (self.repo / "plain.md").write_text("on secretbox first\nthen clean\n")
+        self.git("add", "plain.md")
+        self.assert_hits(self.scan("--staged"), "plain.md:1")
+        self.assertNotEqual(self.run_command("git", "commit", "-q", "-m", "mine again").returncode, 0)
+
+
 class MessageTests(unittest.TestCase):
     """--message reads text recorded as it is (merge-pr.sh: the PR's title and body); --commit-msg (the commit-msg hook)
     reads the lines `git commit` records out of the file it hands the hook."""
