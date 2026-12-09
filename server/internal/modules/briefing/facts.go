@@ -186,8 +186,9 @@ func Following(items []modapi.BriefInboxSignal, now time.Time, loc *time.Locatio
 	if loc == nil {
 		loc = time.UTC
 	}
-	day := dayStart(now.In(loc))
-	nextDay := dayStart(day.AddDate(0, 0, 1))
+	y, m, d := now.In(loc).Date()
+	day := dateStart(y, m, d, loc)
+	nextDay := dateStart(y, m, d+1, loc)
 	waitedBefore := now.Add(-24 * time.Hour)
 	var waitingItems, dueItems []modapi.BriefInboxSignal
 	for _, it := range items {
@@ -607,12 +608,14 @@ func clip(s string, n int) string {
 	return s
 }
 
-func dayStart(now time.Time) time.Time {
-	y, m, d := now.Date()
-	t := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
-	if t.Day() != d {
+func dateStart(year int, month time.Month, day int, loc *time.Location) time.Time {
+	y, m, d := time.Date(year, month, day, 0, 0, 0, 0, time.UTC).Date()
+	t := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	if t.Year() != y || t.Month() != m || t.Day() != d {
 		_, end := t.ZoneBounds()
-		return end
+		if !end.IsZero() {
+			return end.In(loc)
+		}
 	}
 	return t
 }

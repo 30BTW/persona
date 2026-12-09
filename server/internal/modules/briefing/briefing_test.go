@@ -779,3 +779,64 @@ func (echoPrompts) Translate(lang, key string, args map[string]any) string {
 	}
 	return lang + ":" + key + "{" + strings.Join(parts, ",") + "}"
 }
+
+func TestFollowingMidnightDST(t *testing.T) {
+	ptr := func(ts time.Time) *time.Time { return &ts }
+	for _, tc := range []struct {
+		zone          string
+		prevDayStart  time.Time
+		dstDayStart   time.Time
+		afterDSTStart time.Time
+	}{
+		{
+			zone:          "America/Havana",
+			prevDayStart:  time.Date(2026, 3, 7, 5, 0, 0, 0, time.UTC), // 2026-03-07 00:00 -05:00
+			dstDayStart:   time.Date(2026, 3, 8, 5, 0, 0, 0, time.UTC), // 2026-03-08 01:00 -04:00
+			afterDSTStart: time.Date(2026, 3, 9, 4, 0, 0, 0, time.UTC), // 2026-03-09 00:00 -04:00
+		},
+		{
+			zone:          "America/Santiago",
+			prevDayStart:  time.Date(2026, 9, 5, 4, 0, 0, 0, time.UTC), // 2026-09-05 00:00 -04:00
+			dstDayStart:   time.Date(2026, 9, 6, 4, 0, 0, 0, time.UTC), // 2026-09-06 01:00 -03:00
+			afterDSTStart: time.Date(2026, 9, 7, 3, 0, 0, 0, time.UTC), // 2026-09-07 00:00 -03:00
+		},
+	} {
+		t.Run(tc.zone, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.zone)
+			if err != nil {
+				t.Skipf("timezone %s unavailable: %v", tc.zone, err)
+			}
+			signals := []modapi.BriefInboxSignal{
+				{ID: "before-prev", Open: true, Title: "before-prev", Now: inboxNowWaiting, CheckAt: ptr(tc.prevDayStart.Add(-time.Nanosecond))},
+				{ID: "prev-start", Open: true, Title: "prev-start", Now: inboxNowWaiting, CheckAt: ptr(tc.prevDayStart)},
+				{ID: "prev-noon", Open: true, Title: "prev-noon", Now: inboxNowWaiting, CheckAt: ptr(tc.prevDayStart.Add(12 * time.Hour))},
+				{ID: "prev-end", Open: true, Title: "prev-end", Now: inboxNowWaiting, CheckAt: ptr(tc.dstDayStart.Add(-time.Nanosecond))},
+				{ID: "dst-start", Open: true, Title: "dst-start", Now: inboxNowWaiting, CheckAt: ptr(tc.dstDayStart)},
+				{ID: "dst-late", Open: true, Title: "dst-late", Now: inboxNowWaiting, CheckAt: ptr(tc.afterDSTStart.Add(-30 * time.Minute))},
+				{ID: "after-dst", Open: true, Title: "after-dst", Now: inboxNowWaiting, CheckAt: ptr(tc.afterDSTStart)},
+			}
+
+			// Day before midnight spring-forward must include all items on prevDay and exclude dstDayStart.
+			_, dueBefore := Following(signals, tc.prevDayStart.Add(9*time.Hour), loc)
+			var gotBefore []string
+			for _, f := range dueBefore {
+				gotBefore = append(gotBefore, f.Title)
+			}
+			wantBefore := []string{"prev-start", "prev-noon", "prev-end"}
+			if !slices.Equal(gotBefore, wantBefore) {
+				t.Fatalf("day before DST due = %v, want %v", gotBefore, wantBefore)
+			}
+
+			// Midnight spring-forward day itself must include items from dstDayStart until afterDSTStart.
+			_, dueOn := Following(signals, tc.dstDayStart.Add(9*time.Hour), loc)
+			var gotOn []string
+			for _, f := range dueOn {
+				gotOn = append(gotOn, f.Title)
+			}
+			wantOn := []string{"dst-start", "dst-late"}
+			if !slices.Equal(gotOn, wantOn) {
+				t.Fatalf("on DST day due = %v, want %v", gotOn, wantOn)
+			}
+		})
+	}
+}
