@@ -19,10 +19,7 @@ import (
 
 func briefingPreflightFixture(t *testing.T, routine string, opts Options, edit func(*schedule.Task)) (*Service, *fakeHub, *selfCheckTestStore, time.Time) {
 	t.Helper()
-	loc, err := time.LoadLocation("Pacific/Auckland")
-	if err != nil {
-		t.Fatal(err)
-	}
+	loc := mustZone(t, "Pacific/Auckland")
 	tasks := schedule.TasksFrom(schedule.DefaultRoutines(i18n.En), nil)
 	var hour, minute int
 	for i := range tasks {
@@ -46,6 +43,8 @@ func briefingPreflightFixture(t *testing.T, routine string, opts Options, edit f
 		t.Fatal(err)
 	}
 	s := newServiceOnOpts(t, f, st, opts)
+	// A transient failure is retried three times, 5, 10 and 20 s apart (#27028): the same three retries, 1 ms apart.
+	s.schedule().SetTransientRetryPolicy(schedule.DefaultTransientMaxRetries, 0, time.Millisecond, time.Millisecond, 0, 0)
 	// Thursday. The morning occurrence is still Wednesday in UTC.
 	return s, f, st, time.Date(2026, 11, 5, hour, minute, 0, 0, loc)
 }
