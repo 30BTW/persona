@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"testing"
 	"testing/synctest"
 
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -24,16 +26,7 @@ type terminalPacingPipe struct {
 
 func newTerminalPacingPipe(t *testing.T, supportsPacing bool) *terminalPacingPipe {
 	t.Helper()
-	h, machine := termMachine()
-	ctx, cancel := context.WithCancel(t.Context())
-	toNode, hubWriter := io.Pipe()
-	toHub, nodeWriter := io.Pipe()
-	hubPeer, nodePeer := rpc.New("h", hubWriter), rpc.New("n", nodeWriter)
-	machine.swapPeerForTest(hubPeer)
-	pipe := &terminalPacingPipe{hub: h, node: nodePeer, calls: make(chan terminalPacingCall, 16)}
-	hubPeer.OnEvent = machine.onEvent
-	nodePeer.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
-		pipe.calls <- terminalPacingCall{method: method, params: params}
+	return newTerminalPacingPipeWithHandler(t, func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		switch method {
 		case "terminal.watch":
 			// The old node decodes only its original fields and skips unfamiliar additions.
@@ -56,6 +49,22 @@ func newTerminalPacingPipe(t *testing.T, supportsPacing bool) *terminalPacingPip
 			return map[string]any{}, nil
 		}
 		return nil, fmt.Errorf("unknown method %s", method)
+	})
+}
+
+func newTerminalPacingPipeWithHandler(t *testing.T, answer rpc.Handler) *terminalPacingPipe {
+	t.Helper()
+	h, machine := termMachine()
+	ctx, cancel := context.WithCancel(t.Context())
+	toNode, hubWriter := io.Pipe()
+	toHub, nodeWriter := io.Pipe()
+	hubPeer, nodePeer := rpc.New("h", hubWriter), rpc.New("n", nodeWriter)
+	machine.swapPeerForTest(hubPeer)
+	pipe := &terminalPacingPipe{hub: h, node: nodePeer, calls: make(chan terminalPacingCall, 16)}
+	hubPeer.OnEvent = machine.onEvent
+	nodePeer.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+		pipe.calls <- terminalPacingCall{method: method, params: params}
+		return answer(ctx, method, params)
 	}
 	hubDone, nodeDone := make(chan struct{}), make(chan struct{})
 	go func() { defer close(hubDone); _ = hubPeer.Serve(ctx, toHub) }()
@@ -245,5 +254,123 @@ func TestTerminalPaceChangeKeepsEpochAndResumesAfterSequence(t *testing.T) {
 			wantTerminalPacingFrame(t, mobile, seq, seq == 1)
 		}
 		p.wantNoCalls(t)
+	})
+}
+
+func TestTerminalMobileAndOmittedPaceShareCadence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newTerminalPacingPipe(t, true)
+		legacy := &client{role: roleFull, out: make(chan []byte, 4)}
+		mobile := &client{role: roleFull, out: make(chan []byte, 4)}
+		remote := &client{role: roleFull, out: make(chan []byte, 4)}
+		p.subscribe(t, legacy, nil, "", 0)
+		p.wantCall(t, "terminal.watch", "")
+		p.subscribe(t, mobile, "mobile", "", 0)
+		p.wantNoCalls(t)
+		p.hub.terminalUnsubscribe(mobile, "m1", "s1")
+		synctest.Wait()
+		p.wantNoCalls(t)
+
+		p.subscribe(t, mobile, "mobile", "", 0)
+		p.hub.terminalUnsubscribe(legacy, "m1", "s1")
+		synctest.Wait()
+		p.wantNoCalls(t)
+		p.subscribe(t, legacy, nil, "", 0)
+		p.hub.terminalDrop(mobile)
+		synctest.Wait()
+		p.wantNoCalls(t)
+
+		p.subscribe(t, remote, "desktop_remote", "", 0)
+		p.wantCall(t, "terminal.pace", "desktop_remote")
+		p.hub.terminalUnsubscribe(remote, "m1", "s1")
+		synctest.Wait()
+		p.wantCall(t, "terminal.pace", "")
+		p.wantNoCalls(t)
+	})
+}
+
+func TestTerminalControlNotRepeatedWhilePaceSyncs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		watchReply := make(chan struct{})
+		paceReply := make(chan struct{})
+		p := newTerminalPacingPipeWithHandler(t, func(ctx context.Context, method string, _ json.RawMessage) (any, error) {
+			switch method {
+			case "terminal.watch":
+				select {
+				case <-watchReply:
+					return map[string]any{"control": true, "pacing": true}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			case "terminal.pace":
+				select {
+				case <-paceReply:
+					return map[string]any{}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return nil, fmt.Errorf("unexpected method %s", method)
+		})
+		driver := &client{role: roleFull, out: make(chan []byte, 8)}
+		remote := &client{role: roleFull, out: make(chan []byte, 4)}
+		local := &client{role: roleFull, out: make(chan []byte, 4)}
+		p.hub.terminalSubscribe(t.Context(), driver, "m1", "s1", "", 0, &termCtl{80, 24}, false)
+		synctest.Wait()
+		p.wantCall(t, "terminal.watch", "")
+		p.subscribe(t, remote, "desktop_remote", "", 0)
+		p.wantNoCalls(t)
+		close(watchReply)
+		synctest.Wait()
+		p.wantCall(t, "terminal.pace", "desktop_remote")
+		p.hub.terminalSubscribeFit(t.Context(), local, "m1", "s1", "", 0, nil, false, false, devicewire.TerminalPaceDesktopLocal)
+		close(paceReply)
+		synctest.Wait()
+		p.wantCall(t, "terminal.pace", "desktop_local")
+		p.wantNoCalls(t)
+		if got := controlStates(driver); !slices.Equal(got, []string{"active"}) {
+			t.Fatalf("terminal control states = %v, want one active", got)
+		}
+	})
+}
+
+func TestTerminalControlHandoffAfterPaceError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		failPace := true
+		p := newTerminalPacingPipeWithHandler(t, func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+			switch method {
+			case "terminal.watch":
+				return map[string]any{"control": true, "pacing": true}, nil
+			case "terminal.pace":
+				if failPace {
+					return nil, fmt.Errorf("pace update failed")
+				}
+				return map[string]any{}, nil
+			}
+			return nil, fmt.Errorf("unexpected method %s", method)
+		})
+		first := &client{role: roleFull, out: make(chan []byte, 4)}
+		next := &client{role: roleFull, out: make(chan []byte, 4)}
+		remote := &client{role: roleFull, out: make(chan []byte, 4)}
+		ctl := &termCtl{80, 24}
+		p.hub.terminalSubscribe(t.Context(), first, "m1", "s1", "", 0, ctl, false)
+		synctest.Wait()
+		p.wantCall(t, "terminal.watch", "")
+		p.subscribe(t, remote, "desktop_remote", "", 0)
+		p.wantCall(t, "terminal.pace", "desktop_remote")
+		p.wantNoCalls(t)
+
+		// Taking control at the same grid reuses the watch and reconciles its unknown pace.
+		failPace = false
+		p.hub.terminalSubscribe(t.Context(), next, "m1", "s1", "", 0, ctl, false)
+		synctest.Wait()
+		p.wantCall(t, "terminal.pace", "desktop_remote")
+		p.wantNoCalls(t)
+		if got := controlStates(first); !slices.Equal(got, []string{"active", "taken"}) {
+			t.Fatalf("first driver's control states = %v, want active then taken", got)
+		}
+		if got := controlStates(next); !slices.Equal(got, []string{"active"}) {
+			t.Fatalf("next driver's control states = %v, want one active", got)
+		}
 	})
 }
