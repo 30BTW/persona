@@ -274,7 +274,20 @@ async function rootScenario() {
     return { kind: card.kind, path: await path() };
   });
   await screen("Inbox", "/inbox", "document.querySelectorAll('main [data-inbox-list-scroll] [data-item]').length > 0", "06-inbox");
-  await screen("To-dos", "/todos", "document.querySelectorAll('main [data-testid=\"todo-title\"]').length > 0 && !!document.querySelector('main [data-testid=\"todos-detail-column\"]')", "07-todos");
+  await screen("To-dos", "/todos", "document.querySelectorAll('main ul li a[href*=\"id=\"]').length > 0 && /To-dos/.test(document.querySelector('main h1')?.textContent || '')", "07-todos");
+  // #27498 routes a confirmed legacy Manager to the read-only link list
+  // (TodosLinkPages.TodoLinkList), not the old master-detail Todos workbench:
+  // rows are plain anchors and opening one renders the standalone detail.
+  await step("legacy To-dos row opens its read-only detail", async () => {
+    const firstTitle = await page("document.querySelector('main ul li a > span')?.textContent?.trim() ?? ''");
+    if (!firstTitle) throw new Error("first legacy todo row title missing");
+    await page("document.querySelector('main ul li a').click(); true");
+    await until("legacy todo detail DOM", async () => (await path()).includes("id=") && page("!!document.querySelector('main h2')"));
+    const detailTitle = await page("document.querySelector('main h2')?.textContent?.trim() ?? ''");
+    if (!detailTitle || !detailTitle.includes(firstTitle)) throw new Error(`detail title ${JSON.stringify(detailTitle)} does not match row ${JSON.stringify(firstTitle)}`);
+    await shot("07b-todo-detail");
+    return { firstTitle, detailTitle };
+  });
   await step("signed-in desktop options keep the hub session and Link separate", async () => {
     await go("/settings?tab=appearance");
     await until("appearance choices", () => page("[...document.querySelectorAll('[data-settings-row=\"theme\"] button[aria-pressed]')].length === 3"));
@@ -287,16 +300,17 @@ async function rootScenario() {
     await page("[...document.querySelectorAll('[data-settings-row=\"theme\"] button[aria-pressed]')].find(b => b.textContent.trim() === 'Light').click(); true");
     await until("the app's Light choice is selected", () => page("!document.documentElement.classList.contains('dark') && [...document.querySelectorAll('[data-settings-row=\"theme\"] button[aria-pressed]')].some(b => b.getAttribute('aria-pressed') === 'true' && b.textContent.trim() === 'Light')"));
     await go("/settings");
-    await until("desktop options entry", () => page("!!document.querySelector('button[data-settings-row=\"desktop-options\"]')"));
+    await until("desktop options entry", () => page("!!document.querySelector('[data-settings-group=\"desktop-options\"] button')"));
     const before = localSettings.length;
     await waitForTargetInViewport({
       label: "settings entry in the captured viewport",
       probe: ({ scroll }) => page(buildViewportProbeScript({
-        targetSelector: 'button[data-settings-row="desktop-options"]',
+        targetSelector: '[data-settings-group="desktop-options"]',
+        controlSelector: "button",
         scroll,
       })),
     });
-    await page("document.querySelector('button[data-settings-row=\"desktop-options\"]').click(); true");
+    await page("document.querySelector('[data-settings-group=\"desktop-options\"] button').click(); true");
     const options = await until("local options window", () => localSettings[before]);
     options.show();
     await until("visible settled local options", async () => options.isVisible() && options.getBounds().width >= 600 && await options.webContents.executeJavaScript("document.fonts.status === 'loaded' && (document.querySelector('details').open = true)"));
