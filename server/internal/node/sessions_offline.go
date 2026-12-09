@@ -20,11 +20,35 @@ import (
 
 const offlineWindow = 7 * 24 * time.Hour
 
+const (
+	// offlineCacheTTL is how long the offline transcript list is reused on a normal machine.
+	offlineCacheTTL = 20 * time.Second
+	// offlineCacheMaxTTL bounds the adaptive extension: a very slow scan must not make the list stale for minutes.
+	offlineCacheMaxTTL = 2 * time.Minute
+)
+
+// offlineRefreshTTL paces full rescans by their measured cost. A fixed short TTL lets a scan that takes longer than
+// the TTL be immediately repeated by the next list rebuild (pollAgents builds the list every second): on a machine
+// with thousands of automation-generated transcripts that becomes a near-continuous filesystem walk and parse,
+// saturating the node. Reuse the result for at least the scan's own duration (capped) so a slow scan cannot chain
+// back-to-back, while keeping the 20s freshness floor on ordinary machines.
+func offlineRefreshTTL(lastScan time.Duration) time.Duration {
+	ttl := offlineCacheTTL
+	if lastScan > ttl {
+		ttl = lastScan
+	}
+	if ttl > offlineCacheMaxTTL {
+		ttl = offlineCacheMaxTTL
+	}
+	return ttl
+}
+
 var offlineCache struct {
 	sync.Mutex
-	at   time.Time
-	home string // whose scan it is: another node's (tests run many in one process) scans its own
-	list []proto.Session
+	at      time.Time
+	scanDur time.Duration // wall cost of the last full refresh, drives offlineRefreshTTL
+	home    string        // whose scan it is: another node's (tests run many in one process) scans its own
+	list    []proto.Session
 	// parents: the desktop app's side sessions and the sessions that started them, read with the scan
 	// (claudeDesktopIndex.parents, linkSideSessions); replaced whole, never changed in place.
 	parents map[string]string
@@ -39,11 +63,12 @@ var offlineCache struct {
 }
 
 // appendOffline appends to dst the recent transcripts without a live agent, straight into the caller's list (sessionList's);
-// the directory scan is cached for 20s.
+// the directory scan is cached, with a refresh interval that grows with the scan's own cost (see offlineRefreshTTL).
 func (n *Node) appendOffline(dst []proto.Session, live map[string]bool) []proto.Session {
 	offlineCache.Lock()
 	defer offlineCache.Unlock()
-	if time.Since(offlineCache.at) > 20*time.Second || offlineCache.home != n.offlineCacheKey() {
+	if time.Since(offlineCache.at) > offlineRefreshTTL(offlineCache.scanDur) || offlineCache.home != n.offlineCacheKey() {
+		started := time.Now()
 		offlineCache.list = n.scanOffline()
 		desktop := readClaudeDesktopIndex(n.home) // its files were just read: unchanged ones are not parsed again
 		offlineCache.parents, offlineCache.origins = desktop.parents, desktop.origins
@@ -60,6 +85,7 @@ func (n *Node) appendOffline(dst []proto.Session, live map[string]bool) []proto.
 			}
 		}
 		offlineCache.archived = archived
+		offlineCache.scanDur = time.Since(started)
 		offlineCache.at, offlineCache.home = time.Now(), n.offlineCacheKey()
 	}
 	for i := range offlineCache.list {
