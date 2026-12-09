@@ -385,41 +385,13 @@ func TestAgentCommunicationReadRechecksAfterVisibility(t *testing.T) {
 }
 
 func TestAgentCommunicationUserRecipientCanonicalDM(t *testing.T) {
-	h, st, c, g := communicationFixture(t)
-	g.Messages.Delegation.Recipients = []string{"100001"}
-	if err := st.PutSetting(t.Context(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2, Authorizations: []StandingAuthorization{g}}); err != nil {
-		t.Fatal(err)
-	}
-	c.prepareFn = func(_ context.Context, req connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
-		if req.Target != "100001" {
-			t.Fatalf("prepare target=%q", req.Target)
-		}
-		return connector.OutboundPrepareResult{Supported: true, CanonicalTarget: "200002", Options: []connector.OutboundOption{{
-			OptionKey: "user", Identity: connectorwire.OutboundIdentityUser, ChatScope: connectorwire.OutboundChatScopeOwnerDM, ResolvedTarget: "200002",
-		}}}, nil
-	}
-	if out, err := communicationSend(t, h, "100001", "user-dm"); err != nil || !strings.Contains(out, `"sent":true`) {
-		t.Fatalf("out=%s err=%v", out, err)
-	}
-	sent := c.sentList()
-	if len(sent) != 1 || sent[0].Target != "100001" || sent[0].ResolvedTarget != "200002" {
-		t.Fatalf("sent=%+v", sent)
-	}
-	var auditTarget map[string]string
-	if len(st.audit) != 1 || json.Unmarshal(st.audit[0].Target, &auditTarget) != nil || auditTarget["chat"] != "200002" || auditTarget["recipient"] != "100001" {
-		t.Fatalf("audit=%+v", st.audit)
-	}
-}
-
-func TestAgentCommunicationUserRecipientRejectsUnverifiedCanonical(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		canonical string
-		resolved  string
-		scope     connectorwire.OutboundChatScope
+		name, id, canonical string
+		scope               connectorwire.OutboundChatScope
 	}{
-		{name: "not canonical", canonical: "other_chat", resolved: "200002", scope: connectorwire.OutboundChatScopeOwnerDM},
-		{name: "group alias", canonical: "200002", resolved: "200002", scope: connectorwire.OutboundChatScopeGroup},
+		{"verified owner DM", "user-dm", "200002", connectorwire.OutboundChatScopeOwnerDM},
+		{"not canonical", "bad-not canonical", "other_chat", connectorwire.OutboundChatScopeOwnerDM},
+		{"group alias", "bad-group alias", "200002", connectorwire.OutboundChatScopeGroup},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, st, c, g := communicationFixture(t)
@@ -428,15 +400,26 @@ func TestAgentCommunicationUserRecipientRejectsUnverifiedCanonical(t *testing.T)
 				t.Fatal(err)
 			}
 			c.prepareFn = func(_ context.Context, req connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
+				if req.Target != "100001" {
+					t.Errorf("prepare target=%q", req.Target)
+				}
 				return connector.OutboundPrepareResult{Supported: true, CanonicalTarget: tc.canonical, Options: []connector.OutboundOption{{
-					OptionKey: "user", Identity: connectorwire.OutboundIdentityUser, ChatScope: tc.scope, ResolvedTarget: tc.resolved,
+					OptionKey: "user", Identity: connectorwire.OutboundIdentityUser, ChatScope: tc.scope, ResolvedTarget: "200002",
 				}}}, nil
 			}
-			if _, err := communicationSend(t, h, "100001", "bad-"+tc.name); err == nil || !strings.Contains(err.Error(), "no verified sender") {
-				t.Fatalf("err=%v", err)
+			out, err := communicationSend(t, h, "100001", tc.id)
+			if tc.id != "user-dm" {
+				if err == nil || !strings.Contains(err.Error(), "no verified sender") || len(c.sentList()) != 0 {
+					t.Fatalf("err=%v sent=%+v", err, c.sentList())
+				}
+				return
 			}
-			if len(c.sentList()) != 0 {
-				t.Fatalf("sent=%+v", c.sentList())
+			if sent := c.sentList(); err != nil || !strings.Contains(out, `"sent":true`) || len(sent) != 1 || sent[0].Target != "100001" || sent[0].ResolvedTarget != "200002" {
+				t.Fatalf("out=%s err=%v sent=%+v", out, err, sent)
+			}
+			var auditTarget map[string]string
+			if len(st.audit) != 1 || json.Unmarshal(st.audit[0].Target, &auditTarget) != nil || auditTarget["chat"] != "200002" || auditTarget["recipient"] != "100001" {
+				t.Fatalf("audit=%+v", st.audit)
 			}
 		})
 	}

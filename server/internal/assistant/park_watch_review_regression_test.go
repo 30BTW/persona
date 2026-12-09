@@ -77,14 +77,11 @@ func TestParkWatchAutoApproveAdmitsRestoredExecutionWithoutGrant(t *testing.T) {
 	st := &parkWatchPermissionStore{parkWatchTestStore: &parkWatchTestStore{memStore: &memStore{}}}
 	d := &parkWatchReplyDevices{fleetDevs: newFleetDevs(), hash: strings.Repeat("a", 64)}
 	s, _ := newQuietServiceWithOpts(t, st, heldSuperviseTimings(), Options{Devices: d})
-	on := true
+	on, now := true, time.Now().UTC()
 	setSettings(t, s, func(v *Settings) { v.ParkWatchAutoApprove = &on })
-	now := time.Now().UTC()
-	task := Todo{
-		ID: "todo_watch_auto_approve_restored", Title: "Watch restored command", Origin: "conv1", CreatedAt: now, UpdatedAt: now,
+	task := Todo{ID: "todo_watch_auto_approve_restored", Title: "Watch restored command", Origin: "conv1", CreatedAt: now, UpdatedAt: now,
 		Agents:      []TodoAgent{{MachineID: "box", SessionID: "s1", Cwd: "/code/app"}},
-		Supervision: &Supervision{Supervisor: "conv1", DoneWhen: []string{"Build completes"}, ExpectMinutes: 30},
-	}
+		Supervision: &Supervision{Supervisor: "conv1", DoneWhen: []string{"Build completes"}, ExpectMinutes: 30}}
 	putTodo(s, task)
 	spec := &parkWatch{Machine: "box", Command: "custom-cli jobs get 42", Trigger: "changed", Interval: 60, Timeout: 10}
 	_, _, err := s.updateSupervision(t.Context(), task.ID, func(v *Supervision) bool {
@@ -98,11 +95,8 @@ func TestParkWatchAutoApproveAdmitsRestoredExecutionWithoutGrant(t *testing.T) {
 	condition, _ := json.Marshal(spec)
 	row := db.ParkWatchRow{TodoID: task.ID, ParkAt: now, Condition: condition, Observation: json.RawMessage(`{}`), Until: now.Add(time.Hour)}
 	s.checkParkWatch(t.Context(), st, row, now)
-	if d.calls != 1 {
-		t.Fatalf("node calls = %d, want the restored high-risk watch to execute", d.calls)
-	}
-	if len(st.granted) != 0 {
-		t.Fatal("automatic execution wrote an exact-command approval")
+	if d.calls != 1 || len(st.granted) != 0 {
+		t.Fatalf("node calls = %d, grants %v: want the restored high-risk watch to execute without an exact-command approval", d.calls, st.granted)
 	}
 }
 
@@ -213,11 +207,9 @@ func TestParkWatchAutoApproveSettingToolAndView(t *testing.T) {
 			t.Errorf("approve setting: %v", err)
 		}
 	}()
-	if out, isErr := tool(`{"action":"set","key":"assistant.park_watch_auto_approve","value":true}`); isErr || !strings.Contains(out, "true") {
-		t.Fatalf("approved setting: %q error=%v", out, isErr)
-	}
-	if got, _ := tool(`{"action":"get","key":"assistant.park_watch_auto_approve"}`); got != "true" {
-		t.Fatalf("persisted readback = %q, want true", got)
+	out, isErr := tool(`{"action":"set","key":"assistant.park_watch_auto_approve","value":true}`)
+	if got, _ := tool(`{"action":"get","key":"assistant.park_watch_auto_approve"}`); isErr || !strings.Contains(out, "true") || got != "true" {
+		t.Fatalf("approved setting: %q error=%v; persisted readback = %q, want true", out, isErr, got)
 	}
 	rec := placeDo(s, "", "GET", "/api/v1/assistant", "")
 	var view map[string]any
@@ -244,11 +236,9 @@ func (st *parkWatchPermissionStore) ParkWatchApproved(_ context.Context, machine
 
 func TestParkWatchAutoApproveSetting(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		on        bool
-		command   string
-		wantError string
-		wantCards int
+		name, command, wantError string
+		on                       bool
+		wantCards                int
 	}{
 		{name: "off keeps a high risk command at the approval card", command: "custom-cli get jobs", wantError: "pending approval", wantCards: 1},
 		{name: "on admits a high risk command without a card", on: true, command: "custom-cli get jobs", wantCards: 0},
@@ -259,24 +249,14 @@ func TestParkWatchAutoApproveSetting(t *testing.T) {
 			holdDigest(s)
 			st := &parkWatchPermissionStore{parkWatchTestStore: &parkWatchTestStore{memStore: &memStore{}}}
 			s.setStore(func() Store { return st })
-			setSettings(t, s, func(v *Settings) {
-				v.Main = "conv1"
-				v.MainMachineID = "supervisor-box"
-				v.ParkWatchAutoApprove = &tc.on
-			})
+			setSettings(t, s, func(v *Settings) { v.Main, v.MainMachineID, v.ParkWatchAutoApprove = "conv1", "supervisor-box", &tc.on })
 			w := &parkWatch{Machine: "execution-box", Command: tc.command, Trigger: "changed"}
 			err := s.approveParkWatch(t.Context(), parkWatchAsk{Todo: task, Session: "conv1"}, w)
-			if tc.wantError == "" && err != nil {
-				t.Fatalf("automatic admission failed: %v", err)
-			}
-			if tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
+			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
 				t.Fatalf("error = %v, want substring %q", err, tc.wantError)
 			}
-			if got := len(s.askLaters.list); got != tc.wantCards {
-				t.Fatalf("approval cards = %d, want %d", got, tc.wantCards)
-			}
-			if len(st.granted) != 0 {
-				t.Fatal("the setting wrote an exact-command approval grant")
+			if got := len(s.askLaters.list); got != tc.wantCards || len(st.granted) != 0 {
+				t.Fatalf("approval cards = %d, want %d; grants %v, want none (the setting writes no exact-command approval)", got, tc.wantCards, st.granted)
 			}
 		})
 	}

@@ -930,9 +930,8 @@ func TestAcceptedBigFeatureWithUserCheckWaitsForTheOwner(t *testing.T) {
 	}
 }
 
-// If an ask is accepted while remindAcceptance's book lock is released (for
-// example during chat status / todo lookup), remindAcceptance must recheck
-// eligibility under b.mu and must not post a redundant reminder card.
+// If an ask is accepted while remindAcceptance's book lock is released (for example during chat status / todo lookup),
+// remindAcceptance must recheck eligibility under b.mu and must not post a redundant reminder card.
 func TestRemindAcceptanceSkipsAskAcceptedBeforePost(t *testing.T) {
 	needsLarkLayer(t)
 	ctx := context.Background()
@@ -968,11 +967,9 @@ func TestRemindAcceptanceSkipsAskAcceptedBeforePost(t *testing.T) {
 	}
 }
 
-// If a task reopens and opens a new acceptance round while remindAcceptance's
-// Feishu Post for the earlier round is in flight, the late reminder must not
-// stamp the new round's RemindedAt or attach to the new round's Messages; it
-// must be recorded in Earlier so replying Pass on the stale reminder cannot
-// accept the new round.
+// If a task reopens and opens a new acceptance round while remindAcceptance's Feishu Post for the earlier round is in
+// flight, the late reminder must not stamp the new round's RemindedAt or attach to the new round's Messages; it must be
+// recorded in Earlier so replying Pass on the stale reminder cannot accept the new round.
 func TestRemindAcceptanceReplacedRoundDuringPostRecordsEarlier(t *testing.T) {
 	needsLarkLayer(t)
 	ctx := context.Background()
@@ -984,36 +981,23 @@ func TestRemindAcceptanceReplacedRoundDuringPostRecordsEarlier(t *testing.T) {
 	waitReportQueue(t, s)
 
 	round1 := askOf(s, todo.ID)
-	round1At := time.Now().Add(-30 * time.Hour).UTC()
 	s.accept.mu.Lock()
-	s.accept.asks[todo.ID].AskedAt = round1At
+	s.accept.asks[todo.ID].AskedAt = time.Now().Add(-30 * time.Hour).UTC()
 	s.accept.mu.Unlock()
 
-	const staleRemID = "om_stale_reminder"
-	const round2ID = "om_round2_card"
+	const staleRemID, round2ID = "om_stale_reminder", "om_round2_card"
 	round2At := time.Now().UTC()
 	replaced := false
 	f.answerApp(AppFeishu, FeishuPost, func(raw json.RawMessage) (any, error) {
-		var m struct {
-			Card string `json:"card"`
-		}
-		_ = json.Unmarshal(raw, &m)
-		if strings.Contains(m.Card, "还没验收") && !replaced {
+		var m struct{ Card string }
+		if json.Unmarshal(raw, &m) == nil && strings.Contains(m.Card, "还没验收") && !replaced {
 			replaced = true
 			if err := s.reopenTodo(ctx, todo.ID); err != nil {
 				t.Errorf("reopenTodo: %v", err)
 			}
 			s.accept.mu.Lock()
-			s.accept.asks[todo.ID] = &acceptAsk{
-				MessageID: round2ID,
-				Messages:  []string{round2ID},
-				Earlier:   []string{round1.MessageID},
-				MachineID: round1.MachineID,
-				SessionID: round1.SessionID,
-				Changed:   "round 2 change",
-				How:       "check round 2",
-				AskedAt:   round2At,
-			}
+			s.accept.asks[todo.ID] = &acceptAsk{MessageID: round2ID, Messages: []string{round2ID}, Earlier: []string{round1.MessageID},
+				MachineID: round1.MachineID, SessionID: round1.SessionID, Changed: "round 2 change", How: "check round 2", AskedAt: round2At}
 			s.accept.mu.Unlock()
 			return map[string]any{"message_id": staleRemID}, nil
 		}

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nwverse/persona/server/internal/db"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -24,58 +24,24 @@ func TestChangedDeliveryPassPersistsReviewRequest(t *testing.T) {
 	s, _, todo := changedDeliveryFixture(t, store, store)
 	asked := askOf(s, todo.ID).AskedAt.Format(timeKeyLayout)
 	for range 2 {
-		rec := httptest.NewRecorder()
-		s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/todos/"+todo.ID+"/accept", strings.NewReader(`{"asked_at":"`+asked+`"}`)))
-		if rec.Code != 422 || !strings.Contains(rec.Body.String(), "todo_accept_delivery_changed") {
+		if rec := passTodo(s, todo.ID, asked); rec.Code != 422 || !strings.Contains(rec.Body.String(), "todo_accept_delivery_changed") {
 			t.Fatalf("refusal: %d %s", rec.Code, rec.Body.String())
 		}
 	}
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/todos", nil))
-	var body struct {
-		Todos []struct {
-			ID          string `json:"id"`
-			Supervision struct {
-				Status  *acceptanceRecheckStatus `json:"acceptance_recheck"`
-				Reviews []struct {
-					DeliveryReview json.RawMessage `json:"delivery_recheck"`
-				} `json:"reviews"`
-			} `json:"supervision"`
-		} `json:"todos"`
+	row := todoRecheckRow(t, s, "/api/v1/todos", todo.ID)
+	if st := row.Supervision.Status; st == nil || st.Reason != "repository" || !st.Queued {
+		t.Fatalf("missing waiting projection: %+v", st)
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
+	if r := row.Supervision.Reviews; len(r) == 0 || len(r[len(r)-1].DeliveryReview) == 0 {
+		t.Fatalf("waiting state absent from task read projection: %+v", row)
 	}
-	for _, task := range body.Todos {
-		if task.ID == todo.ID {
-			if task.Supervision.Status == nil || task.Supervision.Status.Reason != "repository" || !task.Supervision.Status.Queued {
-				t.Fatalf("missing waiting projection: %+v", task.Supervision.Status)
-			}
-			reviews := task.Supervision.Reviews
-			if len(reviews) == 0 || len(reviews[len(reviews)-1].DeliveryReview) == 0 {
-				t.Fatalf("waiting state absent from task read projection: %s", rec.Body.String())
-			}
-			compact := httptest.NewRecorder()
-			s.ServeHTTP(compact, httptest.NewRequest(http.MethodGet, "/api/v1/todos?fields=list", nil))
-			body.Todos = nil
-			if err := json.Unmarshal(compact.Body.Bytes(), &body); err != nil {
-				t.Fatal(err)
-			}
-			for _, row := range body.Todos {
-				if row.ID == todo.ID {
-					if got := row.Supervision.Status; got == nil || *got != *task.Supervision.Status {
-						t.Fatalf("compact list lost waiting status: got %+v, want %+v", got, task.Supervision.Status)
-					}
-					if reviews := row.Supervision.Reviews; len(reviews) == 0 || len(reviews[len(reviews)-1].DeliveryReview) != 0 {
-						t.Fatal("compact list must keep the review without its delivery recheck ledger")
-					}
-					return
-				}
-			}
-			t.Fatal("task absent from compact list")
-		}
+	compact := todoRecheckRow(t, s, "/api/v1/todos?fields=list", todo.ID)
+	if got := compact.Supervision.Status; got == nil || *got != *row.Supervision.Status {
+		t.Fatalf("compact list lost waiting status: got %+v, want %+v", got, row.Supervision.Status)
 	}
-	t.Fatalf("task absent from read projection: %s", rec.Body.String())
+	if r := compact.Supervision.Reviews; len(r) == 0 || len(r[len(r)-1].DeliveryReview) != 0 {
+		t.Fatal("compact list must keep the review without its delivery recheck ledger")
+	}
 }
 
 func TestChangedDeliveryPassRequestsAssignedSupervisorOnce(t *testing.T) {
@@ -83,24 +49,7 @@ func TestChangedDeliveryPassRequestsAssignedSupervisorOnce(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			ctx := t.Context()
 			store := repositorystore.New(todoTestDB(t))
-			s, f, todo, _, _ := conclusionServiceOn(t, store, false)
-			s.deploy.forge = &fakeForge{merged: true}
-			const pr = "https://github.com/example/app/pull/42"
-			if _, _, err := store.ImportTodoRepositoryLinkDetails(ctx, todo.ID, []repository.LinkInput{{URL: pr, Role: repository.LinkRoleDelivery}}, "explicit"); err != nil {
-				t.Fatal(err)
-			}
-			s.setTaskStage(ctx, todo.ID, "deploy", pr)
-			waitsForReview(t, s, f, todo.ID, "Ready for owner verification")
-			f.judge = `{"changed":"Updated layout","link":"","how":"Inspect task"}`
-			reviewTask(t, s, todo.ID, map[string]any{"verdict": "accepted", "user_check": true, "checks": completeReviewChecks(todoNow(s, todo.ID))})
-			saved, err := store.TodoRepositories(ctx, todo.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err = store.SetTodoRepositoryLinks(ctx, todo.ID, saved.Repositories[0].RepoID, repository.LinksInput{ExpectedRevision: &saved.Revision, Links: []repository.LinkInput{{URL: pr, Title: "Updated delivery", Role: repository.LinkRoleDelivery}}}); err != nil {
-				t.Fatal(err)
-			}
-
+			s, f, todo := changedDeliveryFixture(t, store, store)
 			f.mu.Lock()
 			f.known["lead"] = true
 			f.mu.Unlock()
@@ -110,9 +59,7 @@ func TestChangedDeliveryPassRequestsAssignedSupervisorOnce(t *testing.T) {
 			}
 			asked := askOf(s, todo.ID).AskedAt.Format(timeKeyLayout)
 			for range 3 {
-				rec := httptest.NewRecorder()
-				s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/todos/"+todo.ID+"/accept", strings.NewReader(`{"asked_at":"`+asked+`"}`)))
-				if rec.Code != 422 {
+				if rec := passTodo(s, todo.ID, asked); rec.Code != 422 {
 					t.Fatalf("Pass=%d %s", rec.Code, rec.Body.String())
 				}
 			}
@@ -120,11 +67,7 @@ func TestChangedDeliveryPassRequestsAssignedSupervisorOnce(t *testing.T) {
 				var group sync.WaitGroup
 				statuses := make(chan int, 10)
 				for range 10 {
-					group.Go(func() {
-						r := httptest.NewRecorder()
-						s.ServeHTTP(r, httptest.NewRequest("POST", "/api/v1/todos/"+todo.ID+"/accept", strings.NewReader(`{"asked_at":"`+asked+`"}`)))
-						statuses <- r.Code
-					})
+					group.Go(func() { statuses <- passTodo(s, todo.ID, asked).Code })
 				}
 				group.Wait()
 				close(statuses)
@@ -135,55 +78,57 @@ func TestChangedDeliveryPassRequestsAssignedSupervisorOnce(t *testing.T) {
 				}
 			}
 			s.sendDigest(ctx)
-			requests := func(sid string) []string {
-				var found []string
-				for _, text := range sendsToConversation(f, sid) {
-					if strings.Contains(text, "delivery_review_key") && strings.Contains(text, todo.ID) {
-						found = append(found, text)
-					}
-				}
-				return found
-			}
-			waitFor(t, "review request delivered", func() bool { return len(requests(target)) > 0 })
+			waitFor(t, "review request delivered", func() bool { return recheckRequests(f, target, todo.ID) > 0 })
 			s.sendDigest(ctx)
-			if got := len(requests(target)); got != 1 {
+			if got := recheckRequests(f, target, todo.ID); got != 1 {
 				t.Fatalf("same change sent %d review requests", got)
 			}
-			other := "lead"
-			if target == "lead" {
-				other = "conv1"
-			}
-			if got := len(requests(other)); got != 0 {
+			other := map[string]string{"conv1": "lead", "lead": "conv1"}[target]
+			if got := recheckRequests(f, other, todo.ID); got != 0 {
 				t.Fatalf("request went to wrong supervisor: %s", other)
 			}
 		})
 	}
 }
 
-func readDeliveryRecheck(t *testing.T, s *Service, id string) map[string]any {
+// recheckRow is what a to-do list says of a task's delivery recheck.
+type recheckRow struct {
+	ID          string `json:"id"`
+	Supervision struct {
+		Status  *acceptanceRecheckStatus `json:"acceptance_recheck"`
+		Reviews []struct {
+			Verdict        string          `json:"verdict"`
+			DeliveryReview json.RawMessage `json:"delivery_recheck"`
+		} `json:"reviews"`
+	} `json:"supervision"`
+}
+
+// todoRecheckRow is task id's row in the to-do list at path.
+func todoRecheckRow(t *testing.T, s *Service, path, id string) recheckRow {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/todos", nil))
-	var body struct {
-		Todos []struct {
-			ID          string `json:"id"`
-			Supervision struct {
-				Reviews []map[string]any `json:"reviews"`
-			} `json:"supervision"`
-		} `json:"todos"`
-	}
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	var body struct{ Todos []recheckRow }
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	for _, task := range body.Todos {
-		if task.ID == id {
-			for i := len(task.Supervision.Reviews) - 1; i >= 0; i-- {
-				r := task.Supervision.Reviews[i]
-				if r["verdict"] == "accepted" {
-					v, _ := r["delivery_recheck"].(map[string]any)
-					return v
-				}
-			}
+	for _, row := range body.Todos {
+		if row.ID == id {
+			return row
+		}
+	}
+	t.Fatalf("task absent from %s: %s", path, rec.Body.String())
+	return recheckRow{}
+}
+
+// readDeliveryRecheck is the delivery recheck of the task's latest accepted review (nil: none).
+func readDeliveryRecheck(t *testing.T, s *Service, id string) (v map[string]any) {
+	t.Helper()
+	reviews := todoRecheckRow(t, s, "/api/v1/todos", id).Supervision.Reviews
+	for i := len(reviews) - 1; i >= 0; i-- {
+		if reviews[i].Verdict == "accepted" {
+			_ = json.Unmarshal(reviews[i].DeliveryReview, &v)
+			return v
 		}
 	}
 	return nil
@@ -192,27 +137,8 @@ func readDeliveryRecheck(t *testing.T, s *Service, id string) map[string]any {
 func TestChangedDeliveryRequiresFreshReviewAndOwnerPass(t *testing.T) {
 	ctx := t.Context()
 	store := repositorystore.New(todoTestDB(t))
-	s, f, todo, _, _ := conclusionServiceOn(t, store, false)
-	s.deploy.forge = &fakeForge{merged: true}
-	const pr = "https://github.com/example/app/pull/42"
-	if _, _, err := store.ImportTodoRepositoryLinkDetails(ctx, todo.ID, []repository.LinkInput{{URL: pr, Role: repository.LinkRoleDelivery}}, "explicit"); err != nil {
-		t.Fatal(err)
-	}
-	s.setTaskStage(ctx, todo.ID, "deploy", pr)
-	waitsForReview(t, s, f, todo.ID, "Ready for owner verification")
-	f.judge = `{"changed":"Updated layout","link":"","how":"Inspect task"}`
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": "accepted", "user_check": true, "checks": completeReviewChecks(todoNow(s, todo.ID))})
-	saved, err := store.TodoRepositories(ctx, todo.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = store.SetTodoRepositoryLinks(ctx, todo.ID, saved.Repositories[0].RepoID, repository.LinksInput{ExpectedRevision: &saved.Revision, Links: []repository.LinkInput{{URL: pr, Title: "Updated delivery", Role: repository.LinkRoleDelivery}}}); err != nil {
-		t.Fatal(err)
-	}
-
-	asked := askOf(s, todo.ID).AskedAt.Format(timeKeyLayout)
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/todos/"+todo.ID+"/accept", strings.NewReader(`{"asked_at":"`+asked+`"}`)))
+	s, _, todo := changedDeliveryFixture(t, store, store)
+	passTodo(s, todo.ID, askOf(s, todo.ID).AskedAt.Format(timeKeyLayout))
 	waiting := readDeliveryRecheck(t, s, todo.ID)
 	if waiting == nil {
 		t.Fatal("review wait missing")
@@ -223,11 +149,7 @@ func TestChangedDeliveryRequiresFreshReviewAndOwnerPass(t *testing.T) {
 		t.Fatalf("unconfirmed review accepted or wrong refusal: %v", err)
 	}
 	args["delivery_review_key"] = key
-	saved, err = store.TodoRepositories(ctx, todo.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = store.SetTodoRepositoryLinks(ctx, todo.ID, saved.Repositories[0].RepoID, repository.LinksInput{ExpectedRevision: &saved.Revision, Links: []repository.LinkInput{{URL: pr, Title: "Changed again", Role: repository.LinkRoleDelivery}}}); err != nil {
+	if err := changeDelivery(ctx, store, todo.ID, "Changed again"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runJSON(t, s, "conv1", "task_review", args); err == nil {
@@ -247,44 +169,63 @@ func TestChangedDeliveryRequiresFreshReviewAndOwnerPass(t *testing.T) {
 	if todoNow(s, todo.ID).DoneAt != nil {
 		t.Fatal("supervisor consumed the owner's Pass")
 	}
-	asked = askOf(s, todo.ID).AskedAt.Format(timeKeyLayout)
-	rec = httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/todos/"+todo.ID+"/accept", strings.NewReader(`{"asked_at":"`+asked+`"}`)))
-	if rec.Code != 200 || todoNow(s, todo.ID).DoneAt == nil {
+	if rec := passTodo(s, todo.ID, askOf(s, todo.ID).AskedAt.Format(timeKeyLayout)); rec.Code != 200 || todoNow(s, todo.ID).DoneAt == nil {
 		t.Fatalf("owner Pass was not restored: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
-// changedDeliveryFixture uses the same persistent store for repository metadata and the review ledger.
+// changedDeliveryFixture uses the same persistent store for repository metadata and the review ledger: a task whose
+// delivery was accepted with the owner's check asked, then changed.
 func changedDeliveryFixture(t *testing.T, st Store, store *repositorystore.Store) (*Service, *fakeHub, Todo) {
 	t.Helper()
 	ctx := t.Context()
 	s, f, todo, _, _ := conclusionServiceOn(t, st, false)
 	s.deploy.forge = &fakeForge{merged: true}
-	const pr = "https://github.com/example/app/pull/42"
-	if _, _, err := store.ImportTodoRepositoryLinkDetails(ctx, todo.ID, []repository.LinkInput{{URL: pr, Role: repository.LinkRoleDelivery}}, "explicit"); err != nil {
+	if _, _, err := store.ImportTodoRepositoryLinkDetails(ctx, todo.ID, []repository.LinkInput{{URL: changedDeliveryPR, Role: repository.LinkRoleDelivery}}, "explicit"); err != nil {
 		t.Fatal(err)
 	}
-	s.setTaskStage(ctx, todo.ID, "deploy", pr)
+	s.setTaskStage(ctx, todo.ID, "deploy", changedDeliveryPR)
 	waitsForReview(t, s, f, todo.ID, "Ready for owner verification")
 	f.judge = `{"changed":"Updated layout","link":"","how":"Inspect task"}`
 	reviewTask(t, s, todo.ID, map[string]any{"verdict": "accepted", "user_check": true, "checks": completeReviewChecks(todoNow(s, todo.ID))})
-	saved, err := store.TodoRepositories(ctx, todo.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = store.SetTodoRepositoryLinks(ctx, todo.ID, saved.Repositories[0].RepoID, repository.LinksInput{ExpectedRevision: &saved.Revision, Links: []repository.LinkInput{{URL: pr, Title: "Updated delivery", Role: repository.LinkRoleDelivery}}}); err != nil {
+	if err := changeDelivery(ctx, store, todo.ID, "Updated delivery"); err != nil {
 		t.Fatal(err)
 	}
 	return s, f, todo
 }
 
-func rejectChangedPass(t *testing.T, s *Service, id string) {
-	t.Helper()
-	asked := askOf(s, id).AskedAt.Format(timeKeyLayout)
+const changedDeliveryPR = "https://github.com/example/app/pull/42"
+
+// changeDelivery retitles id's delivery link, so the delivery the review accepted has changed.
+func changeDelivery(ctx context.Context, store *repositorystore.Store, id, title string) error {
+	saved, err := store.TodoRepositories(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = store.SetTodoRepositoryLinks(ctx, id, saved.Repositories[0].RepoID, repository.LinksInput{ExpectedRevision: &saved.Revision, Links: []repository.LinkInput{{URL: changedDeliveryPR, Title: title, Role: repository.LinkRoleDelivery}}})
+	return err
+}
+
+// passTodo is the owner's Pass on id's ask of asked.
+func passTodo(s *Service, id, asked string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/todos/"+id+"/accept", strings.NewReader(`{"asked_at":"`+asked+`"}`)))
-	if rec.Code != 422 {
+	return rec
+}
+
+// recheckRequests counts the review requests about id sent to conversation sid.
+func recheckRequests(f *fakeHub, sid, id string) (n int) {
+	for _, text := range sendsToConversation(f, sid) {
+		if strings.Contains(text, "delivery_review_key") && strings.Contains(text, id) {
+			n++
+		}
+	}
+	return n
+}
+
+func rejectChangedPass(t *testing.T, s *Service, id string) {
+	t.Helper()
+	if rec := passTodo(s, id, askOf(s, id).AskedAt.Format(timeKeyLayout)); rec.Code != 422 {
 		t.Fatalf("Pass=%d %s", rec.Code, rec.Body.String())
 	}
 }
@@ -310,15 +251,7 @@ func TestChangedDeliveryRetryAndRestartDoNotDuplicate(t *testing.T) {
 	putSupervisionMode(t, next, "all")
 	next.sweepAcceptanceRechecks(ctx)
 	next.sendDigest(ctx)
-	count := func(f *fakeHub) int {
-		n := 0
-		for _, msg := range sendsToConversation(f, "conv1") {
-			if strings.Contains(msg, "delivery_review_key") && strings.Contains(msg, todo.ID) {
-				n++
-			}
-		}
-		return n
-	}
+	count := func(f *fakeHub) int { return recheckRequests(f, "conv1", todo.ID) }
 	waitFor(t, "restarted review request", func() bool { return count(nf) == 1 })
 	// Simulate a crash after the durable send but before its ledger receipt was stored.
 	_, _, err := next.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
@@ -353,12 +286,7 @@ type recheckRaceStore struct {
 
 func (d *recheckRaceStore) PutTodoSupervision(ctx context.Context, r db.TodoSupervisionRow) error {
 	if r.StateGuard.Delivery != nil && d.armed.CompareAndSwap(true, false) {
-		saved, err := d.TodoRepositories(ctx, r.TodoID)
-		if err != nil {
-			return err
-		}
-		_, err = d.SetTodoRepositoryLinks(ctx, r.TodoID, saved.Repositories[0].RepoID, repository.LinksInput{ExpectedRevision: &saved.Revision, Links: []repository.LinkInput{{URL: "https://github.com/example/app/pull/42", Title: "Changed during commit", Role: repository.LinkRoleDelivery}}})
-		if err != nil {
+		if err := changeDelivery(ctx, d.Store, r.TodoID, "Changed during commit"); err != nil {
 			return err
 		}
 	}
@@ -397,9 +325,7 @@ func TestChangedDeliveryRequestWriteFailureRemainsRetryable(t *testing.T) {
 	fault := &recheckFaultStore{Store: store}
 	s, _, todo := changedDeliveryFixture(t, fault, store)
 	fault.fail.Store(true)
-	rec := httptest.NewRecorder()
-	asked := askOf(s, todo.ID).AskedAt.Format(timeKeyLayout)
-	s.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/todos/"+todo.ID+"/accept", strings.NewReader(`{"asked_at":"`+asked+`"}`)))
+	rec := passTodo(s, todo.ID, askOf(s, todo.ID).AskedAt.Format(timeKeyLayout))
 	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "todo_accept_store_unavailable") {
 		t.Fatalf("lost request must be retryable: %d %s", rec.Code, rec.Body.String())
 	}

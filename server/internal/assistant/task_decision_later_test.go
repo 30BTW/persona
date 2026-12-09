@@ -21,15 +21,13 @@ func TestTaskDecisionLaterPostgresRoundTrip(t *testing.T) {
 	body, _ := json.Marshal(assistantwire.TodoDecisionLaterRequest{RoundAt: round})
 	w := env.must(http.MethodPut, "/api/v1/todos/task/decision-later", string(body))
 	var state assistantwire.TodoDecisionLater
-	if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil {
-		t.Fatal(err)
-	}
+	stateErr := json.Unmarshal(w.Body.Bytes(), &state)
 	restarted := dismissalEnv(t, store, round, false)
 	restarted.s.tview.now = func() time.Time { return now }
 	w = restarted.must(http.MethodGet, "/api/v1/todos/task", "")
 	var response struct{ Todo listedTodo }
-	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response.Todo.DecisionLater == nil || *response.Todo.DecisionLater != state {
-		t.Fatalf("reading saved deferral on restart: %s (%v)", w.Body, err)
+	if err := json.Unmarshal(w.Body.Bytes(), &response); stateErr != nil || err != nil || response.Todo.DecisionLater == nil || *response.Todo.DecisionLater != state {
+		t.Fatalf("reading saved deferral on restart: %s (%v, %v)", w.Body, stateErr, err)
 	}
 }
 

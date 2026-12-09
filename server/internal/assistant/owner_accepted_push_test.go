@@ -10,8 +10,7 @@ import (
 func TestOwnerAcceptedPush(t *testing.T) {
 	owner := func(text string) *BriefRequest { return &BriefRequest{Text: text, At: time.Now()} }
 	for _, tc := range []struct {
-		name      string
-		by        string
+		name, by  string
 		req       *BriefRequest
 		userCheck bool
 		want      int
@@ -31,13 +30,9 @@ func TestOwnerAcceptedPush(t *testing.T) {
 			}
 			tb.rec.StartedBy, tb.rec.Request = tc.by, tc.req
 			s.tbriefs.mu.Unlock()
-			f.mu.Lock()
-			before := len(f.pushes)
-			f.mu.Unlock()
+			before := len(f.pushed())
 			reviewTask(t, s, todo.ID, map[string]any{"verdict": "accepted", "note": "PR 已合并\n第二行", "user_check": tc.userCheck})
-			f.mu.Lock()
-			got := append([]Notification(nil), f.pushes[before:]...)
-			f.mu.Unlock()
+			got := f.pushed()[before:]
 			var asked []Notification
 			for _, n := range got {
 				if n.Asked && n.Title == todo.Title {
