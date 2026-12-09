@@ -3,11 +3,13 @@ package knowledge
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Two bounds on what kb_get hands the model (#7316), both only in this tool's text: kb.Engine.Get, the store and the
@@ -26,6 +28,11 @@ const (
 	GetCutReserve = 100
 	// kbGetCutSlack is how far back, in bytes, a cut moves to end on a whole line: about 1,000 tokens at most.
 	kbGetCutSlack = 2000
+	// DefaultKBGetMaxBytes bounds default kb_get responses safely below ~10 KB host truncation caps
+	// while preserving entity metadata at the head and recent entries/tail at the bottom.
+	DefaultKBGetMaxBytes = 9000
+	MinKBGetMaxBytes     = 1024
+	MaxKBGetMaxBytes     = 40000
 )
 
 // EstTokens is a conservative token count for text a tool returns: a rune past ASCII (CJK text, full-width
@@ -150,4 +157,140 @@ func FitKBGet(out, path string) string {
 		kept += "\n"
 	}
 	return kept + prompts.RenderKBGetCut(prompts.KBGetCut{Chars: utf8.RuneCountInString(rest), Tokens: EstTokens(rest), Path: path}) + "\n"
+}
+
+func kbGetCountLines(s string) int {
+	if s == "" {
+		return 0
+	}
+	n := strings.Count(s, "\n") + 1
+	if strings.HasSuffix(s, "\n") {
+		n--
+	}
+	return max(n, 1)
+}
+
+func kbGetSnapHead(s string, maxBytes int) int {
+	if maxBytes >= len(s) {
+		return len(s)
+	}
+	if maxBytes <= 0 {
+		return 0
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	if nl := strings.LastIndexByte(s[:end], '\n'); nl >= 0 && end-(nl+1) <= min(maxBytes/3, 512) {
+		end = nl + 1
+	}
+	return end
+}
+
+func kbGetSnapTail(s string, maxBytes int) int {
+	if maxBytes >= len(s) {
+		return 0
+	}
+	if maxBytes <= 0 {
+		return len(s)
+	}
+	start := len(s) - maxBytes
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	if nl := strings.IndexByte(s[start:], '\n'); nl >= 0 && nl <= min(maxBytes/3, 512) {
+		start += nl + 1
+	}
+	return start
+}
+
+// FitKBGetBounded bounds a kb_get result safely below host truncation thresholds (default 9000 bytes,
+// clamped to [1024, 40000], and always within GetMaxTokens). When offset == 0 and out exceeds the limit,
+// it preserves entity header/metadata at the head AND the most recent entries/tail at the bottom, with
+// an explicit pagination offset pointer and filesystem path for middle content. When offset > 0, it
+// returns a bounded page starting at offset with next-offset pagination metadata.
+func FitKBGetBounded(out, path string, maxBytes, offset int) string {
+	out = strings.ToValidUTF8(out, "")
+	limit := maxBytes
+	if limit <= 0 {
+		limit = DefaultKBGetMaxBytes
+	}
+	limit = min(max(limit, MinKBGetMaxBytes), MaxKBGetMaxBytes)
+	if offset < 0 {
+		offset = 0
+	}
+
+	if offset > 0 {
+		if offset >= len(out) {
+			return fmt.Sprintf("[kb_get offset=%d is past end of %d total bytes; full entry at %s]\n", offset, len(out), path)
+		}
+		start := offset
+		for start < len(out) && !utf8.RuneStart(out[start]) {
+			start++
+		}
+		header := fmt.Sprintf("[kb_get page offset=%d/%d bytes (%s)]\n", start, len(out), path)
+		const footerReserve = 120
+		bodyBudget := max(limit-len(header)-footerReserve, 128)
+		end := start + kbGetSnapHead(out[start:], bodyBudget)
+		chunk := out[start:end]
+		if chunk != "" && !strings.HasSuffix(chunk, "\n") {
+			chunk += "\n"
+		}
+		var b strings.Builder
+		b.WriteString(header)
+		b.WriteString(chunk)
+		if end < len(out) {
+			fmt.Fprintf(&b, "[kb_get more: %d bytes remain; pass offset=%d or read %s]\n", len(out)-end, end, path)
+		}
+		res := b.String()
+		if len(res) > limit {
+			res = textfmt.ClipBytes(res, limit)
+		}
+		return FitKBGet(res, path)
+	}
+
+	if len(out) <= limit && EstTokens(out) <= GetMaxTokens {
+		return out
+	}
+
+	totalBytes := len(out)
+	totalLines := kbGetCountLines(out)
+	probeMarker := fmt.Sprintf("\n[kb_get omitted %d bytes (%d lines) of %d total bytes; pass offset=%d or read %s]\n",
+		totalBytes, totalLines, totalBytes, totalBytes, path)
+	if limit <= len(probeMarker)+64 {
+		return FitKBGet(textfmt.ClipBytes(out, limit), path)
+	}
+	avail := limit - len(probeMarker)
+	headBudget := avail * 55 / 100
+	tailBudget := avail - headBudget
+
+	headEnd := kbGetSnapHead(out, headBudget)
+	tailStart := kbGetSnapTail(out, tailBudget)
+	if tailStart <= headEnd {
+		return FitKBGet(out, path)
+	}
+	head := out[:headEnd]
+	middle := out[headEnd:tailStart]
+	tail := out[tailStart:]
+
+	marker := fmt.Sprintf("[kb_get omitted %d bytes (%d lines) of %d total bytes; pass offset=%d or read %s]\n",
+		len(middle), kbGetCountLines(middle), totalBytes, headEnd, path)
+	if head != "" && !strings.HasSuffix(head, "\n") {
+		marker = "\n" + marker
+	}
+	res := head + marker + tail
+	if len(res) > limit {
+		excess := len(res) - limit
+		if excess < len(tail) {
+			cut := excess
+			for cut < len(tail) && !utf8.RuneStart(tail[cut]) {
+				cut++
+			}
+			res = head + marker + tail[cut:]
+		}
+		if len(res) > limit {
+			res = textfmt.ClipBytes(res, limit)
+		}
+	}
+	return FitKBGet(res, path)
 }

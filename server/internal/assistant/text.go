@@ -2,12 +2,8 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"strings"
-	"unicode/utf8"
 
-	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -41,161 +37,42 @@ func cmpOr(s, fallback string) string {
 }
 
 const (
-	defaultTranscriptBytes = 9000
-	minTranscriptBytes     = 256
-	maxTranscriptBytes     = 40000
+	defaultTranscriptBytes = textfmt.DefaultTranscriptBytes
+	minTranscriptBytes     = textfmt.MinTranscriptBytes
+	maxTranscriptBytes     = textfmt.MaxTranscriptBytes
 )
 
 type transcriptReadOptions struct {
-	IncludeTools bool `json:"include_tools"`
-	MaxBytes     int  `json:"max_bytes"`
+	IncludeTools bool   `json:"include_tools"`
+	MaxBytes     int    `json:"max_bytes"`
+	Mode         string `json:"mode"`
 }
 
 // readTranscriptText keeps session metadata and the newest transcript bytes, including the tail of long replies.
 // The byte budget includes the header and the omission notice.
 func readTranscriptText(ctx context.Context, head, link string, items []proto.Item, opts transcriptReadOptions) string {
-	limit := opts.MaxBytes
-	if limit <= 0 {
-		limit = defaultTranscriptBytes
+	var linkFn func(string) string
+	if link != "" {
+		linkFn = func(id string) string { return itemLink(link, id) }
 	}
-	limit = min(max(limit, minTranscriptBytes), maxTranscriptBytes)
-	body := renderTranscript(link, items, opts.IncludeTools, 0)
-	// A byte cut can drop the label that identifies a private line to the tool-result filter.
+	var redact func(string) string
 	if isOutwardReader(ctx) {
-		head, body = outwardText(true, head), outwardText(true, body)
+		redact = func(s string) string { return outwardText(true, s) }
 	}
-	if len(head)+2+len(body) <= limit {
-		return head + "\n\n" + body
-	}
-
-	// Reserve most of the budget for the conversation even when the session title is long.
-	var omittedHead int
-	if end := limit / 4; len(head) > end {
-		for !utf8.RuneStart(head[end]) {
-			end--
-		}
-		omittedHead = len(head) - end
-		head = head[:end] + "…"
-	}
-	head += "\n\n"
-	available := limit - len(head)
-	start := transcriptTailStart(body, available)
-	for {
-		marker := fmt.Sprintf("… (omitted %d earlier bytes. Increase max_bytes or use turns=1.)\n", omittedHead+start)
-		if len(marker)+len(body)-start <= available {
-			return head + marker + body[start:]
-		}
-		start = transcriptTailStart(body, available-len(marker))
-	}
+	return textfmt.FormatTranscriptRead(head, items, opts.IncludeTools, opts.MaxBytes, opts.Mode, linkFn, redact)
 }
 
-// transcriptText keeps per-message clips and detailed tool lines for A2A and dispatch reads.
+// transcriptText keeps per-message clips and detailed tool lines for dispatch reads.
 func transcriptText(head, link string, items []proto.Item) string {
-	out := head + "\n\n" + renderTranscript(link, items, true, 4000)
+	var linkFn func(string) string
+	if link != "" {
+		linkFn = func(id string) string { return itemLink(link, id) }
+	}
+	out := head + "\n\n" + textfmt.RenderTranscript(items, true, 4000, linkFn)
 	if len(out) > maxTranscriptBytes {
-		out = "…(earlier part cut)\n" + out[transcriptTailStart(out, maxTranscriptBytes):]
+		out = "…(earlier part cut)\n" + out[textfmt.TranscriptTailStart(out, maxTranscriptBytes):]
 	}
 	return out
-}
-
-func transcriptTailStart(text string, limit int) int {
-	start := max(0, len(text)-limit)
-	for start < len(text) && !utf8.RuneStart(text[start]) {
-		start++
-	}
-	return start
-}
-
-// renderTranscript formats transcript items in order. A zero messageRunes leaves message text intact.
-// Each message links to its item when link is the conversation's web page.
-func renderTranscript(link string, items []proto.Item, includeTools bool, messageRunes int) string {
-	var b strings.Builder
-	var toolCalls, toolErrors int
-	flushTools := func() {
-		if toolCalls == 0 {
-			return
-		}
-		if toolCalls == 1 {
-			b.WriteString("[1 tool call")
-		} else {
-			fmt.Fprintf(&b, "[%d tool calls", toolCalls)
-		}
-		if toolErrors > 0 {
-			fmt.Fprintf(&b, ", %d failed", toolErrors)
-		}
-		b.WriteString("]\n")
-		toolCalls, toolErrors = 0, 0
-	}
-	for _, it := range items {
-		if !includeTools {
-			switch it.Kind {
-			case proto.KindToolUse:
-				toolCalls++
-				continue
-			case proto.KindToolResult:
-				if !it.IsError {
-					continue
-				}
-				if toolCalls > 0 {
-					toolErrors++
-					continue
-				}
-			}
-			flushTools()
-		}
-		switch it.Kind {
-		case proto.KindText:
-			who := "Agent"
-			if it.Role == "user" {
-				who = "User"
-				if it.From != "" {
-					who = "Message from " + it.From
-				}
-			}
-			if l := itemLink(link, it.ID); l != "" {
-				who += " (" + l + ")"
-			}
-			text := it.Text
-			if it.Role == "assistant" {
-				text = wire.AssistantCardText(text)
-			}
-			if messageRunes > 0 {
-				text = clip(text, messageRunes)
-			}
-			fmt.Fprintf(&b, "%s: %s\n\n", who, text)
-		case proto.KindThinking:
-			if t := strings.TrimSpace(it.Text); t != "" {
-				fmt.Fprintf(&b, "(agent, progress summary) %s\n", clip(oneLine(t), 400))
-			}
-		case proto.KindToolUse:
-			fmt.Fprintf(&b, "→ %s %s\n", it.ToolName, clip(oneLine(toolSummary(it.ToolName, it.ToolInput)), 200))
-		case proto.KindToolResult:
-			if it.IsError {
-				fmt.Fprintf(&b, "  ✗ %s\n", clip(oneLine(it.Text), 300))
-			}
-		case proto.KindNotice, proto.KindRecap:
-			if it.Text != "" {
-				fmt.Fprintf(&b, "(%s)\n", clip(oneLine(it.Text), 300))
-			}
-		case proto.KindImage:
-			b.WriteString("[image]\n")
-		}
-	}
-	flushTools()
-	return b.String()
-}
-
-// toolSummary is the one-line gist of a tool call (command, file, url…).
-func toolSummary(name string, input json.RawMessage) string {
-	var m map[string]any
-	_ = json.Unmarshal(input, &m)
-	for _, k := range []string{"command", "file_path", "url", "query", "pattern", "description", "prompt", "path"} {
-		if s, ok := m[k].(string); ok && s != "" {
-			return s
-		}
-	}
-	b, _ := json.Marshal(m)
-	return string(b)
 }
 
 // itemLink is the link to one item of a conversation whose page is link, "" when either is.

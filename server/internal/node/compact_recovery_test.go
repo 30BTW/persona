@@ -1,9 +1,12 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -84,6 +87,31 @@ func TestCompactRecoverySummaryInstructionsReachRuntimes(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(args[1], "compact_prompt=")), &decoded); err != nil || decoded != instructions {
 		t.Fatalf("Codex compact prompt: %v %q", err, decoded)
+	}
+
+	// External runtimes (e.g. Antigravity) also receive the aligned compact instructions.
+	rn, hub := runtimeNode(t)
+	assistantHub(hub)
+	rtID := agyAgent + "-" + id
+	cwd := filepath.Join(rn.home, ".persona", "assistant")
+	rn.state.put(rtID, sessionState{Launcher: agyAgent, Cwd: cwd, CompactInstructions: instructions})
+	host := dialAgyCompanionForStoppedTest(t, rn, rtID, time.Now().Add(-time.Minute))
+	var gotText string
+	setRuntimeAnswer(host, func(method string, raw json.RawMessage) (any, error) {
+		if method == "session.send" {
+			var p struct {
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal(raw, &p)
+			gotText = p.Text
+		}
+		return map[string]any{"ok": true}, nil
+	})
+	if err := rn.assistantCompactRuntime(context.Background(), rtID, false); err != nil {
+		t.Fatalf("assistantCompactRuntime: %v", err)
+	}
+	if gotText != "/compact "+instructions {
+		t.Fatalf("runtime compact text = %q, want %q", gotText, "/compact "+instructions)
 	}
 }
 

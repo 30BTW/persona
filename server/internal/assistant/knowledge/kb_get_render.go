@@ -96,7 +96,52 @@ func formatMetaJSON(kind string, d *kb.Detail) (meta []byte, folded string) {
 	return meta, folded
 }
 
+// RenderKBGetBounded combines sectioned/compact rendering (#26414) with bounded head+tail output
+// and byte-offset pagination (#26422). When no sub-section or line limit is requested
+// (section is "" or "all" and limit == 0), offset is a byte offset into the full rendered output
+// bounded by FitKBGetBounded (default 9000 bytes, preserving head metadata and latest tail).
+// When a specific section or limit > 0 is requested, offset is a line offset handled by RenderKBGet,
+// and an explicit maxBytes > 0 further bounds the resulting section output with FitKBGetBounded.
+func RenderKBGetBounded(
+	e *kb.Engine,
+	kind string,
+	d *kb.Detail,
+	section string,
+	limit, maxBytes, offset int,
+	loc *time.Location,
+	lang i18n.Lang,
+	reviewText string,
+	minutesActions func(id string, m *kb.Minutes) string,
+	recapActions func(id string, rc *kb.DayRecap) string,
+	recordingsAt func(kind, id string) string,
+) string {
+	if (section == "" || section == "all") && limit == 0 {
+		raw := renderKBGetFullRaw(e, kind, d, 0, 0, loc, lang, reviewText, minutesActions, recapActions, recordingsAt)
+		return FitKBGetBounded(raw, d.Path, maxBytes, offset)
+	}
+	out := RenderKBGet(e, kind, d, section, limit, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt)
+	if maxBytes > 0 {
+		return FitKBGetBounded(out, d.Path, maxBytes, 0)
+	}
+	return out
+}
+
 func renderKBGetFull(
+	e *kb.Engine,
+	kind string,
+	d *kb.Detail,
+	limit, offset int,
+	loc *time.Location,
+	lang i18n.Lang,
+	reviewText string,
+	minutesActions func(id string, m *kb.Minutes) string,
+	recapActions func(id string, rc *kb.DayRecap) string,
+	recordingsAt func(kind, id string) string,
+) string {
+	return FitKBGet(renderKBGetFullRaw(e, kind, d, limit, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt), d.Path)
+}
+
+func renderKBGetFullRaw(
 	e *kb.Engine,
 	kind string,
 	d *kb.Detail,
@@ -179,7 +224,7 @@ func renderKBGetFull(
 	case recent != "":
 		fmt.Fprintf(&b, "\nMessages, last 7 days:\n%s\n", recent)
 	}
-	return FitKBGet(b.String(), d.Path)
+	return b.String()
 }
 
 func renderKBGetMeta(e *kb.Engine, kind string, d *kb.Detail, reviewText string) string {

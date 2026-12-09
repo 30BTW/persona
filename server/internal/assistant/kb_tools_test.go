@@ -199,23 +199,18 @@ func TestKBGetCutsAResultPastTheCeiling(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	full := oldKBGet(t, e, kb.KindChat, "lark-big")
 	out, err := runTool(s, "c1", "kb_get", map[string]any{"kind": "chats", "id": "lark-big"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	path := e.Store.Path(kb.KindChat, "lark-big")
-	kept, cut, ok := strings.Cut(out, "[kb_get cut here")
-	if !ok || !strings.HasSuffix(kept, "\n") || !strings.HasPrefix(full, kept) {
-		t.Fatalf("not cut at a line's end:\n%s", out)
+	if len(out) > knowledge.DefaultKBGetMaxBytes || !utf8.ValidString(out) ||
+		!strings.Contains(out, "Path: "+path) || !strings.Contains(out, "[kb_get omitted ") ||
+		!strings.Contains(out, "pass offset=") || !strings.Contains(out, `"name": "Big group"`) {
+		t.Fatalf("bounded head+tail kb_get mismatch (len=%d):\n%s", len(out), out)
 	}
-	rest := full[len(kept):]
-	line := prompts.RenderKBGetCut(prompts.KBGetCut{Chars: utf8.RuneCountInString(rest), Tokens: knowledge.EstTokens(rest), Path: path})
-	if "[kb_get cut here"+cut != line+"\n" {
-		t.Errorf("cut line %q, want %q", "[kb_get cut here"+cut, line)
-	}
-	if n := knowledge.EstTokens(out); n > knowledge.GetMaxTokens || n < knowledge.GetMaxTokens-knowledge.GetCutReserve-knowledge.EstTokens(path)-50 {
-		t.Errorf("%d tokens after the cut", n)
+	if page, err := runTool(s, "c1", "kb_get", map[string]any{"kind": "chats", "id": "lark-big", "offset": 200, "max_bytes": 2048}); err != nil || len(page) > 2048 || !strings.Contains(page, "[kb_get page offset=") {
+		t.Fatalf("paginated kb_get: len=%d err=%v\n%s", len(page), err, page)
 	}
 	if out, err := runTool(s, "c1", "kb_get", map[string]any{"kind": "chats", "id": "lark-small"}); err != nil || out != oldKBGet(t, e, kb.KindChat, "lark-small") {
 		t.Errorf("a small chat:\n%s (%v)", out, err)

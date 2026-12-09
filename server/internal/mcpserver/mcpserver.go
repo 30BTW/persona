@@ -490,6 +490,7 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 			res = copied.answer(res)
 		}
 		appendFoldParams(&res, foldSchema)
+		guardToolResult(p.Name, &res)
 		return toolResult(res), nil
 	}
 	return nil, &rpcError{Code: -32601, Message: "method not found: " + req.Method}

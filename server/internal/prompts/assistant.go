@@ -1381,14 +1381,15 @@ func RenderTodoDirection(d DirectionNotes) string {
 
 // SegmentHandoff continues the same logical conversation on a new engine.
 type SegmentHandoff struct {
-	Language     string
-	FromLauncher string
-	FromModel    string
-	Summary      string
-	Recent       []HandoffTurn
-	OpenTodos    string
-	Text         string
-	Partial      bool
+	Language          string
+	FromLauncher      string
+	FromModel         string
+	Summary           string
+	Recent            []HandoffTurn
+	OpenTodos         string
+	WorkflowProtocols string
+	Text              string
+	Partial           bool
 }
 
 func RenderSegmentHandoff(h SegmentHandoff) string { return render("assistant/segment_handoff", h) }

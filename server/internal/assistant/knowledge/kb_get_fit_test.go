@@ -131,3 +131,39 @@ func TestEstTokensCountsCJK(t *testing.T) {
 		}
 	}
 }
+
+func TestFitKBGetBoundedHeadTailAndPagination(t *testing.T) {
+	path := "/data/projects/demo"
+	head := "Path: " + path + "\n\nmeta.json:\n{\"slug\":\"demo\"}\n\nsummary.md:\n"
+	middle := strings.Repeat("Historical detail line 0123456789 中文内容\n", 400)
+	tail := "\nlog.md (latest):\n- 2026-12-09: final decision recorded and shipped\n"
+	full := head + middle + tail
+
+	// Small entries remain untouched.
+	if got := FitKBGetBounded(head+tail, path, 0, 0); got != head+tail {
+		t.Fatalf("small kb_get modified:\n%s", got)
+	}
+
+	// Default bounded result stays below 10 KB and preserves BOTH head metadata and newest tail.
+	got := FitKBGetBounded(full, path, 0, 0)
+	if len(got) > DefaultKBGetMaxBytes || !utf8.ValidString(got) {
+		t.Fatalf("bounded kb_get exceeded default cap or invalid UTF-8: len=%d valid=%v", len(got), utf8.ValidString(got))
+	}
+	for _, want := range []string{"Path: " + path, `"slug":"demo"`, "[kb_get omitted ", "pass offset=", "final decision recorded and shipped"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("bounded kb_get missing %q:\n%s", want, got)
+		}
+	}
+
+	// Offset pagination reads middle content cleanly within max_bytes.
+	page := FitKBGetBounded(full, path, 2048, 200)
+	if len(page) > 2048 || !utf8.ValidString(page) || !strings.Contains(page, "[kb_get page offset=") || !strings.Contains(page, "[kb_get more:") {
+		t.Fatalf("paginated kb_get unexpected (len=%d):\n%s", len(page), page)
+	}
+
+	// Offset past end returns clear bounds note.
+	past := FitKBGetBounded(full, path, 2048, len(full)+100)
+	if !strings.Contains(past, "is past end of") {
+		t.Fatalf("past-end offset unexpected: %q", past)
+	}
+}

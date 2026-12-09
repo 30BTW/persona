@@ -125,6 +125,7 @@ func (s *Service) toolKB(ctx context.Context, name string, args json.RawMessage)
 			Section     string `json:"section"`
 			RecentChars *int   `json:"recent_chars"`
 			Limit       int    `json:"limit"`
+			MaxBytes    int    `json:"max_bytes"`
 			Offset      int    `json:"offset"`
 		}
 		_ = json.Unmarshal(args, &a)
@@ -154,8 +155,8 @@ func (s *Service) toolKB(ctx context.Context, name string, args json.RawMessage)
 		}
 		var review strings.Builder
 		writeProjectReview(&review, s.lang(ctx), d.ProjectMode, d.Freshness, d.Sources, false)
-		return knowledge.RenderKBGet(
-			e, a.Kind, d, section, a.Limit, a.Offset, s.location(ctx), s.lang(ctx), review.String(),
+		return knowledge.RenderKBGetBounded(
+			e, a.Kind, d, section, a.Limit, a.MaxBytes, a.Offset, s.location(ctx), s.lang(ctx), review.String(),
 			func(id string, m *kb.Minutes) string { return s.minutesActionLines(ctx, id, m) },
 			func(id string, rc *kb.DayRecap) string { return s.recapActionLines(ctx, id, rc) },
 			func(kind, id string) string { return s.recordingsAt(ctx, e, kind, id) },

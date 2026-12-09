@@ -157,6 +157,12 @@ func TestReadToolsApplyTranscriptOptions(t *testing.T) {
 			if got := read(`,"max_bytes":600`); len(got) > 600 || !strings.Contains(got, "omitted") {
 				t.Fatal("small read did not honor its byte budget and show the omission notice")
 			}
+			if got := read(`,"mode":"final_only"`); strings.Contains(got, "User: What shipped?") || strings.Contains(got, "[80 tool calls]") {
+				t.Fatalf("final_only leaked prompt or tool count: %q", got)
+			}
+			if got := read(`,"mode":"summary"`); !strings.Contains(got, "[summary:") || !strings.Contains(got, "User: What shipped?") {
+				t.Fatalf("summary missed metadata or latest user prompt: %q", got)
+			}
 		})
 	}
 }

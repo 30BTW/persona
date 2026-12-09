@@ -850,6 +850,9 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 					return err
 				}
 				h.OpenTodos = s.handoffOpenTodos(ctx, c.SessionID)
+				if s.settings(ctx).workGuideOn() {
+					h.WorkflowProtocols = segmentrotate.FormatWorkflowProtocols([]string{segmentrotate.DefaultWorkGuideProtocolSummary(string(s.lang(ctx)))})
+				}
 				handoff, err = json.Marshal(boundLogicalHandoff(h))
 				if err != nil {
 					return err
@@ -1406,7 +1409,7 @@ func renderLogicalHandoff(language string, h mainHandoff, text string) string {
 	for _, t := range h.Recent {
 		turns = append(turns, prompts.HandoffTurn{Role: t.Role, Text: t.Text})
 	}
-	return segmentrotate.RenderBoundedHandoff(language, h.FromLauncher, h.FromModel, h.Summary, turns, h.OpenTodos, h.Partial, text)
+	return segmentrotate.RenderBoundedHandoffWithProtocols(language, h.FromLauncher, h.FromModel, h.Summary, turns, h.OpenTodos, h.WorkflowProtocols, h.Partial, text)
 }
 
 func logicalHandoffExecution(row proto.Session, c *db.LogicalConversation, items []proto.Item) (string, string) {
@@ -1598,6 +1601,7 @@ func boundLogicalHandoff(h mainHandoff) mainHandoff {
 	var outRecent []prompts.HandoffTurn
 	h.FromLauncher, h.FromModel, h.Summary, outRecent, h.Partial = segmentrotate.BoundHandoff(h.FromLauncher, h.FromModel, h.Summary, turns, h.Partial)
 	h.OpenTodos = segmentrotate.BoundOpenTodos(h.OpenTodos)
+	h.WorkflowProtocols = segmentrotate.BoundWorkflowProtocols(h.WorkflowProtocols)
 	if len(outRecent) == 0 {
 		h.Recent = nil
 	} else {

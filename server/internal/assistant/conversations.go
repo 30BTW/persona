@@ -33,6 +33,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // The assistant manages its own conversations (docs/assistant/assistant.md "Managing its own conversations", the user's ask on 2026-11-01):
@@ -2335,6 +2336,9 @@ func (s *Service) toolConversationRead(ctx context.Context, self string, args js
 		transcriptReadOptions
 	}
 	_ = json.Unmarshal(args, &a)
+	if _, err := textfmt.NormalizeTranscriptMode(a.Mode); err != nil {
+		return "", err
+	}
 	c, err := s.accessibleConversation(ctx, self, a.ID)
 	if err != nil {
 		return "", err

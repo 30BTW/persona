@@ -76,6 +76,7 @@ type a2aToolArgs struct {
 	SessionLimit   int    `json:"session_limit"`
 	CatalogOnly    bool   `json:"catalog_only"`
 	Turns          int    `json:"turns"`
+	transcriptReadOptions
 }
 
 type a2aTaskView struct {
@@ -147,7 +148,7 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 			dispatchlimit.Advertised(s.hello(ctx).Agents.Dispatch.Limit()),
 		), nil
 	case "a2a_read":
-		return s.a2aRead(ctx, cfg, c.Ref, a.a2aRef, a.Turns)
+		return s.a2aRead(ctx, cfg, c.Ref, a.a2aRef, a.Turns, a.transcriptReadOptions)
 	case "a2a_get":
 		if a.Task == "" {
 			return s.a2aInbox(ctx, st, cfg, c, a.Before)

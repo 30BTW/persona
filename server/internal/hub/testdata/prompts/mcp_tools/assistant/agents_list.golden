@@ -1,6 +1,6 @@
 {
   "name": "agents_list",
-  "description": "The Claude Code / Codex agents running on the user's computers (herdr), with their state: needs_you (waiting for an answer / approval), working, unread (finished, result not looked at), idle. done lists work finished in the last 24 hours, and muted lists the muted agents that would otherwise appear in the live snapshot; both include the work conclusion when known. Each line has machine, session id, project, title, last update and the last thing the agent said. launcher= names the launcher an agent runs on when it is known, and usage_limit (with resets_at when the reset is known) marks one its subscription's usage limit stopped (agent_switch moves such an agent to another launcher when the user asks). Known Claude Code switch states appear as ultracode=on/off; an omitted state is unknown. ultracode=on means every substantive task runs a multi-agent dynamic workflow, independently of thinking effort. Let it finish and wait for workflow results without nudging it. Much faster and more accurate than ssh + herdr. At the end: the launchers that failed their last health check, by machine (agent_start and task_plan move off them).\n\nA line under an agent is something waiting for the user: a question lists its options and the interaction id to answer it with (interaction_answer), an approval is the user's to give in the app.",
+  "description": "Coding agents running on the user's computers (herdr) with state: needs_you (awaiting answer/approval), working, unread (finished, unseen), idle; done = finished in last 24h; muted = muted snapshot agents (both include work conclusion when known). Each line gives machine, session_id, project, title, last update and last message, plus launcher=, usage_limit (with resets_at when known; agent_switch moves it), and ultracode=on/off (omitted = unknown; on = multi-agent workflow, wait without nudging). Faster and more accurate than ssh + herdr. Output stays head+tail bounded (default 9000 bytes) with launcher health lines preserved at the end; paginate with offset/limit.\n\nIndented lines show pending interactions: questions include interaction_id (interaction_answer); approvals are given in the app.",
   "input_schema": {
     "type": "object",
     "properties": {
@@ -17,7 +17,7 @@
           "archived",
           "all"
         ],
-        "description": "default active = needs_you + working + unread; done = finished work in the last 24 hours; muted = muted agents in the live snapshot categories; archived: only the archived sessions (agent_unarchive restores them); the others leave archived ones out, all lists them marked archived"
+        "description": "default active = needs_you+working+unread; done = 24h finished; muted = muted snapshot; archived = archived only; all = include archived"
       },
       "machine": {
         "type": "string"
@@ -25,6 +25,16 @@
       "query": {
         "type": "string",
         "description": "filter by title / project / directory"
+      },
+      "limit": {
+        "type": "integer"
+      },
+      "offset": {
+        "type": "integer"
+      },
+      "max_bytes": {
+        "type": "integer",
+        "default": 9000
       }
     }
   }

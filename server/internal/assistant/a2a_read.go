@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 const (
@@ -27,11 +28,15 @@ var errA2ANoSession = errors.New("A2A session not found: use the exact machine_i
 // to protect private owner conversations.
 var errA2AReadAssistant = errors.New("cannot read an assistant conversation with a2a_read: assistant conversations are private to the owner (use conversation_read from an assistant conversation, or a2a_send to message it)")
 
-// a2aRead is the recent conversation of session to for caller from: its messages, replies and one line per tool call,
-// cut as transcriptText cuts. Custody descendants and agents covered by the caller's space lead are always readable
+// a2aRead is the recent conversation of session to for caller from, formatted with readTranscriptText
+// (include_tools defaults to false, max_bytes defaults to 9000, mode supports full/summary/final_only).
+// Custody descendants and agents covered by the caller's space lead are always readable
 // (design section 3.3.3 / G8), while assistant conversations remain private (use conversation_read). Unowned targets
 // keep the existing A2A peer scope check.
-func (s *Service) a2aRead(ctx context.Context, cfg assistantwire.A2AConfig, from, to a2aRef, turns int) (string, error) {
+func (s *Service) a2aRead(ctx context.Context, cfg assistantwire.A2AConfig, from, to a2aRef, turns int, opts transcriptReadOptions) (string, error) {
+	if _, err := textfmt.NormalizeTranscriptMode(opts.Mode); err != nil {
+		return "", err
+	}
 	if !a2aValidID(to.Machine) || !a2aValidID(to.Session) || to == from {
 		return "", errA2AInvalid
 	}
@@ -90,7 +95,7 @@ func (s *Service) a2aRead(ctx context.Context, cfg assistantwire.A2AConfig, from
 	}
 	// Tool-result text, as agent_read's head: which session, who answers there, where, in what state.
 	head := fmt.Sprintf("%s · %s on %s (%s)", title, firstNonEmpty(sess.AgentLabel, sess.Agent, "claude"), machine, state)
-	return transcriptText(head, "", res.Items), nil
+	return readTranscriptText(ctx, head, "", res.Items, opts), nil
 }
 
 // a2aReadable is session ref as its computer lists it, when an A2A read may return it: never one of the assistant's

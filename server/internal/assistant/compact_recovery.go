@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -180,6 +181,12 @@ func (s *Service) compactRecoverySource(ctx context.Context, p ContextParams) co
 		if d.Project != "" {
 			slugs = append(slugs, d.Project)
 		}
+	}
+	if (main || leader) && cfg.workGuideOn() {
+		out.Rules = append(out.Rules, prompts.RecoveryEntry{
+			Source: "protocol/persona-work",
+			Text:   segmentrotate.DefaultWorkGuideProtocolSummary(answerLanguage(s.hello(ctx).Locale)),
+		})
 	}
 	// Keep the notes whole so a prepared recovery can use the setting in effect when it renders.
 	out.About = s.notes(ctx)

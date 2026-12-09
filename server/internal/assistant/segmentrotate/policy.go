@@ -14,15 +14,18 @@ import (
 )
 
 const (
-	DefaultIdleMinutes            = 30
-	DefaultMinCompactions         = 3
-	DefaultMaxItems               = 400
-	DefaultCooldownMinutes        = 60
-	DefaultFailureCooldownMinutes = 30
+	DefaultIdleMinutes             = 30
+	DefaultTaskBoundaryIdleMinutes = 5
+	DefaultMinCompactions          = 3
+	DefaultMaxItems                = 400
+	DefaultMaxTokens               = 0
+	DefaultCooldownMinutes         = 60
+	DefaultFailureCooldownMinutes  = 30
 
 	MaxIdleMinutes            = 10080
 	MaxMinCompactions         = 1000
 	MaxItemsLimit             = 100000
+	MaxTokensLimit            = 10_000_000_000
 	MaxCooldownMinutes        = 10080
 	MaxFailureCooldownMinutes = 10080
 	MaxSessionIDs             = 256
@@ -58,33 +61,37 @@ func (b *defaultTrueBool) UnmarshalJSON(data []byte) error {
 }
 
 type rawConfig struct {
-	Enabled                bool            `json:"enabled"`
-	IdleMinutes            *int            `json:"idle_minutes,omitempty"`
-	MinCompactions         *int            `json:"min_compactions,omitempty"`
-	MaxItems               *int            `json:"max_items,omitempty"`
-	CooldownMinutes        *int            `json:"cooldown_minutes,omitempty"`
-	FailureCooldownMinutes *int            `json:"failure_cooldown_minutes,omitempty"`
-	IncludeMain            defaultTrueBool `json:"include_main"`
-	IncludeLeaders         defaultTrueBool `json:"include_leaders"`
-	SessionIDs             []string        `json:"session_ids,omitempty"`
-	ExcludeSessionIDs      []string        `json:"exclude_session_ids,omitempty"`
+	Enabled                 bool            `json:"enabled"`
+	IdleMinutes             *int            `json:"idle_minutes,omitempty"`
+	TaskBoundaryIdleMinutes *int            `json:"task_boundary_idle_minutes,omitempty"`
+	MinCompactions          *int            `json:"min_compactions,omitempty"`
+	MaxItems                *int            `json:"max_items,omitempty"`
+	MaxTokens               *int64          `json:"max_tokens,omitempty"`
+	CooldownMinutes         *int            `json:"cooldown_minutes,omitempty"`
+	FailureCooldownMinutes  *int            `json:"failure_cooldown_minutes,omitempty"`
+	IncludeMain             defaultTrueBool `json:"include_main"`
+	IncludeLeaders          defaultTrueBool `json:"include_leaders"`
+	SessionIDs              []string        `json:"session_ids,omitempty"`
+	ExcludeSessionIDs       []string        `json:"exclude_session_ids,omitempty"`
 }
 
 // Config is the decoded assistant.auto_fresh_segment section of manager.json.
 // The zero Config is disabled and preserves existing behavior unchanged.
 type Config struct {
-	enabled                bool
-	idleMinutes            *int
-	minCompactions         *int
-	maxItems               *int
-	cooldownMinutes        *int
-	failureCooldownMinutes *int
-	includeMainSet         bool
-	includeMain            bool
-	includeLeadersSet      bool
-	includeLeaders         bool
-	sessionIDs             []string
-	excludeSessionIDs      []string
+	enabled                 bool
+	idleMinutes             *int
+	taskBoundaryIdleMinutes *int
+	minCompactions          *int
+	maxItems                *int
+	maxTokens               *int64
+	cooldownMinutes         *int
+	failureCooldownMinutes  *int
+	includeMainSet          bool
+	includeMain             bool
+	includeLeadersSet       bool
+	includeLeaders          bool
+	sessionIDs              []string
+	excludeSessionIDs       []string
 }
 
 // UnmarshalJSON decodes assistant.auto_fresh_segment from manager.json.
@@ -94,14 +101,16 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*c = Config{
-		enabled:                raw.Enabled,
-		idleMinutes:            raw.IdleMinutes,
-		minCompactions:         raw.MinCompactions,
-		maxItems:               raw.MaxItems,
-		cooldownMinutes:        raw.CooldownMinutes,
-		failureCooldownMinutes: raw.FailureCooldownMinutes,
-		sessionIDs:             slices.Clone(raw.SessionIDs),
-		excludeSessionIDs:      slices.Clone(raw.ExcludeSessionIDs),
+		enabled:                 raw.Enabled,
+		idleMinutes:             raw.IdleMinutes,
+		taskBoundaryIdleMinutes: raw.TaskBoundaryIdleMinutes,
+		minCompactions:          raw.MinCompactions,
+		maxItems:                raw.MaxItems,
+		maxTokens:               raw.MaxTokens,
+		cooldownMinutes:         raw.CooldownMinutes,
+		failureCooldownMinutes:  raw.FailureCooldownMinutes,
+		sessionIDs:              slices.Clone(raw.SessionIDs),
+		excludeSessionIDs:       slices.Clone(raw.ExcludeSessionIDs),
 	}
 	if raw.IncludeMain.set {
 		c.includeMainSet, c.includeMain = true, raw.IncludeMain.val
@@ -151,11 +160,17 @@ func (c Config) Validate() error {
 	if c.idleMinutes != nil && (*c.idleMinutes < 1 || *c.idleMinutes > MaxIdleMinutes) {
 		return fmt.Errorf("assistant.auto_fresh_segment.idle_minutes must be between 1 and %d", MaxIdleMinutes)
 	}
+	if c.taskBoundaryIdleMinutes != nil && (*c.taskBoundaryIdleMinutes < 0 || *c.taskBoundaryIdleMinutes > MaxIdleMinutes) {
+		return fmt.Errorf("assistant.auto_fresh_segment.task_boundary_idle_minutes must be between 0 and %d", MaxIdleMinutes)
+	}
 	if c.minCompactions != nil && (*c.minCompactions < 0 || *c.minCompactions > MaxMinCompactions) {
 		return fmt.Errorf("assistant.auto_fresh_segment.min_compactions must be between 0 and %d", MaxMinCompactions)
 	}
 	if c.maxItems != nil && (*c.maxItems < 0 || *c.maxItems > MaxItemsLimit) {
 		return fmt.Errorf("assistant.auto_fresh_segment.max_items must be between 0 and %d", MaxItemsLimit)
+	}
+	if c.maxTokens != nil && (*c.maxTokens < 0 || *c.maxTokens > MaxTokensLimit) {
+		return fmt.Errorf("assistant.auto_fresh_segment.max_tokens must be between 0 and %d", MaxTokensLimit)
 	}
 	if c.cooldownMinutes != nil && (*c.cooldownMinutes < 1 || *c.cooldownMinutes > MaxCooldownMinutes) {
 		return fmt.Errorf("assistant.auto_fresh_segment.cooldown_minutes must be between 1 and %d", MaxCooldownMinutes)
@@ -171,8 +186,8 @@ func (c Config) Validate() error {
 	}
 	p := c.Resolve()
 	if p.enabled {
-		if p.minCompactions == 0 && p.maxItems == 0 {
-			return fmt.Errorf("assistant.auto_fresh_segment: at least one of min_compactions or max_items must be greater than 0 when enabled")
+		if p.minCompactions == 0 && p.maxItems == 0 && p.maxTokens == 0 {
+			return fmt.Errorf("assistant.auto_fresh_segment: at least one of min_compactions, max_items, or max_tokens must be greater than 0 when enabled")
 		}
 		if !p.includeMain && !p.includeLeaders && len(p.sessionIDs) == 0 {
 			return fmt.Errorf("assistant.auto_fresh_segment: at least one of include_main, include_leaders, or session_ids must be configured when enabled")
@@ -184,25 +199,36 @@ func (c Config) Validate() error {
 // Resolve applies defaults to produce an immutable effective Policy.
 func (c Config) Resolve() Policy {
 	p := Policy{
-		enabled:                c.enabled,
-		idleMinutes:            DefaultIdleMinutes,
-		minCompactions:         DefaultMinCompactions,
-		maxItems:               DefaultMaxItems,
-		cooldownMinutes:        DefaultCooldownMinutes,
-		failureCooldownMinutes: DefaultFailureCooldownMinutes,
-		includeMain:            !c.includeMainSet || c.includeMain,
-		includeLeaders:         !c.includeLeadersSet || c.includeLeaders,
-		sessionIDs:             normalizeSessionIDList(c.sessionIDs),
-		excludeSessionIDs:      normalizeSessionIDList(c.excludeSessionIDs),
+		enabled:                 c.enabled,
+		idleMinutes:             DefaultIdleMinutes,
+		taskBoundaryIdleMinutes: DefaultTaskBoundaryIdleMinutes,
+		minCompactions:          DefaultMinCompactions,
+		maxItems:                DefaultMaxItems,
+		maxTokens:               DefaultMaxTokens,
+		cooldownMinutes:         DefaultCooldownMinutes,
+		failureCooldownMinutes:  DefaultFailureCooldownMinutes,
+		includeMain:             !c.includeMainSet || c.includeMain,
+		includeLeaders:          !c.includeLeadersSet || c.includeLeaders,
+		sessionIDs:              normalizeSessionIDList(c.sessionIDs),
+		excludeSessionIDs:       normalizeSessionIDList(c.excludeSessionIDs),
 	}
 	if c.idleMinutes != nil {
 		p.idleMinutes = *c.idleMinutes
+	}
+	if c.taskBoundaryIdleMinutes != nil {
+		p.taskBoundaryIdleMinutes = *c.taskBoundaryIdleMinutes
+	}
+	if p.taskBoundaryIdleMinutes > p.idleMinutes {
+		p.taskBoundaryIdleMinutes = p.idleMinutes
 	}
 	if c.minCompactions != nil {
 		p.minCompactions = *c.minCompactions
 	}
 	if c.maxItems != nil {
 		p.maxItems = *c.maxItems
+	}
+	if c.maxTokens != nil {
+		p.maxTokens = *c.maxTokens
 	}
 	if c.cooldownMinutes != nil {
 		p.cooldownMinutes = *c.cooldownMinutes
@@ -213,18 +239,20 @@ func (c Config) Resolve() Policy {
 	return p
 }
 
-// Policy is the resolved runtime configuration for automatic idle fresh-segment rotation.
+// Policy is the resolved runtime configuration for automatic idle and task-boundary fresh-segment rotation.
 type Policy struct {
-	enabled                bool
-	idleMinutes            int
-	minCompactions         int
-	maxItems               int
-	cooldownMinutes        int
-	failureCooldownMinutes int
-	includeMain            bool
-	includeLeaders         bool
-	sessionIDs             []string
-	excludeSessionIDs      []string
+	enabled                 bool
+	idleMinutes             int
+	taskBoundaryIdleMinutes int
+	minCompactions          int
+	maxItems                int
+	maxTokens               int64
+	cooldownMinutes         int
+	failureCooldownMinutes  int
+	includeMain             bool
+	includeLeaders          bool
+	sessionIDs              []string
+	excludeSessionIDs       []string
 }
 
 // NewPolicy constructs a Policy explicitly (used by tests).
@@ -241,6 +269,23 @@ func NewPolicy(enabled bool, idleMinutes, minCompactions, maxItems, cooldownMinu
 	}
 }
 
+// WithTaskBoundary returns a copy of p configured with a shorter task-boundary idle window (minutes, 0 disables)
+// and/or a sustained token threshold (0 disables).
+func (p Policy) WithTaskBoundary(idleMinutes int, maxTokens int64) Policy {
+	if idleMinutes < 0 {
+		idleMinutes = 0
+	}
+	if p.idleMinutes > 0 && idleMinutes > p.idleMinutes {
+		idleMinutes = p.idleMinutes
+	}
+	if maxTokens < 0 {
+		maxTokens = 0
+	}
+	p.taskBoundaryIdleMinutes = idleMinutes
+	p.maxTokens = maxTokens
+	return p
+}
+
 // WithSessionFilters returns a copy of p with normalized session allowlist and denylist filters.
 func (p Policy) WithSessionFilters(allow, exclude []string) Policy {
 	p.sessionIDs = normalizeSessionIDList(allow)
@@ -248,13 +293,15 @@ func (p Policy) WithSessionFilters(allow, exclude []string) Policy {
 	return p
 }
 
-func (p Policy) Enabled() bool               { return p.enabled }
-func (p Policy) IdleMinutes() int            { return p.idleMinutes }
-func (p Policy) MinCompactions() int         { return p.minCompactions }
-func (p Policy) MaxItems() int               { return p.maxItems }
-func (p Policy) CooldownMinutes() int        { return p.cooldownMinutes }
-func (p Policy) SessionIDs() []string        { return slices.Clone(p.sessionIDs) }
-func (p Policy) ExcludeSessionIDs() []string { return slices.Clone(p.excludeSessionIDs) }
+func (p Policy) Enabled() bool                { return p.enabled }
+func (p Policy) IdleMinutes() int             { return p.idleMinutes }
+func (p Policy) TaskBoundaryIdleMinutes() int { return p.taskBoundaryIdleMinutes }
+func (p Policy) MinCompactions() int          { return p.minCompactions }
+func (p Policy) MaxItems() int                { return p.maxItems }
+func (p Policy) MaxTokens() int64             { return p.maxTokens }
+func (p Policy) CooldownMinutes() int         { return p.cooldownMinutes }
+func (p Policy) SessionIDs() []string         { return slices.Clone(p.sessionIDs) }
+func (p Policy) ExcludeSessionIDs() []string  { return slices.Clone(p.excludeSessionIDs) }
 func (p Policy) FailureCooldown() time.Duration {
 	m := p.failureCooldownMinutes
 	if m <= 0 {
@@ -270,8 +317,14 @@ func (p Policy) Cooldown() time.Duration {
 	return time.Duration(m) * time.Minute
 }
 func (p Policy) IdleDuration() time.Duration { return time.Duration(p.idleMinutes) * time.Minute }
-func (p Policy) IncludeMain() bool           { return p.includeMain }
-func (p Policy) IncludeLeaders() bool        { return p.includeLeaders }
+func (p Policy) TaskBoundaryIdleDuration() time.Duration {
+	if p.taskBoundaryIdleMinutes <= 0 {
+		return 0
+	}
+	return time.Duration(p.taskBoundaryIdleMinutes) * time.Minute
+}
+func (p Policy) IncludeMain() bool    { return p.includeMain }
+func (p Policy) IncludeLeaders() bool { return p.includeLeaders }
 
 // AllowsSession reports whether logical session sid is permitted by p.
 // Precedence: exclude_session_ids (always denies) > non-empty session_ids allowlist > include_main / include_leaders.
@@ -322,15 +375,28 @@ func SelectTargetSessions(policy Policy, mainID string, leaders []string, skipDi
 }
 
 // TriggerReason returns a concise observability string when active-segment metrics meet a
-// configured threshold, or "" when rotation should not trigger.
+// configured threshold under full idle eligibility, or "" when rotation should not trigger.
 func (p Policy) TriggerReason(compactions, itemCount int) string {
-	if itemCount <= 0 {
+	return p.TriggerReasonFor(compactions, itemCount, 0, false)
+}
+
+// TriggerReasonFor returns a concise observability string when active-segment metrics meet a
+// configured threshold. When taskBoundaryOnly is true (shorter idle window at a clean task
+// boundary), only compaction-count and sustained token thresholds trigger early rotation.
+func (p Policy) TriggerReasonFor(compactions, itemCount int, tokens int64, taskBoundaryOnly bool) string {
+	if itemCount <= 0 && tokens <= 0 {
 		return ""
+	}
+	prefix := ""
+	if taskBoundaryOnly {
+		prefix = "task_boundary:"
 	}
 	switch {
 	case p.minCompactions > 0 && compactions >= p.minCompactions:
-		return fmt.Sprintf("compactions=%d/%d", compactions, p.minCompactions)
-	case p.maxItems > 0 && itemCount >= p.maxItems:
+		return fmt.Sprintf("%scompactions=%d/%d", prefix, compactions, p.minCompactions)
+	case p.maxTokens > 0 && tokens >= p.maxTokens:
+		return fmt.Sprintf("%stokens=%d/%d", prefix, tokens, p.maxTokens)
+	case !taskBoundaryOnly && p.maxItems > 0 && itemCount >= p.maxItems:
 		return fmt.Sprintf("items=%d/%d", itemCount, p.maxItems)
 	default:
 		return ""

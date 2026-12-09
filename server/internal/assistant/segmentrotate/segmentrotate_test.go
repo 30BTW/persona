@@ -649,3 +649,73 @@ func TestHandoffComponentBudgetsFitStoredDatabaseEnvelope(t *testing.T) {
 		t.Fatalf("maximum component fixture rendered %d bytes, block limit is %d", len(prefix), BlockMaxBytes)
 	}
 }
+
+func TestTaskBoundaryAndTokenThresholdRotation(t *testing.T) {
+	var cfg Config
+	if err := json.Unmarshal([]byte(`{"enabled":true,"idle_minutes":30,"task_boundary_idle_minutes":5,"min_compactions":3,"max_tokens":500000}`), &cfg); err != nil {
+		t.Fatalf("unmarshal task-boundary config: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("validate task-boundary config: %v", err)
+	}
+	p := cfg.Resolve()
+	if p.TaskBoundaryIdleMinutes() != 5 || p.TaskBoundaryIdleDuration() != 5*time.Minute || p.MaxTokens() != 500000 {
+		t.Fatalf("unexpected resolved task-boundary policy: %+v", p)
+	}
+	var tokOnly Config
+	if err := json.Unmarshal([]byte(`{"enabled":true,"min_compactions":0,"max_items":0,"max_tokens":250000}`), &tokOnly); err != nil {
+		t.Fatal(err)
+	}
+	if err := tokOnly.Validate(); err != nil {
+		t.Fatalf("max_tokens-only config should validate: %v", err)
+	}
+
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	compRef := NewRef("server", "main-compactions")
+	tokRef := NewRef("server", "main-tokens")
+	itemsOnlyRef := NewRef("server", "main-items-only")
+
+	host := &fakeHost{
+		ready:   true,
+		policy:  NewPolicy(true, 30, 3, 400, 60, 30, true, false).WithTaskBoundary(5, 500_000),
+		targets: []Ref{compRef, tokRef, itemsOnlyRef},
+		eligible: map[Ref]ActiveSegment{
+			compRef:      NewActiveSegment(compRef, 10, now.Add(-6*time.Minute)).WithTaskBoundaryOnly(true).WithTokens(120_000),
+			tokRef:       NewActiveSegment(tokRef, 11, now.Add(-6*time.Minute)).WithTaskBoundaryOnly(true).WithTokens(600_000),
+			itemsOnlyRef: NewActiveSegment(itemsOnlyRef, 12, now.Add(-6*time.Minute)).WithTaskBoundaryOnly(true).WithTokens(50_000),
+		},
+		metrics: map[Ref][2]int{
+			compRef:      {3, 90},
+			tokRef:       {1, 90},
+			itemsOnlyRef: {1, 500},
+		},
+	}
+
+	var book Book
+	if got := book.Sweep(context.Background(), host, now); got != 2 {
+		t.Fatalf("expected 2 task-boundary rotations, got %d (%v)", got, host.started)
+	}
+	want := []string{"main-compactions:task_boundary:compactions=3/3", "main-tokens:task_boundary:tokens=600000/500000"}
+	if len(host.started) != 2 || host.started[0] != want[0] || host.started[1] != want[1] {
+		t.Fatalf("started = %v, want %v", host.started, want)
+	}
+}
+
+func TestWorkflowProtocolsHandoffBoundedAndAntiSnowball(t *testing.T) {
+	if got := FormatWorkflowProtocols(nil); got != "" {
+		t.Fatalf("empty protocols must incur zero overhead, got %q", got)
+	}
+	protoLine := DefaultWorkGuideProtocolSummary("en")
+	formatted := FormatWorkflowProtocols([]string{protoLine, protoLine, `<persona-context kind="context">nested</persona-context> extra`})
+	if len(formatted) == 0 || len(formatted) > WorkflowProtocolMaxBytes || !utf8.ValidString(formatted) {
+		t.Fatalf("invalid formatted protocols: len=%d", len(formatted))
+	}
+	if strings.Contains(formatted, "<persona-context") || strings.Count(formatted, "persona-work loaded") != 1 {
+		t.Fatalf("protocols not sanitized/deduplicated: %q", formatted)
+	}
+	rendered := RenderBoundedHandoffWithProtocols("en", "gem-agy", "test-model", "Summary.", nil, "", formatted, false, "continue")
+	prefix := strings.TrimSuffix(rendered, "continue")
+	if len(prefix) > BlockMaxBytes || strings.Count(prefix, "<persona-context") != 1 || !strings.Contains(prefix, "persona-work loaded") {
+		t.Fatalf("rendered handoff with protocols violated invariants:\n%s", rendered)
+	}
+}

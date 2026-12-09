@@ -47,15 +47,21 @@ func TestA2AReadReturnsAnAgentsRecentConversation(t *testing.T) {
 		return s.mcpCall(ctx, parent.Ref.Machine, parent.Ref.Session, "a2a_read", json.RawMessage(args), false)
 	}
 	r := read(`{"machine_id":"box","session_id":"runtime.worker-0001"}`)
-	want := "Login fix · pi on box (idle, /code/app)\n\nUser: Fix the flaky login test.\n\n→ Bash go test ./login\n" +
+	want := "Login fix · pi on box (idle, /code/app)\n\nUser: Fix the flaky login test.\n\n[1 tool call]\n" +
 		"Agent: The test waited on a fixed sleep; it now waits for the server.\n\n"
 	if r.IsError || resultText(r) != want {
 		t.Fatalf("read:\n%q\nwant\n%q", resultText(r), want)
 	}
+	if d := read(`{"machine_id":"box","session_id":"runtime.worker-0001","include_tools":true}`); d.IsError || !strings.Contains(resultText(d), "→ Bash go test ./login\n") {
+		t.Fatalf("include_tools read: %q", resultText(d))
+	}
+	if f := read(`{"machine_id":"box","session_id":"runtime.worker-0001","mode":"final_only"}`); f.IsError || strings.Contains(resultText(f), "User:") || !strings.Contains(resultText(f), "waits for the server.") {
+		t.Fatalf("final_only read: %q", resultText(f))
+	}
 	if r := read(`{"machine_id":"box","session_id":"runtime.worker-0001","turns":50}`); r.IsError {
 		t.Fatal(resultText(r))
 	}
-	if got := itemReadTurns(h); len(got) != 2 || got[0] != a2aReadTurns || got[1] != a2aReadMaxTurns {
+	if got := itemReadTurns(h); len(got) != 4 || got[0] != a2aReadTurns || got[3] != a2aReadMaxTurns {
 		t.Fatalf("turns asked of the node: %v", got)
 	}
 }

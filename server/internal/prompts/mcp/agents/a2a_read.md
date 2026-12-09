@@ -1,4 +1,4 @@
-Read the recent conversation of another Persona session in A2A scope: the user's messages, its replies and one line per tool call, oldest first. Use the exact machine_id and session_id from a2a_sessions, or from a session the user quoted (its address persona://session/<machine_id>/<session_id>). turns is how many recent turns to read (default 2, at most 10). Reading does not notify the session; to ask it something or hand it work, use a2a_send.{{template "shared/mcp_language" .}}
+Read the recent conversation of another Persona session in A2A scope. Tool calls are counted by default; keeps the newest tail. Use the exact machine_id and session_id from a2a_sessions or a quoted persona://session/<machine_id>/<session_id>. `turns` defaults to 2 (max 10). Use `mode=final_only` or `summary` for concise conclusions. Reading does not notify the session; use a2a_send to message it.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -18,6 +18,20 @@ Read the recent conversation of another Persona session in A2A scope: the user's
       "type": "integer",
       "minimum": 1,
       "maximum": 10
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["full", "summary", "final_only"]
+    },
+    "include_tools": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show individual tool calls and errors."
+    },
+    "max_bytes": {
+      "type": "integer",
+      "default": 9000,
+      "description": "Positive values are clamped to 256–40000 UTF-8 bytes."
     }
   }
 }

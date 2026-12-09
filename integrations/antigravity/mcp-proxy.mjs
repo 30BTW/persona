@@ -51,6 +51,142 @@ const COMPACT_SEARCH_MAX_BYTES = 8 * 1024;
 const INDEX_MAX_BYTES = 6 * 1024;
 const COMPACT_DESC_MAX = 160;
 const COMPACT_PROP_DESC_MAX = 80;
+const DEFAULT_TOOL_RESULT_MAX_BYTES = 9600;
+const RESULT_GUARD_SKIP = new Set([FOLD_SEARCH, WORK_SEARCH]);
+
+function configuredResultMaxBytes() {
+  const raw = Number.parseInt(process.env.PERSONA_MCP_RESULT_MAX_BYTES || "", 10);
+  if (Number.isFinite(raw) && raw >= 512) return Math.min(raw, 256 * 1024);
+  return DEFAULT_TOOL_RESULT_MAX_BYTES;
+}
+
+function countTextLines(text) {
+  if (!text) return 0;
+  let n = 1;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) n++;
+  if (text.endsWith("\n")) n--;
+  return Math.max(n, 1);
+}
+
+function sliceHeadBytes(text, maxBytes) {
+  if (maxBytes <= 0 || !text) return "";
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (Buffer.byteLength(text.slice(0, mid)) <= maxBytes) lo = mid;
+    else hi = mid - 1;
+  }
+  let end = lo;
+  // Never split a UTF-16 surrogate pair.
+  if (end > 0 && end < text.length) {
+    const code = text.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end--;
+  }
+  const head = text.slice(0, end);
+  const nl = head.lastIndexOf("\n");
+  if (nl >= 0 && Buffer.byteLength(head.slice(nl + 1)) <= Math.min(Math.floor(maxBytes / 3), 512)) {
+    return head.slice(0, nl + 1);
+  }
+  return head;
+}
+
+function sliceTailBytes(text, maxBytes) {
+  if (maxBytes <= 0 || !text) return "";
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (Buffer.byteLength(text.slice(mid)) <= maxBytes) hi = mid;
+    else lo = mid + 1;
+  }
+  let start = lo;
+  // Never split a UTF-16 surrogate pair.
+  if (start > 0 && start < text.length) {
+    const code = text.charCodeAt(start);
+    if (code >= 0xdc00 && code <= 0xdfff) start++;
+  }
+  const tail = text.slice(start);
+  const nl = tail.indexOf("\n");
+  if (nl >= 0 && Buffer.byteLength(tail.slice(0, nl)) <= Math.min(Math.floor(maxBytes / 3), 512)) {
+    return tail.slice(nl + 1);
+  }
+  return tail;
+}
+
+const ERROR_LINE_RE = /(?:✗|\berror:|\berror\s|\bfatal:|\bpanic:|\bexception:|\btraceback\b|\bexit\s+(?:code|status)\b|\bexited\s+with\b|\bfailed:|^---\s*fail:|permission\s+denied|\brefused\b|\btimed\s+out\b|\btimeout\b)/i;
+
+function extractMiddleErrors(middle, budget) {
+  if (budget < 64 || !middle) return "";
+  const header = "[omitted middle errors/exits]\n";
+  const seen = new Set();
+  const lines = [];
+  let used = Buffer.byteLength(header);
+  for (const raw of middle.split("\n")) {
+    const clean = raw.trim().replace(/\s+/g, " ");
+    if (!clean || !ERROR_LINE_RE.test(clean)) continue;
+    const clipped = trimSummary(clean, 180);
+    if (seen.has(clipped)) continue;
+    seen.add(clipped);
+    const entry = `  ${clipped}\n`;
+    const w = Buffer.byteLength(entry);
+    if (used + w > budget) break;
+    lines.push(entry);
+    used += w;
+    if (lines.length >= 6) break;
+  }
+  return lines.length ? header + lines.join("") : "";
+}
+
+function shapeOversizedToolResult(text, maxBytes, toolName) {
+  const totalBytes = Buffer.byteLength(text);
+  if (maxBytes <= 0 || totalBytes <= maxBytes) return text;
+  const totalLines = countTextLines(text);
+  const label = toolName || "tool";
+  const probeMarker = `\n… [${label} truncated by persona mcp-proxy: kept head+tail of ${totalBytes} bytes (${totalLines} lines); omitted ${totalBytes} bytes (${totalLines} lines)] …\n`;
+  const probeBytes = Buffer.byteLength(probeMarker);
+  if (maxBytes <= probeBytes + 32) return sliceHeadBytes(text, maxBytes);
+
+  const avail = maxBytes - probeBytes;
+  let headBudget = Math.floor((avail * 45) / 100);
+  const errBudget = Math.min(Math.floor((avail * 15) / 100), 1024);
+  let tailBudget = avail - headBudget - errBudget;
+  if (tailBudget < Math.floor((avail * 35) / 100)) {
+    tailBudget = Math.floor((avail * 35) / 100);
+    headBudget = avail - tailBudget - errBudget;
+  }
+
+  let head = sliceHeadBytes(text, headBudget);
+  let tail = sliceTailBytes(text, tailBudget);
+  if (head.length + tail.length >= text.length) return text;
+
+  let middle = text.slice(head.length, text.length - tail.length);
+  const errBlock = extractMiddleErrors(middle, errBudget);
+  if (!errBlock) {
+    const extraTail = Math.floor((errBudget * 60) / 100);
+    const extraHead = errBudget - extraTail;
+    head = sliceHeadBytes(text, headBudget + extraHead);
+    tail = sliceTailBytes(text, tailBudget + extraTail);
+    if (head.length + tail.length >= text.length) return text;
+    middle = text.slice(head.length, text.length - tail.length);
+  }
+
+  const omittedBytes = Buffer.byteLength(middle);
+  const omittedLines = countTextLines(middle);
+  let marker = `… [${label} truncated by persona mcp-proxy: kept head+tail of ${totalBytes} bytes (${totalLines} lines); omitted ${omittedBytes} bytes (${omittedLines} lines)] …\n`;
+  if (head && !head.endsWith("\n")) marker = "\n" + marker;
+
+  let out = head + marker + errBlock + tail;
+  if (Buffer.byteLength(out) <= maxBytes) return out;
+  const prefixBytes = Buffer.byteLength(head + marker + errBlock);
+  const remain = maxBytes - prefixBytes;
+  if (remain > 0) {
+    out = head + marker + errBlock + sliceTailBytes(tail, remain);
+  }
+  return Buffer.byteLength(out) <= maxBytes ? out : sliceHeadBytes(out, maxBytes);
+}
 const DISPATCH_TOOL = {
   name: DISPATCH,
   description: "Call a Persona tool by name. Omit name to list tools or use query to look up a deferred tool and its arguments.",
@@ -117,6 +253,7 @@ let upstreamFolded = false;
 const pendingLists = new Set();
 const pendingDispatch = new Map();
 const pendingSearch = new Map();
+const pendingCallNames = new Map();
 
 function parameterHint(schema) {
   const required = Array.isArray(schema?.required) ? schema.required.filter((name) => typeof name === "string") : [];
@@ -374,9 +511,17 @@ createInterface({ input: process.stdin, crlfDelay: 1 / 0 }).on("line", (line) =>
     else pendingLists.delete(msg.id);
     pendingDispatch.delete(msg.id);
     pendingSearch.delete(msg.id);
+    pendingCallNames.delete(msg.id);
   }
   if (msg?.method === "tools/call") {
     const callName = msg.params?.name;
+    if (Object.hasOwn(msg, "id") && typeof callName === "string") {
+      let effectiveName = callName;
+      if ((callName === FOLD_CALL || callName === DISPATCH) && typeof msg.params?.arguments?.name === "string" && msg.params.arguments.name.trim()) {
+        effectiveName = msg.params.arguments.name.trim();
+      }
+      pendingCallNames.set(msg.id, effectiveName);
+    }
     if (!upstreamFolded && callName === DISPATCH) {
       const { name, arguments: input, query } = msg.params.arguments || {};
       if (!name) {
@@ -454,6 +599,21 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
         block.text = merged;
         line = JSON.stringify(msg);
       }
+    }
+  }
+  if (response && pendingCallNames.has(msg.id)) {
+    const toolName = pendingCallNames.get(msg.id);
+    pendingCallNames.delete(msg.id);
+    if (!msg.error && !RESULT_GUARD_SKIP.has(toolName) && Array.isArray(msg.result?.content)) {
+      const maxBytes = configuredResultMaxBytes();
+      let changed = false;
+      for (const item of msg.result.content) {
+        if (item?.type === "text" && typeof item.text === "string" && Buffer.byteLength(item.text) > maxBytes) {
+          item.text = shapeOversizedToolResult(item.text, maxBytes, toolName);
+          changed = true;
+        }
+      }
+      if (changed) line = JSON.stringify(msg);
     }
   }
   if (response && pendingLists.delete(msg.id)) {

@@ -108,11 +108,12 @@ func (h autoFreshHost) Eligible(ctx context.Context, logical segmentrotate.Ref, 
 	if !ok {
 		return segmentrotate.ActiveSegment{}, false
 	}
-	row, _, _, phys, eligible := h.s.autoFreshEligibleSession(ctx, st, logical.Machine(), logical.Session(), now, policy)
+	row, _, _, phys, taskBoundaryOnly, eligible := h.s.autoFreshEligibleSession(ctx, st, logical.Machine(), logical.Session(), now, policy)
 	if !eligible {
 		return segmentrotate.ActiveSegment{}, false
 	}
-	return segmentrotate.NewActiveSegment(phys, row.Rev, row.UpdatedAt), true
+	tokens := int64(row.ContextTokens) + int64(row.OutputTokensValue())
+	return segmentrotate.NewActiveSegment(phys, row.Rev, row.UpdatedAt).WithTaskBoundaryOnly(taskBoundaryOnly).WithTokens(tokens), true
 }
 
 func (h autoFreshHost) ProbeMetrics(ctx context.Context, seg segmentrotate.ActiveSegment, policy segmentrotate.Policy) (compactions, itemCount int, ok bool) {
@@ -169,17 +170,17 @@ func (h autoFreshHost) StartRotation(ctx context.Context, logical segmentrotate.
 	return h.s.startAutoFreshSegment(ctx, st, policy, logical.Machine(), logical.Session(), now, reason)
 }
 
-func (s *Service) autoFreshEligibleSession(ctx context.Context, st logicalSwitchStore, logicalMachine, sid string, now time.Time, policy segmentrotate.Policy) (proto.Session, *db.LogicalConversation, models.ConversationExecution, segmentrotate.Ref, bool) {
+func (s *Service) autoFreshEligibleSession(ctx context.Context, st logicalSwitchStore, logicalMachine, sid string, now time.Time, policy segmentrotate.Policy) (proto.Session, *db.LogicalConversation, models.ConversationExecution, segmentrotate.Ref, bool, bool) {
 	row, known := s.session(ctx, logicalMachine, sid)
 	if !known || !row.Assistant || row.PaneID != "" || row.IsDeleted() || row.Archived || row.LogicalPlaceholder || row.Starting ||
 		(row.Status != proto.StatusIdle && row.Status != proto.StatusDone) || row.Compaction.Running() ||
 		row.State == proto.StateWorking || row.State == proto.StateNeedsYou || row.State == proto.StateOffline || row.State == proto.StateUnknown ||
-		row.PendingInteractions > 0 || row.BackgroundWorking || backgroundRunning(row) || len(row.Queued) > 0 ||
+		row.PendingInteractions > 0 || row.BackgroundWorking || row.BackgroundWaiting || backgroundRunning(row) || len(row.Queued) > 0 ||
 		(row.Undelivered != nil && len(*row.Undelivered) > 0) || s.conversationSwitchBusy(logicalMachine, sid, row) {
-		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false
+		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
 	}
 	if s.isGuest(ctx, logicalMachine, sid) || s.queuedFor(sid) > 0 || s.meetingTurnNow(logicalMachine, sid) || s.hasPendingMainInteraction(logicalMachine, sid) {
-		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false
+		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
 	}
 	last := row.UpdatedAt
 	if started := row.StartedAt(); started.After(last) {
@@ -201,46 +202,53 @@ func (s *Service) autoFreshEligibleSession(ctx context.Context, st logicalSwitch
 		}
 		b.mu.Unlock()
 		if compacting {
-			return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false
+			return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
 		}
 	}
-	if last.IsZero() || now.Sub(last) < policy.IdleDuration() {
-		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false
+	if last.IsZero() {
+		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
+	}
+	idle := now.Sub(last)
+	fullIdle := idle >= policy.IdleDuration()
+	taskBoundaryIdle := !fullIdle && policy.TaskBoundaryIdleDuration() > 0 && idle >= policy.TaskBoundaryIdleDuration() &&
+		(policy.MinCompactions() > 0 || policy.MaxTokens() > 0)
+	if !fullIdle && !taskBoundaryIdle {
+		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
 	}
 	c, err := st.LogicalConversation(ctx, logicalMachine, sid)
 	if err != nil {
-		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false
+		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
 	}
 	phys := segmentrotate.NewRef(logicalMachine, sid)
 	if c != nil {
 		if c.Deleted || c.MachineID != logicalMachine || c.SessionID != sid || c.Switch != nil {
-			return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false
+			return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
 		}
 		active, ok := c.Active()
 		if !ok || s.isZeroTurnPreparedSegment(ctx, c, active) {
-			return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false
+			return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
 		}
 		phys = segmentrotate.NewRef(active.MachineID, active.SessionID)
 		if phys.Machine() != logicalMachine || phys.Session() != sid {
 			if s.hasPendingMainInteraction(phys.Machine(), phys.Session()) || s.conversationSwitchBusy(phys.Machine(), phys.Session(), row) {
-				return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false
+				return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
 			}
 		}
 	}
 	if pending, err := st.ConversationInputPending(ctx, logicalMachine, sid); err != nil || pending {
-		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false
+		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
 	}
 	if unresolved, err := st.ConversationUnresolvedInput(ctx, logicalMachine, sid); err != nil || unresolved != nil {
-		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false
+		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
 	}
 	current := conversationExecutionNow(logicalMachine, row, c)
 	if current.Machine == "" || current.Launcher == "" {
-		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false
+		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
 	}
 	if _, bad := s.models().LauncherUnusable(ctx, current.Machine, current.Launcher); bad {
-		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false
+		return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
 	}
-	return row, c, current, phys, true
+	return row, c, current, phys, taskBoundaryIdle, true
 }
 
 func (s *Service) startAutoFreshSegment(ctx context.Context, st logicalSwitchStore, policy segmentrotate.Policy, logicalMachine, sid string, now time.Time, reason string) bool {
@@ -264,7 +272,7 @@ func (s *Service) startAutoFreshSegment(ctx context.Context, st logicalSwitchSto
 	if conversationSwitchPending(state, logicalMachine, sid) || book.autoFresh.CoolingDown(ref, now) || autoFreshPersistedCoolingDown(state, logicalMachine, sid, now, policy) {
 		return false
 	}
-	_, c, current, _, ok := s.autoFreshEligibleSession(ctx, st, logicalMachine, sid, now, policy)
+	_, c, current, _, _, ok := s.autoFreshEligibleSession(ctx, st, logicalMachine, sid, now, policy)
 	if !ok {
 		return false
 	}

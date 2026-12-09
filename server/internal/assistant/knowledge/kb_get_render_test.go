@@ -156,4 +156,40 @@ func TestRenderKBGetSectionsAndCompactView(t *testing.T) {
 			t.Fatalf("messages pagination mismatch:\n%s", out)
 		}
 	})
+
+	t.Run("bounded default uses head+tail and byte offset while sectioned keeps line offset", func(t *testing.T) {
+		bigChat := &kb.Chat{ID: "lark-huge", Source: "lark", SourceID: "huge", Kind: "group", Name: "Huge", People: people, Created: now}
+		if err := st.PutChat(bigChat); err != nil {
+			t.Fatal(err)
+		}
+		var msgs []kb.Line
+		for i := 1; i <= 200; i++ {
+			msgs = append(msgs, kb.Line{At: now.Add(time.Duration(i) * time.Minute), Sender: "Bob", Text: fmt.Sprintf("bulk-msg-%03d %s", i, strings.Repeat("x", 60))})
+		}
+		if err := st.AppendMessages(bigChat, msgs); err != nil {
+			t.Fatal(err)
+		}
+		hd, err := e.Get(kb.KindChat, "lark-huge", 24000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Default full view: head+tail bounded to DefaultKBGetMaxBytes, offset is byte offset.
+		fullBounded := RenderKBGetBounded(e, kb.KindChat, hd, "", 0, 0, 0, time.UTC, i18n.En, "", nil, nil, nil)
+		if len(fullBounded) > DefaultKBGetMaxBytes || !strings.Contains(fullBounded, "[kb_get omitted ") || !strings.Contains(fullBounded, "bulk-msg-200") {
+			t.Fatalf("bounded default mismatch (len=%d):\n%s", len(fullBounded), fullBounded)
+		}
+		bytePage := RenderKBGetBounded(e, kb.KindChat, hd, "", 0, 2048, 200, time.UTC, i18n.En, "", nil, nil, nil)
+		if len(bytePage) > 2048 || !strings.Contains(bytePage, "[kb_get page offset=") {
+			t.Fatalf("byte-offset page mismatch (len=%d):\n%s", len(bytePage), bytePage)
+		}
+		// Sectioned view: offset is line offset; explicit maxBytes caps the section without double-offsetting.
+		secPage := RenderKBGetBounded(e, kb.KindProject, d, "summary", 5, 0, 5, time.UTC, i18n.En, "", nil, nil, nil)
+		if !strings.Contains(secPage, "Summary line 06") || !strings.Contains(secPage, "[showing lines 6-10 of 20") {
+			t.Fatalf("sectioned line-offset mismatch:\n%s", secPage)
+		}
+		secCapped := RenderKBGetBounded(e, kb.KindChat, hd, "messages", 100, 1500, 2, time.UTC, i18n.En, "", nil, nil, nil)
+		if len(secCapped) > 1500 || !strings.Contains(secCapped, "[kb_get omitted ") {
+			t.Fatalf("sectioned max_bytes cap mismatch (len=%d):\n%s", len(secCapped), secCapped)
+		}
+	})
 }

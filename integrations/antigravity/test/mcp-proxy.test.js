@@ -735,3 +735,40 @@ describe('MCP proxy process cleanup', { timeout: 15_000 }, () => {
     assertGone(childPid)
   })
 })
+
+describe('MCP proxy oversized tool-result head+tail guard (#26422)', { timeout: 15_000 }, () => {
+  it('preserves head, tail, middle errors, and byte/line metadata below 10 KB', async (t) => {
+    const tools = [
+      { name: 'kb_get', description: 'Read a KB entry. '.repeat(20), inputSchema: { type: 'object', properties: { raw_text: { type: 'string' } } } },
+      { name: 'persona_tools_search', description: 'Search tools', inputSchema: { type: 'object', properties: { raw_text: { type: 'string' } } } },
+    ]
+    const { call } = proxied(t, tools)
+    await call('tools/list', {})
+
+    const bigText = [
+      'Path: /data/projects/demo',
+      'meta.json: {"slug":"demo"}',
+      ...Array.from({ length: 240 }, (_, i) => `verbose middle entry ${i}: ${'中文日志'.repeat(12)}`),
+      'ERROR: deployment verification failed with exit code 2',
+      ...Array.from({ length: 240 }, (_, i) => `trailing verbose line ${i}: ${'payload '.repeat(8)}`),
+      'FINAL CONCLUSION: merged https://example.com/pull/26422 🚀',
+    ].join('\n')
+
+    const res = await call('tools/call', { name: 'kb_get', arguments: { raw_text: bigText } })
+    const out = res.result.content[0].text
+    assert.ok(Buffer.byteLength(out) <= 9600, `expected <= 9600 bytes, got ${Buffer.byteLength(out)}`)
+    assert.match(out, /Path: \/data\/projects\/demo/)
+    assert.match(out, /kb_get truncated by persona mcp-proxy: kept head\+tail/)
+    assert.match(out, /ERROR: deployment verification failed with exit code 2/)
+    assert.match(out, /FINAL CONCLUSION: merged https:\/\/example\.com\/pull\/26422 🚀/)
+
+    // Small outputs pass through untouched.
+    const small = await call('tools/call', { name: 'kb_get', arguments: { raw_text: 'compact reply' } })
+    assert.equal(small.result.content[0].text, 'compact reply')
+
+    // persona_tools_search JSON is exempt from text truncation.
+    const bigSearch = JSON.stringify({ tools: [{ name: 'x', description: 'y'.repeat(12000), inputSchema: {} }], more: 0 })
+    const searchRes = await call('tools/call', { name: 'persona_tools_search', arguments: { raw_text: bigSearch } })
+    assert.equal(searchRes.result.content[0].text, bigSearch)
+  })
+})

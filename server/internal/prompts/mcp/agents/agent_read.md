@@ -1,4 +1,4 @@
-Read an agent's recent conversation (from agents_list). Tool calls are counted by default. Use this to retrieve conclusions or links from work already done. `turns` defaults to 2, max 10. The result keeps the newest text.{{template "shared/mcp_language" .}}
+Read an agent's recent conversation (from agents_list). Keeps the newest tail; `turns` defaults to 2 (max 10). Use `mode=final_only` or `summary` for conclusions/links.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -10,20 +10,24 @@ Read an agent's recent conversation (from agents_list). Tool calls are counted b
     },
     "session_id": {
       "type": "string",
-      "description": "full id or its first 8 characters"
+      "description": "full id or 8-char prefix"
     },
     "turns": {
       "type": "integer"
     },
+    "mode": {
+      "type": "string",
+      "enum": ["full", "summary", "final_only"]
+    },
     "include_tools": {
       "type": "boolean",
       "default": false,
-      "description": "Show individual tool calls and errors."
+      "description": "Show tool calls/errors."
     },
     "max_bytes": {
       "type": "integer",
       "default": 9000,
-      "description": "Positive values are clamped to 256–40000 UTF-8 bytes."
+      "description": "256–40000 UTF-8 bytes."
     }
   }
 }

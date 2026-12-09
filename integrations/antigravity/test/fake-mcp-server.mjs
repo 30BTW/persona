@@ -28,6 +28,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       send({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'arguments must be a JSON object' } })
     } else if (name === 'agent_send' && !args.text) {
       send({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: 'text is empty' }] } })
+    } else if (typeof args?.raw_text === 'string') {
+      send({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: args.raw_text }] } })
     } else send({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify({ name, args }) }] } })
     if (pendingList) {
       send(pendingList)

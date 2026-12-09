@@ -61,9 +61,11 @@ func (r Ref) Session() string { return r.session }
 
 // ActiveSegment carries the active physical segment identity and cache keys for metrics probing.
 type ActiveSegment struct {
-	phys    Ref
-	rev     int64
-	updated time.Time
+	phys             Ref
+	rev              int64
+	updated          time.Time
+	tokens           int64
+	taskBoundaryOnly bool
 }
 
 // NewActiveSegment constructs an ActiveSegment snapshot.
@@ -71,9 +73,27 @@ func NewActiveSegment(phys Ref, rev int64, updated time.Time) ActiveSegment {
 	return ActiveSegment{phys: phys, rev: rev, updated: updated}
 }
 
-func (a ActiveSegment) Physical() Ref      { return a.phys }
-func (a ActiveSegment) Rev() int64         { return a.rev }
-func (a ActiveSegment) Updated() time.Time { return a.updated }
+// WithTaskBoundaryOnly marks whether eligibility came from the shorter clean task-boundary window
+// rather than the full wall-clock idle window.
+func (a ActiveSegment) WithTaskBoundaryOnly(v bool) ActiveSegment {
+	a.taskBoundaryOnly = v
+	return a
+}
+
+// WithTokens records the active segment's observed token footprint (context + cumulative output).
+func (a ActiveSegment) WithTokens(tokens int64) ActiveSegment {
+	if tokens < 0 {
+		tokens = 0
+	}
+	a.tokens = tokens
+	return a
+}
+
+func (a ActiveSegment) Physical() Ref          { return a.phys }
+func (a ActiveSegment) Rev() int64             { return a.rev }
+func (a ActiveSegment) Updated() time.Time     { return a.updated }
+func (a ActiveSegment) Tokens() int64          { return a.tokens }
+func (a ActiveSegment) TaskBoundaryOnly() bool { return a.taskBoundaryOnly }
 
 // Host is the minimal surface Book.Sweep needs from the Assistant service.
 type Host interface {
@@ -260,11 +280,25 @@ func (b *Book) Sweep(ctx context.Context, host Host, now time.Time) int {
 		if !ok {
 			continue
 		}
-		compactions, itemCount, measured := b.metrics(sweepCtx, host, ref, seg, now, policy)
-		if !measured {
+		if reason := policy.TriggerReasonFor(0, 0, seg.Tokens(), seg.TaskBoundaryOnly()); reason != "" && policy.MinCompactions() == 0 {
+			if host.StartRotation(sweepCtx, ref, now, policy, reason) {
+				started++
+			}
 			continue
 		}
-		reason := policy.TriggerReason(compactions, itemCount)
+		if seg.TaskBoundaryOnly() && policy.MinCompactions() == 0 && policy.MaxTokens() == 0 {
+			continue
+		}
+		compactions, itemCount, measured := b.metrics(sweepCtx, host, ref, seg, now, policy)
+		if !measured {
+			if reason := policy.TriggerReasonFor(0, 0, seg.Tokens(), seg.TaskBoundaryOnly()); reason != "" {
+				if host.StartRotation(sweepCtx, ref, now, policy, reason) {
+					started++
+				}
+			}
+			continue
+		}
+		reason := policy.TriggerReasonFor(compactions, itemCount, seg.Tokens(), seg.TaskBoundaryOnly())
 		if reason == "" {
 			continue
 		}

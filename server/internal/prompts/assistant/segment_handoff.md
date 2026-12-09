@@ -5,5 +5,6 @@
 {{if .Summary}}{{ctx .Summary}}{{end}}
 {{range .Recent}}{{.Role}}: {{ctx .Text}}
 {{end}}{{if .OpenTodos}}{{ctx .OpenTodos}}
+{{end}}{{if .WorkflowProtocols}}{{ctx .WorkflowProtocols}}
 {{end}}</persona-context>
 {{.Text}}
