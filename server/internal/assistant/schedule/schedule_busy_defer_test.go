@@ -708,3 +708,155 @@ func TestScheduledDispatchCarriesDeterministicOnceID(t *testing.T) {
 		t.Fatalf("redelivery once_id = %v, want same %s", got, wantOnce)
 	}
 }
+
+func TestFutureOneOffSourceTaskNotBusyHeldBeforeDue(t *testing.T) {
+	base := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	dueAt := base.Add(20 * time.Minute)
+	task := Task{
+		ID: "fu-future", Title: "Future follow-up", Prompt: "follow up later", Repeat: RepeatOnce, Enabled: true,
+		At: dueAt, MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant",
+	}
+	working := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusWorking, State: proto.StateWorking}
+	c, h, _ := newBusyScheduleHarness(t, task.ID, working)
+	c.busyBudget = func(string, int) time.Duration { return 10 * time.Minute }
+	c.sched.Tasks = []Task{task}
+
+	// 20 minutes before the task is due: must not be busy-held or start its hold budget early.
+	c.RunDue(t.Context(), base)
+	c.sched.Mu.Lock()
+	_, heldEarly := c.sched.held[task.ID]
+	c.sched.Mu.Unlock()
+	if heldEarly {
+		t.Fatal("future one-off task was added to sc.held 20 minutes before due")
+	}
+	c.busyMu.Lock()
+	earlySince, hasEarlySince := c.busyHoldSince[task.ID]
+	heldCount := len(c.busyHeld[[2]string{"mac", "chat-1"}])
+	c.busyMu.Unlock()
+	if hasEarlySince || heldCount != 0 {
+		t.Fatalf("future task recorded busy hold early: since=%v heldCount=%d", earlySince, heldCount)
+	}
+
+	// At due time while still working: must hold with a fresh budget starting at dueAt, not exhaust immediately.
+	c.RunDue(t.Context(), dueAt)
+	if h.sendCount() != 0 {
+		t.Fatalf("future task dispatched immediately at due time while source working: %d sends", h.sendCount())
+	}
+	c.sched.Mu.Lock()
+	stillEnabled := c.sched.Tasks[0].Enabled
+	c.sched.Mu.Unlock()
+	if !stillEnabled {
+		t.Fatal("future one-off task exhausted busy budget before due time and was consumed while working")
+	}
+	c.busyMu.Lock()
+	gotSince := c.busyHoldSince[task.ID]
+	c.busyMu.Unlock()
+	if !gotSince.Equal(dueAt) {
+		t.Fatalf("busyHoldSince = %v, want %v", gotSince, dueAt)
+	}
+}
+
+func TestExpiredRecurringTaskDisablesWhileSourceWorking(t *testing.T) {
+	base := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	task := Task{
+		ID: "rt-expired", Title: "Expired interval", Prompt: "ping", Repeat: RepeatInterval, EveryMinutes: 10,
+		Enabled: true, At: base.Add(-2 * time.Minute), Until: base.Add(-time.Minute),
+		MachineID: "mac", SessionID: "chat-1",
+	}
+	working := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusWorking, State: proto.StateWorking}
+	c, h, _ := newBusyScheduleHarness(t, task.ID, working)
+	c.sched.Tasks = []Task{task}
+
+	c.RunDue(t.Context(), base)
+	if h.sendCount() != 0 {
+		t.Fatalf("expired task dispatched: %d sends", h.sendCount())
+	}
+	c.sched.Mu.Lock()
+	enabled := c.sched.Tasks[0].Enabled
+	c.sched.Mu.Unlock()
+	if enabled {
+		t.Fatal("Until-expired recurring task stayed enabled because source session was working")
+	}
+}
+
+func TestSessionsUpdatedWakesOnExitedSession(t *testing.T) {
+	cases := []struct {
+		name string
+		list []proto.Session
+	}{
+		{name: "empty session list", list: nil},
+		{name: "only unrelated working session", list: []proto.Session{
+			{MachineID: "mac", SessionID: "other-chat", Status: proto.StatusWorking, State: proto.StateWorking},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			working := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusWorking, State: proto.StateWorking}
+			c, _, _ := newBusyScheduleHarness(t, "fu-exit", working)
+			key := [2]string{"mac", "chat-1"}
+			wake := c.registerBusyWaiter(key)
+			t.Cleanup(func() { c.unregisterBusyWaiter(key, wake) })
+			c.addBusyHold(key, "fu-exit")
+			// Drain any initial wakeup before triggering SessionsUpdated.
+			wakeupCh := c.sched.wakeup()
+			select {
+			case <-wakeupCh:
+			default:
+			}
+
+			// An unrelated machine's empty list must not wake mac's waiter.
+			c.SessionsUpdated("other-mac", nil)
+			select {
+			case <-wake.ch:
+				t.Fatal("unrelated machine update woke mac busyWaiter")
+			default:
+			}
+
+			c.SessionsUpdated("mac", tc.list)
+
+			select {
+			case <-wake.ch:
+			default:
+				t.Fatal("busyWaiter was not signaled when working session exited from session list")
+			}
+			select {
+			case <-wakeupCh:
+			default:
+				t.Fatal("schedule wakeup was not signaled for busyHeld task when working session exited")
+			}
+		})
+	}
+}
+
+func TestRunDuePrunesStaleBusyHoldsWhenDisabled(t *testing.T) {
+	base := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	task := Task{
+		ID: "fu-prune", Title: "Prune hold", Prompt: "ping", Repeat: RepeatOnce, Enabled: true,
+		At: base.Add(-time.Minute), MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant",
+	}
+	working := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusWorking, State: proto.StateWorking}
+	c, _, _ := newBusyScheduleHarness(t, task.ID, working)
+	c.sched.Tasks = []Task{task}
+
+	c.RunDue(t.Context(), base)
+	c.busyMu.Lock()
+	beforeHeld := len(c.busyHeld[[2]string{"mac", "chat-1"}])
+	_, beforeSince := c.busyHoldSince[task.ID]
+	c.busyMu.Unlock()
+	if beforeHeld != 1 || !beforeSince {
+		t.Fatalf("expected active busy hold before disable: held=%d since=%v", beforeHeld, beforeSince)
+	}
+
+	c.sched.Mu.Lock()
+	c.sched.Tasks[0].Enabled = false
+	c.sched.Mu.Unlock()
+	c.RunDue(t.Context(), base.Add(time.Second))
+
+	c.busyMu.Lock()
+	afterHeld := len(c.busyHeld[[2]string{"mac", "chat-1"}])
+	_, afterSince := c.busyHoldSince[task.ID]
+	c.busyMu.Unlock()
+	if afterHeld != 0 || afterSince {
+		t.Fatalf("stale busy hold not pruned after disable: held=%d since=%v", afterHeld, afterSince)
+	}
+}

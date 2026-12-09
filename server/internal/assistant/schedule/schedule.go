@@ -2568,6 +2568,14 @@ func (c *Component) RunDue(ctx context.Context, now time.Time) {
 	// A run that goes into a conversation the owner is talking in waits (relay_presence.go runHold): it stays due,
 	// nothing of it is consumed or recorded, and nextDue looks again when the hold ends.
 	held := map[string]time.Time{}
+	busyHeldActive := map[string]struct{}{}
+	busyHold := func(t *Task) bool {
+		if c.runDueBusyHold(ctx, t, now, held) {
+			busyHeldActive[t.ID] = struct{}{}
+			return true
+		}
+		return false
+	}
 	waits := func(t *Task, due time.Time) bool {
 		h := c.host.RunHold(present, *t, due, now)
 		if h > 0 {
@@ -2596,11 +2604,6 @@ func (c *Component) RunDue(ctx context.Context, now time.Time) {
 		}
 		if t.ContinuesSource() && c.host.DirectionClearInProgress(ctx, t.MachineID, t.SessionID) {
 			held[t.ID] = now.Add(scheduleIdle)
-			continue
-		}
-		// A source conversation already running a turn (or starting one) holds the due task without consuming
-		// Enabled or advancing At; SessionsUpdated wakes this loop the moment the session goes idle.
-		if c.runDueBusyHold(ctx, t, now, held) {
 			continue
 		}
 		// End time reached: turn it off and record a skip. Do not run, and do not move At.
@@ -2645,7 +2648,12 @@ func (c *Component) RunDue(ctx context.Context, now time.Time) {
 				last = t.ArmedAt // switched on or retimed since: a run due before that was not missed (#3816)
 			}
 			next := nextFn(last)
-			if next.IsZero() || next.After(now) || (!t.LastRun.IsZero() && waits(t, next)) {
+			if next.IsZero() || next.After(now) {
+				continue
+			}
+			// A source conversation already running a turn (or starting one) holds the due task without consuming
+			// Enabled or advancing At; SessionsUpdated wakes this loop the moment the session goes idle.
+			if busyHold(t) || (!t.LastRun.IsZero() && waits(t, next)) {
 				continue
 			}
 			if t.Repeat == RepeatCron {
@@ -2664,14 +2672,14 @@ func (c *Component) RunDue(ctx context.Context, now time.Time) {
 					Status: RunSkipped, Error: t.LastError, Of: now.UTC()})
 			}
 		case RepeatOnce:
-			if t.At.After(now) || waits(t, t.At) {
+			if t.At.After(now) || busyHold(t) || waits(t, t.At) {
 				continue
 			}
 			due = append(due, dueTask{*t, t.At})
 			t.Started(now)
 			t.Enabled, changed = false, true
 		case RepeatInterval:
-			if t.At.After(now) || waits(t, t.At) {
+			if t.At.After(now) || busyHold(t) || waits(t, t.At) {
 				continue
 			}
 			due = append(due, dueTask{*t, t.At})
@@ -2683,6 +2691,7 @@ func (c *Component) RunDue(ctx context.Context, now time.Time) {
 		}
 	}
 	sc.held = held
+	c.pruneBusyHolds(busyHeldActive)
 	// A one-off that ran a day ago is only history now.
 	kept := tasks[:0:0]
 	for _, t := range tasks {

@@ -71,24 +71,36 @@ func (c *Component) busyBudgetFor(repeat string, everyMinutes int) time.Duration
 // of busy-deferred dispatches whose target is no longer working. It is a Component method on purpose: it adds no
 // method to schedule.Host (the Host width ratchet stays at its baseline).
 func (c *Component) SessionsUpdated(machine string, list []proto.Session) {
-	idle := map[[2]string]bool{}
-	for i := range list {
-		s := &list[i]
-		if !sessionWorking(*s) && s.SessionID != "" {
-			idle[[2]string{machine, s.SessionID}] = true
-		}
-	}
-	if len(idle) == 0 {
+	c.busyMu.Lock()
+	if len(c.busyWaiters) == 0 && len(c.busyHeld) == 0 {
+		c.busyMu.Unlock()
 		return
 	}
+	var working map[string]bool
+	for i := range list {
+		s := &list[i]
+		if sessionWorking(*s) && s.SessionID != "" {
+			if working == nil {
+				working = make(map[string]bool, len(list))
+			}
+			working[s.SessionID] = true
+		}
+	}
 	woke := false
-	c.busyMu.Lock()
-	for key := range idle {
-		for w := range c.busyWaiters[key] {
+	for key, waiters := range c.busyWaiters {
+		if key[0] != machine || working[key[1]] {
+			continue
+		}
+		for w := range waiters {
 			w.signal()
 			woke = true
 		}
-		if len(c.busyHeld[key]) > 0 {
+	}
+	for key, held := range c.busyHeld {
+		if key[0] != machine || working[key[1]] {
+			continue
+		}
+		if len(held) > 0 {
 			woke = true
 		}
 	}
@@ -156,6 +168,27 @@ func (c *Component) clearBusyHold(taskID string) {
 	delete(c.busyHoldSince, taskID)
 	for key, set := range c.busyHeld {
 		delete(set, taskID)
+		if len(set) == 0 {
+			delete(c.busyHeld, key)
+		}
+	}
+}
+
+// pruneBusyHolds drops busy-hold registrations and start times for tasks that were not busy-held during RunDue.
+func (c *Component) pruneBusyHolds(active map[string]struct{}) {
+	c.busyMu.Lock()
+	defer c.busyMu.Unlock()
+	for id := range c.busyHoldSince {
+		if _, ok := active[id]; !ok {
+			delete(c.busyHoldSince, id)
+		}
+	}
+	for key, set := range c.busyHeld {
+		for id := range set {
+			if _, ok := active[id]; !ok {
+				delete(set, id)
+			}
+		}
 		if len(set) == 0 {
 			delete(c.busyHeld, key)
 		}
