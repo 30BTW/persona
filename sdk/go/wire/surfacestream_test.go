@@ -183,3 +183,72 @@ func TestSurfaceReducerPatchSectionReorderAndPreserveFields(t *testing.T) {
 		t.Fatalf("section a items not reordered: %+v", view.Sections[0].Items)
 	}
 }
+
+func TestSurfaceReducerRejectedPatchItemDoesNotLeakEmptySection(t *testing.T) {
+	r := NewSurfaceReducer("surf_atomic")
+	if err := r.ApplyJSON([]byte(`{
+		"op":"surface_begin","protocol":2,"surface_id":"surf_atomic","seq":1,"ui_version":14,
+		"fallback":"Atomic fallback"
+	}`)); err != nil {
+		t.Fatalf("surface_begin: %v", err)
+	}
+
+	// Each invalid patch_item targets a brand-new section_key and must fail without creating a phantom section.
+	rejected := []SurfaceStreamFrame{
+		{
+			Op:         SurfaceStreamFramePatchItem,
+			Protocol:   SurfaceStreamProtocol,
+			SurfaceID:  "surf_atomic",
+			Seq:        2,
+			SectionKey: "missing_item",
+			ItemKey:    "i1",
+		},
+		{
+			Op:         SurfaceStreamFramePatchItem,
+			Protocol:   SurfaceStreamProtocol,
+			SurfaceID:  "surf_atomic",
+			Seq:        2,
+			SectionKey: "key_mismatch",
+			ItemKey:    "i1",
+			Item:       &Component{Type: ComponentText, Key: "other", Text: "hello"},
+		},
+		{
+			Op:         SurfaceStreamFramePatchItem,
+			Protocol:   SurfaceStreamProtocol,
+			SurfaceID:  "surf_atomic",
+			Seq:        2,
+			SectionKey: "invalid_component",
+			ItemKey:    "i1",
+			Item:       &Component{Type: "not_a_component", Key: "i1"},
+		},
+	}
+	for _, frame := range rejected {
+		if err := r.Apply(frame); err == nil {
+			t.Fatalf("section %q: expected invalid patch_item to be rejected", frame.SectionKey)
+		}
+	}
+
+	view, err := r.BuildView()
+	if err != nil {
+		t.Fatalf("BuildView: %v", err)
+	}
+	if len(view.Sections) != 0 {
+		t.Fatalf("rejected patch_item frames leaked %d empty section(s): %+v", len(view.Sections), view.Sections)
+	}
+
+	// A subsequent valid item and surface_commit must succeed cleanly.
+	if err := r.ApplyJSON([]byte(`{
+		"op":"patch_item","protocol":2,"surface_id":"surf_atomic","seq":2,"section_key":"main","item_key":"ok",
+		"item":{"type":"text","key":"ok","text":"Ready"}
+	}`)); err != nil {
+		t.Fatalf("valid patch_item: %v", err)
+	}
+	if err := r.ApplyJSON([]byte(`{
+		"op":"surface_commit","protocol":2,"surface_id":"surf_atomic","seq":3
+	}`)); err != nil {
+		t.Fatalf("surface_commit failed after rejected patch_item: %v", err)
+	}
+	if r.State != SurfaceStateCommitted || len(r.CommittedView().Sections) != 1 || r.CommittedView().Sections[0].Key != "main" {
+		t.Fatalf("unexpected committed state: state=%q sections=%+v", r.State, r.CommittedView())
+	}
+}

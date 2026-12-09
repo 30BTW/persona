@@ -240,19 +240,12 @@ func (r *SurfaceReducer) Apply(f SurfaceStreamFrame) error {
 			return errors.New("surface stream: section_key and item_key are required")
 		}
 		secIdx := r.sectionIndex(f.SectionKey)
-		if secIdx < 0 {
-			if f.Remove {
-				r.LastSeq = f.Seq
-				return nil
-			}
-			r.sections = append(r.sections, surfaceSection{key: f.SectionKey})
-			secIdx = len(r.sections) - 1
-		}
-		sec := &r.sections[secIdx]
-		itemIdx := slices.IndexFunc(sec.items, func(c Component) bool { return c.Key == f.ItemKey })
 		if f.Remove {
-			if itemIdx >= 0 {
-				sec.items = slices.Delete(sec.items, itemIdx, itemIdx+1)
+			if secIdx >= 0 {
+				sec := &r.sections[secIdx]
+				if itemIdx := slices.IndexFunc(sec.items, func(c Component) bool { return c.Key == f.ItemKey }); itemIdx >= 0 {
+					sec.items = slices.Delete(sec.items, itemIdx, itemIdx+1)
+				}
 			}
 			r.LastSeq = f.Seq
 			return nil
@@ -273,6 +266,12 @@ func (r *SurfaceReducer) Apply(f SurfaceStreamFrame) error {
 		if err := ValidateJSON("Component", rawItem); err != nil {
 			return fmt.Errorf("surface stream: invalid item %q: %w", f.ItemKey, err)
 		}
+		if secIdx < 0 {
+			r.sections = append(r.sections, surfaceSection{key: f.SectionKey})
+			secIdx = len(r.sections) - 1
+		}
+		sec := &r.sections[secIdx]
+		itemIdx := slices.IndexFunc(sec.items, func(c Component) bool { return c.Key == f.ItemKey })
 		if itemIdx >= 0 {
 			sec.items[itemIdx] = item
 			if f.BeforeItem != "" && f.BeforeItem != f.ItemKey {
