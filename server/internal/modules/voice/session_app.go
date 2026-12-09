@@ -117,6 +117,7 @@ func (c *conversation) updateEchoCancellation(on bool) {
 	if c.gate.echoes != !on {
 		c.gate.echoes = !on
 		c.gate.caption = time.Time{}
+		c.gate.user = c.gate.typed
 		c.barge = barge{}
 	}
 }
