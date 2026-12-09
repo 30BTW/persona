@@ -36,8 +36,10 @@
   "verb_read_mcp_resource": "MCPリソースを読む",
   "verb_skill": "スキルを使用",
   "status_running": "実行中",
+  "status_awaiting_approval": "承認待ち",
   "status_error": "エラー",
   "status_done": "完了",
+  "verb_denied": "拒否",
   "no_content": "内容がありません",
   "diff_skipped_other": "{count} 行省略"
 }

@@ -49,7 +49,7 @@ import { conversationKey, pickedLauncher, pickedModel, usePickedLauncher, usePic
 import { splitSkillDraft } from "../../lib/skill-mentions";
 import { openAsk, unlinkAgentFromTodo, waitsForOwner } from "../../lib/todos";
 import { sendDraft, type CommentImagePicker } from "../../lib/drafts";
-import { backgroundSource, chatLines, emptyResponseKey, freshWords, isUserInput, openRecap, parseUserText, segments, unconfirmedEmptyResponses, withoutEmptyResponses, withoutTrailingEmptyResponse, withSessionTurnError, type ChatLine, type UserMessage } from "../../lib/turns";
+import { backgroundSource, chatLines, emptyResponseKey, exchangeSteps, freshWords, isUserInput, openRecap, parseUserText, segments, unconfirmedEmptyResponses, withoutEmptyResponses, withoutTrailingEmptyResponse, withSessionTurnError, type ChatLine, type UserMessage } from "../../lib/turns";
 import { foldsBackgroundRounds, relayNeedsAttention } from "../../lib/background-fold";
 import type { BackgroundTask, BranchRef, Interaction, Item, Session, Subagent } from "../../lib/types";
 import { REVIEW_FEATURE, SESSION_REVIEW_FEATURE } from "../../lib/types";
@@ -109,6 +109,7 @@ import { AgentModelPill, AssistantModelPill, useAssistantTurnFix } from "./Model
 import { mainDefault, subscribeModelLists, switchRefused } from "../../lib/session-models";
 import { mediaMatches, NARROW, NO_HOVER, PHONE, SHORT, useFinePointer, useMedia } from "../../lib/viewport";
 import { Answer, UserBubble } from "./SegmentView";
+import { SessionAwaitingProvider } from "./WorkGroup";
 import { LatestMessageTime } from "./latest-message-time";
 import { scrollsAFold } from "./fold-scroll";
 import type { CommentMarks as CommentMarksComponent } from "./CommentMarks";
@@ -813,6 +814,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // the message is in, the hub has not said working yet (#3654): the live row covers that wait too
   const segs = useMemo(() => segments(live.items), [live.items]);
   const lastSeg = segs[segs.length - 1];
+  // Every tool step across the session's segments, used to assign command-only approval cards once globally.
+  const sessionSteps = useMemo(() => segs.flatMap((seg) => exchangeSteps(seg)), [segs]);
   const endedThrough = live.streamEndedThrough;
   const inputAfterPreview = endedThrough !== undefined && endedThrough > 0 &&
     live.items.some((item) => item.seq > endedThrough && !item.queued && !item.withdrawn && isUserInput(item));
@@ -4413,6 +4416,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               <CardReplyPlaces.Provider value={cardPlaces}>
               <CodeTerminal.Provider value={codeTerminal}>
               {earlier.host && <Suspense fallback={null}><EarlierStretches {...earlier.host} offscreen={offscreen} /></Suspense>}
+              <SessionAwaitingProvider mid={mid} sid={sid} steps={sessionSteps}>
               {assistant
                 ? groupedAssistantLines.flatMap((d) => [
                     ...(d.kind === "background_group" ? d.lines.flatMap((l) => failedBefore(l.id)) : failedBefore(d.kind === "chat" ? d.id : "")),
@@ -4481,6 +4485,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
                   liveLabel={!viewingHistory && ("live" in row.line && row.line.live && liveLabel) || undefined}
                 />
               )])}
+              </SessionAwaitingProvider>
               </CodeTerminal.Provider>
               </CardReplyPlaces.Provider>
               </CardConversation.Provider>

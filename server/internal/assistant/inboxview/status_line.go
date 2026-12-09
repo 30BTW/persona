@@ -53,6 +53,67 @@ func isTerminalTaskPhase(phase assistantwire.CoreTaskPhase) bool {
 	return phase == assistantwire.CoreTaskPhaseDone || phase == assistantwire.CoreTaskPhaseCancelled
 }
 
+// FormatTaskReceiptStatus renders the status a to-do/task write receipt reports, in the same words the Tasks list row
+// shows to the owner: the Core phase as its state word followed by the recorded wait reason. It deliberately keeps the
+// phase word ("Waiting") rather than substituting the wait kind ("Waiting externally"), so the assistant can quote the
+// receipt as the page status without re-querying the API (#27785, N18). The language is supplied by the caller; write
+// receipts use canonical English and the assistant relays it in the conversation language.
+func FormatTaskReceiptStatus(lang i18n.Lang, task assistantwire.TaskSummary) string {
+	if task.Phase == assistantwire.CoreTaskPhaseWaiting {
+		label := i18n.T(lang, "assistant-inbox.task_phase_waiting")
+		// The Tasks row prefers the blocking prerequisite titles over the free-text reason and kind label.
+		if detail := blockedByDetail(lang, task.Wait); detail != "" {
+			return taskStatusDetailLine(lang, label, detail)
+		}
+		if task.Wait != nil {
+			if reason := textfmt.OneLine(string(task.Wait.Reason)); reason != "" {
+				return taskStatusDetailLine(lang, label, textfmt.Clip(reason, statusDetailMaxRunes))
+			}
+			// No free-text reason: the row's second word is the kind label (e.g. "Waiting externally").
+			if task.Wait.Kind.Valid() {
+				if detail := waitKindLabel(lang, task.Wait.Kind); detail != "" && detail != label {
+					return taskStatusDetailLine(lang, label, detail)
+				}
+			}
+		}
+		return label
+	}
+	return FormatTaskStatusLine(lang, task, db.TaskWorkspaceProgressRow{}, "")
+}
+
+// taskStatusDetailLine renders "{state} · {detail}" clipped to the receipt's single-line budget.
+func taskStatusDetailLine(lang i18n.Lang, state, detail string) string {
+	return textfmt.Clip(i18n.T(lang, "assistant-inbox.task_status_detail", i18n.Args{
+		"state":  state,
+		"detail": i18n.Verbatim(textfmt.Clip(detail, statusDetailMaxRunes)),
+	}), statusLineMaxRunes)
+}
+
+// blockedByDetail renders the Tasks row's blocker wording for the titled prerequisites, or "" when there is none.
+func blockedByDetail(lang i18n.Lang, wait *assistantwire.CoreTaskWait) string {
+	if wait == nil || len(wait.BlockedBy) == 0 {
+		return ""
+	}
+	titled := make([]assistantwire.CoreTaskPrerequisite, 0, len(wait.BlockedBy))
+	for _, b := range wait.BlockedBy {
+		if title := textfmt.OneLine(b.Title); title != "" {
+			b.Title = title
+			titled = append(titled, b)
+		}
+	}
+	if len(titled) == 0 {
+		return ""
+	}
+	first := textfmt.Clip(titled[0].Title, statusDetailMaxRunes)
+	if len(titled) == 1 {
+		return i18n.T(lang, "assistant-inbox.task_blocked_by", i18n.Args{"title": i18n.Verbatim(first)})
+	}
+	return i18n.T(lang, "assistant-inbox.task_blocked_by_more", i18n.Args{
+		"title": i18n.Verbatim(first),
+		"count": len(titled) - 1,
+	})
+}
+
 func formatWorkspaceStatus(lang i18n.Lang, state assistantwire.TaskProgressState, summary, on string) string {
 	label := progressStateLabel(lang, state)
 	detail := textfmt.OneLine(summary)

@@ -31,7 +31,7 @@
   "put_in_terminal_hint": "为回复中的命令添加「填入终端」按钮，填入电脑终端后按回车执行。仅对当前浏览器生效。",
   "avatar": "Persona 形象",
   "this_browser": "这个浏览器",
-  "this_browser_footer": "断开连接会撤销当前浏览器的 token，下次需重新粘贴服务端 token。服务端默认使用明文 HTTP，请仅在局域网或 VPN 中使用。",
+  "this_browser_footer": "断开会退出当前浏览器；当当前浏览器有独立 token 且 hub 确认撤销时，通常会一并收回其 hub 访问权限，若无法撤销仍会在本机退出登录。之后需要重新配对才能使用。服务端默认使用明文 HTTP，请仅在局域网或 VPN 中使用。",
   "hub_address": "服务端 地址",
   "hub": "服务端",
   "linked_hubs": "互联的 服务端",

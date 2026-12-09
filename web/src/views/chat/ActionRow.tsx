@@ -1,13 +1,15 @@
 // One tool call in a work group (cindy's AgentActionRow): [status][verb][what it worked on][+N -N][›]. A command and
 // the like open in place (what went in, what came out, in full); an edit opens the changes side panel; a read opens
 // the file in the side panel.
-import { Fragment, lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useExpanded } from "./expanded";
 import { diffLines, type Op } from "../../lib/diff-lines";
 import { fileName, toolFile } from "../../lib/files";
 import { bytes } from "../../lib/format";
 import { openPanel, useReadOnlyFile, type Panel } from "../../lib/panel";
-import { getSession } from "../../lib/store";
+import { getSession, useStore } from "../../lib/store";
+import { interactionAwaitsCall, resultIsApprovalDenied } from "../../lib/approval-wait";
+import { AwaitingMapContext } from "../../lib/awaiting-context";
 import { taskBadge, type TaskIndex } from "../../lib/tasks";
 import { ownEntry, personaToolVerb, SUBJECT_KEYS, toolChip, toolDisplayName, toolLabel } from "../../lib/turns";
 import type { Item } from "../../lib/types";
@@ -247,6 +249,10 @@ export interface ActionRowBadge {
 export interface ActionRowProps {
   step: ToolStep;
   running?: boolean;
+  /** Parent-resolved awaiting state. `true` forces the waiting state; `false` is only a non-force hint and does not
+   *  disable a shared {@link AwaitingMapContext} membership or the row's own store matcher (legacy direct use). When the
+   *  row is inside a shared map that map is authoritative; outside one, the row resolves the card itself. */
+  awaitingApproval?: boolean;
   mid?: string;
   sid?: string;
   trace?: boolean;
@@ -451,6 +457,7 @@ function ActionRowView({
   renderImage,
   fullText,
   fullMore,
+  awaitingApproval: awaitingOverride,
 }: ActionRowViewProps) {
   const { use, result, images } = step;
   const readOnly = useReadOnlyFile();
@@ -476,6 +483,20 @@ function ActionRowView({
         ? taskBadge(tasks.notes.get(call) ?? [])
         : null;
   const error = Boolean(result?.is_error);
+  const sharedAwaiting = useContext(AwaitingMapContext);
+  // A pending approval card for this call means it has not run yet: show waiting instead of the completed "Ran" check
+  // (N13). A denial is an error result that names the refusing user, not an ordinary command failure.
+  const storeAwaiting = useStore((s) => s.interactions.some((ix) =>
+    interactionAwaitsCall(ix, { machineId: mid, sessionId: sid, toolUseId: call, command: p.param?.text, hasResult: Boolean(result) })));
+  // Precedence: an explicit positive force wins; a session/segment-shared one-to-one map is authoritative; otherwise
+  // resolve the row itself. An explicit `false` must not suppress the standalone fallback (legacy direct ActionRow use).
+  const awaitingApproval = awaitingOverride === true ? true : sharedAwaiting ? sharedAwaiting.has(step.id) : storeAwaiting;
+  const denied = !awaitingApproval && resultIsApprovalDenied(result);
+  const stateVerb = awaitingApproval
+    ? t("chat-actionrow.status_awaiting_approval")
+    : denied
+      ? t("chat-actionrow.verb_denied")
+      : undefined;
   // the call's own elapsed time (#8163): a quiet suffix on wide rows, the row's hover title on compact layouts
   const duration = toolDurationLabel(step);
   const rawDurationMs = toolDurationMs(step);
@@ -499,9 +520,12 @@ function ActionRowView({
     if (f) openActionPanel({ kind: "file", mid, path: f.path, cwd: resolveCwd(), line: f.line, ...(readOnly ? { readOnly: true } : {}) });
   };
   const ids = useMemo(() => [use.id, ...(result ? [result.id] : [])], [use.id, result]);
-  const label = liveLabel ?? [p.verb, p.param?.text].filter(Boolean).join(" ");
+  const shownLiveLabel = awaitingApproval ? undefined : liveLabel;
+  const normalLabel = [p.verb, p.param?.text].filter(Boolean).join(" ");
+  // The state verb replaces the visible action verb; the accessible name still carries the command itself.
+  const label = shownLiveLabel ?? (stateVerb ? [stateVerb, normalLabel].filter(Boolean).join(" ") : normalLabel);
   // on a compact layout the duration stays in the hover title, not in the crowded row
-  const rowTitle = [liveLabel ?? p.param?.title, narrow && duration].filter(Boolean).join(" · ") || undefined;
+  const rowTitle = [shownLiveLabel ?? p.param?.title, narrow && duration].filter(Boolean).join(" · ") || undefined;
   // A supervision trace is historical: show the original parameters/result, never today's file in the side panel.
   const structured = !trace && hasStepDetail(use);
   const detail = open && structured;
@@ -512,11 +536,15 @@ function ActionRowView({
   return (
     <div className="flex min-w-0 flex-col" data-action-row={name} data-tool-use={call} data-items={ids.join(" ")}>
       <button type="button" onClick={inPlace ? onToggle : openFile} onPointerEnter={structured ? preloadStepDetail : undefined} onFocus={structured ? preloadStepDetail : undefined} aria-expanded={inPlace ? open : undefined} aria-label={label || name} title={rowTitle} className={ROW}>
-        <span role="img" aria-label={running ? t("chat-actionrow.status_running") : error ? t("chat-actionrow.status_error") : t("chat-actionrow.status_done")} className={cx(STATUS_SLOT, error && "text-red")}>
-          {running ? <Spinner size={13} /> : <Icon name={error ? "x" : "check"} size={13} />}
+        <span role="img" aria-label={awaitingApproval ? t("chat-actionrow.status_awaiting_approval") : running ? t("chat-actionrow.status_running") : denied ? t("chat-actionrow.verb_denied") : error ? t("chat-actionrow.status_error") : t("chat-actionrow.status_done")} className={cx(STATUS_SLOT, awaitingApproval ? "text-orange" : error && "text-red")}>
+          {awaitingApproval ? <Icon name="clock" size={13} /> : running ? <Spinner size={13} /> : <Icon name={error ? "x" : "check"} size={13} />}
         </span>
-        {!liveLabel && p.verb && <span className="shrink-0 text-[length:var(--chat-secondary)] whitespace-nowrap text-ink-3">{p.verb}</span>}
-        {liveLabel ? <span className="min-w-0 truncate text-[length:var(--chat-secondary)] font-medium text-tool-ink">{liveLabel}</span> : p.param && (
+        {stateVerb ? (
+          <span className={cx("shrink-0 whitespace-nowrap text-[length:var(--chat-secondary)] font-medium", awaitingApproval ? "text-orange" : "text-red")}>{stateVerb}</span>
+        ) : !shownLiveLabel && p.verb ? (
+          <span className="shrink-0 text-[length:var(--chat-secondary)] whitespace-nowrap text-ink-3">{p.verb}</span>
+        ) : null}
+        {shownLiveLabel ? <span className="min-w-0 truncate text-[length:var(--chat-secondary)] font-medium text-tool-ink">{shownLiveLabel}</span> : p.param && (
           <span className="min-w-0 truncate font-mono text-meta font-normal text-ink-2" data-file-chip={p.file ? "" : undefined}>
             {p.param.text}
           </span>

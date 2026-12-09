@@ -71,8 +71,11 @@ func TestUnknownArgsAndReceipts(t *testing.T) {
 		t.Fatalf("not an object: %v", got)
 	}
 
-	if got := SavedReceipt("Waiting externally · the deploy", nil); got != "\nStatus the owner sees: Waiting externally · the deploy" {
+	if got := SavedReceipt("Waiting · the deploy", nil); got != "\nStatus the owner sees: Waiting · the deploy" {
 		t.Fatalf("receipt = %q", got)
+	}
+	if got := SavedReceipt(StatusUnavailable, nil); got != "\nStatus the owner sees: unavailable" {
+		t.Fatalf("unavailable receipt = %q", got)
 	}
 	if got := SavedReceipt("Not started", []string{"status"}); got != "\nStatus the owner sees: Not started\nNot saved (this tool has no such field): status." {
 		t.Fatalf("receipt with an unknown argument = %q", got)
@@ -84,12 +87,16 @@ func TestUnknownArgsAndReceipts(t *testing.T) {
 		t.Fatalf("NotSaved = %q", got)
 	}
 
-	reply, err := TaskReply(assistantwire.TaskWriteReply{Task: assistantwire.TaskWritten{ID: "todo_1", Title: "Release check"}}, "Waiting externally · the deploy")
+	reply, err := TaskReply(assistantwire.TaskWriteReply{Task: assistantwire.TaskWritten{ID: "todo_1", Title: "Release check"}}, "Waiting · the deploy")
 	var got struct {
 		Task   assistantwire.TaskWritten `json:"task"`
 		Status string                    `json:"status"`
 	}
-	if err != nil || json.Unmarshal([]byte(reply), &got) != nil || got.Task.ID != "todo_1" || got.Status != "Waiting externally · the deploy" {
+	if err != nil || json.Unmarshal([]byte(reply), &got) != nil || got.Task.ID != "todo_1" || got.Status != "Waiting · the deploy" {
 		t.Fatalf("TaskReply = %s (%v)", reply, err)
+	}
+	replyUnavailable, err := TaskReply(assistantwire.TaskWriteReply{Task: assistantwire.TaskWritten{ID: "todo_1", Title: "Release check"}}, StatusUnavailable)
+	if err != nil || !strings.Contains(replyUnavailable, `"status":"unavailable"`) {
+		t.Fatalf("unavailable TaskReply = %s (%v)", replyUnavailable, err)
 	}
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvalAction, confirmationImpact } from "./approval-action";
+import { approvalAction, confirmationImpact, sentenceCaseActions } from "./approval-action";
 import { approvalImpact } from "./approval-impact";
 import type { Interaction } from "./types";
 
@@ -149,5 +149,96 @@ describe("commands the manager proved read-only", () => {
     const pushes = proven({ command: "git push origin main" });
     expect(approvalImpact(pushes)).toBe("push");
     expect(confirmationImpact(pushes)).toBe("push");
+  });
+});
+
+describe("approval title consistency (N14)", () => {
+  // The two re-test commands are the same kind of read-only inspection; only the second silences stderr.
+  const plain = "find ~/example-hub -maxdepth 3 -not -path '*/.*' | sort | head -100; echo \"---\"; du -sh ~/example-hub/*";
+  const silenced = "find ~/example-hub -maxdepth 3 -not -path '*/.*' 2>/dev/null | sort | head -100; echo \"---\"; du -sh ~/example-hub/* 2>/dev/null";
+
+  it("classifies the 2>/dev/null variant identically to the plain one", () => {
+    const a = approvalAction({ ...card, tool_input: { command: plain } });
+    const b = approvalAction({ ...card, tool_input: { command: silenced } });
+    expect(b.verbs).toEqual(a.verbs);
+    expect(b.impact).toEqual(a.impact);
+    expect(b.complex).toEqual(a.complex);
+  });
+
+  it("treats descriptor duplication and output-to-null as transparent", () => {
+    expect(approvalAction({ ...card, tool_input: { command: "find . -type f 2>/dev/null | sort" } }).verbs).toEqual(["read_files"]);
+    expect(approvalAction({ ...card, tool_input: { command: "go test ./... 2>&1" } }).verbs).toEqual(["run_tests"]);
+    expect(approvalAction({ ...card, tool_input: { command: "ls &>/dev/null" } }).verbs).toEqual(["read_files"]);
+  });
+
+  it("still refuses real-file redirection", () => {
+    expect(approvalAction({ ...card, tool_input: { command: "ls > out.txt" } })).toEqual({ verbs: ["unknown"], impact: "unknown", complex: true });
+    expect(approvalAction({ ...card, tool_input: { command: "wc -l < notes.txt" } })).toEqual({ verbs: ["unknown"], impact: "unknown", complex: true });
+  });
+
+  it.each([
+    "echo hi >&1.pwned",
+    'echo hi >&1"pwned"',
+    "ls >/dev/null.pwned",
+    'ls >/dev/null"x"',
+  ])("treats a suffixed redirect as a real file and requires a second confirmation: %s", (command) => {
+    const ix = { ...card, tool_input: { command } };
+    const action = approvalAction(ix);
+    expect(action.verbs).toEqual(["unknown"]);
+    expect(action.complex).toBe(true);
+    expect(confirmationImpact(ix)).toBe("unknown");
+  });
+
+  it.each([
+    "echo hi >| out",
+    "cat <<EOF\nhello\nEOF",
+    "cat <(echo hi)",
+    "echo hi >(cat)",
+    "cat a | tee b",
+    "go test ./... 2>&1 >out.log",
+  ])("fails closed (complex + second confirmation) for shell effects: %s", (command) => {
+    const ix = { ...card, tool_input: { command } };
+    const action = approvalAction(ix);
+    expect(action.complex).toBe(true);
+    expect(confirmationImpact(ix)).not.toBeNull();
+  });
+
+  it("sentence-cases every phrase after the first", () => {
+    expect(sentenceCaseActions(["Inspect local files", "Display text"])).toEqual(["Inspect local files", "display text"]);
+    expect(sentenceCaseActions(["查看本地文件", "显示文本"])).toEqual(["查看本地文件", "显示文本"]);
+  });
+
+  it("keeps acronyms and CamelCase brands capitalized", () => {
+    expect(sentenceCaseActions(["Call GitHub API", "MCP servers"])).toEqual(["Call GitHub API", "MCP servers"]);
+    expect(sentenceCaseActions(["Inspect files", "Push GitHub changes"])).toEqual(["Inspect files", "push GitHub changes"]);
+  });
+});
+
+describe("git output file writes", () => {
+  it.each(["diff", "log", "show", "blame", "shortlog"])("classifies git %s --output as a local write in both forms", (sub) => {
+    const eq = approvalAction({ ...card, tool_input: { command: `git ${sub} --output=report.txt` } });
+    expect(eq.verbs).toEqual(["write_files"]);
+    expect(eq.impact).toBe("local_change");
+    const space = approvalAction({ ...card, tool_input: { command: `git ${sub} --output report.txt` } });
+    expect(space.verbs).toEqual(["write_files"]);
+    expect(space.impact).toBe("local_change");
+  });
+
+  it.each([
+    "git diff --output -",
+    "git diff --output -dashfile",
+    "git diff --output --stat",
+    "git log --output -dashfile",
+    "git show --output -p",
+  ])("treats a dash-prefixed --output value as the filename: %s", (command) => {
+    const action = approvalAction({ ...card, tool_input: { command } });
+    expect(action.verbs).toEqual(["write_files"]);
+    expect(action.impact).toBe("local_change");
+  });
+
+  it("keeps ordinary read-only git diff/log/show/blame/shortlog as reads", () => {
+    for (const command of ["git diff", "git log --oneline", "git show HEAD", "git blame file.ts", "git shortlog HEAD"]) {
+      expect(approvalAction({ ...card, tool_input: { command } }).verbs).toEqual(["git_read"]);
+    }
   });
 });

@@ -4,7 +4,7 @@ import { Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
 import { formatList, t } from "../../i18n";
 import { useApprovalReview } from "./ApprovalReview";
 import { offersHandBack } from "../../lib/card-actions";
-import { approvalAction, approvalCommand } from "../../lib/approval-action";
+import { approvalAction, approvalCommand, sentenceCaseActions } from "../../lib/approval-action";
 import { alwaysScope, offersAlways } from "../../lib/always-scope";
 import { gatedCommandRiskLabel } from "../../lib/inbox";
 import { lazyPage } from "../../lib/lazy-page";
@@ -189,7 +189,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
   const gated = ix.gated_command;
   const title = action.verbs[0] === "unknown" && !gated && (!ix.tool_input || impactLine === "local_change")
     ? t("chat-interactions.permission_title", { tool: cardToolName(ix) })
-    : t("approval-action.sentence", { actions: formatList(action.verbs.map(verb => t(`approval-action.action_${verb}`))) });
+    : t("approval-action.sentence", { actions: formatList(sentenceCaseActions(action.verbs.map(verb => t(`approval-action.action_${verb}`)))) });
   const subtitleParts = [impactLine === "local_read" || impactLine === "local_change"
     ? t(`approval-action.${impactLine}`) : t(`approval-impact.${impactLine}`)];
   if (gated?.risk === "unknown" && impactLine !== "unknown") subtitleParts.push(t("chat-interactions.gated_script_unknown"));

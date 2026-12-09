@@ -195,7 +195,7 @@ func TestCoreTaskMCPWritesShareTheTodoLedger(t *testing.T) {
 	created, status := taskMCPReply[assistantwire.TaskWriteReply](t, res).Task, taskMCPReply[struct{ Status string }](t, res).Status
 	id := created.ID.String()
 	row, err := st.GetTodo(ctx, id)
-	if created.Title != "Prepare a release" || created.Manager != assistantwire.AssistantID || status != "Waiting externally · the deploy" || err != nil ||
+	if created.Title != "Prepare a release" || created.Manager != assistantwire.AssistantID || status != "Waiting · the deploy" || err != nil ||
 		row.ItemType != db.ItemTypeTask || row.Notes != "First draft" || row.Origin != "owner" || row.WaitingKind != db.WaitingKindExternal || row.WaitingOn != "the deploy" {
 		t.Fatalf("create receipt %s, stored task %+v (%v)", res.Content[0].Text, row, err)
 	}

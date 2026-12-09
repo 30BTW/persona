@@ -44,6 +44,8 @@
   "task_wait_usage_limit": "利用上限で一時停止",
   "task_wait_parked": "一時停止",
   "task_status_detail": "{state} · {detail}",
+  "task_blocked_by": "「{title}」にブロックされています",
+  "task_blocked_by_more": "「{title}」ほか {count} 件にブロックされています",
   "task_status_with_leader": "{leader} · {status}",
   "entity_state_merged": "マージ済み",
   "entity_state_closed": "クローズ済み",

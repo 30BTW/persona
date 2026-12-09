@@ -124,7 +124,7 @@ func TestTodoConversationIDAndWaitingTools(t *testing.T) {
 			t.Fatalf("stored #1: %+v", got1)
 		}
 		res2, err := e.tool("todo_create", map[string]any{"title": "Second room task", "direction_id": "dir_b", "conversation_id": "conv1", "waiting_kind": "external", "waiting_on": "Waiting on CI green"})
-		if err != nil || !strings.Contains(res2, "\nStatus the owner sees: Waiting externally · Waiting on CI green") { // what the task pages show (#27352)
+		if err != nil || !strings.Contains(res2, "\nStatus the owner sees: Waiting · Waiting on CI green") { // the Tasks row wording (#27352, #27785)
 			t.Fatalf("todo_create #2: %s %v", res2, err)
 		}
 		id2 := idIn(t, res2)

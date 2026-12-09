@@ -44,6 +44,8 @@
   "task_wait_usage_limit": "额度暂停",
   "task_wait_parked": "已暂停",
   "task_status_detail": "{state} · {detail}",
+  "task_blocked_by": "被「{title}」挡住",
+  "task_blocked_by_more": "被「{title}」等 {count} 项挡住",
   "task_status_with_leader": "{leader} · {status}",
   "entity_state_merged": "已合并",
   "entity_state_closed": "已关闭",

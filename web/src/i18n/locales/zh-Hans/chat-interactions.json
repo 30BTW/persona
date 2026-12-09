@@ -166,7 +166,7 @@
   "recommended": "推荐",
   "always_scope_named": "总是允许的范围：{scope}",
   "always_scope_directory": "选择「总是允许」将放行本对话中对该目录的所有操作。",
-  "always_scope_commands": "选择「总是允许」将放行本对话中的所有命令。",
+  "always_scope_commands": "选择「总是允许」后，本对话中的所有命令都属于授权范围，而不只是当前这一条，包括之后会修改或删除文件的命令。",
   "always_scope_tool": "选择「总是允许」将放行本对话中的所有「{tool}」调用。",
   "always_scope_saved": "已批准的范围将在本对话中持续生效。",
   "secret_run_kicker": "需要密码",

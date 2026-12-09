@@ -31,7 +31,7 @@
   "put_in_terminal_hint": "Add Put in terminal to commands in replies; they paste into your terminal and wait for Enter. This browser only.",
   "avatar": "Persona appearance",
   "this_browser": "This browser",
-  "this_browser_footer": "Disconnecting revokes this browser's token; sign in again with the hub token. Plain HTTP is default—use only on a local network or VPN.",
+  "this_browser_footer": "Disconnecting signs this browser out and normally revokes its hub access when this browser has its own token and the hub confirms; if revocation is unavailable it still signs you out here. You'll need to pair again to use Persona here. Plain HTTP is default—use only on a local network or VPN.",
   "hub_address": "Hub address",
   "hub": "Hub",
   "linked_hubs": "Linked hubs",

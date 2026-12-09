@@ -226,18 +226,19 @@ describe("a waiting card cut off below the dock's box", () => {
     expect(archiveButton(t("chat-interactions.allow"))).toBeDefined();
   });
 
-  it("titles a read-only compound command the manager proved as an inspection and allows it in one click", async () => {
+  it("classifies the stderr-discarded compound inspection as read-only and allows it in one click", async () => {
     const apiOpSpy = vi.spyOn(ops, "apiOp").mockResolvedValue({});
-    // The re-test's inspection with its errors discarded: this page alone cannot read the redirection.
+    // The re-test's inspection with its errors discarded: the benign 2>/dev/null redirect is now read as
+    // transparent, so the page classifies the read-only compound itself instead of falling back to unknown (#27785).
     const command = `find ~/persona-test-hub -maxdepth 3 -not -path '*/.*' 2>/dev/null | sort | head -100; echo "---"; du -sh ~/persona-test-hub/* 2>/dev/null`;
     const ix: Interaction = { ...permission, tool_input: { command, description: "List the files" } };
     draw([ix]);
     const el = card("p_1");
     const button = (label: string) => [...el.querySelectorAll<HTMLButtonElement>("[data-card-actions] button")].find((b) => b.textContent === label);
-    expect(el.textContent).toContain(t("approval-action.action_unknown"));
-    act(() => button(t("chat-interactions.allow"))!.click());
-    expect(button(t("approval-impact.confirm"))).toBeDefined();
-    expect(apiOpSpy).not.toHaveBeenCalled();
+    expect(el.textContent).toContain(t("approval-action.action_read_files"));
+    expect(el.textContent).toContain(t("approval-action.action_display_text"));
+    expect(el.textContent).not.toContain(t("approval-action.action_unknown"));
+    expect(button(t("approval-impact.confirm"))).toBeUndefined();
 
     draw([{ ...ix, read_only_command: true }]);
     expect(el.textContent).toContain(t("approval-action.action_read_files"));

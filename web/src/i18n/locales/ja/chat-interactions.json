@@ -166,7 +166,7 @@
   "recommended": "おすすめ",
   "always_scope_named": "常に許可する範囲：{scope}",
   "always_scope_directory": "常に許可すると、この会話でこのディレクトリへの操作を許可します。",
-  "always_scope_commands": "常に許可すると、この会話のすべてのコマンドを許可します。",
+  "always_scope_commands": "常に許可すると、この会話のすべてのシェルコマンドが許可の対象になります。表示されているこのコマンドだけでなく、後でファイルを変更・削除するコマンドも含まれます。",
   "always_scope_tool": "常に許可すると、この会話のすべての「{tool}」呼び出しを許可します。",
   "always_scope_saved": "承認した範囲は、この会話で引き続き許可されます。",
   "secret_run_kicker": "パスワードが必要",

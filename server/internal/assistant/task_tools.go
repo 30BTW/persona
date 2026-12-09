@@ -190,13 +190,13 @@ func (s *Service) toolTaskUpdate(ctx context.Context, machine, self string, args
 	return tododir.TaskReply(assistantwire.TaskWriteReply{Task: s.taskWritten(task)}, s.savedStatus(ctx, task.ID))
 }
 
-// savedStatus is the status the owner now sees for to-do id, worked out as the task pages work it out ("Waiting
-// externally · the deploy"), so a tool's reply says what was saved; "" when it cannot be read back.
+// savedStatus is the owner-visible Tasks-row status ("Waiting · the deploy") the write reply reports directly.
+// Readback failure returns tododir.StatusUnavailable (one bounded read allowed), never an empty "not saved".
 func (s *Service) savedStatus(ctx context.Context, id string) string {
 	if t, _, found, err := s.viewedTodoRuns(ctx, id, false, false); err == nil && found && t.taskSummary != nil {
-		return inboxview.FormatTaskStatusLine(i18n.En, *t.taskSummary, db.TaskWorkspaceProgressRow{}, "")
+		return inboxview.FormatTaskReceiptStatus(i18n.En, *t.taskSummary)
 	}
-	return ""
+	return tododir.StatusUnavailable
 }
 
 func (s *Service) taskToolTodo(ctx context.Context, id assistantwire.TaskID) (Todo, error) {

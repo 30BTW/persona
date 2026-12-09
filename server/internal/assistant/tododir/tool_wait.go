@@ -104,9 +104,13 @@ func NotSaved(unknown []string) string {
 	return "Not saved (this tool has no such field): " + strings.Join(unknown, ", ") + ". "
 }
 
-// SavedReceipt is what a to-do tool's receipt ends with: the status the owner now sees for the to-do, worked out as
-// the task pages work it out ("Waiting externally · the deploy"), and the arguments it did not save. A reply can then
-// say only what was saved. status is "" when the to-do could not be read back.
+// StatusUnavailable is the canonical English receipt value when the post-write readback could not read the task back.
+// It is a signal for the assistant to make one bounded read, not a claim that the write was not saved.
+const StatusUnavailable = "unavailable"
+
+// SavedReceipt is what a to-do tool's receipt ends with: the status the owner now sees for the to-do, and the
+// arguments it did not save. status is the page-aligned status (or StatusUnavailable when the readback failed); an
+// empty status omits the line entirely. A reply can then say only what was saved.
 func SavedReceipt(status string, unknown []string) string {
 	out := ""
 	if status != "" {

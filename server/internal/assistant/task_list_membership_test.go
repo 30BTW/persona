@@ -47,7 +47,7 @@ func TestCoreTaskListFiltersPersonalBeforePaging(t *testing.T) {
 		}
 		slices.Sort(got)
 		slices.Sort(want)
-		if !slices.Equal(got, want) || list.NextCursor != "" || list.Counts != counts || !bytes.Contains([]byte(receipt), []byte("Status the owner sees: Waiting externally · the deploy")) {
+		if !slices.Equal(got, want) || list.NextCursor != "" || list.Counts != counts || !bytes.Contains([]byte(receipt), []byte("Status the owner sees: Waiting · the deploy")) {
 			t.Fatalf("checklist %v: Core page = %v %+v, want %v %+v; receipt %s", checklist, got, list.Counts, want, counts, receipt)
 		}
 	}
