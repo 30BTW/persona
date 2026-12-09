@@ -451,6 +451,23 @@ func TestUnmarshalReplyRepairsOnlyWhatJSONLacks(t *testing.T) {
 	}
 }
 
+func TestUnmarshalReplyRepairsMalformedUnicodeEscapes(t *testing.T) {
+	cases := map[string]string{
+		`{"s":"C:\users\me"}`:        `C:\users\me`,
+		`{"s":"C:\users\me\u00e9"}`:  "C:\\users\\meé",
+		`{"s":"\u12"}`:               `\u12`,
+		`{"s":"\u123g"}`:             `\u123g`,
+		`{"s":"tail\u"}`:             `tail\u`,
+		`{"s":"\u0041\u004A\u006a"}`: "AJj",
+	}
+	for in, want := range cases {
+		var out struct{ S string }
+		if err := unmarshalReply([]byte(in), &out); err != nil || out.S != want {
+			t.Errorf("unmarshalReply(%q) = %q, %v; want %q", in, out.S, err, want)
+		}
+	}
+}
+
 func TestUnmarshalReplyKeepsTheFirstErrorWhenTheRepairDoesNotHelp(t *testing.T) {
 	var out struct{ S string }
 	err := unmarshalReply([]byte(`{"s":"it\'s",}`), &out) // the trailing comma is still wrong after the repair
