@@ -115,6 +115,68 @@ struct MentionMenuTests {
 
     // MARK: - The rows
 
+    @Test func roleHandlesPrecedePurposeMatchesAndResources() throws {
+        let catalog = try JSON.decoder.decode(ModelRoles.self, from: Data(#"""
+        {"revision":2,"roles":{
+          "audit":{"description":"Review a document"},
+          "review":{"description":"Check changes before sharing"},
+          "review-quick":{"description":" ","model":"suggested-model","effective_resolved":{"model_name":"Configured model"}},
+          "supervise":{"built_in":true,"description":"Watch for progress"}
+        }}
+        """#.utf8))
+
+        let rows = MentionRows.rows(query: "REVIEW", cwd: nil, used: ["review.txt"], listing: nil,
+                                    sessions: [], except: nil, roles: catalog.roles)
+        #expect(rows.map(\.name) == ["@review", "@review-quick", "@audit", "review.txt"])
+        #expect(rows.map(\.detail).prefix(3) == ["Check changes before sharing", "Configured model", "Review a document"])
+        #expect(MentionRows.roles(catalog.roles, query: "").contains { $0.kind == .role(handle: "supervise") })
+        #expect(MentionRows.roles(catalog.roles, query: "configured").isEmpty)
+
+        let token = try #require(MentionToken.at("see @rev now", caret: 8))
+        guard case .role(let handle) = rows.first?.kind else { Issue.record("Expected a role mention"); return }
+        #expect(token.replacing(in: "see @rev now", with: "@\(handle) ").text == "see @review now")
+    }
+
+    @Test func roleRowsAreAbsentWithoutAnEnabledCatalogAndWhileBrowsing() throws {
+        let catalog = try JSON.decoder.decode(ModelRoles.self, from: Data(#"{"revision":1,"roles":{"review":{}}}"#.utf8))
+        let disabled = MentionRows.rows(query: "", cwd: nil, used: ["review.txt"], listing: nil, sessions: [], except: nil)
+        #expect(disabled.map(\.name) == ["review.txt"])
+        let browsing = MentionRows.rows(query: "src/", cwd: "/work", used: [], listing: [entry("review.txt")], sessions: [],
+                                        except: nil, roles: catalog.roles)
+        #expect(browsing.map(\.name) == ["review.txt"])
+        #expect(browsing.allSatisfy { !$0.isRole })
+    }
+
+    @Test func linkedChatsUseTheConfirmedAssistantEvenBeforeTheRosterChanges() throws {
+        let fake = FakeHub()
+        let model = AppModel(stateFolder: FileManager.default.temporaryDirectory.appending(path: "role-mentions-" + UUID().uuidString))
+        model.linkHooksForTests = (transport: try #require(fake.client.transport), socket: { SyncSocket() })
+        model.connectOnly(.demo)
+        let group = try #require(model.hub?.group)
+        let roster = try JSON.decoder.decode(APIClient.ManagerList.self, from: Data(#"""
+        {"default":"assistant","managers":[{"id":"assistant","name":"Home","online":true},{"id":"work","name":"Work","online":true}]}
+        """#.utf8))
+        model.managerRosters[group] = ManagerRoster(roster)
+        let linked = SessionKey(group: group, machineID: "box", sessionID: "linked")
+        model.assistantItemManagers[linked] = "work"
+        #expect(!model.collaborationRolesEnabled(for: linked))
+
+        let confirmed = try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(#"""
+        {"manager":"work","machine_id":"box","launcher":"runner","cwd":"/work","conversations":[],"collaboration_roles":true}
+        """#.utf8))
+        model.assistantSettingsSaved(confirmed)
+        #expect(model.collaborationRolesEnabled(for: linked))
+        #expect(!model.collaborationRolesEnabled(in: group, manager: nil))
+        #expect(!model.collaborationRolesEnabled(in: group, manager: "assistant"))
+        #expect(!model.collaborationRolesEnabled(in: "another-hub", manager: "work"))
+
+        var off = confirmed
+        off.collaborationRoles = false
+        model.assistantSettingsSaved(off)
+        #expect(!model.collaborationRolesEnabled(for: linked))
+        #expect(fake.sent("GET", "/api/v1/model-roles").isEmpty)
+    }
+
     @Test func theChatsFilesNewestFirstOnce() {
         let items = [tool(1, ["file_path": .string("/a/old.swift")]), tool(2, ["notebook_path": .string("/a/n.ipynb")]),
                      tool(3, ["file_path": .string("/a/old.swift")]), tool(4, ["pattern": .string("x")])]

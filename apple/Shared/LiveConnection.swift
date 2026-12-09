@@ -94,6 +94,8 @@ nonisolated enum ServerEvent: Sendable {
     case conversationTopics(conversation: String, version: Int64)
     /// An assistant's settings or Labs switches changed on another device (`assistant_settings`): re-read `GET /api/v1/assistant`.
     case assistantSettings(manager: String?)
+    /// A role or model profile changed; the current assistant's role catalog can be read again.
+    case modelProfile(manager: String?)
     /// The personas the hub offers changed, e.g. a tiered look moved to another tier (docs/apple/persona.md): list them again.
     case personas
     /// The avatar chosen on the hub changed (another device chose one, or the hub went back to the default when its
@@ -390,6 +392,7 @@ nonisolated enum ServerEvent: Sendable {
             let version = e.version?.int.map(Int64.init) ?? 0
             return .conversationTopics(conversation: conversation, version: version)
         case "assistant_settings": return .assistantSettings(manager: e.manager?.string)
+        case "model_profile": return .modelProfile(manager: e.manager?.string)
         case "text_lookup_changed": return .textLookupChanged
         case "personas": return .personas
         case "look":
@@ -487,7 +490,7 @@ nonisolated extension ServerEvent {
         case .sendReceipt(let receipt): var receipt = receipt; receipt.key.group = group; return .sendReceipt(receipt)
         case .sessionsList, .hello, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
              .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantView, .assistantViewAction, .assistantViewBlock, .assistantSurfaceStream, .taskPlan, .pluginBadge,
-             .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings,
+             .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings, .modelProfile,
              .conversationTopics, .textLookupChanged, .navigation, .readSettings: return self
         }
     }

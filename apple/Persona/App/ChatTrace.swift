@@ -101,6 +101,7 @@ final class ChatTrace {
         switch line.content {
         case .supervision(_, let trace, let live, let source): "\(source == nil ? "supervision" : "background")(\(trace.count)\(live ? ",live" : ""))"
         case .supervisionInput(let item): "supervision-input\(item.seq)"
+        case .collaboration(let activity): "collaboration\(activity.call.use.seq)"
         case .row(let r):
             switch r {
             case .user(let i): "u\(i.seq)"

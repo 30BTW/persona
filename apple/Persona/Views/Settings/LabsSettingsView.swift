@@ -5,10 +5,12 @@ import SwiftUI
 enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     case agentsHighlights
     case worktreeBuildCache
+    case collaborationRoles
     case settingsV2
 
     enum Area: String, CaseIterable, Identifiable, Hashable {
         case agents
+        case assistant
         case settings
 
         var id: String { rawValue }
@@ -16,6 +18,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         var title: String {
             switch self {
             case .agents: String(localized: "Agents [Settings Labs Area]")
+            case .assistant: String(localized: "Assistant")
             case .settings: String(localized: "Settings")
             }
         }
@@ -26,6 +29,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     var area: Area {
         switch self {
         case .agentsHighlights, .worktreeBuildCache: .agents
+        case .collaborationRoles: .assistant
         case .settingsV2: .settings
         }
     }
@@ -34,6 +38,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .agentsHighlights: String(localized: "Agents Highlights tab [Settings Labs]")
         case .worktreeBuildCache: String(localized: "Warm worktree build cache [Settings Labs]")
+        case .collaborationRoles: String(localized: "Collaboration roles [Settings Labs]")
         case .settingsV2: String(localized: "New Settings layout [Settings Labs]")
         }
     }
@@ -44,6 +49,8 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
             String(localized: "Off by default. Adds a Highlights tab to the Agents list ranked by what needs you, your recent opens and replies, pins, and active work. [Settings Labs]")
         case .worktreeBuildCache:
             String(localized: "Off by default. Shares copy-on-write checkouts and warm Cargo target/ and Node node_modules/ caches across new Git worktrees without altering your source tree. [Settings Labs]")
+        case .collaborationRoles:
+            String(localized: "Off by default. Set up roles for different kinds of work and mention them in chat. [Settings Labs]")
         case .settingsV2:
             String(localized: "The new Settings layout is on by default. [Settings Labs]")
         }
@@ -53,6 +60,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .agentsHighlights: Theme.Icon.highlights
         case .worktreeBuildCache: "externaldrive.badge.checkmark"
+        case .collaborationRoles: Theme.Icon.mention
         case .settingsV2: Theme.Icon.settings
         }
     }
@@ -67,6 +75,8 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
             String(localized: "Takes effect immediately. Turning this on adds the Highlights tab without switching you away from your current view. [Settings Labs]")
         case .worktreeBuildCache:
             String(localized: "Applies immediately to your connected computers. New worktrees start reusing warm caches right away. [Settings Labs]")
+        case .collaborationRoles:
+            String(localized: "After turning this on, edit roles in Settings › Models and use @ to find them in chat. [Settings Labs]")
         case .settingsV2:
             String(localized: "Changes take effect immediately. [Settings Labs]")
         }
@@ -78,6 +88,8 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
             String(localized: "Turn this off anytime to hide the Highlights tab and return to your previous view. Your sessions and history are kept. [Settings Labs]")
         case .worktreeBuildCache:
             String(localized: "Turn this off anytime to clear stored worktree caches and return new checkouts to standalone builds. Existing checkouts keep working and clean up safely. [Settings Labs]")
+        case .collaborationRoles:
+            String(localized: "Turn this off anytime to hide roles. Your saved roles and conversation history are kept. [Settings Labs]")
         case .settingsV2:
             String(localized: "Turn it off to return to standard Settings. [Settings Labs]")
         }
@@ -91,6 +103,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .agentsHighlights: "settings.labs.agentsHighlights"
         case .worktreeBuildCache: "settings.labs.worktreeBuildCache"
+        case .collaborationRoles: "settings.labs.collaborationRoles"
         case .settingsV2: "settings.labs.settingsV2"
         }
     }
@@ -100,6 +113,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .agentsHighlights: state.agentsHighlights
         case .worktreeBuildCache: state.worktreeBuildCache
+        case .collaborationRoles: state.collaborationRoles
         case .settingsV2: state.settingsV2
         }
     }
@@ -114,6 +128,9 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         case .worktreeBuildCache:
             body.worktreeBuildCache = value
             body.expectedWorktreeBuildCache = expected
+        case .collaborationRoles:
+            body.collaborationRoles = value
+            body.expectedCollaborationRoles = expected
         case .settingsV2:
             body.settingsV2 = value
         }
@@ -124,6 +141,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .agentsHighlights: state.agentsHighlights = value
         case .worktreeBuildCache: state.worktreeBuildCache = value
+        case .collaborationRoles: state.collaborationRoles = value
         case .settingsV2: state.settingsV2 = value
         }
     }
@@ -142,6 +160,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         var held: () -> APIClient.AssistantState?
         var saved: (APIClient.AssistantState) -> Void
         var toast: (Toast) -> Void
+        var publishRead: (() -> (APIClient.AssistantState) -> Bool)? = nil
 
         @MainActor static var live: Deps {
             let app = AppModel.shared
@@ -149,7 +168,14 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
             return Deps(api: { scope.api(app) },
                         held: { AssistantSettingsRequestScope(app) == scope ? app.assistantConfig : nil },
                         saved: { state in if AssistantSettingsRequestScope(app) == scope { app.assistantSettingsSaved(state) } },
-                        toast: { app.toast = $0 })
+                        toast: { app.toast = $0 },
+                        publishRead: {
+                            let sequence = app.beginAssistantSettingsRead()
+                            return { state in
+                                AssistantSettingsRequestScope(app) == scope
+                                    && app.assistantSettingsReadSaved(state, sequence: sequence)
+                            }
+                        })
         }
     }
 
@@ -221,11 +247,13 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         }
         reads += 1
         let read = reads
+        let publishRead = deps.publishRead?()
         if state == nil { loading = true }
         do {
             let confirmed = try await api.assistant()
             guard read == reads else { return }
-            var fresh = confirmed
+            let latest = publishRead?(confirmed) == false ? deps.held() : confirmed
+            guard var fresh = latest else { loading = false; return }
             if let shown = state {
                 for experiment in saving {
                     if let pending = experiment.read(from: shown) {
@@ -236,7 +264,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
             state = fresh
             error = nil
             loading = false
-            deps.saved(confirmed)
+            if publishRead == nil { deps.saved(confirmed) }
         } catch {
             guard read == reads, !error.isCancellation else { return }
             loading = false

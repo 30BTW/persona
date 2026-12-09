@@ -18,23 +18,42 @@ struct SupervisionRecordLine: View {
     }
 
     var body: some View {
+        ChatRecordDisclosure(title: title, open: open, identifier: source == nil ? "supervision-record" : "background-round", toggle: toggle)
+    }
+}
+
+/// The compact disclosure shared by supervision and collaboration records.
+struct ChatRecordDisclosure: View {
+    var title: String
+    var open: Bool
+    var identifier: String
+    var touchTarget = false
+    var toggle: () -> Void
+
+    var body: some View {
         Button(action: toggle) {
-            HStack(spacing: Theme.Space.s) {
-                DisclosureChevron(open: open)
-                    .accessibilityHidden(true)
-                Text(verbatim: title)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            Group {
+                if touchTarget { label.tapTargetHeight(alignment: .leading) }
+                else { label }
             }
-            .font(Theme.Font.caption)
-            .foregroundStyle(.secondary)
-            .padding(.vertical, Theme.Space.sm)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier(source == nil ? "supervision-record" : "background-round")
+        .accessibilityIdentifier(identifier)
         .accessibilityValue(open ? String(localized: "Expanded") : String(localized: "Collapsed"))
+    }
+
+    private var label: some View {
+        HStack(spacing: Theme.Space.s) {
+            DisclosureChevron(open: open)
+                .accessibilityHidden(true)
+            Text(verbatim: title)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .font(Theme.Font.caption)
+        .foregroundStyle(.secondary)
+        .padding(.vertical, Theme.Space.sm)
     }
 }
 

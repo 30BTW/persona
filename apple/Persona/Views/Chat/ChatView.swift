@@ -1109,6 +1109,7 @@ struct ChatView: View {
                                        closeout: branchView?.viewingHistory == true ? false : (shownCloseout != nil), children: childStamp, modes: modes.map { "\($0.kind)@\($0.at.timeIntervalSince1970)" },
                                        turnChanges: showsTurnChanges, cwd: showsTurnChanges ? (session?.cwd ?? "") : "",
                                        botmuxMode: botmuxMode, botmuxSession: isBotmuxSession, branchStamp: branchStamp,
+                                       collaborationRoles: model.collaborationRolesEnabled(for: shownKey),
                                        engineHistoryKey: engineHistoryKey, engineHistoryVersion: engineHistoryVersion)
         if scratch.linesKey == key { return scratch.lines }
         var blocks = store.blocks
@@ -1120,6 +1121,7 @@ struct ChatView: View {
             blocks = built.blocks
         }
         var builder = lineBuilder
+        builder.collaborationRoles = key.collaborationRoles
         var seen = model.childIndex.seen
         builder.childPlaces = ChildSessions.places(kids, seen: &seen)
         model.childIndex.seen = seen
@@ -1811,6 +1813,8 @@ struct ChatView: View {
             .chatPinned(id)
         case .supervisionInput(let item):
             SupervisionInputLine(item: item)
+        case .collaboration(let collaboration):
+            CollaborationRoleLine(collaboration: collaboration, parent: shownKey, pinKey: line.id)
         case .row(let r):
             if r.errorCandidate != nil, let card = turnErrorCard(line, raw: r.errorCandidate?.text) { card } else { rowView(r, isLatest: false, live: true, showsSource: line.showsSource, hidesPrompt: line.hidesPrompt) }
         case .answerPart(let item, let part, let index, let count):
@@ -1831,7 +1835,9 @@ struct ChatView: View {
             EngineSwitchDividerView(
                 handoff: handoff,
                 item: item,
-                sourceKey: SessionKey(group: shownKey.group, machineID: shownKey.machineID, sessionID: sourceSessionID)
+                sourceKey: SessionKey(group: shownKey.group, machineID: shownKey.machineID, sessionID: sourceSessionID),
+                manager: session?.manager ?? model.assistantItemManagers[shownKey] ?? model.namedMachine(shownKey.machineRef)?.manager,
+                allowsActions: session.map { !$0.hasSource || $0.canSend } == true
             ).equatable()
         case .engineHistoryNotice(_, let kind):
             EngineHistoryNoticeRow(kind: kind) {
@@ -3331,6 +3337,8 @@ struct ChatView: View {
                 for case .call(let c) in steps where c.use.toolUseID == id { return true }
             case .agentOut(_, let c):
                 if c.use.toolUseID == id { return true }
+            case .collaboration(let activity):
+                if activity.call.use.toolUseID == id { return true }
             case .agents(_, let calls, _, _):
                 if calls.contains(where: { $0.use.toolUseID == id }) { return true }
             case .supervision(_, let inner, _, _):
@@ -3349,6 +3357,8 @@ struct ChatView: View {
             case .workStep(_, .step(.call(let c)), _) where c.use.toolUseID == id:
                 return line.id
             case .agentOut(_, let c) where c.use.toolUseID == id:
+                return line.id
+            case .collaboration(let activity) where activity.call.use.toolUseID == id:
                 return line.id
             case .agents(_, let calls, _, _) where calls.contains(where: { $0.use.toolUseID == id }):
                 return line.id
@@ -3397,6 +3407,13 @@ struct ChatView: View {
                         }
                         return (supervisionID, line.id)
                     }
+                case .collaboration(let activity) where activity.call.use.toolUseID == id:
+                    if let sid = supervisionID, !isSupervisionOpen(sid) {
+                        var t = Transaction()
+                        t.disablesAnimations = true
+                        withTransaction(t) { flipSupervision(sid) }
+                    }
+                    return (supervisionID, line.id)
                 case .supervision(let sid, let inner, _, _):
                     if let found = locate(in: inner, supervisionID: supervisionID ?? sid) { return found }
                 default: break
@@ -7386,7 +7403,8 @@ struct Composer: View, Equatable {
     /// The `@word` before the caret, for the @ list (`ComposerMentionMenu`, #2319): in the shell's composer while it has
     /// the keyboard, an agent's chat and Persona's alike, as on the web.
     private var mentionToken: MentionToken? {
-        guard usesShellComposer, focused else { return nil }
+        guard focused,
+              usesShellComposer || (StyleSpec.current.components != .beautiful && offersRoleMentions) else { return nil }
         if TypedText.composingFocused { return nil } // Pinyin still marked: the list waits for the confirmed words
         return MentionToken.at(text, selection: selection)
     }
@@ -7396,8 +7414,10 @@ struct Composer: View, Equatable {
     private var mentionSource: MentionSource {
         MentionSource(machine: key.machineRef, cwd: model.session(key)?.cwd,
                       files: { MentionRows.usedPaths(model.chat(key).items) }, except: key,
-                      workspaces: offersWorkspaceMentions)
+                      workspaces: offersWorkspaceMentions, roles: offersRoleMentions, rolesOnly: !usesShellComposer)
     }
+
+    private var offersRoleMentions: Bool { model.collaborationRolesEnabled(for: key) }
 
     private var offersWorkspaceMentions: Bool {
         #if os(iOS)
@@ -7770,6 +7790,7 @@ struct Composer: View, Equatable {
                                stop: status.isActive && model.session(key)?.canInterrupt == true ? { Task { await model.interrupt(key) } } : nil,
                                attach: PromptItems.attachments(camera: CameraPicker.isAvailable, modules: Modules.registry.composerActions)
                                    + (model.voice?.listsVoiceChat == true ? [PromptItems.voice] : []),
+                               offersRoles: offersRoleMentions,
                                mentions: mentions,
                                commands: promptCommands,
                                models: canPickModel ? PromptItems.composerModels(running: model.session(key)?.model, list: runningModels) : [],
@@ -8730,6 +8751,7 @@ struct ChatLine: Identifiable {
         /// input's source for a background round (docs/apple/ios.md "Background rounds"), nil for a supervision round.
         case supervision(id: String, lines: [ChatLine], live: Bool, source: MessageSource?)
         case supervisionInput(Item)
+        case collaboration(CollaborationCall)
         case row(ChatRow)
         case work(id: String, items: [WorkItem], live: Bool, start: Date?, end: Date?)
         case userImages(id: String, items: [Item])
@@ -8780,6 +8802,7 @@ struct ChatLine: Identifiable {
             switch self {
             case .supervision(let id, _, _, _): id
             case .supervisionInput(let item): item.id
+            case .collaboration(let activity): "collaboration-" + activity.call.id
             case .row(let r): r.id
             case .work(let id, _, _, _, _): id
             case .workStep(let group, let item, _): group + "/" + item.id
@@ -8831,6 +8854,7 @@ struct ChatLine: Identifiable {
         Self(.supervision(id: id, lines: lines, live: live, source: source))
     }
     static func supervisionInput(_ item: Item) -> Self { Self(.supervisionInput(item)) }
+    static func collaboration(_ call: ToolCall, handle: String) -> Self { Self(.collaboration(CollaborationCall(call, handle: handle))) }
     static func row(_ row: ChatRow) -> Self { Self(.row(row)) }
     static func work(id: String, items: [WorkItem], live: Bool, start: Date?, end: Date?) -> Self {
         Self(.work(id: id, items: items, live: live, start: start, end: end))
@@ -8897,6 +8921,7 @@ struct ChatLine: Identifiable {
         switch content {
         case .supervision(_, let lines, _, _): return lines.contains { $0.holds(id) }
         case .supervisionInput(let item): return item.id == id
+        case .collaboration(let activity): return activity.call.id == id || activity.call.result?.id == id
         case .row(let r): return r.id == id
         case .answerPart(let item, _, _, _): return item.id == id
         case .recaps(_, let items): return items.contains { $0.id == id }
@@ -9860,6 +9885,7 @@ final class ChatScratch {
         var botmuxMode: BotmuxDisplayMode = .decoded
         var botmuxSession = false
         var branchStamp = ""
+        var collaborationRoles = false
         var engineHistoryKey = ""
         var engineHistoryVersion = 0
     }

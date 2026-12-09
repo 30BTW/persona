@@ -333,6 +333,107 @@ struct AgentEngineSwitchTests {
         #expect(!withDividers.contains { if case .modelChange = $0.content { true } else { false } })
     }
 
+    @Test func compactHandoffProjectsSameEngineAndAdditionalRuntimeDividers() throws {
+        let raw = """
+        <persona-context kind="engine-switch" title="Handoff" from="runtime-a" to="runtime-a" handoff_id="h1" todo_id="t1" from_tier="draft" to_tier="review">
+        Continue from the notes.
+        </persona-context>
+
+        Finish the task.
+        """
+        let handoff = try #require(EngineHandoffExtract.handoff(in: raw))
+        #expect(handoff.from.rawValue == "runtime-a")
+        #expect(handoff.to == handoff.from)
+        #expect(handoff.compact?.handoffID == "h1")
+        #expect(handoff.compact?.todoID == "t1")
+        #expect(handoff.compact?.fromTier == "draft")
+        #expect(handoff.compact?.toTier == "review")
+        #expect(UserRowText(raw).refs.isEmpty)
+
+        let item = makeItem(1, text: raw)
+        let blocks = ChatStore.rebuild([item], settled: nil).blocks
+        let lines = ChatLines(openWork: []).build(blocks, live: nil)
+        let withDividers = EngineHandoffExtract.insertDividers(lines, sourceSessionID: "session")
+        #expect(withDividers.contains { if case .engineSwitch = $0.content { true } else { false } })
+
+        let incomplete = raw.replacingOccurrences(of: " todo_id=\"t1\"", with: "")
+        #expect(EngineHandoffExtract.handoff(in: incomplete) == nil)
+        #expect(UserRowText(incomplete).refs.count == 1)
+    }
+
+    @Test func compactHandoffPreviewsBeforeConfirmingWithTheSameOperation() async throws {
+        let requests = RequestRecorder()
+        let client = fakeClient { request in
+            let body = try JSON.decoder.decode([String: JSONValue].self, from: try #require(request.body))
+            await requests.record(path: request.path, body: body)
+            #expect(request.method == "POST")
+            #expect(request.headers[APIClient.managerHeader] == "assistant-example")
+            return Data(#"{"handoff":{"id":"handoff","summary":"Original task","delivery_status":"accepted"}}"#.utf8)
+        }.manager("assistant-example")
+        let id = UUID()
+        let target: TodoHandoffRequest.Target = .role("review", rerun: true)
+
+        let preview = try await client.submitTodoHandoff("todo-example", .init(operationID: id, target: target, preview: true))
+        let result = try await client.submitTodoHandoff("todo-example", .init(operationID: id, target: target, preview: false))
+        #expect(preview?.summary == "Original task")
+        #expect(result?.deliveryStatus == .accepted)
+        #expect(requests.requests.count == 2)
+        #expect(requests.requests.allSatisfy { $0.path == "/api/v1/todos/todo-example/handoff" })
+        let previewBody = try #require(requests.requests.first?.body)
+        let finalBody = try #require(requests.requests.last?.body)
+        #expect(previewBody["preview"] == .bool(true))
+        #expect(finalBody["preview"] == nil)
+        #expect(finalBody["operation_id"] == previewBody["operation_id"])
+        #expect(finalBody["rerun"] == .bool(true))
+        #expect(finalBody["tier"] == .string("review"))
+    }
+
+    @Test func compactHandoffSourceRequiresTheExpectedTranscriptAndKeepsItsBounds() async throws {
+        let rangeData = Data("""
+        {"machine_id":"computer","session_id":"source","from_seq":9,"to_seq":42,"history":"original","omitted":true}
+        """.utf8)
+        let range = try JSON.decoder.decode(HandoffSourceRange.self, from: rangeData)
+        let client = fakeClient { request in
+            #expect(request.path == "/api/v1/sessions/computer/source/items")
+            #expect(request.query == ["from_seq": "9", "through_seq": "28", "history": "original", "lazy_images": "1"])
+            return Data("""
+            {"history":"original","items":[
+                {"id":"before","seq":8,"kind":"text","role":"user","text":"Before"},
+                {"id":"in-range","seq":9,"kind":"text","role":"user","text":"Keep"},
+                {"id":"after","seq":29,"kind":"text","role":"user","text":"After"}
+            ]}
+            """.utf8)
+        }
+        let page = try await client.todoHandoffSource(range, from: range.fromSeq)
+        #expect(page.items.map(\.id) == ["in-range"])
+        #expect(page.next == 29)
+
+        let changed = fakeClient { _ in Data(#"{"history":"another-transcript","items":[]}"#.utf8) }
+        await #expect(throws: APIError.self) {
+            try await changed.todoHandoffSource(range, from: range.fromSeq)
+        }
+    }
+
+    @Test func compactHandoffReadsTheDeliveryReceiptInARefusedLaunch() async throws {
+        let id = UUID()
+        let client = fakeClient { _ in
+            let body = Data("""
+            {"error":"The engine did not start.","handoff":{
+                "id":"handoff","operation_id":"\(id.uuidString)","summary":"Context",
+                "delivery_status":"rejected","delivery_error":"The engine did not start."
+            }}
+            """.utf8)
+            throw APIError(status: 409, message: "The engine did not start.", rawBody: body)
+        }
+        let target = TodoHandoffRequest.Target.engine("alternate-engine", machine: "computer")
+        let reply = try await client.submitTodoHandoff("todo-example", .init(operationID: id, target: target, preview: false))
+        #expect(reply?.deliveryStatus == .rejected)
+        #expect(reply?.deliveryError == "The engine did not start.")
+        await #expect(throws: APIError.self) {
+            try await client.submitTodoHandoff("todo-example", .init(operationID: id, target: target, preview: true))
+        }
+    }
+
     // MARK: - Multi-leg stitching, unavailable/failed states, and parked-leg routing
 
     @Test func engineHistoryControllerStitchesLegsHandlesUnavailableAndRedirectsParkedLinks() async throws {

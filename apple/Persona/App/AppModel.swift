@@ -775,6 +775,15 @@ final class AppModel {
     private(set) var visualAnswersDensity: VisualAnswersDensity = .auto
     /// Narrow Phase 1 seamless HTML container Lab flag (`intelligent_ui_v1`, P5).
     private(set) var intelligentUIV1Enabled = false
+    /// Confirmed by the current assistant; a cached snapshot does not start role requests.
+    private(set) var collaborationRolesManager: String?
+    var collaborationRolesEnabled: Bool { collaborationRolesManager != nil }
+    @ObservationIgnored private var assistantSettingsReadSequence = 0
+    @ObservationIgnored private var collaborationRolesAppliedSequence = 0
+    @ObservationIgnored private(set) lazy var modelRoles = ModelRolesModel { [weak self] in
+        guard let self, let manager = self.collaborationRolesManager else { return nil }
+        return self.api?.manager(manager)
+    }
     /// Bumped when `assistant_settings` arrives for the shown assistant so open settings pages (such as Labs) reload.
     private(set) var assistantSettingsRevision = 0
     /// Moves on each `assistant_watches` push from the hub-level group's hub (#21594), naming the assistant whose watches
@@ -2129,6 +2138,7 @@ final class AppModel {
     func refreshAssistant() async {
         guard let api else { return }
         let generation = assistantPageGeneration
+        let settingsRead = beginAssistantSettingsRead()
         func isCurrent() -> Bool { generation == assistantPageGeneration && showsPage(of: api) }
         do {
             var st = try await api.assistant(includingDeleted: true)
@@ -2140,6 +2150,9 @@ final class AppModel {
             })
             st.conversations = keepingUndeletedConversations(rows, fallback: st.mainKey(group: api.group))
             let previousMain = assistantMain
+            if !applyCollaborationRoles(st, sequence: settingsRead) {
+                st.collaborationRoles = assistantConfig?.collaborationRoles
+            }
             // Unchanged settings tell no reader (and write no snapshot): the tree's pushes used to read them again.
             if st != assistantConfig { assistantConfig = st }
             // A different main for the manager that was cleared: the empty page is over, and someone looking at it
@@ -2430,10 +2443,38 @@ final class AppModel {
     /// Assistant Profile › Agent Follow-Up or Labs saved one of its settings (#7005, #18885): the hub's answer is the
     /// assistant's settings from now on, so the rest of the app reads what was saved.
     func assistantSettingsSaved(_ st: APIClient.AssistantState) {
+        assistantSettingsReadSaved(st, sequence: beginAssistantSettingsRead())
+    }
+
+    func beginAssistantSettingsRead() -> Int {
+        assistantSettingsReadSequence &+= 1
+        return assistantSettingsReadSequence
+    }
+
+    @discardableResult
+    func assistantSettingsReadSaved(_ st: APIClient.AssistantState, sequence: Int) -> Bool {
+        guard applyCollaborationRoles(st, sequence: sequence) else { return false }
         if assistantConfig != st {
             assistantConfig = st
             if agentsHighlightsEnabled { highlightsInvalidationRevision &+= 1 }
         }
+        return true
+    }
+
+    private func applyCollaborationRoles(_ state: APIClient.AssistantState, sequence: Int) -> Bool {
+        guard sequence >= collaborationRolesAppliedSequence else { return false }
+        collaborationRolesAppliedSequence = sequence
+        let manager = state.manager.flatMap { $0.isEmpty ? nil : $0 }
+        setCollaborationRolesManager(state.collaborationRoles == true ? manager : nil)
+        return true
+    }
+
+    private func setCollaborationRolesManager(_ manager: String?) {
+        guard manager != collaborationRolesManager else { return }
+        let reload = manager != nil && (modelRoles.catalog != nil || modelRoles.isLoading)
+        modelRoles.reset()
+        collaborationRolesManager = manager
+        if reload { Task { await modelRoles.load() } }
     }
 
     /// Whether an `assistant_settings` broadcast concerns the assistant currently shown.
@@ -2453,6 +2494,7 @@ final class AppModel {
         guard Self.assistantSettingsConcerns(eventManager: manager, shownManager: assistantManagerID,
                                              defaultManager: managerRoster?.defaultID,
                                              loadedManager: assistantConfig?.manager) else { return }
+        collaborationRolesAppliedSequence = beginAssistantSettingsRead()
         assistantSettingsRevision &+= 1
         if agentsHighlightsEnabled { highlightsInvalidationRevision &+= 1 }
         Task { await refreshAssistant() }
@@ -4838,6 +4880,12 @@ final class AppModel {
             )
         case .assistantSettings(let manager):
             if isHub { assistantSettingsChanged(manager: manager) }
+        case .modelProfile(let manager):
+            if isHub, Self.assistantSettingsConcerns(eventManager: manager, shownManager: assistantManagerID,
+                                                     defaultManager: managerRoster?.defaultID,
+                                                     loadedManager: assistantConfig?.manager) {
+                Task { await modelRoles.refreshIfLoaded() }
+            }
         case .textLookupChanged:
             if isHub { textLookup.refresh() }
         case .personas:
@@ -5117,6 +5165,7 @@ final class AppModel {
         case .pushGrading: "push_grading"
         case .conversationTopics: "conversation_topics"
         case .assistantSettings: "assistant_settings"
+        case .modelProfile: "model_profile"
         case .textLookupChanged: "text_lookup_changed"
         case .personas: "personas"
         case .look: "look"
@@ -6907,6 +6956,8 @@ final class AppModel {
     /// Another group was picked for the hub-level pages: their data starts over from that group's.
     func hubChanged() {
         assistantPageGeneration += 1
+        collaborationRolesAppliedSequence = beginAssistantSettingsRead()
+        setCollaborationRolesManager(nil)
         directionsReadFor = []
         directionNames = [:]
         ModuleState.shared.follow(hub?.group ?? "", features: hub?.features ?? []) // the modules this hub allows (#13849)
@@ -6965,6 +7016,10 @@ final class AppModel {
     /// conversation (one not listed yet stays; the health space's is the default's and stays), and the pushed pages close
     /// (`assistantSwitches`). Another assistant's conversation opened from a notification stays through a re-read.
     func assistantManagerChanged(switched: Bool = true) {
+        if switched {
+            collaborationRolesAppliedSequence = beginAssistantSettingsRead()
+            setCollaborationRolesManager(nil)
+        }
         assistantLauncherCache = [:]
         assistantStarterCache.clear()
         assistantLauncherRequestRevision += 1

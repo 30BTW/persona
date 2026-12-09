@@ -1,6 +1,163 @@
 import PersonaKit
 import SwiftUI
 
+/// The same dispatch calls that Hub history retains outside its pre-folded work ranges.
+nonisolated struct CollaborationCall {
+    let call: ToolCall
+    let handle: String?
+    let receipt: Receipt?
+    let title: String?
+    let request: String?
+    let modelName: String?
+
+    @MainActor init(_ call: ToolCall, handle: String) {
+        self.call = call
+        let receipt = Receipt(call)
+        self.receipt = receipt
+        self.handle = handle.isEmpty ? Self.handle(in: receipt?.launch?.preset) : handle
+        let nestedTask = call.input["tasks"]?.array?.first
+        request = call.input["prompt"]?.string ?? nestedTask?["prompt"]?.string
+        title = call.input["title"]?.string ?? nestedTask?["title"]?.string
+        modelName = (receipt?.launch?.actualModel ?? receipt?.launch?.model ?? call.input["model"]?.string).map(replyModelName)
+    }
+
+    /// An empty handle means a task spawn where the hub chose the collaborator.
+    static func handle(_ call: ToolCall) -> String? {
+        let name = call.name
+        let tool = ToolPresentation.baseName(name)
+        guard tool == name || PersonaToolNames.isPersona(name) else { return nil }
+        switch tool {
+        case "task_spawn": return handle(in: call.input["tier"]?.string) ?? ""
+        case "agent_start": return handle(in: call.input["tier"]?.string)
+        case "task_plan":
+            guard let tasks = call.input["tasks"]?.array, tasks.count == 1 else { return nil }
+            return handle(in: tasks.first?["tier"]?.string)
+        default: return nil
+        }
+    }
+
+    private static func handle(in raw: String?) -> String? {
+        guard let raw else { return nil }
+        let handle = raw.hasPrefix("@") ? String(raw.dropFirst()) : raw
+        guard !handle.isEmpty, handle.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }) else { return nil }
+        return handle
+    }
+
+    nonisolated struct Receipt: Decodable {
+        struct Launch: Decodable {
+            var preset: String?
+            var model: String?
+            var actualModel: String?
+
+            enum CodingKeys: String, CodingKey {
+                case preset, model
+                case actualModel = "actual_model"
+            }
+        }
+
+        var sessionID: String
+        var machineID: String?
+        var launch: Launch?
+
+        enum CodingKeys: String, CodingKey {
+            case sessionID = "session_id", machineID = "machine_id", launch
+        }
+
+        init?(_ call: ToolCall) {
+            guard !call.isError, let text = call.result?.text, text.first(where: { !$0.isWhitespace }) == "{" else { return nil }
+            guard let receipt = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)), !receipt.sessionID.isEmpty else { return nil }
+            self = receipt
+        }
+
+        func target(relativeTo parent: SessionKey) -> SessionKey {
+            SessionKey(group: parent.group, machineID: machineID ?? parent.machineID, sessionID: sessionID)
+        }
+    }
+}
+
+/// A role's work is a peer of the supervision record and the ordinary work disclosure.
+struct CollaborationRoleLine: View {
+    var collaboration: CollaborationCall
+    var parent: SessionKey
+    var pinKey: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.taskIndex) private var tasks
+    @Environment(\.subagentsByCall) private var agents
+    @Environment(\.chatPin) private var pin
+    @Environment(\.fullPageExport) private var exporting
+    @State private var open = false
+    @State private var unfold = Unfolding()
+
+    private var call: ToolCall { collaboration.call }
+
+    var body: some View {
+        let target = collaboration.receipt?.target(relativeTo: parent)
+        let subagent = call.use.toolUseID.flatMap { agents[$0] }
+        let status = SubagentCardStatus.of(call, tasks: tasks, agent: subagent)
+        let running = subagent?.running == true || target.flatMap(model.session)?.status.isActive == true
+        let name = collaboration.handle
+        let role = name.map { "@" + $0 } ?? String(localized: "Collaborator [Collaboration Role Line]")
+        VStack(alignment: .leading, spacing: 0) {
+            ChatRecordDisclosure(title: role + " · " + statusText(running && status == .done ? .running : status),
+                                 open: open, identifier: "chat.collaboration-role.\(name ?? "")", touchTarget: true) {
+                Haptics.tap()
+                toggleInPlace(pin, pinKey, animation: Theme.Motion.state, unfold: $unfold, closing: open) { open.toggle() }
+            }
+            .chatPinned(pinKey)
+            if open {
+                detail(target: target)
+                    .unfolding(unfold)
+            }
+        }
+    }
+
+    private func statusText(_ status: SubagentCardStatus) -> String {
+        switch status {
+        case .running: String(localized: "Running")
+        case .done: String(localized: "Done")
+        case .failed: String(localized: "Failed")
+        case .stopped: String(localized: "Stopped")
+        }
+    }
+
+    private func detail(target: SessionKey?) -> some View {
+        let receipt = collaboration.receipt
+        let reports = SubagentResult.reports(call, tasks: tasks)
+        return VStack(alignment: .leading, spacing: Theme.Space.s) {
+            if let title = collaboration.title, title != collaboration.request, !title.isEmpty {
+                Text(verbatim: title).font(Theme.Font.secondaryStrong)
+            }
+            if let modelName = collaboration.modelName, !modelName.isEmpty {
+                Text(verbatim: modelName).font(Theme.Font.caption).foregroundStyle(.secondary)
+            }
+            if let request = collaboration.request, !request.isEmpty {
+                Text(verbatim: request).font(Theme.Font.secondary).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            ForEach(reports) { report in
+                if receipt == nil || report.id != call.result?.id { result(report) }
+            }
+            if reports.isEmpty, let response = call.result, receipt == nil { result(response) }
+            if let target, !exporting {
+                Button { model.openLinked(target, item: nil) } label: {
+                    Label("View Subagent", systemImage: Theme.Icon.open)
+                        .font(Theme.Font.labelStrong)
+                        .lineLimit(1)
+                        .tapTargetHeight()
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.accent)
+            }
+        }
+        .padding(.leading, Theme.Space.l)
+        .padding(.bottom, Theme.Space.m)
+    }
+
+    private func result(_ item: Item) -> some View {
+        ResultBlock(text: item.cutText, isError: item.isError == true, cut: item.fullSize.map { (item.id, $0) }, outcome: item.outcome)
+    }
+}
+
 /// The subagents of the chat's session by the call that launched them (`tool_use_id`), for their cards
 /// (`SubagentCard`): set by the chat, each running or not as its own lines tell it (`Subagent.running(in:)`).
 extension EnvironmentValues {

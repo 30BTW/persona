@@ -2104,6 +2104,8 @@ nonisolated struct APIClient: Sendable {
         var agentsHighlights: Bool?
         /// Experimental worktree build cache switch (#26264, #26378); off by default, nil from an older hub.
         var worktreeBuildCache: Bool?
+        /// Collaboration roles are off by default. An older hub omits the field.
+        var collaborationRoles: Bool?
         /// Settings preview Labs switch (#24134); off by default, nil from an older hub.
         var settingsV2: Bool?
         /// Follow-up messages sent while the assistant is replying (#3278, #23266): false = queue (default), true = send immediately; nil from an older hub.
@@ -2146,6 +2148,7 @@ nonisolated struct APIClient: Sendable {
             case autopullIdleDirections = "autopull_idle_directions"
             case agentsHighlights = "agents_highlights"
             case worktreeBuildCache = "worktree_build_cache"
+            case collaborationRoles = "collaboration_roles"
             case settingsV2 = "settings_v2"
             case interjectBackground = "interject_background"
             case visualAnswersDensity = "visual_answers_density"
@@ -2334,6 +2337,8 @@ nonisolated struct APIClient: Sendable {
         /// Experimental worktree build cache Labs switch with optimistic lock (#26264, #26378).
         var worktreeBuildCache: Bool?
         var expectedWorktreeBuildCache: Bool?
+        var collaborationRoles: Bool?
+        var expectedCollaborationRoles: Bool?
         var settingsV2: Bool?
         /// Follow-up messages sent while the assistant is replying (#3278, #23266): false = queue (default), true = send immediately.
         var interjectBackground: Bool?
@@ -2369,6 +2374,8 @@ nonisolated struct APIClient: Sendable {
             case expectedAgentsHighlights = "expected_agents_highlights"
             case worktreeBuildCache = "worktree_build_cache"
             case expectedWorktreeBuildCache = "expected_worktree_build_cache"
+            case collaborationRoles = "collaboration_roles"
+            case expectedCollaborationRoles = "expected_collaboration_roles"
             case settingsV2 = "settings_v2"
             case interjectBackground = "interject_background"
             case visualAnswersDensity = "visual_answers_density"

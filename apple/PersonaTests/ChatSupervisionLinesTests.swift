@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 import Testing
 @testable import Persona
 
@@ -228,5 +229,61 @@ import Testing
         let baseline = ChatLines(openWork: []).build(blocks, live: nil)
         #expect(quiet(baseline) == nil)
         #expect(baseline.count == 2)
+    }
+
+    @Test func enabledRoleCallsAreSiblingsOfSupervisionAndCollapsedOrdinaryWork() {
+        let role = tool(4, "mcp__persona__task_spawn", ["tier": .string("@review")])
+        let ordinary = tool(5, "Read")
+        let otherRole = tool(6, "agent_start", ["tier": .string("audit")])
+        var result = item(7, role: "user", kind: .toolResult, text: #"{"session_id":"review-thread"}"#)
+        result.toolUseID = role.toolUseID
+        let blocks = ChatStore.rebuild([input(), narration(2), item(3, role: "user"), role, ordinary, otherRole, result, item(8)],
+                                       settled: nil).blocks
+
+        let enabled = ChatLines(openWork: [], collaborationRoles: true, foldSupervision: true).build(blocks, live: nil)
+        #expect(quiet(enabled) != nil)
+        #expect(enabled.compactMap { line -> String? in
+            if case .collaboration(let activity) = line.content { return activity.handle }
+            return nil
+        } == ["review", "audit"])
+        guard let workIndex = enabled.firstIndex(where: { if case .work = $0.content { return true } else { return false } }),
+              case .work(let workID, let steps, _, _, _) = enabled[workIndex].content else {
+            Issue.record("Expected collapsed ordinary work")
+            return
+        }
+        #expect(steps.map(\.id) == [ToolStep.call(ToolCall(use: ordinary)).id])
+        #expect(enabled[workIndex - 1].holds(role.id))
+        #expect(enabled[workIndex - 1].holds(result.id))
+        #expect(enabled[workIndex + 1].holds(otherRole.id))
+
+        let opened = ChatLines(openWork: [workID], collaborationRoles: true, foldSupervision: true).build(blocks, live: nil)
+        #expect(opened.filter { $0.holds(role.id) }.count == 1)
+        #expect(opened.contains { if case .workStep = $0.content { return true } else { return false } })
+
+        let disabled = ChatLines(openWork: [], foldSupervision: true).build(blocks, live: nil)
+        #expect(disabled.allSatisfy { if case .collaboration = $0.content { return false } else { return true } })
+        #expect(disabled.contains { line in
+            if case .work(_, let steps, _, _, _) = line.content {
+                return steps.contains { if case .step(.call(let call)) = $0 { return call.id == role.id } else { return false } }
+            }
+            return false
+        })
+    }
+
+    @Test func onlyPersonaDispatchCallsWithRoleArgumentsBecomeCollaborationRows() {
+        #expect(CollaborationCall.handle(ToolCall(use: tool(1, "mcp_persona_task_spawn"))) == "")
+        #expect(CollaborationCall.handle(ToolCall(use: tool(2, "mcp__other__task_spawn", ["tier": .string("review")]))) == nil)
+        #expect(CollaborationCall.handle(ToolCall(use: tool(3, "agent_start", ["tier": .string("some model")]))) == nil)
+        let task: JSONValue = .object(["tier": .string("@review")])
+        #expect(CollaborationCall.handle(ToolCall(use: tool(4, "task_plan", ["tasks": .array([task])]))) == "review")
+        #expect(CollaborationCall.handle(ToolCall(use: tool(5, "task_plan", ["tasks": .array([task, task])]))) == nil)
+    }
+
+    private func tool(_ seq: Int, _ name: String, _ arguments: [String: JSONValue] = [:]) -> Item {
+        var result = item(seq, kind: .toolUse)
+        result.toolName = name
+        result.toolUseID = "synthetic-tool-\(seq)"
+        result.toolInput = .object(arguments)
+        return result
     }
 }

@@ -12,14 +12,23 @@ struct EngineSwitchDividerView: View, Equatable {
     let handoff: EngineHandoff
     let item: Item
     let sourceKey: SessionKey
+    var manager: String?
+    var allowsActions = false
 
     @State private var expanded = false
     @State private var loadedFullText: String? = nil
     @State private var loadingFullText = false
     @State private var fullTextFailed = false
 
+    private struct HandoffScope: Hashable {
+        let source: SessionKey
+        let manager: String?
+        let handoffID: String
+    }
+
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.handoff == b.handoff && a.item.id == b.item.id && a.item.fullSize == b.item.fullSize && a.sourceKey == b.sourceKey
+            && a.item.sourceFingerprint == b.item.sourceFingerprint && a.manager == b.manager && a.allowsActions == b.allowsActions
     }
 
     private var fromName: String { AgentSwitchAdapter.engineDisplayName(handoff.from) }
@@ -30,7 +39,10 @@ struct EngineSwitchDividerView: View, Equatable {
             ? String(localized: "Session resumed [Engine Switch]")
             : String(localized: "Continued from summary [Engine Switch]")
     }
-    private var hasSummary: Bool { !handoff.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var hasSummary: Bool { handoff.compact != nil || !handoff.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var title: String {
+        handoff.compact == nil ? String(localized: "Switched from \(fromName) to \(toName)") : String(localized: "Handoff summary")
+    }
 
     private var rule: some View {
         Rectangle()
@@ -44,26 +56,31 @@ struct EngineSwitchDividerView: View, Equatable {
         HStack(spacing: Theme.Space.xs) {
             ThemedIcon(Theme.Icon.switchAgents)
                 .scaledFrame(width: Theme.Size.iconXS, height: Theme.Size.iconXS)
-            if compact {
-                Text(verbatim: "\(fromName) → \(toName)")
+            if handoff.compact != nil {
+                Text(title)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
             } else {
-                Text("Switched from \(fromName) to \(toName)")
-                    .lineLimit(1)
-            }
-            if let modelName, !modelName.isEmpty {
+                if compact {
+                    Text(verbatim: "\(fromName) → \(toName)")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                } else {
+                    Text(title)
+                        .lineLimit(1)
+                }
+                if let modelName, !modelName.isEmpty {
+                    Text(verbatim: "·")
+                        .foregroundStyle(.tertiary)
+                    Text(verbatim: modelName)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 Text(verbatim: "·")
                     .foregroundStyle(.tertiary)
-                Text(verbatim: modelName)
+                Text(badgeText)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .minimumScaleFactor(0.85)
             }
-            Text(verbatim: "·")
-                .foregroundStyle(.tertiary)
-            Text(badgeText)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
             if hasSummary {
                 DisclosureChevron(open: expanded)
                     .font(Theme.Font.labelStrong)
@@ -92,7 +109,7 @@ struct EngineSwitchDividerView: View, Equatable {
                         .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Switched from \(fromName) to \(toName)"))
+                .accessibilityLabel(title)
                 .accessibilityHint(String(localized: "View handoff context"))
                 .accessibilityValue(expanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
                 .accessibilityIdentifier("chat.engineSwitch.toggle")
@@ -122,38 +139,27 @@ struct EngineSwitchDividerView: View, Equatable {
     private var handoffPanel: some View {
         let shownText = loadedFullText ?? handoff.text
         return VStack(alignment: .leading, spacing: Theme.Space.s) {
-            Text("Handoff summary sent to the new engine (not part of the chat transcript)")
-                .font(Theme.Font.labelMedium)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: shownText)
-                .font(Theme.Font.code)
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if item.fullSize != nil, loadedFullText == nil {
-                Button {
-                    Task { await loadFullHandoff() }
-                } label: {
-                    HStack(spacing: Theme.Space.xs) {
-                        if loadingFullText {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            ThemedIcon(fullTextFailed ? Theme.Icon.retry : Theme.Icon.openDocument)
-                                .font(Theme.Font.labelStrong)
-                        }
-                        Text(fullTextFailed
-                             ? String(localized: "Couldn't load full handoff. Try again.")
-                             : String(localized: "View full handoff"))
-                            .font(Theme.Font.labelStrong)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(fullTextFailed ? Theme.danger : Theme.accent)
+            if let reference = handoff.compact, let client = model.api(sourceKey.group)?.manager(manager) {
+                CompactHandoffPanel(reference: reference, handoff: handoff, sourceKey: sourceKey, client: client,
+                                    fallback: shownText, allowsActions: allowsActions,
+                                    allowsRoles: model.collaborationRolesEnabled(for: sourceKey)) {
+                    fullTextButton
                 }
-                .buttonStyle(.plain)
-                .disabled(loadingFullText)
-                .accessibilityIdentifier("chat.engineSwitch.fullText")
+                .id(HandoffScope(source: sourceKey, manager: client.managerID, handoffID: reference.handoffID))
+            } else {
+                Text(handoff.compact == nil
+                     ? String(localized: "Handoff summary sent to the new engine (not part of the chat transcript)")
+                     : String(localized: "Handoff summary"))
+                    .font(Theme.Font.labelMedium)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: shownText)
+                    .font(Theme.Font.code)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                fullTextButton
             }
         }
         .padding(Theme.Space.m)
@@ -163,6 +169,32 @@ struct EngineSwitchDividerView: View, Equatable {
         .accessibilityIdentifier("chat.engineSwitch.handoff")
     }
 
+    @ViewBuilder private var fullTextButton: some View {
+        if item.fullSize != nil, loadedFullText == nil {
+            Button {
+                Task { await loadFullHandoff() }
+            } label: {
+                HStack(spacing: Theme.Space.xs) {
+                    if loadingFullText {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        ThemedIcon(fullTextFailed ? Theme.Icon.retry : Theme.Icon.openDocument)
+                            .font(Theme.Font.labelStrong)
+                    }
+                    Text(fullTextFailed
+                         ? String(localized: "Couldn't load full handoff. Try again.")
+                         : String(localized: "View full handoff"))
+                        .font(Theme.Font.labelStrong)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(fullTextFailed ? Theme.danger : Theme.accent)
+            }
+            .buttonStyle(.plain)
+            .disabled(loadingFullText)
+            .accessibilityIdentifier("chat.engineSwitch.fullText")
+        }
+    }
+
     private func loadFullHandoff() async {
         guard !loadingFullText, let api = model.api(sourceKey.group) else { return }
         loadingFullText = true
@@ -170,6 +202,10 @@ struct EngineSwitchDividerView: View, Equatable {
         defer { loadingFullText = false }
         do {
             let full = try await api.fullItem(sourceKey, id: item.id)
+            if let fingerprint = item.sourceFingerprint, full.sourceFingerprint != fingerprint {
+                fullTextFailed = true
+                return
+            }
             if let parsed = EngineHandoffExtract.handoff(in: full.text), !parsed.text.isEmpty {
                 loadedFullText = parsed.text
             } else if let text = full.text, !text.isEmpty {

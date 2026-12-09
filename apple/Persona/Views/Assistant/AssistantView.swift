@@ -2000,16 +2000,22 @@ struct StarterComposer: View {
     }
     #endif
 
-    /// The `@word` before the caret, for the @ list (#2319): the shell's composer only, while it has the keyboard.
+    /// The `@word` before the caret, for the @ list (#2319), while the composer has the keyboard.
     private var mentionToken: MentionToken? {
-        guard shell != nil, focused, !disabled else { return nil }
+        guard focused, !disabled, shell != nil || offersRoleMentions else { return nil }
         if TypedText.composingFocused { return nil } // Pinyin still marked: the list waits for the confirmed words
         return MentionToken.at(text, selection: selection)
     }
 
     /// A new conversation has no files or folder yet: Persona's workspaces, the other sessions, and what a typed
     /// absolute or ~ path lists on the assistant's machine. Health and the frozen Mac/visionOS starters keep theirs.
-    private var mentionSource: MentionSource { MentionSource(machine: machine, workspaces: offersWorkspaceMentions) }
+    private var mentionSource: MentionSource {
+        MentionSource(machine: machine, workspaces: offersWorkspaceMentions, roles: offersRoleMentions, rolesOnly: shell == nil)
+    }
+
+    private var offersRoleMentions: Bool {
+        model.collaborationRolesEnabled(in: machine.group, manager: starterManager)
+    }
 
     private var offersWorkspaceMentions: Bool {
         #if os(iOS)
@@ -2240,6 +2246,8 @@ struct BeautifulStarterComposer: View {
             PromptComposer(placeholder: placeholder ?? String(localized: "Ask \(model.assistantShownName)…"), text: textBinding, selection: $selection, focused: $focused,
                            hasAttachments: !images.isEmpty || !videos.items.isEmpty || !files.items.isEmpty || !quotes.isEmpty, disabled: disabled,
                            attach: PromptItems.attachments(camera: false),
+                           offersRoles: model.collaborationRolesEnabled(in: machine.group,
+                                manager: defaultManager ? nil : model.api(machine.group)?.currentAssistantSettings().managerID),
                            mentions: { PromptItems.sessions(model.sessionsNow, except: nil) },
                            commands: offersClear ? [PromptCommand("/clear", detail: String(localized: "Clear the chat and start over"))] : [],
                            models: models,

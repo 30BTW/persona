@@ -114,27 +114,42 @@ public enum EngineHistoryRoute {
 }
 
 public struct EngineHandoff: Equatable, Sendable {
+    public struct CompactReference: Equatable, Sendable {
+        public let handoffID: String
+        public let todoID: String
+        public let fromTier: String?
+        public let toTier: String?
+    }
+
     public let from: AgentSwitchEngine
     public let to: AgentSwitchEngine
     public let model: String?
     public let resumed: Bool
     public let text: String
+    public let compact: CompactReference?
 
     /// Use the transcript parser's already unescaped context attributes and body.
     public init?(kind: String, attributes: [String: String], text: String) {
         guard kind == "engine-switch",
-              let from = Self.engine(attributes["from"]), let to = Self.engine(attributes["to"]), from != to else { return nil }
-        self.from = from
-        self.to = to
-        model = attributes["model"]?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        resumed = attributes["resumed"] == "1"
+              let fromName = Self.value("from", in: attributes),
+              let toName = Self.value("to", in: attributes) else { return nil }
+        from = AgentSwitchEngine(rawValue: fromName)
+        to = AgentSwitchEngine(rawValue: toName)
+        if let handoffID = Self.value("handoff_id", in: attributes),
+           let todoID = Self.value("todo_id", in: attributes) {
+            compact = CompactReference(handoffID: handoffID, todoID: todoID,
+                                       fromTier: Self.value("from_tier", in: attributes),
+                                       toTier: Self.value("to_tier", in: attributes))
+        } else {
+            guard from != to, AgentSwitchEngine.all.contains(from), AgentSwitchEngine.all.contains(to) else { return nil }
+            compact = nil
+        }
+        model = Self.value("model", in: attributes)
+        resumed = compact == nil && attributes["resumed"] == "1"
         self.text = text
     }
 
-    private static func engine(_ text: String?) -> AgentSwitchEngine? {
-        guard let text else { return nil }
-        let engine = AgentSwitchEngine(rawValue: text.trimmingCharacters(in: .whitespacesAndNewlines))
-        if case .unknown = engine { return nil }
-        return engine
+    private static func value(_ key: String, in attributes: [String: String]) -> String? {
+        attributes[key]?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
     }
 }

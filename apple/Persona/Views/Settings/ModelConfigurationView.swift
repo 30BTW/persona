@@ -52,6 +52,10 @@ struct ModelConfigurationView: View {
     @State private var selectedProfile: ModelProfileSheetRoute?
     @State private var creatingProfile = false
 
+    private var showsCollaborationRoles: Bool {
+        showsAdvancedProviders && owner == .current && app.collaborationRolesEnabled
+    }
+
     var body: some View {
         SettingsForm {
             if let error = page.error {
@@ -70,9 +74,18 @@ struct ModelConfigurationView: View {
                     }
                     overviewPresetsRow
                 } header: {
-                    Text("Running right now")
+                    if showsCollaborationRoles {
+                        Text("Daily models")
+                    } else {
+                        Text("Running right now")
+                    }
                 }
                 .accessibilityIdentifier("model-effective-overview")
+            }
+            if showsCollaborationRoles {
+                CollaborationRolesSection(roles: app.modelRoles, providers: page.providers) {
+                    await reloadModelSettings()
+                }
             }
             ModelProfilesSection(
                 profiles: profiles,
@@ -155,15 +168,19 @@ struct ModelConfigurationView: View {
         .task {
             page.owner = owner
             profiles.owner = owner
-            async let configLoad: Void = page.load()
-            async let profilesLoad: ModelProfilesCatalog? = profiles.load()
-            _ = await (configLoad, profilesLoad)
+            await reloadModelSettings()
         }
         .refreshable {
-            async let configLoad: Void = page.load()
-            async let profilesLoad: ModelProfilesCatalog? = profiles.load()
-            _ = await (configLoad, profilesLoad)
+            async let settings: Void = reloadModelSettings()
+            if showsCollaborationRoles { await app.modelRoles.load(force: true) }
+            await settings
         }
+    }
+
+    private func reloadModelSettings() async {
+        async let configLoad: Void = page.load()
+        async let profilesLoad: ModelProfilesCatalog? = profiles.load()
+        _ = await (configLoad, profilesLoad)
     }
 
     private func deactivateProfile() async {

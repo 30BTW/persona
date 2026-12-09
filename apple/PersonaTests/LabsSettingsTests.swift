@@ -283,6 +283,103 @@ struct LabsSettingsTests {
         #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty)
     }
 
+    @Test func collaborationRolesWritesBothCASValuesAndOnlyToTheShownAssistant() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant", json: Self.collaborationState(false))
+        let seen = Seen()
+        let page = makeModel(hub, shown: "work", seen: seen)
+        await page.load()
+        #expect(page.isSupported(.collaborationRoles))
+        #expect(!page.value(for: .collaborationRoles))
+
+        for enabled in [true, false] {
+            hub.on("PUT", "/api/v1/assistant", json: Self.collaborationState(enabled))
+            await page.set(.collaborationRoles, to: enabled)
+            #expect(page.value(for: .collaborationRoles) == enabled)
+        }
+
+        let puts = hub.sent("PUT", "/api/v1/assistant")
+        #expect(puts.count == 2)
+        for (request, enabled) in zip(puts, [true, false]) {
+            #expect(request.headers[APIClient.managerHeader] == "work")
+            let body = Self.jsonObject(request.body)
+            #expect(body.count == 2)
+            #expect(body["collaboration_roles"] as? Bool == enabled)
+            #expect(body["expected_collaboration_roles"] as? Bool == !enabled)
+        }
+        #expect(seen.saved.compactMap(\.collaborationRoles) == [false, true, false])
+        #expect(seen.toasts.isEmpty)
+    }
+
+    @Test func collaborationRolesStaysReadOnlyOnALegacyHubAndReloadsWhenSettingsChange() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant", json: Self.olderHubState)
+        let page = makeModel(hub)
+        await page.load()
+        #expect(page.experiments(in: .assistant) == [.collaborationRoles])
+        #expect(!page.isSupported(.collaborationRoles))
+        await page.set(.collaborationRoles, to: true)
+        #expect(!page.value(for: .collaborationRoles))
+        #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty)
+        #expect(page.error == nil)
+
+        let event = try #require(ServerEvent.decode(Data(#"{"type":"assistant_settings","manager":"work"}"#.utf8)))
+        guard case .assistantSettings(let manager) = event else {
+            Issue.record("Expected an assistant settings event")
+            return
+        }
+        #expect(manager == "work")
+        #expect(!AppModel.assistantSettingsConcerns(eventManager: manager, shownManager: "other",
+                                                     defaultManager: "assistant", loadedManager: "other"))
+        #expect(AppModel.assistantSettingsConcerns(eventManager: manager, shownManager: "work",
+                                                    defaultManager: "assistant", loadedManager: "work"))
+        hub.on("GET", "/api/v1/assistant", json: Self.collaborationState(true))
+        await page.load()
+        #expect(page.isSupported(.collaborationRoles))
+        #expect(page.value(for: .collaborationRoles))
+    }
+
+    @Test func collaborationRolesCASConflictReconcilesWithTheHub() async {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant", json: Self.collaborationState(false))
+        let page = makeModel(hub, shown: "work")
+        await page.load()
+        hub.on("PUT", "/api/v1/assistant") { _ in
+            throw APIError(status: 409, message: "Changed on another device")
+        }
+        hub.on("GET", "/api/v1/assistant", json: Self.collaborationState(true))
+        await page.set(.collaborationRoles, to: true)
+        #expect(page.conflictMessage != nil)
+        #expect(page.value(for: .collaborationRoles))
+        #expect(hub.sent("GET", "/api/v1/assistant").count == 2)
+    }
+
+    @Test func staleAssistantReadCannotReenableRolesAfterANewerReadOrWrite() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let app = AppModel(stateFolder: folder)
+        let enabled = try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(Self.collaborationState(true).utf8))
+        let disabled = try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(Self.collaborationState(false).utf8))
+
+        #expect(!app.collaborationRolesEnabled)
+        let first = app.beginAssistantSettingsRead()
+        let second = app.beginAssistantSettingsRead()
+        #expect(app.assistantSettingsReadSaved(disabled, sequence: second))
+        #expect(!app.assistantSettingsReadSaved(enabled, sequence: first))
+        #expect(!app.collaborationRolesEnabled)
+
+        let beforeWrite = app.beginAssistantSettingsRead()
+        app.assistantSettingsSaved(enabled)
+        #expect(app.collaborationRolesManager == "work")
+        #expect(!app.assistantSettingsReadSaved(disabled, sequence: beforeWrite))
+        #expect(app.collaborationRolesEnabled)
+    }
+
+    private static func collaborationState(_ enabled: Bool) -> String {
+        """
+        {"machine_id":"box","launcher":"runner","cwd":"/a","conversations":[],"manager":"work","collaboration_roles":\(enabled)}
+        """
+    }
+
     @Test func labsCatalogPlacementAndExperimentAreas() throws {
         #expect(LabExperiment.experiments(in: .agents) == [.agentsHighlights, .worktreeBuildCache])
         #expect(LabExperiment.experiments(in: .settings) == [.settingsV2])

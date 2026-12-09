@@ -1576,6 +1576,26 @@ nonisolated struct AcceptVerificationsReply: Decodable, Sendable {
     var remaining: Int { skipped + failed }
 }
 
+nonisolated struct TodoHandoffSourcePage: Sendable {
+    let items: [Item]
+    let next: Int?
+
+    static func decode(_ data: Data, history: String?, from: Int, through: Int, end: Int) throws -> Self {
+        struct Reply: Decodable {
+            var items: [Item]?
+            var history: String?
+            var more: Bool?
+        }
+        let reply = try JSON.decoder.decode(Reply.self, from: data)
+        if let history, !history.isEmpty, reply.history != history {
+            throw APIError(status: 409, message: String(localized: "The source transcript has changed."))
+        }
+        let items = (reply.items ?? []).filter { (from...through).contains($0.seq) }
+        let last = reply.more == true ? (items.last?.seq ?? through) : through
+        return Self(items: items, next: last < end ? last + 1 : nil)
+    }
+}
+
 nonisolated extension APIClient {
     struct FeedResponse: Decodable, Sendable {
         var items: [FeedItem]
@@ -1805,6 +1825,45 @@ nonisolated extension APIClient {
         struct Body: Encodable { var choice: String }
         struct Response: Decodable { var todo: TodoItem? }
         return try await post("/api/v1/todos/\(Self.pathPart(id))/start/answer", body: Body(choice: choice), as: Response.self).todo
+    }
+
+    func todoHandoffRecords(_ todoID: String) async throws -> [TodoContextHandoff] {
+        struct Reply: Decodable, Sendable { var handoffs: [TodoContextHandoff]? }
+        return try await getDecodedOffMain("/api/v1/todos/\(Self.pathPart(todoID))/handoffs", as: Reply.self).handoffs ?? []
+    }
+
+    func submitTodoHandoff(_ todoID: String, _ body: TodoHandoffRequest) async throws -> TodoContextHandoff? {
+        struct Reply: Decodable, Sendable { var handoff: TodoContextHandoff? }
+        func decode(_ data: Data) async throws -> TodoContextHandoff? {
+            try await Task.detached(priority: .userInitiated) {
+                try JSON.decoder.decode(Reply.self, from: data).handoff
+            }.value
+        }
+        do {
+            let data = try await request("POST", "/api/v1/todos/\(Self.pathPart(todoID))/handoff", body: body, timeout: 90)
+            return try await decode(data)
+        } catch let error as APIError {
+            // A refused launch can already have a persisted handoff with a rejected delivery receipt.
+            guard !body.preview, let data = error.rawBody, let record = try? await decode(data),
+                  record.operationID.flatMap(UUID.init(uuidString:)) == body.operationID,
+                  record.deliveryStatus != nil else { throw error }
+            return record
+        }
+    }
+
+    /// Uses the record's source and sequence bounds. A recycled source session must not reveal its new transcript.
+    func todoHandoffSource(_ range: HandoffSourceRange, from: Int) async throws -> TodoHandoffSourcePage {
+        guard from > 0, from >= range.fromSeq, from <= range.toSeq, !range.machineID.isEmpty, !range.sessionID.isEmpty else {
+            return TodoHandoffSourcePage(items: [], next: nil)
+        }
+        let through = from + min(19, range.toSeq - from)
+        let key = SessionKey(group: group, machineID: range.machineID, sessionID: range.sessionID)
+        var query = ["from_seq": String(from), "through_seq": String(through), "lazy_images": "1"]
+        if let history = range.history, !history.isEmpty { query["history"] = history }
+        let data = try await request("GET", sessionAPIPath(key) + "/items", query: query)
+        return try await Task.detached(priority: .userInitiated) {
+            try TodoHandoffSourcePage.decode(data, history: range.history, from: from, through: through, end: range.toSeq)
+        }.value
     }
 
     /// The Handled button of a question that can wait (a `brief` item's `later` row). A 409 means it is not in the queue any

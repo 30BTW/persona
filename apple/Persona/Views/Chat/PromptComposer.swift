@@ -12,6 +12,7 @@ import PersonaWire
 /// bar where its own would be; the Mac keeps the bar's.
 /// The callers keep their own state: the chat's drafts, SendSafety and uploads stay in `Composer`.
 struct PromptComposer: View {
+    @Environment(AppModel.self) private var model
     var placeholder: String
     @Binding var text: String
     @Binding var selection: TextSelection?
@@ -22,6 +23,7 @@ struct PromptComposer: View {
     /// Set while the agent works.
     var stop: (() -> Void)?
     var attach: [PromptSource]
+    var offersRoles = false
     /// Built when the @ menu opens (it reads the chat), not on every keystroke.
     var mentions: () -> [PromptSource] = { [] }
     var commands: [PromptCommand] = []
@@ -48,6 +50,7 @@ struct PromptComposer: View {
 
     @State private var bar = PromptBarModel(selectedModelID: "")
     @State private var mentionRows: [PromptSource] = []
+    @State private var roleRows: [PromptSource] = []
     @State private var dictation = Dictation()
 
     /// `PromptBar`'s control side, and how far its controls sit in from its edges (its composer's padding): where it
@@ -58,6 +61,15 @@ struct PromptComposer: View {
     /// The bar would show its stop: the agent works and there is nothing to send. Ours stands in send's place.
     private var stopping: Bool {
         stop != nil && !hasAttachments && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var mentionQuery: String? {
+        guard bar.token?.kind == .mention else { return nil }
+        return bar.token?.query
+    }
+
+    private var roles: [String: ModelRole] {
+        offersRoles && mentionQuery != nil ? model.modelRoles.catalog?.roles ?? [:] : [:]
     }
 
     var body: some View {
@@ -99,7 +111,7 @@ struct PromptComposer: View {
                 },
                 pasteImage: pasteImage
             ) { effectivePlaceholder in
-                PromptBar(model: bar, sources: mentionRows, commands: commands, models: models, placeholder: effectivePlaceholder,
+                PromptBar(model: bar, sources: (offersRoles ? roleRows : []) + mentionRows, commands: commands, models: models, placeholder: effectivePlaceholder,
                           options: o, onSend: { _ in if !disabled { stopDictation(); commitTyped(); send() } })
                     #if os(iOS)
                     // Return Key Sends (#8178): as the bar's send, which empties the draft after; not while its @ or / list is up.
@@ -128,6 +140,12 @@ struct PromptComposer: View {
                 pickModel(id)
             }
             .onChange(of: bar.token?.kind == .mention) { _, open in if open { mentionRows = mentions() } }
+            .onChange(of: mentionQuery) { _, _ in rebuildRoles() }
+            .onChange(of: roles) { _, _ in rebuildRoles() }
+            .task(id: offersRoles && mentionQuery != nil ? AssistantSettingsRequestScope(model) : nil) {
+                guard offersRoles, mentionQuery != nil else { return }
+                await model.modelRoles.load()
+            }
             .onChange(of: dictation.isListening) { _, on in bar.isListening = on }
             .onDisappear { stopDictation() }
             #if os(iOS)
@@ -140,6 +158,15 @@ struct PromptComposer: View {
             #if DEBUG
             .task { await debugMenu() }
             #endif
+    }
+
+    private func rebuildRoles() {
+        guard let mentionQuery else { roleRows = []; return }
+        roleRows = MentionRows.roles(roles, query: mentionQuery).compactMap { row in
+            guard case .role(let handle) = row.kind else { return nil }
+            return PromptSource(id: row.id, name: row.name, detail: row.detail, icon: .symbol(Theme.Icon.mention),
+                                insert: "@\(handle) ")
+        }
     }
 
     /// The shell composer's mic and stop, where the bar draws its send: the stop's circle in send's corner (the same gap
