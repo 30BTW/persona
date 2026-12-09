@@ -866,3 +866,144 @@ func TestTernSecondaryWindowRefreshOnNotFound(t *testing.T) {
 		}
 	})
 }
+
+func TestTernHostAgentAndRenameSlotRefresh(t *testing.T) {
+	ctx := context.Background()
+
+	newStrictTern := func() (*fakeTern, *terncli.Client, map[string]string) {
+		inspectCopy := map[string]string{"": ternLayout[""], "w2": ternLayout["w2"]}
+		procsCopy := map[string]string{}
+		for k, v := range ternProcs {
+			procsCopy[k] = v
+		}
+		owner := map[string]string{
+			"4": "", "10": "", "11": "", "20": "", "21": "", "22": "", "23": "",
+			"5": "w2", "30": "w2", "31": "w2",
+		}
+		f := &fakeTern{inspect: inspectCopy, procs: procsCopy}
+		client := terncli.NewWith(func() string { return "tern" }, func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+			if len(args) >= 4 && args[0] != "--version" && args[0] != "inspect" {
+				window := args[2]
+				target := args[3]
+				f.mu.Lock()
+				wantWin, known := owner[target]
+				f.mu.Unlock()
+				if !known || wantWin != window {
+					f.mu.Lock()
+					f.calls = append(f.calls, args)
+					f.mu.Unlock()
+					return nil, fmt.Errorf("exit status 1: tern %s: no block is called `%s`", args[0], target)
+				}
+			}
+			return f.run(ctx, bin, args...)
+		})
+		return f, client, owner
+	}
+
+	t.Run("Agent refreshes cached view for externally opened block", func(t *testing.T) {
+		f, client, owner := newStrictTern()
+		h := New(client)
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		owner["34"] = "w2"
+		f.inspect["w2"] = `{"sessions":[{"id":5,"name":"notes","tabs":[{"id":30,"number":1,"blocks":[
+			{"id":31,"program":"/bin/zsh","cwd":"/home/me/notes","live":true,"browser":null},
+			{"id":34,"program":"/bin/zsh","cwd":"/home/me/notes","title":"claude","live":true,"browser":null}
+		]}]}],"clients":[]}`
+		f.procs["34"] = `{"pane":34,"foreground":{"pid":604,"name":"claude","argv":["claude"],"cwd":"/home/me/notes"}}`
+		f.mu.Unlock()
+
+		a, err := h.Agent(ctx, host.PaneRef{Kind: host.Tern, ID: "34"})
+		if err != nil {
+			t.Fatalf("Agent for newly opened external block = %v", err)
+		}
+		if a.PaneID != "tern:34" || a.Agent != "claude" || a.WorkspaceID != "5" {
+			t.Fatalf("Agent = %+v, want tern:34 claude in workspace 5", a)
+		}
+	})
+
+	t.Run("Agent refreshes and retries when cached block moved windows", func(t *testing.T) {
+		f, client, owner := newStrictTern()
+		h := New(client)
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		owner["5"], owner["30"], owner["31"] = "", "", ""
+		f.inspect[""] = `{"sessions":[{"id":5,"name":"notes","tabs":[{"id":30,"number":1,"blocks":[
+			{"id":31,"program":"/bin/zsh","cwd":"/home/me/notes","live":true,"browser":null}]}]}],
+			"clients":[{"kind":"window","window":""},{"kind":"window","window":"w2"}]}`
+		f.inspect["w2"] = `{"sessions":[],"clients":[]}`
+		f.mu.Unlock()
+
+		a, err := h.Agent(ctx, host.PaneRef{Kind: host.Tern, ID: "31"})
+		if err != nil {
+			t.Fatalf("Agent after move to primary window = %v", err)
+		}
+		if a.PaneID != "tern:31" || a.Agent != "codex" {
+			t.Fatalf("Agent = %+v, want tern:31 codex", a)
+		}
+	})
+
+	t.Run("RenameSlot refreshes when cached first block of multi-pane tab was closed", func(t *testing.T) {
+		f, client, owner := newStrictTern()
+		h := New(client)
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		// Close block 21 (the cached tabBlock for tab 20) while block 22 remains open in tab 20.
+		f.mu.Lock()
+		delete(owner, "21")
+		f.inspect[""] = `{"sessions":[{"id":4,"name":"Default","shown":true,"tabs":[
+			{"id":10,"name":null,"number":1,"blocks":[{"id":11,"program":"/bin/zsh","cwd":"/home/me/app","live":true,"browser":null}]},
+			{"id":20,"name":"api","number":2,"blocks":[
+				{"id":22,"program":"/bin/zsh","cwd":"/home/me/api","title":"codex","live":true,"browser":null},
+				{"id":23,"program":"/bin/zsh","cwd":"/home/me","title":"herdr","live":true,"browser":null}]}]}],
+			"clients":[{"kind":"window","window":""},{"kind":"window","window":"w2"}]}`
+		f.mu.Unlock()
+
+		if err := h.RenameSlot(ctx, "20", "renamed-api"); err != nil {
+			t.Fatalf("RenameSlot after first block closed = %v", err)
+		}
+		renames := f.called("rename")
+		if len(renames) != 2 || !slices.Equal(renames[0], []string{"rename", "--window", "", "21", "renamed-api"}) ||
+			!slices.Equal(renames[1], []string{"rename", "--window", "", "22", "renamed-api"}) {
+			t.Fatalf("rename calls = %q, want retry from closed block 21 to block 22", renames)
+		}
+	})
+
+	t.Run("RenameSlot refreshes when cached tab moved windows and propagates ErrNotRunning", func(t *testing.T) {
+		f, client, owner := newStrictTern()
+		h := New(client)
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		owner["5"], owner["30"], owner["31"] = "", "", ""
+		f.inspect[""] = `{"sessions":[{"id":5,"name":"notes","tabs":[{"id":30,"number":1,"blocks":[
+			{"id":31,"program":"/bin/zsh","cwd":"/home/me/notes","live":true,"browser":null}]}]}],
+			"clients":[{"kind":"window","window":""},{"kind":"window","window":"w2"}]}`
+		f.inspect["w2"] = `{"sessions":[],"clients":[]}`
+		f.mu.Unlock()
+
+		if err := h.RenameSlot(ctx, "30", "moved-notes"); err != nil {
+			t.Fatalf("RenameSlot after tab moved windows = %v", err)
+		}
+		renames := f.called("rename")
+		if len(renames) != 2 || !slices.Equal(renames[0], []string{"rename", "--window", "w2", "31", "moved-notes"}) ||
+			!slices.Equal(renames[1], []string{"rename", "--window", "", "31", "moved-notes"}) {
+			t.Fatalf("rename calls = %q, want retry from w2 to primary window \"\"", renames)
+		}
+
+		// When refresh fails because Tern is not running, RenameSlot surfaces host.ErrNotRunning.
+		f.mu.Lock()
+		delete(owner, "31")
+		f.errs = map[string]error{"inspect": errors.New("exit status 1: no Tern is running")}
+		f.mu.Unlock()
+		if err := h.RenameSlot(ctx, "30", "fail-rename"); !errors.Is(err, host.ErrNotRunning) {
+			t.Fatalf("RenameSlot with failing refresh = %v, want host.ErrNotRunning", err)
+		}
+	})
+}

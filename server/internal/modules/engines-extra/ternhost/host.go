@@ -348,21 +348,51 @@ func (h *Host) Agent(ctx context.Context, pane host.PaneRef) (*host.Agent, error
 	if err != nil {
 		return nil, err
 	}
-	for _, a := range v.layout.Panes {
-		if a.PaneID == pane.String() {
-			p, err := h.c.Process(ctx, v.window[pane.ID], pane.ID)
-			if err != nil {
-				if ctxErr := ctx.Err(); ctxErr != nil {
-					return nil, ctxErr
-				}
-				return nil, ternErr(err)
+	find := func(v *ternView) (host.Agent, bool) {
+		target := pane.String()
+		for _, a := range v.layout.Panes {
+			if a.PaneID == target {
+				return a, true
 			}
-			s, t, b := v.sessions[a.WorkspaceID], terncli.NewTabRef(a.TabID), terncli.NewBlockRef(pane.ID, a.Cwd, a.RawTitle)
-			out := ternAgent(s, t, b, p)
-			return &out, nil
+		}
+		return host.Agent{}, false
+	}
+	refreshed := false
+	a, ok := find(v)
+	if !ok {
+		refreshed = true
+		v, err = h.look(ctx, true)
+		if err != nil {
+			return nil, err
+		}
+		if a, ok = find(v); !ok {
+			return nil, fmt.Errorf("tern: no terminal block %s", pane.ID)
 		}
 	}
-	return nil, fmt.Errorf("tern: no terminal block %s", pane.ID)
+	w := v.window[pane.ID]
+	p, err := h.c.Process(ctx, w, pane.ID)
+	if errors.Is(err, terncli.ErrNotFound) && !refreshed {
+		if v2, lookErr := h.look(ctx, true); lookErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+			if errors.Is(lookErr, host.ErrNotRunning) {
+				return nil, lookErr
+			}
+		} else if a2, ok := find(v2); ok && v2.window[pane.ID] != w {
+			v, a, w = v2, a2, v2.window[pane.ID]
+			p, err = h.c.Process(ctx, w, pane.ID)
+		}
+	}
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, ternErr(err)
+	}
+	s, t, b := v.sessions[a.WorkspaceID], terncli.NewTabRef(a.TabID), terncli.NewBlockRef(pane.ID, a.Cwd, a.RawTitle)
+	out := ternAgent(s, t, b, p)
+	return &out, nil
 }
 
 // windowOf is the window a session, tab or block is in, preferring newly created ids over the last look
@@ -638,8 +668,10 @@ func (h *Host) RenameSlot(ctx context.Context, slot, name string) error {
 	if err != nil {
 		return err
 	}
+	refreshed := false
 	b, ok := v.tabBlock[slot]
 	if !ok {
+		refreshed = true
 		if v, err = h.look(ctx, true); err != nil {
 			return err
 		}
@@ -647,7 +679,24 @@ func (h *Host) RenameSlot(ctx context.Context, slot, name string) error {
 			return fmt.Errorf("tern: no tab %s", slot)
 		}
 	}
-	return ternErr(h.c.Rename(ctx, v.window[slot], b, name))
+	w := v.window[slot]
+	err = h.c.Rename(ctx, w, b, name)
+	if errors.Is(err, terncli.ErrNotFound) && !refreshed {
+		v2, lookErr := h.look(ctx, true)
+		if lookErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			if errors.Is(lookErr, host.ErrNotRunning) {
+				return lookErr
+			}
+			return ternErr(err)
+		}
+		if b2, ok := v2.tabBlock[slot]; ok && (b2 != b || v2.window[slot] != w) {
+			err = h.c.Rename(ctx, v2.window[slot], b2, name)
+		}
+	}
+	return ternErr(err)
 }
 
 // Close closes a block (its tab with it when it was the only one). A session left with no blocks that no window shows
