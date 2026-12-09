@@ -63,6 +63,7 @@ type relayTaken struct {
 	done    chan struct{}
 	handed  relayFor
 	outside *websocket.Conn
+	cut     atomic.Bool // set under rs.mu by cutRelays before closing conn/outside
 }
 
 // relayLink is a Persona Link connection (or one of its streams) the hub relays.
@@ -231,10 +232,13 @@ func (h *Hub) relayLinkConn(w http.ResponseWriter, r *http.Request, a devicewire
 	}
 	defer close(taken.done)
 	rs.mu.Lock()
-	taken.outside = conn
+	wasCut := taken.cut.Load()
+	if !wasCut {
+		taken.outside = conn
+	}
 	rs.mu.Unlock()
-	// Moved meanwhile (the move's cut ran before outside was set): to the new manager, from the start.
-	if h.machineOwner(a.MachineID) != taken.handed.manager {
+	// Cut or moved meanwhile (before outside was set): to the new manager, from the start.
+	if wasCut || h.machineOwner(a.MachineID) != taken.handed.manager {
 		_ = conn.Close(websocket.StatusTryAgainLater, relayMoved)
 		_ = taken.conn.Close(websocket.StatusTryAgainLater, relayMoved)
 		return
@@ -274,7 +278,7 @@ func (h *Hub) spliceLink(conn *websocket.Conn, taken *relayTaken, stream bool) {
 			_ = conn.CloseNow()
 		}
 	}()
-	spliceWS(conn, taken.conn, func() string { s, _ := why.Load().(string); return s })
+	spliceWS(conn, taken.conn, func() string { s, _ := why.Load().(string); return s }, taken.cut.Load)
 	cancel()
 	<-heartbeatDone
 }
@@ -462,7 +466,7 @@ func (h *Hub) relayThroughHub(w http.ResponseWriter, r *http.Request, manager st
 
 // spliceWS copies messages between a (the outside's) and b (the manager's) until either ends; the close code and
 // reason of one go to the other. why is the hub's own reason when a went away without one (its heartbeat).
-func spliceWS(a, b *websocket.Conn, why func() string) {
+func spliceWS(a, b *websocket.Conn, why func() string, cut func() bool) {
 	done := make(chan struct{}, 2)
 	pass := func(from, to *websocket.Conn) {
 		defer func() { done <- struct{}{} }()
@@ -476,9 +480,13 @@ func spliceWS(a, b *websocket.Conn, why func() string) {
 				}
 				switch code {
 				case -1, websocket.StatusNoStatusRcvd, websocket.StatusAbnormalClosure, websocket.StatusTLSHandshake:
-					code, reason = websocket.StatusGoingAway, "the other side went away"
-					if w := why(); w != "" && from == a {
-						reason = w
+					if cut != nil && cut() {
+						code, reason = websocket.StatusTryAgainLater, relayMoved
+					} else {
+						code, reason = websocket.StatusGoingAway, "the other side went away"
+						if w := why(); w != "" && from == a {
+							reason = w
+						}
 					}
 				}
 				_ = to.Close(code, reason)
@@ -488,7 +496,11 @@ func spliceWS(a, b *websocket.Conn, why func() string) {
 			err = to.Write(wctx, typ, data)
 			cancel()
 			if err != nil {
-				_ = from.Close(websocket.StatusGoingAway, "the other side went away")
+				if cut != nil && cut() {
+					_ = from.Close(websocket.StatusTryAgainLater, relayMoved)
+				} else {
+					_ = from.Close(websocket.StatusGoingAway, "the other side went away")
+				}
 				return
 			}
 		}
@@ -550,6 +562,7 @@ func (h *Hub) cutRelays(gone, mid string) {
 	var cut []*websocket.Conn
 	for t := range rs.taken {
 		if gone != "" && t.handed.manager == gone || mid != "" && t.handed.machine == mid && t.handed.manager != owner {
+			t.cut.Store(true)
 			if t.outside != nil {
 				cut = append(cut, t.outside)
 			}
