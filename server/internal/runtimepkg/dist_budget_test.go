@@ -439,7 +439,9 @@ func TestDistBudget(t *testing.T) {
 	// (`integrations/antigravity/lib/runtime.js`, #27965) adds 125 B packed (496,553 B -> 496,678 B).
 	// Syncing active turn steer options on mid-turn session.modes updates
 	// (`integrations/antigravity/lib/runtime.js`, #27990) adds 181 B packed (496,678 B -> 496,859 B).
-	const budget = 496_859
+	// Advertising fork: false for Antigravity Guest and Inbox sessions
+	// (`integrations/antigravity/lib/runtime.js`, #28011) adds 3 B packed (496,859 B -> 496,862 B).
+	const budget = 496_862
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

@@ -622,7 +622,10 @@ test('inbox permission gate hard-denies secrets before bypass, always gates Bash
   assert.deepEqual(responses().at(-1).result, { action: 'cancel' })
   assert.equal(f.n.asked.length, askedBeforeElicit, 'inbox elicitation must never pop a question card')
 
-  // 6. session.modes rejects plan/auto and session.fork is blocked for inbox sessions.
+  // 6. Listed capabilities advertise rewind=false and fork=false, session.modes rejects plan/auto, and session.fork is blocked.
+  const listedInbox = f.n.last('runtime.sessions')?.sessions?.find((s) => s.session_id === pid)
+  assert.equal(listedInbox?.capabilities?.rewind, false, 'inbox row must advertise rewind: false')
+  assert.equal(listedInbox?.capabilities?.fork, false, 'inbox row must advertise fork: false')
   for (const mode of ['plan', 'auto']) {
     await assert.rejects(
       f.n.peer.call('session.modes', { session_id: pid, permission_mode: mode, origin: 'inbox' }),

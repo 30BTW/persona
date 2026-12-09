@@ -599,7 +599,7 @@ test('guest start advertises caps.guest_isolation, attests strictly before MCP l
   const sid = started.session.session_id
   assert.ok(sid.startsWith('agy-'))
   assert.equal(started.session.permission_mode, undefined)
-  assert.deepEqual(started.session.capabilities, { rewind: false, permission_modes: ['default'] })
+  assert.deepEqual(started.session.capabilities, { rewind: false, fork: false, permission_modes: ['default'] })
 
   assert.equal(order.length, 1)
   assert.equal(order[0].resumeSeen, false, 'session.attest_guest MUST complete strictly before session/resume injects MCP')
@@ -774,7 +774,10 @@ test('guest permission gate allows only allowlisted Persona MCP via allow_once, 
   assert.deepEqual(elicitResp.result, { action: 'cancel' })
   assert.equal(node.asked.length, 0, 'guest session must never prompt owner phone')
 
-  // 6. Mode escalation, rewind, and fork are all refused.
+  // 6. Listed capabilities advertise rewind=false and fork=false; mode escalation, rewind, and fork are all refused.
+  const listedGuest = node.last('runtime.sessions')?.sessions?.find((s) => s.session_id === sid)
+  assert.equal(listedGuest?.capabilities?.rewind, false, 'guest row must advertise rewind: false')
+  assert.equal(listedGuest?.capabilities?.fork, false, 'guest row must advertise fork: false')
   await assert.rejects(
     node.peer.call('session.modes', { session_id: sid, assistant: true, permission_mode: 'bypassPermissions' }),
     (err) => err.code === 'invalid_permission_mode',

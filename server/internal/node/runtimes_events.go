@@ -171,13 +171,51 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 
 // normalizeRuntimeSessions prepares a live row update, using the preceding snapshot from this connection.
 func normalizeRuntimeSessions(h *runtimeConn, list []proto.Session) []proto.Session {
-	return normalizeRuntimeRows(h, list, h.runtimePreviews())
+	return normalizeRuntimeRowsWithForkDenied(h, list, h.runtimePreviews(), nil)
+}
+
+func normalizeRuntimeSessionsWithForkDenied(h *runtimeConn, list []proto.Session, forkDenied map[string]bool) []proto.Session {
+	return normalizeRuntimeRowsWithForkDenied(h, list, h.runtimePreviews(), forkDenied)
+}
+
+// runtimeForkDenied extracts session IDs whose runtime row explicitly set capabilities.fork=false.
+func runtimeForkDenied(raw json.RawMessage) map[string]bool {
+	var snap struct {
+		Sessions []struct {
+			ID           string `json:"session_id"`
+			Capabilities *struct {
+				Fork *bool `json:"fork"`
+			} `json:"capabilities"`
+		} `json:"sessions"`
+	}
+	if json.Unmarshal(raw, &snap) != nil {
+		return nil
+	}
+	var denied map[string]bool
+	seen := make(map[string]bool, len(snap.Sessions))
+	for _, row := range snap.Sessions {
+		if seen[row.ID] {
+			continue
+		}
+		seen[row.ID] = true
+		if row.Capabilities != nil && row.Capabilities.Fork != nil && !*row.Capabilities.Fork {
+			if denied == nil {
+				denied = map[string]bool{}
+			}
+			denied[row.ID] = true
+		}
+	}
+	return denied
 }
 
 // normalizeRuntimeRows keeps the sessions a runtime may list (valid ids, once each) and fills what the apps expect:
 // the agent and its label, the space kind (the runtime's id). It works in place: the rows kept are list's first ones,
 // in list's own array, the rest cleared, so list is the caller's to give up. Rows share read-only capabilities when equal.
 func normalizeRuntimeRows(h *runtimeConn, list []proto.Session, preview func(id, text string) string) []proto.Session {
+	return normalizeRuntimeRowsWithForkDenied(h, list, preview, nil)
+}
+
+func normalizeRuntimeRowsWithForkDenied(h *runtimeConn, list []proto.Session, preview func(id, text string) string, forkDenied map[string]bool) []proto.Session {
 	h.mu.Lock()
 	rt, agent, label, caps, daemon := h.hello.Runtime, h.hello.Agent, h.hello.Name, h.hello.Caps, h.daemon != ""
 	h.mu.Unlock()
@@ -314,7 +352,7 @@ func normalizeRuntimeRows(h *runtimeConn, list []proto.Session, preview func(id,
 			A2AWakeOnSend:     canSend && own.A2AWakeOnSend && !sub && !s.Archived,
 			SupervisionPolicy: caps.Assistant && caps.SupervisionPolicy && !sub,
 			Close:             capBool(caps.Close), Rename: capBool(caps.Rename && !sub), Modes: capBool(claudeModes),
-			Rewind: capBool(rewind), RewindCode: capBool(rewindCode), EditInPlace: rewind, Fork: caps.Fork && !sub,
+			Rewind: capBool(rewind), RewindCode: capBool(rewindCode), EditInPlace: rewind, Fork: caps.Fork && !sub && forkTarget(s) && !forkDenied[s.SessionID],
 			QueueEdit: capBool(caps.QueueEdit && !sub), QueueSendNow: capBool(caps.QueueSendNow && !sub),
 			Model:           capBool(caps.Modes && caps.Model && keeps(own.Model) && !strings.Contains(s.SessionID, subagentSep)),
 			PermissionModes: permissionModes}
