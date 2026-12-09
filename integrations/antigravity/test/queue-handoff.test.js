@@ -1560,3 +1560,135 @@ test('hardens steer drain bounds, microtask ordering, non-assistant channel swit
   })
 })
 
+test('mid-turn session.modes keeps active turn steer options in sync', async (t) => {
+  await t.test('mid-turn session.modes permission_mode updates steer matching in both directions', async (st) => {
+    const fx = await startFixture(st)
+    await fx.n.peer.call('session.start', { cwd: fx.dir, prompt: 'Turn 1 default', assistant: true })
+    await until('turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+
+    await fx.n.peer.call('session.modes', { session_id: fx.pid, permission_mode: 'plan', assistant: true })
+    assert.equal((await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'Matches updated plan mode', mode: 'plan', assistant: true })).queued, true)
+    await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+
+    await until('plan-mode prompt steered without cancelling', () =>
+      fx.calls().some((c) => c.method === 'session/prompt' && JSON.stringify(c.params?.prompt).includes('Matches updated plan mode')), SLOW)
+    assert.equal(fx.calls().filter((c) => c.method === 'session/cancel').length, 0, 'send_now matching updated plan mode must steer without session/cancel')
+
+    // A queued prompt requesting the old default mode must NOT steer into the plan-mode turn.
+    assert.equal((await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'Needs old default mode', mode: 'default', assistant: true })).queued, true)
+    await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+    await until('stale default-mode prompt triggers session/cancel', () => fx.calls().filter((c) => c.method === 'session/cancel').length === 1, SLOW)
+    await until('default-mode turn starts after cancel', () =>
+      fx.calls().some((c) => c.method === 'session/prompt' && JSON.stringify(c.params?.prompt).includes('Needs old default mode')), SLOW)
+    fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } })
+    fx.pushUpdate({ end: true })
+    await until('turn settles', () => fx.row()?.status !== 'working', SLOW)
+  })
+
+  await t.test('mid-turn session.modes effort updates steer matching in both directions', async (st) => {
+    const fx = await startFixture(st)
+    await fx.n.peer.call('session.start', { cwd: fx.dir, prompt: 'Turn 1 medium', effort: 'medium', assistant: true })
+    await until('turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+
+    await fx.n.peer.call('session.modes', { session_id: fx.pid, effort: 'high', assistant: true })
+    const steerRes = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'Steer with updated high effort',
+      effort: 'high',
+      steer: true,
+      assistant: true,
+    })
+    assert.equal(steerRes.queued, undefined, 'steer matching updated high effort must not queue')
+    await until('high-effort steer reached ACP', () =>
+      fx.calls().some((c) => c.method === 'session/prompt' && JSON.stringify(c.params?.prompt).includes('Steer with updated high effort')), SLOW)
+    assert.equal(fx.calls().filter((c) => c.method === 'session/cancel').length, 0)
+
+    // A queued prompt requesting old medium effort must cancel instead of steering into high effort.
+    assert.equal((await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'Needs old medium effort', effort: 'medium', assistant: true })).queued, true)
+    await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+    await until('stale medium-effort prompt triggers session/cancel', () => fx.calls().filter((c) => c.method === 'session/cancel').length === 1, SLOW)
+    await until('medium-effort turn starts after cancel', () =>
+      fx.calls().some((c) => c.method === 'session/prompt' && JSON.stringify(c.params?.prompt).includes('Needs old medium effort')), SLOW)
+    fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } })
+    fx.pushUpdate({ end: true })
+    await until('turn settles', () => fx.row()?.status !== 'working', SLOW)
+  })
+
+  await t.test('mid-turn permission_mode change preserves activeEffort after a stale config_option_update', async (st) => {
+    const fx = await startFixture(st)
+    await fx.n.peer.call('session.start', {
+      cwd: fx.dir,
+      prompt: 'Turn 1 explicit high effort',
+      effort: 'high',
+      permission_mode: 'default',
+      assistant: true,
+    })
+    await until('turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+
+    // Stale ACP config_option_update reverts stored thought_level to medium while the turn stays on high.
+    fx.pushUpdate({ sessionUpdate: 'config_option_update', configOptions: [{ id: 'thought_level', currentValue: 'medium' }] })
+    fx.pushUpdate({ sessionUpdate: 'session_info_update', title: 'stale-effort-echo' })
+    await until('stale update processed', () => fx.row()?.title === 'stale-effort-echo', SLOW)
+
+    await fx.n.peer.call('session.modes', { session_id: fx.pid, permission_mode: 'plan', assistant: true })
+    const steerRes = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'Steer with updated plan mode and original high effort',
+      mode: 'plan',
+      effort: 'high',
+      steer: true,
+      assistant: true,
+    })
+    assert.equal(steerRes.queued, undefined, 'permission_mode update must sync activeMode without overwriting activeEffort with stale stored value')
+    await until('steered prompt reached ACP', () =>
+      fx.calls().some((c) => c.method === 'session/prompt' && JSON.stringify(c.params?.prompt).includes('Steer with updated plan mode and original high effort')), SLOW)
+    assert.equal(fx.calls().filter((c) => c.method === 'session/cancel').length, 0)
+
+    fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } })
+    fx.pushUpdate({ end: true })
+    await until('turn settles', () => fx.row()?.status !== 'working', SLOW)
+  })
+
+  await t.test('mid-turn session.modes orchestrator updates steer matching in both directions', async (st) => {
+    const fx = await startFixture(st)
+    await fx.n.peer.call('session.start', {
+      cwd: fx.dir,
+      prompt: 'Turn 1 orchestrator',
+      orchestrator: { planner: 'test-model', executor: 'test-model' },
+      assistant: true,
+    })
+    await until('turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+
+    await fx.n.peer.call('session.modes', {
+      session_id: fx.pid,
+      orchestrator: { planner: 'other-model' },
+      assistant: true,
+    })
+    const steerRes = await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'Steer matching updated orchestrator',
+      orchestrator: { planner: 'other-model', executor: 'test-model' },
+      steer: true,
+      assistant: true,
+    })
+    assert.equal(steerRes.queued, undefined, 'steer matching merged orchestrator update must not queue')
+    await until('updated orchestrator steer reached ACP', () =>
+      fx.calls().some((c) => c.method === 'session/prompt' && JSON.stringify(c.params?.prompt).includes('Steer matching updated orchestrator')), SLOW)
+    assert.equal(fx.calls().filter((c) => c.method === 'session/cancel').length, 0)
+
+    assert.equal((await fx.n.peer.call('session.send', {
+      session_id: fx.pid,
+      text: 'Needs old orchestrator planner',
+      orchestrator: { planner: 'test-model', executor: 'test-model' },
+      assistant: true,
+    })).queued, true)
+    await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+    await until('stale orchestrator triggers session/cancel', () => fx.calls().filter((c) => c.method === 'session/cancel').length === 1, SLOW)
+    await until('old orchestrator turn starts after cancel', () =>
+      fx.calls().some((c) => c.method === 'session/prompt' && JSON.stringify(c.params?.prompt).includes('Needs old orchestrator planner')), SLOW)
+    fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } })
+    fx.pushUpdate({ end: true })
+    await until('turn settles', () => fx.row()?.status !== 'working', SLOW)
+  })
+})
+

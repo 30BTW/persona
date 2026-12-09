@@ -437,7 +437,9 @@ func TestDistBudget(t *testing.T) {
 	// Marking Antigravity CLI listHistory incomplete on summary DB failure and filtering deleted
 	// persona-check probes, unowned internal stubs, and unowned print-mode one-shots
 	// (`integrations/antigravity/lib/runtime.js`, #27965) adds 125 B packed (496,553 B -> 496,678 B).
-	const budget = 496_678
+	// Syncing active turn steer options on mid-turn session.modes updates
+	// (`integrations/antigravity/lib/runtime.js`, #27990) adds 181 B packed (496,678 B -> 496,859 B).
+	const budget = 496_859
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
