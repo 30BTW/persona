@@ -282,7 +282,8 @@ async function rootScenario() {
     const firstTitle = await page("document.querySelector('main ul li a > span')?.textContent?.trim() ?? ''");
     if (!firstTitle) throw new Error("first legacy todo row title missing");
     await page("document.querySelector('main ul li a').click(); true");
-    await until("legacy todo detail DOM", async () => (await path()).includes("id=") && page("!!document.querySelector('main h2')"));
+    // `path()` is pathname-only; the detail id lives in the ?id= query.
+    await until("legacy todo detail DOM", async () => page("location.search.includes('id=') && !!document.querySelector('main h2')"));
     const detailTitle = await page("document.querySelector('main h2')?.textContent?.trim() ?? ''");
     if (!detailTitle || !detailTitle.includes(firstTitle)) throw new Error(`detail title ${JSON.stringify(detailTitle)} does not match row ${JSON.stringify(firstTitle)}`);
     await shot("07b-todo-detail");
