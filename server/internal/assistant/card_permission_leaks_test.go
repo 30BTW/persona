@@ -419,10 +419,10 @@ func TestEscalatedPermissionPreservesMetadataAndInAppFallbackNeverPushes(t *test
 // at nodeInteraction and syncCodexInteractions ingress, counting as owner_in_person (category 6).
 func TestPermissionWithElicitationClassifiedAsInPerson(t *testing.T) {
 	elicit := &proto.Elicitation{Message: "Complete device sign-in"}
-	if got := permissionDecisionClass(proto.Interaction{
+	if got := permissionClass(proto.Interaction{
 		Kind: proto.IxPermission, ToolName: "mcp_auth", Elicitation: elicit,
 	}); got != proto.DecisionInPerson {
-		t.Fatalf("permissionDecisionClass(Elicitation) = %q, want %q", got, proto.DecisionInPerson)
+		t.Fatalf("permissionClass(Elicitation) = %q, want %q", got, proto.DecisionInPerson)
 	}
 
 	e := newRouteEnv(t, nil, true)

@@ -1,0 +1,204 @@
+package shellread
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestCommandReadOnly(t *testing.T) {
+	for _, line := range []string{
+		// An Agent's inspection, exactly as run: a pipeline and a sequence, a glob under a home-relative directory.
+		`find ~/persona-test-hub -maxdepth 3 -not -path '*/.*' | sort | head -100; echo "---"; du -sh ~/persona-test-hub/*`,
+		"ls -la ~/some-dir",
+		"ls -la ~/some-dir && wc -l notes.txt || echo none",
+		"cat notes.txt | grep -n TODO | sort -u | uniq -c | head -20",
+		"ls\npwd\nwhoami",
+		"cd ~/project && ls -la",
+		"find . -name '*.go' -type f | wc -l",
+		"find . -type f 2>/dev/null | sort -k2 -t, | tail -n 5",
+		"grep -rn 'func main' . 2>&1 | head",
+		"du -sh ~/example-hub/* >/dev/null 2>&1",
+		"ls &>/dev/null",
+		"wc -l < notes.txt",
+		"ls |& head",
+		"LC_ALL=C sort notes.txt",
+		`echo "a \"quoted\" word" 'and $literal'`,
+		"echo \\$HOME",
+		"ls src/*.ts ./*.md",
+		"ls notes.txt~ src/**/*.go",
+		"stat -c %s notes.txt; date +%s; date -u -Iseconds; uname -a; id; whoami",
+		"command -v jq; env; printenv HOME",
+		"jq '.items[] | .name' data.json",
+		"rg -n --glob '*.go' 'TODO' .",
+		"hostname -s",
+		"tree -L 2 -I node_modules",
+		"file -b notes.txt",
+		"uniq -c -f 1 notes.txt",
+		"sort -rn -k 2 notes.txt",
+		"printf '%s\\n' a b",
+		"! grep -q x notes.txt",
+		"diff -u a.txt b.txt; cmp a.bin b.bin; comm -12 a b",
+		"ls # a comment",
+	} {
+		if !Command(line) {
+			t.Errorf("Command(%q) = false, want read-only", line)
+		}
+	}
+}
+
+func TestCommandNotReadOnly(t *testing.T) {
+	for _, line := range []string{
+		// Deletes, writes or runs something.
+		"find . -delete",
+		`find . \-delete`,
+		`find . -del\ete`,
+		`find . "-delete"`,
+		"find . -de''lete",
+		`find . -exec rm {} \;`,
+		"find . -execdir cat {} +",
+		"find . -ok rm {} ;",
+		"find . -fprint out.txt",
+		"find . -fls out.txt",
+		"ls > out.txt",
+		"ls >> out.txt",
+		"ls 2>err.txt",
+		"ls >&out.txt",
+		"ls >| out.txt",
+		"cat a <> b",
+		"cat a | tee b",
+		"sort -o f x",
+		"sort -ro f x",
+		"sort --output=f x",
+		"sort --out f x",
+		"sort --compress-program=gzip x",
+		"du -sh x; rm y",
+		"ls && rm -rf build",
+		"ls || mv a b",
+		"ls | xargs rm",
+		"uniq a b",
+		"tree -o out.txt",
+		"tree -R -H .",
+		"file -C -m magic",
+		"rg --pre cat x .",
+		"rg --pre=cat x .",
+		"printf -v PATH /tmp/x",
+		"date -s 2020-01-01",
+		"date 0101000020",
+		"hostname example",
+		"env rm x",
+		"command rm x",
+		"git status",
+		"tee out.txt",
+		"touch x",
+		// Substitutes or evaluates.
+		"echo $(rm -rf x)",
+		"echo `rm -rf x`",
+		`echo "$(rm -rf x)"`,
+		"cat <(rm x)",
+		"ls $HOME",
+		`ls "$HOME"`,
+		"ls ${HOME}",
+		"echo $((1+2))",
+		"echo $'\\x2ddelete'",
+		`echo $"text"`,
+		"eval ls",
+		"source ./env.sh",
+		". ./env.sh",
+		"exec ls",
+		"bash -c 'ls'",
+		"sh -c ls",
+		"zsh -c ls",
+		// Assigns or changes what later commands run.
+		"PATH=/tmp/x ls",
+		"LD_PRELOAD=/tmp/x.so ls",
+		"X=1",
+		"PATH=/tmp/x; ls",
+		"LC_ALL=$X sort a",
+		"export PATH=/tmp",
+		"f() { rm x; }; ls",
+		"alias ls=rm; ls",
+		// Background, subshells, groups and other compound commands.
+		"ls &",
+		"(ls)",
+		"{ ls; }",
+		"if true; then ls; fi",
+		"for f in a; do cat $f; done",
+		"while true; do ls; done",
+		"[[ -f x ]] && ls",
+		// Globs that could expand to an option, braces, here-documents, paths to programs.
+		"ls *",
+		"wc -l *.go",
+		"find * -print",
+		"sort -* x",
+		"ls ''*",
+		"find ^keep -print", // zsh EXTENDED_GLOB: every name but keep
+		"sort ''#x",
+		"ls x/{a,b}",
+		"ls @(a|b)",
+		"cat <<EOF\n$(rm x)\nEOF",
+		"cat <<< text",
+		"./ls",
+		"/bin/ls",
+		"l*",
+		"cat < /dev/tcp/example.com/80",
+		"ls {fd}>/dev/null",
+		// Not a command, or not one the parser reads.
+		"",
+		"   ",
+		"ls &&",
+		"ls 'unterminated",
+		"> out.txt",
+	} {
+		if Command(line) {
+			t.Errorf("Command(%q) = true, want not proven", line)
+		}
+	}
+}
+
+func TestToolInput(t *testing.T) {
+	read := `find ~/example-hub -maxdepth 3 | sort | head -100; du -sh ~/example-hub/*`
+	for _, tc := range []struct {
+		input string
+		want  bool
+	}{
+		{`{"command":` + quote(read) + `,"description":"List files"}`, true}, // Claude Code Bash
+		{`{"cmd":` + quote(read) + `,"workdir":"/home/example"}`, true},      // exec_command
+		{`{"command":["bash","-lc",` + quote(read) + `]}`, true},             // a shell argv
+		{`{"command":["/bin/zsh","-c","ls -la"]}`, true},
+		{`{"command":["ls","-la","*"]}`, true},                                                            // no shell: the * is a name, not a pattern
+		{`{"title":"Would you like to run the following command?","command":"ls -la","detail":""}`, true}, // a card read off the Codex screen
+		{`{"command":["find",".","-delete"]}`, false},
+		{`{"command":["/bin/ls"]}`, false},
+		{`{"command":["bash","-lc","ls > out.txt"]}`, false},
+		{`{"command":["python3","-c","print(1)"]}`, false},
+		{`{"command":"ls","cmd":"ls"}`, false},
+		{`{"command":"ls","env":{"PATH":"/tmp"}}`, false},
+		{`{"cmd":"ls","shell":"/bin/sh"}`, false},
+		{`{"command":[]}`, false},
+		{`{"command":42}`, false},
+		{`{}`, false},
+		{`not json`, false},
+	} {
+		if got := ToolInput(json.RawMessage(tc.input)); got != tc.want {
+			t.Errorf("ToolInput(%s) = %v, want %v", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestCommandBounds(t *testing.T) {
+	long := "ls"
+	for len(long) <= maxCommandBytes {
+		long += "; ls"
+	}
+	if Command(long) {
+		t.Error("a command line over the size bound was proven")
+	}
+	if Command("ls \x00") {
+		t.Error("a command line with NUL was proven")
+	}
+}
+
+func quote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}

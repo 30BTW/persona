@@ -1,5 +1,14 @@
 # Lessons: web UI and interactions
 
+## Prove a command read-only on the server, not with a page tokenizer (#27351)
+
+The approval card's read-only title and one-click Allow came from a regular-expression tokenizer in
+`lib/approval-action.ts`. Any shape it could not read, such as `2>/dev/null`, `2>&1` or `< file`, fell back to
+"unknown" and the second confirmation, even for a pipeline of `find`, `sort` and `head`. Widening the regex would
+only move the edge. The manager now proves the command with a real shell parser (`server/internal/shellread`) and
+sends `read_only_command`. The page follows the flag for what it cannot read, but keeps its own classification
+wherever it recognizes an effect (`rm`, `git push`).
+
 ## Keep both assistant owners in conflicting Settings links (#27231)
 
 A Settings action can name its source assistant while its destination names another. Keep both claims in the

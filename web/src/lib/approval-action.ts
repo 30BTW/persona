@@ -211,11 +211,23 @@ function personaToolName(tool: string): string {
   return prefix && PERSONA_SERVERS.has(prefix[1]) ? tool.slice(prefix[0].length) : tool;
 }
 
+/** A shell card's actions under the manager's proof that its command only reads (`docs/protocol/protocol.md`,
+ *  "Read-only commands"): this page's names where it reads them all as reads, else one inspection. The proof settles
+ *  only what this page cannot read: without it, or where this page reads an effect, the card keeps its own actions. */
+function provenReadActions(ix: Interaction): Action[] | undefined {
+  if (ix.read_only_command !== true || ix.kind !== "permission" || ix.gated_command || !shellTools.includes(ix.tool_name ?? "")) return;
+  const own = commandActions(ix);
+  if (own.some(a => a.impact !== "local_read" && a.impact !== "unknown")) return;
+  return own.every(a => a.impact === "local_read") ? own : [localRead];
+}
+
 export function approvalAction(ix: Interaction): { verbs: string[]; impact: Impact; complex: boolean } {
   const tool = ix.tool_name ?? "";
   const policyImpact = approvalImpact(ix);
+  const proven = provenReadActions(ix);
   let actions: Action[];
   if (ix.editable_text !== undefined || ix.sender_options?.length) actions = [effect("send", "send")];
+  else if (proven) actions = proven;
   else if (ix.gated_command || shellTools.includes(tool)) actions = commandActions(ix);
   else if (tool === "apply_patch") actions = patchActions(ix.tool_input?.input);
   else {
@@ -234,8 +246,8 @@ export function approvalAction(ix: Interaction): { verbs: string[]; impact: Impa
   if (policyImpact && policyImpact !== "unknown") impacts.add(policyImpact);
   if (ix.outward_write) impacts.add("external");
   const impact = rank.find(risk => impacts.has(risk)) ?? "local_read";
-  const complex = impacts.has("unknown") || verbs.length > 2 || ix.gated_command?.risk === "unknown" ||
-    (policyImpact === "unknown" && localFileTools.has(tool));
+  const complex = !proven && (impacts.has("unknown") || verbs.length > 2 || ix.gated_command?.risk === "unknown" ||
+    (policyImpact === "unknown" && localFileTools.has(tool)));
   return { verbs, impact, complex };
 }
 

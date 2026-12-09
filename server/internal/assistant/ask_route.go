@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
+	"github.com/nwverse/persona/server/internal/shellread"
 )
 
 // Asks go to the supervisor first (docs/assistant/unified-entry.md "Asks go to the supervisor first"). A card a
@@ -308,11 +309,10 @@ func terminalQuestion(ix proto.Interaction) bool {
 	return userScreen(ix) == ""
 }
 
-// The owner's own cards by what they say: the risk words and tool actions (ownercard).
-func userApproval(ix proto.Interaction) string { return ownercard.Approval(ix) }
-func permissionDecisionClass(ix proto.Interaction) proto.DecisionClass {
-	return ownercard.PermissionClass(ix)
-}
+// The owner's own cards by what they say (ownercard), and a node's shell card whose command only reads (shellread).
+func userApproval(ix proto.Interaction) string                     { return ownercard.Approval(ix) }
+func permissionClass(ix proto.Interaction) proto.DecisionClass     { return ownercard.PermissionClass(ix) }
+func readOnlyCommand(ix proto.Interaction) bool                    { return shellread.PermissionCard(ix) }
 func userScreen(ix proto.Interaction) string                       { return ownercard.Screen(ix) }
 func screenDecisionClass(ix proto.Interaction) proto.DecisionClass { return ownercard.ScreenClass(ix) }
 func supervisedScreen(ix proto.Interaction) bool                   { return ownercard.SupervisedScreen(ix) }

@@ -93,3 +93,61 @@ describe("plain-language approval actions", () => {
     expect(approvalImpact({ ...card, tool_input: { command: "npm test" } })).toBe("unknown");
   });
 });
+
+describe("commands the manager proved read-only", () => {
+  // An Agent's inspection, exactly as run in a re-test: a pipeline and a sequence of reads.
+  const inspection = `find ~/persona-test-hub -maxdepth 3 -not -path '*/.*' | sort | head -100; echo "---"; du -sh ~/persona-test-hub/*`;
+  const proven = (tool_input: Record<string, unknown>, tool_name = "Bash"): Interaction => ({ ...card, tool_name, tool_input, read_only_command: true });
+
+  it.each([
+    ["Claude Code", proven({ command: inspection, description: "List the files" })],
+    ["Codex app-server", proven({ command: inspection })],
+    ["Codex screen", proven({ title: "Would you like to run the following command?", command: inspection, detail: "" })],
+    ["Codex exec_command", proven({ cmd: inspection, workdir: "/home/example" }, "exec_command")],
+    ["a shell argv", proven({ command: ["bash", "-lc", inspection] }, "shell")],
+  ])("titles %s's read-only compound command as an inspection and allows it in one step", (_, ix) => {
+    expect(approvalAction(ix)).toEqual({ verbs: ["read_files", "display_text"], impact: "local_read", complex: false });
+    expect(approvalImpact(ix)).toBeNull();
+    expect(confirmationImpact(ix)).toBeNull();
+  });
+
+  it("settles what this page cannot read", () => {
+    const ix = proven({ command: "find . -type f 2>/dev/null | sort | head -20 && wc -l < notes.txt" });
+    const unread = { ...ix, read_only_command: undefined };
+    expect(approvalAction(unread)).toEqual({ verbs: ["unknown"], impact: "unknown", complex: true });
+    expect(confirmationImpact(unread)).toBe("unknown");
+    expect(approvalAction(ix)).toEqual({ verbs: ["read_files"], impact: "local_read", complex: false });
+    expect(confirmationImpact(ix)).toBeNull();
+  });
+
+  it("keeps every other command on its path: the manager never marks these", () => {
+    for (const [command, verbs, confirmation] of [
+      ["find . -delete", ["delete_files"], "irreversible"],
+      ["find . -exec rm {} \\;", ["unknown"], "unknown"],
+      ["ls > out.txt", ["unknown"], "unknown"],
+      ["cat a | tee b", ["read_files", "unknown"], "unknown"],
+      ["sort -o f x", ["write_files"], null], // an ordinary local write, titled as one
+      ["echo $(rm -rf x)", ["unknown"], "unknown"],
+      ["du -sh x; rm y", ["read_files", "delete_files"], "irreversible"],
+      ["PATH=/tmp/x ls", ["unknown"], "unknown"],
+      ["bash -c 'ls'", ["unknown"], "unknown"],
+      ["ls | xargs rm", ["read_files", "unknown"], "unknown"],
+    ] as const) {
+      const ix: Interaction = { ...card, tool_input: { command } };
+      expect(approvalAction(ix).verbs, command).toEqual(verbs);
+      expect(confirmationImpact(ix), command).toBe(confirmation);
+    }
+  });
+
+  it("ignores the mark where it does not apply or this page reads an effect", () => {
+    const gated: Interaction = { ...proven({ command: "ls" }), gated_command: { risk: "unknown", script: true, references: [], line_count: 1 } };
+    expect(confirmationImpact(gated)).toBe("unknown");
+    expect(approvalImpact({ ...card, tool_name: "Write", tool_input: { file_path: "//server/share/file.txt" }, read_only_command: true })).toBe("unknown");
+    const removes = proven({ command: "du -sh x; rm y" });
+    expect(approvalAction(removes)).toMatchObject({ verbs: ["read_files", "delete_files"], impact: "irreversible" });
+    expect(confirmationImpact(removes)).toBe("irreversible");
+    const pushes = proven({ command: "git push origin main" });
+    expect(approvalImpact(pushes)).toBe("push");
+    expect(confirmationImpact(pushes)).toBe("push");
+  });
+});

@@ -575,3 +575,11 @@ func changesOf(d ReconcileOutcome) []reconcileChange {
 	})
 	return out
 }
+
+func TestStripNodeOwnedFieldsDropsReadOnlyProof(t *testing.T) {
+	ix := proto.Interaction{Kind: proto.IxPermission, ToolName: "Bash", ReadOnlyCommand: true,
+		DecisionClass: proto.DecisionOwnerKnows, ToolInput: json.RawMessage(`{"command":"rm -rf build"}`)}
+	if got := StripNodeOwnedFields(ix); got.ReadOnlyCommand || got.DecisionClass != "" {
+		t.Fatalf("a node's read-only claim survived: %+v", got)
+	}
+}
