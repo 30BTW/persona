@@ -301,3 +301,125 @@ func sendTestFrame(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	_, _ = rw.Write([]byte{0x81, 0x02, 'o', 'k'})
 	_ = rw.Flush()
 }
+
+func TestTunnelRejectsMissingConnectionUpgradeWithoutConsumingGrant(t *testing.T) {
+	var lookups atomic.Int32
+	g := newGateway(testConfig(t, "https://guacamole.example/guacamole"), func(context.Context, string) (bool, error) {
+		lookups.Add(1)
+		return true, nil
+	})
+	key := issueGrant(t, g, "desktop-one")
+	lookups.Store(0)
+
+	for _, tc := range []struct {
+		name       string
+		connection string
+	}{
+		{"missing connection header", ""},
+		{"connection close", "close"},
+		{"connection keep-alive only", "keep-alive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := tunnelRequest(t, "http://gateway.local", key)
+			if tc.connection == "" {
+				r.Header.Del("Connection")
+			} else {
+				r.Header.Set("Connection", tc.connection)
+			}
+			w := httptest.NewRecorder()
+			g.ServeHTTP(w, r)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("got status %d, want 400: %s", w.Code, w.Body)
+			}
+		})
+	}
+	if lookups.Load() != 0 {
+		t.Fatalf("invalid upgrade triggered %d online lookups, want 0", lookups.Load())
+	}
+	if machine, ok := g.consume(key, "dev_browser"); !ok || machine != "desktop-one" {
+		t.Fatalf("invalid upgrade consumed valid grant: machine=%q ok=%v", machine, ok)
+	}
+}
+
+func TestTunnelAcceptsCaseInsensitiveAndMultiHeaderUpgrade(t *testing.T) {
+	const token = "guacamole-upgrade-token"
+	closed := make(chan struct{}, 2)
+	guac := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /guacamole/api/tokens":
+			writeJSON(w, http.StatusOK, map[string]string{"authToken": token, "dataSource": "json"})
+		case "GET /guacamole/api/session/data/json/connections":
+			writeJSON(w, http.StatusOK, map[string]map[string]string{
+				"allowed-desktop": {"name": connectionName, "protocol": "rdp"},
+			})
+		case "GET /guacamole/websocket-tunnel":
+			if r.Header.Get("Upgrade") != "websocket" || r.Header.Get("Connection") != "Upgrade" ||
+				r.Header.Get("Sec-WebSocket-Protocol") != guacamoleProto {
+				t.Errorf("non-canonical upstream upgrade headers: Upgrade=%q Connection=%q Protocol=%q",
+					r.Header.Get("Upgrade"), r.Header.Get("Connection"), r.Header.Get("Sec-WebSocket-Protocol"))
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			sendTestFrame(t, w, r)
+		case "DELETE /guacamole/api/tokens/" + token:
+			w.WriteHeader(http.StatusNoContent)
+			closed <- struct{}{}
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer guac.Close()
+
+	g := newGateway(testConfig(t, guac.URL+"/guacamole"), func(context.Context, string) (bool, error) {
+		return true, nil
+	})
+	viewer := httptest.NewServer(g)
+	defer viewer.Close()
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(*http.Request)
+	}{
+		{
+			name: "case-insensitive upgrade, compound connection, and protocol list",
+			mutate: func(r *http.Request) {
+				r.Header.Set("Upgrade", "WebSocket")
+				r.Header.Set("Connection", "keep-alive, Upgrade")
+				r.Header.Set("Sec-WebSocket-Protocol", "other, guacamole")
+			},
+		},
+		{
+			name: "multiple connection headers with upgrade second",
+			mutate: func(r *http.Request) {
+				r.Header.Del("Connection")
+				r.Header.Add("Connection", "keep-alive")
+				r.Header.Add("Connection", "Upgrade")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := issueGrant(t, g, "desktop-one")
+			req := tunnelRequest(t, viewer.URL, key)
+			tc.mutate(req)
+			resp, err := viewer.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusSwitchingProtocols || resp.Header.Get("Sec-WebSocket-Protocol") != guacamoleProto {
+				t.Fatalf("upgrade got status %d, protocol %q", resp.StatusCode, resp.Header.Get("Sec-WebSocket-Protocol"))
+			}
+			frame := make([]byte, 4)
+			if _, err := io.ReadFull(resp.Body, frame); err != nil || !bytes.Equal(frame, []byte{0x81, 0x02, 'o', 'k'}) {
+				t.Fatalf("proxied WebSocket frame %q, %v", frame, err)
+			}
+			_ = resp.Body.Close()
+			select {
+			case <-closed:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Guacamole session was not invalidated on disconnect")
+			}
+		})
+	}
+}

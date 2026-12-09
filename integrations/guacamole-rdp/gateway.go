@@ -175,8 +175,14 @@ func (g *gateway) consume(key, device string) (string, bool) {
 }
 
 func (g *gateway) tunnel(w http.ResponseWriter, r *http.Request, device string) {
-	if r.Header.Get("Upgrade") != "websocket" || r.Header.Get("Sec-WebSocket-Protocol") != guacamoleProto ||
-		r.Header.Get("Sec-WebSocket-Version") != "13" || r.Header.Get("Sec-WebSocket-Key") == "" {
+	wsKey := strings.TrimSpace(r.Header.Get("Sec-WebSocket-Key"))
+	if !headerHasToken(r.Header, "Upgrade", "websocket", true) ||
+		!headerHasToken(r.Header, "Connection", "upgrade", true) ||
+		!headerHasToken(r.Header, "Sec-WebSocket-Protocol", guacamoleProto, false) ||
+		len(r.Header.Values("Sec-WebSocket-Version")) != 1 ||
+		strings.TrimSpace(r.Header.Get("Sec-WebSocket-Version")) != "13" ||
+		len(r.Header.Values("Sec-WebSocket-Key")) != 1 ||
+		wsKey == "" {
 		writeFailure(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -219,9 +225,11 @@ func (g *gateway) tunnel(w http.ResponseWriter, r *http.Request, device string) 
 			p.Out.URL = address
 			p.Out.Host = address.Host
 			p.Out.Header = http.Header{}
-			for _, key := range []string{"Upgrade", "Connection", "Sec-WebSocket-Protocol", "Sec-WebSocket-Version", "Sec-WebSocket-Key"} {
-				p.Out.Header.Set(key, p.In.Header.Get(key))
-			}
+			p.Out.Header.Set("Upgrade", "websocket")
+			p.Out.Header.Set("Connection", "Upgrade")
+			p.Out.Header.Set("Sec-WebSocket-Protocol", guacamoleProto)
+			p.Out.Header.Set("Sec-WebSocket-Version", "13")
+			p.Out.Header.Set("Sec-WebSocket-Key", wsKey)
 		},
 		ModifyResponse: func(r *http.Response) error {
 			if r.StatusCode != http.StatusSwitchingProtocols || r.Header.Get("Sec-WebSocket-Protocol") != guacamoleProto {
@@ -235,6 +243,22 @@ func (g *gateway) tunnel(w http.ResponseWriter, r *http.Request, device string) 
 		},
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+func headerHasToken(header http.Header, name, target string, fold bool) bool {
+	for _, value := range header.Values(name) {
+		for _, part := range strings.Split(value, ",") {
+			token := strings.TrimSpace(part)
+			if fold {
+				if strings.EqualFold(token, target) {
+					return true
+				}
+			} else if token == target {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func displayParameters(in url.Values) (url.Values, bool) {
