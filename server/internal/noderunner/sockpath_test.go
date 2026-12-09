@@ -66,7 +66,7 @@ func TestRunnerRootFallsBackWhenBootSocketExceedsSafeLen(t *testing.T) {
 // deterministic short mirror root, and that socket must still bind, accept reconnects and be reclaimed.
 func TestLongDataDirSocketFallbackBindsReconnectsAndReclaims(t *testing.T) {
 	longDir := filepath.Join(t.TempDir(), strings.Repeat("d", 90), ".persona")
-	conv := "473bf0a1-3b66-4053-9849-221707e79727"
+	conv := "47000000-0000-4000-8000-0000000000a7"
 
 	conventional := filepath.Join(conventionalRoot(longDir), conv+".sock")
 	if len(conventional) <= 108 {

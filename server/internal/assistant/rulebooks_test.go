@@ -396,8 +396,8 @@ func TestFactbookRPCWiring(t *testing.T) {
 	}
 
 	fact := proto.AssistantEntry{
-		Type: "fact", Text: "Senior engineer", By: "user", Trust: "user_verbatim",
-		Fact: &proto.AssistantFactEntry{Book: "example-facts", Slot: "career.level", Kind: "state", Value: "Senior engineer"},
+		Type: "fact", Text: "Career level is synth-level-a.", By: "user", Trust: "user_verbatim",
+		Fact: &proto.AssistantFactEntry{Book: "example-facts", Slot: "career.level", Kind: "state", Value: "synth-level-a"},
 	}
 	var w assistantwire.EntriesWriteResult
 	if err := rulebookCall(t, e.s, agent, assistantwire.MethodAssistantEntriesWrite,

@@ -67,21 +67,21 @@ func TestBucketsByDayAndKind(t *testing.T) {
 func TestDaysFollowTheZone(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	events := []db.WorkEvent{takenAt(Return, time.Date(2026, 12, 3, 23, 30, 0, 0, time.UTC), time.Minute)}
-	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	utc8, err := time.LoadLocation("Etc/GMT-8")
 	if err != nil {
 		t.Skip("no zone data:", err)
 	}
 	for _, tc := range []struct {
 		loc  *time.Location
 		date string
-	}{{time.UTC, "2026-12-03"}, {shanghai, "2026-12-04"}} {
+	}{{time.UTC, "2026-12-03"}, {utc8, "2026-12-04"}} {
 		got := Summarize(2, now.AddDate(0, 0, -1), now, tc.loc, events, nil)
 		if len(got.rows) != 1 || got.rows[0].Date != tc.date || got.zone != tc.loc.String() {
 			t.Fatalf("%s: %+v, want one row on %s", tc.loc, got, tc.date)
 		}
 	}
 	early := []db.WorkEvent{takenAt(Return, time.Date(2026, 12, 2, 17, 0, 0, 0, time.UTC), time.Minute)}
-	if got := Summarize(2, now.AddDate(0, 0, -1), now, shanghai, early, nil); len(got.rows) != 1 || got.rows[0].Date != "2026-12-03" {
+	if got := Summarize(2, now.AddDate(0, 0, -1), now, utc8, early, nil); len(got.rows) != 1 || got.rows[0].Date != "2026-12-03" {
 		t.Fatalf("a hand-off early on the window's first day in the zone: %+v", got.rows)
 	}
 }

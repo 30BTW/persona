@@ -11,8 +11,8 @@ import (
 
 // An assistant conversation reads and writes its own directory without a card (the main conversation's, a space's, a
 // track's). Claude Code asks for every write in the default mode, even inside its working directory, and Persona gives
-// it no rule for the directory (assistant_start.go claudeAssistantMCPAndToolsFor), so each Write went to the phone
-// (ix_2d0efa1b033728ef). The directory is compared as it resolves on both sides: the node starts the conversation in
+// it no rule for the directory (assistant_start.go claudeAssistantMCPAndToolsFor), so each Write would go to the phone.
+// The directory is compared as it resolves on both sides: the node starts the conversation in
 // ~/.persona/assistant, and ~/.persona may be a link to the state directory of an older install, while Claude Code
 // resolves its working directory and names the files it writes by the resolved path (<that directory>/assistant/...).
 

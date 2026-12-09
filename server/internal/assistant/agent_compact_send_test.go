@@ -64,7 +64,7 @@ func TestResumeOfANearlyFullAgentCompactsBeforeTheText(t *testing.T) {
 		return map[string]any{"ok": true, "compacted": true}, nil
 	})
 	res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"machine": "box", "session_id": "full0001",
-		"text": "go on with the fix", "resume": true, "resume_why": "it knows the gate machine", "task": map[string]any{"title": "接着做"}})
+		"text": "go on with the fix", "resume": true, "resume_why": "it knows the build host", "task": map[string]any{"title": "接着做"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestResumeOfANearlyFullCodexCompactsBeforeTheText(t *testing.T) {
 		return map[string]any{"ok": true, "compacted": true}, nil
 	})
 	res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"machine": "box", "session_id": "codx0001",
-		"text": "which base does the mirror have?", "resume": true, "resume_why": "it set up the gate machine", "task": map[string]any{"title": "接着做"}})
+		"text": "which base does the mirror have?", "resume": true, "resume_why": "it set up the build host", "task": map[string]any{"title": "接着做"}})
 	if err != nil {
 		t.Fatal(err)
 	}

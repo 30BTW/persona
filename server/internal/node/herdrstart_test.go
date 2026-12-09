@@ -515,7 +515,7 @@ func TestClaudeResumeArgv(t *testing.T) {
 }
 
 // After a herdr restart, herdr resumes Persona's Claude with Persona's command (regression #1879: the restore ran a
-// bare `claude --resume <id>` in eight panes, which dropped the gateway, the MCP config and the hooks). The pane's
+// bare `claude --resume <id>` in each pane, which dropped the gateway, the MCP config and the hooks). The pane's
 // Claude moving to another session (/clear) moves the command with it; a SessionStart of the same session, or in a
 // pane Persona did not start (the user's own claude), reports nothing.
 func TestPersonaClaudeIsNotResumedBare(t *testing.T) {

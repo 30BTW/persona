@@ -61,7 +61,7 @@ func TestInWorkspaceResolvesLinks(t *testing.T) {
 
 // An assistant conversation's own directory is written without a card, the path spelled through the link or
 // resolved; a file elsewhere, its own agent's settings and a call in plan mode still ask the phone
-// (ix_2d0efa1b033728ef: the main conversation's Write to <resolved>/assistant/designs/... went to the phone).
+// (a Write to <resolved>/assistant/... must not go to the phone).
 func TestAssistantWorkspaceWritesWithoutCard(t *testing.T) {
 	configured, real := linkedStateDir(t)
 	outside := t.TempDir()

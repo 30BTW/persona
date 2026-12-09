@@ -97,12 +97,12 @@ func sendAs(h *Hub, m *Machine, body string) *httptest.ResponseRecorder {
 
 // The assistant's process does not start (nothing typed): the hub hands the message as the app sent it to the manager,
 // answers 202 delivered "later" instead of a failure, and tells the chat's subscribers it is kept. A retry of the same
-// id — the app's operation replayed, as the web did on the night this was found — is answered the same, never typed.
+// id — the app's operation replayed, as a replayed operation would be — is answered the same, never typed.
 func TestSendToAnAssistantThatCannotStartIsKept(t *testing.T) {
 	var tries atomic.Int32
 	h, m, k := undeliveredHub(t, func(context.Context) error {
 		tries.Add(1)
-		return errors.New("the launcher did not start (16.6s), the message was not delivered")
+		return errors.New("the launcher did not start in time, the message was not delivered")
 	})
 	c := sendSubscriber(h, "box", "s1")
 	w := sendAs(h, m, `{"text":"check the backup job","client_msg_id":"keep-1"}`)

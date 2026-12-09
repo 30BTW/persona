@@ -37,7 +37,7 @@ func TestOwnerPresentWakesSupervisorOnAppOnlineAndDedupes(t *testing.T) {
 		ix := proto.Interaction{
 			ID: id, MachineID: "server", SessionID: "sup1",
 			Kind: proto.IxPermission, ToolName: proto.SecretRunTool,
-			Summary: "Run sudo backup on Mac mini",
+			Summary: "Run sudo backup on box-a",
 			Fields:  []proto.Field{{Key: "password", Label: "Password", Secret: true}},
 		}
 		r, err := s.waitInteraction(context.Background(), ix)

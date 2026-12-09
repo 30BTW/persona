@@ -13,8 +13,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The four defects a two-day trial of an inactive profile found (#17011), each on fake data, and a replay of the
-// trial's fifteen dev dispatches.
+// Four candidate-routing regressions (#17011), each on synthetic data, and a synthetic replay of fifteen dev
+// dispatches.
 
 // Defect 1: an rc-file or companion launcher names its agent; one named after an agent runs it.
 func TestLauncherProviderReadsRcFileLaunchers(t *testing.T) {
@@ -67,19 +67,19 @@ func TestAgyCandidateReadsAntigravityHeadroom(t *testing.T) {
 	}
 }
 
-// The trial's Antigravity reading: Gemini 5 h 33.1 % used with two hours left, 7 d 54.5 % used with two days left;
+// A synthetic Antigravity reading: Gemini 5 h 33 % used with two hours left, 7 d 54 % used with two days left;
 // the Claude and GPT pool unused, so it reports no reset time.
 func antigravityAccount(now time.Time) proto.UsageAccount {
 	return proto.UsageAccount{ID: "agy-1", Provider: "antigravity", SampledAt: now, Local: true, Windows: []proto.UsageWindow{
-		paceAt(now, "5h", 300, 3*time.Hour, 33.1, "Gemini models"),
-		paceAt(now, "7d", 10080, 5*24*time.Hour, 54.5, "Gemini models"),
+		paceAt(now, "5h", 300, 3*time.Hour, 33, "Gemini models"),
+		paceAt(now, "7d", 10080, 5*24*time.Hour, 54, "Gemini models"),
 		{Label: "5h", WindowMinutes: 300, Model: "Claude and GPT models"},
 		{Label: "7d", WindowMinutes: 10080, Model: "Claude and GPT models"},
 	}}
 }
 
-// gemini7dHeadroom is that reading's binding window, the weekly one: 5/7 × 90 − 54.5 points.
-var gemini7dHeadroom = 5.0/7*90 - 54.5
+// gemini7dHeadroom is that reading's binding window, the weekly one: 5/7 × 90 − 54 points.
+var gemini7dHeadroom = 5.0/7*90 - 54
 
 // Defect 3: a quota_pool launcher counts only its gateway's accounts, never a computer's own subscription of the provider.
 func TestPoolHeadroomReadsOnlyThePoolsAccounts(t *testing.T) {
@@ -175,23 +175,23 @@ func TestHeadroomFallsBackToCapacity(t *testing.T) {
 	}
 }
 
-// trialDispatch is one of the trial's dev dispatches: the machine, how many of the gateway candidate's accepted dev
-// samples existed then, and the score the trial recorded for that candidate (0: not in the report).
+// trialDispatch is one synthetic dev dispatch: the machine, how many of the gateway candidate's accepted dev
+// samples existed then, and that candidate's expected score (0: not checked).
 type trialDispatch struct {
 	machine  string
 	samples  int
 	recorded float64
 }
 
-// The trial's accepted dev samples, all on the gateway Claude candidate (the active profile ran every dev task there),
-// in acceptance order. Reconstructed from the report's recorded scores: n = 1 → p50 110, FP 1; n = 5 → 105, 1;
+// Synthetic accepted dev samples, all on the gateway Claude candidate (the active profile runs every dev task there),
+// in acceptance order, with these tier statistics: n = 1 → p50 110, FP 1; n = 5 → 105, 1;
 // n = 6 → 107.5, 5/6; n = 7 → 105, 6/7.
 var trialSamples = []struct {
 	minutes int
 	pass    bool
 }{{110, true}, {28, true}, {105, true}, {180, true}, {100, true}, {120, false}, {60, true}, {115, true}}
 
-// The fifteen dev dispatches of the 48-hour window, in order: three before any sample, then twelve as the samples came.
+// Fifteen synthetic dev dispatches, in order: three before any sample, then twelve as the samples came.
 var trialDispatches = []trialDispatch{
 	{"m1", 0, 0}, {"m1", 0, 0}, {"m1", 0, 0},
 	{"m1", 1, 148.89}, {"m1", 1, 0}, {"m1", 2, 0}, {"m1", 3, 0}, {"m1", 4, 0},
@@ -208,8 +208,8 @@ func trialStats(n int) models.TierStats {
 	return models.TierStatsOf(rows)
 }
 
-// replayTrial scores the trial's dev candidates (agy/gemini, gw-claude/claude-opus-5-5, agy/claude) for each dispatch
-// with the headroom the manager reads now, and checks the gateway candidate's score against the recorded one.
+// replayTrial scores the dev candidates (agy/gemini, gw-claude/claude-opus-5-5, agy/claude) for each dispatch
+// with the headroom the manager reads now, and checks the gateway candidate's score against the expected one.
 func replayTrial(t *testing.T, s *Service, d *fleetDevs, now time.Time) []models.CandidateChoice {
 	t.Helper()
 	list := []struct{ launcher, model string }{{"agy", "gemini"}, {"gw-claude", "claude-opus-5-5"}, {"agy", "claude"}}
@@ -223,22 +223,22 @@ func replayTrial(t *testing.T, s *Service, d *fleetDevs, now time.Time) []models
 				Stats:    stats.By[models.CandidateStatsKey{Launcher: c.launcher, Model: c.model}]}
 		}
 		got := models.ScoreCandidates(in, stats.Prior, models.CandidatePolicyPace)
-		// The gateway candidate's κ term is unchanged, so with unknown headroom it scores what the trial recorded.
+		// The gateway candidate's κ term is unchanged, so with unknown headroom it scores the expected value.
 		if dispatch.recorded != 0 && !in[1].Headroom.Known && *got.Scores[1].Score != dispatch.recorded {
-			t.Fatalf("dispatch %d: gateway score %v, recorded %v", i+1, *got.Scores[1].Score, dispatch.recorded)
+			t.Fatalf("dispatch %d: gateway score %v, want %v", i+1, *got.Scores[1].Score, dispatch.recorded)
 		}
 		out = append(out, got)
 	}
 	return out
 }
 
-// The trial replayed: before the fixes every candidate's headroom was unknown and twelve of fifteen went to the
+// The replay: without the fixes every candidate's headroom is unknown and twelve of fifteen would go to the
 // gateway candidate. With the cold-start fix alone no dispatch is locked there; with all four, every candidate's
 // headroom is known and the quota pressure decides.
 func TestReplayRoutingTrialDevDispatches(t *testing.T) {
 	now := time.Date(2026, 11, 26, 7, 35, 0, 0, time.UTC)
 
-	t.Run("headroom unknown everywhere, as in the trial", func(t *testing.T) {
+	t.Run("headroom unknown everywhere", func(t *testing.T) {
 		s, d := routingRig(t)
 		for i, c := range replayTrial(t, s, d, now) {
 			if c.Index != 0 || c.Reason != models.DispatchFirst {

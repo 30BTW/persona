@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// The schema that took every Agy session down on 2026-11-23 (enkeep_seed_import's items[].expiring).
+// A schema with an empty-string enum value (items[].expiring), which Gemini refuses.
 const seedImport = `{"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{` +
 	`"expiring":{"type":"string","enum":["","recent","role"]},"kind":{"type":"string","enum":["rule","fact"]}}}}}}`
 

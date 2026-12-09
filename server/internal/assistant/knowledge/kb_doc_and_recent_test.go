@@ -163,8 +163,8 @@ func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
 	}
 
 	// Extension writes a sensitive health summary via kb.put_doc RPC.
-	healthParams := `{"id":"whoop-weekly-2026-w48","title":"WHOOP Weekly 2026-W48","summary":"Recovery 81%","body":"HealthTokenSecret HRV 72ms","category":"health","tags":["whoop","weekly"]}`
-	out, err := putDocRPC("whoop-sync", healthParams)
+	healthParams := `{"id":"wearable-weekly-2000-w01","title":"Wearable Weekly 2000-W01","summary":"Recovery 50%","body":"HealthTokenSecret HRV 50ms","category":"health","tags":["wearable","weekly"]}`
+	out, err := putDocRPC("wearable-sync", healthParams)
 	if err != nil {
 		t.Fatalf("put health doc: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
 		t.Fatalf("health create result: %+v", res)
 	}
 	// Idempotent replay via RPC.
-	out, err = putDocRPC("whoop-sync", healthParams)
+	out, err = putDocRPC("wearable-sync", healthParams)
 	if err != nil || !out.(kb.DocWriteResult).Unchanged || out.(kb.DocWriteResult).Revision != 1 {
 		t.Fatalf("health replay: %+v %v", out, err)
 	}
@@ -182,11 +182,11 @@ func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
 		t.Fatalf("cross-extension overwrite: %v", err)
 	}
 	// Invalid path traversal ID rejected.
-	if _, err := putDocRPC("whoop-sync", `{"id":"../escape","title":"Bad","body":"Bad"}`); rpcCode(err) != bus.CodeInvalidParams {
+	if _, err := putDocRPC("wearable-sync", `{"id":"../escape","title":"Bad","body":"Bad"}`); rpcCode(err) != bus.CodeInvalidParams {
 		t.Fatalf("traversal id: %v", err)
 	}
 	// Revision mismatch returns conflict.
-	if _, err := putDocRPC("whoop-sync", `{"id":"whoop-weekly-2026-w48","title":"WHOOP Weekly 2026-W48","body":"Updated","category":"health","expected_revision":99}`); rpcCode(err) != assistantwire.CodeKBConflict {
+	if _, err := putDocRPC("wearable-sync", `{"id":"wearable-weekly-2000-w01","title":"Wearable Weekly 2000-W01","body":"Updated","category":"health","expected_revision":99}`); rpcCode(err) != assistantwire.CodeKBConflict {
 		t.Fatalf("conflict revision: %v", err)
 	}
 
@@ -266,7 +266,7 @@ func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
 		if got := recentIDs(ext); !containsAll(got, "public-notes") {
 			t.Fatalf("kb.recent(%q) = %v, want [public-notes]", ext, got)
 		}
-		for _, secretID := range []string{"whoop-weekly-2026-w48", "finance-2026-11", "private-note"} {
+		for _, secretID := range []string{"wearable-weekly-2000-w01", "finance-2026-11", "private-note"} {
 			if _, err := callRPC(ext, assistantwire.MethodKBGet, `{"kind":"docs","id":"`+secretID+`"}`); rpcCode(err) != "not_found" {
 				t.Fatalf("kb.get(%q, %s) = %v, want not_found", ext, secretID, err)
 			}
@@ -278,17 +278,17 @@ func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
 	// Plain third-party extension cannot probe/mutate a sensitive doc via kb.update.
 	updEnv, _ := json.Marshal(assistantwire.KBExtensionUpdate{
 		Extension: "plain-reader",
-		Params:    json.RawMessage(`{"kind":"docs","id":"whoop-weekly-2026-w48","note":"probe"}`),
+		Params:    json.RawMessage(`{"kind":"docs","id":"wearable-weekly-2000-w01","note":"probe"}`),
 	})
 	if _, err := callRPC("plain-reader", assistantwire.MethodKBExtensionUpdate, string(updEnv)); rpcCode(err) != "not_found" {
 		t.Fatalf("plain-reader kb.update on health doc = %v, want not_found", err)
 	}
 
 	// Third-party extension granted "health": sees health + public, NOT finance or private-note.
-	if got := recentIDs("health-reader"); !containsAll(got, "whoop-weekly-2026-w48", "public-notes") {
+	if got := recentIDs("health-reader"); !containsAll(got, "wearable-weekly-2000-w01", "public-notes") {
 		t.Fatalf("kb.recent(health-reader) = %v, want health + public", got)
 	}
-	if _, err := callRPC("health-reader", assistantwire.MethodKBGet, `{"kind":"docs","id":"whoop-weekly-2026-w48"}`); err != nil {
+	if _, err := callRPC("health-reader", assistantwire.MethodKBGet, `{"kind":"docs","id":"wearable-weekly-2000-w01"}`); err != nil {
 		t.Fatalf("kb.get(health-reader, health): %v", err)
 	}
 	if _, err := callRPC("health-reader", assistantwire.MethodKBGet, `{"kind":"docs","id":"finance-2026-11"}`); rpcCode(err) != "not_found" {
@@ -305,7 +305,7 @@ func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
 	}
 
 	// Owner-trusted extension (enkeep-memory): sees ALL 4 documents!
-	if got := recentIDs("enkeep-memory"); !containsAll(got, "whoop-weekly-2026-w48", "finance-2026-11", "private-note", "public-notes") {
+	if got := recentIDs("enkeep-memory"); !containsAll(got, "wearable-weekly-2000-w01", "finance-2026-11", "private-note", "public-notes") {
 		t.Fatalf("kb.recent(enkeep-memory) = %v, want all 4 docs", got)
 	}
 	if out, err := callRPC("enkeep-memory", assistantwire.MethodKBSearch, `{"query":"FinanceTokenSecret","messages":false}`); err != nil || len(out.(assistantwire.KBSearchResult).Hits) != 1 {
@@ -325,22 +325,22 @@ func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
 		serveHTTP(s, rec, req)
 		return rec
 	}
-	if rec := httpGet("/api/v1/kb/docs/whoop-weekly-2026-w48", roleExtension, "plain-reader"); rec.Code != http.StatusNotFound {
+	if rec := httpGet("/api/v1/kb/docs/wearable-weekly-2000-w01", roleExtension, "plain-reader"); rec.Code != http.StatusNotFound {
 		t.Fatalf("http ext plain-reader get health = %d, want 404", rec.Code)
 	}
-	if rec := httpGet("/api/v1/kb/docs/whoop-weekly-2026-w48", roleExtension, "enkeep-memory"); rec.Code != http.StatusOK {
+	if rec := httpGet("/api/v1/kb/docs/wearable-weekly-2000-w01", roleExtension, "enkeep-memory"); rec.Code != http.StatusOK {
 		t.Fatalf("http ext owner get health = %d, want 200", rec.Code)
 	}
-	if rec := httpGet("/api/v1/kb/docs", roleExtension, "plain-reader"); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "whoop-weekly-2026-w48") || !strings.Contains(rec.Body.String(), "public-notes") {
+	if rec := httpGet("/api/v1/kb/docs", roleExtension, "plain-reader"); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "wearable-weekly-2000-w01") || !strings.Contains(rec.Body.String(), "public-notes") {
 		t.Fatalf("http ext plain-reader list = %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := httpGet("/api/v1/kb-search?q=HealthTokenSecret&messages=0", roleExtension, "plain-reader"); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "whoop-weekly-2026-w48") {
+	if rec := httpGet("/api/v1/kb-search?q=HealthTokenSecret&messages=0", roleExtension, "plain-reader"); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "wearable-weekly-2000-w01") {
 		t.Fatalf("http ext plain-reader search leaked: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := httpGet("/api/v1/kb-search?q=HealthTokenSecret&results=1", roleExtension, "plain-reader"); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "whoop-weekly-2026-w48") {
+	if rec := httpGet("/api/v1/kb-search?q=HealthTokenSecret&results=1", roleExtension, "plain-reader"); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "wearable-weekly-2000-w01") {
 		t.Fatalf("http ext plain-reader find leaked: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := httpGet("/api/v1/kb/docs/whoop-weekly-2026-w48", "full", ""); rec.Code != http.StatusOK {
+	if rec := httpGet("/api/v1/kb/docs/wearable-weekly-2000-w01", "full", ""); rec.Code != http.StatusOK {
 		t.Fatalf("http full user get health = %d, want 200", rec.Code)
 	}
 }

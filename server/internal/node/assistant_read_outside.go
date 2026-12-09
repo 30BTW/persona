@@ -9,8 +9,8 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 )
 
-// An assistant conversation reads outside its own directory without a card (decision rights, 2026-11-24): Read, Glob
-// and Grep change nothing, and a card for each look at a file elsewhere on the computer (ix_a03337f7) asked the user
+// An assistant conversation reads outside its own directory without a card: Read, Glob and
+// Grep change nothing, and a card for each look at a file elsewhere on the computer would ask the user
 // what the assistant may simply do. What stays behind a card: the health space and every other space (a track's, the
 // health space's, another manager's), Persona's state directory as a whole (the hub's credentials, other spaces'
 // conversations), and credentials (keys, tokens, .env files, launcher settings, the agents' own settings).

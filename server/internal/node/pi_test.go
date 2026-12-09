@@ -19,7 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const piSID = "01a19a98-f2eb-707e-a8ce-b771b9fd5ed6"
+const piSID = "01a10000-0000-7000-8000-0000000000e1"
 
 // piPaneAgent is a pi in a herdr pane as herdr lists it; with file, as herdr's pi integration reports its session.
 func piPaneAgent(pane, cwd, file string) map[string]any {

@@ -8,13 +8,13 @@ import (
 
 // fullFactEntry is a managed fact entry carrying every fact field and the nested vt block.
 const fullFactEntryJSON = `{
-  "id":"entry-fact-1","type":"fact","text":"Career level is senior.",
+  "id":"entry-fact-1","type":"fact","text":"Career level is synth-level-a.",
   "quote":"","source":{"machine":"m1","session":"s1"},
   "relayed_via":[],"scope":{"executor":"assistant","machine":[],"project":[],"personal":false},
   "at":"2026-12-06T10:00:00Z","expires_at":null,"supersedes":"","trust":"agent","status":"active",
   "by":"example-extension","tag":["factbook:career"],
   "fact":{
-    "book":"career","slot":"career.level","kind":"state","value":"senior","qual":"as of 2026",
+    "book":"career","slot":"career.level","kind":"state","value":"synth-level-a","qual":"as of 2026",
     "vt":{"f":"2026-01","t":"","p":"month","b":"stated"},
     "ch":"confirm","fp":"evt-0001","schema":"fact-v1"
   }
@@ -29,7 +29,7 @@ func TestAssistantFactEntryWireRoundTrip(t *testing.T) {
 		t.Fatal("fact part missing")
 	}
 	f := e.Fact
-	if f.Book != "career" || f.Slot != "career.level" || string(f.Kind) != "state" || f.Value != "senior" ||
+	if f.Book != "career" || f.Slot != "career.level" || string(f.Kind) != "state" || f.Value != "synth-level-a" ||
 		f.Qual != "as of 2026" || f.Ch != "confirm" || f.Fp != "evt-0001" || f.Schema != "fact-v1" {
 		t.Fatalf("fact fields: %+v", f)
 	}
@@ -49,7 +49,7 @@ func TestAssistantFactEntryWireRoundTrip(t *testing.T) {
 	}
 	// The fact block is present in the wire bytes with the contract JSON names.
 	for _, want := range []string{`"fact":{`, `"book":"career"`, `"slot":"career.level"`, `"kind":"state"`,
-		`"value":"senior"`, `"qual":"as of 2026"`, `"vt":{"f":"2026-01","p":"month","b":"stated"}`,
+		`"value":"synth-level-a"`, `"qual":"as of 2026"`, `"vt":{"f":"2026-01","p":"month","b":"stated"}`,
 		`"ch":"confirm"`, `"fp":"evt-0001"`, `"schema":"fact-v1"`} {
 		if !strings.Contains(string(encoded), want) {
 			t.Errorf("encoded entry lacks %s:\n%s", want, encoded)

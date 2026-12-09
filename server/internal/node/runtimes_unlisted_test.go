@@ -16,7 +16,7 @@ import (
 func TestRuntimeOlderSessionStillGoesToItsRuntime(t *testing.T) {
 	n, hub := runtimeNode(t)
 	host := dialRuntime(t, n, dshHello())
-	const old = "0bd545f1-681d-4d98-bf5a-eb7c1251a0f0" // DSH's older sessions have plain uuids, as Claude's do
+	const old = "0a000000-0000-4000-8000-0000000000a1" // DSH's older sessions have plain uuids, as Claude's do
 	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{"session_id": old, "status": "done"}}})
 	waitFor(t, "listed", func() bool { _, ok := listed(t, n)[old]; return ok })
 	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{"session_id": "session-new", "status": "working"}}})
@@ -118,7 +118,7 @@ func TestRuntimeRefusingToLoadASessionStillOwnsIt(t *testing.T) {
 func TestRuntimeAwaySessionIsRefusedNotResumed(t *testing.T) {
 	n, _ := runtimeNode(t)
 	host := dialRuntime(t, n, dshHello())
-	const id = "0bd545f1-681d-4d98-bf5a-eb7c1251a0f0"
+	const id = "0a000000-0000-4000-8000-0000000000a1"
 	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{"session_id": id, "status": "done"}}})
 	waitFor(t, "listed", func() bool { _, ok := listed(t, n)[id]; return ok })
 	_ = host.conn.Close()
@@ -143,7 +143,7 @@ func TestRuntimeAwaySessionIsRefusedNotResumed(t *testing.T) {
 // not lock. When it stops running the session, the one that can open it from disk takes over.
 func TestRuntimeRunningBeatsOnDisk(t *testing.T) {
 	n, _ := runtimeNode(t)
-	const id = "01a19a53-0cab-7122-bec6-6f326bf6e73d"
+	const id = "01a10000-0000-7000-8000-0000000000c1"
 	tui := dialRuntime(t, n, map[string]any{"runtime": "pi-4242", "agent": "pi", "caps": map[string]any{"send": true}})
 	_ = tui.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{"session_id": id, "status": "working"}}})
 	waitFor(t, "listed by the terminal", func() bool { _, ok := listed(t, n)[id]; return ok })
@@ -173,7 +173,7 @@ func TestRuntimeRunningBeatsOnDisk(t *testing.T) {
 // runtime already running it keeps it, and the start answers with that runtime's row.
 func TestRuntimeStartLeavesTheSessionToTheOneRunningIt(t *testing.T) {
 	n, _ := runtimeNode(t)
-	const id = "01a19a6d-3f4f-711a-892d-f86bcccb2477"
+	const id = "01a10000-0000-7000-8000-0000000000c2"
 	web := dialRuntime(t, n, map[string]any{"runtime": "pi-web", "agent": "pi", "caps": map[string]any{"send": true}})
 	files := dialRuntime(t, n, map[string]any{"runtime": "pi-files", "agent": "pi", "launcher": "pi-web", "caps": map[string]any{"start": true, "send": true}})
 	files.answer = func(method string, params json.RawMessage) (any, error) {

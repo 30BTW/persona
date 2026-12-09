@@ -604,12 +604,12 @@ class ShardTests(unittest.TestCase):
         self.assertEqual(run_grouped.call_args.kwargs["timeout"], 9.0)
 
     def test_diagnostic_tail_keeps_last_lines_and_redacts_paths_and_secrets(self):
-        text = "\n".join([f"compile progress line {i} /home/ci-runner/checkout/server/pkg{i}" for i in range(100)])
+        text = "\n".join([f"compile progress line {i} /home/runner/checkout/server/pkg{i}" for i in range(100)])
         tail = server.diagnostic_tail(text, max_lines=10, max_chars=4000)
         self.assertIn("compile progress line 99", tail)
         self.assertIn("compile progress line 90", tail)
         self.assertNotIn("compile progress line 0", tail)
-        self.assertNotIn("/home/ci-runner", tail)
+        self.assertNotIn("/home/runner", tail)
         self.assertIn("/home/<user>", tail)
         secret = server.diagnostic_tail("token=abc123secret-value\npassword: hunter2\nnormal line", max_lines=10)
         self.assertNotIn("abc123secret-value", secret)
@@ -686,7 +686,7 @@ except BaseException:
 WARM_TAIL_DRIVER_SOURCE = """\
 import sys, time
 for i in range(6):
-    print(f"warm compile marker {i} /home/ci-runner/build/pkg{i}.go", flush=True)
+    print(f"warm compile marker {i} /home/runner/build/pkg{i}.go", flush=True)
 print("warm stderr marker", file=sys.stderr, flush=True)
 time.sleep(30)
 """
@@ -882,7 +882,7 @@ class ServerProcessGroupReapTests(unittest.TestCase):
             self.assertIn("warm compile marker 5", text)
             self.assertIn("warm stderr marker", text)
             self.assertIn("redacted, bounded", text)
-            self.assertNotIn("/home/ci-runner", text)
+            self.assertNotIn("/home/runner", text)
             self.assertIn("/home/<user>", text)
 
     def test_run_commands_reaps_a_worker_group_when_result_handling_raises(self):

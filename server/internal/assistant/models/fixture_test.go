@@ -23,8 +23,8 @@ import (
 
 // The root's test helpers the moved tests use (#23574). The root keeps its own copies for its integration tests.
 
-// The trial's accepted dev samples, all on the gateway Claude candidate (the active profile ran every dev task there),
-// in acceptance order. Reconstructed from the report's recorded scores: n = 1 → p50 110, FP 1; n = 5 → 105, 1;
+// Synthetic accepted dev samples, all on the gateway Claude candidate (the active profile runs every dev task there),
+// in acceptance order, with these tier statistics: n = 1 → p50 110, FP 1; n = 5 → 105, 1;
 // n = 6 → 107.5, 5/6; n = 7 → 105, 6/7.
 var trialSamples = []struct {
 	minutes int

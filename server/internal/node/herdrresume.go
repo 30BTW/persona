@@ -21,8 +21,8 @@ import (
 // When herdr's server restarts it restores its panes and, once a client attaches, resumes the agents in them with its
 // built-in command: a bare `claude --resume <id>` (session.resume_agents_on_restore, on by default). For a Claude
 // Persona started that drops everything Persona started it with — the launcher (a gateway's credentials: the
-// session silently moved to the user's own subscription), --settings, --mcp-config, Persona's hooks — and a session
-// without a transcript stopped at Claude's login screen (2026-11-04, #1879).
+// session silently moved to another account), --settings, --mcp-config, Persona's hooks — and a session without a
+// transcript stopped at Claude's login screen (#1879).
 //
 // herdr v0.9.5 has no per-pane switch to turn its resume off, but it takes a per-pane resume command: when herdr
 // detects the agent process in the pane (or a reporter claims an unrecognized one), pane.report_agent_session may

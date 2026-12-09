@@ -2603,8 +2603,8 @@ func (n *Node) assistantSessionsIn(pass *codexListPass) []proto.Session {
 			Queued: queued}
 		// The proc's agent kind is authoritative for both stream-json Claude processes (cx is nil) and Codex
 		// app-server ones (cx set). Gating this on cx used to leave every warm Claude assistant conversation with
-		// an empty Agent on sessions.list (the observed ~22/208 empty-agent rows: scheduled and direction
-		// supervisor chats whose spare Claude process stays registered).
+		// an empty Agent on sessions.list (scheduled and direction supervisor chats whose spare Claude process stays
+		// registered).
 		if p.agent != "" {
 			s.Agent = p.agent
 		}

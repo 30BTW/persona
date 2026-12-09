@@ -152,7 +152,7 @@ func autoModeDefaultShown(s string) bool {
 var keepSettingRE = lazyre.New(`(?i)^(?:no\b|nope\b|not now\b|keep\b|don['’]?t\b|do not\b|skip\b|maybe later\b|later\b|ask me later\b|not yet\b)`)
 
 // autoModeDefaultKeys answer the offer to make auto mode the default permission mode by declining it: the node does
-// not change a user's settings on its own (the user's rule: 不改用户设置), and this start's mode is the one Persona
+// not change a user's settings on its own, and this start's mode is the one Persona
 // passes on its command line either way. The choice is found by what it says, not by where it is, since the dialog's
 // wording and order were not captured: the cursor is walked to it and Enter pressed. With no such choice on screen (or
 // one the parser does not read), Esc dismisses the offer, which leaves the setting as it is too.

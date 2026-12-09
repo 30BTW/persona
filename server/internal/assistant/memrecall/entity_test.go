@@ -47,7 +47,7 @@ func TestHighDiscriminabilitySubject(t *testing.T) {
 		{"ascii too short", "ST", "st", true, false},
 		{"two ascii letters", "ab", "ab", true, false},
 		{"digits without letter", "123", "123", true, false},
-		{"chinese person", "张伟", "张伟", false, true},
+		{"chinese person", "甲某", "甲某", false, true},
 		{"chinese project", "星河项目", "星河项目", false, true},
 		{"emoji only", "🔥", "", false, false},
 		{"empty", "", "", false, false},
@@ -79,7 +79,7 @@ func TestMatchEntityInQuery(t *testing.T) {
 		{"repo segment matches", "look at acme-gateway repo", "example-org/acme-gateway", true, len("acme-gateway")},
 		{"repo full path also matches", "see example-org/acme-gateway", "example-org/acme-gateway", true, len("example-org/acme-gateway")},
 		{"generic stopword never matches", "review the persona workflow", "persona", false, 0},
-		{"chinese substring hit", "帮我看一下张伟的安排", "张伟", true, 2},            // i18n-ignore: test fixture
+		{"chinese substring hit", "帮我看一下甲某的安排", "甲某", true, 2},            // i18n-ignore: test fixture
 		{"chinese generic stopword rejected", "检查任务和测试", "任务", false, 0},  // i18n-ignore: test fixture
 		{"chinese longer subject contained", "星河项目今天上线", "星河项目", true, 4}, // i18n-ignore: test fixture
 		{"empty query", "", "acme-gateway", false, 0},
@@ -104,7 +104,7 @@ func entityFixture() []EntityEntry {
 	return []EntityEntry{
 		NewEntityEntry("mem:low-rank", "low rank note about acme-gateway", []string{"acme-gateway"}, 10, 0),
 		NewEntityEntry("mem:high-rank", "high rank note about acme-gateway", []string{"acme-gateway"}, 900, 1),
-		NewEntityEntry("mem:two-hits", "two subject hits", []string{"acme-gateway", "zhangwei"}, 500, 2),
+		NewEntityEntry("mem:two-hits", "two subject hits", []string{"acme-gateway", "contact-a"}, 500, 2),
 		NewEntityEntry("mem:longest", "longest subject wins tie", []string{"acme-gateway-prod"}, 500, 3),
 		NewEntityEntry("mem:no-hit", "unrelated buildbox note", []string{"buildbox"}, 999, 4),
 		NewEntityEntry("mem:dup-id", "already delivered by id", []string{"acme-gateway"}, 999, 5),
@@ -118,7 +118,7 @@ func entityFixture() []EntityEntry {
 func TestMatchEntityEntriesRankingAndDedup(t *testing.T) {
 	// The query mentions the short subject, the longer subject and a second distinct
 	// subject so every ranking signal is exercised with real hits.
-	query := "check acme-gateway and acme-gateway-prod and zhangwei"
+	query := "check acme-gateway and acme-gateway-prod and contact-a"
 	entries := entityFixture()
 	dedup := NewTurnDedup()
 	dedup.Add("mem:dup-id", "")

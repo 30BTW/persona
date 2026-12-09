@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// The per-sender wake cap of conversation_send (11-23: the main conversation sent the same round to 10 leader
-// conversations three times in 12 minutes, and all 30 woke). A sender that wakes Wide or more conversations within
+// The per-sender wake cap of conversation_send (a sender that fans the same round out to many conversations must
+// not wake them all). A sender that wakes Wide or more conversations within
 // Window has the ones past that kept for their receivers with a deferred wake (#14352) that goes to the back of the
 // sender's queue and still counts against the cap, so a broadcast spreads out over time. Woken holds whom each sender
 // woke lately; NextSlot is when a deferred wake may go.

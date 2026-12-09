@@ -304,7 +304,7 @@ func TestAContinuationStartsTheCurrentRelayedWordsAtOnce(t *testing.T) {
 	}
 }
 
-// The live case of decision rights (plan_8e309c4bf9d2): a lead marked by an earlier hand-over of the owner's words
+// The decision-rights case: a lead marked by an earlier hand-over of the owner's words
 // plans one writable task, not asked for in so many words, in a place new to it. It starts at once: no card, no push.
 func TestAMarkedLeadsOwnWritablePlanStartsWithoutAPush(t *testing.T) {
 	d := newStartRuleHarness(t, nil)
