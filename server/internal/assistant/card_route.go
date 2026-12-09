@@ -693,15 +693,49 @@ func (s *Service) chainCardDelivered(to, id string, at time.Time) {
 // cardShownInTurn marks card id, held at rung to since at, as shown there in its turn (a2aAttachInTurn): its hold
 // starts now. False when it was shown there already, was answered or moved on.
 func (s *Service) cardShownInTurn(to, id string, at time.Time) bool {
+	_, _, ok := s.cardShownInTurnWithPrev(to, id, at, false)
+	return ok
+}
+
+func (s *Service) cardShownInTurnWithPrev(to, id string, at time.Time, forWake bool) (prevSince, prevInTurn time.Time, ok bool) {
 	now := time.Now()
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
 	p := s.fleet.interactions[id]
 	if p == nil || p.claimed || p.told || p.route == nil || p.route.at() != to || !p.route.held.Equal(at) || p.route.delivered ||
 		!now.Before(p.ix.ExpiresAt) {
+		return time.Time{}, time.Time{}, false
+	}
+	prevSince, prevInTurn = p.route.since, p.route.inTurn
+	p.route.delivered, p.route.since, p.route.inTurn, p.route.wakeInFlight = true, now, at, forWake
+	return prevSince, prevInTurn, true
+}
+
+// commitCardShownInTurnWake clears the in-flight wake marker once the wake carrying card id has finished without
+// rolling back, allowing any deferred sigAsk digest to retire cleanly as moot.
+func (s *Service) commitCardShownInTurnWake(to, id string, at time.Time) {
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	if p := s.fleet.interactions[id]; p != nil && p.route != nil && p.route.at() == to && p.route.held.Equal(at) {
+		p.route.wakeInFlight = false
+	}
+}
+
+// undoCardShownInTurn rolls back cardShownInTurnWithPrev when an assistant wake that merged card id failed without
+// delivery, provided the card is still pending, unexpired, and waiting at the same rung.
+func (s *Service) undoCardShownInTurn(to, id string, at, prevSince, prevInTurn time.Time) bool {
+	now := time.Now()
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	p := s.fleet.interactions[id]
+	if p != nil && p.route != nil && p.route.at() == to && p.route.held.Equal(at) {
+		p.route.wakeInFlight = false
+	}
+	if p == nil || p.claimed || p.told || p.route == nil || p.route.at() != to || !p.route.held.Equal(at) ||
+		!p.route.delivered || !p.route.inTurn.Equal(at) || !now.Before(p.ix.ExpiresAt) {
 		return false
 	}
-	p.route.delivered, p.route.since, p.route.inTurn = true, now, at
+	p.route.delivered, p.route.since, p.route.inTurn = false, prevSince, prevInTurn
 	return true
 }
 
@@ -710,7 +744,7 @@ func (s *Service) cardShownInTurn(to, id string, at time.Time) bool {
 // to the owner. It returns the rung to deliver to now ("" when nothing is delivered), its computer and its step.
 // s.fleet.mu is held.
 func (s *Service) climbChainCardLocked(r *askRoute, now time.Time) (to, machine string, step int) {
-	r.since, r.held, r.delivered = now, now, false
+	r.since, r.held, r.delivered, r.wakeInFlight = now, now, false, false
 	if r.step+1 < len(r.ladder) {
 		r.step++
 		return r.at(), r.machineAt(), r.step

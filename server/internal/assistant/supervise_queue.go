@@ -444,6 +444,9 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 				}
 			}
 			e, ok = s.digestEntryRecheck(ctx, g, web, tried)
+			if !ok && g.Kind == sigAsk && s.hasInFlightWakeAsk(g.Todo, g.To) {
+				return msg, false, true, false
+			}
 		}
 		if ok {
 			if g.Kind == sigAsk {

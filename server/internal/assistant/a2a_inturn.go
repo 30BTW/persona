@@ -75,8 +75,8 @@ func (s *Service) a2aAttachInTurn(ctx context.Context, session string, res proto
 }
 
 // inTurnBlock takes what is kept for conversation session that it has not received yet, claimed as delivered, as one
-// block of text ("" for none): for its next tool call, or for the wake that delivers another report to it (M3).
-// includeConv=false on the wake-merge path keeps conversation relays for the tool-result path only.
+// block of text ("" for none) for its next tool call. The assistant wake-merge path uses takeInTurnForWake instead so
+// claims follow the wake RPC outcome. When includeConv is false, conversation relays stay in the book.
 func (s *Service) inTurnBlock(ctx context.Context, session string, includeConv bool) string {
 	if session == "" {
 		return ""
@@ -119,9 +119,148 @@ func (s *Service) inTurnBlock(ctx context.Context, session string, includeConv b
 	return inturn.Merge(texts)
 }
 
+// wakeInTurnClaim records piggybacked reports and cards merged into an assistant wake prompt so their final
+// delivery state (or rollback on a2aNoDelivery) follows the wake RPC outcome.
+type wakeInTurnClaim struct {
+	session string
+	reports []claimedWakeReport
+	cards   []claimedWakeCard
+}
+
+type claimedWakeReport struct {
+	task string
+	seq  int
+	note inTurnNote
+}
+
+type claimedWakeCard struct {
+	card       string
+	at         time.Time
+	prevSince  time.Time
+	prevInTurn time.Time
+	relays     []relayMsg
+	note       inTurnNote
+}
+
+func (c wakeInTurnClaim) empty() bool {
+	return len(c.reports) == 0 && len(c.cards) == 0
+}
+
+// takeInTurnForWake claims held reports (as sending) and cards (recording prior route/relay state) to merge into an
+// assistant wake prompt (M3). Conversation relays are left in the book for the tool-result path.
+func (s *Service) takeInTurnForWake(ctx context.Context, st a2aStore, session string) (string, wakeInTurnClaim) {
+	claim := wakeInTurnClaim{session: session}
+	if session == "" {
+		return "", claim
+	}
+	var texts []string
+	notes := s.a2aInTurn.TakeMatching(session, time.Now(), func(n inTurnNote) bool {
+		return n.conv == nil
+	})
+	for _, n := range notes {
+		if n.card != "" {
+			var dropped []relayMsg
+			queued := !n.relayed
+			if n.relayed {
+				dropped = s.takeQueued(session, func(m relayMsg) bool {
+					return m.CardRouted && m.Card == n.card && m.At.Equal(n.at)
+				})
+				queued = len(dropped) > 0
+			}
+			if queued {
+				if prevSince, prevInTurn, ok := s.cardShownInTurnWithPrev(session, n.card, n.at, true); ok {
+					claim.cards = append(claim.cards, claimedWakeCard{
+						card: n.card, at: n.at, prevSince: prevSince, prevInTurn: prevInTurn,
+						relays: dropped, note: n,
+					})
+					texts = append(texts, n.text)
+				}
+			}
+			continue
+		}
+		store := st
+		if store == nil {
+			var err error
+			store, err = s.a2aStore()
+			if err != nil {
+				continue
+			}
+		}
+		if claimed, err := s.a2aClaimInTurnWithDelivery(ctx, store, n.task, n.seq, a2aSending); err != nil {
+			s.logf("A2A %s: keep the report for its delivery: %v", a2aDeliveryID(n.task, n.seq), err)
+		} else if claimed {
+			claim.reports = append(claim.reports, claimedWakeReport{task: n.task, seq: n.seq, note: n})
+			texts = append(texts, n.text)
+		}
+	}
+	return inturn.Merge(texts), claim
+}
+
+// finishWakeInTurn resolves or rolls back piggybacked reports and cards after an assistant wake RPC returns.
+func (s *Service) finishWakeInTurn(ctx context.Context, st a2aStore, claim wakeInTurnClaim, receipt, reason string, noDelivery bool) {
+	if claim.empty() {
+		return
+	}
+	store := st
+	if store == nil && len(claim.reports) > 0 {
+		store, _ = s.a2aStore()
+	}
+	if noDelivery {
+		for _, r := range claim.reports {
+			if store == nil {
+				continue
+			}
+			rolledBack, err := s.a2aRollbackInTurnWake(ctx, store, r.task, r.seq, reason)
+			if err != nil {
+				s.logf("A2A %s: restore piggybacked report after failed wake: %v", a2aDeliveryID(r.task, r.seq), err)
+				continue
+			}
+			if rolledBack {
+				s.a2aInTurn.Hold(claim.session, a2aDeliveryID(r.task, r.seq), time.Now(), r.note)
+			}
+		}
+		restoredRelays := false
+		for _, c := range claim.cards {
+			if !s.undoCardShownInTurn(claim.session, c.card, c.at, c.prevSince, c.prevInTurn) {
+				continue
+			}
+			if s.restoreQueued(claim.session, c.relays) {
+				restoredRelays = true
+			}
+			s.a2aInTurn.Hold(claim.session, "card:"+c.card, time.Now(), c.note)
+		}
+		if restoredRelays {
+			s.publish(ctx)
+		}
+		return
+	}
+	for _, c := range claim.cards {
+		s.commitCardShownInTurnWake(claim.session, c.card, c.at)
+	}
+	// When the node accepted the combined prompt (including out.Queued -> a2aSending for the primary event),
+	// finalize piggybacked reports as delivered because RelayMessageID only inspects the leading block.
+	// Ambiguous RPC failures mark them uncertain alongside the primary event.
+	targetReceipt := a2aDelivered
+	if receipt == a2aUncertain {
+		targetReceipt = a2aUncertain
+	}
+	if store == nil {
+		return
+	}
+	for _, r := range claim.reports {
+		if err := s.a2aReceipt(ctx, store, r.task, r.seq, targetReceipt); err != nil {
+			s.logf("A2A %s: finalize piggybacked report (%s): %v", a2aDeliveryID(r.task, r.seq), targetReceipt, err)
+		}
+	}
+}
+
 // a2aClaimInTurn marks event seq of task id delivered when it still waits for its delivery (queued), and says whether
 // it did: a report the delivery already sent, or is sending, is not shown again.
 func (s *Service) a2aClaimInTurn(ctx context.Context, st a2aStore, id string, seq int) (bool, error) {
+	return s.a2aClaimInTurnWithDelivery(ctx, st, id, seq, a2aDelivered)
+}
+
+func (s *Service) a2aClaimInTurnWithDelivery(ctx context.Context, st a2aStore, id string, seq int, delivery string) (bool, error) {
 	for range 5 {
 		t, err := decodeA2A(st.A2AGet(ctx, id))
 		if err != nil || t == nil {
@@ -135,7 +274,10 @@ func (s *Service) a2aClaimInTurn(ctx context.Context, st a2aStore, id string, se
 		if e.Kind == "message" || e.Delivery != a2aQueued {
 			return false, nil
 		}
-		e.Delivery, e.DeliveryReason = a2aDelivered, ""
+		e.Delivery, e.DeliveryReason = delivery, ""
+		if delivery == a2aSending {
+			e.Attempted = time.Now().UTC()
+		}
 		err = s.a2aSave(ctx, st, t)
 		if errors.Is(err, errA2AConflict) {
 			continue
@@ -143,9 +285,58 @@ func (s *Service) a2aClaimInTurn(ctx context.Context, st a2aStore, id string, se
 		if err != nil {
 			return false, err
 		}
-		s.a2aRecordDeliveredHop(ctx, t, *e)
-		s.a2aSignal()
+		if delivery == a2aDelivered {
+			s.a2aRecordDeliveredHop(ctx, t, *e)
+			s.a2aSignal()
+		}
 		return true, nil
+	}
+	return false, errA2AConflict
+}
+
+func a2aReportSuperseded(t *a2aTask, idx int) bool {
+	e := t.Events[idx]
+	for _, later := range t.Events[idx+1:] {
+		if a2aTerminal(later.State) {
+			return true
+		}
+		if e.State == a2aInput && later.Kind == "message" {
+			return true
+		}
+	}
+	return false
+}
+
+// a2aRollbackInTurnWake returns a wake-claimed piggybacked report from sending back to queued after a2aNoDelivery,
+// or discards it if a newer answer or terminal event superseded it while the wake was in flight.
+func (s *Service) a2aRollbackInTurnWake(ctx context.Context, st a2aStore, id string, seq int, reason string) (bool, error) {
+	for range 5 {
+		t, err := decodeA2A(st.A2AGet(ctx, id))
+		if err != nil || t == nil {
+			return false, err
+		}
+		idx := a2aEventIndex(t, seq)
+		if idx < 0 {
+			return false, nil
+		}
+		e := &t.Events[idx]
+		if e.Kind == "message" || e.Delivery != a2aSending {
+			return false, nil
+		}
+		superseded := a2aReportSuperseded(t, idx)
+		if superseded {
+			e.Delivery, e.Attempted, e.DeliveryReason = a2aDiscarded, time.Time{}, ""
+		} else {
+			e.Delivery, e.Attempted, e.DeliveryReason = a2aQueued, time.Time{}, reason
+		}
+		err = s.a2aSave(ctx, st, t)
+		if errors.Is(err, errA2AConflict) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		return !superseded, nil
 	}
 	return false, errA2AConflict
 }

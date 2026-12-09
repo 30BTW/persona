@@ -482,22 +482,28 @@ func (s *Service) dropQueuedTool(conversation, tool string) int {
 // dropQueued takes the queued messages drop picks off conversation's relay queue (one going in right now stays) and
 // says how many went.
 func (s *Service) dropQueued(conversation string, drop func(relayMsg) bool) int {
+	return len(s.takeQueued(conversation, drop))
+}
+
+func (s *Service) takeQueued(conversation string, drop func(relayMsg) bool) []relayMsg {
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !s.relayLocked(context.Background()) {
-		return 0
+		return nil
 	}
 	q := b.st.Queue[conversation]
 	kept := make([]relayMsg, 0, len(q))
+	var taken []relayMsg
 	for i, m := range q {
 		if !drop(m) || i == 0 && b.draining[conversation] {
 			kept = append(kept, m)
+		} else {
+			taken = append(taken, m)
 		}
 	}
-	n := len(q) - len(kept)
-	if n == 0 {
-		return 0
+	if len(taken) == 0 {
+		return nil
 	}
 	if len(kept) == 0 {
 		delete(b.st.Queue, conversation)
@@ -505,7 +511,45 @@ func (s *Service) dropQueued(conversation string, drop func(relayMsg) bool) int 
 		b.st.Queue[conversation] = kept
 	}
 	s.saveRelayBestEffortLocked()
-	return n
+	return taken
+}
+
+// restoreQueued puts card-routed relays removed by takeQueued back onto conversation's queue when a merged assistant
+// wake fails without delivery, avoiding duplicates if an identical relay is already queued.
+func (s *Service) restoreQueued(conversation string, msgs []relayMsg) bool {
+	if conversation == "" || len(msgs) == 0 {
+		return false
+	}
+	b := &s.relays
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !s.relayLocked(context.Background()) {
+		return false
+	}
+	if b.st.Queue == nil {
+		b.st.Queue = map[string][]relayMsg{}
+	}
+	q := b.st.Queue[conversation]
+	added := false
+	for _, m := range msgs {
+		dup := false
+		for _, cur := range q {
+			if cur.CardRouted == m.CardRouted && cur.Card == m.Card && cur.At.Equal(m.At) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			q = append(q, m)
+			added = true
+		}
+	}
+	if !added {
+		return false
+	}
+	b.st.Queue[conversation] = q
+	s.saveRelayBestEffortLocked()
+	return true
 }
 
 // UserStopped: the user stopped a conversation's turn in an app. A reporting one is stopped with what it handed out,

@@ -84,6 +84,7 @@ type askRoute struct {
 	maybeTold       bool
 	delivered       bool      // this rung has actually received the card, rather than merely queued its signal
 	inTurn          time.Time // held when this rung was shown the card in its turn (cardShownInTurn): heldAsks leaves it out
+	wakeInFlight    bool      // true while an A2A assistant wake carrying this card in-turn is in flight
 	standaloneUntil time.Time // when a permission with no open to-do becomes answerable in the app
 	// A card that runs past its last rung goes back to its task's supervisor (reminded) and stays there (parked) until
 	// someone answers or escalates it, reminding the supervisor each askHoldFor, reminders times so far, at most
@@ -814,6 +815,19 @@ func (s *Service) heldAsks(todo, to string) []prompts.SuperviseAsk {
 	return out
 }
 
+// hasInFlightWakeAsk reports whether task todo has a pending card at rung to currently carried by an in-flight A2A
+// assistant wake, so supervision digest rechecks defer instead of dropping sigAsk as moot before the wake resolves.
+func (s *Service) hasInFlightWakeAsk(todo, to string) bool {
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	for _, p := range s.fleet.interactions {
+		if r := p.route; r != nil && !p.claimed && !p.told && r.todo == todo && r.at() == to && r.wakeInFlight {
+			return true
+		}
+	}
+	return false
+}
+
 // routedSessions are the agents with a card on its way up: their needs_you is the card's entry already.
 func (s *Service) routedSessions() map[[2]string]bool {
 	out := map[[2]string]bool{}
@@ -951,7 +965,7 @@ func (s *Service) askTick(now time.Time) {
 			continue
 		}
 		r.step++
-		r.since, r.held, r.delivered = now, now, false
+		r.since, r.held, r.delivered, r.wakeInFlight = now, now, false, false
 		if to := r.at(); to != "" {
 			reason := fmt.Sprintf("not handled in %v", askHoldFor)
 			if release {

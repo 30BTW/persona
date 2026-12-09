@@ -1064,6 +1064,9 @@ func (s *Service) digestEntryForCurrentSignal(ctx context.Context, g superviseSi
 		}
 	}
 	e, ok := s.digestEntry(ctx, g, web)
+	if !ok && g.Kind == sigAsk && s.hasInFlightWakeAsk(g.Todo, g.To) {
+		return prompts.SuperviseEntry{}, false, true
+	}
 	return e, ok, false
 }
 
