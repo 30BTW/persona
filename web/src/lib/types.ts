@@ -1534,7 +1534,7 @@ export interface AssistantInfo extends TodoReadMetadata {
   collaboration_roles?: boolean;
   /** Experimental Agents Highlights tab Labs toggle (#18803, #18807); off by default and absent from older hubs. */
   agents_highlights?: boolean;
-  /** Settings preview Labs toggle (#23352). On by default and absent from older hubs. */
+  /** Legacy Settings preview value that older hubs can still include in their profiles. */
   settings_v2?: boolean;
   /** Visual answer density preference: "auto" (default), "compact", or "text_only". */
   visual_answers_density?: "auto" | "compact" | "text_only";

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Settings v2 NotificationsPage consolidation, 1:1 SSOT right-rail TOC, lazy Message Sources,
-// real read/write controls, and legacy settings_v2=off non-regression (#23352 PR 3).
+// and real read/write controls (#23352).
 import { act, Suspense } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,7 +30,6 @@ import { loadPages } from "../../lib/lazy-page";
 import { resetSourceConversationsForTest } from "../../lib/messaging-sources";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { getState, reset as resetStore } from "../../lib/store";
-import { NotificationSettings } from "../settings/NotificationSettings";
 import { SettingsV2Shell } from "./SettingsV2Shell";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -333,29 +332,6 @@ describe("Settings v2 NotificationsPage", () => {
     await act(async () => retryBtn.click());
     await flush();
     expect(host.querySelector('[role="radiogroup"]')).not.toBeNull();
-  });
-
-  it("leaves legacy NotificationSettings (settings_v2=off) completely untouched", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = typeof input === "string" ? input : input.toString();
-        if (url.includes("/devices/") && url.includes("/prefs")) {
-          return json({ input: true, done: "long", quiet: { enabled: false, start: "23:00", end: "07:00" } });
-        }
-        if (url.includes("/push/ln-mode")) return json({ enabled: true });
-        return json({});
-      }),
-    );
-
-    await act(async () => {
-      root.render(<NotificationSettings />);
-    });
-    await flush();
-
-    // Legacy view still preserves its original outer footers and device note.
-    expect(host.querySelectorAll("[data-group-footer]").length).toBeGreaterThanOrEqual(4);
-    expect(host.textContent).toContain("Browser notification settings apply to this browser.");
   });
 
   it("wires Hub group collaboration and Feishu roundtable template controls with search jump, template validation, and permission gating", async () => {

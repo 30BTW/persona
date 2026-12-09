@@ -478,26 +478,6 @@ export interface SettingsChapterProps {
   showHeading?: boolean;
 }
 
-/** Chapters drawn inside call `onChange` as they come and go, after the commit that drew them (Settings as one long page
- *  lists the chapters of the section being read in its sidebar, SettingsOverview.tsx). */
-export function ChaptersWatched({ onChange, children }: { onChange: () => void; children: ReactNode }) {
-  const latest = useRef(onChange);
-  latest.current = onChange;
-  const value = useMemo<TocContextValue>(() => {
-    let queued = false;
-    const changed = () => {
-      if (queued) return;
-      queued = true;
-      queueMicrotask(() => {
-        queued = false;
-        latest.current();
-      });
-    };
-    return { ...NOOP_CONTEXT, register: () => (changed(), changed) };
-  }, []);
-  return <SettingsTocContext.Provider value={value}>{children}</SettingsTocContext.Provider>;
-}
-
 /** Tracks whether we are already inside a top-level <Group> so nested groups do not register duplicate TOC entries. */
 export const InsideTocGroupContext = createContext(false);
 

@@ -18,7 +18,7 @@ vi.mock("../lib/api", async (orig) => ({
   api: vi.fn((path: string, init?: { method?: string }) => new Promise((resolve) => pending.push({ path, method: init?.method ?? "GET", resolve }))),
 }));
 
-const { LauncherDetailDialog } = await import("./Settings");
+const { LauncherDetailDialog } = await import("./settings/ModelProviders");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

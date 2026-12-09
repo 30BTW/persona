@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Settings v2 PR 4 (#23508):
 // - Polished Integrations, Modules (+ Voice & Meetings / Weekly Review / Task Workspace subpages),
-//   Devices, Hub (+ Recovery subpage), and Labs (official Settings v2 rollback) pages.
+//   Devices, Hub (+ Recovery subpage), and Labs pages.
 // - AssistantScopeBar wired to #23400 multi-assistant portable settings copy API (preview, apply, conflict, all 5 statuses).
 import { act, Suspense } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -32,7 +32,7 @@ import { MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/
 import { resetRoster, setRoster, type Manager } from "../../lib/managers";
 import { writeSettingsFocusMode } from "../../lib/settings/focus-mode";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
-import { getState, patchAssistant, refreshAssistant, reset as resetStore } from "../../lib/store";
+import { patchAssistant, refreshAssistant, reset as resetStore } from "../../lib/store";
 import { readIntegrationsAddress } from "../settings/integrations/compat/legacy-routes";
 import { AssistantScopeBar, PORTABLE_COPY_KEYS } from "./AssistantScopeBar";
 import { SettingsV2Shell } from "./SettingsV2Shell";
@@ -466,7 +466,7 @@ describe("Settings v2 System & Integrations pages", () => {
     expect(host.querySelector('[data-settings-group="hub-version"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="hub-recovery"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="hubs"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-group="about-persona"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-group="about-persona"]')).toBeNull();
 
     // Open Recovery subpage.
     const recoveryRow = host.querySelector<HTMLButtonElement>('[data-settings-group="hub-recovery"] button');
@@ -486,39 +486,26 @@ describe("Settings v2 System & Integrations pages", () => {
     expect(host.querySelector('[data-settings-v2-page="hub"]')).not.toBeNull();
   });
 
-  it("renders Labs with official one-click Settings v2 rollback alongside lazy LabsSettings", async () => {
-    const calls: Array<{ url: string; method: string; manager: string | null; body: unknown }> = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        const method = (init?.method ?? "GET").toUpperCase();
-        const headers = new Headers(init?.headers);
-        if (url.endsWith("/api/v1/assistant") && method === "PUT") {
-          const body = JSON.parse(String(init?.body ?? "{}"));
-          calls.push({ url, method, manager: headers.get(MANAGER_HEADER), body });
-          return json({ manager: "m-default", settings_v2: false, settings_revision: "rev-1" });
-        }
-        if (url.endsWith("/api/v1/assistant")) {
-          return json({
-            manager: "m-default",
-            settings_v2: true,
-            todos_v2: true,
-            tasks_kernel: false,
-            timeline_highlights: false,
-            agents_highlights: false,
-            visual_answers_density: "auto",
-            intelligent_ui_v1: true,
-            visual_answers_lane2b: false,
-            settings_revision: "rev-0",
-          });
-        }
-        return json({});
-      }),
-    );
+  it("renders active experiments in Labs with unique TOC labels", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/api/v1/assistant")) {
+        return json({
+          manager: "m-default",
+          settings_v2: false,
+          todos_v2: true,
+          tasks_kernel: false,
+          timeline_highlights: false,
+          agents_highlights: false,
+          visual_answers_density: "auto",
+          intelligent_ui_v1: true,
+          visual_answers_lane2b: false,
+        });
+      }
+      return json({});
+    }));
 
     installMockObservers(840);
-    act(() => patchAssistant({ machine_id: "mac-1", manager: "m-default", settings_v2: true }));
+    act(() => patchAssistant({ machine_id: "mac-1", manager: "m-default", settings_v2: false }));
     history.replaceState(null, "", "/settings?tab=labs");
     await act(async () => {
       root.render(
@@ -537,33 +524,15 @@ describe("Settings v2 System & Integrations pages", () => {
     expect(labsRail).not.toBeNull();
     const labsToc = [...labsRail!.querySelectorAll("button")].map((b) => b.textContent?.trim() ?? "");
     expect(labsToc.length).toBeGreaterThanOrEqual(5);
-    expect(labsToc[0]).toBe("Settings v2");
     expect(labsToc).toContain(t("settings-labs.todos_v2_title"));
     expect(labsToc).toContain(t("settings-labs.tasks_kernel_title"));
-    expect(labsToc).toContain("Settings preview");
     expect(labsToc).toContain("Visual answers");
     expect(labsToc).toContain("Terminal");
     expect(labsToc).not.toContain("Trial");
     expect(labsToc.every((label) => label.length > 0)).toBe(true);
     expect(new Set(labsToc).size).toBe(labsToc.length);
 
-    const rollbackBtn = host.querySelector<HTMLButtonElement>('[data-testid="settings-v2-rollback-btn"]');
-    expect(rollbackBtn).not.toBeNull();
-
-    await act(async () => rollbackBtn!.click());
-    await flush();
-
-    expect(calls).toEqual([
-      {
-        url: "/api/v1/assistant",
-        method: "PUT",
-        manager: "m-default",
-        body: { settings_v2: false },
-      },
-    ]);
-    expect(getState().assistant?.settings_v2).toBe(false);
-    // Restore for afterEach hygiene.
-    act(() => patchAssistant({ settings_v2: true }));
+    expect(host.querySelector('[data-configuration-field="settings_v2"], [data-testid="settings-v2-rollback-btn"]')).toBeNull();
   });
 });
 

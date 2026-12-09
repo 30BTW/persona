@@ -186,11 +186,11 @@ test("waitForTargetInViewport recovers from a competing snap-back jump and async
     sleep: async (ms) => {
       clock += ms;
       tick += 1;
-      // Simulate SettingsOverview's 160ms settleJump snapping back to General's top after first scroll.
+      // An anchor jump competes with the viewport probe's first scroll.
       if (tick === 2) {
         state.scrollTop = 3278;
       }
-      // Simulate lazy sections mounting above General and expanding document height by +6693px.
+      // Content above the target arrives and increases the scroll height.
       if (tick === 4) {
         state.scrollHeight += 6693;
         state.targetOffsetInContent += 6693;

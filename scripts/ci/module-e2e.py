@@ -299,9 +299,7 @@ WEB = {
 # answer 409: the assistant's memory (kept on the assistant's computer) and GET /api/v1/skills (the Skills inventory
 # asks the assistant's machine; serveSkills answers 409 hub-skills.no_assistant_machine, pinned by skills_test.go).
 # The web renders both refusals as an in-page state (the memory panel and SkillsGroup's failed row with Retry), so the
-# browser's "Failed to load resource" line is the only noise. The desktop Settings long page (SettingsOverview,
-# #21206) mounts the Assistant profile's Skills section while the gate visits Settings, so the skills 409 is logged
-# on the voice flow's /settings?tab=extensions even though the voice module itself is fine. The mock hub answers 404
+# browser's "Failed to load resource" line is the only noise. The mock hub answers 404
 # for what it does not script. Chrome cancels loads in flight with ERR_NETWORK_CHANGED when the machine's interfaces
 # change (another Docker container starting or stopping); the page checks around it still have to pass.
 NETWORK_CHANGED = r"net::ERR_NETWORK_CHANGED"

@@ -57,7 +57,7 @@ import { NoticeDot } from "../../ui/NoticeDot";
 import { SHEET_QUERY, useMedia } from "../../ui/overlay";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { ASSISTANT_PREFIXES } from "../settings/assistant-prefixes";
-import { readIntegrationsAddress, readIntegrationsLink } from "../settings/integrations/compat/legacy-routes";
+import { readIntegrationsAddress, readIntegrationsLink, redirectIntegrationAddress } from "../settings/integrations/compat/legacy-routes";
 import { MODELS_VIEW_PARAM, requestedModelsPage, type ModelsPage } from "../settings/models-pages";
 import {
   categoryState,
@@ -140,10 +140,11 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   const [extensionPageWide, setExtensionPageWide] = useState(false);
   const [wideIntegrations, setWideIntegrations] = useState(false);
   const [spiedCategory, setSpiedCategory] = useState<V2CategoryId | null>(null);
-  const integration = useMemo(
-    () => readIntegrationsAddress(loc.search, loc.path, loc.hash)?.route,
+  const integrationAddress = useMemo(
+    () => readIntegrationsAddress(loc.search, loc.path, loc.hash),
     [loc.search, loc.path, loc.hash],
   );
+  const integration = integrationAddress?.route;
   const integrationUnavailable = integration?.view.kind === "unavailable";
   const namedManager = integration && integrationManager(integration.scope);
   const hasWebShells = useWebShells(integrationUnavailable).length > 0;
@@ -155,6 +156,14 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   const searchInputRef = useRef<HTMLInputElement>(null);
   const streamApiRef = useRef<ContinuousScrollApi>(null);
   const contentId = useId();
+
+  useLayoutEffect(() => {
+    if (!integrationAddress) return;
+    const destination = redirectIntegrationAddress(loc.search, loc.hash, loc.path, integrationAddress);
+    if (!destination) return;
+    history.replaceState(history.state, "", BASE + destination);
+    setLoc(readLoc());
+  }, [integrationAddress, loc.search, loc.path, loc.hash]);
 
   // Toggle outer desktop sidebar visibility only when full-screen focus mode is explicitly enabled on desktop.
   useLayoutEffect(() => {
@@ -230,6 +239,15 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
     (routeCategory === "models" ? requestedModelsPage(loc.search, loc.hash, sub) : null) ?? "connections";
   const manager = explicitManager ?? otherManager(picked ?? undefined);
   const effectiveAssistantScoped = Boolean(activeMeta.assistantScoped || activeModuleSub?.assistantScoped);
+
+  const previousPick = useRef(picked);
+  useLayoutEffect(() => {
+    if (previousPick.current === picked) return;
+    previousPick.current = picked;
+    if (routeCategory !== "integrations" || integrationUnavailable) return;
+    history.replaceState(categoryState(history.state), "", BASE + buildV2Href("integrations"));
+    setLoc(readLoc());
+  }, [picked, routeCategory, integrationUnavailable]);
 
   useEffect(() => {
     if (!streamActive) setSpiedCategory(null);
@@ -401,14 +419,15 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
     !streamActive &&
     wideIntegrations &&
     routeCategory === "integrations" &&
+    (!namedManager || namedManager === targetManager) &&
     isIntegrationDetail;
 
   const goBack = () => {
     if (activeModuleSub) return navigateCategory("modules");
     if (isRecoverySubpage) return navigateCategory("hub");
     if (isAdmissionSubpage) return navigateCategory("automation", { manager: linkedManager });
-    if (integrationUnavailable && parent) return history.back();
-    if (routeCategory === "integrations" && integration && integration.view.kind !== "list") {
+    if (parent) return history.back();
+    if (integration && (integration.view.kind !== "list" || (namedManager && namedManager !== targetManager))) {
       return openIntegration({ scope: integrationScope(), view: { kind: "list" }, filter: integrationUnavailable ? "all" : integration.filter }, "root");
     }
     toMobileList();
@@ -420,9 +439,9 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
     [modifiedOnly, assistantStore, loc.search, scrollMode],
   );
 
-  const pageKey = effectiveAssistantScoped
-    ? `${routeCategory}/${sub ?? ""}@${explicitManager ?? targetManager}`
-    : `${routeCategory}/${sub ?? ""}`;
+  // Integrations owns its detail routes and keeps their shared host mounted as the address changes.
+  const page = routeCategory === "integrations" ? routeCategory : `${routeCategory}/${sub ?? ""}`;
+  const pageKey = effectiveAssistantScoped ? `${page}@${explicitManager ?? targetManager}` : page;
   const widePage = routeCategory === "integrations";
   const useTocLayout = !listed && !widePage && !streamActive;
   // An anchor scroll must measure the page without the entrance transform.
@@ -936,6 +955,7 @@ function SidebarItemRow({
       onClick={() => onPick(id)}
       aria-current={selected ? "page" : undefined}
       aria-controls={contentId}
+      aria-label={notice ? `${label}, ${t("sidebar.labs_unseen")}` : undefined}
       className="sv2-nav-item max-sm:min-h-11"
     >
       {selected && <span aria-hidden="true" className="sv2-nav-indicator" />}
@@ -964,7 +984,7 @@ function V2MobileList({ onPick }: { onPick: (id: V2CategoryId) => void }) {
                 hint={categoryHint(c)}
                 onClick={() => onPick(c.id)}
               >
-                {c.id === "labs" && labsUnseen ? <NoticeDot /> : undefined}
+                {c.id === "labs" && labsUnseen ? <><NoticeDot /><span className="sr-only">{t("sidebar.labs_unseen")}</span></> : undefined}
               </Row>
             ))}
           </Group>

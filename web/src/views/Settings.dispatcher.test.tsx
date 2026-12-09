@@ -4,31 +4,21 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { Settings } from "./Settings";
 
-const { profile, loadV2 } = vi.hoisted(() => ({
-  profile: { settings_v2: undefined as boolean | undefined },
-  loadV2: vi.fn(),
-}));
+const loadEntry = vi.hoisted(() => vi.fn());
 
 vi.mock("../lib/store", () => ({
-  useStore: (select: (state: { assistant: typeof profile | null }) => unknown) => select({ assistant: profile }),
-}));
-vi.mock("./SettingsLegacy", () => ({
-  Settings: ({ onToggleSidebar }: { onToggleSidebar: () => void }) => <button onClick={onToggleSidebar}>Legacy Settings</button>,
-  assistantFooter: vi.fn(),
-}));
-vi.mock("./settings/ModelProviders", () => ({
-  LauncherDetailDialog: vi.fn(),
+  useStore: () => { throw new Error("The Settings entry should open independently of the store"); },
 }));
 vi.mock("./settings-v2/SettingsV2Entry", () => {
-  loadV2();
+  loadEntry();
   return {
     default: ({ onToggleSidebar }: { onToggleSidebar: () => void }) => (
-      <div data-settings-v2><button onClick={onToggleSidebar}>Settings v2</button></div>
+      <button onClick={onToggleSidebar}>Settings</button>
     ),
   };
 });
 
-it("loads Settings v2 when the hub reports true and uses legacy Settings when the flag is absent or false", async () => {
+it("loads the Settings home on demand without waiting for the assistant profile", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   const root = createRoot(host);
@@ -37,26 +27,14 @@ it("loads Settings v2 when the hub reports true and uses legacy Settings when th
     <Suspense fallback={null}><Settings onToggleSidebar={toggleSidebar} /></Suspense>,
   ));
   try {
+    expect(loadEntry).not.toHaveBeenCalled();
     await render();
-    expect(host.textContent).toBe("Legacy Settings");
-    expect(loadV2).not.toHaveBeenCalled();
-
-    profile.settings_v2 = false;
-    await render();
-    expect(host.textContent).toBe("Legacy Settings");
-    expect(loadV2).not.toHaveBeenCalled();
-
-    profile.settings_v2 = true;
-    await render();
-    await vi.waitFor(() => expect(host.querySelector("[data-settings-v2]")?.textContent).toBe("Settings v2"));
-    expect(loadV2).toHaveBeenCalledOnce();
+    await act(() => vi.dynamicImportSettled());
+    expect(host.textContent).toBe("Settings");
+    expect(loadEntry).toHaveBeenCalledOnce();
     act(() => host.querySelector("button")!.click());
     expect(toggleSidebar).toHaveBeenCalledOnce();
 
-    profile.settings_v2 = false;
-    await render();
-    expect(host.textContent).toBe("Legacy Settings");
-    expect(host.querySelector("[data-settings-v2]")).toBeNull();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

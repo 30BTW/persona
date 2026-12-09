@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-// Settings' three groups (docs/assistant/managers.md "The current assistant"): "<name>'s settings" with the current
-// assistant's avatar and a Switch that opens the sidebar's list, "This device" and "Hub", in that order, with their lines;
-// the first group's pages ask the current assistant only, read again for another, and an item of theirs open when the
-// pick changes goes back to its list.
+// Settings navigation, assistant scope, and retained connector bookmarks.
 import { installedMailbox, preloadMailbox } from "../test/installed-mailbox";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -14,16 +11,10 @@ vi.hoisted(() => {
 });
 vi.mock("../lib/store", async (original) => ({
   ...(await original<typeof import("../lib/store")>()),
-  useStore: (select: (state: Record<string, unknown>) => unknown) => select({ features: ["channels", "extension_manager", "connectors", ...(viewport.lark ? ["lark"] : [])], machines: [], sessions: {}, todos: [], interactions: [], mutes: { spaces: [], sessions: [] }, conn: "online", link: { networkUp: true, restarting: false }, hubName: "", mesh: [], loaded: true }),
+  useStore: (select: (state: Record<string, unknown>) => unknown) => select({ features: ["channels", "extension_manager", "connectors", ...(viewport.lark ? ["lark"] : [])], machines: [], sessions: {}, todos: [], interactions: [], answered: {}, mutes: { spaces: [], sessions: [] }, conn: "online", link: { networkUp: true, restarting: false }, hubName: "", mesh: [], loaded: true }),
 }));
 vi.mock("./settings/ShortcutSettings", () => ({ ShortcutSettings: () => <div data-page="shortcuts" /> }));
-vi.mock("./settings/NotificationSettings", () => ({ NotificationSettings: () => <div data-page="notifications" /> }));
 vi.mock("./settings/ModelConfiguration", () => ({ ModelConfiguration: () => <div data-page="model-config" /> }));
-vi.mock("./settings/KnowledgeSelection", () => ({ KnowledgeSelection: () => <div data-page="knowledge-selection" /> }));
-vi.mock("./settings/TranslationSettings", () => ({ TranslationSettings: () => <div data-page="translation" /> }));
-vi.mock("./settings/AssistantSettings", () => ({ AssistantSettings: () => <div data-page="persona" /> }));
-vi.mock("./settings/SidebarPages", () => ({ SidebarPagesGroup: () => <div data-page="sidebar-pages" /> }));
-vi.mock("./settings/StartPage", () => ({ StartPageGroup: () => <div data-page="start-page" /> }));
 vi.mock("../lib/pwa", async (original) => ({ ...(await original<typeof import("../lib/pwa")>()), useInstall: () => "installed" }));
 vi.mock("./settings/AgentSettings", () => ({ AgentSettings: ({ agent }: { agent: string }) => <div data-page="agent" data-agent={agent} /> }));
 vi.mock("./settings/IntegrationDetail", async (original) => {
@@ -42,7 +33,7 @@ vi.mock("./settings/AgentGroup", () => ({ AgentGroup: () => <div data-page="agen
 import { t } from "../i18n";
 import { chooseManager, resetManagerChoice } from "../lib/manager-choice";
 import { resetRoster, setRoster, type ManagerList } from "../lib/managers";
-import { Settings } from "./Settings";
+import { SettingsV2Shell as Settings } from "./settings-v2/SettingsV2Shell";
 import { loadPages } from "../lib/lazy-page";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -113,101 +104,48 @@ const switchTo = async (id: string | null) => {
 const navGroups = () => [...host.querySelectorAll<HTMLElement>("[data-settings-nav-group]")];
 const asked = (path: string) => calls.filter((c) => c.path === path).map((c) => c.manager);
 
-describe("Settings' groups", () => {
-  it("are the current assistant's, this device's and the hub's, in that order, with their titles and lines, then Labs untitled", async () => {
-    setRoster(ROSTER);
+describe("Settings categories", () => {
+  it("groups desktop categories in Preferences, Intelligence, Capabilities, and System", async () => {
     await mount("/settings?tab=shortcuts");
-    const groups = navGroups();
-    expect(groups.map((g) => g.dataset.settingsNavGroup)).toEqual(["assistant", "device", "hub", "labs"]);
-    expect(groups[0].textContent).toContain(t("settings-nav.group_assistant", { name: "助手" }));
-    expect(groups[0].querySelector("[data-assistant-avatar]")?.getAttribute("data-assistant-avatar")).toBe("assistant");
-    expect(groups[0].querySelector("[data-settings-switch]")?.textContent).toBe(t("settings-nav.switch"));
-    expect(groups[0].textContent).toContain(t("settings-nav.assistant_footer", { name: "助手" }));
-    expect(groups[1].textContent).toContain(t("settings-nav.group_device"));
-    expect(groups[2].textContent).toContain(t("settings-nav.group_hub"));
-    expect(groups[2].textContent).toContain(t("settings-nav.hub_footer"));
-    // the rows: the assistant's profile in the first, the hub's own page in the last named group, never called like a group
-    expect(groups[0].textContent).toContain(t("settings-nav.tab_profile"));
-    expect(groups[2].textContent).toContain(t("settings-nav.tab_hub"));
-    expect(groups[1].textContent).not.toContain(t("settings-nav.tab_advanced"));
-    expect(groups[2].textContent).toContain(t("settings-nav.tab_advanced"));
-    const hubRows = [...groups[2].querySelectorAll("button")].map((button) => button.textContent);
-    expect(hubRows).not.toContain(t("settings-nav.tab_devices"));
-    expect(hubRows).not.toContain(t("settings-nav.tab_managers"));
-    // Labs on its own: only its row, no title or line of a group
-    expect(groups[3].textContent).toBe(t("settings-nav.tab_labs"));
-    expect(groups[3].children).toHaveLength(1);
+    expect(navGroups().map((g) => g.dataset.settingsNavGroup)).toEqual(["preferences", "intelligence", "capabilities", "system"]);
+    expect(navGroups()[1].querySelector('[data-settings-v2-tab="assistant"]')).not.toBeNull();
+    expect(navGroups()[3].querySelector('[data-settings-v2-tab="labs"]')).not.toBeNull();
   });
 
-  it("are the phone's first page too", async () => {
+  it("shows the same groups on the phone's first page", async () => {
     viewport.phone = true;
-    setRoster(ROSTER);
     await mount("/settings");
     const sections = [...host.querySelectorAll<HTMLElement>("[data-settings-group^='nav-']")];
-    expect(sections.map((s) => s.dataset.settingsGroup)).toEqual(["nav-assistant", "nav-device", "nav-hub", "nav-labs"]);
-    expect(sections[0].textContent).toContain(t("settings-nav.group_assistant", { name: "助手" }));
-    expect(sections[0].querySelector("[data-settings-switch]")).not.toBeNull();
-    expect(sections[1].textContent).not.toContain(t("settings-nav.tab_advanced"));
-    expect(sections[2].textContent).toContain(t("settings-nav.tab_advanced"));
-    expect(sections[3].querySelector("[data-group-title]")).toBeNull();
+    expect(sections.map((s) => s.dataset.settingsGroup)).toEqual(["nav-preferences", "nav-intelligence", "nav-capabilities", "nav-system"]);
+    expect(sections[3].textContent).toContain(t("settings-v2.cat_labs"));
   });
 
-  it.each([false, true])("opens the local confirmation from its old address at phone=%s", async (phone) => {
+  it.each([false, true])("opens device-local confirmation from its old address at phone=%s", async (phone) => {
     viewport.phone = phone;
     setRoster(ROSTER);
     await mount("/settings?tab=advanced#outward-confirmation");
-    expect(location.search).toBe("?tab=general");
+    expect(location.search + location.hash).toBe("?tab=advanced#outward-confirmation");
     expect(host.querySelector('[data-settings-group="outward-confirmation"]')?.textContent).toContain(t("settings-meta.device"));
-    expect(location.hash).toBe("#outward-confirmation");
   });
 
-  it.each([false, true])("keeps assistant and device management together in Advanced at phone=%s", async (phone) => {
-    viewport.phone = phone;
+  it("selects the assistant in scope for an automation page", async () => {
     setRoster(ROSTER);
-    await mount("/settings?tab=advanced");
-    const advanced = host.querySelector(phone ? '[role="region"][tabindex="0"]' : '[data-settings-section="advanced"]');
-    expect(advanced?.textContent).toContain(t("settings-meta.server"));
-    const rows = [...advanced!.querySelectorAll("[data-row-label]")].map((row) => row.textContent);
-    expect(rows).toContain(t("settings-nav.tab_managers"));
-    expect(rows).toContain(t("settings-nav.tab_devices"));
-    expect(advanced?.querySelector('[data-settings-group="outward-confirmation"]')).toBeNull();
-  });
-
-  it("open the sidebar's list from Switch, and follow the assistant picked there", async () => {
-    setRoster(ROSTER);
-    await mount("/settings?tab=shortcuts");
-    await act(async () => host.querySelector<HTMLButtonElement>("[data-settings-switch]")!.click());
+    await mount("/settings?tab=automation");
+    const radios = [...host.querySelectorAll<HTMLButtonElement>('[data-settings-scope-bar] [role="radio"]')];
+    expect(radios).toHaveLength(3);
+    expect(radios[0].getAttribute("aria-checked")).toBe("true");
+    await act(async () => radios[1].click());
     await flush();
-    const rows = [...document.body.querySelectorAll<HTMLElement>("[role=menuitemradio]")];
-    expect(rows.map((r) => r.textContent?.includes("工作"))).toContain(true);
-    expect(rows).toHaveLength(3);
-    const actions = [...document.body.querySelectorAll<HTMLElement>("[role=menuitem]")].map((r) => r.textContent);
-    expect(actions).toEqual(expect.arrayContaining([t("sidebar.new_assistant"), t("sidebar.manage_assistants")]));
-    await act(async () => rows.find((r) => r.textContent?.includes("工作"))!.click());
-    await flush();
-    expect(navGroups()[0].textContent).toContain(t("settings-nav.group_assistant", { name: "工作" }));
-    expect(navGroups()[0].textContent).toContain(t("settings-nav.assistant_footer", { name: "工作" }));
-  });
-
-  it("show the title and Switch with one assistant, and no Switch on a hub without a roster", async () => {
-    roster = { default: "assistant", managers: [ROSTER.managers[0]] };
-    setRoster(roster);
-    await mount("/settings?tab=shortcuts");
-    expect(navGroups()[0].textContent).toContain(t("settings-nav.group_assistant", { name: "助手" }));
-    expect(navGroups()[0].querySelector("[data-settings-switch]")).not.toBeNull();
-    await act(async () => root.render(null));
-    roster = null; // a hub from before the roster: 404
-    resetRoster();
-    await mount("/settings?tab=shortcuts");
-    expect(navGroups()[0].textContent).toContain(t("settings-nav.group_assistant", { name: "Persona" }));
-    expect(navGroups()[0].querySelector("[data-settings-switch]")).toBeNull();
+    const selected = host.querySelector('[data-settings-scope-bar] [role="radio"][aria-checked="true"]');
+    expect(selected?.textContent).toContain(ROSTER.managers[1].name);
+    expect(location.search).toBe("?tab=automation");
   });
 });
 
 describe("the current assistant's pages", () => {
   it("ask its manager for session triage, and ask again for another assistant made current", async () => {
     setRoster(ROSTER);
-    await mount("/settings?tab=persona");
+    await mount("/settings?tab=persona#triage");
     expect(asked("/api/v1/agents/triage")).toEqual([null]);
     await switchTo("m-1");
     expect(asked("/api/v1/agents/triage")).toEqual([null, "m-1"]);

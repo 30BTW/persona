@@ -245,14 +245,9 @@ function serveThemes() {
   vi.mocked(api).mockImplementation(async (path) => ({ themes: path === tokenPath ? [content] : [forest] }));
 }
 
-it("discovers content themes on demand even when the assistant omits settings_v2", async () => {
+it.each([undefined, false])("discovers content themes on demand with a legacy preview value of %s", async (settings_v2) => {
   serveThemes();
-  state.assistant = { manager: "assistant-a", settings_v2: false };
-  await renderThemes(true);
-  expect(tokensRequested()).toHaveLength(0);
-  expect(host.querySelector("select")?.options[1]?.value).toBe(forestKey);
-
-  delete state.assistant.settings_v2;
+  state.assistant = { manager: "assistant-a", settings_v2 };
   await renderThemes();
   await refresh();
   expect(tokensRequested()).toHaveLength(0);
@@ -268,15 +263,15 @@ it("discovers content themes on demand even when the assistant omits settings_v2
 
 it("does not request the content catalog for a saved palette with the picker closed", async () => {
   serveThemes();
-  state.assistant = { settings_v2: true };
+  state.assistant = {};
   localStorage.setItem(themeStorageKey, forestKey);
   await renderThemes();
   expect(api).toHaveBeenCalledExactlyOnceWith("/extensions/-/themes");
 });
 
-it("waits for the live assistant profile when the display snapshot has Settings v2 on", async () => {
+it("waits for the live assistant profile when a display snapshot is available", async () => {
   serveThemes();
-  state.assistant = { settings_v2: true };
+  state.assistant = {};
   state.restored = true;
   localStorage.setItem(themeStorageKey, contentKey);
   await renderThemes();
@@ -284,12 +279,6 @@ it("waits for the live assistant profile when the display snapshot has Settings 
   expect(contentStyle()).toBeNull();
 
   state.restored = false;
-  state.assistant.settings_v2 = false;
-  await renderThemes();
-  expect(tokensRequested()).toHaveLength(0);
-  expect(localStorage.getItem(themeStorageKey)).toBe(contentKey);
-
-  state.assistant.settings_v2 = true;
   await renderThemes();
   expect(tokensRequested()).toHaveLength(1);
   expect(contentStyle()).not.toBeNull();
@@ -297,7 +286,7 @@ it("waits for the live assistant profile when the display snapshot has Settings 
 
 it("uses one active theme and can reset, even when the two catalogs contain the same ID", async () => {
   serveThemes();
-  state.assistant = { settings_v2: true };
+  state.assistant = {};
   await renderThemes(true);
   const html = document.documentElement;
 
@@ -359,21 +348,21 @@ it("keeps a saved choice until a cold catalog read gives a definitive answer", a
   expect(contentStyle()).not.toBeNull();
 });
 
-it("clears styles as soon as Labs turns off and rechecks the saved choice when enabled again", async () => {
+it("clears styles while the Hub does not advertise extensions and rechecks the saved choice when it does", async () => {
   serveThemes();
-  state.assistant = { settings_v2: true };
+  state.assistant = {};
   localStorage.setItem(themeStorageKey, contentKey);
   await renderThemes();
   expect(contentStyle()).not.toBeNull();
 
-  state.assistant.settings_v2 = false;
+  state.features = [];
   await renderThemes();
   expect(contentStyle()).toBeNull();
   await refresh();
   expect(tokensRequested()).toHaveLength(1);
   expect(localStorage.getItem(themeStorageKey)).toBe(contentKey);
 
-  state.assistant.settings_v2 = true;
+  state.features = ["extensions"];
   await renderThemes();
   expect(tokensRequested()).toHaveLength(2);
   expect(contentStyle()).not.toBeNull();
@@ -381,7 +370,7 @@ it("clears styles as soon as Labs turns off and rechecks the saved choice when e
 
 it("does not use the previous assistant's content catalog while reading the new one", async () => {
   serveThemes();
-  state.assistant = { manager: "assistant-a", settings_v2: true };
+  state.assistant = { manager: "assistant-a" };
   localStorage.setItem(themeStorageKey, contentKey);
   await renderThemes();
   expect(contentStyle()).not.toBeNull();

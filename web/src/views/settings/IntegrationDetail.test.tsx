@@ -1817,7 +1817,7 @@ describe("integration detail parity", () => {
   it("keeps both resource drafts across the measured 740 px Settings breakpoint", async () => {
     currentChannels.larkx_chat.thread_mode = "per_group_and_topic";
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-    const { Settings } = await import("../Settings");
+    const { SettingsV2Shell: Settings } = await import("../settings-v2/SettingsV2Shell");
     let width = 740;
     let resize!: () => void;
     const measure = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => width);
@@ -2711,7 +2711,7 @@ describe("unified capability detail shell (#17762)", () => {
 
   it("preserves the mounted detail instance, open Advanced disclosure, and unsaved drafts across the 740px breakpoint", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-    const { Settings } = await import("../Settings");
+    const { SettingsV2Shell: Settings } = await import("../settings-v2/SettingsV2Shell");
     let width = 820;
     let resize!: () => void;
     const measure = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => width);

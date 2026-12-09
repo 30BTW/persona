@@ -6,7 +6,7 @@ import { setToken } from "../lib/api";
 import { loadPages } from "../lib/lazy-page";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../lib/manager-choice";
 import { getState, refreshAssistant, reset } from "../lib/store";
-import { Settings } from "./Settings";
+import { SettingsV2Shell as Settings } from "./settings-v2/SettingsV2Shell";
 import type { IntegrationsRoute } from "../lib/settings-href";
 
 vi.hoisted(() => {

@@ -29,12 +29,10 @@ import { initI18n, t } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { resetRoster, setRoster } from "../../lib/managers";
-import { navigate } from "../../lib/router";
 import { resetTodosV2StateForTest } from "../../lib/settings/task-attention";
 import { writeSettingsFocusMode } from "../../lib/settings/focus-mode";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { patchAssistant, reset as resetStore } from "../../lib/store";
-import { Settings as LegacySettings } from "../SettingsLegacy";
 import { SettingsV2Shell } from "../settings-v2/SettingsV2Shell";
 import { TaskAttentionSettingsCard } from "./TaskAttentionSettingsCard";
 
@@ -133,7 +131,7 @@ afterEach(async () => {
   await initI18n("zh-Hans");
 });
 
-describe("TaskAttentionSettingsCard & Settings v2 / Legacy integration", () => {
+describe("TaskAttentionSettingsCard and Settings integration", () => {
   it("reads and saves all six attention preferences through task-attention.ts with validation and 409 conflict refresh", async () => {
     let profile = {
       manager: "work",
@@ -316,64 +314,5 @@ describe("TaskAttentionSettingsCard & Settings v2 / Legacy integration", () => {
     await flush(12);
     expect(host.querySelector('[data-settings-row="configuration-assistant-todos-v2-todos_v2"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="configuration-assistant-tasks-kernel-tasks_kernel"]')).not.toBeNull();
-  });
-
-  it("renders formal Modules and Task Attention in legacy Assistant profile while keeping General local and Labs intact", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.endsWith("/api/v1/assistant/modules")) {
-          return json({
-            enabled: ["task-workspace"],
-            disabled: [],
-            opt_in: ["personal-todos", "task-workspace"],
-            loaded: ["task-workspace"],
-            restart_required: false,
-          });
-        }
-        if (url.endsWith("/api/v1/assistant")) {
-          return json({
-            manager: "assistant",
-            settings_v2: false,
-            todos_v2: true,
-            tasks_kernel: true,
-            todos_v2_auto_seen: "all_autonomous",
-            todos_v2_pending_review_sla_hours: 24,
-            todos_v2_can_wait_sla_hours: 48,
-            todos_v2_quiet_hours: "",
-            todos_v2_digest_window_minutes: 30,
-            todos_v2_fold_children: true,
-          });
-        }
-        if (url.endsWith("/api/v1/assistant/tasks")) return json({ tasks: [] });
-        return json({ error: "not found" }, 404);
-      }),
-    );
-
-    act(() => patchAssistant({ manager: "assistant", settings_v2: false, todos_v2: true, tasks_kernel: true }));
-    history.replaceState(null, "", "/settings?tab=persona");
-    await act(async () => {
-      root.render(
-        <Suspense fallback={null}>
-          <LegacySettings onToggleSidebar={() => {}} />
-        </Suspense>,
-      );
-    });
-    await flush(12);
-
-    // Legacy desktop overview renders ManagerModulesPanel and TaskAttentionSettingsCard under assistant-scoped Persona,
-    // keeps browser-local General free of Manager module controls, and preserves Labs cards.
-    expect(host.querySelector('[data-settings-section="general"] [data-settings-group="manager-modules"]')).toBeNull();
-    expect(host.querySelector('[data-settings-section="persona"] [data-settings-group="manager-modules"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-section="persona"] [data-manager-module="personal-todos"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-section="persona"] [data-manager-module="task-workspace"]')).not.toBeNull();
-
-    expect(host.querySelector('[data-settings-section="persona"] [data-settings-group="task-attention"]')).not.toBeNull();
-    expect(host.querySelectorAll('[data-settings-section="persona"] [data-task-attention-settings] [data-todos-v2-pref]')).toHaveLength(6);
-
-    await act(async () => navigate("/settings?tab=labs"));
-    await flush(12);
-    expect(host.querySelector('[data-settings-section="labs"] [data-settings-row="configuration-assistant-tasks-kernel-tasks_kernel"]')).not.toBeNull();
   });
 });

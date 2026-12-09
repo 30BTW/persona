@@ -1,6 +1,5 @@
 /* Settings v2 focused workspace & typography styles (#23352).
- * Imported only inside the lazy SettingsV2Entry chunk so FIRST_SCREEN_BUDGET is untouched
- * and settings_v2=off stays pixel-identical to SettingsLegacy.
+ * Imported only inside the lazy SettingsV2Entry chunk so FIRST_SCREEN_BUDGET is untouched.
  * Uses only Persona design-system tokens and rem/token font sizes (zero hex literals, zero px font sizes). */
 
 /* Focused desktop workspace: flush full-bleed layout with outer icon rail hidden while Settings v2 is active. */

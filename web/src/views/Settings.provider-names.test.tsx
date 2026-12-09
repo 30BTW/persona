@@ -35,7 +35,8 @@ vi.mock("../ui/atoms", async (original) => ({ ...(await original<typeof import("
 const forgotten = vi.hoisted(() => ({ n: 0 }));
 vi.mock("../lib/provider-names", async (original) => ({ ...(await original<typeof import("../lib/provider-names")>()), forgetProviderNames: () => void forgotten.n++ }));
 
-import { LauncherDetailDialog, Settings } from "./Settings";
+import { LauncherDetailDialog } from "./settings/ModelProviders";
+import { SettingsV2Shell as Settings } from "./settings-v2/SettingsV2Shell";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;

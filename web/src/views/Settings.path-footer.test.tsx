@@ -37,7 +37,7 @@ vi.mock("../lib/api", async (original) => ({
 import { t } from "../i18n";
 import { resetManagerChoice } from "../lib/manager-choice";
 import { resetRoster } from "../lib/managers";
-import { Settings } from "./Settings";
+import { SettingsV2Shell as Settings } from "./settings-v2/SettingsV2Shell";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;

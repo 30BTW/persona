@@ -23,7 +23,7 @@ const extension = {
 const browserToken = { id: "device-browser", name: "Desktop browser", kind: "web", role: "full" };
 const archive = new URL("browser-extension.zip", base).href;
 
-async function scenario(browser, v2, width, theme) {
+async function scenario(browser, width, theme) {
   const context = await browser.newContext({
     baseURL: base.origin, viewport: { width, height: 800 }, hasTouch: width < 768,
     colorScheme: theme, reducedMotion: "reduce", serviceWorkers: "block", permissions: ["clipboard-read", "clipboard-write"],
@@ -43,7 +43,7 @@ async function scenario(browser, v2, width, theme) {
       const method = route.request().method();
       if (pathname === "/api/v1/assistant" && method === "GET") {
         const response = await route.fetch({ maxRedirects: 0 });
-        return route.fulfill({ response, json: { ...await response.json(), settings_v2: v2 } });
+        return route.fulfill({ response, json: { ...await response.json(), settings_v2: theme === "light" ? false : undefined } });
       }
       if (pathname === tokenPath && method === "GET") {
         return route.fulfill({ json: {
@@ -65,13 +65,12 @@ async function scenario(browser, v2, width, theme) {
     page.on("pageerror", (error) => pageErrors.push(error.message));
     const card = page.locator(cardSelector);
     await page.goto(width >= 768 ? "/settings" : "/settings?tab=devices");
-    if (v2) await expect(page.locator("[data-settings-v2]")).toBeVisible();
+    await expect(page.locator("[data-settings-v2]")).toBeVisible();
     if (width >= 768) {
       await page.getByRole("textbox", { name: "Search settings" }).fill("Download ZIP");
       await page.getByRole("button", { name: /Browser extension/i }).click();
       await expect(card).toBeInViewport();
     }
-    await expect(page.locator("[data-settings-v2]")).toHaveCount(v2 ? 1 : 0);
     await expect(card.getByText(extension.name, { exact: true })).toBeVisible();
     await expect(page.getByText(extension.name, { exact: true })).toHaveCount(1);
     await expect(card.getByText("Paired", { exact: true })).toBeVisible();
@@ -103,7 +102,7 @@ async function scenario(browser, v2, width, theme) {
     assert.ok(await card.evaluate((el) => el.scrollWidth <= el.clientWidth), "Settings card overflows horizontally");
     if (shots) {
       await card.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: join(shots, `browser-extension-${v2 ? "v2" : "legacy"}-${width}-${theme}.png`) });
+      await page.screenshot({ path: join(shots, `browser-extension-${width}-${theme}.png`) });
     }
     await card.getByRole("button", { name: "Copy Chrome page address" }).click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("chrome://extensions");
@@ -130,8 +129,8 @@ async function scenario(browser, v2, width, theme) {
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, ...(process.env.CHROME_BIN ? {} : { channel: "chrome" }) });
 try {
-  for (const [v2, width, theme] of [[false, 1280, "light"], [true, 1280, "dark"], [true, 390, "light"], [false, 390, "dark"]]) {
-    await scenario(browser, v2, width, theme);
+  for (const [width, theme] of [[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]]) {
+    await scenario(browser, width, theme);
   }
   console.log("Browser extension Settings download, setup, clipboard and credential revocation passed.");
 } finally {

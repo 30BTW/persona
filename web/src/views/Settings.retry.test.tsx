@@ -27,7 +27,7 @@ import { resetManagerChoice } from "../lib/manager-choice";
 import { resetRoster } from "../lib/managers";
 import { settleRosterDefault } from "../lib/manager-choice";
 import { t } from "../i18n";
-import { Settings } from "./Settings";
+import { SettingsV2Shell as Settings } from "./settings-v2/SettingsV2Shell";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

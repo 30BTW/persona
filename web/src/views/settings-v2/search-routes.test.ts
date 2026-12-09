@@ -14,12 +14,12 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ["general", { category: "general" }, [
     "general-basics", "language", "account-language", "reply-motion", "starred-messages", "needs-you-auto-open",
     "main-chat-return-position", "start-page", "open-on", "settings-translation", "translate-auto", "translate-model",
-    "translate-reply-display",
+    "translate-reply-display", "about-persona",
   ]],
   ["general", { category: "appearance" }, ["recent-chats", "sidebar-usage", "sidebar-usage-alert", "usage", "sidebar-pages"]],
   ["general", { category: "agents" }, ["agent-preferences", "agent-open", "agent-details"]],
   ["general", { category: "devices" }, ["this-browser", "hub-address", "computers", "install-app", "disconnect"]],
-  ["general", { category: "hub" }, ["hubs", "about-persona"]],
+  ["general", { category: "hub" }, ["hubs"]],
   ["general", { category: "safety" }, ["outward-confirmation"]],
   ["appearance", { category: "appearance" }, [
     "appearance", "theme", "surface-style", "theme-color", "extension-theme", "typography", "text-size", "tray-height", "font",

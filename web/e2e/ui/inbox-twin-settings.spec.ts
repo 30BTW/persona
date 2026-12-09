@@ -91,14 +91,11 @@ for (const width of [1280, 390]) {
       await expect(toggle).toBeEnabled();
       expect(writes).toEqual([true, false]);
 
-      if (width === 1280) {
-        await page.getByRole("textbox", { name: "Search settings" }).fill("draft replies");
-        await page.getByRole("button", { name: /AI twin/ }).click();
-      } else {
-        const toc = page.getByRole("navigation", { name: "On this page" });
-        await toc.getByRole("button", { name: "Proactive & notifications" }).click();
-        await toc.getByRole("button", { name: "Inbox handling" }).click();
+      if (width === 390) {
+        await page.locator("[data-settings-v2] header").getByRole("button", { name: "Back" }).click();
       }
+      await page.getByRole("textbox", { name: "Search settings" }).fill("draft replies");
+      await page.getByRole("button", { name: /AI twin/ }).click();
       await expectInsideViewport(row);
 
       await page.goto("/settings?tab=models&purpose=inbox.agent");

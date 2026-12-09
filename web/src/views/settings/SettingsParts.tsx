@@ -13,10 +13,6 @@ export const settingsInputClass = `w-full ${FIELD}`;
 /** A field as wide as its content within a row (a select, a time); a finger's height on a touch screen. */
 export const settingsFieldClass = `min-w-0 max-w-full ${FIELD} pointer-coarse:min-h-11`;
 
-/** Settings as one long page explains the row under the pointer or the focus on the right (SettingsOverview.tsx), so
- *  a row's hint stays one line there even where it would wrap. */
-export const HintsInPanel = createContext(false);
-
 /** Settings v2 keeps row hints to a single crisp line with the full text on hover. */
 export const CompactRowHints = createContext(false);
 
@@ -175,9 +171,8 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([t
 /** `wrapHint`: the hint wraps onto more lines instead of being cut at one (a sentence that says what the row does).
  *  `anchor`: the row's `data-settings-row`, where a settings search result (settings/search.ts) scrolls to. */
 export function Row({ label, hint, children, onClick, mono, icon, wrapHint, wrapValue, stackOnNarrow, wrapLabel, anchor }: { label: React.ReactNode; hint?: React.ReactNode; children?: React.ReactNode; onClick?: () => void; mono?: boolean; icon?: IconName; wrapHint?: boolean; wrapValue?: boolean; stackOnNarrow?: boolean; wrapLabel?: boolean; anchor?: string }) {
-  const inPanel = useContext(HintsInPanel);
   const compactHints = useContext(CompactRowHints);
-  const wraps = wrapHint && !inPanel && !compactHints;
+  const wraps = wrapHint && !compactHints;
   const hintTitle = compactHints && typeof hint === "string" ? hint : undefined;
   const body = (
     <>

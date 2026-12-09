@@ -3,8 +3,7 @@
 // - ModulesPage: module toggles (lazy ConfigurationForm) + in-place subpages (dedicated VoiceMeetingsSubpage,
 //   weekly-review, task-workspace via ModuleSettingsPage) without mounting the monolithic AssistantSettings.
 // - DevicesPage: integrates paired Devices, DesktopSettings, This Browser (About), and local device preference guidance.
-// - HubPage: integrates HubSettings, HubList, RecoverySettings subpage, AgentGroup, and About Persona / DevModeRows.
-// - LabsPage: official one-click Settings v2 rollback card + lazy LabsSettings boundary.
+// - HubPage: integrates HubSettings, HubList, RecoverySettings subpage, and AgentGroup.
 import { Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { moduleFeaturesSource } from "../../core/module-features";
 import { ModuleSettingsPage } from "../../core/ModuleSettingsPage";
@@ -13,12 +12,11 @@ import { api, credentialOwner, errorText, subscribeCredentialOwner } from "../..
 import { applyAssistantDictationConfig, type DictationMode } from "../../lib/dictation-config";
 import type { HubExtension } from "../../lib/extensions";
 import { lazyPage } from "../../lib/lazy-page";
-import { MANAGER_HEADER, sameManager, shownManager, useKnownDefault } from "../../lib/manager-choice";
+import { MANAGER_HEADER, useKnownDefault } from "../../lib/manager-choice";
 import type { IntegrationsRoute, IntegrationView } from "../../lib/settings-href";
 import { settingsPrefill } from "../../lib/settings-prefill";
-import { patchAssistant, refreshAssistant, useStore } from "../../lib/store";
-import type { AssistantInfo } from "../../lib/types";
-import { Button, Loading, Pill, toast } from "../../ui/atoms";
+import { refreshAssistant } from "../../lib/store";
+import { Loading, Pill, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { HubList } from "../Hubs";
 import { About } from "../settings/About";
@@ -27,7 +25,6 @@ import { AgentGroup } from "../settings/AgentGroup";
 import { ReadGroup } from "../settings/ReadGroup";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { DesktopSettings } from "../settings/DesktopSettings";
-import { DevModeRows } from "../settings/DevModeSettings";
 import { HubSettings } from "../settings/HubSettings";
 import { ManagerModulesPanel } from "../settings/ManagerModulesPanel";
 import { decodeIntegrationsRoute } from "../settings/integrations/compat/legacy-routes";
@@ -826,80 +823,15 @@ export function HubPage({
       <HubList />
       <AgentGroup />
       <ReadGroup />
-      <Group title={t("settings.about_persona")} anchor="about-persona">
-        <Row label={t("settings.source_code")} stackOnNarrow>
-          <a
-            href="https://github.com/nwverse/persona"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="touch-hit break-all text-accent-ink underline underline-offset-2"
-          >
-            github.com/nwverse/persona
-          </a>
-        </Row>
-        <DevModeRows />
-      </Group>
     </div>
   );
 }
 
-// ── 5. Labs (Official Settings v2 Rollback + Lazy LabsSettings) ────────
-
-type SettingsV2Profile = Pick<AssistantInfo, "manager" | "settings_v2" | "settings_revision">;
+// ── 5. Labs ───────────────────────────────────────────────────────────
 
 export function LabsPage() {
-  const assistant = useStore((state) => state.assistant);
-  const [reverting, setReverting] = useState(false);
-
-  const rollbackToClassic = async () => {
-    const target = assistant?.manager ?? shownManager();
-    if (!target || reverting) return;
-    setReverting(true);
-    try {
-      const saved = await api<SettingsV2Profile>("/assistant", {
-        method: "PUT",
-        headers: { [MANAGER_HEADER]: target },
-        json: { settings_v2: false },
-      });
-      if (saved.manager !== target || saved.settings_v2 !== false) {
-        throw new Error(t("settings-v2.labs_v2_rollback_unconfirmed"));
-      }
-      if (sameManager(target, shownManager())) {
-        patchAssistant({ settings_v2: saved.settings_v2, settings_revision: saved.settings_revision });
-      }
-      toast(t("settings-v2.labs_v2_rollback_done"), "ok");
-    } catch (e) {
-      toast(t("settings-v2.labs_v2_rollback_failed", { error: errorText(e) }), "error");
-    } finally {
-      setReverting(false);
-    }
-  };
-
   return (
     <div data-settings-v2-page="labs">
-      <Group anchor="settings-v2-rollback" title={t("settings-v2.labs_v2_title")}>
-        <Row
-          anchor="settings-v2-rollback-row"
-          label={t("settings-v2.labs_v2_active")}
-          hint={t("settings-v2.labs_v2_active_hint")}
-          stackOnNarrow
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <Pill tone="green">{t("settings-v2.labs_v2_badge")}</Pill>
-            <Button
-              size="sm"
-              tone="secondary"
-              busy={reverting}
-              disabled={reverting}
-              testId="settings-v2-rollback-btn"
-              onClick={() => void rollbackToClassic()}
-            >
-              {t("settings-v2.labs_v2_rollback_btn")}
-            </Button>
-          </div>
-        </Row>
-      </Group>
-
       <Suspense fallback={<Loading />}>
         <LabsSettings />
       </Suspense>

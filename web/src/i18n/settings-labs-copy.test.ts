@@ -22,12 +22,8 @@ describe("Settings › Labs copy", () => {
     expect(Object.keys(copy).some(key => key.startsWith("integrations_v2_"))).toBe(false);
   });
 
-  it.each(Object.entries(locales))("%s explains the Settings preview and how to turn it off", (_language, copy) => {
-    expect(copy.settings_v2_title).toMatch(/\S/);
-    expect(copy.settings_v2_hint).toMatch(/\S/);
-    expect(copy.settings_v2_scope).toMatch(/\S/);
-    expect(copy.settings_v2_activation).toMatch(/\S/);
-    expect(copy.settings_v2_rollback).toMatch(/\S/);
+  it.each(Object.entries(locales))("%s drops the graduated Settings preview card copy", (_language, copy) => {
+    expect(Object.keys(copy).some(key => key.startsWith("settings_v2_"))).toBe(false);
   });
 
   it("unifies Todos v2 glossary across en, zh-Hans, and ja (#18345)", () => {

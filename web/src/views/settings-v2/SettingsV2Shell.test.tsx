@@ -495,10 +495,11 @@ describe("Settings v2 shell behavior", () => {
     expect(detectModifiedCategories({ stale_todo_owner_after_minutes: 20000 }).has("automation")).toBe(true);
   });
 
-  it.each(["settings_v2", "tasks_kernel"])("marks Labs modified when %s is explicitly turned off", (field) => {
+  it("marks Labs modified when Task Kernel is off and ignores the retired preview value", () => {
     expect(detectModifiedCategories({}).has("labs")).toBe(false);
-    expect(detectModifiedCategories({ [field]: true }).has("labs")).toBe(false);
-    expect(detectModifiedCategories({ [field]: false }).has("labs")).toBe(true);
+    expect(detectModifiedCategories({ tasks_kernel: true }).has("labs")).toBe(false);
+    expect(detectModifiedCategories({ tasks_kernel: false }).has("labs")).toBe(true);
+    expect(detectModifiedCategories({ settings_v2: false }).has("labs")).toBe(false);
   });
 
   it("does not steal Cmd+K or Ctrl+K into the search box while recording a shortcut chord", async () => {

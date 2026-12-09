@@ -22,7 +22,6 @@ import { SIDEBAR_DERIVED_NAV_ID, sidebarDerivedNavLabsSource } from "../../lib/l
 import { VERIFY_DRAWER_LABS_ID, verifyDrawerLabsSource } from "../../lib/labs-verify-drawer";
 import { todoDetailLayoutLabsSource } from "../../lib/labs-todo-detail-layout";
 import { reviewReportLabsSource } from "../../lib/labs-review-report";
-import { settingsV2LabsSource } from "../../lib/labs-settings-v2";
 import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights";
 import { visualAnswersLabsSource } from "../../lib/labs-visual-answers";
 import { worktreeBuildCacheLabsSource } from "../../lib/labs-worktree-build-cache";
@@ -36,7 +35,6 @@ import { Dialog, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { ConfigurationForm } from "./configuration/ConfigurationForm";
 import { Group, Pill, SettingsHint } from "./SettingsParts";
-import { useSpiedSection } from "./spied-section";
 import { TasksKernelModules } from "./TasksKernelModules";
 import { TodosV2AttentionPrefs } from "./TodosV2AttentionPrefs";
 
@@ -60,7 +58,6 @@ const assistantSources = {
   timeline_highlights: timelineHighlightsLabsSource,
   collaboration_roles: collaborationRolesLabsSource,
   agents_highlights: agentsHighlightsLabsSource,
-  settings_v2: settingsV2LabsSource,
 };
 
 function TodosV2AfterFields({ manager }: { manager: string }) {
@@ -114,8 +111,6 @@ function labTocTitle(doc: ConfigurationDocument, group: ConfigurationGroup): str
 }
 
 function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly LabId[] }) {
-  const offersSettingsV2 = useStore(({ assistant }) =>
-    labsProfileMatches(assistant, manager) && typeof assistant.settings_v2 === "boolean");
   const card = (id: LabId, source: ConfigurationSource, field: string = id) => (
     <div key={source.key} className="mb-6">
       <ConfigurationForm
@@ -139,8 +134,7 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
     <>
       {manager ? (
         <>
-          {ASSISTANT_LABS.map((id) => id === "settings_v2" && !offersSettingsV2
-            ? null : card(id, assistantSources[id](manager)))}
+          {ASSISTANT_LABS.map((id) => card(id, assistantSources[id](manager)))}
           <div key={`labs:assistant-visual-answers:${manager}`} className="mb-6">
             <ConfigurationForm source={visualAnswersLabsSource(manager)} tocTitle={labTocTitle} />
           </div>
@@ -172,19 +166,15 @@ function LabsVisit({ manager }: { manager: string }) {
   const unseen = useStore(({ assistant, labsSeen }) => labsSeen !== undefined && labsProfileMatches(assistant, shown)
     ? unseenLabs(assistant, terminal, labsSeen ?? fallback, waiting) : NO_LABS);
   const seen = confirmed ?? fallback;
-  // A visit is the page's time on screen; on Settings as one long page, the time its section is the one being read (it
-  // is drawn before the reader gets there, and stays after they leave).
-  const spied = useSpiedSection();
-  const here = spied === null || spied === "labs";
   const [entry, setEntry] = useState<{ unseen: readonly LabId[]; remaining: LabId[]; synced: boolean } | null>(null);
-  if (here && entry === null && manager && confirmed !== undefined) {
+  if (entry === null && manager && confirmed !== undefined) {
     setEntry({ unseen, remaining: visible.filter((id) => !seen.includes(id) && !waiting.includes(id)), synced: Array.isArray(confirmed) });
-  } else if (!here && entry !== null) setEntry(null);
+  }
   useLayoutEffect(() => {
     if (entry) void markLabsSeen(manager, entry.remaining, entry.synced);
   }, [entry, manager]);
-  // what was new when the visit began stays marked through it; before one and after it, what is still unseen
-  return <LabCards manager={manager} newIds={entry ? entry.unseen : here ? undefined : unseen} />;
+  // What was new when the visit began stays marked until the visit ends.
+  return <LabCards manager={manager} newIds={entry?.unseen} />;
 }
 
 export function LabsSettings({ modules, trackVisit = true }: { modules?: readonly LabsModule[]; trackVisit?: boolean } = {}) {

@@ -22,7 +22,6 @@ vi.hoisted(() => {
 
 import { initI18n, t } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
-import { Settings } from "../Settings";
 import { SettingsChapter, SettingsTocLayout, TOC_WIDE_MIN_WIDTH } from "./SettingsToc";
 import { AssistantSettings } from "./AssistantSettings";
 import { HubSettings } from "./HubSettings";
@@ -648,70 +647,5 @@ describe("SettingsToc integration with real Settings pages", () => {
       "hub-history",
       "hub-recovery-mirrors",
     ]);
-  });
-
-  // A desktop's Settings is one long page (SettingsOverview.tsx): its table of contents is the sidebar, which lists the
-  // chapters of the section being read under its category, and the right of the page explains a setting instead.
-  it("lists a long section's chapters under its category in the sidebar (general, appearance, agents), none for paged or short ones (models, avatar, advanced)", async () => {
-    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
-      const path = new URL(String(input), "http://hub.example.com").pathname;
-      if (path.startsWith("/api/v1/model-config/")) {
-        return Promise.resolve(json({ purpose: { id: "translate", name: "Translation", effective: {} }, providers: [] }));
-      }
-      return Promise.resolve(json({ launchers: [], sync: [], purposes: [], providers: [], runtimes: [], channels: [], accounts: [], managers: [] }));
-    }));
-
-    const mountTab = async (tab: string, width: number) => {
-      history.replaceState(null, "", `/settings?tab=${tab}`);
-      await act(async () => root.render(<Settings key={tab} onToggleSidebar={() => {}} />));
-      await flush();
-      const region = host.querySelector<HTMLElement>('[role="region"]')!;
-      await act(async () => triggerResize(region, width));
-      await flush();
-    };
-    const listed = () => [...host.querySelectorAll<HTMLButtonElement>("[data-settings-nav-chapters] button")].map((b) => b.textContent);
-    const chapterIds = () => [...host.querySelectorAll<HTMLElement>("[data-settings-chapter]")].map((el) => el.dataset.settingsChapter);
-    const titles = () => [...host.querySelectorAll<HTMLElement>("[data-settings-chapter]")].map((el) => el.dataset.settingsChapterTitle);
-
-    await mountTab("general", 1200);
-    expect(chapterIds()).toEqual(["general-basics", "general-features", "general-agents", "general-hub-about"]);
-    expect(listed()).toEqual(titles());
-    expect(host.querySelector('[data-settings-nav-chapters] [aria-current="location"]')).not.toBeNull();
-    expect(host.querySelector("[data-settings-toc]")).toBeNull();
-    expect(host.querySelector('[data-settings-group="about-persona"]')).not.toBeNull();
-    // a chapter of the sidebar brings its chapter to the top of the page
-    const scroll = vi.fn();
-    const features = host.querySelector<HTMLElement>('[data-settings-chapter="general-features"]')!;
-    features.scrollIntoView = scroll;
-    await act(async () => host.querySelectorAll<HTMLButtonElement>("[data-settings-nav-chapters] button")[1].click());
-    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: "start" }));
-    expect(host.querySelector('[data-settings-nav-chapters] [aria-current="location"]')?.textContent).toBe(titles()[1]);
-
-    await mountTab("appearance", 1200);
-    expect(chapterIds()).toEqual(["appearance-theme", "appearance-typography", "appearance-icons-nav", "appearance-turn-loading"]);
-    expect(listed()).toEqual(titles());
-
-    // Models is pages, not one long scroll (#18378, ModelsSettings.test.tsx): its page control is its outline, so it
-    // has no chapters. A hub that has not announced pools opens on the providers, and their #settings-* anchors stay.
-    await mountTab("models", 1200);
-    expect(host.querySelector("[data-models-page]")?.getAttribute("data-models-page")).toBe("connections");
-    expect(host.querySelectorAll("[data-settings-chapter]")).toHaveLength(0);
-    for (const id of ["settings-providers", "settings-execution-channels"]) {
-      expect(document.getElementById(id), `missing #${id}`).not.toBeNull();
-    }
-    expect(host.querySelector("[data-settings-nav-chapters]")).toBeNull();
-
-    // Agents (6 chapters: Display & filters + 5 agent runtimes) -> preserves #settings-claude etc.
-    await mountTab("agents", 1200);
-    expect(chapterIds()).toEqual(["agents-general", "agent-claude", "agent-codex", "agent-agy", "agent-omp", "agent-grok"]);
-    expect(document.getElementById("settings-claude")).not.toBeNull();
-    expect(listed()).toEqual(titles());
-
-    // Short pages (Avatar, Advanced) -> no chapters listed.
-    await mountTab("avatar", 1200);
-    expect(host.querySelector("[data-settings-nav-chapters]")).toBeNull();
-
-    await mountTab("advanced", 1200);
-    expect(host.querySelector("[data-settings-nav-chapters]")).toBeNull();
   });
 });

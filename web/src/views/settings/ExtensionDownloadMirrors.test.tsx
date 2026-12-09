@@ -18,7 +18,7 @@ const viewport = vi.hoisted(() => ({ phone: false }));
 vi.hoisted(() => {
   window.matchMedia = ((query: string) => ({ get matches() { return viewport.phone && query === "(max-width: 639px)"; }, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
-const { Settings } = await import("../Settings");
+const { SettingsV2Shell: Settings } = await import("../settings-v2/SettingsV2Shell");
 const { ExtensionDownloadMirrors } = await import("./ExtensionDownloadMirrors");
 const { ApiError } = await import("../../lib/api");
 let root: Root;

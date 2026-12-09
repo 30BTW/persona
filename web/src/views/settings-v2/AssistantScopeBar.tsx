@@ -1,6 +1,6 @@
 // Multi-assistant scope switcher bar for assistant-scoped Settings v2 categories (#23352, #23508).
 // Hidden automatically in single-assistant mode to keep everyday UI uncluttered.
-// In multi-assistant mode under settings_v2=on, provides an explicit opt-in portable settings copy
+// In multi-assistant mode, provides an explicit opt-in portable settings copy
 // dialog wired to #23400 (POST /api/v1/assistant/settings/copy/preview and /copy via X-Persona-Manager).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";

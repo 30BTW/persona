@@ -287,17 +287,16 @@ async function rootScenario() {
     await page("[...document.querySelectorAll('[data-settings-row=\"theme\"] button[aria-pressed]')].find(b => b.textContent.trim() === 'Light').click(); true");
     await until("the app's Light choice is selected", () => page("!document.documentElement.classList.contains('dark') && [...document.querySelectorAll('[data-settings-row=\"theme\"] button[aria-pressed]')].some(b => b.getAttribute('aria-pressed') === 'true' && b.textContent.trim() === 'Light')"));
     await go("/settings");
-    await until("desktop options entry", () => page("!!document.querySelector('[data-settings-group=\"desktop-options\"] button')"));
+    await until("desktop options entry", () => page("!!document.querySelector('button[data-settings-row=\"desktop-options\"]')"));
     const before = localSettings.length;
     await waitForTargetInViewport({
       label: "settings entry in the captured viewport",
       probe: ({ scroll }) => page(buildViewportProbeScript({
-        targetSelector: '[data-settings-group="desktop-options"]',
-        controlSelector: "button",
+        targetSelector: 'button[data-settings-row="desktop-options"]',
         scroll,
       })),
     });
-    await page("document.querySelector('[data-settings-group=\"desktop-options\"] button').click(); true");
+    await page("document.querySelector('button[data-settings-row=\"desktop-options\"]').click(); true");
     const options = await until("local options window", () => localSettings[before]);
     options.show();
     await until("visible settled local options", async () => options.isVisible() && options.getBounds().width >= 600 && await options.webContents.executeJavaScript("document.fonts.status === 'loaded' && (document.querySelector('details').open = true)"));

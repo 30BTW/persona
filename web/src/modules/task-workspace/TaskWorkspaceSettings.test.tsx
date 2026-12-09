@@ -582,7 +582,7 @@ describe("TaskWorkspaceSettings (P4-8 / #25963)", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("false");
   });
 
-  it.each([false, true])("keeps repository management out of Task Workspace with settings_v2=%s", async (settingsV2) => {
+  it.each([undefined, false, true])("keeps repository management out of Task Workspace with a legacy preview value of %s", async (settingsV2) => {
     const calls: string[] = [];
     Object.assign(getState(), {
       assistant: { manager: "assistant", todos_v2: true, tasks_kernel: true, settings_v2: settingsV2 },

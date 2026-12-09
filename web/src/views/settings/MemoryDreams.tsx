@@ -11,7 +11,7 @@ import {
 import { navigate } from "../../lib/router";
 import { Button, Dialog, cx } from "../../ui/atoms";
 import { computeLineDiff } from "../machines/fileDiff";
-import { CompactRowHints, Disclosure, HintsInPanel, Row, RowFailed } from "./SettingsParts";
+import { CompactRowHints, Disclosure, Row, RowFailed } from "./SettingsParts";
 
 const PATH = "/assistant/memory/dreams";
 const REFRESH_MS = 10_000;
@@ -151,7 +151,7 @@ export function MemoryDreams({ manager, owner, saving, readOnly, onMemoryChanged
   return (
     <>
       {data && (
-        <CompactRowHints.Provider value={false}><HintsInPanel.Provider value={false}>
+        <CompactRowHints.Provider value={false}>
           <div data-testid="memory-dreams" className="divide-y divide-line">
           <div role="status" aria-live="polite">
             <Row
@@ -176,7 +176,7 @@ export function MemoryDreams({ manager, owner, saving, readOnly, onMemoryChanged
             </div>
           )}
           </div>
-        </HintsInPanel.Provider></CompactRowHints.Provider>
+        </CompactRowHints.Provider>
       )}
       {error && <RowFailed text={word("load_failed")} retry={word("retry")} onRetry={() => void load()} />}
       {selected?.change && <DreamReview run={selected} change={selected.change} readOnly={readOnly} undoing={undoing} undoError={undoError}

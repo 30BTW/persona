@@ -279,7 +279,7 @@ export const test = base.extend<{ openApp: OpenAppFn }>({
       });
 
       await page.goto(path);
-      await page.locator("[data-app-shell] > main header").first().waitFor({ state: "visible" });
+      await page.locator("[data-app-shell] > main").locator("header, [data-settings-v2]").first().waitFor({ state: "visible" });
       await page.evaluate(() => document.fonts.ready);
       return page;
     };

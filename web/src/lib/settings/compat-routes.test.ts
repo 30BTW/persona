@@ -66,6 +66,11 @@ describe("Settings v2 destinations", () => {
 
   it.each([
     ["/settings?tab=general#theme", { category: "appearance", anchor: "theme" }],
+    ["/settings#about-persona", { category: "general", anchor: "about-persona" }],
+    ["/settings?tab=general#about-persona", { category: "general", anchor: "about-persona" }],
+    ["/settings?tab=system&safe_ui=1#about-persona", { category: "general", anchor: "about-persona" }],
+    ["/settings?tab=hub#about-persona", { category: "general", anchor: "about-persona" }],
+    ["/settings/hub#about-persona", { category: "general", anchor: "about-persona" }],
     ["/settings?tab=advanced#glass-translucency", { category: "appearance", anchor: "glass-translucency" }],
     ["/settings?tab=advanced#outward-confirmation", { category: "safety", anchor: "outward-confirmation" }],
     ["/settings?tab=persona&manager=work#default-permissions", { category: "safety", anchor: "default-permissions" }],
@@ -85,6 +90,8 @@ describe("Settings v2 destinations", () => {
     ["/settings?tab=general#manager-modules", { category: "modules", anchor: "manager-modules" }],
     ["/settings?tab=persona#task-attention", { category: "automation", anchor: "task-attention" }],
     ["/settings?tab=task-workspace#attention-prefs", { category: "modules", subpage: "task-workspace", anchor: "attention-prefs" }],
+    ["/settings?tab=task-workspace&manager=work#repositories", { category: "repositories", anchor: "repositories" }],
+    ["/settings/modules/task-workspace#repositories", { category: "repositories", anchor: "repositories" }],
     ["/settings?tab=task-workspace#workspace-naming", { category: "automation", anchor: "workspace-naming" }],
     ["/settings?tab=task-workspace#workspace-preference", { category: "automation", anchor: "workspace-preference" }],
     ["/settings/modules/task-workspace#workspace-naming", { category: "automation", anchor: "workspace-naming" }],
