@@ -101,6 +101,27 @@ describe("sharing uses the frozen HTTP contract", () => {
     }
   });
 
+  it("labels preview assistant messages with the Persona name or the generic Agent word by kind", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await initI18n("en");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const message = { message_id: "p-1", role: "assistant" as const, text: "I use seed-lite." };
+    try {
+      await act(async () => root.render(createElement(PlainMessage, { message, kind: "assistant" })));
+      expect(host.querySelector(".share-label")?.textContent).toBe("Persona");
+      await act(async () => root.render(createElement(PlainMessage, { message, kind: "assistant", assistantName: "Nova" })));
+      expect(host.querySelector(".share-label")?.textContent).toBe("Nova");
+      await act(async () => root.render(createElement(PlainMessage, { message, kind: "agent" })));
+      expect(host.querySelector(".share-label")?.textContent).toBe("Agent");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      await initI18n("zh-Hans");
+    }
+  });
+
   it("renders only non-empty tool results in the authenticated share preview", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     await initI18n("en");

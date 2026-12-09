@@ -807,8 +807,19 @@ GET /api/public/agent-shares/{token}?limit=100&cursor=<opaque>
 
 ```text
 {revision,content_version,expires_at,publication_status,
- poll_after_seconds:15|30,messages:PublicMessage[],next_cursor:string|null}
+ poll_after_seconds:15|30,target_kind:"assistant"|"agent",
+ title?,agent?,agent_label?,model?,created_at?,total_messages?,open_at?,
+ messages:PublicMessage[],next_cursor:string|null}
 ```
+
+`target_kind` is authoritative for the viewer's speaker labels. It is always present
+from current hubs; a sealed Agent share whose body predates the field (or whose
+creation had no live session metadata) normalizes the empty value to `"agent"`, so a
+metadata-less legacy Agent share is never rendered as the Persona assistant. Older
+hubs that omit `target_kind` are treated by the web viewer as `agent` (fail safe to
+the generic Agent word); absence of `agent` alone is not treated as evidence of an
+assistant share. `agent_label` is the frozen header name (for an assistant share it
+is the Persona brand when the snapshot has no custom name).
 
 Public reads consume prepared Postgres content only. The token selects one original
 manager routing identity, with no fan-out/default fallback. The manager hashes the

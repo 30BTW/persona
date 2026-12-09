@@ -181,7 +181,11 @@ valid.
 
 Public reads continue to use `GET /api/public/agent-shares/{token}` on the configured
 independent sharing origin (`sharing.public_origin`). They verify the presented
-token against the stored hashes.
+token against the stored hashes. The response carries the authoritative
+`target_kind` (`assistant`; every legacy/agent value normalizes to `agent`) so the
+web viewer labels assistant messages with the frozen assistant `agent_label`
+(Persona by default) and keeps the generic Agent word for Agent sessions; older
+hubs without the field fail safe to Agent.
 
 ## Audited admin revoke
 

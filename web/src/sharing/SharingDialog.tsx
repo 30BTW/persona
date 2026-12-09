@@ -307,7 +307,7 @@ function EditPanel({ model }: { model: SharingModel }) {
           <Button size="sm" tone="quiet" disabled={blocked || !s.canWiden || s.removed.length > 0} onClick={() => void model.replaceSelection()}>{label("replace")}</Button></div>
         <p className="share-label">{label("remove_help")}</p>
         {s.sealed && <MessagePickerList dataAttr="data-sharing-sealed-picker" hasMore={!!s.sealed.next_cursor} loadingMore={s.loadingMoreSealed} disabled={blocked} onLoadMore={() => void model.moreSealed()}>
-          {s.sealed.messages.map((m) => <MessageChoice key={m.message_id} message={m} type="checkbox" checked={!s.removed.includes(m.message_id)} disabled={blocked}
+          {s.sealed.messages.map((m) => <MessageChoice key={m.message_id} message={m} kind={model.targetKind} assistantName={s.sealed?.agent_label} type="checkbox" checked={!s.removed.includes(m.message_id)} disabled={blocked}
             onChange={() => model.change({ removed: s.removed.includes(m.message_id) ? s.removed.filter((id) => id !== m.message_id) : [...s.removed, m.message_id] })} />)}
         </MessagePickerList>}
         {!s.canWiden && <p className="share-label">{label(s.widenReason === "machine_offline" ? "cannot_widen_offline" : "cannot_widen")}</p>}
@@ -442,7 +442,7 @@ function FullPreviewDialog({ model, open, onClose, onSave }: { model: SharingMod
                   ? <span role="status" className="share-label">{label("loading_older")}</span>
                   : <Button disabled={s.busy} onClick={requestOlder}>{label("load_older")}</Button>}
               </div>}
-              {p.messages.map((m) => <PlainMessage key={m.message_id} message={m} />)}
+              {p.messages.map((m) => <PlainMessage key={m.message_id} message={m} kind={model.targetKind} assistantName={p.agent_label} />)}
             </div>
           </>}
     </div>
@@ -497,6 +497,8 @@ export function selectedCount(c: { total_messages?: number; messages: { message_
 function CatalogSelection({ model }: { model: SharingModel }) {
   const s = model.state, c = s.catalog;
   const selection = s.selection; const group = useId();
+  const kind = model.targetKind;
+  const assistantName = c?.agent_label;
   if (!c?.can_share) return null;
   const modes: Selection["mode"][] = ["all", "from", "individual"];
   const pick = (mode: Selection["mode"]): Selection => mode === "all" ? { mode } : mode === "from" ? { mode, from_message_id: "" } : { mode, message_ids: [] };
@@ -516,7 +518,7 @@ function CatalogSelection({ model }: { model: SharingModel }) {
       </div>
       {recent.length > 0 && <div className="share-recent-list" data-sharing-recent>
         <span className="share-label">{label("recent_heading")}</span>
-        {recent.map((m) => <MessageSnippet key={m.message_id} message={m} />)}
+        {recent.map((m) => <MessageSnippet key={m.message_id} message={m} kind={kind} assistantName={assistantName} />)}
       </div>}
     </div> : <>
       <p className="share-label" role="status" data-sharing-selected>{count !== null && (selection.mode === "individual" ? count > 0 : !!selection.from_message_id) ? label("selected_now", { count }) : label(selection.mode === "from" ? "pick_from_help" : "pick_help")}</p>
@@ -524,6 +526,8 @@ function CatalogSelection({ model }: { model: SharingModel }) {
         {c.messages.map((m) => <MessageChoice
           key={m.message_id}
           message={m}
+          kind={kind}
+          assistantName={assistantName}
           type={selection.mode === "from" ? "radio" : "checkbox"}
           name={group + "message"}
           checked={selection.mode === "from" ? selection.from_message_id === m.message_id : selection.message_ids.includes(m.message_id)}
@@ -553,22 +557,31 @@ function MessagePickerList({ dataAttr, hasMore, loadingMore, disabled, onLoadMor
     </div>}
   </div>;
 }
+/** The speaker word shown before a message in the dialog lists and preview.
+ *  An assistant-conversation share uses the frozen snapshot assistant name (the same
+ *  `agent_label` the public header shows), falling back to the Persona brand; an
+ *  Agent session keeps the generic Agent role word. The owner is always You. */
+function messageRoleLabel(kind: ShareTargetKind, role: PublicMessage["role"], assistantName?: string | null): string {
+  if (role === "user") return t("public-share.user");
+  if (kind !== "assistant") return t("public-share.assistant");
+  return assistantName?.trim() || t("public-share.brand");
+}
 /** One message, rendered as Markdown (nothing in it is dropped or rewritten), clamped to a few lines. */
-function MessageSnippet({ message }: { message: PublicMessage }) {
+function MessageSnippet({ message, kind, assistantName }: { message: PublicMessage; kind: ShareTargetKind; assistantName?: string | null }) {
   return <div className="share-snippet" data-sharing-snippet>
-    <span className="share-snippet-role">{t(message.role === "user" ? "public-share.user" : "public-share.assistant")}</span>
+    <span className="share-snippet-role">{messageRoleLabel(kind, message.role, assistantName)}</span>
     <div className="share-snippet-text share-markdown"><MarkdownOnDemand text={message.text} small compact sharePreview /></div>
   </div>;
 }
-function MessageChoice({ message, type, name, checked, disabled, onChange }: { message: PublicMessage; type: "radio" | "checkbox"; name?: string; checked: boolean; disabled: boolean; onChange: () => void }) {
+function MessageChoice({ message, kind, assistantName, type, name, checked, disabled, onChange }: { message: PublicMessage; kind: ShareTargetKind; assistantName?: string | null; type: "radio" | "checkbox"; name?: string; checked: boolean; disabled: boolean; onChange: () => void }) {
   const id = useId();
   return <label htmlFor={id} className="share-picker-row">
     <input id={id} type={type} name={name} checked={checked} disabled={disabled} onChange={onChange} />
-    <MessageSnippet message={message} />
+    <MessageSnippet message={message} kind={kind} assistantName={assistantName} />
   </label>;
 }
-export function PlainMessage({ message: m }: { message: PublicMessage }) {
-  return <article><div className="share-label">{t(m.role === "user" ? "public-share.user" : "public-share.assistant")}</div><div className="share-markdown"><MarkdownOnDemand text={m.text} small sharePreview /></div>
+export function PlainMessage({ message: m, kind = "agent", assistantName }: { message: PublicMessage; kind?: ShareTargetKind; assistantName?: string | null }) {
+  return <article><div className="share-label">{messageRoleLabel(kind, m.role, assistantName)}</div><div className="share-markdown"><MarkdownOnDemand text={m.text} small sharePreview /></div>
     {!!m.execution?.length && <Disclosure className="share-work" panelClassName="flex flex-col gap-2">{m.execution.map((item, index) => {
       const visibleResults = item.kind === "tool" ? (item.results ?? []).filter((r) => r.text.trim().length > 0) : [];
       return <div className="share-box" key={index}>{item.kind === "tool" ? <><strong>{item.name}</strong><p>{label("arguments")}</p><pre>{item.arguments}</pre>{visibleResults.length > 0 && <><p>{label("results")}</p>{visibleResults.map((r, i) => <pre key={i}>{r.text}</pre>)}</>}</> : <>{item.kind === "agent" && <strong>{label("agent_work")}</strong>}<div className="share-markdown"><MarkdownOnDemand text={item.text} small sharePreview /></div></>}</div>;

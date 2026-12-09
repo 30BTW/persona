@@ -333,6 +333,50 @@ describe("the Share dialog", () => {
     } finally { await view.cleanup(); }
   });
 
+  it("labels the assistant with the Persona name for a conversation but Agent for an Agent session", async () => {
+    await initI18n("en");
+    for (const kind of ["assistant", "agent"] as const) {
+      hub({ kind });
+      const view = await render(kind);
+      try {
+        await vi.waitFor(() => expect(document.querySelector("[data-sharing-recent] .share-snippet-role")).not.toBeNull());
+        const recentRoles = [...document.querySelectorAll<HTMLElement>("[data-sharing-recent] .share-snippet-role")].map((el) => el.textContent);
+        // The catalog's last three messages are the user and the assistant.
+        expect(recentRoles).toContain("You");
+        if (kind === "assistant") {
+          expect(recentRoles).toContain("Persona");
+          expect(recentRoles).not.toContain("Agent");
+        } else {
+          expect(recentRoles).toContain("Agent");
+          expect(recentRoles).not.toContain("Persona");
+        }
+
+        // The "Choose" picker rows carry the same speaker word.
+        await act(async () => button("Choose")!.click());
+        await vi.waitFor(() => expect(document.querySelector("[data-sharing-picker] .share-snippet-role")).not.toBeNull());
+        const pickerRoles = [...document.querySelectorAll<HTMLElement>("[data-sharing-picker] .share-snippet-role")].map((el) => el.textContent);
+        expect(pickerRoles).toContain("You");
+        expect(pickerRoles).toContain(kind === "assistant" ? "Persona" : "Agent");
+      } finally {
+        await view.cleanup();
+      }
+    }
+  });
+
+  it("uses the frozen snapshot assistant name from the catalog instead of a hard-coded brand", async () => {
+    await initI18n("en");
+    hub({ catalog: catalog({ agent_label: "Nova" }) });
+    const view = await render("assistant");
+    try {
+      await vi.waitFor(() => expect(document.querySelector("[data-sharing-recent] .share-snippet-role")).not.toBeNull());
+      const roles = [...document.querySelectorAll<HTMLElement>("[data-sharing-recent] .share-snippet-role")].map((el) => el.textContent);
+      expect(roles).toContain("Nova");
+      expect(roles).not.toContain("Persona");
+    } finally {
+      await view.cleanup();
+    }
+  });
+
   it("renders message previews as Markdown without losing a character", async () => {
     await initI18n("en");
     hub();

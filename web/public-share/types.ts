@@ -13,6 +13,8 @@ export interface PublicSharePage extends Omit<BasePublicPage, "expires_at" | "me
   agent?: string;
   /** Human-readable agent/runtime display label. */
   agent_label?: string;
+  /** Authoritative share kind. Absent only from hubs older than the kind field; the viewer then fails safe to Agent. */
+  target_kind?: "assistant" | "agent";
   /** Optional model name captured on the share record. */
   model?: string;
   /** Share creation timestamp. */

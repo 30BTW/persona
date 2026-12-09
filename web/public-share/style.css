@@ -216,6 +216,22 @@ body {
   box-shadow: 0 0 0 0.5rem var(--share-target-bg);
 }
 
+/* ── Speaker Label ─────────────────────────────────────────────────────── */
+
+.share-speaker {
+  margin: 0 0 var(--share-space-xs);
+  font-size: var(--share-caption);
+  font-weight: var(--share-emphasis);
+  line-height: 1.4;
+  letter-spacing: var(--share-tracking);
+  color: var(--ink-2);
+}
+
+.share-speaker-user {
+  text-align: right;
+  margin-bottom: var(--share-space-s);
+}
+
 /* Tighten gap between a user message and the assistant's immediate reply */
 .public-user + .public-assistant {
   margin-top: -0.375rem;

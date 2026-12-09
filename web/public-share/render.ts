@@ -35,11 +35,46 @@ export function parseMessageHash(hash: string): string | null {
   return id || null;
 }
 
+/** The source name without the model suffix — the name part of the header badge. */
+export function formatAgentName(page: Pick<PublicSharePage, "agent" | "agent_label">): string {
+  return page.agent_label?.trim()
+    || (page.agent ? AGENT_LABELS[page.agent.trim().toLowerCase()] ?? page.agent.trim() : "");
+}
+
 export function formatAgentDisplay(page: Pick<PublicSharePage, "agent" | "agent_label" | "model">): string | null {
-  const label = page.agent_label?.trim() || (page.agent ? AGENT_LABELS[page.agent.trim().toLowerCase()] ?? page.agent.trim() : "");
+  const label = formatAgentName(page);
   const model = page.model?.trim() || "";
   if (label && model) return `${label} · ${model}`;
   return label || model || null;
+}
+
+/**
+ * The visible speaker name for one message.
+ *
+ * The server sends the authoritative `target_kind`. An assistant-conversation share
+ * is named with the same header name (`agent_label`, mapped runtime, then the brand
+ * "Persona"). An Agent-session share keeps the generic role word ("Agent" and its
+ * translations), even when the header names the runtime ("Claude Code · …").
+ *
+ * Older hubs omit `target_kind`. Absence of the runtime `agent` id is not evidence of
+ * an assistant share: Agent shares created before metadata existed, or whose session
+ * metadata was unavailable, also lack it — and an Agent share may carry `agent_label`
+ * without `agent`. So with no explicit assistant kind we fail safe to the generic word.
+ * The owner's messages are always "You".
+ */
+export function speakerLabel(
+  page: Pick<PublicSharePage, "agent" | "agent_label" | "target_kind"> | null | undefined,
+  role: PublicShareMessage["role"],
+  t: Translator,
+): string {
+  if (role === "user") return t("public-share.user");
+  if (page?.target_kind === "assistant") return formatAgentName(page) || t("public-share.brand");
+  return t("public-share.assistant");
+}
+
+/** The per-message speaker labels for a whole page, resolved once for the thread. */
+export function speakerLabels(page: PublicSharePage, t: Translator): { user: string; assistant: string } {
+  return { user: t("public-share.user"), assistant: speakerLabel(page, "assistant", t) };
 }
 
 function formatDate(iso: string, lang: PublicLang): string {
@@ -381,6 +416,8 @@ export interface MessageViewOptions {
   open?: boolean;
   onToggleWork?: (isOpen: boolean) => void;
   highlight?: boolean;
+  /** Resolved speaker names for this share. Defaults to the generic role words. */
+  labels?: { user: string; assistant: string };
 }
 
 /** Renders one shared message: right-aligned soft bubble for user turns, full-width prose + collapsed tools for assistant turns. */
@@ -391,8 +428,10 @@ export function messageView(m: PublicShareMessage, t: Translator, optionsOrOpen:
   article.id = anchorId;
   article.dataset.messageId = m.message_id;
 
-  const srRole = element("h2", t(m.role === "user" ? "public-share.user" : "public-share.assistant"), "sr-only");
-  article.append(srRole);
+  const roleText = m.role === "user"
+    ? opts.labels?.user ?? t("public-share.user")
+    : opts.labels?.assistant ?? t("public-share.assistant");
+  article.append(element("h2", roleText, `share-speaker share-speaker-${m.role}`));
 
   if (m.role === "user") {
     const row = element("div", undefined, "share-user-row");

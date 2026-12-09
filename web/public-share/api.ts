@@ -105,6 +105,10 @@ export function publicPage(input: unknown): PublicSharePage {
   const title = optionalText(p.title, 1024);
   const agent = optionalText(p.agent, 128);
   const agentLabel = optionalText(p.agent_label, 256);
+  const targetKindRaw = optionalText(p.target_kind, 16);
+  // Only the two closed values are accepted; an unknown/absent value stays undefined so
+  // speakerLabel fails safe to the generic Agent word on older hubs.
+  const targetKind: "assistant" | "agent" | undefined = targetKindRaw === "assistant" || targetKindRaw === "agent" ? targetKindRaw : undefined;
   const model = optionalText(p.model, 256);
   const totalMessages = p.total_messages === undefined || p.total_messages === null ? undefined : integer(p.total_messages, 0);
   const openAt = optionalOpenAt(p.open_at);
@@ -141,6 +145,7 @@ export function publicPage(input: unknown): PublicSharePage {
     ...(title ? { title } : {}),
     ...(agent ? { agent } : {}),
     ...(agentLabel ? { agent_label: agentLabel } : {}),
+    ...(targetKind ? { target_kind: targetKind } : {}),
     ...(model ? { model } : {}),
     ...(totalMessages !== undefined ? { total_messages: totalMessages } : {}),
     open_at: openAt,

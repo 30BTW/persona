@@ -751,7 +751,7 @@ func TestShareTitleMetadataAndMetaEndpoint(t *testing.T) {
 
 	anon := devicewire.Caller{Kind: "anonymous"}
 	code, pub, _ := call(anon, "GET", "/api/public/agent-shares/"+token, nil)
-	if code != 200 || pub["title"] != "Rate limiter architecture review" || pub["agent"] != "claude" || pub["agent_label"] != "Claude Code" || pub["model"] != "Sonnet 4.6" || pub["total_messages"] != float64(2) || pub["created_at"] == "" {
+	if code != 200 || pub["title"] != "Rate limiter architecture review" || pub["agent"] != "claude" || pub["agent_label"] != "Claude Code" || pub["model"] != "Sonnet 4.6" || pub["target_kind"] != "agent" || pub["total_messages"] != float64(2) || pub["created_at"] == "" {
 		t.Fatalf("unexpected public metadata: %d %v", code, pub)
 	}
 	// ?meta=1 returns only the title and never any message content.
@@ -844,6 +844,31 @@ func TestSharePublicMetadataHelpers(t *testing.T) {
 	})
 	if title != "Legacy agent title" || agent != "claude" || label != "Claude Code" || model != "" {
 		t.Fatalf("legacy agent sharePublicMetadata = (%q,%q,%q,%q)", title, agent, label, model)
+	}
+}
+
+func TestBuildPublicShareResponseTargetKind(t *testing.T) {
+	// The authoritative kind lets the viewer label the assistant correctly. Every
+	// non-assistant sealed share normalizes to "agent", including Agent shares created
+	// before target_kind/metadata existed (empty TargetKind and no agent fields) and
+	// Agent shares that captured only a display label without the runtime id.
+	cases := []struct {
+		name string
+		s    sealedShare
+		want string
+	}{
+		{"current assistant", sealedShare{TargetKind: db.ShareTargetAssistant, AgentLabel: "Persona"}, db.ShareTargetAssistant},
+		{"current agent", sealedShare{TargetKind: db.ShareTargetAgent, Agent: "claude", AgentLabel: "Claude Code"}, db.ShareTargetAgent},
+		{"legacy agent without kind or metadata", sealedShare{}, db.ShareTargetAgent},
+		{"legacy agent with label but no id", sealedShare{AgentLabel: "Claude Code"}, db.ShareTargetAgent},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildPublicShareResponse(tc.s, publicSharePageResult{}, 0)
+			if got["target_kind"] != tc.want {
+				t.Fatalf("target_kind = %v, want %q (full: %v)", got["target_kind"], tc.want, got)
+			}
+		})
 	}
 }
 

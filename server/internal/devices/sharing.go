@@ -292,6 +292,12 @@ func reportedShareModel(id string) string {
 	return shareModelName(id)
 }
 
+// assistantShareAgentLabel is the frozen speaker name stamped on every Persona
+// assistant-conversation share. The authenticated catalog/preview and the anonymous
+// public read all return it so the Share dialog and the public viewer name the
+// assistant from one source; the web falls back to its localized brand when absent.
+const assistantShareAgentLabel = "Persona"
+
 func sharePublicMetadata(s sealedShare) (title, agent, agentLabel, model string) {
 	title = sanitizeShareText(s.Meta.Title, 200)
 	if title == "" {
@@ -300,7 +306,7 @@ func sharePublicMetadata(s sealedShare) (title, agent, agentLabel, model string)
 	agent = sanitizeShareText(s.Agent, 64)
 	agentLabel = sanitizeShareText(s.AgentLabel, 128)
 	if agentLabel == "" && s.TargetKind == db.ShareTargetAssistant {
-		agentLabel = "Persona"
+		agentLabel = assistantShareAgentLabel
 	}
 	model = reportedShareModel(s.Model)
 	return title, agent, agentLabel, model
@@ -1240,6 +1246,14 @@ func publicSharePage(
 
 func buildPublicShareResponse(s sealedShare, res publicSharePageResult, total int) map[string]any {
 	title, agent, agentLabel, model := sharePublicMetadata(s)
+	// Authoritative share kind for the viewer's speaker labels. Agent shares created
+	// before target_kind existed carry the empty value in the sealed body (and agent
+	// creation never set it); normalize every non-assistant share to "agent" so legacy
+	// metadata-less Agent shares are not mistaken for an assistant conversation.
+	targetKind := db.ShareTargetAgent
+	if s.TargetKind == db.ShareTargetAssistant {
+		targetKind = db.ShareTargetAssistant
+	}
 	poll := 30
 	if s.Meta.Publication == "live" {
 		poll = 15
@@ -1253,6 +1267,7 @@ func buildPublicShareResponse(s sealedShare, res publicSharePageResult, total in
 		"open_at":            normalizeShareOpenAt(s.Meta.OpenAt),
 		"publication_status": s.Meta.Publication,
 		"poll_after_seconds": poll,
+		"target_kind":        targetKind,
 		"messages":           res.Messages,
 		"next_cursor":        res.NextCursor,
 	}
