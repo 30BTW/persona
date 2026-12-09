@@ -341,7 +341,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 				p.At = prev.At
 			}
 		}
-		p.Requested, p.Target, p.ReasonKey, p.Reason = prev.Requested, firstNonEmpty(prev.Target, t.Machine), prev.ReasonKey, prev.Reason
+		p.Requested, p.Target, p.ReasonKey, p.Reason, p.Headroom = prev.Requested, firstNonEmpty(prev.Target, t.Machine), prev.ReasonKey, prev.Reason, prev.Headroom
 		p.Candidates = prev.cloneCandidates()
 	}
 	p.TaskID = t.TodoID

@@ -371,6 +371,7 @@ type SnapshotProfile struct {
 type SnapshotTier struct {
 	Name, Launcher, Model, Effort, Speed, PermissionMode, Description string
 	More                                                              int
+	FallbackModels                                                    []string
 	Aliases                                                           []string
 }
 

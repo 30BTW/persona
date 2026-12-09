@@ -58,6 +58,12 @@ func PlacementHitText(lang i18n.Lang, h PlacementHitView) string {
 	switch h.key {
 	case "offline":
 		return i18n.T(lang, "assistant-tasks.placement_hit_offline")
+	case "unresponsive":
+		return i18n.T(lang, "assistant-tasks.placement_hit_unresponsive")
+	case "pending":
+		return i18n.T(lang, "assistant-tasks.placement_hit_pending")
+	case "machine_blocked_by_scheduler":
+		return i18n.T(lang, "assistant-tasks.placement_hit_blocked")
 	case "hub_excluded":
 		return i18n.T(lang, "assistant-tasks.placement_hit_hub_excluded")
 	case "hub_required":

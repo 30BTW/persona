@@ -117,3 +117,63 @@ type MachineResourceSummary struct {
 	FailingLaunchers     []string             `json:"failing_launchers"`
 	IsHub                bool                 `json:"is_hub"`
 }
+
+// MachinePlacementExclusionArgs carries strongly typed, optional parameters for a
+// MachinePlacementExclusion reason when an admission line or placement filter supplies them.
+type MachinePlacementExclusionArgs struct {
+	Available    string   `json:"available,omitempty"`
+	Free         string   `json:"free,omitempty"`
+	Used         string   `json:"used,omitempty"`
+	Total        string   `json:"total,omitempty"`
+	Memory       string   `json:"memory,omitempty"`
+	Limit        string   `json:"limit,omitempty"`
+	Mount        string   `json:"mount,omitempty"`
+	Load         string   `json:"load,omitempty"`
+	Percent      *int     `json:"percent,omitempty"`
+	Count        *int     `json:"count,omitempty"`
+	Busy         *int     `json:"busy,omitempty"`
+	Cores        *int     `json:"cores,omitempty"`
+	Multiplier   *float64 `json:"multiplier,omitempty"`
+	Culprit      string   `json:"culprit,omitempty"`
+	CulpritCount *int     `json:"culprit_count,omitempty"`
+	Launcher     string   `json:"launcher,omitempty"`
+	HealthReason string   `json:"health_reason,omitempty"`
+	Actual       string   `json:"actual,omitempty"`
+	Required     string   `json:"required,omitempty"`
+	Capability   string   `json:"capability,omitempty"`
+}
+
+// MachinePlacementExclusion is one structured reason a computer is excluded from automatic placement.
+type MachinePlacementExclusion struct {
+	Key    string                         `json:"key"`
+	Reason string                         `json:"reason"`
+	Args   *MachinePlacementExclusionArgs `json:"args,omitempty"`
+}
+
+// MachinePlacementHeadroom carries the key resource readings used to rank and explain a placement candidate.
+type MachinePlacementHeadroom struct {
+	MemoryAvailableBytes *int64   `json:"memory_available_bytes,omitempty"`
+	MemoryTotalBytes     *int64   `json:"memory_total_bytes,omitempty"`
+	DiskFreeBytes        *int64   `json:"disk_free_bytes,omitempty"`
+	DiskTotalBytes       *int64   `json:"disk_total_bytes,omitempty"`
+	DiskMount            string   `json:"disk_mount,omitempty"`
+	WorkingAgents        *int     `json:"working_agents,omitempty"`
+	InFlightClaims       int      `json:"in_flight_claims,omitempty"`
+	Cores                *int     `json:"cores,omitempty"`
+	Load1M               *float64 `json:"load_1m,omitempty"`
+	LoadPerCore          *float64 `json:"load_per_core,omitempty"`
+	SlotRatio            *float64 `json:"slot_ratio,omitempty"`
+}
+
+// MachinePlacementRecommendation is one computer's placement recommendation entry, ordered from most
+// recommended eligible computer to least recommended, followed by ineligible computers.
+type MachinePlacementRecommendation struct {
+	MachineID  wireids.MachineID           `json:"machine_id"`
+	Name       string                      `json:"name"`
+	Eligible   bool                        `json:"eligible"`
+	Rank       int                         `json:"rank,omitempty"`
+	IsHub      bool                        `json:"is_hub,omitempty"`
+	Summary    string                      `json:"summary"`
+	Headroom   *MachinePlacementHeadroom   `json:"headroom,omitempty"`
+	Exclusions []MachinePlacementExclusion `json:"exclusions,omitempty"`
+}

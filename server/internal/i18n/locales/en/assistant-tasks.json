@@ -196,5 +196,14 @@
   "admission_out_of_files": "Persona on the computer has {used} files open, at its limit of {limit}.",
   "answer_takeover_note": "The original Agent could not be resumed; continuing through the existing supervisor/new-Agent fallback: {reason}",
   "answer_resume_why": "The owner answered a decision about this task; continue with this session's context",
-  "codex_goal_sync_failed": "Persona could not pause or resume this Codex goal automatically and will not retry this task state. Check the goal in the Codex terminal. Cause: {reason}"
+  "codex_goal_sync_failed": "Persona could not pause or resume this Codex goal automatically and will not retry this task state. Check the goal in the Codex terminal. Cause: {reason}",
+  "placement_hit_unresponsive": "unresponsive (no recent report)",
+  "placement_hit_pending": "connection pending",
+  "placement_hit_blocked": "blocked by placement scheduler",
+  "placement_headroom_memory": "{free} free RAM",
+  "placement_headroom_disk": "{free} free disk",
+  "placement_headroom_active": "{count} active",
+  "placement_headroom_load": "load {load}/{cores} cores",
+  "placement_auto_selected": "auto-selected: {headroom}",
+  "placement_auto_selected_hub": "auto-selected hub (no eligible non-hub computer online): {headroom}"
 }

@@ -61,7 +61,7 @@ func oversizedSnapshot(now time.Time, lookup string) prompts.Snapshot {
 // ambientDetail is what an oversized snapshot must not carry: a finished agent's row, an ordinary unread chat's name,
 // and what a tier runs on and is for where the conversation can look that up.
 var ambientDetail = []string{"做完没看的任务", "一天内做完的任务", "session_id=f0", "回归跑完了全部通过", "普通闲聊群",
-	"适合这一类活的用途说明", "launcher-gateway", "provider/model-name", "old-name-"}
+	"适合这一类活的用途说明", "launcher-gateway", "old-name-"}
 
 // Hundreds of finished agents, hundreds of unread chats and a profile of long tier descriptions (#16606): the snapshot
 // of a conversation that can look those up carries their counts and where to look, within the budget and uncut, and
@@ -90,8 +90,8 @@ func TestSnapshotBoundsAmbientDetail(t *testing.T) {
 		"  - 完成未看：300 个，agents_list state=unread 查；其中停在等用户决定的：停在你决定上的重构 0（build-2，session_id=a0000000）：等你定：先拆表还是先迁数据；停在你决定上的重构 1",
 		"等你定：要不要回滚昨晚的发布",
 		"  - 做完的（24 小时内）：300 个，agents_list state=done 查",
-		"- 模型档位：Performance (performance)；预设是快捷方式；每台电脑能跑什么用 a2a_sessions 或 machines_list 查：tier-00、tier-01、",
-		"tier-11（各预设的用途和配置没列在这里，挑预设前先用 model_profiles_list 查）",
+		"- 模型档位：Performance (performance)；预设是快捷方式；每台电脑能跑什么用 a2a_sessions 或 machines_list 查：tier-00 (provider/model-name-00 · high)、tier-01 (provider/model-name-01 · high)、",
+		"tier-11 (provider/model-name-11 · high)（各预设的用途和配置没列在这里，挑预设前先用 model_profiles_list 查）",
 		"- 飞书未读会话 203 个",
 		"  - @我：发布群 0（3 条）：@你：第 0 版今天能发吗；发布群 1（3 条）：@你：第 1 版今天能发吗；发布群 2（3 条）",
 		"  - 其他：200 个会话，lark_chats 查",

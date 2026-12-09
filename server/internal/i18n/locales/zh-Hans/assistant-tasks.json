@@ -194,5 +194,14 @@
   "admission_out_of_files": "电脑上的 Persona 打开了 {used} 个文件，到了上限 {limit}。",
   "answer_takeover_note": "无法恢复原来的 Agent；继续走现有的主管/新 Agent 接手流程：{reason}",
   "answer_resume_why": "用户回答了关于这个任务的决策，继续使用原会话的上下文",
-  "codex_goal_sync_failed": "Persona 无法自动暂停或恢复这个 Codex 目标，同一任务状态不会重试。请在 Codex 终端检查目标。原因：{reason}"
+  "codex_goal_sync_failed": "Persona 无法自动暂停或恢复这个 Codex 目标，同一任务状态不会重试。请在 Codex 终端检查目标。原因：{reason}",
+  "placement_hit_unresponsive": "无响应（长时间未上报）",
+  "placement_hit_pending": "连接中",
+  "placement_hit_blocked": "被调度器屏蔽",
+  "placement_headroom_memory": "可用内存 {free}",
+  "placement_headroom_disk": "可用磁盘 {free}",
+  "placement_headroom_active": "运行中 {count} 个",
+  "placement_headroom_load": "负载 {load}/{cores} 核",
+  "placement_auto_selected": "自动选机：{headroom}",
+  "placement_auto_selected_hub": "自动选机（无可用非 Hub 电脑在线，回退 Hub）：{headroom}"
 }

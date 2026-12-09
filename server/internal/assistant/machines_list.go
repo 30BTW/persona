@@ -4,85 +4,25 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// machineFact makes unknown distinct from a measured zero, with a reason the model can relay.
-type machineFact struct {
-	Value  any    `json:"value"`
-	Reason string `json:"reason,omitempty"`
-}
+type (
+	machineFact  = placementrank.MachineFact
+	machineFacts = placementrank.MachineFacts
+)
 
-func known(v any) machineFact           { return machineFact{Value: v} }
-func unknown(reason string) machineFact { return machineFact{Reason: reason} }
-
-// networkRateFact exposes an existing node rate only when it is a measured, non-negative finite number.
-// A missing rate covers a first sample, an older node, or a failed read; an invalid rate is kept distinct.
-func networkRateFact(value *float64) (machineFact, *float64) {
-	if value == nil {
-		return unknown("network_rate_not_reported"), nil
-	}
-	if *value < 0 || math.IsNaN(*value) || math.IsInf(*value, 0) {
-		return unknown("network_rate_missing_or_ambiguous"), nil
-	}
-	v := *value
-	return known(v), &v
-}
-
-type machineFacts struct {
-	ID                   string       `json:"id"`
-	Name                 string       `json:"name"`
-	State                string       `json:"state"`
-	StateReason          machineFact  `json:"state_reason"`
-	OS                   machineFact  `json:"os"`
-	Cores                machineFact  `json:"cores"`
-	CPUBusyPercent       machineFact  `json:"cpu_busy_percent"`
-	Load                 machineFact  `json:"load_1m"`
-	MemoryAvailableBytes machineFact  `json:"memory_available_bytes"`
-	Swap                 machineFact  `json:"swap_bytes"`
-	DiskFreeBytes        machineFact  `json:"disk_free_bytes"`
-	RxBytesPerSec        machineFact  `json:"rx_bytes_per_sec"`
-	TxBytesPerSec        machineFact  `json:"tx_bytes_per_sec"`
-	BatteryPercent       *machineFact `json:"battery_percent,omitempty"`
-	BatteryCharging      *machineFact `json:"battery_charging,omitempty"`
-	TempC                *machineFact `json:"temp_c,omitempty"`
-	SampleAgeSeconds     machineFact  `json:"sample_age_seconds"`
-	WorkingAgents        machineFact  `json:"working_agents"`
-	FailingLaunchers     machineFact  `json:"failing_launchers"`
-	NodeOutdated         machineFact  `json:"node_outdated"`
-	// SecretFill: whether browser_run / computer_run may fill secrets there (secretFillFact), and if not, why.
-	SecretFill machineFact `json:"secret_fill"`
-}
-
-// connectionReason follows the same categories as the machine page; unknown errors are not guessed.
-func connectionReason(err string) string {
-	t := strings.ToLower(err)
-	for _, group := range []struct {
-		name  string
-		terms []string
-	}{
-		{"authentication", []string{"permission denied", "publickey", "authentication", "unauthorized", "unauthorised", "invalid token", "invalid_token", "forbidden", "host key verification", "access denied", "401", "403"}},
-		{"version", []string{"version mismatch", "protocol version", "unknown method", "incompatible"}},
-		{"timeout", []string{"timed out", "timeout", "deadline exceeded", "no pong"}},
-		{"unreachable", []string{"refused", "no route", "unreachable", "could not resolve", "no such host", "network is", "connection reset", "connection closed", "connection lost", "broken pipe", "eof", "node exited", "waiting for", "lookup ", "dial "}},
-	} {
-		for _, term := range group.terms {
-			if strings.Contains(t, term) {
-				return group.name
-			}
-		}
-	}
-	return "unknown"
-}
+func known(v any) machineFact           { return placementrank.KnownFact(v) }
+func unknown(reason string) machineFact { return placementrank.UnknownFact(reason) }
 
 // machineSilentAfter: a node samples every proto.MetricEvery; with a link that looks up but nothing reported for this
 // long (18 samples), it is not answering (a half-open connection), whatever the link says.
@@ -117,25 +57,8 @@ func (s *Service) isHubMachine(ctx context.Context, d Device, m *proto.Machine) 
 	return false
 }
 
-func machinePlatformOS(m *proto.Machine) string {
-	if m == nil {
-		return ""
-	}
-	if m.System != nil && strings.TrimSpace(m.System.OS) != "" {
-		return strings.ToLower(strings.TrimSpace(m.System.OS))
-	}
-	return strings.ToLower(strings.TrimSpace(m.OS))
-}
-
-func machinePlatformArch(m *proto.Machine) string {
-	if m == nil {
-		return ""
-	}
-	if m.System != nil && strings.TrimSpace(m.System.Arch) != "" {
-		return strings.ToLower(strings.TrimSpace(m.System.Arch))
-	}
-	return strings.ToLower(strings.TrimSpace(m.Arch))
-}
+func machinePlatformOS(m *proto.Machine) string   { return placementrank.PlatformOS(m) }
+func machinePlatformArch(m *proto.Machine) string { return placementrank.PlatformArch(m) }
 
 type machineResourceSnapshot struct {
 	facts   machineFacts
@@ -187,7 +110,7 @@ func (s *Service) collectMachineSnapshots(ctx context.Context, excludeSpaceSessi
 		} else if m == nil {
 			row.StateReason = unknown("manager_snapshot_unavailable")
 		} else if m.Error != "" {
-			row.State, row.StateReason = "offline", known(map[string]string{"category": connectionReason(m.Error), "detail": m.Error})
+			row.State, row.StateReason = "offline", known(map[string]string{"category": placementrank.ConnectionReason(m.Error), "detail": m.Error})
 		} else if !d.Online {
 			row.State, row.StateReason = "offline", unknown("no_connection_error_reported")
 		}
@@ -290,8 +213,8 @@ func (s *Service) collectMachineSnapshots(ctx context.Context, excludeSpaceSessi
 						f := known(*sample.TempC)
 						row.TempC = &f
 					}
-					row.RxBytesPerSec, sum.RxBytesPerSec = networkRateFact(sample.NetRx)
-					row.TxBytesPerSec, sum.TxBytesPerSec = networkRateFact(sample.NetTx)
+					row.RxBytesPerSec, sum.RxBytesPerSec = placementrank.NetworkRateFact(sample.NetRx)
+					row.TxBytesPerSec, sum.TxBytesPerSec = placementrank.NetworkRateFact(sample.NetTx)
 				}
 			}
 		}
@@ -336,6 +259,64 @@ func (s *Service) collectMachineSnapshots(ctx context.Context, excludeSpaceSessi
 	return snaps, listed.Complete, len(listed.Others), nil
 }
 
+func (s *Service) machineHeadroom(machineID string) *assistantwire.MachinePlacementHeadroom {
+	facts, managed, why := s.machineFacts(machineID)
+	if !managed || why != nil {
+		return nil
+	}
+	h, _ := s.evaluateMachineHeadroom(machineID, facts, nil, false)
+	return h
+}
+
+func (s *Service) evaluateMachineHeadroom(id string, facts admissionMachineFacts, summaryWorking *int, excludeSpaces bool) (*assistantwire.MachinePlacementHeadroom, *placementrank.CandidateScore) {
+	s.admission.mu.Lock()
+	claims := s.admission.machineClaims[id]
+	s.admission.mu.Unlock()
+	fleetWorking, hasFleetWorking := 0, false
+	if !excludeSpaces {
+		fleetWorking, hasFleetWorking = s.workingSessions(id)
+	}
+	workingPtr := placementrank.ResolveWorkingCount(summaryWorking, fleetWorking, hasFleetWorking, facts.claudeProcs, excludeSpaces)
+	return placementrank.BuildHeadroomAndScore(id, facts.available, facts.memTotal, facts.diskFree, facts.diskTotal, facts.diskMount, workingPtr, claims, facts.cores, facts.load1)
+}
+
+func (s *Service) machinePlacementRecommendations(ctx context.Context, snaps []machineResourceSnapshot, excludeSpaces bool) []assistantwire.MachinePlacementRecommendation {
+	cfg, now := s.admissionSettings(ctx), s.placementNow()
+	inputs := make([]placementrank.RecommendationInput, 0, len(snaps))
+	for _, snap := range snaps {
+		id := snap.facts.ID
+		var h *assistantwire.MachinePlacementHeadroom
+		var score *placementrank.CandidateScore
+		var exclusions []placementrank.Hit
+		if snap.facts.State != "online" {
+			exclusions = []placementrank.Hit{placementrank.NewHit(snap.facts.State, nil)}
+		} else if facts, managed, why := s.machineFacts(id); !managed {
+			exclusions = []placementrank.Hit{placementrank.NewHit("no_resources", nil)}
+		} else if why != nil {
+			exclusions = []placementrank.Hit{placementrank.NewHit(why.Key, why.Args)}
+		} else {
+			h, score = s.evaluateMachineHeadroom(id, facts, snap.summary.WorkingAgents, excludeSpaces)
+			if verdict, ok := s.currentPlacementMachineVerdict(id, now); ok && verdict.Level == placementMachineVerdictBlocked {
+				exclusions = append(exclusions, placementrank.NewHit("machine_blocked_by_scheduler", nil))
+			}
+			lim := s.limitsForAt(ctx, now, id, "", "", cfg)
+			if !lim.minMemoryExplicit && lim.minMemory < recommendMinMemoryBytes {
+				lim.minMemory = recommendMinMemoryBytes
+			}
+			pl := newPlacement("auto", "report")
+			s.machineViolationWith(pl, id, lim, h.InFlightClaims)
+			for _, hit := range pl.candidate(id).Hits {
+				exclusions = append(exclusions, placementrank.NewHit(hit.Key, hit.Args))
+			}
+			if len(exclusions) > 0 {
+				score = nil
+			}
+		}
+		inputs = append(inputs, placementrank.NewRecommendationInput(id, snap.facts.Name, snap.summary.IsHub, h, score, exclusions))
+	}
+	return placementrank.BuildRecommendations(inputs, s.lang(ctx))
+}
+
 func (s *Service) toolMachinesList(ctx context.Context) (string, error) {
 	snaps, complete, excluded, err := s.collectMachineSnapshots(ctx, false)
 	if err != nil {
@@ -345,6 +326,7 @@ func (s *Service) toolMachinesList(ctx context.Context) (string, error) {
 	for _, snap := range snaps {
 		rows = append(rows, snap.facts)
 	}
-	out, err := json.Marshal(map[string]any{"machines": rows, "complete": complete, "excluded_count": excluded})
+	recs := s.machinePlacementRecommendations(ctx, snaps, false)
+	out, err := json.Marshal(map[string]any{"machines": rows, "recommendations": recs, "complete": complete, "excluded_count": excluded})
 	return string(out), err
 }

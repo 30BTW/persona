@@ -26,9 +26,10 @@ func (s *Service) machineResourcesRoutes() {
 			machines = append(machines, snap.summary)
 		}
 		apierr.WriteJSON(w, map[string]any{
-			"machines":       machines,
-			"complete":       complete,
-			"excluded_count": excluded,
+			"machines":        machines,
+			"recommendations": s.machinePlacementRecommendations(r.Context(), snaps, excludeSpaces),
+			"complete":        complete,
+			"excluded_count":  excluded,
 		})
 	})
 }

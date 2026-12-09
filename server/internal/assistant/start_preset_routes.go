@@ -50,7 +50,8 @@ func (s *Service) machinePresets(ctx context.Context, machine, host string) ([]w
 	for _, t := range tiers {
 		_, unavailable := s.models().LauncherUnusable(ctx, machine, t.Launcher)
 		out = append(out, workerPreset{
-			Name: t.Name, Launcher: t.Launcher, Model: t.Model, Effort: t.Effort, Speed: t.Speed,
+			Name: t.Name, Launcher: t.Launcher, Model: t.Model, ResolvedModel: t.ResolvedModel,
+			Effort: t.Effort, ResolvedEffort: t.ResolvedEffort, Speed: t.Speed, FallbackModels: t.FallbackModels,
 			Description: t.Description, Unavailable: unavailable,
 		})
 	}
@@ -59,12 +60,15 @@ func (s *Service) machinePresets(ctx context.Context, machine, host string) ([]w
 
 // workerPreset is one row of GET /api/v1/assistant/worker-presets.
 type workerPreset struct {
-	Name        string `json:"name"`
-	Launcher    string `json:"launcher"`
-	Model       string `json:"model,omitempty"`
-	Effort      string `json:"effort,omitempty"`
-	Speed       string `json:"speed,omitempty"`
-	Description string `json:"description,omitempty"`
+	Name           string   `json:"name"`
+	Launcher       string   `json:"launcher"`
+	Model          string   `json:"model,omitempty"`
+	ResolvedModel  string   `json:"resolved_model,omitempty"`
+	Effort         string   `json:"effort,omitempty"`
+	ResolvedEffort string   `json:"resolved_effort,omitempty"`
+	Speed          string   `json:"speed,omitempty"`
+	FallbackModels []string `json:"fallback_models,omitempty"`
+	Description    string   `json:"description,omitempty"`
 	// Unavailable: the launcher's latest check says it does not work right now (for example a usage limit with a
 	// reset still ahead); absent check results leave it false, so an unchecked preset is offered.
 	Unavailable bool `json:"unavailable,omitempty"`

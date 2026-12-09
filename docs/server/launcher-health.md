@@ -361,6 +361,14 @@ pinned one waits in the queue and is retried. It is the measured free space, not
 not lower it. Without the line nothing changes; an older node's sample (no `disks`) skips the line rather than reading
 as no space, and a read-only disk is never listed.
 
+Automatic placement ranking also accounts for reported free disk headroom alongside available memory and active
+workload (deprioritizing computers with tight or low free disk space behind healthy-disk hosts and breaking memory ties
+by free disk space before load per core), degrading safely when a node does not report disk metrics. Read-only machine
+resource views (`GET /api/v1/assistant/machine-resources` and `machines_list`) expose an additive `recommendations`
+array ordered from most recommended eligible computer to least recommended followed by ineligible computers, with
+structured headroom metrics, localized summaries, and exclusion reasons. Automatic fallback placements record concrete
+headroom-based selection reasons and structured headroom fields.
+
 ### Time windows (#26889)
 
 Off by default. `windows` on the setting (every computer) or in `machines.<id>` (one computer) adds local-time

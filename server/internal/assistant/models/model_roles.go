@@ -282,10 +282,7 @@ func (c *Component) RoleSnapshot(ctx context.Context) (*ModelProfile, error) {
 	}
 	stored := c.StoredLaunchers(ctx)
 	for id, role := range profile.Tiers {
-		first := role.First()
-		first.Model, first.Effort = c.ResolveConcreteModelAndEffort(ctx, bindingForTierCandidate(first), true, stored)
-		role.SetFirst(first)
-		profile.Tiers[id] = role
+		profile.Tiers[id] = c.resolveTierCandidatesDisplay(ctx, "", role, stored)
 	}
 	return profile, nil
 }

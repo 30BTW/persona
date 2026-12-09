@@ -285,8 +285,6 @@ func (s *Service) applyApprovedModelProfileRemoval(ctx context.Context, tool str
 // modelProfileContext is the snapshot's model profile line: read outside the ordinary source cache so every turn
 // observes a switch, including a rollback to no profile, and a tier edited in the profile in use.
 func (s *Service) modelProfileContext(ctx context.Context) *prompts.SnapshotProfile {
-	s.models().LockModels() // the profiles and the state of one switch, not one from either side of it
-	p, active, err := s.models().ActiveModelProfile(ctx)
-	s.models().UnlockModels()
+	p, active, err := s.models().ActiveModelProfileResolved(ctx)
 	return prompts.ModelProfileSnapshot(p, active, err)
 }

@@ -6,8 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/admissionapi"
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/runtimebusy"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -44,17 +44,11 @@ const (
 	admissionDarwinSwapBudgetNum = admissionline.DarwinSwapBudgetNum
 	admissionDarwinSwapBudgetDen = admissionline.DarwinSwapBudgetDen
 	admissionDirectionCap        = admissionline.DefaultDirectionCap
-	// recommendMinMemoryBytes is the healthy-candidate available memory floor (4 GiB) for automatic selection
-	// when the effective admission floor is lower.
-	recommendMinMemoryBytes = int64(4) * 1024 * 1024 * 1024 // 4 GiB
-	// placementSlotMemoryBytes is the memory budget per target concurrent Agent slot (2.5 GiB).
-	placementSlotMemoryBytes = int64(2.5 * float64(1024*1024*1024))
-	// placementRatioBucketScale quantizes working/(available/2.5GiB) to 0.01 steps so near-equal ratios break
-	// ties toward higher available memory while preserving a strict weak ordering for sorting.
-	placementRatioBucketScale  = 100.0
-	admissionMaxClaudeProcs    = admissionline.DefaultMaxClaudeProcs
-	admissionHubMaxClaudeProcs = admissionline.DefaultHubMaxClaudeProcs
-	admissionSettingsFresh     = 5 * time.Second
+	recommendMinMemoryBytes      = placementrank.RecommendMinMemoryBytes
+	placementSlotMemoryBytes     = placementrank.SlotMemoryBytes
+	admissionMaxClaudeProcs      = admissionline.DefaultMaxClaudeProcs
+	admissionHubMaxClaudeProcs   = admissionline.DefaultHubMaxClaudeProcs
+	admissionSettingsFresh       = 5 * time.Second
 	// admissionSampleFresh matches devices.metricsFresh (3 samples): an older sample means the node stopped reporting.
 	admissionSampleFresh = 30 * time.Second
 )
@@ -282,8 +276,11 @@ type admissionMachineFacts struct {
 	problems []proto.MachineProblem
 	// pools are the worker pools the computer's runtimes reported (#23413); an older node or runtime reports none,
 	// which skips the runtime-pool line
-	pools []proto.RuntimePool
-	disks []proto.DiskSpace // writable disks from the latest sample; empty skips min_free_disk_bytes
+	pools     []proto.RuntimePool
+	disks     []proto.DiskSpace // writable disks from the latest sample; empty skips min_free_disk_bytes
+	diskFree  *int64            // least-free writable disk or system disk free bytes; nil when unreported
+	diskTotal *int64
+	diskMount string
 }
 
 // machineFacts is what the gate reads for one machine. managed=false means the resource layer does not retain this
@@ -311,6 +308,7 @@ func (s *Service) machineFacts(machineID string) (facts admissionMachineFacts, m
 	if sample.MemTotal <= 0 || sample.MemUsed < 0 || sample.MemUsed > sample.MemTotal {
 		return admissionMachineFacts{}, true, admissionMessage("assistant-tasks.admission_memory_ambiguous")
 	}
+	diskFree, diskTotal, diskMount := placementrank.EffectiveDiskFree(sample.Disks, sample.DiskUsed, sample.DiskTotal)
 	facts = admissionMachineFacts{
 		os:          machinePlatformOS(m),
 		cores:       m.System.Cores,
@@ -321,6 +319,9 @@ func (s *Service) machineFacts(machineID string) (facts admissionMachineFacts, m
 		problems:    sample.Problems,
 		pools:       sample.RuntimePools,
 		disks:       sample.Disks,
+		diskFree:    diskFree,
+		diskTotal:   diskTotal,
+		diskMount:   diskMount,
 	}
 	// Unlike memory, swap is optional: a computer without swap, or a reading that makes no sense, skips the swap line
 	// rather than failing admission.
@@ -461,10 +462,8 @@ func (s *Service) rankedAdmissionMachines(ctx context.Context, except string, su
 	}
 	cfg := s.admissionSettings(ctx)
 	type candidate struct {
-		d           Device
-		ratioBucket int64
-		free        int64
-		loadRate    float64
+		d     Device
+		score placementrank.CandidateScore
 	}
 	var candidates []candidate
 	for _, d := range s.devices(ctx) {
@@ -501,43 +500,25 @@ func (s *Service) rankedAdmissionMachines(ctx context.Context, except string, su
 		if s.machineViolationWith(p, d.ID, lim, claims) != nil {
 			continue
 		}
-		active := claims
-		if working, has := s.workingSessions(d.ID); has {
-			active += working
+		working := 0
+		if w, has := s.workingSessions(d.ID); has {
+			working = w
 		} else if facts.claudeProcs != nil && *facts.claudeProcs > 0 {
-			active += *facts.claudeProcs
+			working = *facts.claudeProcs
 		}
-		targetSlots := float64(facts.available) / float64(placementSlotMemoryBytes)
-		if targetSlots <= 0 {
+		score, ok := placementrank.ScoreCandidate(d.ID, facts.available, facts.diskFree, claims+working, facts.load1, facts.cores)
+		if !ok {
 			continue
-		}
-		slotRatio := float64(active) / targetSlots
-		ratioBucket := int64(math.Round(slotRatio * placementRatioBucketScale))
-		// A machine without a load average cannot show measured pressure: rank it at a zero rate so it stays eligible
-		// for a reroute, and let the slot-ratio and free-memory keys order it against machines that do report a load.
-		loadRate := 0.0
-		if facts.load1 != nil {
-			loadRate = *facts.load1 / float64(facts.cores)
 		}
 		if p != nil {
 			c := p.candidate(d.ID)
-			c.LoadPerCore, c.FreeBytes, c.SlotRatio = &loadRate, &facts.available, &slotRatio
+			loadRate, avail, ratio, act := score.LoadPerCore(), facts.available, score.SlotRatio(), working
+			c.LoadPerCore, c.FreeBytes, c.DiskFreeBytes, c.WorkingAgents, c.SlotRatio = &loadRate, &avail, facts.diskFree, &act, &ratio
 		}
-		candidates = append(candidates, candidate{d: d, ratioBucket: ratioBucket, free: facts.available, loadRate: loadRate})
+		candidates = append(candidates, candidate{d: d, score: score})
 	}
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].ratioBucket != candidates[j].ratioBucket {
-			return candidates[i].ratioBucket < candidates[j].ratioBucket
-		}
-		if candidates[i].free != candidates[j].free {
-			return candidates[i].free > candidates[j].free
-		}
-		if candidates[i].loadRate != candidates[j].loadRate {
-			return candidates[i].loadRate < candidates[j].loadRate
-		}
-		return candidates[i].d.ID < candidates[j].d.ID
-	})
-	var ranked []Device
+	slices.SortFunc(candidates, func(a, b candidate) int { return placementrank.CompareScores(a.score, b.score) })
+	ranked := make([]Device, 0, len(candidates))
 	for _, c := range candidates {
 		ranked = append(ranked, c.d)
 	}
@@ -557,6 +538,7 @@ func (s *Service) admitTaskStart(ctx context.Context, t *PlanTask) (func(), erro
 func (s *Service) reroutePlanTask(ctx context.Context, t *PlanTask, from, alt Device, reason string) {
 	if p := placementOf(ctx); p != nil {
 		p.ReasonKey = "lowest_load"
+		p.Headroom = s.machineHeadroom(alt.ID)
 	}
 	note := i18n.T(s.lang(ctx), "assistant-tasks.admission_reroute", i18n.Args{
 		"from": firstNonEmpty(from.Name, from.ID), "to": firstNonEmpty(alt.Name, alt.ID), "reason": reason})

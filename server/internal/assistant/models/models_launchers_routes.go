@@ -439,8 +439,11 @@ var ErrUnknownMachine = errors.New("unknown machine")
 // shown on that candidate (the first one it has, in the tier's order; Candidate is its position, 0 the first).
 type PickerTier struct {
 	ModelTier
-	Name      string `json:"name"`
-	Candidate int    `json:"candidate,omitempty"`
+	Name           string   `json:"name"`
+	Candidate      int      `json:"candidate,omitempty"`
+	ResolvedModel  string   `json:"resolved_model,omitempty"`
+	ResolvedEffort string   `json:"resolved_effort,omitempty"`
+	FallbackModels []string `json:"fallback_models,omitempty"`
 }
 
 // PickerTiers are the live roles the New Agent form offers on a machine with these launchers, by name. Under an explicit ordered policy (or single-candidate tier) each is shown on its first candidate the
@@ -453,6 +456,7 @@ func (s *Component) PickerTiers(ctx context.Context, machine string, launchers [
 		return nil, nil
 	}
 	hidden := s.HiddenLaunchers(ctx)
+	stored := s.StoredLaunchers(ctx)
 	agentByLauncher := make(map[string]string, len(launchers))
 	for _, l := range launchers {
 		if l.Name != "" && agentByLauncher[l.Name] == "" {
@@ -500,7 +504,25 @@ func (s *Component) PickerTiers(ctx context.Context, machine string, launchers [
 			}, IsRunbookOpsTier(name, t.Description))
 			chosen = ordered[0]
 		}
-		out = append(out, PickerTier{ModelTier: t.On(chosen.cand), Name: name, Candidate: chosen.index})
+		resolvedModel, resolvedEffort := s.ResolveConcreteModelAndEffortOn(ctx, machine, bindingForTierCandidate(chosen.cand), true, stored)
+		var fallbacks []string
+		for i, c := range list {
+			if i == chosen.index {
+				continue
+			}
+			fbModel, fbEffort := s.ResolveConcreteModelAndEffortOn(ctx, machine, bindingForTierCandidate(c), true, stored)
+			if label := formatResolvedCandidateSummary(c, fbModel, fbEffort); label != "" {
+				fallbacks = append(fallbacks, label)
+			}
+		}
+		out = append(out, PickerTier{
+			ModelTier:      t.On(chosen.cand),
+			Name:           name,
+			Candidate:      chosen.index,
+			ResolvedModel:  cmp.Or(resolvedModel, chosen.cand.Model),
+			ResolvedEffort: cmp.Or(resolvedEffort, chosen.cand.Effort),
+			FallbackModels: fallbacks,
+		})
 	}
 	return p, out
 }

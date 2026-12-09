@@ -33,6 +33,20 @@ type resolvedBinding struct {
 	SuggestedModel string                    `json:"suggested_model,omitempty"`
 	ModelEfforts   []string                  `json:"model_efforts,omitempty"`
 	Orchestrator   *proto.OrchestratorConfig `json:"orchestrator,omitempty"`
+	// Candidates carries the concrete resolved binding for each candidate of a tier, in order.
+	Candidates []resolvedTierCandidate `json:"candidates,omitempty"`
+}
+
+// resolvedTierCandidate is one concrete resolved entry in a tier's candidate chain.
+type resolvedTierCandidate struct {
+	Launcher     string `json:"launcher"`
+	Provider     string `json:"provider,omitempty"`
+	ProviderName string `json:"provider_name,omitempty"`
+	Model        string `json:"model,omitempty"`
+	ModelName    string `json:"model_name,omitempty"`
+	Effort       string `json:"effort,omitempty"`
+	Speed        string `json:"speed,omitempty"`
+	OriginKind   string `json:"origin_kind,omitempty"`
 }
 
 // resolvedPermission describes what permission mode a launcher-backed purpose actually resolves to and why,
@@ -946,26 +960,119 @@ func (c *Component) resolveProfileTierBinding(
 	providers []ModelProvider,
 	stored []StoredLauncher,
 ) resolvedBinding {
-	cand := tier.First()
-	binding := assistantwire.ModelBinding{
-		Provider:     LauncherProvider(cand.Launcher),
-		Model:        cand.Model,
-		Effort:       cand.Effort,
-		Orchestrator: cand.Orchestrator,
-	}
-	res := c.resolveBindingFacts(
-		ctx, l,
-		"", name, "launcher", "", "",
-		binding, binding, "",
-		true, providers, stored,
-	)
-	if res == nil {
+	list := tier.List()
+	if len(list) == 0 {
 		return resolvedBinding{}
 	}
-	return *res
+	resolveOne := func(cand TierCandidate) resolvedBinding {
+		binding := assistantwire.ModelBinding{
+			Provider:     LauncherProvider(cand.Launcher),
+			Model:        cand.Model,
+			Effort:       cand.Effort,
+			Orchestrator: cand.Orchestrator,
+		}
+		res := c.resolveBindingFacts(
+			ctx, l,
+			"", name, "launcher", "", "",
+			binding, binding, "",
+			true, providers, stored,
+		)
+		if res == nil {
+			return resolvedBinding{}
+		}
+		return *res
+	}
+	out := resolveOne(list[0])
+	cands := make([]resolvedTierCandidate, 0, len(list))
+	for i, cand := range list {
+		rb := out
+		if i > 0 {
+			rb = resolveOne(cand)
+		}
+		cands = append(cands, resolvedTierCandidate{
+			Launcher:     cand.Launcher,
+			Provider:     rb.Provider,
+			ProviderName: rb.ProviderName,
+			Model:        rb.Model,
+			ModelName:    rb.ModelName,
+			Effort:       rb.Effort,
+			Speed:        cand.Speed,
+			OriginKind:   rb.OriginKind,
+		})
+	}
+	out.Candidates = cands
+	return out
+}
+
+// ActiveModelProfileResolved returns the active model profile cloned with each tier candidate's
+// concrete resolved model and effort filled from managed launcher config and cached defaults
+// (never probing nodes). Stored profile bindings are never mutated.
+func (c *Component) ActiveModelProfileResolved(ctx context.Context) (*ModelProfile, string, error) {
+	c.models.Mu.Lock()
+	p, active, err := c.ActiveModelProfile(ctx)
+	var cloned *ModelProfile
+	if p != nil {
+		cp := CloneModelProfile(*p)
+		cloned = &cp
+	}
+	c.models.Mu.Unlock()
+	if err != nil || cloned == nil {
+		return cloned, active, err
+	}
+	stored := c.StoredLaunchers(ctx)
+	for name, tier := range cloned.Tiers {
+		cloned.Tiers[name] = c.resolveTierCandidatesDisplay(ctx, "", tier, stored)
+	}
+	return cloned, active, nil
+}
+
+func (c *Component) resolveTierCandidatesDisplay(ctx context.Context, machine string, tier ModelTier, stored []StoredLauncher) ModelTier {
+	list := tier.List()
+	if len(list) == 0 {
+		return tier
+	}
+	resolveCand := func(cand TierCandidate) TierCandidate {
+		rawModel := cand.Model
+		model, effort := c.ResolveConcreteModelAndEffortOn(ctx, machine, bindingForTierCandidate(cand), true, stored)
+		cand.Model = cmp.Or(model, rawModel)
+		cand.Effort = effort
+		return cand
+	}
+	if len(tier.Candidates) > 1 {
+		cands := slices.Clone(tier.Candidates)
+		for i := range cands {
+			cands[i] = resolveCand(cands[i])
+		}
+		tier.Candidates = cands
+		tier.SetFirst(cands[0])
+		return tier
+	}
+	tier.SetFirst(resolveCand(tier.First()))
+	return tier
+}
+
+func formatResolvedCandidateSummary(cand TierCandidate, model, effort string) string {
+	parts := make([]string, 0, 4)
+	if cand.Launcher != "" {
+		parts = append(parts, cand.Launcher)
+	}
+	if m := cmp.Or(model, cand.Model); m != "" {
+		parts = append(parts, m)
+	}
+	if e := cmp.Or(effort, cand.Effort); e != "" {
+		parts = append(parts, e)
+	}
+	if proto.FasterSpeed(cand.Speed) {
+		parts = append(parts, cand.Speed)
+	}
+	return strings.Join(parts, " · ")
 }
 
 func (c *Component) ResolveConcreteModelAndEffort(ctx context.Context, effective assistantwire.ModelBinding, supportsEffort bool, stored []StoredLauncher) (model, effort string) {
+	return c.ResolveConcreteModelAndEffortOn(ctx, "", effective, supportsEffort, stored)
+}
+
+func (c *Component) ResolveConcreteModelAndEffortOn(ctx context.Context, machine string, effective assistantwire.ModelBinding, supportsEffort bool, stored []StoredLauncher) (model, effort string) {
 	model, effort = effective.Model, effective.Effort
 	if model != "" && !proto.ValidModelID(model) {
 		model = ""
@@ -991,7 +1098,9 @@ func (c *Component) ResolveConcreteModelAndEffort(ctx context.Context, effective
 	if !isManaged {
 		agent = cmp.Or(agent, InferAgentFromLauncherName(name))
 	}
-	machine := c.host.Settings(ctx).machineID
+	if machine == "" {
+		machine = c.host.Settings(ctx).machineID
+	}
 	if machine == "" {
 		for _, d := range c.host.Devices(ctx) {
 			if d.Online {

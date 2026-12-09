@@ -54,7 +54,11 @@ func (s *Service) presetsOn(ctx context.Context, machines []Device) map[string]c
 // runs is what preset p runs on, in a line (ModelTier.runs without a permission mode, which Agent-started Agents do
 // not take from a tier).
 func (p workerPreset) runs() string {
-	return models.ModelTier{Launcher: p.Launcher, Model: p.Model, Effort: p.Effort, Speed: p.Speed}.Runs()
+	run := models.ModelTier{Launcher: p.Launcher, Model: cmp.Or(p.Model, p.ResolvedModel), Effort: cmp.Or(p.Effort, p.ResolvedEffort), Speed: p.Speed}.Runs()
+	if len(p.FallbackModels) > 0 {
+		run += " (fallback: " + strings.Join(p.FallbackModels, " / ") + ")"
+	}
+	return run
 }
 
 // writePresets puts the presets read for machine under its line in dispatch_read's overview: one line each, with
