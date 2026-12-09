@@ -160,6 +160,28 @@ func agyModelEffort(model string) string {
 	return ""
 }
 
+func agySameModel(a, b string) bool {
+	a = strings.TrimSpace(proto.TrimModelWindow(a))
+	b = strings.TrimSpace(proto.TrimModelWindow(b))
+	return a != "" && b != "" && strings.EqualFold(a, b)
+}
+
+func agyShownEffort(m sessionModes, activeModel, fromTranscript string) string {
+	if m.Effort == "" || time.Since(m.EffortAt) > pendingModelTTL {
+		return ""
+	}
+	if m.agyEffortModel != "" {
+		if activeModel == "" || agySameModel(activeModel, m.agyEffortModel) {
+			return m.Effort
+		}
+		return ""
+	}
+	if m.Model == nil || fromTranscript == m.Model.From || agySameModel(fromTranscript, m.Model.Model) {
+		return m.Effort
+	}
+	return ""
+}
+
 // agyPaneControls populates live model, effort and permission controls on a terminal agy row.
 func (n *Node) agyPaneControls(s *proto.Session, id string) {
 	if s == nil {
@@ -174,14 +196,16 @@ func (n *Node) agyPaneControls(s *proto.Session, id string) {
 			stLauncher, stModel = st.Launcher, st.Model
 		}
 	}
+	activeModel := cmp.Or(s.Model, stModel)
 	n.mu.Lock()
 	m, hasModes := n.modes[id]
 	n.mu.Unlock()
 	s.PermissionMode = cmp.Or(m.Mode, s.PermissionMode)
-	if hasModes && m.Effort != "" && time.Since(m.EffortAt) <= pendingModelTTL {
-		if m.Model == nil || fromTranscript == m.Model.From {
-			s.Effort = m.Effort
-		}
+	// terminalModesRow pre-populates s.Effort using Claude's unconditional mode rule; recompute it for agy panes
+	// so expired overrides and TUI model switches cannot leak stale effort values.
+	s.Effort = ""
+	if hasModes {
+		s.Effort = agyShownEffort(m, activeModel, fromTranscript)
 	}
 	if s.Effort == "" {
 		if e := agyModelEffort(s.Model); e != "" {
@@ -199,7 +223,6 @@ func (n *Node) agyPaneControls(s *proto.Session, id string) {
 		s.Capabilities.PermissionModes = proto.PermissionModeSetOf(proto.ModeDefault, proto.ModePlan)
 	}
 
-	activeModel := cmp.Or(s.Model, stModel)
 	if entry, ok := n.agyCatalogFor(cmp.Or(s.Launcher, stLauncher), activeModel); ok && len(entry.efforts) > 0 {
 		s.Efforts = entry.efforts
 		if s.Effort == "" && entry.defaultEffort != "" {
@@ -405,7 +428,7 @@ func (n *Node) agyTranscriptModel(id, pane string) string {
 	return ""
 }
 
-func (n *Node) noteAgySwitch(id, model, from, effort string, setEffort bool) {
+func (n *Node) noteAgySwitch(id, model, from, effortModel, effort string, setEffort bool) {
 	now := time.Now()
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -416,12 +439,14 @@ func (n *Node) noteAgySwitch(id, model, from, effort string, setEffort bool) {
 	if model != "" {
 		m.Model = &pendingModel{Model: model, From: from, At: now}
 		m.Awaited = nil
+	} else if m.Model != nil && (m.Model.From != from || time.Since(m.Model.At) > pendingModelTTL) {
+		m.Model = nil
 	}
 	if setEffort {
 		if effort == "" {
-			m.Effort, m.EffortAt = "", time.Time{}
+			m.Effort, m.EffortAt, m.agyEffortModel = "", time.Time{}, ""
 		} else {
-			m.Effort, m.EffortAt = effort, now
+			m.Effort, m.EffortAt, m.agyEffortModel = effort, now, strings.TrimSpace(proto.TrimModelWindow(effortModel))
 		}
 	}
 	n.modes[id] = m
@@ -570,8 +595,8 @@ func (n *Node) setAgyPaneModes(ctx context.Context, id string, a host.Agent, mod
 			return err
 		}
 		reconciledEffort := n.reconcileAgyEffort(id, launcher, model)
-		n.noteAgySwitch(id, model, fromTranscript, reconciledEffort, true)
-		if effort != "" && reconciledEffort == effort {
+		n.noteAgySwitch(id, model, fromTranscript, model, reconciledEffort, true)
+		if effort != "" && agyModelEffort(model) == effort {
 			effort = ""
 		}
 	}
@@ -585,13 +610,15 @@ func (n *Node) setAgyPaneModes(ctx context.Context, id string, a host.Agent, mod
 			}
 			return err
 		}
-		nextModel := ""
-		if active := cmp.Or(model, curModel); active != "" {
+		active := cmp.Or(model, curModel)
+		nextModel, effortModel := "", active
+		if active != "" {
 			if variant := agyEffortModel(active, effort); variant != active {
 				nextModel = variant
+				effortModel = variant
 			}
 		}
-		n.noteAgySwitch(id, nextModel, fromTranscript, effort, true)
+		n.noteAgySwitch(id, nextModel, fromTranscript, effortModel, effort, true)
 	}
 
 	defer n.notifySessions()

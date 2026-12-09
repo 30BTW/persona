@@ -551,3 +551,139 @@ func TestAgyCatalogForNamedLauncherRuntime(t *testing.T) {
 		t.Fatalf("agyCatalogFor(other-cli, codex-only-model) = %+v, true; want false", entry)
 	}
 }
+
+func TestAgyPaneUnsuffixedModelEffortSwitchAndRetention(t *testing.T) {
+	withFastModelLook(t)
+	catalog := []proto.AgentModel{
+		{ID: "gemini-4-neon-high", Name: "Gemini 4 Neon (High)", Efforts: []string{"low", "medium", "high"}, DefaultEffort: "high"},
+		{ID: "claude-opus-4-6-thinking", Name: "Claude Opus 4.6", Efforts: []string{"low", "medium", "high"}, DefaultEffort: "high"},
+		{ID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", Efforts: []string{"low", "medium", "high"}},
+		{ID: "plain-model", Name: "Plain Model"},
+	}
+	withAgyCatalog(t, catalog)
+
+	t.Run("combined model and effort switch still sends /effort for unsuffixed models", func(t *testing.T) {
+		n, f, home := herdrNode(t)
+		seedAgents(t, n, f, agyTestAgent(agyTestPane, home, ""))
+		n.noteWorkAgent(context.Background(), n.hosts.Get(host.Herdr).(*herdrHost), agyTestPane, agyTestRow, home, agyAgent, agyAgent, "gemini-4-neon-high", "high", agyStartMode(""))
+
+		screenText := agySwitchIdleScreen
+		f.setScreens(agyTestPane, screenText, screenText)
+		var prompts []string
+		f.after(func(c herdrCall) {
+			if c.Method != "agent.prompt" {
+				return
+			}
+			text, _ := c.Params["text"].(string)
+			prompts = append(prompts, text)
+			switch text {
+			case "/model claude-opus-4-6-thinking":
+				screenText = "> /model\n  ⎿  Model set to Claude Opus 4.6\n" + screenText
+			case "/model claude-sonnet-4-6":
+				screenText = "> /model\n  ⎿  Model set to Claude Sonnet 4.6\n" + screenText
+			case "/effort high":
+				screenText = "> /effort\n  ⎿  Effort set to high\n" + screenText
+			}
+			f.setScreens(agyTestPane, screenText, screenText)
+		})
+
+		// 1. Unsuffixed model whose DefaultEffort equals requested effort ("high") must still send /effort high.
+		if _, err := request(t, n, "session.modes", map[string]any{"session_id": agyTestRow, "model": "claude-opus-4-6-thinking", "effort": "high"}); err != nil {
+			t.Fatalf("switch unsuffixed default-effort model: %v", err)
+		}
+		if !slices.Equal(prompts, []string{"/model claude-opus-4-6-thinking", "/effort high"}) {
+			t.Fatalf("prompts = %v, want [/model claude-opus-4-6-thinking /effort high]", prompts)
+		}
+
+		// 2. Unsuffixed model with no DefaultEffort whose prior n.modes[id].Effort matches requested effort ("high") must still send /effort high.
+		prompts = nil
+		if _, err := request(t, n, "session.modes", map[string]any{"session_id": agyTestRow, "model": "claude-sonnet-4-6", "effort": "high"}); err != nil {
+			t.Fatalf("switch unsuffixed prev-effort model: %v", err)
+		}
+		if !slices.Equal(prompts, []string{"/model claude-sonnet-4-6", "/effort high"}) {
+			t.Fatalf("prompts = %v, want [/model claude-sonnet-4-6 /effort high]", prompts)
+		}
+	})
+
+	t.Run("retains explicit effort across transcript settlement and effort-only switches, and drops on TUI model change", func(t *testing.T) {
+		t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
+		n, f, home := herdrNode(t)
+		seedAgents(t, n, f, agyTestAgent(agyTestPane, home, agyTestID))
+		agyTestFile(t, n.agyDataRoot(), agyTestID, "{\"type\":\"USER_INPUT\",\"content\":\"hi\"}\n")
+		n.noteWorkAgent(context.Background(), n.hosts.Get(host.Herdr).(*herdrHost), agyTestPane, agyTestRow, home, agyAgent, agyAgent, "gemini-4-neon-high", "high", agyStartMode(""))
+
+		// Seed a runtime-backed conversation row so agyTranscriptModel, listSessions, and agyPaneSessionInfo observe live model transitions.
+		n.runtimes = newRuntimeRegistry()
+		h := n.runtimes.add(nil)
+		h.mu.Lock()
+		h.hello = runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent}
+		h.ready = true
+		h.mu.Unlock()
+		setTranscriptModel := func(model string) {
+			t.Helper()
+			n.runtimes.setSessions(h, normalizeRuntimeSessions(h, []proto.Session{{SessionID: agyAgent + "-" + agyTestID, Cwd: home, Model: model, Status: proto.StatusIdle}}))
+		}
+		setTranscriptModel("gemini-4-neon-high")
+
+		screenText := agySwitchIdleScreen
+		f.setScreens(agyTestPane, screenText, screenText)
+		f.after(func(c herdrCall) {
+			if c.Method != "agent.prompt" {
+				return
+			}
+			text, _ := c.Params["text"].(string)
+			switch text {
+			case "/model claude-opus-4-6-thinking":
+				screenText = "> /model\n  ⎿  Model set to Claude Opus 4.6\n" + screenText
+			case "/effort low":
+				screenText = "> /effort\n  ⎿  Effort set to low\n" + screenText
+			case "/effort medium":
+				screenText = "> /effort\n  ⎿  Effort set to medium\n" + screenText
+			}
+			f.setScreens(agyTestPane, screenText, screenText)
+		})
+
+		// Switch from gemini-4-neon-high to unsuffixed claude-opus-4-6-thinking with non-default effort low.
+		if _, err := request(t, n, "session.modes", map[string]any{"session_id": agyTestRow, "model": "claude-opus-4-6-thinking", "effort": "low"}); err != nil {
+			t.Fatalf("switch to unsuffixed model with low effort: %v", err)
+		}
+
+		// Once a turn settles in the transcript under claude-opus-4-6-thinking, effort must remain "low" (not snap back to default "high").
+		setTranscriptModel("claude-opus-4-6-thinking")
+		row := byID(listSessions(t, n))[agyTestRow]
+		if row.Model != "claude-opus-4-6-thinking" || row.Effort != "low" {
+			t.Fatalf("after transcript settlement: model=%q effort=%q, want claude-opus-4-6-thinking / low", row.Model, row.Effort)
+		}
+
+		// A subsequent effort-only switch to "medium" on the settled unsuffixed model must be surfaced immediately.
+		if _, err := request(t, n, "session.modes", map[string]any{"session_id": agyTestRow, "effort": "medium"}); err != nil {
+			t.Fatalf("effort-only switch on settled unsuffixed model: %v", err)
+		}
+		row = byID(listSessions(t, n))[agyTestRow]
+		if row.Effort != "medium" {
+			t.Fatalf("after effort-only switch: effort=%q, want medium", row.Effort)
+		}
+
+		// Switching models directly in the TUI (transcript now reports plain-model) must drop stale effort in both sessions.list and session.info.
+		setTranscriptModel("plain-model")
+		row = byID(listSessions(t, n))[agyTestRow]
+		if row.Effort != "" {
+			t.Fatalf("after TUI switch to plain-model: listSessions effort=%q, want empty", row.Effort)
+		}
+		info := n.agyPaneSessionInfo(agyTestRow, agyTestPane)
+		if got, _ := info["effort"].(string); got != "" {
+			t.Fatalf("after TUI switch to plain-model: agyPaneSessionInfo effort=%q, want empty", got)
+		}
+
+		// Switching in the TUI to a suffixed model must report its suffixed effort rather than the stale override.
+		setTranscriptModel("gemini-4-neon-high")
+		row = byID(listSessions(t, n))[agyTestRow]
+		if row.Model != "gemini-4-neon-high" || row.Effort != "high" {
+			t.Fatalf("after TUI switch to gemini-4-neon-high: model=%q effort=%q, want gemini-4-neon-high / high", row.Model, row.Effort)
+		}
+		info = n.agyPaneSessionInfo(agyTestRow, agyTestPane)
+		if got, _ := info["effort"].(string); got != "high" {
+			t.Fatalf("after TUI switch to gemini-4-neon-high: agyPaneSessionInfo effort=%q, want high", got)
+		}
+	})
+}

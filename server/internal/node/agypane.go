@@ -1176,20 +1176,28 @@ func (n *Node) agyPaneSessionInfo(id, pane string) map[string]any {
 			info["context_breakdown"] = breakdown
 		}
 	}
-	if cur, _ := info["model"].(string); cur != "" {
-		if shown := n.shownModel(id, cur); shown != "" {
+	fromTranscript, _ := info["model"].(string)
+	if fromTranscript != "" {
+		if shown := n.shownModel(id, fromTranscript); shown != "" {
 			info["model"] = shown
 		}
 	} else if shown := n.shownModel(id, ""); shown != "" {
 		info["model"] = shown
 	}
-	n.mu.Lock()
-	if m, ok := n.modes[id]; ok && m.Effort != "" && time.Since(m.EffortAt) <= pendingModelTTL {
-		info["effort"] = m.Effort
+	shown, _ := info["model"].(string)
+	if shown != "" && !agySameModel(shown, fromTranscript) {
+		delete(info, "effort")
 	}
+	n.mu.Lock()
+	m, ok := n.modes[id]
 	n.mu.Unlock()
-	if cur, _ := info["model"].(string); info["effort"] == nil && cur != "" {
-		if e := agyModelEffort(cur); e != "" {
+	if ok {
+		if e := agyShownEffort(m, shown, fromTranscript); e != "" {
+			info["effort"] = e
+		}
+	}
+	if info["effort"] == nil && shown != "" {
+		if e := agyModelEffort(shown); e != "" {
 			info["effort"] = e
 		}
 	}

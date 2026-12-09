@@ -120,6 +120,8 @@ func argsPermissionMode(args []string) string {
 type sessionModes struct {
 	Mode, Effort     string
 	ModeAt, EffortAt time.Time
+	// agyEffortModel scopes a terminal agy Effort override to the model it was confirmed for.
+	agyEffortModel string
 	// ack: the mode an Antigravity runtime confirmed it applies to this assistant conversation, as against Mode, which
 	// is the mode asked for (source_permission.go runtimeAssistantEvidence, #25843).
 	ack             runtimeModeAck
