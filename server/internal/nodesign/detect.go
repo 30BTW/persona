@@ -1,3 +1,5 @@
+// Package nodesign reports the running node program's Mac code-signing state (Probe). The signer it reads the setting
+// for is update.MacSigner (#26841).
 package nodesign
 
 import (
@@ -11,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/update"
 )
 
 // Probe reports the Mac code-signing state of the running node program for node.info (#21415). A self-built hub
@@ -19,8 +22,8 @@ import (
 // certificate makes every build meet one stable designated requirement.
 //
 // It returns nil off macOS (node.info omits the signing field then). The returned DTO is the wire contract shape in
-// proto; the parsing helpers below stay package-private so this library keeps only its existing exported Config
-// record (the domain ratchet counts exported-field records per package).
+// proto; the parsing helpers below stay package-private so this library has no exported-field record (the domain
+// ratchet counts them per package; the setting's record is update.MacSignConfig).
 func Probe(ctx context.Context, executable string) *proto.NodeSigning {
 	if runtime.GOOS != "darwin" {
 		return nil
@@ -36,7 +39,7 @@ type ProbeRunner func(ctx context.Context, timeout time.Duration, command string
 type probeOptions struct {
 	// Executable is the running node program file (Node.Executable). Empty skips the signature inspection.
 	Executable string
-	// ConfigPath is the node-signing.json path; empty uses Path() (~/.persona/node-signing.json).
+	// ConfigPath is the node-signing.json path; empty uses update.MacSignPath() (~/.persona/node-signing.json).
 	ConfigPath string
 	// Runner runs the security/codesign commands. Nil uses the real /usr/bin tools with bounded timeouts.
 	Runner ProbeRunner
@@ -68,9 +71,9 @@ func probe(ctx context.Context, opts probeOptions) *proto.NodeSigning {
 	}
 	configPath := opts.ConfigPath
 	if configPath == "" {
-		configPath = Path()
+		configPath = update.MacSignPath()
 	}
-	cfg, err := Load(configPath)
+	cfg, err := update.LoadMacSign(configPath)
 	switch {
 	case err == nil && cfg.Identity != "":
 		st.Configured = true

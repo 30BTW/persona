@@ -234,7 +234,6 @@ internal/node app-named-primitive 14
 internal/node/diskmap app-exported-record 1
 internal/nodeclient app-exported-record 13
 internal/nodecmd app-exported-record 1
-internal/nodesign app-exported-record 1
 internal/nodeupdate app-exported-record 3
 internal/operations/backup app-exported-record 8
 internal/operations/backup app-exported-record Support #12876
@@ -324,7 +323,7 @@ internal/transcript app-named-primitive 2
 internal/transcript app-named-primitive botmuxSendFlag #10770 #12114 #12161 #12344
 internal/transcript app-named-primitive fileFingerprint #11629
 internal/tunnel app-exported-record 3
-internal/update app-exported-record 17
+internal/update app-exported-record 18
 internal/update app-named-primitive 1
 internal/usagesource app-exported-record 7
 internal/webasset app-exported-record 1

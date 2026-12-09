@@ -8,14 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/nodesign"
 	"github.com/nwverse/persona/server/internal/update"
 )
 
 type fakeReleaseSigner struct {
-	cfg     nodesign.Config
+	cfg     update.MacSignConfig
 	program string
-	onSign  func(cfg nodesign.Config, program, path string) error
+	onSign  func(cfg update.MacSignConfig, program, path string) error
 }
 
 func (f fakeReleaseSigner) Sign(_ context.Context, path string) error {
@@ -49,7 +48,7 @@ func TestSignReleaseDarwinSignsAdHocProgramsAndMirrorsNodes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(runtimeDir, nodesign.File),
+	if err := os.WriteFile(filepath.Join(runtimeDir, update.MacSignFile),
 		[]byte(`{"identity":"Persona Local Codesign","identifier":"com.example.personad"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -82,10 +81,10 @@ func TestSignReleaseDarwinSignsAdHocProgramsAndMirrorsNodes(t *testing.T) {
 	}
 	var signed []string
 	ids := map[string]string{}
-	newReleaseSigner = func(cfg nodesign.Config, program string) releaseDarwinSigner {
+	newReleaseSigner = func(cfg update.MacSignConfig, program string) releaseDarwinSigner {
 		return fakeReleaseSigner{
 			cfg: cfg, program: program,
-			onSign: func(c nodesign.Config, prog, path string) error {
+			onSign: func(c update.MacSignConfig, prog, path string) error {
 				signed = append(signed, prog+":"+filepath.Base(path))
 				ids[prog] = c.Identifier
 				data, err := os.ReadFile(path)
@@ -160,7 +159,7 @@ func TestSignReleaseDarwinPreservesOfficialSignature(t *testing.T) {
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(runtimeDir, nodesign.File), []byte(`{"identity":"Local Cert"}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(runtimeDir, update.MacSignFile), []byte(`{"identity":"Local Cert"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	target := filepath.Join(tmp, "installed-personad")
@@ -173,8 +172,8 @@ func TestSignReleaseDarwinPreservesOfficialSignature(t *testing.T) {
 		return []byte("not signed at all"), errors.New("exit 1")
 	}
 	called := false
-	newReleaseSigner = func(cfg nodesign.Config, program string) releaseDarwinSigner {
-		return fakeReleaseSigner{cfg: cfg, program: program, onSign: func(nodesign.Config, string, string) error {
+	newReleaseSigner = func(cfg update.MacSignConfig, program string) releaseDarwinSigner {
+		return fakeReleaseSigner{cfg: cfg, program: program, onSign: func(update.MacSignConfig, string, string) error {
 			called = true
 			return nil
 		}}
@@ -214,7 +213,7 @@ func TestSignReleaseDarwinRejectsMismatchedInstalledRequirement(t *testing.T) {
 	tmp := t.TempDir()
 	runtimeDir := filepath.Join(tmp, "runtime")
 	_ = os.MkdirAll(runtimeDir, 0o755)
-	_ = os.WriteFile(filepath.Join(runtimeDir, nodesign.File), []byte(`{"identity":"Wrong Cert"}`), 0o600)
+	_ = os.WriteFile(filepath.Join(runtimeDir, update.MacSignFile), []byte(`{"identity":"Wrong Cert"}`), 0o600)
 	target := filepath.Join(tmp, "installed-personad")
 	bin := filepath.Join(tmp, "adhoc-personad")
 	_ = os.WriteFile(target, []byte("signed-old"), 0o755)
@@ -222,9 +221,9 @@ func TestSignReleaseDarwinRejectsMismatchedInstalledRequirement(t *testing.T) {
 
 	releaseOfficialSigned = func(context.Context, string) bool { return false }
 	var capturedID string
-	newReleaseSigner = func(cfg nodesign.Config, program string) releaseDarwinSigner {
+	newReleaseSigner = func(cfg update.MacSignConfig, program string) releaseDarwinSigner {
 		capturedID = cfg.Identifier
-		return fakeReleaseSigner{cfg: cfg, program: program, onSign: func(nodesign.Config, string, string) error { return nil }}
+		return fakeReleaseSigner{cfg: cfg, program: program, onSign: func(update.MacSignConfig, string, string) error { return nil }}
 	}
 	releaseCodesignRun = func(_ context.Context, args ...string) ([]byte, error) {
 		if len(args) > 0 && args[0] == "-d" {
@@ -247,7 +246,7 @@ func TestSignReleaseDarwinRejectsInvalidConfig(t *testing.T) {
 	tmp := t.TempDir()
 	runtimeDir := filepath.Join(tmp, "runtime")
 	_ = os.MkdirAll(runtimeDir, 0o755)
-	_ = os.WriteFile(filepath.Join(runtimeDir, nodesign.File), []byte(`{"identity":"-"}`), 0o600)
+	_ = os.WriteFile(filepath.Join(runtimeDir, update.MacSignFile), []byte(`{"identity":"-"}`), 0o600)
 	u := &updater{h: &Hub{cfg: &Config{dir: runtimeDir}}}
 	if err := u.signReleaseDarwin(t.Context(), filepath.Join(tmp, "p"), filepath.Join(tmp, "n"), nil, "", &update.Manifest{}); err == nil {
 		t.Fatal("expected error for invalid node-signing.json")

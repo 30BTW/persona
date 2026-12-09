@@ -19,11 +19,11 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/nodesign"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/update"
 )
 
 // The live-screen video helper, Persona Screen (#3954; docs/extensions/computer-use.md "Live screen video (#3954)").
@@ -32,7 +32,7 @@ import (
 // private 0600 Unix socket and a token, and joins the socket to screen.dial's stream once the helper has connected and
 // said the token.
 //
-// With this Mac's node signing setting (nodesign, docs/operations/mac-node-signing.md) the node runs its own copy of the
+// With this Mac's node signing setting (update.MacSignConfig, docs/operations/mac-node-signing.md) the node runs its own copy of the
 // helper, ~/.persona/bin/Persona Screen.app, signed with that certificate under the helper's bundle id: its Screen
 // Recording grant then survives updates of the helper. Without the setting it runs the helper where Persona Link put
 // it; Persona Link builds it the same way each time, so the grant lasts until the helper itself changes.
@@ -62,7 +62,7 @@ var screenHelperSource = func() string {
 	return ""
 }
 
-// helperSigner is what the copy needs of a nodesign.Signer.
+// helperSigner is what the copy needs of a update.MacSigner.
 type helperSigner interface {
 	Sign(ctx context.Context, path string) error
 	Meets(ctx context.Context, path string) bool
@@ -74,12 +74,12 @@ var screenSigner = func(bundleID string) (helperSigner, error) {
 	if runtime.GOOS != "darwin" {
 		return nil, nil
 	}
-	c, err := nodesign.Load(nodesign.Path())
+	c, err := update.LoadMacSign(update.MacSignPath())
 	if err != nil || c.Identity == "" {
 		return nil, err
 	}
 	// The certificate the node signs with, under the helper's own bundle id: the node's identifier is the node's.
-	s := nodesign.New(nodesign.Config{Identity: c.Identity, Identifier: bundleID}, "")
+	s := update.NewMacSigner(update.MacSignConfig{Identity: c.Identity, Identifier: bundleID}, "")
 	if s == nil {
 		return nil, nil // a nil *Signer in the interface would not read as nil
 	}

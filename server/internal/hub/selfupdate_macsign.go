@@ -14,8 +14,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
-	"github.com/nwverse/persona/server/internal/nodesign"
-	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/update"
 )
 
@@ -29,10 +27,10 @@ var (
 	macReleaseSignHost = func() bool { return runtime.GOOS == "darwin" }
 	macReleaseGoArch   = func() string { return runtime.GOARCH }
 
-	releaseOfficialSigned = nodeupdate.OfficialSigned
+	releaseOfficialSigned = update.OfficialSigned
 	releaseCheckBinary    = update.CheckBinary
-	newReleaseSigner      = func(cfg nodesign.Config, program string) releaseDarwinSigner {
-		return nodesign.New(cfg, program)
+	newReleaseSigner      = func(cfg update.MacSignConfig, program string) releaseDarwinSigner {
+		return update.NewMacSigner(cfg, program)
 	}
 	releaseCodesignRun = func(ctx context.Context, args ...string) ([]byte, error) {
 		cctx, cancel := context.WithTimeout(ctx, macReleaseCodesignTimeout)
@@ -59,9 +57,9 @@ type installedCodeSignature struct {
 
 func (u *updater) nodeSigningConfigPath() string {
 	if u != nil && u.h != nil && u.h.cfg != nil && u.h.cfg.dir != "" {
-		return filepath.Join(u.h.cfg.dir, nodesign.File)
+		return filepath.Join(u.h.cfg.dir, update.MacSignFile)
 	}
-	return nodesign.Path()
+	return update.MacSignPath()
 }
 
 func inspectInstalledSignature(ctx context.Context, path string) (installedCodeSignature, error) {
@@ -131,7 +129,7 @@ func (u *updater) signReleaseDarwin(ctx context.Context, target, bin string, pro
 	if !macReleaseSignHost() {
 		return nil
 	}
-	cfg, err := nodesign.Load(u.nodeSigningConfigPath())
+	cfg, err := update.LoadMacSign(u.nodeSigningConfigPath())
 	if err != nil {
 		return err
 	}
@@ -155,7 +153,7 @@ func (u *updater) signReleaseDarwin(ctx context.Context, target, bin string, pro
 		}
 		if cfg.Identity == "" {
 			if sig.requirement != "" || hubSig.requirement != "" {
-				return false, fmt.Errorf("%s: release binary is ad-hoc signed while the installed Mac program is certificate-signed; configure %s or install a signed release", program, nodesign.File)
+				return false, fmt.Errorf("%s: release binary is ad-hoc signed while the installed Mac program is certificate-signed; configure %s or install a signed release", program, update.MacSignFile)
 			}
 			return false, nil
 		}
@@ -168,7 +166,7 @@ func (u *updater) signReleaseDarwin(ctx context.Context, target, bin string, pro
 		}
 		signer := newReleaseSigner(progCfg, program)
 		if signer == nil {
-			return false, fmt.Errorf("%s: local Mac signer unavailable for %s", program, nodesign.File)
+			return false, fmt.Errorf("%s: local Mac signer unavailable for %s", program, update.MacSignFile)
 		}
 		if err := signer.Sign(ctx, stagedPath); err != nil {
 			return false, fmt.Errorf("%s: %w", program, err)

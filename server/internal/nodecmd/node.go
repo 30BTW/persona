@@ -19,12 +19,12 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node"
-	"github.com/nwverse/persona/server/internal/nodesign"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
 	"github.com/nwverse/persona/server/internal/sysmon"
 	"github.com/nwverse/persona/server/internal/tunnel"
+	"github.com/nwverse/persona/server/internal/update"
 )
 
 // NodeUsage is the node part of the usage, also what `personad node -h` prints.
@@ -115,9 +115,9 @@ func residentArgs(args []string) (supervised, macService bool, err error) {
 	return supervised, macService, nil
 }
 
-// residentSigner is this Mac's node signing setting (nodesign): nil without one, or when it cannot be read (logged).
+// residentSigner is this Mac's node signing setting (update.MacSigner): nil without one, or when it cannot be read (logged).
 func residentSigner(program string) nodeupdate.Signer {
-	s, err := nodesign.FromFile(program)
+	s, err := update.MacSignerFromFile(program)
 	if err != nil {
 		log.Printf("node signing: %v; builds run with the signature they come with", err)
 	}

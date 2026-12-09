@@ -101,7 +101,7 @@ type Options struct {
 	// RequireRuntimePackages rejects replacement executables that carry no embedded runtime packages when this
 	// running build carries them (#24106).
 	RequireRuntimePackages bool
-	// Signer signs each build before it runs here (nodesign: a Mac whose node has a code signing certificate set up,
+	// Signer signs each build before it runs here (update.MacSigner: a Mac whose node has a code signing certificate set up,
 	// docs/operations/mac-node-signing.md); nil installs builds as they come.
 	Signer Signer
 	// Logf is where signing says what it did, and why a build went on ad hoc; nil is the standard logger (the node's
@@ -109,7 +109,7 @@ type Options struct {
 	Logf func(format string, args ...any)
 }
 
-// Signer signs builds with this computer's certificate (nodesign.Signer).
+// Signer signs builds with this computer's certificate (update.MacSigner).
 type Signer interface {
 	// Meets says whether path is signed as configured.
 	Meets(ctx context.Context, path string) bool

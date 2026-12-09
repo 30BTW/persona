@@ -1,4 +1,4 @@
-package nodesign
+package update
 
 import (
 	"context"
@@ -14,18 +14,18 @@ import (
 	"time"
 )
 
-func TestLoad(t *testing.T) {
+func TestLoadMacSign(t *testing.T) {
 	dir := t.TempDir()
-	if c, err := Load(filepath.Join(dir, "missing.json")); err != nil || c != (Config{}) {
+	if c, err := LoadMacSign(filepath.Join(dir, "missing.json")); err != nil || c != (MacSignConfig{}) {
 		t.Fatalf("no file: %+v %v", c, err)
 	}
 	cases := []struct {
 		body string
-		want Config
+		want MacSignConfig
 		bad  string
 	}{
-		{body: `{"identity": " Apple Development: Someone (TEAMID1234) "}`, want: Config{Identity: "Apple Development: Someone (TEAMID1234)"}},
-		{body: `{"identity": "0123456789ABCDEF0123456789abcdef01234567", "identifier": "org.example.node"}`, want: Config{Identity: "0123456789ABCDEF0123456789abcdef01234567", Identifier: "org.example.node"}},
+		{body: `{"identity": " Apple Development: Someone (TEAMID1234) "}`, want: MacSignConfig{Identity: "Apple Development: Someone (TEAMID1234)"}},
+		{body: `{"identity": "0123456789ABCDEF0123456789abcdef01234567", "identifier": "org.example.node"}`, want: MacSignConfig{Identity: "0123456789ABCDEF0123456789abcdef01234567", Identifier: "org.example.node"}},
 		{body: `{"identity": ""}`, bad: "empty"},
 		{body: `{}`, bad: "empty"},
 		{body: `{"identity": "-"}`, bad: "ad hoc"},
@@ -39,7 +39,7 @@ func TestLoad(t *testing.T) {
 		if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		c, err := Load(path)
+		c, err := LoadMacSign(path)
 		if tc.bad != "" {
 			if err == nil || !strings.Contains(err.Error(), tc.bad) {
 				t.Errorf("%s: want an error about %q, got %+v %v", tc.body, tc.bad, c, err)
@@ -53,34 +53,34 @@ func TestLoad(t *testing.T) {
 }
 
 func TestNoSettingNoSigner(t *testing.T) {
-	if s := New(Config{}, "personad"); s != nil {
+	if s := NewMacSigner(MacSignConfig{}, "personad"); s != nil {
 		t.Fatal("a signer without a certificate")
 	}
 	if runtime.GOOS != "darwin" {
-		if s := New(Config{Identity: "Apple Development: Someone"}, "personad"); s != nil {
+		if s := NewMacSigner(MacSignConfig{Identity: "Apple Development: Someone"}, "personad"); s != nil {
 			t.Fatal("a signer off a Mac")
 		}
-		if s, err := FromFile("personad"); s != nil || err != nil {
-			t.Fatalf("FromFile off a Mac: %v %v", s, err)
+		if s, err := MacSignerFromFile("personad"); s != nil || err != nil {
+			t.Fatalf("MacSignerFromFile off a Mac: %v %v", s, err)
 		}
 	}
 }
 
 func TestIdentifierAndRequirement(t *testing.T) {
-	byName := newSigner(Config{Identity: "Apple Development: Someone (TEAMID1234)"}, "personad", nil)
+	byName := newMacSigner(MacSignConfig{Identity: "Apple Development: Someone (TEAMID1234)"}, "personad", nil)
 	if byName.Identifier() != "com.nwverse.personad" {
 		t.Fatal(byName.Identifier())
 	}
 	if got, want := byName.Requirement(), `identifier "com.nwverse.personad" and certificate leaf[subject.CN] = "Apple Development: Someone (TEAMID1234)"`; got != want {
 		t.Fatalf("got %s\nwant %s", got, want)
 	}
-	byHash := newSigner(Config{Identity: "0123456789ABCDEF0123456789ABCDEF01234567"}, "persona-node", nil)
+	byHash := newMacSigner(MacSignConfig{Identity: "0123456789ABCDEF0123456789ABCDEF01234567"}, "persona-node", nil)
 	if got, want := byHash.Requirement(), `identifier "com.nwverse.persona-node" and certificate leaf = H"0123456789abcdef0123456789abcdef01234567"`; got != want {
 		t.Fatalf("got %s\nwant %s", got, want)
 	}
-	own := newSigner(Config{Identity: "x", Identifier: "org.example.node"}, "personad", nil)
-	if own.Identifier() != "org.example.node" || DefaultIdentifier("") != "com.nwverse.personad" {
-		t.Fatal(own.Identifier(), DefaultIdentifier(""))
+	own := newMacSigner(MacSignConfig{Identity: "x", Identifier: "org.example.node"}, "personad", nil)
+	if own.Identifier() != "org.example.node" || DefaultMacSignIdentifier("") != "com.nwverse.personad" {
+		t.Fatal(own.Identifier(), DefaultMacSignIdentifier(""))
 	}
 }
 
@@ -107,7 +107,7 @@ func (f *fakeCodesign) run(_ context.Context, _ time.Duration, args ...string) (
 
 func TestSignRunsCodesign(t *testing.T) {
 	f := &fakeCodesign{}
-	s := newSigner(Config{Identity: "Apple Development: Someone (TEAMID1234)"}, "personad", f.run)
+	s := newMacSigner(MacSignConfig{Identity: "Apple Development: Someone (TEAMID1234)"}, "personad", f.run)
 	if err := s.Sign(context.Background(), "/tmp/stage"); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestSignFailuresSayWhatToDo(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeCodesign{fail: tc.fail}
-			err := newSigner(Config{Identity: "Apple Development: Someone"}, "personad", f.run).Sign(context.Background(), "/tmp/stage")
+			err := newMacSigner(MacSignConfig{Identity: "Apple Development: Someone"}, "personad", f.run).Sign(context.Background(), "/tmp/stage")
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want %q in %v", tc.want, err)
 			}
@@ -194,7 +194,7 @@ func buildPersonad(t *testing.T, dir, name, version string) string {
 	return out
 }
 
-func describe(t *testing.T, args ...string) string {
+func describeSigned(t *testing.T, args ...string) string {
 	t.Helper()
 	b, err := exec.Command("/usr/bin/codesign", args...).CombinedOutput()
 	if err != nil {
@@ -215,7 +215,7 @@ func field(text, key string) string {
 // designated is the designated requirement codesign -d -r- prints.
 func designated(t *testing.T, path string) string {
 	t.Helper()
-	text := describe(t, "-d", "-r-", path)
+	text := describeSigned(t, "-d", "-r-", path)
 	i := strings.Index(text, "designated => ")
 	if i < 0 {
 		t.Fatalf("no designated requirement in %q", text)
@@ -229,17 +229,17 @@ func TestAdHocChangesOnlyTheName(t *testing.T) {
 	codesignTool(t)
 	dir := t.TempDir()
 	path := build(t, dir, "personad", "1")
-	if id := field(describe(t, "-dv", path), "Identifier"); id != "a.out" {
+	if id := field(describeSigned(t, "-dv", path), "Identifier"); id != "a.out" {
 		t.Fatalf("the Go linker's identifier is %q now, not a.out: update the docs", id)
 	}
 	if dr := designated(t, path); !strings.HasPrefix(dr, "cdhash H\"") {
 		t.Fatalf("linker-signed: %s", dr)
 	}
-	s := newSigner(Config{Identity: "unused"}, "personad", runCodesign)
+	s := newMacSigner(MacSignConfig{Identity: "unused"}, "personad", runMacCodesign)
 	if err := s.AdHoc(context.Background(), path); err != nil {
 		t.Fatal(err)
 	}
-	info := describe(t, "-dv", path)
+	info := describeSigned(t, "-dv", path)
 	if field(info, "Identifier") != "com.nwverse.personad" || field(info, "Signature") != "adhoc" {
 		t.Fatalf("after AdHoc: %s", info)
 	}
@@ -263,7 +263,7 @@ func TestCertificateKeepsTheRequirementAcrossBuilds(t *testing.T) {
 	if identity == "" {
 		t.Skip("PERSONA_TEST_CODESIGN_IDENTITY names no certificate")
 	}
-	s := New(Config{Identity: identity}, "personad")
+	s := NewMacSigner(MacSignConfig{Identity: identity}, "personad")
 	ctx := context.Background()
 	dir := t.TempDir()
 	first, second := build(t, dir, "first", "1"), build(t, dir, "second", "2")
@@ -286,7 +286,7 @@ func TestCertificateKeepsTheRequirementAcrossBuilds(t *testing.T) {
 	}
 	var drs, cdhashes []string
 	for _, path := range []string{first, second, again} {
-		info := describe(t, "-dv", "--verbose=4", path)
+		info := describeSigned(t, "-dv", "--verbose=4", path)
 		t.Logf("codesign -dv %s:\n%s", filepath.Base(path), info)
 		if field(info, "Identifier") != "com.nwverse.personad" || field(info, "Signature") == "adhoc" ||
 			field(info, "TeamIdentifier") == "" || field(info, "TeamIdentifier") == "not set" {
