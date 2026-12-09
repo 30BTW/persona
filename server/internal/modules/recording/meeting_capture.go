@@ -725,7 +725,7 @@ func (f *captureFeed) Seek(at float64) error {
 		f.failAndDetach(codeBadFrame)
 		return &recordingwire.CaptureFeedError{Code: codeBadFrame, Err: recordingwire.ErrBadAudio}
 	}
-	f.pos = int64(math.Round(at * recordingwire.AudioRate))
+	f.pos = seekSample(at)
 	f.mu.Unlock()
 	return nil
 }

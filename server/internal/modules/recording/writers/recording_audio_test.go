@@ -577,3 +577,57 @@ func TestAudioLeavesNoChunkOpen(t *testing.T) {
 		t.Fatalf("the prune left %s open", f.Name())
 	}
 }
+
+// Huge finite timestamps near or past math.MaxInt64/AudioRate must never wrap signed sample arithmetic or
+// behave inconsistently across architectures: writes return ErrAudioFull without storing a negative position,
+// reads return io.EOF, and gapsTo bounds end at MaxAudioSeconds.
+func TestAudioOverflowPositions(t *testing.T) {
+	now := time.Date(2026, 11, 10, 14, 0, 0, 0, goldenZone)
+	e, _ := hubEngine(t, nil)
+	hubMeeting(t, e, recID, now)
+
+	w, err := e.AudioOpen(recID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	if err := w.Write(0, pcmAt(0, secs(1))); err != nil {
+		t.Fatal(err)
+	}
+
+	// 576460752303423.4 * 16000 = math.MaxInt64 - 1023 on both amd64 and arm64; adding 2048 samples wraps int64 negative.
+	const nearMax = 576460752303423.4
+	const pastMax = 1e20
+
+	if err := w.Write(nearMax, pcmAt(0, 2048)); !errors.Is(err, ErrAudioFull) {
+		t.Fatalf("Write(nearMax) = %v, want ErrAudioFull", err)
+	}
+	if last := w.last.Load(); last < 0 {
+		t.Fatalf("Write(nearMax) wrapped last negative: %d", last)
+	}
+	if err := w.Write(pastMax, pcmAt(0, 10)); !errors.Is(err, ErrAudioFull) {
+		t.Fatalf("Write(pastMax) = %v, want ErrAudioFull", err)
+	}
+	if last := w.last.Load(); last < 0 {
+		t.Fatalf("Write(pastMax) wrapped last negative: %d", last)
+	}
+
+	if gaps, err := e.AudioPut(recID, nearMax, pcmAt(0, 2048)); !errors.Is(err, ErrAudioFull) || gaps == nil {
+		t.Fatalf("AudioPut(nearMax) = (%v, %v), want (non-nil gaps, ErrAudioFull)", gaps, err)
+	}
+	if gaps, err := e.AudioPut(recID, pastMax, pcmAt(0, 10)); !errors.Is(err, ErrAudioFull) || gaps == nil {
+		t.Fatalf("AudioPut(pastMax) = (%v, %v), want (non-nil gaps, ErrAudioFull)", gaps, err)
+	}
+
+	buf := make([]byte, 32)
+	if n, err := e.AudioRead(recID, nearMax, buf); !errors.Is(err, io.EOF) || n != 0 {
+		t.Fatalf("AudioRead(nearMax) = (%d, %v), want (0, io.EOF)", n, err)
+	}
+	if n, err := e.AudioRead(recID, pastMax, buf); !errors.Is(err, io.EOF) || n != 0 {
+		t.Fatalf("AudioRead(pastMax) = (%d, %v), want (0, io.EOF)", n, err)
+	}
+
+	if got := gapsTo([][2]float64{{0, 1}}, pastMax); got != float64(MaxAudioSeconds) {
+		t.Fatalf("gapsTo(pastMax) = %v, want %v", got, float64(MaxAudioSeconds))
+	}
+}

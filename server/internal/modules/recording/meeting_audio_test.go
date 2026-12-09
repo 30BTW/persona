@@ -1,10 +1,15 @@
 package recording
 
 import (
+	"context"
 	"encoding/json"
-	"github.com/nwverse/persona/server/internal/recordingwire"
+	"errors"
 	"net/http"
 	"testing"
+
+	"github.com/coder/websocket"
+
+	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
 // The upload's 200 says the mode in effect: hub when asked and ready, device with unavailable when the contribution
@@ -78,5 +83,56 @@ func TestTranscriptionModeOnUpload(t *testing.T) {
 	run.tick(fallbackDue)
 	if tr := assertHubDetail(); !tr.Fallback {
 		t.Fatalf("detail.meta did not expose the legitimate fallback: %+v", tr)
+	}
+}
+
+func TestAudioPutAndSeekOverflowReturnAudioFull(t *testing.T) {
+	h := newHubFixture(t)
+	h.hubUpload(meetingRec, 1, nil)
+
+	// PUT /api/v1/recordings/{id}/audio?at=... with values near/above math.MaxInt64/AudioRate must fail 413 audio_full.
+	chunk := make([]byte, 4096) // 2048 samples
+	for _, atQuery := range []string{"576460752303423.4", "100000000000000000000"} {
+		out := h.do("PUT", "/api/v1/recordings/"+meetingRec+"/audio?at="+atQuery, "", string(chunk), http.StatusRequestEntityTooLarge)
+		if out["code"] != codeAudioFull {
+			t.Fatalf("PUT at=%s code=%v, want %s", atQuery, out["code"], codeAudioFull)
+		}
+	}
+
+	// WebSocket seek near/above math.MaxInt64/AudioRate followed by audio must fail with audio_full, never bad_frame.
+	for i, seekAt := range []float64{576460752303423.4, 1e20} {
+		recID := meetingRec
+		if i == 1 {
+			recID = meetingOther
+			h.hubUpload(recID, 1, nil)
+		}
+		p, _ := h.open(recID, 0, nil)
+		p.send(map[string]any{"type": "seek", "at": seekAt})
+		if err := p.c.Write(context.Background(), websocket.MessageBinary, chunk); err != nil {
+			t.Fatalf("write binary after seek(%g): %v", seekAt, err)
+		}
+		errFrame := p.wait("error", 1)
+		if errFrame["code"] != codeAudioFull {
+			t.Fatalf("seek(%g) error frame = %v, want code %s", seekAt, errFrame, codeAudioFull)
+		}
+		p.waitClosed()
+	}
+
+	// In-process captureFeed.Seek with huge timestamp must also surface ErrAudioFull on the next Audio write.
+	const feedRec = "31313131-3131-4131-8131-313131313131"
+	h.hubUpload(feedRec, 1, nil)
+	feed, err := h.s.Capture().OpenFeed(context.Background(), feedRec, recordingwire.CaptureCallbacks{})
+	if err != nil {
+		t.Fatalf("OpenFeed: %v", err)
+	}
+	t.Cleanup(func() { _ = feed.Close() })
+	if err := feed.Start(nil); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := feed.Seek(1e20); err != nil {
+		t.Fatalf("Seek: %v", err)
+	}
+	if err := feed.Audio(chunk); !errors.Is(err, recordingwire.ErrAudioFull) {
+		t.Fatalf("feed.Audio after Seek(1e20) = %v, want ErrAudioFull", err)
 	}
 }
