@@ -3,8 +3,11 @@ package db
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -12,8 +15,9 @@ import (
 )
 
 // Published page storage (#26565, docs/server/web-publishing.md): a published page keeps JSON values
-// under keys in two scopes, "mine" (only the owner reads and writes) and "public-read" (the owner writes, anyone with
-// the link reads). The data hangs on the stable artifact_id, never on the link token, so new versions, rollback,
+// under keys in three scopes, "mine" (only the owner reads and writes), "public-read" (the owner writes, anyone with
+// the link reads) and "guest-append" (#27556: while the owner has turned it on for the page, anyone with the link adds
+// entries under keys the hub chooses, nobody edits them, everyone reads them and the owner deletes them). The data hangs on the stable artifact_id, never on the link token, so new versions, rollback,
 // takedown, republishing with a new link and expiry all keep it; permanent deletion removes it in the same
 // transaction (ON DELETE CASCADE). Pre-publish previews write to their own temporary table, removed with the preview.
 //
@@ -26,6 +30,9 @@ const (
 	ArtifactStateMine = "mine"
 	// ArtifactStatePublicRead is the scope the owner writes and anyone with the page's link reads.
 	ArtifactStatePublicRead = "public-read"
+	// ArtifactStateGuestAppend is the scope anyone with the page's link adds entries to while the owner has turned it
+	// on (published_artifacts.guest_append_enabled); entries are never overwritten, and only the owner deletes them.
+	ArtifactStateGuestAppend = "guest-append"
 
 	// ArtifactStateByOwnerPage marks a write made by the owner from the published page itself.
 	ArtifactStateByOwnerPage = "owner_page"
@@ -33,9 +40,17 @@ const (
 	ArtifactStateByOwnerApp = "owner_app"
 	// ArtifactStateByAssistant marks a write the assistant or an Agent made for the owner.
 	ArtifactStateByAssistant = "assistant"
+	// ArtifactStateByGuest marks a guest-append entry a visitor added.
+	ArtifactStateByGuest = "guest"
 
 	// ArtifactStateMaxKeyBytes is the longest key, in bytes.
 	ArtifactStateMaxKeyBytes = 128
+
+	// artifactGuestAppendIDBytes is the length of the id the hub puts after a guest-append entry's prefix: 13 digits of
+	// Unix milliseconds, "-" and 12 hex digits, so keys sort in the order the entries were added.
+	artifactGuestAppendIDBytes = 26
+	// ArtifactGuestAppendMaxPrefixBytes is the longest prefix a page may put before a guest-append entry's id.
+	ArtifactGuestAppendMaxPrefixBytes = ArtifactStateMaxKeyBytes - artifactGuestAppendIDBytes
 )
 
 var (
@@ -52,8 +67,12 @@ var (
 	ErrArtifactStateInvalidKey = errors.New("invalid published page data key")
 	// ErrArtifactStateInvalidValue is a value that is not JSON a page may store.
 	ErrArtifactStateInvalidValue = errors.New("invalid published page data value")
-	// ErrArtifactStateInvalidScope is a scope other than "mine" and "public-read".
+	// ErrArtifactStateInvalidScope is a scope other than "mine", "public-read" and "guest-append".
 	ErrArtifactStateInvalidScope = errors.New("invalid published page data scope")
+	// ErrArtifactStateAppendOnly is a set of a key in the guest-append scope, whose entries are only ever added.
+	ErrArtifactStateAppendOnly = errors.New("published page guest entries can only be added")
+	// ErrArtifactGuestAppendDisabled is an append to a page whose owner has not turned the guest-append scope on.
+	ErrArtifactGuestAppendDisabled = errors.New("published page does not accept guest entries")
 	// ErrArtifactOwnerSessionInvalid is a claim code or session cookie that is unknown, used, expired, revoked, or
 	// whose issuing device is gone.
 	ErrArtifactOwnerSessionInvalid = errors.New("published page owner session is not valid")
@@ -84,7 +103,8 @@ type ArtifactStateItem struct {
 }
 
 // ArtifactStateLimits are the quotas a write checks; a zero limit is not checked. For preview data, MaxPageBytes and
-// MaxPageKeys are the preview's limits and the owner and hub totals are not checked.
+// MaxPageKeys are the preview's limits and the owner and hub totals are not checked. For a guest-append entry,
+// MaxValueBytes, MaxPageBytes and MaxPageKeys are the guest scope's own caps (apart from the owner's page quota).
 type ArtifactStateLimits struct {
 	MaxValueBytes int
 	MaxPageBytes  int64
@@ -95,17 +115,25 @@ type ArtifactStateLimits struct {
 
 // ArtifactStateUsage is what one page stores, by scope.
 type ArtifactStateUsage struct {
-	MineBytes       int64
-	MineKeys        int
-	PublicReadBytes int64
-	PublicReadKeys  int
+	MineBytes        int64
+	MineKeys         int
+	PublicReadBytes  int64
+	PublicReadKeys   int
+	GuestAppendBytes int64
+	GuestAppendKeys  int
 }
 
-// Bytes is the page's total across both scopes.
+// Bytes is what the owner's side stores (mine and public-read): the total the page quota checks.
 func (u ArtifactStateUsage) Bytes() int64 { return u.MineBytes + u.PublicReadBytes }
 
-// Keys is the page's key count across both scopes.
+// Keys is the owner's side key count (mine and public-read).
 func (u ArtifactStateUsage) Keys() int { return u.MineKeys + u.PublicReadKeys }
+
+// TotalBytes is the page's total across every scope, guest entries included.
+func (u ArtifactStateUsage) TotalBytes() int64 { return u.Bytes() + u.GuestAppendBytes }
+
+// TotalKeys is the page's key count across every scope, guest entries included.
+func (u ArtifactStateUsage) TotalKeys() int { return u.Keys() + u.GuestAppendKeys }
 
 // ArtifactStateListOptions page through one scope in key order. Cursor is the previous page's NextCursor. With
 // IncludeValues, MaxValueBytes (when > 0) ends a page before the values it returns pass that many bytes; the first item
@@ -145,9 +173,37 @@ type ArtifactStateDelete struct {
 	Now     time.Time
 }
 
-// ValidArtifactStateScope reports whether scope is "mine" or "public-read".
+// ArtifactStateAppend adds one guest-append entry under Key, a fresh key from NewArtifactGuestAppendKey; an entry is
+// never overwritten. By is ArtifactStateByGuest or ArtifactStateByOwnerPage; Limits carry the guest scope's caps.
+type ArtifactStateAppend struct {
+	Key    string
+	Value  json.RawMessage
+	By     string
+	Limits ArtifactStateLimits
+	Now    time.Time
+}
+
+// ValidArtifactStateScope reports whether scope is "mine", "public-read" or "guest-append".
 func ValidArtifactStateScope(scope string) bool {
-	return scope == ArtifactStateMine || scope == ArtifactStatePublicRead
+	return scope == ArtifactStateMine || scope == ArtifactStatePublicRead || scope == ArtifactStateGuestAppend
+}
+
+// NewArtifactGuestAppendKey is a fresh guest-append key: prefix (empty, or up to ArtifactGuestAppendMaxPrefixBytes of
+// key characters, chosen by the page to group entries) then the Unix milliseconds of now and 48 random bits, so a
+// listing returns entries in the order they were added and nobody can pick another entry's key.
+func NewArtifactGuestAppendKey(prefix string, now time.Time) (string, error) {
+	if !ValidArtifactStatePrefix(prefix) || len(prefix) > ArtifactGuestAppendMaxPrefixBytes {
+		return "", ErrArtifactStateInvalidKey
+	}
+	var raw [6]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	key := fmt.Sprintf("%s%013d-%s", prefix, max(now.UnixMilli(), 0)%1e13, hex.EncodeToString(raw[:]))
+	if !ValidArtifactStateKey(key) {
+		return "", ErrArtifactStateInvalidKey
+	}
+	return key, nil
 }
 
 // ValidArtifactStateKey reports whether key matches ^[A-Za-z0-9._:/-]{1,128}$ without "..".
@@ -376,30 +432,64 @@ func (d *DB) ExportArtifactState(ctx context.Context, issuer, ownerSubject, arti
 }
 
 // lockArtifactStatePage checks that the owner's page exists and whether `by` may change it, then locks its usage row
-// (creating it) and returns the usage. The artifact row is taken FOR KEY SHARE: permanent deletion waits for the
-// write, ordinary page updates (view counts, settings) do not.
-func lockArtifactStatePage(ctx context.Context, tx pgx.Tx, issuer, ownerSubject, artifactID, by string) (ArtifactStateUsage, error) {
-	var locked bool
-	err := tx.QueryRow(ctx, `SELECT owner_state_locked FROM published_artifacts
-		WHERE artifact_id = $1 AND issuer = $2 AND owner_subject = $3 FOR KEY SHARE`, artifactID, issuer, ownerSubject).Scan(&locked)
+// (creating it) and returns the usage and whether the page takes guest entries. The artifact row is taken FOR KEY
+// SHARE: permanent deletion waits for the write, ordinary page updates (view counts, settings) do not.
+func lockArtifactStatePage(ctx context.Context, tx pgx.Tx, issuer, ownerSubject, artifactID, by string) (ArtifactStateUsage, bool, error) {
+	var locked, guestAppend bool
+	err := tx.QueryRow(ctx, `SELECT owner_state_locked, guest_append_enabled FROM published_artifacts
+		WHERE artifact_id = $1 AND issuer = $2 AND owner_subject = $3 FOR KEY SHARE`, artifactID, issuer, ownerSubject).Scan(&locked, &guestAppend)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ArtifactStateUsage{}, ErrArtifactNotFound
+		return ArtifactStateUsage{}, false, ErrArtifactNotFound
 	}
 	if err != nil {
-		return ArtifactStateUsage{}, err
+		return ArtifactStateUsage{}, false, err
 	}
 	if locked && by != ArtifactStateByOwnerApp {
-		return ArtifactStateUsage{}, ErrArtifactStateLocked
+		return ArtifactStateUsage{}, false, ErrArtifactStateLocked
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO published_artifact_state_meta(artifact_id) VALUES ($1) ON CONFLICT (artifact_id) DO NOTHING`, artifactID); err != nil {
-		return ArtifactStateUsage{}, err
+		return ArtifactStateUsage{}, false, err
 	}
 	var u ArtifactStateUsage
-	err = tx.QueryRow(ctx, `SELECT mine_bytes, mine_keys, public_read_bytes, public_read_keys
-		FROM published_artifact_state_meta WHERE artifact_id = $1 FOR UPDATE`, artifactID).
-		Scan(&u.MineBytes, &u.MineKeys, &u.PublicReadBytes, &u.PublicReadKeys)
-	return u, err
+	err = tx.QueryRow(ctx, `SELECT `+artifactStateUsageCols+`
+		FROM published_artifact_state_meta WHERE artifact_id = $1 FOR UPDATE`, artifactID).Scan(u.dest()...)
+	return u, guestAppend, err
 }
+
+const artifactStateUsageCols = `mine_bytes, mine_keys, public_read_bytes, public_read_keys, guest_append_bytes, guest_append_keys`
+
+func (u *ArtifactStateUsage) dest() []any {
+	return []any{&u.MineBytes, &u.MineKeys, &u.PublicReadBytes, &u.PublicReadKeys, &u.GuestAppendBytes, &u.GuestAppendKeys}
+}
+
+// checkArtifactStateTotals checks growth by deltaBytes against the owner and hub totals of every scope, under the
+// advisory lock that serializes such checks.
+func checkArtifactStateTotals(ctx context.Context, tx pgx.Tx, issuer, ownerSubject string, deltaBytes int64, limits ArtifactStateLimits) error {
+	if deltaBytes <= 0 || (limits.MaxOwnerBytes <= 0 && limits.MaxHubBytes <= 0) {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, artifactStateQuotaLock); err != nil {
+		return err
+	}
+	var ownerBytes, hubBytes int64
+	if err := tx.QueryRow(ctx, `SELECT
+		COALESCE(SUM(`+artifactStateAllBytes+`) FILTER (WHERE a.issuer = $1 AND a.owner_subject = $2), 0),
+		COALESCE(SUM(`+artifactStateAllBytes+`), 0)
+		FROM published_artifact_state_meta m JOIN published_artifacts a ON a.artifact_id = m.artifact_id`,
+		issuer, ownerSubject).Scan(&ownerBytes, &hubBytes); err != nil {
+		return err
+	}
+	if limits.MaxOwnerBytes > 0 && ownerBytes+deltaBytes > limits.MaxOwnerBytes {
+		return ErrArtifactStateQuotaExceeded
+	}
+	if limits.MaxHubBytes > 0 && hubBytes+deltaBytes > limits.MaxHubBytes {
+		return ErrArtifactStateQuotaExceeded
+	}
+	return nil
+}
+
+// artifactStateAllBytes is one usage row's bytes across every scope.
+const artifactStateAllBytes = `m.mine_bytes + m.public_read_bytes + m.guest_append_bytes`
 
 func checkArtifactStateIfMatch(ifMatch *int64, cur ArtifactStateItem, exists bool) error {
 	if ifMatch == nil {
@@ -421,10 +511,13 @@ func validArtifactStateWriter(by string) bool {
 
 // SetArtifactState writes one key of an owner's page, checking the read-only lock (page and assistant writes), the
 // If-Match revision and the value, page, owner and hub quotas in one transaction. The new revision is the old one plus
-// one, or 1 for a new key.
+// one, or 1 for a new key. The guest-append scope is only ever appended to (AppendArtifactState).
 func (d *DB) SetArtifactState(ctx context.Context, issuer, ownerSubject, artifactID string, in ArtifactStateWrite) (ArtifactStateItem, error) {
 	if err := checkArtifactStateTarget(in.Scope, in.Key); err != nil {
 		return ArtifactStateItem{}, err
+	}
+	if in.Scope == ArtifactStateGuestAppend {
+		return ArtifactStateItem{}, ErrArtifactStateAppendOnly
 	}
 	if !validArtifactStateWriter(in.By) {
 		return ArtifactStateItem{}, errors.New("unknown published page data writer")
@@ -442,7 +535,7 @@ func (d *DB) SetArtifactState(ctx context.Context, issuer, ownerSubject, artifac
 	}
 	var out ArtifactStateItem
 	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		usage, err := lockArtifactStatePage(ctx, tx, issuer, ownerSubject, artifactID, in.By)
+		usage, _, err := lockArtifactStatePage(ctx, tx, issuer, ownerSubject, artifactID, in.By)
 		if err != nil {
 			return err
 		}
@@ -464,29 +557,11 @@ func (d *DB) SetArtifactState(ctx context.Context, issuer, ownerSubject, artifac
 		if deltaKeys > 0 && in.Limits.MaxPageKeys > 0 && usage.Keys()+deltaKeys > in.Limits.MaxPageKeys {
 			return ErrArtifactStateQuotaExceeded
 		}
-		if deltaBytes > 0 {
-			if in.Limits.MaxPageBytes > 0 && usage.Bytes()+deltaBytes > in.Limits.MaxPageBytes {
-				return ErrArtifactStateQuotaExceeded
-			}
-			if in.Limits.MaxOwnerBytes > 0 || in.Limits.MaxHubBytes > 0 {
-				if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, artifactStateQuotaLock); err != nil {
-					return err
-				}
-				var ownerBytes, hubBytes int64
-				if err := tx.QueryRow(ctx, `SELECT
-					COALESCE(SUM(m.mine_bytes + m.public_read_bytes) FILTER (WHERE a.issuer = $1 AND a.owner_subject = $2), 0),
-					COALESCE(SUM(m.mine_bytes + m.public_read_bytes), 0)
-					FROM published_artifact_state_meta m JOIN published_artifacts a ON a.artifact_id = m.artifact_id`,
-					issuer, ownerSubject).Scan(&ownerBytes, &hubBytes); err != nil {
-					return err
-				}
-				if in.Limits.MaxOwnerBytes > 0 && ownerBytes+deltaBytes > in.Limits.MaxOwnerBytes {
-					return ErrArtifactStateQuotaExceeded
-				}
-				if in.Limits.MaxHubBytes > 0 && hubBytes+deltaBytes > in.Limits.MaxHubBytes {
-					return ErrArtifactStateQuotaExceeded
-				}
-			}
+		if deltaBytes > 0 && in.Limits.MaxPageBytes > 0 && usage.Bytes()+deltaBytes > in.Limits.MaxPageBytes {
+			return ErrArtifactStateQuotaExceeded
+		}
+		if err := checkArtifactStateTotals(ctx, tx, issuer, ownerSubject, deltaBytes, in.Limits); err != nil {
+			return err
 		}
 		out, err = scanArtifactStateItem(tx.QueryRow(ctx, `INSERT INTO published_artifact_state(
 				artifact_id, scope, state_key, value_json, size_bytes, revision, updated_by, created_at, updated_at)
@@ -512,11 +587,93 @@ func bumpArtifactStateMeta(ctx context.Context, tx pgx.Tx, artifactID, scope str
 		return nil
 	}
 	sql := `UPDATE published_artifact_state_meta SET mine_bytes = mine_bytes + $2, mine_keys = mine_keys + $3, updated_at = $4 WHERE artifact_id = $1`
-	if scope == ArtifactStatePublicRead {
+	switch scope {
+	case ArtifactStatePublicRead:
 		sql = `UPDATE published_artifact_state_meta SET public_read_bytes = public_read_bytes + $2, public_read_keys = public_read_keys + $3, updated_at = $4 WHERE artifact_id = $1`
+	case ArtifactStateGuestAppend:
+		sql = `UPDATE published_artifact_state_meta SET guest_append_bytes = guest_append_bytes + $2, guest_append_keys = guest_append_keys + $3, updated_at = $4 WHERE artifact_id = $1`
 	}
 	_, err := tx.Exec(ctx, sql, artifactID, deltaBytes, deltaKeys, now)
 	return err
+}
+
+func validArtifactStateAppender(by string) bool {
+	return by == ArtifactStateByGuest || by == ArtifactStateByOwnerPage
+}
+
+// AppendArtifactState adds one entry to the guest-append scope of an owner's page in one transaction: the page must
+// take guest entries and not be read-only, the value fits in.Limits.MaxValueBytes, and the scope's entries stay within
+// in.Limits.MaxPageKeys and MaxPageBytes and the owner and hub totals. An entry already under in.Key (a duplicate key)
+// is an *ArtifactStateConflictError; nothing is overwritten.
+func (d *DB) AppendArtifactState(ctx context.Context, issuer, ownerSubject, artifactID string, in ArtifactStateAppend) (ArtifactStateItem, error) {
+	value, err := checkArtifactStateAppend(in)
+	if err != nil {
+		return ArtifactStateItem{}, err
+	}
+	var out ArtifactStateItem
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		usage, guestAppend, err := lockArtifactStatePage(ctx, tx, issuer, ownerSubject, artifactID, in.By)
+		if err != nil {
+			return err
+		}
+		if !guestAppend {
+			return ErrArtifactGuestAppendDisabled
+		}
+		if err := checkArtifactGuestCaps(usage, int64(len(value)), in.Limits); err != nil {
+			return err
+		}
+		if err := checkArtifactStateTotals(ctx, tx, issuer, ownerSubject, int64(len(value)), in.Limits); err != nil {
+			return err
+		}
+		out, err = scanArtifactStateItem(tx.QueryRow(ctx, `INSERT INTO published_artifact_state(
+				artifact_id, scope, state_key, value_json, size_bytes, revision, updated_by, created_at, updated_at)
+			VALUES ($1, $2, $3, $4::json, $5, 1, $6, $7, $7)
+			ON CONFLICT (artifact_id, scope, state_key) DO NOTHING
+			RETURNING `+artifactStateItemCols, artifactID, ArtifactStateGuestAppend, in.Key, string(value), len(value), in.By, in.Now))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &ArtifactStateConflictError{}
+		}
+		if err != nil {
+			return err
+		}
+		return bumpArtifactStateMeta(ctx, tx, artifactID, ArtifactStateGuestAppend, int64(len(value)), 1, in.Now)
+	})
+	if err != nil {
+		return ArtifactStateItem{}, err
+	}
+	return out, nil
+}
+
+// checkArtifactStateAppend checks an append's key, writer and value before any query, and returns the value compacted.
+func checkArtifactStateAppend(in ArtifactStateAppend) (json.RawMessage, error) {
+	if !ValidArtifactStateKey(in.Key) {
+		return nil, ErrArtifactStateInvalidKey
+	}
+	if !validArtifactStateAppender(in.By) {
+		return nil, errors.New("unknown published page guest entry writer")
+	}
+	if in.Now.IsZero() {
+		return nil, errors.New("published page guest entry without a time")
+	}
+	value, err := NormalizeArtifactStateValue(in.Value)
+	if err != nil {
+		return nil, err
+	}
+	if in.Limits.MaxValueBytes > 0 && len(value) > in.Limits.MaxValueBytes {
+		return nil, ErrArtifactStateValueTooLarge
+	}
+	return value, nil
+}
+
+// checkArtifactGuestCaps checks one more guest entry of size bytes against the guest scope's entry and byte caps.
+func checkArtifactGuestCaps(usage ArtifactStateUsage, size int64, limits ArtifactStateLimits) error {
+	if limits.MaxPageKeys > 0 && usage.GuestAppendKeys+1 > limits.MaxPageKeys {
+		return ErrArtifactStateQuotaExceeded
+	}
+	if limits.MaxPageBytes > 0 && usage.GuestAppendBytes+size > limits.MaxPageBytes {
+		return ErrArtifactStateQuotaExceeded
+	}
+	return nil
 }
 
 // DeleteArtifactState deletes one key of an owner's page; deleted is false when it did not exist. Page and assistant
@@ -534,7 +691,7 @@ func (d *DB) DeleteArtifactState(ctx context.Context, issuer, ownerSubject, arti
 	}
 	deleted := false
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if _, err := lockArtifactStatePage(ctx, tx, issuer, ownerSubject, artifactID, in.By); err != nil {
+		if _, _, err := lockArtifactStatePage(ctx, tx, issuer, ownerSubject, artifactID, in.By); err != nil {
 			return err
 		}
 		cur, err := scanArtifactStateItem(tx.QueryRow(ctx, `DELETE FROM published_artifact_state
@@ -559,7 +716,7 @@ func (d *DB) DeleteArtifactState(ctx context.Context, issuer, ownerSubject, arti
 	return deleted, nil
 }
 
-// ClearArtifactState deletes every key of an owner's page in one scope ("" for both) and returns how many it deleted.
+// ClearArtifactState deletes every key of an owner's page in one scope ("" for all) and returns how many it deleted.
 // It is the owner's own action from the app, so the read-only lock does not apply.
 func (d *DB) ClearArtifactState(ctx context.Context, issuer, ownerSubject, artifactID, scope string, now time.Time) (int, error) {
 	if scope != "" && !ValidArtifactStateScope(scope) {
@@ -570,7 +727,7 @@ func (d *DB) ClearArtifactState(ctx context.Context, issuer, ownerSubject, artif
 	}
 	n := 0
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if _, err := lockArtifactStatePage(ctx, tx, issuer, ownerSubject, artifactID, ArtifactStateByOwnerApp); err != nil {
+		if _, _, err := lockArtifactStatePage(ctx, tx, issuer, ownerSubject, artifactID, ArtifactStateByOwnerApp); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM published_artifact_state WHERE artifact_id = $1 AND ($2 = '' OR scope = $2)`, artifactID, scope)
@@ -583,11 +740,25 @@ func (d *DB) ClearArtifactState(ctx context.Context, issuer, ownerSubject, artif
 			mine_keys = CASE WHEN $2 IN ('', 'mine') THEN 0 ELSE mine_keys END,
 			public_read_bytes = CASE WHEN $2 IN ('', 'public-read') THEN 0 ELSE public_read_bytes END,
 			public_read_keys = CASE WHEN $2 IN ('', 'public-read') THEN 0 ELSE public_read_keys END,
+			guest_append_bytes = CASE WHEN $2 IN ('', 'guest-append') THEN 0 ELSE guest_append_bytes END,
+			guest_append_keys = CASE WHEN $2 IN ('', 'guest-append') THEN 0 ELSE guest_append_keys END,
 			updated_at = $3
 			WHERE artifact_id = $1`, artifactID, scope, now)
 		return err
 	})
 	return n, err
+}
+
+// SetArtifactGuestAppend turns the guest-append scope of an owner's page on or off and returns the page; a change
+// bumps its revision. Turning it off keeps the entries (everyone still reads them and the owner can delete them), but
+// nobody can add one until it is on again. Callers decide who may turn it on (the owner, or an owner-confirmed card).
+func (d *DB) SetArtifactGuestAppend(ctx context.Context, issuer, ownerSubject, artifactID string, enabled bool, now time.Time) (PublishedArtifact, error) {
+	return scanPublishedArtifact(d.pool.QueryRow(ctx, `UPDATE published_artifacts SET
+			revision = revision + CASE WHEN guest_append_enabled = $4 THEN 0 ELSE 1 END,
+			updated_at = CASE WHEN guest_append_enabled = $4 THEN updated_at ELSE $5 END,
+			guest_append_enabled = $4
+		WHERE artifact_id = $1 AND issuer = $2 AND owner_subject = $3
+		RETURNING `+selectArtifactCols, artifactID, issuer, ownerSubject, enabled, now))
 }
 
 // ArtifactStateUsageFor is what an owner's page stores.
@@ -596,9 +767,8 @@ func (d *DB) ArtifactStateUsageFor(ctx context.Context, issuer, ownerSubject, ar
 		return ArtifactStateUsage{}, err
 	}
 	var u ArtifactStateUsage
-	err := d.pool.QueryRow(ctx, `SELECT mine_bytes, mine_keys, public_read_bytes, public_read_keys
-		FROM published_artifact_state_meta WHERE artifact_id = $1`, artifactID).
-		Scan(&u.MineBytes, &u.MineKeys, &u.PublicReadBytes, &u.PublicReadKeys)
+	err := d.pool.QueryRow(ctx, `SELECT `+artifactStateUsageCols+`
+		FROM published_artifact_state_meta WHERE artifact_id = $1`, artifactID).Scan(u.dest()...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ArtifactStateUsage{}, nil
 	}
@@ -607,7 +777,8 @@ func (d *DB) ArtifactStateUsageFor(ctx context.Context, issuer, ownerSubject, ar
 
 // ArtifactStateUsagesForOwner is every page's usage for an owner, by artifact id; pages that store nothing are absent.
 func (d *DB) ArtifactStateUsagesForOwner(ctx context.Context, issuer, ownerSubject string) (map[string]ArtifactStateUsage, error) {
-	rows, err := d.pool.Query(ctx, `SELECT m.artifact_id, m.mine_bytes, m.mine_keys, m.public_read_bytes, m.public_read_keys
+	rows, err := d.pool.Query(ctx, `SELECT m.artifact_id, m.mine_bytes, m.mine_keys, m.public_read_bytes, m.public_read_keys,
+		m.guest_append_bytes, m.guest_append_keys
 		FROM published_artifact_state_meta m JOIN published_artifacts a ON a.artifact_id = m.artifact_id
 		WHERE a.issuer = $1 AND a.owner_subject = $2`, issuer, ownerSubject)
 	if err != nil {
@@ -618,21 +789,22 @@ func (d *DB) ArtifactStateUsagesForOwner(ctx context.Context, issuer, ownerSubje
 	for rows.Next() {
 		var id string
 		var u ArtifactStateUsage
-		if err := rows.Scan(&id, &u.MineBytes, &u.MineKeys, &u.PublicReadBytes, &u.PublicReadKeys); err != nil {
+		if err := rows.Scan(append([]any{&id}, u.dest()...)...); err != nil {
 			return nil, err
 		}
-		if u.Keys() > 0 || u.Bytes() > 0 {
+		if u.TotalKeys() > 0 || u.TotalBytes() > 0 {
 			out[id] = u
 		}
 	}
 	return out, rows.Err()
 }
 
-// ArtifactStateTotals are the bytes an owner's pages store and the bytes every page on the hub stores.
+// ArtifactStateTotals are the bytes an owner's pages store and the bytes every page on the hub stores, guest entries
+// included.
 func (d *DB) ArtifactStateTotals(ctx context.Context, issuer, ownerSubject string) (ownerBytes, hubBytes int64, err error) {
 	err = d.pool.QueryRow(ctx, `SELECT
-		COALESCE(SUM(m.mine_bytes + m.public_read_bytes) FILTER (WHERE a.issuer = $1 AND a.owner_subject = $2), 0),
-		COALESCE(SUM(m.mine_bytes + m.public_read_bytes), 0)
+		COALESCE(SUM(`+artifactStateAllBytes+`) FILTER (WHERE a.issuer = $1 AND a.owner_subject = $2), 0),
+		COALESCE(SUM(`+artifactStateAllBytes+`), 0)
 		FROM published_artifact_state_meta m JOIN published_artifacts a ON a.artifact_id = m.artifact_id`,
 		issuer, ownerSubject).Scan(&ownerBytes, &hubBytes)
 	return ownerBytes, hubBytes, err
@@ -641,8 +813,9 @@ func (d *DB) ArtifactStateTotals(ctx context.Context, issuer, ownerSubject strin
 // ArtifactStateHubTotals are the bytes and keys every page on the hub stores (Hub Admin sees only these and per-page
 // totals, never keys or values).
 func (d *DB) ArtifactStateHubTotals(ctx context.Context) (totalBytes int64, totalKeys int64, err error) {
-	err = d.pool.QueryRow(ctx, `SELECT COALESCE(SUM(mine_bytes + public_read_bytes), 0), COALESCE(SUM(mine_keys + public_read_keys), 0)
-		FROM published_artifact_state_meta`).Scan(&totalBytes, &totalKeys)
+	err = d.pool.QueryRow(ctx, `SELECT COALESCE(SUM(`+artifactStateAllBytes+`), 0),
+		COALESCE(SUM(m.mine_keys + m.public_read_keys + m.guest_append_keys), 0)
+		FROM published_artifact_state_meta m`).Scan(&totalBytes, &totalKeys)
 	return totalBytes, totalKeys, err
 }
 
@@ -729,17 +902,20 @@ func previewStateUsage(ctx context.Context, q interface {
 	var u ArtifactStateUsage
 	err := q.QueryRow(ctx, `SELECT
 		COALESCE(SUM(size_bytes) FILTER (WHERE scope = 'mine'), 0), COUNT(*) FILTER (WHERE scope = 'mine'),
-		COALESCE(SUM(size_bytes) FILTER (WHERE scope = 'public-read'), 0), COUNT(*) FILTER (WHERE scope = 'public-read')
-		FROM published_artifact_preview_state WHERE preview_token_hash = $1`, previewTokenHash).
-		Scan(&u.MineBytes, &u.MineKeys, &u.PublicReadBytes, &u.PublicReadKeys)
+		COALESCE(SUM(size_bytes) FILTER (WHERE scope = 'public-read'), 0), COUNT(*) FILTER (WHERE scope = 'public-read'),
+		COALESCE(SUM(size_bytes) FILTER (WHERE scope = 'guest-append'), 0), COUNT(*) FILTER (WHERE scope = 'guest-append')
+		FROM published_artifact_preview_state WHERE preview_token_hash = $1`, previewTokenHash).Scan(u.dest()...)
 	return u, err
 }
 
 // SetArtifactPreviewState writes one key of a preview's temporary data; in.By is ignored and in.Limits' page limits
-// are the preview's.
+// are the preview's. The guest-append scope is only ever appended to (AppendArtifactPreviewState).
 func (d *DB) SetArtifactPreviewState(ctx context.Context, previewTokenHash string, in ArtifactStateWrite) (ArtifactStateItem, error) {
 	if err := checkArtifactStateTarget(in.Scope, in.Key); err != nil {
 		return ArtifactStateItem{}, err
+	}
+	if in.Scope == ArtifactStateGuestAppend {
+		return ArtifactStateItem{}, ErrArtifactStateAppendOnly
 	}
 	value, err := NormalizeArtifactStateValue(in.Value)
 	if err != nil {
@@ -789,6 +965,41 @@ func (d *DB) SetArtifactPreviewState(ctx context.Context, previewTokenHash strin
 				value_json = EXCLUDED.value_json, size_bytes = EXCLUDED.size_bytes,
 				revision = published_artifact_preview_state.revision + 1, updated_at = EXCLUDED.updated_at
 			RETURNING `+artifactPreviewStateItemCols, previewTokenHash, in.Scope, in.Key, string(value), len(value), now))
+		return err
+	})
+	if err != nil {
+		return ArtifactStateItem{}, err
+	}
+	return out, nil
+}
+
+// AppendArtifactPreviewState adds one guest-append entry to a preview's temporary data, so the owner can try a page's
+// guest input before publishing it: always allowed in a preview, within in.Limits' guest caps.
+func (d *DB) AppendArtifactPreviewState(ctx context.Context, previewTokenHash string, in ArtifactStateAppend) (ArtifactStateItem, error) {
+	value, err := checkArtifactStateAppend(in)
+	if err != nil {
+		return ArtifactStateItem{}, err
+	}
+	var out ArtifactStateItem
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := artifactPreviewExists(ctx, tx, previewTokenHash, in.Now, true); err != nil {
+			return err
+		}
+		usage, err := previewStateUsage(ctx, tx, previewTokenHash)
+		if err != nil {
+			return err
+		}
+		if err := checkArtifactGuestCaps(usage, int64(len(value)), in.Limits); err != nil {
+			return err
+		}
+		out, err = scanArtifactStateItem(tx.QueryRow(ctx, `INSERT INTO published_artifact_preview_state(
+				preview_token_hash, scope, state_key, value_json, size_bytes, revision, updated_at)
+			VALUES ($1, $2, $3, $4::json, $5, 1, $6)
+			ON CONFLICT (preview_token_hash, scope, state_key) DO NOTHING
+			RETURNING `+artifactPreviewStateItemCols, previewTokenHash, ArtifactStateGuestAppend, in.Key, string(value), len(value), in.Now))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &ArtifactStateConflictError{}
+		}
 		return err
 	})
 	if err != nil {

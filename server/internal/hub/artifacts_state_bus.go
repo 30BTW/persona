@@ -134,7 +134,9 @@ func mapArtifactStateDBError(err error) error {
 	case errors.Is(err, db.ErrArtifactNotFound):
 		return &rpc.Error{Code: "not_found", Message: "published page not found"}
 	case errors.Is(err, db.ErrArtifactStateInvalidScope):
-		return &rpc.Error{Code: "invalid_scope", Message: "invalid state scope (use mine or public-read)"}
+		return &rpc.Error{Code: "invalid_scope", Message: "invalid state scope (use mine, public-read or guest-append)"}
+	case errors.Is(err, db.ErrArtifactStateAppendOnly):
+		return errArtifactGuestAppendWrite()
 	case errors.Is(err, db.ErrArtifactStateInvalidKey):
 		return &rpc.Error{Code: "invalid_key", Message: "invalid state key"}
 	case errors.Is(err, db.ErrArtifactStateInvalidValue):
@@ -335,6 +337,9 @@ func (h *Hub) handleArtifactsStateSet(ctx context.Context, caller artifactBusCal
 	if !db.ValidArtifactStateScope(string(p.Scope)) {
 		return assistantwire.ArtifactStateSetResult{}, mapArtifactStateDBError(db.ErrArtifactStateInvalidScope)
 	}
+	if p.Scope == assistantwire.ArtifactStateScopeGuestAppend {
+		return assistantwire.ArtifactStateSetResult{}, errArtifactGuestAppendWrite()
+	}
 	if !db.ValidArtifactStateKey(p.Key) {
 		return assistantwire.ArtifactStateSetResult{}, mapArtifactStateDBError(db.ErrArtifactStateInvalidKey)
 	}
@@ -447,10 +452,10 @@ func (h *Hub) handleArtifactsStateDelete(ctx context.Context, caller artifactBus
 	}
 	now := time.Now().UTC()
 
-	// Deletes in "mine" apply immediately.
-	if p.Scope == assistantwire.ArtifactStateScopeMine {
+	// Deletes in "mine" apply immediately, and so do deletes of guest entries: removing one only narrows what is public.
+	if p.Scope == assistantwire.ArtifactStateScopeMine || p.Scope == assistantwire.ArtifactStateScopeGuestAppend {
 		deleted, err := s.DeleteArtifactState(ctx, issuer, ownerSubject, art.ArtifactID, db.ArtifactStateDelete{
-			Scope:   db.ArtifactStateMine,
+			Scope:   string(p.Scope),
 			Key:     p.Key,
 			IfMatch: p.IfMatch,
 			By:      db.ArtifactStateByAssistant,
@@ -811,6 +816,8 @@ func (h *Hub) artifactStateInteractionGate(w http.ResponseWriter, r *http.Reques
 			if err == nil {
 				ev.Deleted = deleted
 			}
+		case assistantwire.ArtifactStateOpEnableGuestAppend:
+			_, applyErr = s.SetArtifactGuestAppend(ctx, caller.Issuer, caller.OwnerSubject, op.ArtifactID, true, now)
 		default:
 			applyErr = errors.New("unknown state op")
 		}

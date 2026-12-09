@@ -228,6 +228,8 @@ type PublishedArtifact struct {
 	UpdatedAt              time.Time
 	// OwnerStateLocked makes the page's stored data read-only for the page and the assistant (#26565).
 	OwnerStateLocked bool
+	// GuestAppendEnabled lets anyone with the page's link add entries to its guest-append scope (#27556); off by default.
+	GuestAppendEnabled bool
 }
 
 type PublishedArtifactVersion struct {
@@ -326,7 +328,7 @@ type AdminArtifactRow struct {
 	RevokedReason     string
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
-	// StateBytes and StateKeys total the page's stored data (#26565); administrators never see keys or values.
+	// StateBytes and StateKeys total the page's stored data in every scope (#26565); administrators never see keys or values.
 	StateBytes int64
 	StateKeys  int
 }
@@ -415,6 +417,7 @@ type ArtifactUpdatePatch struct {
 	AllowDownloads      *bool
 	ExpiryReminderMuted *bool
 	OwnerStateLocked    *bool
+	GuestAppendEnabled  *bool
 	ByCredentialID      string
 	Now                 time.Time
 }
@@ -461,7 +464,7 @@ func scanPublishedArtifact(row pgx.Row) (PublishedArtifact, error) {
 		&a.AutoUpdateEnabled, &a.AutoUpdateSourceKind, &a.AutoUpdateManager, &a.AutoUpdateMachine, &a.AutoUpdateConversation,
 		&a.ExpiresAt, &a.ExpiryReminderMuted, &a.ViewCount, &a.LastViewedAt,
 		&a.RevokedAt, &a.RevokedByKind, &a.RevokedReason, &a.CreatedAt, &a.UpdatedAt,
-		&a.OwnerStateLocked,
+		&a.OwnerStateLocked, &a.GuestAppendEnabled,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PublishedArtifact{}, ErrArtifactNotFound
@@ -478,7 +481,7 @@ const selectArtifactCols = `artifact_id, issuer, owner_subject, token_hash, toke
 	auto_update_enabled, auto_update_source_kind, auto_update_manager, auto_update_machine, auto_update_conversation,
 	expires_at, expiry_reminder_muted, view_count, last_viewed_at,
 	revoked_at, revoked_by_kind, revoked_reason, created_at, updated_at,
-	owner_state_locked`
+	owner_state_locked, guest_append_enabled`
 
 func scanPublishedDraft(row pgx.Row) (PublishedArtifactDraft, error) {
 	var d PublishedArtifactDraft
@@ -1389,14 +1392,18 @@ func (d *DB) UpdateArtifactForOwner(ctx context.Context, issuer, ownerSubject, a
 		if patch.OwnerStateLocked != nil {
 			stateLocked = *patch.OwnerStateLocked
 		}
+		guestAppend := cur.GuestAppendEnabled
+		if patch.GuestAppendEnabled != nil {
+			guestAppend = *patch.GuestAppendEnabled
+		}
 		out, err = scanPublishedArtifact(tx.QueryRow(ctx, `UPDATE published_artifacts
 			SET title = $2, expires_at = $3, auto_update_enabled = $4,
 			    network_level = $5, allow_downloads = $6, expiry_reminder_muted = $7,
-			    owner_state_locked = $9,
+			    owner_state_locked = $9, guest_append_enabled = $10,
 			    revision = revision + 1, updated_at = $8
 			WHERE artifact_id = $1
 			RETURNING `+selectArtifactCols,
-			cur.ArtifactID, title, expiresAt, autoUpdate, netLevel, allowDL, muted, now, stateLocked))
+			cur.ArtifactID, title, expiresAt, autoUpdate, netLevel, allowDL, muted, now, stateLocked, guestAppend))
 		return err
 	})
 	return out, err
@@ -1679,7 +1686,7 @@ func (d *DB) AdminListArtifacts(ctx context.Context, issuer string, limit int) (
 		a.total_bytes, a.file_count, a.auto_update_enabled,
 		a.view_count, a.last_viewed_at, a.expires_at,
 		a.revoked_at, a.revoked_by_kind, a.revoked_reason, a.created_at, a.updated_at,
-		COALESCE(m.mine_bytes + m.public_read_bytes, 0), COALESCE(m.mine_keys + m.public_read_keys, 0)
+		COALESCE(`+artifactStateAllBytes+`, 0), COALESCE(m.mine_keys + m.public_read_keys + m.guest_append_keys, 0)
 		FROM published_artifacts a
 		LEFT JOIN published_artifact_state_meta m ON m.artifact_id = a.artifact_id
 		WHERE a.issuer = $1

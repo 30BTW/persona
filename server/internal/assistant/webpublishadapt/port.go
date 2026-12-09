@@ -49,6 +49,7 @@ type HubClient interface {
 	ArtifactsStateDelete(ctx context.Context, p assistantwire.ArtifactStateDeleteParams) (assistantwire.ArtifactStateDeleteResult, error)
 	ArtifactsStateBindCard(ctx context.Context, p assistantwire.ArtifactStateBindCardParams) error
 	ArtifactsStateCancel(ctx context.Context, p assistantwire.ArtifactStateCancelParams) error
+	ArtifactsGuestAppendSet(ctx context.Context, p assistantwire.ArtifactGuestAppendSetParams) (assistantwire.ArtifactGuestAppendSetResult, error)
 }
 
 // Host provides the narrow core dependencies needed by webpublishadapt.
@@ -402,7 +403,7 @@ func (p *Port) Execute(ctx context.Context, caller modapi.WebPublishCaller, req 
 		return modapi.WebPublishResult{}, err
 	}
 	if !req.Action.Valid() {
-		return modapi.WebPublishResult{}, fmt.Errorf("web_publish: invalid action %q (use publish, list, withdraw, unpublish, state_list, state_get, state_set, or state_delete)", req.Action)
+		return modapi.WebPublishResult{}, fmt.Errorf("web_publish: invalid action %q (use publish, list, withdraw, unpublish, state_list, state_get, state_set, state_delete, or guest_append)", req.Action)
 	}
 	if !req.NetworkLevel.Valid() {
 		return modapi.WebPublishResult{}, fmt.Errorf("web_publish: invalid network_level %q (use offline, standard, or open)", req.NetworkLevel)
@@ -515,6 +516,8 @@ func (p *Port) Execute(ctx context.Context, caller modapi.WebPublishCaller, req 
 		return p.executeStateSet(ctx, hub, caller, resolved, req)
 	case modapi.WebPublishActionStateDelete:
 		return p.executeStateDelete(ctx, hub, resolved, req)
+	case modapi.WebPublishActionGuestAppend:
+		return p.executeGuestAppend(ctx, hub, resolved, req)
 	default:
 		return modapi.WebPublishResult{}, fmt.Errorf("web_publish: unsupported action %q", action)
 	}
@@ -763,7 +766,7 @@ func (p *Port) executeStateList(ctx context.Context, hub HubClient, resolved res
 		return modapi.WebPublishResult{}, errors.New("web_publish: target_artifact_id is required for action=state_list")
 	}
 	if !req.Scope.Valid() {
-		return modapi.WebPublishResult{}, errors.New("web_publish: scope must be mine or public-read")
+		return modapi.WebPublishResult{}, errStateScope
 	}
 	if req.Limit < 0 {
 		return modapi.WebPublishResult{}, errors.New("web_publish: limit must be non-negative")
@@ -795,7 +798,7 @@ func (p *Port) executeStateGet(ctx context.Context, hub HubClient, resolved reso
 		return modapi.WebPublishResult{}, errors.New("web_publish: target_artifact_id is required for action=state_get")
 	}
 	if !req.Scope.Valid() {
-		return modapi.WebPublishResult{}, errors.New("web_publish: scope must be mine or public-read")
+		return modapi.WebPublishResult{}, errStateScope
 	}
 	if strings.TrimSpace(req.Key) == "" {
 		return modapi.WebPublishResult{}, errors.New("web_publish: key is required for action=state_get")
@@ -834,7 +837,10 @@ func (p *Port) executeStateSet(ctx context.Context, hub HubClient, caller modapi
 		return modapi.WebPublishResult{}, errors.New("web_publish: target_artifact_id is required for action=state_set")
 	}
 	if !req.Scope.Valid() {
-		return modapi.WebPublishResult{}, errors.New("web_publish: scope must be mine or public-read")
+		return modapi.WebPublishResult{}, errStateScope
+	}
+	if req.Scope == assistantwire.ArtifactStateScopeGuestAppend {
+		return modapi.WebPublishResult{}, errGuestAppendSet
 	}
 	if strings.TrimSpace(req.Key) == "" {
 		return modapi.WebPublishResult{}, errors.New("web_publish: key is required for action=state_set")
@@ -883,7 +889,7 @@ func (p *Port) executeStateDelete(ctx context.Context, hub HubClient, resolved r
 		return modapi.WebPublishResult{}, errors.New("web_publish: target_artifact_id is required for action=state_delete")
 	}
 	if !req.Scope.Valid() {
-		return modapi.WebPublishResult{}, errors.New("web_publish: scope must be mine or public-read")
+		return modapi.WebPublishResult{}, errStateScope
 	}
 	if strings.TrimSpace(req.Key) == "" {
 		return modapi.WebPublishResult{}, errors.New("web_publish: key is required for action=state_delete")
@@ -937,40 +943,10 @@ func (p *Port) confirmPublicStateWrite(
 		return modapi.WebPublishResult{}, errors.New("web_publish: missing pending confirmation identifier for public page data change")
 	}
 	card := buildStateConfirmCard(p.host.Lang(ctx), p.now(), resolved, op, pendingID, artifactID, title, key, valueBytes, valuePreview)
-	ixID := wireids.InteractionID(card.interaction.ID)
-	waiter := p.registerStateWaiter(pendingID, ixID)
-	defer p.unregisterStateWaiter(waiter)
-
-	if err := hub.ArtifactsStateBindCard(ctx, assistantwire.ArtifactStateBindCardParams{
-		PendingID:     pendingID,
-		InteractionID: ixID,
-		QuestionText:  card.questionText,
-		ConfirmLabel:  card.confirmLabel,
-		DeclineLabel:  card.declineLabel,
-	}); err != nil {
-		cancelCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_ = hub.ArtifactsStateCancel(cancelCtx, assistantwire.ArtifactStateCancelParams{PendingID: pendingID})
-		cancel()
-		return modapi.WebPublishResult{}, fmt.Errorf("web_publish: bind confirmation card: %w", err)
+	settled, hasSettled, err := p.awaitStateConfirmation(ctx, hub, pendingID, card)
+	if err != nil {
+		return modapi.WebPublishResult{}, err
 	}
-
-	resolution, askErr := p.host.AskQuestion(ctx, card.interaction)
-
-	settled, hasSettled := waiter.get()
-	if !hasSettled && askErr == nil && !resolution.Cancel && !resolution.Dismiss {
-		timer := time.NewTimer(settlementWaitGrace)
-		select {
-		case <-waiter.done:
-			settled, hasSettled = waiter.get()
-		case <-timer.C:
-			settled, hasSettled = waiter.get()
-		case <-ctx.Done():
-		}
-		timer.Stop()
-	} else if !hasSettled {
-		settled, hasSettled = waiter.get()
-	}
-
 	if hasSettled {
 		switch settled.Status {
 		case assistantwire.ArtifactStateSettledApplied:
@@ -1021,16 +997,56 @@ func (p *Port) confirmPublicStateWrite(
 		}
 	}
 
-	// Clean up the pending confirmation on Hub so a cancelled/timed-out card can never apply later.
-	cancelCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	_ = hub.ArtifactsStateCancel(cancelCtx, assistantwire.ArtifactStateCancelParams{PendingID: pendingID})
-	cancel()
-	p.host.DismissQuestion(context.Background(), string(ixID))
-
 	return modapi.WebPublishResult{
 		Status:     modapi.WebPublishOutcomeCancelled,
 		ArtifactID: artifactID,
 		Scope:      assistantwire.ArtifactStateScopePublicRead,
 		Message:    "Confirmation ended without changing the page's public data.",
 	}, nil
+}
+
+// awaitStateConfirmation binds card to the hub's pending change, asks the owner, and returns the settled outcome.
+// When nothing settled (cancelled, dismissed, timed out), it cancels the pending change on the hub, so a late answer
+// can never apply it, and dismisses the card.
+func (p *Port) awaitStateConfirmation(ctx context.Context, hub HubClient, pendingID assistantwire.ArtifactStatePendingID, card stateConfirmCardSpec) (assistantwire.ArtifactStateSettledEvent, bool, error) {
+	ixID := wireids.InteractionID(card.interaction.ID)
+	waiter := p.registerStateWaiter(pendingID, ixID)
+	defer p.unregisterStateWaiter(waiter)
+	cancelPending := func() {
+		cancelCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = hub.ArtifactsStateCancel(cancelCtx, assistantwire.ArtifactStateCancelParams{PendingID: pendingID})
+		cancel()
+	}
+	if err := hub.ArtifactsStateBindCard(ctx, assistantwire.ArtifactStateBindCardParams{
+		PendingID:     pendingID,
+		InteractionID: ixID,
+		QuestionText:  card.questionText,
+		ConfirmLabel:  card.confirmLabel,
+		DeclineLabel:  card.declineLabel,
+	}); err != nil {
+		cancelPending()
+		return assistantwire.ArtifactStateSettledEvent{}, false, fmt.Errorf("web_publish: bind confirmation card: %w", err)
+	}
+
+	resolution, askErr := p.host.AskQuestion(ctx, card.interaction)
+
+	settled, hasSettled := waiter.get()
+	if !hasSettled && askErr == nil && !resolution.Cancel && !resolution.Dismiss {
+		timer := time.NewTimer(settlementWaitGrace)
+		select {
+		case <-waiter.done:
+			settled, hasSettled = waiter.get()
+		case <-timer.C:
+			settled, hasSettled = waiter.get()
+		case <-ctx.Done():
+		}
+		timer.Stop()
+	} else if !hasSettled {
+		settled, hasSettled = waiter.get()
+	}
+	if !hasSettled {
+		cancelPending()
+		p.host.DismissQuestion(context.Background(), string(ixID))
+	}
+	return settled, hasSettled, nil
 }

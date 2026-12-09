@@ -87,7 +87,7 @@ interface TestEnvOptions {
 }
 
 interface PersonaStorageAPI {
-  readonly ready: Promise<{ mode: string; canWriteMine: boolean; canWritePublic: boolean }>;
+  readonly ready: Promise<{ mode: string; canWriteMine: boolean; canWritePublic: boolean; canAppend: boolean }>;
   readonly mode: string;
   signIn(opts?: { returnTo?: string }): void;
   signOut(): Promise<void>;
@@ -95,6 +95,7 @@ interface PersonaStorageAPI {
   getMany(scope: string, keys: string[]): Promise<Record<string, Record<string, unknown>>>;
   set<T = unknown>(scope: string, key: string, value: T, opts?: { ifMatch?: number }): Promise<Record<string, unknown>>;
   delete(scope: string, key: string, opts?: { ifMatch?: number }): Promise<{ deleted: boolean }>;
+  append<T = unknown>(scope: string, value: T, opts?: { prefix?: string }): Promise<Record<string, unknown>>;
   list(scope: string, opts?: Record<string, unknown>): Promise<{ items: Array<Record<string, unknown>>; nextCursor: string | null }>;
   quota(): Promise<{ usedBytes: number; maxBytes: number; usedKeys: number; maxKeys: number; maxValueBytes: number }>;
   onAuthChange(fn: (info: { mode: string }) => void): () => void;
@@ -530,7 +531,7 @@ describe("window.persona.storage API (Design sections 4.2 & 4.3)", () => {
     resolveSession(createMockResponse(200, { mode: "visitor", canWriteMine: false, canWritePublic: false }));
 
     const readyInfo = await st.ready;
-    expect(readyInfo).toEqual({ mode: "visitor", canWriteMine: false, canWritePublic: false });
+    expect(readyInfo).toEqual({ mode: "visitor", canWriteMine: false, canWritePublic: false, canAppend: false });
     expect(st.mode).toBe("visitor");
     expect(authEvents).toEqual(["visitor"]);
     unsub();
@@ -630,6 +631,68 @@ describe("window.persona.storage API (Design sections 4.2 & 4.3)", () => {
     });
   });
 
+  it("lets anyone append to the opt-in guest-append scope, reads entries, and reports limit errors by code", async () => {
+    const requests: Array<{ url: string; method: string; body?: string }> = [];
+    const answers: Response[] = [];
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      requests.push({ url, method, body: typeof init?.body === "string" ? init.body : undefined });
+      if (url.endsWith("__state/_session")) {
+        return Promise.resolve(createMockResponse(200, { mode: "visitor", canWriteMine: false, canWritePublic: false, canAppend: true }));
+      }
+      if (method === "GET" && url.includes("__state/guest-append/list?")) {
+        return Promise.resolve(createMockResponse(200, {
+          items: [{ key: "t1/1765000000000-aaaaaaaaaaaa", rev: 1, bytes: 13, updated_at: "2026-12-09T02:00:00Z", value: { text: "hi" }, by: "guest" }],
+          next_cursor: null,
+        }));
+      }
+      if (method === "POST" && url.endsWith("__state/guest-append/append")) {
+        return Promise.resolve(answers.shift()!);
+      }
+      return Promise.reject(new Error(`unexpected: ${method} ${url}`));
+    });
+    const env = createPageEnv({ fetch: fetchMock as unknown as typeof fetch, useMinified: true });
+    const st = env.storage();
+    expect(await st.ready).toEqual({ mode: "visitor", canWriteMine: false, canWritePublic: false, canAppend: true });
+
+    answers.push(createMockResponse(201, {
+      key: "t1/1765000000000-aaaaaaaaaaaa", scope: "guest-append", value: { text: "hi" }, rev: 1, bytes: 13,
+      updated_at: "2026-12-09T02:00:00Z", by: "guest",
+    }));
+    expect(await st.append("guest-append", { text: "hi" }, { prefix: "t1/" })).toEqual({
+      key: "t1/1765000000000-aaaaaaaaaaaa", scope: "guest-append", value: { text: "hi" }, rev: 1, bytes: 13,
+      updatedAt: "2026-12-09T02:00:00Z", by: "guest",
+    });
+    const post = requests.find((r) => r.method === "POST")!;
+    expect(post.url).toBe("/s/tokA/__state/guest-append/append");
+    expect(post.body).toBe('{"value":{"text":"hi"},"prefix":"t1/"}');
+
+    // Visitors read entries; they cannot delete or set one, and bad input fails before any request.
+    expect(await st.list("guest-append", { prefix: "t1/", includeValues: true })).toEqual({
+      items: [{ key: "t1/1765000000000-aaaaaaaaaaaa", rev: 1, bytes: 13, updatedAt: "2026-12-09T02:00:00Z", value: { text: "hi" }, by: "guest" }],
+      nextCursor: null,
+    });
+    const before = requests.length;
+    await expect(st.delete("guest-append", "t1/1765000000000-aaaaaaaaaaaa")).rejects.toMatchObject({ code: "OWNER_REQUIRED" });
+    await expect(st.set("guest-append", "k", 1)).rejects.toMatchObject({ code: "APPEND_ONLY" });
+    await expect(st.append("mine", 1)).rejects.toMatchObject({ code: "INVALID_VALUE" });
+    await expect(st.append("guest-append", 1, { prefix: "../up" })).rejects.toMatchObject({ code: "INVALID_KEY" });
+    await expect(st.append("guest-append", "x".repeat(4096))).rejects.toMatchObject({ code: "VALUE_TOO_LARGE", status: 413 });
+    expect(requests.length).toBe(before);
+
+    // The hub's limit errors arrive as codes a page can show.
+    answers.push(createMockResponse(429, { code: "RATE_LIMITED", error: "Too many requests.", retry_after: 7 }, { "retry-after": "7" }));
+    await expect(st.append("guest-append", "again")).rejects.toMatchObject({ code: "RATE_LIMITED", retryAfter: 7, retryable: true, status: 429 });
+    answers.push(createMockResponse(409, { code: "QUOTA_EXCEEDED", error: "No room left." }));
+    await expect(st.append("guest-append", "full")).rejects.toMatchObject({ code: "QUOTA_EXCEEDED", retryable: false });
+    answers.push(createMockResponse(413, { code: "VALUE_TOO_LARGE", error: "Too large.", max_value_bytes: 4096 }));
+    await expect(st.append("guest-append", "big")).rejects.toMatchObject({ code: "VALUE_TOO_LARGE" });
+    answers.push(createMockResponse(403, { code: "GUEST_APPEND_DISABLED", error: "Not accepting entries." }));
+    await expect(st.append("guest-append", "closed")).rejects.toMatchObject({ code: "GUEST_APPEND_DISABLED", message: "Not accepting entries." });
+    expect((await st.ready).canAppend).toBe(false);
+  });
+
   it("handles signIn, signOut, mid-session revocation, and preview no-op auth", async () => {
     let revoked = false;
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -661,7 +724,7 @@ describe("window.persona.storage API (Design sections 4.2 & 4.3)", () => {
 
     await st.signOut();
     expect(st.mode).toBe("visitor");
-    expect(await st.ready).toEqual({ mode: "visitor", canWriteMine: false, canWritePublic: false });
+    expect(await st.ready).toEqual({ mode: "visitor", canWriteMine: false, canWritePublic: false, canAppend: false });
     expect(modes).toEqual(["owner", "visitor"]);
 
     // Mid-session remote revocation transitions owner back to visitor:

@@ -124,7 +124,7 @@ func isArtifactRPCErrorCode(code string) bool {
 		"invalid_expiry", "missing_blob", "file_too_large", "checksum_mismatch",
 		"quota_exceeded", "manager_owner_unbound", "not_found", "not_active",
 		"draft_changed", "invalid_state", "origin_mismatch",
-		"state_locked", "conflict", "value_too_large", "invalid_key", "invalid_value", "invalid_scope":
+		"state_locked", "conflict", "value_too_large", "invalid_key", "invalid_value", "invalid_scope", "append_only":
 		return true
 	default:
 		return false
@@ -267,6 +267,12 @@ func (h *Hub) meshHandleArtifactsBus(ctx context.Context, from string, params js
 			return nil, &rpc.Error{Code: "invalid_request", Message: err.Error()}
 		}
 		return h.handleArtifactsStateCancel(caller, p)
+	case assistantwire.MethodArtifactsGuestAppendSet.Name:
+		var p assistantwire.ArtifactGuestAppendSetParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, &rpc.Error{Code: "invalid_request", Message: err.Error()}
+		}
+		return h.handleArtifactsGuestAppendSet(ctx, caller, p)
 	default:
 		return nil, &rpc.Error{Code: "invalid_request", Message: "unknown web publishing method"}
 	}
@@ -1123,6 +1129,7 @@ func (h *Hub) handleArtifactsConversationList(ctx context.Context, caller artifa
 			SourceTodoID:       wireids.TodoID(a.SourceTodoID),
 			SourceTodoTitle:    a.SourceTodoTitle,
 			ExpiresAt:          expTime,
+			GuestAppend:        a.GuestAppendEnabled,
 			UpdatedAt:          a.UpdatedAt,
 		})
 	}

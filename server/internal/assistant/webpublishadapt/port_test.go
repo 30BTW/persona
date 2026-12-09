@@ -58,6 +58,9 @@ type fakeHubClient struct {
 	stBindCalls  []assistantwire.ArtifactStateBindCardParams
 	stBindErr    error
 	stCancelIDs  []assistantwire.ArtifactStatePendingID
+	guestRes     assistantwire.ArtifactGuestAppendSetResult
+	guestErr     error
+	lastGuest    assistantwire.ArtifactGuestAppendSetParams
 	order        []string
 }
 

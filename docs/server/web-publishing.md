@@ -91,7 +91,7 @@ At Hub startup (`checkArtifacts()` and `checkPrivateNetworkOnly()`):
 - Untrusted site or preview content is **never** served on the App, share, preview, or admin origins. Requests to `/api/public/artifacts/site/*` or `/api/public/artifacts/preview/*` on any non-artifact host always return uniform `404`.
 - Requests to `/s/<token>` (no trailing slash) return `307 Temporary Redirect` to `/s/<token>/` with `Cache-Control: no-store` before any database lookup so relative URLs resolve without leaking token existence.
 - Member hubs forward matched publishing-origin requests (either locally configured or advertised by the primary hub's mesh record when non-conflicting) over the authenticated mesh tunnel to the center Hub with zero member-hub caching.
-- On a member hub without local `artifacts.public_origin`, all owner HTTP requests (`/api/v1/artifacts*`, `/api/v1/artifact-drafts*`) and manager bus RPCs (`artifacts.config`, `artifacts.blobs.has`, `artifacts.blob.put`, `artifacts.draft.submit`, `artifacts.draft.bind_interaction`, `artifacts.draft.withdraw`, `artifacts.unpublish`, `artifacts.conversation.list`, `artifacts.state.list`, `artifacts.state.get`, `artifacts.state.set`, `artifacts.state.delete`, `artifacts.state.bind_interaction`, `artifacts.state.cancel`), along with confirmation cards and `EventArtifactDraftSettled` / `EventArtifactStateSettled` notifications, forward transparently to the primary hub over the authenticated mesh link. Member-originated bus callers are scoped separately from local managers on the primary hub (`mesh:<member_hub_id>:<manager_id>`) while preserving single-owner built-in assistant auto-bind and full provenance metadata. User-facing errors on member-hub forwarding never expose hub-role distinctions (`503 unavailable` when temporarily unreachable).
+- On a member hub without local `artifacts.public_origin`, all owner HTTP requests (`/api/v1/artifacts*`, `/api/v1/artifact-drafts*`) and manager bus RPCs (`artifacts.config`, `artifacts.blobs.has`, `artifacts.blob.put`, `artifacts.draft.submit`, `artifacts.draft.bind_interaction`, `artifacts.draft.withdraw`, `artifacts.unpublish`, `artifacts.conversation.list`, `artifacts.state.list`, `artifacts.state.get`, `artifacts.state.set`, `artifacts.state.delete`, `artifacts.state.bind_interaction`, `artifacts.state.cancel`, `artifacts.guest_append.set`), along with confirmation cards and `EventArtifactDraftSettled` / `EventArtifactStateSettled` notifications, forward transparently to the primary hub over the authenticated mesh link. Member-originated bus callers are scoped separately from local managers on the primary hub (`mesh:<member_hub_id>:<manager_id>`) while preserving single-owner built-in assistant auto-bind and full provenance metadata. User-facing errors on member-hub forwarding never expose hub-role distinctions (`503 unavailable` when temporarily unreachable).
 - Every response (HTML and every static asset) includes:
   - `Cache-Control: no-store` (revocation, expiration, and global pause take effect immediately)
   - `X-Content-Type-Options: nosniff`
@@ -134,10 +134,10 @@ Previews use `<previewPrefix> = https://<public_origin>/p/<preview_token>/`, rep
 
 ## Page storage
 
-Published pages can keep data across reloads and devices (#26565). Who it serves: the owner, whose small tools (checklists, trackers, boards) remember what they hold; visitors only read what the owner publishes and are never asked to sign in.
+Published pages can keep data across reloads and devices (#26565). Who it serves: the owner, whose small tools (checklists, trackers, boards) remember what they hold; visitors read what the owner publishes and are never asked to sign in, and on a page whose owner turned it on they can add entries (comments, sign-ups, votes) without an account (#27556).
 
 - **Browser storage**: pages have the publishing origin, so `localStorage`, `sessionStorage`, IndexedDB and the Cache API work. They are shared by every page on the origin (about 5 MB together, and browsers may clear them), so the injected runtime prefixes names per page, and Agents are told to keep only temporary, this-device state there.
-- **Cloud storage** (`window.persona.storage`): JSON values under keys in two scopes: `mine` (only the owner reads and writes) and `public-read` (the owner writes, anyone with the link reads). Visitors cannot write anything; anonymous shared data is not offered.
+- **Cloud storage** (`window.persona.storage`): JSON values under keys in three scopes: `mine` (only the owner reads and writes), `public-read` (the owner writes, anyone with the link reads) and `guest-append` (off for every page until the owner turns it on; then anyone with the link adds entries, everyone reads them, nobody edits them and the owner deletes them: "Guest entries" below). Visitors write nothing else.
 
 ### Page runtime injection
 
@@ -162,36 +162,79 @@ All under the page's base path; a preview (`/p/<preview_token>/`) has only `__st
 | `GET` | `__persona/login?return_to=` | anyone | `302` to the web app's `/artifacts/sign-in` |
 | `GET` | `__persona/claim?c=` | holder of a code | sets the cookie, `303` to `return_to` |
 | `POST` | `__persona/logout` | anyone | ends this browser's session, clears the cookie, `{"mode":"visitor"}` |
-| `GET` | `__state/_session` | anyone | `{"mode":"owner"\|"visitor"\|"preview","canWriteMine":bool,"canWritePublic":bool}` (both false while the data is read-only) |
+| `GET` | `__state/_session` | anyone | `{"mode":"owner"\|"visitor"\|"preview","canWriteMine":bool,"canWritePublic":bool,"canAppend":bool}` (the writes false while the data is read-only; `canAppend` while `guest-append` takes entries, always in a preview) |
 | `GET` | `__state/_quota` | owner, preview | `{"used_bytes","max_bytes","used_keys","max_keys","max_value_bytes"}` for the page |
-| `GET` | `__state/{scope}/list?prefix=&limit=&cursor=&include_values=1` | `public-read`: anyone; `mine`: owner | `{"items":[{key,scope,rev,bytes,updated_at[,value]}],"next_cursor":string\|null}`: 100 items by default, at most 200, or 50 and 512 KiB of values with `include_values` |
+| `GET` | `__state/{scope}/list?prefix=&limit=&cursor=&include_values=1` | `public-read`, `guest-append`: anyone; `mine`: owner | `{"items":[{key,scope,rev,bytes,updated_at[,value]}],"next_cursor":string\|null}`: 100 items by default, at most 200, or 50 and 512 KiB of values with `include_values` |
 | `POST` | `__state/{scope}/batch-get` | as list | body `{"keys":[…]}` (at most 50) → `{"items":{"<key>":item}}`, missing keys left out |
 | `GET` | `__state/{scope}/item?key=` | as list | the item `{key,scope,value,rev,bytes,updated_at}` with `ETag: "<rev>"`, or `null` when the key does not exist |
-| `PUT` | `__state/{scope}/item?key=` | owner, preview | body `{"value":…}` (`Content-Type: application/json`, at most 300 KiB), optional `If-Match: "<rev>"` (`"0"`: create only if absent) → the item with its `ETag` |
+| `PUT` | `__state/{scope}/item?key=` | owner, preview | body `{"value":…}` (`Content-Type: application/json`, at most 300 KiB), optional `If-Match: "<rev>"` (`"0"`: create only if absent) → the item with its `ETag`; `guest-append` is `403 APPEND_ONLY` for everyone |
 | `DELETE` | `__state/{scope}/item?key=` | owner, preview | optional `If-Match` → `{"deleted":bool}` |
+| `POST` | `__state/guest-append/append` | anyone, while `canAppend` | body `{"value":…,"prefix":"…"}` (`Content-Type: application/json`, at most 16 KiB; `prefix` optional) → `201` with the new item and `ETag: "1"` |
 
-Keys are 1–128 bytes of `A-Z a-z 0-9 . _ : / -` without `..`, sent in the query because an encoded path is a `404`. Values are any JSON up to 256 KiB, stored as written (object key order survives). Every answer is `Cache-Control: no-store` JSON without CORS headers. Errors are `{"code","error"}` with a localized `error`:
+Keys are 1–128 bytes of `A-Z a-z 0-9 . _ : / -` without `..`, sent in the query because an encoded path is a `404`. Values are any JSON up to 256 KiB (a guest entry: 4 KiB), stored as written (object key order survives). A `guest-append` item also carries `by`: `"guest"` or `"owner"`, set by the hub. Every answer is `Cache-Control: no-store` JSON without CORS headers. Errors are `{"code","error"}` with a localized `error`:
 
 | Status | `code` | Meaning |
 | --- | --- | --- |
 | `401` | `OWNER_REQUIRED` | a visitor reading `mine`, writing, or asking for the quota |
 | `403` | `STATE_LOCKED` | the owner made the page's data read-only |
 | `403` | `FORBIDDEN` | the `X-Persona-State` header or a write's `Origin` is missing or wrong |
+| `403` | `GUEST_APPEND_DISABLED` | an append to a page whose owner has not turned `guest-append` on (or turned it off) |
+| `403` | `APPEND_ONLY` | a `PUT` in `guest-append`: entries are only added |
 | `409` | `CONFLICT` | `If-Match` did not hold; `current` carries the item as it is now (`null` when absent) |
-| `409` | `QUOTA_EXCEEDED` | past the page, owner or hub limit |
-| `413` | `VALUE_TOO_LARGE` | one value past its limit |
+| `409` | `QUOTA_EXCEEDED` | past the page, owner or hub limit (for an append: the page's guest entries are full) |
+| `413` | `VALUE_TOO_LARGE` | one value past its limit; an append also says `max_value_bytes` |
 | `400` | `INVALID_KEY`, `INVALID_VALUE` | a bad key, scope, cursor or list option; a value that is not JSON, or a body that is not `{"value":…}` |
 | `429` | `RATE_LIMITED` | with `Retry-After` and `retry_after` (seconds) |
 | `404` | `NOT_FOUND` | the page is offline, expired, paused, deleted or unknown, or the route does not exist |
 | `503` | `UNAVAILABLE` | try again: storage cannot be reached right now (also when an entry hub cannot reach the center) |
 
+### Page runtime API
+
+The injected runtime defines `window.persona.storage`; every call waits for `__state/_session` first, and failures reject with a `PersonaStorageError` (`code` from the error table above, `status`, `message` in the visitor's language, `retryable` for `RATE_LIMITED` and `UNAVAILABLE`, `retryAfter` in seconds for `RATE_LIMITED`, `current` for `CONFLICT`). Calls a visitor may not make fail locally with `OWNER_REQUIRED`, and bad keys, scopes or oversized values fail locally before any request.
+
+| Member | Does |
+| --- | --- |
+| `ready` | a promise of `{mode, canWriteMine, canWritePublic, canAppend}` |
+| `mode` | `"initializing"`, `"owner"`, `"visitor"` or `"preview"` |
+| `signIn({returnTo?})`, `signOut()`, `onAuthChange(fn)` | owner sign-in on the page; `onAuthChange` returns an unsubscribe function |
+| `get(scope, key)`, `getMany(scope, keys)` | an item `{key, scope, value, rev, bytes, updatedAt[, by]}` or `null`; a map of the keys found |
+| `set(scope, key, value, {ifMatch?})`, `delete(scope, key, {ifMatch?})` | owner writes (`mine`, `public-read`); `delete` also removes a guest entry; `set` on `guest-append` is `APPEND_ONLY` |
+| `list(scope, {prefix?, limit?, cursor?, includeValues?})` | `{items, nextCursor}` in key order |
+| `append("guest-append", value, {prefix?})` | adds one guest entry and returns its item; anyone may call it while `canAppend` |
+| `quota()` | the owner's page usage and limits |
+
+### Guest entries
+
+The `guest-append` scope (#27556) is for pages that take input from the people they are shared with: comment threads, an RSVP list, a guestbook, votes. The platform renders nothing; the page ships its own UI and uses the scope as storage. Each Persona instance serves one owner, so there is no per-visitor identity: the caps below are what keep anonymous writes cheap.
+
+- **Off by default.** A page takes entries only while `published_artifacts.guest_append_enabled` is on and its data is not read-only. The owner turns it on or off with `PATCH /api/v1/artifacts/{id}` `{"guest_append_enabled": bool}` or through the assistant: `web_publish` action `guest_append` with `enabled: true` stages the change and raises the same hub-gated `OutwardWrite` confirmation card a `public-read` write uses (no model can answer it; it applies only when the owner confirms on an interactive device), and `enabled: false` applies at once. Turning it off keeps the entries readable; nothing new is added until it is on again.
+- **Append only.** `POST __state/guest-append/append` stores the value under a key the hub picks: the page's optional `prefix` (up to 102 key bytes, to group entries, for example per thread) then 13 digits of Unix milliseconds, `-` and 12 random hex digits, so `list` returns entries in the order they were added and nobody can address another entry before it exists. Entries are never overwritten (`PUT` is `APPEND_ONLY`); only the owner deletes them (on the page while signed in, `DELETE /api/v1/artifacts/{id}/state/item?scope=guest-append`, or `web_publish` `state_delete`). Everyone reads them with `list`, `get` and `batch-get`. Each item says `by: "guest"` or `by: "owner"` (the owner's page appending), which a page cannot forge.
+- **Caps**, enforced on the center hub: an entry's compacted JSON at most 4 KiB, a request body at most 16 KiB, 10 appends per minute with a burst of 5 per client address (IPv6 per /64) per page on top of the anonymous limits, and at most 1000 entries and 1 MiB per page. Guest entries have their own caps apart from the owner's page quota, and also count toward the owner's and the hub's totals. Through an entry hub, the center charges the client's address, which the entry hub forwards.
+- **Opaque.** The hub stores entries as JSON and never renders them; every `__state` answer is JSON with `nosniff` and a `default-src 'none'` CSP. Pages must render entries as text, never as HTML.
+- **Previews** take entries into their temporary data without the switch, so the owner can try a page's input before publishing it; they never reach the page.
+
+A page uses it like this:
+
+```js
+const st = window.persona.storage;
+const { canAppend } = await st.ready;            // show the form only when true
+try {
+  const item = await st.append("guest-append", { name, text }, { prefix: "thread-1/" });
+} catch (err) {
+  // err.code: VALUE_TOO_LARGE (over 4 KiB), RATE_LIMITED (try again after err.retryAfter seconds),
+  // QUOTA_EXCEEDED (the page is full), GUEST_APPEND_DISABLED (the owner turned it off), UNAVAILABLE (try again)
+}
+const { items, nextCursor } = await st.list("guest-append", { prefix: "thread-1/", includeValues: true });
+// items: [{ key, rev, bytes, updatedAt, value, by: "guest" | "owner" }], oldest first
+```
+
 ### Rate limits
 
-Apart from page opens, per minute with a burst: anonymous requests 60 (30) per address (IPv6 per /64) and 300 (100) per page; the owner 120 (40) per session; sign-in and claim 20 (10) per address; a preview 60 (20). An owner cookie that turns out not to be valid is charged as anonymous. At most 64 platform requests run at once.
+Apart from page opens, per minute with a burst: anonymous requests 60 (30) per address (IPv6 per /64) and 300 (100) per page; the owner 120 (40) per session; sign-in and claim 20 (10) per address; a preview 60 (20); guest appends 10 (5) per address per page, on top of the others. An owner cookie that turns out not to be valid is charged as anonymous. At most 64 platform requests run at once.
 
 ### Quotas and lifecycle
 
-The quotas are `artifacts.limits.max_state_*` and `max_preview_state_*` (Configuration above), checked in the write's transaction (the page's usage row locked `FOR UPDATE`; the owner and hub totals under an advisory lock when the data grows). The data hangs on the stable `artifact_id`: a new version, rollback (which restores the page, not its data), takedown, expiry and republishing under a new link all keep it, and the owner can still view, export and clear it while the page is offline. Permanent deletion removes it in the same transaction (`ON DELETE CASCADE`), and the audit row records no key or value. A preview never reads or writes the page's data, even for a new version of an existing page; its temporary data goes with the preview. The garbage sweep removes unclaimed expired codes and sessions expired or revoked more than seven days ago. Tables: `published_artifact_state`, `published_artifact_state_meta`, `published_artifact_owner_sessions`, `published_artifact_preview_state`, and `published_artifacts.owner_state_locked`.
+The quotas are `artifacts.limits.max_state_*` and `max_preview_state_*` (Configuration above), checked in the write's transaction (the page's usage row locked `FOR UPDATE`; the owner and hub totals under an advisory lock when the data grows). The data hangs on the stable `artifact_id`: a new version, rollback (which restores the page, not its data), takedown, expiry and republishing under a new link all keep it, and the owner can still view, export and clear it while the page is offline. Permanent deletion removes it in the same transaction (`ON DELETE CASCADE`), and the audit row records no key or value. A preview never reads or writes the page's data, even for a new version of an existing page; its temporary data goes with the preview. The garbage sweep removes unclaimed expired codes and sessions expired or revoked more than seven days ago. Tables: `published_artifact_state`, `published_artifact_state_meta` (per-scope bytes and keys, `guest_append_*` included), `published_artifact_owner_sessions`, `published_artifact_preview_state`, and `published_artifacts.owner_state_locked` and `guest_append_enabled`.
 
 ### Owner API
 
@@ -201,14 +244,14 @@ Live interactive owner device only (as every owner artifact endpoint), answered 
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/artifacts/owner-session` | `{"artifact_id"}` or `{"return_to":"/s/<token>/…"}` (exactly one) | `{"public_url","claim_url","claim_expires_at"}`; `404 not_found` for a page that is not the owner's or not online by `return_to`, `409 not_active` by `artifact_id` |
 | `POST` | `/api/v1/artifacts/owner-sessions/revoke-all` | | `{"revoked":n}` |
-| `GET` | `/api/v1/artifacts/{id}/state` | `scope` (default `mine`), `prefix`, `limit`, `cursor`, `include_values` | the page list's `items` (with `updated_by`: `owner_page`, `owner_app` or `assistant`) and `next_cursor`, plus `usage` (`mine_bytes`, `mine_keys`, `public_read_bytes`, `public_read_keys`), `owner_bytes`, `limits` (`max_value_bytes`, `max_page_bytes`, `max_page_keys`, `max_owner_bytes`) and `locked`; for online, expired and offline pages |
+| `GET` | `/api/v1/artifacts/{id}/state` | `scope` (default `mine`; also `public-read`, `guest-append`), `prefix`, `limit`, `cursor`, `include_values` | the page list's `items` (with `updated_by`: `owner_page`, `owner_app`, `assistant` or `guest`) and `next_cursor`, plus `usage` (`mine_bytes`, `mine_keys`, `public_read_bytes`, `public_read_keys`, `guest_append_bytes`, `guest_append_keys`), `owner_bytes`, `limits` (`max_value_bytes`, `max_page_bytes`, `max_page_keys`, `max_owner_bytes`) and `locked`; for online, expired and offline pages |
 | `GET` | `/api/v1/artifacts/{id}/state/item` | `scope`, `key` | `{"item":{…}}`, `404 not_found` when absent |
 | `DELETE` | `/api/v1/artifacts/{id}/state/item` | `scope`, `key`, optional `If-Match` | `{"deleted":bool}`; allowed while the data is read-only |
-| `DELETE` | `/api/v1/artifacts/{id}/state` | `scope=all\|mine\|public-read` (default `all`) | `{"deleted":n}` |
-| `GET` | `/api/v1/artifacts/{id}/state/export` | `scope=all\|mine\|public-read` | a JSON attachment `{"format":"persona.artifact.state.v1","artifact_id","title","version","exported_at","scopes":{"mine":{"<key>":{value,rev,updated_at,updated_by}},…}}`; never a link, cookie or token |
-| `PATCH` | `/api/v1/artifacts/{id}` | `owner_state_locked: bool` (with `expected_revision`, like every field) | the artifact |
+| `DELETE` | `/api/v1/artifacts/{id}/state` | `scope=all\|mine\|public-read\|guest-append` (default `all`) | `{"deleted":n}` |
+| `GET` | `/api/v1/artifacts/{id}/state/export` | `scope=all\|mine\|public-read\|guest-append` | a JSON attachment `{"format":"persona.artifact.state.v1","artifact_id","title","version","exported_at","scopes":{"mine":{"<key>":{value,rev,updated_at,updated_by}},…}}`; never a link, cookie or token |
+| `PATCH` | `/api/v1/artifacts/{id}` | `owner_state_locked: bool`, `guest_append_enabled: bool` (with `expected_revision`, like every field) | the artifact |
 
-Artifact DTOs (`GET /api/v1/artifacts`, `GET /api/v1/artifacts/{id}` and every owner mutation) carry `state_bytes`, `state_key_count` and `owner_state_locked`. Hub Admin's listing carries per-page `state_bytes` and `state_key_count` and the hub's totals, never keys or values.
+Artifact DTOs (`GET /api/v1/artifacts`, `GET /api/v1/artifacts/{id}` and every owner mutation) carry `state_bytes` and `state_key_count` (every scope), `owner_state_locked` and `guest_append_enabled`. Hub Admin's listing carries per-page `state_bytes` and `state_key_count` and the hub's totals, never keys or values.
 
 ### New versions and update drafts
 
@@ -230,7 +273,7 @@ only on a page that is online, after a confirmation that it makes a new version 
 
 ### Store API for assistant actions
 
-Assistant and Agent reads and writes go through the store in `server/internal/db` (`artifacts_state.go`), scoped by `(issuer, owner_subject, artifact_id)`: `GetArtifactState`, `GetArtifactStateMany`, `ListArtifactState`, `SetArtifactState` and `DeleteArtifactState` (with `By: db.ArtifactStateByAssistant` and the hub's `artifactStateLimits()`), returning `ErrArtifactStateConflict` (an `*ArtifactStateConflictError` with the current item), `ErrArtifactStateLocked`, `ErrArtifactStateQuotaExceeded`, `ErrArtifactStateValueTooLarge`, `ErrArtifactStateInvalidKey`, `ErrArtifactStateInvalidValue`, `ErrArtifactStateInvalidScope` or `ErrArtifactNotFound`. The read-only lock applies to page and assistant writes, not to the owner's app.
+Assistant and Agent reads and writes go through the store in `server/internal/db` (`artifacts_state.go`), scoped by `(issuer, owner_subject, artifact_id)`: `GetArtifactState`, `GetArtifactStateMany`, `ListArtifactState`, `SetArtifactState` and `DeleteArtifactState` (with `By: db.ArtifactStateByAssistant` and the hub's `artifactStateLimits()`), returning `ErrArtifactStateConflict` (an `*ArtifactStateConflictError` with the current item), `ErrArtifactStateLocked`, `ErrArtifactStateQuotaExceeded`, `ErrArtifactStateValueTooLarge`, `ErrArtifactStateInvalidKey`, `ErrArtifactStateInvalidValue`, `ErrArtifactStateInvalidScope`, `ErrArtifactStateAppendOnly` (a set in `guest-append`) or `ErrArtifactNotFound`. Guest entries are added only with `AppendArtifactState` (or `AppendArtifactPreviewState`; keys from `NewArtifactGuestAppendKey`, `ErrArtifactGuestAppendDisabled` while the page is off) and the switch is `SetArtifactGuestAppend`. The read-only lock applies to page and assistant writes and to appends, not to the owner's app.
 
 ## Callers: Assistant Conversations and Agent Sessions
 
@@ -248,9 +291,9 @@ Both built-in assistant conversations (`source_kind: "assistant_tool"`) and elig
 - Every first publish of an Agent-drafted page requires an isolated preview and explicit owner confirmation on an interactive owner device (phone or web app) before any public URL is created.
 - `web_publish` confirmation cards are marked `OutwardWrite` and hard-blocked from `agent.delegate` auto-answering so no model can approve publication on the owner's behalf.
 - Same-session auto-update applies only when the owner explicitly enabled it for that exact `(owner, manager, source_kind, machine, session)`. Auto-update is never inherited from an assistant conversation to an Agent session, from an Agent session to an assistant conversation, or across different Agent sessions or computers.
-- Agents can never turn auto-update on, widen `network_level`, enable `allow_downloads`, publish drafts, restore versions, or republish revoked pages; all of those remain strictly human-only.
-- Scheduled routines, background supervision, and Agent sessions working on routine-origin tasks are draft-only (`allow_auto_update_opt_in: false`, no auto-update) and have read-only access to published page cloud state (`state_list` and `state_get` only; `state_set` and `state_delete` are refused).
-- Page cloud state actions (`state_list`, `state_get`, `state_set`, `state_delete`) follow the same caller boundaries: external origins are refused fail-closed, Agent sessions may only access pages they published, and interactive assistant conversations may access all of the owner's pages. Reading either scope and writing or deleting `mine` apply directly (recording `updated_by = "assistant"`); writing or deleting `public-read` stages a Hub-gated confirmation card marked `OutwardWrite` (hard-blocked from `agent.delegate`) and applies with `updated_by = "assistant"` only after interactive owner confirmation. Returned page state carries `"data_trust": "untrusted_page_state"`, caps `state_list` `include_values` at 64 KiB total (default limit 50, max 100), and truncates `state_get` values over 64 KiB with the original byte size.
+- Agents can never turn auto-update on, widen `network_level`, enable `allow_downloads`, publish drafts, restore versions, or republish revoked pages; all of those remain strictly human-only. Turning a page's `guest-append` scope on is likewise applied only after the owner confirms its card.
+- Scheduled routines, background supervision, and Agent sessions working on routine-origin tasks are draft-only (`allow_auto_update_opt_in: false`, no auto-update) and have read-only access to published page cloud state (`state_list` and `state_get` only; `state_set`, `state_delete` and `guest_append` are refused).
+- Page cloud state actions (`state_list`, `state_get`, `state_set`, `state_delete`) follow the same caller boundaries: external origins are refused fail-closed, Agent sessions may only access pages they published, and interactive assistant conversations may access all of the owner's pages. Reading any scope and writing or deleting `mine` apply directly (recording `updated_by = "assistant"`), and so does deleting a `guest-append` entry (the assistant never writes one: `append_only`); writing or deleting `public-read` stages a Hub-gated confirmation card marked `OutwardWrite` (hard-blocked from `agent.delegate`) and applies with `updated_by = "assistant"` only after interactive owner confirmation. Returned page state carries `"data_trust": "untrusted_page_state"`, caps `state_list` `include_values` at 64 KiB total (default limit 50, max 100), and truncates `state_get` values over 64 KiB with the original byte size.
 
 ### External-origin exclusions (fail closed)
 

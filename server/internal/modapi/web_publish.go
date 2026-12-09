@@ -23,17 +23,34 @@ const (
 	WebPublishActionStateGet    WebPublishAction = "state_get"
 	WebPublishActionStateSet    WebPublishAction = "state_set"
 	WebPublishActionStateDelete WebPublishAction = "state_delete"
+	// WebPublishActionGuestAppend turns a page's guest-append storage scope on (after the owner confirms) or off.
+	WebPublishActionGuestAppend WebPublishAction = "guest_append"
 )
 
 // Valid reports whether a is a valid web_publish action.
 func (a WebPublishAction) Valid() bool {
 	switch a {
 	case "", WebPublishActionPublish, WebPublishActionList, WebPublishActionWithdraw, WebPublishActionUnpublish,
-		WebPublishActionStateList, WebPublishActionStateGet, WebPublishActionStateSet, WebPublishActionStateDelete:
+		WebPublishActionStateList, WebPublishActionStateGet, WebPublishActionStateSet, WebPublishActionStateDelete,
+		WebPublishActionGuestAppend:
 		return true
 	default:
 		return false
 	}
+}
+
+// WebPublishSwitch is the state a web_publish call asks a page switch to take (action guest_append).
+type WebPublishSwitch string
+
+const (
+	WebPublishSwitchUnset WebPublishSwitch = ""
+	WebPublishSwitchOn    WebPublishSwitch = "on"
+	WebPublishSwitchOff   WebPublishSwitch = "off"
+)
+
+// Valid reports whether s is unset, on or off.
+func (s WebPublishSwitch) Valid() bool {
+	return s == WebPublishSwitchUnset || s == WebPublishSwitchOn || s == WebPublishSwitchOff
 }
 
 // WebPublishNetwork selects the network policy requested on a draft.
@@ -67,6 +84,9 @@ const (
 	WebPublishOutcomeStateNotFound WebPublishOutcomeStatus = "state_not_found"
 	WebPublishOutcomeStateWritten  WebPublishOutcomeStatus = "state_written"
 	WebPublishOutcomeStateDeleted  WebPublishOutcomeStatus = "state_deleted"
+	// WebPublishOutcomeGuestAppendOn and Off report the page's guest-append scope after a guest_append call.
+	WebPublishOutcomeGuestAppendOn  WebPublishOutcomeStatus = "guest_append_on"
+	WebPublishOutcomeGuestAppendOff WebPublishOutcomeStatus = "guest_append_off"
 )
 
 // Valid reports whether s is a valid web_publish outcome status.
@@ -75,7 +95,7 @@ func (s WebPublishOutcomeStatus) Valid() bool {
 	case WebPublishOutcomePublished, WebPublishOutcomeAutoUpdated, WebPublishOutcomeDeclined,
 		WebPublishOutcomeCancelled, WebPublishOutcomeWithdrawn, WebPublishOutcomeUnpublished, WebPublishOutcomeListed,
 		WebPublishOutcomeStateListed, WebPublishOutcomeStateRead, WebPublishOutcomeStateNotFound,
-		WebPublishOutcomeStateWritten, WebPublishOutcomeStateDeleted:
+		WebPublishOutcomeStateWritten, WebPublishOutcomeStateDeleted, WebPublishOutcomeGuestAppendOn, WebPublishOutcomeGuestAppendOff:
 		return true
 	default:
 		return false
@@ -120,6 +140,7 @@ type WebPublishRequest struct {
 	Limit               int                                   `json:"limit,omitempty"`
 	Cursor              string                                `json:"cursor,omitempty"`
 	IncludeValues       bool                                  `json:"include_values,omitempty"`
+	GuestAppend         WebPublishSwitch                      `json:"guest_append,omitempty"`
 }
 
 // WebPublishResult is the structured JSON returned to the assistant model.
@@ -142,6 +163,7 @@ type WebPublishResult struct {
 	StateItem      *assistantwire.ArtifactStateItem         `json:"state_item,omitempty"`
 	StateItems     []assistantwire.ArtifactStateItem        `json:"state_items,omitempty"`
 	NextCursor     string                                   `json:"next_cursor,omitempty"`
+	GuestLimits    *assistantwire.ArtifactGuestAppendLimits `json:"guest_append_limits,omitempty"`
 	Message        string                                   `json:"message,omitempty"`
 }
 

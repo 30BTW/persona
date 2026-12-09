@@ -216,10 +216,12 @@ type artifactDTO struct {
 	Files                  []assistantwire.ArtifactFileEntry `json:"files,omitempty"`
 	CreatedAt              time.Time                         `json:"created_at"`
 	UpdatedAt              time.Time                         `json:"updated_at"`
-	// The page's stored data (#26565): totals across both scopes, and whether the owner made it read-only.
+	// The page's stored data (#26565): totals across every scope, and whether the owner made it read-only.
 	StateBytes       int64 `json:"state_bytes"`
 	StateKeyCount    int   `json:"state_key_count"`
 	OwnerStateLocked bool  `json:"owner_state_locked"`
+	// Whether visitors may add entries to the page's guest-append scope (#27556).
+	GuestAppendEnabled bool `json:"guest_append_enabled"`
 }
 
 func (h *Hub) toArtifactDTO(a db.PublishedArtifact, includeFiles bool, now time.Time) artifactDTO {
@@ -276,6 +278,7 @@ func (h *Hub) toArtifactDTO(a db.PublishedArtifact, includeFiles bool, now time.
 		CreatedAt:              a.CreatedAt,
 		UpdatedAt:              a.UpdatedAt,
 		OwnerStateLocked:       a.OwnerStateLocked,
+		GuestAppendEnabled:     a.GuestAppendEnabled,
 	}
 	if a.Status == "active" && !expired {
 		if rawTok, err := h.openArtifactLinkToken(a.TokenSealed); err == nil {
@@ -498,7 +501,7 @@ func (h *Hub) listArtifacts(w http.ResponseWriter, r *http.Request) {
 	for _, a := range rows {
 		dto := h.toArtifactDTO(a, false, now)
 		if u, ok := usages[a.ArtifactID]; ok {
-			dto.StateBytes, dto.StateKeyCount = u.Bytes(), u.Keys()
+			dto.StateBytes, dto.StateKeyCount = u.TotalBytes(), u.TotalKeys()
 		}
 		out = append(out, dto)
 	}
@@ -635,6 +638,7 @@ func (h *Hub) updateArtifact(w http.ResponseWriter, r *http.Request) {
 		AllowDownloads      *bool   `json:"allow_downloads,omitempty"`
 		ExpiryReminderMuted *bool   `json:"expiry_reminder_muted,omitempty"`
 		OwnerStateLocked    *bool   `json:"owner_state_locked,omitempty"`
+		GuestAppendEnabled  *bool   `json:"guest_append_enabled,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil || in.ExpectedRevision <= 0 {
 		h.artifactErr(w, r, http.StatusBadRequest, "invalid_request", "artifacts.invalid_request")
@@ -647,6 +651,7 @@ func (h *Hub) updateArtifact(w http.ResponseWriter, r *http.Request) {
 		AllowDownloads:      in.AllowDownloads,
 		ExpiryReminderMuted: in.ExpiryReminderMuted,
 		OwnerStateLocked:    in.OwnerStateLocked,
+		GuestAppendEnabled:  in.GuestAppendEnabled,
 		ByCredentialID:      caller.CredentialID,
 		Now:                 now,
 	}

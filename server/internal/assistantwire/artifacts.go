@@ -149,6 +149,7 @@ var (
 	MethodArtifactsStateDelete      = buswire.Method[ArtifactStateDeleteParams, ArtifactStateDeleteResult]{Name: "artifacts.state.delete"}
 	MethodArtifactsStateBindCard    = buswire.Method[ArtifactStateBindCardParams, buswire.None]{Name: "artifacts.state.bind_interaction"}
 	MethodArtifactsStateCancel      = buswire.Method[ArtifactStateCancelParams, buswire.None]{Name: "artifacts.state.cancel"}
+	MethodArtifactsGuestAppendSet   = buswire.Method[ArtifactGuestAppendSetParams, ArtifactGuestAppendSetResult]{Name: "artifacts.guest_append.set"}
 )
 
 type ArtifactBusConfig struct {
@@ -309,6 +310,8 @@ type ArtifactSummaryItem struct {
 	SourceTodoTitle    string             `json:"source_todo_title,omitempty"`
 	ExpiresAt          time.Time          `json:"expires_at,omitzero"`
 	UpdatedAt          time.Time          `json:"updated_at"`
+	// GuestAppend is whether visitors may add entries to the page's guest-append storage scope.
+	GuestAppend bool `json:"guest_append,omitempty"`
 }
 
 type ArtifactDraftSummaryItem struct {
@@ -388,10 +391,13 @@ type ArtifactStateScope string
 const (
 	ArtifactStateScopeMine       ArtifactStateScope = "mine"
 	ArtifactStateScopePublicRead ArtifactStateScope = "public-read"
+	// ArtifactStateScopeGuestAppend holds entries visitors add while the owner has turned the scope on for the page;
+	// the assistant reads and deletes them but never writes one.
+	ArtifactStateScopeGuestAppend ArtifactStateScope = "guest-append"
 )
 
 func (s ArtifactStateScope) Valid() bool {
-	return s == ArtifactStateScopeMine || s == ArtifactStateScopePublicRead
+	return s == ArtifactStateScopeMine || s == ArtifactStateScopePublicRead || s == ArtifactStateScopeGuestAppend
 }
 
 // ArtifactStateOp selects a published-page state mutation operation.
@@ -400,10 +406,12 @@ type ArtifactStateOp string
 const (
 	ArtifactStateOpSet    ArtifactStateOp = "set"
 	ArtifactStateOpDelete ArtifactStateOp = "delete"
+	// ArtifactStateOpEnableGuestAppend turns a page's guest-append scope on once the owner confirms.
+	ArtifactStateOpEnableGuestAppend ArtifactStateOp = "enable_guest_append"
 )
 
 func (o ArtifactStateOp) Valid() bool {
-	return o == ArtifactStateOpSet || o == ArtifactStateOpDelete
+	return o == ArtifactStateOpSet || o == ArtifactStateOpDelete || o == ArtifactStateOpEnableGuestAppend
 }
 
 // ArtifactStatePendingID identifies an unconfirmed public-read state write/delete awaiting owner confirmation.
@@ -576,6 +584,32 @@ type ArtifactStateBindCardParams struct {
 
 type ArtifactStateCancelParams struct {
 	PendingID ArtifactStatePendingID `json:"pending_id"`
+}
+
+// ArtifactGuestAppendSetParams turns a page's guest-append scope on or off. Turning it off applies at once; turning it
+// on stages a pending change the owner confirms on a card (bound with artifacts.state.bind_interaction, settled with
+// EventArtifactStateSettled), like a public-read write.
+type ArtifactGuestAppendSetParams struct {
+	ArtifactStateCaller
+	ArtifactID ArtifactID `json:"artifact_id"`
+	Enabled    bool       `json:"enabled"`
+}
+
+// ArtifactGuestAppendLimits are the caps every page's guest-append scope has.
+type ArtifactGuestAppendLimits struct {
+	MaxValueBytes int   `json:"max_value_bytes"`
+	MaxEntries    int   `json:"max_entries"`
+	MaxBytes      int64 `json:"max_bytes"`
+}
+
+type ArtifactGuestAppendSetResult struct {
+	Status        ArtifactStateActionStatus `json:"status"`
+	ArtifactID    ArtifactID                `json:"artifact_id"`
+	Enabled       bool                      `json:"enabled"`
+	PendingID     ArtifactStatePendingID    `json:"pending_id,omitempty"`
+	ArtifactTitle string                    `json:"artifact_title,omitempty"`
+	Limits        ArtifactGuestAppendLimits `json:"limits"`
+	ExpiresAt     time.Time                 `json:"expires_at,omitzero"`
 }
 
 // ArtifactStateSettledEvent is pushed from Hub to the originating manager whenever a pending

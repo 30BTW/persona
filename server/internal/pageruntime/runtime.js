@@ -4,7 +4,8 @@
 //      IndexedDB, Cache API) per page; preview pages route localStorage onto sessionStorage.
 //   2. Expose window.persona.storage for __state/* and __persona/* with queued calls,
 //      local OWNER_REQUIRED visitor guards, a neutral Shadow DOM sign-in icon, and a
-//      4-second notice on the first public write.
+//      4-second notice on the first public write; append() adds visitors' entries to the
+//      opt-in "guest-append" scope.
 
 export function initPageRuntime(win, cfg) {
   const ns = String(cfg?.n || "");
@@ -41,6 +42,9 @@ export function initPageRuntime(win, cfg) {
   const E_RATE = "RATE_LIMITED";
   const E_NOT_FOUND = "NOT_FOUND";
   const E_UNAVAIL = "UNAVAILABLE";
+  const E_APPEND_ONLY = "APPEND_ONLY";
+  const E_GUEST_OFF = "GUEST_APPEND_DISABLED";
+  const GUEST = "guest-append";
 
   const DEFAULT_STRINGS = [
     "Owner sign-in",
@@ -50,7 +54,7 @@ export function initPageRuntime(win, cfg) {
   const KEY_RE = /^[A-Za-z0-9._:/-]{1,128}$/;
   const KNOWN_CODES = new Set([
     E_OWNER, E_LOCKED, E_CONFLICT, E_QUOTA, E_TOO_LARGE,
-    E_KEY, E_VAL, E_RATE, E_NOT_FOUND, E_UNAVAIL,
+    E_KEY, E_VAL, E_RATE, E_NOT_FOUND, E_UNAVAIL, E_APPEND_ONLY, E_GUEST_OFF,
   ]);
   const STATUS_CODES = {
     400: E_VAL,
@@ -304,7 +308,7 @@ export function initPageRuntime(win, cfg) {
   const num = (a, b) => Number(a ?? b) || 0;
 
   function checkScope(scope) {
-    if (scope !== "mine" && scope !== "public-read") throw fail(E_VAL, "Invalid scope", 0);
+    if (scope !== "mine" && scope !== "public-read" && scope !== GUEST) throw fail(E_VAL, "Invalid scope", 0);
   }
   function checkKey(key) {
     if (typeof key !== "string" || !KEY_RE.test(key) || key.includes("..")) throw fail(E_KEY, "Invalid key", 0);
@@ -317,7 +321,7 @@ export function initPageRuntime(win, cfg) {
     return `"${opts.ifMatch}"`;
   }
   function normItem(d, scope) {
-    return {
+    const it = {
       key: d.key,
       scope: d.scope || scope,
       value: d.value,
@@ -325,6 +329,8 @@ export function initPageRuntime(win, cfg) {
       bytes: d.bytes,
       updatedAt: d.updatedAt ?? d.updated_at,
     };
+    if (d.by) it.by = d.by;
+    return it;
   }
   function parseErr(status, body, headers, scope) {
     const up = typeof body?.code === "string" ? body.code.trim().toUpperCase() : "";
@@ -358,6 +364,7 @@ export function initPageRuntime(win, cfg) {
   let mode = "initializing";
   let canWriteMine = false;
   let canWritePublic = false;
+  let canAppend = false;
   let sessionPromise = null;
   let used = false;
   let badgeHost = null;
@@ -365,13 +372,14 @@ export function initPageRuntime(win, cfg) {
   let noticeShown = false;
   const listeners = new Set();
 
-  const snap = () => ({ mode, canWriteMine, canWritePublic });
+  const snap = () => ({ mode, canWriteMine, canWritePublic, canAppend });
 
-  function setAuth(nextMode, nextMine, nextPub) {
+  function setAuth(nextMode, nextMine, nextPub, nextAppend) {
     const prev = mode;
     mode = nextMode;
     canWriteMine = Boolean(nextMine);
     canWritePublic = Boolean(nextPub);
+    canAppend = Boolean(nextAppend);
     if (prev !== mode) {
       for (const fn of [...listeners]) {
         try { fn({ mode }); } catch {}
@@ -478,12 +486,19 @@ export function initPageRuntime(win, cfg) {
     }
   }
 
+  // setAppend records what the hub last said about guest entries, so ready reports it.
+  function setAppend(on) {
+    canAppend = on;
+    sessionPromise = Promise.resolve(snap());
+  }
+
   function throwParsed(res, data, scope) {
     const err = parseErr(res.status, data, res.headers, scope);
     if (err.code === E_OWNER && mode === "owner") {
-      setAuth("visitor", false, false);
+      setAuth("visitor", false, false, canAppend);
       sessionPromise = Promise.resolve(snap());
     }
+    if (err.code === E_GUEST_OFF) setAppend(false);
     throw err;
   }
 
@@ -500,7 +515,8 @@ export function initPageRuntime(win, cfg) {
       const res = await send("__state/_session", { method: "GET" });
       const d = await readJSON(res);
       if (!res.ok) throw parseErr(res.status, d, res.headers);
-      setAuth(d?.mode || (preview ? "preview" : "visitor"), d?.canWriteMine ?? d?.can_write_mine, d?.canWritePublic ?? d?.can_write_public);
+      setAuth(d?.mode || (preview ? "preview" : "visitor"), d?.canWriteMine ?? d?.can_write_mine,
+        d?.canWritePublic ?? d?.can_write_public, d?.canAppend ?? d?.can_append);
       return snap();
     })();
     sessionPromise = p;
@@ -537,7 +553,7 @@ export function initPageRuntime(win, cfg) {
       if (!res.ok && res.status !== 204 && res.status !== 401) {
         throw parseErr(res.status, await readJSON(res), res.headers);
       }
-      setAuth("visitor", false, false);
+      setAuth("visitor", false, false, canAppend);
       sessionPromise = Promise.resolve(snap());
     },
     async get(scope, key) {
@@ -581,6 +597,7 @@ export function initPageRuntime(win, cfg) {
     },
     async set(scope, key, value, opts) {
       checkScope(scope);
+      if (scope === GUEST) throw fail(E_APPEND_ONLY, "Use append() to add a guest-append entry", 0);
       checkKey(key);
       const im = ifMatchHeader(opts);
       let json;
@@ -597,6 +614,27 @@ export function initPageRuntime(win, cfg) {
         body: `{"value":${json}}`,
       }, scope);
       if (scope === "public-read") showPublicNoticeOnce();
+      return normItem(d, scope);
+    },
+    // append adds one entry to the page's "guest-append" scope, when the owner has turned it on (ready's
+    // canAppend): anyone may call it, the hub picks a time-ordered key, and nobody can change the entry later.
+    async append(scope, value, opts) {
+      if (scope !== GUEST) throw fail(E_VAL, "append() adds to the guest-append scope", 0);
+      const prefix = opts?.prefix ?? "";
+      if (prefix !== "" && (typeof prefix !== "string" || prefix.length > 102 || prefix.includes("..") || !KEY_RE.test(prefix))) {
+        throw fail(E_KEY, "Invalid prefix", 0);
+      }
+      let json;
+      try { json = JSON.stringify(value); } catch { throw fail(E_VAL, "Value must be JSON", 0); }
+      if (json === undefined) throw fail(E_VAL, "Value must be JSON", 0);
+      if (utf8Bytes(json) > 4096) throw fail(E_TOO_LARGE, "Value exceeds 4 KiB", 413);
+      await ensureSession();
+      const d = await callJSON(`__state/${GUEST}/append`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: `{"value":${json}${prefix ? `,"prefix":${JSON.stringify(prefix)}` : ""}}`,
+      }, scope);
+      if (!canAppend) setAppend(true);
       return normItem(d, scope);
     },
     async delete(scope, key, opts) {
@@ -643,6 +681,7 @@ export function initPageRuntime(win, cfg) {
       const items = (Array.isArray(d?.items) ? d.items : []).map((it) => {
         const row = { key: it.key, rev: it.rev, bytes: it.bytes, updatedAt: it.updatedAt ?? it.updated_at };
         if ("value" in it) row.value = it.value;
+        if (it.by) row.by = it.by;
         return row;
       });
       return { items, nextCursor: (d?.nextCursor ?? d?.next_cursor) || null };

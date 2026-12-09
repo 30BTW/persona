@@ -31,10 +31,11 @@ type mcpWebPublishArgs struct {
 	Limit               int                                   `json:"limit,omitempty"`
 	Cursor              string                                `json:"cursor,omitempty"`
 	IncludeValues       bool                                  `json:"include_values,omitempty"`
+	Enabled             *bool                                 `json:"enabled,omitempty"`
 }
 
 const webPublishToolDesc = "Draft, update, list, withdraw, or unpublish static web pages/sites on the publishing origin, and read or write their cloud state (state_list/state_get/state_set/state_delete; reading and 'mine' writes run directly, 'public-read' writes/deletes require owner confirmation). First publishes require owner preview and confirmation; same-session updates auto-update only if opted in with no security boundary change; interactive assistant chats may unpublish pages they published. " +
-	"Page storage (auto-injected in every HTML on offline/standard/open): window.persona.storage exposes ready, mode ('owner'|'visitor'|'preview'), signIn(), get(scope,key), set(scope,key,val,{ifMatch?}), delete(scope,key,{ifMatch?}), list(scope,{prefix?,limit?,cursor?,includeValues?}). Scopes: 'mine' (owner-only) and 'public-read' (owner writes, anyone with link reads). Use persona.storage for cross-device, long-term, or public data; localStorage/IndexedDB work directly with auto per-page key prefixing (any key names work; avoid Storage.prototype.*.call) for local temporary state only (~5 MB shared origin quota, browser may evict). Adapt UI to mode: hide edit controls for visitors; optionally add an owner sign-in button calling signIn() and <meta name=\"persona-login-badge\" content=\"off\"> to hide the corner badge. Never mutate/delete stored data on page load from URL params; never put passwords or secrets in public-read; do not register Service Workers; use relative paths for links and assets."
+	"Page storage (auto-injected in every HTML on offline/standard/open): window.persona.storage exposes ready, mode ('owner'|'visitor'|'preview'), signIn(), get(scope,key), set(scope,key,val,{ifMatch?}), delete(scope,key,{ifMatch?}), list(scope,{prefix?,limit?,cursor?,includeValues?}). Scopes: 'mine' (owner-only), 'public-read' (owner writes, anyone with link reads) and 'guest-append' (visitor input such as comments; off per page: action guest_append enabled:true asks the owner, false turns it off): anyone adds with append('guest-append',val,{prefix?}) (server-chosen key; item.by 'owner'|'guest'), all read via list/get, owner deletes. Show the form only if (await ready).canAppend; on error show err.code: VALUE_TOO_LARGE (>4 KiB), RATE_LIMITED (err.retryAfter s), QUOTA_EXCEEDED (page full), GUEST_APPEND_DISABLED. Render entries as text. Use persona.storage for cross-device, long-term, or public data; localStorage/IndexedDB work directly with auto per-page key prefixing (any key names work; avoid Storage.prototype.*.call) for local temporary state only (~5 MB shared origin quota, browser may evict). Adapt UI to mode: hide edit controls for visitors; optionally add an owner sign-in button calling signIn() and <meta name=\"persona-login-badge\" content=\"off\"> to hide the corner badge. Never mutate/delete stored data on page load from URL params; never put passwords or secrets in public-read; do not register Service Workers; use relative paths for links and assets."
 
 var webPublishToolSchema = modapi.ToolSchema(`{
   "type": "object",
@@ -42,8 +43,8 @@ var webPublishToolSchema = modapi.ToolSchema(`{
   "properties": {
     "action": {
       "type": "string",
-      "enum": ["publish", "list", "withdraw", "unpublish", "state_list", "state_get", "state_set", "state_delete"],
-      "description": "Operation: 'publish' (default) drafts/updates a site, 'list' lists pages/drafts, 'withdraw' cancels a draft, 'unpublish' takes down a live page from this chat, 'state_list'/'state_get'/'state_set'/'state_delete' read or update a page's cloud data."
+      "enum": ["publish", "list", "withdraw", "unpublish", "state_list", "state_get", "state_set", "state_delete", "guest_append"],
+      "description": "Operation: 'publish' (default) drafts/updates a site, 'list' lists pages/drafts, 'withdraw' cancels a draft, 'unpublish' takes down a live page from this chat, 'state_list'/'state_get'/'state_set'/'state_delete' read or update a page's cloud data, 'guest_append' turns visitor entries on (owner confirms) or off for target_artifact_id."
     },
     "title": {
       "type": "string",
@@ -77,7 +78,7 @@ var webPublishToolSchema = modapi.ToolSchema(`{
     },
     "target_artifact_id": {
       "type": "string",
-      "description": "Existing artifact_id to update ('publish'), take down ('unpublish', interactive assistant chats only), or read/write cloud data ('state_list', 'state_get', 'state_set', 'state_delete')."
+      "description": "Existing artifact_id to update ('publish'), take down ('unpublish', interactive assistant chats only), read/write cloud data ('state_list', 'state_get', 'state_set', 'state_delete'), or switch visitor entries ('guest_append')."
     },
     "draft_id": {
       "type": "string",
@@ -104,8 +105,8 @@ var webPublishToolSchema = modapi.ToolSchema(`{
     },
     "scope": {
       "type": "string",
-      "enum": ["mine", "public-read"],
-      "description": "Page storage scope for state_* actions: 'mine' (owner-only) or 'public-read' (visible to anyone with the link; writes/deletes require owner confirmation)."
+      "enum": ["mine", "public-read", "guest-append"],
+      "description": "Page storage scope for state_* actions: 'mine' (owner-only), 'public-read' (visible to anyone with the link; writes/deletes require owner confirmation) or 'guest-append' (entries visitors added: read and delete only; each entry <= 4 KiB, at most 1000 entries and 1 MiB per page, 10 appends per minute per visitor)."
     },
     "key": {
       "type": "string",
@@ -137,9 +138,25 @@ var webPublishToolSchema = modapi.ToolSchema(`{
     "include_values": {
       "type": "boolean",
       "description": "Include values in state_list (total values capped at 64 KiB)."
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "For guest_append: true lets anyone with the link add entries to the page's 'guest-append' scope (applies only after the owner confirms a card); false stops new entries at once and keeps existing ones."
     }
   }
 }`)
+
+// guestAppendSwitch is the tool's enabled flag as the port's closed switch: unset when the call leaves it out.
+func guestAppendSwitch(enabled *bool) modapi.WebPublishSwitch {
+	switch {
+	case enabled == nil:
+		return modapi.WebPublishSwitchUnset
+	case *enabled:
+		return modapi.WebPublishSwitchOn
+	default:
+		return modapi.WebPublishSwitchOff
+	}
+}
 
 func (s service) mcpTool() modapi.MCPTool {
 	tool := modapi.Tool(modapi.WebPublishToolName, webPublishToolDesc, webPublishToolSchema,
@@ -172,6 +189,7 @@ func (s service) mcpTool() modapi.MCPTool {
 				Limit:               args.Limit,
 				Cursor:              args.Cursor,
 				IncludeValues:       args.IncludeValues,
+				GuestAppend:         guestAppendSwitch(args.Enabled),
 			})
 			if err != nil {
 				return modapi.ToolResult{}, err

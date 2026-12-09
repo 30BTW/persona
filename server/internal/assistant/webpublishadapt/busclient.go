@@ -87,3 +87,7 @@ func (b busClientAdapter) ArtifactsStateCancel(ctx context.Context, p assistantw
 	_, err := buswire.Call(ctx, b.client, assistantwire.MethodArtifactsStateCancel, p)
 	return err
 }
+
+func (b busClientAdapter) ArtifactsGuestAppendSet(ctx context.Context, p assistantwire.ArtifactGuestAppendSetParams) (assistantwire.ArtifactGuestAppendSetResult, error) {
+	return buswire.Call(ctx, b.client, assistantwire.MethodArtifactsGuestAppendSet, p)
+}

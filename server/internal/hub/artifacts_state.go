@@ -50,6 +50,14 @@ const (
 	artifactStateValuesBytes  = 512 << 10
 	artifactStateMaxActive    = 64
 	artifactStateBucketsLimit = 8192
+
+	// The guest-append scope's own caps (#27556; docs/server/web-publishing.md "Guest entries"): an entry's compacted
+	// JSON, an append's request body, and a page's entries and their bytes. Guest bytes also count toward the owner's
+	// and the hub's totals (artifacts.limits.max_state_bytes_per_owner, max_state_total_hub_bytes).
+	artifactGuestAppendMaxValue = 4 << 10
+	artifactGuestAppendMaxBody  = 16 << 10
+	artifactGuestAppendMaxKeys  = 1000
+	artifactGuestAppendMaxBytes = 1 << 20
 )
 
 // isArtifactPlatformPath reports whether rel, the path after a page's /s/<token>/ or /p/<token>/, is one of the
@@ -115,6 +123,8 @@ var (
 	artifactRateOwner    = artifactRate{perMin: 120, burst: 40}
 	artifactRateAuthIP   = artifactRate{perMin: 20, burst: 10}
 	artifactRatePreview  = artifactRate{perMin: 60, burst: 20}
+	// artifactRateGuestAppend bounds appends per client address (IPv6 per /64) per page, on top of the limits above.
+	artifactRateGuestAppend = artifactRate{perMin: 10, burst: 5}
 )
 
 type artifactRateKey struct {
@@ -223,6 +233,9 @@ var artifactStateErrKeys = map[string]string{
 	"NOT_FOUND":       "artifacts.state_not_found",
 	"UNAVAILABLE":     "artifacts.state_unavailable",
 	"FORBIDDEN":       "artifacts.state_forbidden",
+	// The guest-append scope (#27556): a set or edit of an entry, and an append to a page that does not take them.
+	"APPEND_ONLY":           "artifacts.state_append_only",
+	"GUEST_APPEND_DISABLED": "artifacts.state_guest_append_disabled",
 }
 
 func (h *Hub) artifactStateErr(w http.ResponseWriter, r *http.Request, status int, code string, extra map[string]any) {
@@ -267,12 +280,17 @@ func (h *Hub) writeArtifactStateErr(w http.ResponseWriter, r *http.Request, err 
 		h.artifactStateErr(w, r, http.StatusBadRequest, "INVALID_KEY", nil)
 	case errors.Is(err, db.ErrArtifactStateInvalidValue):
 		h.artifactStateErr(w, r, http.StatusBadRequest, "INVALID_VALUE", nil)
+	case errors.Is(err, db.ErrArtifactStateAppendOnly):
+		h.artifactStateErr(w, r, http.StatusForbidden, "APPEND_ONLY", nil)
+	case errors.Is(err, db.ErrArtifactGuestAppendDisabled):
+		h.artifactStateErr(w, r, http.StatusForbidden, "GUEST_APPEND_DISABLED", nil)
 	default:
 		h.artifactStateUnavailable(w, r)
 	}
 }
 
 // artifactStateItemDTO is one stored value as the page and the owner's apps see it; updated_by only for the owner.
+// A guest-append entry also says who added it (by: "owner" or "guest"), which a page cannot forge.
 type artifactStateItemDTO struct {
 	Key       string          `json:"key"`
 	Scope     string          `json:"scope"`
@@ -281,12 +299,19 @@ type artifactStateItemDTO struct {
 	Bytes     int             `json:"bytes"`
 	UpdatedAt time.Time       `json:"updated_at"`
 	UpdatedBy string          `json:"updated_by,omitempty"`
+	By        string          `json:"by,omitempty"`
 }
 
 func artifactStateItemOf(it db.ArtifactStateItem, withWriter bool) artifactStateItemDTO {
 	dto := artifactStateItemDTO{Key: it.Key, Scope: it.Scope, Value: it.Value, Rev: it.Revision, Bytes: it.Bytes, UpdatedAt: it.UpdatedAt.UTC()}
 	if withWriter {
 		dto.UpdatedBy = it.UpdatedBy
+	}
+	if it.Scope == db.ArtifactStateGuestAppend {
+		dto.By = "owner"
+		if it.UpdatedBy == db.ArtifactStateByGuest {
+			dto.By = "guest"
+		}
 	}
 	return dto
 }
@@ -386,8 +411,14 @@ func (c artifactStateCaller) canWriteMine() bool {
 
 func (c artifactStateCaller) canWritePublic() bool { return c.canWriteMine() }
 
+// canAppend is whether the caller may add a guest-append entry: anyone on a published page whose owner turned the
+// scope on and did not make its data read-only, and the owner in a preview (its temporary data).
+func (c artifactStateCaller) canAppend() bool {
+	return c.mode == artifactModePreview || (c.art.GuestAppendEnabled && !c.art.OwnerStateLocked)
+}
+
 func (c artifactStateCaller) canRead(scope string) bool {
-	return scope == db.ArtifactStatePublicRead || c.mode != artifactModeVisitor
+	return scope != db.ArtifactStateMine || c.mode != artifactModeVisitor
 }
 
 // artifactServedOrigin is the publishing origin the request arrived on: the one this hub matched, or the one the
@@ -582,7 +613,7 @@ func (h *Hub) serveArtifactState(w http.ResponseWriter, r *http.Request, isPrevi
 	allowed := map[string]bool{"_session": r.Method == http.MethodGet || r.Method == http.MethodHead,
 		"_quota": r.Method == http.MethodGet || r.Method == http.MethodHead,
 		"list":   r.Method == http.MethodGet || r.Method == http.MethodHead, "batch-get": r.Method == http.MethodPost,
-		"item": r.Method != http.MethodPost}
+		"item": r.Method != http.MethodPost, "append": r.Method == http.MethodPost && scope == db.ArtifactStateGuestAppend}
 	if !allowed[op] || (scope == "") != (op == "_session" || op == "_quota") || strings.Contains(op, "/") {
 		h.artifactStateErr(w, r, http.StatusNotFound, "NOT_FOUND", nil)
 		return
@@ -606,6 +637,7 @@ func (h *Hub) serveArtifactState(w http.ResponseWriter, r *http.Request, isPrevi
 	case "_session":
 		writeArtifactStateJSON(w, r, http.StatusOK, map[string]any{
 			"mode": caller.mode, "canWriteMine": caller.canWriteMine(), "canWritePublic": caller.canWritePublic(),
+			"canAppend": caller.canAppend(),
 		})
 		return
 	case "_quota":
@@ -616,12 +648,18 @@ func (h *Hub) serveArtifactState(w http.ResponseWriter, r *http.Request, isPrevi
 		h.artifactStateErr(w, r, http.StatusBadRequest, "INVALID_KEY", nil)
 		return
 	}
+	if scope == db.ArtifactStateGuestAppend && r.Method == http.MethodPut {
+		h.artifactStateErr(w, r, http.StatusForbidden, "APPEND_ONLY", nil) // entries are added (append), never set
+		return
+	}
 	write := r.Method == http.MethodPut || r.Method == http.MethodDelete
 	if (write && caller.mode == artifactModeVisitor) || !caller.canRead(scope) {
 		h.artifactStateErr(w, r, http.StatusUnauthorized, "OWNER_REQUIRED", nil)
 		return
 	}
 	switch op {
+	case "append":
+		h.serveArtifactStateAppend(ctx, w, r, s, caller, now)
 	case "list":
 		opts, ok := parseArtifactStateList(r.URL.Query())
 		if !ok {

@@ -412,3 +412,84 @@ func safeCodeFence(s string) string {
 	}
 	return strings.Repeat("`", maxRun+1)
 }
+
+// buildGuestAppendConfirmCard is the owner's card for turning a page's guest-append scope on: it says in plain words
+// that anyone with the link could add entries everyone sees, and the caps on them. It is an OutwardWrite question card
+// on the same pending-change path as a public-read write, so no model can answer it.
+func buildGuestAppendConfirmCard(
+	lang i18n.Lang,
+	now time.Time,
+	caller resolvedCaller,
+	pendingID assistantwire.ArtifactStatePendingID,
+	artifactID assistantwire.ArtifactID,
+	title string,
+	limits assistantwire.ArtifactGuestAppendLimits,
+) stateConfirmCardSpec {
+	var raw [8]byte
+	_, _ = rand.Read(raw[:])
+	ixID := "artstate_" + hex.EncodeToString(raw[:])
+
+	displayTitle := strings.TrimSpace(title)
+	if displayTitle == "" {
+		displayTitle = string(artifactID)
+	}
+	isAgent := caller.SourceKind == assistantwire.ArtifactSourceAgentSession
+	confirmLabel := i18n.T(lang, "artifacts.guest_card_opt_confirm")
+	declineLabel := i18n.T(lang, "artifacts.state_card_opt_decline")
+
+	var md strings.Builder
+	fmt.Fprintf(&md, "**%s**\n\n", escapeMarkdownInline(displayTitle))
+	if isAgent {
+		fmt.Fprintf(&md, "%s\n\n", stateAgentOriginLine(lang, caller.SessionTitle, caller.MachineName))
+	}
+	if isAgent && caller.TodoTitle != "" {
+		fmt.Fprintf(&md, "- %s\n", i18n.T(lang, "artifacts.card_meta_task", i18n.Args{"task": escapeMarkdownInline(caller.TodoTitle)}))
+	}
+	fmt.Fprintf(&md, "- %s\n", i18n.T(lang, "artifacts.guest_card_meta_limits", i18n.Args{
+		"size":  formatByteSize(int64(limits.MaxValueBytes)),
+		"count": limits.MaxEntries,
+		"total": formatByteSize(limits.MaxBytes),
+	}))
+	md.WriteString("\n" + i18n.T(lang, "artifacts.guest_card_prompt"))
+	questionText := md.String()
+
+	toolInput, _ := json.Marshal(assistantwire.ArtifactStateConfirmCardPayload{
+		Kind:               assistantwire.ArtifactConfirmCardKindStateWrite,
+		PendingID:          pendingID,
+		ArtifactID:         artifactID,
+		ArtifactTitle:      displayTitle,
+		Op:                 assistantwire.ArtifactStateOpEnableGuestAppend,
+		Scope:              assistantwire.ArtifactStateScopeGuestAppend,
+		SourceKind:         caller.SourceKind,
+		SourceMachineID:    wireids.MachineID(caller.CanonMachine),
+		SourceMachineName:  caller.MachineName,
+		SourceSessionID:    wireids.SessionID(caller.SessionID),
+		SourceSessionTitle: caller.SessionTitle,
+		SourceTodoID:       caller.TodoID,
+		SourceTodoTitle:    caller.TodoTitle,
+	})
+	ix := proto.Interaction{
+		ID:           ixID,
+		Kind:         proto.IxQuestion,
+		MachineID:    caller.CanonMachine,
+		SessionID:    caller.SessionID,
+		ToolName:     assistantwire.ArtifactToolName,
+		ToolInput:    toolInput,
+		Summary:      i18n.T(lang, "artifacts.guest_card_summary", i18n.Args{"title": displayTitle}),
+		Format:       "markdown",
+		CanCancel:    true,
+		NoHandBack:   true,
+		OutwardWrite: true,
+		CreatedAt:    now,
+		ExpiresAt:    now.Add(confirmCardTTL),
+		Questions: []proto.Question{{
+			Header:   i18n.T(lang, "artifacts.guest_card_header"),
+			Question: questionText,
+			Options: []proto.QuestionOption{
+				{Label: confirmLabel, Description: i18n.T(lang, "artifacts.guest_card_opt_confirm_desc")},
+				{Label: declineLabel, Description: i18n.T(lang, "artifacts.guest_card_opt_decline_desc")},
+			},
+		}},
+	}
+	return stateConfirmCardSpec{interaction: ix, questionText: questionText, confirmLabel: confirmLabel, declineLabel: declineLabel}
+}

@@ -151,7 +151,7 @@ func (h *Hub) writeArtifactOwnerStateErr(w http.ResponseWriter, r *http.Request,
 	}
 }
 
-// artifactStateScopeParam reads ?scope=: one of the two scopes, or, when all is allowed, "all" or nothing for both
+// artifactStateScopeParam reads ?scope=: one of the scopes, or, when all is allowed, "all" or nothing for every scope
 // (returned as "").
 func artifactStateScopeParam(q url.Values, allowAll bool) (string, bool) {
 	scope := q.Get("scope")
@@ -165,10 +165,17 @@ func artifactStateScopeParam(q url.Values, allowAll bool) (string, bool) {
 }
 
 type artifactStateUsageDTO struct {
-	MineBytes       int64 `json:"mine_bytes"`
-	MineKeys        int   `json:"mine_keys"`
-	PublicReadBytes int64 `json:"public_read_bytes"`
-	PublicReadKeys  int   `json:"public_read_keys"`
+	MineBytes        int64 `json:"mine_bytes"`
+	MineKeys         int   `json:"mine_keys"`
+	PublicReadBytes  int64 `json:"public_read_bytes"`
+	PublicReadKeys   int   `json:"public_read_keys"`
+	GuestAppendBytes int64 `json:"guest_append_bytes"`
+	GuestAppendKeys  int   `json:"guest_append_keys"`
+}
+
+func artifactStateUsageOf(u db.ArtifactStateUsage) artifactStateUsageDTO {
+	return artifactStateUsageDTO{MineBytes: u.MineBytes, MineKeys: u.MineKeys, PublicReadBytes: u.PublicReadBytes,
+		PublicReadKeys: u.PublicReadKeys, GuestAppendBytes: u.GuestAppendBytes, GuestAppendKeys: u.GuestAppendKeys}
 }
 
 type artifactStateLimitsDTO struct {
@@ -230,7 +237,7 @@ func (h *Hub) listArtifactStateForOwner(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, artifactOwnerStateListResponse{
 		artifactStateListDTO: artifactStateListOf(page, true),
-		Usage:                artifactStateUsageDTO{MineBytes: usage.MineBytes, MineKeys: usage.MineKeys, PublicReadBytes: usage.PublicReadBytes, PublicReadKeys: usage.PublicReadKeys},
+		Usage:                artifactStateUsageOf(usage),
 		OwnerBytes:           ownerBytes,
 		Limits:               artifactStateLimitsDTO{MaxValueBytes: limits.MaxValueBytes, MaxPageBytes: limits.MaxPageBytes, MaxPageKeys: limits.MaxPageKeys, MaxOwnerBytes: limits.MaxOwnerBytes},
 		Locked:               art.OwnerStateLocked,
@@ -289,7 +296,7 @@ func (h *Hub) deleteArtifactStateItemForOwner(w http.ResponseWriter, r *http.Req
 	writeJSON(w, map[string]bool{"deleted": deleted})
 }
 
-// clearArtifactStateForOwner deletes a page's data in one scope (?scope=mine|public-read) or both (?scope=all).
+// clearArtifactStateForOwner deletes a page's data in one scope (?scope=mine|public-read|guest-append) or all (?scope=all).
 func (h *Hub) clearArtifactStateForOwner(w http.ResponseWriter, r *http.Request) {
 	caller, s, ok := h.admitArtifactHumanOrWriteErr(w, r)
 	if !ok {
@@ -330,7 +337,7 @@ type artifactStateExport struct {
 	Scopes     map[string]map[string]artifactStateExportEntry `json:"scopes"`
 }
 
-// exportArtifactStateForOwner downloads a page's data as JSON (?scope=all|mine|public-read): the page's title and
+// exportArtifactStateForOwner downloads a page's data as JSON (?scope=all|mine|public-read|guest-append): the page's title and
 // version and the values by scope, never its link, cookies or tokens.
 func (h *Hub) exportArtifactStateForOwner(w http.ResponseWriter, r *http.Request) {
 	caller, s, ok := h.admitArtifactHumanOrWriteErr(w, r)
@@ -359,7 +366,7 @@ func (h *Hub) exportArtifactStateForOwner(w http.ResponseWriter, r *http.Request
 		Format: artifactStateExportFormat, ArtifactID: art.ArtifactID, Title: art.Title, Version: art.CurrentVersion,
 		ExportedAt: time.Now().UTC(), Scopes: map[string]map[string]artifactStateExportEntry{},
 	}
-	for _, sc := range []string{db.ArtifactStateMine, db.ArtifactStatePublicRead} {
+	for _, sc := range []string{db.ArtifactStateMine, db.ArtifactStatePublicRead, db.ArtifactStateGuestAppend} {
 		if scope == "" || scope == sc {
 			out.Scopes[sc] = map[string]artifactStateExportEntry{}
 		}
@@ -375,7 +382,7 @@ func (h *Hub) exportArtifactStateForOwner(w http.ResponseWriter, r *http.Request
 // withArtifactStateUsage fills a page's stored-data totals into its DTO (zero when they cannot be read).
 func (h *Hub) withArtifactStateUsage(ctx context.Context, s *db.DB, a db.PublishedArtifact, dto artifactDTO) artifactDTO {
 	if u, err := s.ArtifactStateUsageFor(ctx, a.Issuer, a.OwnerSubject, a.ArtifactID); err == nil {
-		dto.StateBytes, dto.StateKeyCount = u.Bytes(), u.Keys()
+		dto.StateBytes, dto.StateKeyCount = u.TotalBytes(), u.TotalKeys()
 	}
 	return dto
 }
