@@ -202,6 +202,7 @@
   "placement_headroom_disk": "可用磁盘 {free}",
   "placement_headroom_active": "运行中 {count} 个",
   "placement_headroom_load": "负载 {load}/{cores} 核",
+  "placement_part_sep": "，",
   "placement_auto_selected": "自动选机：{headroom}",
   "placement_auto_selected_hub": "自动选机（无可用非 Hub 电脑在线，回退 Hub）：{headroom}"
 }

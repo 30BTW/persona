@@ -204,6 +204,7 @@
   "placement_headroom_disk": "{free} free disk",
   "placement_headroom_active": "{count} active",
   "placement_headroom_load": "load {load}/{cores} cores",
+  "placement_part_sep": ", ",
   "placement_auto_selected": "auto-selected: {headroom}",
   "placement_auto_selected_hub": "auto-selected hub (no eligible non-hub computer online): {headroom}"
 }

@@ -202,6 +202,7 @@
   "placement_headroom_disk": "空きディスク {free}",
   "placement_headroom_active": "稼働中 {count} 件",
   "placement_headroom_load": "負荷 {load}/{cores} コア",
+  "placement_part_sep": "，",
   "placement_auto_selected": "自動選択：{headroom}",
   "placement_auto_selected_hub": "自動選択（利用可能な非ハブコンピューターがオンラインでないためハブを選択）：{headroom}"
 }

@@ -333,13 +333,9 @@ func HitText(lang i18n.Lang, key string, args i18n.Args) string {
 	}
 }
 
+// listSep joins the parts of a summary the user reads (headroom metrics, exclusion reasons) in the request's language.
 func listSep(lang i18n.Lang) string {
-	switch lang {
-	case i18n.ZhHans, i18n.Ja:
-		return "，"
-	default:
-		return ", "
-	}
+	return i18n.T(lang, "assistant-tasks.placement_part_sep")
 }
 
 // FormatHeadroomSummary renders a concise localized summary of a machine's key headroom metrics.
