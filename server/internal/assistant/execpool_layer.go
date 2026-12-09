@@ -242,17 +242,20 @@ func (a execDeclAdapter) HasRuntime(runtime string) bool {
 	return ok
 }
 
-func (a execDeclAdapter) CheckChannelModel(channel, model string) (string, bool, bool) {
+func (a execDeclAdapter) CheckChannelModel(channel, model string) (string, bool, bool, bool, string, string) {
 	ch, ok := a.d.Channels[channel]
 	if !ok {
-		return "", false, false
+		return "", false, false, false, "", ""
 	}
 	display := cmp.Or(ch.DisplayName, ch.Name)
 	if model == "" || len(ch.Models) == 0 {
-		return display, true, true
+		return display, true, false, true, model, ""
 	}
-	_, _, listed := models.FindModel(ch, model)
-	return display, true, listed
+	m, suffixEffort, listed := models.FindModel(ch, model)
+	if !listed {
+		return display, true, false, false, "", ""
+	}
+	return display, true, true, true, cmp.Or(m.Canonical, model), suffixEffort
 }
 
 func (a execDeclAdapter) Resolve(spec proto.ExecutionSpec, machine string) execpoolhost.ExecVerdict {

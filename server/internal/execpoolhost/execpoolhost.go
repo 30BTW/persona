@@ -52,9 +52,10 @@ type ExecVerdict = interface {
 type ExecDecl = interface {
 	Alias(name string) (proto.ExecutionSpec, bool)
 	HasRuntime(runtime string) bool
-	// CheckChannelModel reports whether channel is known and, when model is non-empty and the channel lists models,
-	// whether model is offered by it.
-	CheckChannelModel(channel, model string) (displayName string, channelKnown, modelOffered bool)
+	// CheckChannelModel reports whether channel is known, whether model explicitly matched a listed channel model,
+	// whether model is offered (true when model is empty or the channel publishes no catalog), and the matched
+	// canonical model ID and extracted effort suffix when listed.
+	CheckChannelModel(channel, model string) (displayName string, channelKnown, listed, modelOffered bool, canonical, suffixEffort string)
 	Resolve(spec proto.ExecutionSpec, machine string) ExecVerdict
 	MachineIDs() []string
 	MachineOnline(id string) bool

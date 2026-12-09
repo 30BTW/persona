@@ -41,7 +41,7 @@ type (
 	execDecl = interface {
 		Alias(name string) (proto.ExecutionSpec, bool)
 		HasRuntime(runtime string) bool
-		CheckChannelModel(channel, model string) (displayName string, channelKnown, modelOffered bool)
+		CheckChannelModel(channel, model string) (displayName string, channelKnown, listed, modelOffered bool, canonical, suffixEffort string)
 		Resolve(spec proto.ExecutionSpec, machine string) execVerdict
 		MachineIDs() []string
 		MachineOnline(id string) bool

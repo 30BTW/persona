@@ -407,8 +407,8 @@ func checkExecutionPool(in proto.ExecutionPoolConfig, existing []storedExecution
 				if !decl.HasRuntime(nativeRT) {
 					return p, i18n.Err("assistant-execution.reason_runtime_unknown", i18n.Args{"runtime": nativeRT})
 				}
-				_, reported, defaultOffered := decl.CheckChannelModel(cands[i].Spec.Channel, "default")
-				if cands[i].Spec.Model == "default" && (!reported || !defaultOffered) {
+				_, reported, defaultListed, _, _, _ := decl.CheckChannelModel(cands[i].Spec.Channel, "default")
+				if cands[i].Spec.Model == "default" && (!reported || !defaultListed) {
 					cands[i].Spec.Model = ""
 				}
 				if reported {
@@ -424,7 +424,7 @@ func checkExecutionPool(in proto.ExecutionPoolConfig, existing []storedExecution
 			// Fully specified (runtime, channel) without launcher: validate and project onto a concrete launcher alias.
 			if c.Launcher == "" && c.Spec.Runtime != "" && c.Spec.Channel != "" {
 				if cands[i].Spec.Model == "default" {
-					if _, chKnown, defaultOffered := decl.CheckChannelModel(cands[i].Spec.Channel, "default"); chKnown && !defaultOffered {
+					if _, chKnown, defaultListed, _, _, _ := decl.CheckChannelModel(cands[i].Spec.Channel, "default"); chKnown && !defaultListed {
 						cands[i].Spec.Model = ""
 					}
 				}
@@ -446,19 +446,30 @@ func checkExecutionPool(in proto.ExecutionPoolConfig, existing []storedExecution
 				if c.Spec.Channel != "" {
 					if _, isShell := proto.ShellChannelLauncher(c.Spec.Channel); !isShell {
 						if cands[i].Spec.Model == "default" {
-							if _, chKnown, defaultOffered := decl.CheckChannelModel(cands[i].Spec.Channel, "default"); chKnown && !defaultOffered {
+							_, chKnown, defaultListed, _, _, _ := decl.CheckChannelModel(cands[i].Spec.Channel, "default")
+							if !chKnown {
+								return p, i18n.Err("assistant-execution.reason_channel_unknown", i18n.Args{"channel": c.Spec.Channel})
+							}
+							if !defaultListed {
 								cands[i].Spec.Model = ""
 							}
 						}
-						displayName, chKnown, modelOK := decl.CheckChannelModel(c.Spec.Channel, cands[i].Spec.Model)
+						displayName, chKnown, listed, modelOK, canonical, suffixEffort := decl.CheckChannelModel(c.Spec.Channel, cands[i].Spec.Model)
 						if !chKnown {
 							return p, i18n.Err("assistant-execution.reason_channel_unknown", i18n.Args{"channel": c.Spec.Channel})
 						}
-						if cands[i].Spec.Model != "" && !modelOK {
-							return p, i18n.Err("assistant-execution.reason_model_not_offered", i18n.Args{
-								"channel": cmp.Or(displayName, c.Spec.Channel),
-								"model":   cands[i].Spec.Model,
-							})
+						if cands[i].Spec.Model != "" {
+							if listed {
+								cands[i].Spec.Model = canonical
+								if cands[i].Spec.Effort == "" {
+									cands[i].Spec.Effort = suffixEffort
+								}
+							} else if !modelOK {
+								return p, i18n.Err("assistant-execution.reason_model_not_offered", i18n.Args{
+									"channel": cmp.Or(displayName, c.Spec.Channel),
+									"model":   cands[i].Spec.Model,
+								})
+							}
 						}
 					}
 				}

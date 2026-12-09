@@ -858,3 +858,49 @@ func TestExecutionPoolCatalogViewConsistentWithConcurrentMutations(t *testing.T)
 	close(done)
 	wg.Wait()
 }
+
+func TestSaveExecutionPoolNormalizesChannelModelAndRejectsUnknownChannelDefault(t *testing.T) {
+	h := newFakeHost(t)
+	h.decl.channels["gw"] = map[string]bool{"m-base": true}
+	h.decl.normalized = map[string]map[string]fakeModelMatch{
+		"gw": {
+			"m-base-high": {canonical: "m-base", suffixEffort: "high"},
+		},
+	}
+	svc := New(h)
+	ctx := context.Background()
+
+	// 1. Runtime-optional channel candidate with an effort-suffixed model normalizes to canonical + effort.
+	saved, err := svc.saveExecutionPool(ctx, proto.ExecutionPoolConfig{
+		ID:         "gw-norm",
+		Kind:       proto.ExecutionPoolNode,
+		MemberMode: proto.PoolMembersExplicit,
+		Machines:   []string{"m1"},
+		Candidates: []proto.ExecutionPoolCandidate{
+			{Spec: proto.ExecutionSpec{Channel: "gw", Model: "m-base-high"}},
+			{Spec: proto.ExecutionSpec{Channel: "gw", Model: "m-base-high", Effort: "low"}},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("saveExecutionPool gw-norm: %v", err)
+	}
+	if got := saved.Candidates[0].Spec; got.Model != "m-base" || got.Effort != "high" {
+		t.Fatalf("candidate 0 spec = %+v, want model=m-base effort=high", got)
+	}
+	if got := saved.Candidates[1].Spec; got.Model != "m-base" || got.Effort != "low" {
+		t.Fatalf("candidate 1 spec = %+v, want explicit effort preserved (low)", got)
+	}
+
+	// 2. model="default" on an unknown channel is rejected instead of silently clearing model.
+	if _, err := svc.saveExecutionPool(ctx, proto.ExecutionPoolConfig{
+		ID:         "gw-unknown",
+		Kind:       proto.ExecutionPoolNode,
+		MemberMode: proto.PoolMembersExplicit,
+		Machines:   []string{"m1"},
+		Candidates: []proto.ExecutionPoolCandidate{
+			{Spec: proto.ExecutionSpec{Channel: "does-not-exist", Model: "default"}},
+		},
+	}, nil); err == nil {
+		t.Fatal("expected unknown channel with model=default to be rejected")
+	}
+}
