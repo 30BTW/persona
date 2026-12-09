@@ -90,7 +90,32 @@ func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts
 			st, _ = n.state.get(id)
 		}
 		launcher := cmp.Or(st.Launcher, "codex")
-		spawned, err := n.spawnCodexWithMode(id, st.Cwd, launcher, true, false, n.codexPermissionMode(id))
+		if err := n.ensureManaged(rctx, launcher); err != nil {
+			return nil, rewindError(rewindFailed, "Could not resume the Codex assistant to rewind: %v", err)
+		}
+		execution := modelExecution{
+			Source:                  st.ModelSource,
+			Model:                   st.Model,
+			Effort:                  st.ModelEffort,
+			UseEffort:               st.ModelFingerprint != "",
+			Fingerprint:             st.ModelFingerprint,
+			IsMain:                  st.IsMain,
+			MainCompactWindow:       st.MainCompactWindow,
+			ConfigDir:               st.ConfigDir,
+			SupervisionInstructions: st.SupervisionInstructions,
+			SupervisionRole:         st.SupervisionRole,
+			Origin:                  st.Origin,
+			OriginKnown:             st.OriginKnown,
+			FollowsSetting:          st.FollowsSetting,
+			PersistedModel:          st.Model != "",
+		}
+		if execution.PersistedModel && execution.Model != "" {
+			n.sanitizePersistedModel(rctx, id, launcher, st, &execution, false, st.IsMain || st.FollowsSetting, "")
+		}
+		if execution.Effort != "" && validModesFor("codex", "", execution.Effort) != nil {
+			execution.Effort = ""
+		}
+		spawned, err := n.spawnCodexWithMode(id, st.Cwd, launcher, true, false, n.codexPermissionMode(id), execution)
 		if err != nil {
 			return nil, rewindError(rewindFailed, "Could not resume the Codex assistant to rewind: %v", err)
 		}
