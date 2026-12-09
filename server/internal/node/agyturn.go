@@ -128,35 +128,7 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 		}
 	}
 	if turnErrStep != nil {
-		text := strings.TrimSpace(turnErrStep.Error)
-		if text == "" {
-			text = strings.TrimSpace(turnErrStep.Content)
-		}
-		if turnErrStep.TurnError != nil && strings.TrimSpace(turnErrStep.TurnError.TurnError) != "" {
-			text = strings.TrimSpace(turnErrStep.TurnError.TurnError)
-		}
-		if text == "" {
-			text = "Error"
-		}
-		out.turnError = text
-		out.turnErrorAfterWork = turnErrAfterWork
-		if turnErrStep.TurnError != nil {
-			out.turnErrorKind = strings.TrimSpace(turnErrStep.TurnError.TurnErrorKind)
-			out.turnErrorCode = strings.TrimSpace(turnErrStep.TurnError.TurnErrorCode)
-			if turnErrStep.TurnError.TurnErrorAfterWork {
-				out.turnErrorAfterWork = true
-			}
-			out.turnErrorResumes = turnErrStep.TurnError.TurnErrorResumes
-			if ts, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(turnErrStep.TurnError.TurnErrorResetsAt)); err == nil {
-				out.turnErrorResetsAt = &ts
-			}
-		}
-		if out.turnErrorKind == "" {
-			out.turnErrorKind = classifyAgyTurnErrorKind(text)
-		}
-		if out.turnErrorCode == "" && out.turnErrorKind == proto.TurnErrorTransient && modelretry.CapacityUnavailable(text) {
-			out.turnErrorCode = proto.TurnErrorCapacityUnavailable
-		}
+		out.noteTurnError(turnErrStep, turnErrAfterWork)
 	}
 	if input != nil && input.Index != nil {
 		out.inputAt, _ = time.Parse(time.RFC3339Nano, input.CreatedAt)
@@ -167,6 +139,52 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 		out.replyAt, _ = time.Parse(time.RFC3339Nano, final.CreatedAt)
 		out.finalSeq = final.seq
 	}
+	return out
+}
+
+// noteTurnError takes step, the error step that ended the turn, as the turn's error; afterWork: the turn worked (replied
+// or called a tool) before it.
+func (out *agyTurnEvidence) noteTurnError(step *agyStep, afterWork bool) {
+	text := strings.TrimSpace(step.Error)
+	if text == "" {
+		text = strings.TrimSpace(step.Content)
+	}
+	if step.TurnError != nil && strings.TrimSpace(step.TurnError.TurnError) != "" {
+		text = strings.TrimSpace(step.TurnError.TurnError)
+	}
+	if text == "" {
+		text = "Error"
+	}
+	out.turnError = text
+	out.turnErrorAfterWork = afterWork
+	if step.TurnError != nil {
+		out.turnErrorKind = strings.TrimSpace(step.TurnError.TurnErrorKind)
+		out.turnErrorCode = strings.TrimSpace(step.TurnError.TurnErrorCode)
+		if step.TurnError.TurnErrorAfterWork {
+			out.turnErrorAfterWork = true
+		}
+		out.turnErrorResumes = step.TurnError.TurnErrorResumes
+		if ts, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(step.TurnError.TurnErrorResetsAt)); err == nil {
+			out.turnErrorResetsAt = &ts
+		}
+	}
+	if out.turnErrorKind == "" {
+		out.turnErrorKind = classifyAgyTurnErrorKind(text)
+	}
+	if out.turnErrorCode == "" && out.turnErrorKind == proto.TurnErrorTransient && modelretry.CapacityUnavailable(text) {
+		out.turnErrorCode = proto.TurnErrorCapacityUnavailable
+	}
+}
+
+// withScreenError is the turn with step, an error Antigravity showed only on its screen (agyscreenerror.go), as its
+// last step: a turn whose input is still the transcript's last step ends on it as on an exported error step, without
+// work. Any other turn is as it was.
+func (out agyTurnEvidence) withScreenError(step agyStep) agyTurnEvidence {
+	if out.inputSeq == 0 || out.lastSeq != out.inputSeq || step.seq <= out.inputSeq || out.turnError != "" {
+		return out
+	}
+	out.lastSeq = step.seq
+	out.noteTurnError(&step, false)
 	return out
 }
 

@@ -56,7 +56,7 @@ func agyExportReusable(info os.FileInfo, now time.Time) bool {
 }
 
 func (f *agyPaneFiles) reusable(current *agyPaneFiles, now time.Time) bool {
-	return f != nil && !f.unverifiedAppend && f.source == current.source &&
+	return f != nil && !f.unverifiedAppend && f.source == current.source && f.screen == current.screen &&
 		sameAgyExport(f.primary, current.primary) && sameAgyExport(f.full, current.full) && sameAgyExport(f.receipts, current.receipts) &&
 		agyExportReusable(current.primary, now) && agyExportReusable(current.full, now) && agyExportReusable(current.receipts, now)
 }
@@ -100,7 +100,8 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 	if fullFile != nil && !fullFile.Mode().IsRegular() {
 		fullFile = nil
 	}
-	files := &agyPaneFiles{source: source, primary: info, full: fullFile, receipts: receiptsFile}
+	screenErrs, screenVersion := n.agyScreenErrorSteps(conversation)
+	files := &agyPaneFiles{source: source, primary: info, full: fullFile, receipts: receiptsFile, screen: screenVersion}
 	now := time.Now()
 	if previous.reusable(files, now) {
 		return agyHistory{}, previous, nil
@@ -150,6 +151,8 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 		}
 	}
 	files.unverifiedAppend = primary.unverifiedAppend || (full != nil && full.unverifiedAppend)
+	// errors Antigravity showed only on its screen, at the indexes its export skipped (agyscreenerror.go)
+	steps = withAgyScreenErrors(steps, screenErrs)
 
 	if hasOld && old.branch == rev.branch {
 		rev.rewrite = old.rewrite

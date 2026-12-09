@@ -209,6 +209,13 @@ companion titles it: the companion's title, else agy's own (its `cache/conversat
 message typed into it (#13639). agy sets no terminal title, so until one of these is known the row has the shell's title
 or herdr's tab name. Until an ID is known the pane remains accessible through the terminal and can still receive prompts.
 
+An error that ends an agy turn at once, such as a quota the model service refuses (`⚠ Individual quota reached …`,
+`⚠ Third-party quota reached …`), is shown only on agy's screen and in its CLI log: the export skips that step index
+(#26936). So when a pane's turn ends with its input still the transcript's last step, the node reads the pane's screen
+once for that input. A `⚠` row directly above `Error ID: <this conversation>-<step index>`, the index after the input's,
+becomes an error step at that index: the history shows `API Error: …` there and the row carries the turn error (a quota
+reads as a usage limit). Any other screen leaves the turn as it was (`no_output`). The node keeps these errors in memory.
+
 Persona's own Antigravity hooks (#13729) work the way Moshi's do, so agy under herdr-core, Orca or Tern, or under herdr
 without its integration, is readable too. The node adds a group `persona` to agy's global hooks file (`hooks.json` in the
 agy config directory next to the data directory, `~/.gemini/config` by default; `ANTIGRAVITY_CLI_CONFIG_DIR` moves both)

@@ -756,6 +756,7 @@ type agyPaneFiles struct {
 	source                  string
 	primary, full, receipts os.FileInfo
 	unverifiedAppend        bool
+	screen                  int // the version of the screen errors read in (agyScreenErrors)
 }
 
 func sameAgyFile(a, b os.FileInfo) bool {

@@ -460,6 +460,15 @@ A CLI exit can leave a finished reply and running task entries in the export. A 
 arrive only after a user resumes the conversation. Check the live owner before counting those entries as work.
 Use the completed transcript for history and keep task outcomes tied to the native records.
 
+## Antigravity keeps an error that ends a turn out of its export (#26936)
+
+On a quota error (HTTP 429, `Individual quota reached` or `Third-party quota reached`) agy ends the turn about a second
+after the input. The CLI shows `⚠ <message>` and `Error ID: <conversation>-<step index>` on its screen and logs
+`agent executor error: …`. `transcript.jsonl` and `transcript_full.jsonl` skip that step index (agy 1.5.25–1.5.27), while
+503 capacity retries are exported as `API error (attempt N)` steps. A turn with nothing after its input is therefore not
+proof that the model returned nothing: read the screen's `Error ID` block before calling it empty, and accept it only for
+the pane's own conversation and an index after the input.
+
 ## Fold range reads carry the source history generation (#22899)
 
 - Logical conversations read folded steps from the runtime when durable history is stale. Return `history`, `from_seq`,
