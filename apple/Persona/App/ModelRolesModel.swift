@@ -58,6 +58,9 @@ import Observation
 
     func save(id: String, input: ModelRoleUpdate) async -> Bool {
         guard let catalog, Self.validID(id) else { return false }
+        if input.makeDefault != nil {
+            guard catalog.supportsRoleDispatch, id != ModelRole.supervise else { return false }
+        }
         if let previousID = input.previousID, previousID != id {
             guard let previous = catalog.roles[previousID], !previous.isBuiltIn(id: previousID),
                   id != ModelRole.supervise, catalog.roles[id] == nil else { return false }

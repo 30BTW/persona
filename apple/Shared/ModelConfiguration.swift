@@ -197,9 +197,10 @@ nonisolated struct ModelProvider: Codable, Hashable, Identifiable, Sendable {
     /// The runtime behind a launcher provider, and its explicit non-standard permission-mode list when it has one.
     var agent: String? = nil
     var permissionModes: [String]? = nil
+    var source: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, name, kind, api, model, machines, hidden, models, agent
+        case id, name, kind, api, model, machines, hidden, models, agent, source
         case hasKey = "has_key"
         case permissionModes = "permission_modes"
     }

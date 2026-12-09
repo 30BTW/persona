@@ -53416,6 +53416,28 @@
       },
       "extractionState": "manual"
     },
+    "Choose an Agent and a source for the role and each fallback.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an Agent and a source for the role and each fallback."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ロールと各予備設定の Agent とモデルの接続先を選択してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请为角色及每个备选方案选择 Agent 和模型来源。"
+          }
+        }
+      }
+    },
     "Choose an Agent": {
       "localizations": {
         "en": {
@@ -77785,6 +77807,28 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Default [Collaboration Roles]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "既定"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认"
+          }
+        }
+      }
     },
     "Default [Model Configuration View a44f9f]": {
       "localizations": {
@@ -210312,6 +210356,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "已设成检查和评审通过后自动合并"
+          }
+        }
+      }
+    },
+    "Set as default dispatch role": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set as default dispatch role"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "既定の割り当てロールに設定"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设为默认派发角色"
           }
         }
       }

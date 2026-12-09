@@ -22,7 +22,7 @@ nonisolated struct CollaborationRoleDraft {
             case .displayName: String(localized: "Use one line of up to \(CollaborationRoleDraft.maxDisplayName) characters for the display name.")
             case .description: String(localized: "Use one line of up to \(CollaborationRoleDraft.maxDescription) characters for the description.")
             case .prompt: String(localized: "Use at most \(CollaborationRoleDraft.maxPrompt) characters for the instructions.")
-            case .runtime: String(localized: "Choose a runtime for the role and each fallback.")
+            case .runtime: String(localized: "Choose an Agent and a source for the role and each fallback.")
             case .model(let problem): problem.text
             }
         }
@@ -76,7 +76,7 @@ nonisolated struct CollaborationRoleDraft {
         return nil
     }
 
-    func update(revision: Int64, originalID: String?) -> ModelRoleUpdate {
+    func update(revision: Int64, originalID: String?, makeDefault: Bool? = nil) -> ModelRoleUpdate {
         ModelRoleUpdate(
             revision: revision,
             previousID: originalID == cleanedHandle ? nil : originalID,
@@ -85,7 +85,8 @@ nonisolated struct CollaborationRoleDraft {
             description: Self.trim(description),
             prompt: Self.trim(prompt),
             primary: Self.cleaned(primary),
-            fallbacks: fallbacks.map { Self.cleaned($0.candidate) }
+            fallbacks: fallbacks.map { Self.cleaned($0.candidate) },
+            makeDefault: makeDefault
         )
     }
 

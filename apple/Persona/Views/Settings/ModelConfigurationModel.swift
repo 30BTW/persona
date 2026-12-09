@@ -57,6 +57,7 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
     var candidateMode = "extension"
     var candidateRows: [CandidateRow] = []
     private(set) var candidateProviders: [ModelProvider] = []
+    private(set) var providerOptionLabels: [String: String] = [:]
     @ObservationIgnored private let deps: Deps
     @ObservationIgnored private var loadedPurposeID: String?
     @ObservationIgnored private(set) var requestAPI: APIClient?
@@ -126,6 +127,7 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
         providers = detail.providers
         candidateProviders = Self.directProviders(in: detail)
         draft = detail.purpose.override
+        providerOptionLabels = ModelProviderLabels.optionLabels(candidates)
         draft.orchestrator = draft.orchestrator?.normalized()
         let selection = detail.purpose.extensionCandidates?.selection
         candidateMode = selection?.mode ?? "extension"
@@ -310,7 +312,7 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
         return p.effective.provider == nil ? String(localized: "Not set up") : String(localized: "Default [Prompt Composer 844b8c]")
     }
 
-    var effectiveOverviewItems: [EffectiveOverviewEntry] {
+    func effectiveOverviewItems(roleCatalog: ModelRoles? = nil) -> [EffectiveOverviewEntry] {
         let assistant = purposes.first { $0.id == "assistant" }
         let mainChat = purposes.first { $0.id == "assistant.main" } ?? assistant
         let scheduled = purposes.first { $0.id == "schedule" } ?? assistant
@@ -327,12 +329,12 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
             )
         }
 
-        return [
-            make(.mainChat, mainChat),
-            make(.scheduled, scheduled),
-            make(.newAgent, newAgent),
-            make(.background, background),
-        ]
+        var entries = [make(.mainChat, mainChat), make(.scheduled, scheduled)]
+        if roleCatalog?.supportsRoleDispatch != true {
+            entries.append(make(.newAgent, newAgent))
+        }
+        entries.append(make(.background, background))
+        return entries
     }
 
     var activeModelForDraft: String? {

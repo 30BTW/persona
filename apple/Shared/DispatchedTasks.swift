@@ -2,7 +2,7 @@ import Foundation
 import PersonaWire
 
 /// The dispatch's own links, not the conversation's running-task list. This uses the existing feed contract shared
-/// with web and Android (#3718): task.ref, and a started plan's tasks[].todo_id in plan order. No new wire fields.
+/// with web and Android (#3718): task.ref, and a started plan's tasks[].todo_id in plan order.
 nonisolated enum DispatchedTasks {
     struct Entry: Identifiable, Equatable, Sendable {
         var id: String
@@ -25,6 +25,11 @@ nonisolated enum DispatchedTasks {
         var sessionID: String? = nil
         /// The Agent row's title, used until the session has one of its own.
         var agentTitle: String? = nil
+        /// The matched role from the dispatch. A requested role that did not match is left out.
+        var role: String? = nil
+        /// The linked Agent, or the resolved Agent while the session is still starting.
+        var agent: String? = nil
+        var launcher: String? = nil
         /// Settled as already covered or skipped rather than dispatched (#21809).
         var covered = false
         /// Explicitly skipped without a separate covering target (#21809).
@@ -99,6 +104,22 @@ nonisolated enum DispatchedTasks {
         return taskTitle
     }
 
+    /// A missing or unknown Agent identity should not replace the one we already have.
+    static func reportedAgent(_ raw: String?) -> String? {
+        guard let name = nonBlank(raw), name.lowercased() != "unknown" else { return nil }
+        return name
+    }
+
+    private static func nonBlank(_ raw: String?) -> String? {
+        guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        return value
+    }
+
+    private static func roleName(preset: String?, displayName: String?) -> String? {
+        guard let preset = nonBlank(preset) else { return nil }
+        return nonBlank(displayName) ?? preset
+    }
+
     /// One card per Agent this hand-off started (#5110). No Agent yet: the one task card, which says it is starting,
     /// why it did not, or that it closed.
     static func cards(of entry: Entry, todo: TodoItem?) -> [Entry] {
@@ -113,6 +134,7 @@ nonisolated enum DispatchedTasks {
             card.machineID = agent.machineID
             card.sessionID = agent.sessionID
             card.agentTitle = agent.title
+            card.agent = reportedAgent(agent.agent) ?? card.agent
             return card
         }
     }
@@ -156,10 +178,14 @@ nonisolated enum DispatchedTasks {
                                  coveredTodoID: parsed.todoID, coveredTodoTitle: coveredTitle,
                                  coveredTodoURL: parsed.url)
                 }
+                let preset = task.resolved == nil ? task.dispatch?.tier : task.resolved?.preset
                 return Entry(id: "plan:\(plan.id):\(index)", todoID: task.todoID,
                              title: task.todoID.flatMap(titleOf) ?? task.title,
                              wake: task.continues?.isEmpty == false ? "continuation" : nil,
                              error: task.error, placementWait: task.placementWait, quotaNote: task.error == nil ? task.dispatch?.quotaNote : nil, conversation: item.conversation,
+                             role: roleName(preset: preset, displayName: task.resolved?.presetDisplayName),
+                             agent: reportedAgent(task.resolved?.agent) ?? reportedAgent(task.resolved?.runtime),
+                             launcher: nonBlank(task.resolved?.launcher) ?? nonBlank(task.dispatch?.launcher) ?? nonBlank(task.launcher),
                              prerequisites: task.prerequisites, after: task.after)
             }
         case .task:
@@ -167,7 +193,10 @@ nonisolated enum DispatchedTasks {
             guard !plans.values.contains(where: { plan in
                 plan.conversation == item.conversation && plan.tasks.contains(where: { $0.todoID == id })
             }) else { return [] }
-            return [Entry(id: "todo:" + id, todoID: id, title: titleOf(id) ?? fallback, wake: item.wake, conversation: item.conversation)]
+            return [Entry(id: "todo:" + id, todoID: id, title: titleOf(id) ?? fallback, wake: item.wake, conversation: item.conversation,
+                          role: roleName(preset: item.dispatchPreset, displayName: item.dispatchPresetDisplayName),
+                          agent: reportedAgent(item.dispatchAgent) ?? reportedAgent(item.dispatchRuntime),
+                          launcher: nonBlank(item.dispatchLauncher))]
         default: return nil
         }
     }

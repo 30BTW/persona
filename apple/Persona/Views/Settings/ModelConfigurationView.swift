@@ -69,7 +69,7 @@ struct ModelConfigurationView: View {
             }
             if !page.purposes.isEmpty {
                 Section {
-                    ForEach(page.effectiveOverviewItems) { entry in
+                    ForEach(page.effectiveOverviewItems(roleCatalog: showsCollaborationRoles ? app.modelRoles.catalog : nil)) { entry in
                         overviewRow(entry)
                     }
                     overviewPresetsRow
@@ -749,7 +749,7 @@ struct ModelPurposeEditorView: View {
         Picker("Model Providers", selection: Binding(get: { page.draft.provider ?? "" }, set: { page.chooseProvider($0) })) {
             Text(page.followLabel ?? String(localized: "Default [Model Configuration View a44f9f]")).tag("")
             ForEach(page.candidates) { provider in
-                Text(provider.name).tag(provider.id)
+                Text(page.providerOptionLabels[provider.id] ?? provider.name).tag(provider.id)
             }
             if let id = page.draft.provider, !page.candidates.contains(where: { $0.id == id }) {
                 Text("\(id) (current) [Model Configuration View ebda83]").tag(id)

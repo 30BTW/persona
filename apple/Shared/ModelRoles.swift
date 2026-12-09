@@ -89,6 +89,17 @@ nonisolated struct ModelRole: Decodable, Hashable, Sendable {
 nonisolated struct ModelRoles: Decodable, Hashable, Sendable {
     var revision: Int64
     var roles: [String: ModelRole]
+    var defaultRole: String?
+    var effectiveDefaultRole: String?
+
+    enum CodingKeys: String, CodingKey {
+        case revision, roles
+        case defaultRole = "default_role"
+        case effectiveDefaultRole = "effective_default_role"
+    }
+
+    // A supporting hub can publish an empty handle when there is no ordinary role.
+    var supportsRoleDispatch: Bool { effectiveDefaultRole != nil }
 
     var canAdd: Bool {
         roles.filter { !$0.value.isBuiltIn(id: $0.key) }.count < ModelRole.customLimit
@@ -104,9 +115,11 @@ nonisolated struct ModelRoleUpdate: Encodable, Sendable {
     var prompt: String
     var primary: ModelExecutionCandidate
     var fallbacks: [ModelExecutionCandidate]
+    var makeDefault: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
         case revision, inherit, description, prompt, candidates
+        case makeDefault = "default"
         case previousID = "previous_id"
         case displayName = "display_name"
     }
@@ -116,6 +129,7 @@ nonisolated struct ModelRoleUpdate: Encodable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(revision, forKey: .revision)
         try c.encodeIfPresent(previousID, forKey: .previousID)
+        try c.encodeIfPresent(makeDefault, forKey: .makeDefault)
         if inherit { try c.encode(true, forKey: .inherit) }
         try c.encode(displayName, forKey: .displayName)
         try c.encode(description, forKey: .description)

@@ -549,7 +549,7 @@ struct ModelConfigurationModelTests {
         #expect(!ModelConfigurationModel.hasChildOverride(mainItem))
         #expect(ModelConfigurationModel.hasChildOverride(larkItem))
         #expect(page.pinnedChildOverrides.map(\.id) == ["lark.agent"])
-        #expect(page.effectiveOverviewItems.map(\.slot) == [.mainChat, .scheduled, .newAgent, .background])
+        #expect(page.effectiveOverviewItems().map(\.slot) == [.mainChat, .scheduled, .newAgent, .background])
 
         #expect(await page.resetPurposeOverride(larkItem))
         #expect(sentPatch["provider"] is NSNull)
@@ -565,6 +565,55 @@ struct ModelConfigurationModelTests {
         #expect(followMainWithScheme.contains("Work"))
         #expect(followMainWithScheme.contains(String(localized: "New Persona chats [Model Configuration]")))
     }
+
+    @Test func dispatchOverviewDependsOnTheAdvertisedRoleCatalog() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/model-config", json: #"{"purposes":[\#(Self.purpose)],"providers":\#(Self.providers)}"#)
+        let page = make(hub)
+        await page.load()
+        let older = try JSON.decoder.decode(ModelRoles.self, from: Data(#"{"revision":1,"roles":{}}"#.utf8))
+        let supported = try JSON.decoder.decode(ModelRoles.self, from: Data(#"{"revision":1,"roles":{},"effective_default_role":""}"#.utf8))
+        #expect(page.effectiveOverviewItems().contains { $0.slot == .newAgent })
+        #expect(page.effectiveOverviewItems(roleCatalog: older).contains { $0.slot == .newAgent })
+        #expect(supported.supportsRoleDispatch)
+        #expect(page.effectiveOverviewItems(roleCatalog: supported).map(\.slot) == [.mainChat, .scheduled, .background])
+        #expect(page.purposes.first?.effective.provider == "launcher.strong")
+        #expect(hub.requests.allSatisfy { $0.method == "GET" })
+    }
+
+    @Test func purposeAndRoleSourceOptionsDistinguishDuplicateNamesAndKeepLauncherIDs() async throws {
+        let catalog = #"""
+            [
+                {"id":"launcher.codex","name":"Codex","kind":"launcher","agent":"codex","source":"builtin"},
+                {"id":"launcher.codex-east","name":"Shared","kind":"launcher","agent":"codex","source":"persona"},
+                {"id":"launcher.codex-west","name":"Shared","kind":"launcher","agent":"codex","source":"persona"},
+                {"id":"launcher.claude-shared","name":"Shared","kind":"launcher","agent":"claude","source":"persona"}
+            ]
+            """#
+        let purpose = Self.purpose.replacingOccurrences(of: #","provider_ids":["launcher.strong"]"#, with: "")
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/model-config/purposes/agent.new", json: #"{"purpose":\#(purpose),"providers":\#(catalog)}"#)
+        let page = make(hub)
+        await page.load(purposeID: "agent.new")
+        let ids = ["launcher.codex", "launcher.codex-east", "launcher.codex-west", "launcher.claude-shared"]
+        #expect(page.candidates.map(\.id) == ids)
+        let flat = page.providerOptionLabels
+        #expect(Set(flat.values).count == ids.count)
+        #expect(flat["launcher.codex-east"]?.contains("codex-east") == true)
+        #expect(flat["launcher.codex-west"]?.contains("codex-west") == true)
+        #expect(flat["launcher.claude-shared"]?.contains("Claude") == true)
+        let codex = page.candidates.filter { ModelProviderLabels.agent($0) == "codex" }
+        let sources = ModelProviderLabels.sourceLabels(codex)
+        #expect(sources["launcher.codex"] == String(localized: "Built-in"))
+        #expect(sources["launcher.codex-east"]?.contains("codex-east") == true)
+        #expect(sources["launcher.codex-west"]?.contains("codex-west") == true)
+        page.draft.model = "old-model"
+        page.draft.effort = "high"
+        page.chooseProvider("launcher.codex-west")
+        #expect(page.draft.provider == "launcher.codex-west")
+        #expect(page.draft.model == nil && page.draft.effort == nil)
+    }
+
 
     private func decodeJSON(_ data: Data) throws -> [String: Any] {
         try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])

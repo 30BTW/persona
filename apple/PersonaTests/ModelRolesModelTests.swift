@@ -98,6 +98,56 @@ struct ModelRolesModelTests {
         #expect(hub.sent("DELETE", Self.path + "/verify").isEmpty)
     }
 
+    @Test func settingAndClearingTheConfiguredDefaultUsesTheRoleRevision() async throws {
+        let hub = FakeHub()
+        let model = ModelRolesModel { hub.client }
+        hub.on("GET", Self.path, json: #"{"revision":7,"roles":{"review":{},"write":{},"supervise":{}},"effective_default_role":"review"}"#)
+        await model.load()
+        #expect(model.catalog?.supportsRoleDispatch == true)
+        #expect(model.catalog?.defaultRole == nil)
+        #expect(model.catalog?.effectiveDefaultRole == "review")
+
+        var set = Self.update(7)
+        set.makeDefault = true
+        #expect(!(await model.save(id: "supervise", input: set)))
+        hub.on("PUT", Self.path + "/write", json: #"{"revision":8,"roles":{"review":{},"write":{}},"default_role":"write","effective_default_role":"write"}"#)
+        #expect(await model.save(id: "write", input: set))
+        #expect(model.catalog?.defaultRole == "write")
+        #expect(model.catalog?.effectiveDefaultRole == "write")
+
+        var clear = Self.update(7)
+        clear.makeDefault = false
+        #expect(!(await model.save(id: "write", input: clear)))
+        hub.on("PUT", Self.path + "/write", json: #"{"revision":9,"roles":{"review":{},"write":{}},"effective_default_role":"review"}"#)
+        clear.revision = 8
+        #expect(await model.save(id: "write", input: clear))
+        #expect(model.catalog?.defaultRole == nil)
+        #expect(model.catalog?.effectiveDefaultRole == "review")
+
+        let requests = hub.sent("PUT", Self.path + "/write")
+        #expect(requests.count == 2)
+        #expect(hub.sent("PUT", Self.path + "/supervise").isEmpty)
+        let payloads = try requests.map { request in
+            let body = try #require(request.body)
+            return try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        }
+        #expect(payloads.map { $0["revision"] as? Int } == [7, 8])
+        #expect(payloads.map { $0["default"] as? Bool } == [true, false])
+    }
+
+    @Test func olderCatalogDoesNotAcceptDefaultWrites() async {
+        let hub = FakeHub()
+        let model = ModelRolesModel { hub.client }
+        hub.on("GET", Self.path, json: #"{"revision":7,"roles":{"review":{"launcher":"mock"}}}"#)
+        await model.load()
+        #expect(model.catalog?.supportsRoleDispatch == false)
+        var input = Self.update(7)
+        input.makeDefault = true
+        #expect(!(await model.save(id: "review", input: input)))
+        #expect(hub.sent("PUT", Self.path + "/review").isEmpty)
+    }
+
+
     private static func update(_ revision: Int64, previousID: String? = nil) -> ModelRoleUpdate {
         ModelRoleUpdate(revision: revision, previousID: previousID, displayName: "Verify",
                         description: "Review a draft", prompt: "", primary: .init(launcher: "runner"), fallbacks: [])

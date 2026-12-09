@@ -62,6 +62,74 @@ struct DispatchedTasksTests {
         #expect(entries.first?.quotaNote == "Using Backup instead. Primary is expected to recover in about 2 hr.")
     }
 
+    @Test func startedPlanShowsItsResolvedRoleAndAgentBeforeLinking() throws {
+        let raw = """
+        {"title":"Review the changes","prompt":"Work","machine":"computer","cwd":"/example","todo_id":"one",
+         "tier":"requested","dispatch":{"tier":"older","launcher":"claude"},
+         "resolved":{"preset":"review","preset_display_name":" Layout review ","agent":"codex","runtime":"claude","legacy_launcher":"work"}}
+        """
+        let task = try JSONDecoder().decode(PlanTask.self, from: Data(raw.utf8))
+        let p = plan([task])
+        let entry = try #require(DispatchedTasks.entries(for: feed(.plan), plans: [p.id: p],
+                                                        titleOf: { _ in nil }, fallback: "Task")?.first)
+        #expect(entry.sessionID == nil)
+        #expect(entry.agent == "codex")
+        #expect(entry.launcher == "work")
+        #expect(DispatchHandoffCard.bindingLine(entry: entry, session: nil, showsRoles: true)
+                == String(localized: "\("@Layout review") · \("Codex")"))
+        #expect(DispatchHandoffCard.bindingLine(entry: entry, session: nil, showsRoles: false) == "Codex")
+        #expect(DispatchHandoffCard.resolveUnstartedMeta(entry: entry, todo: nil, superseded: nil,
+                                                        startFailureCard: nil, fallbackFailure: nil, hasLoadedTodos: false) == .starting)
+
+        let encoded = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(task))
+        #expect(encoded["resolved"] == nil)
+        #expect(encoded["dispatch"] == nil)
+    }
+
+    @Test func noMatchedRoleShowsOnlyTheResolvedAgent() throws {
+        let raw = """
+        {"title":"Write release notes","prompt":"Work","machine":"computer","cwd":"/example","tier":"requested",
+         "dispatch":{"tier":"older","launcher":"codex"},
+         "resolved":{"requested_preset":"requested","agent":"unknown","runtime":"claude","legacy_launcher":"claude"}}
+        """
+        let resolved = try JSONDecoder().decode(PlanTask.self, from: Data(raw.utf8))
+        let legacy = try JSONDecoder().decode(PlanTask.self, from: Data("""
+        {"title":"Review documentation","prompt":"Work","machine":"computer","cwd":"/example",
+         "dispatch":{"tier":"older","launcher":"codex"}}
+        """.utf8))
+        let p = plan([resolved, legacy])
+        let entries = try #require(DispatchedTasks.entries(for: feed(.plan), plans: [p.id: p],
+                                                          titleOf: { _ in nil }, fallback: "Task"))
+        #expect(DispatchHandoffCard.bindingLine(entry: entries[0], session: nil, showsRoles: true) == "Claude Code")
+        #expect(DispatchHandoffCard.bindingLine(entry: entries[1], session: nil, showsRoles: true)
+                == String(localized: "\("@older") · \("Codex")"))
+    }
+
+    @Test func directDispatchKeepsItsRoleWhenTheLinkedAgentArrives() throws {
+        let fields: [String: JSONValue] = ["preset": .string("write"), "preset_display_name": .string(" "),
+                                          "agent": .string("codex"), "runtime": .string("claude"), "launcher": .string("work")]
+        let item = feed(.task, ref: "one", body: .object(fields))
+        let pending = try #require(DispatchedTasks.entries(for: item, plans: [:], titleOf: { _ in nil }, fallback: "Task")?.first)
+        #expect(pending.sessionID == nil)
+        #expect(DispatchHandoffCard.bindingLine(entry: pending, session: nil, showsRoles: true)
+                == String(localized: "\("@write") · \("Codex")"))
+
+        var row = agent("linked", at: .now)
+        row.agent = "opencode"
+        let todo = TodoItem(id: "one", title: "Write documentation", agents: [row])
+        let linked = try #require(DispatchedTasks.cards(of: pending, todo: todo).first)
+        #expect(linked.sessionID == "linked")
+        #expect(DispatchHandoffCard.bindingLine(entry: linked, session: nil, showsRoles: true)
+                == String(localized: "\("@write") · \("opencode")"))
+
+        let session = try JSON.decoder.decode(Session.self, from: Data("""
+        {"machine_id":"computer","session_id":"linked","title":"Write documentation","cwd":"/example",
+         "status":"working","updated_at":"2026-11-13T09:00:00Z","agent":"claude"}
+        """.utf8))
+        #expect(DispatchHandoffCard.bindingLine(entry: linked, session: session, showsRoles: true)
+                == String(localized: "\("@write") · \("Claude Code")"))
+    }
+
     @Test func planTasksHaveNoDuplicateFeedLink() {
         let p = plan([task("Planned", id: "one")])
         #expect(DispatchedTasks.entries(for: feed(.task, ref: "one"), plans: [p.id: p], titleOf: { _ in nil }, fallback: "Task") == [])
