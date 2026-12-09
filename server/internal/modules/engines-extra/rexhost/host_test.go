@@ -863,3 +863,283 @@ func TestRexLookCancellationDoesNotPoisonCacheOrReturnPartial(t *testing.T) {
 		}
 	})
 }
+
+func TestRexHostStaleSessionAndAgentRefresh(t *testing.T) {
+	ctx := context.Background()
+	paneB1 := host.PaneRef{Kind: host.Rex, ID: "block:b1"}
+
+	// newSessionScopedRex builds a fake Rex where every session-scoped CLI/API call verifies that
+	// the target block or window belongs to the session passed in -s.
+	newSessionScopedRex := func() (*fakeRex, *rexcli.Client, map[string]string) {
+		f := sampleRex()
+		f.capture = "from session\n"
+		owner := map[string]string{
+			"window:w1": "session:s1",
+			"block:b1":  "session:s1",
+			"window:w2": "session:s1",
+			"block:b2":  "session:s1",
+			"block:b3":  "session:s1",
+			"block:b4":  "session:s1",
+		}
+		client := rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			rest := args
+			if len(rest) > 0 && rest[0] == "--autostart=false" {
+				rest = rest[1:]
+			}
+			var sid, bid string
+			for i := 0; i < len(rest); i++ {
+				if rest[i] == "-s" && i+1 < len(rest) {
+					sid = rest[i+1]
+					i++
+				} else if rest[i] == "-b" && i+1 < len(rest) {
+					bid = rest[i+1]
+					i++
+				}
+			}
+			checkTarget := func(target string) error {
+				if target == "" {
+					return nil
+				}
+				f.mu.Lock()
+				want, ok := owner[target]
+				f.mu.Unlock()
+				if !ok || want != sid {
+					f.mu.Lock()
+					f.calls = append(f.calls, fakeRexCall{args: append([]string(nil), args...), stdin: string(stdin)})
+					f.mu.Unlock()
+					return fmt.Errorf(`exit status 1: Error: target %q not found in session %q`, target, sid)
+				}
+				return nil
+			}
+			if len(rest) > 0 {
+				switch rest[0] {
+				case "capture", "send", "send-key", "block":
+					if err := checkTarget(bid); err != nil {
+						return nil, err
+					}
+				case "api":
+					if len(stdin) > 0 {
+						var body map[string]any
+						if json.Unmarshal(stdin, &body) == nil {
+							for _, key := range []string{"block_id", "anchor_id", "window_id"} {
+								if target, _ := body[key].(string); target != "" {
+									if err := checkTarget(target); err != nil {
+										return nil, err
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			return f.run(ctx, bin, stdin, args...)
+		})
+		return f, client, owner
+	}
+
+	moveW1ToS2 := func(f *fakeRex, owner map[string]string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		owner["window:w1"] = "session:s2"
+		owner["block:b1"] = "session:s2"
+		f.ls = `{"sessions":[{"session_id":"session:s1","label":"workspace-1"},{"session_id":"session:s2","label":"workspace-2"}]}`
+		f.views["session:s1"] = `{"revision":2,"session_id":"session:s1","label":"workspace-1","active_window_id":"window:w2","windows":[
+			{"window_id":"window:w2","label":"api","focused_block_id":"block:b2","layers":[
+				{"layer_id":"layer:l2","kind":"tiled","blocks":[
+					{"block_id":"block:b2","label":"shell","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell"}
+				]}
+			]}
+		]}`
+		f.views["session:s2"] = `{"revision":1,"session_id":"session:s2","label":"workspace-2","active_window_id":"window:w1","windows":[
+			{"window_id":"window:w1","label":"Window 1","focused_block_id":"block:b1","layers":[
+				{"layer_id":"layer:l1","kind":"tiled","blocks":[
+					{"block_id":"block:b1","label":"shell","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell"}
+				]}
+			]}
+		]}`
+	}
+
+	t.Run("Agent refreshes cached view for externally opened block", func(t *testing.T) {
+		f, client, owner := newSessionScopedRex()
+		h := New(client)
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		owner["block:ext"] = "session:s1"
+		f.views["session:s1"] = `{"revision":2,"session_id":"session:s1","label":"workspace-1","active_window_id":"window:w1","windows":[
+			{"window_id":"window:w1","label":"Window 1","focused_block_id":"block:ext","layers":[
+				{"layer_id":"layer:l1","kind":"tiled","blocks":[
+					{"block_id":"block:b1","label":"shell","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell"},
+					{"block_id":"block:ext","label":"shell","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell"}
+				]}
+			]}
+		]}`
+		f.procs["block:ext"] = `{"foreground":{"pid":701,"name":"claude","argv0":"claude","cwd":"/home/me/ext"}}`
+		f.titles["block:ext"] = `{"title":"ext"}`
+		f.mu.Unlock()
+
+		a, err := h.Agent(ctx, host.PaneRef{Kind: host.Rex, ID: "block:ext"})
+		if err != nil {
+			t.Fatalf("Agent for newly opened external block = %v", err)
+		}
+		if a.PaneID != "rex:block:ext" || a.Agent != "claude" {
+			t.Fatalf("Agent = %+v, want rex:block:ext claude", a)
+		}
+	})
+
+	t.Run("Agent refreshes and retries when cached block moved sessions", func(t *testing.T) {
+		f, client, owner := newSessionScopedRex()
+		h := New(client)
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		moveW1ToS2(f, owner)
+
+		a, err := h.Agent(ctx, paneB1)
+		if err != nil {
+			t.Fatalf("Agent after block moved to session:s2 = %v", err)
+		}
+		if a.WorkspaceID != "session:s2" || a.Agent != "claude" {
+			t.Fatalf("Agent = %+v, want WorkspaceID=session:s2 claude", a)
+		}
+	})
+
+	t.Run("session-scoped operations refresh and retry after move", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			run  func(t *testing.T, f *fakeRex, h *Host)
+		}{
+			{"Read", func(t *testing.T, f *fakeRex, h *Host) {
+				got, err := h.Read(ctx, paneB1, host.ReadOpts{})
+				if err != nil || got != "from session\n" {
+					t.Fatalf("Read = (%q, %v)", got, err)
+				}
+			}},
+			{"SendText", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.SendText(ctx, paneB1, "hi"); err != nil {
+					t.Fatalf("SendText = %v", err)
+				}
+			}},
+			{"SendKeys", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.SendKeys(ctx, paneB1, "enter"); err != nil {
+					t.Fatalf("SendKeys = %v", err)
+				}
+			}},
+			{"Prompt", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.Prompt(ctx, paneB1, "hello"); err != nil {
+					t.Fatalf("Prompt = %v", err)
+				}
+				events := f.calledMethod("block.event")
+				if len(events) != 1 || !slices.Contains(events[0].args, "session:s2") {
+					t.Fatalf("block.event calls = %+v, want session:s2", events)
+				}
+			}},
+			{"Run", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.Run(ctx, paneB1, "echo hi"); err != nil {
+					t.Fatalf("Run = %v", err)
+				}
+				keys := f.calledMethod("send-key")
+				if len(keys) != 1 || !slices.Contains(keys[0].args, "session:s2") {
+					t.Fatalf("send-key calls = %+v, want session:s2", keys)
+				}
+			}},
+			{"RenameSlot", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.RenameSlot(ctx, "window:w1", "moved-tab"); err != nil {
+					t.Fatalf("RenameSlot = %v", err)
+				}
+			}},
+			{"Split", func(t *testing.T, f *fakeRex, h *Host) {
+				pane, err := h.Split(ctx, paneB1, "down", "/tmp/demo")
+				if err != nil || pane.ID != "block:split1" {
+					t.Fatalf("Split = (%+v, %v)", pane, err)
+				}
+				sid, err := h.sessionOf(ctx, pane.ID)
+				if err != nil || sid != "session:s2" {
+					t.Fatalf("remembered session for split = (%q, %v), want session:s2", sid, err)
+				}
+			}},
+			{"PaneProcesses", func(t *testing.T, f *fakeRex, h *Host) {
+				pids, err := h.PaneProcesses(ctx, paneB1)
+				if err != nil || !slices.Equal(pids, []int{101, 102, 100}) {
+					t.Fatalf("PaneProcesses = (%v, %v)", pids, err)
+				}
+			}},
+			{"PaneForeground", func(t *testing.T, f *fakeRex, h *Host) {
+				fg, err := h.PaneForeground(ctx, paneB1)
+				if err != nil || !slices.Equal(fg, []string{"2.1.329", "claude"}) {
+					t.Fatalf("PaneForeground = (%v, %v)", fg, err)
+				}
+			}},
+			{"Close_cached_session", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.Close(ctx, paneB1, "", ""); err != nil {
+					t.Fatalf("Close = %v", err)
+				}
+				closedS2 := slices.ContainsFunc(f.calledMethod("block.close"), func(c fakeRexCall) bool {
+					return slices.Contains(c.args, "session:s2")
+				})
+				if !closedS2 {
+					t.Fatalf("Close never closed block:b1 in session:s2; calls = %+v", f.calledMethod("block.close"))
+				}
+			}},
+			{"Close_stale_space_arg", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.Close(ctx, paneB1, "session:s1", "window:w1"); err != nil {
+					t.Fatalf("Close with stale space = %v", err)
+				}
+				closedS2 := slices.ContainsFunc(f.calledMethod("block.close"), func(c fakeRexCall) bool {
+					return slices.Contains(c.args, "session:s2")
+				})
+				if !closedS2 {
+					t.Fatalf("Close with stale space never closed block:b1 in session:s2; calls = %+v", f.calledMethod("block.close"))
+				}
+			}},
+			{"CloseSlot", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.CloseSlot(ctx, "window:w1"); err != nil {
+					t.Fatalf("CloseSlot = %v", err)
+				}
+				closedS2 := slices.ContainsFunc(f.calledMethod("session.close_window"), func(c fakeRexCall) bool {
+					return slices.Contains(c.args, "session:s2")
+				})
+				if !closedS2 {
+					t.Fatalf("CloseSlot never closed window:w1 in session:s2; calls = %+v", f.calledMethod("session.close_window"))
+				}
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f, client, owner := newSessionScopedRex()
+				h := New(client)
+				if _, err := h.Snapshot(ctx); err != nil {
+					t.Fatal(err)
+				}
+				moveW1ToS2(f, owner)
+				tc.run(t, f, h)
+			})
+		}
+	})
+
+	t.Run("Close and CloseSlot succeed for absent target and surface ErrNotRunning on refresh failure", func(t *testing.T) {
+		f, client, owner := newSessionScopedRex()
+		h := New(client)
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Close(ctx, host.PaneRef{Kind: host.Rex, ID: "block:gone"}, "", ""); err != nil {
+			t.Fatalf("Close absent block = %v, want nil", err)
+		}
+		if err := h.CloseSlot(ctx, "window:gone"); err != nil {
+			t.Fatalf("CloseSlot absent window = %v, want nil", err)
+		}
+
+		// Stale cached session + Rex server down during refresh must return ErrNotRunning, not nil.
+		moveW1ToS2(f, owner)
+		f.mu.Lock()
+		f.errs = map[string]error{"ls": errors.New("exit status 1: Error: no Rex server is running, and autostart is disabled")}
+		f.mu.Unlock()
+		if err := h.Close(ctx, paneB1, "", ""); !errors.Is(err, host.ErrNotRunning) {
+			t.Fatalf("Close with failing refresh = %v, want host.ErrNotRunning", err)
+		}
+		if err := h.CloseSlot(ctx, "window:w1"); !errors.Is(err, host.ErrNotRunning) {
+			t.Fatalf("CloseSlot with failing refresh = %v, want host.ErrNotRunning", err)
+		}
+	})
+}
