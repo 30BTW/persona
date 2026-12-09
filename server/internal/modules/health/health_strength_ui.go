@@ -85,7 +85,7 @@ func (s *Service) healthStrengthUI(w http.ResponseWriter, r *http.Request, req w
 		intakeUnavailable(w)
 		return
 	}
-	now, loc := time.Now(), s.h.Location(ctx)
+	now, loc := time.Now(), strengthLocation(s.h.Location(ctx))
 	rows, err := st.HealthStrengthSets(ctx, assistantwire.StrengthSetFilter{})
 	if err != nil {
 		intakeUnavailable(w)
@@ -424,7 +424,7 @@ func applyStrengthWorkValues(work []draftSet, values map[string]string) error {
 }
 
 func strengthPageSets(rows []assistantwire.StrengthSet, p strengthPageState, now time.Time, loc *time.Location) []assistantwire.StrengthSet {
-	day := strengthDay(now, loc).AddDate(0, 0, 1-p.Days)
+	day := strengthDayOffset(now, loc, 1-p.Days)
 	out := []assistantwire.StrengthSet{}
 	for _, v := range rows {
 		if v.ExerciseID == p.Exercise && !v.At.Before(day) && !v.At.After(now) {
@@ -435,6 +435,10 @@ func strengthPageSets(rows []assistantwire.StrengthSet, p strengthPageState, now
 	return out[offset:min(offset+40, len(out))]
 }
 func strengthDay(t time.Time, loc *time.Location) time.Time {
-	v := t.In(loc)
-	return time.Date(v.Year(), v.Month(), v.Day(), 0, 0, 0, 0, loc)
+	return strengthDayOffset(t, loc, 0)
+}
+func strengthDayOffset(t time.Time, loc *time.Location, deltaDays int) time.Time {
+	loc = strengthLocation(loc)
+	y, m, d := t.In(loc).Date()
+	return intakeDayStart(y, m, d+deltaDays, loc)
 }

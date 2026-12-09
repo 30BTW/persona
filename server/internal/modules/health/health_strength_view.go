@@ -15,6 +15,7 @@ import (
 )
 
 func drawStrengthPage(p strengthPageState, es []assistantwire.StrengthExercise, rows []assistantwire.StrengthSet, drafts []assistantwire.StrengthDraft, d *assistantwire.StrengthDraft, now time.Time, loc *time.Location, l i18n.Lang, version int) wire.View {
+	loc = strengthLocation(loc)
 	tr := func(key string, args ...i18n.Args) string { return strengthText(l, key, args...) }
 	text := func(v string) wire.Component { return wire.Component{Type: "text", Text: v} }
 	button := func(key, id string) wire.Component {
@@ -49,8 +50,8 @@ func drawStrengthPage(p strengthPageState, es []assistantwire.StrengthExercise, 
 		names[e.ID] = e.Name
 	}
 	page := wire.View{Title: tr("title"), Sections: []wire.Section{}}
-	week := strengthDay(now, loc)
-	week = week.AddDate(0, 0, -(int(week.Weekday())+6)%7)
+	localNow := now.In(loc)
+	week := strengthDayOffset(now, loc, -(int(localNow.Weekday())+6)%7)
 	switch p.Page {
 	case "strength.overview":
 		pending, plans := []wire.Component{}, []wire.Component{}
@@ -200,7 +201,7 @@ func drawStrengthPage(p strengthPageState, es []assistantwire.StrengthExercise, 
 		}
 		all := strengthExerciseSets(rows, p.Exercise)
 		days := map[string]float64{}
-		from := strengthDay(now, loc).AddDate(0, 0, 1-p.Days)
+		from := strengthDayOffset(now, loc, 1-p.Days)
 		for _, v := range all {
 			if v.Warmup || v.At.Before(from) || v.At.After(now) {
 				continue
@@ -278,7 +279,8 @@ func drawStrengthPage(p strengthPageState, es []assistantwire.StrengthExercise, 
 		if len(rows) == 0 {
 			items = []wire.Component{text(tr("start_hint"))}
 		}
-		from := strengthDay(now, loc).AddDate(0, 0, -6)
+		y, m, dayNum := localNow.Date()
+		from := intakeDayStart(y, m, dayNum-6, loc)
 		counts := map[string]float64{}
 		for _, v := range rows {
 			if !v.Warmup && v.DeletedAt == nil && !v.At.Before(from) && !v.At.After(now) {
@@ -287,7 +289,7 @@ func drawStrengthPage(p strengthPageState, es []assistantwire.StrengthExercise, 
 		}
 		points := []wire.ChartPoint{}
 		for i := range 7 {
-			day := from.AddDate(0, 0, i)
+			day := time.Date(y, m, dayNum-6+i, 0, 0, 0, 0, time.UTC)
 			points = append(points, wire.ChartPoint{Label: day.Format("01-02"), Value: counts[day.Format("2006-01-02")]})
 		}
 		chart := wire.Component{Type: "chart", Kind: "bar", Title: tr("sets"), Unit: tr("sets_unit"), Series: []wire.ChartSeries{{Name: tr("sets"), Points: points}}}
@@ -359,8 +361,9 @@ func strengthRecentRecords(rows []assistantwire.StrengthSet, es []assistantwire.
 		row wire.Component
 		at  time.Time
 	}
+	loc = strengthLocation(loc)
 	records := []recentRecord{}
-	from := strengthDay(now, loc).AddDate(0, 0, -29)
+	from := strengthDayOffset(now, loc, -29)
 	for _, e := range es {
 		sets := strengthExerciseSets(rows, e.ID)
 		slices.Reverse(sets)

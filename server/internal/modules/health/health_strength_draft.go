@@ -119,8 +119,7 @@ func (s *Service) newStrengthDraft(ctx context.Context, call assistantwire.Healt
 	d := assistantwire.StrengthDraft{ID: id, Kind: "sets", Status: "open", Revision: 1, Body: raw, Conversation: call.Session, MachineID: call.Machine, CardID: strengthCardPrefix + id, CardVersion: 1, CreatedAt: now, UpdatedAt: now}
 	if plan {
 		d.Kind = "plan"
-		local := now.In(strengthLocation(s.h.Location(ctx)))
-		day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
+		day := strengthDay(now, s.h.Location(ctx))
 		d.PlanDay = &day
 	}
 	view, err := s.strengthCard(ctx, d, body, "open")
@@ -304,9 +303,10 @@ func (s *Service) CardAction(ctx context.Context, a assistantwire.HealthCardActi
 	if a.Action == "save" {
 		planAt := now
 		if d.Kind == "plan" && d.PlanDay != nil {
-			loc := s.h.Location(ctx)
-			day := time.Date(d.PlanDay.Year(), d.PlanDay.Month(), d.PlanDay.Day(), 0, 0, 0, 0, loc)
-			workout, err := st.HealthStrengthWorkoutLatest(ctx, day, day.AddDate(0, 0, 1))
+			loc := strengthLocation(s.h.Location(ctx))
+			y, m, dayNum := d.PlanDay.Date()
+			day := intakeDayStart(y, m, dayNum, loc)
+			workout, err := st.HealthStrengthWorkoutLatest(ctx, day, intakeDayStart(y, m, dayNum+1, loc))
 			if err != nil {
 				return assistantwire.HealthCardResult{}, err
 			}

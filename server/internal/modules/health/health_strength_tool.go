@@ -228,7 +228,7 @@ func (s *Service) toolHealthStrength(ctx context.Context, call assistantwire.Hea
 			return "", errors.New("days must be 1 to 366")
 		}
 		now := time.Now().In(strengthLocation(s.h.Location(ctx)))
-		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, 1-days)
+		start := strengthDayOffset(now, now.Location(), 1-days)
 		limit := 0
 		if a.ID == "" {
 			limit = 500

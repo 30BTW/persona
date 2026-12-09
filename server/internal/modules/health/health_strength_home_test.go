@@ -1,6 +1,8 @@
 package health
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -199,6 +201,197 @@ func TestStrengthRecentRecordsOrdersSameDayNewestFirst(t *testing.T) {
 		records := strengthRecentRecords(rows, []assistantwire.StrengthExercise{bench, squat}, now, loc, "en")
 		if len(records) != 2 || records[0].Title != squat.Name || records[1].Title != bench.Name {
 			t.Fatalf("records order = %+v, want %s (18:00) before %s (09:00)", records, squat.Name, bench.Name)
+		}
+	})
+}
+
+type planLookupStore struct {
+	*memStrengthStore
+	draft        *assistantwire.StrengthDraft
+	gotFrom      time.Time
+	gotUntil     time.Time
+	latestCalled bool
+}
+
+func (p *planLookupStore) HealthStrengthDraftByCard(_ context.Context, _ string) (*assistantwire.StrengthDraft, error) {
+	return p.draft, nil
+}
+
+func (p *planLookupStore) HealthStrengthWorkoutLatest(_ context.Context, from, until time.Time) (*assistantwire.StrengthWorkout, error) {
+	p.latestCalled = true
+	p.gotFrom = from
+	p.gotUntil = until
+	return nil, nil
+}
+
+type nilLocationHost struct{ Host }
+
+func (nilLocationHost) Location(context.Context) *time.Location { return nil }
+
+func TestStrengthMidnightDSTAndNilLocation(t *testing.T) {
+	// America/Havana springs forward at midnight on 2026-03-08 (00:00 -> 01:00 CDT).
+	havana, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bench := assistantwire.StrengthExercise{ID: healthIntakeUUID("dst-bench"), Name: "Bench Press", WeightRule: "stack", Primary: []string{"Chest"}}
+
+	t.Run("strengthDay stays on calendar date on midnight-DST spring-forward", func(t *testing.T) {
+		now := time.Date(2026, 3, 8, 12, 0, 0, 0, havana)
+		day := strengthDay(now, havana)
+		if day.Format("2006-01-02") != "2026-03-08" {
+			t.Fatalf("strengthDay(2026-03-08, Havana) = %v (%s), want 2026-03-08", day, day.Format("2006-01-02"))
+		}
+	})
+
+	t.Run("home 7-day chart does not drop or duplicate spring-forward day", func(t *testing.T) {
+		// On spring-forward day (2026-03-08), labels must be 03-02..03-08 and include sets from 03-08.
+		onDST := time.Date(2026, 3, 8, 12, 0, 0, 0, havana)
+		rowsOn := []assistantwire.StrengthSet{
+			{ExerciseID: bench.ID, Weight: 60, Reps: 10, At: time.Date(2026, 3, 8, 1, 30, 0, 0, havana)},
+			{ExerciseID: bench.ID, Weight: 60, Reps: 10, At: time.Date(2026, 3, 1, 23, 30, 0, 0, havana)}, // 7+ days ago: excluded
+		}
+		chartOn := strengthHomeChartInView(t, drawStrengthPage(strengthPageState{Page: "strength.home"}, []assistantwire.StrengthExercise{bench}, rowsOn, nil, nil, onDST, havana, "en", 11))
+		wantOnLabels := []string{"03-02", "03-03", "03-04", "03-05", "03-06", "03-07", "03-08"}
+		wantOnValues := []float64{0, 0, 0, 0, 0, 0, 1}
+		for i, pt := range chartOn.Series[0].Points {
+			if pt.Label != wantOnLabels[i] || pt.Value != wantOnValues[i] {
+				t.Fatalf("on spring-forward point[%d] = %+v, want %s=%g (all=%+v)", i, pt, wantOnLabels[i], wantOnValues[i], chartOn.Series[0].Points)
+			}
+		}
+
+		// Two days after spring-forward (2026-03-10), 03-08 falls inside the 7-day loop and must appear once (not duplicate 03-07).
+		afterDST := time.Date(2026, 3, 10, 12, 0, 0, 0, havana)
+		rowsAfter := []assistantwire.StrengthSet{
+			{ExerciseID: bench.ID, Weight: 60, Reps: 10, At: time.Date(2026, 3, 8, 10, 0, 0, 0, havana)},
+			{ExerciseID: bench.ID, Weight: 60, Reps: 10, At: time.Date(2026, 3, 7, 10, 0, 0, 0, havana)},
+		}
+		chartAfter := strengthHomeChartInView(t, drawStrengthPage(strengthPageState{Page: "strength.home"}, []assistantwire.StrengthExercise{bench}, rowsAfter, nil, nil, afterDST, havana, "en", 11))
+		wantAfterLabels := []string{"03-04", "03-05", "03-06", "03-07", "03-08", "03-09", "03-10"}
+		wantAfterValues := []float64{0, 0, 0, 1, 1, 0, 0}
+		for i, pt := range chartAfter.Series[0].Points {
+			if pt.Label != wantAfterLabels[i] || pt.Value != wantAfterValues[i] {
+				t.Fatalf("after spring-forward point[%d] = %+v, want %s=%g (all=%+v)", i, pt, wantAfterLabels[i], wantAfterValues[i], chartAfter.Series[0].Points)
+			}
+		}
+	})
+
+	t.Run("overview weekly muscle count includes Monday sets on Sunday spring-forward", func(t *testing.T) {
+		// 2026-03-08 is Sunday; Monday of the same week is 2026-03-02.
+		sundayDST := time.Date(2026, 3, 8, 12, 0, 0, 0, havana)
+		mondayMorning := time.Date(2026, 3, 2, 10, 0, 0, 0, havana)
+		rows := []assistantwire.StrengthSet{
+			{ExerciseID: bench.ID, Weight: 60, Reps: 10, At: mondayMorning},
+		}
+		view := drawStrengthPage(strengthPageState{Page: "strength.overview"}, []assistantwire.StrengthExercise{bench}, rows, nil, nil, sundayDST, havana, "en", 11)
+		wantMuscles := i18n.T("en", "assistant-health_strength.muscles")
+		foundChest := false
+		for _, sec := range view.Sections {
+			if sec.Title == wantMuscles {
+				for _, item := range sec.Items {
+					if item.Title == "Chest" {
+						foundChest = true
+					}
+				}
+			}
+		}
+		if !foundChest {
+			t.Fatalf("Monday set dropped from weekly muscle count on Sunday spring-forward: %+v", view.Sections)
+		}
+	})
+
+	t.Run("30-day PR and exercise windows do not bleed into day -31 across midnight-DST", func(t *testing.T) {
+		// When now is 2026-04-06 (30-day window starts 2026-03-08), a set on 2026-03-07 23:30 CST is day -31 and must be excluded.
+		now := time.Date(2026, 4, 6, 12, 0, 0, 0, havana)
+		dayBeforeStart := time.Date(2026, 3, 7, 23, 30, 0, 0, havana)
+		baseline := time.Date(2026, 2, 1, 10, 0, 0, 0, havana)
+		rows := []assistantwire.StrengthSet{
+			{ID: "pr-outside", ExerciseID: bench.ID, Weight: 80, Reps: 5, At: dayBeforeStart},
+			{ID: "base", ExerciseID: bench.ID, Weight: 60, Reps: 5, At: baseline},
+		}
+		gotSets := strengthPageSets(rows, strengthPageState{Exercise: bench.ID, Days: 30}, now, havana)
+		if len(gotSets) != 0 {
+			t.Fatalf("strengthPageSets included day -31 set across midnight-DST: %+v", gotSets)
+		}
+		gotRecords := strengthRecentRecords(rows, []assistantwire.StrengthExercise{bench}, now, havana, "en")
+		if len(gotRecords) != 0 {
+			t.Fatalf("strengthRecentRecords included day -31 PR across midnight-DST: %+v", gotRecords)
+		}
+	})
+
+	t.Run("CardAction plan lookup uses exact local day bounds across midnight-DST and handles nil location", func(t *testing.T) {
+		ctx := context.Background()
+		weight := 50.0
+		rawBody, _ := json.Marshal(strengthDraftBody{Sets: []draftSet{{Exercise: bench.ID, Weight: &weight, Reps: 8}}})
+
+		runCard := func(t *testing.T, zone string, nilLoc bool, planDay time.Time) (time.Time, time.Time) {
+			t.Helper()
+			base := newMemStrengthStore(t)
+			if _, _, err := base.HealthStrengthExerciseSave(ctx, bench); err != nil {
+				t.Fatal(err)
+			}
+			d := &assistantwire.StrengthDraft{
+				ID:           healthIntakeUUID("plan-dst"),
+				Kind:         "plan",
+				Status:       "open",
+				Revision:     1,
+				Body:         rawBody,
+				PlanDay:      &planDay,
+				Conversation: "conv-1",
+				MachineID:    "m-1",
+				CardID:       strengthCardPrefix + "dst",
+				CardVersion:  1,
+			}
+			st := &planLookupStore{memStrengthStore: base, draft: d}
+			s := newServiceOn(t, newFakeHub(), st)
+			if zone != "" {
+				setSettings(t, s, func(cfg *Settings) { cfg.Timezone = zone })
+			}
+			if nilLoc {
+				s = New(nilLocationHost{Host: s.h})
+			}
+			res, err := s.CardAction(ctx, assistantwire.HealthCardAction{
+				Key:          d.CardID,
+				Conversation: d.Conversation,
+				Version:      1,
+				Action:       "save",
+				Declared:     true,
+				ClientMsgID:  "msg-1",
+			})
+			if err != nil || res.Outcome != "done" || !st.latestCalled {
+				t.Fatalf("CardAction = (%+v, %v), latestCalled=%v", res, err, st.latestCalled)
+			}
+			return st.gotFrom, st.gotUntil
+		}
+
+		// Day before spring-forward (2026-03-07): must cover all 24h up to 2026-03-08 01:00 CDT.
+		from7, until7 := runCard(t, "America/Havana", false, time.Date(2026, 3, 7, 0, 0, 0, 0, time.UTC))
+		wantFrom7 := time.Date(2026, 3, 7, 0, 0, 0, 0, havana)
+		wantUntil7 := time.Date(2026, 3, 8, 1, 0, 0, 0, havana)
+		if !from7.Equal(wantFrom7) || !until7.Equal(wantUntil7) {
+			t.Fatalf("2026-03-07 lookup = [%v, %v), want [%v, %v)", from7, until7, wantFrom7, wantUntil7)
+		}
+
+		// Spring-forward day (2026-03-08): must cover [2026-03-08 01:00 CDT, 2026-03-09 00:00 CDT).
+		from8, until8 := runCard(t, "America/Havana", false, time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC))
+		wantFrom8 := time.Date(2026, 3, 8, 1, 0, 0, 0, havana)
+		wantUntil8 := time.Date(2026, 3, 9, 0, 0, 0, 0, havana)
+		if !from8.Equal(wantFrom8) || !until8.Equal(wantUntil8) {
+			t.Fatalf("2026-03-08 lookup = [%v, %v), want [%v, %v)", from8, until8, wantFrom8, wantUntil8)
+		}
+
+		// Nil Location(ctx) must fall back to UTC without panicking.
+		fromNil, untilNil := runCard(t, "", true, time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC))
+		wantFromNil := time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC)
+		wantUntilNil := time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC)
+		if !fromNil.Equal(wantFromNil) || !untilNil.Equal(wantUntilNil) {
+			t.Fatalf("nil-loc lookup = [%v, %v), want [%v, %v)", fromNil, untilNil, wantFromNil, wantUntilNil)
+		}
+
+		// drawStrengthPage and strengthPage HTTP must also handle nil location without panicking.
+		view := drawStrengthPage(strengthPageState{Page: "strength.home"}, []assistantwire.StrengthExercise{bench}, nil, nil, nil, time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC), nil, "en", 11)
+		if err := wire.CheckView(&view); err != nil {
+			t.Fatalf("drawStrengthPage(nil loc): %v", err)
 		}
 	})
 }
