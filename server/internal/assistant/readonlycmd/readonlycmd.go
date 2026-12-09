@@ -63,7 +63,9 @@ func safeReadonlyRedirect(redirect string) bool {
 		return true
 	}
 	for _, tok := range strings.Fields(redirect) {
-		if tok != "2>&1" && tok != "2>/dev/null" {
+		switch tok {
+		case "2>&1", "1>&2", ">&2", ">/dev/null", "1>/dev/null", "2>/dev/null", "&>/dev/null":
+		default:
 			return false
 		}
 	}
@@ -180,7 +182,7 @@ func safeReadonlyGit(args []string, cwd string) bool {
 	i := 0
 	for i < len(args) {
 		a := args[i]
-		if a == "--no-pager" {
+		if a == "--no-pager" || a == "-P" || a == "--no-optional-locks" || a == "--literal-pathspecs" {
 			i++
 			continue
 		}
@@ -592,9 +594,10 @@ func safeReadonlySearch(args []string, cwd string, isRG bool) bool {
 	}
 	if isRG {
 		for _, f := range []string{
-			"-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not",
-			"--max-depth", "--max-columns", "--max-filesize", "--sort", "--sortr",
-			"-j", "--threads", "--engine", "-E", "--encoding", "--color", "--context", "--replace",
+			"-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not", "--type-add", "--type-clear",
+			"--max-depth", "--maxdepth", "--max-columns", "--max-filesize", "--sort", "--sortr",
+			"-j", "--threads", "--engine", "-E", "--encoding", "--color", "--colors", "--context", "--replace",
+			"--field-context-separator", "--field-match-separator", "--context-separator", "--path-separator",
 		} {
 			valueFlags[f] = true
 		}
@@ -607,7 +610,10 @@ func safeReadonlySearch(args []string, cwd string, isRG bool) bool {
 		}
 		shortValueFlags['D'] = true
 	}
-	hasPattern := false
+	hasPatternFlag := false
+	filesMode := false
+	typeListMode := false
+	var pos []string
 	endOfFlags := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -618,11 +624,15 @@ func safeReadonlySearch(args []string, cwd string, isRG bool) bool {
 			}
 			if strings.HasPrefix(a, "--") {
 				flag, _, hasVal := strings.Cut(a, "=")
-				if isRG && flag == "--files" {
+				if isRG && (flag == "--files" || flag == "--type-list") {
 					if hasVal {
 						return false
 					}
-					hasPattern = true
+					if flag == "--files" {
+						filesMode = true
+					} else {
+						typeListMode = true
+					}
 					continue
 				}
 				if matchesLongFlagPrefix(flag, "--file", len("--fil")) ||
@@ -647,7 +657,7 @@ func safeReadonlySearch(args []string, cwd string, isRG bool) bool {
 					return false
 				}
 				if flag == "--regexp" {
-					hasPattern = true
+					hasPatternFlag = true
 					if !hasVal {
 						if i+1 >= len(args) {
 							return false
@@ -669,7 +679,7 @@ func safeReadonlySearch(args []string, cwd string, isRG bool) bool {
 					if i+1 >= len(args) {
 						return false
 					}
-					hasPattern = true
+					hasPatternFlag = true
 					i++
 					continue
 				}
@@ -689,7 +699,7 @@ func safeReadonlySearch(args []string, cwd string, isRG bool) bool {
 						return false
 					}
 					if ch == 'e' {
-						hasPattern = true
+						hasPatternFlag = true
 						if j == len(bundle)-1 {
 							if i+1 >= len(args) {
 								return false
@@ -711,15 +721,20 @@ func safeReadonlySearch(args []string, cwd string, isRG bool) bool {
 				continue
 			}
 		}
-		if !hasPattern {
-			hasPattern = true
-			continue
+		pos = append(pos, a)
+	}
+	if !filesMode && !typeListMode && !hasPatternFlag {
+		if len(pos) == 0 {
+			return false
 		}
-		if !safeReadonlyPath(a, cwd) {
+		pos = pos[1:]
+	}
+	for _, p := range pos {
+		if !safeReadonlyPath(p, cwd) {
 			return false
 		}
 	}
-	return hasPattern
+	return true
 }
 
 func safeReadonlyFileTool(args []string, cwd string, noFollow, rejectFiles0, noDeref bool, valueFlags map[string]bool) bool {
