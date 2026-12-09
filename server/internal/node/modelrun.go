@@ -453,11 +453,14 @@ func parseCodexExecOutput(out string) codexExecOut {
 	return res
 }
 
+// codexStderrText is what codex printed to stderr besides JSON lines. A launcher shell's startup notices (the
+// job-control warnings of a shell with no controlling terminal, isShellStartupNoise) come on every run, failed or
+// not; they go, so the summary names the real failure, and when nothing else is left the exit status does.
 func codexStderrText(out string) string {
 	var lines []string
 	for line := range strings.SplitSeq(textfmt.StripTerminalEscapes(out), "\n") {
 		line = strings.TrimSpace(line)
-		if line != "" && !json.Valid([]byte(line)) {
+		if line != "" && !json.Valid([]byte(line)) && !isShellStartupNoise(line) {
 			lines = append(lines, line)
 		}
 	}

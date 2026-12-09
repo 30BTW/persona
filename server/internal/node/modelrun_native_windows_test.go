@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,7 +26,11 @@ func init() {
 		return
 	}
 	if mode == "wait" {
-		time.Sleep(30 * time.Second)
+		// Run until the node's cancellation kills this process. Wait for a signal rather than a fixed while or
+		// select {}: a goroutine waiting for a signal never counts as a deadlock (docs/lessons/testing.md, #17740).
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, os.Interrupt)
+		<-stop
 		os.Exit(0)
 	}
 	if mode == "quiet" {
