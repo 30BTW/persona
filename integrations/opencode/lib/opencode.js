@@ -490,32 +490,38 @@ export function createOpencodeHost(deps, options = {}) {
     const seenIds = new Set()
     let complete = true
     try {
-      const catalog = await rows(
+      const d = await database()
+      if (!d) throw new Error('opencode database unavailable')
+      const catalog = d.all(
         'select id, title, directory, model, time_created, time_updated, time_archived from session_v2 where parent_id is null order by time_updated desc',
       )
-      if (!db) complete = false // the database could not be opened; rows() answered []
       for (const r of catalog) {
         if (!r?.id || seenIds.has(r.id)) continue
         seenIds.add(r.id)
         out.push(historyRowFromRoot(r))
       }
-      // Newly started sessions not yet flushed into opencode.db are history-visible too.
-      for (const [id, c] of createdSessions) {
-        if (seenIds.has(id)) continue
-        seenIds.add(id)
-        out.push(historyRowFromRoot({
-          id, title: c.title || null, directory: c.directory, model: c.model ? JSON.stringify({ id: c.model }) : null,
-          time_created: c.time_updated, time_updated: c.time_updated, time_archived: null,
-        }))
-      }
     } catch (err) {
       log(`persona: opencode list history: ${err.message}`)
+      if (/not an? (database|open)|closed/i.test(String(err?.message))) {
+        db = undefined
+        partsFor = undefined
+        partsPresent = false
+      }
       complete = false
       for (const r of listCache.rows) {
         if (!r?.id || seenIds.has(r.id)) continue
         seenIds.add(r.id)
         out.push(historyRowFromRoot(r))
       }
+    }
+    // Newly started sessions not yet flushed into opencode.db are history-visible too.
+    for (const [id, c] of createdSessions) {
+      if (seenIds.has(id)) continue
+      seenIds.add(id)
+      out.push(historyRowFromRoot({
+        id, title: c.title || null, directory: c.directory, model: c.model ? JSON.stringify({ id: c.model }) : null,
+        time_created: c.time_updated, time_updated: c.time_updated, time_archived: null,
+      }))
     }
     return rt.history(out, params, { complete })
   }
