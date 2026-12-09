@@ -218,10 +218,11 @@ func (b *runtimeRegistry) withShell(runtime, shell []proto.Launcher) []proto.Lau
 		names[l.Name] = i
 	}
 	out := slices.Clone(shell)
-	agyAssistant := false
+	var agyRuntime *proto.Launcher
 	for _, l := range runtime {
 		if l.Source == agyAgent && l.Name == agyAgent && l.Agent == agyAgent && l.Assistant && b.discoveredAgyAssistant() != nil {
-			agyAssistant = true
+			cp := l
+			agyRuntime = &cp
 		}
 		if i, exists := names[l.Name]; exists {
 			if shell[i].RuntimeFallback || pathWrapperOf(shell[i], l) {
@@ -236,10 +237,18 @@ func (b *runtimeRegistry) withShell(runtime, shell []proto.Launcher) []proto.Lau
 		}
 		out = append(out, l)
 	}
-	if agyAssistant {
+	if agyRuntime != nil {
 		for i, l := range out {
-			if l.Name != agyAgent && l.Agent == agyAgent && !l.RemoteAgent && !l.Assistant && hasDiscoveredAgyWrapperEnv(l.Name) {
+			if l.Agent == agyAgent && !l.RemoteAgent && !l.Assistant && hasDiscoveredAgyWrapperEnv(l.Name) {
 				out[i].Assistant = true
+				if l.Name == agyAgent {
+					if out[i].Model == "" && agyRuntime.Model != "" {
+						out[i].Model = agyRuntime.Model
+					}
+					if out[i].PermissionModes == 0 && agyRuntime.PermissionModes != 0 {
+						out[i].PermissionModes = agyRuntime.PermissionModes
+					}
+				}
 			}
 		}
 	}

@@ -60,7 +60,7 @@ var launcherCache struct {
 }
 
 func discoveredAgyWrapperEnv(name string) (map[string]string, bool) {
-	if name == "" || name == agyAgent {
+	if name == "" {
 		return nil, false
 	}
 	launcherCache.Lock()
@@ -76,7 +76,7 @@ func discoveredAgyWrapperEnv(name string) (map[string]string, bool) {
 }
 
 func hasDiscoveredAgyWrapperEnv(name string) bool {
-	if name == "" || name == agyAgent {
+	if name == "" {
 		return false
 	}
 	launcherCache.Lock()
@@ -140,6 +140,8 @@ printf '%s' "$__jl_path"
 printf '\035'
 PATH=$__jl_path
 if [ -n "$ZSH_VERSION" ]; then builtin whence -p claude 2>/dev/null; else builtin type -P claude 2>/dev/null; fi
+printf '\035'
+if [ -n "$ZSH_VERSION" ]; then whence -f agy 2>/dev/null || true; elif [ -n "$BASH_VERSION" ]; then declare -f agy 2>/dev/null || true; fi
 printf '\001persona-launchers-end\001'`
 
 // launcherBegin and launcherEnd frame what launcherScript prints (launcherOutput).
@@ -398,7 +400,8 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 	cursorPath, rest, _ := strings.Cut(rest, "\x1d")
 	agyPath, rest, _ := strings.Cut(rest, "\x1d")
 	shellNames, rest, _ := strings.Cut(rest, "\x1d")
-	pathVar, claudePath, _ := strings.Cut(rest, "\x1d")
+	pathVar, rest, _ := strings.Cut(rest, "\x1d")
+	claudePath, agyFuncDef, _ := strings.Cut(rest, "\x1d")
 	list = parseLaunchers(helper)
 	if list == nil {
 		list = []proto.Launcher{} // an empty discovery is still a valid cache entry
@@ -482,6 +485,11 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 		if _, listed := helperRows[bin.name]; strings.TrimSpace(bin.path) != "" && !listed && codex[bin.name] == nil {
 			list = append(list, proto.Launcher{Name: bin.name, Agent: bin.agent, Source: "zshrc",
 				DisplayName: bin.displayName, RuntimeFallback: bin.agent == agyAgent && !taken[bin.name]})
+			if bin.agent == agyAgent && taken[bin.name] {
+				if proxyEnv, ok := parseAgyProxyShellOverride(aliases, agyFuncDef); ok {
+					agyEnvs[agyAgent] = proxyEnv
+				}
+			}
 		}
 	}
 	agyAliases, agyAliasEnvs := parseAgyAliases(aliases)
