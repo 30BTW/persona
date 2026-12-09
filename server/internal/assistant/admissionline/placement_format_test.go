@@ -9,19 +9,11 @@ import (
 
 func TestPlacementFormatHelpers(t *testing.T) {
 	cands := []PlacementCandidateView{
-		{
-			Machine: "worker-offline",
-			Label:   "OfflineBox",
-			Hits:    []PlacementHitView{{Key: "offline"}},
-		},
-		{
-			Machine: "worker-online",
-			Label:   "OnlineBox",
-			Hits: []PlacementHitView{
-				{Key: "os_mismatch", Args: i18n.Args{"actual": "linux", "required": "darwin"}},
-				{Key: "launcher_missing", Args: i18n.Args{"launcher": "codex"}},
-			},
-		},
+		NewPlacementCandidateView("worker-offline", "OfflineBox", []PlacementHitView{NewPlacementHitView("offline", nil)}),
+		NewPlacementCandidateView("worker-online", "OnlineBox", []PlacementHitView{
+			NewPlacementHitView("os_mismatch", i18n.Args{"actual": "linux", "required": "darwin"}),
+			NewPlacementHitView("launcher_missing", i18n.Args{"launcher": "codex"}),
+		}),
 	}
 
 	msg := FormatPlacementNoMatch(i18n.En, cands)

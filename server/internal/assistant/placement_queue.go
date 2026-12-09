@@ -346,13 +346,13 @@ func placementCandidateViews(pl *placement, labelFn func(string) string) []admis
 	for i, c := range pl.Candidates {
 		hits := make([]admissionline.PlacementHitView, len(c.Hits))
 		for j, h := range c.Hits {
-			hits[j] = admissionline.PlacementHitView{Key: h.Key, Args: h.Args}
+			hits[j] = admissionline.NewPlacementHitView(h.Key, h.Args)
 		}
 		label := c.Machine
 		if labelFn != nil {
 			label = labelFn(c.Machine)
 		}
-		out[i] = admissionline.PlacementCandidateView{Machine: c.Machine, Label: label, Hits: hits}
+		out[i] = admissionline.NewPlacementCandidateView(c.Machine, label, hits)
 	}
 	return out
 }
