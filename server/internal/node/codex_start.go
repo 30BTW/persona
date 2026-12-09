@@ -879,7 +879,10 @@ func runStartFile(f codexStartFile, codex bool) error {
 		if err := os.Chdir(f.Dir); err != nil {
 			return fmt.Errorf("%s %v", codexStartError, err)
 		}
-		if _, set := os.LookupEnv("PWD"); set { // what the shell said its directory was: the one it runs in now
+		// PWD names the directory as opened, a symlinked project's path included: the native start's shell cds to the
+		// physical one (codexNativeStartScript) and restores this. That shell exports a PWD either way, so on Unix a
+		// start whose own environment has none sets it too, or Codex would see the physical path.
+		if _, set := os.LookupEnv("PWD"); set || runtime.GOOS != "windows" && filepath.IsAbs(f.Dir) {
 			env = append(withoutEnv(env, []string{"PWD"}), "PWD="+f.Dir)
 			explicit = append(explicit, "PWD="+f.Dir)
 		}

@@ -977,18 +977,22 @@ func TestCodexStartRestoresShellContextAfterRC(t *testing.T) {
 	if err := os.Symlink(dir, linkedDir); err != nil {
 		t.Fatal(err)
 	}
+	// noPWD starts codex-start with no PWD in its environment (go test gives the test one, which the helper would
+	// inherit): its shell must still end in the folder as opened, not the physical one (#27954).
 	for _, tc := range []struct {
 		name, shell, prompt string
-		symlink             bool
+		symlink, noPWD      bool
 	}{
-		{"zsh with prompt", "zsh", specialPrompt, false},
-		{"zsh without prompt", "zsh", "", false},
-		{"bash with prompt", "bash", specialPrompt, false},
-		{"bash without prompt", "bash", "", false},
-		{"zsh symlink with prompt", "zsh", specialPrompt, true},
-		{"zsh symlink without prompt", "zsh", "", true},
-		{"bash symlink with prompt", "bash", specialPrompt, true},
-		{"bash symlink without prompt", "bash", "", true},
+		{"zsh with prompt", "zsh", specialPrompt, false, false},
+		{"zsh without prompt", "zsh", "", false, false},
+		{"bash with prompt", "bash", specialPrompt, false, false},
+		{"bash without prompt", "bash", "", false, false},
+		{"zsh symlink with prompt", "zsh", specialPrompt, true, false},
+		{"zsh symlink without prompt", "zsh", "", true, false},
+		{"bash symlink with prompt", "bash", specialPrompt, true, false},
+		{"bash symlink without prompt", "bash", "", true, false},
+		{"zsh symlink without inherited PWD", "zsh", specialPrompt, true, true},
+		{"bash symlink without inherited PWD", "bash", specialPrompt, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requestedDir := dir
@@ -1060,7 +1064,11 @@ alias codex='codex --alias-already-expanded'
 			}
 			args, _ := json.Marshal([]string{file})
 			cmd := exec.Command(os.Args[0], "-test.run=^TestCodexStartHelper$")
-			cmd.Env = append(os.Environ(), "HOME="+home, "ZDOTDIR="+home, "SHELL="+shell,
+			env := os.Environ()
+			if tc.noPWD {
+				env = withoutEnv(env, []string{"PWD"})
+			}
+			cmd.Env = append(env, "HOME="+home, "ZDOTDIR="+home, "SHELL="+shell,
 				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "OUT="+out,
 				"PERSONA_HOME="+filepath.Join(root, "persona-home"), "PERSONA_AGENT_SANDBOX=off",
 				"PERSONA_CODEX_START_HELPER=1", "PERSONA_CODEX_START_ARGS="+string(args))
