@@ -53,15 +53,20 @@ function sources(dir: URL): string[] {
 describe("Settings loading boundaries", () => {
   it("imports what only those pages draw from those pages alone", () => {
     const base = new URL(root).pathname;
+    const checks = Object.entries(pages).map(([name, allowed]) => ({
+      name,
+      allowed,
+      staticImport: new RegExp(`^(?:import|export)\\s+(?!type\\b)[^;]*from\\s+["'](?:\\.{1,2}/)+(?:views/)?(?:settings(?:-v2)?/)?(?:integrations/)?${name}["']`, "m"),
+    }));
+    const violations: string[] = [];
     for (const file of sources(root)) {
       const rel = file.slice(base.length);
       const text = readFileSync(file, "utf8");
-      for (const [name, allowed] of Object.entries(pages)) {
-        if (allowed.includes(rel)) continue;
-        const staticImport = new RegExp(`^(?:import|export)\\s+(?!type\\b)[^;]*from\\s+["'](?:\\.{1,2}/)+(?:views/)?(?:settings(?:-v2)?/)?(?:integrations/)?${name}["']`, "m");
-        expect(text, `${rel} imports ${name}`).not.toMatch(staticImport);
+      for (const { name, allowed, staticImport } of checks) {
+        if (!allowed.includes(rel) && staticImport.test(text)) violations.push(`${rel} imports ${name}`);
       }
     }
+    expect(violations).toEqual([]);
   });
 
   it("keeps the retired Settings pages absent", () => {

@@ -708,7 +708,10 @@ Correct implementation needs node to include herdr scroll offset in frames or a 
 - Output URLs: `@xterm/addon-web-links`, http(s) only, click through `openLink`; no simultaneous `terminal_click` (`linkHit`).
 - Context menu: Copy / Paste / Select All / Find… / Clear Selection, existing `Menu` in `ui/atoms.tsx` unchanged. Since `Menu` anchors only to elements, a zero-size fixed element is placed at the mouse position. Blur xterm while menu is open (focused xterm swallows keys; Esc goes to program instead of closing menu).
 - Mac line-editing keys: ⌘⌫ → `\x15`, ⌘← → `\x01`, ⌘→ → `\x05`, only while controlling and with ⌘ alone (`lineEditBytes`).
-- Options: cursor style, blink; `persona.terminal.cursorStyle / cursorBlink`, defaults don't write keys. The renderer (`@xterm/addon-webgl`, dynamically loaded only for a terminal opened with WebGL chosen; context loss / no WebGL disposes it, falls back to DOM and sets the choice back to Standard) is chosen in Settings › Labs and read when a terminal opens (`docs/web/web.md`, "Labs"); the key `persona.terminal.webgl` is unchanged. Appearance (light / dark apart from the page) is section 29.
+- Options include cursor shape, cursor blink, renderer and appearance. Cursor defaults leave their storage keys unset
+  (`persona.terminal.cursorStyle` and `persona.terminal.cursorBlink`). Both terminal modes show the current renderer under
+  Terminal settings and can open Labs without leaving the page. See section 27 for renderer and width behavior, and
+  section 29 for appearance.
 - Focus: under control, clicking panel or refocusing window returns keyboard to terminal unless text is selected, a dialog/menu/popover is open, focus is in another input (including Find) or outside-panel control, or terminal is hidden beneath another retained terminal (`inert`).
 
 ### Verification
@@ -1268,16 +1271,16 @@ Shared `views/session/terminal/transfer.ts` (`FileTransfer`, also used by Single
 User screenshot: Claude table rows containing Chinese/fullwidth punctuation shift right border by 1–2 cells, adjacent fish pane's left border becomes jagged `||`. Moshi web lacks the issue, so its implementation was checked:
 
 - Moshi registers no Unicode-width addon (xterm default Unicode 6), no CJK font handling. Uses WebGL cell-grid rendering, bundled JetBrainsMono Nerd Font Mono, waiting on `document.fonts.load` before opening.
-- Persona Full view uses DOM renderer (Single pane WebGL optional in Settings › Labs, off by default), font stack `"JetBrains Mono", "SF Mono", ui-monospace, …`; fonts and CJK fallback (`cjk.ts`, `size-adjust` to exactly two cells) already existed, with `terminalFontReady` before opening.
+- At the time of the alignment investigation, Persona used DOM by default. Its font stack was `"JetBrains Mono", "SF Mono", ui-monospace, …`; fonts and CJK fallback (`cjk.ts`, `size-adjust` to exactly two cells) already existed, with `terminalFontReady` before opening.
 
-So rather than copy "switch to WebGL", measurements were taken in a temporary session first.
+The investigation measured both renderers in a temporary session.
 
 ### Cause
 
 - herdr positions the cursor before each wide glyph, so xterm's width decisions never shift buffer columns; they leave dirty cells instead.
 - In the DOM renderer, the browser's `text-spacing-trim: normal` (Chrome 123+ default) compresses fullwidth punctuation, and xterm's letter-spacing correction then draws `「` `」` `）` `，` about three cells wide, so borders after them drift.
 - xterm's default Unicode 6 width table disagrees with herdr on emoji (herdr draws them two cells wide and skips the second); Unicode 15 with grapheme clusters leaves only characters added after Unicode 15.
-- Font fallback is ruled out (`cjk.ts` already sizes CJK glyphs to exactly two cells). WebGL draws the borders straight but changes the default look, so it stays off.
+- Font fallback did not explain the drift. The CJK fallback in `cjk.ts` already sized its glyphs to two cells. WebGL drew the borders straight.
 
 The measurements (a temporary herdr session, headless Chrome) are in `docs/archive/integrations/terminal-records.md`.
 
@@ -1286,6 +1289,26 @@ The measurements (a temporary herdr session, headless Chrome) are in `docs/archi
 - `terminal.css`: `.xterm { text-spacing-trim: space-all; text-autospace: no-autospace }`. First fixes the measured cause; second (automatic CJK/Latin spacing) already defaults to `no-autospace` in Chrome 156, with no observed impact, but set explicitly because it also changes widths and browser-version defaults vary. **Not verified on a browser exhibiting that second issue**. Shared by Full view/Single pane, so both benefit. Safari `text-spacing-trim` support wasn't tested on a real Mac.
 - `widths.ts` (`matchHerdrWidths`, exported by `xterm.ts`): both xterms load `@xterm/addon-unicode-graphemes` (pinned 0.4.0, MIT, 34 KB mjs, dynamically loaded with xterm, not main bundle), activating `15-graphemes`.
 - Font stack, line height, `document.fonts.load`, `cjk.ts` unchanged: measurements ruled them out; no new bundled font/CJK fallback needed (Moshi bundles JetBrainsMono Nerd Font; Persona `--font-mono` falls back to system monospace if missing, cell width measured by xterm, border columns independent of font).
+
+### Renderer selection and recovery
+
+WebGL2 is the default for Single pane and Full view. During the Labs default rollout, choose **Standard** in
+**Settings › Labs › Terminal renderer** to use the DOM renderer for newly opened terminals in this browser. The
+saved `persona.terminal.webgl` value is `0` for Standard and `1` for WebGL. Reset removes the override.
+See [the Labs lifecycle](../web/web.md#labs).
+
+The shared WebGL manager loads the xterm addon on demand and keeps up to eight active contexts per page.
+A kept surface gives up its context when it is hidden or inert. A visible terminal that needs a slot can evict the
+least recently used renderer. Switching back or interacting with a visible evicted terminal lets it request a context
+again. Closing a surface or giving up a slot disposes the addon and releases its context through `WEBGL_lose_context`
+when the browser exposes that extension.
+Full view pauses WebGL when the shared machine terminal changes containers. It fits and redraws the existing xterm
+in the new container before attaching a fresh WebGL renderer.
+
+If the browser loses the context, the DOM renderer redraws the same buffer immediately, and the terminal tries
+WebGL again after 100 ms and, if needed, after 200 ms. If WebGL2 is unavailable or the retries fail, that terminal
+continues to use the DOM renderer. The saved preference still applies to other terminals. Both renderers use the
+same buffer, Unicode widths, input handlers, search and selection.
 
 ### Unresolved / caveats
 
@@ -1296,6 +1319,9 @@ The measurements (a temporary herdr session, headless Chrome) are in `docs/archi
 ### Tests
 
 - `cd web && npm test`: new `widths.test.ts` (default 😀 ✅ width 1; with addon, emoji/ZWJ family/flags/`❤️` width 2; ideographs/fullwidth punctuation 2; Latin/borders/`⌘ ✓ ★ →` 1).
+- After building the web app, run `npx playwright test --project=webgl` from `web/`. The mock-hub suite uses real
+  Chromium WebGL2 contexts to check release, recovery, both terminal modes, atlas paging and sharing, and grid
+  alignment at DPR 1, 1.25 and 2. It also exercises links, search and selection.
 - `scripts/test/web_herdr_full_cjk_e2e.py` (fake hub acting as client, positions each wide glyph like real herdr): four `│` borders per row within 0.25 cells of ASCII row (after fix max 0.08, without CSS max 4.77); second emoji cell has no previous-frame residue (without width table, `Z` remains); light/dark each once.
 - `scripts/test/web_herdr_full_live.py` / `web_herdr_full_conflicts_live.py` use same approach with real temporary herdr session; the archived measurements (`docs/archive/integrations/terminal-records.md`) used it.
 

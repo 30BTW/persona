@@ -69,6 +69,13 @@ Pitfalls, odd behavior, and the tradeoffs made at the time (originally in `CLAUD
 - herdr 0.9.5 has `pane.focus {pane_id}` over the socket, but CLI `herdr pane focus` has only `--direction`; focus by ID must use the socket. Old documentation claiming "herdr cannot focus by pane ID" applies only to older versions.
 - Share the full client for a computer: routing between sessions unmounts and remounts the page, so one client per page closes and reopens it every time (also losing the `xterm` screen). Keep the shared feed briefly after the last page unmounts (`LINGER_MS` in `full-registry.ts`) for the next page to take over. Also delay releasing the client when yielding (`YIELD_MS`), or it is released and reconnects between "unmount old page → mount new page".
 - To move xterm to another container, `appendChild` its `term.element` into the new container, then `fit` + `refresh`. Reattach size, drop, and paste listeners to the new container; do not call `term.open` twice. Hidden (`inert`) pages must not claim the feed: mount-time `unseen` has not been computed yet, so check `closest("[inert]")` directly.
+- WebGL addon disposal removes its canvas, but Chromium can retain the context until collection. Explicitly release it
+  when the terminal hibernates, moves or closes. When a retained tab loses `inert`, its computed visibility can stay
+  hidden for two animation frames with no intersection change. Recheck the style after it settles. During DPR
+  emulation, Chromium can also report CSS pixel dimensions
+  for the device-pixel box. Xterm 0.19 can then shrink the canvas while retaining its larger viewport, leaving a
+  blank screen even though atlas uploads continue. Compare actual terminal pixels at DPR above one and keep the
+  canvas backing size aligned with the viewport when the reported device box is wrong.
 - Terminal streams (observe, the phone's control) outlive the `terminal.watch` reply, so they hang off the hub connection's ctx (`rpc.ConnContext`), never `context.Background()` (#5331, fixed in #5351).
   A resident node serves each connection with a new `Node`: on `Background` the old one kept observing forever, and its control kept the attach slot, so the reconnected node got `attach_busy` until the lease ran out.
   To test what one connection leaves behind, serve it under a pprof label and count the goroutines carrying it (`goroutinesOf` in `terminal_conn_test.go`), plus the fake herdr's pids and slot file.

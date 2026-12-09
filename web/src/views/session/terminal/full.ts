@@ -8,6 +8,7 @@ import type { Terminal as XTerm } from "@xterm/xterm";
 import type { FitAddon as XFit } from "@xterm/addon-fit";
 import type { SearchAddon as XSearch } from "@xterm/addon-search";
 import { t as tr } from "../../../i18n";
+import { readTerminalRenderer } from "../../../lib/labs";
 import { openLink } from "../../../lib/links";
 import { followRoute, focusAddress, focusGuard, decideFocus, parseFocus, type HerdrFocus } from "../../../lib/herdr-focus";
 import { navigate } from "../../../lib/router";
@@ -53,8 +54,9 @@ import { cjkFontStack, terminalFontReady } from "./cjk";
 import { browserClipboard, clipboardFiles } from "./clipboard";
 import { findDecorations, pageDark, terminalColors } from "./colors";
 import { FileTransfer } from "./transfer";
+import { TerminalWebgl, type TerminalRendererState } from "./webgl-manager";
 
-export interface FullView {
+export interface FullView extends TerminalRendererState {
   /** xterm is loaded and open. */
   ready: boolean;
   status: FullStatus;
@@ -101,6 +103,8 @@ export class FullFeed {
   private view: FullView;
   private listeners = new Set<() => void>();
   private term: XTerm | null = null;
+  private webgl: TerminalWebgl | null = null;
+  private rendererChosen = readTerminalRenderer().value;
   private fontFamily = "";
   private fit: XFit | null = null;
   private search: XSearch | null = null;
@@ -168,6 +172,8 @@ export class FullFeed {
     );
     this.view = {
       ready: false,
+      renderer: "standard",
+      rendererFellBack: false,
       status: "connecting",
       note: "",
       cols: 0,
@@ -255,7 +261,8 @@ export class FullFeed {
     // refused — nothing running on the computer gets to read what the user copied.
     term.loadAddon(new ClipboardAddon(undefined, { readText: () => "", writeText: (_selection: string, text: string) => this.programCopied(text) }));
     matchHerdrWidths(term);
-    term.open(this.hostEl ?? host); // a page that claimed the feed meanwhile has moved the place
+    const currentHost = this.hostEl ?? host; // a page that claimed the feed meanwhile has moved the place
+    term.open(currentHost);
     this.term = term;
     this.fit = fit;
     this.search = search;
@@ -319,6 +326,9 @@ export class FullFeed {
       if (stack && !this.disposed && this.term && this.fontFamily === family) this.term.options.fontFamily = stack; // the cell is the same width: nothing resizes
     });
     this.measure(true);
+    if (this.rendererChosen === "webgl") {
+      this.webgl = new TerminalWebgl(term, currentHost, (state) => this.patch(state), this.claimed);
+    }
     this.begin();
   }
 
@@ -368,10 +378,13 @@ export class FullFeed {
     this.areaEl = area;
     const term = this.term;
     if (term?.element && term.element.parentElement !== host) {
+      // Pause GL on the old host. Refit and paint the buffer before a fresh renderer samples the new box.
+      this.webgl?.setPresented(false);
       host.appendChild(term.element);
       this.bindHost();
       this.measure(true);
       term.refresh(0, term.rows - 1);
+      this.webgl?.observeHost(host);
     } else if (term && !this.hostCleanup.length) {
       this.bindHost();
     }
@@ -388,6 +401,7 @@ export class FullFeed {
         if (stack && !this.disposed && this.term === term && this.fontFamily === family) term.options.fontFamily = stack;
       });
     }
+    this.webgl?.setPresented(true);
     this.retarget(sid);
     if (this.released) this.reconnect(delay);
     else if (this.view.status === "live") term?.focus();
@@ -400,6 +414,7 @@ export class FullFeed {
   yield(token: object, now = false) {
     if (this.owner !== token) return;
     this.owner = null;
+    this.webgl?.setPresented(false);
     clearTimeout(this.yieldTimer);
     if (now) return this.release();
     this.yieldTimer = window.setTimeout(() => {
@@ -464,6 +479,8 @@ export class FullFeed {
     clearTimeout(this.yieldTimer);
     this.cleanup.forEach((f) => f());
     this.cleanup = [];
+    this.webgl?.dispose();
+    this.webgl = null;
     this.term?.dispose();
     this.term = null;
     this.listeners.clear();

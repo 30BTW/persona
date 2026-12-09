@@ -77,13 +77,14 @@ import {
 } from "../../../lib/terminal-details";
 import { FIND_LIMIT, findIndex, findInLines, marksFor, stepFind, type FindMarks, type FindPos, type RowMatch } from "../../../lib/terminal-search";
 import { subscribeAppearance } from "../../../lib/terminal-appearance";
-import { readTerminalRenderer, writeTerminalRenderer, type TerminalRenderer } from "../../../lib/labs";
+import { readTerminalRenderer, type TerminalRenderer } from "../../../lib/labs";
 import { toast } from "../../../ui/atoms";
 import { copyNotice, copyWith, osc52Text, transferFiles } from "../../../lib/terminal-clipboard";
 import { cjkFontStack, terminalFontReady } from "./cjk";
 import { browserClipboard, clipboardFiles } from "./clipboard";
 import { findDecorations, terminalColors } from "./colors";
 import { FileTransfer } from "./transfer";
+import { TerminalWebgl, type TerminalRendererState } from "./webgl-manager";
 import { t } from "../../../i18n";
 
 /** Driving: not asked (off), asked (starting), granted (active), another program holds it and the user is to say
@@ -92,7 +93,7 @@ import { t } from "../../../i18n";
 export type Control = "off" | "starting" | "active" | "busy" | "declined" | "fitted";
 export type Why = "" | "taken" | "lost" | "unsupported" | "chosen";
 
-export interface FeedView {
+export interface FeedView extends TerminalRendererState {
   /** xterm is loaded and open. */
   ready: boolean;
   mode: "stream" | "poll";
@@ -159,10 +160,6 @@ export interface FeedView {
   /** Settings › Labs › Terminal renderer as this view opened with it (lib/labs.ts): read once, when the view is made, so
    *  changing it in Labs leaves this view as it is and applies to the next terminal opened. */
   rendererChosen: TerminalRenderer;
-  /** What draws this view right now: "standard" until the WebGL addon has loaded, and again after it failed. */
-  renderer: TerminalRenderer;
-  /** WebGL was chosen but failed in this view (no WebGL, or the GPU context was lost): it draws with the standard renderer. */
-  rendererFellBack: boolean;
   /** The search: the current match (0-based, -1 when none is current) among `count`; null while not searching. */
   find: { index: number; count: number } | null;
   /** The page's own rows (history, and the screen when the page draws it) that hold a match. */
@@ -199,15 +196,6 @@ const SETTLE_LIMIT_MS = 1_000;
 function typingIn(v: Pick<FeedView, "control" | "mode" | "wants" | "screenKeys">): boolean {
   if (v.control === "active") return true;
   return v.screenKeys && v.wants && (v.control === "off" || v.control === "fitted");
-}
-
-/** Disposes a renderer addon that may already be gone (a lost context disposes parts of it itself). */
-function disposeQuietly(addon: { dispose(): void }) {
-  try {
-    addon.dispose();
-  } catch {
-    // already disposed
-  }
 }
 
 function savedFontSize(): number {
@@ -279,7 +267,7 @@ export class TerminalFeed {
   private transfer: FileTransfer;
   /** A link was opened by this click (the click is not also a click in the terminal). */
   private linkHit = false;
-  private webglAddon: { dispose(): void } | null = null;
+  private webgl: TerminalWebgl | null = null;
   private search: XSearch | null = null;
   /** The search: what is looked for, the matches the page's rows hold, what xterm's screen holds, and which is current. */
   private found: { query: string; cs: boolean; pos: FindPos | null; rows: RowMatch[]; base: number; drawn: boolean; busy: boolean; screen: { index: number; count: number } } = {
@@ -518,7 +506,9 @@ export class TerminalFeed {
 
     this.measure(true); // the first grid sizes the empty terminal and is what driving asks for
     this.patch({ ready: true, fontFamily: family });
-    if (this.view.rendererChosen === "webgl") void this.enableWebgl();
+    if (this.view.rendererChosen === "webgl") {
+      this.webgl = new TerminalWebgl(term, host, (state) => this.patch(state));
+    }
     this.tick();
     void cjkFontStack(family).then((stack) => {
       if (!stack || this.disposed || !this.term) return;
@@ -538,6 +528,8 @@ export class TerminalFeed {
     clearTimeout(this.wheelTimer);
     this.cleanup.forEach((f) => f());
     this.cleanup = [];
+    this.webgl?.dispose();
+    this.webgl = null;
     this.term?.dispose();
     this.term = null;
     this.listeners.clear();
@@ -1529,56 +1521,6 @@ export class TerminalFeed {
     else localStorage.removeItem(BLINK_KEY);
     this.patch({ cursorBlink: on });
     if (this.term) this.term.options.cursorBlink = on;
-  }
-
-  // ── the renderer (Settings › Labs › Terminal renderer, lib/labs.ts) ─────────
-
-  /** WebGL instead of the DOM renderer, for a view opened with it chosen. The addon loads on first use (its own chunk).
-   *  A browser without WebGL, or a lost GPU context, goes back to the default renderer: see webglFailed. */
-  private async enableWebgl() {
-    if (this.webglAddon || !this.term) return;
-    let gl: { dispose(): void } | null = null;
-    try {
-      const { WebglAddon } = await import("@xterm/addon-webgl");
-      if (this.disposed || !this.term || this.webglAddon || this.view.rendererFellBack) return;
-      const addon = new WebglAddon();
-      gl = addon;
-      addon.onContextLoss(() => this.webglFailed("webgl_lost"));
-      this.term.loadAddon(addon);
-      this.webglAddon = addon;
-      this.patch({ renderer: "webgl" });
-    } catch {
-      if (gl && !this.webglAddon) disposeQuietly(gl);
-      if (!this.disposed) this.webglFailed("webgl_unavailable");
-    }
-  }
-
-  /** WebGL failed in this view: let go of the GL context so xterm draws with the DOM again (the screen's contents are
-   *  xterm's buffer, untouched by the renderer, so nothing typed or shown is lost), and go back to the standard renderer
-   *  in Labs too, so the next terminal doesn't fail the same way. Terminals already open keep theirs. */
-  private webglFailed(why: "webgl_lost" | "webgl_unavailable") {
-    if (this.view.rendererFellBack) return;
-    this.dropWebgl();
-    this.patch({ renderer: "standard", rendererFellBack: true });
-    const kept = writeTerminalRenderer("standard").ok;
-    if (why === "webgl_lost") toast(kept ? t("session-terminal-feed.webgl_lost") : t("session-terminal-feed.webgl_lost_unsaved"));
-    else toast(kept ? t("session-terminal-feed.webgl_unavailable") : t("session-terminal-feed.webgl_unavailable_unsaved"));
-  }
-
-  /** Lets go of the GL context (lost, or the view closing): xterm draws with the DOM again and repaints what it holds. */
-  private dropWebgl() {
-    const gl = this.webglAddon;
-    this.webglAddon = null;
-    if (!gl) return;
-    disposeQuietly(gl);
-    const term = this.term;
-    if (term && !this.disposed) {
-      try {
-        term.refresh(0, term.rows - 1);
-      } catch {
-        // xterm is closing
-      }
-    }
   }
 
   // ── search (lib/terminal-search.ts: what is searchable and in which order) ──

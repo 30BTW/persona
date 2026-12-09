@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Settings › Labs (#9877) through the generic configuration form: the terminal renderer module's choice kept in this
-// browser (Standard as no key), the old WebGL switch shown as WebGL, a value from another version named and left until a
+// browser (Standard as an explicit opt-out), the old WebGL switch shown as WebGL, a value from another version named and left until a
 // choice replaces it, a browser that won't keep the choice saying the save is unconfirmed, and another tab's change.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -92,7 +92,7 @@ describe("Settings › Labs", () => {
 
   it("shows the module's default in the footer and its scope, activation and rollback as details", async () => {
     await render();
-    expect(field().textContent).toContain(`${t("settings-configuration.default")} ${t("settings-labs.terminal_renderer_standard")}`);
+    expect(field().textContent).toContain(`${t("settings-configuration.default")} ${t("settings-labs.terminal_renderer_webgl")}`);
     expect([...field().querySelectorAll("dt")].map((d) => d.textContent)).toEqual([t("settings-labs.scope"), t("settings-labs.activation"), t("settings-labs.rollback")]);
     expect([...field().querySelectorAll("dd")].map((d) => d.textContent)).toEqual([
       t("settings-labs.scope_browser"),
@@ -101,23 +101,23 @@ describe("Settings › Labs", () => {
     ]);
   });
 
-  it("offers Standard and WebGL as one named choice, Standard chosen with nothing saved", async () => {
+  it("offers Standard and WebGL as one named choice, WebGL chosen with nothing saved", async () => {
     await render();
     expect(field().querySelector('[role="radiogroup"]')?.getAttribute("aria-label")).toBe(t("settings-labs.terminal_renderer"));
     expect(radios().map((r) => r.textContent)).toEqual([t("settings-labs.terminal_renderer_standard"), t("settings-labs.terminal_renderer_webgl")]);
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
   });
 
-  it("keeps WebGL as the old switch's value, says it is saved, and Reset removes it again", async () => {
+  it("saves Standard as an explicit opt-out and Reset restores the WebGL default", async () => {
     await render();
-    await click(radios()[1]);
-    expect(localStorage.getItem(KEY)).toBe("1");
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
+    await click(radios()[0]);
+    expect(localStorage.getItem(KEY)).toBe("0");
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
     expect(field().textContent).toContain(t("settings-configuration.saved"));
     const reset = [...field().querySelectorAll("button")].find((b) => b.textContent === t("settings-configuration.reset"))!;
     await click(reset);
     expect(localStorage.getItem(KEY)).toBeNull();
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
   });
 
   it("offers the main chat's task disclosure as an opt-in browser setting", async () => {
@@ -147,11 +147,11 @@ describe("Settings › Labs", () => {
   it("names a saved value it doesn't recognize, leaves it, and replaces it once a choice is made", async () => {
     localStorage.setItem(KEY, "webgl2");
     await render();
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
     expect(field().textContent).toContain(t("settings-labs.invalid"));
     expect(localStorage.getItem(KEY)).toBe("webgl2");
-    await click(radios()[1]);
-    expect(localStorage.getItem(KEY)).toBe("1");
+    await click(radios()[0]);
+    expect(localStorage.getItem(KEY)).toBe("0");
     expect(field().textContent).not.toContain(t("settings-labs.invalid"));
   });
 
@@ -160,9 +160,9 @@ describe("Settings › Labs", () => {
       throw new DOMException("full", "QuotaExceededError");
     });
     await render();
-    await click(radios()[1]);
+    await click(radios()[0]);
     expect(field().querySelector('[role="alert"]')?.textContent).toBe(t("settings-labs.save_failed"));
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
     expect(field().querySelector("[aria-live]")?.textContent).not.toContain(t("settings-configuration.saved"));
   });
 
@@ -172,15 +172,15 @@ describe("Settings › Labs", () => {
     });
     await render();
     expect(field().textContent).toContain(t("settings-labs.unreadable"));
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
   });
 
   it("follows a choice made in another tab", async () => {
     await render();
-    localStorage.setItem(KEY, "1");
+    localStorage.setItem(KEY, "0");
     act(() => void window.dispatchEvent(new StorageEvent("storage", { key: KEY })));
     await settle();
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
   });
 
   it("shows New To-dos & Tasks on by default and saves opt-out and Reset for the chosen manager", async () => {

@@ -80,6 +80,8 @@ async function context(browser, { width, theme, large }) {
   await ctx.addInitScript(({ theme, large }) => {
     if (sessionStorage.getItem("shell-tabs-seeded")) return; // a reload keeps what the page wrote
     sessionStorage.setItem("shell-tabs-seeded", "1");
+    // This check reads xterm's DOM rows.
+    localStorage.setItem("persona.terminal.webgl", "0");
     localStorage.setItem("persona.token", "mock");
     localStorage.setItem("persona.language", "en");
     localStorage.setItem("persona.theme", theme);
@@ -278,6 +280,8 @@ try {
     await mock("/mock/reset");
     const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, colorScheme: "light", reducedMotion: "reduce", serviceWorkers: "block" });
     await ctx.addInitScript(() => {
+      // This check reads xterm's DOM rows.
+      localStorage.setItem("persona.terminal.webgl", "0");
       localStorage.setItem("persona.token", "mock");
       localStorage.setItem("persona.language", "en");
       localStorage.setItem("persona.theme", "light");

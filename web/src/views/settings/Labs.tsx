@@ -1,5 +1,6 @@
 // Settings › Labs (#9877, docs/web/web.md "Labs") admits a temporary trial or a stable/new implementation choice.
-// Keep the stable default and a lossless rollback. Link a tracking issue with a plan to graduate or remove the trial.
+// Start with the stable default, and keep a lossless rollback for at least one stable release after the default flips.
+// Link a tracking issue with a plan to graduate or remove the trial.
 // Put permanent module switches in General and other lasting preferences in their owning category. Keep irreversible
 // changes, internal debug controls and placeholder demos out of Labs. ConfigurationForm draws each trial's source.
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";

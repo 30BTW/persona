@@ -2131,7 +2131,7 @@ Two-column pages (Inbox, Knowledge) switch to one column according to their own 
     Terminal settings › Mouse › Local selection restores the original drag-selection / context-menu behavior, with Shift passing to the program. ⌘ and touch remain local. No hover events sent. Feature `terminal_mouse`.
   - **Mac line-editing keys** (while in control, in xterm's custom key handler, `lineEdit`): ⌘⌫ → ^U, ⌘← → ^A, ⌘→ → ^E, alongside existing Shift+Enter (ESC CR); combinations with extra modifiers are unchanged.
   - **New terminal settings**: cursor style (Block / Bar / Underline) and cursor blink, stored as `persona.terminal.cursorStyle` / `cursorBlink`; defaults (block, no blink) write no keys and leave default appearance pixel-identical. Cursor style only affects xterm's cursor; the page-drawn cursor in Wrap mode is unchanged.
-    The renderer (DOM or WebGL, `persona.terminal.webgl`) is chosen in Settings › Labs ("Labs" above, #9877); Terminal settings shows this terminal's renderer and links there.
+    Both terminal views use WebGL by default. Terminal settings shows which renderer is active and links to the Standard fallback in Settings › Labs ([Terminal renderer](#labs), #9877).
   - **Focus policy**: while in control, clicking anywhere in the panel or regaining window focus returns the keyboard to the terminal, unless text is selected, a dialog / menu / overlay is open, focus is in another input (including search), focus is on a control outside the panel, or this terminal is covered by another (`shouldRefocus` in `lib/terminal-details.ts`; page facts in `terminal/focus.ts`). View only never steals focus.
   - **Search** (`terminal/FindBar.tsx`, `@xterm/addon-search`): with terminal focus, ⌘F (Mac) / Ctrl+Shift+F (other OS; Ctrl+F also works when not in control, while ^F belongs to the program in control) opens a find bar at the top of the panel: search as you type, Enter next, Shift+Enter previous, Aa case-sensitive, Esc or × closes (Esc not sent to the program).
     A selected line becomes the initial query. The find bar only acts within the panel and registers no global shortcut. Search scope is in `docs/integrations/terminal.md` section 20.
@@ -2756,29 +2756,19 @@ uniform timeline rail immediately and stops all background model calls with zero
 Older hubs that omit boolean `timeline_highlights` degrade to a read-only row with an update hint. Graduation or
 removal is tracked in #18813.
 
-**Terminal renderer** (`web/src/lib/labs-terminal.ts` over `web/src/lib/labs.ts`). Single pane terminals
-(`views/session/terminal/feed.ts`) draw with xterm's DOM renderer (Standard, the default) or WebGL (`@xterm/addon-webgl`,
-its own chunk, loaded only when chosen). Full view always uses the DOM renderer and is not affected. It is kept by this
-browser (`localStorage`) because GPU support differs per browser and machine; it never reaches the hub, another browser,
-device or user. Its document has one segmented choice with details for scope, activation and rollback. No request
-leaves the page.
-- Storage: the key `persona.terminal.webgl` with WebGL as `1`, the Terminal settings switch's from before Labs, so a saved
-  choice keeps working and an older build reads the same value back. Standard writes nothing. A value this build doesn't
-  recognize reads as Standard, is left in place and is named in a notice until a choice replaces it; storage the page
-  can't read shows Standard with a notice. A write the browser throws on or doesn't read back fails with the module's
-  message, which says only that the save couldn't be confirmed (the stored value may or may not have changed). The
-  revision follows what is stored, so a choice made in another tab is a conflict for a stale page, and the page follows
-  other tabs through `subscribe`.
-- A terminal reads the choice when it is made (`rendererChosen`); a change in Labs leaves open terminals, and what was
-  typed in them, as they are; the next terminal opened (or the page after a reload) uses it.
-- Terminal settings has no WebGL switch of its own: its Renderer row says what draws this terminal (Standard, WebGL, or
-  Standard after WebGL stopped) and has a Labs button. It opens the same Labs page in a dialog over the page (a sheet on a
-  phone; `LabsDialog`, loaded on first open), as Edit shortcuts opens its editor, never Settings in place of the page:
-  the chat beside the terminal stays mounted with its unsent draft and any open image editor.
-- If WebGL cannot start or its GPU context is lost, that terminal disposes the addon, xterm repaints with the DOM renderer
-  from its unchanged buffer, input keeps flowing, and the choice is set back to Standard so the next terminal does not fail
-  the same way. A toast says so; if Standard could not be saved, it says that instead. A terminal that fell back stays on
-  Standard until it is opened again.
+**Terminal renderer** (#9877, #14468, `web/src/lib/labs-terminal.ts` over `web/src/lib/labs.ts`). WebGL now draws both
+Single pane and Full view terminals by default. The addon loads when a visible terminal needs it. During Stage 2, choose
+**Standard** in Settings › Labs to use xterm's DOM renderer. Keep this opt-out in Labs for at least one stable release
+that ships the new default. The choice stays in this browser because GPU support varies by browser and computer.
+- The browser keeps the override under `persona.terminal.webgl`. A saved `1` still selects WebGL, an explicit `0` selects
+  Standard, and Reset removes the key so the default applies. Older web builds draw in Standard for `0` and leave the
+  value in place on read. A storage value this version cannot read or recognize shows the default with a notice. A write
+  that throws or fails to read back reports an unconfirmed save. The revision follows the stored value and the form
+  follows changes in other browser tabs.
+- A new terminal reads the choice at creation. Reload the page to apply a change to an open terminal. The Renderer row
+  in Terminal settings opens the same Labs form over the page, so the chat beside the terminal keeps its unsent draft.
+- If WebGL is unavailable or recovery fails, the affected terminal draws the same buffer with Standard and continues to
+  accept input. The saved renderer choice remains available to newly opened terminals.
 
 **Agents Highlights tab** (#18803, #18806, #18807, `web/src/lib/labs-agents-highlights.ts`,
 `web/src/lib/agent-highlights.ts`, `web/src/views/agents/HighlightsList.tsx`). This assistant-scoped switch applies across

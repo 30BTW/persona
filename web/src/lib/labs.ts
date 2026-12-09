@@ -1,19 +1,18 @@
 import { useSyncExternalStore } from "react";
 
 // Settings › Labs' terminal renderer as this browser keeps it (#9877, docs/web/web.md "Labs"). The Labs page shows it
-// through the generic configuration form (lib/labs-terminal.ts turns it into a Document); Single pane terminals read it
-// here, once, when they open (views/session/terminal/feed.ts).
+// through the generic configuration form (lib/labs-terminal.ts turns it into a Document). Both terminal views read it
+// when they open.
 //
 // Scope: this browser only (localStorage). GPU support differs per browser and machine, so the choice never reaches the
 // hub, another browser, another device or another user, and it grants nothing: it picks between two renderers the page
 // already has.
 //
-// Storage: the key and its "1" are the Terminal settings switch's from before Labs, so a saved choice keeps working and
-// an older build reads the same value back. Standard (the default) writes nothing. A value this build does not recognize
-// reads as the default and is left in place until a choice replaces it.
+// Storage: WebGL keeps the old "1" value. Standard uses "0", which an older build also renders as Standard. With no
+// override the current default applies. Unknown values stay in place until a choice replaces them.
 
 export type TerminalRenderer = "standard" | "webgl";
-export const TERMINAL_RENDERERS: readonly TerminalRenderer[] = ["standard", "webgl"];
+export const DEFAULT_TERMINAL_RENDERER: TerminalRenderer = "webgl";
 export const TERMINAL_RENDERER_KEY = "persona.terminal.webgl";
 
 /** Where the value read came from. "invalid": something this build does not recognize was saved (left in place);
@@ -35,19 +34,27 @@ export function readTerminalRenderer(): LabState<TerminalRenderer> {
   try {
     raw = localStorage.getItem(TERMINAL_RENDERER_KEY);
   } catch {
-    return { value: "standard", source: "unreadable", raw: null };
+    return { value: DEFAULT_TERMINAL_RENDERER, source: "unreadable", raw: null };
   }
-  if (raw === null) return { value: "standard", source: "default", raw };
-  return raw === "1" ? { value: "webgl", source: "saved", raw } : { value: "standard", source: "invalid", raw };
+  if (raw === "1") return { value: "webgl", source: "saved", raw };
+  if (raw === "0") return { value: "standard", source: "saved", raw };
+  return { value: DEFAULT_TERMINAL_RENDERER, source: raw === null ? "default" : "invalid", raw };
 }
 
 const listeners = new Set<() => void>();
 
-/** Keeps a renderer: WebGL as "1", Standard as no key. A value that isn't one is refused, and a browser that does not
- *  keep it (storage off, full, or the write not read back) is reported, never taken as saved. */
+/** Keeps a renderer as an explicit choice. A value the source does not offer is refused. */
 export function writeTerminalRenderer(value: TerminalRenderer): LabWrite {
-  if (!TERMINAL_RENDERERS.includes(value)) return { ok: false, reason: "invalid" };
-  const raw = value === "webgl" ? "1" : null;
+  if (value === "webgl") return storeTerminalRenderer("1");
+  if (value === "standard") return storeTerminalRenderer("0");
+  return { ok: false, reason: "invalid" };
+}
+
+export function resetTerminalRenderer(): LabWrite {
+  return storeTerminalRenderer(null);
+}
+
+function storeTerminalRenderer(raw: "0" | "1" | null): LabWrite {
   try {
     if (raw === null) localStorage.removeItem(TERMINAL_RENDERER_KEY);
     else localStorage.setItem(TERMINAL_RENDERER_KEY, raw);

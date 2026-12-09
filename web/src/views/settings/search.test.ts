@@ -319,6 +319,15 @@ describe("the settings search's index", () => {
     }));
   });
 
+  it.each(languages)("finds the terminal renderer opt-out in Labs in $lang", ({ t, searchSettings }) => {
+    const title = t("settings-labs.terminal_renderer");
+    expect(searchSettings(title).groups).toContainEqual(expect.objectContaining({
+      tab: "labs",
+      anchor: `configuration-${TERMINAL_LABS_ID}-renderer`,
+      group: `${t("settings-labs.area_agents")} › ${title}`,
+    }));
+  });
+
   it.each(languages)("finds both the to-do detail and verification drawer trials in $lang", ({ t, searchSettings }) => {
     expect(searchSettings(t("settings-labs.todo_detail_title")).groups).toContainEqual(expect.objectContaining({
       tab: "labs", anchor: "todo-detail-layout-lab",
@@ -359,6 +368,7 @@ describe("the settings search's index", () => {
 
   it("lands every entry on something a page draws, and lists each once", { timeout: 20_000 }, () => {
     const { SEARCH_INDEX } = english;
+    const literals = new Set(Array.from(sources.matchAll(/\b(?:anchor|data-settings-row|data-settings-group|id)="([^"]*)"/g), (match) => match[1]));
     // anchors a page writes from a value: each one's source, and the values it takes
     const made: [RegExp, string, (rest: string) => boolean][] = [
       [/^shortcut-(.+)$/, "anchor={`shortcut-${s.id}`}", (id) => [...SHORTCUTS, ...LOCAL_SHORTCUTS].some((s) => s.id === id)],
@@ -367,7 +377,7 @@ describe("the settings search's index", () => {
       [/^configuration-(.+)$/, "data-settings-row={`configuration-${doc.id}-${field.id}`}", (id) => id === `${TERMINAL_LABS_ID}-renderer` || id === "sidebar-derived-nav-derived_nav" || id === "assistant-todos-v2-todos_v2" || id === "assistant-tasks-kernel-tasks_kernel" || /^channel-routing-feishu-thread_(mode|idle_hours)$/.test(id) || id === "assistant-timeline-highlights-timeline_highlights" || id === "assistant-agents-highlights-agents_highlights" || id === "assistant-worktree-build-cache-worktree_build_cache"],
     ];
     const drawn = (anchor: string) =>
-      new RegExp(`\\b(anchor|data-settings-row|data-settings-group|id)="${anchor}"`).test(sources) ||
+      literals.has(anchor) ||
       made.some(([re, code, takes]) => {
         const m = re.exec(anchor);
         return !!m && sources.includes(code) && takes(m[1]);

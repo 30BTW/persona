@@ -103,6 +103,8 @@ async function context(browser, { width, height, theme, large, extra = {} }) {
   await ctx.addInitScript(({ theme, large, extra }) => {
     if (sessionStorage.getItem("home-terminal-seeded")) return; // a reload keeps what the page wrote
     sessionStorage.setItem("home-terminal-seeded", "1");
+    // This check reads xterm's DOM rows.
+    localStorage.setItem("persona.terminal.webgl", "0");
     localStorage.setItem("persona.token", "mock");
     localStorage.setItem("persona.language", "en");
     localStorage.setItem("persona.theme", theme);
