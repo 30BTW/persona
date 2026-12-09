@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxtranslate"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -39,7 +40,7 @@ type inboxBook struct {
 	waitHook              func()         // tests: replaces the poll sleep while suggestFrom waits for startup
 	workbenchDraftHook    func()         // tests: runs after Workbench generation and before its card item is reloaded
 	onDemandDraftSaveHook func()         // tests: runs after an on-demand draft save attempt, before its failure tombstone
-	translating           sync.Mutex     // one translation pass at a time (inbox_translate.go)
+	translating           sync.Mutex     // one translation pass at a time (inboxtranslate_wire.go)
 	replies               sync.Map       // item id -> *inboxReply: replies to one item, one at a time (inbox_triage.go)
 	handingOff            sync.Map       // item id -> *sync.Mutex: hand-offs of one item, one at a time (inbox_handoff.go)
 	botHandoff            sync.Mutex     // one pass forwarding explicit owner bot mentions to the main conversation
@@ -54,8 +55,9 @@ type inboxBook struct {
 	folderCfgMu           sync.Mutex // one read-change-save of the folder settings at a time (inbox_folders.go)
 	foldering             sync.Mutex // one folder pass at a time
 	cardSends             cardLocks  // a message card's id → the lock its "Send" holds (sendFromCard)
-	// translations are the translations made, by model, text or mail and language (inbox_translate.go).
-	translations translateCache
+	// translation is the translation component (internal/assistant/inboxtranslate), with the translations made and the
+	// replies being translated: inboxtranslate() reads it and makes it at its first use (inboxtranslate_wire.go).
+	translation atomic.Pointer[inboxtranslate.Component]
 
 	// What the rounds and the hub's settings said of the sources (under srcMu, which is taken after mu when both
 	// are): the plugins' connectors (their new items are triaged before they enter; InboxConfig.Extensions names them

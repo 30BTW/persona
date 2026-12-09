@@ -1,4 +1,4 @@
-package assistant
+package inboxtranslate
 
 import "github.com/nwverse/persona/server/internal/assistant/translatesegment"
 

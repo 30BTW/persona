@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxtranslate"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -50,8 +51,8 @@ func TestReplyTranslationDoesNotReuseClippedShortText(t *testing.T) {
 	h.in.mu.Lock()
 	h.in.models[models.PurposeTranslate] = model
 	h.in.mu.Unlock()
-	text := strings.Repeat("x", translateText+20)
-	if _, err := h.Service.translateTexts(context.Background(), []string{text}, "en"); err != nil {
+	text := strings.Repeat("x", inboxtranslate.ShortTextMax+20)
+	if _, err := h.Service.inboxtranslate().Texts(context.Background(), []string{text}, "en"); err != nil {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(map[string]string{"text": text, "target": "en"})

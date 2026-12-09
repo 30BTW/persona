@@ -1408,7 +1408,8 @@ into a pause they would hardly have noticed. Background work is right to take a 
 on; a request someone is waiting for is not: the translate routes sit out a busy pause of up to ten seconds inside the
 request's deadline and send once more (`translateWaitingOut`), and a pause that remains is 429 `model_busy` with
 `Retry-After`, which the web's button waits out once more on its own. A used-up quota is never waited for
-(`server/internal/assistant/translate_busy_test.go`).
+(`server/internal/assistant/translate_busy_test.go`,
+`server/internal/assistant/inboxtranslate/inbox_translate_wait_test.go`).
 
 ## A status read for a handover is not a routing fact (#18782)
 

@@ -23,6 +23,7 @@ secondopinionadapt    14   # embeds nothing
 platform.Store        14   # the assistant's durable state, the store interface the root once declared itself
 ownerwords/progress   8    # embeds triage.Host
 segmentrotate         6    # embeds nothing
+inboxtranslate        5    # embeds platform.Base, platform.Routes
 task/taskapp          5    # embeds platform.Base
 commandgate           4    # embeds nothing
 launcherlist          4    # embeds nothing

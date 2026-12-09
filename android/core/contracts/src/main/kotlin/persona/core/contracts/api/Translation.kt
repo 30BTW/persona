@@ -66,7 +66,7 @@ data class MailTranslation(val subject: String, val text: String, val clipped: B
 /** The hub's translation of a mail item, done as it came in (`translations[target]` on the inbox item). */
 data class ItemTranslation(val subject: String, val preview: String)
 
-/** The manager's translations (`server/internal/assistant/inbox_translate.go`), relayed by the hub. */
+/** The manager's translations (`server/internal/assistant/inboxtranslate/inbox_translate.go`), relayed by the hub. */
 interface TranslationTransport {
     /** `POST /api/v1/translate {texts, target}`: short texts in order, "" where the model gave nothing. */
     suspend fun translate(texts: List<String>, target: String): List<String>

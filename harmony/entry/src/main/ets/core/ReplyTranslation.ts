@@ -2,7 +2,7 @@
  * Pure TypeScript reply translation streaming state machine, block assembly, `text_lang` family matching,
  * and translation settings helpers (#20951 + #21746 + #21763).
  * Aligned with `apple/Persona/App/ReplyTranslation.swift`, `apple/Persona/App/Translator.swift`,
- * `web/src/lib/reply-translation-stream.ts`, `server/internal/assistant/inbox_translate_stream.go`,
+ * `web/src/lib/reply-translation-stream.ts`, `server/internal/assistant/inboxtranslate/inbox_translate_stream.go`,
  * and `docs/protocol/protocol.md`.
  * Zero ArkUI dependencies so Node host tests can import directly.
  */

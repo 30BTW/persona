@@ -22,7 +22,7 @@ func RenderTranslateTexts(in Translation) string { return render("tools/translat
 func RenderTranslateMail(in Translation) string  { return render("tools/translate_mail", in) }
 
 // RenderTranslateSegments asks for a reply's blocks translated one by one, as tools/translate_segments_input writes
-// them (assistant/inbox_translate_stream.go).
+// them (assistant/inboxtranslate/inbox_translate_stream.go).
 func RenderTranslateSegments(in Translation) string { return render("tools/translate_segments", in) }
 
 // TranslateSegment is one block of a reply as the translation model reads it: its id and its text, the spans it

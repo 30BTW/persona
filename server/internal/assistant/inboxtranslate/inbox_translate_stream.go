@@ -1,4 +1,4 @@
-package assistant
+package inboxtranslate
 
 import (
 	"cmp"
@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/answerlang"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -29,7 +30,7 @@ import (
 // background with the model's own stream; the client then asks the same route for what came since its cursor
 // ({"id", "after"}), and the manager holds that request until there is more, for at most translatePollHold, so
 // every piece reaches the reader one round trip after the model wrote it. Each block's translation is kept by the
-// model, target and text (the inbox's translation cache), so the same reply, or what is left of one that stopped,
+// model, target and text (the translation cache), so the same reply, or what is left of one that stopped,
 // is translated again only where it was not before.
 //
 // Polling rather than a stream through the hub: the manager's answers reach the apps whole (one http.request on the
@@ -51,8 +52,8 @@ var (
 	translateIdle     = 10 * time.Second        // no poll for this long: the client is gone, the model is stopped
 )
 
-// translateEvent is one event of a reply's translation, in the order they happened.
-type translateEvent struct {
+// ReplyEvent is one event of a reply's translation, in the order they happened.
+type ReplyEvent struct {
 	Type string `json:"type"` // start, delta, end, wait, error, done
 	// ID is the block's (delta, end).
 	ID string `json:"id,omitempty"`
@@ -80,12 +81,12 @@ type translateBlockView struct {
 	Cont   string `json:"cont,omitempty"`
 }
 
-// translatePoll is the route's answer while a translation runs: its id, the events after the client's cursor, and
+// ReplyPoll is the route's answer while a translation runs: its id, the events after the client's cursor, and
 // the cursor to send next.
-type translatePoll struct {
-	ID     string           `json:"id"`
-	Events []translateEvent `json:"events"`
-	Next   int              `json:"next"`
+type ReplyPoll struct {
+	ID     string       `json:"id"`
+	Events []ReplyEvent `json:"events"`
+	Next   int          `json:"next"`
 }
 
 // replyTranslation is one reply's translation in the background.
@@ -95,7 +96,7 @@ type replyTranslation struct {
 	cancel context.CancelFunc
 
 	mu      sync.Mutex
-	events  []translateEvent
+	events  []ReplyEvent
 	ended   bool          // done or error was the last event
 	wake    chan struct{} // closed and replaced when an event comes
 	polling int           // polls waiting now
@@ -112,7 +113,7 @@ type replyTranslations struct {
 	jobs map[string]*replyTranslation
 }
 
-func (j *replyTranslation) add(ev translateEvent) {
+func (j *replyTranslation) add(ev ReplyEvent) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.ended {
@@ -129,11 +130,11 @@ func (j *replyTranslation) add(ev translateEvent) {
 
 // after is what came after cursor (consecutive deltas of one block as one), the cursor to send next, and whether the
 // translation has ended.
-func (j *replyTranslation) after(cursor int) ([]translateEvent, int, bool, <-chan struct{}) {
+func (j *replyTranslation) after(cursor int) ([]ReplyEvent, int, bool, <-chan struct{}) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	cursor = max(0, min(cursor, len(j.events)))
-	var out []translateEvent
+	var out []ReplyEvent
 	for _, ev := range j.events[cursor:] {
 		if n := len(out); ev.Type == "delta" && n > 0 && out[n-1].Type == "delta" && out[n-1].ID == ev.ID {
 			out[n-1].Text += ev.Text
@@ -142,7 +143,7 @@ func (j *replyTranslation) after(cursor int) ([]translateEvent, int, bool, <-cha
 		out = append(out, ev)
 	}
 	if out == nil {
-		out = []translateEvent{}
+		out = []ReplyEvent{}
 	}
 	return out, len(j.events), j.ended, j.wake
 }
@@ -209,21 +210,21 @@ type translateRequest struct {
 
 // serveTranslateStream answers a request with stream, id or cancel; false leaves the request to the whole reply's
 // route.
-func (s *Service) serveTranslateStream(w http.ResponseWriter, r *http.Request, in translateRequest) bool {
+func (c *Component) serveTranslateStream(w http.ResponseWriter, r *http.Request, in translateRequest) bool {
 	switch {
 	case in.ID != "":
-		s.pollTranslation(w, r, in)
+		c.pollTranslation(w, r, in)
 	case in.Stream:
-		s.startTranslation(w, r, in)
+		c.startTranslation(w, r, in)
 	default:
 		return false
 	}
 	return true
 }
 
-func (s *Service) startTranslation(w http.ResponseWriter, r *http.Request, in translateRequest) {
-	if strings.TrimSpace(in.Text) == "" || utf8.RuneCountInString(in.Text) > translateMessageText {
-		apierr.Write(w, http.StatusBadRequest, i18n.ErrEnglish("inbox-errors.translation_message_size", i18n.Args{"max": translateMessageText}))
+func (c *Component) startTranslation(w http.ResponseWriter, r *http.Request, in translateRequest) {
+	if strings.TrimSpace(in.Text) == "" || utf8.RuneCountInString(in.Text) > MessageTextMax {
+		apierr.Write(w, http.StatusBadRequest, i18n.ErrEnglish("inbox-errors.translation_message_size", i18n.Args{"max": MessageTextMax}))
 		return
 	}
 	lang, ok := assistantwire.TranslateLanguages[in.Target]
@@ -231,34 +232,34 @@ func (s *Service) startTranslation(w http.ResponseWriter, r *http.Request, in tr
 		apierr.Write(w, http.StatusBadRequest, i18n.ErrEnglish("inbox-errors.translation_target", i18n.Args{"target": strconv.Quote(in.Target)}))
 		return
 	}
-	fingerprint, err := s.translateFingerprint(r.Context())
+	fingerprint, err := c.Fingerprint(r.Context())
 	if err != nil {
-		s.writeTranslateError(w, "message", err)
+		c.writeTranslateError(w, "message", err)
 		return
 	}
 	reply := segmentReply(in.Text, in.Target)
 	// The translation outlives this request (the client polls for it) but not the manager.
-	words := i18n.From(r.Context()).Or(s.lang(r.Context()))
-	ctx, cancel := context.WithTimeout(i18n.With(s.runCtx(), words), replyTranslationTime)
+	words := i18n.From(r.Context()).Or(c.host.Lang(r.Context()))
+	ctx, cancel := context.WithTimeout(i18n.With(c.host.RunCtx(), words), replyTranslationTime)
 	j := &replyTranslation{id: replyTranslationID(), device: r.Header.Get(assistantwire.DeviceIDHeader), cancel: cancel,
 		wake: make(chan struct{}), created: time.Now()}
 	j.idle = time.AfterFunc(translateIdle, cancel)
-	start := translateEvent{Type: "start", Target: in.Target, Blocks: make([]translateBlockView, len(reply.blocks)), Suffix: &reply.suffix}
+	start := ReplyEvent{Type: "start", Target: in.Target, Blocks: make([]translateBlockView, len(reply.blocks)), Suffix: &reply.suffix}
 	for i, b := range reply.blocks {
 		start.Blocks[i] = translateBlockView{ID: b.id, Kind: b.kind, Prefix: b.prefix, Source: b.source, Cont: b.cont}
 	}
 	j.add(start)
-	todo := s.cachedSegments(j, reply.blocks, fingerprint, in.Target)
+	todo := c.cachedSegments(j, reply.blocks, fingerprint, in.Target)
 	j.blocks, j.cached = len(reply.blocks), len(reply.blocks)-len(todo)
-	s.replyTranslations.put(j)
+	c.replyTranslations.put(j)
 	if len(todo) == 0 {
-		s.finishTranslation(j, translateEvent{Type: "done"})
-		s.endTranslation(j)
+		c.finishTranslation(j, ReplyEvent{Type: "done"})
+		c.endTranslation(j)
 	} else {
-		go s.runTranslation(ctx, j, todo, fingerprint, in.Target, lang, answerLanguage(s.hello(r.Context()).Locale))
+		go c.runTranslation(ctx, j, todo, fingerprint, in.Target, lang, answerlang.Of(c.host.Hello(r.Context()).Locale))
 	}
 	events, next, _, _ := j.after(0)
-	apierr.WriteJSON(w, translatePoll{ID: j.id, Events: events, Next: next})
+	apierr.WriteJSON(w, ReplyPoll{ID: j.id, Events: events, Next: next})
 }
 
 func replyTranslationID() string {
@@ -269,16 +270,16 @@ func replyTranslationID() string {
 
 // pollTranslation answers a poll with what came after its cursor, waiting up to translatePollHold for something;
 // a cancel stops the translation.
-func (s *Service) pollTranslation(w http.ResponseWriter, r *http.Request, in translateRequest) {
-	j := s.replyTranslations.get(in.ID)
+func (c *Component) pollTranslation(w http.ResponseWriter, r *http.Request, in translateRequest) {
+	j := c.replyTranslations.get(in.ID)
 	if j == nil || j.device != r.Header.Get(assistantwire.DeviceIDHeader) {
 		apierr.WriteCode(w, http.StatusNotFound, "translation_gone", i18n.ErrEnglish("inbox-errors.translation_gone"))
 		return
 	}
 	if in.Cancel {
 		j.cancel()
-		s.replyTranslations.drop(j)
-		apierr.WriteJSON(w, translatePoll{ID: j.id, Events: []translateEvent{}, Next: in.After})
+		c.replyTranslations.drop(j)
+		apierr.WriteJSON(w, ReplyPoll{ID: j.id, Events: []ReplyEvent{}, Next: in.After})
 		return
 	}
 	j.seen(true)
@@ -294,19 +295,19 @@ func (s *Service) pollTranslation(w http.ResponseWriter, r *http.Request, in tra
 		hold.Stop()
 		events, next, _, _ = j.after(in.After)
 	}
-	apierr.WriteJSON(w, translatePoll{ID: j.id, Events: events, Next: next})
+	apierr.WriteJSON(w, ReplyPoll{ID: j.id, Events: events, Next: next})
 }
 
 // finishTranslation ends j with its last event (done or error), first logging how long the reader waited for the
 // first translated text and for the whole (#21767), never any of the reply's text. The line comes before the event, so
 // a client that has seen the end finds it in the log.
-func (s *Service) finishTranslation(j *replyTranslation, last translateEvent) {
-	s.logf("translate: message: %s", j.timing(last, time.Now()))
+func (c *Component) finishTranslation(j *replyTranslation, last ReplyEvent) {
+	c.host.Logf("translate: message: %s", j.timing(last, time.Now()))
 	j.add(last)
 }
 
 // timing is how j ended (done, or the error's code) after how long, when its first text came, and its blocks.
-func (j *replyTranslation) timing(last translateEvent, now time.Time) string {
+func (j *replyTranslation) timing(last ReplyEvent, now time.Time) string {
 	j.mu.Lock()
 	first := j.first
 	j.mu.Unlock()
@@ -322,25 +323,25 @@ func (j *replyTranslation) timing(last translateEvent, now time.Time) string {
 }
 
 // endTranslation lets an ended translation go after translateKeep.
-func (s *Service) endTranslation(j *replyTranslation) {
+func (c *Component) endTranslation(j *replyTranslation) {
 	j.mu.Lock()
 	j.idle.Stop()
 	j.mu.Unlock()
 	j.cancel()
-	time.AfterFunc(translateKeep, func() { s.replyTranslations.drop(j) })
+	time.AfterFunc(translateKeep, func() { c.replyTranslations.drop(j) })
 }
 
-// segmentKey keys a block's translation in the inbox's cache: by model, target, kind (segFinish depends on it) and
+// segmentKey keys a block's translation in the translation cache: by model, target, kind (segFinish depends on it) and
 // the text the model reads.
 func segmentKey(fingerprint, target string, b segBlock) string {
 	return translateKey("seg", fingerprint, target, b.kind, b.masked)
 }
 
 // cachedSegments ends the blocks translated before and returns the others.
-func (s *Service) cachedSegments(j *replyTranslation, blocks []segBlock, fingerprint, target string) []segBlock {
+func (c *Component) cachedSegments(j *replyTranslation, blocks []segBlock, fingerprint, target string) []segBlock {
 	var todo []segBlock
 	for _, b := range blocks {
-		if done, ok := s.inbox.translations.get(segmentKey(fingerprint, target, b)); ok {
+		if done, ok := c.translations.get(segmentKey(fingerprint, target, b)); ok {
 			j.add(segEnd(b, done))
 			continue
 		}
@@ -350,43 +351,43 @@ func (s *Service) cachedSegments(j *replyTranslation, blocks []segBlock, fingerp
 }
 
 // segEnd is a block's end with its finished translation.
-func segEnd(b segBlock, finished string) translateEvent {
+func segEnd(b segBlock, finished string) ReplyEvent {
 	if segSame(b, finished) {
-		return translateEvent{Type: "end", ID: b.id, Kept: true}
+		return ReplyEvent{Type: "end", ID: b.id, Kept: true}
 	}
-	return translateEvent{Type: "end", ID: b.id, Text: segRestore(finished, b.spans)}
+	return ReplyEvent{Type: "end", ID: b.id, Text: segRestore(finished, b.spans)}
 }
 
 // runTranslation translates the blocks not cached, a batch at a time, then once more the ones the model left out.
-func (s *Service) runTranslation(ctx context.Context, j *replyTranslation, todo []segBlock, fingerprint, target, lang, language string) {
-	defer s.endTranslation(j)
+func (c *Component) runTranslation(ctx context.Context, j *replyTranslation, todo []segBlock, fingerprint, target, lang, language string) {
+	defer c.endTranslation(j)
 	translated := 0
 	var missing []segBlock
 	for _, batch := range segBatches(todo) {
-		left, n, err := s.translateBatch(ctx, j, batch, fingerprint, target, lang, language)
+		left, n, err := c.translateBatch(ctx, j, batch, fingerprint, target, lang, language)
 		translated += n
 		if err != nil {
-			s.failTranslation(ctx, j, err)
+			c.failTranslation(ctx, j, err)
 			return
 		}
 		missing = append(missing, left...)
 	}
 	if len(missing) > 0 {
-		left, n, err := s.translateBatch(ctx, j, missing, fingerprint, target, lang, language)
+		left, n, err := c.translateBatch(ctx, j, missing, fingerprint, target, lang, language)
 		translated += n
 		if err != nil {
-			s.failTranslation(ctx, j, err)
+			c.failTranslation(ctx, j, err)
 			return
 		}
 		if translated == 0 && len(left) == len(todo) { // nothing came back at all
-			s.failTranslation(ctx, j, i18n.ErrEnglish("inbox-errors.translation_empty"))
+			c.failTranslation(ctx, j, i18n.ErrEnglish("inbox-errors.translation_empty"))
 			return
 		}
 		for _, b := range left {
-			j.add(translateEvent{Type: "end", ID: b.id, Kept: true})
+			j.add(ReplyEvent{Type: "end", ID: b.id, Kept: true})
 		}
 	}
-	s.finishTranslation(j, translateEvent{Type: "done"})
+	c.finishTranslation(j, ReplyEvent{Type: "done"})
 }
 
 // segBatches splits blocks into model calls of at most translateBatchRunes characters (a longer block alone).
@@ -412,7 +413,7 @@ func segBatches(blocks []segBlock) [][]segBlock {
 // translateBatch asks the model for blocks with its stream, ending each block as its segment closes. It returns the
 // blocks the model left out and how many it translated. A busy model that answered nothing yet is waited out once,
 // as translateWaitingOut does, the reader told why (wait).
-func (s *Service) translateBatch(ctx context.Context, j *replyTranslation, blocks []segBlock, fingerprint, target, lang, language string) ([]segBlock, int, error) {
+func (c *Component) translateBatch(ctx context.Context, j *replyTranslation, blocks []segBlock, fingerprint, target, lang, language string) ([]segBlock, int, error) {
 	if ctx.Err() != nil {
 		return nil, 0, ctx.Err()
 	}
@@ -442,7 +443,7 @@ func (s *Service) translateBatch(ctx context.Context, j *replyTranslation, block
 				restorers[id] = r
 			}
 			if shown := r.add(piece); shown != "" {
-				j.add(translateEvent{Type: "delta", ID: id, Text: shown})
+				j.add(ReplyEvent{Type: "delta", ID: id, Text: shown})
 			}
 		}, func(id, whole string) {
 			b, ok := byID[id]
@@ -455,12 +456,12 @@ func (s *Service) translateBatch(ctx context.Context, j *replyTranslation, block
 			}
 			done[id] = true
 			translated++
-			s.inbox.translations.put(segmentKey(fingerprint, target, b), finished)
+			c.translations.put(segmentKey(fingerprint, target, b), finished)
 			j.add(segEnd(b, finished))
 		})
 		// The effort is the Translation row's, as text and mail translation send it (#21578): thinking is off only
 		// where that row says so (a Claude Messages connection's Haiku, translateBaseline).
-		reply, err := s.models().PurposeModel(models.PurposeTranslate).Chat(ctx, ai.Request{System: system,
+		reply, err := c.host.Models().PurposeModel(models.PurposeTranslate).Chat(ctx, ai.Request{System: system,
 			Messages: []ai.Message{{Role: ai.RoleUser, Content: input}}, MaxTokens: min(4000+total*3, 32000),
 			OnText: func(piece string) { told = true; p.feed(piece) }})
 		if err == nil && !told { // a whole answer (a launcher's CLI): its segments at once
@@ -476,9 +477,9 @@ func (s *Service) translateBatch(ctx context.Context, j *replyTranslation, block
 	if pause := busyPause(err); pause != nil && !told {
 		wait := time.Until(pause.Until)
 		if wait <= translateBusyWait {
-			j.add(translateEvent{Type: "wait", Code: codeModelBusy, RetryAfter: max(1, int(math.Ceil(wait.Seconds()))),
+			j.add(ReplyEvent{Type: "wait", Code: CodeModelBusy, RetryAfter: max(1, int(math.Ceil(wait.Seconds()))),
 				Error: i18n.Localize(i18n.ErrEnglish("inbox-errors.translation_busy"), i18n.From(ctx))})
-			s.logf("translate: message: %s: %v; sent again when the pause ends", codeModelBusy, err)
+			c.host.Logf("translate: message: %s: %v; sent again when the pause ends", CodeModelBusy, err)
 			pauseEnds := time.NewTimer(max(wait, 0))
 			select {
 			case <-ctx.Done():
@@ -503,18 +504,18 @@ func (s *Service) translateBatch(ctx context.Context, j *replyTranslation, block
 
 // failTranslation ends a translation with its error as the JSON route would say it. One that was cancelled (the
 // client said so, stopped asking, or the manager stops) ends with code "cancelled" and no words: nobody reads them.
-func (s *Service) failTranslation(ctx context.Context, j *replyTranslation, err error) {
+func (c *Component) failTranslation(ctx context.Context, j *replyTranslation, err error) {
 	if ctx.Err() != nil {
-		s.logf("translate: message: stopped: %v", context.Cause(ctx))
-		s.finishTranslation(j, translateEvent{Type: "error", Code: "cancelled"})
+		c.host.Logf("translate: message: stopped: %v", context.Cause(ctx))
+		c.finishTranslation(j, ReplyEvent{Type: "error", Code: "cancelled"})
 		return
 	}
 	f := translateFailureOf(err)
 	code := cmp.Or(f.code, "internal")
-	s.logf("translate: message: %s: %v", code, err)
-	ev := translateEvent{Type: "error", Code: code, RetryAfter: f.retryAfter}
+	c.host.Logf("translate: message: %s: %v", code, err)
+	ev := ReplyEvent{Type: "error", Code: code, RetryAfter: f.retryAfter}
 	ev.Error, _ = apierr.LocalizedBody(f.status, f.code, f.words, i18n.From(ctx))["error"].(string)
-	s.finishTranslation(j, ev)
+	c.finishTranslation(j, ev)
 }
 
 // segStream reads the model's answer as it comes: <seg id="N">…</seg> after <seg id="N">…</seg>, anything outside
@@ -636,16 +637,16 @@ func translateFailureOf(err error) translateFailure {
 	case errors.Is(err, ai.ErrRefused):
 		return translateFailure{status: http.StatusUnprocessableEntity, code: assistantwire.CodeModelRefused, words: i18n.ErrEnglish("inbox-errors.translation_refused")}
 	case errors.As(err, &quota):
-		return translateFailure{status: http.StatusTooManyRequests, code: codeModelQuota, words: quota}
+		return translateFailure{status: http.StatusTooManyRequests, code: CodeModelQuota, words: quota}
 	case paused && pausedQuota:
-		return translateFailure{status: http.StatusTooManyRequests, code: codeModelQuota, words: i18n.ErrEnglish("inbox-errors.translation_quota")}
+		return translateFailure{status: http.StatusTooManyRequests, code: CodeModelQuota, words: i18n.ErrEnglish("inbox-errors.translation_quota")}
 	case busy != nil:
 		left := time.Until(busy.Until)
 		words := i18n.ErrEnglish("inbox-errors.translation_busy")
 		if left > time.Minute {
 			words = i18n.ErrEnglish("inbox-errors.translation_busy_minutes", i18n.Args{"minutes": int(math.Ceil(left.Minutes()))})
 		}
-		return translateFailure{status: http.StatusTooManyRequests, code: codeModelBusy, words: words, retryAfter: max(1, int(math.Ceil(left.Seconds())))}
+		return translateFailure{status: http.StatusTooManyRequests, code: CodeModelBusy, words: words, retryAfter: max(1, int(math.Ceil(left.Seconds())))}
 	}
 	return translateFailure{status: http.StatusBadGateway, words: err, gateway: true}
 }

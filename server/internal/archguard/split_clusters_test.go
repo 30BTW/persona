@@ -76,6 +76,10 @@ var movedClusters = []struct {
 	// size limits, a library with no Host. outbound_privacy.go stays in the root with the privacy screen's setting
 	// and model check; only its text rule moved.
 	{"assistant", "assistant/outboundtext", []string{"outbound_mentions"}, nil},
+	// The translation component (#7891): short texts, a mail by reference and a reply block by block.
+	// inboxtranslate_wire.go is the root's side of that boundary (the inbox's background pass and the translations its
+	// items keep) and matches no prefix here.
+	{"assistant", "assistant/inboxtranslate", []string{"inbox_translate"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

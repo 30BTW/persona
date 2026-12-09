@@ -47,7 +47,7 @@ func (s *Service) inboxRoutes() {
 	s.inboxHandoffRoutes()
 	s.inboxHistoryRoutes()
 	s.inboxTaskLinkRoutes()
-	s.translateRoutes()
+	s.inboxtranslate().Routes()
 	s.inboxScopeRoutes()
 	s.inboxSourceRoutes()
 	// Items of connectors (GitHub…) only go to apps that draw them (?sources=all): an older app would show a PR as

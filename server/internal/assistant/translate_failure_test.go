@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/inboxtranslate"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -102,7 +103,7 @@ func TestTranslateSaysAHeldConnectionIsOutOfQuota(t *testing.T) {
 	})
 	for range 2 {
 		status, body := serveJSON(t, s, "POST", "/api/v1/translate/message", "ja", translateReplyRequest)
-		if status != http.StatusTooManyRequests || body["code"] != codeModelQuota || body["error"] != i18n.T(i18n.Ja, "inbox-errors.translation_quota") {
+		if status != http.StatusTooManyRequests || body["code"] != inboxtranslate.CodeModelQuota || body["error"] != i18n.T(i18n.Ja, "inbox-errors.translation_quota") {
 			t.Fatalf("%d %v; want 429 model_quota in Japanese", status, body)
 		}
 	}
@@ -150,7 +151,7 @@ func TestTranslateSaysTheLauncherIsOutOfQuota(t *testing.T) {
 	}
 
 	status, body := serveJSON(t, s, "POST", "/api/v1/translate/message", "zh-Hans", translateReplyRequest)
-	if status != http.StatusTooManyRequests || body["code"] != codeModelQuota || body["error"] != want {
+	if status != http.StatusTooManyRequests || body["code"] != inboxtranslate.CodeModelQuota || body["error"] != want {
 		t.Fatalf("%d %v; want 429 model_quota naming the launcher", status, body)
 	}
 	s.waitWorkEvents()

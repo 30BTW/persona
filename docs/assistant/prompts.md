@@ -79,7 +79,8 @@ the context tags, and Feishu routing uses the structured topic and run records.
 
 ### Tool guidance (#6274)
 
-1. The translation JSON routes and the background mail pass reach `translateTexts` or `translateMailFresh`.
+1. The translation JSON routes and the background mail pass reach the translation component's `Texts` or
+   `MailFresh` (`assistant/inboxtranslate/inbox_translate.go`).
    Localize their model instructions with the owner's language while preserving the explicit translation target.
    The shared system template, batch and mail wrappers, and mail input are one unit. The batch parser checks
    `texts` cardinality and order, and the mail parser reads `subject` and `text`. Keep those keys and localize
@@ -311,7 +312,7 @@ localize Persona Link's client UI; they do not supply the language of model prom
 | `kb/digest.md` | Knowledge highlights in snapshots (`Engine.Prompt`) | `kb/items.go` |
 | `kb/readme.md` | Knowledge-directory README.md (for AI reading the directory) | `kb/store.go` |
 | `tools/tab_name.md` | Name a new Agent's herdr tab | `assistant/agents_start.go` |
-| `tools/translate*.md` | Translate short text / an email | `assistant/inbox_translate.go` |
+| `tools/translate*.md` | Translate short text / an email | `assistant/inboxtranslate/inbox_translate.go` |
 | `tools/json_only.md` | Sentence appended to system prompts for all JSON requests | `ai/ai.go` `JSONMax` |
 | `tools/json_schema.md`, `json_schema_retry.md` | An extension's `model.complete` with `json_schema`: its system prompt followed by the schema to answer in; the turn asking once more with what did not match (docs/extensions/extensions.md "Model calls") | `assistant/models/model_rpc.go` |
 | `subscriptions/pick.md`, `pick_input.md`, `map.md`, `map_input.md`, `retry.md` | Draft a source subscription's recipe (#2040): pick a read-only tool and its arguments from the tools alone, then map fields from a sample cut to 3 entries a list, 120 characters a string and 8 KB, with a note in the user's language; `retry` asks once more with a failed check's code and sentence. Structured calls on purpose `subscription.recipe` (`docs/extensions/subscriptions.md`, "Drafting with a model") | `subscriptions/generate.go` |

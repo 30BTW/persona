@@ -95,7 +95,7 @@ var listedDrops = map[string]string{
 	"handoffs[].source_of":          "the source snapshot before the handoff send",
 	"chain[].turn_at":               "node-side dedup bookkeeping (listedChain)",
 	"connector.avatar":              "the source's own value: the apps load avatar_url instead",
-	// The list shows a translation's subject and preview; the body is fetched when the mail opens (inbox_translate.go).
+	// The list shows a translation's subject and preview; the body is fetched when the mail opens (inboxtranslate/inbox_translate.go).
 	"translations.x.text":              "the whole body",
 	"translations.x.of":                "the item's Last it translates",
 	"translations.x.model_fingerprint": "which model translated it",

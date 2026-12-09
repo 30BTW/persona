@@ -192,7 +192,7 @@ func NewSettingsView(machineID, main, mainRouteMachine, launcher, defaultPermiss
 // The purposes the rest of the assistant runs its models under, declared with the list that names them.
 const (
 	PurposeAgent = "inbox.agent" // the inbox's model 3: the AI twin's own conversation (a launcher)
-	// PurposeTranslate translates mail and short texts (translation, inbox_translate.go).
+	// PurposeTranslate translates mail and short texts (translation, internal/assistant/inboxtranslate).
 	PurposeTranslate = "translate"
 	// PurposeCaptureSort is the model use that sorts and tags a capture: Sorting's model until it is given its own.
 	PurposeCaptureSort = "capture.sort"

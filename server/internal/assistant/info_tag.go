@@ -259,7 +259,7 @@ func tagInfoWith(ctx context.Context, m jsonModel, text string, focus []string) 
 	return cats, nil
 }
 
-// infoTagCache keeps tagging answers, crudely bounded like translateCache.
+// infoTagCache keeps tagging answers, crudely bounded like inboxtranslate's translation cache.
 type infoTagCache struct {
 	mu sync.Mutex
 	m  map[string][]string

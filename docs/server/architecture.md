@@ -1501,6 +1501,18 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   and the log. Two one-line forwarders there, `parsedOutboundMessage` and `isUnsafeOutboundBidiRune`, let
   `self_check.go` and `supervise_drift.go`, which #19908's lane owns, compile unchanged; they go once those files can
   name the package. The `message_send` tests' cases that need no `Service` are the package's own.
+- **The translation component** is `assistant/inboxtranslate` (#7891): the manager's translation of short texts, of
+  a mail by reference and of a reply block by block as it is written, three files moved with the same codemod
+  (`server/scripts/assistant_extract/inboxtranslate.map` has the replay command). Its state (the replies being
+  translated and the translations made) is the component's, which the inbox's book holds where the cache was, so
+  `service.go` names nothing of it and the `Service` loses a field; the root reaches it through `s.inboxtranslate()`
+  (`inboxtranslate_wire.go`, with its `Host` of five methods over `platform.Base` and `platform.Routes`), which makes
+  it on first use. The inbox's side of translation stays in that file, because it reads and writes the inbox's book
+  under its lock: the background pass that translates new mail into its item, the translation an item keeps of a
+  mail, which the component asks for through its `Host`, and a mail folder's generation. The root's integration
+  tests of translation stay in the root while they build a `Service`; the one that empties the cache and the stream
+  tests that shorten a reply's two waits do it through `hooks.go`, and the busy-wait test, which needs no root
+  production code, is the component's own.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
