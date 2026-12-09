@@ -222,7 +222,7 @@ func TestVoiceManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsed.Kind() != "voice" || parsed.Name != "实时语音" || !parsed.Permissions.FullHub() || !slices.Equal(parsed.Activation(), []string{extension.OnStartup}) {
+	if parsed.Kind() != "voice" || parsed.Name != i18n.T(i18n.En, "hub-voice_extension.manifest_name") || !parsed.Permissions.FullHub() || !slices.Equal(parsed.Activation(), []string{extension.OnStartup}) {
 		t.Fatalf("%+v", parsed)
 	}
 	if len(parsed.Secrets) != 2 || parsed.Secrets[0].Name != voiceSecretKey || parsed.Secrets[0].Required ||
@@ -421,11 +421,14 @@ func TestVoiceWithoutAHubJSONEntry(t *testing.T) {
 	onVoiceStores(t, []string{voiceExtensionID}, func(t *testing.T, store voiceTestStore) {
 		h := voiceHub(t, store)
 		p := h.extensions.reg.Get(voiceExtensionID)
-		if p == nil || p.Record.Source != extension.SourceBuiltin || p.Record.Enabled || p.Full.Name != "实时语音" {
+		if p == nil || p.Record.Source != extension.SourceBuiltin || p.Record.Enabled || p.Full.Name != i18n.T(i18n.En, "hub-voice_extension.manifest_name") {
 			t.Fatalf("%+v", p)
 		}
 		if v := viewOf(h, voiceExtensionID); v.Status != extensionDisabled || v.Kind != "voice" {
 			t.Fatalf("%+v", v)
+		} else if v.Name != i18n.T(i18n.ZhHans, "hub-voice_extension.manifest_name") {
+			// The test hub's default language is zh-Hans: the list view projects the localized default, not the English manifest.
+			t.Fatalf("localized voice view name = %q", v.Name)
 		}
 		if ch, ok := h.voiceChannel(context.Background()); !ok || ch.State != "disabled" {
 			t.Fatalf("%+v", ch)

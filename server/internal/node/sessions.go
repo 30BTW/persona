@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/closeout"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -1220,8 +1221,18 @@ func (n *Node) sessionConfigReceived() {
 
 // visibleSessions is the list sent to the manager. Keep the full inventory for node operations such as update safety.
 func (n *Node) visibleSessions(list []proto.Session) []proto.Session {
-	if !n.personaStartedSessionsOnly.Load() {
-		return list
+	visible, _ := n.visibleSessionsWithCounts(list)
+	return visible
+}
+
+// visibleSessionsWithCounts is visibleSessions together with the Persona-only filter accounting: the full inventory
+// size, the rows kept and the rows hidden. The counts ride the sessions.list reply so the hub can show how many
+// sessions the filter hides on the computer's Work page.
+func (n *Node) visibleSessionsWithCounts(list []proto.Session) ([]proto.Session, devicewire.PersonaFilterCounts) {
+	counts := devicewire.PersonaFilterCounts{On: n.personaStartedSessionsOnly.Load(), Total: len(list)}
+	if !counts.On {
+		counts.Shown = len(list)
+		return list, counts
 	}
 	visible := []proto.Session{}
 	for i := range list {
@@ -1230,7 +1241,9 @@ func (n *Node) visibleSessions(list []proto.Session) []proto.Session {
 			visible[len(visible)-1].StartedByPersona = true
 		}
 	}
-	return visible
+	counts.Shown = len(visible)
+	counts.Hidden = counts.Total - counts.Shown
+	return visible, counts
 }
 
 func (n *Node) startedByPersona(row *proto.Session) bool {

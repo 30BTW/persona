@@ -28,6 +28,16 @@ const (
 	PersonaSessionFilterSourceDefault PersonaSessionFilterSource = "default"
 )
 
+// PersonaFilterCounts is the node's accounting of one sessions.list inventory under the Persona-only filter.
+// Total is the full inventory before filtering, Shown the rows the filter keeps, and Hidden the rows it hides.
+// A node from before this field omits it; the hub then leaves the hidden count unknown rather than reporting zero.
+type PersonaFilterCounts struct {
+	On     bool `json:"on"`
+	Total  int  `json:"total"`
+	Shown  int  `json:"shown"`
+	Hidden int  `json:"hidden"`
+}
+
 // Persona-only session filter routes:
 //   - MachinePersonaSessionFilterGetRoute / MachinePersonaSessionFilterPutRoute: per-computer switch ({on, source}),
 //     relayed by the hub to the computer's owning manager by {mid} (#26244).

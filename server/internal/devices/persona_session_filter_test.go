@@ -271,3 +271,163 @@ func TestMachinePersonaSessionFilterValidationAndAuth(t *testing.T) {
 		t.Fatalf("answer-only device PUT = %d, want 403", rec.Code)
 	}
 }
+
+// The machine filter state carries the node's hidden/total counts for the Work tab chip only while the filter is on
+// and the node has reported accounting; older nodes (no counts) omit the fields.
+func TestMachinePersonaSessionFilterHiddenCounts(t *testing.T) {
+	d, store, m, _ := dirsHub(t)
+	d.opts.Store = personaFilterTestStore{dirsStore{store}}
+	connectDirsNode(t, m) // the fake answers sessions.list without persona_filter, like an older node
+	supportPersonaFilter(m)
+	mux := d.Handler(http.NotFoundHandler())
+	path := "/api/v1/machines/" + m.cfg.ID + "/persona-session-filter"
+
+	// Filter off and no accounting: no count fields.
+	if code, body := call(t, mux, "GET", path, ""); code != http.StatusOK {
+		t.Fatalf("initial GET = %d %v", code, body)
+	} else if body["on"] != false {
+		t.Fatalf("initial on = %v", body["on"])
+	} else if _, ok := body["hidden_count"]; ok {
+		t.Fatalf("off filter must omit counts: %v", body)
+	}
+
+	// Enabling stores the machine choice; the async count refresh against the fake leaves counts unknown.
+	if code, body := call(t, mux, "PUT", path, `{"on":true}`); code != http.StatusOK || body["on"] != true {
+		t.Fatalf("PUT on = %d %v", code, body)
+	}
+	if code, body := call(t, mux, "GET", path, ""); code != http.StatusOK {
+		t.Fatalf("GET on before accounting = %d %v", code, body)
+	} else if _, ok := body["hidden_count"]; ok {
+		t.Fatalf("unknown accounting must omit counts: %v", body)
+	}
+
+	// The connect-time sessions.list accounting arrives (newer node): the GET projects it.
+	m.notePersonaFilterCounts(&devicewire.PersonaFilterCounts{On: true, Total: 5, Shown: 2, Hidden: 3})
+	if code, body := call(t, mux, "GET", path, ""); code != http.StatusOK {
+		t.Fatalf("GET with counts = %d %v", code, body)
+	} else if body["hidden_count"].(float64) != 3 || body["total_count"].(float64) != 5 {
+		t.Fatalf("counts = %v, want hidden 3 total 5", body)
+	}
+
+	// A zero hidden count is still reported (pointer field), so the chip can say "0 hidden".
+	m.notePersonaFilterCounts(&devicewire.PersonaFilterCounts{On: true, Total: 2, Shown: 2, Hidden: 0})
+	if code, body := call(t, mux, "GET", path, ""); code != http.StatusOK {
+		t.Fatalf("GET zero counts = %d %v", code, body)
+	} else if h, ok := body["hidden_count"].(float64); !ok || h != 0 {
+		t.Fatalf("zero hidden count = %v", body["hidden_count"])
+	}
+
+	// Turning the filter off removes the counts from the response even though the cache stays.
+	if code, _ := call(t, mux, "PUT", path, `{"on":false}`); code != http.StatusOK {
+		t.Fatalf("PUT off = %d", code)
+	}
+	if code, body := call(t, mux, "GET", path, ""); code != http.StatusOK || body["on"] != false {
+		t.Fatalf("GET off = %d %v", code, body)
+	} else if _, ok := body["hidden_count"]; ok {
+		t.Fatalf("off filter must omit counts: %v", body)
+	}
+}
+
+// Finding 2 regression: the PUT broadcasts the switch immediately, while the count refresh runs afterward. When the
+// node's sessions.list then reports accounting, the hub must emit a second machine-scoped persona_session_filter
+// event so an already-open Work chip whose first GET missed the counts refetches and shows them.
+func TestMachinePersonaSessionFilterCountRefreshBroadcast(t *testing.T) {
+	d, store, m, _ := dirsHub(t)
+	d.opts.Store = personaFilterTestStore{dirsStore{store}}
+	f := connectDirsNode(t, m)
+	supportPersonaFilter(m)
+	// The post-PUT count refresh's sessions.list answers with fresh accounting.
+	f.personaFilter = &devicewire.PersonaFilterCounts{On: true, Total: 7, Shown: 4, Hidden: 3}
+	mux := d.Handler(http.NotFoundHandler())
+	path := "/api/v1/machines/" + m.cfg.ID + "/persona-session-filter"
+
+	if code, body := call(t, mux, "PUT", path, `{"on":true}`); code != http.StatusOK || body["on"] != true {
+		t.Fatalf("PUT on = %d %v", code, body)
+	}
+
+	eventually(t, 5*time.Second, "a second machine-scoped broadcast after the count refresh", func() bool {
+		n := 0
+		for _, raw := range d.host().broadcastsOf("persona_session_filter") {
+			var ev struct {
+				MachineID string `json:"machine_id"`
+			}
+			if json.Unmarshal(raw, &ev) == nil && ev.MachineID == m.cfg.ID {
+				n++
+			}
+		}
+		return n >= 2 // the immediate switch broadcast plus the post-refresh counts broadcast
+	})
+
+	if code, body := call(t, mux, "GET", path, ""); code != http.StatusOK {
+		t.Fatalf("GET after refresh = %d %v", code, body)
+	} else if body["hidden_count"].(float64) != 3 || body["total_count"].(float64) != 7 {
+		t.Fatalf("projected counts = %v, want hidden 3 total 7", body)
+	}
+}
+
+// Finding 4: detaching a connection clears the cached counts so a reconnect to a node that omits the field does not
+// show the previous connection's numbers.
+func TestMachinePersonaFilterCountsClearedOnDetach(t *testing.T) {
+	d, store, m, _ := dirsHub(t)
+	d.opts.Store = personaFilterTestStore{dirsStore{store}}
+	connectDirsNode(t, m)
+	m.notePersonaFilterCounts(&devicewire.PersonaFilterCounts{On: true, Total: 9, Shown: 2, Hidden: 7})
+	if c := m.personaFilterCountsSnapshot(); c == nil || c.Hidden != 7 {
+		t.Fatalf("seeded counts = %+v", c)
+	}
+	m.detach(errOffline, false)
+	if c := m.personaFilterCountsSnapshot(); c != nil {
+		t.Fatalf("counts not cleared after detach: %+v", c)
+	}
+}
+
+// Round-2 finding 1 (server side): a GET for an on filter with missing/stale cache schedules a coalesced background
+// sessions.list refresh; after the node's hidden total changes (a hidden session starts/exits with no visible-list
+// push), a later GET plus the machine broadcast observes the new count. This must pass against the real server
+// cache/refresh path, not a mocked web fetch.
+func TestMachinePersonaFilterGetTriggersCountRefresh(t *testing.T) {
+	oldTTL := personaFilterCountsTTL
+	personaFilterCountsTTL = 0 // force the stale check on every GET in this test
+	t.Cleanup(func() { personaFilterCountsTTL = oldTTL })
+
+	d, store, m, _ := dirsHub(t)
+	d.opts.Store = personaFilterTestStore{dirsStore{store}}
+	f := connectDirsNode(t, m)
+	supportPersonaFilter(m)
+	f.personaFilter = &devicewire.PersonaFilterCounts{On: true, Total: 7, Shown: 4, Hidden: 3}
+	if err := d.opts.Store.PutSetting(t.Context(), personaSessionFilterMachineKey(m.cfg.ID), true); err != nil {
+		t.Fatal(err)
+	}
+	mux := d.Handler(http.NotFoundHandler())
+	path := "/api/v1/machines/" + m.cfg.ID + "/persona-session-filter"
+
+	beforeBroadcasts := len(d.host().broadcastsOf("persona_session_filter"))
+
+	// The first GET may answer before the async refresh lands; the triggered refresh stores the node accounting and
+	// broadcasts, so polling GETs eventually expose hidden=3.
+	eventually(t, 5*time.Second, "GET exposes the refreshed hidden count", func() bool {
+		code, body := call(t, mux, "GET", path, "")
+		if code != http.StatusOK {
+			return false
+		}
+		h, ok := body["hidden_count"].(float64)
+		return ok && h == 3
+	})
+	if got := len(d.host().broadcastsOf("persona_session_filter")); got <= beforeBroadcasts {
+		t.Fatalf("expected a count-change broadcast after the GET refresh: before=%d after=%d", beforeBroadcasts, got)
+	}
+
+	// The node's hidden inventory changes without a visible-list push; the next stale GET triggers a refresh that
+	// observes the new hidden total.
+	f.mu.Lock()
+	f.personaFilter = &devicewire.PersonaFilterCounts{On: true, Total: 10, Shown: 1, Hidden: 9}
+	f.mu.Unlock()
+	eventually(t, 5*time.Second, "GET exposes the changed hidden count", func() bool {
+		code, body := call(t, mux, "GET", path, "")
+		if code != http.StatusOK {
+			return false
+		}
+		h, ok := body["hidden_count"].(float64)
+		return ok && h == 9
+	})
+}

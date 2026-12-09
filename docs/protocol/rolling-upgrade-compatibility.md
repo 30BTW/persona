@@ -110,11 +110,19 @@ Session state carries optional `external_resume` and `launch_transcript` provena
 `state.load` also returns `older_persona_starts`, a list of session and transcript IDs outside the full session-state
 window. Enabling the option on a connected node includes that list in the partial `node.configure` update.
 `GET` and `PUT /api/v1/machines/{mid}/persona-session-filter` return `{on, source}` (`"machine"` when set on that
-computer, `"default"` when inherited). They are a devices manager's routes (`devicewire.Routes`): the hub relays them
+computer, `"default"` when inherited). When the filter is on and the hub has fresh node accounting, the GET also
+returns optional `hidden_count` and `total_count` (the node's `persona_filter` accounting from `sessions.list`:
+`total` is the full inventory and `hidden` the rows the filter hides). The fields are pointer/omitempty: an explicit
+`0` means the node reported zero hidden sessions, while an absent field means the count is unknown (an older node
+that omits `persona_filter`, a node that has not listed since reconnect, or an offline computer); clients render the
+chip without a number in that case. Older hubs do not send these fields at all, and older nodes do not send
+`persona_filter`. They are a devices manager's routes (`devicewire.Routes`): the hub relays them
 by `{mid}` to that computer's manager (404 when the computer does not exist, 503 `assistant_offline` while its manager
 is away). `PUT` accepts `{on}` from a full-credential device, saves that computer's choice in manager settings
 (`agents.persona_started_sessions_only/<machine id>`), applies `node.configure` immediately to that computer's node
-alone, and broadcasts `persona_session_filter` carrying `machine_id`. Precedence for each computer is its own setting,
+alone, refreshes the hidden-count accounting with a fresh `sessions.list`, and broadcasts `persona_session_filter`
+carrying `machine_id` once for the switch and again after the counts refresh so an open Work chip refetches the
+count. Precedence for each computer is its own setting,
 then the legacy manager-wide default (`agents.persona_started_sessions_only`), then its config file default
 (`machines[].persona_started_sessions_only`), so existing computers keep their prior behavior on upgrade until
 changed. No node binary change is required because `node.configure` is already per node.

@@ -1,4 +1,6 @@
 {
+  "manifest_description": "让助手在你的 Mac 上用 ego lite 打开网页、点按、填表、截图，用的是你在 ego 里登录过的网站。要在那台 Mac 上装好 ego lite 并做完它的首次设置。",
+  "manifest_name": "浏览器（ego lite）",
   "note_outdated": "这台电脑上的 personad 太旧，还不会用 ego lite：重新部署它",
   "err_off": "浏览器扩展没打开，或这台不是 Mac",
   "err_not_enabled": "浏览器扩展没有对这台打开",
@@ -24,5 +26,9 @@
   "rpc_signer": "签名不是 Citro Labs 的，没有安装",
   "rpc_notarization": "没有通过公证检查：{detail}",
   "rpc_open_step": "在那台 Mac 上打开 ego lite",
-  "rpc_open": "打不开 ego lite：{detail}"
+  "rpc_open": "打不开 ego lite：{detail}",
+  "cfg_machines_title": "能用的浏览器",
+  "cfg_machines_description": "打开的 Mac 上，助手才能用 ego lite。开关即时生效，和它机器页上的「允许助手用这台的浏览器」是同一个",
+  "cfg_confirm_title": "操作前在手机上确认",
+  "cfg_confirm_description": "打开后，助手每次在浏览器里跑脚本（打开网页、点按、填表）之前先在手机上问你；关着时直接做，记进 hub 的日志"
 }

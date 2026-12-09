@@ -126,17 +126,19 @@ func (m *Machine) configureWithPersonaSessionFilter(ctx context.Context, peer *r
 	return nil
 }
 
-func (m *Machine) applyPersonaSessionFilter(ctx context.Context) {
-	m.applyPersonaSessionFilterMode(ctx, false)
+// applyPersonaSessionFilter pushes this computer's effective filter; reports whether a node.configure was sent.
+func (m *Machine) applyPersonaSessionFilter(ctx context.Context) bool {
+	return m.applyPersonaSessionFilterMode(ctx, false)
 }
 
 // applyInheritedPersonaSessionFilter pushes the updated legacy manager-wide default to m only when m has no
-// per-computer setting of its own; computers with an explicit per-computer choice are unaffected.
-func (m *Machine) applyInheritedPersonaSessionFilter(ctx context.Context) {
-	m.applyPersonaSessionFilterMode(ctx, true)
+// per-computer setting of its own; computers with an explicit per-computer choice are unaffected. Reports whether
+// a node.configure was sent.
+func (m *Machine) applyInheritedPersonaSessionFilter(ctx context.Context) bool {
+	return m.applyPersonaSessionFilterMode(ctx, true)
 }
 
-func (m *Machine) applyPersonaSessionFilterMode(ctx context.Context, onlyIfInherited bool) {
+func (m *Machine) applyPersonaSessionFilterMode(ctx context.Context, onlyIfInherited bool) bool {
 	m.personaFilterMu.Lock()
 	defer m.personaFilterMu.Unlock()
 	m.mu.Lock()
@@ -144,30 +146,32 @@ func (m *Machine) applyPersonaSessionFilterMode(ctx context.Context, onlyIfInher
 	supported := nodeHas(m.info, nodeproto.PersonaStartedSessionsOnly)
 	m.mu.Unlock()
 	if !online || peer == nil || !supported {
-		return // configured on connect, once the computer supports the policy
+		return false // configured on connect, once the computer supports the policy
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	on, source, err := m.resolvePersonaSessionFilter(ctx)
 	if err != nil {
 		m.d.logf("[%s] read Persona session filter: %v", m.cfg.ID, err)
-		return
+		return false
 	}
 	if onlyIfInherited && source == devicewire.PersonaSessionFilterSourceMachine {
-		return
+		return false // this computer has its own override; the hub-wide change does not affect it
 	}
 	params := map[string]any{"persona_started_sessions_only": on}
 	if on {
 		ids, err := m.olderPersonaStarts(ctx)
 		if err != nil {
 			m.d.logf("[%s] load Persona session origins: %v", m.cfg.ID, err)
-			return
+			return false
 		}
 		params["older_persona_starts"] = ids
 	}
 	if err := peer.Call(ctx, nodeproto.MethodConfigure, params, nil); err != nil {
 		m.d.logf("[%s] apply Persona session filter: %v", m.cfg.ID, err)
+		return false
 	}
+	return true
 }
 
 // personaSessionFilterState is what the legacy GET / PUT /api/v1/machines/persona-session-filter answer: the
@@ -179,10 +183,134 @@ type personaSessionFilterState struct {
 
 // machinePersonaSessionFilterState is what GET / PUT /api/v1/machines/{mid}/persona-session-filter answer: the
 // effective switch for that computer and whether it came from this computer's own setting ("machine") or an
-// inherited default ("default").
+// inherited default ("default"). HiddenCount/TotalCount are the node's latest inventory accounting for the Work
+// tab's filter chip; nil when the node is older or has not reported a list with the accounting yet.
 type machinePersonaSessionFilterState struct {
-	On     bool                                  `json:"on"`
-	Source devicewire.PersonaSessionFilterSource `json:"source"`
+	On          bool                                  `json:"on"`
+	Source      devicewire.PersonaSessionFilterSource `json:"source"`
+	HiddenCount *int                                  `json:"hidden_count,omitempty"`
+	TotalCount  *int                                  `json:"total_count,omitempty"`
+}
+
+// personaFilterCountsTTL is the maximum age of a cached hidden-count accounting before a client-triggered GET
+// schedules a coalesced background refresh. Tests override it to force immediate refreshes.
+var personaFilterCountsTTL = 15 * time.Second
+
+// notePersonaFilterCounts stores the node's latest Persona-filter accounting from a sessions.list reply. A nil
+// reply (an older node that omits the field) leaves the current cache untouched; callers clear it on disconnect.
+func (m *Machine) notePersonaFilterCounts(c *devicewire.PersonaFilterCounts) {
+	if c == nil {
+		return
+	}
+	cp := *c
+	m.personaFilterCounts.Store(&cp)
+	m.countsMu.Lock()
+	m.countsAt = time.Now()
+	m.countsMu.Unlock()
+}
+
+// personaFilterCountsSnapshot returns the latest accounting (a stable copy), or nil when none is known.
+func (m *Machine) personaFilterCountsSnapshot() *devicewire.PersonaFilterCounts {
+	return m.personaFilterCounts.Load()
+}
+
+// clearPersonaFilterCounts drops the cached accounting when a connection ends or a new one starts, so an older
+// node that omits the field after reconnect cannot leave the previous connection's counts visible.
+func (m *Machine) clearPersonaFilterCounts() {
+	m.personaFilterCounts.Store(nil)
+	m.countsMu.Lock()
+	m.countsAt = time.Time{}
+	m.countsMu.Unlock()
+}
+
+// refreshPersonaFilterCounts asks the node for a fresh sessions.list and stores its filter accounting. It returns
+// the accounting the node reported (nil when the node is offline, the call failed or the field is absent). It is
+// best effort: the Work chip degrades to a label without a count when the node cannot answer. A reply whose peer
+// was replaced while the RPC was in flight (detach/reconnect) is discarded so a stale RPC cannot repopulate a
+// cleared cache.
+func (m *Machine) refreshPersonaFilterCounts(ctx context.Context) (*devicewire.PersonaFilterCounts, error) {
+	m.mu.Lock()
+	peer, online := m.peer, m.online
+	m.mu.Unlock()
+	if !online || peer == nil {
+		return nil, nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var reply devicewire.SessionsListReply
+	if err := m.call(cctx, devicewire.MethodSessionsList, map[string]any{}, &reply); err != nil {
+		m.d.logf("[%s] refresh Persona filter counts: %v", m.cfg.ID, err)
+		return nil, err
+	}
+	m.mu.Lock()
+	currentPeer := m.peer
+	m.mu.Unlock()
+	if currentPeer != peer {
+		return nil, nil // the connection was replaced; do not write this generation's result
+	}
+	m.notePersonaFilterCounts(reply.PersonaFilter)
+	return reply.PersonaFilter, nil
+}
+
+// maybeRefreshPersonaFilterCounts is the stale-while-revalidate path behind GET: when the filter is on and the
+// cached accounting is missing or older than personaFilterCountsTTL, it schedules ONE coalesced background
+// sessions.list per machine (concurrent open pages share the in-flight refresh). The GET returns the current cache
+// immediately; a successful refresh stores the new counts and emits the machine-scoped event so open chips refetch.
+// It never blocks the HTTP response and never runs more than one refresh at a time per machine.
+func (m *Machine) maybeRefreshPersonaFilterCounts() {
+	m.countsMu.Lock()
+	if m.countRefreshInFlight {
+		m.countsMu.Unlock()
+		return
+	}
+	stale := m.countsAt.IsZero() || time.Since(m.countsAt) >= personaFilterCountsTTL
+	if !stale {
+		m.countsMu.Unlock()
+		return
+	}
+	m.countRefreshInFlight = true
+	m.countsMu.Unlock()
+	go func() {
+		defer func() {
+			m.countsMu.Lock()
+			m.countRefreshInFlight = false
+			m.countsMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		c, err := m.refreshPersonaFilterCounts(ctx)
+		if err == nil && c != nil {
+			m.d.broadcast(proto.AgentPreferenceEvent{
+				Type:      "persona_session_filter", // proto.PersonaSessionFilterEventType
+				MachineID: wireids.MachineID(m.cfg.ID),
+			})
+		}
+	}()
+}
+
+// applyFilterAndRefreshCounts pushes the effective switch to this computer's node, then — only when a configure was
+// actually sent — refreshes the hidden-count accounting and broadcasts a second persona_session_filter event
+// carrying machine_id once the counts are fresh. The first broadcast (the switch itself) is emitted by the PUT
+// handler; this second one lets an already-open Work chip refetch the count that the racing GET may have missed.
+// inherited selects the legacy manager-wide apply path; machines with a per-computer override are not pushed and
+// therefore not relisted.
+func (d *Devices) applyFilterAndRefreshCounts(ctx context.Context, m *Machine, inherited bool) {
+	var pushed bool
+	if inherited {
+		pushed = m.applyInheritedPersonaSessionFilter(ctx)
+	} else {
+		pushed = m.applyPersonaSessionFilter(ctx)
+	}
+	if !pushed {
+		return
+	}
+	c, err := m.refreshPersonaFilterCounts(ctx)
+	if err == nil && c != nil {
+		d.broadcast(proto.AgentPreferenceEvent{
+			Type:      "persona_session_filter", // proto.PersonaSessionFilterEventType
+			MachineID: wireids.MachineID(m.cfg.ID),
+		})
+	}
 }
 
 func (d *Devices) personaSessionFilterRoutes(mux *http.ServeMux, route func(string, func(http.ResponseWriter, *http.Request, *Machine))) {
@@ -192,14 +320,24 @@ func (d *Devices) personaSessionFilterRoutes(mux *http.ServeMux, route func(stri
 	route(devicewire.MachinePersonaSessionFilterPutRoute, d.putMachinePersonaSessionFilter)
 }
 
-// getMachinePersonaSessionFilter: GET /api/v1/machines/{mid}/persona-session-filter -> {on, source}.
+// getMachinePersonaSessionFilter: GET /api/v1/machines/{mid}/persona-session-filter -> {on, source, hidden_count?, total_count?}.
 func (d *Devices) getMachinePersonaSessionFilter(w http.ResponseWriter, r *http.Request, m *Machine) {
 	on, source, err := m.resolvePersonaSessionFilter(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, i18n.Err("http-status.internal"))
 		return
 	}
-	writeJSON(w, machinePersonaSessionFilterState{On: on, Source: source})
+	st := machinePersonaSessionFilterState{On: on, Source: source}
+	if on {
+		if c := m.personaFilterCountsSnapshot(); c != nil && c.On {
+			hidden, total := c.Hidden, c.Total
+			st.HiddenCount, st.TotalCount = &hidden, &total
+		}
+		// Serve the cached count now and coalesce a background refresh when it is missing or stale; the refresh
+		// broadcasts the machine event so open chips refetch the new number.
+		m.maybeRefreshPersonaFilterCounts()
+	}
+	writeJSON(w, st)
 }
 
 // putMachinePersonaSessionFilter: PUT /api/v1/machines/{mid}/persona-session-filter {"on": bool} from a device with
@@ -229,7 +367,7 @@ func (d *Devices) putMachinePersonaSessionFilter(w http.ResponseWriter, r *http.
 	ctx := d.ctx
 	d.mu.Unlock()
 	if ctx != nil {
-		go m.applyPersonaSessionFilter(ctx)
+		go d.applyFilterAndRefreshCounts(ctx, m, false)
 	}
 	d.broadcast(proto.AgentPreferenceEvent{
 		Type:      "persona_session_filter", // proto.PersonaSessionFilterEventType
@@ -279,7 +417,7 @@ func (d *Devices) putPersonaSessionFilter(w http.ResponseWriter, r *http.Request
 	d.mu.Unlock()
 	if ctx != nil {
 		for _, m := range d.machinesNow() {
-			go m.applyInheritedPersonaSessionFilter(ctx)
+			go d.applyFilterAndRefreshCounts(ctx, m, true)
 		}
 	}
 	d.broadcast(proto.AgentPreferenceEvent{Type: "persona_session_filter"}) // proto.PersonaSessionFilterEventType

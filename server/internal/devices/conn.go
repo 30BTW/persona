@@ -456,12 +456,15 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 			m.fetchNetExposed(sctx, c.peer)
 		}
 		snap := m.beginSessionSnapshot(c.peer)
+		// A new connection starts with no filter accounting; the initial sessions.list repopulates it.
+		m.clearPersonaFilterCounts()
 		lctx, lcancel := context.WithTimeout(ctx, initialListWait)
 		list, err := buswire.Call(lctx, c.peer, devicewire.SessionsListMethod, buswire.None{})
 		lcancel()
 		listedOK := err == nil
 		if listedOK {
 			m.acceptSessionsList(snap, list.Sessions, true)
+			m.notePersonaFilterCounts(list.PersonaFilter)
 			updates = true
 		} else if ctx.Err() == nil {
 			m.d.logf("[%s] initial sessions.list failed (will retry): %v", m.cfg.ID, err)
@@ -607,6 +610,7 @@ func (m *Machine) retryInitialSessionGate(ctx context.Context, peer *rpc.Peer, i
 				lcancel()
 				if err == nil {
 					m.acceptSessionsList(snapshot, list.Sessions, true)
+					m.notePersonaFilterCounts(list.PersonaFilter)
 					listedOK = true
 					m.d.logf("[%s] retried initial sessions.list succeeded (%d session(s))", m.cfg.ID, len(list.Sessions))
 					if !updatesTriggered {
@@ -734,6 +738,9 @@ func pathName(d *Devices, p *nodePath) string {
 }
 func (m *Machine) detach(err error, planned bool) {
 	m.netOnDetach()
+	// The connection is gone: drop its filter accounting so a reconnect to an older node that omits the field
+	// cannot leave the previous connection's hidden counts on the chip.
+	m.clearPersonaFilterCounts()
 	stopping := m.d.stopping.Load()
 	quiet := stopping || m.stopped()
 	m.mu.Lock()

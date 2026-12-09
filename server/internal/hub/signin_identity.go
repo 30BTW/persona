@@ -209,7 +209,11 @@ func (h *Hub) customDefaultManagerName(ctx context.Context) string {
 	if name == "" {
 		return ""
 	}
-	if defID == assistantwire.AssistantID && name == defaultBuiltinMgrName {
+	// The seed literal is treated as an unrenamed default only when the owner has not explicitly renamed the
+	// built-in manager (the PATCH marker). With the marker set, the literal is the owner's chosen brand name and
+	// must reach the sign-in page and mesh branding. Pre-marker hubs that renamed to this exact literal remain
+	// indistinguishable from the seed (documented in manager_display_name.go).
+	if defID == assistantwire.AssistantID && name == defaultBuiltinMgrName && !h.builtinNameCustom(ctx) {
 		return ""
 	}
 	return name

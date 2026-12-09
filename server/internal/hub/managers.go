@@ -166,6 +166,7 @@ func (h *Hub) managerList(ctx context.Context) ([]managerInfo, error) {
 	}
 	def := h.defaultOwner(ctx)
 	hide := h.builtinHide(ctx)
+	builtinNameCustom := h.builtinNameCustom(ctx)
 	live := map[string]busPresence{}
 	for _, p := range h.busRoster() {
 		live[p.ID] = p
@@ -176,7 +177,10 @@ func (h *Hub) managerList(ctx context.Context) ([]managerInfo, error) {
 		if b.Role != bus.RoleManager {
 			continue
 		}
-		m := managerInfo{ID: b.ID, Name: b.Name, Default: b.ID == def, Builtin: h.builtinManager(b.ID),
+		builtin := h.builtinManager(b.ID)
+		// The built-in assistant's untouched seeded default follows the request language; an owner-chosen name
+		// (including an explicit choice of the seed literal, recorded by the rename marker) is kept.
+		m := managerInfo{ID: b.ID, Name: managerDisplayName(h.contextLang(ctx), builtin, b.Name, builtinNameCustom), Default: b.ID == def, Builtin: builtin,
 			Host: b.Host, MachineUID: b.MachineUID, OS: b.OS, Arch: b.Arch, Deploy: b.Deploy, Version: b.Version, LastSeen: b.LastSeen}
 		if p, ok := live[b.ID]; ok {
 			since := p.Since
@@ -638,6 +642,14 @@ func (h *Hub) managerRoutes(api *http.ServeMux) {
 			if _, err := s.RenameBusIdentity(r.Context(), id, name); err != nil {
 				writeErr(w, http.StatusInternalServerError, err)
 				return
+			}
+			// Record that the built-in assistant's name was an explicit owner choice, so the roster projection
+			// never re-localizes it — even if the owner chose the same literal as the seeded default.
+			if info.Builtin {
+				if err := s.PutSetting(r.Context(), managerBuiltinNameCustomKey, true); err != nil {
+					writeErr(w, http.StatusInternalServerError, err)
+					return
+				}
 			}
 		}
 		if req.Default != nil {

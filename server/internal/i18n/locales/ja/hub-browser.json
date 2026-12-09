@@ -1,4 +1,6 @@
 {
+  "manifest_description": "アシスタントがあなたの Mac 上の ego lite を使ってウェブページを開き、クリック、フォーム入力、スクリーンショットを行います。ego でログイン済みのサイトを使います。その Mac に ego lite をインストールし、初回セットアップを完了してください。",
+  "manifest_name": "ブラウザー（ego lite）",
   "note_outdated": "このコンピューターのpersonadは古いため、まだego liteを使えません。再デプロイしてください",
   "err_off": "ブラウザの拡張機能がオフか、このマシンはMacではありません",
   "err_not_enabled": "このコンピューターではブラウザの拡張機能がオンになっていません",
@@ -24,5 +26,9 @@
   "rpc_signer": "署名がCitro Labsのものではないため、インストールしませんでした",
   "rpc_notarization": "公証の確認に失敗しました：{detail}",
   "rpc_open_step": "そのMacでego liteを起動中",
-  "rpc_open": "ego liteを開けませんでした：{detail}"
+  "rpc_open": "ego liteを開けませんでした：{detail}",
+  "cfg_machines_title": "使用できるブラウザ",
+  "cfg_machines_description": "ここでオンにした Mac でだけ、アシスタントは ego lite を使えます。スイッチはすぐに反映され、そのコンピューターのページにある「アシスタントにこの Mac のブラウザの使用を許可」と同じ設定です。",
+  "cfg_confirm_title": "操作前にスマートフォンで確認",
+  "cfg_confirm_description": "オンにすると、ブラウザで実行するスクリプト（ページを開く、クリック、フォーム入力）のたびにスマートフォンで確認します。オフの場合は直接実行し、hub のログに記録します。"
 }

@@ -630,7 +630,7 @@ func TestIMessageOrphanBuiltinRowAdoptedByOfficialPackage(t *testing.T) {
 	ctx := context.Background()
 	orphanManifest := `{"manifest_version":1,"id":"imessage","name":"信息（iMessage）","version":"1.2.3",` +
 		`"contributes":{"connectors":[{"id":"imessage","name":"信息","capabilities":["status","tools","events","inbox","archive","machines"],"kinds":["dm","group"]}]},` +
-		`"configuration":` + string(imessageConfig) + `,"node":{"command":"builtin","machines":"machines"}}`
+		`"configuration":` + string(imessageConfigSchema()) + `,"node":{"command":"builtin","machines":"machines"}}`
 	at := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
 	orphanConfig := json.RawMessage(`{"machines":["mac"]}`)
 	if err := h.store.(*marketTestStore).PutExtension(ctx, extension.Record{
@@ -697,7 +697,7 @@ func TestIMessageLocalUploadOverOrphanRefused(t *testing.T) {
 	ctx := context.Background()
 	orphanManifest := `{"manifest_version":1,"id":"imessage","name":"信息（iMessage）","version":"1.2.3",` +
 		`"contributes":{"connectors":[{"id":"imessage","name":"信息"}]},` +
-		`"configuration":` + string(imessageConfig) + `,"node":{"command":"builtin","machines":"machines"}}`
+		`"configuration":` + string(imessageConfigSchema()) + `,"node":{"command":"builtin","machines":"machines"}}`
 	at := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
 	orphanConfig := json.RawMessage(`{"machines":["mac"]}`)
 	store := h.store.(*marketTestStore)

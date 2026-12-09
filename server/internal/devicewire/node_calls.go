@@ -32,6 +32,9 @@ var (
 // SessionsListReply is a node's answer to sessions.list. Fields a newer node adds are ignored.
 type SessionsListReply struct {
 	Sessions []proto.Session `json:"sessions"`
+	// PersonaFilter is the Persona-only filter's accounting for this inventory (newer nodes); nil on older nodes or
+	// when the node did not attach it.
+	PersonaFilter *PersonaFilterCounts `json:"persona_filter,omitempty"`
 }
 
 // SessionsExistsParams names the session id or alias to find in the node's current visible inventory.

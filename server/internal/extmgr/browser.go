@@ -26,20 +26,43 @@ import (
 
 const egoExtensionID = "ego"
 
-const egoConfig = `{
-  "type": "object",
-  "properties": {
-    "machines": {"type": "array", "title": "能用的浏览器", "description": "打开的 Mac 上，助手才能用 ego lite。开关即时生效，和它机器页上的「允许助手用这台的浏览器」是同一个", "items": {"type": "string", "format": "machine", "x-os": ["darwin"]}, "uniqueItems": true},
-    "confirm": {"type": "boolean", "title": "操作前在手机上确认", "description": "打开后，助手每次在浏览器里跑脚本（打开网页、点按、填表）之前先在手机上问你；关着时直接做，记进 hub 的日志", "default": false}
-  }
-}`
+// egoConfigSchema is the settings form's canonical (English) schema; egoTranslations supplies zh-Hans/ja field text.
+func egoConfigSchema() json.RawMessage {
+	ct := func(key string) string { return i18n.T(i18n.En, "hub-browser.cfg_"+key) }
+	return json.RawMessage(`{"type":"object","properties":{` +
+		`"machines":{"type":"array","title":` + jsonString(ct("machines_title")) + `,"description":` + jsonString(ct("machines_description")) +
+		`,"items":{"type":"string","format":"machine","x-os":["darwin"]},"uniqueItems":true},` +
+		`"confirm":{"type":"boolean","title":` + jsonString(ct("confirm_title")) + `,"description":` + jsonString(ct("confirm_description")) + `,"default":false}}}`)
+}
 
+// egoManifest is the built-in Browser (ego lite) extension's manifest in English; egoTranslations carries its name
+// and description in the other languages. The Chinese text stays the zh-Hans translation.
 func egoManifest(h *Manager) *extension.Manifest {
 	items, _ := json.Marshal([]extension.ComputerItem{{ID: egoExtensionID, Name: "ego lite"}})
-	return &extension.Manifest{ManifestVersion: extension.ManifestVersion, ID: egoExtensionID, Name: "浏览器（ego lite）", Version: h.version,
-		Description: "让助手在你的 Mac 上用 ego lite 打开网页、点按、填表、截图，用的是你在 ego 里登录过的网站。要在那台 Mac 上装好 ego lite 并做完它的首次设置。",
+	return &extension.Manifest{ManifestVersion: extension.ManifestVersion, ID: egoExtensionID,
+		Name:        i18n.T(i18n.En, "hub-browser.manifest_name"),
+		Version:     h.version,
+		Description: i18n.T(i18n.En, "hub-browser.manifest_description"),
 		Homepage:    "https://lite.ego.app", Contributes: map[string]json.RawMessage{"browser": items},
-		Configuration: json.RawMessage(egoConfig), Node: builtinNode("machines")}
+		Configuration: egoConfigSchema(), Node: builtinNode("machines")}
+}
+
+// egoTranslations are the manifest's name, description and settings-form text in every language but English.
+func egoTranslations() extension.Translations {
+	out := extension.Translations{}
+	for _, l := range []i18n.Lang{i18n.ZhHans, i18n.Ja} {
+		t := func(key string) string { return i18n.T(l, "hub-browser."+key) }
+		ct := func(key string) string { return i18n.T(l, "hub-browser.cfg_"+key) }
+		out[l] = &extension.Translation{
+			Name:        t("manifest_name"),
+			Description: t("manifest_description"),
+			Configuration: map[string]*extension.FieldText{
+				"machines": {Title: ct("machines_title"), Description: ct("machines_description")},
+				"confirm":  {Title: ct("confirm_title"), Description: ct("confirm_description")},
+			},
+		}
+	}
+	return out
 }
 
 // browserOf is m's proto.Machine.Browser: nil unless the plugin is on and m is a Mac; else the last status its node

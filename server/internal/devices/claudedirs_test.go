@@ -21,9 +21,10 @@ import (
 
 // dirsNode answers node.configure, sessions.list and claude.dirs.list like a node that blocks what it is told to.
 type dirsNode struct {
-	mu        sync.Mutex
-	blocked   []string
-	configure []map[string]json.RawMessage
+	mu            sync.Mutex
+	blocked       []string
+	configure     []map[string]json.RawMessage
+	personaFilter *devicewire.PersonaFilterCounts // optional sessions.list persona_filter accounting
 }
 
 func (f *dirsNode) handle(_ context.Context, method string, params json.RawMessage) (any, error) {
@@ -52,7 +53,11 @@ func (f *dirsNode) handle(_ context.Context, method string, params json.RawMessa
 				list = append(list, proto.Session{SessionID: []string{"bot", "work"}[i], Cwd: d})
 			}
 		}
-		return map[string]any{"sessions": list}, nil
+		answer := map[string]any{"sessions": list}
+		if f.personaFilter != nil {
+			answer["persona_filter"] = f.personaFilter
+		}
+		return answer, nil
 	case "claude.dirs.list":
 		dirs := []proto.ClaudeDir{{Path: "/home/me/.claude", Default: true, Source: "default"}}
 		for _, d := range all {
