@@ -195,7 +195,7 @@ func (n *Node) validAssistantSessionModes(ctx context.Context, id, mode, effort 
 	p := n.procs[id]
 	n.mu.Unlock()
 	if p != nil && p.alive() {
-		if p.agent == "codex" {
+		if p.agent == "codex" || p.agent == traexAgent {
 			return nil
 		}
 		return validModes(mode, effort)
@@ -206,8 +206,10 @@ func (n *Node) validAssistantSessionModes(ctx context.Context, id, mode, effort 
 			launcher = st.Launcher
 		}
 	}
-	if launcher == "" && n.conversationAgent(id) == "codex" {
-		return nil
+	if launcher == "" {
+		if agent := n.conversationAgent(id); agent == "codex" || agent == traexAgent {
+			return nil
+		}
 	}
 	if err := n.validAssistantModes(ctx, launcher, mode, effort); err != nil {
 		if strings.Contains(err.Error(), "unknown effort level") {
