@@ -6,5 +6,5 @@ src_files        920
 test_files       1840
 service_fields   291     # the fields declared in type Service
 service_methods  6885    # every build variant's methods with receiver Service or *Service; printed only
-src_lines        350625  # hard since the platform base and knowledge landed (#22547), from the merge base's count
+src_lines        350619  # hard since the platform base and knowledge landed (#22547), from the merge base's count
 test_lines       662619  # hard since #22547; raised once to main's count on 2026-12-09 with the user's approval (#26783, #26830)

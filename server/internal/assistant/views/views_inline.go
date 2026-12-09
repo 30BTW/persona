@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -342,10 +343,6 @@ func (c *Component) RegisterInlineTurn(parent context.Context, r assistantwire.S
 	c.registerInlineTurnRun(parent, r, false)
 }
 
-// Antigravity can expose its completed reply under a provisional ID until native export catches up. The
-// interim and exported session rows can have the same revision and preview, so a list change is not guaranteed.
-type InlineViewSourceKey struct{}
-
 func (c *Component) RegisterInlineTurnSettled(ctx context.Context, machine, sid string) {
 	c.registerInlineTurnRun(ctx, assistantwire.SessionRef{MachineID: machine, SessionID: sid}, true)
 }
@@ -671,7 +668,7 @@ func settledCandidateIDs(items []proto.Item) []string {
 
 func (c *Component) reconcileInlineTurnWithStore(ctx context.Context, st InlineViewStore, r assistantwire.SessionRef, activeTurn, agy bool) (createdNew bool, candIDs []string, readOK bool) {
 	if agy {
-		ctx = context.WithValue(ctx, InlineViewSourceKey{}, true)
+		ctx = context.WithValue(ctx, histguard.InlineViewSourceKey{}, true)
 	}
 	var result struct {
 		Items []proto.Item `json:"items"`
@@ -694,7 +691,7 @@ func (c *Component) reconcileInlineTurnWithStore(ctx context.Context, st InlineV
 }
 
 func (c *Component) activeInlineTurnBoundary(ctx context.Context, r assistantwire.SessionRef, wantHistory string) (beforeSeq int, throughSeq int, ok bool) {
-	ctx = context.WithValue(ctx, InlineViewSourceKey{}, true)
+	ctx = context.WithValue(ctx, histguard.InlineViewSourceKey{}, true)
 	var tail struct {
 		Items   []proto.Item `json:"items"`
 		History string       `json:"history"`

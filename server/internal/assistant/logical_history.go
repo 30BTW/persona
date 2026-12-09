@@ -30,7 +30,7 @@ func visibleSegments(c *db.LogicalConversation) []conversationlog.Segment {
 func logicalSegmentContext(ctx context.Context, seg conversationlog.Segment, strict bool) context.Context {
 	if seg.FrozenEnd != nil {
 		// Retired frozen segments cannot receive new sends or late native exports; keep durable history authoritative.
-		ctx = context.WithValue(withoutLiveHistoryRead(ctx), views.InlineViewSourceKey{}, nil)
+		ctx = context.WithValue(withoutLiveHistoryRead(ctx), histguard.InlineViewSourceKey{}, nil)
 		if !strict && seg.State == "retired" && seg.SourceHistory != "" {
 			return withFrozenSegmentRead(ctx, seg.SourceHistory, *seg.FrozenEnd)
 		}
@@ -535,7 +535,7 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 	if err := s.checkLogicalRead(ctx, st, c); err != nil {
 		return page, err
 	}
-	recordHistoryPageMeta(ctx, coveragePartial || page.Fallback, payloadIncomplete)
+	histguard.RecordPageMeta(ctx, coveragePartial || page.Fallback, payloadIncomplete)
 	return page, nil
 }
 

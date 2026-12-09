@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -127,7 +128,7 @@ func TestWorkingInlineReconcileThrottlesActiveTurnAndArmsRetriesOnlyOnNewCard(t 
 			fakeHub: f,
 			store:   st,
 			onItems: func(ctx context.Context, _ any) ([]proto.Item, error) {
-				if ctx.Value(InlineViewSourceKey{}) == nil {
+				if ctx.Value(histguard.InlineViewSourceKey{}) == nil {
 					t.Errorf("expected InlineViewSourceKey on AGY reconcile")
 				}
 				calls.Add(1)
@@ -306,7 +307,7 @@ func TestNonAntigravityReconcileUsesDurableHistoryPath(t *testing.T) {
 		fakeHub: f,
 		store:   st,
 		onItems: func(ctx context.Context, _ any) ([]proto.Item, error) {
-			if ctx.Value(InlineViewSourceKey{}) != nil {
+			if ctx.Value(histguard.InlineViewSourceKey{}) != nil {
 				sawSourceKey.Store(true)
 			}
 			return nil, nil

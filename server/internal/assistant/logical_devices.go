@@ -67,8 +67,6 @@ type logicalSwitchStore interface {
 type logicalModesStore interface {
 	SetConversationSegmentModes(context.Context, string, string, int64, string, *string, *string, *string) error
 }
-type logicalSourceKey struct{}
-type logicalHistoryOnlyKey struct{}
 
 type logicalDeviceState struct {
 	index      fleetinventory.Index

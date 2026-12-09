@@ -13,7 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/histguard"
-	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -138,8 +137,11 @@ type historyLook struct {
 	until    time.Time
 }
 
-// historySourceKey prevents a synchronization source read from reading itself from the database.
-type historySourceKey struct{}
+// The read marks durable history shares with the logical layer (histguard): a synchronization read of the source, a
+// call routed to one physical source of a logical conversation, a sweep that keeps only logical conversations' sources.
+type historySourceKey = histguard.SourceKey
+type logicalSourceKey = histguard.LogicalSourceKey
+type logicalHistoryOnlyKey = histguard.LogicalHistoryOnlyKey
 
 // liveHistoryRead and frozenSegmentRead delegate to histguard so internal/assistant stays thin.
 func withLiveHistoryRead(ctx context.Context) context.Context { return histguard.WithLiveRead(ctx) }
@@ -151,8 +153,6 @@ func withFrozenSegmentRead(ctx context.Context, history string, end int) context
 	return histguard.WithFrozenSegment(ctx, history, end)
 }
 
-type historyPageMetaKey struct{}
-
 // historyPageMeta separates coverage/staleness partiality from per-item payload
 // truncation on internal durable history reads without changing the wire semantics
 // of historyPage.Partial.
@@ -163,15 +163,11 @@ type historyPageMeta struct {
 }
 
 func withHistoryPageMeta(ctx context.Context, meta *historyPageMeta) context.Context {
-	return context.WithValue(ctx, historyPageMetaKey{}, meta)
-}
-
-func recordHistoryPageMeta(ctx context.Context, coveragePartial, payloadIncomplete bool) {
-	if meta, ok := ctx.Value(historyPageMetaKey{}).(*historyPageMeta); ok && meta != nil {
-		meta.observed = true
-		meta.coveragePartial = coveragePartial
-		meta.payloadIncomplete = payloadIncomplete
-	}
+	return histguard.WithPageMeta(ctx, func(coveragePartial, payloadIncomplete bool) {
+		if meta != nil {
+			meta.observed, meta.coveragePartial, meta.payloadIncomplete = true, coveragePartial, payloadIncomplete
+		}
+	})
 }
 
 func (s *Service) historyDB(ctx context.Context) conversationHistoryStore {
@@ -321,7 +317,7 @@ func (p historyPage) endSeq() int {
 // leaves live execution and strict source exports on the runtime, and serves
 // user-input indexes from durable history only when coverage is complete and fresh.
 func (s *Service) historyCall(ctx context.Context, machine, method string, raw json.RawMessage) (result json.RawMessage, handled bool, err error) {
-	if ctx.Value(historySourceKey{}) != nil || liveHistoryRead(ctx) || ctx.Value(views.InlineViewSourceKey{}) != nil {
+	if ctx.Value(historySourceKey{}) != nil || liveHistoryRead(ctx) || ctx.Value(histguard.InlineViewSourceKey{}) != nil {
 		return nil, false, nil
 	}
 	if method != DeviceSessionItems && method != DeviceAssistantHandoff && method != "session.item" && method != "session.image" {
@@ -453,7 +449,7 @@ func (s *Service) historyCall(ctx context.Context, machine, method string, raw j
 					out = partialHistoryPage(out)
 					coveragePartial = true
 				}
-				recordHistoryPageMeta(ctx, coveragePartial, payloadIncomplete)
+				histguard.RecordPageMeta(ctx, coveragePartial, payloadIncomplete)
 				return out, true, nil
 			}
 		}
@@ -473,7 +469,7 @@ func (s *Service) historyCall(ctx context.Context, machine, method string, raw j
 		if h != nil && (fresh || offline) {
 			if out, _, payloadIncomplete, ok := s.historyPage(ctx, st, h, p, true, true); ok {
 				out = partialHistoryPage(out)
-				recordHistoryPageMeta(ctx, true, payloadIncomplete)
+				histguard.RecordPageMeta(ctx, true, payloadIncomplete)
 				return out, true, nil
 			}
 		}
