@@ -569,7 +569,7 @@ struct MeetingThreadView: View {
                     Text(title)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                    ThemedIcon(isOpen ? Theme.Icon.collapse : Theme.Icon.expand).accessibilityHidden(true)
+                    DisclosureChevron(open: isOpen).accessibilityHidden(true)
                 }
                 .font(Theme.Font.caption)
                 .foregroundStyle(.secondary)

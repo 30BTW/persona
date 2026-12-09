@@ -110,8 +110,8 @@ struct ModelLaunchersView: View {
                         } label: {
                             HStack(spacing: Theme.Space.xs) {
                                 header(String(localized: "Hidden"), hidden.count)
-                                ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong)
-                                    .rotationEffect(.degrees(open ? 90 : 0))
+                                DisclosureChevron(open: open).font(Theme.Font.labelStrong)
+                                    .foregroundStyle(Theme.accent)
                                 Spacer(minLength: 0)
                             }
                             .foregroundStyle(Color.secondary)

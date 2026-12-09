@@ -1069,8 +1069,7 @@ struct AssistantSidebar: View {
             } label: {
                 HStack(spacing: Theme.Space.xs) {
                     Text(text).font(Theme.Font.captionStrong).foregroundStyle(.secondary).lineLimit(1)
-                    ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.label).foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(folded.wrappedValue ? 0 : 90))
+                    DisclosureChevron(open: !folded.wrappedValue).font(Theme.Font.label).foregroundStyle(Theme.accent)
                     Spacer(minLength: 0)
                 }
                 .modifier(SidebarHeadingBox())
@@ -2164,11 +2163,9 @@ extension AssistantSidebar {
                 // The Tab Bar layout's drawer keeps the fold's chevron by the name, as the web's Recent does (#24480);
                 // the heading still folds from anywhere across the row.
                 if !tabDrawer { Spacer(minLength: 0) }
-                ThemedIcon(Theme.Icon.disclosure)
+                DisclosureChevron(open: open)
                     .font(Theme.Font.captionStrong)
-                    .foregroundStyle(Color.secondary)
-                    .rotationEffect(.degrees(open ? 90 : 0))
-                    .animation(Theme.Motion.state, value: open)
+                    .foregroundStyle(Theme.accent)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, Theme.Space.m)
@@ -2780,8 +2777,8 @@ private struct AssistantSidebarSpace<Conversation: View>: View {
                         .scaledFrame(width: Theme.Sidebar.glyphColumn)
                     Text(track.name).font(Theme.Font.labelStrong).lineLimit(1)
                     Spacer(minLength: Theme.Space.xs)
-                    ThemedIcon(Theme.Icon.disclosure)
-                        .rotationEffect(.degrees(folded ? 0 : 90))
+                    DisclosureChevron(open: !folded)
+                        .foregroundStyle(Theme.accent)
                 }
                 .padding(Theme.Space.m)
                 .tapTargetHeight()

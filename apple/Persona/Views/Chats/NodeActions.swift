@@ -1174,7 +1174,7 @@ struct NewWorktreeSheet: View {
                     HStack {
                         Text("Advanced")
                         Spacer()
-                        ThemedIcon(advanced ? Theme.Icon.expand : Theme.Icon.disclosure).foregroundStyle(.secondary)
+                        DisclosureChevron(open: advanced).foregroundStyle(Theme.accent)
                     }.contentShape(.rect)
                 }
                 .buttonStyle(.plain)

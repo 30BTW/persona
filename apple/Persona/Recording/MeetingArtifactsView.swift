@@ -272,7 +272,7 @@ struct MeetingArtifactRow: View {
             HStack(spacing: Theme.Space.xs) {
                 Text("Document excerpt [Recording Artifact]")
                     .font(Theme.Font.captionStrong)
-                ThemedIcon(excerptExpanded ? Theme.Icon.collapse : Theme.Icon.expand)
+                DisclosureChevron(open: excerptExpanded)
                     .font(Theme.Font.labelStrong)
                     .accessibilityHidden(true)
             }

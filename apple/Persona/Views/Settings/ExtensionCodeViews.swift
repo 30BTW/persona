@@ -455,7 +455,7 @@ struct CodeTreeRowView: View {
                 if !drills {
                     Group {
                         if n.isDir {
-                            ThemedIcon(row.open ? Theme.Icon.expand : Theme.Icon.disclosure)
+                            DisclosureChevron(open: row.open)
                                 .foregroundStyle(.secondary)
                         } else {
                             Color.clear

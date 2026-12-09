@@ -5773,8 +5773,7 @@ struct QuietSpaceCardHead: View {
         } trailing: {
             HStack(spacing: Theme.Space.s) {
                 Text(WhenText.text(of: group.updatedAt(feed))).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
-                ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(open ? 90 : 0))
+                FoldChevron(folded: !open)
             }
         } detail: {
             EmptyView()

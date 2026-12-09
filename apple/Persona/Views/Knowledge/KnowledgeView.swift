@@ -177,8 +177,7 @@ struct KnowledgeView: View {
                             Text("Not a Project").foregroundStyle(.secondary)
                             Text("\(ignored.count)").foregroundStyle(.tertiary).monospacedDigit()
                             Spacer()
-                            ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.captionStrong).foregroundStyle(.tertiary)
-                                .rotationEffect(.degrees(showIgnored ? 90 : 0))
+                            DisclosureChevron(open: showIgnored).font(Theme.Font.captionStrong).foregroundStyle(Theme.accent)
                         }
                         .contentShape(.rect)
                     }
@@ -208,8 +207,7 @@ struct KnowledgeView: View {
                             Text(ranked.isEmpty ? String(localized: "All") : String(localized: "Not Yet Organized")).foregroundStyle(.secondary).lineLimit(1)
                             Text("\(rest.count)").foregroundStyle(.tertiary).monospacedDigit()
                             Spacer()
-                            ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.captionStrong).foregroundStyle(.tertiary)
-                                .rotationEffect(.degrees(showIgnored || ranked.isEmpty ? 90 : 0))
+                            DisclosureChevron(open: showIgnored || ranked.isEmpty).font(Theme.Font.captionStrong).foregroundStyle(Theme.accent)
                         }
                         .contentShape(.rect)
                     }

@@ -388,7 +388,7 @@ private struct InboxHistoryRunsRow: View {
         } label: {
             InboxHistoryLine(icon: Theme.Icon.schedule, tone: .positive, title: runs.title,
                              word: String(localized: "All \(runs.entries.count) runs done [History]"), rest: nil,
-                             date: runs.date, timed: timed)
+                             date: runs.date, timed: timed, fold: opened)
         }
         .buttonStyle(.plain)
         .accessibilityValue(opened ? String(localized: "Expanded") : String(localized: "Collapsed"))
@@ -408,6 +408,8 @@ struct InboxHistoryLine: View {
     let rest: String?
     let date: Date?
     let timed: Bool
+    /// A line that folds others under it (a task's runs): the shared chevron at its end, open or not (3.10.1, #23900).
+    var fold: Bool? = nil
 
     private var detail: String? {
         let parts = [word, rest].compactMap { $0 }
@@ -443,6 +445,11 @@ struct InboxHistoryLine: View {
                         .font(Theme.Font.caption)
                         .lineLimit(1)
                 }
+            }
+            if let fold {
+                DisclosureChevron(open: fold)
+                    .font(Theme.Font.labelHeavy)
+                    .foregroundStyle(Theme.accent)
             }
         }
         .contentShape(.rect)

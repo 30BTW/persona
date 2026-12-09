@@ -791,9 +791,10 @@ private struct TodosFoldWords: View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
             Text(verbatim: fold.title + TodoTimeWords.separator + String(fold.keys.count))
                 .lineLimit(1)
-            ThemedIcon(fold.open ? Theme.Icon.collapse : Theme.Icon.expand)
+            DisclosureChevron(open: fold.open)
                 .font(Theme.Font.labelHeavy)
                 .accessibilityHidden(true)
+                .foregroundStyle(Theme.accent)
         }
         .foregroundStyle(Color.secondary)
     }

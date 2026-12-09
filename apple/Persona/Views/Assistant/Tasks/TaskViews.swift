@@ -840,10 +840,9 @@ struct AnsweredLine: View {
                 Text("· \(displaySummary)").lineLimit(1)
             }
             if expandable {
-                ThemedIcon(Theme.Icon.disclosure)
+                DisclosureChevron(open: open)
                     .font(Theme.Font.labelStrong)
                     .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(open ? 90 : 0))
                     .accessibilityHidden(true)
             }
         }

@@ -2386,7 +2386,7 @@ struct AssistantToolsRow: View {
                             Text(sources(calls)).foregroundStyle(.tertiary).lineLimit(1)
                         }
                         Spacer(minLength: 0)
-                        ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong).rotationEffect(.degrees(open ? 90 : 0))
+                        DisclosureChevron(open: open).font(Theme.Font.labelStrong)
                     }
                     .font(Theme.Font.label)
                     .foregroundStyle(.secondary)

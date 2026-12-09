@@ -1106,8 +1106,9 @@ struct TodoRow: View {
                 if let related {
                     Button(action: related.toggle) {
                         HStack(spacing: Theme.Space.xs) {
-                            ThemedIcon(related.open ? Theme.Icon.expand : Theme.Icon.disclosure)
+                            DisclosureChevron(open: related.open)
                                 .font(Theme.Font.label)
+                                .foregroundStyle(Theme.accent)
                             Text("\(related.count) related")
                                 .lineLimit(1)
                         }

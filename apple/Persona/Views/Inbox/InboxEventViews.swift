@@ -882,7 +882,7 @@ struct InboxChainSection: View {
             }
             switch target {
             case .inline:
-                ThemedIcon(open ? Theme.Icon.collapse : Theme.Icon.expand).font(Theme.Font.labelHeavy).foregroundStyle(.tertiary)
+                DisclosureChevron(open: open).font(Theme.Font.labelHeavy).foregroundStyle(Theme.accent)
             case .nothing:
                 EmptyView()
             default:

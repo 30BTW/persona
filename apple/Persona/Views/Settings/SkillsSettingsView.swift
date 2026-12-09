@@ -787,9 +787,9 @@ private struct CLISkillRowView: View {
                             look: bucket == .builtin ? .outline : .tint(Theme.accent),
                             compact: true
                         )
-                        ThemedIcon(isExpanded ? Theme.Icon.collapse : Theme.Icon.expand)
+                        DisclosureChevron(open: isExpanded)
                             .font(Theme.Font.label)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.accent)
                     }
 
                     if let description = item.skill.description?.trimmingCharacters(in: .whitespacesAndNewlines),

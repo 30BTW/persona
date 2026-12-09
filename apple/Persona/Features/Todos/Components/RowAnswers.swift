@@ -55,7 +55,7 @@ struct TodoRowAnswersLine: View {
         Button { withAnimation(Theme.Motion.reduced ? nil : Theme.Motion.state) { model.toggleOptions(row.id) } } label: {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
                 Text("Options [To-dos Answers]")
-                ThemedIcon(row.optionsOpen ? Theme.Icon.collapse : Theme.Icon.expand)
+                DisclosureChevron(open: row.optionsOpen)
                     .font(Theme.Font.labelHeavy)
                     .accessibilityHidden(true)
             }

@@ -55,10 +55,9 @@ struct AgentSentLine: View {
                 }
                 if !first.isEmpty { Text("· \(first)").lineLimit(1) }
             }
-            ThemedIcon(Theme.Icon.disclosure)
+            DisclosureChevron(open: open)
                 .font(Theme.Font.labelStrong)
                 .foregroundStyle(.tertiary)
-                .rotationEffect(.degrees(open ? 90 : 0))
                 .accessibilityHidden(true)
         }
         .font(Theme.Font.caption)
