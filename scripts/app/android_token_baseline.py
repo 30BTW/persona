@@ -76,7 +76,12 @@ def code_only(source):
                     i += 1
         elif source.startswith('"""', i):
             end = source.find('"""', i + 3)
-            i = len(source) if end < 0 else end + 3
+            if end < 0:
+                i = len(source)
+            else:
+                i = end + 3
+                while i < len(source) and source[i] == '"':
+                    i += 1
         elif source[i] in '\"\'':
             quote = source[i]
             i += 1
@@ -122,14 +127,20 @@ def count(source, pages=True):
         name = alias or path.rsplit('.', 1)[-1]
         if 'designsystem.' in path:
             replacement = path.split('designsystem.', 1)[1]
+            pattern = rf'(?<![\w.]){re.escape(name)}\b'
+            sub = replacement
         elif '.Color' in path:
             replacement = 'Color' + path.split('.Color', 1)[1]
+            pattern = rf'(?<![\w.]){re.escape(name)}\b'
+            sub = replacement
         elif alias and path.endswith(('.dp', '.sp')):
             replacement = path.rsplit('.', 1)[-1]
+            pattern = rf'(\.\s*){re.escape(name)}\b'
+            sub = r'\1' + replacement
         else:
             continue
         if name != replacement:
-            code = re.sub(rf'(?<![\w.]){re.escape(name)}\b', replacement, code)
+            code = re.sub(pattern, sub, code)
     code = re.sub(r'\s*\.\s*', '.', code)
     counts = {category: {
         'hardcoded': len(re.findall(PATTERNS[category], code)),

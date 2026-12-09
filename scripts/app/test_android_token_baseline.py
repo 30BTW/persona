@@ -23,6 +23,28 @@ class TokenBaselineTest(unittest.TestCase):
         ''')
         self.assertEqual({k: {'hardcoded': 1, 'token': 1} for k in ('color', 'font', 'dp')}, {k: counts[k] for k in ('color', 'font', 'dp')})
 
+    def test_expands_aliased_dp_sp_extensions_and_handles_trailing_quotes_in_raw_strings(self):
+        aliased = '''
+            import androidx.compose.ui.unit.dp as myDp
+            import androidx.compose.ui.unit.sp as mySp
+            val pad = 16.myDp
+            val size = 14.5f.mySp
+            val spaced = 8 . myDp
+            val myDp = 1
+        '''
+        counts = count(aliased)
+        self.assertEqual(2, counts['dp']['hardcoded'])
+        self.assertEqual(1, counts['font']['hardcoded'])
+
+        raw_with_trailing_quote = '''
+            val quoted = """say "hi""""
+            val pad = 16.dp
+            val c = Color(0xFF112233)
+        '''
+        raw_counts = count(raw_with_trailing_quote)
+        self.assertEqual(1, raw_counts['dp']['hardcoded'])
+        self.assertEqual(1, raw_counts['color']['hardcoded'])
+
     def test_only_canonical_persona_names_count_as_design_tokens(self):
         canonical = '''
             import persona.core.designsystem.PersonaTheme as Theme
