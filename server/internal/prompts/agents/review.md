@@ -24,7 +24,15 @@
 {{range .}}- {{.}}
 {{end}}{{end}}
 レビュー範囲：{{.Scope}}
-
+{{with .DiffHealth}}{{if .HasSignals}}
+{{if .LargeDiff}}大規模差分のウォークスルー指針：
+- 変更規模：{{.FilesChanged}}ファイル変更（新規{{.FilesAdded}}）、+{{.TotalAdded}}/-{{.TotalDeleted}}行（コード+{{.CodeAdded}}、テスト+{{.TestAdded}}）{{if .TopLevelDirs}}、トップレベルディレクトリ：{{join .TopLevelDirs ", "}}{{if .TopLevelDirsOmitted}}（ほか{{.TopLevelDirsOmitted}}件）{{end}}{{end}}{{if .Omitted}}、上限のため{{.Omitted}}ファイル省略{{end}}{{if .Truncated}}、ファイル一覧を切り詰め{{end}}。
+- 指摘や結論の前に、5行以内の「変更ウォークスルー要約」を記載してください：(1) 変更の目的、(2) 主な呼び出し経路と中核ファイル、(3) モジュール横断のスコープ肥大化の有無、または段階的PRへの分割推奨。
+{{end}}{{if and .LargeDiff .HasSnifferHits}}
+{{end}}{{if .HasSnifferHits}}決定論的プリチェックの兆候（手がかりのみ：実際のコードで確認し、機械的な誤検知は報告しないでください）：
+{{if .SourceRegexTestHits}}- テストがリポジトリのソースファイルをテキストとして直接読み込んでいる可能性：{{range $i, $h := .SourceRegexTestHits}}{{if $i}}、{{end}}{{$h.Path}}（{{$h.Count}}件）{{end}}
+{{end}}{{if .EmptyCatchHits}}- 例外を握りつぶしている可能性のある空のcatch/exceptブロック：{{range $i, $h := .EmptyCatchHits}}{{if $i}}、{{end}}{{$h.Path}}（{{$h.Count}}件）{{end}}
+{{end}}{{end}}{{end}}{{end}}
 変更内容：
 {{.Diff}}
 {{if .Omitted}}（長さのため、さらに{{.Omitted}}ファイルのdiffを省略しています。必要なら現在のディレクトリで確認してください。）
@@ -54,7 +62,15 @@ The last line must stand alone as <review-findings count="N" blocking="M"/>: N i
 {{range .}}- {{.}}
 {{end}}{{end}}
 Review scope: {{.Scope}}
-
+{{with .DiffHealth}}{{if .HasSignals}}
+{{if .LargeDiff}}Large-diff walkthrough guidance:
+- Diff scale: {{.FilesChanged}} files changed ({{.FilesAdded}} added), +{{.TotalAdded}}/-{{.TotalDeleted}} lines (code +{{.CodeAdded}}, tests +{{.TestAdded}}){{if .TopLevelDirs}}; top-level dirs: {{join .TopLevelDirs ", "}}{{if .TopLevelDirsOmitted}} (+{{.TopLevelDirsOmitted}} more){{end}}{{end}}{{if .Omitted}}; {{.Omitted}} files omitted for budget{{end}}{{if .Truncated}}; file list truncated{{end}}.
+- Before listing findings or verdicts, write a concise Change Walkthrough Summary (at most 5 lines) covering: (1) purpose of the change, (2) main call chain and core files, and (3) whether there is cross-module scope creep or a recommendation to split into stacked PRs.
+{{end}}{{if and .LargeDiff .HasSnifferHits}}
+{{end}}{{if .HasSnifferHits}}Deterministic precheck signals (clues only — verify against the actual code; do not report mechanical false positives):
+{{if .SourceRegexTestHits}}- Tests reading repository source files as text (possible brittle source-text assertion): {{range $i, $h := .SourceRegexTestHits}}{{if $i}}, {{end}}{{$h.Path}} ({{$h.Count}}){{end}}
+{{end}}{{if .EmptyCatchHits}}- Possible empty catch/except blocks silently swallowing errors: {{range $i, $h := .EmptyCatchHits}}{{if $i}}, {{end}}{{$h.Path}} ({{$h.Count}}){{end}}
+{{end}}{{end}}{{end}}{{end}}
 Changes:
 {{.Diff}}
 {{if .Omitted}}(Diffs for {{.Omitted}} more files were omitted for length; inspect them in the current directory if needed.)
@@ -84,7 +100,15 @@ Changes:
 {{range .}}- {{.}}
 {{end}}{{end}}
 评审范围：{{.Scope}}
-
+{{with .DiffHealth}}{{if .HasSignals}}
+{{if .LargeDiff}}大改动导读要求：
+- 改动规模：共改 {{.FilesChanged}} 个文件（新增 {{.FilesAdded}} 个），+{{.TotalAdded}}/-{{.TotalDeleted}} 行（代码 +{{.CodeAdded}}，测试 +{{.TestAdded}}）{{if .TopLevelDirs}}；涉及顶层目录：{{join .TopLevelDirs "、"}}{{if .TopLevelDirsOmitted}}（另 {{.TopLevelDirsOmitted}} 个）{{end}}{{end}}{{if .Omitted}}；因篇幅略去 {{.Omitted}} 个文件{{end}}{{if .Truncated}}；文件列表已截断{{end}}。
+- 在列出问题与结论之前，先用不超过 5 行的「改动导读摘要」概括：(1) 改动目的，(2) 主调用链与核心文件，(3) 是否存在跨模块范围蔓延或建议拆分为递进 PR。
+{{end}}{{if and .LargeDiff .HasSnifferHits}}
+{{end}}{{if .HasSnifferHits}}确定性预检线索（仅作核查线索，请结合真实代码确认，不要机械照报误报）：
+{{if .SourceRegexTestHits}}- 测试代码疑似直接读取仓库源码文本做自测断言：{{range $i, $h := .SourceRegexTestHits}}{{if $i}}、{{end}}{{$h.Path}}（{{$h.Count}} 处）{{end}}
+{{end}}{{if .EmptyCatchHits}}- 非测试代码疑似存在空的 catch/except 静默吞错：{{range $i, $h := .EmptyCatchHits}}{{if $i}}、{{end}}{{$h.Path}}（{{$h.Count}} 处）{{end}}
+{{end}}{{end}}{{end}}{{end}}
 改动内容：
 {{.Diff}}
 {{if .Omitted}}（另有 {{.Omitted}} 个文件因篇幅原因未附上 diff，需要时在当前目录里自己看）

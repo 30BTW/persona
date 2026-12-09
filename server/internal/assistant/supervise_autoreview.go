@@ -404,7 +404,7 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 	resolved.Workdir = snap.Path
 	prompt := prompts.RenderAgentReview(prompts.AgentReview{Language: answerLanguage(s.hello(ctx).Locale), Title: t.Title,
 		Ask: clipMiddle(strings.TrimSpace(t.Notes), codereview.AskBudget), DoneWhen: t.Supervision.DoneWhen, Scope: scope, Diff: diff,
-		Omitted: omitted, Focus: s.settings(ctx).AutoReviewFocusPrompt})
+		Omitted: omitted, Focus: s.settings(ctx).AutoReviewFocusPrompt, DiffHealth: codereview.PromptDiffHealth(*rev, omitted)})
 	params := map[string]any{"cwd": snap.Path, "prompt": prompt,
 		"permission_mode": target.Permission, "tab_name": "review-" + short(todoID)}
 	sctx, cancel := context.WithTimeout(ctx, taskStartTimeout)

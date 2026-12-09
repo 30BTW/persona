@@ -419,7 +419,7 @@ func (s *Service) startSessionReview(w http.ResponseWriter, r *http.Request) {
 	resolved.Workdir = snap.Path
 	prompt := prompts.RenderAgentReview(prompts.AgentReview{
 		Language: answerLanguage(string(lang)), Title: c.Title,
-		Ask: ask, Scope: scope, Diff: diff, Omitted: omitted,
+		Ask: ask, Scope: scope, Diff: diff, Omitted: omitted, DiffHealth: codereview.PromptDiffHealth(*rev, omitted),
 	})
 	params := map[string]any{
 		"cwd": snap.Path, "permission_mode": "plan", "prompt": prompt,

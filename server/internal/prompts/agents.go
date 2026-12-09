@@ -3,8 +3,10 @@ package prompts
 import (
 	"encoding/json"
 	"strings"
+	"unicode"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 func RenderAgentSessionName() string { return render("agents/session_name", nil) }
@@ -262,21 +264,141 @@ func RenderAgentDelegateInput(in AgentDelegateInput) string {
 	return render("agents/delegate_input", in)
 }
 
+// Prompt bounds for deterministic diff-health precheck labels rendered into agents/review.
+const (
+	AgentReviewDiffHealthMaxDirs      = 8
+	AgentReviewDiffHealthMaxHits      = 5
+	AgentReviewDiffHealthMaxPathRunes = 120
+)
+
+// AgentReviewDiffHealthHit records one file matched by a deterministic diff-health precheck sniffer.
+type AgentReviewDiffHealthHit struct {
+	Path  string
+	Count int
+}
+
+// AgentReviewDiffHealth carries deterministic diff scale and anti-bloat precheck signals for agents/review.
+// Callers leave AgentReview.DiffHealth nil on small clean diffs so the base review prompt renders unchanged.
+type AgentReviewDiffHealth struct {
+	FilesChanged        int
+	FilesAdded          int
+	TotalAdded          int
+	TotalDeleted        int
+	CodeAdded           int
+	TestAdded           int
+	TopLevelDirs        []string // sorted, deduplicated top-level directories (or "." for root files), capped at 8
+	TopLevelDirsTotal   int      // total distinct top-level directories before capping
+	Omitted             int
+	Truncated           bool
+	LargeDiff           bool
+	SourceRegexTestHits []AgentReviewDiffHealthHit // capped at Top 5 (count desc, path asc)
+	EmptyCatchHits      []AgentReviewDiffHealthHit // capped at Top 5 (count desc, path asc)
+}
+
+// HasSignals reports whether the diff triggered large-diff walkthrough guidance or any precheck sniffer.
+func (h AgentReviewDiffHealth) HasSignals() bool {
+	return h.LargeDiff || h.HasSnifferHits()
+}
+
+// HasSnifferHits reports whether any deterministic anti-bloat sniffer matched added lines.
+func (h AgentReviewDiffHealth) HasSnifferHits() bool {
+	return len(h.SourceRegexTestHits) > 0 || len(h.EmptyCatchHits) > 0
+}
+
+// TopLevelDirsOmitted reports how many distinct top-level directories were left off after capping TopLevelDirs.
+func (h AgentReviewDiffHealth) TopLevelDirsOmitted() int {
+	if h.TopLevelDirsTotal <= len(h.TopLevelDirs) {
+		return 0
+	}
+	return h.TopLevelDirsTotal - len(h.TopLevelDirs)
+}
+
+// SanitizeDiffHealthLabel neutralizes untrusted repository paths and directory names before placing them in the
+// trusted agents/review preamble: collapses newlines and whitespace to one line, strips ASCII control and Unicode
+// format/BiDi override characters, escapes '<' and '>' so filenames cannot spell completion markers or tags, and
+// clips the result to AgentReviewDiffHealthMaxPathRunes runes.
+func SanitizeDiffHealthLabel(s string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		switch r {
+		case '\r', '\n', '\t', '\v', '\f', '\u0085', '\u2028', '\u2029':
+			return ' '
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+	one := textfmt.OneLine(cleaned)
+	if one == "" {
+		return ""
+	}
+	escaped := strings.NewReplacer("<", "&lt;", ">", "&gt;").Replace(one)
+	return textfmt.Clip(escaped, AgentReviewDiffHealthMaxPathRunes)
+}
+
+func sanitizeAgentReviewDiffHealth(h *AgentReviewDiffHealth) *AgentReviewDiffHealth {
+	if h == nil {
+		return nil
+	}
+	cp := *h
+	if len(h.TopLevelDirs) > 0 {
+		valid := make([]string, 0, len(h.TopLevelDirs))
+		for _, d := range h.TopLevelDirs {
+			if safe := SanitizeDiffHealthLabel(d); safe != "" {
+				valid = append(valid, safe)
+			}
+		}
+		if cp.TopLevelDirsTotal < len(valid) {
+			cp.TopLevelDirsTotal = len(valid)
+		}
+		if len(valid) > AgentReviewDiffHealthMaxDirs {
+			valid = valid[:AgentReviewDiffHealthMaxDirs]
+		}
+		cp.TopLevelDirs = valid
+	}
+	cp.SourceRegexTestHits = sanitizeDiffHealthHits(h.SourceRegexTestHits)
+	cp.EmptyCatchHits = sanitizeDiffHealthHits(h.EmptyCatchHits)
+	return &cp
+}
+
+func sanitizeDiffHealthHits(hits []AgentReviewDiffHealthHit) []AgentReviewDiffHealthHit {
+	if len(hits) == 0 {
+		return nil
+	}
+	limit := min(len(hits), AgentReviewDiffHealthMaxHits)
+	out := make([]AgentReviewDiffHealthHit, 0, limit)
+	for _, hit := range hits {
+		if len(out) >= AgentReviewDiffHealthMaxHits {
+			break
+		}
+		if safe := SanitizeDiffHealthLabel(hit.Path); safe != "" && hit.Count > 0 {
+			out = append(out, AgentReviewDiffHealthHit{Path: safe, Count: hit.Count})
+		}
+	}
+	return out
+}
+
 // AgentReview is the first message of the independent reviewer of a supervised task's finished change (agents/review,
 // #2173, docs/assistant/unified-entry.md "Independent review"): it sees the task's ask, its criteria and the change,
 // never the agent that did the work, and ends with a machine-readable count line.
 type AgentReview struct {
-	Language string   // the language to answer in by its own name ("" is Chinese)
-	Title    string   // the task's title
-	Ask      string   // what the task asked for (the todo's notes), clipped
-	DoneWhen []string // what done means
-	Scope    string   // what the diff is compared with, one line
-	Diff     string   // the capped diff text
-	Omitted  int      // files left out of the diff once the budget ran out
-	Focus    string   // owner-approved focus for automatic review
+	Language   string                 // the language to answer in by its own name ("" is Chinese)
+	Title      string                 // the task's title
+	Ask        string                 // what the task asked for (the todo's notes), clipped
+	DoneWhen   []string               // what done means
+	Scope      string                 // what the diff is compared with, one line
+	Diff       string                 // the capped diff text
+	Omitted    int                    // files left out of the diff once the budget ran out
+	Focus      string                 // owner-approved focus for automatic review
+	DiffHealth *AgentReviewDiffHealth // optional deterministic precheck signals and large-diff walkthrough guidance
 }
 
-func RenderAgentReview(r AgentReview) string { return render("agents/review", r) }
+func RenderAgentReview(r AgentReview) string {
+	if r.DiffHealth != nil {
+		r.DiffHealth = sanitizeAgentReviewDiffHealth(r.DiffHealth)
+	}
+	return render("agents/review", r)
+}
 
 // DispatchTask is the first message of an agent another agent started on this computer (agents/dispatch_task,
 // assistant/dispatch.go): who handed it the task, and that its last reply is what goes back.
