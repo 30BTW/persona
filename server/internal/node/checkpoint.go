@@ -43,6 +43,9 @@ var checkpointDefaults = checkpointLimits{
 	keep:             20,
 }
 
+// checkpointPruneTimeout bounds deleting a session's old refs, a single git process.
+const checkpointPruneTimeout = 10 * time.Second
+
 type checkpointTracker struct {
 	mu      sync.Mutex
 	status  map[string]string
@@ -508,7 +511,10 @@ func (n *Node) captureCheckpoint(ctx context.Context, cwd, session string, turn 
 		return fail(checkpointErrReason(ctx, err))
 	}
 	published = false
-	if err := n.pruneCheckpointRefs(ctx, root, session, cfg.keep); err != nil {
+	// The prune has its own deadline, not what the capture left of its own.
+	pctx, pcancel := context.WithTimeout(context.WithoutCancel(ctx), checkpointPruneTimeout)
+	defer pcancel()
+	if err := n.pruneCheckpointRefs(pctx, root, session, cfg.keep); err != nil {
 		n.logf("checkpoint %s: prune: %v", checkpointSessionLabel(session), err)
 	}
 	return checkpointResult{Ref: ref, Hash: commit, Turn: turn}, nil
@@ -724,12 +730,13 @@ func (n *Node) pruneCheckpointRefs(ctx context.Context, root, session string, ke
 	if len(refs) <= keep {
 		return nil
 	}
+	// One transaction, each ref at the value read: packed-refs is rewritten once, not once per ref.
+	var in strings.Builder
 	for _, r := range refs[:len(refs)-keep] {
-		if _, err := gitWithEnv(ctx, root, nil, "update-ref", "-d", r.Ref); err != nil {
-			return err
-		}
+		fmt.Fprintf(&in, "delete %s %s\n", r.Ref, r.Hash)
 	}
-	return nil
+	_, err = gitWithEnvInput(ctx, root, nil, strings.NewReader(in.String()), "update-ref", "--stdin")
+	return err
 }
 
 func checkpointRefName(session string, turn int64) string {

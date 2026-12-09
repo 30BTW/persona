@@ -460,6 +460,46 @@ func TestCheckpointPruneKeepsRefsReachableAcrossGC(t *testing.T) {
 	}
 }
 
+// A git stopped by its deadline leaves no lock in the user's repository: a killed one kept its .lock files, and a
+// stale packed-refs.lock failed every later ref update there. Here a ref transaction holds its lock when canceled.
+func TestCanceledGitLeavesNoLock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("git is killed on Windows")
+	}
+	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
+	head := r.git("rev-parse", "HEAD")
+	in, feed, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	defer feed.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := gitWithEnvInput(ctx, r.dir, nil, in, "update-ref", "--stdin")
+		done <- err
+	}()
+	fmt.Fprintf(feed, "start\nupdate refs/persona/checkpoints/s/1 %s\nprepare\n", head)
+	lock := filepath.Join(r.dir, ".git", "refs", "persona", "checkpoints", "s", "1.lock")
+	for i := 0; i < 500; i++ {
+		if _, err := os.Stat(lock); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(lock); err != nil {
+		t.Fatalf("the prepared transaction holds no lock: %v", err)
+	}
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("a canceled git reported success")
+	}
+	if _, err := os.Stat(lock); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("canceled git left %s (stat: %v)", lock, err)
+	}
+}
+
 func TestCheckpointEndIsCapturedOffTheCallingPath(t *testing.T) {
 	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
 	r.write("a.txt", "working tree\n")

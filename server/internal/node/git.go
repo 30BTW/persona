@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -80,8 +83,18 @@ func gitCmd(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.quotepath=off", "--no-pager"}, args...)...)
 	cmd.Env = append(cmd.Environ(), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C",
 		"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/usr/bin/false", "SSH_ASKPASS=/usr/bin/false", "GCM_INTERACTIVE=never")
+	// Canceled, git is asked to stop: on SIGTERM it removes its lock files, which a kill leaves in the user's repository
+	// (a stale packed-refs.lock fails every later ref update there). WaitDelay still kills one that does not exit.
+	cmd.Cancel = func() error { return stopGit(cmd.Process) }
 	cmd.WaitDelay = time.Second
 	return cmd
+}
+
+func stopGit(p *os.Process) error {
+	if runtime.GOOS == "windows" {
+		return p.Kill()
+	}
+	return p.Signal(syscall.SIGTERM)
 }
 
 func gitTimed(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
