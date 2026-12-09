@@ -31,6 +31,10 @@ const agentKey = (s: Pick<Session, "machine_id" | "session_id">) => `${s.machine
 /** An Existing agent row's name: its title, else its folder. */
 const agentTitle = (s: Session) => s.title || s.cwd || t("todos.unnamed");
 
+/** An Existing agent row's second part: its space, then its computer (the computer's id only where it has no name). */
+const agentLocation = (s: Session, machineNames: ReadonlyMap<string, string>) =>
+  [spaceLabel(s), machineNames.get(s.machine_id) || s.machine_id].filter(Boolean).join(" · ");
+
 type PersonaTarget =
   | { key: "main"; kind: "main"; label: string; session?: Session; machineId?: string }
   | { key: string; kind: "direction"; label: string; session: Session; machineId: string };
@@ -166,13 +170,14 @@ export function HandoverDialog({
       || a.machine_id.localeCompare(b.machine_id) || a.session_id.localeCompare(b.session_id));
   }, [allSessions, onlineMachines, todo.agents]);
   const [selectedKey, setSelectedKey] = useState("");
-  // The words typed above the rows: every word (any case) in the row's name, workspace, computer or folder, as the meeting's
-  // hand-off dialog finds its Agents. Local, so a few hundred live sessions narrow as they are typed.
+  // The words typed above the rows: every word (any case) in what the row shows, its name and its space · computer, as the
+  // meeting's hand-off dialog finds its Agents. Never a folder the row doesn't show (#26991): a word of a parent folder
+  // found every Agent under it, with nothing in the rows to say why. Local, so a few hundred live sessions narrow as typed.
   const [query, setQuery] = useState("");
   const machineNames = useMemo(() => new Map(onlineMachines.map((m) => [m.id, m.name])), [onlineMachines]);
   const visibleSessions = useMemo(() => {
     if (!query.trim()) return eligibleSessions;
-    return eligibleSessions.filter((s) => matches([agentTitle(s), spaceLabel(s), machineNames.get(s.machine_id), s.machine_id, s.cwd, s.workspace_cwd], query));
+    return eligibleSessions.filter((s) => matches([agentTitle(s), agentLocation(s, machineNames)], query));
   }, [eligibleSessions, machineNames, query]);
   // what Send hands it to: only a row in sight
   const chosenSession = visibleSessions.find((s) => agentKey(s) === selectedKey);
@@ -517,7 +522,7 @@ export function HandoverDialog({
                   const key = agentKey(s);
                   const isSel = key === selectedKey;
                   const st = activityOf(s);
-                  const location = [spaceLabel(s), machineNames.get(s.machine_id) || s.machine_id].filter(Boolean).join(" · ");
+                  const location = agentLocation(s, machineNames);
                   return (
                     <button
                       type="button"

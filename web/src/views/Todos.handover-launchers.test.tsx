@@ -160,7 +160,7 @@ describe("the hand-over dialog's buttons and agent rows", () => {
       upsertSession(agent("studio", "build", "Release build", "/work/app", "2026-11-09T08:00:00Z"));
     });
 
-    it("narrows the rows by every word typed, in the name, computer or folder, and the pick follows", async () => {
+    it("narrows the rows by every word typed, in what each row shows, and the pick follows", async () => {
       await open(() => {}, studio);
       await act(async () => button(t("todos.tab_existing")).click());
       // on a wide screen the tab opens with the field ready for words
@@ -175,15 +175,17 @@ describe("the hand-over dialog's buttons and agent rows", () => {
       await typeInto("RELEASE studio");
       expect(shown()).toEqual(["Release build"]);
       expect(picked()).toBe("Release build");
-      // the folder
-      await typeInto("api");
+      // the name
+      await typeInto("login");
       expect(shown()).toEqual(["Fix login"]);
       expect(picked()).toBe("Fix login");
-      // nothing matches: said, and Send does not act on a row out of sight
-      await typeInto("zzz");
-      expect(radios()).toHaveLength(0);
-      expect(document.querySelector('[role="status"]')?.textContent).toBe(t("todos.no_matching_agents"));
-      expect(button(t("todos.send_and_hand")).disabled).toBe(true);
+      // nothing matches, a folder no row shows included (#26991): said, and Send does not act on a row out of sight
+      for (const word of ["api", "zzz"]) {
+        await typeInto(word);
+        expect(radios()).toHaveLength(0);
+        expect(document.querySelector('[role="status"]')?.textContent).toBe(t("todos.no_matching_agents"));
+        expect(button(t("todos.send_and_hand")).disabled).toBe(true);
+      }
       // the words cleared, the pick from before them is still the one
       await typeInto("");
       expect(shown()).toEqual(["Release notes", "Fix login", "Release build"]);

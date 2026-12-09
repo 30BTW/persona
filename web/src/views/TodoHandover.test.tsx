@@ -133,7 +133,7 @@ const openHandover = async () => {
 };
 
 describe("交给 Agent 对话框开着时", () => {
-  it("filters by title, workspace, folder and computer, with linked Agents first and arrow navigation over matches", async () => {
+  it("filters by the row's name, space and computer, with linked Agents first and arrow navigation over matches", async () => {
     seed({
       todos: [{ ...todo, agents: [{ machine_id: "m1", session_id: "linked", linked_at: iso(1000) }] }],
       machines: [{ id: "m1", name: "Studio Laptop", online: true }, { id: "m2", name: "Desk", online: true }],
@@ -147,10 +147,15 @@ describe("交给 Agent 对话框开着时", () => {
     });
     await openHandover();
     expect(agentRow("Review tests")?.textContent).toContain("Studio Laptop");
-    for (const word of ["TESTS", "WORKSPACE", "/demo/CLIENT", "/worktrees/CHECK"]) {
+    for (const word of ["TESTS", "WORKSPACE"]) {
       await typeInto(search(), word);
       expect(dialog().querySelectorAll("[role=radio]")).toHaveLength(1);
       expect(picked()).toContain("Review tests");
+    }
+    // the folders and the computer's id the row doesn't show find nothing (#26991)
+    for (const word of ["/demo/CLIENT", "/worktrees/CHECK", "m1"]) {
+      await typeInto(search(), word);
+      expect(dialog().querySelectorAll("[role=radio]")).toHaveLength(0);
     }
     await typeInto(search(), "STUDIO LAP");
     expect([...dialog().querySelectorAll("[role=radio]")].map((row) => row.textContent)).toEqual([
@@ -165,6 +170,32 @@ describe("交给 Agent 对话框开着时", () => {
     act(() => next.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     expect(document.activeElement).toBe(linked);
     expect(linked.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("finds a row by the folder or computer id it shows, never by a parent folder it hides (#26991)", async () => {
+    seed({
+      machines: [{ id: "m1", name: "Studio Laptop", online: true }, { id: "m3", name: "", online: true }],
+      sessions: {
+        m1: [
+          session("named", "Review tests", { space_name: "client", cwd: "/work/org/client", workspace_cwd: "/work/org/client" }),
+          session("untitled", "", { cwd: "/work/scratch" }),
+        ],
+        m3: [session("bare", "Write notes", { machine_id: "m3" })],
+      },
+    });
+    await openHandover();
+    // shown: an untitled Agent's folder is its name, a nameless computer's id its place; words may span name and place
+    for (const [word, title] of [["SCRATCH", "/work/scratch"], ["m3", "Write notes"], ["tests STUDIO", "Review tests"]]) {
+      await typeInto(search(), word);
+      const rows = [...dialog().querySelectorAll("[role=radio]")];
+      expect(rows, word).toHaveLength(1);
+      expect(rows[0].textContent).toContain(title);
+    }
+    // hidden: the named Agent's parent folder, and the id of a computer shown by its name
+    for (const word of ["org", "m1"]) {
+      await typeInto(search(), word);
+      expect(dialog().querySelectorAll("[role=radio]"), word).toHaveLength(0);
+    }
   });
 
   it.each([

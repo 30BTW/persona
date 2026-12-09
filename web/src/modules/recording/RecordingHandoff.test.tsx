@@ -121,6 +121,11 @@ describe("handing a meeting to an Agent on the web (#8852)", () => {
     expect(radios()).toHaveLength(0);
     expect(document.querySelector('[role="status"]')?.textContent).toBe("No matching Agents");
     expect(button("Send").disabled).toBe(true);
+    // every word, in any order, in what the row shows; never its folder, which it doesn't show (#26991)
+    setQuery("code");
+    expect(radios()).toHaveLength(0);
+    setQuery("mac REVIEWER");
+    expect(radios().map((r) => r.textContent)).toEqual([expect.stringContaining("Delivery reviewer")]);
     setQuery("  RELEASE WORKSPACE  ");
     expect(radios()).toHaveLength(1);
     expect(radios()[0].textContent).toContain("Delivery reviewer");

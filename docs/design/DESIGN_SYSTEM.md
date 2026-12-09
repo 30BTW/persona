@@ -5240,7 +5240,8 @@ the flat Key points / Decisions lists made them read every line (principle 2).
   sections, then the AI note (`sparkles` in `--ai`, `text-label` `--ink-3`). Key points and Decisions are not shown again.
 - **Action items** use labelled checkboxes and the existing `Button` on both minutes layouts. Before **Add all to
   to-dos**, uncheck any suggestions to leave out. An action already added shows **Added**. The meeting's hand-off
-  dialog uses `SearchField` above its Agent rows to filter by title, computer or workspace.
+  dialog uses `SearchField` above its Agent rows to filter by every word typed in what each row shows (title, computer,
+  workspace), as the to-do's Hand to Agent does; never a folder the row doesn't show (#26991).
 - **Groups.** A titled group is a `section` labelled by its h4 (`text-label` semibold `--ink-2`, a dot in its tint),
   its topics h5. The single untitled group has no heading: a plain grid, each topic an h4. Each topic is an `article`
   labelled by its title.

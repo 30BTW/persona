@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { api, ApiError, enc, errorText } from "../../lib/api";
 import { sessionTitle, stateOf } from "../../lib/format";
+import { matches } from "../../lib/launcher-models";
 import { machineWithHub } from "../../lib/mesh";
 import { openFromPage } from "../../lib/handoff";
 import { BYPASS_MODE } from "../../lib/session-actions";
@@ -116,8 +117,8 @@ export function RecordingHandoffDialog({
     title: sessionTitle(session),
     sub: [machineWithHub(session.machine_id, machines), spaceLabel(session)].filter(Boolean).join(" › "),
   })), [agents, machines]);
-  const needle = query.trim().toLocaleLowerCase();
-  const visible = rows.filter((row) => `${row.title} ${row.sub}`.toLocaleLowerCase().includes(needle));
+  // Every word typed (any case) in what the row shows, as the to-do's Hand to Agent finds its Agents (#26991).
+  const visible = rows.filter((row) => matches([row.title, row.sub], query));
   const chosen = visible.find((row) => row.session === target);
 
   const send = async () => {
