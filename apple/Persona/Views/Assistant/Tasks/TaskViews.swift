@@ -1074,41 +1074,54 @@ struct MessageCard: View {
 /// The capsule the row above the assistant's composer draws an entry in: the action bar's Needs You / In Progress (#3393)
 /// and its trays' All, the look the dock's All had (#1094), so the bar is exactly as low as the dock was:
 /// caption medium (13 pt at the default text size; it follows Dynamic Type), 12 pt sideways and 6 pt up and down
-/// (`Theme.Space.m` / `.sm`), a capsule, `Theme.Fill.chip` behind secondary words: 28 pt tall at the default text size.
-/// `.selected` (its tray is open) is the filter chip's on look in the same size (`FilterChip`: the accent behind white,
-/// semibold); `.tone` is the dock's waiting pill (`DockPillLabel`: the state's tint behind its words, semibold).
+/// (`Theme.Space.m` / `.sm`), a capsule, `Theme.Fill.chip` behind its words: 28 pt tall at the default text size.
+/// As the web's entries since #24551 (#26826, the owner's 7a, 2026-12-07): `.plain` has secondary words, `.active` (something
+/// in it waits on the owner or runs) the ink, and `.selected` (its tray is open) is the segmented control's selected
+/// segment, the card's raised surface with its hairline and the ink, never the accent behind white. What waits on the
+/// owner stands out by its mark and its count (`ActionBarEntryMark`), on the same fill as the rest.
 struct DockCapsule: ViewModifier {
     enum Look: Equatable {
-        case plain, selected
-        case waiting(AgentState)
+        case plain, active, selected
     }
 
     var look: Look = .plain
 
     func body(content: Content) -> some View {
         content
-            .font(look == .plain ? Theme.Font.captionMedium : Theme.Font.captionStrong)
-            .foregroundStyle(words)
+            .font(Theme.Font.captionMedium)
+            .foregroundStyle(look == .plain ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
             .lineLimit(1)
             .padding(.horizontal, Theme.Space.m)
             .padding(.vertical, Theme.Space.sm)
-            .background(fill, in: .capsule)
+            .background(look == .selected ? Theme.card : Theme.Fill.chip, in: .capsule)
+            .overlay {
+                if look == .selected { Capsule().strokeBorder(Theme.cardStroke, lineWidth: Theme.Size.hairline) }
+            }
     }
+}
 
-    private var words: AnyShapeStyle {
-        switch look {
-        case .plain: AnyShapeStyle(.secondary)
-        case .selected: AnyShapeStyle(Color.white)
-        case .waiting(let state): AnyShapeStyle(state.tone.text)
-        }
-    }
+/// An entry's mark, before its title, as the web's (`TRAY_DOT`, #24551): a dot of the entry's color, In Progress the
+/// Working mark while something runs, To Decide the hand; faded while the entry is empty. Kept on the open entry too.
+struct ActionBarEntryMark: View {
+    enum Kind: Equatable { case dot(Color), working, hand }
 
-    private var fill: AnyShapeStyle {
-        switch look {
-        case .plain: AnyShapeStyle(Theme.Fill.chip)
-        case .selected: AnyShapeStyle(Theme.accent)
-        case .waiting(let state): AnyShapeStyle(state.tone.tint)
+    var kind: Kind
+    var quiet = false
+
+    var body: some View {
+        Group {
+            switch kind {
+            case .working where !quiet:
+                StatusDot(state: .working, size: Theme.Size.dot)
+            case .hand:
+                ThemedIcon(Theme.Icon.askFirst).foregroundStyle(AgentState.needsYou.tone.text)
+            case .dot(let color) where !quiet:
+                Circle().fill(color).scaledFrame(width: Theme.Size.dot, height: Theme.Size.dot)
+            case .dot, .working:
+                Circle().fill(.quaternary).scaledFrame(width: Theme.Size.dot, height: Theme.Size.dot)
+            }
         }
+        .accessibilityHidden(true)
     }
 }
 

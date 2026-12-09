@@ -273,7 +273,7 @@ struct WrapUpEntry: View {
                 toggle()
             } label: {
                 HStack(spacing: Theme.Space.xs) {
-                    ThemedIcon(Theme.Icon.inbox).accessibilityHidden(true)
+                    ActionBarEntryMark(kind: .dot(Theme.Hue.gray), quiet: items.isEmpty) // the web's grey dot (#26826)
                     Text("Wrap Up [Action Bar]")
                     if let count = CountBadge.text(items.count) { Text(count).monospacedDigit() }
                 }

@@ -885,29 +885,23 @@ struct AssistantActionBar: View {
     /// dot after its number, nothing breathing; VoiceOver says New.
     private func entry(_ tray: ActionTray, count: Int, new: Bool = false) -> some View {
         let selected = open == tray
-        // Needs You with something in it takes the waiting pill's tint; To Verify keeps a calm plain capsule with a
-        // warm indicator dot (parity with Web, #23511); Summary a purple one, grey without a number (#25535); empty
-        // entries stay quiet.
-        let look: DockCapsule.Look = selected ? .selected : (tray == .needsYou && count > 0 ? .waiting(.needsYou) : .plain)
+        // As the web's entries (#24551; #26826, the owner's 7a): the open one is the segmented control's raised segment,
+        // each leads with its mark (faded while empty), and what waits on the owner or runs is in the ink. Needs You stands
+        // out by its blue mark and its count, on the same fill as the rest (it was the only blue capsule, #16165).
+        let quiet = count == 0
+        let look: DockCapsule.Look = selected ? .selected : (!quiet && (tray == .needsYou || tray == .running) ? .active : .plain)
         return Button {
             Haptics.tap()
             withAnimation(Theme.Motion.state) { open = selected ? nil : tray }
         } label: {
             HStack(spacing: Theme.Space.xs) {
-                if tray == .verify, count > 0, !selected {
-                    Circle()
-                        .fill(Theme.caution)
-                        .scaledFrame(width: Theme.Size.dot, height: Theme.Size.dot)
-                        .accessibilityHidden(true)
-                }
-                if tray == .summary, !selected {
-                    Circle()
-                        .fill(count > 0 ? Theme.Hue.purple : Theme.Hue.gray)
-                        .scaledFrame(width: Theme.Size.dot, height: Theme.Size.dot)
-                        .accessibilityHidden(true)
-                }
+                ActionBarEntryMark(kind: Self.mark(tray), quiet: quiet)
                 Text(tray.title)
-                if let text = CountBadge.text(count) { Text(text).monospacedDigit() }
+                if let text = CountBadge.text(count) {
+                    Text(text).monospacedDigit()
+                        .font(tray == .needsYou ? Theme.Font.captionStrong : Theme.Font.captionMedium)
+                        .foregroundStyle(tray == .needsYou ? AnyShapeStyle(AgentState.needsYou.tone.text) : AnyShapeStyle(.secondary))
+                }
                 if new, !selected {
                     Circle()
                         .fill(Theme.accent)
@@ -930,6 +924,18 @@ struct AssistantActionBar: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityValue(new ? String(localized: "New [Summary]") : "")
         .accessibilityIdentifier("action-bar.\(tray.rawValue)")
+    }
+
+    /// An entry's mark, the web's `TRAY_DOT`: Needs You blue, In Progress the Working mark, To Verify orange, Finished green
+    /// and Summary purple.
+    static func mark(_ tray: ActionTray) -> ActionBarEntryMark.Kind {
+        switch tray {
+        case .needsYou: .dot(StatusPalette.needsYou.dot)
+        case .running: .working
+        case .verify: .dot(Theme.caution)
+        case .finished: .dot(Theme.positive)
+        case .summary: .dot(Theme.Hue.purple)
+        }
     }
 
     @ViewBuilder private func trayHeader(_ title: String, tray: ActionTray, content: ActionTrayContent) -> some View {

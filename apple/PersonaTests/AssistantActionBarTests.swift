@@ -498,8 +498,12 @@ struct AssistantActionBarTests {
         }, size)
         #expect(all > 0)
         #expect(abs(all - pill) <= 1, "All \(all) pt, a pill \(pill) pt")
-        for look in [DockCapsule.Look.plain, .selected, .waiting(.needsYou)] {
-            let entry = height(HStack(spacing: Theme.Space.xs) { Text("In Progress"); Text("3").monospacedDigit() }.dockCapsule(look), size)
+        for look in [DockCapsule.Look.plain, .active, .selected] {
+            let entry = height(HStack(spacing: Theme.Space.xs) {
+                ActionBarEntryMark(kind: .working)
+                Text("In Progress")
+                Text("3").monospacedDigit()
+            }.dockCapsule(look), size)
             #expect(abs(entry - all) <= 1, "\(look) is \(entry) pt, All \(all) pt at \(size)")
         }
     }

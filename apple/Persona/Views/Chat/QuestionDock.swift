@@ -512,6 +512,8 @@ struct QuestionDockEntry: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: Theme.Space.xs) {
+                // The web's `DecisionEntry` (#26826): the hand in the needs-you ink, on the entries' fill.
+                ActionBarEntryMark(kind: .hand)
                 Text("To Decide [Question Pager]")
                 if let text = CountBadge.text(count) { Text(text).monospacedDigit() }
                 ThemedIcon(Theme.Icon.expand).rotationEffect(.degrees(open ? 0 : 180))
@@ -519,7 +521,7 @@ struct QuestionDockEntry: View {
                     Text("+\(arrived)").monospacedDigit().accessibilityIdentifier("action-bar.to-decide.arrived")
                 }
             }
-            .dockCapsule(open ? .selected : .waiting(.needsYou))
+            .dockCapsule(open ? .selected : .active)
             .background(Theme.pageBackground, in: .capsule)
             .fixedSize()
         }
