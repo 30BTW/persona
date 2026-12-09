@@ -78,6 +78,9 @@ test('a tool call whose policy asks, and the question and plan tools, are pendin
   assert.deepEqual(pendingAsks(answered, TOOLS).map((a) => a.event.id), ['p1'])
   // An interrupt after the pause drops what it named.
   assert.deepEqual(pendingAsks([...log, { type: 'user.interrupt' }], TOOLS), [])
+  // A terminated session clears both paused asks and unpaused asks emitted before termination.
+  assert.deepEqual(pendingAsks([...log, { type: 'session.status_terminated' }], TOOLS), [])
+  assert.deepEqual(pendingAsks([log[0], { type: 'session.status_terminated' }], TOOLS), [])
   // A finished turn names nothing.
   assert.deepEqual(pendingAsks([...log, { type: 'session.status_idle', stop_reason: { type: 'end_turn' } }], TOOLS), [])
 })

@@ -252,6 +252,23 @@ test('a card answered elsewhere is withdrawn from the phone', async (t) => {
   asked({ dismiss: true })
 })
 
+test('a terminated session withdraws pending cards and reports offline instead of blocked', async (t) => {
+  const { ma, node, rt, rows } = await fixture(t)
+  let asked
+  node.resolve = () => new Promise((r) => { asked = r })
+  const s = ma.create()
+  const call = ma.emit(s.id, { type: 'agent.tool_use', name: 'bash', input: { command: 'deploy' }, evaluated_permission: 'ask' })
+  ma.emit(s.id, { type: 'session.status_idle', stop_reason: { type: 'requires_action', event_ids: [call.id] } })
+  await rt.refresh()
+  const sid = `cloud.${s.id}`
+  await until('blocked', () => rows().find((r) => r.session_id === sid)?.status === 'blocked', 5000)
+  await until('asked', () => asked, 3000)
+  ma.emit(s.id, { type: 'session.status_terminated' })
+  await until('withdrawn', () => node.events.some((e) => e.event === 'interaction.cancel'), 5000)
+  await until('offline', () => rows().find((r) => r.session_id === sid)?.status === 'offline', 5000)
+  asked({ dismiss: true })
+})
+
 test('starts a session from the launcher, with its first message, and keeps listing it without a list route', async (t) => {
   const { ma, node, rt, rows, items } = await fixture(t, { ma: { list: false } })
   const { session } = await node.peer.call('session.start', { launcher: 'ma-cloud', cwd: '/tmp', prompt: 'plan a trip', client_msg_id: 'first' })

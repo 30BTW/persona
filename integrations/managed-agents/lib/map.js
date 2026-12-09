@@ -159,7 +159,7 @@ export function pendingAsks(events, { questionTools, planTools }) {
       else if (ev.type === 'session.status_idle') blocking = new Set()
       break
     }
-    if (ev?.type === 'user.interrupt') {
+    if (ev?.type === 'user.interrupt' || ev?.type === 'session.status_terminated') {
       blocking = new Set()
       break
     }
