@@ -75,6 +75,14 @@ jobs:
         run: |
           set -euo pipefail
           sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'platform-tools' 'ndk;29.0.14206865'
+          # The runner image exports ANDROID_NDK_HOME/ROOT pointing at its
+          # preinstalled NDK (27.x). The Terminal VT and core native builds
+          # prefer those variables over $ANDROID_HOME/ndk/<pinned>, so pin
+          # them to the reviewed NDK or the version guard fails (#27749).
+          NDK_ROOT="$ANDROID_HOME/ndk/29.0.14206865"
+          test -f "$NDK_ROOT/source.properties"
+          printf 'ANDROID_NDK_HOME=%s\n' "$NDK_ROOT" >> "$GITHUB_ENV"
+          printf 'ANDROID_NDK_ROOT=%s\n' "$NDK_ROOT" >> "$GITHUB_ENV"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.98.0
           "$HOME/.cargo/bin/rustup" target add --toolchain 1.98.0 aarch64-linux-android x86_64-linux-android
           printf '%s\n' "$HOME/.cargo/bin" >> "$GITHUB_PATH"
