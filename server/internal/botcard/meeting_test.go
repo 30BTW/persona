@@ -309,3 +309,52 @@ func TestBuildMeetingCardEscapesHostileMarkdownAndClampsOversize(t *testing.T) {
 		t.Fatalf("safe fallback card missing Persona open button:\n%s", rawSafe)
 	}
 }
+
+func TestBuildMeetingCardAttendanceSwitch(t *testing.T) {
+	base := larkmeetingwire.MeetingCard{
+		State:       larkmeetingwire.MeetingCardRecording,
+		RecordingID: "rec-voice-1",
+		Title:       "Product Sync",
+		WebBase:     "https://hub.example.com",
+	}
+
+	// Protocol 1 (CanSpeak: false) must hide speaking mode controls completely.
+	p1JSON := BuildMeetingCard(i18n.En, base).JSON()
+	if strings.Contains(p1JSON, "meeting_attendance") {
+		t.Fatalf("protocol 1 card unexpectedly showed attendance button: %s", p1JSON)
+	}
+
+	// Non-recording states hide speaking mode controls even if CanSpeak is set.
+	for _, st := range []larkmeetingwire.MeetingCardState{
+		larkmeetingwire.MeetingCardTranscribing,
+		larkmeetingwire.MeetingCardEnded,
+		larkmeetingwire.MeetingCardFinal,
+	} {
+		d := base
+		d.State = st
+		d.CanSpeak = true
+		d.Attendance = larkmeetingwire.MeetingCardAttendanceParticipant
+		if j := BuildMeetingCard(i18n.En, d).JSON(); strings.Contains(j, "meeting_attendance") {
+			t.Fatalf("state %s unexpectedly showed attendance button: %s", st, j)
+		}
+	}
+
+	// Recording + CanSpeak: true renders listener -> participant and participant -> listener toggle in all locales.
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		listener := base
+		listener.CanSpeak = true
+		listener.Attendance = larkmeetingwire.MeetingCardAttendanceListener
+		lj := BuildMeetingCard(lang, listener).JSON()
+		if !strings.Contains(lj, `"a":"meeting_attendance"`) || !strings.Contains(lj, `"to":"participant"`) || !strings.Contains(lj, `"rec":"rec-voice-1"`) {
+			t.Fatalf("lang=%s listener card missing participant toggle: %s", lang, lj)
+		}
+
+		participant := base
+		participant.CanSpeak = true
+		participant.Attendance = larkmeetingwire.MeetingCardAttendanceParticipant
+		pj := BuildMeetingCard(lang, participant).JSON()
+		if !strings.Contains(pj, `"a":"meeting_attendance"`) || !strings.Contains(pj, `"to":"listener"`) || !strings.Contains(pj, `"rec":"rec-voice-1"`) {
+			t.Fatalf("lang=%s participant card missing listener toggle: %s", lang, pj)
+		}
+	}
+}

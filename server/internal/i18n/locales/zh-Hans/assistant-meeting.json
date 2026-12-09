@@ -62,5 +62,6 @@
   "speakers_cleared": "这场会议的发言人信息已清除。",
   "bad_speakers": "发言人请求无效。",
   "speaker_run_reused": "这个发言人时间线 run id 已经用于另一份时间线。",
-  "too_many_speaker_turns": "每次导入最多 {max} 条发言人片段。"
+  "too_many_speaker_turns": "每次导入最多 {max} 条发言人片段。",
+  "bad_attendance": "attendance 必须是 participant（参会）或 listener（旁听）。"
 }

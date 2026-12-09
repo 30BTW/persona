@@ -19,14 +19,25 @@ import (
 )
 
 type fakeMeetingService struct {
-	mu       sync.Mutex
-	invites  []larkmeetingwire.Invite
-	ended    []larkmeetingwire.Ended
-	onInvite func(context.Context, larkmeetingwire.Invite)
-	onEnded  func(context.Context, larkmeetingwire.Ended)
+	mu            sync.Mutex
+	invites       []larkmeetingwire.Invite
+	ended         []larkmeetingwire.Ended
+	onInvite      func(context.Context, larkmeetingwire.Invite)
+	onEnded       func(context.Context, larkmeetingwire.Ended)
+	setAttendance func(context.Context, string, string) (*botcard.CardResponse, error)
 }
 
 func (f *fakeMeetingService) Start(context.Context) {}
+
+func (f *fakeMeetingService) SetAttendance(ctx context.Context, recordingID, attendance string) (*botcard.CardResponse, error) {
+	f.mu.Lock()
+	fn := f.setAttendance
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, recordingID, attendance)
+	}
+	return nil, nil
+}
 
 func (f *fakeMeetingService) OnInvite(ctx context.Context, inv larkmeetingwire.Invite) {
 	f.mu.Lock()
@@ -627,5 +638,55 @@ func TestLarkMeetingHostWebBaseAndDecorateOwnerCard(t *testing.T) {
 	}).JSON()
 	if got := host.DecorateOwnerCard(w.ctx, rawCard); !strings.Contains(got, "https://hub.example.test/kb/recordings/11111111-1111-4111-8111-111111111111") {
 		t.Fatalf("DecorateOwnerCard altered URL unexpectedly:\n%s", got)
+	}
+}
+
+func TestBotCardActionMeetingAttendance(t *testing.T) {
+	w := newBotWorld(t)
+	w.pair(t)
+
+	var gotRec, gotTo string
+	svc := &fakeMeetingService{
+		setAttendance: func(_ context.Context, recID, att string) (*botcard.CardResponse, error) {
+			gotRec, gotTo = recID, att
+			card := botcard.BuildMeetingCard(i18n.En, larkmeetingwire.MeetingCard{
+				State:       larkmeetingwire.MeetingCardRecording,
+				RecordingID: "rec-1",
+				Title:       "Sync",
+				CanSpeak:    true,
+				Attendance:  larkmeetingwire.MeetingCardAttendanceParticipant,
+			})
+			return &botcard.CardResponse{
+				Toast: &botcard.Toast{Type: "success", Content: "Switched"},
+				Card:  card.Raw(),
+			}, nil
+		},
+	}
+	w.h.bots.meeting = svc
+
+	api, set := w.h.botAPI()
+	ownerAction := &botcard.CardAction{}
+	ownerAction.Operator.OpenID = set.Owner.OpenID
+	ownerAction.Context.ChatID = set.Owner.ChatID
+	ownerAction.Action.Value = map[string]any{"a": "meeting_attendance", "rec": "rec-1", "to": "participant"}
+
+	out := w.h.botCardAction(w.ctx, api, api.AppID(), ownerAction, json.RawMessage(`{}`))
+	if gotRec != "rec-1" || gotTo != "participant" {
+		t.Fatalf("SetAttendance called with (%q, %q), want (rec-1, participant)", gotRec, gotTo)
+	}
+	rawOut, _ := json.Marshal(out)
+	if !strings.Contains(string(rawOut), `"Switched"`) || !strings.Contains(string(rawOut), `"to":"listener"`) {
+		t.Fatalf("unexpected card action response: %s", rawOut)
+	}
+
+	// Non-owner press must be rejected without calling SetAttendance.
+	gotRec, gotTo = "", ""
+	guestAction := &botcard.CardAction{}
+	guestAction.Operator.OpenID = "ou_stranger"
+	guestAction.Context.ChatID = set.Owner.ChatID
+	guestAction.Action.Value = map[string]any{"a": "meeting_attendance", "rec": "rec-1", "to": "listener"}
+	_ = w.h.botCardAction(w.ctx, api, api.AppID(), guestAction, json.RawMessage(`{}`))
+	if gotRec != "" || gotTo != "" {
+		t.Fatalf("non-owner press reached SetAttendance: (%q, %q)", gotRec, gotTo)
 	}
 }

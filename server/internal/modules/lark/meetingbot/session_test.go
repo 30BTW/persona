@@ -361,6 +361,7 @@ type fakeCaptureFeed struct {
 	seeks    []float64
 	roles    []fakeRoleEvent
 	speaking []fakeSpeakingEvent
+	canSpeak bool
 	done     chan struct{}
 }
 
@@ -397,6 +398,11 @@ func (f *fakeCaptureFeed) Speaking(on bool, at float64, text string) error {
 	f.speaking = append(f.speaking, fakeSpeakingEvent{on: on, at: at, text: text})
 	f.mu.Unlock()
 	return nil
+}
+func (f *fakeCaptureFeed) SetCanSpeak(canSpeak bool) {
+	f.mu.Lock()
+	f.canSpeak = canSpeak
+	f.mu.Unlock()
 }
 func (f *fakeCaptureFeed) End(at float64) error {
 	f.mu.Lock()
@@ -447,6 +453,7 @@ type fakeCapturePort struct {
 	liveHighlights map[string][]recordingwire.LiveHighlight
 	liveTitle      map[string]string
 	liveRooms      map[string]*recordingwire.RoomView
+	attendanceSet  map[string]string
 }
 
 func newFakeCapturePort(hubReady bool) *fakeCapturePort {
@@ -466,6 +473,7 @@ func newFakeCapturePort(hubReady bool) *fakeCapturePort {
 		liveHighlights: map[string][]recordingwire.LiveHighlight{},
 		liveTitle:      map[string]string{},
 		liveRooms:      map[string]*recordingwire.RoomView{},
+		attendanceSet:  map[string]string{},
 	}
 }
 
@@ -572,6 +580,17 @@ func (c *fakeCapturePort) Stop(_ context.Context, id string) (recordingwire.Capt
 	delete(c.actives, id)
 	c.mu.Unlock()
 	return recordingwire.CaptureStopEnded, nil
+}
+
+func (c *fakeCapturePort) SetAttendance(_ context.Context, id, attendance string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.attendanceSet[id] = attendance
+	if ac, ok := c.actives[id]; ok {
+		ac.Attendance = attendance
+		c.actives[id] = ac
+	}
+	return nil
 }
 
 func (c *fakeCapturePort) UpdateCapturePageToken(_ context.Context, id, pageToken string) error {

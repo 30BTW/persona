@@ -247,6 +247,9 @@ func (w *Writers) MeetingUpdate(rawID string, fn func(m *Meeting, r Recording) e
 func (w *Writers) SetPrivate(rawID string, private bool) (Meeting, error) {
 	return w.engine().SetPrivate(rawID, private)
 }
+func (w *Writers) SetAttendance(rawID, attendance string) (Meeting, error) {
+	return w.engine().SetAttendance(rawID, attendance)
+}
 func (w *Writers) RoomMeetings() []Recording { return w.engine().RoomMeetings() }
 func (w *Writers) UpdateCapturePageToken(rawID, pageToken string) error {
 	return w.engine().UpdateCapturePageToken(rawID, pageToken)

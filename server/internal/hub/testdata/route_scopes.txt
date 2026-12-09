@@ -1329,6 +1329,7 @@ push.grading         PUT /api/v1/push/grading/layer
 -                    PUT /api/v1/push/web/{device}
 -                    PUT /api/v1/read-settings
 -                    PUT /api/v1/recordings/{id}
+-                    PUT /api/v1/recordings/{id}/attendance
 -                    PUT /api/v1/recordings/{id}/audio
 -                    PUT /api/v1/recordings/{id}/private
 -                    PUT /api/v1/recordings/{id}/speakers/turns

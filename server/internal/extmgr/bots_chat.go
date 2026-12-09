@@ -678,6 +678,22 @@ func (h *Manager) botCardAction(ctx context.Context, source botport.Client, appI
 	if err := ctx.Err(); err != nil {
 		return toast("error", clip(oneLine(err.Error()), 80))
 	}
+	if a.Str("a") == "meeting_attendance" {
+		actCtx, cancel := context.WithDeadline(ctx, callbackDeadline)
+		defer cancel()
+		resp, err := h.larkMeeting().SetAttendance(actCtx, a.Str("rec"), a.Str("to"))
+		if err != nil {
+			return toast("error", clip(oneLine(err.Error()), 80))
+		}
+		if resp == nil {
+			return toast("error", i18n.T(h.userLang(), "botcard-meeting.toast_unavailable"))
+		}
+		rawResp, err := json.Marshal(resp)
+		if err != nil {
+			return resp
+		}
+		return h.decorateFeishuDMCardResponse(actCtx, set, chat, rawResp)
+	}
 	// The owner pressed it (checked here): the assistant answers the card with this, once (interactions.resolve).
 	action := ""
 	if a.Str("a") == "ix" && a.Str("id") != "" {

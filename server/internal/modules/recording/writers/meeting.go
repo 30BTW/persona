@@ -93,6 +93,29 @@ func (e *engine) SetPrivate(rawID string, private bool) (Meeting, error) {
 	})
 }
 
+// SetAttendance switches an active room meeting's attendance role between participant and listener
+// (PUT /api/v1/recordings/{id}/attendance and server-hosted capture controls). Changing Room.Attendance
+// bumps PartRoom and emits meeting_live so connected clients stay in sync.
+func (e *engine) SetAttendance(rawID, attendance string) (Meeting, error) {
+	role := strings.ToLower(strings.TrimSpace(attendance))
+	if role != recordingwire.AttendanceParticipant && role != recordingwire.AttendanceListener {
+		return Meeting{}, ErrBadLive
+	}
+	return e.MeetingUpdate(rawID, func(m *Meeting, r Recording) error {
+		if !r.IsMeeting() {
+			return ErrNotMeeting
+		}
+		if r.Complete || r.EndedAt != nil || r.Stopped() {
+			return ErrTranscriptionFinal
+		}
+		if m.Room == nil || m.Room.Attendance == recordingwire.AttendanceOff {
+			return ErrNotAttending
+		}
+		m.Room.Attendance = role
+		return nil
+	})
+}
+
 // uploadRoomRole is the role an upload's room asks for, normalized as #2981's attendance is (normalizeAttendance), with
 // notes besides (#8851): a value that is not one of the four is off with AttendanceUnknownRole, a role on a recording
 // that is not a meeting off with AttendanceNotMeeting. The upload is cleaned (its Kind set).

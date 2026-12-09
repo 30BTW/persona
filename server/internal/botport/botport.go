@@ -186,6 +186,7 @@ type MeetingService interface {
 	Start(ctx context.Context)
 	OnInvite(ctx context.Context, invite larkmeetingwire.Invite)
 	OnEnded(ctx context.Context, ended larkmeetingwire.Ended)
+	SetAttendance(ctx context.Context, recordingID, attendance string) (*botcard.CardResponse, error)
 }
 
 // Provider is what the lark module provides.
@@ -295,6 +296,9 @@ type nopMeetingService struct{}
 func (nopMeetingService) Start(context.Context)                            {}
 func (nopMeetingService) OnInvite(context.Context, larkmeetingwire.Invite) {}
 func (nopMeetingService) OnEnded(context.Context, larkmeetingwire.Ended)   {}
+func (nopMeetingService) SetAttendance(context.Context, string, string) (*botcard.CardResponse, error) {
+	return nil, nil
+}
 
 // NopMeetingService returns a no-op MeetingService used when no meeting session implementation is wired.
 func NopMeetingService() MeetingService { return nopMeetingService{} }

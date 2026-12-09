@@ -584,3 +584,57 @@ describe("a recorded meeting's live view (phase 2)", () => {
     expect(reads().every((u) => !u.includes("from="))).toBe(true);
   });
 });
+
+describe("live online meeting participant / listener switch", () => {
+  const attendanceBox = () => host.querySelector<HTMLElement>("[data-meeting-attendance]");
+  const attendancePath = `/api/v1/recordings/${id}/attendance`;
+
+  it("stays hidden when can_speak is absent/false (protocol 1) or the meeting has ended", async () => {
+    await load(fixture({ attendance: "listener" }));
+    await reply(pending(livePath)[0], live({ attendance: "listener" }));
+    expect(attendanceBox()).toBeNull();
+
+    fresh();
+    await load(fixture({ complete: true, ended_at: recent(), room: ended, attendance: "participant" }));
+    await reply(pending(livePath)[0], live({ room: ended, attendance: "participant", can_speak: true }));
+    expect(attendanceBox()).toBeNull();
+  });
+
+  it("toggles participant and listener optimistically, syncs via meeting_live, and rolls back on error", async () => {
+    await load(fixture({ attendance: "listener" }));
+    await reply(pending(livePath)[0], live({ attendance: "listener", can_speak: true }));
+    await reply(pending(itemsPath(room))[0], { items: roomItems(), has_more: false });
+
+    const box = attendanceBox();
+    expect(box).not.toBeNull();
+    const sw = box!.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(box!.textContent).toContain("Listener");
+
+    // Optimistic toggle listener -> participant
+    await act(async () => { sw.click(); });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    const put1 = pending(attendancePath)[0];
+    expect(put1.init.method).toBe("PUT");
+    expect(JSON.parse(String(put1.init.body))).toEqual({ attendance: "participant" });
+    await reply(put1, { attendance: "participant", can_speak: true });
+
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    expect(box!.textContent).toContain("Participant");
+    expect(factRow("Persona")?.lastElementChild?.textContent).toBe("Participant");
+    expect(section()!.querySelector("[role=status]")!.textContent).toContain("as a participant");
+
+    // Failed toggle participant -> listener rolls back and shows inline alert
+    await act(async () => { sw.click(); });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    await reply(pending(attendancePath)[1], { error: "meeting ended" }, 409);
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    expect(box!.querySelector("[role=alert]")?.textContent).toContain("meeting ended");
+
+    // Remote toggle (e.g. from Feishu DM card) updates the page via meeting_live
+    fire({ type: "meeting_live", recording_id: id, changed: ["room"], revs: { room: 3 } });
+    await reply(pending(`${livePath}?parts=room`)[0], { room: ready, attendance: "listener", can_speak: true, revs: { room: 3 } });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(factRow("Persona")?.lastElementChild?.textContent).toBe("Listener");
+  });
+});

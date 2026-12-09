@@ -64,5 +64,6 @@
   "speakers_cleared": "Speakers were cleared for this meeting.",
   "bad_speakers": "The speaker request isn’t valid.",
   "speaker_run_reused": "This speaker timeline run id was already used for a different timeline.",
-  "too_many_speaker_turns": "At most {max} speaker turns per import."
+  "too_many_speaker_turns": "At most {max} speaker turns per import.",
+  "bad_attendance": "attendance must be participant or listener."
 }

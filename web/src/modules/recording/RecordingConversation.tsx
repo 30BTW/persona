@@ -72,6 +72,10 @@ export interface MeetingState {
   room?: MeetingRoom;
   followup?: MeetingConversation;
   private?: boolean;
+  /** Live attendance role from `GET …/live` (`participant` or `listener`), when known. */
+  attendance?: "listener" | "participant";
+  /** True only while a live online meeting bot supports bidirectional voice switching. */
+  canSpeak: boolean;
   /** `asks` of `GET …/live`, once read. */
   asks?: RecordingAsk[];
   /** The meeting's photos (phase 3), which the minutes, the thread and **Photos** share. */
@@ -85,6 +89,8 @@ export interface MeetingState {
   followupTick: number;
   /** Sets the private mark (`PUT …/private`); throws what the hub answered. */
   setPrivate: (value: boolean) => Promise<void>;
+  /** Switches live meeting attendance (`PUT …/attendance`); throws what the hub answered. */
+  setAttendance: (value: "listener" | "participant") => Promise<void>;
   /** The follow-up was made (its first message's answer). */
   madeFollowup: (f: MeetingConversation) => void;
 }
@@ -97,7 +103,15 @@ export interface MeetingLive {
   cut?: boolean;
 }
 
-type Read = { room?: MeetingRoom; followup?: MeetingConversation; private?: boolean; asks?: RecordingAsk[]; topics?: MeetingTopic[] };
+type Read = {
+  room?: MeetingRoom;
+  followup?: MeetingConversation;
+  private?: boolean;
+  attendance?: "listener" | "participant";
+  canSpeak?: boolean;
+  asks?: RecordingAsk[];
+  topics?: MeetingTopic[];
+};
 
 /** A recording's meeting conversation parts: detail.meta until `…/live` answers, then what it reads. `reload` reads the
  *  detail again (true once one read has: false when another read took its place), after a change of the photos: the hub
@@ -155,6 +169,8 @@ export function useRecordingMeeting(detail: KBDetail | null | undefined, rec: Re
     room: read.got.room ? read.v.room : fromMeta.room,
     followup: read.got.followup ? read.v.followup : fromMeta.followup,
     private: read.got.private ? read.v.private : fromMeta.private,
+    attendance: read.got.room ? read.v.attendance : rec?.attendance,
+    canSpeak: read.got.room ? read.v.canSpeak : undefined,
     asks: read.v.asks,
     topics: read.v.topics,
   } : {};
@@ -187,7 +203,12 @@ export function useRecordingMeeting(detail: KBDetail | null | undefined, rec: Re
       const got = { ...prev.got }, v = { ...prev.v };
       for (const part of parts) {
         got[part] = true;
-        if (part === "room") v.room = meetingRoom(r.room);
+        if (part === "room") {
+          v.room = meetingRoom(r.room);
+          if (r.attendance === "participant" || r.attendance === "listener") v.attendance = r.attendance;
+          else if (typeof r.attendance === "string") v.attendance = undefined;
+          v.canSpeak = r.can_speak === true;
+        }
         if (part === "followup") v.followup = meetingConversation(r.followup);
         if (part === "private") v.private = typeof r.private === "boolean" ? r.private : undefined;
         if (part === "asks") v.asks = Array.isArray(r.asks) ? r.asks : [];
@@ -385,17 +406,35 @@ export function useRecordingMeeting(detail: KBDetail | null | undefined, rec: Re
     if (!current() || shown.current !== id) return;
     setRead(id, (prev) => ({ got: { ...prev.got, private: true }, v: { ...prev.v, private: typeof r.private === "boolean" ? r.private : value } }));
   }, [id, current, setRead]);
+  const setAttendance = useCallback(async (value: "listener" | "participant") => {
+    const r = await api<{ attendance?: unknown; can_speak?: unknown }>(`/recordings/${enc(id)}/attendance`, {
+      method: "PUT",
+      json: { attendance: value },
+      ...request.current,
+    });
+    if (!current() || shown.current !== id) return;
+    const nextRole = r.attendance === "participant" || r.attendance === "listener" ? r.attendance : value;
+    setRead(id, (prev) => ({
+      got: { ...prev.got, room: true },
+      v: {
+        ...prev.v,
+        attendance: nextRole,
+        ...(typeof r.can_speak === "boolean" ? { canSpeak: r.can_speak } : {}),
+      },
+    }));
+  }, [id, current, setRead]);
   const madeFollowup = useCallback((f: MeetingConversation) => {
     setRead(id, (prev) => ({ got: { ...prev.got, followup: true }, v: { ...prev.v, followup: f } }));
     setTicks((x) => ({ ...x, followup: x.followup + 1 }));
   }, [id, setRead]);
 
-  const { topics, ...parts } = merged;
+  const { topics, canSpeak, ...parts } = merged;
   return {
     on, meeting, roomMeeting: on && !!merged.room, talk, ...parts,
+    canSpeak: Boolean(canSpeak),
     photos: { on: photosOn, list: photosOn ? photoList : undefined, images },
     ...(liveOn ? { live: { topics, lines: lineState.id === id ? lineState.list : undefined, cut: lineState.id === id && !!lineState.cut } } : {}),
-    roomTick: ticks.room, followupTick: ticks.followup, setPrivate, madeFollowup,
+    roomTick: ticks.room, followupTick: ticks.followup, setPrivate, setAttendance, madeFollowup,
   };
 }
 
@@ -434,6 +473,48 @@ export function MeetingPrivate({ meeting }: { meeting: MeetingState }) {
         </div>
       </Card>
       {error && <p role="alert" className="mt-1.5 px-1 text-[11.5px] leading-relaxed break-words text-red">{t("recording.private_failed", { error })}</p>}
+    </section>
+  );
+}
+
+/** **Participant / Listener switch**: lets the owner toggle whether Persona may speak aloud during an active
+ *  online meeting whose capture extension supports protocol 2 uplink (`canSpeak === true`). Hidden otherwise. */
+export function MeetingAttendance({ detail, rec, meeting }: { detail: KBDetail; rec: RecordingView; meeting: MeetingState }) {
+  const label = useId(), hint = useId();
+  const [busy, setBusy] = useState(false);
+  const [shown, setShown] = useState<"listener" | "participant" | undefined>(undefined);
+  const [error, setError] = useState("");
+  const running = meetingRunning(detail.meta, meeting.room);
+  if (!meeting.on || !meeting.canSpeak || !running) return null;
+  const role = shown ?? meeting.attendance ?? rec.attendance ?? "listener";
+  const isParticipant = role === "participant";
+  const change = async (next: boolean) => {
+    const target: "listener" | "participant" = next ? "participant" : "listener";
+    setBusy(true); setError(""); setShown(target);
+    try {
+      await meeting.setAttendance(target);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setShown(undefined); setBusy(false);
+    }
+  };
+  return (
+    <section data-meeting-attendance>
+      <Card>
+        <div className="flex items-center gap-3 px-4 py-2.5">
+          <Icon name={isParticipant ? "mic" : "micOff"} size={14} className="shrink-0 text-ink-3" />
+          <div className="min-w-0 flex-1">
+            <p id={label} className="text-sm text-ink">{t("recording.attendance_label")}</p>
+            <p id={hint} className="mt-0.5 text-xs leading-relaxed text-ink-3">
+              {t(isParticipant ? "recording.attendance_participant" : "recording.attendance_listener")}
+            </p>
+          </div>
+          {busy && <Spinner />}
+          <Switch on={isParticipant} disabled={busy} label={t("recording.attendance_label")} describedBy={hint} onChange={(next) => void change(next)} />
+        </div>
+      </Card>
+      {error && <p role="alert" className="mt-1.5 px-1 text-xs leading-relaxed break-words text-red">{t("recording.attendance_failed", { error })}</p>}
     </section>
   );
 }
@@ -525,7 +606,7 @@ export function RecordingConversation({ detail, rec, meeting, auth, current, man
   const askById = new Map(asks.map((a) => [a.id.toLowerCase(), a]));
   const showAsks = shownAsks.length > 0;
   const before = roomEntries.length > 0 || showAsks;
-  const status = meeting.roomMeeting ? roomLine(room, rec.attendance, !!rec.notesOnly, !!rec.trimmedAt) : null;
+  const status = meeting.roomMeeting ? roomLine(room, meeting.attendance ?? rec.attendance, !!rec.notesOnly, !!rec.trimmedAt) : null;
   const roomRoute = roomIds ? conversationPage(roomIds.session_id, roomIds.machine_id, manager) : null;
   const followRoute = followup ? conversationPage(followup.session_id, followup.machine_id, manager) : null;
   const loadingRoom = !!roomIds && !roomPart.items && !roomPart.error;

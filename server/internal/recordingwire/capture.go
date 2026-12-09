@@ -142,14 +142,15 @@ type CaptureLine struct {
 // dedicated delivery goroutine in frame order, never under hubRun locks; callbacks must not block
 // waiting on CaptureFeed.End or CaptureFeed.Done (Close is always safe).
 type CaptureCallbacks struct {
-	OnReady    func(CaptureReady)
-	OnAck      func(at float64)
-	OnLine     func(CaptureLine)
-	OnInterim  func(start float64, text string)
-	OnProblem  func(code string) // "" when the standing problem clears
-	OnStop     func()
-	OnReminder func(reason string, minutes int)
-	OnError    func(code string, fatal bool)
+	OnReady      func(CaptureReady)
+	OnAck        func(at float64)
+	OnLine       func(CaptureLine)
+	OnInterim    func(start float64, text string)
+	OnProblem    func(code string) // "" when the standing problem clears
+	OnStop       func()
+	OnReminder   func(reason string, minutes int)
+	OnAttendance func(attendance string)
+	OnError      func(code string, fatal bool)
 }
 
 // CaptureFeedError reports a structured audio feed refusal or termination with the audio socket's wire code.
@@ -205,6 +206,7 @@ type CaptureFeed interface {
 	Seek(at float64) error
 	Role(at float64, attendance string) error
 	Speaking(on bool, at float64, text string) error
+	SetCanSpeak(canSpeak bool)
 	End(at float64) error
 	Close() error
 	Done() <-chan struct{}
@@ -218,6 +220,8 @@ type Capture interface {
 	OpenFeed(ctx context.Context, id string, cb CaptureCallbacks) (CaptureFeed, error)
 	// Stop ends meeting id using the same stop logic as POST /api/v1/recordings/{id}/stop.
 	Stop(ctx context.Context, id string) (CaptureStopState, error)
+	// SetAttendance updates recording id's live attendance role ("participant" or "listener") in meeting.json.
+	SetAttendance(ctx context.Context, id, attendance string) error
 	// UpdateCapturePageToken updates capture.page_token in recording id's meeting.json.
 	UpdateCapturePageToken(ctx context.Context, id, pageToken string) error
 	// UpdateCaptureCard persists the live meeting card's message and chat IDs in recording id's meeting.json.

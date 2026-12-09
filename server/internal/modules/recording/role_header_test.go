@@ -53,6 +53,7 @@ func TestRoleHeaderRejectsMultiValueAndMalformedHeaders(t *testing.T) {
 		{http.MethodGet, "/api/v1/recordings/" + earlier + "/live", ""},
 		{http.MethodPost, "/api/v1/recordings/" + earlier + "/live", `{"from":0,"segments":[]}`},
 		{http.MethodPost, "/api/v1/recordings/" + earlier + "/stop", `{}`},
+		{http.MethodPut, "/api/v1/recordings/" + earlier + "/attendance", `{"attendance":"participant"}`},
 	}
 
 	for _, tc := range rejectedFull {

@@ -553,6 +553,7 @@ func (f *failingAudioFeed) Start(*recordingwire.Timeline) error  { return nil }
 func (f *failingAudioFeed) Seek(float64) error                   { return f.audioErr }
 func (f *failingAudioFeed) Role(float64, string) error           { return nil }
 func (f *failingAudioFeed) Speaking(bool, float64, string) error { return nil }
+func (f *failingAudioFeed) SetCanSpeak(bool)                     {}
 func (f *failingAudioFeed) End(float64) error                    { f.closeDone(); return nil }
 func (f *failingAudioFeed) Close() error                         { f.closeDone(); return nil }
 func (f *failingAudioFeed) Done() <-chan struct{}                { return f.done }

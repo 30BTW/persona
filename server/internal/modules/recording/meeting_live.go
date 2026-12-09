@@ -365,6 +365,8 @@ type meetingLiveView struct {
 	// detail.meta), and the latest caption while the hub transcribes it (GET only, never in detail.meta).
 	Transcription *recordingwire.TranscriptionView `json:"transcription,omitempty"`
 	Interim       *liveInterim                     `json:"interim,omitempty"`
+	// CanSpeak is true only while a live server-hosted meeting bot has bidirectional speaking support active.
+	CanSpeak bool `json:"can_speak,omitempty"`
 }
 
 // only is v cut to parts (GET …/live?parts=asks,room): those of them it has, with their revisions.
@@ -381,6 +383,12 @@ func (v meetingLiveView) only(parts []string) map[string]any {
 		case recordingwire.PartRoom:
 			if v.Room != nil {
 				out[p] = v.Room
+			}
+			if v.Attendance != "" {
+				out["attendance"] = v.Attendance
+			}
+			if v.CanSpeak {
+				out["can_speak"] = true
 			}
 		case recordingwire.PartPrivate:
 			if v.Private != nil {
@@ -446,6 +454,11 @@ type attendeeView struct {
 // liveView is recording rec's live state l as …/live answers it; asks (nil: left out) are its questions.
 func (s *Recordings) liveView(ctx context.Context, l recordingwire.Live, rec recordingwire.Recording, asks []askView) meetingLiveView {
 	out := meetingLiveView{Next: len(l.Segments), Attendance: rec.AttendanceRole(), Fed: min(l.Fed, len(l.Segments))}
+	if asks != nil && !rec.Complete && rec.EndedAt == nil && !rec.Stopped() {
+		if run := s.hubRunOf(string(rec.ID)); run != nil && run.isCanSpeak() {
+			out.CanSpeak = true
+		}
+	}
 	if asks != nil {
 		out.Asks = &asks
 	}

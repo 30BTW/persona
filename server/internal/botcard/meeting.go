@@ -124,6 +124,7 @@ func buildMeetingCardWithLimits(lang i18n.Lang, data larkmeetingwire.MeetingCard
 		renderLiveMeetingBody(card, lang, data, recordingURL, lim)
 	}
 
+	addMeetingAttendanceControl(card, lang, data)
 	addMeetingOpenLink(card, lang, data)
 	return card
 }
@@ -505,6 +506,35 @@ func meetingRecordingURL(webBase, recordingID string) string {
 		return ""
 	}
 	return deeplink.Web(webBase, deeplink.Recording(id))
+}
+
+func addMeetingAttendanceControl(card *Card, lang i18n.Lang, data larkmeetingwire.MeetingCard) {
+	if data.State != larkmeetingwire.MeetingCardRecording || !data.CanSpeak || data.RecordingID == "" {
+		return
+	}
+	if data.Attendance == larkmeetingwire.MeetingCardAttendanceParticipant {
+		card.Note(i18n.T(lang, "botcard-meeting.mode_participant"))
+		card.Buttons(Btn(
+			i18n.T(lang, "botcard-meeting.switch_to_listener"),
+			Default,
+			map[string]any{
+				"a":   "meeting_attendance",
+				"rec": string(data.RecordingID),
+				"to":  string(larkmeetingwire.MeetingCardAttendanceListener),
+			},
+		))
+		return
+	}
+	card.Note(i18n.T(lang, "botcard-meeting.mode_listener"))
+	card.Buttons(Btn(
+		i18n.T(lang, "botcard-meeting.switch_to_participant"),
+		Primary,
+		map[string]any{
+			"a":   "meeting_attendance",
+			"rec": string(data.RecordingID),
+			"to":  string(larkmeetingwire.MeetingCardAttendanceParticipant),
+		},
+	))
 }
 
 func addMeetingOpenLink(card *Card, lang i18n.Lang, data larkmeetingwire.MeetingCard) {

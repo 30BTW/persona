@@ -62,5 +62,6 @@
   "speakers_cleared": "この会議の話者情報は削除済みです。",
   "bad_speakers": "話者リクエストが正しくありません。",
   "speaker_run_reused": "この話者タイムラインの run id は別のタイムラインですでに使われています。",
-  "too_many_speaker_turns": "1 回のインポートは最大 {max} 件の話者区間までです。"
+  "too_many_speaker_turns": "1 回のインポートは最大 {max} 件の話者区間までです。",
+  "bad_attendance": "attendance は participant（参加）または listener（聴講）にしてください。"
 }

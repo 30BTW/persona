@@ -317,6 +317,8 @@ export interface RecordingLive {
   private?: boolean;
   room?: MeetingRoom;
   followup?: MeetingConversation;
+  /** True only while a live server-hosted meeting bot supports bidirectional voice switching. */
+  can_speak?: boolean;
   revs?: Record<string, number>;
   /** Phase 2 (`meeting_live_view`, "Phase 2: live view"): the live log from `?from=` (no `lines` without it), at most
    *  500, `more` when there are more; the room's topics (always present) and when they last changed. Read through

@@ -485,6 +485,10 @@ func (sess *session) openFeed(ctx context.Context, recordingID, attendance strin
 		OnReminder: func(reason string, minutes int) {
 			sess.svc.logf("meetingbot: recording reminder recording=%s reason=%s minutes=%d", recordingID, reason, minutes)
 		},
+		OnAttendance: func(att string) {
+			sess.setAttendance(att)
+			sess.notifyCardUpdate()
+		},
 		OnError: func(code string, fatal bool) {
 			if fatal && code == "recording_stopped" {
 				sess.requestEnd("recording_stopped")
@@ -505,8 +509,10 @@ func (sess *session) openFeed(ctx context.Context, recordingID, attendance strin
 	sess.mu.Lock()
 	sess.feed = feed
 	sess.voiceParentCtx = ctx
-	sess.onUplinkChange = func(_ bool) {
+	sess.onUplinkChange = func(canSpeak bool) {
+		feed.SetCanSpeak(canSpeak)
 		sess.reconcileVoice()
+		sess.notifyCardUpdate()
 	}
 	audioCtx, audioCancel := context.WithCancel(ctx)
 	sess.audioCancel = audioCancel

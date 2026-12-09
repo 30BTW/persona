@@ -34,6 +34,19 @@ const (
 	MeetingCardTopicOpen    MeetingCardTopicState = "open"
 )
 
+// MeetingCardAttendance identifies the meeting bot's live speaking mode shown on a meeting card.
+type MeetingCardAttendance string
+
+const (
+	MeetingCardAttendanceParticipant MeetingCardAttendance = "participant"
+	MeetingCardAttendanceListener    MeetingCardAttendance = "listener"
+)
+
+// Valid reports whether a is one of the known meeting card attendance modes.
+func (a MeetingCardAttendance) Valid() bool {
+	return a == MeetingCardAttendanceParticipant || a == MeetingCardAttendanceListener
+}
+
 // MeetingCardTopic is one live discussion topic shown on the live meeting card.
 type MeetingCardTopic struct {
 	Title string                `json:"title"`
@@ -87,4 +100,8 @@ type MeetingCard struct {
 
 	// Shared meeting material (live artifacts or final minutes references).
 	Materials []MeetingCardMaterial `json:"materials,omitempty"`
+
+	// Live speaking mode controls (shown only while recording with protocol 2 speaking uplink).
+	Attendance MeetingCardAttendance `json:"attendance,omitempty"`
+	CanSpeak   bool                  `json:"can_speak,omitempty"`
 }

@@ -682,3 +682,201 @@ func (s *Service) activeSessionForMeeting(meetingID string) *session {
 	defer s.mu.Unlock()
 	return s.byMeetingID[meetingID]
 }
+
+func TestMeetingBotCardSetAttendanceAndWebSync(t *testing.T) {
+	feishu := newFakeFeishuServer(t)
+	feishu.realtimeEndpoint = "wss://realtime.example.com/ws"
+
+	var (
+		extMu        sync.Mutex
+		clears       []extwire.MeetingAudioFrame
+		extReadyDone = make(chan struct{}, 1)
+	)
+	extSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		ctx := r.Context()
+		_, _, err = c.Read(ctx)
+		if err != nil {
+			return
+		}
+		readyRaw, _ := json.Marshal(extwire.MeetingAudioFrame{
+			Type:             extwire.MAFReady,
+			Protocol:         extwire.MeetingAudioProtocolV2,
+			UplinkSampleRate: 24000,
+			UplinkFrameMs:    20,
+		})
+		_ = c.Write(ctx, websocket.MessageText, readyRaw)
+		select {
+		case extReadyDone <- struct{}{}:
+		default:
+		}
+		for {
+			typ, raw, err := c.Read(ctx)
+			if err != nil {
+				return
+			}
+			if typ == websocket.MessageBinary {
+				continue
+			}
+			var f extwire.MeetingAudioFrame
+			if json.Unmarshal(raw, &f) != nil {
+				continue
+			}
+			if f.Type == extwire.MAFClear {
+				extMu.Lock()
+				clears = append(clears, f)
+				extMu.Unlock()
+			}
+			if f.Type == extwire.MAFStop {
+				doneRaw, _ := json.Marshal(extwire.MeetingAudioFrame{Type: extwire.MAFDone})
+				_ = c.Write(ctx, websocket.MessageText, doneRaw)
+				return
+			}
+		}
+	}))
+	t.Cleanup(extSrv.Close)
+
+	voiceReady := make(chan struct{}, 2)
+	voiceClosed := make(chan struct{}, 2)
+	voiceSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() {
+			_ = c.CloseNow()
+			select {
+			case voiceClosed <- struct{}{}:
+			default:
+			}
+		}()
+		ctx := r.Context()
+		_, _, err = c.Read(ctx)
+		if err != nil {
+			return
+		}
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"ready","input_rate":16000,"output_rate":24000}`))
+		select {
+		case voiceReady <- struct{}{}:
+		default:
+		}
+		for {
+			if _, _, err := c.Read(ctx); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(voiceSrv.Close)
+
+	capPort := newFakeCapturePort(true)
+	recID := RecordingID(feishu.joinMeetingID)
+	capPort.liveRooms[recID] = &recordingwire.RoomView{
+		State:     recordingwire.RoomReady,
+		MachineID: "m1",
+		SessionID: "room-card-1",
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	host := &fakeHost{
+		t:           t,
+		runCtx:      ctx,
+		client:      feishu.client(),
+		ownerOpenID: "ou_owner",
+		ownerChatID: "oc_owner_dm",
+		botOpenID:   "ou_bot_self",
+		enabled:     true,
+		cap:         capPort,
+		prefTr:      recordingwire.TranscriptionHub,
+		prefAtt:     recordingwire.AttendanceListener,
+		webBase:     "https://hub.example.com",
+		dialAudio: func(dctx context.Context, _ string) (meetingAudioConn, error) {
+			c, _, err := websocket.Dial(dctx, "ws"+strings.TrimPrefix(extSrv.URL, "http"), nil)
+			if err != nil {
+				return nil, err
+			}
+			return &testWSMeetingAudioConn{conn: c}, nil
+		},
+		dialVoice: func(dctx context.Context) (meetingVoiceConn, error) {
+			c, _, err := websocket.Dial(dctx, "ws"+strings.TrimPrefix(voiceSrv.URL, "http"), nil)
+			if err != nil {
+				return nil, err
+			}
+			return &testVoiceWSConn{conn: c}, nil
+		},
+	}
+
+	svc := NewService(host)
+	svc.SetIntervals(20*time.Millisecond, 50*time.Millisecond)
+	svc.SetAudioRetryDelay(20 * time.Millisecond)
+	svc.SetVoiceTimings(20*time.Millisecond, 20*time.Millisecond)
+	svc.SetCardInterval(20 * time.Millisecond)
+	svc.Start(ctx)
+
+	svc.OnInvite(ctx, larkmeetingwire.Invite{
+		EventID:       "evt_card_switch_1",
+		MeetingNo:     "555666777",
+		CallID:        "call_card_switch_1",
+		Topic:         "Card Switch Sync",
+		InviterOpenID: "ou_owner",
+		InviterName:   "Alex",
+	})
+
+	feed := <-capPort.lastFeedOpened
+	select {
+	case <-extReadyDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for protocol 2 audio extension")
+	}
+	sess := svc.activeSessionForMeeting(feishu.joinMeetingID)
+	waitUntil(t, "feed canSpeak propagated", func() bool {
+		feed.mu.Lock()
+		defer feed.mu.Unlock()
+		return sess.SupportsSpeak() && feed.canSpeak
+	})
+
+	// 1) Owner clicks "Switch to Participant" on the Feishu DM card.
+	resp, err := svc.SetAttendance(ctx, recID, recordingwire.AttendanceParticipant)
+	if err != nil || resp == nil || resp.Toast == nil || resp.Toast.Type != "success" || resp.Card == nil {
+		t.Fatalf("SetAttendance(participant) = %+v, err=%v", resp, err)
+	}
+	cardJSON, _ := json.Marshal(resp.Card.Data)
+	if !strings.Contains(string(cardJSON), `"to":"listener"`) {
+		t.Fatalf("updated card should offer switch back to listener: %s", cardJSON)
+	}
+	select {
+	case <-voiceReady:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for voice to start after card switch to participant")
+	}
+	capPort.mu.Lock()
+	persisted := capPort.attendanceSet[recID]
+	capPort.mu.Unlock()
+	if persisted != recordingwire.AttendanceParticipant {
+		t.Fatalf("persisted attendance = %q, want participant", persisted)
+	}
+
+	// 2) Web meeting page switches back to listener via OnAttendance callback -> clears uplink + stops voice.
+	if feed.cb.OnAttendance == nil {
+		t.Fatal("CaptureCallbacks.OnAttendance was not wired")
+	}
+	feed.cb.OnAttendance(recordingwire.AttendanceListener)
+	select {
+	case <-voiceClosed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for voice to stop after Web OnAttendance(listener)")
+	}
+	waitUntil(t, "listener clear sent after Web switch", func() bool {
+		extMu.Lock()
+		defer extMu.Unlock()
+		return len(clears) >= 1 && clears[0].Reason == extwire.MAClearListener
+	})
+
+	cancel()
+	svc.Wait(t.Context())
+}

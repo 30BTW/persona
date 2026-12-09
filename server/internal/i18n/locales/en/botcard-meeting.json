@@ -36,5 +36,12 @@
   "open_live": "View in Persona",
   "open_minutes": "Open full minutes",
   "safe_live_note": "Live notes are updating in Persona.",
-  "safe_final_note": "Meeting minutes are ready. Open Persona to view the full details."
+  "safe_final_note": "Meeting minutes are ready. Open Persona to view the full details.",
+  "mode_participant": "Mode: Participant (Persona may speak when addressed)",
+  "mode_listener": "Mode: Listener (listen only, stays silent)",
+  "switch_to_listener": "Switch to Listener",
+  "switch_to_participant": "Switch to Participant",
+  "toast_participant": "Switched to Participant. Persona may now answer by voice.",
+  "toast_listener": "Switched to Listener. Persona will stay silent.",
+  "toast_unavailable": "Voice mode switching is unavailable for this meeting."
 }

@@ -36,5 +36,12 @@
   "open_live": "Persona で開く",
   "open_minutes": "完全な議事録を開く",
   "safe_live_note": "ライブ議事録は Persona で更新されています。",
-  "safe_final_note": "議事録が完成しました。Persona で詳細を確認してください。"
+  "safe_final_note": "議事録が完成しました。Persona で詳細を確認してください。",
+  "mode_participant": "現在のモード: 参加（Persona が呼びかけに音声で回答可）",
+  "mode_listener": "現在のモード: 聴講のみ（発言しません）",
+  "switch_to_listener": "聴講のみに切り替え",
+  "switch_to_participant": "参加に切り替え",
+  "toast_participant": "参加モードに切り替えました。Persona が音声で回答できます。",
+  "toast_listener": "聴講のみに切り替えました。Persona は発言しません。",
+  "toast_unavailable": "この会議では発言モードを切り替えられません。"
 }
