@@ -25,6 +25,7 @@
   "larkcli_placeholder_sticker": "スタンプ",
   "larkcli_placeholder_card": "カード",
   "larkcli_placeholder_message": "メッセージ",
+  "larkcli_recalled": "メッセージは撤回されました",
   "larkcli_addressed_rule": "ルール：あなた、または接続したボットを明示的に宛先とするメッセージです。",
   "larkcli_handoff_rule": "このメッセージをメインの会話で処理するよう Persona に依頼しました。",
   "larkcli_reply_to": "ボットが「{chat}」に送信、あなたとしてではありません（チャットの全員に表示）",

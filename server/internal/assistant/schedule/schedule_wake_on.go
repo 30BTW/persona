@@ -309,7 +309,8 @@ func (w *TaskWakeOn) counts(p connector.ThreadPerson) bool {
 }
 
 // Replies are the messages of page (oldest first) that answer w: written by someone else (one of From), after the
-// user's own message at most wakeOnOwnLookback before Since when the page has one, else from Since on, and not seen.
+// user's own message at most wakeOnOwnLookback before Since when the page has one, else from Since on, and not seen,
+// an event or recalled.
 func (w *TaskWakeOn) Replies(page connector.ThreadPage) []connector.ThreadMessage {
 	after := -1
 	for i, m := range page.Messages {
@@ -320,7 +321,7 @@ func (w *TaskWakeOn) Replies(page connector.ThreadPage) []connector.ThreadMessag
 	since := w.Since.Truncate(time.Second) // some sources give seconds only
 	var out []connector.ThreadMessage
 	for i, m := range page.Messages {
-		if m.Mine || m.Event || m.ID == "" || slices.Contains(w.Seen, m.ID) || !w.counts(m.Sender) {
+		if m.Mine || m.Event || m.Recalled || m.ID == "" || slices.Contains(w.Seen, m.ID) || !w.counts(m.Sender) {
 			continue
 		}
 		if after >= 0 && i <= after || after < 0 && m.At.Before(since) {

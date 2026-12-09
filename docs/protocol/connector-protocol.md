@@ -369,7 +369,7 @@ Without Go implementation to compare, `conformance.CheckProgram(t, manifest, run
 | `tools.call` | `serve.CallResult` | Each read tool with empty args returns result or explanatory rejection |
 | `actions.describe` | `serve.DescribeResult` | Each write with empty args rejects or returns summary / `action.visible` |
 | `inbox.collect` | `serve.CollectResult` | Twice: nonempty unique stable threads, declared kinds, known tier / done; unfinished has at / last; `can_reply` has `reply_to`; tags key / value |
-| `thread.page` | `connector.ThreadPage` | First Inbox thread, oldest first, ≤limit; unique nonempty IDs / at; non-event non-mine has sender name; text or media; `chat.reply` own action with chat / text. If before, earlier page no duplicates / newer messages |
+| `thread.page` | `connector.ThreadPage` | First Inbox thread, oldest first, ≤limit; unique nonempty IDs / at; non-event non-mine has sender name; text or media unless recalled; `chat.reply` own action with chat / text. If before, earlier page no duplicates / newer messages |
 | `thread.media` | `connector.Media` | Once only if page has ref |
 | `archive.changes` | `serve.ChangesResult` | Follow next until more false, then query final cursor again. With data next nonempty, never resets empty / stalls; no duplicate message IDs per chat; id / at / text or media (knowledge append-only, live replay dedup by source/chat/id, drops undated / empty); `sender_handles` kind / value |
 | `history.chats` | `serve.HistoryChatsResult` | History declared only. `chats` present (empty `[]`); each id once across sources, with a name, kind dm / group / bot / official / system, estimate not negative; the flags (`muted`, `collapsed`, `done`, `bot`) optional, no other field |

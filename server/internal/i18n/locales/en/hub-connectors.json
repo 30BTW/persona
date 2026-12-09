@@ -25,6 +25,7 @@
   "larkcli_placeholder_sticker": "sticker",
   "larkcli_placeholder_card": "card",
   "larkcli_placeholder_message": "message",
+  "larkcli_recalled": "message recalled",
   "larkcli_addressed_rule": "Rule: this message explicitly addresses you or your connected bot.",
   "larkcli_handoff_rule": "You asked Persona to handle this message in the main conversation.",
   "larkcli_reply_to": "sent by the bot, not as you, to “{chat}” (everyone in the chat sees it)",

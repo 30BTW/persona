@@ -22,7 +22,8 @@ func TestARepeatDropsItsWait(t *testing.T) {
 }
 
 // What counts as a reply: someone else's message (one of from, by id or name), after the user's own message just
-// before the wait was set, else after it was set; never one that woke an earlier wait, an event, or the user's own.
+// before the wait was set, else after it was set; never one that woke an earlier wait, an event, a recall or the
+// user's own.
 func TestWakeOnReplies(t *testing.T) {
 	since := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
 	w := &TaskWakeOn{Source: "larkx", Chat: "c1", From: []string{"u-sam", "alex kim"}, Since: since, Seen: []string{"seen"}}
@@ -35,12 +36,15 @@ func TestWakeOnReplies(t *testing.T) {
 	}
 	event := chatMsg("ev", "u-sam", "Sam", "", since.Add(time.Second))
 	event.Event = true
+	recalled := chatMsg("recalled", "u-sam", "Sam", "withdrawn text", since.Add(5500*time.Millisecond))
+	recalled.Recalled = true // no Event: the explicit state alone must exclude it
 	page := connector.ThreadPage{Messages: []connector.ThreadMessage{
 		chatMsg("asked", "u-sam", "Sam", "can you check?", since.Add(-5*time.Minute)), // before the user's send
 		myMsg("sent", "checking", since.Add(-30*time.Second)),                         // the send the wait is about
 		chatMsg("quick", "u-sam", "Sam", "thanks!", since.Add(-10*time.Second)),       // answered before the wait was set
 		chatMsg("other", "u-lee", "Lee", "me too", since.Add(5*time.Second)),          // not one of from
 		event,
+		recalled,
 		chatMsg("seen", "u-sam", "Sam", "woke an earlier wait", since.Add(6*time.Second)),
 		chatMsg("alex", "u-alex", "Alex Kim", "on it", since.Add(7*time.Second)), // by name, any case
 		myMsg("again", "ok", since.Add(8*time.Second)),

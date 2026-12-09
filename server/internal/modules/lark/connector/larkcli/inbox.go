@@ -1444,6 +1444,9 @@ func messageText(message adapter.Message) string {
 }
 
 func inboxMessageText(message adapter.Message, lang i18n.Lang) string {
+	if message.Deleted {
+		return "[" + i18n.T(lang, "hub-connectors.larkcli_recalled") + "]"
+	}
 	if text := strings.TrimSpace(messageText(message)); text != "" {
 		return text
 	}

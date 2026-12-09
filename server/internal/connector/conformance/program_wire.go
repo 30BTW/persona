@@ -310,7 +310,7 @@ func checkThreadPage(limit int, actions []proto.Tool, raw json.RawMessage) (conn
 		case i > 0 && m.At.Before(page.Messages[i-1].At):
 			is.add("messages[%d]: older than the one before it (a page is oldest first)", i)
 		}
-		if m.Text == "" && len(m.Media) == 0 {
+		if m.Text == "" && len(m.Media) == 0 && !m.Recalled {
 			is.add("messages[%d]: neither text nor media (an empty bubble)", i)
 		}
 		if !m.Event && !m.Mine && m.Sender.Name == "" {

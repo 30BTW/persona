@@ -83,6 +83,8 @@ func (c *Connector) Thread(ctx context.Context, thread, before string, limit int
 		if m.Deleted {
 			out.Text = ""
 			out.Format = ""
+			out.Recalled = true
+			// Keep the old event projection for clients that predate Recalled.
 			out.Event = true
 		}
 		if m.ParentID != "" {

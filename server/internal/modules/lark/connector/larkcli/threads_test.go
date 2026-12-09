@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 
 	adapter "github.com/nwverse/persona/server/internal/modules/lark/larkcli"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -44,6 +45,66 @@ func TestConversationPageUsesSourceIdentityAndCursor(t *testing.T) {
 	}
 	if _, ok := any(c).(connectorwire.Threads); !ok {
 		t.Fatal("threads capability missing")
+	}
+}
+
+// A deleted message is explicitly recalled while keeping the old event line for clients that do not know the new
+// field. Its retained body must not survive in the page; an ordinary message is unchanged.
+func TestConversationMapsDeletedToRecalled(t *testing.T) {
+	c := testConnector(t, "success")
+	raw := `{"ok":true,"data":{"messages":[` +
+		`{"message_id":"om_recalled","msg_type":"text","create_time":"2030-01-01T12:00:00Z",` +
+		`"sender":{"id":"ou_example_peer","name":"Example Peer"},"content":"{\"text\":\"withdrawn body\"}",` +
+		`"chat_id":"oc_example_group","deleted":true},` +
+		`{"message_id":"om_live","msg_type":"text","create_time":"2030-01-01T12:01:00Z",` +
+		`"sender":{"id":"ou_example_peer","name":"Example Peer"},"content":"{\"text\":\"still here\"}",` +
+		`"chat_id":"oc_example_group","deleted":false}` +
+		`],"has_more":false}}`
+	file := filepath.Join(t.TempDir(), "messages.json")
+	if err := os.WriteFile(file, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LARKCLI_FAKE_MESSAGES", file)
+	p, err := c.Thread(context.Background(), "larkcli:chat:oc_example_group", "", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Messages) != 2 {
+		t.Fatalf("messages = %+v", p.Messages)
+	}
+	byID := map[string]connectorwire.ThreadMessage{}
+	for _, m := range p.Messages {
+		byID[m.ID] = m
+	}
+	recalled, live := byID["om_recalled"], byID["om_live"]
+	if !recalled.Recalled || !recalled.Event || recalled.Text != "" || recalled.Format != "" {
+		t.Fatalf("recalled = %+v", recalled)
+	}
+	if live.Recalled || !strings.Contains(live.Text, "still here") {
+		t.Fatalf("live = %+v", live)
+	}
+	encoded, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"recalled":true`) {
+		t.Fatalf("thread JSON has no explicit recall state: %s", encoded)
+	}
+}
+
+// The assistant-readable Inbox context names a recalled message instead of presenting its retained body as an
+// ordinary message, in every shipped hub language.
+func TestDeletedMessageReadsAsRecalledInContext(t *testing.T) {
+	msg := adapter.Message{Sender: adapter.Sender{Name: "Sam"}, MsgType: "text",
+		Content: json.RawMessage(`{"text":"withdrawn body"}`), Deleted: true}
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		want := "[" + i18n.T(lang, "hub-connectors.larkcli_recalled") + "]"
+		if got := inboxMessageText(msg, lang); got != want {
+			t.Fatalf("inboxMessageText(%s) = %q, want %q", lang, got, want)
+		}
+	}
+	if got := contextLines([]adapter.Message{msg}, "", 0); got != "Sam: [message recalled]" {
+		t.Fatalf("context line = %q", got)
 	}
 }
 
