@@ -518,7 +518,13 @@ func scanWebFile(dir, name, b string) []staticScanFinding {
 	return findings
 }
 
+const maxMarkupDepth = 8
+
 func (s webFileScan) markup(body string) {
+	s.markupDepth(body, 0)
+}
+
+func (s webFileScan) markupDepth(body string, depth int) {
 	if bridgeJS.MatchString(body) {
 		s.found[StaticPrivilegedBridge] = true
 	}
@@ -562,9 +568,13 @@ func (s webFileScan) markup(body string) {
 				case key == "style":
 					s.css(attr.Val)
 				case key == "srcdoc":
-					// srcdoc itself creates an executable document.
+					// srcdoc itself creates an executable HTML document.
 					s.found[StaticScriptElement] = true
-					s.script(attr.Val)
+					if depth < maxMarkupDepth {
+						s.markupDepth(attr.Val, depth+1)
+					} else {
+						s.script(attr.Val)
+					}
 				case key == "srcset":
 					for candidate := range strings.SplitSeq(attr.Val, ",") {
 						if fields := strings.Fields(candidate); len(fields) > 0 {
@@ -645,15 +655,24 @@ func (s webFileScan) network(text string) {
 	}
 }
 
-func (s webFileScan) reference(raw string) {
-	value := strings.TrimSpace(raw)
-	scheme, code, hasScheme := strings.Cut(value, ":")
-	if hasScheme && strings.EqualFold(strings.Map(func(r rune) rune {
+// normalizeWebURL mirrors WHATWG URL preprocessing: trim leading/trailing C0 controls and space
+// and remove ASCII tab and newline characters anywhere in the URL.
+func normalizeWebURL(raw string) string {
+	trimmed := strings.TrimFunc(raw, func(r rune) bool {
+		return r <= 0x20 || unicode.IsSpace(r)
+	})
+	return strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\r' || r == '\t' {
 			return -1
 		}
 		return r
-	}, scheme), "javascript") {
+	}, trimmed)
+}
+
+func (s webFileScan) reference(raw string) {
+	value := normalizeWebURL(raw)
+	scheme, code, hasScheme := strings.Cut(value, ":")
+	if hasScheme && strings.EqualFold(scheme, "javascript") {
 		s.found[StaticScriptURL] = true
 		s.script(code)
 		return

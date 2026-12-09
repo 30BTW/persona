@@ -912,3 +912,76 @@ func TestWebBundleScanRejectsUTF16AndProbeBoundaryBypasses(t *testing.T) {
 		}
 	})
 }
+
+func TestWebBundleScanRejectsControlURLAndSrcdocBypasses(t *testing.T) {
+	t.Run("unlisted svg with C0-prefixed javascript URL", func(t *testing.T) {
+		reg, _, _ := newTestRegistry(t)
+		dir := webPackageFixture(t, "1.0.0", "static", map[string]string{"index.html": "<main>Example</main>"})
+		writeWebTestFile(t, dir, "assets/icon.svg", `<svg xmlns="http://www.w3.org/2000/svg"><a xlink:href="&#x01;javascript:void 0"/></svg>`)
+		_, err := reg.Preview(t.Context(), dir, "")
+		requireWebError(t, err, "undeclared_asset", "assets/icon.svg")
+	})
+
+	t.Run("declared static bundle bypasses", func(t *testing.T) {
+		for _, tc := range []struct{ name, body, key string }{
+			{
+				name: "C0-prefixed relative cross-bundle src",
+				body: `<script src="&#x01;../../privileged/page/app.js"></script>`,
+				key:  "cross_bundle",
+			},
+			{
+				name: "tab-embedded relative cross-bundle src",
+				body: `<script src="..&#x09;/../privileged/page/app.js"></script>`,
+				key:  "cross_bundle",
+			},
+			{
+				name: "C0-prefixed rooted cross-bundle src",
+				body: `<img src="&#x01;/web/static/other/img.png">`,
+				key:  "cross_bundle",
+			},
+			{
+				name: "C0-prefixed javascript URL with entity-encoded bridge",
+				body: `<a href="&#x01;javascript:&#x70;ersona.callAction('save')">Save</a>`,
+				key:  "static_bridge",
+			},
+			{
+				name: "iframe srcdoc hiding cross-bundle script",
+				body: `<iframe srcdoc='<script src="../../privileged/page/app.js"></script>'></iframe>`,
+				key:  "cross_bundle",
+			},
+			{
+				name: "iframe srcdoc hiding double-encoded bridge in javascript URL",
+				body: `<iframe srcdoc="&lt;a href=&quot;&amp;#x01;javascript:&amp;#x70;ersona.callAction('save')&quot;&gt;Save&lt;/a&gt;"></iframe>`,
+				key:  "static_bridge",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				reg, _, _ := newTestRegistry(t)
+				files := map[string]string{"index.html": tc.body}
+				_, err := reg.Preview(t.Context(), webPackageFixture(t, "1.0.0", "static", files), "")
+				requireWebError(t, err, tc.key, "index.html")
+			})
+		}
+	})
+
+	t.Run("iframe srcdoc HTML findings", func(t *testing.T) {
+		const htmlDoc = `<iframe srcdoc='<form><input type="password" autocomplete="current-password"></form><img src=x onerror="void 0"><a href="&#x01;javascript:void 0">x</a>'></iframe>`
+		findings := scanWebFile("web/static/page", "index.html", htmlDoc)
+		got := map[string]bool{}
+		for _, f := range findings {
+			got[f.Kind] = true
+		}
+		for _, want := range []string{
+			StaticScriptElement,
+			StaticForm,
+			StaticPasswordField,
+			StaticCredentialAutocomplete,
+			StaticEventHandler,
+			StaticScriptURL,
+		} {
+			if !got[want] {
+				t.Errorf("scanWebFile(srcdoc) missing finding %q (got %+v)", want, findings)
+			}
+		}
+	})
+}
