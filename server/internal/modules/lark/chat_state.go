@@ -109,6 +109,8 @@ type feishuBook struct {
 	// line is closed when the last message taken is through (FeishuMessage): the chat's messages are handled one at
 	// a time, in the order they came.
 	line chan struct{}
+	// forwardNotes holds private forwards still waiting for a reply that came with them.
+	forwardNotes map[string]*forwardNote
 	// recalled are the messages the owner recalled lately (FeishuRecalled): one not in its conversation yet is not sent.
 	recalled map[string]time.Time
 	// hinted are the topics told lately that they are tied to no open to-do (threadHint), by chat and thread.
