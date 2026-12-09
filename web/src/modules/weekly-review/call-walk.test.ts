@@ -103,4 +103,46 @@ describe("the walk", () => {
     expect(said).toHaveLength(2);
     expect(walk.ended).toBe(true);
   });
+
+  it("navigates to the tapped slide when the owner turns during the closing Q&A prompt", async () => {
+    const { v, said } = voice([]);
+    const walk = new CallWalk(review, v, "en");
+    let turnedDuringFinish = false;
+    v.hear.mockImplementation(async () => {
+      if (!turnedDuringFinish && said.at(-1) === t("weekly-review.call_last_questions")) {
+        turnedDuringFinish = true;
+        walk.turn(0);
+        return null;
+      }
+      return null;
+    });
+    await walk.run();
+    const lastQuestionsAt = said.indexOf(t("weekly-review.call_last_questions"));
+    expect(lastQuestionsAt).toBeGreaterThan(-1);
+    // Turning to slide 0 during closing Q&A must read slide 0 instead of saying goodbye immediately.
+    expect(said[lastQuestionsAt + 1]).toBe("Twelve to-dos got done.");
+    expect(said.at(-1)).toBe(t("weekly-review.call_goodbye"));
+    expect(walk.ended).toBe(true);
+  });
+
+  it("skips a stale answer and turns immediately when the owner taps another slide during ask", async () => {
+    const { v, said } = voice(["who owns the release notes this week?"], ["Stale answer for slide 0"]);
+    const walk = new CallWalk(review, v, "en");
+    const hearPages: number[] = [];
+    v.hear.mockImplementation(async () => {
+      hearPages.push(walk.index);
+      if (hearPages.length === 1) return "who owns the release notes this week?";
+      return null;
+    });
+    v.ask.mockImplementation(async () => {
+      walk.turn(2);
+      return "Stale answer for slide 0";
+    });
+    await walk.run();
+    expect(said).not.toContain("Stale answer for slide 0");
+    // Must not pause on slide 0 again after turning to slide 2 during ask.
+    expect(hearPages.slice(0, 2)).toEqual([0, 2]);
+    const checkingAt = said.indexOf(t("weekly-review.call_checking"));
+    expect(said[checkingAt + 1]).toBe("Next week: the beta.");
+  });
 });

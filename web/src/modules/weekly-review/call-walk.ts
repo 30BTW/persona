@@ -149,76 +149,96 @@ export class CallWalk {
     if (!pages.length) return;
     await this.say(t("weekly-review.call_open", { title: this.review.title }));
     let i = this.take() ?? 0;
-    pages: while (i < pages.length) {
-      if (this.ended) return;
-      this.index = i;
-      this.changed();
-      await this.say(lineOf(pages[i]!, this.language));
-      const turnedWhileSaying = this.take();
-      if (turnedWhileSaying !== null) {
-        i = turnedWhileSaying;
-        continue;
-      }
-      while (!this.ended) {
-        const heard = await this.voice.hear(PAUSE_MS);
-        const turned = this.take();
-        if (turned !== null) {
-          i = turned;
-          continue pages;
-        }
+    while (!this.ended) {
+      pages: while (i < pages.length) {
         if (this.ended) return;
-        if (!heard) {
-          i += 1;
-          continue pages;
+        this.index = i;
+        this.changed();
+        await this.say(lineOf(pages[i]!, this.language));
+        const turnedWhileSaying = this.take();
+        if (turnedWhileSaying !== null) {
+          i = turnedWhileSaying;
+          continue;
         }
-        this.heard(heard);
-        const c = commandOf(heard);
-        if (c.kind === "next") {
-          i += 1;
-          continue pages;
+        while (!this.ended) {
+          const heard = await this.voice.hear(PAUSE_MS);
+          const turned = this.take();
+          if (turned !== null) {
+            i = turned;
+            continue pages;
+          }
+          if (this.ended) return;
+          if (!heard) {
+            i += 1;
+            continue pages;
+          }
+          this.heard(heard);
+          const c = commandOf(heard);
+          if (c.kind === "next") {
+            i += 1;
+            continue pages;
+          }
+          if (c.kind === "back") {
+            i = Math.max(0, i - 1);
+            continue pages;
+          }
+          if (c.kind === "again") continue pages;
+          if (c.kind === "stop") {
+            await this.say(t("weekly-review.call_stopped"));
+            this.ended = true;
+            this.changed();
+            return;
+          }
+          await this.ask(c.text);
+          const turnedWhileAsking = this.take();
+          if (turnedWhileAsking !== null) {
+            i = turnedWhileAsking;
+            continue pages;
+          }
         }
-        if (c.kind === "back") {
-          i = Math.max(0, i - 1);
-          continue pages;
-        }
-        if (c.kind === "again") continue pages;
-        if (c.kind === "stop") {
-          await this.say(t("weekly-review.call_stopped"));
-          this.ended = true;
-          this.changed();
-          return;
-        }
-        await this.ask(c.text);
+        return;
       }
-      return;
+      const turnedInFinish = await this.finish();
+      if (turnedInFinish === null) return;
+      i = turnedInFinish;
     }
-    await this.finish();
   }
 
-  /** The last page is done: one more chance to ask, then goodbye. */
-  private async finish() {
+  /** The last page is done: one more chance to ask, then goodbye. Returns a slide index if the owner turned back. */
+  private async finish(): Promise<number | null> {
     await this.say(t("weekly-review.call_last_questions"));
+    const turnedAfterPrompt = this.take();
+    if (turnedAfterPrompt !== null) return turnedAfterPrompt;
     for (let n = 0; n < 3 && !this.ended; n++) {
       const heard = await this.voice.hear(PAUSE_MS * 2);
+      const turned = this.take();
+      if (turned !== null) return turned;
       if (!heard || this.ended) break;
       this.heard(heard);
       const c = commandOf(heard);
       if (c.kind !== "question") break;
       await this.ask(c.text);
+      const turnedAfterAsk = this.take();
+      if (turnedAfterAsk !== null) return turnedAfterAsk;
       await this.say(t("weekly-review.call_anything_else"));
+      const turnedAfterFollow = this.take();
+      if (turnedAfterFollow !== null) return turnedAfterFollow;
     }
-    if (this.ended) return;
+    if (this.ended) return null;
     await this.say(t("weekly-review.call_goodbye"));
+    const turnedAfterGoodbye = this.take();
+    if (turnedAfterGoodbye !== null) return turnedAfterGoodbye;
     this.ended = true;
     this.changed();
+    return null;
   }
 
   /** Passes the question to the call's conversation and reads its answer out, or says where it will be. */
   private async ask(question: string) {
     await this.say(t("weekly-review.call_checking"));
-    if (this.ended) return;
+    if (this.ended || this.turned !== null) return;
     const reply = await this.voice.ask(question);
-    if (this.ended) return;
+    if (this.ended || this.turned !== null) return;
     if (reply?.trim()) await this.say(reply.trim().slice(0, ANSWER_MAX));
     else await this.say(t("weekly-review.call_answer_later"));
   }
