@@ -1,4 +1,4 @@
-Message another chat (waits for the current turn to end, with no user-silence delay). Hops capped (main uncapped; wake resets; 1st reply free). Ack/FYI: wake false. Policy refusal: no retry. Quote user words via quote (free once; start main verbatim). Name to-dos/tasks by title.{{template "shared/mcp_language" .}}
+Message another chat (queues until the turn ends; no 2m quiet wait). Hops capped (main uncapped; wake resets; 1st reply free). Ack/FYI: wake false. Policy refusal: no retry. Quote user words via quote (free once; start main verbatim). Name to-dos/tasks by title.{{template "shared/mcp_language" .}}
 
 ```json
 {
