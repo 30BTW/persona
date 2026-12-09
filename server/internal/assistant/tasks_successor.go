@@ -84,9 +84,10 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 			Machine: m.ID, Workdir: last.Cwd, Launcher: last.Launcher,
 			LegacyPermissionMode: last.PermissionMode, Todo: t.ID,
 		},
-		DraftFn:       launchadapt.DraftFromTaskSuccessor,
-		SpaceDefaults: prevDefs,
-		Caller:        assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+		DraftFn:            launchadapt.DraftFromTaskSuccessor,
+		SpaceDefaults:      prevDefs,
+		KeepLegacyDefaults: true,
+		Caller:             assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
 	})
 	if err != nil {
 		return proto.Session{}, err

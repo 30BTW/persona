@@ -16,8 +16,9 @@ type SnapshotRole struct {
 }
 
 // SetRoleCatalog projects the role catalog onto compact, single-line snapshot fields.
-func (out *Snapshot) SetRoleCatalog(profile assistantwire.ModelProfile) {
+func (out *Snapshot) SetRoleCatalog(profile assistantwire.ModelProfile, defaultRole string) {
 	out.ModelProfile = nil
+	out.DefaultRole = defaultRole
 	if profile.ID != "" {
 		out.ModelProfile = &SnapshotProfile{ID: profile.ID, Name: profile.Name, Gone: profile.Name == ""}
 	}

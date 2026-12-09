@@ -196,6 +196,17 @@ func TestContextSnapshotIncludesDefaultCodingAgent(t *testing.T) {
 	if !strings.Contains(got, wantCodex) {
 		t.Fatalf("snapshot missing configured Codex Coding default %q:\n%s", wantCodex, got)
 	}
+
+	setCollaborationRoles(t, s, true)
+	got = s.contextSnapshot(ctx, "", false, nil)
+	if strings.Contains(got, "默认编程 Agent") || !strings.Contains(got, "@dev") || !strings.Contains(got, "(默认)") {
+		t.Fatalf("roles should replace the Coding default and mark the fallback:\n%s", got)
+	}
+	setCollaborationRoles(t, s, false)
+	got = s.contextSnapshot(ctx, "", false, nil)
+	if !strings.Contains(got, wantCodex) || strings.Contains(got, "@dev") {
+		t.Fatalf("turning roles off did not restore the Coding default:\n%s", got)
+	}
 }
 
 // nodeContext is what a node's assistant.context call gets, through the path the hub routes it on (NodeAnswer): the

@@ -57,6 +57,7 @@
   "err_role_display_name": "角色 {tier} 的显示名称必须为单行且不超过 {max} 字符。",
   "err_role_prompt": "角色 {tier} 的指令不能超过 {max} 字符。",
   "err_role_builtin": "督办巡检角色不能重命名或删除。",
+  "err_role_default_supervise": "督办巡检角色不能设为默认派发角色。",
   "err_role_inherit": "只有督办巡检角色可以恢复继承。",
   "err_role_not_found": "找不到使用该标识的协作角色。",
   "err_live_role_not_found": "未找到协作角色 {tier}。可用角色：{tiers}。",

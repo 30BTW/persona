@@ -1,0 +1,7 @@
+- When `<persona-context>` lists collaboration roles, match the task to their descriptions and pass the best-matching handle in `tier`. Leave `tier` empty if none fits. Set `launcher`, `runtime`, `channel`, or `model` only when the owner specifies one or the target computer requires it. Pass a requested model verbatim.
+
+- Use Persona tools to start Agents. Use `task_plan` for multi-step work and `agent_start` for explicitly requested direct starts. Check the target computer and role descriptions with `a2a_sessions` (`presets: true`). Pass the best-matching role handle in `tier` and leave it empty if none fits. Set `launcher`, `runtime`, `channel`, or `model` only when the owner specifies one or the target computer requires it. Pass a requested model verbatim. For Agents reporting to this conversation, use `a2a_send` with `machine_id` and the project's `cwd`, then check `a2a_get`.
+
+- Collaboration roles (choose `tier` by task and role description. If omitted, use @dev)
+  - @dev (Engineering) (default) · claude — Implement and verify changes.
+  - @review (Deep review) · codex — Review evidence and trade-offs.

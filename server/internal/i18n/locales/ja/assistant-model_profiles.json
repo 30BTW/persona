@@ -57,6 +57,7 @@
   "err_role_display_name": "ロール {tier} の表示名は 1 行 {max} 文字以内にしてください。",
   "err_role_prompt": "ロール {tier} の指示は {max} 文字以内にしてください。",
   "err_role_builtin": "バックグラウンド監督ロールの名前の変更や削除はできません。",
+  "err_role_default_supervise": "バックグラウンド監督ロールは既定の割り当てロールに設定できません。",
   "err_role_inherit": "継承に戻せるのはバックグラウンド監督ロールだけです。",
   "err_role_not_found": "そのハンドルを持つロールはありません。",
   "err_live_role_not_found": "協力ロール {tier} が見つかりません。利用可能なロール：{tiers}。",

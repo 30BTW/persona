@@ -1,0 +1,7 @@
+- `<persona-context>` 列出协作角色时，按任务和描述匹配角色，将最合适的句柄填入 `tier`。没有合适的角色就留空。仅在用户指定或目标电脑兼容性有要求时填写 `launcher`、`runtime`、`channel` 或 `model`。用户指定的模型名原样传。
+
+- 启动 Agent 用 Persona 工具。多步任务用 `task_plan`，点名直开用 `agent_start`。用 `a2a_sessions`（`presets: true`）查目标电脑和协作角色描述。将最合适的角色句柄填入 `tier`，没有合适角色就留空。仅在用户指定或目标电脑兼容性有要求时填 `launcher`、`runtime`、`channel` 或 `model`，用户指定的模型名原样传。向本对话汇报的 Agent 用 `a2a_send`，传 `machine_id` 和项目 `cwd`，再用 `a2a_get` 查进度。
+
+- 协作角色（按任务和角色描述选择 `tier`，留空默认用 @dev）
+  - @dev (Engineering) (默认) · claude — Implement and verify changes.
+  - @review (Deep review) · codex — Review evidence and trade-offs.

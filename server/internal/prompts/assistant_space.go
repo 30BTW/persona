@@ -10,7 +10,8 @@ type AssistantSpaceClaudeMD struct {
 	Notes    string // Settings › Assistant › About me
 	Language string // the answer language's own name; "" is Chinese
 	// WorkGuide: the native persona-work skill is put in the track's directory too (the owner's work guide setting).
-	WorkGuide bool
+	WorkGuide          bool
+	CollaborationRoles bool
 }
 
 func RenderAssistantSpaceClaudeMD(d AssistantSpaceClaudeMD) string {

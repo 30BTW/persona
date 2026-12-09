@@ -1019,6 +1019,34 @@ select:not([multiple], [size], .appearance-none) {
   background-size: 12px 12px;
 }
 
+/* Provider names and their distinguishing suffixes can wrap in the browser's native picker. */
+@supports (appearance: base-select) and selector(::picker(select)) {
+  select.model-provider-select:not([multiple], [size], .appearance-none),
+  .model-provider-select::picker(select) {
+    appearance: base-select;
+  }
+
+  .model-provider-select { align-items: center; }
+  .model-provider-select::picker-icon { display: none; }
+
+  .model-provider-select::picker(select) {
+    @apply rounded-control border-0 bg-surface p-1 text-ink shadow-overlay;
+    max-inline-size: anchor-size(width);
+  }
+
+  .model-provider-select option {
+    @apply min-h-9 gap-2 rounded-chip px-2 py-1.5;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .model-provider-select option:is(:hover, :focus-visible) { background: var(--hover); }
+}
+
+@media (pointer: coarse) {
+  .model-provider-select, .model-provider-select option { min-block-size: --spacing(11); }
+}
+
 /* ══ #3559 status marks and the segmented thumb (follows Moshi; own block, kept apart from the reduced-motion work of #3475) ══ */
 /* One mark per agent state (ui/StatusMark.tsx). Shapes differ so state does not rest on color alone: working is an arc
    that turns, needs-you a glowing dot with a ring, done a glowing dot, idle a plain dot, offline a hollow ring. All

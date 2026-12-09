@@ -121,6 +121,7 @@ type LaunchSourcesWire struct {
 type ResolvedLaunchWire struct {
 	Machine           wireids.MachineID  `json:"machine_id"`
 	Runtime           string             `json:"runtime"`
+	Agent             string             `json:"agent,omitempty"`
 	Channel           string             `json:"channel"`
 	Model             string             `json:"model,omitempty"`
 	Effort            string             `json:"effort,omitempty"`
@@ -147,6 +148,25 @@ type ResolvedLaunchWire struct {
 	ActualModel       string             `json:"actual_model,omitempty"`
 	Sources           LaunchSourcesWire  `json:"sources"`
 	Notices           []LaunchNoticeWire `json:"notices,omitempty"`
+}
+
+// TaskCardBody carries a task wake or the launch binding recorded before its session exists.
+type TaskCardBody struct {
+	Wake              string `json:"wake,omitempty"`
+	Reason            string `json:"reason,omitempty"`
+	Preset            string `json:"preset,omitempty"`
+	PresetDisplayName string `json:"preset_display_name,omitempty"`
+	Agent             string `json:"agent,omitempty"`
+	Runtime           string `json:"runtime,omitempty"`
+	Launcher          string `json:"launcher,omitempty"`
+}
+
+// TaskCardBody projects the available launch information onto a pending task card.
+func (r ResolvedLaunchWire) TaskCardBody() TaskCardBody {
+	return TaskCardBody{
+		Preset: r.Preset, PresetDisplayName: r.PresetDisplayName,
+		Agent: r.Agent, Runtime: r.Runtime, Launcher: r.LegacyLauncher,
+	}
 }
 
 // SwappedLauncher reports whether launch resolution replaced the requested or default launcher with another one.

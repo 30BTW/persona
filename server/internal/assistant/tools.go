@@ -1157,7 +1157,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		ctx = context.WithValue(ctx, placementKey{}, decision)
 		var fit models.StartAgent
 		resolved, tierChoice, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
-			Draft: draftIn, DraftFn: launchadapt.DraftFromAgentStart, Space: callerSpace, Target: &am, OutAgent: &fit, RequireLauncher: a.Pool != "", FailClosedReadonly: true, Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+			Draft: draftIn, DraftFn: launchadapt.DraftFromAgentStart, DescribePreset: true, Space: callerSpace, Target: &am, OutAgent: &fit, RequireLauncher: a.Pool != "", FailClosedReadonly: true, Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
 		})
 		if err != nil {
 			if len(decision.candidate(am.ID).Hits) > 0 {
@@ -1251,8 +1251,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			params["cwd"], am = a.Cwd, alt
 			detourDraft := draftIn
 			detourDraft.Machine, detourDraft.Workdir = alt.ID, a.Cwd
-			reResolved, _, rerr := s.models().ResolveLaunch(sctx, models.LaunchResolveReq{
-				Draft: detourDraft, DraftFn: launchadapt.DraftFromAgentStart, Space: callerSpace, Target: &alt, OutAgent: &fit, RequireLauncher: a.Pool != "", FailClosedReadonly: true, Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+			reResolved, rePick, rerr := s.models().ResolveLaunch(sctx, models.LaunchResolveReq{
+				Draft: detourDraft, DraftFn: launchadapt.DraftFromAgentStart, DescribePreset: true, Space: callerSpace, Target: &alt, OutAgent: &fit, RequireLauncher: a.Pool != "", FailClosedReadonly: true, Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
 			})
 			if rerr != nil {
 				return "", fmt.Errorf("%w; no agent was started", rerr)
@@ -1260,8 +1260,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			if !resolved.SameExplicitChoices(reResolved) {
 				return "", fmt.Errorf("detour computer %s cannot preserve explicit launch choices; no agent was started", alt.Name)
 			}
-			resolved = reResolved
+			resolved, tierChoice = reResolved, rePick
 			picked = cmp.Or(resolved.LegacyLauncher, resolved.Runtime)
+			prompt = s.withRoleInstruction(ctx, fit.Agent, a.Prompt, tierChoice)
 		}
 		s.models().ApplyResolvedToParams(sctx, resolved, params)
 		companion := resolved.Host == "companion" && strings.TrimSpace(a.Host) == ""
@@ -1357,7 +1358,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		lcancel()
 		// The to-do predates the start. If the answer is lost, the node's creation_id still links the session back to
 		// this card instead of leaving untracked work or adopting an unrelated session (#5732).
-		task, told, tracked := s.prepareAgentTask(sctx, self, am, a.Cwd, a.Prompt, params["tab_name"], origin, intent.DistinctFrom)
+		task, told, tracked := s.prepareAgentTask(sctx, self, am, a.Cwd, a.Prompt, params["tab_name"], origin, intent.DistinctFrom, resolved.TaskCardBody())
 		if !tracked {
 			return "", fmt.Errorf("the task could not be recorded; no agent was started")
 		}
@@ -1476,10 +1477,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		s.nameStartedAgent(sctx, am.ID, res.Session, title)
 		s.nameAgentTabLater(agentTabNameStart(am.ID, res.Session, title, a.Prompt))
 		s.models().RecordStartSuccess(ctx, am.ID, models.RanLauncher(launcher, res.Instead, res.Session))
-		resolved.RequestedPreset, resolved.ActualModel = draftIn.Preset, res.Session.Model
-		if tierChoice != nil && !tierChoice.Bypass {
-			resolved.PresetDisplayName = tierChoice.Tier.DisplayName
-		}
+		resolved.Agent, resolved.ActualModel = cmp.Or(res.Session.Agent, resolved.Agent), res.Session.Model
 		s.recordCustodyResolvedLaunch(sctx, am.ID, res.Session.SessionID, resolved, launchCustodyMeta{
 			ParentKind: db.CustodyParentConversation, ParentSession: self, Origin: "assistant_start", TodoID: task.ID,
 		})

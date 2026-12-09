@@ -404,6 +404,10 @@ function planHandoffs(plan: TaskPlan, plans: Record<string, TaskPlan>, state: St
       || (prereq.hadPrerequisites && !prereq.waiting && !placementWait && (!task.queue || (task.queue.key !== undefined && PREREQ_QUEUE_KEYS.has(task.queue.key))));
     return taskHandoffs(todo, {
       key: `${plan.id}/${i}`, title: task.title, error: task.error, todoId: id, superseded,
+      preset: task.resolved ? task.resolved.preset : task.dispatch?.tier,
+      presetDisplayName: task.resolved?.preset_display_name,
+      agentKind: task.resolved?.agent || task.resolved?.runtime,
+      launcher: task.resolved?.legacy_launcher || task.dispatch?.launcher || task.launcher,
       coveredBy,
       placementWait, quotaNote: task.dispatch?.quota_note,
       waitingPrerequisites: prereq.waiting,
@@ -467,6 +471,10 @@ function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items
         const prereq = resolveHandoffPrerequisites(todo, undefined, undefined, s.todos);
         for (const h of taskHandoffs(todo, {
           key: item.id, title: "", todoId: item.ref,
+          preset: field(item, "preset"),
+          presetDisplayName: field(item, "preset_display_name"),
+          agentKind: field(item, "agent") || field(item, "runtime"),
+          launcher: field(item, "launcher"),
           coveredBy: todo ? supersededTargets?.get(todo.id) : undefined,
           waitingPrerequisites: prereq.waiting,
           waitingPrerequisiteLine: prereq.line,

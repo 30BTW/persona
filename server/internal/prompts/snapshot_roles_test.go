@@ -12,14 +12,14 @@ func TestSnapshotCollaborationRoles(t *testing.T) {
 		heading        string
 		missingProfile string
 	}{
-		{"", "协作角色（用句柄填写 `tier`）", "模型方案已不存在"},
-		{"English", "Collaboration roles (use the handle as `tier`)", "Missing model profile"},
-		{"日本語", "協力ロール（`tier` にハンドルを指定）", "モデルプロファイルが見つかりません"},
+		{"", "协作角色（按任务和角色描述选择 `tier`）", "模型方案已不存在"},
+		{"English", "Collaboration roles (choose `tier` by task and role description)", "Missing model profile"},
+		{"日本語", "協力ロール（タスクに合う説明から `tier` を選ぶ）", "モデルプロファイルが見つかりません"},
 	} {
 		t.Run(lang.language, func(t *testing.T) {
 			snapshot := Snapshot{
 				Now: time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC), Zone: "UTC",
-				Language: lang.language,
+				Language: lang.language, DefaultCodingAgent: "Legacy coding default",
 				Roles: []SnapshotRole{{
 					Handle: "review", Name: "Deep review", Launcher: "local", Model: "review-model",
 					Effort: "high", Speed: "fast", Description: "Review changes with a clear checklist.",
@@ -38,6 +38,9 @@ func TestSnapshotCollaborationRoles(t *testing.T) {
 				want := "- " + lang.heading + tc.suffix + "\n  - @review (Deep review) · local · review-model · high · fast — Review changes with a clear checklist.\n"
 				if !strings.Contains(got, want) {
 					t.Errorf("snapshot missing role section %q:\n%s", want, got)
+				}
+				if strings.Contains(got, snapshot.DefaultCodingAgent) {
+					t.Error("snapshot rendered a Coding default alongside the role catalog")
 				}
 			}
 		})

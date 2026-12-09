@@ -85,12 +85,16 @@ export interface ModelRole extends ModelProfileTier {
 export interface ModelRoles {
   revision: number;
   roles: Record<string, ModelRole>;
+  default_role?: string;
+  /** Present on hubs that support default dispatch, empty if there are no eligible roles. */
+  effective_default_role?: string;
 }
 
 export interface ModelRoleSaveInput extends ModelProfileTier {
   revision: number;
   previous_id?: string;
   inherit?: boolean;
+  default?: boolean;
 }
 
 export interface ModelProfileTrial {

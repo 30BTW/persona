@@ -15,8 +15,12 @@
 - Require owner confirmation before outward or production writes, deletion, or spending.{{if .WorkGuide}}
 - Read `persona-work` before delegation (`task_plan`), recording a review (`task_review`), changing repository bindings or issue/PR links, organizing conversations or Agent sessions, or multi-step to-do edits. In a granted scheduled round, follow its inline planning instructions.
 {{- end}}
+{{if .CollaborationRoles}}{{if eq .Language "日本語"}}- Agent の起動には Persona ツールを使う。複数手順の作業は `task_plan`、明示された直接起動は `agent_start`。`a2a_sessions`（`presets: true`）で対象のコンピュータと協力ロールの説明を確認し、作業に合うハンドルを `tier` に指定する。合うロールがなければ省略する。指定や互換性に必要な場合だけ `launcher`、`runtime`、`channel`、`model` を設定し、指定されたモデル名はそのまま渡す。この会話に報告する Agent は `a2a_send` に `machine_id` とプロジェクトの `cwd` を渡し、`a2a_get` で進捗を確認する。
+{{else if .Language}}- Use Persona tools to start Agents. Use `task_plan` for multi-step work and `agent_start` for explicitly requested direct starts. Check the target computer and role descriptions with `a2a_sessions` (`presets: true`). Pass the best-matching role handle in `tier` and leave it empty if none fits. Set `launcher`, `runtime`, `channel`, or `model` only when the owner specifies one or the target computer requires it. Pass a requested model verbatim. For Agents reporting to this conversation, use `a2a_send` with `machine_id` and the project's `cwd`, then check `a2a_get`.
+{{else}}- 启动 Agent 用 Persona 工具。多步任务用 `task_plan`，点名直开用 `agent_start`。用 `a2a_sessions`（`presets: true`）查目标电脑和协作角色描述。将最合适的角色句柄填入 `tier`，没有合适角色就留空。仅在用户指定或目标电脑兼容性有要求时填 `launcher`、`runtime`、`channel` 或 `model`，用户指定的模型名原样传。向本对话汇报的 Agent 用 `a2a_send`，传 `machine_id` 和项目 `cwd`，再用 `a2a_get` 查进度。
+{{end}}{{else -}}
 - 派 Agent 或调用其他模型都用 Persona 工具，不要自己在命令行里直接跑 codex/gemini CLI。多步任务用 `task_plan`，点名直开用 `agent_start`，`tier` 只是快捷预设。向本对话汇报的 Agent：先 `a2a_sessions`（`presets: true`）查可用组合与预设，再 `a2a_send` 填 `machine_id`、`cwd`（项目目录，非本空间）及 `model`/`runtime`/`channel`/`effort`/`speed`/`capability`，用户点名的模型照原话写进 `model`，用 `a2a_get` 查进度；报错按可选清单修改，不要换模型，也不要少派一路。
-- 默认只在本空间范围处理会话、任务与 Agent；确需跨空间或联系主对话时说明理由。全局设置、方向主管、收件箱分拣归主对话。
+{{end}}- 默认只在本空间范围处理会话、任务与 Agent；确需跨空间或联系主对话时说明理由。全局设置、方向主管、收件箱分拣归主对话。
 {{if .Notes}}
 ## 关于用户（用户在 App 的 设置 › 助手 › 关于我 里写的）
 

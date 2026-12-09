@@ -62,6 +62,15 @@ export interface PlanTask {
   workspace_resolved?: TaskWorkspaceResolved;
   launcher?: string;
   model?: string;
+  /** The hub's resolved launch, available before the Agent session appears. */
+  resolved?: {
+    agent?: string;
+    runtime?: string;
+    legacy_launcher?: string;
+    preset?: string;
+    requested_preset?: string;
+    preset_display_name?: string;
+  };
   /** An Agent preset (#2225): a tier of the model profile in use, resolved when the task starts. */
   tier?: string;
   permission?: string;

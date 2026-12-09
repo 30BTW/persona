@@ -306,10 +306,11 @@ func (s *Service) startSessionReview(w http.ResponseWriter, r *http.Request) {
 			Machine: m.ID, Workdir: cwd, Launcher: target.Launcher, Model: target.Model, Effort: target.Effort,
 			Capability: "readonly", ReadonlyWork: true,
 		},
-		DraftFn:           launchadapt.DraftFromSessionReview,
-		Caller:            assistantwire.LaunchCallerInput{Ceiling: "readonly", ParentMachine: m.ID, ParentSession: c.SessionID, Outbound: "denied"},
-		SkipModelDefaults: true,
-		OutAgent:          &startAgent,
+		DraftFn:            launchadapt.DraftFromSessionReview,
+		Caller:             assistantwire.LaunchCallerInput{Ceiling: "readonly", ParentMachine: m.ID, ParentSession: c.SessionID, Outbound: "denied"},
+		SkipModelDefaults:  true,
+		KeepLegacyDefaults: true,
+		OutAgent:           &startAgent,
 	})
 	rcancel()
 	if err == nil {

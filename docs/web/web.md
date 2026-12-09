@@ -2774,10 +2774,15 @@ save. An older manager that omits the boolean shows a read-only switch. The `ass
 clients when the save takes effect.
 
 Turning it on shows the role editor in Models & Engines › By purpose and enables role suggestions in the composer.
-Role dispatches appear as folded rows in the transcript, alongside background supervision. Other tool calls stay in
-the turn's work summary. The assistant can read the roles in its snapshot, use one to start a child task, or pass its
-work to a different model or role with a Compact handoff. Turning it off restores the ordinary picker and transcript
-layout, model profile tiers, inherited child launches, and the existing cross-engine handoff workflow. It keeps saved
+Each primary or fallback binding picks an Agent family and then a source within that family. Built-in sources have
+their own label, and same-name sources show their launcher IDs. The roles list shows Agent, source and model, along
+with the hub's effective default. On hubs that support default role dispatch, the overview leaves dispatch to this
+list while Advanced overrides keeps the New Agent setting for manual starts and the settings that inherit from it.
+Dispatched task rows show the selected role and actual Agent in the transcript, alongside background supervision.
+Other tool calls stay in the turn's work summary. The assistant can read the roles in its snapshot, use one to start a
+child task, or pass its work to a different model or role with a Compact handoff. Turning it off restores the ordinary
+picker and transcript layout, model profile tiers, inherited child launches, and the existing cross-engine handoff
+workflow. It keeps saved
 roles, profiles, tasks and conversation history. #26447 tracks graduation or removal after verification of role
 selection, legible transcript grouping and a lossless return to the previous behavior.
 

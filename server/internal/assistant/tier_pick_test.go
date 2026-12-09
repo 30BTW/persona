@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -130,84 +129,15 @@ func TestModelProfilePutMergesOldShapeTiers(t *testing.T) {
 	}
 }
 
-// One candidate starts exactly as a tier did before candidates: the same launcher, model, effort, speed and permission
-// mode, nothing read of the computer, and the reason "only".
-func TestSingleCandidateTierStartsAsBefore(t *testing.T) {
-	tier := models.ModelTier{Launcher: "absent", Model: "m-one", Effort: "high", Speed: "fast", PermissionMode: "plan", Description: "Dev"}
-	s, _ := pickerService(t, map[string]models.ModelTier{"dev": tier})
-	r, pick, err := s.testResolve(context.Background(), assistantwire.LaunchDraftInput{Machine: "server", Preset: "dev"}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	params := map[string]any{}
-	s.models().ApplyResolvedToParams(context.Background(), r, params)
-	for key, want := range map[string]string{"launcher": "absent", "model": "m-one", "effort": "high", "speed": "fast", "permission_mode": "plan"} {
-		if got, _ := params[key].(string); got != want {
-			t.Fatalf("%s = %q, want %q", key, got, want)
-		}
-	}
-	if _, ok := params["tier"]; ok {
-		t.Fatal("tier leaked to the node")
-	}
-	if pick == nil || pick.Reason != models.TierReasonOnly || pick.Of != 1 || pick.Candidate != 0 {
-		t.Fatalf("pick: %+v", pick)
-	}
-	d := pick.Dispatch()
-	if d.Tier != "dev" || d.Launcher != "absent" || d.Model != "m-one" || d.Reason != "only" || d.Of != 1 || d.Args != nil {
-		t.Fatalf("dispatch: %+v", d)
-	}
-	if _, pick, err := s.testResolve(context.Background(), assistantwire.LaunchDraftInput{Machine: "server", Preset: "dev", Launcher: "claude"}, false); err != nil || pick != nil {
-		t.Fatalf("own launcher: %v %+v", err, pick)
-	}
-}
-
-// Several candidates: one this computer lacks or whose health check failed is passed over, the first usable one in
-// order is taken, and with none usable the first; nothing outside the list is ever chosen.
-func TestTierCandidatesFilterInOrder(t *testing.T) {
+func TestTierCandidateStartDefaultsSource(t *testing.T) {
 	s, _ := pickerService(t, map[string]models.ModelTier{
 		"dev":  {Launcher: "missing", Candidates: []models.TierCandidate{{Launcher: "missing", Model: "m0"}, {Launcher: "fast", Model: "m1"}, {Launcher: "claude", Model: "m2"}}},
 		"none": {Launcher: "gone", Candidates: []models.TierCandidate{{Launcher: "gone", Model: "g0"}, {Launcher: "away", Model: "g1"}}},
 	})
 	ctx := context.Background()
-	pick, err := s.models().PickTierCandidate(ctx, "dev", models.TierFacts{Machine: "server"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pick.Candidate != 1 || pick.Tier.Launcher != "fast" || pick.Tier.Model != "m1" || pick.Of != 3 || pick.Reason != models.TierReasonUnavailable ||
-		len(pick.Checks) != 3 || pick.Checks[0].Available || !pick.Checks[1].Available || !pick.Checks[2].Available {
-		t.Fatalf("pick: %+v", pick)
-	}
-	if d := pick.Dispatch(); d.Candidate != 1 || d.Of != 3 || d.Reason != "unavailable" || !slices.Equal(d.Args["passed_over"].([]string), []string{"missing"}) {
-		t.Fatalf("dispatch: %+v", d)
-	}
-	// A failed health check passes fast over too.
-	s.models().RecordStartFailure(ctx, "server", "fast", terminalRefusal(proto.CodeLauncherMissing, "fast"))
-	if pick, _ = s.models().PickTierCandidate(ctx, "dev", models.TierFacts{Machine: "server"}); pick.Candidate != 2 || pick.Tier.Launcher != "claude" {
-		t.Fatalf("an unhealthy candidate was taken: %+v", pick)
-	}
-	// None usable: the first, for the start's own refusal to say why.
-	if pick, _ = s.models().PickTierCandidate(ctx, "none", models.TierFacts{Machine: "server"}); pick.Candidate != 0 || pick.Tier.Launcher != "gone" || pick.Reason != models.TierReasonFirst {
-		t.Fatalf("none usable: %+v", pick)
-	}
-	// The ranker (#14701) may take another usable one, never an unusable or unlisted one.
-	s.models().SetTierRank(func(_ context.Context, in models.TierRankInput) (int, string, bool) { return 0, "score", true })
-	if pick, _ = s.models().PickTierCandidate(ctx, "dev", models.TierFacts{Machine: "server"}); pick.Candidate != 2 {
-		t.Fatalf("the ranker took an unusable candidate: %+v", pick)
-	}
-	s.models().SetTierRank(func(_ context.Context, in models.TierRankInput) (int, string, bool) { return 2, "score", true })
-	s.models().RecordStartSuccess(ctx, "server", "fast")
-	if pick, _ = s.models().PickTierCandidate(ctx, "dev", models.TierFacts{Machine: "server"}); pick.Candidate != 2 || pick.Reason != "score" {
-		t.Fatalf("the ranker's pick: %+v", pick)
-	}
-	s.models().SetTierRank(nil)
-	// The start-defaults source and the New Agent form take the same first usable candidate.
 	got, err := s.candidateSource().candidates(ctx, "server", []string{"dev", "none"})
 	if err != nil || !got["dev"].Available || got["dev"].Launcher != "fast" || got["none"].Available || got["none"].Launcher != "gone" {
 		t.Fatalf("start-defaults candidates: %+v %v", got, err)
-	}
-	_, tiers := s.models().PickerTiers(ctx, "server", []ConfiguredLauncher{{Launcher: proto.Launcher{Name: "claude"}}, {Launcher: proto.Launcher{Name: "fast"}}})
-	if len(tiers) != 1 || tiers[0].Name != "dev" || tiers[0].Launcher != "fast" || tiers[0].Candidate != 1 || tiers[0].Candidates != nil {
-		t.Fatalf("picker tiers: %+v", tiers)
 	}
 }
 

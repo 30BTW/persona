@@ -144,6 +144,7 @@
   "overview_main_chat_hint": "直接の会話と計画を担当",
   "overview_coding": "コーディング・依頼先 Agent",
   "overview_coding_hint": "割り当てられたコーディング用 Agent",
+  "manual_agent_description": "手動で起動する Agent と、その既定値を使う用途に適用されます。アシスタントによるタスクの割り当てにはコラボレーションロールを使います。",
   "overview_assistant_default": "新規 Persona チャット",
   "overview_assistant_default_hint": "新規 Persona チャットと定期タスクの既定",
   "overview_background": "軽量なバックグラウンド処理",

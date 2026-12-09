@@ -21,7 +21,12 @@
   "description": "使う場面と避ける場面",
   "execution": "実行設定",
   "inherit": "バックグラウンド監督の既定値に従う",
-  "choose_launcher": "ランチャーを選択",
+  "agent": "Agent",
+  "source": "モデルの接続先",
+  "choose_agent": "Agentを選択",
+  "native_source": "組み込み",
+  "set_default": "既定の割り当てロールに設定",
+  "default_badge": "既定",
   "fallbacks": "予備の設定（{count}）",
   "fallback": "予備 {index}",
   "add_fallback": "予備の設定を追加",
@@ -31,7 +36,7 @@
   "invalid_display_name": "表示名は最大 {max} 文字です。",
   "invalid_description": "説明を1行、最大 {max} 文字で入力してください。",
   "invalid_prompt": "指示は最大 {max} 文字です。",
-  "invalid_launcher": "ロールと各予備設定のランチャーを選択してください。",
+  "invalid_launcher": "ロールと各予備設定の Agent とモデルの接続先を選択してください。",
   "conflict": "ほかの画面で設定が変更されました。編集画面を開き直して最新の設定を確認してください。",
   "saved": "連携ロールを更新しました"
 }

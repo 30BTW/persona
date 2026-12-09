@@ -545,6 +545,7 @@ func (c *Component) CheckModelProfileForSave(ctx context.Context, p *ModelProfil
 			return err
 		}
 	}
+	p.DefaultRole = configuredRole(p.Tiers, p.DefaultRole)
 	return nil
 }
 
@@ -745,6 +746,9 @@ func ModelProfileChangedFields(before, after ModelProfile) []string {
 	}
 	if before.Description != after.Description {
 		changed = append(changed, "description")
+	}
+	if before.DefaultRole != after.DefaultRole {
+		changed = append(changed, "default_role")
 	}
 	purposeIDs := map[string]bool{}
 	for id := range before.Purposes {

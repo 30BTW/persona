@@ -88,6 +88,88 @@ func readTestModelRoles(t *testing.T, h *profileRouteTestHost) modelRolesView {
 	return view
 }
 
+func TestEffectiveDefaultRole(t *testing.T) {
+	for _, test := range []struct {
+		roles      []string
+		configured string
+		want       string
+	}{
+		{[]string{"supervise", "dev", "daily", "review"}, "review", "review"},
+		{[]string{"supervise", "dev", "daily", "review"}, "missing", "dev"},
+		{[]string{"supervise", "daily", "audit"}, "supervise", "daily"},
+		{[]string{"supervise", "writing", "audit"}, "", "audit"},
+		{[]string{"supervise"}, "supervise", ""},
+		{nil, "", ""},
+	} {
+		roles := make(map[string]ModelTier, len(test.roles))
+		for _, id := range test.roles {
+			roles[id] = ModelTier{}
+		}
+		if got := EffectiveDefaultRole(roles, test.configured); got != test.want {
+			t.Errorf("roles %v, configured %q: got %q, want %q", test.roles, test.configured, got, test.want)
+		}
+	}
+}
+
+func TestModelRoleDefaultRoundTrip(t *testing.T) {
+	for _, active := range []bool{false, true} {
+		t.Run(fmt.Sprintf("profile_active_%t", active), func(t *testing.T) {
+			c, h := newProfileRouteTestComponent(t)
+			if active {
+				body := `{"revision":0,"name":"Custom","tiers":{"dev":{"launcher":"claude"}}}`
+				if w := h.do(http.MethodPut, "/api/v1/model-profiles/custom", body); w.Code != http.StatusOK {
+					t.Fatalf("save profile: %d %s", w.Code, w.Body)
+				}
+				if w := h.do(http.MethodPost, "/api/v1/model-profiles/custom/apply", ""); w.Code != http.StatusOK {
+					t.Fatalf("apply profile: %d %s", w.Code, w.Body)
+				}
+			}
+			assertDefault := func(configured, effective string) {
+				t.Helper()
+				w := h.do(http.MethodGet, "/api/v1/model-roles", "")
+				var view modelRolesView
+				if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &view) != nil {
+					t.Fatalf("read roles: %d %s", w.Code, w.Body)
+				}
+				if string(view.DefaultRole) != configured || view.EffectiveDefaultRole == nil || string(*view.EffectiveDefaultRole) != effective {
+					t.Fatalf("defaults should be %q and %q: %s", configured, effective, w.Body)
+				}
+				if configured == "" && strings.Contains(w.Body.String(), `"default_role":`) {
+					t.Fatalf("unset configured default should be omitted: %s", w.Body)
+				}
+				profile, err := c.ActiveTiers(t.Context())
+				if err != nil || string(profile.DefaultRole) != configured || EffectiveDefaultRole(profile.Tiers, string(profile.DefaultRole)) != effective {
+					t.Fatalf("settings and execution catalog differ: %+v, %v", profile, err)
+				}
+				if active && string(readTestModelProfiles(t, h).Profiles[0].DefaultRole) != configured {
+					t.Fatal("configured default did not persist to the active profile")
+				}
+			}
+			put := func(id, fields string, status int) {
+				t.Helper()
+				body := fmt.Sprintf(`{"revision":%d,"launcher":"claude"%s}`, readTestModelRoles(t, h).Revision, fields)
+				if w := h.do(http.MethodPut, "/api/v1/model-roles/"+id, body); w.Code != status {
+					t.Fatalf("save role %s: %d %s", id, w.Code, w.Body)
+				}
+			}
+			assertDefault("", "dev")
+			put(SuperviseRole, `,"default":true`, http.StatusBadRequest)
+			put("review", `,"default":true`, http.StatusOK)
+			put("dev", `,"default":false`, http.StatusOK)
+			assertDefault("review", "review")
+			put("checker", `,"previous_id":"review"`, http.StatusOK)
+			assertDefault("checker", "checker")
+			put("checker", `,"default":false`, http.StatusOK)
+			assertDefault("", "dev")
+			put("checker", `,"default":true`, http.StatusOK)
+			if w := h.do(http.MethodDelete, fmt.Sprintf("/api/v1/model-roles/checker?revision=%d", readTestModelRoles(t, h).Revision), ""); w.Code != http.StatusOK {
+				t.Fatalf("delete configured default: %d %s", w.Code, w.Body)
+			}
+			assertDefault("", "dev")
+		})
+	}
+}
+
 func TestStandaloneModelRolesAndProfiles(t *testing.T) {
 	c, h := newProfileRouteTestComponent(t)
 	ctx := t.Context()

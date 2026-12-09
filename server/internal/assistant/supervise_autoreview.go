@@ -315,10 +315,11 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 			Machine: run.MachineID, Workdir: repoRoot, Launcher: target.Launcher,
 			Model: target.Model, Effort: target.Effort, Capability: "readonly", ReadonlyWork: true, Todo: todoID,
 		},
-		DraftFn:           launchadapt.DraftFromAutoReview,
-		Caller:            assistantwire.LaunchCallerInput{Ceiling: "readonly", Outbound: "denied"},
-		SkipModelDefaults: target.Launcher != "",
-		OutAgent:          &startAgent,
+		DraftFn:            launchadapt.DraftFromAutoReview,
+		Caller:             assistantwire.LaunchCallerInput{Ceiling: "readonly", Outbound: "denied"},
+		SkipModelDefaults:  target.Launcher != "",
+		KeepLegacyDefaults: true,
+		OutAgent:           &startAgent,
 	})
 	rcancel()
 	if err == nil && !target.LegacyPermission {

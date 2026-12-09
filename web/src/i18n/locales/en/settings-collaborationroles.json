@@ -21,7 +21,12 @@
   "description": "When to use or avoid",
   "execution": "Execution binding",
   "inherit": "Follow background supervision defaults",
-  "choose_launcher": "Choose a launcher",
+  "agent": "Agent",
+  "source": "Source",
+  "choose_agent": "Choose an Agent",
+  "native_source": "Built-in",
+  "set_default": "Set as default dispatch role",
+  "default_badge": "Default",
   "fallbacks": "Fallback choices ({count})",
   "fallback": "Fallback {index}",
   "add_fallback": "Add fallback",
@@ -31,7 +36,7 @@
   "invalid_display_name": "Use at most {max} characters in the display name.",
   "invalid_description": "Use one line of up to {max} characters for the description.",
   "invalid_prompt": "Use at most {max} characters in the instruction.",
-  "invalid_launcher": "Choose a launcher for the role and each fallback.",
+  "invalid_launcher": "Choose an Agent and a source for the role and each fallback.",
   "conflict": "These roles changed elsewhere. Reopen the editor to see the latest settings.",
   "saved": "Collaboration roles updated"
 }

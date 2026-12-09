@@ -21,12 +21,13 @@ import { resetRoster, setRoster } from "../../lib/managers";
 import { closePanel, getPanel } from "../../lib/panel";
 import { stateCount, waitName } from "../../lib/state-labels";
 import { runtimeIdentity, SESSIONS_LOOKUP_FEATURE } from "../../lib/runtime-list";
-import { applyCompleteSessions, getState, refreshTodos, reset } from "../../lib/store";
+import { applyCompleteSessions, getState, patchAssistant, refreshAssistant, refreshTodos, reset } from "../../lib/store";
 import { TODO_STATUS_INFO, type Todo, type TodoAgent } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import {
   groupAssistantLines,
   handoffAgents,
+  HandoffCard,
   HandoffFeedRun,
   HandoffGroupStateContext,
   lastActive,
@@ -87,6 +88,55 @@ async function show(item: FeedItem, todos: Todo[], sessions: Session[]) {
 }
 
 describe("hand-off cards", () => {
+  it("shows matched roles and Agents before sessions arrive and keeps only the Agent labels when Labs is off", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ manager: BUILTIN_MANAGER, conversations: [], collaboration_roles: true })));
+    await act(async () => { await refreshAssistant(); });
+    const plan: TaskPlan = {
+      id: "role-dispatch", conversation, state: "started",
+      tasks: [
+        { title: "Implement the settings", prompt: "", machine: agent.machine_id, cwd: agent.cwd,
+          resolved: { preset: "dev", preset_display_name: "Development", agent: "claude", legacy_launcher: "gateway" } },
+        { title: "Check the release", prompt: "", machine: agent.machine_id, cwd: agent.cwd,
+          resolved: { preset: "review", runtime: "codex" } },
+        { title: "Check the inventory", prompt: "", machine: agent.machine_id, cwd: agent.cwd, tier: "requested",
+          resolved: { requested_preset: "requested", agent: "codex" } },
+      ],
+    };
+    const standalone: FeedItem = {
+      id: "standalone", conversation, at, kind: "task", ref: "standalone-todo",
+      body: { preset: "writing", agent: "claude" },
+    };
+    await act(async () => root.render(<HandoffFeedRun items={[
+      { id: "role-plan", conversation, at, kind: "plan", ref: plan.id, body: { plan } },
+      standalone,
+    ]} />));
+    await settle();
+    const bindings = () => cards().map((card) => card.querySelector("[data-handoff-binding]")?.textContent);
+    expect(bindings()).toEqual(["@Development · Claude Code", "@review · Codex", "Codex", "@writing · Claude Code"]);
+    await act(async () => patchAssistant({ collaboration_roles: false }));
+    expect(bindings()).toEqual(["Claude Code", "Codex", "Codex", "Claude Code"]);
+  });
+
+  it("keeps the resolved Agent until a runtime session reports its actual Agent", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ manager: BUILTIN_MANAGER, conversations: [], collaboration_roles: true })));
+    const summary: Session = { ...agent, source_kind: "runtime" };
+    await act(async () => {
+      await refreshAssistant();
+      applyCompleteSessions([summary]);
+      root.render(<HandoffCard handoff={{
+        key: "review-delivery", title: "Review the changes", wake: "started",
+        mid: agent.machine_id, sid: agent.session_id, preset: "review", agentKind: "codex",
+      }} />);
+    });
+    const binding = () => host.querySelector("[data-handoff-binding]")?.textContent;
+    expect(binding()).toBe("@review · Codex");
+
+    await act(async () => applyCompleteSessions([{ ...summary, agent: "claude" }]));
+    expect(binding()).toBe("@review · Claude Code");
+    await act(async () => patchAssistant({ collaboration_roles: false }));
+    expect(binding()).toBe("Claude Code");
+  });
+
   it("renders reference-only feed plans in the timeline, handoff group and pending tray, with an embedded fallback", async () => {
     const conversation = "plan-ref-cards";
     const pendingAt = "2026-11-10T08:01:00Z";

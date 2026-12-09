@@ -44,11 +44,13 @@ type TierFacts struct {
 	Keep *TierKeep
 	// Launcher and Model are the start's explicit fields, applied before candidate validation: a different
 	// launcher bypasses the tier, while an explicit model replaces the saved candidate model for the check.
-	Launcher           string
-	Model              string
-	TaskDispatch       bool `json:"-"`
-	ScheduledChat      bool `json:"-"`
-	RequireTaskCatalog bool `json:"-"`
+	Launcher                         string
+	Model                            string
+	TaskDispatch                     bool `json:"-"`
+	ScheduledChat                    bool `json:"-"`
+	RequireTaskCatalog               bool `json:"-"`
+	effectiveDefault                 bool // unnamed launch with collaboration roles enabled
+	runtimeOverride, channelOverride string
 }
 
 // TierPick is the candidate chosen for a start on a tier, and why.
@@ -114,9 +116,19 @@ func (c *Component) PickTierCandidate(ctx context.Context, tier string, facts Ti
 	if p == nil {
 		var dangling string
 		var err error
-		p, dangling, err = c.executionTierCatalog(ctx)
+		if facts.effectiveDefault {
+			p, dangling, err = c.activeRoleCatalog(ctx)
+		} else {
+			p, dangling, err = c.executionTierCatalog(ctx)
+		}
 		if err != nil {
 			return TierPick{}, err
+		}
+		if facts.effectiveDefault {
+			tier = EffectiveDefaultRole(p.Tiers, string(p.DefaultRole))
+			if tier == "" {
+				return TierPick{}, nil
+			}
 		}
 		if dangling != "" && (p == nil || strings.TrimPrefix(strings.TrimSpace(tier), "@") != SuperviseRole) {
 			return TierPick{}, missingRoleProfile(dangling)
@@ -159,7 +171,7 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 	}
 	list := slices.Clone(configured)
 	pick := TierPick{Profile: p.ID, Active: active, Name: name, description: t.Description, Policy: t.Policy(), Of: len(list), Reason: TierReasonOnly}
-	if facts.Launcher != "" && facts.Launcher != list[0].Launcher {
+	if facts.Launcher != "" && facts.Launcher != list[0].Launcher || !s.tierCandidateMatchesExecution(ctx, list[0], facts) {
 		pick.Candidate, pick.Bypass = -1, true
 		return pick, nil
 	}
@@ -201,6 +213,10 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 		pick.Args["capacity_switched"] = true
 	}
 	c := list[pick.Candidate]
+	if pick.Candidate != 0 && !s.tierCandidateMatchesExecution(ctx, c, facts) {
+		pick.Candidate, pick.Bypass = -1, true
+		return pick, nil
+	}
 	if proto.IsExternalLauncher(c.Launcher) {
 		return TierPick{}, i18n.Err("external-adapter.purpose_unsupported")
 	}
@@ -210,6 +226,19 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 	}
 	pick.Tier = t.On(c)
 	return pick, nil
+}
+
+func (s *Component) tierCandidateMatchesExecution(ctx context.Context, candidate TierCandidate, facts TierFacts) bool {
+	if facts.runtimeOverride == "" && facts.channelOverride == "" {
+		return true
+	}
+	runtime, channel := candidate.Runtime, candidate.Channel
+	if runtime == "" || channel == "" {
+		if alias, ok := s.ExecDecl(ctx).Alias(candidate.Launcher); ok {
+			runtime, channel = cmp.Or(runtime, alias.Spec.Runtime), cmp.Or(channel, alias.Spec.Channel)
+		}
+	}
+	return (facts.runtimeOverride == "" || runtime == facts.runtimeOverride) && (facts.channelOverride == "" || channel == facts.channelOverride)
 }
 
 // chooseTierCandidate judges every candidate of a tier with several on machine and takes the first usable one in
@@ -331,6 +360,24 @@ type TaskDispatch struct {
 	QuotaNote     string         `json:"quota_note,omitempty"`
 	// Failed counts this candidate's failed starts in a row for the task (a continuation re-picks at three).
 	Failed int `json:"failed,omitempty"`
+}
+
+// TaskDispatch applies the start-defaults marker and preserves consecutive failures on the same candidate.
+func (p *TierPick) TaskDispatch(keep *TierKeep, startPreset bool) *TaskDispatch {
+	if p == nil || p.Bypass {
+		return nil
+	}
+	if startPreset {
+		if p.Args == nil {
+			p.Args = map[string]any{}
+		}
+		p.Args[DispatchPresetArg] = true
+	}
+	d := p.Dispatch()
+	if keep != nil && keep.Prev.Launcher == d.Launcher && keep.Prev.Model == d.Model {
+		d.Failed = keep.Prev.Failed
+	}
+	return d
 }
 
 // Dispatch is the pick as a plan task records it.

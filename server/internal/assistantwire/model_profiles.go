@@ -14,6 +14,9 @@ const (
 	CandidatePolicyOrdered = "ordered" // strict declared order until a window reaches its reserve
 )
 
+// CollaborationRoleHandle names a collaboration role. Owners can define new handles.
+type CollaborationRoleHandle string
+
 // ModelProfile is one profile: what it sets, and nothing else (a category or field it leaves out stays as it is).
 type ModelProfile struct {
 	ID          string `json:"id"`
@@ -25,8 +28,10 @@ type ModelProfile struct {
 	// Launchers: model fields of providers added in Persona, by provider name.
 	Launchers map[string]LauncherModels `json:"launchers,omitempty"`
 	// Tiers: what an Agent started on a tier runs on (agent_start's and task_plan's tier).
-	Tiers     map[string]ModelTier `json:"tiers,omitempty"`
-	UpdatedAt time.Time            `json:"updated_at"`
+	Tiers map[string]ModelTier `json:"tiers,omitempty"`
+	// DefaultRole is the optional dispatch fallback when collaboration roles are enabled.
+	DefaultRole CollaborationRoleHandle `json:"default_role,omitempty"`
+	UpdatedAt   time.Time               `json:"updated_at"`
 }
 
 // LauncherMachineKey is one computer's own key for a provider, sealed like the provider's. It is the persisted

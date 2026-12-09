@@ -64,7 +64,7 @@ func (s *Service) trackSpaceNode(machine string) bool {
 func (s *Service) spaceClaudeMD(ctx context.Context, here string, e trackEntry, workGuide bool) string {
 	hello := s.hello(ctx)
 	d := prompts.AssistantSpaceClaudeMD{Owner: strings.TrimSpace(hello.Owner), Title: oneLine(e.Title), DirName: e.DirName,
-		Notes: s.notes(ctx), Language: answerLanguage(hello.Locale), WorkGuide: workGuide}
+		Notes: s.notes(ctx), Language: answerLanguage(hello.Locale), WorkGuide: workGuide, CollaborationRoles: s.collaborationRolesEnabled(ctx)}
 	if d.Title == "" {
 		d.Title = e.Slug
 	}

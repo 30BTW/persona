@@ -1,0 +1,7 @@
+- `<persona-context>` に協力ロールがあれば、作業と説明が最も合うロールのハンドルを `tier` に指定する。合うロールがなければ省略する。`launcher`、`runtime`、`channel`、`model` はユーザーの指定や対象のコンピュータとの互換性に必要な場合に限って設定する。指定されたモデル名はそのまま渡す。
+
+- Agent の起動には Persona ツールを使う。複数手順の作業は `task_plan`、明示された直接起動は `agent_start`。`a2a_sessions`（`presets: true`）で対象のコンピュータと協力ロールの説明を確認し、作業に合うハンドルを `tier` に指定する。合うロールがなければ省略する。指定や互換性に必要な場合だけ `launcher`、`runtime`、`channel`、`model` を設定し、指定されたモデル名はそのまま渡す。この会話に報告する Agent は `a2a_send` に `machine_id` とプロジェクトの `cwd` を渡し、`a2a_get` で進捗を確認する。
+
+- 協力ロール（タスクに合う説明から `tier` を選ぶ。省略時は @dev）
+  - @dev (Engineering) (既定) · claude — Implement and verify changes.
+  - @review (Deep review) · codex — Review evidence and trade-offs.

@@ -3,7 +3,7 @@ import { Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, ApiError, enc, errorText, invalidateInFlightGets } from "../../lib/api";
 import { extRoot } from "../../lib/extension-api";
 import {
-  providerAgent, providerName, modelProviderTitle, modelPurpose, runtimeLabel, usageTokens,
+  providerAgent, providerName, modelPurpose, runtimeLabel, usageTokens,
   type ModelBinding, type ModelConfigurationBody, type ModelDraft, type ModelProvider, type ModelPurpose, type ModelPurposeBody, type PurposeModelHealth,
 } from "../../lib/model-config";
 import {
@@ -15,6 +15,7 @@ import { CODEX_EFFORT_IDS, effortTitle } from "../../lib/session-actions";
 import { ASSISTANT_MODEL_PICK_FEATURE, mainChatAgentMismatch } from "../../lib/assistant-models";
 import { SUPERVISE_PURPOSE } from "../../lib/background-supervisor";
 import { MODEL_ROLES_FEATURE } from "../../lib/model-profiles";
+import { modelProviderOptionLabels } from "../../lib/model-provider-labels";
 import type { AssistantLaunchers } from "../../lib/session-models";
 import { launcherBindingState } from "../../lib/launcher-model-binding";
 import { ALL_EFFORTS } from "../../lib/launcher-models";
@@ -83,8 +84,10 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
   const resettingRef = useRef(false);
   const [activeProfileName, setActiveProfileName] = useState<string | undefined>(undefined);
   const [rolesRefresh, setRolesRefresh] = useState(0);
+  const [supportsRoleDispatch, setSupportsRoleDispatch] = useState(true);
   const rolesEnabled = useStore(({ features, assistant }) => features.includes(MODEL_ROLES_FEATURE)
     && assistant?.collaboration_roles === true && sameManager(assistant.manager, manager));
+  const rolesOwnDispatch = rolesEnabled && supportsRoleDispatch;
   // Each load's number: only the latest one's answer is shown, so an older GET still on its way (the first one, a
   // Refresh) cannot put back what a save's reload has just replaced.
   const loads = useRef(0);
@@ -115,8 +118,8 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
   };
   const groups = useMemo(() => purposeGroups(data?.purposes ?? [], query, data?.providers), [data, query]);
   const overview = useMemo(
-    () => (data ? effectiveOverviewItems(data.purposes, data.providers, effortTitle) : []),
-    [data],
+    () => (data ? effectiveOverviewItems(data.purposes, data.providers, effortTitle).filter((entry) => !rolesOwnDispatch || entry.slot !== "coding") : []),
+    [data, rolesOwnDispatch],
   );
   const primaryPurposeIds = useMemo(() => new Set(overview.flatMap((entry) => entry.purpose ? [entry.purpose.id] : [])), [overview]);
   const advancedGroups = groups;
@@ -237,7 +240,8 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
           </div>
         </div>
       )}
-      {data && rolesEnabled && <CollaborationRoles manager={manager} providers={data.providers} refresh={rolesRefresh} onChanged={() => void load(true)} />}
+      {data && rolesEnabled && <CollaborationRoles manager={manager} providers={data.providers} refresh={rolesRefresh}
+        onDispatchSupport={setSupportsRoleDispatch} onChanged={() => void load(true)} />}
       <ModelProfiles
         manager={manager}
         providers={data?.providers}
@@ -290,6 +294,7 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
                     resetting={resettingId === p.id}
                     followLabel={followMeta(p).label}
                     followTitle={followMeta(p).title}
+                    descriptionOverride={rolesOwnDispatch && p.id === "agent.new" ? t("settings-modelconfiguration.manual_agent_description") : undefined}
                     onResetPinned={hasChildOverride(p) ? (target) => void resetPinnedPurpose(target) : undefined}
                   />
                 ))}
@@ -311,7 +316,7 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
 
 /** A sibling help button keeps the editing row a single, unnested button.
  * Details expand inside the card so they stay reachable on narrow screens and at larger text sizes. */
-function PurposeRow({ purpose: p, providers, sourceName, category, onOpen, onResetPinned, resetting, followLabel, followTitle }: { purpose: ModelPurpose; providers: ModelProvider[]; sourceName: (id?: string) => string | undefined; category?: ModelPurpose; onOpen: () => void; onResetPinned?: (purpose: ModelPurpose) => void; resetting?: boolean; followLabel?: string; followTitle?: string }) {
+function PurposeRow({ purpose: p, providers, sourceName, category, onOpen, onResetPinned, resetting, followLabel, followTitle, descriptionOverride }: { purpose: ModelPurpose; providers: ModelProvider[]; sourceName: (id?: string) => string | undefined; category?: ModelPurpose; onOpen: () => void; onResetPinned?: (purpose: ModelPurpose) => void; resetting?: boolean; followLabel?: string; followTitle?: string; descriptionOverride?: string }) {
   const machines = useStore((s) => s.machines);
   const form = executionForm(p, providers, machines);
   // "unverified" says nothing on a purpose that calls a model API directly or whose calls went through (#20353)
@@ -340,7 +345,7 @@ function PurposeRow({ purpose: p, providers, sourceName, category, onOpen, onRes
     : category ? categoryStatus(p.override, category)
     : p.inherited_from ? t("settings-modelconfiguration.follows", { name: sourceName(p.inherited_from) ?? "" })
     : !p.status ? t("settings-modelconfiguration.custom") : "";
-  const description = purposeDescription(p);
+  const description = descriptionOverride ?? purposeDescription(p);
   // the last 7 days' calls and tokens (#10498): which tokens, and the rest, in the line's tooltip and the help below
   const usage = p.usage?.calls ? p.usage : undefined;
   const usageDetail = usage ? t("settings-modelconfiguration.usage_detail", {
@@ -497,6 +502,7 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
   const p = data?.purpose;
   const Notice = twinNotice.useModule(p?.id === "inbox.agent")?.InboxTwinNotice;
   const candidates = p ? providersFor(p, data.providers) : [];
+  const providerLabels = modelProviderOptionLabels(candidates);
   const directCandidates = p && candidateEdits ? candidateProviders(p, data.providers) : [];
   const candidateChange = p?.candidates && candidateEdits && candidateUpdate(p.candidates, candidateEdits);
   const candidateError = p?.candidates && candidateEdits ? candidateProblem(p.candidates, candidateEdits, directCandidates) : "";
@@ -777,10 +783,10 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
         {supportsField(p, "provider") && <div>
           <label className="block">
             <span className="mb-1 block text-[12px] font-medium text-ink-2">{t("settings-modelconfiguration.model_provider")}</span>
-            <select className={inputClass} value={draft.provider} disabled={busy} onChange={(e) => setDraft((d) => chooseProvider(d, e.target.value))} aria-describedby={claudeCodeOnly(p) ? onlyClaudeID : undefined}>
+            <select className={`model-provider-select ${inputClass}`} value={draft.provider} disabled={busy} onChange={(e) => setDraft((d) => chooseProvider(d, e.target.value))} aria-describedby={claudeCodeOnly(p) ? onlyClaudeID : undefined}>
               <option value="">{follow || t("settings-modelconfiguration.follow_default")}</option>
               {draft.provider && !candidates.some((v) => v.id === draft.provider) && <option value={draft.provider} disabled={unavailableHeadlessProvider}>{draft.provider.startsWith("legacy.") ? t("settings-modelconfiguration.not_configured") : t("settings-modelconfiguration.provider_unavailable", { id: providerName(draft.provider, data?.providers) ?? draft.provider })}</option>}
-              {candidates.map((v) => <option key={v.id} value={v.id}>{v.hidden ? t("settings-modelconfiguration.provider_hidden", { name: modelProviderTitle(v) }) : modelProviderTitle(v)}</option>)}
+              {candidates.map((v) => <option key={v.id} value={v.id}>{providerLabels.get(v.id)}</option>)}
             </select>
           </label>
           {incompatibleProviderStatus && <p role="alert" data-incompatible-provider-status className="mt-1.5 rounded-control bg-inset px-3 py-2 text-xs leading-relaxed text-red">{incompatibleProviderStatus}</p>}

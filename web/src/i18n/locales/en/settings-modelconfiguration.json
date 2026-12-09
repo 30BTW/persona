@@ -146,6 +146,7 @@
   "overview_main_chat_hint": "Direct replies and planning with you",
   "overview_coding": "Coding & dispatched Agents",
   "overview_coding_hint": "Sub-agents dispatched for coding tasks",
+  "manual_agent_description": "For Agents you start yourself and uses that follow their defaults. Assistant dispatch uses Collaboration roles.",
   "overview_assistant_default": "New Persona chats",
   "overview_assistant_default_hint": "Inherited by new Persona chats and scheduled tasks",
   "overview_background": "Background lightweight",

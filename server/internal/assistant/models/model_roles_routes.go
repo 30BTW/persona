@@ -17,6 +17,7 @@ type modelRoleInput struct {
 	Revision   *int64 `json:"revision"`
 	PreviousID string `json:"previous_id,omitempty"`
 	Inherit    bool   `json:"inherit,omitempty"`
+	Default    *bool  `json:"default,omitempty"`
 }
 
 func (c *Component) modelRoleRoutes() {

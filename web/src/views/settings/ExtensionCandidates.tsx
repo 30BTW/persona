@@ -2,6 +2,7 @@ import { useId } from "react";
 import { formatDate, t } from "../../i18n";
 import type { CandidateDraft, CandidateMode, ModelCandidates } from "../../lib/model-candidates";
 import type { ModelProvider } from "../../lib/model-config";
+import { modelProviderOptionLabels } from "../../lib/model-provider-labels";
 import { Button, IconButton } from "../../ui/atoms";
 import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Group, settingsInputClass } from "./SettingsParts";
@@ -20,6 +21,7 @@ export function ExtensionCandidates({ setting, draft, providers, busy, problem, 
 }) {
   const id = useId();
   const rows = draft.custom;
+  const providerLabels = modelProviderOptionLabels(providers);
   const newRow = () => ({ key: Math.max(-1, ...rows.map((r) => r.key)) + 1, provider: providers.length === 1 ? providers[0].id : "", model: "" });
   const update = (custom: CandidateDraft["custom"]) => onChange({ ...draft, custom });
   const move = (index: number, step: number) => {
@@ -56,7 +58,7 @@ export function ExtensionCandidates({ setting, draft, providers, busy, problem, 
                   <select className={fieldClass} aria-label={t("settings-modelconfiguration.candidate_provider", { index })} value={row.provider} onChange={(e) => patch({ provider: e.target.value, model: "" })}>
                     <option value="">{t("settings-modelconfiguration.candidate_select")}</option>
                     {row.provider && !provider && <option value={row.provider} disabled>{saved?.provider_name || row.provider}</option>}
-                    {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    {providers.map((p) => <option key={p.id} value={p.id}>{providerLabels.get(p.id)}</option>)}
                   </select>
                 </label>
                 <label className="min-w-0 text-label text-ink-2">{t("settings-modelconfiguration.model")}

@@ -5,6 +5,7 @@
 // only card in the chat (#8237): a turn the model service cut off shows on it too, in place, with why.
 import { createContext, lazy, Suspense } from "react";
 import { openAgent, openTask } from "../../lib/handoff";
+import { collaborationAgentName, isMarked, markId, providerAgent, sessionAgent } from "../../lib/agent-kind";
 import { field, sentByPersona, startFailure, type DisplayLine, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { startFailureCardLine } from "../../lib/start-failure";
 import { interruption, isSupersededFailedStart, todoStatusLabel, TODO_STATUS_INFO, type Todo, type TodoAgent, type TodoStatus } from "../../lib/todos";
@@ -93,6 +94,10 @@ export interface Handoff {
   sid?: string;
   /** What the to-do calls its Agent, before the session list has it. */
   agentTitle?: string;
+  preset?: string;
+  presetDisplayName?: string;
+  agentKind?: string;
+  launcher?: string;
   /** The to-do the task is, once there is one. */
   todo?: string;
   /** Why the task did not start (no Agent), as the hub said it; the card says it in plain words. */
@@ -122,17 +127,29 @@ export interface Handoff {
   taskStatus?: TodoStatus;
 }
 
+type HandoffPlan = Pick<Handoff, "key" | "title" | "preset" | "presetDisplayName" | "agentKind" | "launcher" |
+  "placementWait" | "quotaNote" | "waitingPrerequisites" | "waitingPrerequisiteLine" | "waitingPrerequisiteTitles" | "startingFromQueue"> & {
+  error?: string;
+  todoId?: string;
+  superseded?: boolean;
+  coveredBy?: { id?: string; title?: string };
+};
+
 /** A task's cards: one per Agent the hand-off went to (handoffAgents), or one for the task while it has none: starting,
- *  why it did not start, covered by another task, or gone (removed since). `planned`: the plan's task, for its title and error before the to-do
- *  arrives (or after it was removed); `superseded`: a later plan continues its to-do, so with no Agent of its own the
- *  card shows the to-do's latest rather than starting for ever. `loaded`: the to-do list is in, so a to-do it lacks is
- *  gone rather than on its way. `since`: the card's feed line's time; `slack`: how long before it its Agents may be linked
- *  (TASK_LINE_SLACK_MS for a standalone task line, none for a plan's). */
-export function taskHandoffs(todo: Todo | undefined, planned: { key: string; title: string; error?: string; todoId?: string; superseded?: boolean; coveredBy?: { id?: string; title?: string }; placementWait?: string; quotaNote?: string; waitingPrerequisites?: boolean; waitingPrerequisiteLine?: string; waitingPrerequisiteTitles?: string; startingFromQueue?: boolean } | undefined, wake: HandoffWake, plans: Record<string, TaskPlan>, loaded = true, since?: string, slack = 0): Handoff[] {
+ *  why it did not start, covered by another task, or gone (removed since). `planned` is the feed's task before the
+ *  to-do arrives (or after it was removed). A superseded plan with no Agent of its own shows the to-do's latest.
+ *  `loaded` distinguishes a removed to-do from one still on its way. `since` is the card's feed time, with `slack`
+ *  allowing Agents linked just before a standalone task line. */
+export function taskHandoffs(todo: Todo | undefined, planned: HandoffPlan | undefined, wake: HandoffWake, plans: Record<string, TaskPlan>, loaded = true, since?: string, slack = 0): Handoff[] {
   // a task made of a running Agent, or resumed: its Agent may be linked before the line; one a plan started never is
   const shown = handoffAgents(todo?.agents ?? [], since, wake === "active" || wake === "resumed" || Boolean(planned?.superseded), slack);
+  const { preset, presetDisplayName, agentKind, launcher } = planned ?? {};
   if (todo && shown.length > 0) {
-    return shown.map((a) => ({ key: `${a.machine_id}/${a.session_id}`, title: todo.title, wake, mid: a.machine_id, sid: a.session_id, agentTitle: a.title, todo: todo.id, quotaNote: planned?.quotaNote }));
+    return shown.map((a) => ({
+      key: `${a.machine_id}/${a.session_id}`, title: todo.title, wake, mid: a.machine_id, sid: a.session_id,
+      agentTitle: a.title, todo: todo.id, quotaNote: planned?.quotaNote,
+      preset, presetDisplayName, agentKind: a.agent || agentKind, launcher,
+    }));
   }
   const viewSuperseded = Boolean(todo && isSupersededFailedStart(todo));
   if (viewSuperseded || planned?.coveredBy) {
@@ -156,6 +173,7 @@ export function taskHandoffs(todo: Todo | undefined, planned: { key: string; tit
     title: todo?.title ?? planned?.title ?? "",
     wake: wake === "started" ? "created" : wake,
     todo: todo?.id,
+    preset, presetDisplayName, agentKind, launcher,
     failure: failure || undefined,
     ended: ended || undefined,
     placementWait: !ended && !failure ? planned?.placementWait : undefined,
@@ -196,6 +214,7 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   const agent = mid && sid ? { mid, sid } : undefined;
   const session = useStore((s) => (agent ? sessionIn(s, agent.mid, agent.sid) : undefined));
   const todoItem = useStore((s) => (todo ? s.todos.find((x) => x.id === todo) : undefined));
+  const rolesEnabled = useStore((s) => s.assistant?.collaboration_roles === true);
   const covered = !agent && Boolean(handoff.covered || (todoItem && isSupersededFailedStart(todoItem)));
   const coveredTargetId = covered ? (handoff.coveredTodoId || todoItem?.view?.line?.args?.todo_id?.trim() || undefined) : undefined;
   const coveredFallbackTitle = useStore((s) =>
@@ -214,6 +233,15 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   // name, is in the row's tooltip and on the Agent's page
   const agentTitle = session?.title?.trim() || handoff.agentTitle?.trim() || "";
   const title = handoff.title?.trim() || agentTitle || t("assistant-tasks.task_fallback");
+  const role = rolesEnabled && handoff.preset && (handoff.presetDisplayName?.trim() || handoff.preset);
+  const launcherKind = handoff.launcher && markId(handoff.launcher);
+  const knownKind = handoff.agentKind && handoff.agentKind !== "unknown" ? handoff.agentKind
+    : launcherKind && (isMarked(launcherKind) || launcherKind === "omp") ? launcherKind : undefined;
+  const runningAgent = session && sessionAgent(session);
+  const executionAgent = runningAgent && (runningAgent.agent || runningAgent.label || !knownKind)
+    ? collaborationAgentName(runningAgent.agent, runningAgent.label)
+    : knownKind && collaborationAgentName(providerAgent(knownKind, handoff.launcher));
+  const binding = carriedOver || covered ? "" : [role && `@${role}`, executionAgent].filter(Boolean).join(" · ");
   const interactive = Boolean(agent || (covered ? (coveredTargetId || todo) : todo));
   // the chip says only where the Agent came from (P6 N2, the owner 2026-12-06): it was running already, or it carries
   // on a task. New, Started and Resumed said what the state column says, so they are gone.
@@ -326,7 +354,12 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
             </span>
           )}
         </span>
-        {sub && (carriedOver || !result) && <span className="flex min-w-0 items-center gap-1.5 text-label leading-4 text-ink-2">{sub}</span>}
+        {(binding || (sub && (carriedOver || !result))) && (
+          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-label leading-4 text-ink-2">
+            {binding && <span data-handoff-binding title={binding} className="min-w-0 max-w-full truncate rounded-chip bg-field px-1.5 font-medium">{binding}</span>}
+            {sub && (carriedOver || !result) && sub}
+          </span>
+        )}
         {handoff.quotaNote && <span className="break-words text-label text-ink-2">{handoff.quotaNote}</span>}
       </span>
       {word && <span data-handoff-state={wordState} className={cx("max-w-[40%] shrink-0 truncate text-label", wordTone)}>{word}</span>}

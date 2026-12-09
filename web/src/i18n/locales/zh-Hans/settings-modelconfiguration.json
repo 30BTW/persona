@@ -144,6 +144,7 @@
   "overview_main_chat_hint": "直接与你对话和规划",
   "overview_coding": "派发编程 Agent",
   "overview_coding_hint": "由主对话或项目派发的编程会话",
+  "manual_agent_description": "用于手动启动的 Agent 和沿用其默认配置的用途。助手派发任务使用协作角色。",
   "overview_assistant_default": "新建 Persona 对话",
   "overview_assistant_default_hint": "新建 Persona 对话与定时任务的默认模型",
   "overview_background": "轻量后台任务",

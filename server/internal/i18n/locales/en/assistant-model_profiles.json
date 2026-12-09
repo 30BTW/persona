@@ -57,6 +57,7 @@
   "err_role_display_name": "The display name of role {tier} must be at most {max} characters on one line.",
   "err_role_prompt": "The instruction for role {tier} must be at most {max} characters.",
   "err_role_builtin": "The background supervisor role cannot be renamed or deleted.",
+  "err_role_default_supervise": "The background supervisor cannot be the default dispatch role.",
   "err_role_inherit": "Only the background supervisor role can restore inheritance.",
   "err_role_not_found": "No collaboration role has that handle.",
   "err_live_role_not_found": "No collaboration role uses {tier}. Available roles: {tiers}.",

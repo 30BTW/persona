@@ -190,7 +190,7 @@ func (c *Component) StartRepairAgent(ctx context.Context, broken assistantwire.D
 		Draft: assistantwire.LaunchDraftInput{
 			Machine: am.ID, Workdir: cwd, Launcher: launcher, LegacyPermissionMode: cfg.Repair.Permission,
 		},
-		DraftFn: launchadapt.DraftFromLauncherRepair, Target: &am,
+		DraftFn: launchadapt.DraftFromLauncherRepair, Target: &am, KeepLegacyDefaults: true,
 		Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
 	})
 	if err != nil {

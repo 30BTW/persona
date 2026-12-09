@@ -20,9 +20,32 @@ const (
 )
 
 type modelRoleSettings struct {
-	Revision int64                `json:"revision"`
-	Tiers    map[string]ModelTier `json:"tiers,omitempty"`
-	Removed  []string             `json:"removed,omitempty"`
+	Revision    int64                                 `json:"revision"`
+	Tiers       map[string]ModelTier                  `json:"tiers,omitempty"`
+	Removed     []string                              `json:"removed,omitempty"`
+	DefaultRole assistantwire.CollaborationRoleHandle `json:"default_role,omitempty"`
+}
+
+// EffectiveDefaultRole chooses the active dispatch fallback by canonical role handle.
+func EffectiveDefaultRole(roles map[string]ModelTier, configuredDefault string) string {
+	for _, id := range []string{configuredDefault, "dev", "daily"} {
+		if configuredRole(roles, assistantwire.CollaborationRoleHandle(id)) != "" {
+			return id
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(roles)) {
+		if id != "" && id != SuperviseRole {
+			return id
+		}
+	}
+	return ""
+}
+
+func configuredRole(roles map[string]ModelTier, id assistantwire.CollaborationRoleHandle) assistantwire.CollaborationRoleHandle {
+	if _, present := roles[string(id)]; present && id != "" && id != SuperviseRole {
+		return id
+	}
+	return ""
 }
 
 // supervisionRole stores the fields without a counterpart in ModelBinding. The role's first
@@ -115,19 +138,19 @@ func (c *Component) standaloneRoleTiers(ctx context.Context, stored modelRoleSet
 
 // recordLiveRoles saves only differences from the installation's role defaults. Untouched roles
 // continue to follow their configured purposes and the requested interface language.
-func (c *Component) recordLiveRoles(ctx context.Context, revision int64, tiers map[string]ModelTier) (modelRoleSettings, error) {
+func (c *Component) recordLiveRoles(ctx context.Context, revision int64, profile *ModelProfile) (modelRoleSettings, error) {
 	defaults, err := c.defaultLiveRoles(ctx)
 	if err != nil {
 		return modelRoleSettings{}, err
 	}
-	record := modelRoleSettings{Revision: revision + 1, Tiers: map[string]ModelTier{}}
-	for id, tier := range tiers {
+	record := modelRoleSettings{Revision: revision + 1, Tiers: map[string]ModelTier{}, DefaultRole: profile.DefaultRole}
+	for id, tier := range profile.Tiers {
 		if base, ok := defaults[id]; !ok || !tier.Equal(base) {
 			record.Tiers[id] = tier
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(defaults)) {
-		if _, ok := tiers[id]; !ok {
+		if _, ok := profile.Tiers[id]; !ok {
 			record.Removed = append(record.Removed, id)
 		}
 	}
@@ -234,7 +257,7 @@ func (c *Component) activeTiers(ctx context.Context, profile *ModelProfile, role
 		if err != nil {
 			return nil, err
 		}
-		profile = &ModelProfile{Name: i18n.T(c.RequestCtxLang(ctx), "assistant-model_profiles.roles_name"), Tiers: tiers}
+		profile = &ModelProfile{Name: i18n.T(c.RequestCtxLang(ctx), "assistant-model_profiles.roles_name"), Tiers: tiers, DefaultRole: roles.DefaultRole}
 	} else {
 		copy := CloneModelProfile(*profile)
 		if copy.Tiers == nil {
@@ -247,6 +270,7 @@ func (c *Component) activeTiers(ctx context.Context, profile *ModelProfile, role
 		return nil, err
 	}
 	profile.Tiers[SuperviseRole] = supervise
+	profile.DefaultRole = configuredRole(profile.Tiers, profile.DefaultRole)
 	return profile, nil
 }
 
@@ -267,8 +291,10 @@ func (c *Component) RoleSnapshot(ctx context.Context) (*ModelProfile, error) {
 }
 
 type modelRolesView struct {
-	Revision int64                    `json:"revision"`
-	Roles    map[string]modelRoleView `json:"roles"`
+	Revision             int64                                  `json:"revision"`
+	Roles                map[string]modelRoleView               `json:"roles"`
+	DefaultRole          assistantwire.CollaborationRoleHandle  `json:"default_role,omitempty"`
+	EffectiveDefaultRole *assistantwire.CollaborationRoleHandle `json:"effective_default_role,omitempty"`
 }
 
 type modelRoleView struct {
@@ -352,7 +378,11 @@ func (c *Component) modelRolesView(ctx context.Context) (modelRolesView, error) 
 	ctx = WithManagedSnapshot(ctx, stored)
 	providers := c.ModelProviders(ctx)
 	lang := c.RequestCtxLang(ctx)
-	out := modelRolesView{Revision: catalog.revision(), Roles: make(map[string]modelRoleView, len(profile.Tiers))}
+	effectiveDefault := assistantwire.CollaborationRoleHandle(EffectiveDefaultRole(profile.Tiers, string(profile.DefaultRole)))
+	out := modelRolesView{
+		Revision: catalog.revision(), Roles: make(map[string]modelRoleView, len(profile.Tiers)),
+		DefaultRole: profile.DefaultRole, EffectiveDefaultRole: &effectiveDefault,
+	}
 	for id, role := range profile.Tiers {
 		resolved := c.resolveProfileTierBinding(ctx, lang, id, role, providers, stored)
 		row := modelRoleView{ModelTier: role, EffectiveResolved: &resolved}
@@ -365,16 +395,20 @@ func (c *Component) modelRolesView(ctx context.Context) (modelRolesView, error) 
 	return out, nil
 }
 
-func (c *Component) saveRoleTier(ctx context.Context, catalog *liveRoleCatalog, tiers map[string]ModelTier, changed []string, actor ProfileActor) error {
-	delete(tiers, SuperviseRole)
+func (c *Component) saveRoleTier(ctx context.Context, catalog *liveRoleCatalog, next *ModelProfile, changed []string, actor ProfileActor) error {
+	delete(next.Tiers, SuperviseRole)
+	next.DefaultRole = configuredRole(next.Tiers, next.DefaultRole)
 	if i := catalog.activeProfileIndex(); i >= 0 {
 		// Older profiles could use this handle before it was reserved. Keep their
 		// saved tier across edits to other roles.
 		if legacy, ok := catalog.profiles.Profiles[i].Tiers[SuperviseRole]; ok {
-			tiers[SuperviseRole] = legacy
+			next.Tiers[SuperviseRole] = legacy
 		}
 		profile := &catalog.profiles.Profiles[i]
-		profile.Tiers, profile.UpdatedAt = tiers, time.Now().UTC()
+		if next.DefaultRole != profile.DefaultRole {
+			changed = append(changed, "default_role")
+		}
+		profile.Tiers, profile.DefaultRole, profile.UpdatedAt = next.Tiers, next.DefaultRole, time.Now().UTC()
 		catalog.profiles.Revision++
 		catalog.state.record(ModelProfileEvent{At: profile.UpdatedAt, Action: "save", To: profile.ID, By: actor, Changed: changed})
 		return c.putModelProfileSettings(ctx, map[string]any{ModelProfilesKey: catalog.profiles, ModelProfileStateKey: catalog.state})
@@ -382,7 +416,7 @@ func (c *Component) saveRoleTier(ctx context.Context, catalog *liveRoleCatalog, 
 	if catalog.state.Active != "" {
 		return missingRoleProfile(catalog.state.Active)
 	}
-	record, err := c.recordLiveRoles(ctx, catalog.standalone.Revision, tiers)
+	record, err := c.recordLiveRoles(ctx, catalog.standalone.Revision, next)
 	if err != nil {
 		return err
 	}
@@ -425,6 +459,9 @@ func (c *Component) editRole(ctx context.Context, catalog *liveRoleCatalog, id s
 		if remove || input.PreviousID != "" && input.PreviousID != id {
 			return i18n.Err("assistant-model_profiles.err_role_builtin")
 		}
+		if input.Default != nil && *input.Default {
+			return i18n.Err("assistant-model_profiles.err_role_default_supervise")
+		}
 		return c.saveSupervisionRole(ctx, catalog.supervision, input)
 	}
 	if input.Inherit {
@@ -435,7 +472,7 @@ func (c *Component) editRole(ctx context.Context, catalog *liveRoleCatalog, id s
 			return errRoleNotFound
 		}
 		delete(tiers, id)
-		return c.saveRoleTier(ctx, catalog, tiers, []string{"tiers." + id}, actor)
+		return c.saveRoleTier(ctx, catalog, profile, []string{"tiers." + id}, actor)
 	}
 	var previous *ModelTier
 	changed := []string{"tiers." + id}
@@ -453,6 +490,9 @@ func (c *Component) editRole(ctx context.Context, catalog *liveRoleCatalog, id s
 		previous = &old
 		delete(tiers, input.PreviousID)
 		changed = append(changed, "tiers."+input.PreviousID)
+		if string(profile.DefaultRole) == input.PreviousID {
+			profile.DefaultRole = assistantwire.CollaborationRoleHandle(id)
+		}
 	} else if found {
 		previous = &was
 	}
@@ -480,7 +520,14 @@ func (c *Component) editRole(ctx context.Context, catalog *liveRoleCatalog, id s
 	if err := c.checkRoleTiers(ctx, tiers, id, previous); err != nil {
 		return err
 	}
-	return c.saveRoleTier(ctx, catalog, tiers, changed, actor)
+	if input.Default != nil {
+		if *input.Default {
+			profile.DefaultRole = assistantwire.CollaborationRoleHandle(id)
+		} else if string(profile.DefaultRole) == id {
+			profile.DefaultRole = ""
+		}
+	}
+	return c.saveRoleTier(ctx, catalog, profile, changed, actor)
 }
 
 func (c *Component) saveSupervisionRole(ctx context.Context, record ModelRecord, input modelRoleInput) error {
@@ -652,5 +699,5 @@ func (c *Component) saveLiveTiersLocked(ctx context.Context, edit func(int64, []
 		}
 		return catalog.state.Active, err
 	}
-	return catalog.state.Active, c.saveRoleTier(ctx, &catalog, profiles[0].Tiers, paths, ProfileActor{Kind: "assistant"})
+	return catalog.state.Active, c.saveRoleTier(ctx, &catalog, &profiles[0], paths, ProfileActor{Kind: "assistant"})
 }

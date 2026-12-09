@@ -14,9 +14,10 @@ import { modeTitle } from "../../lib/session-actions";
 import { ModelProfiles } from "./ModelProfiles";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 afterEach(() => vi.unstubAllGlobals());
-// The editor is its own chunk (lazyPage in ModelProfiles.tsx). Its first load in a full parallel run outlasted the 1 s
-// waits below for it to open, so it is loaded once here: those waits cover opening the dialog, not compiling the module.
-beforeAll(async () => { await import("./ModelProfileEditor"); }, 60_000);
+// Load the editor and its model picker once so the interaction checks wait for UI updates without timing chunk compilation.
+beforeAll(async () => {
+ await Promise.all([import("./ModelProfileEditor"), import("../../ui/ModelPicker")]);
+}, 60_000);
 it("switches profiles and exposes rollback", async () => {
  await initI18n();
  const writes: string[] = [];

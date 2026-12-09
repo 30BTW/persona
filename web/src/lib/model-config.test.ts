@@ -9,6 +9,7 @@ import {
   ownRecord, parentCategory, permissionModesForProvider, providersFor, purposeDescription, purposeGroups, resetPatch, runtimeChoices, saveModelPurpose, setApartFrom, withPurposeAfter,
   withUsesAfterCategories,
 } from "./model-config-execution";
+import { groupRoleSources } from "./model-provider-labels";
 
 const purpose: ModelPurpose = {
   id: "lark.agent", name: "飞书 /agent", group: "对话", kind: "launcher", revision: 3,
@@ -23,6 +24,19 @@ const providers: ModelProvider[] = [
 ];
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("groups launcher sources by Agent even when a hub reports an alias", () => {
+  const sources: ModelProvider[] = [
+    { id: "launcher.agy", name: "Antigravity", kind: "launcher" },
+    { id: "launcher.relay-agy", name: "Relay", kind: "launcher", agent: "antigravity" },
+    { id: "launcher.traex", name: "TRAE CLI", kind: "launcher" },
+    { id: "launcher.relay-traex", name: "Relay", kind: "launcher", agent: "trae-cli" },
+  ];
+  expect([...groupRoleSources(sources)]).toEqual([
+    ["agy", sources.slice(0, 2)],
+    ["traex", sources.slice(2)],
+  ]);
+});
 
 describe("用途配置", () => {
   it("offers TRAE thread permissions for assistant tasks and preserves the Inbox and terminal scopes", () => {

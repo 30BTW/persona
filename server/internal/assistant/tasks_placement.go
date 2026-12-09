@@ -167,23 +167,23 @@ func checkAliasAgent(aliases proto.ModelAliases, agent models.StartAgent) error 
 }
 
 func (s *Service) fitTaskLauncher(ctx context.Context, t *PlanTask, m Device, own models.StartPick, params map[string]any) (models.StartAgent, error) {
-	str := func(k string) string { v, _ := params[k].(string); return strings.TrimSpace(v) }
-	var defs *assistantwire.LaunchDefaultsInput
-	if !own.ExplicitLauncher() && str("launcher") != "" {
-		defs = &assistantwire.LaunchDefaultsInput{Launcher: str("launcher"), Model: str("model"), Effort: str("effort"), Speed: str("speed"), Capability: str("permission_mode")}
-	}
 	var agent models.StartAgent
-	resolved, _, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
-		Draft:   assistantwire.LaunchDraftInput{Machine: m.ID, Pool: t.Pool, Workdir: cmp.Or(t.Cwd, str("cwd")), Host: cmp.Or(t.Host, str("host")), Preset: cmp.Or(own.Tier, t.Tier), Runtime: t.Runtime, Channel: t.Channel, Launcher: own.Launcher, Model: own.Model, Effort: own.Effort, Speed: own.Speed, Capability: t.Capability, LegacyPermissionMode: own.Permission, ReadonlyWork: t.Readonly, Todo: t.TodoID},
-		DraftFn: launchadapt.DraftFromTaskPlan, Target: &m, OutAgent: &agent, SpaceDefaults: defs, TaskDispatch: true,
-		SkipModelDefaults: defs != nil || t.LauncherDefaultModel, RequireLauncher: t.Pool != "" || params["require_launcher"] == true,
-		FailClosedReadonly: true, Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
-	})
+	space, preset := "", ""
+	if t.Resolved != nil && t.Resolved.Preset != "" && t.Tier == "" && own.Tier == "" {
+		preset, space = t.Resolved.Preset, s.taskDispatchSpace(ctx, t.Supervisor)
+	}
+	resolved, pick, err := s.models().FitTaskLaunch(ctx, models.LaunchResolveReq{
+		Draft:  assistantwire.LaunchDraftInput{Machine: m.ID, Pool: t.Pool, Workdir: t.Cwd, Host: t.Host, Preset: cmp.Or(own.Tier, t.Tier), Runtime: t.Runtime, Channel: t.Channel, Launcher: own.Launcher, Model: own.Model, Effort: own.Effort, Speed: own.Speed, Capability: t.Capability, LegacyPermissionMode: own.Permission, ReadonlyWork: t.Readonly, Todo: t.TodoID},
+		Target: &m, OutAgent: &agent, Space: space, SkipModelDefaults: t.LauncherDefaultModel,
+	}, preset, own.ExplicitLauncher(), params)
 	if err != nil {
 		return models.StartAgent{}, err
 	}
 	cp := resolved
 	t.Resolved = &cp
+	if pick != nil {
+		t.tierChoice = pick
+	}
 	s.models().ApplyResolvedToParams(ctx, resolved, params)
 	if err := checkAliasAgent(t.ModelAliases, agent); err != nil {
 		return agent, err
@@ -441,7 +441,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			t.admissionRelease, t.admissionClaimMachine = nil, ""
 		}
 	}()
-	placedEarly := t.Tier == "" && !t.canReroute() && t.Machine != ""
+	// With collaboration roles enabled, a blank tier can still be a role launch. Resolve it before placement
+	// so launcher-based admission and gateway quota checks see the selected resource.
+	placedEarly := t.Tier == "" && !t.canReroute() && t.Machine != "" && !s.collaborationRolesEnabled(ctx)
 	if placedEarly {
 		if m, err = s.placePlanStart(ctx, t, own, params, retry); err != nil {
 			return "", "", err
@@ -455,19 +457,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	s.models().ApplyResolvedToParams(ctx, resolved, params)
 	t.Dispatch, t.tierChoice = nil, tierPickRes
-	if tierPickRes != nil && !tierPickRes.Bypass {
-		if t.startFilled.Preset {
-			if tierPickRes.Args == nil {
-				tierPickRes.Args = map[string]any{}
-			}
-			tierPickRes.Args[models.DispatchPresetArg] = true
-		}
-		t.Dispatch = tierPickRes.Dispatch()
-		if keep != nil && keep.Prev.Launcher == t.Dispatch.Launcher && keep.Prev.Model == t.Dispatch.Model {
-			t.Dispatch.Failed = keep.Prev.Failed
-		}
+	if t.Dispatch = tierPickRes.TaskDispatch(keep, t.startFilled.Preset); t.Dispatch != nil {
 		defer func() {
-			if err != nil && failedStart(err) {
+			if err != nil && t.Dispatch != nil && failedStart(err) {
 				t.Dispatch.Failed++
 			}
 			if err == nil && sid != "" {
@@ -524,6 +516,13 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}
 		if t.Resolved != nil {
 			resolved = *t.Resolved
+		}
+		if t.tierChoice != nil && t.tierChoice != tierPickRes {
+			tierPickRes = t.tierChoice
+			t.Dispatch = tierPickRes.TaskDispatch(keep, t.startFilled.Preset)
+			if tierPickRes.QuotaBlocked {
+				return "", "", errors.New(tierPickRes.QuotaNote)
+			}
 		}
 	}
 	// Explicit launchers can bypass a tier, and placement may have changed the
@@ -1045,7 +1044,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		break
 	}
 	if err == nil && res.Session.SessionID != "" {
-		resolved.ActualModel = res.Session.Model
+		resolved.Agent, resolved.ActualModel = cmp.Or(res.Session.Agent, resolved.Agent), res.Session.Model
 		t.Resolved = &resolved
 		if dispatch := t.Dispatch; dispatch != nil {
 			dispatch.RequestedTier = resolved.RequestedPreset
@@ -1386,13 +1385,17 @@ func (s *Service) taskKeep(ctx context.Context, t *PlanTask) *models.TierKeep {
 	return keep
 }
 
+func (s *Service) taskDispatchSpace(ctx context.Context, supervisor string) string {
+	space := ""
+	if supervisor != "" && s.settings(ctx).Main != supervisor {
+		space, _ = s.selfSpace(ctx, supervisor)
+	}
+	return space
+}
+
 func (s *Service) resolvePlanTask(ctx context.Context, t *PlanTask, draftFn func(assistantwire.LaunchDraftInput) kitoutcome.Of[launch.LaunchDraft, launch.Fail], keep *models.TierKeep, target ...*Device) (assistantwire.ResolvedLaunchWire, *models.TierPick, models.StartAgent, map[string]any, error) {
 	if draftFn == nil {
 		draftFn = launchadapt.DraftFromTaskPlan
-	}
-	space := ""
-	if t.Supervisor != "" && s.settings(ctx).Main != t.Supervisor {
-		space, _ = s.selfSpace(ctx, t.Supervisor)
 	}
 	launcher, model, perm := t.Launcher, t.Model, t.Permission
 	if t.defaulted {
@@ -1411,7 +1414,7 @@ func (s *Service) resolvePlanTask(ctx context.Context, t *PlanTask, draftFn func
 	var agent models.StartAgent
 	req := models.LaunchResolveReq{
 		Draft:   assistantwire.LaunchDraftInput{Machine: t.Machine, Pool: t.Pool, Workdir: t.Cwd, Host: t.Host, Preset: t.Tier, Runtime: t.Runtime, Channel: t.Channel, Launcher: launcher, Model: model, Effort: t.Effort, Speed: t.Speed, Capability: t.Capability, LegacyPermissionMode: perm, ReadonlyWork: t.Readonly, Todo: t.TodoID},
-		DraftFn: draftFn, Space: space, Keep: keep, TaskDispatch: true, Target: tgt, SkipModelDefaults: t.LauncherDefaultModel,
+		DraftFn: draftFn, Space: s.taskDispatchSpace(ctx, t.Supervisor), Keep: keep, TaskDispatch: true, DescribePreset: true, Target: tgt, SkipModelDefaults: t.LauncherDefaultModel,
 		RequireLauncher: t.Pool != "", OutAgent: &agent,
 		FailClosedReadonly: true, Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
 	}
@@ -1425,13 +1428,7 @@ func (s *Service) resolvePlanTask(ctx context.Context, t *PlanTask, draftFn func
 	if t.Resolved != nil && !t.Resolved.SameExplicitChoices(resolved) {
 		return assistantwire.ResolvedLaunchWire{}, pick, models.StartAgent{}, nil, errors.New("resolved launch drifted from explicit preflight choices")
 	}
-	resolved.RequestedPreset = req.Draft.Preset
-	if pick != nil && !pick.Bypass {
-		resolved.PresetDisplayName = pick.Tier.DisplayName
-	}
-	if resolvedLauncher := cmp.Or(resolved.LegacyLauncher, resolved.Runtime); pick == nil && resolvedLauncher != "" {
-		pick = s.models().TaskQuotaBlock(ctx, string(resolved.Machine), resolvedLauncher, resolved.EffectiveModel())
-	}
+	pick = s.models().CheckResolvedTaskQuota(ctx, resolved, pick)
 	cp, params := resolved, map[string]any{}
 	t.Resolved = &cp
 	s.models().ApplyResolvedToParams(ctx, resolved, params)

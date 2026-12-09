@@ -1,8 +1,10 @@
 package models
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -143,5 +145,226 @@ func TestFormatLaunchFailureRefusalHelper(t *testing.T) {
 	ambigErr := FormatLaunchFailure(ambigPrefix, i18n.ZhHans).Error()
 	if !strings.Contains(ambigErr, "对应多个模型") || !strings.Contains(ambigErr, "还有 3 个，用 a2a_sessions 查") {
 		t.Errorf("ambiguous refusal = %q", ambigErr)
+	}
+}
+
+type roleLaunchTestHost struct {
+	tierAliasHost
+	settings SettingsView
+}
+
+func (h *roleLaunchTestHost) Settings(context.Context) SettingsView { return h.settings }
+
+func (*roleLaunchTestHost) GatewayPool(context.Context, string) (GatewayQuotaPool, bool) {
+	return GatewayQuotaPool{}, false
+}
+
+func newRoleLaunchComponent(t *testing.T, extra ...proto.Launcher) (*Component, *roleLaunchTestHost) {
+	t.Helper()
+	h := &roleLaunchTestHost{
+		tierAliasHost: tierAliasHost{newApplyBindingHost(t)},
+		settings:      NewSettingsView("box", "main", "box", "claude", "", nil, true),
+	}
+	launchers := append([]proto.Launcher{
+		{Name: "claude", Agent: "claude", Source: "zshrc"},
+		{Name: "codex", Agent: "codex", Source: "zshrc"},
+	}, extra...)
+	h.SetHello(assistantwire.Hello{Locale: string(i18n.En)})
+	h.SetDevices(assistantwire.Device{ID: "box", Name: "box", Online: true, Reachable: true})
+	h.HandleCalls(func(_ context.Context, _, method string, _ any) (any, error) {
+		if method == assistantwire.DeviceLaunchersList {
+			return map[string]any{"launchers": launchers}, nil
+		}
+		return nil, assistantwire.ErrNoDevice
+	})
+	if err := h.MemStore().PutSetting(t.Context(), ModelProfileStateKey, ModelProfileState{Active: "economy"}); err != nil {
+		t.Fatal(err)
+	}
+	c := New(h)
+	c.discoveredAllowAll = true
+	c.models.Zshrc = map[string][]proto.Launcher{"box": launchers}
+	return c, h
+}
+
+func TestResolveLaunchCollaborationRoleFallback(t *testing.T) {
+	c, h := newRoleLaunchComponent(t)
+	ctx := t.Context()
+	if err := c.SaveModelRecord(ctx, "agent.new", 0, assistantwire.ModelBinding{
+		Provider: "launcher.claude", Model: "legacy-model", PermissionMode: "plan",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tiers := map[string]ModelTier{
+		"dev":    {Launcher: "claude", Model: "development-model", DisplayName: "Development"},
+		"review": {Launcher: "codex", Model: "review-model", DisplayName: "Review"},
+	}
+	if err := h.MemStore().PutSetting(ctx, ModelProfilesKey, ModelProfiles{Profiles: []ModelProfile{{ID: "economy", Name: "Economy", Tiers: tiers}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name            string
+		draft           assistantwire.LaunchDraftInput
+		space           *assistantwire.LaunchDefaultsInput
+		preset, display string
+		launcher, model string
+	}{
+		{name: "implicit dev", preset: "dev", display: "Development", launcher: "claude", model: "development-model"},
+		{name: "explicit model on implicit role", draft: assistantwire.LaunchDraftInput{Model: "chosen-model"}, preset: "dev", display: "Development", launcher: "claude", model: "chosen-model"},
+		{name: "explicit preset", draft: assistantwire.LaunchDraftInput{Preset: "review"}, preset: "review", display: "Review", launcher: "codex", model: "review-model"},
+		{name: "explicit launcher", draft: assistantwire.LaunchDraftInput{Launcher: "codex"}, launcher: "codex"},
+		{name: "launcher bypasses named preset", draft: assistantwire.LaunchDraftInput{Preset: "dev", Launcher: "codex"}, launcher: "codex"},
+		{name: "explicit runtime", draft: assistantwire.LaunchDraftInput{Runtime: "codex"}, launcher: "codex"},
+		{name: "runtime bypasses a different preset", draft: assistantwire.LaunchDraftInput{Preset: "dev", Runtime: "codex"}, launcher: "codex"},
+		{name: "explicit channel", draft: assistantwire.LaunchDraftInput{Channel: proto.NativeChannel("codex")}, launcher: "codex"},
+		{name: "channel bypasses a different preset", draft: assistantwire.LaunchDraftInput{Preset: "dev", Channel: proto.NativeChannel("codex")}, launcher: "codex"},
+		{name: "space launcher", space: &assistantwire.LaunchDefaultsInput{Launcher: "codex"}, launcher: "codex"},
+		{name: "space runtime", space: &assistantwire.LaunchDefaultsInput{Runtime: "codex"}, launcher: "codex"},
+		{name: "space channel", space: &assistantwire.LaunchDefaultsInput{Channel: proto.NativeChannel("codex")}, launcher: "codex"},
+		{name: "explicit preset before space launcher", draft: assistantwire.LaunchDraftInput{Preset: "dev"}, space: &assistantwire.LaunchDefaultsInput{Launcher: "codex"}, preset: "dev", display: "Development", launcher: "claude", model: "development-model"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			draft := test.draft
+			draft.Machine, draft.Workdir = "box", "/code/app"
+			got, pick, err := c.ResolveLaunch(ctx, LaunchResolveReq{
+				Draft: draft, DraftFn: launchadapt.DraftFromTaskPlan, SpaceDefaults: test.space,
+			})
+			requested := cmp.Or(draft.Preset, test.preset)
+			if err != nil || got.Preset != test.preset || got.RequestedPreset != requested || got.PresetDisplayName != test.display ||
+				got.LegacyLauncher != test.launcher || got.EffectiveModel() != test.model || got.ConfiguredLegacyMode() == "plan" || (pick != nil) != (test.preset != "") {
+				t.Fatalf("resolved %s: %+v, pick %+v, error %v", test.name, got, pick, err)
+			}
+		})
+	}
+	manual := LaunchResolveReq{Draft: assistantwire.LaunchDraftInput{Machine: "box", Workdir: "/code/app"}}
+	r, pick, err := c.ResolveLaunch(WithPersonStart(ctx), manual)
+	if err != nil || pick != nil || r.Preset != "" || r.LegacyLauncher != "claude" || r.EffectiveModel() != "legacy-model" || r.ConfiguredLegacyMode() != "plan" {
+		t.Fatalf("manual New Agent did not use its own binding: %+v, %+v, %v", r, pick, err)
+	}
+	h.settings.collaborationRoles = false
+	r, pick, err = c.ResolveLaunch(ctx, manual)
+	if err != nil || pick != nil || r.Preset != "" || r.LegacyLauncher != "claude" || r.EffectiveModel() != "legacy-model" || r.ConfiguredLegacyMode() != "plan" {
+		t.Fatalf("Labs off did not use the legacy binding: %+v, %+v, %v", r, pick, err)
+	}
+}
+
+func TestResolveLaunchDefaultRolePicksAvailableCandidate(t *testing.T) {
+	c, h := newRoleLaunchComponent(t)
+	ctx := t.Context()
+	profile := ModelProfile{ID: "economy", Name: "Economy", DefaultRole: "review", Tiers: map[string]ModelTier{
+		"dev": {Launcher: "claude", Model: "development-model"},
+		"review": {Launcher: "missing", DisplayName: "Review", CandidatePolicy: CandidatePolicyOrdered,
+			Candidates: []TierCandidate{{Launcher: "missing"}, {Launcher: "codex", Model: "review-model"}}},
+	}}
+	if err := h.MemStore().PutSetting(ctx, ModelProfilesKey, ModelProfiles{Profiles: []ModelProfile{profile}}); err != nil {
+		t.Fatal(err)
+	}
+
+	draft := assistantwire.LaunchDraftInput{Machine: "box", Workdir: "/code/app"}
+	resolved, pick, err := c.ResolveLaunch(ctx, LaunchResolveReq{Draft: draft, DraftFn: launchadapt.DraftFromTaskPlan, TaskDispatch: true})
+	if err != nil || pick == nil || pick.Candidate != 1 || pick.Reason != TierReasonUnavailable || resolved.Preset != "review" || resolved.LegacyLauncher != "codex" {
+		t.Fatalf("default role did not advance to the available candidate: %+v, %+v, %v", resolved, pick, err)
+	}
+	role := profile.Tiers["review"]
+	role.Candidates = nil
+	profile.Tiers["review"] = role
+	if err := h.MemStore().PutSetting(ctx, ModelProfilesKey, ModelProfiles{Profiles: []ModelProfile{profile}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.ResolveLaunch(ctx, LaunchResolveReq{Draft: draft, DraftFn: launchadapt.DraftFromTaskPlan}); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("an unavailable sole candidate must not escape to the legacy binding: %v", err)
+	}
+}
+func putRoleLaunchProfile(t *testing.T, h *roleLaunchTestHost, tiers map[string]ModelTier) {
+	t.Helper()
+	if err := h.MemStore().PutSetting(t.Context(), ModelProfilesKey, ModelProfiles{
+		Profiles: []ModelProfile{{ID: "economy", Name: "Economy", Tiers: tiers}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// One candidate starts exactly as a tier did before candidates: the same launcher, model, effort, speed and permission
+// mode, nothing read of the computer, and the reason "only".
+func TestSingleCandidateTierStartsAsBefore(t *testing.T) {
+	tier := ModelTier{Launcher: "absent", Model: "m-one", Effort: "high", Speed: "fast", PermissionMode: "plan", Description: "Dev"}
+	c, h := newRoleLaunchComponent(t)
+	h.settings.collaborationRoles = false
+	putRoleLaunchProfile(t, h, map[string]ModelTier{"dev": tier})
+	req := LaunchResolveReq{
+		Draft: assistantwire.LaunchDraftInput{Machine: "box", Preset: "dev"}, DraftFn: launchadapt.DraftFromAgentStart,
+		SkipModelDefaults: true, AllowUnlistedMachine: true, SkipPresenceCheck: true,
+		Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+	}
+	r, pick, err := c.ResolveLaunch(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]any{}
+	c.ApplyResolvedToParams(t.Context(), r, params)
+	for key, want := range map[string]string{"launcher": "absent", "model": "m-one", "effort": "high", "speed": "fast", "permission_mode": "plan"} {
+		if got, _ := params[key].(string); got != want {
+			t.Fatalf("%s = %q, want %q", key, got, want)
+		}
+	}
+	if _, ok := params["tier"]; ok {
+		t.Fatal("tier leaked to the node")
+	}
+	if pick == nil || pick.Reason != TierReasonOnly || pick.Of != 1 || pick.Candidate != 0 {
+		t.Fatalf("pick: %+v", pick)
+	}
+	d := pick.Dispatch()
+	if d.Tier != "dev" || d.Launcher != "absent" || d.Model != "m-one" || d.Reason != "only" || d.Of != 1 || d.Args != nil {
+		t.Fatalf("dispatch: %+v", d)
+	}
+	req.Draft.Launcher, req.SkipModelDefaults = "claude", false
+	if _, pick, err := c.ResolveLaunch(t.Context(), req); err != nil || pick != nil {
+		t.Fatalf("own launcher: %v %+v", err, pick)
+	}
+}
+
+// Several candidates: one this computer lacks or whose health check failed is passed over, the first usable one in
+// order is taken, and with none usable the first; nothing outside the list is ever chosen.
+func TestTierCandidatesFilterInOrder(t *testing.T) {
+	c, h := newRoleLaunchComponent(t, proto.Launcher{Name: "fast", Agent: "claude", Source: "zshrc", Model: "m-fast"})
+	h.settings.collaborationRoles = false
+	putRoleLaunchProfile(t, h, map[string]ModelTier{
+		"dev":  {Launcher: "missing", Candidates: []TierCandidate{{Launcher: "missing", Model: "m0"}, {Launcher: "fast", Model: "m1"}, {Launcher: "claude", Model: "m2"}}},
+		"none": {Launcher: "gone", Candidates: []TierCandidate{{Launcher: "gone", Model: "g0"}, {Launcher: "away", Model: "g1"}}},
+	})
+	ctx := context.Background()
+	pick, err := c.PickTierCandidate(ctx, "dev", TierFacts{Machine: "box"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pick.Candidate != 1 || pick.Tier.Launcher != "fast" || pick.Tier.Model != "m1" || pick.Of != 3 || pick.Reason != TierReasonUnavailable ||
+		len(pick.Checks) != 3 || pick.Checks[0].Available || !pick.Checks[1].Available || !pick.Checks[2].Available {
+		t.Fatalf("pick: %+v", pick)
+	}
+	if d := pick.Dispatch(); d.Candidate != 1 || d.Of != 3 || d.Reason != "unavailable" || !slices.Equal(d.Args["passed_over"].([]string), []string{"missing"}) {
+		t.Fatalf("dispatch: %+v", d)
+	}
+	// A failed health check passes fast over too.
+	c.RecordStartFailure(ctx, "box", "fast", &rpc.Error{Code: proto.CodeLauncherMissing, Message: "command not found: fast"})
+	if pick, _ = c.PickTierCandidate(ctx, "dev", TierFacts{Machine: "box"}); pick.Candidate != 2 || pick.Tier.Launcher != "claude" {
+		t.Fatalf("an unhealthy candidate was taken: %+v", pick)
+	}
+	// None usable: the first, for the start's own refusal to say why.
+	if pick, _ = c.PickTierCandidate(ctx, "none", TierFacts{Machine: "box"}); pick.Candidate != 0 || pick.Tier.Launcher != "gone" || pick.Reason != TierReasonFirst {
+		t.Fatalf("none usable: %+v", pick)
+	}
+	// The ranker (#14701) may take another usable one, never an unusable or unlisted one.
+	c.SetTierRank(func(_ context.Context, in TierRankInput) (int, string, bool) { return 0, "score", true })
+	if pick, _ = c.PickTierCandidate(ctx, "dev", TierFacts{Machine: "box"}); pick.Candidate != 2 {
+		t.Fatalf("the ranker took an unusable candidate: %+v", pick)
+	}
+	c.SetTierRank(func(_ context.Context, in TierRankInput) (int, string, bool) { return 2, "score", true })
+	c.RecordStartSuccess(ctx, "box", "fast")
+	if pick, _ = c.PickTierCandidate(ctx, "dev", TierFacts{Machine: "box"}); pick.Candidate != 2 || pick.Reason != "score" {
+		t.Fatalf("the ranker's pick: %+v", pick)
+	}
+	c.SetTierRank(nil)
+	_, tiers := c.PickerTiers(ctx, "box", []assistantwire.ConfiguredLauncher{{Launcher: proto.Launcher{Name: "claude"}}, {Launcher: proto.Launcher{Name: "fast"}}})
+	if len(tiers) != 1 || tiers[0].Name != "dev" || tiers[0].Launcher != "fast" || tiers[0].Candidate != 1 || tiers[0].Candidates != nil {
+		t.Fatalf("picker tiers: %+v", tiers)
 	}
 }

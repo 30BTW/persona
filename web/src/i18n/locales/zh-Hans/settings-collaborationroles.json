@@ -21,7 +21,12 @@
   "description": "适用与不适用场景",
   "execution": "执行配置",
   "inherit": "沿用后台督办默认配置",
-  "choose_launcher": "选择启动器",
+  "agent": "Agent 引擎",
+  "source": "模型来源",
+  "choose_agent": "选择 Agent 引擎",
+  "native_source": "官方自带",
+  "set_default": "设为默认派发角色",
+  "default_badge": "默认",
   "fallbacks": "备选方案（{count}）",
   "fallback": "备选 {index}",
   "add_fallback": "添加备选",
@@ -31,7 +36,7 @@
   "invalid_display_name": "显示名称最多 {max} 个字符。",
   "invalid_description": "请使用单行描述，最多 {max} 个字符。",
   "invalid_prompt": "角色指令最多 {max} 个字符。",
-  "invalid_launcher": "请为角色及每个备选方案选择启动器。",
+  "invalid_launcher": "请为角色及每个备选方案选择 Agent 引擎和模型来源。",
   "conflict": "角色配置已在别处更新。请重新打开编辑器查看最新配置。",
   "saved": "协作角色已更新"
 }

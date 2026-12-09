@@ -310,10 +310,11 @@ func (s *Service) continueTimedOut(ctx context.Context, task Todo) (json.RawMess
 			prevDefs = &d
 		}
 		resolved, _, err := s.models().ResolveLaunch(sctx, models.LaunchResolveReq{
-			Draft:         assistantwire.LaunchDraftInput{Machine: a.MachineID, Todo: task.ID},
-			DraftFn:       launchadapt.DraftFromTimeoutContinue,
-			SpaceDefaults: prevDefs,
-			Caller:        assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+			Draft:              assistantwire.LaunchDraftInput{Machine: a.MachineID, Todo: task.ID},
+			DraftFn:            launchadapt.DraftFromTimeoutContinue,
+			SpaceDefaults:      prevDefs,
+			KeepLegacyDefaults: true,
+			Caller:             assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
 		})
 		if err != nil {
 			// Original session resumes on its node even if no fresh launcher defaults are configured.

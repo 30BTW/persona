@@ -93,6 +93,12 @@ export function agentName(raw: string | undefined | null, label?: string): strin
   return label?.trim() || (raw ?? "").trim() || t("agent-mark.unknown");
 }
 
+/** A name for role bindings and dispatch receipts, where a launcher may have no display label. */
+export function collaborationAgentName(raw: string, label?: string): string {
+  const name = markId(raw) === "agy" ? label?.trim() || t("agent-mark.agy") : label;
+  return agentName(raw, name);
+}
+
 /** The agent of a session, the same way `agentLabel` (lib/mentions.ts) tells: a Codex thread read off the app-server or history is Codex whatever it reports;
  *  one of Paseo's providers is that provider (providerAgent). */
 export function sessionAgent(s: Pick<Session, "agent" | "agent_label" | "source_kind" | "agent_surface" | "launcher">): { agent: string; label?: string; surface?: AgentSurface } {

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -338,6 +339,14 @@ func (s *Component) TaskQuotaCheck(ctx context.Context, machine, launcher, model
 
 func (a *launcherAvailability) taskQuotaCheck(ctx context.Context, launcher, model string) TierCandidateCheck {
 	return a.candidateCheck(ctx, TierCandidate{Launcher: launcher, Model: model}, a.CheckQuota(ctx, launcher, model), CandidatePolicyPace)
+}
+
+// CheckResolvedTaskQuota retains a role pick's quota evaluation and checks unbound launches after resolution.
+func (s *Component) CheckResolvedTaskQuota(ctx context.Context, resolved assistantwire.ResolvedLaunchWire, pick *TierPick) *TierPick {
+	if launcher := cmp.Or(resolved.LegacyLauncher, resolved.Runtime); pick == nil && launcher != "" {
+		return s.TaskQuotaBlock(ctx, string(resolved.Machine), launcher, resolved.EffectiveModel())
+	}
+	return pick
 }
 
 // TaskQuotaBlock checks an explicit or relocated start after its effective model is
