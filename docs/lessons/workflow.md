@@ -347,7 +347,8 @@ set `max-parallel`, and measure normal-load PRs separately from peak queues.
   `"SessionID"`, as the same schema's other refs have, then regenerating every platform) changed a head that had already
   been reviewed. It also broke a fixture in the web PR stacked on it.
 - A schema field that holds an id gets its `x-id` (`MachineID`, `SessionID`, `TodoID` and the rest of
-  `wireids`) from the start. In Go, convert at the constructor (`wireids.MachineID(raw)`); in web fixtures, use
+  `wireids`) from the start. That includes `schema/extension/`: the SDK's generated `sdk/go/wire` is a counted package,
+  so a plain string id there fails the same way (#26717, fixed by #26983). In Go, convert at the constructor (`wireids.MachineID(raw)`); in web fixtures, use
   `machineID()` / `sessionID()` from `lib/ids-wire.ts`. Before asking for review of a PR that changes `schema/wire/` or a
   contract package, run `python3 scripts/ci/merge_wire_types.py --root "$PWD" --base "$(git merge-base origin/main HEAD)"
   --head HEAD`.
@@ -448,3 +449,18 @@ each against its parent.
 
 A one-off raise of such a count to `main`'s value (approved by the user) has to be measured right before the merge,
 not when the PR opens: `main` moved twice between the first measurement and the merge, once by 744 lines.
+
+## A struct moved into a contract package brings its weak fields in as new (2026-12-09, #26799, #26934, #26999)
+
+- #26799 moved `TodoContextHandoff` from the assistant package into `assistantwire` and typed its ids, but left a string
+  `DeliveryStatus`, a string `DeliveryError` and a `*time.Time` `DeliveredAt`. The wire types ratchet lets a field
+  lifted from Core through only when the baseline's "wide" counts already hold it, and they never counted a struct Core
+  gained after they were made, so all three failed as new names on `main`. #26425 did the same with a new
+  `GoalSyncReply.Error`. Moving or adding a contract struct is the time to type its fields.
+- Typing them can leave the JSON as it is: a status is a closed set with `Valid()`; an error the far side words is a named
+  text type (`LauncherErrorText`, `TodoHandoffDeliveryError`, `GoalSyncError`); a `*time.Time` that is nil exactly when
+  it is unset is a `time.Time` with `omitzero`, and the adapter turns the row's NULL into the zero time and back.
+- The root package's untyped constants (`handoffDeliveryPending = "pending"`) compare with the typed field and still fit
+  the string-typed fake stores; typed constants would have broken the fakes. Type-check the package's test files too
+  (`go vet ./internal/assistant`, about 20 s here): a test calling `strings.Contains` on the field compiled only after a
+  conversion, and the first run that found it was on the test machine.

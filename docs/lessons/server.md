@@ -1,5 +1,14 @@
 # Lessons: hub / node and networking
 
+## A `recover()` around the package's own code in a goroutine it starts (2026-12-09, #26864, #26945)
+
+#26864 coalesced identical `user_inputs` scans on the node into one background goroutine and turned a panic of that scan
+into an error for every waiter. archguard's recover-site rule failed on `main`: `recover_sites.txt` takes only a boundary
+that must outlive a panic of code it does not own, and the scan is the node's own. Before the change the same scan ran
+on the request's goroutine, where a panic ended the node; dropping the `recover()` keeps that, and the deferred cleanup
+(cancel the flight, drop it from the map, wake the waiters) stays. A test that panics on purpose to check the recovery
+goes with it.
+
 ## A reconnect timer can stop while the computer sleeps (2026-12-09, #26880)
 
 On systems where Go's monotonic clock pauses during sleep, a retry timer can still have almost its full delay left at wake.
