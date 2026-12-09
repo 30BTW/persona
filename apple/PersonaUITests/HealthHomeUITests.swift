@@ -77,13 +77,17 @@ final class HealthHomeUITests: XCTestCase {
         app.terminate()
     }
 
-    /// The app caps interface text in its window; the system's accessibility category still decides the layout.
-    @MainActor func testAccessibilityWaterActionsUseFullWidth() throws {
+    /// The interface stops growing at xxxLarge (DESIGN_SYSTEM.md "Dynamic Type"): at the largest accessibility size the two
+    /// water actions keep their one row, as at the default size, and shrink their one-line titles instead of stacking
+    /// (`HealthTodaySection.waterActions`).
+    @MainActor func testLargestTextKeepsTheWaterActionsOnOneRow() throws {
         for scheme in ["light", "dark"] {
             let app = try launch(scheme: scheme, largest: true)
             let first = app.buttons["health-log-water"], second = app.buttons["health-log-water-amount"]
-            XCTAssertGreaterThan(second.frame.minY, first.frame.maxY, "accessibility sizes stack the two water actions")
+            XCTAssertEqual(first.frame.minY, second.frame.minY, accuracy: 1, "the two water actions share a row at the largest size")
+            XCTAssertEqual(first.frame.height, second.frame.height, accuracy: 1)
             XCTAssertEqual(first.frame.width, second.frame.width, accuracy: 1)
+            XCTAssertLessThanOrEqual(first.frame.maxX, second.frame.minX + 1, "the two water actions overlap")
             XCTAssertFalse(first.label.contains("\n"))
             XCTAssertFalse(second.label.contains("\n"))
             try shot(app, "health-top-\(scheme)-largest")

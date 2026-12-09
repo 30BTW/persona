@@ -204,9 +204,12 @@ final class EngineChoiceTests: XCTestCase {
         app.buttons["engine.save"].tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "保存失败")).firstMatch.waitForExistence(timeout: 10))
         try shot("pairing-error")
-        // No way around choosing: the step stays, with no skip, until a save succeeds.
+        // No way around choosing: the step stays, with no skip, until a save succeeds. Confirm is under the error, past
+        // the screen's foot on a phone, and the list draws only the rows on screen: scrolled to first.
+        let save = app.buttons["engine.save"]
+        for _ in 0..<4 where !save.exists { app.swipeUp() }
+        XCTAssertTrue(save.exists && save.isEnabled, "Confirm is gone after a failed save")
         XCTAssertFalse(app.buttons["engine.skip"].exists)
-        XCTAssertTrue(app.buttons["engine.save"].exists)
     }
 
 }
