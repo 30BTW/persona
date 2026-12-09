@@ -218,3 +218,127 @@ func TestChatsAndMessagesKept(t *testing.T) {
 		t.Errorf("the short code's conversation in the app: %v", err)
 	}
 }
+
+func TestTruncatedPreviewAndReplyMaskCodes(t *testing.T) {
+	ctx := context.Background()
+
+	// Keyword after the 40-rune reply truncation boundary.
+	replyTailKeyword := "Use 847291 right away and do not share this verification code with anyone"
+	// 6-digit code straddling the 40-rune reply truncation boundary (38 runes before "918273").
+	replySplitDigits := "Your login verification code is here: 918273 valid for five minutes"
+	// Keyword after the 80-rune preview truncation boundary.
+	previewTailKeyword := "Use 736192 to complete sign-in within five minutes and never share this one-time verification code"
+	// 6-digit code straddling the 80-rune preview truncation boundary (78 runes before "524819").
+	previewSplitDigits := "Please confirm your account sign-in using this temporary verification code -> 524819 expires soon"
+	// Group message whose body alone is <= 80 runes, but sender prefix ("张三：") pushes "code" past rune 80.
+	groupPrefixPush := "Use 619042 to finish sign-in within five minutes; never share this security code"
+
+	t.Run("reply_keyword_after_truncation", func(t *testing.T) {
+		r := multiChatFixture(t)
+		modifyMultiChatFixture(t, r, `UPDATE message SET text = '`+replyTailKeyword+`' WHERE ROWID = 3;`)
+
+		changes, err := r.Changes(ctx, "2", 4, fixtureSince, KeepContacts)
+		if err != nil {
+			t.Fatalf("Changes: %v", err)
+		}
+		if len(changes.Batches) != 1 || len(changes.Batches[0].Messages) < 2 {
+			t.Fatalf("unexpected changes: %+v", changes)
+		}
+		gotChangeReply := changes.Batches[0].Messages[1].ReplyTo
+		if strings.Contains(gotChangeReply, "847291") || !strings.Contains(gotChangeReply, "••••") {
+			t.Errorf("Changes ReplyTo leaked unmasked code: %q", gotChangeReply)
+		}
+
+		conv := convID("person:+15550100")
+		keptMsgs, err := r.Messages(ctx, conv, 50, "", KeepContacts)
+		if err != nil {
+			t.Fatalf("Messages(KeepContacts): %v", err)
+		}
+		gotKeptReply := keptMsgs.Messages[3].ReplyTo
+		if strings.Contains(gotKeptReply, "847291") || !strings.Contains(gotKeptReply, "••••") {
+			t.Errorf("Messages(KeepContacts) ReplyTo leaked unmasked code: %q", gotKeptReply)
+		}
+
+		// App's own view (no keep) remains unmasked.
+		appMsgs, err := r.Messages(ctx, conv, 50, "", "")
+		if err != nil {
+			t.Fatalf("Messages(app): %v", err)
+		}
+		if !strings.Contains(appMsgs.Messages[3].ReplyTo, "847291") {
+			t.Errorf("Messages(app) ReplyTo unexpectedly masked: %q", appMsgs.Messages[3].ReplyTo)
+		}
+	})
+
+	t.Run("reply_digits_straddling_truncation", func(t *testing.T) {
+		r := multiChatFixture(t)
+		modifyMultiChatFixture(t, r, `UPDATE message SET text = '`+replySplitDigits+`' WHERE ROWID = 3;`)
+
+		changes, err := r.Changes(ctx, "2", 4, fixtureSince, KeepContacts)
+		if err != nil {
+			t.Fatalf("Changes: %v", err)
+		}
+		gotChangeReply := changes.Batches[0].Messages[1].ReplyTo
+		if strings.Contains(gotChangeReply, "91") || !strings.Contains(gotChangeReply, "••") {
+			t.Errorf("Changes ReplyTo leaked split code digits: %q", gotChangeReply)
+		}
+
+		conv := convID("person:+15550100")
+		keptMsgs, err := r.Messages(ctx, conv, 50, "", KeepContacts)
+		if err != nil {
+			t.Fatalf("Messages(KeepContacts): %v", err)
+		}
+		gotKeptReply := keptMsgs.Messages[3].ReplyTo
+		if strings.Contains(gotKeptReply, "91") || !strings.Contains(gotKeptReply, "••") {
+			t.Errorf("Messages(KeepContacts) ReplyTo leaked split code digits: %q", gotKeptReply)
+		}
+	})
+
+	t.Run("preview_truncation_and_group_prefix", func(t *testing.T) {
+		r := multiChatFixture(t)
+		// Message 9 is Zhang San's newest message (chat 1/2) and Alice's newest (chat 3).
+		modifyMultiChatFixture(t, r, `
+UPDATE message SET text = '`+previewTailKeyword+`' WHERE ROWID = 9;
+UPDATE message SET text = '`+groupPrefixPush+`', item_type = 0, is_from_me = 0, handle_id = 1 WHERE ROWID = 17;
+`)
+
+		kept, err := r.Chats(ctx, 50, "", KeepContacts)
+		if err != nil {
+			t.Fatalf("Chats(KeepContacts): %v", err)
+		}
+		byName := map[string]string{}
+		for _, ch := range kept.Chats {
+			byName[ch.Name] = ch.Preview
+		}
+		if p := byName["张三"]; strings.Contains(p, "736192") || !strings.Contains(p, "••••") {
+			t.Errorf("Chats(KeepContacts) DM preview leaked code: %q", p)
+		}
+		if p := byName["周末徒步"]; strings.Contains(p, "619042") || !strings.Contains(p, "••••") {
+			t.Errorf("Chats(KeepContacts) group preview leaked code: %q", p)
+		}
+
+		// App's own view (no keep) stays unmasked.
+		appChats, err := r.Chats(ctx, 50, "", "")
+		if err != nil {
+			t.Fatalf("Chats(app): %v", err)
+		}
+		for _, ch := range appChats.Chats {
+			if ch.Name == "张三" && !strings.Contains(ch.Preview, "736192") {
+				t.Errorf("Chats(app) DM preview unexpectedly masked: %q", ch.Preview)
+			}
+		}
+
+		// Split digits straddling the 80-rune preview boundary.
+		modifyMultiChatFixture(t, r, `UPDATE message SET text = '`+previewSplitDigits+`' WHERE ROWID = 9;`)
+		keptSplit, err := r.Chats(ctx, 50, "", KeepContacts)
+		if err != nil {
+			t.Fatalf("Chats(KeepContacts, split): %v", err)
+		}
+		for _, ch := range keptSplit.Chats {
+			if ch.Name == "张三" {
+				if strings.Contains(ch.Preview, "52") || !strings.Contains(ch.Preview, "••") {
+					t.Errorf("Chats(KeepContacts) preview leaked split code digits: %q", ch.Preview)
+				}
+			}
+		}
+	})
+}

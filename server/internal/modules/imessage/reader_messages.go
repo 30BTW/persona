@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // msgRow is one message as the queries select it.
@@ -176,7 +177,11 @@ WHERE j.chat_id = %d AND m.associated_message_type = 0%s ORDER BY j.message_date
 	if err != nil {
 		return MessagesPage{}, err
 	}
-	replied, err := r.replied(ctx, threads)
+	mask := replyMaskNone
+	if keep == KeepContacts {
+		mask = replyMaskTruncated
+	}
+	replied, err := r.replied(ctx, threads, mask)
 	if err != nil {
 		return MessagesPage{}, err
 	}
@@ -318,8 +323,17 @@ func guidLike(s string) bool {
 	return true
 }
 
-// replied are the starts of the messages that others answer in a thread, by guid.
-func (r *Reader) replied(ctx context.Context, guids []string) (map[string]string, error) {
+type replyMask uint8
+
+const (
+	replyMaskNone replyMask = iota
+	replyMaskTruncated
+	replyMaskAlways
+)
+
+// replied are the starts of the messages that others answer in a thread, by guid. When mask requires masking,
+// codes are masked on the full text before 40-rune truncation so cutting cannot drop the keyword or split digits.
+func (r *Reader) replied(ctx context.Context, guids []string, mask replyMask) (map[string]string, error) {
 	out := map[string]string{}
 	var quoted []string
 	for _, g := range guids {
@@ -341,6 +355,14 @@ func (r *Reader) replied(ctx context.Context, guids []string) (map[string]string
 		text, ok := m.text()
 		if !ok || text == "" {
 			continue
+		}
+		switch mask {
+		case replyMaskAlways:
+			text = MaskCodes(text)
+		case replyMaskTruncated:
+			if utf8.RuneCountInString(text) > 40 {
+				text = MaskCodes(text)
+			}
 		}
 		if r := []rune(text); len(r) > 40 {
 			text = string(r[:40]) + "…"
