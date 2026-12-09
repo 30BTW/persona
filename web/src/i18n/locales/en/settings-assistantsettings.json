@@ -1,4 +1,12 @@
 {
+  "fresh_section_title": "Start new sections automatically",
+  "fresh_section_hint": "When a long-running chat is idle and its history grows, Persona can start a new section, carry a summary forward, and keep earlier messages in the chat.",
+  "fresh_section_idle_minutes": "Idle time (minutes)",
+  "fresh_section_idle_minutes_hint": "A chat may start a new section sooner after a task finishes.",
+  "fresh_section_min_compactions": "Times history is summarized",
+  "fresh_section_min_compactions_hint": "Start fresh after this many summaries. Use 0 to skip this check.",
+  "fresh_section_range": "Enter a whole number from {min} to {max}.",
+  "fresh_section_save_failed": "Couldn’t save these settings. Try again.",
   "idle_auto_rotate": "Auto-rotate main chat",
   "idle_auto_rotate_hint": "When the main chat is idle and has reached its turn or age limit, Persona archives it and carries the available summary and recent messages into a new main chat.",
   "idle_auto_rotate_clear": "Use /clear when you want to start from scratch.",

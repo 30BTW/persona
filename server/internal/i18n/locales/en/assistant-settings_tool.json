@@ -1,4 +1,8 @@
 {
+  "title_auto_fresh_segment": "Start new chat sections automatically",
+  "describe_auto_fresh_segment": "{state}, {minutes} minutes idle, {count} history summaries",
+  "auto_fresh_segment_changed": "These settings changed while this request was open. Review the current values and try again.",
+  "auto_fresh_segment_saved": "Automatic chat section settings saved.",
   "list_summary": "Settings you can read or request to change.",
   "list_categories": "Categories:",
   "list_no_matches": "No settings matched in the available catalogs.",

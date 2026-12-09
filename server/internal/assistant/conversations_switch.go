@@ -691,6 +691,7 @@ func (s *Service) runConversationSwitchItem(ctx context.Context, st logicalSwitc
 		OperationID: item.OperationID, ExpectedEpoch: item.ExpectedEpoch, MachineID: item.Target.Machine,
 		Runtime: item.Target.Runtime, Channel: item.Target.Channel, Launcher: item.Target.Launcher, Model: item.Target.Model, Effort: item.Target.Effort, PermissionMode: permission,
 		AllowOfflineSource: machineFallback,
+		AutoFreshSegment:   batch.AutoFresh != nil,
 	})
 	// The row can still be cached when the original launcher's live check finds its link down.
 	// Keep this automatic return's durable operation and recheck its epoch and settings on the next pass.

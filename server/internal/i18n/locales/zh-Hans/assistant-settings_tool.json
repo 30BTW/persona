@@ -1,4 +1,8 @@
 {
+  "title_auto_fresh_segment": "自动开启新的对话分段",
+  "describe_auto_fresh_segment": "{state}，空闲 {minutes} 分钟，整理历史摘要 {count} 次",
+  "auto_fresh_segment_changed": "等待确认期间设置已改变。请查看当前设置后再试。",
+  "auto_fresh_segment_saved": "对话自动分段设置已保存。",
   "list_summary": "可以查看或请求更改的设置。",
   "list_categories": "分类：",
   "list_no_matches": "可用的设置目录中没有匹配项。",

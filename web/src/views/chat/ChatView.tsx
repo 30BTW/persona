@@ -235,6 +235,7 @@ const TaskDecision = lazy(() => import("../assistant/TaskDecision"));
 // a chat that is nowhere (a stale or mistyped link): rare, so its notice and words are a chunk of their own
 const LazyNotFoundNotice = lazy(() => import("./NotFoundNotice").then((m) => ({ default: m.NotFoundNotice })));
 const ContextRestartNotice = lazyPage(() => import("./ContextRestartNotice").then((m) => m.ContextRestartNotice));
+const AutoFreshSegmentNotice = lazyPage(() => import("./AutoFreshSegmentNotice").then((m) => m.AutoFreshSegmentNotice));
 const PromptCacheNotice = lazyPage(() => import("./PromptCacheNotice").then((m) => m.PromptCacheNotice));
 const CommandWaitingNotice = lazyPage(() => import("./CommandWaitingNotice").then((m) => m.CommandWaitingNotice));
 // a start stopped on its tab's shell question, answered from here (#10365): only then
@@ -4224,6 +4225,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       )}
       {isMain && !embedded && <MainRuntimeSlot sid={sid} />}
       {isMain && !embedded && <MainRotationNotice sid={sid} manager={session?.manager ?? assistantManager} />}
+      {!embedded && !chrome && !notFound && !archivedHere && !readOnlySession && (isMain || isDirectionLeader) &&
+        assistantInfo?.auto_fresh_segment?.enabled && skillManager && assistantInfo.manager === skillManager && (
+          <Suspense fallback={null}>
+            <AutoFreshSegmentNotice mid={mid} sid={sid} manager={skillManager} history={live.history} />
+          </Suspense>
+        )}
       {isAssistant && !embedded && <AssistantUpdateSlot mid={mid} manager={session?.manager ?? assistantManager} />}
       {isAssistant && !embedded && !notFound && (
         <ConversationTopicsSlot

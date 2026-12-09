@@ -32,10 +32,55 @@ func prepareLogicalSwitch(t *testing.T, d *DB) ConversationSwitch {
 	if err := d.PutConversationHandoff(ctx, "root-machine", "root-chat", op.OperationID, json.RawMessage(`{"summary":"fake compaction result"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PrepareConversationSegment(ctx, "root-machine", "root-chat", op.OperationID, conversationlog.Segment{ID: "second", MachineID: "target-machine", SessionID: "target-chat", Engine: "codex", SourceHistory: "source-two"}, SegmentRoute{}, 100); err != nil {
+	if err := d.PrepareConversationSegment(ctx, "root-machine", "root-chat", op.OperationID, switchTestTarget("second", "target-chat", "source-two"), SegmentRoute{}, 100); err != nil {
 		t.Fatal(err)
 	}
 	return op
+}
+
+func switchTestTarget(segment, session, history string) conversationlog.Segment {
+	return conversationlog.Segment{ID: segment, MachineID: "target-machine", SessionID: session, Engine: "codex", SourceHistory: history}
+}
+
+func TestLastAutoFreshSegmentRequiresAcceptedVisibleOperation(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := t.Context()
+	const machine, session = "root-machine", "root-chat"
+	legacy := prepareLogicalSwitch(t, d)
+	check := func(floor, active int, old []string, want int) {
+		t.Helper()
+		if got, err := d.LastAutoFreshSegment(ctx, machine, session, floor, active, old); err != nil || got != want {
+			t.Fatalf("last automatic section = %d, %v, want %d", got, err, want)
+		}
+	}
+	if err := d.ActivateConversationSegment(ctx, machine, session, legacy.OperationID, 1); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 2, []string{legacy.OperationID}, 0)
+	if ok, err := d.AcceptIdleConversationSwitch(ctx, machine, session, legacy.OperationID, 1); err != nil || !ok {
+		t.Fatalf("accept old operation = %v, %v", ok, err)
+	}
+	check(0, 2, nil, 0)
+	check(0, 2, []string{legacy.OperationID}, 2)
+	check(2, 2, []string{legacy.OperationID}, 0)
+
+	op := ConversationSwitch{OperationID: "automatic", ExpectedEpoch: 2, SourceSegment: "second", Request: json.RawMessage(`{"auto_fresh_segment":true}`)}
+	if err := d.BeginConversationSwitch(ctx, machine, session, op); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PrepareConversationSegment(ctx, machine, session, op.OperationID, switchTestTarget("third", "third-chat", "source-three"), SegmentRoute{}, 120); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ActivateConversationSegment(ctx, machine, session, op.OperationID, 2); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 3, nil, 0)
+	if ok, err := d.AcceptIdleConversationSwitch(ctx, machine, session, op.OperationID, 2); err != nil || !ok {
+		t.Fatalf("accept marked operation = %v, %v", ok, err)
+	}
+	check(0, 3, []string{legacy.OperationID}, 3)
+	check(0, 3, nil, 3)
+	check(3, 3, nil, 0)
 }
 
 func TestLogicalConversationActivationCASAcrossDatabaseConnections(t *testing.T) {

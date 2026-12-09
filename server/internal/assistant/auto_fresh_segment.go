@@ -19,15 +19,18 @@ type conversationSwitchAutoFresh struct {
 	Settled bool   `json:"settled,omitempty"`
 }
 
-func readAutoFreshSegmentPolicy(file string) (segmentrotate.Policy, error) {
+func readAutoFreshSegmentConfig(file string) (segmentrotate.Config, error) {
+	if file == "" {
+		return segmentrotate.Config{}, nil
+	}
 	c, err := readOwnConfig(file)
 	if err != nil {
-		return segmentrotate.Policy{}, err
+		return segmentrotate.Config{}, err
 	}
 	if c.Assistant == nil || c.Assistant.AutoFreshSegment == nil {
-		return segmentrotate.Policy{}, nil
+		return segmentrotate.Config{}, nil
 	}
-	return c.Assistant.AutoFreshSegment.Resolve(), nil
+	return *c.Assistant.AutoFreshSegment, nil
 }
 
 func (s *Service) autoFreshSegmentPolicy() segmentrotate.Policy {
@@ -35,10 +38,11 @@ func (s *Service) autoFreshSegmentPolicy() segmentrotate.Policy {
 	if override, ok := book.OverridePolicy(); ok {
 		return override
 	}
-	if s.repositoryConfig == "" {
+	v, ok := s.savedSettings(s.runCtx())
+	if !ok {
 		return segmentrotate.Policy{}
 	}
-	policy, err := readAutoFreshSegmentPolicy(s.repositoryConfig)
+	policy, err := s.autoFreshSegmentPolicyFor(v.AutoFreshSegment)
 	if err != nil {
 		if book.NoteConfigWarning(err.Error()) {
 			s.logf("assistant: auto_fresh_segment disabled due to invalid config: %v", err)
@@ -366,6 +370,47 @@ func autoFreshPersistedCoolingDown(state conversationSwitchState, machine, sid s
 		}
 	}
 	return segmentrotate.PersistedCooldownActive(settled, now, policy.Cooldown(), policy.FailureCooldown())
+}
+
+type autoFreshSegmentReceiptStore interface {
+	LastAutoFreshSegment(context.Context, string, string, int, int, []string) (int, error)
+}
+
+func (s *Service) lastAutoFreshSegment(ctx context.Context, c *db.LogicalConversation) int {
+	st, ok := s.store().(autoFreshSegmentReceiptStore)
+	a, active := c.Active()
+	if !ok || !active || a.Ordinal <= max(1, c.ClearFloorOrdinal) {
+		return 0
+	}
+	v := s.settings(ctx)
+	policy, err := s.autoFreshSegmentPolicyFor(v.AutoFreshSegment)
+	if err != nil || !policy.Enabled() || !policy.AllowsSession(c.SessionID, isMainSession(v, c.MachineID, c.SessionID), slices.Contains(v.Leaders, c.SessionID)) {
+		return 0
+	}
+	ordinal, err := st.LastAutoFreshSegment(ctx, c.MachineID, c.SessionID, c.ClearFloorOrdinal, a.Ordinal, nil)
+	if err != nil || ordinal > 0 {
+		return ordinal
+	}
+	state, _, err := s.loadConversationSwitches(ctx)
+	if err != nil {
+		return 0
+	}
+	var legacy []string
+	for _, batch := range state.Batches {
+		if batch.AutoFresh == nil {
+			continue
+		}
+		for _, item := range batch.Items {
+			if item.Machine == c.MachineID && item.ConversationID == c.SessionID && item.Outcome == conversationSwitchSwitched && item.OperationID != "" {
+				legacy = append(legacy, item.OperationID)
+			}
+		}
+	}
+	if len(legacy) == 0 {
+		return 0
+	}
+	ordinal, _ = st.LastAutoFreshSegment(ctx, c.MachineID, c.SessionID, c.ClearFloorOrdinal, a.Ordinal, legacy)
+	return ordinal
 }
 
 func pruneAutoFreshSegments(state *conversationSwitchState, now time.Time) bool {

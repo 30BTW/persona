@@ -1,4 +1,12 @@
 {
+  "fresh_section_title": "常驻对话自动开启新一段",
+  "fresh_section_hint": "常驻对话的记录变长且空闲时，Persona 可以开启新一段，带上摘要，并在原对话里保留之前的消息。",
+  "fresh_section_idle_minutes": "空闲时间（分钟）",
+  "fresh_section_idle_minutes_hint": "任务结束后，对话可能会更早开启新一段。",
+  "fresh_section_min_compactions": "历史摘要次数",
+  "fresh_section_min_compactions_hint": "对话历史被整理成摘要达到此次数时，可以开启新一段。填 0 可停用这项条件。",
+  "fresh_section_range": "请输入 {min} 到 {max} 之间的整数。",
+  "fresh_section_save_failed": "设置未能保存，请重试。",
   "idle_auto_rotate": "自动轮转主对话",
   "idle_auto_rotate_hint": "主对话空闲且达到轮数或天数限制时，Persona 会归档旧对话，并把已有摘要和最近的消息带入新主对话。",
   "idle_auto_rotate_clear": "想从头开始时，可以手动使用 /clear。",

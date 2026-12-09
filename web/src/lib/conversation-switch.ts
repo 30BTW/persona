@@ -5,6 +5,7 @@ import { sessionAgent } from "./agent-kind";
 import { api } from "./api";
 import { assistantEngineId, assistantSwitchNeeded } from "./assistant-execution";
 import { uuid } from "./format";
+import { MANAGER_HEADER } from "./manager-choice";
 import { executionMachineId } from "./mesh";
 import type { Launcher, ModelPick, Session } from "./types";
 
@@ -23,8 +24,18 @@ export interface ConversationSwitchRequest {
   permission_mode?: string;
 }
 export const conversationAPIPath = (session: Pick<Session, "session_id">) => `/assistant/conversations/${encodeURIComponent(session.session_id)}`;
-export interface ConversationSwitchState { enabled: boolean; epoch: number; supervision_required?: boolean; direction_clear?: boolean }
-export const conversationSwitchState = (session: Pick<Session, "machine_id" | "session_id">, signal?: AbortSignal): Promise<ConversationSwitchState> => api(`${conversationAPIPath(session)}/segments?machine_id=${encodeURIComponent(session.machine_id)}`, signal ? { signal, dedupe: false } : undefined);
+export interface ConversationSwitchState {
+  enabled: boolean;
+  epoch: number;
+  supervision_required?: boolean;
+  direction_clear?: boolean;
+  switch?: { phase: string } | null;
+  last_auto_fresh_segment?: number;
+}
+export const conversationSwitchState = (session: Pick<Session, "machine_id" | "session_id">, signal?: AbortSignal, manager?: string): Promise<ConversationSwitchState> => api(
+  `${conversationAPIPath(session)}/segments?machine_id=${encodeURIComponent(session.machine_id)}`,
+  { signal, dedupe: signal ? false : undefined, headers: manager ? { [MANAGER_HEADER]: manager } : undefined },
+);
 export async function prepareConversationSwitch(session: Session, pick: ModelPick, targetMachineId?: string): Promise<ConversationSwitchRequest> {
   const state = await conversationSwitchState(session);
   if (!state.enabled || !Number.isSafeInteger(state.epoch) || state.epoch < 1) throw new Error(t("chat-modelpanel.switch_unavailable"));

@@ -1,4 +1,5 @@
 {
+  "fresh_section_notice": "已自动开启第 {number} 段。向上滚动可查看之前的消息。",
   "main_rotated": "上一段主对话已自动归档。",
   "open_rotated_main": "打开旧对话",
   "details": "详细信息",

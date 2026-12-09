@@ -2748,6 +2748,13 @@ Clearing the main chat's context (**Clear context** in its ⋯ menu and `/clear`
 
 Idle auto-rotation (#20711) serves people with long-running main chats. Web Settings › Persona uses the existing settings group, switch and numeric fields. The switch is off by default and the limits appear when it is on. After the manager automatically archives a main chat, a quiet status line below the main chat header explains the change and links to the previous chat. The same link appears in the empty main composer so the archive stays reachable before the first new message. See [Idle auto-rotation](../assistant/assistant.md#idle-auto-rotation-20711).
 
+**Start new sections automatically** (#27190) serves people who keep using the same Assistant chat. Web Settings ›
+Automation › Conversation flow (Settings › Assistant in the earlier layout) keeps the switch off by default. Turning
+it on reveals the idle time and history summary count. The existing settings rows show each range and preserve an
+unsuccessful edit for retry. Restore default saves both threshold defaults and keeps the switch as chosen. The chat
+uses the quiet status position below the header to name the latest section the manager confirmed it started
+automatically. The number is that section's position in the conversation. Scroll up to read its earlier messages.
+
 Deleting a Persona chat (#6172, web first) serves everyday people and reuses Menu, Dialog and Button without new tokens. **Delete…** appears in sidebar and History menus. The destructive one-object dialog has **Delete chat** and Cancel, with copy stating that Persona history is removed, task and Agent references and previously saved knowledge remain, and the computer transcript is retained. No physical-file checkbox is offered. It appears for ordinary and archived former main chats when the hub supports it. The main chat uses the existing Clear context action before its archived predecessor can be deleted. Cancel and repeat submission are disabled while the request is pending. Busy or waiting work is refused inline without removing the row; success removes it, while an already open reference shows **Conversation deleted** without a composer.
 
 Removing a link between two Knowledge entries serves everyday people. The web dialog (`Relationships.tsx`, #10333) and the
@@ -3886,6 +3893,7 @@ Current gaps against this contract are listed in `docs/design/HIG_AUDIT.md`. No 
 | Gated command review | Compatibility summary | Risk, tool references and full command on request | Compatibility summary | Native card parity tracked in #20160 |
 | Assistant update status | Outside scope of #15687 | Live update and idle-restart notice in Assistant | Outside scope of #15687 | web change |
 | Main chat idle auto-rotation | Manager policy applies | Settings and archive link (#20711) | Manager policy applies | Web controls |
+| Automatic sections within a chat | Manager policy applies | Settings and chat history cue (#27190) | Manager policy applies | Web controls |
 | Direction chat clearing | Tracked in #20862 | Clear context with turn confirmation and earlier history on demand | Outside scope of #20862 | Existing chat controls |
 | Inbox hand-off to an existing Persona conversation | Main chat and existing hand-off controls | Two conversation choices and overflow in the bar menu and dialog (#20431) | Main chat and existing hand-off controls | Web first |
 | Orca terminal at the phone's size | Follow-up in #17056 | Read at the computer's size | Fitted while the phone controls it: "Controlling", the phone's grid under the title (#19324) | Android first |

@@ -816,6 +816,19 @@ func (d *DB) NoteConversationSwitchError(ctx context.Context, machine, session, 
 	return err
 }
 
+// LastAutoFreshSegment is the last automatically opened and accepted section still in the visible history.
+// Old accepted operations can be identified by a retained batch receipt when the request has no origin marker.
+func (d *DB) LastAutoFreshSegment(ctx context.Context, machine, session string, floor, active int, legacyOperations []string) (int, error) {
+	var ordinal int
+	err := d.pool.QueryRow(ctx, `SELECT COALESCE(MAX(seg.ordinal),0)
+	 FROM conversation_switches op JOIN conversation_segments seg ON seg.id=op.target_segment
+	 WHERE op.logical_machine=$1 AND op.logical_session=$2 AND op.phase='accepted'
+	 AND seg.state IN ('active','retired') AND seg.ordinal > $3 AND seg.ordinal <= $4
+	 AND (convert_from(op.request,'UTF8')::jsonb->'auto_fresh_segment' = 'true'::jsonb OR op.operation_id=ANY($5::text[]))`,
+		machine, session, floor, active, legacyOperations).Scan(&ordinal)
+	return ordinal, err
+}
+
 func (d *DB) ConversationSwitch(ctx context.Context, machine, session, operation string) (*ConversationSwitch, error) {
 	var op ConversationSwitch
 	var raw []byte

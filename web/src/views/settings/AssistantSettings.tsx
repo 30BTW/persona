@@ -21,6 +21,8 @@ import { ASSISTANT_PAGES_FEATURE } from "../../lib/extension-ui";
 import { ConfigurationManager } from "./ConfigurationManager";
 import { AgentAutoNaming, supportsAgentAutoNaming, type AgentAutoNamingState } from "./AgentAutoNaming";
 import { AutoCompactSettings, type AutoCompactProfile } from "./AutoCompactSettings";
+import { AutoFreshSegmentControl } from "./AutoFreshSegmentControl";
+import type { AutoFreshSegmentSettings } from "../../lib/types";
 import { aboutMeSaves } from "./about-me-saves";
 import { memoryEntries, type MemoryEntry, type MemoryFile } from "../../lib/memory";
 import { navigate } from "../../lib/router";
@@ -82,6 +84,7 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile {
   idle_auto_rotate_minutes?: number;
   idle_auto_rotate_turns?: number;
   idle_auto_rotate_days?: number;
+  auto_fresh_segment?: AutoFreshSegmentSettings;
   work_guide?: boolean;
   /** Only once saved here (or in the app); `notes_effective` is what Persona is told (hub.json's otherwise). */
   notes?: string;
@@ -286,6 +289,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
   const defaultId = useKnownDefault();
   const hasInboxSources = useInboxSourcesShown() === true;
   const machines = useStore((s) => s.machines);
+  const readOnlySession = useStore((s) => s.readOnlySession);
   const [info, setInfo] = useState<AssistantState | null>(null);
   const workspaceSettingsInModule = info?.tasks_kernel === true && moduleOn("task-workspace");
   const [dictationBusy, setDictationBusy] = useState(false);
@@ -1105,6 +1109,13 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
               </Row>
             );
           })}
+        </Group>
+      )}
+
+      {info?.auto_fresh_segment && (
+        <Group>
+          <AutoFreshSegmentControl manager={manager} value={info.auto_fresh_segment} disabled={readOnlySession || info.manager !== manager}
+            onSaved={(setting) => setInfo((current) => current && { ...current, auto_fresh_segment: setting })} />
         </Group>
       )}
 

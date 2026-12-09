@@ -42,6 +42,7 @@ type logicalSwitchRequest struct {
 	PermissionMode     string `json:"permission_mode,omitempty"`
 	ConfigDir          string `json:"config_dir,omitempty"`
 	AllowOfflineSource bool   `json:"allow_offline_source,omitempty"`
+	AutoFreshSegment   bool   `json:"auto_fresh_segment,omitempty"` // manager-owned receipt metadata
 }
 type logicalInput struct {
 	Method    string               `json:"method"`
@@ -175,9 +176,15 @@ func (s *Service) logicalSwitchRoutes() {
 			}
 		}
 		enabled := s.segmentsEnabled(ctx)
-		apierr.WriteJSON(w, map[string]any{"enabled": enabled, "epoch": epoch, "switch": operation,
+		view := map[string]any{"enabled": enabled, "epoch": epoch, "switch": operation,
 			"supervision_required": role, "blocked_input": s.logicalBlockedInput(ctx, st, c),
-			"direction_clear": enabled && s.directionClearEligible(ctx, id) && s.supportsDirectionClear(physicalMachine)})
+			"direction_clear": enabled && s.directionClearEligible(ctx, id) && s.supportsDirectionClear(physicalMachine)}
+		if enabled && c != nil {
+			if ordinal := s.lastAutoFreshSegment(ctx, c); ordinal > 0 {
+				view["last_auto_fresh_segment"] = ordinal
+			}
+		}
+		apierr.WriteJSON(w, view)
 	})
 	s.handle("POST /api/v1/assistant/conversations/{id}/switch", func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
@@ -192,6 +199,10 @@ func (s *Service) logicalSwitchRoutes() {
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&p); err != nil {
 			apierr.Write(w, 400, err)
+			return
+		}
+		if p.AutoFreshSegment {
+			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-model_pick.err_role"))
 			return
 		}
 		p.AllowOfflineSource = false

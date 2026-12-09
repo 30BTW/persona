@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -12,6 +13,7 @@ import (
 )
 
 const (
+	AutoFreshSegmentKey     = "assistant.auto_fresh_segment"
 	DiscoveredOptInKey      = "execution.discovered_opt_in"
 	PromptWorkerSlimKey     = "assistant.prompt_worker_slim"
 	ParkWatchAutoApproveKey = "assistant.park_watch_auto_approve"
@@ -115,6 +117,12 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "on (the default): compact an idle conversation when the idle time and context size thresholds are both reached. " +
 				"Antigravity assistant chats (the main chat and leader chats among them) follow it and the two settings below too",
 			Value: "true or false",
+		},
+		AutoFreshSegmentKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_auto_fresh_segment"),
+			About: "Off by default. Start a new section within an idle long-running chat, keeping its earlier messages and carrying a summary forward. Only named fields change; the file still supplies the other policy settings.",
+			Value: fmt.Sprintf("partial object {enabled?, idle_minutes? (%d–%d, default %d), min_compactions? (0–%d, default %d)}",
+				segmentrotate.MinIdleMinutes, segmentrotate.MaxIdleMinutes, segmentrotate.DefaultIdleMinutes, segmentrotate.MaxMinCompactions, segmentrotate.DefaultMinCompactions),
 		},
 		"assistant.idle_auto_compact_minutes": {
 			Title: "Idle time before compaction",

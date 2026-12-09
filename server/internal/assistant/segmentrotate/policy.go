@@ -22,6 +22,7 @@ const (
 	DefaultCooldownMinutes         = 60
 	DefaultFailureCooldownMinutes  = 30
 
+	MinIdleMinutes            = 1
 	MaxIdleMinutes            = 10080
 	MaxMinCompactions         = 1000
 	MaxItemsLimit             = 100000
@@ -157,8 +158,8 @@ func normalizeSessionIDList(list []string) []string {
 
 // Validate checks range bounds and fail-closed consistency rules for manager.json.
 func (c Config) Validate() error {
-	if c.idleMinutes != nil && (*c.idleMinutes < 1 || *c.idleMinutes > MaxIdleMinutes) {
-		return fmt.Errorf("assistant.auto_fresh_segment.idle_minutes must be between 1 and %d", MaxIdleMinutes)
+	if c.idleMinutes != nil && (*c.idleMinutes < MinIdleMinutes || *c.idleMinutes > MaxIdleMinutes) {
+		return fmt.Errorf("assistant.auto_fresh_segment.idle_minutes must be between %d and %d", MinIdleMinutes, MaxIdleMinutes)
 	}
 	if c.taskBoundaryIdleMinutes != nil && (*c.taskBoundaryIdleMinutes < 0 || *c.taskBoundaryIdleMinutes > MaxIdleMinutes) {
 		return fmt.Errorf("assistant.auto_fresh_segment.task_boundary_idle_minutes must be between 0 and %d", MaxIdleMinutes)
@@ -237,6 +238,21 @@ func (c Config) Resolve() Policy {
 		p.failureCooldownMinutes = *c.failureCooldownMinutes
 	}
 	return p
+}
+
+// WithSettings applies the owner-facing settings to a copy of the file policy.
+// A nil field keeps the file's value, including its built-in default.
+func (c Config) WithSettings(enabled *bool, idleMinutes, minCompactions *int) Config {
+	if enabled != nil {
+		c.enabled = *enabled
+	}
+	if idleMinutes != nil {
+		c.idleMinutes = idleMinutes
+	}
+	if minCompactions != nil {
+		c.minCompactions = minCompactions
+	}
+	return c
 }
 
 // Policy is the resolved runtime configuration for automatic idle and task-boundary fresh-segment rotation.

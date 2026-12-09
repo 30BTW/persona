@@ -1,4 +1,12 @@
 {
+  "fresh_section_title": "会話の続きに新しい区切りを自動で作る",
+  "fresh_section_hint": "長く続く会話の履歴が増え、やり取りが途切れたら、要約を引き継いで新しい区切りを作れます。以前のメッセージは同じ会話に残ります。",
+  "fresh_section_idle_minutes": "待ち時間（分）",
+  "fresh_section_idle_minutes_hint": "タスクが終わった後は早めに区切ることがあります。",
+  "fresh_section_min_compactions": "履歴の要約回数",
+  "fresh_section_min_compactions_hint": "この回数だけ履歴を要約したら、次の区切りを作れます。0 にすると回数を条件にしません。",
+  "fresh_section_range": "{min} から {max} までの整数を入力してください。",
+  "fresh_section_save_failed": "設定を保存できませんでした。もう一度お試しください。",
   "idle_auto_rotate": "メインチャットの自動切り替え",
   "idle_auto_rotate_hint": "待機中のメインチャットが回数か日数の上限に達すると、Persona がそのチャットをアーカイブし、残っている要約と最近のメッセージを新しいメインチャットに引き継ぎます。",
   "idle_auto_rotate_clear": "最初から始めたいときは、手動で /clear を使えます。",

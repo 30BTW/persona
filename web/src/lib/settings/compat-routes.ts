@@ -67,7 +67,7 @@ const ANCHORED_CATEGORIES = {
   knowledge: ["knowledge-topics", "knowledge-items", "knowledge-messages", "knowledge-docs"],
   automation: [
     "proactive", "routines", "watches", "park-watch-auto-approve", "inbox-twin", "quiet-tasks", "background-folded", "follow-up-behavior",
-    "relay-replies", "recent-task-chats", "next-suggestions", "dashboards", "main-auto-rotate",
+    "relay-replies", "recent-task-chats", "next-suggestions", "dashboards", "main-auto-rotate", "auto-fresh-segment",
     "dispatch-tasks", "admission", "admission-gate", "start-requested", "workspace-preference", "workspace-cleanup-retention", "workspace-naming", "task-trust", "agents", "inbox-todo-forward",
     "advanced-automation", "main-supervises", "auto-supervision-mode", "supervision-triage", "delivery-gate",
     "stale-todo-enabled", "stale-todo-after-minutes", "stale-todo-brief-after-minutes", "stale-todo-owner-after-minutes",

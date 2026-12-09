@@ -1,4 +1,5 @@
 {
+  "fresh_section_notice": "会話は自動で {number} 番目の区切りに進みました。以前のメッセージは上にスクロールすると読めます。",
   "main_rotated": "前のメインチャットを自動でアーカイブしました。",
   "open_rotated_main": "前のチャットを開く",
   "details": "詳細",
