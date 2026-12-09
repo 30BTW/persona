@@ -8,6 +8,7 @@ import { buildLane2CProxyUrl, buildNativeSandboxDocument, NATIVE_SANDBOX_CSP } f
 import { frameShell } from "./sanitize";
 import {
   observePageThemeTokens,
+  CHART_TOKENS,
   P_TOKEN_MAP,
   P_TOKEN_NAMES,
   readPageThemeTokens,
@@ -79,6 +80,14 @@ describe("Phase 1: --p-* semantic theme tokens & hot-updates", () => {
     const { vars } = readPageThemeTokens();
     expect(vars["--p-green"]).toBe("rgb(1 160 80)");
     expect(vars["--p-ai"]).toBe("rgb(80 70 200)");
+  });
+
+  it("reads the page's chart colors into the snapshot, outside the --p-* set frames get", () => {
+    CHART_TOKENS.forEach((token, i) => document.documentElement.style.setProperty(token, `rgb(${i} 9 9)`));
+    const snap = readPageThemeTokens();
+    CHART_TOKENS.forEach((token, i) => expect(snap.chart?.[token]).toBe(`rgb(${i} 9 9)`));
+    expect(serializeThemeVarsCss(false)).not.toContain("rgb(0 9 9)");
+    CHART_TOKENS.forEach((token) => document.documentElement.style.removeProperty(token));
   });
 
   it("strips unsafe CSS values and observes live theme changes without reloading", async () => {

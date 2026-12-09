@@ -37,6 +37,13 @@ export type SemanticThemeTokens = Record<PTokenName, string>;
 
 export const P_TOKEN_NAMES: readonly PTokenName[] = Object.keys(P_TOKEN_MAP) as PTokenName[];
 
+/** The page's chart colors, slot 1 first: the series colors (the accent first, clear of the role colors), then the two
+ *  hues a donut's fifth and sixth slices take (extension-ui-presentation.ts sliceColors). Read for a frame that draws its
+ *  own charts (an Antigravity widget's `--chart-1…6`, agent-embed-doc.ts); they are not part of the `--p-*` set HTML
+ *  cards get on every client. */
+export const CHART_TOKENS = ["--series-1", "--series-2", "--series-3", "--series-4", "--hue-teal", "--hue-amber"] as const;
+export type ChartToken = (typeof CHART_TOKENS)[number];
+
 /** Safe CSS custom-property value: strips any CSS escape, URL loader, rule delimiter or HTML tag breaker. */
 export function sanitizeThemeValue(raw: string): string {
   const v = raw.trim();
@@ -50,6 +57,8 @@ export function sanitizeThemeValue(raw: string): string {
 export interface ThemeSnapshot {
   dark: boolean;
   vars: Partial<SemanticThemeTokens>;
+  /** The page's chart colors (CHART_TOKENS), read with the rest; absent where there is no page to read. */
+  chart?: Partial<Record<ChartToken, string>>;
 }
 
 /**
@@ -61,14 +70,19 @@ export function readPageThemeTokens(doc?: Document): ThemeSnapshot {
   const root = targetDoc?.documentElement;
   const dark = Boolean(root?.classList.contains("dark"));
   const vars: Partial<SemanticThemeTokens> = {};
-  if (!root || typeof getComputedStyle !== "function") return { dark, vars };
+  const chart: Partial<Record<ChartToken, string>> = {};
+  if (!root || typeof getComputedStyle !== "function") return { dark, vars, chart };
   const computed = getComputedStyle(root);
+  const read = (cssVar: string) => sanitizeThemeValue(root.style.getPropertyValue(cssVar)) || sanitizeThemeValue(computed.getPropertyValue(cssVar));
   for (const pName of P_TOKEN_NAMES) {
-    const cssVar = P_TOKEN_MAP[pName];
-    const value = sanitizeThemeValue(root.style.getPropertyValue(cssVar)) || sanitizeThemeValue(computed.getPropertyValue(cssVar));
+    const value = read(P_TOKEN_MAP[pName]);
     if (value) vars[pName] = value;
   }
-  return { dark, vars };
+  for (const token of CHART_TOKENS) {
+    const value = read(token);
+    if (value) chart[token] = value;
+  }
+  return { dark, vars, chart };
 }
 
 /** Builds the inline `:root{...}` CSS declaration block for `frameShell` and native Tier 1 / Lane 2B documents. */
@@ -92,7 +106,7 @@ export function serializeThemeVarsCss(dark: boolean, vars?: Readonly<Record<stri
 
 /**
  * Observes live theme / tone / accent / extension-theme changes on `document.documentElement`
- * and invokes `onChange` whenever the serialized `--p-*` snapshot changes.
+ * and invokes `onChange` whenever the serialized snapshot (its `--p-*` values and chart colors) changes.
  */
 export function observePageThemeTokens(onChange: (snap: ThemeSnapshot) => void, doc?: Document): () => void {
   const targetDoc = doc ?? (typeof document !== "undefined" ? document : undefined);
@@ -102,7 +116,7 @@ export function observePageThemeTokens(onChange: (snap: ThemeSnapshot) => void, 
   let lastKey = "";
   const emit = () => {
     const snap = readPageThemeTokens(targetDoc);
-    const key = `${snap.dark ? "d" : "l"}:${JSON.stringify(snap.vars)}`;
+    const key = `${snap.dark ? "d" : "l"}:${JSON.stringify(snap.vars)}:${JSON.stringify(snap.chart ?? {})}`;
     if (key === lastKey) return;
     lastKey = key;
     onChange(snap);

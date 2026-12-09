@@ -4,7 +4,8 @@
 // - Maps Persona `--p-*` theme tokens to Antigravity semantic CSS variables, base typography, live theme updates (`themechange`), and ResizeObserver height reporting
 
 import { BASE } from "./base";
-import { sanitizeThemeValue, type ThemeSnapshot } from "./html-runtime/theme-tokens";
+import pageDefaults from "../styles.css?page-tokens";
+import { CHART_TOKENS, P_TOKEN_MAP, sanitizeThemeValue, type PTokenName, type ThemeSnapshot } from "./html-runtime/theme-tokens";
 
 export const GSTATIC_TAILWIND_URL = "https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js";
 export const LOCAL_TAILWIND_PATH = "/agent-embed/tailwindcss.min.js";
@@ -57,32 +58,29 @@ export function localTailwindURL(
 
 /**
  * Maps Persona's live `--p-*` theme snapshot onto Antigravity's semantic CSS variables
- * (plus the underlying `--p-*` variables for compatibility).
+ * (plus the underlying `--p-*` variables for compatibility). A base value the snapshot lacks is the token's default in
+ * styles.css (light or dark), never a color of its own; the charts take the page's chart colors (CHART_TOKENS).
  */
 export function mapPersonaToAntigravityThemeVars(snap: ThemeSnapshot): Record<string, string> {
   const dark = snap.dark;
-  const pick = (key: keyof ThemeSnapshot["vars"], fallbackLight: string, fallbackDark: string): string => {
-    const raw = snap.vars[key];
-    const clean = raw ? sanitizeThemeValue(raw) : "";
-    return clean || (dark ? fallbackDark : fallbackLight);
-  };
+  const defaults = dark ? pageDefaults.dark : pageDefaults.light;
+  const pick = (key: PTokenName): string => sanitizeThemeValue(snap.vars[key] ?? "") || defaults[P_TOKEN_MAP[key].slice(2)] || "";
 
-  const background = pick("--p-page", "#f7f7f9", "#111113");
-  const card = pick("--p-surface", "#ffffff", "#161618");
-  const sidebar = pick("--p-canvas", "#f1f1f4", "#0b0b0c");
-  const cardBorder = pick("--p-border", "rgba(0,0,0,0.09)", "rgba(255,255,255,0.10)");
-  const border = pick("--p-border-strong", "rgba(0,0,0,0.16)", "rgba(255,255,255,0.16)");
-  const foreground = pick("--p-ink", "#111113", "#f3f3f5");
-  const mutedForeground = pick("--p-ink-2", "#52525b", "#a1a1aa");
-  const placeholder = pick("--p-ink-3", "#71717a", "#71717a");
-  const primary = pick("--p-accent", "#2563eb", "#3b82f6");
-  const primaryForeground = pick("--p-accent-ink", "#ffffff", "#ffffff");
-  const secondary = pick("--p-inset", "#ececf0", "#1e1e22");
-  const accent = pick("--p-accent-tint", "rgba(37,99,235,0.10)", "rgba(59,130,246,0.16)");
-  const success = pick("--p-green", "#16a34a", "#34d399");
-  const warning = pick("--p-orange", "#d97706", "#fbbf24");
-  const error = pick("--p-red", "#dc2626", "#f87171");
-  const ai = pick("--p-ai", "#7c3aed", "#a78bfa");
+  const background = pick("--p-page");
+  const card = pick("--p-surface");
+  const sidebar = pick("--p-canvas");
+  const cardBorder = pick("--p-border");
+  const border = pick("--p-border-strong");
+  const foreground = pick("--p-ink");
+  const mutedForeground = pick("--p-ink-2");
+  const placeholder = pick("--p-ink-3");
+  const primary = pick("--p-accent");
+  const primaryForeground = pick("--p-accent-ink");
+  const secondary = pick("--p-inset");
+  const accent = pick("--p-accent-tint");
+  const success = pick("--p-green");
+  const warning = pick("--p-orange");
+  const error = pick("--p-red");
 
   const mapped: Record<string, string> = {
     "--background": background,
@@ -104,13 +102,11 @@ export function mapPersonaToAntigravityThemeVars(snap: ThemeSnapshot): Record<st
     "--success": success,
     "--warning": warning,
     "--error": error,
-    "--chart-1": primary,
-    "--chart-2": success,
-    "--chart-3": warning,
-    "--chart-4": ai,
-    "--chart-5": error,
-    "--chart-6": dark ? "#22d3ee" : "#0891b2",
   };
+  CHART_TOKENS.forEach((token, i) => {
+    const value = sanitizeThemeValue(snap.chart?.[token] ?? "");
+    if (value) mapped[`--chart-${i + 1}`] = value;
+  });
 
   for (const [k, raw] of Object.entries(snap.vars)) {
     if (!/^--p-[a-z0-9-]+$/.test(k)) continue;

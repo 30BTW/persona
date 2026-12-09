@@ -15,6 +15,8 @@ import {
   mapPersonaToAntigravityThemeVars,
   rewriteTailwindScriptTag,
 } from "./agent-embed-doc";
+import { CHART_TOKENS } from "./html-runtime/theme-tokens";
+import pageDefaults from "../styles.css?page-tokens";
 
 describe("localFileURLToHtmlPath", () => {
   it("parses valid local file:// HTML URLs across platforms", () => {
@@ -114,10 +116,13 @@ describe("agent-embed document shim, Tailwind rewrite, theme mapping, and CSP", 
         "--p-red": "#f87171",
         "--p-ai": "#a78bfa",
       },
+      chart: { "--series-1": "rgb(1 0 0)", "--series-2": "rgb(2 0 0)", "--series-3": "rgb(3 0 0)", "--series-4": "rgb(4 0 0)", "--hue-teal": "rgb(5 0 0)", "--hue-amber": "rgb(6 0 0)" },
     });
     for (const name of ANTIGRAVITY_THEME_VAR_NAMES) {
       expect(vars[name]).toBeTruthy();
     }
+    // the charts take the page's chart colors in order, not the role colors
+    for (let i = 1; i <= 6; i++) expect(vars[`--chart-${i}`]).toBe(`rgb(${i} 0 0)`);
     expect(vars["--background"]).toBe("#121316");
     expect(vars["--card"]).toBe("#1c1d22");
     expect(vars["--foreground"]).toBe("#f5f5f7");
@@ -125,6 +130,20 @@ describe("agent-embed document shim, Tailwind rewrite, theme mapping, and CSP", 
     expect(vars["--success"]).toBe("#34d399");
     expect(vars["--warning"]).toBe("#fbbf24");
     expect(vars["--error"]).toBe("#f87171");
+  });
+
+  it("fills a value the snapshot lacks with styles.css's default for the scheme, never a color of its own", () => {
+    for (const dark of [false, true]) {
+      const vars = mapPersonaToAntigravityThemeVars({ dark, vars: {} });
+      const defaults = dark ? pageDefaults.dark : pageDefaults.light;
+      const expected = { "--background": "page", "--card": "surface", "--sidebar": "canvas", "--card-border": "line", "--border": "line-strong", "--foreground": "ink", "--muted-foreground": "ink-2", "--placeholder": "ink-3", "--primary": "accent", "--primary-foreground": "accent-ink", "--secondary": "inset", "--accent": "accent-tint", "--success": "green", "--warning": "orange", "--error": "red" };
+      for (const [name, token] of Object.entries(expected)) {
+        expect(defaults[token], token).toBeTruthy();
+        expect(vars[name], name).toBe(defaults[token]);
+      }
+      // no page, no chart colors: the charts are left to the widget rather than given colors of our own
+      for (let i = 1; i <= CHART_TOKENS.length; i++) expect(vars[`--chart-${i}`]).toBeUndefined();
+    }
   });
 
   it("rewrites only the exact gstatic Tailwind script and keeps strict default-src 'none' CSP", () => {
