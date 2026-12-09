@@ -50,6 +50,7 @@ classified panel apple apple
 # --- The clients' headless code (tier core): wire types, hub client, data models, no UI import -----------------------
 # Decided directory by directory (#14916). A directory with any UI import, or one whose job is drawing, stays in the panel.
 headless native/app-core
+headless native/terminal-vt
 headless android/core/hub
 headless android/core/data
 headless android/core/contracts
