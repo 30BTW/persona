@@ -235,6 +235,7 @@ struct InteractionPreviewCard: View {
     /// A terminal dialog that reads as a question is titled like one (as in the chat's panel); a command's permission
     /// prompt as the permission card is (#5266).
     private var title: String {
+        if interaction.heldMessage != nil { return HeldMessage.kicker } // a held message (#25971): the web's kicker
         if interaction.kind == .screen, let d = interaction.screenDialog {
             return d.commandAsk != nil ? String(localized: "\(agentLabel) Is Waiting for Your Approval") : String(localized: "\(agentLabel) Has a Question")
         }
@@ -245,6 +246,7 @@ struct InteractionPreviewCard: View {
     /// the terminal shows.
     private var detail: String? {
         guard interaction.kind == .screen else { return nil }
+        if let held = interaction.heldMessage { return held.text.isEmpty ? nil : held.text }
         if let d = interaction.screenDialog {
             if let ask = d.commandAsk { return ask.command }
             return d.detail.map { ScreenParser.plainLines($0, max: 3) }
@@ -252,7 +254,7 @@ struct InteractionPreviewCard: View {
         return ScreenParser.waitingOn(interaction.screen ?? "")
     }
 
-    private var summary: String { interaction.askLine(includeToolName: true) ?? "" }
+    private var summary: String { interaction.heldMessage?.title ?? interaction.askLine(includeToolName: true) ?? "" }
 
     @ViewBuilder private var quickActions: some View {
         // A card its task's supervisor holds is not the user's to answer: no buttons, a line saying who has it.
@@ -293,7 +295,18 @@ struct InteractionPreviewCard: View {
             }
         case .screen:
             // Only when the hub read the dialog too (it checks the screen before pressing the key).
-            if interaction.dialog != nil, let d = interaction.screenDialog, let pair = d.allowDeny {
+            if let held = interaction.heldMessage {
+                // A held message (#25971): only its own Deliver and Don't Deliver, and neither when a key is unknown.
+                if held.pressable, let deliver = held.held.deliver, let deny = held.held.deny {
+                    HStack {
+                        Button(String(localized: "Deliver [Held Message]")) { Task { await model.resolve(interaction, Resolution(option: deliver)) } }
+                            .themedButton(prominent: true)
+                        Button(String(localized: "Don't Deliver [Held Message]")) { Task { await model.resolve(interaction, Resolution(option: deny)) } }
+                            .themedButton()
+                    }
+                    .controlSize(.small)
+                }
+            } else if interaction.dialog != nil, let d = interaction.screenDialog, let pair = d.allowDeny {
                 // A command's Yes / No (#5266): Deny and Allow, as on a permission card.
                 HStack {
                     Button(String(localized: "Allow [Notification Actions ce7ef2]")) { Task { await model.resolve(interaction, Resolution(option: pair.allow.key)) } }
@@ -493,13 +506,14 @@ struct InteractionPanel: View {
     private var formCap: CGFloat { min(room > 0 && !takesArea ? room * 0.55 : .infinity, fitsCap, areaCap) }
 
     /// The forms that keep their answers out of their own one scroll area, which the panel caps (`cardFormCap`): questions
-    /// (#4839), permissions, plans and the default style's terminal dialogs (#6605). A password, a form to fill in, an MCP
+    /// (#4839), permissions, plans, the default style's terminal dialogs (#6605) and a held message's card in either style
+    /// (#25971). A password, a form to fill in, an MCP
     /// form, a raw terminal and Beautiful UI's terminal dialog scroll whole in the panel, capped to the cards' area too.
     private var ownsScroll: Bool {
         switch interaction.kind {
         case .question, .plan: true
         case .permission: !interaction.requiresFieldInput && !interaction.isSecretHandoff
-        case .screen: !AppStyle.current.usesBeautifulUI && interaction.screenDialog != nil
+        case .screen: interaction.heldMessage != nil || (!AppStyle.current.usesBeautifulUI && interaction.screenDialog != nil)
         case .elicitation: false
         }
     }
@@ -780,6 +794,7 @@ struct InteractionPanel: View {
     /// A terminal dialog that reads as a question is titled like one; a command's permission prompt as the permission
     /// card is (#5266).
     private var panelTitle: String {
+        if interaction.heldMessage != nil { return HeldMessage.kicker } // a held message (#25971): the web's kicker
         if interaction.kind == .screen, let d = interaction.screenDialog {
             let name = model.session(interaction.sessionKey)?.agentLabel ?? "Claude"
             return d.commandAsk != nil ? String(localized: "\(name) Is Waiting for Your Approval") : String(localized: "\(name) Has a Question")
@@ -1922,7 +1937,9 @@ struct ScreenForm: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        if AppStyle.current.usesBeautifulUI { BUIScreenForm(interaction: interaction) } else {
+        if let held = interaction.heldMessage {
+            HeldMessageForm(interaction: interaction, held: held) // its own card, in both styles (#25971)
+        } else if AppStyle.current.usesBeautifulUI { BUIScreenForm(interaction: interaction) } else {
             plain.terminalCover($showTerminal, for: interaction)
         }
     }

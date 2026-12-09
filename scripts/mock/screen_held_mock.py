@@ -45,3 +45,14 @@ def register(d):
     if MODE not in MODES:
         return
     d.hub.INTERACTIONS.append(card(d.hub, MODE))
+
+    def again():
+        """GET /mock/reset: the card back, unanswered, and its answers forgotten (each iPhone UI test starts from it,
+        HeldMessageCardTests, #25971)."""
+        ix = card(d.hub, MODE)
+        for name in ("INTERACTIONS", "INTERACTION_HISTORY", "RESOLVED"):
+            rows = getattr(d.hub, name)
+            rows[:] = [x for x in rows if x["id"] != ix["id"]]
+        d.hub.INTERACTIONS.append(ix)
+
+    d.on_reset(again)

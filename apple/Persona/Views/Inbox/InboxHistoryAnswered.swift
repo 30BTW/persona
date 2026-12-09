@@ -144,6 +144,7 @@ nonisolated enum InboxHistoryAnswered {
     /// order when there are several (an answer whose question is gone comes last); else the reason given.
     static func answer(_ ix: Interaction, _ r: Resolution?) -> String? {
         guard let r else { return nil }
+        if let receipt = ix.heldMessage?.receipt(r) { return receipt } // a held message: Delivered / Not delivered (#25971)
         if let option = r.option?.trimmingCharacters(in: .whitespacesAndNewlines), !option.isEmpty { return option }
         let answers = (r.answers ?? [:]).filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         if !answers.isEmpty {

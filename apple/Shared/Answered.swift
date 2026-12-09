@@ -99,6 +99,8 @@ nonisolated enum Answered {
         case .elicitation:
             return elicitationLines(ix, r)
         default:
+            // A held message's card (#25971): whether it went in, not the option's words.
+            if let receipt = ix.heldMessage?.receipt(r) { return [AnswerLine(label: "", answer: receipt)] }
             let options = ix.dialog?.options ?? []
             func labelOf(_ key: String) -> String {
                 options.first(where: { $0.key == key })?.label ?? key

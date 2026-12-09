@@ -1625,6 +1625,54 @@
         }
       }
     },
+    "%@ runs with other permissions than this session, so you look first.": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): why the session held it; the sender's name",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ runs with other permissions than this session, so you look first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ の権限モードがこのセッションと異なるため、先に確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 的权限模式和这个会话不同，所以要你看过再放行。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "%@ sent a message, and the Claude on the computer held it": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): the title; the sender's name",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ sent a message, and the Claude on the computer held it"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ からのメッセージを、コンピューターの Claude が保留しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 发来一条消息，电脑上的 Claude 先扣下了"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "%@ The next message rewrites about %@ tokens and costs much more than usual.": {
       "comment": "The expired prompt cache line without a price: the first sentence (idle for how long), the tokens",
       "localizations": {
@@ -75180,6 +75228,54 @@
         }
       }
     },
+    "Delivered [Held Message]": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): how it was answered (lib-answered.held_delivered)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delivered"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "届けました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已送达"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Deliver [Held Message]": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): the button that lets the message in (chat-heldmessage.deliver)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deliver"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "届ける"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送达"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Details [Settings Repositories]": {
       "extractionState": "manual",
       "localizations": {
@@ -83293,6 +83389,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "扩展开着时不自动锁屏"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Don't Deliver [Held Message]": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): the button that keeps it out (chat-heldmessage.deny)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don't Deliver"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "届けない"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不送"
           }
         }
       },
@@ -94232,6 +94352,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "文件 %1$lld/%2$lld"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "From [Held Message]": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): before the sender's name",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信元"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来自"
           }
         }
       },
@@ -129984,6 +130128,30 @@
         }
       }
     },
+    "Message [Held Message]": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): the title of the whole message's sheet",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メッセージ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "消息"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Message Agent": {
       "localizations": {
         "en": {
@@ -147710,6 +147878,30 @@
           }
         }
       }
+    },
+    "Not delivered [Held Message]": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): how it was answered (lib-answered.held_declined)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not delivered"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "届けませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有送达"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Not Installed": {
       "localizations": {
@@ -166189,6 +166381,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "待开始"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Persona can't press this dialog's keys from here: deliver or deny it on the computer.": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): in place of the buttons when the hub could not work out their keys",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona can't press this dialog's keys from here: deliver or deny it on the computer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona からはこのダイアログのキーを押せません。コンピューターで届けるか拒否してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 在这里按不了这个对话框的键：回电脑上送达或拒绝。"
           }
         }
       },
@@ -200024,6 +200240,126 @@
           "stringUnit": {
             "state": "translated",
             "value": "扫码登录网页"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "This session's settings hold messages from other sessions until you look.": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): why the session held it",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This session's settings hold messages from other sessions until you look."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このセッションの設定で、ほかのセッションからのメッセージは確認してから届けることになっています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个会话的设置要求别的会话发来的消息先经你过目。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "The sender runs with other permissions than this session, so you look first.": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): why the session held it",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The sender runs with other permissions than this session, so you look first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信元の権限モードがこのセッションと異なるため、先に確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发件方的权限模式和这个会话不同，所以要你看过再放行。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "This session runs without permission prompts, and the sender didn't say what permissions it has, so you look first.": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): why the session held it",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This session runs without permission prompts, and the sender didn't say what permissions it has, so you look first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このセッションは権限の確認を省略していて、送信元が自分の権限を示していないため、先に確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个会话跳过权限确认，发件方没说明自己的权限，所以要你看过再放行。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "This session runs without permission prompts, and %@ didn't say what permissions it has, so you look first.": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): why the session held it; the sender's name",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This session runs without permission prompts, and %@ didn't say what permissions it has, so you look first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このセッションは権限の確認を省略していて、%@ が自分の権限を示していないため、先に確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个会话跳过权限确认，%@ 没说明自己的权限，所以要你看过再放行。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "The Claude on the computer held a message": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): the title when the sender is not known",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Claude on the computer held a message"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピューターの Claude がメッセージを保留しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑上的 Claude 扣下了一条消息"
           }
         }
       },
@@ -273023,6 +273359,30 @@
           }
         }
       }
+    },
+    "Waiting for Your Review [Held Message]": {
+      "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): the card's header (chat-heldmessage.kicker)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for Your Review"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等你过目"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Waiting for {who} [Inbox Now]": {
       "extractionState": "manual",

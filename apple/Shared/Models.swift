@@ -4763,11 +4763,51 @@ nonisolated struct ScreenDialog: Codable, Hashable, Sendable {
     var deadline: String?
     var deadlineAction: String?
     var deadlineAt: Date?
+    /// Claude Code's "Held message from another session" (#25941): a message another session sent that this one holds
+    /// for the owner's look (`HeldMessage`). Nil for any other dialog, and from a hub before it.
+    var held: Held?
+
+    /// What a held message's dialog is about (the hub's `dialogwire.Held`), every field optional: why it was held
+    /// (`cause`: "no_mode", "mismatch", "setting"), the keys of its Deliver and Deny options ("" when the hub could not
+    /// work them out), and, when the node sent it, who wrote it and its whole text. A field in a shape this build does not
+    /// know is left out, never the dialog with it.
+    struct Held: Codable, Hashable, Sendable {
+        var cause: String?
+        var deliver: String?
+        var deny: String?
+        var from: String?
+        var fromRuntime: String?
+        var fromSession: String?
+        var text: String?
+
+        enum CodingKeys: String, CodingKey {
+            case cause, deliver, deny, from, text
+            case fromRuntime = "from_runtime", fromSession = "from_session"
+        }
+
+        init(cause: String? = nil, deliver: String? = nil, deny: String? = nil, from: String? = nil, fromRuntime: String? = nil,
+             fromSession: String? = nil, text: String? = nil) {
+            self.cause = cause
+            self.deliver = deliver
+            self.deny = deny
+            self.from = from
+            self.fromRuntime = fromRuntime
+            self.fromSession = fromSession
+            self.text = text
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try? decoder.container(keyedBy: CodingKeys.self)
+            func field(_ key: CodingKeys) -> String? { (try? c?.decodeIfPresent(String.self, forKey: key)) ?? nil }
+            self.init(cause: field(.cause), deliver: field(.deliver), deny: field(.deny), from: field(.from),
+                      fromRuntime: field(.fromRuntime), fromSession: field(.fromSession), text: field(.text))
+        }
+    }
 
     enum CodingKeys: String, CodingKey {
         case header, question, detail, options, rev, multi, submit, steps, review, incomplete
         case command, commandDescription = "description", warning, risk, deadline
-        case deadlineAction = "deadline_action", deadlineAt = "deadline_at"
+        case deadlineAction = "deadline_action", deadlineAt = "deadline_at", held
     }
 
     var parsed: ScreenParser.Dialog {
