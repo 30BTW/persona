@@ -189,7 +189,7 @@ describe("the Inbox's section bar (#9053)", () => {
     expect(empty.dataset.inboxSectionEmpty).toBe("action");
     // its own words, and under them where the rest are, as the other empty states draw their line
     expect(empty.querySelector("p")?.textContent).toBe("暂无需要你处理的事项");
-    expect(empty.querySelector("[data-inbox-empty-hint]")?.textContent).toBe("其余内容可在上方的其他分区中查看。");
+    expect(empty.querySelector("[data-inbox-empty-hint]")?.textContent).toBe(t("inbox-inboxlist.empty_section_hint"));
     expect(empty.querySelector("[data-inbox-empty-hint]")?.className).toContain("text-ink-3");
     expect(host.textContent).not.toContain("已全部处理完毕");
     expect(host.querySelector(".bg-green-tint")).toBeNull();
@@ -206,7 +206,7 @@ describe("the Inbox's section bar (#9053)", () => {
     expect(chosen()).toBe("working");
     expect(choice("working").textContent).toBe("进行中");
     expect(host.querySelector("[data-inbox-section-empty] p")?.textContent).toBe("暂无进行中的事项");
-    expect(host.querySelector("[data-inbox-section-empty] [data-inbox-empty-hint]")?.textContent).toBe("其余内容可在上方的其他分区中查看。");
+    expect(host.querySelector("[data-inbox-section-empty] [data-inbox-empty-hint]")?.textContent).toBe(t("inbox-inboxlist.empty_section_hint"));
     // left, it goes: no row and not chosen
     pick("action");
     expect(choice("working")).toBeNull();
@@ -223,7 +223,7 @@ describe("the Inbox's section bar (#9053)", () => {
     const empty = host.querySelector<HTMLElement>("[data-inbox-section-empty]")!;
     expect(empty.dataset.inboxSectionEmpty).toBe("done");
     expect(empty.querySelector("p")?.textContent).toBe("暂无已处理的事项");
-    expect(empty.querySelector("[data-inbox-empty-hint]")?.textContent).toBe("标为已处理的事项会显示在这里。");
+    expect(empty.querySelector("[data-inbox-empty-hint]")?.textContent).toBe(t("inbox-inboxlist.empty_done_hint"));
   });
 
   it("says 都处理完了 only when nothing is open anywhere, with 已处理 still a choice", async () => {

@@ -12,6 +12,6 @@
   "general_features": "機能と翻訳",
   "general_hub_about": "ハブと情報",
   "agents_general": "表示とフィルター",
-  "detail_empty": "設定にポインタを合わせるかフォーカスを移すと、ここに説明が表示されます。",
+  "detail_empty": "設定にカーソルを合わせるかフォーカスすると説明が表示されます。",
   "hub_sharing": "共有リンク"
 }

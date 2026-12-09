@@ -200,7 +200,7 @@ describe("设置 › 通知", () => {
       expect(always().getAttribute("aria-checked")).toBe("true");
       expect(localStorage.getItem("persona.systemNotifyAlways")).toBe("1");
       expect(host.textContent).toContain("即使 Persona 标签页在前台也显示；支持时，关闭后也会送达");
-      expect(host.textContent).toContain("只要页面打开，即使 Persona 标签页在前台也会通知");
+      expect(host.textContent).toContain(t("settings-notifications.system_footer_always"));
       expect(pending).toHaveLength(1); // only the prefs load: this switch is not the hub's
       await act(async () => always().click());
       expect(localStorage.getItem("persona.systemNotifyAlways")).toBeNull();

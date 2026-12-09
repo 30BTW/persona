@@ -11,7 +11,7 @@
   "reply_label": "返信内容",
   "reply_placeholder": "返信を入力…",
   "drafting": "AI が下書き中…",
-  "instruction_placeholder": "AI に修正を依頼：トーン、要点…",
+  "instruction_placeholder": "トーンや要点の調整を指示…",
   "instruction_label": "AI に修正を依頼",
   "rewrite": "書き直す",
   "handoff_title": "AI に任せる",
@@ -25,6 +25,6 @@
   "target_new_agent": "新規エージェント…",
   "target_new_agent_sub": "コンピュータ、フォルダ、モデルを選びます",
   "last_time": "前回",
-  "last_gone": "前回渡したエージェントは終了しているため、今回はメインの会話に渡します。",
-  "last_conversation_gone": "前回のチャットは利用できないため、メインのチャットを選択しました。"
+  "last_gone": "前回のエージェントは終了済みのため、メインチャットへ送ります。",
+  "last_conversation_gone": "前回のチャットが利用できないため、メインチャットを選びました。"
 }

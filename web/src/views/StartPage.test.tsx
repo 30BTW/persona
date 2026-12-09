@@ -281,6 +281,6 @@ describe("Settings › General › Start page", { timeout: 30_000 }, () => {
     navigation = "missing";
     const { hello } = await open(undefined, "settings");
     await hello();
-    expect(host.textContent).toContain("仅保存在当前浏览器中");
+    expect(host.textContent).toContain("仅保存在当前浏览器；此服务端暂不支持跨设备同步。");
   });
 });

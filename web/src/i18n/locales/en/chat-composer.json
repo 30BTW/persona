@@ -1,7 +1,7 @@
 {
   "dictate": "Start dictation",
-  "skills_changed": "Execution environment changed. Your draft is kept; remove selected skills and select them again.",
-  "reference_load_failed": "Couldn't load the references. Your draft is still available. Try again.",
+  "skills_changed": "Environment changed. Your draft is kept—reselect your skills.",
+  "reference_load_failed": "Couldn't load references. Your draft is kept. Try again.",
   "cmd_continue_word": "/continue",
   "cmd_continue_desc": "Keep going",
   "cmd_continue_text": "Continue",
@@ -32,17 +32,17 @@
   "send_hint": "Send (Enter) · New line (Shift+Enter)",
   "send_immediately": "Send immediately",
   "send_immediately_hint": "Send immediately (Enter)",
-  "blocked_hint": "Not sent yet: {label}. What you wrote stays here.",
+  "blocked_hint": "Not sent: {label}. Your draft is kept.",
   "expand": "Expand the message box",
   "more_actions": "More actions",
   "add_more": "Add files, images and more",
   "queue": "Queue message",
   "queue_hint": "Queue message (Enter)",
   "cmd_permissions_desc": "Switch permission mode",
-  "files_uploading": "The files are still uploading. Send once they're done.",
+  "files_uploading": "Files still uploading. Send when done.",
   "see_files": "Please look at the attached files",
   "collapse_composer": "Hide composer",
   "expand_composer": "Write a message…",
-  "link_text_added": "Added the link's text below what you were typing",
-  "link_text_too_long": "The link's text is over {max} characters, so nothing was filled in"
+  "link_text_added": "Appended link text to your draft",
+  "link_text_too_long": "Link text exceeds {max} characters; nothing inserted"
 }

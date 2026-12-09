@@ -1,6 +1,6 @@
 {
   "title": "Priority Top-N",
-  "topn_empty": "No hard signals need you right now: decision waits, overdue clocks, lifecycle anomalies and backoff tasks are all quiet.",
+  "topn_empty": "Nothing urgent right now. No pending decisions, overdue items, or stalled tasks.",
   "clusters_title": "Theme clusters",
   "axis": "Group by",
   "axis_category": "Category",
@@ -12,7 +12,7 @@
   "cluster_needs_you": "{count} needs you",
   "show_history": "Show history ({count})",
   "hide_history": "Hide history",
-  "history_empty": "No open project clusters. Show history to review completed work.",
+  "history_empty": "No active projects. Show history for completed work.",
   "blocked_badge": "blocks {count} children",
   "observed_at": "Observed {time}",
   "loading": "Building the overview digest…",

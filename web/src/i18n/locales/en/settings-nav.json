@@ -45,7 +45,7 @@
   "group_hub": "System & services",
   "switch": "Switch",
   "switch_label": "Switch assistant",
-  "assistant_footer": "Switch assistants to change settings specific to another assistant.",
+  "assistant_footer": "Switch assistants to edit settings for another assistant.",
   "hub_footer": "These settings apply to all assistants on this server.",
   "tab_sources": "Inbox Sources",
   "hint_sources": "What brings new things into your Inbox",

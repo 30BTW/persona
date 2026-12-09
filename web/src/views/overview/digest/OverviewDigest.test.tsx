@@ -170,7 +170,7 @@ describe("OverviewDigest", () => {
     fetchMock.mockResolvedValue({ top_n: [], clusters: [] } satisfies DigestData);
     act(() => root.render(<OverviewDigest />));
     await flush();
-    expect(host.textContent).toContain("当前没有需要你处理的硬信号");
+    expect(host.textContent).toContain("暂无紧急事项，当前无待定决策、逾期或停滞任务。");
     expect(host.querySelector('[data-testid="digest-charts"]')).toBeNull();
   });
 

@@ -1,6 +1,6 @@
 {
   "title": "优先处理 Top-N",
-  "topn_empty": "当前没有需要你处理的硬信号：决策等待、逾期时钟、生命周期异常和退避任务都平静。",
+  "topn_empty": "暂无紧急事项，当前无待定决策、逾期或停滞任务。",
   "clusters_title": "主题簇",
   "axis": "分组轴",
   "axis_category": "分类",
@@ -12,7 +12,7 @@
   "cluster_needs_you": "{count} 待你",
   "show_history": "显示历史（{count}）",
   "hide_history": "隐藏历史",
-  "history_empty": "没有活跃项目簇。显示历史可查看已完成工作。",
+  "history_empty": "暂无活跃项目，可展开历史查看已完成工作。",
   "blocked_badge": "阻塞 {count} 子项",
   "observed_at": "观测时间 {time}",
   "loading": "正在汇总总览摘要…",

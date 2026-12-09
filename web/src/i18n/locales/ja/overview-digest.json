@@ -1,6 +1,6 @@
 {
   "title": "優先対応 Top-N",
-  "topn_empty": "今は対応が必要な硬いシグナルはありません。決定待ち・期限超過・ライフサイクル異常・バックオフ中のタスクはすべて平静です。",
+  "topn_empty": "緊急の項目はありません。決定待ち、期限超過、停滞中のタスクはありません。",
   "clusters_title": "テーマクラスター",
   "axis": "グループ化",
   "axis_category": "カテゴリ",
@@ -12,7 +12,7 @@
   "cluster_needs_you": "{count} 件があなた待ち",
   "show_history": "履歴を表示（{count}）",
   "hide_history": "履歴を隠す",
-  "history_empty": "進行中のプロジェクトクラスターはありません。完了した作業は履歴を表示して確認できます。",
+  "history_empty": "進行中のプロジェクトはありません。履歴を表示して完了分を確認できます。",
   "blocked_badge": "子項目 {count} 件をブロック",
   "observed_at": "観測日時 {time}",
   "loading": "概要ダイジェストを集計中…",

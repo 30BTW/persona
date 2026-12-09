@@ -99,7 +99,7 @@ describe("新对话页：第一条消息发出、会话还没开起来 (#1697)",
   it("立刻换成对话页的样子：页头「新对话」、气泡、「正在准备」，欢迎语收起，输入框不能发", async () => {
     await act(async () => root.render(<PersonaAssistant fresh onToggleSidebar={() => {}} />));
     await flush();
-    expect(host.textContent).toContain("有什么我可以帮你的？");
+    expect(host.textContent).toContain("有什么可以帮你？");
 
     await send();
     expect(starts).toHaveLength(1);
@@ -108,7 +108,7 @@ describe("新对话页：第一条消息发出、会话还没开起来 (#1697)",
     expect(headerTitle()).not.toContain(WORDS);
     expect(waiting()!.querySelector("[data-user-bubble]")?.textContent).toContain(WORDS);
     expect(waiting()!.textContent).toContain("正在准备");
-    expect(host.textContent).not.toContain("有什么我可以帮你的？");
+    expect(host.textContent).not.toContain("有什么可以帮你？");
     expect(host.querySelector("textarea")!.disabled).toBe(true);
   });
 
@@ -139,7 +139,7 @@ describe("新对话页：第一条消息发出、会话还没开起来 (#1697)",
     await act(async () => starts[0].reject(new Error("no launcher")));
     await flush();
     expect(waiting()).toBeNull();
-    expect(host.textContent).toContain("有什么我可以帮你的？");
+    expect(host.textContent).toContain("有什么可以帮你？");
     expect(host.querySelector("textarea")!.value).toBe(WORDS);
     expect(host.querySelector("textarea")!.disabled).toBe(false);
     expect(navigate).not.toHaveBeenCalled();

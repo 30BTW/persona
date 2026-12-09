@@ -45,7 +45,7 @@
   "group_hub": "系统与服务",
   "switch": "切换",
   "switch_label": "切换助手",
-  "assistant_footer": "要修改另一位助手自己的设置，请先切换助手。",
+  "assistant_footer": "切换助手后可修改其专属设置。",
   "hub_footer": "这些设置对服务端的所有助手生效。",
   "tab_sources": "收件箱来源",
   "hint_sources": "管理哪些来源会向收件箱推送新内容",

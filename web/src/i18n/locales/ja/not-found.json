@@ -1,6 +1,6 @@
 {
   "page_title": "ページが見つかりません",
-  "page_detail": "アドレスが間違っているか、このページはもうありません。",
+  "page_detail": "URLが誤っているか、ページが存在しません。",
   "page_back": "概要へ",
   "module_unavailable": "現在のアシスタントではこの機能がオフになっています。",
   "agent_title": "会話が見つかりません",
