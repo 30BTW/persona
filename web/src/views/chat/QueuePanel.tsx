@@ -1081,7 +1081,7 @@ function QueueRow({
           data-queue-row-body
           data-queue-quoted
           onPointerEnter={fit}
-          className="@container/qrow relative top-px flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-[13px] leading-[1.25] text-ink-2 transition-colors group-hover:text-ink group-focus-within:text-ink"
+          className="@container/qrow relative top-px flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-meta leading-[1.25] text-ink-2 transition-colors group-hover:text-ink group-focus-within:text-ink"
         >
           {quotes.slice(0, MAX_ROW_QUOTES).map((q, i) => i === 0 ? (
             <QuotePreview key={i} quote={q} className={QUOTE_PILL} />
