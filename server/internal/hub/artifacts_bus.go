@@ -522,10 +522,11 @@ func (h *Hub) handleArtifactsBlobPut(ctx context.Context, caller artifactBusCall
 	u.buf = append(u.buf, p.Data...)
 	u.received += int64(len(p.Data))
 	u.updatedAt = now
-	done := p.Done || u.received == u.totalBytes
+	received := u.received
+	done := p.Done || received == u.totalBytes
 	var full []byte
 	if done {
-		if u.received != u.totalBytes {
+		if received != u.totalBytes {
 			h.artifacts.uploadsMu.Unlock()
 			return assistantwire.ArtifactBlobPutResult{}, &rpc.Error{Code: "invalid_request", Message: "incomplete blob upload"}
 		}
@@ -535,7 +536,7 @@ func (h *Hub) handleArtifactsBlobPut(ctx context.Context, caller artifactBusCall
 	h.artifacts.uploadsMu.Unlock()
 
 	if !done {
-		return assistantwire.ArtifactBlobPutResult{SHA256: p.SHA256, SizeBytes: u.received, Complete: false}, nil
+		return assistantwire.ArtifactBlobPutResult{SHA256: p.SHA256, SizeBytes: received, Complete: false}, nil
 	}
 	sum := sha256.Sum256(full)
 	if hex.EncodeToString(sum[:]) != p.SHA256 {
