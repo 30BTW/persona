@@ -1264,3 +1264,76 @@ test('sessions.history deduplicates extra sessions, reports incomplete on getSes
   assert.equal(listedRow.active_at, '2026-06-15T12:00:00.000Z')
 })
 
+test('config reload drops cached rows, sessions, and streams when a profile base_url changes', async (t) => {
+  const ma1 = await startFakeMA({ list: true })
+  const ma2 = await startFakeMA({ list: true })
+  t.after(() => ma1.close())
+  t.after(() => ma2.close())
+
+  // Both servers assign the same first session id (e.g. sesn-1) with distinct transcripts.
+  const s1 = ma1.create({ title: 'Endpoint 1 session' })
+  ma1.emit(s1.id, { type: 'agent.message', content: [{ type: 'text', text: 'Reply from endpoint 1' }] })
+  const s2 = ma2.create({ title: 'Endpoint 2 session' })
+  ma2.emit(s2.id, { type: 'agent.message', content: [{ type: 'text', text: 'Reply from endpoint 2' }] })
+  assert.equal(s1.id, s2.id)
+
+  let failMa2List = true
+  const customFetch = async (url, init) => {
+    const u = String(url)
+    if (failMa2List && u.startsWith(ma2.url) && u.includes('/api/v3/sessions') && !u.includes('/events')) {
+      return new Response(JSON.stringify({ error: { code: 'InternalError', message: 'ma2 list down' } }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    return fetch(url, init)
+  }
+
+  const dir = await mkdtemp(join(tmpdir(), 'ma-endpoint-reload-'))
+  const configPath = join(dir, 'managed-agents.json')
+  const writeProfile = (url, key) => writeFile(configPath, JSON.stringify({
+    profiles: [{
+      id: 'cloud',
+      mode: 'self',
+      base_url: url,
+      api_key: `env:${key}`,
+      poll_seconds: 60,
+      stream: false,
+    }],
+  }), { mode: 0o600 })
+  await writeProfile(ma1.url, 'MA1_KEY')
+
+  const node = await startFakeNode(t, { strict: true })
+  const rt = createManagedAgentsRuntime({
+    configPath,
+    statePath: join(dir, 'state.json'),
+    env: { MA1_KEY: ma1.key, MA2_KEY: ma2.key },
+    fetch: customFetch,
+    pollScale: 0.05,
+    runtimeOptions: { socketPath: node.path, retryMs: 50, pushDelayMs: 10 },
+  })
+  await rt.start()
+  t.after(() => rt.stop())
+  await node.ready
+
+  const key = `cloud.${s1.id}`
+  const items1 = await node.peer.call('session.items', { session_id: key })
+  assert.deepEqual(items1.items.map((i) => i.text), ['Reply from endpoint 1'])
+  assert.equal(rt.profiles.get('cloud')?.rows.get(s1.id)?.title, 'Endpoint 1 session')
+
+  // Switch the profile's base_url from ma1 to ma2 (same api_prefix /api/v3).
+  await writeProfile(ma2.url, 'MA2_KEY')
+  await rt.reload()
+  await rt.refresh()
+
+  // Old endpoint's rows must not survive into ma2 even when ma2's list call fails.
+  assert.equal(rt.profiles.get('cloud')?.rows.size, 0, 'changing base_url must discard cached rows from the previous endpoint')
+  assert.equal(rt.sessions.has(key), false, 'changing base_url must drop cached session state from the previous endpoint')
+
+  // Reading the same session id now fetches ma2's transcript cleanly instead of serving ma1's cache.
+  failMa2List = false
+  await rt.refresh()
+  const items2 = await node.peer.call('session.items', { session_id: key })
+  assert.deepEqual(items2.items.map((i) => i.text), ['Reply from endpoint 2'])
+})
+

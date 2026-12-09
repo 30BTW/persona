@@ -129,16 +129,20 @@ export function createManagedAgentsRuntime(o = {}) {
       if (had && JSON.stringify(had.profile) === JSON.stringify(p)) continue
       historyCatalogs.delete(p.id)
       const nextClient = createClient(p, secrets, { fetch: o.fetch })
-      const sameEndpoint = had && had.profile.baseUrl === p.baseUrl && had.profile.prefix === p.prefix
+      const sameEndpoint = Boolean(had && had.profile.base === p.base && had.profile.prefix === p.prefix)
       profiles.set(p.id, { profile: p, client: nextClient, listUnsupported: false, rows: sameEndpoint ? had.rows : new Map(), polling: false })
-      for (const s of sessions.values()) {
-        if (s.pid !== p.id) continue
-        s.client = nextClient
-        if (s.stream) {
-          s.stream.abort()
-          s.stream = undefined
+      if (!sameEndpoint) {
+        for (const [k, s] of [...sessions]) if (s.pid === p.id) dropSession(k)
+      } else {
+        for (const s of sessions.values()) {
+          if (s.pid !== p.id) continue
+          s.client = nextClient
+          if (s.stream) {
+            s.stream.abort()
+            s.stream = undefined
+          }
+          if (s.watched && p.stream && !stopped && !(rtStarted && identityChanged)) openStream(s)
         }
-        if (s.watched && p.stream && !stopped && !(rtStarted && identityChanged)) openStream(s)
       }
     }
     sdkOptions.runtime = nextRuntime
