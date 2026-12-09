@@ -525,6 +525,19 @@ struct TodoCalendarTests {
         #expect(hub.sent("PATCH", "/api/v1/todos/b").count == 1)
     }
 
+    /// A column's weekday is its day's own (#27799): a phone's Multi-Day from Wednesday 11 November says Wed and Thu,
+    /// not the week's first two names.
+    @Test func aColumnNamesItsOwnDay() {
+        let days = TodoCalendar.days(.week, anchor: at(11, 9), calendar: cal, compact: true)
+        #expect(days.map { TodoCalendar.weekdaySymbol($0, calendar: cal, narrow: false) } == ["Wed", "Thu"])
+        #expect(days.map { TodoCalendar.weekdaySymbol($0, calendar: cal, narrow: true) } == ["W", "T"])
+        #expect(TodoCalendar.weekdaySymbols(calendar: cal, narrow: false).prefix(2) == ["Mon", "Tue"])
+        // a whole week (an iPad's) names its columns in the week's order, Monday first
+        let week = TodoCalendar.days(.week, anchor: at(11, 9), calendar: cal)
+        #expect(week.map { TodoCalendar.weekdaySymbol($0, calendar: cal, narrow: false) }
+                == TodoCalendar.weekdaySymbols(calendar: cal, narrow: false))
+    }
+
     @Test func headings() {
         let en = Locale(identifier: "en_US")
         #expect(TodoCalendar.title(.month, anchor: at(9, 12), calendar: cal, locale: en) == "November 2026")

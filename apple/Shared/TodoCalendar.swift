@@ -418,4 +418,11 @@ nonisolated enum TodoCalendar {
         let first = calendar.firstWeekday - 1
         return Array(symbols[first...] + symbols[..<first])
     }
+
+    /// `day`'s own weekday's short name, as a column's header: "Wed" (`narrow`: "W"), in the calendar's locale. A
+    /// phone's Multi-Day starts on the picked day, not the week's first (#27799).
+    static func weekdaySymbol(_ day: Date, calendar: Calendar, narrow: Bool) -> String {
+        let symbols = narrow ? calendar.veryShortStandaloneWeekdaySymbols : calendar.shortStandaloneWeekdaySymbols
+        return symbols[calendar.component(.weekday, from: day) - 1]
+    }
 }

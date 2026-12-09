@@ -887,13 +887,14 @@ struct TodoCalendarTimeline: View {
 
     // MARK: Header and all-day row
 
-    /// The week's days over their columns (#18857): today in a red disc, the weekend's figures quieter, the Chinese
-    /// calendar's day beside them in Simplified Chinese; a tap opens the day.
+    /// The week's days over their columns (#18857): each its own weekday's name (#27799: a phone's Multi-Day starts on
+    /// the picked day), today in a red disc, the weekend's figures quieter, the Chinese calendar's day beside them in
+    /// Simplified Chinese; a tap opens the day.
     private var dayHeader: some View {
-        let names = TodoCalendar.weekdaySymbols(calendar: calendar, narrow: narrow)
-        return HStack(spacing: Theme.Space.flush) {
+        HStack(spacing: Theme.Space.flush) {
             Spacer().frame(width: gutter)
-            ForEach(Array(days.enumerated()), id: \.offset) { i, day in
+            ForEach(Array(days.enumerated()), id: \.offset) { _, day in
+                let name = TodoCalendar.weekdaySymbol(day, calendar: calendar, narrow: narrow)
                 let today = calendar.isDateInToday(day)
                 Button { pickDay(day) } label: {
                     let number = Text(verbatim: String(calendar.component(.day, from: day)))
@@ -906,13 +907,13 @@ struct TodoCalendarTimeline: View {
                     Group {
                         if narrow {
                             VStack(spacing: Theme.Space.xxs) {
-                                Text(names[i]).font(Theme.Font.label).foregroundStyle(.secondary)
+                                Text(name).font(Theme.Font.label).foregroundStyle(.secondary)
                                 number
                             }
                             .frame(maxWidth: .infinity)
                         } else {
                             HStack(spacing: Theme.Space.xs) {
-                                Text(names[i]).font(Theme.Font.caption).foregroundStyle(.secondary)
+                                Text(name).font(Theme.Font.caption).foregroundStyle(.secondary)
                                 number
                                 if let lunar = CalendarLunar.day(day, calendar: calendar) {
                                     Text(verbatim: lunar)
