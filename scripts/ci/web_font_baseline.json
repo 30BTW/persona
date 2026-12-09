@@ -202,7 +202,7 @@
  "web/src/views/extensions/ChartFrame.tsx": 6,
  "web/src/views/extensions/CodeViews.tsx": 27,
  "web/src/views/extensions/DiffReview.tsx": 36,
- "web/src/views/extensions/ExtensionChart.tsx": 16,
+ "web/src/views/extensions/ExtensionChart.tsx": 10,
  "web/src/views/extensions/ExtensionSlots.tsx": 6,
  "web/src/views/extensions/ViewBody.tsx": 43,
  "web/src/views/extensions/ViewBody6.tsx": 13,

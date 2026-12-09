@@ -13,6 +13,8 @@ export const ENTER_MS = 240;
 /** A fill, a highlight or a color going to its new place or value (a workflow's progress bar, its current phase, a
  *  status chip turning green). */
 export const MOVE_MS = 300;
+/** A chart's hover read-out (its card, crosshair and dots) gliding to the label under the pointer: short, so it keeps up. */
+export const GLIDE_MS = 140;
 /** The running bar's token count easing up to the new one (cindy's useAnimatedNumber). */
 export const COUNT_MS = 400;
 /** The running bar after its turn: how long it stays as it was, then how long it fades out. */
