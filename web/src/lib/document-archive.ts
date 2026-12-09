@@ -35,11 +35,11 @@ export async function readDocumentZip(data: ArrayBuffer, signal: AbortSignal, li
     signal.throwIfAborted();
     const { offset, method } = entry;
     if (entry.size > limits.partBytes || entry.size > remaining) throw new DocumentPreviewLimit();
-    remaining -= entry.size;
     if (entry.encrypted || (method !== 0 && method !== 8) || offset + 30 > directoryStart || header.getUint32(offset, true) !== 0x04034b50 ||
         (header.getUint16(offset + 6, true) & 1) || header.getUint16(offset + 8, true) !== method) throw new DocumentPreviewLimit();
     const start = offset + 30 + header.getUint16(offset + 26, true) + header.getUint16(offset + 28, true);
     if (start + entry.compSize > directoryStart) throw new DocumentPreviewLimit();
+    remaining -= entry.size;
     const raw = new Uint8Array(data, start, entry.compSize);
     const payload = method === 0 ? raw : await inflatePreviewEntry(raw, entry.size, signal);
     if (!payload || payload.length !== entry.size) throw new DocumentPreviewLimit();
@@ -66,6 +66,20 @@ export async function readDocumentZip(data: ArrayBuffer, signal: AbortSignal, li
 }
 
 const WORD_XML_PARTS = new Set(["officeDocument", "styles", "settings", "numbering", "fontTable", "header", "footer", "theme", "footnotes", "endnotes", "core-properties", "extended-properties", "custom-properties", "comments", "commentsExtended"]);
+
+function decodePercentPath(encoded: string): string {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return encoded.replace(/(?:%[0-9a-fA-F]{2})+/g, (seq) => {
+      try {
+        return decodeURIComponent(seq);
+      } catch {
+        return seq;
+      }
+    });
+  }
+}
 
 export async function prepareDocumentArchive(data: ArrayBuffer, signal: AbortSignal, onPartial?: () => void) {
   const archive = await readDocumentZip(data, signal);
@@ -99,11 +113,17 @@ export async function prepareDocumentArchive(data: ArrayBuffer, signal: AbortSig
     const rels = new DOMParser().parseFromString(new TextDecoder().decode(bytes), "application/xml");
     for (const rel of rels.getElementsByTagNameNS("*", "Relationship")) {
       const target = rel.getAttribute("Target");
-      if (!target || rel.getAttribute("TargetMode") === "External") continue;
-      const url = new URL(target, `https://document.invalid/${folder}`);
+      const mode = rel.getAttribute("TargetMode")?.trim().toLowerCase();
+      if (!target || mode === "external") continue;
+      let url: URL;
+      try {
+        url = new URL(target, `https://document.invalid/${folder}`);
+      } catch {
+        continue;
+      }
       if (url.origin !== "https://document.invalid") continue;
       const encoded = url.pathname.slice(1);
-      const path = byName.has(encoded) ? encoded : decodeURIComponent(encoded);
+      const path = byName.has(encoded) ? encoded : decodePercentPath(encoded);
       const type = rel.getAttribute("Type")?.split("/").pop();
       if (type === "image" || type === "font" || type === "aFChunk") {
         if (ids.has(rel.getAttribute("Id") ?? "")) resources.add(path);
