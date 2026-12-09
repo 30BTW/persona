@@ -90,6 +90,7 @@ go server/internal/assistant core
 go server/internal/assistant/a2acontinuation core
 go server/internal/assistant/a2adirectory core
 go server/internal/assistant/a2ahop core
+go server/internal/assistant/admissionapi core
 go server/internal/assistant/admissionline core
 go server/internal/assistant/agentdays core
 go server/internal/assistant/agentdelivery core
