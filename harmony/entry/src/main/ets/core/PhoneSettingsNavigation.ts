@@ -5,7 +5,7 @@ export const phoneAppearancePages: string[] = [
 ];
 
 const coreGroups: Record<string,string[]> = {
-  'assistant':['models','assistant','channels','connectors','phone_inbox_sources','extensions','machines'],
+  'assistant':['models','assistant','integrations','machines'],
   'device':['notifications','about'],
   'hub':['phone_hubs']
 };
@@ -15,23 +15,17 @@ const advancedGroups: Record<string,string[]> = {
   'hub':['hub_update','managers','phone_look_avatar','phone_pairing']
 };
 export const phoneSettingsSearchCatalog:string[] = [
-  'models','assistant','labs','standing_authorizations','assistant_watches','owner_approval','saved_prompts','weekly_review','memory','integrations','channels','connectors','phone_inbox_sources','extensions','phone_agent_options','appearance',
+  'models','assistant','labs','standing_authorizations','assistant_watches','owner_approval','saved_prompts','weekly_review','memory','integrations','phone_agent_options','appearance',
   'navigation_order','phone_language_options','notifications','assistant_notifications','urgent_calls','push_intercepts','translation','storage','about','phone_hubs','hub_update','managers','phone_look_avatar','phone_pairing',
   'triage','phone_agent_followup','phone_claude_config','phone_codex_config','phone_agy_config','phone_look_color','phone_look_style','phone_look_scheme',
   'phone_knowledge_selection','phone_meeting_options','phone_live_screen','phone_agent_layout','phone_health_reports','phone_xiaoyi','phone','phone_native_alarms','machines','devices'
 ];
 
-export function phoneSettingsRows(advanced:boolean,group:string,features:string[],paired:boolean,hasLiveScreen:boolean=false,hasAlarms:boolean=false,useIntegrationsV2:boolean=false):string[] {
-  const raw=(advanced ? advancedGroups : coreGroups)[group] || [];
-  let rows = raw;
-  if (!advanced && group === 'assistant' && useIntegrationsV2) {
-    rows = ['models', 'assistant', 'integrations', 'machines'];
-  }
+export function phoneSettingsRows(advanced:boolean,group:string,paired:boolean,hasLiveScreen:boolean=false,hasAlarms:boolean=false):string[] {
+  const rows=(advanced ? advancedGroups : coreGroups)[group] || [];
   return rows.filter((id:string)=>{
     if (id==='phone_native_alarms') return hasAlarms;
     if (id==='phone_live_screen') return hasLiveScreen;
-    if (id==='phone_inbox_sources') return features.includes('inbox_sources');
-    if (id==='extensions') return features.includes('extension_manager') || features.includes('plugin_manager');
     if (['phone_hubs','hub_update','managers'].includes(id)) return paired;
     return true;
   });

@@ -1,7 +1,7 @@
 {
   "string": [
     { "name": "integrations_v2_title", "value": "連携と拡張機能" },
-    { "name": "phone_search_alias_integrations", "value": "連携 チャネル コネクタ 拡張機能 受信箱ソース 購読 integrations channels connectors extensions" },
+    { "name": "phone_search_alias_integrations", "value": "連携 チャネル コネクタ 拡張機能 受信箱ソース 購読 integrations channels connectors extensions チャンネル コネクター 受信箱のソース ボット メッセージ WeChat Feishu メール ソース アカウント 自分として送信 おすすめ ミュート プラグイン マーケット ツール インストール" },
     { "name": "integrations_v2_search_placeholder", "value": "連携を検索" },
     { "name": "integrations_v2_filter_all", "value": "すべて" },
     { "name": "integrations_v2_filter_channels", "value": "チャネル" },
@@ -29,13 +29,6 @@
     { "name": "integrations_v2_empty_message", "value": "選択中のアシスタントで条件に一致する連携はありません。" },
     { "name": "integrations_v2_alert_badge", "value": "{count} 件の警告" },
     { "name": "integrations_v2_back_to_list", "value": "すべての連携" },
-    { "name": "labs_integrations_v2_title", "value": "統合インテグレーション" },
-    { "name": "labs_integrations_v2_hint", "value": "アシスタントごとにチャネル、コネクタ、受信箱ソース、拡張機能を統合し、リビジョン検証付きで安全に保存します。" },
-    { "name": "labs_integrations_v2_scope", "value": "現在選択中のアシスタントにのみ適用されます。" },
-    { "name": "labs_integrations_v2_activation", "value": "設定画面と編集画面に即座に反映されます。" },
-    { "name": "labs_integrations_v2_rollback", "value": "オフにするとデータを失わずに従来の個別画面へ戻ります。" },
-    { "name": "labs_integrations_v2_unsupported", "value": "integrations_projection_v1 対応の Hub が必要です。" },
-    { "name": "labs_integrations_v2_saved", "value": "連携表示の設定を保存しました。" },
     { "name": "settings_conflict_title", "value": "別の端末で設定が変更されました" },
     { "name": "settings_conflict_message", "value": "編集中に別の端末で設定が更新されました。入力中の下書きは保持されています。" },
     { "name": "settings_conflict_reload", "value": "最新を再読み込み" },

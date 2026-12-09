@@ -1,6 +1,5 @@
 /**
- * Pure TypeScript core logic for `integrations-v2` unified projection (`integrations_projection_v1`),
- * assistant-scoped `integrations_v2` Labs toggle with `expected_integrations_v2`,
+ * Pure TypeScript core logic for the unified Integrations projection
  * and `expected_revision` optimistic concurrency conflict recovery for extension configs,
  * channels, and extension trust.
  *
@@ -9,7 +8,6 @@
  * Zero ArkUI imports so Node host tests and ArkTS can import directly.
  */
 
-export const LAB_ID_INTEGRATIONS_V2: string = 'integrations_v2';
 export const INTEGRATIONS_MANAGER_HEADER: string = 'X-Persona-Manager';
 
 export type HarmonyIntegrationKind =
@@ -250,57 +248,6 @@ export function integrationsCatalogPath(): string {
 
 export function integrationsDetailPath(kind: HarmonyIntegrationKind, id: string): string {
   return '/api/v1/assistant/integrations/' + encodeURIComponent(kind) + '/' + encodeURIComponent((id || '').trim());
-}
-
-export function supportsIntegrationsProjectionFromRoster(
-  managers: readonly Record<string, Object>[],
-  managerId: string
-): boolean {
-  const cleanId = (managerId || '').trim();
-  for (const row of managers) {
-    const id = str(row, 'id') || str(row, 'manager');
-    if (cleanId && id !== cleanId) continue;
-    if (bool(row, 'integrations_projection_v1', false)) return true;
-    if (cleanId) return false;
-  }
-  return false;
-}
-
-export function isIntegrationsV2Supported(raw: Record<string, Object> | undefined): boolean {
-  if (!raw) return false;
-  return typeof raw['integrations_v2'] === 'boolean';
-}
-
-export function resolveIntegrationsV2Enabled(
-  raw: Record<string, Object> | undefined,
-  fallback: boolean = true
-): boolean {
-  if (!raw) return fallback;
-  const flag = raw['integrations_v2'];
-  if (typeof flag === 'boolean') return flag;
-  return fallback;
-}
-
-/**
- * Enable unified Integrations V2 surface when the active manager advertises
- * `integrations_projection_v1` and the assistant has not explicitly opted out (`integrations_v2: false`).
- * Older hubs omitting `integrations_projection_v1` stay on the legacy 4-surface settings.
- */
-export function shouldUseIntegrationsV2(
-  projectionCapable: boolean,
-  settingSupported: boolean,
-  settingEnabled: boolean
-): boolean {
-  if (!projectionCapable) return false;
-  if (settingSupported) return settingEnabled;
-  return true;
-}
-
-export function buildIntegrationsV2TogglePayload(value: boolean, expected: boolean): Record<string, Object> {
-  const payload: Record<string, Object> = {};
-  payload['integrations_v2'] = value;
-  payload['expected_integrations_v2'] = expected;
-  return payload;
 }
 
 function parseRef(raw: Object | undefined, expectedManager: string): HarmonyIntegrationRef | null {

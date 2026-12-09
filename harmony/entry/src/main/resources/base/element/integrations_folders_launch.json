@@ -1,7 +1,7 @@
 {
   "string": [
-    { "name": "integrations_v2_title", "value": "Integrations" },
-    { "name": "phone_search_alias_integrations", "value": "integrations channels connectors extensions inbox sources subscriptions" },
+    { "name": "integrations_v2_title", "value": "Integrations & Extensions" },
+    { "name": "phone_search_alias_integrations", "value": "integrations channels connectors extensions inbox sources subscriptions bot messaging WeChat Feishu mail email accounts sent as you recommended muted plugin market tools install" },
     { "name": "integrations_v2_search_placeholder", "value": "Search integrations" },
     { "name": "integrations_v2_filter_all", "value": "All" },
     { "name": "integrations_v2_filter_channels", "value": "Channels" },
@@ -29,13 +29,6 @@
     { "name": "integrations_v2_empty_message", "value": "No integrations match this filter for the selected assistant." },
     { "name": "integrations_v2_alert_badge", "value": "{count} alert(s)" },
     { "name": "integrations_v2_back_to_list", "value": "All Integrations" },
-    { "name": "labs_integrations_v2_title", "value": "Unified Integrations" },
-    { "name": "labs_integrations_v2_hint", "value": "Unifies Channels, Connectors, Inbox Sources, and Extensions per assistant with conflict-safe config saves." },
-    { "name": "labs_integrations_v2_scope", "value": "Applies only to the currently selected assistant." },
-    { "name": "labs_integrations_v2_activation", "value": "Takes effect immediately across Settings and integration editors." },
-    { "name": "labs_integrations_v2_rollback", "value": "Turning off restores separate legacy Channels, Connectors, Inbox Sources, and Extensions pages without data loss." },
-    { "name": "labs_integrations_v2_unsupported", "value": "Requires a Hub with integrations_projection_v1 support." },
-    { "name": "labs_integrations_v2_saved", "value": "Integrations preference saved." },
     { "name": "settings_conflict_title", "value": "Settings changed elsewhere" },
     { "name": "settings_conflict_message", "value": "Another device updated these settings while you were editing. Your draft edits have been preserved." },
     { "name": "settings_conflict_reload", "value": "Reload latest" },

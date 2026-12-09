@@ -366,8 +366,8 @@ test('LabsSettings: todos_v2 CAS payload, 409 configuration_conflict, 6 SLA pref
   assert.deepEqual(seenRes.labs_seen, ['todos_v2']);
 
   // Verify Settings -> Advanced -> Labs navigation route & search catalog
-  assert.ok(nav.phoneSettingsRows(true, 'assistant', [], true).includes('labs'));
-  assert.ok(!nav.phoneSettingsRows(false, 'assistant', [], true).includes('labs'));
+  assert.ok(nav.phoneSettingsRows(true, 'assistant', true).includes('labs'));
+  assert.ok(!nav.phoneSettingsRows(false, 'assistant', true).includes('labs'));
   assert.ok(nav.phoneSettingsSearchCatalog.includes('labs'));
   assert.equal(nav.phoneSettingsLink('labs'), 'labs');
 });

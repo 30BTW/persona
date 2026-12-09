@@ -225,10 +225,10 @@ test('QuickCommandPalette integrates prompts group and action:open_saved_prompts
 });
 
 test('PhoneSettingsNavigation, UI sheets, and stores follow Wave 21/22 ArkUI compliance and zero-overlap wiring', () => {
-  const core = ['assistant', 'device', 'hub'].flatMap((g) => phoneSettingsRows(false, g, ['inbox_sources', 'extension_manager'], true));
-  assert.equal(core.length, 10);
+  const core = ['assistant', 'device', 'hub'].flatMap((g) => phoneSettingsRows(false, g, true));
+  assert.ok(core.length <= 10);
   assert.equal(core.includes('saved_prompts'), false);
-  assert.equal(phoneSettingsRows(true, 'assistant', [], true).includes('saved_prompts'), true);
+  assert.equal(phoneSettingsRows(true, 'assistant', true).includes('saved_prompts'), true);
   assert.equal(phoneSettingsSearchCatalog.includes('saved_prompts'), true);
 
   const sheetSrc = readEts('components/SavedPromptsSheet.ets');

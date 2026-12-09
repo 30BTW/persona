@@ -7,7 +7,6 @@ import {
   buildChannelPutBody,
   buildExtensionConfigPutBody,
   buildExtensionTrustPutBodyWithRevision,
-  buildIntegrationsV2TogglePayload,
   countForIntegrationFilter,
   degradedHarmonyIntegrationSources,
   filterHarmonyIntegrationItems,
@@ -15,15 +14,10 @@ import {
   integrationsCatalogPath,
   integrationsDetailPath,
   integrationLegacyTargetForRef,
-  isIntegrationsV2Supported,
   isSettingsMovedConflict,
-  LAB_ID_INTEGRATIONS_V2,
   parseHarmonyIntegrationCatalog,
   parseHarmonyIntegrationDetail,
-  parseSettingsMovedConflict,
-  resolveIntegrationsV2Enabled,
-  shouldUseIntegrationsV2,
-  supportsIntegrationsProjectionFromRoster
+  parseSettingsMovedConflict
 } from '../entry/src/main/ets/core/IntegrationsV2.ts';
 
 import {
@@ -96,7 +90,6 @@ import {
   supportsCodeIntelligenceFeature
 } from '../entry/src/main/ets/core/CodeIntelligence.ts';
 
-import { phoneSettingsLink, phoneSettingsRows, phoneSettingsSearchCatalog } from '../entry/src/main/ets/core/PhoneSettingsNavigation.ts';
 
 const stubs = new Map([
   ['w30a-stub:transport', `
@@ -161,42 +154,6 @@ function readEts(rel) {
 // ============================================================================
 // 1. integrations-v2 Unified Projection & expected_revision Optimistic Locking
 // ============================================================================
-test('integrations-v2: capability gating, Labs toggle payload, and Settings navigation fallback', () => {
-  assert.equal(LAB_ID_INTEGRATIONS_V2, 'integrations_v2');
-  const roster = [
-    { id: 'assistant-a', integrations_projection_v1: true },
-    { id: 'assistant-legacy', integrations_projection_v1: false }
-  ];
-  assert.equal(supportsIntegrationsProjectionFromRoster(roster, 'assistant-a'), true);
-  assert.equal(supportsIntegrationsProjectionFromRoster(roster, 'assistant-legacy'), false);
-  assert.equal(supportsIntegrationsProjectionFromRoster(roster, 'missing'), false);
-
-  assert.equal(isIntegrationsV2Supported({ integrations_v2: true }), true);
-  assert.equal(isIntegrationsV2Supported({ integrations_v2: false }), true);
-  assert.equal(isIntegrationsV2Supported({}), false);
-  assert.equal(resolveIntegrationsV2Enabled({ integrations_v2: false }), false);
-  assert.equal(resolveIntegrationsV2Enabled({}, true), true);
-
-  assert.equal(shouldUseIntegrationsV2(true, true, true), true);
-  assert.equal(shouldUseIntegrationsV2(true, true, false), false);
-  assert.equal(shouldUseIntegrationsV2(true, false, false), true);
-  assert.equal(shouldUseIntegrationsV2(false, true, true), false);
-
-  assert.deepEqual(buildIntegrationsV2TogglePayload(false, true), {
-    integrations_v2: false,
-    expected_integrations_v2: true
-  });
-
-  // Settings directory switches seamlessly between unified Integrations and legacy 4 rows
-  const features = ['inbox_sources', 'extension_manager'];
-  const unifiedRows = phoneSettingsRows(false, 'assistant', features, true, false, false, true);
-  assert.deepEqual(unifiedRows, ['models', 'assistant', 'integrations', 'machines']);
-  const legacyRows = phoneSettingsRows(false, 'assistant', features, true, false, false, false);
-  assert.deepEqual(legacyRows, ['models', 'assistant', 'channels', 'connectors', 'phone_inbox_sources', 'extensions', 'machines']);
-  assert.equal(phoneSettingsLink('integrations'), 'integrations');
-  assert.equal(phoneSettingsSearchCatalog.includes('integrations'), true);
-});
-
 test('integrations-v2: parses catalog & detail strictly scoped to owning manager, filters chips, and surfaces degraded sources', () => {
   assert.equal(integrationsCatalogPath(), '/api/v1/assistant/integrations');
   assert.equal(integrationsDetailPath('extension', 'git/hub'), '/api/v1/assistant/integrations/extension/git%2Fhub');
@@ -579,21 +536,6 @@ test('#20701 code_intelligence: status, symbols, hover, locations, and extension
 test('DemoRepository: exercises integrations-v2, expected_revision 409, inbox folders, multi-computer launch, Claude takeover, and code-intel', async () => {
   const repo = new DemoRepository();
 
-  // Manager roster advertises integrations_projection_v1
-  const mgrs = await repo.call('/api/v1/managers');
-  assert.equal(mgrs.managers[0].integrations_projection_v1, true);
-
-  // Assistant Labs integrations_v2 toggle + 409 optimistic lock conflict
-  const asst0 = await repo.call('/api/v1/assistant');
-  assert.equal(asst0.integrations_v2, true);
-  await assert.rejects(
-    repo.call('/api/v1/assistant', 'PUT', { integrations_v2: false, expected_integrations_v2: false }),
-    (err) => err.status === 409 && err.code === 'configuration_conflict'
-  );
-  const asstOff = await repo.call('/api/v1/assistant', 'PUT', { integrations_v2: false, expected_integrations_v2: true });
-  assert.equal(asstOff.integrations_v2, false);
-  await repo.call('/api/v1/assistant', 'PUT', { integrations_v2: true, expected_integrations_v2: false });
-
   // Unified Integrations catalog & detail
   const rawCat = await repo.call('/api/v1/assistant/integrations');
   const cat = parseHarmonyIntegrationCatalog(rawCat, 'demo');
@@ -797,7 +739,6 @@ test('PR #22469 review regressions: B1 phoneSettings, B2 IntegrationsV2 reset, B
   const hubRepoSrc = readEts('models/HubRepository.ets');
   assert.match(hubRepoSrc, /path\.endsWith\('\/fork'\)\s*\?\s*100000/);
   const clientSrc = readEts('models/ClientModel.ets');
-  assert.match(clientSrc, /this\.rosterDefaultId = rosterDefault;\s*this\.syncIntegrationsProjectionCapability\(\);/);
   assert.match(clientSrc, /if \(this\.operationBlocked\(path\)\) throw new Error\('pending_action'\);/);
   assert.match(clientSrc, /repo\.forkSession\(row\.machine,\s*row\.session \|\| row\.id,\s*at,\s*side,\s*owner,\s*util\.generateRandomUUID\(\)\)/);
 

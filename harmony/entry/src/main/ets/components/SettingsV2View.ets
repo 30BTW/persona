@@ -187,15 +187,10 @@ function entryIcon(id: string): Resource {
       return $r('sys.symbol.bell');
     case 'push_intercepts': return Symbols.muted;
     case 'urgent_calls': return $r('sys.symbol.waveform_circle');
-    case 'integrations':
-    case 'extensions':
-      return Symbols.apps;
-    case 'channels': return $r('sys.symbol.ellipsis_bubble');
-    case 'connectors':
+    case 'integrations': return Symbols.apps;
     case 'phone_hubs':
     case 'ssh':
       return $r('sys.symbol.link');
-    case 'phone_inbox_sources':
     case 'phone_agent_followup':
       return Symbols.inbox;
     case 'phone_live_screen':
@@ -264,9 +259,6 @@ function entryTint(id: string): ResourceColor {
     case 'ssh':
       return Colors.teal;
     case 'integrations':
-    case 'channels':
-    case 'phone_inbox_sources':
-    case 'connectors':
     case 'phone_hubs':
       return Colors.positive;
     case 'phone_meeting_options':
@@ -286,8 +278,6 @@ function entryArtwork(id: string): Resource | undefined {
   switch (id) {
     case 'models': return $r('app.media.phone_settings_model');
     case 'assistant': return $r('app.media.phone_settings_profile');
-    case 'channels': return $r('app.media.phone_settings_channels');
-    case 'connectors': return $r('app.media.phone_settings_connectors');
     case 'phone_knowledge_selection': return $r('app.media.phone_settings_knowledge');
     case 'phone_meeting_options': return $r('app.media.phone_settings_meeting');
     case 'phone_language_options': return $r('app.media.phone_settings_language');
@@ -346,8 +336,7 @@ function buildVisibilityContext(model: ClientModel): SettingsV2VisibilityContext
     pairedHub: !!model.profile.id && !model.demo,
     features: model.features,
     hasScreenSharing: screenSharing,
-    hasAlarms: canIUse('SystemCapability.Notification.ReminderAgent'),
-    useIntegrationsV2: model.useIntegrationsV2()
+    hasAlarms: canIUse('SystemCapability.Notification.ReminderAgent')
   };
 }
 
@@ -392,8 +381,7 @@ function entrySubtitle(
   }
   if (id === 'labs') {
     const unseenTodos = model.labsSeen !== null && !model.labsSeen.includes('todos_v2');
-    const unseenIntegrations = model.integrationsV2Supported && model.labsSeen !== null && !model.labsSeen.includes('integrations_v2');
-    return (unseenTodos || unseenIntegrations) ? tr('labs_new_badge') : '';
+    return unseenTodos ? tr('labs_new_badge') : '';
   }
   if (id === 'hub_update') {
     const message = phoneHubUpdateMessage(

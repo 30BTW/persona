@@ -64,7 +64,6 @@ function defaultPairedContext(overrides = {}) {
     ],
     hasScreenSharing: true,
     hasAlarms: true,
-    useIntegrationsV2: true,
     ...overrides
   };
 }
@@ -147,7 +146,15 @@ test('single-entry categories route directly while multi-entry categories open v
     page: 'labs'
   });
 
-  for (const multiCat of ['general', 'appearance', 'assistant', 'memory', 'automation', 'safety', 'models', 'agents', 'integrations', 'modules', 'devices', 'hub']) {
+  const integrationsTarget = resolveSettingsV2CategoryDestination('integrations', ctx);
+  assert.deepEqual(integrationsTarget, {
+    kind: 'direct',
+    category: 'integrations',
+    page: 'integrations'
+  });
+  assert.deepEqual(settingsV2EntriesInCategory('integrations', ctx).map((e) => e.id), ['integrations']);
+
+  for (const multiCat of ['general', 'appearance', 'assistant', 'memory', 'automation', 'safety', 'models', 'agents', 'modules', 'devices', 'hub']) {
     const target = resolveSettingsV2CategoryDestination(multiCat, ctx);
     assert.equal(target.kind, 'category', multiCat);
     assert.equal(target.page, SETTINGS_V2_CATEGORY_PREFIX + multiCat);
@@ -169,8 +176,7 @@ test('unpaired and demo visibility gating hides Hub-only groups cleanly', () => 
     pairedHub: false,
     features: [],
     hasScreenSharing: false,
-    hasAlarms: false,
-    useIntegrationsV2: false
+    hasAlarms: false
   });
   const sections = settingsV2Sections(demoCtx);
   assert.deepEqual(sections.map((s) => s.group.id), ['preferences', 'system']);
@@ -185,8 +191,7 @@ test('unpaired and demo visibility gating hides Hub-only groups cleanly', () => 
   const minimalPaired = defaultPairedContext({
     features: ['model_configuration', 'modules'],
     hasScreenSharing: false,
-    hasAlarms: false,
-    useIntegrationsV2: false
+    hasAlarms: false
   });
   // Core paired entries NEVER rely on synthetic feature flags and stay visible on minimal real hubs.
   assert.ok(settingsV2EntriesInCategory('assistant', minimalPaired).some((e) => e.id === 'assistant'));
@@ -208,17 +213,8 @@ test('unpaired and demo visibility gating hides Hub-only groups cleanly', () => 
   const olderHubMods = settingsV2EntriesInCategory('modules', defaultPairedContext({ features: ['model_configuration'] })).map((e) => e.id);
   assert.ok(olderHubMods.includes('phone_meeting_options'));
 
-  const integIds = settingsV2EntriesInCategory('integrations', minimalPaired).map((e) => e.id);
-  assert.ok(!integIds.includes('integrations'));
-  assert.ok(!integIds.includes('phone_inbox_sources'));
-  assert.ok(!integIds.includes('extensions'));
-  assert.ok(integIds.includes('channels'));
-  assert.ok(integIds.includes('connectors'));
-
-  // Either extension_manager or plugin_manager activates extensions.
-  const pluginHubInteg = settingsV2EntriesInCategory('integrations', defaultPairedContext({ features: ['plugin_manager'] })).map((e) => e.id);
-  assert.ok(pluginHubInteg.includes('extensions'));
-  assert.ok(!pluginHubInteg.includes('phone_inbox_sources'));
+  assert.deepEqual(settingsV2EntriesInCategory('integrations', minimalPaired).map((e) => e.id), ['integrations']);
+  assert.equal(resolveSettingsV2CategoryDestination('integrations', minimalPaired).page, 'integrations');
 });
 
 test('cross-category search matches category titles and entry aliases across all 4 locales', () => {
@@ -245,6 +241,12 @@ test('cross-category search matches category titles and entry aliases across all
     const claudeRes = searchSettingsV2('claude', ctx, tr);
     assert.ok(claudeRes.entries.some((m) => m.routePage === 'phone_claude_config'), `${locale} claude`);
 
+    assert.equal(tr(settingsV2CategoryMeta('integrations').titleKey), tr('integrations_v2_title'));
+    for (const titleKey of ['channels', 'connectors', 'phone_inbox_sources', 'extensions']) {
+      const results = searchSettingsV2(tr(titleKey), ctx, tr).entries.filter((m) => m.entry.category === 'integrations');
+      assert.deepEqual(results.map((m) => m.routePage), ['integrations'], `${locale} ${titleKey}`);
+    }
+
     // Empty/whitespace returns no matches.
     assert.deepEqual(searchSettingsV2('   ', ctx, tr), { categories: [], entries: [] });
   }
@@ -262,7 +264,6 @@ test('modified only detects customized assistant and device settings with zero d
   const defaultAssistantRecord = assistantSnapshotFromRecord({
     settings_v2: true,
     todos_v2: true,
-    integrations_v2: true,
     memory_dreaming: false,
     agents_highlights: false,
     timeline_highlights: false,

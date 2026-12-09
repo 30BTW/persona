@@ -1,7 +1,7 @@
 {
   "string": [
     { "name": "integrations_v2_title", "value": "集成与扩展" },
-    { "name": "phone_search_alias_integrations", "value": "集成 渠道 连接器 扩展 收件箱来源 订阅 integrations channels connectors extensions" },
+    { "name": "phone_search_alias_integrations", "value": "集成 渠道 连接器 扩展 收件箱来源 订阅 integrations channels connectors extensions 频道 机器人 消息 微信 飞书 邮件 邮箱 来源 账号 以你的名义发出 推荐订阅 静音 插件 市场 工具 安装" },
     { "name": "integrations_v2_search_placeholder", "value": "搜索集成" },
     { "name": "integrations_v2_filter_all", "value": "全部" },
     { "name": "integrations_v2_filter_channels", "value": "渠道" },
@@ -29,13 +29,6 @@
     { "name": "integrations_v2_empty_message", "value": "当前助手下没有符合筛选条件的集成。" },
     { "name": "integrations_v2_alert_badge", "value": "{count} 条告警" },
     { "name": "integrations_v2_back_to_list", "value": "全部集成" },
-    { "name": "labs_integrations_v2_title", "value": "统一集成视图" },
-    { "name": "labs_integrations_v2_hint", "value": "按助手隔离并统一管理渠道、连接器、收件箱来源与扩展，保存配置时校验修订版本防覆盖。" },
-    { "name": "labs_integrations_v2_scope", "value": "仅对当前选中的助手生效。" },
-    { "name": "labs_integrations_v2_activation", "value": "切换后在设置与配置页面立即生效。" },
-    { "name": "labs_integrations_v2_rollback", "value": "关闭后无损恢复独立的旧版渠道、连接器、收件箱来源与扩展入口。" },
-    { "name": "labs_integrations_v2_unsupported", "value": "需要支持 integrations_projection_v1 的 Hub。" },
-    { "name": "labs_integrations_v2_saved", "value": "集成视图设置已保存。" },
     { "name": "settings_conflict_title", "value": "配置已在其他设备变更" },
     { "name": "settings_conflict_message", "value": "编辑期间配置已被其他设备更新，你的草稿已保留。" },
     { "name": "settings_conflict_reload", "value": "重新加载最新" },

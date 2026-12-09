@@ -59,11 +59,9 @@ export interface SettingsV2EntryMeta {
   titleKey: string;
   assistantScoped: boolean;
   requiresPairedHub: boolean;
-  requiredAnyFeature?: string[];
   requiresRecordingModule?: boolean;
   requiresScreenSharing?: boolean;
   requiresAlarms?: boolean;
-  integrationsV2Variant?: 'only' | 'legacy';
   /** Direct native navigation page identifier (normally same as `id`). */
   routePage?: string;
   /** Non-empty cross-locale keywords to improve search discoverability across en/zh-Hans/ja. */
@@ -77,7 +75,6 @@ export interface SettingsV2VisibilityContext {
   features: string[];
   hasScreenSharing: boolean;
   hasAlarms: boolean;
-  useIntegrationsV2: boolean;
   advanced?: boolean;
 }
 
@@ -99,7 +96,6 @@ export interface SettingsV2SearchResults {
 export interface SettingsV2AssistantSnapshot {
   settings_v2?: boolean;
   todos_v2?: boolean;
-  integrations_v2?: boolean;
   memory_dreaming?: boolean;
   agents_highlights?: boolean;
   timeline_highlights?: boolean;
@@ -319,16 +315,8 @@ const ENTRIES: SettingsV2EntryMeta[] = [
     searchTerms: ['saved prompts', 'slash prompts', '常用提示词', '提示词', 'プロンプト'] },
 
   // Capabilities > Integrations
-  { id: 'integrations', category: 'integrations', titleKey: 'integrations_v2_title', assistantScoped: true, requiresPairedHub: true, integrationsV2Variant: 'only',
-    searchTerms: ['integrations', '集成', '連携'] },
-  { id: 'channels', category: 'integrations', titleKey: 'channels', assistantScoped: true, requiresPairedHub: true,
-    searchTerms: ['channels', '频道', 'チャネル'] },
-  { id: 'connectors', category: 'integrations', titleKey: 'connectors', assistantScoped: true, requiresPairedHub: true,
-    searchTerms: ['connectors', '连接器', 'コネクタ'] },
-  { id: 'phone_inbox_sources', category: 'integrations', titleKey: 'phone_inbox_sources', assistantScoped: true, requiresPairedHub: true, requiredAnyFeature: ['inbox_sources'],
-    searchTerms: ['inbox sources', '收件箱来源', '受信箱ソース'] },
-  { id: 'extensions', category: 'integrations', titleKey: 'extensions', assistantScoped: true, requiresPairedHub: true, requiredAnyFeature: ['extension_manager', 'plugin_manager'],
-    searchTerms: ['extensions', 'plugins', '扩展', '拡張機能'] },
+  { id: 'integrations', category: 'integrations', titleKey: 'integrations_v2_title', assistantScoped: true, requiresPairedHub: true,
+    searchTerms: categoryMultilingualTerms('integrations') },
 
   // System > Modules
   { id: 'phone_meeting_options', category: 'modules', titleKey: 'meetings', assistantScoped: false, requiresPairedHub: true, requiresRecordingModule: true,
@@ -391,7 +379,6 @@ export function assistantSnapshotFromRecord(raw?: Record<string, Object> | null)
   return {
     settings_v2: readRecordBool(raw, 'settings_v2'),
     todos_v2: readRecordBool(raw, 'todos_v2'),
-    integrations_v2: readRecordBool(raw, 'integrations_v2'),
     memory_dreaming: readRecordBool(raw, 'memory_dreaming'),
     agents_highlights: readRecordBool(raw, 'agents_highlights'),
     timeline_highlights: readRecordBool(raw, 'timeline_highlights'),
@@ -477,17 +464,11 @@ export function formatSettingsV2CategoryPage(category: SettingsV2CategoryId): st
 
 function entryVisible(entry: SettingsV2EntryMeta, ctx: SettingsV2VisibilityContext): boolean {
   if (entry.requiresPairedHub && !ctx.pairedHub) return false;
-  if (entry.requiredAnyFeature && entry.requiredAnyFeature.length > 0) {
-    if (!ctx.pairedHub) return false;
-    const matched = entry.requiredAnyFeature.some((feature: string) => ctx.features.includes(feature));
-    if (!matched) return false;
-  }
   if (entry.requiresRecordingModule) {
     if (!isHubModuleAllowed(RECORDING_MODULE_FEATURE, ctx.features)) return false;
   }
   if (entry.requiresScreenSharing && !ctx.hasScreenSharing) return false;
   if (entry.requiresAlarms && !ctx.hasAlarms) return false;
-  if (entry.integrationsV2Variant === 'only' && !ctx.useIntegrationsV2) return false;
   return true;
 }
 
@@ -533,7 +514,7 @@ export function settingsV2Sections(
 }
 
 /**
- * Resolves single-entry categories (`notifications`, `knowledge`, `labs`) directly to their native page
+ * Resolves single-entry categories directly to their native page
  * and multi-entry categories to `v2_category:<id>` (`SettingsV2CategoryView`).
  */
 export function resolveSettingsV2CategoryDestination(

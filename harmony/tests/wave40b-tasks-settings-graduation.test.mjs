@@ -108,8 +108,7 @@ function defaultPairedContext() {
     pairedHub: true,
     features: ['inbox_sources', 'extension_manager'],
     hasScreenSharing: true,
-    hasAlarms: true,
-    useIntegrationsV2: true
+    hasAlarms: true
   };
 }
 

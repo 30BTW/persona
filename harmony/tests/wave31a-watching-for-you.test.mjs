@@ -616,7 +616,7 @@ test('6. DemoRepository /api/v1/assistant/watches* parity with watches_mock.py',
 
 test('7. Placements, ClientModel WS hook, and 4-locale assistant_watches.json parity', () => {
   // PhoneSettingsNavigation placements
-  const advancedAssistant = phoneSettingsRows(true, 'assistant', [], true);
+  const advancedAssistant = phoneSettingsRows(true, 'assistant', true);
   assert.ok(advancedAssistant.includes('assistant_watches'));
   assert.equal(
     advancedAssistant.indexOf('assistant_watches'),

@@ -59,10 +59,6 @@ function settingIcon(id:string):Resource {
     case 'assistant_notifications': return $r('sys.symbol.bell');
     case 'push_intercepts': return $r('sys.symbol.bell_slash');
     case 'integrations': return Symbols.apps;
-    case 'channels': return $r('sys.symbol.ellipsis_bubble');
-    case 'connectors': return $r('sys.symbol.link');
-    case 'extensions': return Symbols.apps;
-    case 'phone_inbox_sources': return Symbols.inbox;
     case 'phone_live_screen': return $r('sys.symbol.desktop');
     case 'phone_native_alarms': return $r('sys.symbol.bell');
     case 'phone_health_reports': return $r('sys.symbol.heart');
@@ -134,9 +130,6 @@ function settingTint(id:string):ResourceColor {
     case 'ssh':
       return Colors.teal;
     case 'integrations':
-    case 'channels':
-    case 'phone_inbox_sources':
-    case 'connectors':
       return Colors.positive;
     case 'phone_meeting_options':
     case 'schedules':
@@ -154,8 +147,6 @@ function settingArtwork(id:string):Resource|undefined {
   switch (id) {
     case 'models': return $r('app.media.phone_settings_model');
     case 'assistant': return $r('app.media.phone_settings_profile');
-    case 'channels': return $r('app.media.phone_settings_channels');
-    case 'connectors': return $r('app.media.phone_settings_connectors');
     case 'phone_knowledge_selection': return $r('app.media.phone_settings_knowledge');
     case 'phone_meeting_options': return $r('app.media.phone_settings_meeting');
     case 'phone_language_options': return $r('app.media.phone_settings_language');
@@ -314,8 +305,7 @@ export struct SettingsDirectory {
     if (id==='phone_hubs') return tr(!this.model.connected ? 'offline' : this.model.ssh.phase==='connected' ? 'phone_hub_connected_ssh' : 'phone_hub_connected');
     if (id==='labs') {
       const unseenTodos = this.model.labsSeen !== null && !this.model.labsSeen.includes('todos_v2');
-      const unseenIntegrations = this.model.integrationsV2Supported && this.model.labsSeen !== null && !this.model.labsSeen.includes('integrations_v2');
-      return (unseenTodos || unseenIntegrations) ? tr('labs_new_badge') : '';
+      return unseenTodos ? tr('labs_new_badge') : '';
     }
     if (id==='hub_update' || id==='phone_settings_advanced') {
       const message=phoneHubUpdateMessage(Wire.text(this.hubUpdate,'state'),Wire.bool(Wire.object(this.hubUpdate,'latest'),'newer'),Wire.text(this.hubUpdate,'channel'));
@@ -359,7 +349,7 @@ export struct SettingsDirectory {
         return Wire.bool(capability,'enabled') && Wire.bool(capability,'screen_sharing');
       });
     });
-    return phoneSettingsRows(this.advanced,group,this.model.features,!!this.model.profile.id&&!this.model.demo,screens,canIUse('SystemCapability.Notification.ReminderAgent'),this.model.useIntegrationsV2());
+    return phoneSettingsRows(this.advanced,group,!!this.model.profile.id&&!this.model.demo,screens,canIUse('SystemCapability.Notification.ReminderAgent'));
   }
   private restoreSearchFocus(): void {
     const query=this.initialQuery, scope=this.model.scope();
