@@ -372,7 +372,9 @@ func TestDistBudget(t *testing.T) {
 	// reporting, attributing ACP `SIGTERM`/exit logs with explicit teardown reasons, and adding UTC RFC3339
 	// timestamps to `companion.mjs` (`antigravity/{companion.mjs,lib/{acp,runtime,start-gate}.js}`, #26408)
 	// adds 1,381 B (471,019 B -> 472,400 B, measured with Go 1.27.1).
-	const budget = 472_400
+	// Settling stale native-working summaries in `integrations/antigravity/lib/runtime.js` when `session.interrupt`
+	// runs with no active turn adds 41 B (472,400 B -> 472,441 B).
+	const budget = 472_441
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

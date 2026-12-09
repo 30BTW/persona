@@ -267,3 +267,36 @@ test('withoutStaleWorking masks stale CANCELING and BUSY summaries after cancel 
     )
   }
 })
+
+test('session.interrupt settles stale native-working summaries when no active turn exists and unmasks on newer steps', async (t) => {
+  for (const staleStatus of ['CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_CANCELING', 'CASCADE_RUN_STATUS_BUSY']) {
+    const { node, calls, setSummary, row, stepCount } = await setupSession(t, {
+      summaryStatus: staleStatus,
+      triggerStale: 'none',
+    })
+
+    await until(
+      `initial ${staleStatus} row reports working`,
+      () => row()?.status === 'working',
+      SLOW,
+    )
+
+    const res = await node.peer.call('session.interrupt', { session_id: SESSION })
+    assert.equal(res?.settled, true)
+    assert.equal(calls().some((c) => c.method === 'session/prompt'), false, 'must not spawn a prompt just to interrupt stale state')
+
+    await until(
+      `interrupt clears stale ${staleStatus} out of working`,
+      () => row() && row().status !== 'working',
+      SLOW,
+    )
+
+    setSummary(staleStatus, stepCount + 1)
+    await node.peer.call('session.rename', { session_id: SESSION, title: `Resumed ${staleStatus}` })
+    await until(
+      `new native step unmasks ${staleStatus} after idle interrupt`,
+      () => row()?.title === `Resumed ${staleStatus}` && row()?.status === 'working',
+      SLOW,
+    )
+  }
+})
