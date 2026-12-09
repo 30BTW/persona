@@ -92,10 +92,10 @@ func (h settingsHost) ReadCopyPreferences(ctx context.Context) (settings.CopyPre
 	if !ok {
 		return nil, false, errAssistantSettingsUnread
 	}
-	return v.copyPreferences(), v.settingsV2On(), nil
+	return v.copyPreferences(), h.s.SettingsV2Enabled(ctx), nil
 }
 func (h settingsHost) UpdateCopyPreferences(ctx context.Context, fn func(settings.CopyPreferences, bool) error) error {
-	_, err := h.s.updateSettings(ctx, func(v *Settings) error { return fn(v.copyPreferences(), v.settingsV2On()) })
+	_, err := h.s.updateSettings(ctx, func(v *Settings) error { return fn(v.copyPreferences(), h.s.SettingsV2Enabled(ctx)) })
 	return err
 }
 func (h settingsHost) CopySettingsChanged(ctx context.Context) {

@@ -359,11 +359,14 @@ func TestRename(t *testing.T) {
 	}
 }
 
-// The legacy persona_settings list includes assistant and hub settings. The assistant changes its own settings after phone approval and forwards the hub's settings to the hub.
+// The filtered list includes assistant and Hub settings. Setting changes still use their owning handler.
 func TestSettingsTool(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeHub().withMachine()
 	f.launcherList = []proto.Launcher{{Name: "claude"}, {Name: "fast", Model: "m-fast"}}
+	f.answerApp(AppSettings, assistantwire.SettingsListFiltered, func(json.RawMessage) (any, error) {
+		return assistantwire.SettingsCatalog{Settings: []Setting{{Key: "notifications.low_distraction"}}}, nil
+	})
 	s := newTestService(t, f)
 	setSettings(t, s, func(v *Settings) { v.SettingsV2.state = labsOff })
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "chosen", Effort: "high"})
@@ -371,9 +374,11 @@ func TestSettingsTool(t *testing.T) {
 		r := s.Tool(ctx, ToolCall{Name: "persona_settings", Arguments: json.RawMessage(args), MachineID: "server", SessionID: "c1"})
 		return r.Content[0].Text
 	}
-	if out := tool(`{}`); !strings.Contains(out, "- assistant.launcher (Persona 的启动器)") || !strings.Contains(out, "- inbox.rules (收件箱分拣规则)") ||
-		strings.Index(out, "assistant.notes") > strings.Index(out, "inbox.rules") {
-		t.Fatalf("list:\n%s", out)
+	if out := tool(`{"action":"list","query":"assistant.launcher"}`); !strings.Contains(out, "- assistant.launcher [assistant]") {
+		t.Fatalf("list assistant setting:\n%s", out)
+	}
+	if out := tool(`{"action":"list","query":"notifications.low_distraction"}`); !strings.Contains(out, "- notifications.low_distraction [notifications]") {
+		t.Fatalf("list Hub setting:\n%s", out)
 	}
 	if out := tool(`{"action":"get","key":"inbox.rules"}`); !strings.HasPrefix(out, "the hub's: ") {
 		t.Fatalf("a hub setting: %s", out)
@@ -611,10 +616,11 @@ func (h labsSeenHub) Broadcast(ctx context.Context, b Broadcast) {
 func readLabsSeen(t *testing.T, w *httptest.ResponseRecorder) []string {
 	t.Helper()
 	var view struct {
-		Seen []string `json:"labs_seen"`
+		Seen       []string `json:"labs_seen"`
+		SettingsV2 bool     `json:"settings_v2"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &view); w.Code != http.StatusOK || err != nil || view.Seen == nil {
-		t.Fatalf("want a successful view with a labs_seen array, got %d %s", w.Code, w.Body)
+	if err := json.Unmarshal(w.Body.Bytes(), &view); w.Code != http.StatusOK || err != nil || view.Seen == nil || !view.SettingsV2 {
+		t.Fatalf("want a successful view with a labs_seen array and settings_v2: true, got %d %s", w.Code, w.Body)
 	}
 	return view.Seen
 }
@@ -640,8 +646,8 @@ func TestLabsSeenSettingsRouteAndBroadcast(t *testing.T) {
 			t.Fatalf("invalid receipt %s: %d %s", body, w.Code, w.Body)
 		}
 	}
-	want := []string{"terminal", "work_guide"}
-	for _, body := range []string{`{"labs_seen":[" work_guide ","terminal","work_guide"]}`, `{"labs_seen":["terminal"]}`, `{"labs_seen":[]}`} {
+	want := []string{"settings_v2", "terminal", "work_guide"}
+	for _, body := range []string{`{"labs_seen":["settings_v2"," work_guide ","terminal","work_guide"]}`, `{"labs_seen":["terminal"]}`, `{"labs_seen":[]}`} {
 		if got := readLabsSeen(t, e.doAs(roleFull, "PUT", path, body)); !slices.Equal(got, want) {
 			t.Fatalf("PUT %s: %v, want %v", body, got, want)
 		}
@@ -658,8 +664,13 @@ func TestLabsSeenSettingsRouteAndBroadcast(t *testing.T) {
 	if len(h.events) != 0 || len(f.pushed()) != 0 || len(f.lastSnapshot().Interactions) != 0 {
 		t.Fatal("duplicate receipts broadcast or marking seen asked for approval")
 	}
-	want = []string{"terminal", "todos_v2", "work_guide"}
-	if got := readLabsSeen(t, e.do("PUT", path, `{"labs_seen":["todos_v2"],"recent_task_chats":true}`)); !slices.Equal(got, want) {
+	want = []string{"settings_v2", "terminal", "todos_v2", "work_guide"}
+	seq := f.lastSnapshot().Seq
+	w, _ = permissionSettingsRequest(t, s, http.MethodPatch, path, s.managerIdentity(), "full", `{"settings_v2":true,"labs_seen":["settings_v2","todos_v2"]}`)
+	if got := readLabsSeen(t, w); !slices.Equal(got, want) || f.lastSnapshot().Seq != seq {
+		t.Fatalf("receipt with compatibility flag: got %v, want %v without publishing a profile change", got, want)
+	}
+	if got := readLabsSeen(t, e.do("PUT", path, `{"labs_seen":["settings_v2"],"recent_task_chats":true}`)); !slices.Equal(got, want) {
 		t.Fatalf("mixed settings update: %v, want %v", got, want)
 	}
 	if got := readLabsSeen(t, e.do("PUT", path, `{"main_tasks_quiet":false}`)); !slices.Equal(got, want) {

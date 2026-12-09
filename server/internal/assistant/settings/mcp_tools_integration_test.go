@@ -17,7 +17,7 @@ import (
 func TestMCPDiscoverySettingsInvalidation(t *testing.T) {
 	hub := newBatchTestHub("en", false)
 	store := &platformtest.MemStore{}
-	if err := store.PutSetting(t.Context(), "assistant", json.RawMessage(`{"todos_v2":false,"tasks_kernel":false}`)); err != nil {
+	if err := store.PutSetting(t.Context(), "assistant", json.RawMessage(`{"todos_v2":false,"tasks_kernel":false,"settings_v2":false}`)); err != nil {
 		t.Fatal(err)
 	}
 	s := assistant.New(assistant.Options{Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
@@ -48,8 +48,8 @@ func TestMCPDiscoverySettingsInvalidation(t *testing.T) {
 		{"work guide", `{"work_guide":false}`, http.StatusOK, true},
 		{"dashboards", `{"dashboards":true}`, http.StatusOK, true},
 		{"same dashboards value", `{"dashboards":true}`, http.StatusOK, false},
-		{"disable settings v2", `{"settings_v2":false}`, http.StatusOK, true},
-		{"reenable settings v2", `{"settings_v2":true}`, http.StatusOK, true},
+		{"reject settings v2 opt-out", `{"settings_v2":false}`, http.StatusConflict, false},
+		{"acknowledge settings v2", `{"settings_v2":true}`, http.StatusOK, false},
 		{"disable tasks kernel", `{"tasks_kernel":false}`, http.StatusConflict, false},
 		{"reset tasks kernel", `{"tasks_kernel":null}`, http.StatusOK, false},
 		{"disable todos v2", `{"todos_v2":false}`, http.StatusConflict, false},
@@ -92,5 +92,39 @@ func TestMCPDiscoverySettingsInvalidation(t *testing.T) {
 	s.ProfileChanged(t.Context())
 	if after := list(t); after.Revision == before.Revision || after.ToolLanguage != "ja" {
 		t.Fatalf("locale refresh: revision changed = %t, language = %q", after.Revision != before.Revision, after.ToolLanguage)
+	}
+}
+
+func TestSettingsV2ProfileWriteRequiresExplicitManagerAndBoolean(t *testing.T) {
+	store := &platformtest.MemStore{}
+	s := assistant.New(assistant.Options{Hub: newBatchTestHub("en", false), Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	const manager = assistantwire.AssistantID
+	for _, tc := range []struct {
+		name, target, role, body string
+		status                   int
+	}{
+		{"string before manager check", "another", "full", `{"settings_v2":"false"}`, http.StatusBadRequest},
+		{"number", manager, "full", `{"settings_v2":1}`, http.StatusBadRequest},
+		{"missing manager true", "", "full", `{"settings_v2":true}`, http.StatusBadRequest},
+		{"missing manager false", "", "full", `{"settings_v2":false}`, http.StatusBadRequest},
+		{"different manager", "another", "full", `{"settings_v2":false}`, http.StatusForbidden},
+		{"read-only role", manager, "read", `{"settings_v2":false}`, http.StatusForbidden},
+	} {
+		for _, method := range []string{http.MethodPut, http.MethodPatch} {
+			t.Run(method+"/"+tc.name, func(t *testing.T) {
+				r := httptest.NewRequestWithContext(t.Context(), method, "/api/v1/assistant", strings.NewReader(tc.body))
+				r.Header.Set(assistantwire.ManagerHeader, tc.target)
+				r.Header.Set(assistant.RoleHeader, tc.role)
+				w := httptest.NewRecorder()
+				s.ServeHTTP(w, r)
+				if w.Code != tc.status {
+					t.Fatalf("%s: %d %s, want %d", method, w.Code, w.Body, tc.status)
+				}
+			})
+		}
+	}
+	var raw json.RawMessage
+	if ok, err := store.Setting(t.Context(), "assistant", &raw); err != nil || ok {
+		t.Fatalf("a rejected patch saved settings: %s, found %t, error %v", raw, ok, err)
 	}
 }

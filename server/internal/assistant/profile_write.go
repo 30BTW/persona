@@ -98,17 +98,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
-	if in.LabsSeen != nil {
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(raw, &fields) == nil && len(fields) == 1 {
-			if err := settings.PutLabsSeen(ctx, settingsHost{s, s}, labsSeen); err != nil {
-				writeSettingsSaveError(w, err)
-			} else {
-				apierr.WriteJSON(w, s.view(ctx, false))
-			}
-			return
-		}
-	}
 	if in.Permission != nil {
 		if err := json.Unmarshal(in.Permission, &in.DefaultPermissionMode); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
@@ -138,6 +127,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	case in.TasksKernel != nil && !*in.TasksKernel:
 		apierr.WriteCode(w, http.StatusConflict, "tasks_kernel_graduated", i18n.Err("assistant-profile.tasks_kernel_graduated"))
 		return
+	case in.SettingsV2.state == labsOff:
+		apierr.WriteCode(w, http.StatusConflict, "settings_v2_graduated", i18n.Err("assistant-profile.settings_v2_graduated"))
+		return
 	}
 	if !acceptIntegrationsV2Write(w, in.IntegrationsV2, in.ExpectedIntegrationsV2) {
 		return
@@ -146,6 +138,23 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		(in.TasksKernel != nil && in.ExpectedTasksKernel != nil && !*in.ExpectedTasksKernel) {
 		apierr.WriteCode(w, http.StatusConflict, "configuration_conflict", i18n.Err("extension-status.settings_moved"))
 		return
+	}
+	// Compatibility-only patches can use the same path as Labs receipts.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) == nil {
+		for key := range fields {
+			if strings.EqualFold(key, "settings_v2") {
+				delete(fields, key)
+			}
+		}
+		if len(fields) == 0 || len(fields) == 1 && in.LabsSeen != nil {
+			if err := settings.PutLabsSeen(ctx, settingsHost{s, s}, labsSeen); err != nil {
+				writeSettingsSaveError(w, err)
+			} else {
+				apierr.WriteJSON(w, s.view(ctx, false))
+			}
+			return
+		}
 	}
 	if err := settings.ValidateVisualAnswers(in.VisualAnswersDensityRaw, in.ExpectedVisualAnswersDensity, &in.VisualAnswersDensity); err != nil {
 		apierr.Write(w, http.StatusBadRequest, err)
@@ -714,9 +723,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.ConversationTopicsAuto != nil {
 			v.ConversationTopicsAuto = in.ConversationTopicsAuto
 		}
-		if in.SettingsV2.isSet() {
-			v.SettingsV2 = in.SettingsV2
-		}
 		if in.RestartAutoResume != nil {
 			v.RestartAutoResume = in.RestartAutoResume
 		}
@@ -972,7 +978,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if retentionTouched {
 		s.todos.reclaimWake.Notify()
 	}
-	settingsV2Changed := saved.settingsV2On() != beforeTodoSettings.settingsV2On()
 	todoProjectionChanged := todoRevisionPrefsOf(saved) != todoRevisionPrefsOf(beforeTodoSettings)
 	if todoProjectionChanged {
 		s.todoRevisionChanged()
@@ -980,7 +985,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if retentionTouched || todoProjectionChanged || leadersReordered || saved.todosV2AutoSeenMode() != beforeTodoSettings.todosV2AutoSeenMode() ||
 		saved.todosV2QuietHours() != beforeTodoSettings.todosV2QuietHours() ||
 		saved.todosV2DigestWindowMinutes() != beforeTodoSettings.todosV2DigestWindowMinutes() ||
-		settingsV2Changed ||
 		saved.agentsHighlightsOn() != beforeTodoSettings.agentsHighlightsOn() ||
 		saved.timelineHighlightsOn() != beforeTodoSettings.timelineHighlightsOn() ||
 		saved.collaborationRolesOn() != beforeTodoSettings.collaborationRolesOn() ||
