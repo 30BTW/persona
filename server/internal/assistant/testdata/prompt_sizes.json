@@ -84,7 +84,7 @@
   "mcp_tools.assistant#mail_search": 718,
   "mcp_tools.assistant#mail_send": 985,
   "mcp_tools.assistant#message_send": 715,
-  "mcp_tools.assistant#model_probe": 949,
+  "mcp_tools.assistant#model_probe": 945,
   "mcp_tools.assistant#model_profile_capture": 262,
   "mcp_tools.assistant#model_profile_clear": 222,
   "mcp_tools.assistant#model_profile_deactivate": 211,

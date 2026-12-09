@@ -23,14 +23,18 @@ import (
 // model_probe is deliberately a narrow MCP facade over the manager's stored-provider probe transport. In particular,
 // its input is not probeInput: callers cannot supply a draft URL, credentials, headers, proxy, or via-machine route.
 const (
-	modelProbeMaxSamples       = 10
-	modelProbeMaxPromptBytes   = 16 << 10
+	modelProbeMaxSamples = 10
+	// A 128 KiB per-sample prompt covers controlled long-context evaluations. The raw JSON envelope is sized for all
+	// ten samples at that bound even when every byte is escaped as a six-byte JSON escape, plus the fixed fields.
+	modelProbeMaxPromptBytes   = 128 << 10
 	modelProbeMaxLabelRunes    = 128
-	modelProbeMaxTokens        = 1024
-	modelProbeMaxTimeout       = 30
-	modelProbeMaxResponseBytes = 1 << 20
-	modelProbeMaxTextBytes     = 8 << 10
-	modelProbeMaxInputBytes    = 192 << 10
+	modelProbeDefaultMaxTokens = 256
+	modelProbeMaxTokens        = 8192
+	modelProbeDefaultTimeout   = 30
+	modelProbeMaxTimeout       = 180
+	modelProbeMaxResponseBytes = 4 << 20
+	modelProbeMaxTextBytes     = 32 << 10
+	modelProbeMaxInputBytes    = 8 << 20
 )
 
 type modelProbeInput struct {
@@ -188,21 +192,35 @@ func applyModelProbeEffort(body map[string]any, api, model, effort string) bool 
 	return true
 }
 
+type modelProbeOptions struct {
+	concurrency    int
+	maxTokens      int
+	timeoutSeconds int
+}
+
+func resolveModelProbeOptions(in modelProbeInput) (modelProbeOptions, error) {
+	concurrency, err := modelProbeInt(in.Concurrency, 1, 1, 4, "concurrency")
+	if err != nil {
+		return modelProbeOptions{}, err
+	}
+	maxTokens, err := modelProbeInt(in.MaxTokens, modelProbeDefaultMaxTokens, 1, modelProbeMaxTokens, "max_tokens")
+	if err != nil {
+		return modelProbeOptions{}, err
+	}
+	timeoutSeconds, err := modelProbeInt(in.TimeoutSeconds, modelProbeDefaultTimeout, 1, modelProbeMaxTimeout, "timeout_seconds")
+	if err != nil {
+		return modelProbeOptions{}, err
+	}
+	return modelProbeOptions{concurrency: concurrency, maxTokens: maxTokens, timeoutSeconds: timeoutSeconds}, nil
+}
+
 func (c *Component) ToolModelProbe(ctx context.Context, args json.RawMessage) (string, error) {
 	started := time.Now()
 	in, err := decodeModelProbeInput(args)
 	if err != nil {
 		return "", err
 	}
-	concurrency, err := modelProbeInt(in.Concurrency, 1, 1, 4, "concurrency")
-	if err != nil {
-		return "", err
-	}
-	maxTokens, err := modelProbeInt(in.MaxTokens, 256, 1, modelProbeMaxTokens, "max_tokens")
-	if err != nil {
-		return "", err
-	}
-	timeoutSeconds, err := modelProbeInt(in.TimeoutSeconds, modelProbeMaxTimeout, 1, modelProbeMaxTimeout, "timeout_seconds")
+	options, err := resolveModelProbeOptions(in)
 	if err != nil {
 		return "", err
 	}
@@ -245,7 +263,7 @@ func (c *Component) ToolModelProbe(ctx context.Context, args json.RawMessage) (s
 	}
 	jobs := make(chan int)
 	var wg sync.WaitGroup
-	for range min(concurrency, len(in.Samples)) {
+	for range min(options.concurrency, len(in.Samples)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -253,7 +271,7 @@ func (c *Component) ToolModelProbe(ctx context.Context, args json.RawMessage) (s
 				// send can settle auto authentication on its target. Each sample therefore owns a copy; the resolved
 				// transport itself is read-only and retains the registered via-machine route.
 				target := t
-				out.Results[i] = target.runModelProbeSample(ctx, in.Samples[i], i, maxTokens, time.Duration(timeoutSeconds)*time.Second)
+				out.Results[i] = target.runModelProbeSample(ctx, in.Samples[i], i, options.maxTokens, time.Duration(options.timeoutSeconds)*time.Second)
 			}
 		}()
 	}

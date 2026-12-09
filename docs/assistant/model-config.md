@@ -142,16 +142,18 @@ quota. It does not write settings, profiles, purposes, launchers, conversation s
 compatibility cache entries. Restricted Inbox handling chats do not receive the tool.
 
 Each sample has a required nonempty `user` and optional `system`, `id`, and `label`. Combined system+user input is at most
-16 KiB per sample; IDs and labels are at most 128 Unicode code points. Concurrency is 1–4 (default 1), `max_tokens` is 1–1024 (default
-256), and each sample's end-to-end timeout is 1–30 seconds (default 30). A direct provider response is read up to 1 MiB.
-A `via_machine` response is first buffered by the existing `model.http` transport under its separate 16 MiB cap, then
-subject to the same 1 MiB probe parsing cap. Returned text is credential-redacted and UTF-8-safely truncated to 8 KiB;
-redaction replaces every occurrence of a stored credential/header value, even when it appears as ordinary answer text.
-Provider-controlled block types and `Retry-After` are redacted too. A usage entry whose field name requires redaction is
-omitted rather than returned under a colliding `***` key; ordinary numeric usage is unchanged.
+128 KiB per sample; IDs and labels are at most 128 Unicode code points. Concurrency is 1–4 (default 1), `max_tokens` is
+1–8192 (default 256), and each sample's end-to-end timeout is 1–180 seconds (default 30). The raw JSON argument envelope
+is capped at 8 MiB, which covers all ten samples at the prompt bound with JSON escaping and the fixed fields. A direct
+provider response is read up to 4 MiB. A `via_machine` response is first buffered by the existing `model.http` transport
+under its separate 16 MiB cap, then subject to the same 4 MiB probe parsing cap. Returned text is credential-redacted and
+UTF-8-safely truncated to 32 KiB; redaction replaces every occurrence of a stored credential/header value, even when it
+appears as ordinary answer text. Provider-controlled block types and `Retry-After` are redacted too. A usage entry whose
+field name requires redaction is omitted rather than returned under a colliding `***` key; ordinary numeric usage is
+unchanged.
 Results remain in input order and report `index`,
 optional `id`/`label`, `ok`, full sample `ms`, `http_status`, redacted `error`, ordered unique `block_types`, bounded
-`text`, separate `text_truncated` (the 8 KiB output cap) and `generation_truncated` (the provider's token limit), optional
+`text`, separate `text_truncated` (the 32 KiB output cap) and `generation_truncated` (the provider's token limit), optional
 numeric `usage`, and the number of compatibility `attempts`. Messages block types include `thinking` and
 `text`; Chat reports `reasoning_content` and `text` without returning reasoning as answer text. The top level reports the
 resolved provider/API/model/effort and total/succeeded/failed/total_ms.

@@ -454,16 +454,16 @@ func TestModelProbeValidatesEverythingBeforeSending(t *testing.T) {
 		{"missing user", `{"provider":"managed","samples":[{"system":"x"}]}`},
 		{"empty user", `{"provider":"managed","samples":[{"user":""}]}`},
 		{"unsupported API", `{"provider":"managed","api":"responses","samples":[{"user":"x"}]}`},
-		{"prompt too large", `{"provider":"managed","samples":[{"system":"` + strings.Repeat("s", 8192) + `","user":"` + strings.Repeat("u", 8193) + `"}]}`},
+		{"prompt too large", `{"provider":"managed","samples":[{"system":"` + strings.Repeat("s", 65536) + `","user":"` + strings.Repeat("u", 65537) + `"}]}`},
 		{"id too large", `{"provider":"managed","samples":[{"id":"` + strings.Repeat("i", 129) + `","user":"x"}]}`},
 		{"Unicode id too large", `{"provider":"managed","samples":[{"id":"` + strings.Repeat("界", 129) + `","user":"x"}]}`},
 		{"label too large", `{"provider":"managed","samples":[{"label":"` + strings.Repeat("l", 129) + `","user":"x"}]}`},
 		{"concurrency zero", `{"provider":"managed","concurrency":0,"samples":[{"user":"x"}]}`},
 		{"concurrency high", `{"provider":"managed","concurrency":5,"samples":[{"user":"x"}]}`},
 		{"tokens zero", `{"provider":"managed","max_tokens":0,"samples":[{"user":"x"}]}`},
-		{"tokens high", `{"provider":"managed","max_tokens":1025,"samples":[{"user":"x"}]}`},
+		{"tokens high", `{"provider":"managed","max_tokens":8193,"samples":[{"user":"x"}]}`},
 		{"timeout zero", `{"provider":"managed","timeout_seconds":0,"samples":[{"user":"x"}]}`},
-		{"timeout high", `{"provider":"managed","timeout_seconds":31,"samples":[{"user":"x"}]}`},
+		{"timeout high", `{"provider":"managed","timeout_seconds":181,"samples":[{"user":"x"}]}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -527,13 +527,13 @@ func TestModelProbeChatCompatibilityRetriesAreReportedAndNotCached(t *testing.T)
 
 func TestModelProbeTextIsRedactedAndUTF8Truncated(t *testing.T) {
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = fmt.Fprintf(w, `{"type":"message","content":[{"type":"text","text":%q}]}`, fakeKey+":"+strings.Repeat("界", 4000))
+		_, _ = fmt.Fprintf(w, `{"type":"message","content":[{"type":"text","text":%q}]}`, fakeKey+":"+strings.Repeat("界", 12000))
 	}))
 	defer gateway.Close()
 	s, _ := modelProbeTestService(t, "messages", gateway.URL)
 	out, _ := runModelProbeTest(t, s, `{"provider":"managed","samples":[{"user":"ping"}]}`)
 	got := out.Results[0]
-	if !got.OK || !got.TextTruncated || len(got.Text) > 8<<10 || !utf8.ValidString(got.Text) || !strings.HasPrefix(got.Text, "***:") {
+	if !got.OK || !got.TextTruncated || len(got.Text) > 32<<10 || !utf8.ValidString(got.Text) || !strings.HasPrefix(got.Text, "***:") {
 		t.Fatalf("bounded text: bytes=%d valid=%v truncated=%v text=%q", len(got.Text), utf8.ValidString(got.Text), got.Text, got.Text)
 	}
 }
