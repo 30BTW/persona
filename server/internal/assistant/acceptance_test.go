@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -926,5 +927,122 @@ func TestAcceptedBigFeatureWithUserCheckWaitsForTheOwner(t *testing.T) {
 	}
 	if n := waitingForOwner(s); n != 1 {
 		t.Fatalf("%d waiting for the owner", n)
+	}
+}
+
+// If an ask is accepted while remindAcceptance's book lock is released (for
+// example during chat status / todo lookup), remindAcceptance must recheck
+// eligibility under b.mu and must not post a redundant reminder card.
+func TestRemindAcceptanceSkipsAskAcceptedBeforePost(t *testing.T) {
+	needsLarkLayer(t)
+	ctx := context.Background()
+	s, f, posts := acceptService(t)
+	todo := startedTask(t, s, f)
+	agentTurn(s, f, proto.StatusWorking, "", 0)
+	turnWithRecordedDeployment(t, s, f)
+	waitAcceptCard(t, s, todo.ID, posts)
+	waitReportQueue(t, s)
+
+	loc := s.location(ctx)
+	s.accept.mu.Lock()
+	s.accept.asks[todo.ID].AskedAt = time.Now().Add(-30 * time.Hour)
+	s.accept.mu.Unlock()
+
+	acceptedInHook := false
+	s.acceptSweepHook = func(id string) {
+		if !acceptedInHook && id == todo.ID {
+			acceptedInHook = true
+			if !s.accepted(ctx, id, "") {
+				t.Errorf("accepted(%s) returned false", id)
+			}
+		}
+	}
+
+	now := time.Now().In(loc)
+	before := len(posts())
+	s.remindAcceptance(time.Date(now.Year(), now.Month(), now.Day(), 10, 0, 0, 0, loc))
+	for _, p := range posts()[before:] {
+		if strings.Contains(p, "还没验收") {
+			t.Fatalf("posted reminder for ask accepted before send:\n%s", p)
+		}
+	}
+}
+
+// If a task reopens and opens a new acceptance round while remindAcceptance's
+// Feishu Post for the earlier round is in flight, the late reminder must not
+// stamp the new round's RemindedAt or attach to the new round's Messages; it
+// must be recorded in Earlier so replying Pass on the stale reminder cannot
+// accept the new round.
+func TestRemindAcceptanceReplacedRoundDuringPostRecordsEarlier(t *testing.T) {
+	needsLarkLayer(t)
+	ctx := context.Background()
+	s, f, posts := acceptService(t)
+	todo := startedTask(t, s, f)
+	agentTurn(s, f, proto.StatusWorking, "", 0)
+	turnWithRecordedDeployment(t, s, f)
+	waitAcceptCard(t, s, todo.ID, posts)
+	waitReportQueue(t, s)
+
+	round1 := askOf(s, todo.ID)
+	round1At := time.Now().Add(-30 * time.Hour).UTC()
+	s.accept.mu.Lock()
+	s.accept.asks[todo.ID].AskedAt = round1At
+	s.accept.mu.Unlock()
+
+	const staleRemID = "om_stale_reminder"
+	const round2ID = "om_round2_card"
+	round2At := time.Now().UTC()
+	replaced := false
+	f.answerApp(AppFeishu, FeishuPost, func(raw json.RawMessage) (any, error) {
+		var m struct {
+			Card string `json:"card"`
+		}
+		_ = json.Unmarshal(raw, &m)
+		if strings.Contains(m.Card, "还没验收") && !replaced {
+			replaced = true
+			if err := s.reopenTodo(ctx, todo.ID); err != nil {
+				t.Errorf("reopenTodo: %v", err)
+			}
+			s.accept.mu.Lock()
+			s.accept.asks[todo.ID] = &acceptAsk{
+				MessageID: round2ID,
+				Messages:  []string{round2ID},
+				Earlier:   []string{round1.MessageID},
+				MachineID: round1.MachineID,
+				SessionID: round1.SessionID,
+				Changed:   "round 2 change",
+				How:       "check round 2",
+				AskedAt:   round2At,
+			}
+			s.accept.mu.Unlock()
+			return map[string]any{"message_id": staleRemID}, nil
+		}
+		return map[string]any{"message_id": "om_other"}, nil
+	})
+
+	loc := s.location(ctx)
+	now := time.Now().In(loc)
+	s.remindAcceptance(time.Date(now.Year(), now.Month(), now.Day(), 10, 0, 0, 0, loc))
+
+	if !replaced {
+		t.Fatal("reminder Post hook never fired")
+	}
+	got := askOf(s, todo.ID)
+	if got == nil || !got.AskedAt.Equal(round2At) {
+		t.Fatalf("expected round 2 ask, got %+v", got)
+	}
+	if !got.RemindedAt.IsZero() {
+		t.Fatalf("stale round 1 reminder stamped round 2 RemindedAt = %v", got.RemindedAt)
+	}
+	if slices.Contains(got.Messages, staleRemID) {
+		t.Fatalf("stale round 1 reminder %q attached to round 2 Messages %v", staleRemID, got.Messages)
+	}
+	if !slices.Contains(got.Earlier, staleRemID) {
+		t.Fatalf("stale round 1 reminder %q missing from round 2 Earlier %v", staleRemID, got.Earlier)
+	}
+	// A Pass reply to the stale reminder card must not accept round 2.
+	s.acceptReply(ctx, "om_reply_stale", "通过", false, staleRemID, "")
+	if after := askOf(s, todo.ID); after == nil || !after.AcceptedAt.IsZero() {
+		t.Fatalf("Pass reply to stale round 1 reminder accepted round 2: %+v", after)
 	}
 }

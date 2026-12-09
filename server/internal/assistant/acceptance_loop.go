@@ -241,6 +241,10 @@ func (s *Service) retryAcceptance(now time.Time) {
 	}
 }
 
+func acceptReminderDue(a *acceptAsk, today time.Time) bool {
+	return a != nil && a.MessageID != "" && !a.Conclusion && a.AcceptedAt.IsZero() && a.AskedAt.Before(today) && a.RemindedAt.Before(today)
+}
+
 func (s *Service) remindAcceptance(now time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -262,7 +266,7 @@ func (s *Service) remindAcceptance(now time.Time) {
 	for id, a := range b.asks {
 		// A card again only for an ask that has a card; a card-less one (NoCard) is listed by the briefing and the board,
 		// and so is a conclusion: it was pushed once, and the next pushes are the briefing's (#1226).
-		if a.MessageID != "" && !a.Conclusion && a.AcceptedAt.IsZero() && a.AskedAt.Before(today) && a.RemindedAt.Before(today) {
+		if acceptReminderDue(a, today) {
 			due = append(due, id)
 			seen[id] = a.AskedAt
 		}
@@ -287,8 +291,8 @@ func (s *Service) remindAcceptance(now time.Time) {
 		}
 		b.mu.Lock()
 		a := b.asks[id]
-		if a == nil || !a.AskedAt.Equal(seen[id]) {
-			// Gone, or a new round asked while the book was unlocked (the todo read is from before it): not this card.
+		if !acceptReminderDue(a, today) || !a.AskedAt.Equal(seen[id]) {
+			// Gone, already answered/reminded, or a new round asked while the book was unlocked: not this card.
 			b.mu.Unlock()
 			continue
 		}
@@ -301,7 +305,7 @@ func (s *Service) remindAcceptance(now time.Time) {
 			s.boardChanged()
 			continue
 		}
-		cp := *a
+		cp := copyAcceptAsk(a)
 		b.mu.Unlock()
 		mid, err := s.chat().Post(ctx, larkhost.Target{}, "", s.acceptCard(ctx, t, cp, true), cp.Changed, "")
 		if err != nil {
@@ -310,15 +314,19 @@ func (s *Service) remindAcceptance(now time.Time) {
 		}
 		b.mu.Lock()
 		var done *acceptAsk
-		if a := b.asks[id]; a != nil {
+		if a := b.asks[id]; a != nil && a.AskedAt.Equal(cp.AskedAt) {
 			a.RemindedAt = now.UTC()
 			a.Messages = append(a.Messages, mid)
 			if !a.AcceptedAt.IsZero() {
-				cp := *a // passed while the reminder went out: that card says so too
-				done = &cp
+				c := copyAcceptAsk(a) // passed while the reminder went out: that card says so too
+				done = &c
 			}
+			s.saveAcceptLocked(ctx)
+		} else if a != nil {
+			// Another round asks now (the todo reopened and deployed again meanwhile): this card is an earlier round's.
+			a.Earlier = lastOf(append(slices.Clone(a.Earlier), mid), acceptEarlierMost)
+			s.saveAcceptLocked(ctx)
 		}
-		s.saveAcceptLocked(ctx)
 		b.mu.Unlock()
 		if done != nil {
 			if err := s.chat().UpdateCard(ctx, mid, s.acceptCard(ctx, t, *done, false)); err != nil {
