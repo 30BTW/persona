@@ -1,6 +1,6 @@
 // Health reports (docs/assistant/health.md"Health reports", #4998): what was uploaded to the health space's reports/, on the home page. Opens
 // the record the health conversation wrote and the original, and deletes both.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, enc, errorText, fileDownloadURL } from "../../lib/api";
 import { bytes } from "../../lib/format";
 import { onHubEvent } from "../../lib/store";
@@ -19,15 +19,25 @@ export function HealthReports({ mid, unavailable = "", version }: { mid?: string
   const [failure, setFailure] = useState("");
   const error = failure || (mid ? "" : unavailable);
   const [open, setOpen] = useState<HealthReport | null>(null);
+  const seq = useRef(0);
   const load = useCallback(async () => {
+    const n = ++seq.current;
     if (!mid) return;
     try {
       const r = await api<{ reports: HealthReport[] }>(reportsPath(mid));
+      if (n !== seq.current) return;
       setList(r.reports ?? []);
       setFailure("");
     } catch (e) {
+      if (n !== seq.current) return;
       setFailure(errorText(e));
     }
+  }, [mid]);
+  useEffect(() => {
+    setList(null);
+    setFailure("");
+    setOpen(null);
+    return () => { seq.current++; };
   }, [mid]);
   useEffect(() => {
     void load();

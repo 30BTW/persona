@@ -12,7 +12,7 @@ import { plainMarkdown } from "../../lib/plain-markdown";
 import { href, navigate, onLinkClick, type Route } from "../../lib/router";
 import type { ModulePageProps } from "../../core/module-host";
 import { onHubEvent, useStore } from "../../lib/store";
-import { noteConversation } from "../../lib/manager-choice";
+import { noteConversation, onDefaultManager } from "../../lib/manager-choice";
 import type { Session } from "../../lib/types";
 import { Button, Dialog, EASE, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
@@ -44,21 +44,39 @@ function useHealthConversations() {
   const [list, setList] = useState<Session[] | null>(null);
   const [mid, setMid] = useState<string | undefined>(undefined);
   const [error, setError] = useState("");
+  const seq = useRef(0);
   const load = useCallback(async () => {
+    const n = ++seq.current;
     try {
       const a = await api<{ machine_id?: string; conversations?: Session[] }>(`/assistant?space=${HEALTH_SPACE}`);
+      if (n !== seq.current) return;
       for (const c of a.conversations ?? []) noteConversation(c.session_id, undefined);
       setList(a.conversations ?? []);
       setMid(a.machine_id || undefined);
       setError("");
     } catch (e) {
+      if (n !== seq.current) return;
       setError(errorText(e));
     }
   }, []);
   useEffect(() => {
     void load();
-    // read again on every hello: one that failed while the hub was away, or the space moved meanwhile
-    return onHubEvent("hello", () => void load());
+    // read again on every hello or settled default-manager move: one that failed while the hub was away, or the space moved meanwhile
+    const stops = [
+      onHubEvent("hello", () => void load()),
+      onDefaultManager((was) => {
+        if (!was.settled) return;
+        seq.current++;
+        setList(null);
+        setMid(undefined);
+        setError("");
+        void load();
+      }),
+    ];
+    return () => {
+      seq.current++;
+      stops.forEach((stop) => stop());
+    };
   }, [load]);
   // the live sessions of the space's machine bring their titles and last lines
   const live = useStore((s) => (mid ? s.sessions[mid] : undefined));
@@ -288,19 +306,37 @@ function HealthMemory() {
   const [error, setError] = useState("");
   const [open, setOpen] = useState<MemoryEntry | null>(null);
   const [busy, setBusy] = useState(false);
+  const seq = useRef(0);
   const load = useCallback(async () => {
+    const n = ++seq.current;
     try {
       const r = await api<{ files: MemoryFile[] }>(`/assistant/memory?space=${HEALTH_SPACE}`);
+      if (n !== seq.current) return;
       setFiles(r.files ?? []);
       setError("");
     } catch (e) {
+      if (n !== seq.current) return;
       setError(errorText(e));
     }
   }, []);
   useEffect(() => {
     void load();
-    // read again on every hello, as the space's conversations and reports are: one that failed while the hub was away
-    return onHubEvent("hello", () => void load());
+    // read again on every hello or settled default-manager move: one that failed while the hub was away, or the space moved meanwhile
+    const stops = [
+      onHubEvent("hello", () => void load()),
+      onDefaultManager((was) => {
+        if (!was.settled) return;
+        seq.current++;
+        setFiles(null);
+        setError("");
+        setOpen(null);
+        void load();
+      }),
+    ];
+    return () => {
+      seq.current++;
+      stops.forEach((stop) => stop());
+    };
   }, [load]);
   const entries = useMemo(() => memoryEntries(files ?? []), [files]);
 
