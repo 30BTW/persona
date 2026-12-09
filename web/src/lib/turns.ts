@@ -1170,15 +1170,19 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
   const results = new Map(items.filter((i) => i.kind === "tool_result" && i.tool_use_id).map((i) => [i.tool_use_id!, i]));
   // A recap or compaction can split one round into several blocks. Supervision lasts until the next actual input,
   // not merely until one Turn closes; orphan continuation segments and live prose still belong to that round.
-  let round: { lines: ChatLine[]; ordered: Item[]; live: boolean; source?: MessageSource } | undefined;
+  // `absorbed`: its input was queued into the run of the owner's still-unanswered message (docs/assistant/assistant.md
+  // "A user message absorbed mid-turn"), so its final reply is the owner's answer too.
+  let round: { lines: ChatLine[]; ordered: Item[]; live: boolean; source?: MessageSource; absorbed?: boolean } | undefined;
   const flush = (until?: string) => {
     if (!round) return;
     const waitingOnOwner = opts.needsYou === true && round.ordered.at(-1) === source;
     const disposition = supervisionDisposition(round.ordered, results, round.live || waitingOnOwner, fullFold);
     const triage = opts.main && !round.source;
     const relay = round.source?.kind === "conversation";
+    // An absorbed round's final reply is the owner's answer: show it instead of folding it into Background activity.
+    const answersOwner = round.absorbed && !round.live && hasBackgroundReply(round.ordered, false);
     const needsAttention = attentionReply !== undefined && round.ordered.some((i) => i.id === attentionReply);
-    if (fullFold && !waitingOnOwner && !needsAttention && disposition !== "user") {
+    if (fullFold && !answersOwner && !waitingOnOwner && !needsAttention && disposition !== "user") {
       // Undefined for anything fail-visible: such a round falls through to the older rules and stays open.
       const fold = backgroundFoldCategory({ items: round.ordered, source: round.source, results });
       if (fold) {
@@ -1190,7 +1194,7 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
         return;
       }
     }
-    if (disposition === "user" || !triage && !round.live && hasBackgroundReply(round.ordered, disposition === "silent" || opts.foldRoutineRelayReplies === true && relay, attentionReply)) {
+    if (answersOwner || disposition === "user" || !triage && !round.live && hasBackgroundReply(round.ordered, disposition === "silent" || opts.foldRoutineRelayReplies === true && relay, attentionReply)) {
       if (opts.main && disposition === "user" && relay) {
         for (const line of round.lines) {
           if (line.kind === "segment" && line.seg.user?.source?.kind === "conversation") line.seg.user.promotedRelay = true;
@@ -1221,7 +1225,15 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
       const source = !supervision && background
         ? (fullFold ? fullFoldSource(b.turn.users[0]) : backgroundSource(b.turn.users[0]))
         : undefined;
-      if (supervision || source) round = { lines: [], ordered: [], live: false, source };
+      if (supervision || source) {
+        // Taken in mid-turn right after the owner's unanswered message: that exchange went on in this round, so it is
+        // not the turn's end and never "No response returned" (a queued message of the owner's is treated the same).
+        const prev = out.at(-1);
+        const owner = b.turn.users[0].queued && prev?.kind === "segment" && prev.seg.user && isOwnMessage(prev.seg.user) &&
+          !prev.seg.answer && !prev.seg.cut ? prev.seg : undefined;
+        if (owner) delete owner.emptyResponse;
+        round = { lines: [], ordered: [], live: false, source, absorbed: !!owner };
+      }
     }
     if (b.kind === "row") {
       const item = b.item;

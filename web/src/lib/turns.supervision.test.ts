@@ -116,6 +116,37 @@ describe("supervision rounds", () => {
     expect(quiet.kind === "supervision" && lineOfItem(quiet.lines, [], later.id)).toBeUndefined();
   });
 
+  it("answers the owner when queued supervision lands in the owner's still-unanswered turn", () => {
+    const owner = user(1, "Summarize the fictional report", { client_msg_id: "fictional-owner" });
+    const read = call(2, "Read");
+    const digest = user(4, raw, { queued: true, source: { kind: "supervision" } });
+    const work = call(6, "Read");
+    const reply = answer(8, "The fictional report has three sections.");
+    const items = [owner, read, result(3, read), digest, narration(5), work, result(7, work), reply];
+    const finish = call(6, "mcp__persona__supervision_finish", { visibility: "silent" });
+    const silent = [owner, read, result(3, read), digest, finish, result(7, finish, receipt("silent")), reply];
+    const relay = user(4, "Check the fictional release notes.", { queued: true, source: { kind: "conversation", conversation_id: "side-1", title: "Release desk" } });
+    const relayed = [owner, read, result(3, read), relay, reply];
+    const cases: [Item[], Parameters<typeof chatLines>[1]][] = [[items, {}], [items, { background: true, main: true }], [silent, { background: true, main: true }],
+      [relayed, { background: true, main: true, foldRoutineRelayReplies: true }]];
+    for (const [feed, opts] of cases) {
+      const lines = chatLines(feed, opts);
+      expect(lines.map((l) => l.kind)).toEqual(["segment", "segment"]);
+      expect(lines[0].kind === "segment" && lines[0].seg.emptyResponse).toBeFalsy();
+      expect(lines[1].kind === "segment" && lines[1].seg.answer).toEqual(reply);
+    }
+    // While it runs, and when it ends without a reply, the owner's message is not "No response returned"; the trace stays quiet.
+    for (const [feed, live] of [[items.slice(0, 7), true], [items.slice(0, 5), false]] as const) {
+      const lines = chatLines(feed, { background: true, main: true, live });
+      expect(lines.map((l) => l.kind)).toEqual(["segment", "supervision"]);
+      expect(lines[0].kind === "segment" && lines[0].seg.emptyResponse).toBeFalsy();
+      expect(lines[1]).toMatchObject({ activity: true, live });
+    }
+    // After the owner already had an answer, the queued round keeps the usual rules.
+    const answered = chatLines([owner, answer(2, "The summary is below."), digest, reply], { background: true, main: true });
+    expect(answered[1]).toMatchObject({ kind: "supervision", activity: true });
+  });
+
   it("keeps recap-split continuation segments in one round and promotes all of them together", () => {
     const recap: Item = { id: "recap#0", seq: 3, role: "system", kind: "recap", text: "Fictional continuation recap" };
     const use = call(4, "supervision_finish");
