@@ -10557,9 +10557,13 @@ if os.environ.get("MOCK_TASK_ASK_LONG") == "1":
         {"label": "两个都用", "description": "新用例用 Swift Testing，旧用例原样保留；同一个目标里两套写法并存，评审时要多看一眼用的是哪一套"},
         {"label": "先不写", "description": "等这一版发布以后再补；这段时间网络层的改动只靠手工验证，回归风险由你来判断"}]}]
 
-# MOCK_PLAN_THEN=<mode>: the photo Agent's ExitPlanMode card records the mode that follows approval (#3784).
+# MOCK_PLAN_THEN=<mode>: the photo Agent's ExitPlanMode card records the mode that follows approval (#3784). It is
+# another card than the plain mock's, so it has an id of its own (ix_photos_plan_then): an App that met the plain one on
+# another mock keeps that card, with its legacy approval, under its id, and a test class that runs these mocks side by
+# side (#26664) saw it.
 if os.environ.get("MOCK_PLAN_THEN"):
     INTERACTIONS[1]["plan_then"] = os.environ["MOCK_PLAN_THEN"]
+    INTERACTIONS[1]["id"] = "ix_photos_plan_then"
 # MOCK_EDITABLE=1: a Claude Code Lark approval whose outgoing text may be edited before Allow, plus a deny note.
 if os.environ.get("MOCK_EDITABLE") == "1":
     INTERACTIONS.append({
@@ -10584,6 +10588,9 @@ if os.environ.get("MOCK_ASK_LONG") == "1":
 # MOCK_ASK_LONG=actions: one long multi-select question, so Submit is enabled by a deliberate pick without advancing
 # to another, shorter question (#4839). =swipe is a short single-select card for the auto-send gesture path; =review
 # has six single-select questions whose review is taller than a small phone's pending-card area. Reset restores them.
+# =swipe and =review are other asks than =1 / =actions, so each has an id of its own (ix_ask_long_swipe,
+# ix_ask_long_review): an App that met one of them on another mock keeps that card under its id, as it would for a
+# real hub's, and a test class that runs these mocks side by side (#26664) saw the earlier mock's questions.
 ASK_LONG_INTERACTIONS = []
 if os.environ.get("MOCK_ASK_LONG") in ("actions", "swipe", "review"):
     mode = os.environ["MOCK_ASK_LONG"]
@@ -10601,7 +10608,8 @@ if os.environ.get("MOCK_ASK_LONG") in ("actions", "swipe", "review"):
             {"label": "选项 %d" % n, "description": "第 %d 件事的说明：要多长时间、会碰到谁、做完之后接着做什么" % n}
             for n in range(1, 9)]}]
     ASK_LONG_INTERACTIONS.append({
-        "id": "ix_ask_long", "machine_id": "server", "session_id": ASK1, "session_title": "Persona",
+        "id": {"swipe": "ix_ask_long_swipe", "review": "ix_ask_long_review"}.get(mode, "ix_ask_long"),
+        "machine_id": "server", "session_id": ASK1, "session_title": "Persona",
         "kind": "question", "created_at": ago(minutes=1), "expires_at": later(minutes=29), "tool_name": "ask_user",
         "questions": questions})
     INTERACTIONS.extend(copy.deepcopy(ASK_LONG_INTERACTIONS))
@@ -10654,12 +10662,12 @@ if os.environ.get("MOCK_CARD_SOURCE") == "1":
 QUESTION_CANCEL_INTERACTIONS = []
 if os.environ.get("MOCK_QUESTION_CANCEL") == "1":
     for ix in INTERACTIONS + ASK_LONG_INTERACTIONS:
-        if ix["id"] in ("ix_tests", "ix_ask_long"):
+        if ix["id"] == "ix_tests" or ix["id"].startswith("ix_ask_long"):
             ix["can_cancel"] = True
     ask_long_ids = {saved["id"] for saved in ASK_LONG_INTERACTIONS}
     QUESTION_CANCEL_INTERACTIONS = [
         copy.deepcopy(ix) for ix in INTERACTIONS
-        if ix["id"] in ("ix_tests", "ix_ask_long") and ix["id"] not in ask_long_ids
+        if (ix["id"] == "ix_tests" or ix["id"].startswith("ix_ask_long")) and ix["id"] not in ask_long_ids
     ]
 # Urgent calls (docs/assistant/urgent-call.md): the settings Settings › Urgent Calls reads, and with MOCK_URGENT_CALL=1
 # urgent calls on and the call `call_mock` about a pending card in Persona's main conversation, for the call page's
@@ -11498,7 +11506,7 @@ MOCK_INTERACTIONS = INTERACTIONS + [
      "tool_input": {"command": "python3 -m unittest discover", "description": "验证格式转换与元数据保留"}},
 ]
 if os.environ.get("MOCK_PLAN_THEN"):
-    MOCK_INTERACTIONS = [ix for ix in MOCK_INTERACTIONS if ix["id"] == "ix_photos"]
+    MOCK_INTERACTIONS = [ix for ix in MOCK_INTERACTIONS if ix["id"] == "ix_photos_plan_then"]
 if os.environ.get("MOCK_ASK_LONG") == "agent":  # only the two long cards on the tests session (see above)
     MOCK_INTERACTIONS = [x for x in MOCK_INTERACTIONS if x["session_id"] != TESTS or x["id"].startswith("ix_perm_long_agent")]
 # MOCK_SCRIPT_ASK=1: a card on no session (#4059), as `personad ask` run outside herdr sends it (session_id empty).

@@ -22,8 +22,8 @@ final class PendingCardsTests: XCTestCase {
         _ = try UITestHub.url("PERSONA_MOCK_HUB", flags: "MOCK_AGENTS=1")
     }
 
-    private func launch(chat: String, _ extra: [String] = []) {
-        let hub = ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"]!
+    private func launch(chat: String, _ extra: [String] = [], hub: String? = nil) {
+        let hub = hub ?? ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"]!
         app = XCUIApplication()
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", pair, "-app.tab", "chats", "-dev.openChat", chat, "-tab", "dev",
@@ -112,11 +112,12 @@ final class PendingCardsTests: XCTestCase {
 
     /// The recorded post-plan mode on the photo Agent's card (MOCK_PLAN_THEN=default), in both schemes and at the
     /// largest text size. Run with TEST_RUNNER_PERSONA_UI_STYLE=beautiful too for the other card style (#3784).
-    func testRecordedPlanCard() {
+    func testRecordedPlanCard() throws {
+        let hub = try UITestHub.url("PERSONA_PLAN_THEN_HUB", flags: "MOCK_AGENTS=1 MOCK_PLAN_THEN=default")
         for look in ["light", "dark", "largest"] {
             let extra = look == "largest" ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
                 : ["-ui.scheme", look]
-            launch(chat: Self.photos, extra)
+            launch(chat: Self.photos, extra, hub: hub)
             XCTAssertTrue(app.scrollViews["pending-cards"].waitForExistence(timeout: 15), "the recorded plan card (\(look))")
             dismissIconAlert()
             sleep(2)
@@ -295,14 +296,15 @@ final class PendingCardsTests: XCTestCase {
 
     /// A long ask_user card in Persona's main conversation (#4839): its action row is usable on arrival, before any
     /// scrolling, and a drag through the options neither picks one nor advances to the next question.
-    func testLongQuestionActionsAreVisibleWithoutScrolling() {
+    func testLongQuestionActionsAreVisibleWithoutScrolling() throws {
+        let hub = try UITestHub.url("PERSONA_LONG_ASK_HUB", flags: "MOCK_AGENTS=1 MOCK_ASK_LONG=actions")
         for scheme in ["light", "dark", "largest"] {
-            launchMainQuestion(scheme == "largest" ? nil : scheme, largestText: scheme == "largest")
+            launchMainQuestion(scheme == "largest" ? nil : scheme, hubKey: "PERSONA_LONG_ASK_HUB", largestText: scheme == "largest")
             XCTAssertTrue(app.staticTexts["这周先处理哪件事？"].firstMatch.waitForExistence(timeout: 20), "no long question")
             let first = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "选项 1")).firstMatch
             XCTAssertTrue(first.waitForExistence(timeout: 5), "no first option")
             first.tap() // Multi-select does not advance: Submit is now enabled on this same long question.
-            let before = resolutionCount("ix_ask_long")
+            let before = resolutionCount("ix_ask_long", hub: hub)
             let cards = app.otherElements["question-dock"].firstMatch // the assistant's pager (#12831)
             XCTAssertTrue(cards.exists, "the cards' area")
             let action = app.buttons.matching(NSPredicate(format: "label IN %@", ["提交", "Submit"])).firstMatch
@@ -315,8 +317,8 @@ final class PendingCardsTests: XCTestCase {
             shot("long-question-actions-\(scheme)")
             action.tap()
             let deadline = Date().addingTimeInterval(10)
-            while resolutionCount("ix_ask_long") == before && Date() < deadline { usleep(300_000) }
-            XCTAssertGreaterThan(resolutionCount("ix_ask_long"), before, "Submit did not resolve the ask_user card")
+            while resolutionCount("ix_ask_long", hub: hub) == before && Date() < deadline { usleep(300_000) }
+            XCTAssertGreaterThan(resolutionCount("ix_ask_long", hub: hub), before, "Submit did not resolve the ask_user card")
             app.terminate()
         }
     }
@@ -328,7 +330,7 @@ final class PendingCardsTests: XCTestCase {
         XCTAssertTrue(question.waitForExistence(timeout: 20), "no single-select question")
         let first = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "选项 1")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 5), "no first option:\n\(app.debugDescription)")
-        let before = resolutionCount("ix_ask_long", hub: hub)
+        let before = resolutionCount("ix_ask_long_swipe", hub: hub)
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let start = origin.withOffset(CGVector(dx: first.frame.midX, dy: first.frame.midY))
         let end = origin.withOffset(CGVector(dx: first.frame.midX, dy: first.frame.midY - 12))
@@ -336,7 +338,7 @@ final class PendingCardsTests: XCTestCase {
         sleep(1)
         XCTAssertTrue(question.exists, "the drag replaced the question")
         XCTAssertFalse(first.isSelected || first.label.contains("已选"), "the short drag picked an option")
-        XCTAssertEqual(resolutionCount("ix_ask_long", hub: hub), before, "the short drag auto-sent the single choice")
+        XCTAssertEqual(resolutionCount("ix_ask_long_swipe", hub: hub), before, "the short drag auto-sent the single choice")
         shot("single-question-after-drag")
     }
 
@@ -392,7 +394,7 @@ final class PendingCardsTests: XCTestCase {
         let hub = try UITestHub.url("PERSONA_REVIEW_HUB", flags: "MOCK_AGENTS=1 MOCK_ASK_LONG=review")
         for scheme in ["light", "dark", "largest"] {
             launchMainQuestion(scheme == "largest" ? nil : scheme, hubKey: "PERSONA_REVIEW_HUB", largestText: scheme == "largest")
-            let before = resolutionCount("ix_ask_long", hub: hub)
+            let before = resolutionCount("ix_ask_long_review", hub: hub)
             for n in 1...6 {
                 let question = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "第 \(n) 题")).firstMatch
                 XCTAssertTrue(question.waitForExistence(timeout: 10), "question \(n) did not appear")
@@ -421,8 +423,8 @@ final class PendingCardsTests: XCTestCase {
             app.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: submitFrame.midX, dy: submitFrame.midY)).tap()
             let deadline = Date().addingTimeInterval(10)
-            while resolutionCount("ix_ask_long", hub: hub) == before && Date() < deadline { usleep(300_000) }
-            XCTAssertGreaterThan(resolutionCount("ix_ask_long", hub: hub), before, "review Submit did not resolve the card")
+            while resolutionCount("ix_ask_long_review", hub: hub) == before && Date() < deadline { usleep(300_000) }
+            XCTAssertGreaterThan(resolutionCount("ix_ask_long_review", hub: hub), before, "review Submit did not resolve the card")
             app.terminate()
         }
     }
