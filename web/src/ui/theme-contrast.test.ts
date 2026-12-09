@@ -69,26 +69,6 @@ describe("default palette contrast", () => {
         expect(contrast(mix(choice.ink, t.ink, 0.25), choice.bubble), `${choice.ink} on ${choice.bubble}`).toBeGreaterThanOrEqual(4.5);
       }
     });
-    it(`${scheme}: linked code stays readable on its tint at rest and on hover or focus`, () => {
-      expect(markdownLinksCss).toContain("color-mix(in srgb, var(--accent-ink) 75%, var(--ink))");
-      const accents = [
-        t,
-        ...ACCENT_PRESETS.map((preset) => {
-          const tokens = accentTokens(PRESET_COLORS[preset].accent)[scheme];
-          return { accent: tokens["--accent"], "accent-ink": tokens["--accent-ink"] };
-        }),
-      ];
-      for (const percent of [8, 16]) {
-        expect(markdownLinksCss).toContain(`color-mix(in srgb, var(--accent) ${percent}%, transparent)`);
-        for (const palette of accents) {
-          const ink = mix(palette["accent-ink"], t.ink, 0.25);
-          for (const background of BACKGROUNDS) {
-            const fill = mix(t[background], palette.accent, percent / 100);
-            expect(contrast(ink, fill), `${ink} on ${fill} (${background})`).toBeGreaterThanOrEqual(4.5);
-          }
-        }
-      }
-    });
     it(`${scheme}: semantic tints are pale while error and selection fills stay neutral`, () => {
       const expected = scheme === "light"
         ? { green: "#e8f5ed", orange: "#fdf1e5", ai: "#efedfb" }
@@ -270,6 +250,16 @@ describe.each(VARIANTS)("%s %s tone contrast", (scheme, tone) => {
   const t: Record<string, string> = { "neutral-bubble": neutralBubble, ...all[scheme], ...overrides };
   // A light tooltip stays the dark default one, so it is checked only against its own text.
   const backgrounds = [...BACKGROUNDS, "stripe-bg", "accent-tint", "red-tint", "neutral-bubble", ...(scheme === "dark" ? ["tooltip-bg"] : [])];
+
+  it("keeps linked code readable on the tone's fills at rest and on hover or focus", () => {
+    // Code ink and the two fills all use neutral tokens, independent of the selected accent.
+    expect(markdownLinksCss).toContain("color: var(--ink);");
+    expect(t.hover).not.toBe(t["hover-2"]);
+    for (const fill of ["hover", "hover-2"]) {
+      expect(markdownLinksCss).toContain(`background-color: var(--${fill});`);
+      expect(contrast(t.ink, t[fill]), `code on --${fill}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    }
+  });
 
   it("defines the neutral palette and keeps every text role at 4.5:1 on each neutral fill", () => {
     if (tone !== "default") {

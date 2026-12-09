@@ -1,7 +1,7 @@
 // A message's pictures on your side of the chat, as one block that is always a tidy rectangle (the owner, 2026-12-02,
 // plan A: thumbnails sized by their shape left rows of uneven heights, a hole under a short last row, and 25 pictures
-// stood 1,248 px tall). One picture keeps its shape (between 1:2 and 2:1) in a 240 px box, or is a 200 px square while
-// its shape is unknown; two sit side by side, three in a row, four 2 × 2, five to nine in rows of three, the fuller rows
+// stood 1,248 px tall). One picture uses a box between 1:2 and 3:1, up to 320 px wide and 240 px tall, or a 200 px square
+// while its shape is unknown. Two sit side by side, three in a row, four 2 × 2, five to nine in rows of three, the fuller rows
 // first and each row as wide as the block (5 = 3 + 2); past nine, the ninth says "+N" and opens the viewer there, where
 // all of them are. 3 px seams, the outer corners the bubble's; the block narrows with its column and keeps its shape.
 // The message's own images (Steps.tsx MessagePictures) and its `<attached_images>` photos (AttachedPhotos) both use it.
@@ -26,9 +26,12 @@ export function photoGrid(n: number): { rows: number[]; width: number; rowHeight
 
 /** One picture alone: its box at full size, from its shape (width / height) when known. */
 export function lonePicture(ratio?: number): { width: number; height: number } {
-  if (!ratio) return { width: 200, height: 200 };
-  const r = Math.min(2, Math.max(0.5, ratio));
-  return r >= 1 ? { width: 240, height: Math.round(240 / r) } : { width: Math.round(240 * r), height: 240 };
+  if (ratio === undefined || !Number.isFinite(ratio) || ratio <= 0) return { width: 200, height: 200 };
+  const standard = 240;
+  const r = Math.min(3, Math.max(0.5, ratio));
+  if (r < 1) return { width: Math.round(standard * r), height: standard };
+  const width = Math.round(Math.min(320, Math.max(standard, standard * r / 2)));
+  return { width, height: Math.round(width / r) };
 }
 
 export type GridPicture = { key: string; label: string; title?: string; ratio?: number; draw: ReactNode; open: () => void };

@@ -23,11 +23,16 @@ describe("photoGrid", () => {
     expect(photoGrid(2)).toMatchObject({ width: 263, rowHeight: 130 });
   });
 
-  it("keeps a lone picture's shape between 1:2 and 2:1 in a 240 box, and a square while it is unknown", () => {
+  it("gives wide photos room while capping tall photos at 240 pixels", () => {
     expect(lonePicture(16 / 10)).toEqual({ width: 240, height: 150 });
-    expect(lonePicture(9 / 19.5)).toEqual({ width: 120, height: 240 });
-    expect(lonePicture(5)).toEqual({ width: 240, height: 120 });
-    expect(lonePicture(undefined)).toEqual({ width: 200, height: 200 });
+    expect(lonePicture(2.5)).toEqual({ width: 300, height: 120 });
+    expect(lonePicture(3)).toEqual({ width: 320, height: 107 });
+    expect(lonePicture(5)).toEqual({ width: 320, height: 107 });
+    expect(lonePicture(1 / 8)).toEqual({ width: 120, height: 240 });
+  });
+
+  it.each([undefined, 0, -1, Infinity, NaN])("uses a square placeholder for ratio %s", (ratio) => {
+    expect(lonePicture(ratio)).toEqual({ width: 200, height: 200 });
   });
 });
 
@@ -61,10 +66,10 @@ describe("PhotoGrid", () => {
   });
 
   it("draws one picture at its shape, nine without a count, and nothing for none", () => {
-    act(() => root.render(<PhotoGrid pictures={[{ ...pictures(1)[0], ratio: 2 }]} />));
+    act(() => root.render(<PhotoGrid pictures={[{ ...pictures(1)[0], ratio: 3 }]} />));
     const lone = host.querySelector<HTMLElement>("[data-photo-grid]")!;
-    expect([lone.style.width, lone.style.maxWidth]).toEqual(["240px", "100%"]);
-    expect(lone.style.aspectRatio).toBe("240 / 120");
+    expect([lone.style.width, lone.style.maxWidth]).toEqual(["320px", "100%"]);
+    expect(lone.style.aspectRatio).toBe("320 / 107");
     act(() => root.render(<PhotoGrid pictures={pictures(9)} />));
     expect(host.querySelector("[data-photo-grid] span")).toBeNull();
     act(() => root.render(<PhotoGrid pictures={[]} />));

@@ -14,12 +14,14 @@
 .prose-j :is(a > code, a > [data-wf-key] > code) {
   padding: .08em .25em;
   border-radius: var(--radius-chip);
-  background-color: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--ink);
+  background-color: var(--hover);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
-.prose-j a:is(:hover, :focus-visible) :is(a > code, a > [data-wf-key] > code) {
-  background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+.prose-j a:is(:hover, :focus-visible) > code,
+.prose-j a:is(:hover, :focus-visible) > [data-wf-key] > code {
+  background-color: var(--hover-2);
 }
 @media (forced-colors: active) {
   .prose-j :is(a > code, a > [data-wf-key] > code) { outline: 1px solid; }

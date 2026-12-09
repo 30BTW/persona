@@ -120,7 +120,7 @@ it("paints the paired surfaces and typography only in ordinary content in both s
 });
 
 const inlineCode = '<code id="inline-code" data-copy-code role="button" tabindex="0">draft</code>';
-const pathLink = '<a id="file-link" class="path-link" href="/file"><code><span class="path-link-start"><svg class="path-link-glyph" aria-hidden="true"><path/></svg>n</span>otes.md</code></a>';
+const pathLink = '<a id="file-link" class="path-link" href="/file"><code id="file-capsule"><span class="path-link-start"><svg class="path-link-glyph" aria-hidden="true"><path/></svg>n</span>otes.md</code></a>';
 const toolIcon = '<svg aria-hidden="true"><g><rect/><path/></g></svg>';
 const entityLink = '<a id="todo-link" class="entity-link" href="/todos/todo_review"><span class="path-link-start"><svg class="path-link-glyph" aria-hidden="true"><path/></svg>R</span>eview</a>';
 const blocks = `<blockquote id="quote-block" data-reply-quote>
@@ -163,6 +163,7 @@ it.each([["inline code and a file link", ""], ["Markdown blocks and toolbars", b
       expect(css("list")).toBe("");
       expect(css("inline-code")).toContain(`color: ${rgb(pair.muted_text)}`);
       expect(css("file-link")).toContain(`color: ${rgb(pair.text)}`);
+      expect(css("file-capsule")).toBe("");
       expect(css("todo-link")).toContain(`color: ${rgb(pair.text)}`);
       if (extra) {
         expect(css("quote-block")).toContain(`color: ${rgb(pair.muted_text)}`);

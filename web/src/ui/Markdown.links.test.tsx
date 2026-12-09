@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -70,6 +72,41 @@ describe("inline Markdown links", () => {
     }
     expect(links[1].querySelector("strong > .path-link-start")?.textContent).toBe("👩🏽‍💻");
     expect(links[4].querySelector("svg")).toBeNull();
+  });
+
+  it("scopes the hover and focus fills to direct and word-flow link code", async () => {
+    const links = await draw("[`file.go:123`](./file.go#L123) [`other.go:8`](./other.go#L8)");
+    const codes = links.map((link) => link.querySelector("code")!);
+    const wrapper = document.createElement("span");
+    wrapper.setAttribute("data-wf-key", "example");
+    codes[1].replaceWith(wrapper);
+    wrapper.append(codes[1]);
+
+    const stylesheet = document.createElement("style");
+    stylesheet.textContent = readFileSync(resolve(import.meta.dirname, "markdown-links.css"), "utf8");
+    document.head.append(stylesheet);
+    try {
+      const rules = [...stylesheet.sheet!.cssRules].filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule);
+      const rest = rules.find((rule) => rule.style.getPropertyValue("background-color") === "var(--hover)")!;
+      const active = rules.find((rule) => rule.style.getPropertyValue("background-color") === "var(--hover-2)")!;
+      const activeSelector = active.selectorText;
+      expect(activeSelector).toContain(":hover");
+      expect(activeSelector).toContain(":focus-visible");
+      // Use attributes for interaction states that jsdom does not simulate.
+      const selector = activeSelector.replaceAll(":hover", "[data-hover]").replaceAll(":focus-visible", "[data-focus]");
+      for (const [i, link] of links.entries()) {
+        expect(codes[i].matches(rest.selectorText)).toBe(true);
+        expect(codes[i].matches(selector)).toBe(false);
+        for (const state of ["data-hover", "data-focus"]) {
+          link.setAttribute(state, "");
+          expect(codes[i].matches(selector)).toBe(true);
+          expect(codes[1 - i].matches(selector)).toBe(false);
+          link.removeAttribute(state);
+        }
+      }
+    } finally {
+      stylesheet.remove();
+    }
   });
 
   it("uses the cached title for bare IDs and URLs and follows cache changes without a read", async () => {

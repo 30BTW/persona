@@ -831,9 +831,9 @@ a.path-link { text-decoration-color: transparent; }
    sticky header exactly as for [data-code-head]. */
 .code-sticky-head { position: sticky; top: var(--sticky-top, 0px); z-index: 2; }
 /* Inline code (#2984, #9477): no background, border or padding; 0.94 em, where the monospaced letters sit as large as the
-   words beside them. In a link (a path that opens, a written link) it is the link's color. A little room where it meets a
-   CJK letter, none beside a space or CJK punctuation (ReplyBlocks.tsx rehypeLinkedCode marks the sides). A click copies it:
-   a pale wash shows that while the pointer is on it. */
+   words beside them. Code in links normally inherits their color, with themed capsules in ui/markdown-links.css.
+   A little room where it meets a CJK letter, none beside a space or CJK punctuation (ReplyBlocks.tsx rehypeLinkedCode
+   marks the sides). A click copies unlinked code, with a pale wash while the pointer is on it. */
 .prose-j :is(a, pre) code { color: inherit; }
 .prose-j code[data-gap*=s] { margin-left: .12em; }
 .prose-j code[data-gap*=e] { margin-right: .12em; }

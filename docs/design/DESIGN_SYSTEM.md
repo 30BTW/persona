@@ -674,7 +674,16 @@ on-demand model panel, not the everyday Assistant home (#6887).
 - User bubble: trailing, radius 20, padding 16 x 12, `ChatBox.user` fill in the unified layout, otherwise the theme's bubble gradient (`apple/Persona/DesignSystem/QuoteViews.swift:295-345`, `apple/Persona/Views/Chat/MessageViews.swift:151`).
 - Assistant text: unboxed in Agents chats; boxed in `ChatBox.persona` in Assistant chats. Streaming text re-parses only the tail.
 - Quotes sit above the words and jump to the original on tap.
-- A message's pictures (web `views/chat/PhotoGrid.tsx`, the owner 2026-12-02: thumbnails sized by their shape left rows of uneven heights, a hole under a short last row, and 25 pictures 1,248 px tall): one block on the user's side above the bubble that is always a rectangle. One picture keeps its shape, between 1:2 and 2:1, in a 240 px box (a 200 px square while its shape is unknown, as with `<attached_images>` paths); two side by side (130 px), three in a row, four 2 × 2, five to nine in rows of three (104 px) with the fuller rows first and every row as wide as the block (5 = 3 + 2); past nine, the ninth is dimmed under "+N" and opens the viewer there. 3 px seams, 3 px inner corners, the outer corners `--radius-card`; the block narrows with its column and keeps its shape, so it is at most 318 px tall. iOS draws the same block with the same numbers (`apple/Persona/Views/Chat/MessagePictures.swift`, #23286): the pictures from the transcript (`SentPhotos`), the paths a message carries (`AttachedImages`) and the ones on a message being sent, no wider than a bubble can be (the bubble's 48 pt gutter on its left), the tiles' thumbnails decoded large enough to fill them; Android still draws a row.
+- A message's pictures (web `views/chat/PhotoGrid.tsx`): one rectangular block on the user's side above the bubble.
+  A single picture's box is at most 320 px wide and 240 px tall, with a ratio between 1:2 and 3:1 and a 200 px square
+  while the ratio is unknown. An attached photo reads its shape from the image, requests a 512 px thumbnail and fits
+  fully within the box (#26930). Two pictures sit side by side (130 px), three in a row, four 2 × 2, and five to nine in
+  rows of three (104 px), with the fuller rows first and every row as wide as the block (5 = 3 + 2). Past nine, the
+  ninth is dimmed under "+N" and opens the viewer there. Seams and inner corners are 3 px, with `--radius-card` for
+  the outer corners. The block narrows with its column and stays at most 318 px tall. iOS uses the same multi-photo
+  layout (`apple/Persona/Views/Chat/MessagePictures.swift`, #23286) for transcript photos (`SentPhotos`), paths a message
+  carries (`AttachedImages`), and photos being sent. Its block stays within the bubble's 48 pt leading gutter, with
+  thumbnails decoded large enough to fill the tiles. Android still draws a row.
 - Web inline references (#15410) help people reading their own messages in Assistant and Agents. A picked reference
   keeps its composer label and 14 px semantic icon in the prose. The label uses accent ink strengthened for the
   bubble's fill, with a subtle tint on hover or while open. Each reference is a focusable button that announces
@@ -2320,6 +2329,9 @@ Drawn as Telegram draws them (#2984), with one look on iPhone / iPad, the web an
 | Quote | the accent bar on a faint accent card (iOS `Theme.quoteBackground`, web `--accent` at 8%, Android `accentSoft`), a quote mark at the top end (iOS `Theme.Icon.quoteMark`) | longer than about four lines (iOS `Theme.Size.quoteFold`, scaled with the text) it folds with its end faded; a click or tap opens it, its chevron (at the touch size) folds it again. A reply still being written never folds its quotes. On web, Copy takes the mark's place on hover or keyboard focus and stays visible on touch. It copies the whole quote as plain text and keeps the reader's fold state | iOS `ReplyQuote`, `replyStreaming`; web `ReplyQuote`, `ReplyStreaming`; Android `ReplyQuote`, `LocalReplyStreaming` |
 
 The iOS in-place selection view (`LiftSelection.swift`) draws the quote card under the selection highlight. A code block's title bar is not drawn there yet.
+
+On the web, inline code inside a link sits on the tone's `--hover` fill and switches to `--hover-2` on pointer hover or
+keyboard focus (#26930). The capsule uses the same neutral code ink in each accent and content theme.
 
 ### 3.12 Chat edges under floating chrome
 

@@ -135,7 +135,8 @@ function surfaceRules(root: string, scope: keyof typeof SURFACES, tokens: ThemeT
   const muted = pair?.muted_text ?? pair?.text;
   const colors = pair && [
     `${selector} :is(${CODE_HEAD}, ${REPLY_IMAGES}) { color: var(--ink); }`,
-    `${selector} :is(a, a code) { color: ${pair.text}; }`,
+    // Link capsules use the page's neutral ink and fill together.
+    `${selector} :is(a, a code:not(a > code, a > [data-wf-key] > code)) { color: ${pair.text}; }`,
     `${selector} :is(h4, small, blockquote, th, code:not(a code, pre code)), ${selector} li::marker { color: ${muted}; }`,
     `${selector} code[data-copy-code] { background-color: transparent; }`,
     `${selector} code[data-copy-code]:hover { text-decoration: underline; }`,
