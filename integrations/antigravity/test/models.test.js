@@ -1306,3 +1306,85 @@ test('session.modes keeps live ACP model persisted when orchestrator rollback se
     () => f.n.last('runtime.sessions')?.sessions?.find((s) => s.session_id === session.session_id)?.model === 'gemini-pro-orchestrator-neon',
   )
 })
+
+test('session.modes clears stale effort on orchestrator rollback when prior model had no effort (#27538)', async (t) => {
+  const f = await fixture(t, { noStart: true })
+  const entries = [
+    ...orchEntries,
+    { modelId: 'gemini-4-unsuffixed', name: 'Gemini 4 Unsuffixed' },
+    { modelId: 'gemini-4-plain', name: 'Gemini 4 Plain' },
+  ]
+  f.catalog({
+    models: entries,
+    effortFallback: { low: 'gemini-4-unsuffixed', high: 'gemini-4-unsuffixed' },
+  })
+  f.settings({
+    model: 'Gemini Pro Orchestrator (Neon)',
+    agentMode: 'default',
+    orchestrator: { planner: 'Gemini 4 Neon (High)', executor: 'Gemini 4 Hydrogen (High)' },
+  })
+
+  // 1. Orchestrator prior model (no effort): switching to model+effort with rejected orchestrator must clear effort on rollback.
+  const { session: orchSession } = await f.n.peer.call('session.start', {
+    cwd: f.home,
+    model: 'gemini-pro-orchestrator-neon',
+  })
+  await assert.rejects(
+    f.n.peer.call('session.modes', {
+      session_id: orchSession.session_id,
+      model: 'gemini-4-unsuffixed',
+      effort: 'low',
+      orchestrator: { planner: 'gemini-4-argon-xhigh', executor: 'gemini-4-hydrogen-high' },
+    }),
+    (err) => err?.code === 'orchestrator_override_unsupported',
+  )
+  await until(
+    'orchestrator model restored without stale effort',
+    () => {
+      const row = f.n.last('runtime.sessions')?.sessions?.find((s) => s.session_id === orchSession.session_id)
+      return row?.model === 'gemini-pro-orchestrator-neon'
+    },
+  )
+  const orchRow = f.n.last('runtime.sessions')?.sessions?.find((s) => s.session_id === orchSession.session_id)
+  assert.equal(orchRow?.effort, undefined, 'rollback to orchestrator model must clear stale effort')
+
+  // 2. Plain prior model (no default_effort, no prior effort): switching to a suffixed model with rejected orchestrator must clear effort introduced by the failed call.
+  const { session: plainSession } = await f.n.peer.call('session.start', {
+    cwd: f.home,
+    model: 'gemini-4-plain',
+  })
+  await assert.rejects(
+    f.n.peer.call('session.modes', {
+      session_id: plainSession.session_id,
+      model: 'gemini-4-neon-high',
+      orchestrator: { planner: 'gemini-4-argon-xhigh', executor: 'gemini-4-hydrogen-high' },
+    }),
+    (err) => err?.code === 'orchestrator_override_unsupported',
+  )
+  await until(
+    'plain model restored after orchestrator rollback',
+    () => {
+      const row = f.n.last('runtime.sessions')?.sessions?.find((s) => s.session_id === plainSession.session_id)
+      return row?.model === 'gemini-4-plain'
+    },
+  )
+  const plainRow = f.n.last('runtime.sessions')?.sessions?.find((s) => s.session_id === plainSession.session_id)
+  assert.equal(plainRow?.effort, undefined, 'rollback to plain model with no prior effort must clear stale effort')
+
+  // 3. Effort-only change on a model with no prior effort + rejected orchestrator must also clear stale effort.
+  await assert.rejects(
+    f.n.peer.call('session.modes', {
+      session_id: plainSession.session_id,
+      effort: 'low',
+      orchestrator: { planner: 'gemini-4-argon-xhigh', executor: 'gemini-4-hydrogen-high' },
+    }),
+    (err) => err?.code === 'orchestrator_override_unsupported',
+  )
+  await until(
+    'effort-only rollback clears stale effort on plain model',
+    () => {
+      const row = f.n.last('runtime.sessions')?.sessions?.find((s) => s.session_id === plainSession.session_id)
+      return row?.model === 'gemini-4-plain' && row?.effort === undefined
+    },
+  )
+})

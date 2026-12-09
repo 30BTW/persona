@@ -420,7 +420,10 @@ func TestDistBudget(t *testing.T) {
 	// deduplicating mixed-case UUIDs, and preserving sessionMeta.cwd for recentlyCreated rows in
 	// Desktop listHistory (`integrations/antigravity/lib/desktop.js`, #27476) adds 124 B
 	// (494,855 B -> 494,979 B).
-	const budget = 494_979
+	// Subsequent runtime fixes on main (#27477, #27495) brought main to 495,082 B (+103 B at 9ac1811c2f);
+	// clearing stale effort on `applySessionOptions` orchestrator rollback when the session had no prior
+	// effort (`integrations/antigravity/lib/runtime.js`, #27538) adds 21 B (495,082 B -> 495,103 B).
+	const budget = 495_103
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
