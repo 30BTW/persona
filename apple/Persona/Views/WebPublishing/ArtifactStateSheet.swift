@@ -23,8 +23,10 @@ struct ArtifactStateSheet: View {
                 .themedGroupedPage()
                 .navigationTitle(String(localized: "Page Data [Web Publishing]"))
                 .navigationBarTitleDisplayMode(.inline)
-                .searchable(text: $model.prefix, placement: .navigationBarDrawer(displayMode: .always),
-                            prompt: String(localized: "Names starting with… [Web Publishing]"))
+                // The shared page search (`TabActivity.swift`), as every page's: on the Mac only the page in front puts
+                // its field in the window's toolbar (#26814).
+                .pageSearchable(text: $model.prefix, placement: .navigationBarDrawer(displayMode: .always),
+                                prompt: String(localized: "Names starting with… [Web Publishing]"))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .toolbar {
