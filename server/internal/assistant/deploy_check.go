@@ -171,26 +171,26 @@ func (s *Service) checkPRDeployment(ctx context.Context, pr string, checkMerge b
 	}
 	paused := time.Now().Before(p.githubDown)
 	p.mu.Unlock()
-	var r deployResult
+	r, cacheable := deployResult{}, true
 	if receipt.sha != "" {
 		r = deployResult{State: deployIn, Hub: hub, Receipt: receipt}
-		if !paused {
-			merged, sha, err := s.forge().PRMerge(ctx, repo, number)
-			if err == nil {
-				if merged {
-					r.Merge = sha
-				} else {
-					r.NotMerged = true
-				}
-			}
+		if paused {
+			cacheable = false
+		} else if merged, sha, err := s.forge().PRMerge(ctx, repo, number); err != nil {
+			cacheable = !errors.Is(err, errGitHubUnconfigured)
+		} else if merged {
+			r.Merge = sha
+		} else {
+			r.NotMerged = true
 		}
 	} else {
 		r = s.compareGitHub(ctx, repo, number, hub)
+		cacheable = !errors.Is(r.Err, errGitHubUnconfigured)
 		if hasList && (r.State == deployUnknown || r.State == deployUnverified) {
 			r.State = deployNotIn // as far as the file goes, not deployed
 		}
 	}
-	if !(r.State == deployUnknown && errors.Is(r.Err, errGitHubUnconfigured)) {
+	if cacheable {
 		p.mu.Lock()
 		if p.cache == nil || len(p.cache) > 500 {
 			p.cache = map[string]deployCached{}
