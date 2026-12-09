@@ -121,6 +121,13 @@ struct SessionOverviewSheet: View {
                     ConversationTopicsSection(key: key, onCloseOverview: { closeOverview() })
                 }
 
+                if let liveSession, liveSession.isArchivedAgent {
+                    Section {
+                        row(Theme.Icon.archive, String(localized: "Archive source"), liveSession.archiveSourceLabel, valueLines: nil)
+                            .accessibilityIdentifier("session-archive-source")
+                    }
+                }
+
                 // 1. Environment (runtime, location, grants/history, copy actions)
                 environmentSections
 
@@ -562,11 +569,11 @@ struct SessionOverviewSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func row(_ symbol: String, _ label: String, _ value: String?, mono: Bool = false) -> some View {
+    private func row(_ symbol: String, _ label: String, _ value: String?, mono: Bool = false, valueLines: Int? = 2) -> some View {
         LabeledContent {
             Text(value.flatMap { $0.isEmpty ? nil : $0 } ?? "—")
                 .font(mono ? Theme.Font.code : Theme.Font.secondary)
-                .lineLimit(2)
+                .lineLimit(valueLines)
                 .truncationMode(.middle)
                 .multilineTextAlignment(.trailing)
                 .textSelection(.enabled)

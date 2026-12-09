@@ -247,6 +247,10 @@ nonisolated struct APIClient: Sendable {
     var personaNaming = false
     /// The hub's hello has `sessions_lookup`: one session's complete row can be asked for by machine and id.
     var sessionLookup = false
+    /// The hub tracks archived Agents and supports opting them into exact reads and ranked search.
+    var agentSessionArchives = false
+    /// The hub offers ranked Agent search independently of its list and exact lookup capabilities.
+    var sessionsSearch = false
     /// The hub's hello has `sessions_list`: session lists come in pages with a revision that `since` follows.
     var sessionList = false
     /// The hub's hello has `sessions_page_counts`: a windowed row answer can carry its own aggregates.
@@ -1846,6 +1850,28 @@ nonisolated struct APIClient: Sendable {
         }
     }
     func sessionInfo(_ k: SessionKey) async throws -> SessionInfo { try await get(sp(k) + "/info") }
+
+    /// Older list endpoints omit archived rows. Some hubs can still serve the archived snapshot through /info.
+    func archivedSessionInfo(_ key: SessionKey) async throws -> Session? {
+        let path = "/api/v1/sessions/\(Self.pathPart(key.machineID))/\(Self.pathPart(key.sessionID))/info"
+        do {
+            var row = try await getDecodedOffMain(path, as: Session.self)
+            guard row.isArchivedAgent, row.sessionID == key.sessionID, row.machineID.isEmpty || row.machineID == key.machineID else { return nil }
+            row.machineID = key.machineID
+            return stamp(row)
+        } catch let error as APIError where [404, 405, 501].contains(error.status) {
+            return nil
+        }
+    }
+
+    func archivedAgents(machine: String? = nil) async throws -> [Session] {
+        let page = try await getDecodedOffMain("/api/v1/sessions/archived", query: ["machine_id": machine ?? ""], as: SessionsResponse.self)
+        return stamp(page.sessions)
+    }
+
+    func unarchiveAgent(_ key: SessionKey) async throws {
+        try await post("/api/v1/sessions/\(Self.pathPart(key.machineID))/\(Self.pathPart(key.sessionID))/unarchive")
+    }
 
     /// A session's permission mode changes the hub recorded, oldest first (#10297, docs/protocol/protocol.md「Session
     /// mode changes」): each change made through /modes, and what became of a queued restart into Allow Everything.

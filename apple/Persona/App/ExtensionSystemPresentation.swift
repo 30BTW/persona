@@ -147,7 +147,7 @@ extension AppModel {
         switch target {
         case .session(let machine, let session):
             pendingLinkSheet = nil
-            openLinked(linkedSession(resolvedGroup, machine: machine, session: session), item: nil)
+            openLinkedAgent(linkedSession(resolvedGroup, machine: machine, session: session), item: nil)
         case .task(let id):
             if !resolvedGroup.isEmpty, resolvedGroup != hub?.group { selectHub(resolvedGroup) }
             if shellSettings {

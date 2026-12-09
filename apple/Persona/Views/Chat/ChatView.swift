@@ -1468,7 +1468,11 @@ struct ChatView: View {
             }
             return true
         }
-        model.openLinked(target, item: item)
+        if case .agent = page {
+            model.openLinkedAgent(target, item: item)
+        } else {
+            model.openLinked(target, item: item)
+        }
         return true
     }
 
@@ -3450,6 +3454,10 @@ struct ChatView: View {
             HistoryReadOnlyComposer {
                 editBranches.returnToCurrent()
             }
+        } else if let session, session.isArchivedAgent {
+            ArchivedAgentNotice(session: session)
+                .padding(.horizontal, Theme.Space.m)
+                .padding(.bottom, Theme.Space.s)
         } else {
             // No room of its own above: the list's margin at its newest end is the room over its first row (`newestGap`).
             mainFooter
@@ -8602,6 +8610,35 @@ struct CameraPicker: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.dismiss() }
+    }
+}
+
+/// The footer of an archived Agent's transcript.
+private struct ArchivedAgentNotice: View {
+    @Environment(AppModel.self) private var model
+    @State private var restoring = false
+    let session: Session
+
+    var body: some View {
+        NoticeBanner(text: String(localized: "Archived") + "\n" + session.archiveSourceLabel,
+                     tone: .neutral, symbol: Theme.Icon.archive, lineLimit: nil) {
+            Button {
+                restoring = true
+                Task {
+                    await model.restoreArchivedAgent(session.key)
+                    restoring = false
+                }
+            } label: {
+                HStack(spacing: Theme.Space.xs) {
+                    if restoring { ProgressView() }
+                    Text("Restore").lineLimit(1)
+                }
+                .scaledFrame(minHeight: Theme.Size.tapTarget)
+            }
+            .disabled(restoring)
+            .accessibilityIdentifier("archived-agent-restore")
+        }
+        .accessibilityIdentifier("archived-agent-notice")
     }
 }
 

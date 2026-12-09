@@ -8,15 +8,59 @@ import PersonaWire
 /// The Archived Agents page.
 nonisolated struct ArchivedAgentsRoute: Hashable {}
 
-extension APIClient {
-    /// `GET /api/v1/sessions/archived`.
-    func archivedAgents() async throws -> [Session] {
-        try await get("/api/v1/sessions/archived", as: SessionsResponse.self).sessions
+extension Session {
+    var archiveSourceLabel: String { archiveSource?.localizedLabel ?? String(localized: "Not recorded [Archive Source]") }
+}
+
+extension AgentArchiveSource {
+    private var location: String {
+        let client = client?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let platform = switch client.lowercased() {
+        case "web": String(localized: "Web")
+        case "ios", "ios-app": "iOS"
+        case "macos", "macos-app": String(localized: "Mac")
+        case "watchos", "watchos-app": "Apple Watch"
+        case "visionos", "visionos-app": "visionOS"
+        case "android", "android-app": String(localized: "Android")
+        case "harmony", "harmony-app": "HarmonyOS"
+        default: client
+        }
+        return [platform, device?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// `POST /api/v1/sessions/{mid}/{sid}/unarchive`.
-    func unarchiveAgent(_ k: SessionKey) async throws {
-        try await post("/api/v1/sessions/\(k.machineID)/\(k.sessionID)/unarchive")
+    var localizedLabel: String {
+        switch kind {
+        case .user:
+            let label = switch action {
+            case .archiveClose: String(localized: "Closed and archived manually")
+            case .forceArchive: String(localized: "Force-archived manually")
+            default: String(localized: "Archived manually")
+            }
+            return withLocation(label)
+        case .spaceClose:
+            return withLocation(String(localized: "Archived when the space closed"))
+        case .assistant:
+            return String(localized: "Archived by the assistant")
+        case .idleAPI:
+            if let name = extensionName, !name.isEmpty {
+                return String(localized: "Archived by extension “\(name)”")
+            }
+            return withLocation(String(localized: "Archived while idle"))
+        case .autoClosed:
+            return String(localized: "Automatically archived after closing")
+        case .taskRetired:
+            return String(localized: "Automatically archived after the task finished")
+        case .autoActive:
+            return String(localized: "Automatically restored on new activity")
+        case .unknown:
+            return String(localized: "Not recorded [Archive Source]")
+        }
+    }
+
+    private func withLocation(_ label: String) -> String {
+        let suffix = location
+        return suffix.isEmpty ? label : label + " · " + suffix
     }
 }
 
@@ -76,8 +120,10 @@ final class ArchivedAgentsModel {
 struct ArchivedAgentsView: View {
     @Environment(AppModel.self) private var model
     @State private var page: ArchivedAgentsModel
+    let open: (SessionKey) -> Void
 
-    init(deps: ArchivedAgentsModel.Deps) {
+    init(deps: ArchivedAgentsModel.Deps, open: @escaping (SessionKey) -> Void) {
+        self.open = open
         _page = State(initialValue: ArchivedAgentsModel(deps: deps))
     }
 
@@ -104,14 +150,27 @@ struct ArchivedAgentsView: View {
 
     private func row(_ s: Session) -> some View {
         HStack(spacing: Theme.Space.m) {
-            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                Text(s.displayTitle).font(Theme.Font.body).foregroundStyle(Color.primary).lineLimit(1)
-                    .accessibilityIdentifier("archived-agent")
-                Text([model.machine(s.machineRef)?.title, s.folderName.isEmpty ? nil : s.folderName, s.updatedAt.map { WhenText.text(of: $0) }]
-                    .compactMap { $0 }.joined(separator: " · "))
-                    .font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
+            Button {
+                model.holdArchivedAgent(s)
+                open(s.key)
+            } label: {
+                HStack(spacing: Theme.Space.s) {
+                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                        Text(s.displayTitle).font(Theme.Font.body).foregroundStyle(Color.primary)
+                        Text([model.machine(s.machineRef)?.title, s.folderName.isEmpty ? nil : s.folderName, s.updatedAt.map { WhenText.text(of: $0) }]
+                            .compactMap { $0 }.joined(separator: " · "))
+                            .font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
+                        Text(s.archiveSourceLabel).font(Theme.Font.label).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.label).foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .scaledFrame(minHeight: Theme.Size.tapTarget)
+                .contentShape(.rect)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("archived-agent")
             if page.restoring.contains(s.key) {
                 ProgressView()
             } else {

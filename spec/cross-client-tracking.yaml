@@ -483,8 +483,8 @@ items:
         status: shipped
         note: Resolves cold-start archived deep links via `include_archived=1` (`runtime-session.ts`), renders archive views (`AgentArchives.tsx`), and includes archived rows in unified search (`runtime-search.ts`).
       ios:
-        status: gap
-        note: Renders `ArchivedAgentsView` for archive browsing, but lacks cold-start `include_archived=1` deep-link resolution and unified archived search parity.
+        status: shipped
+        note: Resolves cold-start archive links, including short IDs, with archive-aware exact lookup and an older-hub `/info` fallback. Unified Agents search includes archived matches, and the archive list, transcript, and Session Overview show localized archive provenance.
       android:
         status: gap
         note: Provides `AgentArchivesScreen` browsing, but lacks `include_archived=1` cold-start deep-link resolution and unified archived search parity.
@@ -501,6 +501,8 @@ items:
         - web/src/lib/runtime-session.ts
         - web/src/lib/runtime-search.ts
         - web/src/views/agents/AgentArchives.tsx
+        - apple/Persona/App/HubPageRouting.swift
+        - apple/Persona/Views/Assistant/AssistantFullSearch.swift
         - apple/Persona/Views/Chats/ArchivedAgentsView.swift
         - android/feature/agents/src/main/kotlin/persona/feature/agents/AgentArchivesScreen.kt
         - harmony/entry/src/main/ets/core/AssistantSearch.ts

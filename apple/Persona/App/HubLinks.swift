@@ -83,6 +83,8 @@ final class HubLink: Identifiable {
         c.extensionsAPI = hello.features.isEmpty ? Self.remembersExtensions(group) : features.contains("extensions")
         c.personaNaming = live.personaContracts
         c.sessionLookup = features.contains("sessions_lookup")
+        c.agentSessionArchives = features.contains("agent_session_archives")
+        c.sessionsSearch = features.contains("sessions_search")
         c.sessionList = features.contains("sessions_list")
         c.sessionsPageCounts = features.contains("sessions_page_counts")
         c.sessionsHierarchy = features.contains(ChildSessions.feature)

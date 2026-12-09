@@ -35058,6 +35058,29 @@
       },
       "extractionState": "manual"
     },
+    "Archive source": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive source"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アーカイブ元"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归档来源"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Archive.zip": {
       "extractionState": "manual",
       "localizations": {
@@ -35172,6 +35195,121 @@
           }
         }
       }
+    },
+    "Archived while idle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archived while idle"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アイドル時にアーカイブ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空闲时归档"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Archived when the space closed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archived when the space closed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペースを閉じたときにアーカイブ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭空间时归档"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Archived manually": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archived manually"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動でアーカイブ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动归档"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Archived by the assistant": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archived by the assistant"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタントがアーカイブ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由助手归档"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Archived by extension “%@”": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archived by extension “%@”"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拡張機能「%@」がアーカイブ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由扩展“%@”归档"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Are you still there? Say what you'd like to do, or say “hang up”.": {
       "localizations": {
@@ -38537,6 +38675,75 @@
           }
         }
       }
+    },
+    "Automatically restored on new activity": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically restored on new activity"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいアクティビティで自動復元"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有新活动时自动恢复"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Automatically archived after the task finished": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically archived after the task finished"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスクの完了後に自動でアーカイブ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务完成后自动归档"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Automatically archived after closing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically archived after closing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終了後に自動でアーカイブ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭后自动归档"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Automation [Settings V2]": {
       "localizations": {
@@ -56268,6 +56475,29 @@
           }
         }
       }
+    },
+    "Closed and archived manually": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closed and archived manually"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動で終了してアーカイブ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动关闭并归档"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Closed before an Agent started": {
       "extractionState": "manual",
@@ -99035,6 +99265,29 @@
           }
         }
       }
+    },
+    "Force-archived manually": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Force-archived manually"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動で強制アーカイブ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动强制归档"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Forced offline [Web Publishing]": {
       "extractionState": "manual",
@@ -151249,6 +151502,29 @@
           }
         }
       }
+    },
+    "Not recorded [Archive Source]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not recorded"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "記録なし"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未记录"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Not recorded: what you send yourself in the app, writes that were refused, declined or failed, and anything lark-cli writes.": {
       "localizations": {
