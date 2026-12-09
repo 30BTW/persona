@@ -108,6 +108,19 @@ func (n *Node) runUsageWindows(ctx context.Context) {
 // refreshUsageWindows keeps CLI / app-server calls outside the lock, so an RPC can still read local files or return the
 // last sample while the CLIs check accounts. Disabling polling also cancels and discards an in-flight round.
 func (n *Node) refreshUsageWindows(ctx context.Context) {
+	n.refreshUsageWindowsMode(ctx, usageRefreshScheduled)
+}
+
+type usageRefreshMode struct {
+	manual bool
+}
+
+var (
+	usageRefreshScheduled = usageRefreshMode{}
+	usageRefreshManual    = usageRefreshMode{manual: true}
+)
+
+func (n *Node) refreshUsageWindowsMode(ctx context.Context, mode usageRefreshMode) {
 	n.restoreUsageWindows(time.Now())
 	st := &n.usageWin
 	st.round.Lock()
@@ -121,6 +134,7 @@ func (n *Node) refreshUsageWindows(ctx context.Context) {
 	st.cancel = cancel
 	prevClaudeProbes := maps.Clone(st.claudeProbes)
 	prevAgyProbes := maps.Clone(st.agyProbes)
+	prevAccounts := maps.Clone(st.accounts)
 	st.mu.Unlock()
 	defer cancel()
 
@@ -129,7 +143,7 @@ func (n *Node) refreshUsageWindows(ctx context.Context) {
 	found := n.collectUsageWindowsWithClaudeDirs(time.Now(), homes, claudeDirs)
 	collectCodexAppUsage(ctx, homes, found)
 	probeUpdates := n.collectClaudeCLIUsage(ctx, claudeDirs, prevClaudeProbes, found)
-	agyUpdates := n.collectAgyWrapperUsage(ctx, prevAgyProbes, found)
+	agyUpdates := n.collectAgyWrapperUsage(ctx, prevAgyProbes, prevAccounts, found, mode)
 
 	st.mu.Lock()
 	st.cancel = nil

@@ -273,3 +273,153 @@ func TestProbeAgyWrapperUsagePrefersCLIWithCachedIdentity(t *testing.T) {
 	now = now.Add(agyWrapperIdentityRetry)
 	round("old agy is not asked for the subcommand again", "acp", "")
 }
+
+func TestProbeAgyWrapperUsageInvalidatesIdentityOnEmptyOrFailure(t *testing.T) {
+	oldCLI, oldACP, oldNow := agyUsageCLIProbe, agyUsageACPProbe, agyUsageNow
+	t.Cleanup(func() {
+		agyUsageCLIProbe, agyUsageACPProbe, agyUsageNow = oldCLI, oldACP, oldNow
+		agyWrapperState.reset()
+	})
+
+	launcher := agyUsageLauncher{name: "agy-a", path: "/bin/agy-a"}
+	idA := agyUserIdentity{name: "a@example.com", plan: "Pro", accountKey: agyAccountKey("a@example.com")}
+	idB := agyUserIdentity{name: "b@example.com", plan: "Ultra", accountKey: agyAccountKey("b@example.com")}
+	window := []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 25}}
+
+	t.Run("CLI empty windows invalidates cached identity for next recovery", func(t *testing.T) {
+		agyWrapperState.reset()
+		now := time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC)
+		agyUsageNow = func() time.Time { return now }
+
+		var calls []string
+		cliWindows := window
+		acpID := idA
+		agyUsageCLIProbe = func(context.Context, agyUsageLauncher) (proto.UsageNodeAccount, agyUsageCLIResult) {
+			calls = append(calls, "cli")
+			return proto.UsageNodeAccount{UsageAccount: proto.UsageAccount{
+				Provider: agyAgent, Name: "Antigravity", SampledAt: now, Windows: cliWindows,
+			}}, agyUsageCLIRead
+		}
+		agyUsageACPProbe = func(context.Context, agyUsageLauncher) (proto.UsageNodeAccount, agyUserIdentity, bool) {
+			calls = append(calls, "acp")
+			return proto.UsageNodeAccount{
+				UsageAccount: proto.UsageAccount{Provider: agyAgent, Name: acpID.name, Plan: acpID.plan, SampledAt: now, Windows: window},
+				AccountKey:   acpID.accountKey,
+			}, acpID, true
+		}
+
+		// Prime cached identity a@example.com via ACP.
+		account := probeAgyWrapperUsage(t.Context(), launcher)
+		if strings.Join(calls, ",") != "acp" || account.Name != idA.name {
+			t.Fatalf("prime: calls=%v account=%+v", calls, account)
+		}
+
+		// CLI returns empty windows (e.g., signed out) -> must invalidate cached identity.
+		calls = nil
+		cliWindows = nil
+		account = probeAgyWrapperUsage(t.Context(), launcher)
+		if strings.Join(calls, ",") != "cli" || len(account.Windows) != 0 {
+			t.Fatalf("empty CLI: calls=%v account=%+v", calls, account)
+		}
+
+		// User signs back in as b@example.com well within the 6h TTL -> must re-verify via ACP instead of stamping a@example.com.
+		calls = nil
+		now = now.Add(time.Minute)
+		cliWindows = window
+		acpID = idB
+		account = probeAgyWrapperUsage(t.Context(), launcher)
+		if strings.Join(calls, ",") != "acp" || account.Name != idB.name || account.AccountKey != idB.accountKey {
+			t.Fatalf("recovery after empty CLI: calls=%v account=%+v", calls, account)
+		}
+	})
+
+	t.Run("CLI failure followed by ACP failure invalidates cached identity", func(t *testing.T) {
+		agyWrapperState.reset()
+		now := time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC)
+		agyUsageNow = func() time.Time { return now }
+
+		var calls []string
+		cliResult := agyUsageCLIRead
+		acpWorks := true
+		acpID := idA
+		agyUsageCLIProbe = func(context.Context, agyUsageLauncher) (proto.UsageNodeAccount, agyUsageCLIResult) {
+			calls = append(calls, "cli")
+			if cliResult != agyUsageCLIRead {
+				return proto.UsageNodeAccount{}, cliResult
+			}
+			return proto.UsageNodeAccount{UsageAccount: proto.UsageAccount{
+				Provider: agyAgent, Name: "Antigravity", SampledAt: now, Windows: window,
+			}}, cliResult
+		}
+		agyUsageACPProbe = func(context.Context, agyUsageLauncher) (proto.UsageNodeAccount, agyUserIdentity, bool) {
+			calls = append(calls, "acp")
+			if !acpWorks {
+				return proto.UsageNodeAccount{}, agyUserIdentity{}, false
+			}
+			return proto.UsageNodeAccount{
+				UsageAccount: proto.UsageAccount{Provider: agyAgent, Name: acpID.name, Plan: acpID.plan, SampledAt: now, Windows: window},
+				AccountKey:   acpID.accountKey,
+			}, acpID, true
+		}
+
+		_ = probeAgyWrapperUsage(t.Context(), launcher)
+		calls = nil
+		cliResult = agyUsageCLIFailed
+		acpWorks = false
+		account := probeAgyWrapperUsage(t.Context(), launcher)
+		if strings.Join(calls, ",") != "cli,acp" || len(account.Windows) != 0 {
+			t.Fatalf("failed probe: calls=%v account=%+v", calls, account)
+		}
+
+		// Recovery within agyWrapperIdentityRetry must go through ACP to confirm the new account.
+		calls = nil
+		now = now.Add(time.Minute)
+		cliResult = agyUsageCLIRead
+		acpWorks = true
+		acpID = idB
+		account = probeAgyWrapperUsage(t.Context(), launcher)
+		if strings.Join(calls, ",") != "acp" || account.Name != idB.name || account.AccountKey != idB.accountKey {
+			t.Fatalf("recovery after failure: calls=%v account=%+v", calls, account)
+		}
+	})
+
+	t.Run("ACP failure followed by empty CLI invalidates identity rather than caching retry", func(t *testing.T) {
+		agyWrapperState.reset()
+		now := time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC)
+		agyUsageNow = func() time.Time { return now }
+
+		var calls []string
+		acpWorks := false
+		cliWindows := []proto.UsageWindow(nil)
+		agyUsageCLIProbe = func(context.Context, agyUsageLauncher) (proto.UsageNodeAccount, agyUsageCLIResult) {
+			calls = append(calls, "cli")
+			return proto.UsageNodeAccount{UsageAccount: proto.UsageAccount{
+				Provider: agyAgent, Name: "Antigravity", SampledAt: now, Windows: cliWindows,
+			}}, agyUsageCLIRead
+		}
+		agyUsageACPProbe = func(context.Context, agyUsageLauncher) (proto.UsageNodeAccount, agyUserIdentity, bool) {
+			calls = append(calls, "acp")
+			if !acpWorks {
+				return proto.UsageNodeAccount{}, agyUserIdentity{}, false
+			}
+			return proto.UsageNodeAccount{
+				UsageAccount: proto.UsageAccount{Provider: agyAgent, Name: idB.name, Plan: idB.plan, SampledAt: now, Windows: window},
+				AccountKey:   idB.accountKey,
+			}, idB, true
+		}
+
+		account := probeAgyWrapperUsage(t.Context(), launcher)
+		if strings.Join(calls, ",") != "acp,cli" || len(account.Windows) != 0 {
+			t.Fatalf("empty fallback: calls=%v account=%+v", calls, account)
+		}
+
+		calls = nil
+		now = now.Add(time.Minute)
+		acpWorks = true
+		cliWindows = window
+		account = probeAgyWrapperUsage(t.Context(), launcher)
+		if strings.Join(calls, ",") != "acp" || account.Name != idB.name || account.AccountKey != idB.accountKey {
+			t.Fatalf("recovery: calls=%v account=%+v", calls, account)
+		}
+	})
+}
