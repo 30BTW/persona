@@ -204,7 +204,7 @@ func (h *Manager) catalogItem(l i18n.Lang, s *marketState, e *extension.MarketEn
 	m := e.Parsed
 	it := CatalogItem{Replaces: e.Replaces, Market: s.rec.ID, MarketName: marketName(l, s.rec), ID: m.ID, Name: ts.Name(l, m.Name), Version: m.Version, Description: ts.Description(l, m.Description),
 		Publisher: m.Publisher, Homepage: m.Homepage, Clients: m.Clients, IconURL: catalogIconURL(s.rec.ID, e), Downloads: e.Downloads, DownloadsUpdatedAt: s.index.DownloadsUpdatedAt,
-		Tags: append([]string{}, e.Tags...), Contributes: m.Contributions(), Permissions: extension.ExplainIn(l, m)}
+		Tags: append([]string{}, ts.Tags(l, e.Tags)...), Contributes: m.Contributions(), Permissions: extension.ExplainIn(l, m)}
 	verified := marketVerified(s.rec)
 	if verified {
 		if version, reason := e.LatestIncompatible(); reason != nil {
@@ -243,13 +243,14 @@ func (h *Manager) catalogItem(l i18n.Lang, s *marketState, e *extension.MarketEn
 	return it
 }
 
-// translatedWords are the names and descriptions of every translation an entry carries: the catalog's search finds
+// translatedWords are the names, descriptions and tags of every translation an entry carries: the catalog's search finds
 // an extension by them whatever the language shown.
 func translatedWords(ts extension.Translations) []string {
 	var out []string
 	for _, l := range i18n.Langs {
 		if t := ts[l]; t != nil {
 			out = append(out, t.Name, t.Description)
+			out = append(out, t.Tags...)
 		}
 	}
 	return out

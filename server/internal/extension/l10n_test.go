@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -310,5 +311,108 @@ func TestTranslationNotificationCategories(t *testing.T) {
 	}
 	if loaded != nil {
 		t.Fatal("the only language file failed its check: no translations loaded")
+	}
+}
+
+func TestTranslationTags(t *testing.T) {
+	trEn, err := ParseTranslation([]byte(`{"tags": ["Notes", "Connector"]}`))
+	if err != nil {
+		t.Fatalf("valid en tags: %v", err)
+	}
+	trJa, err := ParseTranslation([]byte(`{"tags": ["ノート", "コネクタ"]}`))
+	if err != nil {
+		t.Fatalf("valid ja tags: %v", err)
+	}
+	trJaEmpty, err := ParseTranslation([]byte(`{"name": "ノート"}`))
+	if err != nil {
+		t.Fatalf("ja without tags: %v", err)
+	}
+	own := []string{"笔记", "连接器"}
+	ts := Translations{i18n.En: trEn, i18n.Ja: trJa}
+	if got := ts.Tags(i18n.En, own); !slices.Equal(got, []string{"Notes", "Connector"}) {
+		t.Fatalf("en tags = %v", got)
+	}
+	if got := ts.Tags(i18n.Ja, own); !slices.Equal(got, []string{"ノート", "コネクタ"}) {
+		t.Fatalf("ja tags = %v", got)
+	}
+	if got := ts.Tags(i18n.ZhHans, own); !slices.Equal(got, own) {
+		t.Fatalf("zh-Hans must keep canonical tags, got %v", got)
+	}
+	// Japanese falls back to English when ja omits tags; zh-Hans still keeps own.
+	partial := Translations{i18n.En: trEn, i18n.Ja: trJaEmpty}
+	if got := partial.Tags(i18n.Ja, own); !slices.Equal(got, []string{"Notes", "Connector"}) {
+		t.Fatalf("ja fallback to en = %v", got)
+	}
+	if got := partial.Tags(i18n.ZhHans, own); !slices.Equal(got, own) {
+		t.Fatalf("zh-Hans ignores en fallback, got %v", got)
+	}
+	// Explicit zh-Hans translation overrides own (for English-authored extensions).
+	withZh := Translations{i18n.ZhHans: {Tags: []string{"笔记"}}}
+	if got := withZh.Tags(i18n.ZhHans, []string{"Notes"}); !slices.Equal(got, []string{"笔记"}) {
+		t.Fatalf("explicit zh-Hans tags = %v", got)
+	}
+	// Returned slice is a clone so mutating it never alters the translation or own.
+	cloned := ts.Tags(i18n.En, own)
+	cloned[0] = "Mutated"
+	if trEn.Tags[0] != "Notes" {
+		t.Fatalf("Tags mutated translation slice: %v", trEn.Tags)
+	}
+	if got := Translations(nil).Tags(i18n.En, own); !slices.Equal(got, own) {
+		t.Fatalf("nil translations = %v", got)
+	}
+
+	// Exact bounds: 16 tags of 24 runes each pass.
+	boundary := make([]string, marketTagMost)
+	for i := range boundary {
+		boundary[i] = strings.Repeat("あ", 24)
+	}
+	rawBoundary, _ := json.Marshal(map[string]any{"tags": boundary})
+	if _, err := ParseTranslation(rawBoundary); err != nil {
+		t.Fatalf("boundary tags failed: %v", err)
+	}
+
+	// Invalid tags are rejected.
+	tooMany, _ := json.Marshal(map[string]any{"tags": append(slices.Clone(boundary), "extra")})
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"too many", string(tooMany), "tags: more than 16"},
+		{"empty string", `{"tags": [""]}`, "tags: each tag must be 1 to 24 characters"},
+		{"whitespace only", `{"tags": ["   "]}`, "tags: each tag must be 1 to 24 characters"},
+		{"too long", `{"tags": ["` + strings.Repeat("あ", 25) + `"]}`, "tags: each tag must be 1 to 24 characters"},
+		{"wrong type", `{"tags": "notes"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseTranslation([]byte(tc.raw))
+			if err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+			if tc.want != "" && !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tc.want)
+			}
+		})
+	}
+
+	// An index entry with invalid l10n tags keeps the entry and canonical tags with a warning.
+	var m map[string]any
+	_ = json.Unmarshal([]byte(exampleManifest), &m)
+	b, _ := json.Marshal(map[string]any{
+		"market_version": 1,
+		"name":           "Example",
+		"extensions": []any{map[string]any{
+			"manifest": m,
+			"tags":     []string{"笔记", "连接器"},
+			"packages": []any{map[string]any{"url": "notes.tar.gz", "sha256": strings.Repeat("a", 64)}},
+			"l10n":     map[string]any{"en": map[string]any{"name": "Notes", "tags": []string{strings.Repeat("x", 25)}}},
+		}},
+	})
+	ix, warnings, err := ParseIndex(b)
+	if err != nil || len(ix.Extensions) != 1 || len(warnings) != 1 || ix.Extensions[0].L10n != nil {
+		t.Fatalf("broken entry l10n tags: extensions=%d warnings=%v err=%v", len(ix.Extensions), warnings, err)
+	}
+	if !slices.Equal(ix.Extensions[0].Translations().Tags(i18n.En, ix.Extensions[0].Tags), []string{"笔记", "连接器"}) {
+		t.Fatalf("fallback canonical tags = %v", ix.Extensions[0].Tags)
 	}
 }

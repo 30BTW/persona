@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { currentLanguage, initI18n } from "../i18n";
 import {
   addMarket, agreeLabel, extensionSignatureLabel, parseKeyList, canUninstall, catalogOf, catalogQuery, getCatalog, installPreview, isGitMarket, itemLine, itemState, listMarkets, MARKET_SPEC_HINT, marketView, marketKind, marketLine, marketOf, newerIncompatibleHint,
   extensionsRoute, previewFromMarket, previewVersion, renameConsent, refreshMarket, removeMarket, routeSub, setMarketToken, specLabel, uninstallExtension, upgradePreview, upgradingFrom, wantsGitHubToken,
@@ -247,5 +248,36 @@ describe("upgradingFrom", () => {
   it("does not guess when the hub does not name the market", () => {
     expect(upgradingFrom("m1", [{ auto_upgrade: true }], "assistant")).toBeNull();
     expect(upgradingFrom("m1", [{}], "assistant")).toBe(0);
+  });
+});
+
+describe("catalog language and localized tags", () => {
+  it("sends Accept-Language for the active UI language and preserves hub-localized tags", async () => {
+    const prev = currentLanguage();
+    const seenHeaders: string[] = [];
+    const byLang: Record<string, string[]> = {
+      en: ["Feishu", "Messaging"],
+      ja: ["Feishu", "メッセージ"],
+      "zh-Hans": ["飞书", "消息"],
+    };
+    vi.stubGlobal("localStorage", { getItem: () => "t", setItem: () => {}, removeItem: () => {} });
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      const lang = new Headers(init.headers).get("Accept-Language") ?? "";
+      seenHeaders.push(lang);
+      return new Response(JSON.stringify({
+        markets: [{ id: "official", spec: "github:example/official", name: "Official", official: true, has_token: false, extensions: 1 }],
+        extensions: [item({ market: "official", id: "larkx", tags: byLang[lang] ?? [] })],
+      }));
+    });
+    try {
+      for (const lang of ["en", "ja", "zh-Hans"] as const) {
+        await initI18n(lang);
+        const c = await getCatalog();
+        expect(c.extensions[0]?.tags).toEqual(byLang[lang]);
+      }
+      expect(seenHeaders).toEqual(["en", "ja", "zh-Hans"]);
+    } finally {
+      await initI18n(prev);
+    }
   });
 });

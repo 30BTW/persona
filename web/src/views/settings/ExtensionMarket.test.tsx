@@ -451,3 +451,38 @@ describe("ExtensionMarket unified filter pills and installed Open settings loop 
     expect(host.querySelector('[data-testid="market-item-open-settings"]')).toBeNull();
   });
 });
+
+describe("ExtensionMarket localized tags", () => {
+  it("renders hub-localized tags in both MarketCatalog and MarketItem", async () => {
+    const enItem: CatalogItem = {
+      market: "official",
+      market_name: "Official extensions",
+      id: "disklessly",
+      name: "Disklessly Storage",
+      version: "1.0.0",
+      tags: ["Disklessly", "Disk cleanup", "AI chat", "Cloud drive"],
+    };
+    catalog.value = { markets: [market("official")], extensions: [enItem] } satisfies Catalog;
+
+    act(() => root.render(<MarketCatalog onBack={() => {}} onOpen={() => {}} onManageMarkets={() => {}} />));
+    await flush();
+    for (const tag of enItem.tags!) {
+      expect(host.textContent).toContain(tag);
+    }
+    expect(host.textContent).not.toContain("硬盘清理");
+
+    const jaItem: CatalogItem = {
+      ...enItem,
+      name: "Disklessly ストレージ",
+      tags: ["Disklessly", "ディスク整理", "AI チャット", "クラウドドライブ"],
+    };
+    catalog.value = { markets: [market("official")], extensions: [jaItem] } satisfies Catalog;
+
+    act(() => root.render(<MarketItem market="official" id="disklessly" onBack={() => {}} onInstalled={() => {}} />));
+    await flush();
+    for (const tag of jaItem.tags!) {
+      expect(host.textContent).toContain(tag);
+    }
+    expect(host.textContent).not.toContain("硬盘清理");
+  });
+});

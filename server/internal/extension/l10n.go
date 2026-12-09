@@ -30,8 +30,9 @@ const (
 
 // Translation is a manifest's text in one language. An empty string is not translated.
 type Translation struct {
-	Name        string `json:"name,omitempty"`
-	Description string `json:"description,omitempty"`
+	Name        string   `json:"name,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
 	// Configuration: by property name (configuration.properties).
 	Configuration map[string]*FieldText `json:"configuration,omitempty"`
 	// Secrets: by secret name.
@@ -86,6 +87,14 @@ func ParseTranslation(raw []byte) (*Translation, error) {
 	}
 	if err := checkText("description", t.Description); err != nil {
 		return nil, err
+	}
+	if len(t.Tags) > marketTagMost {
+		return nil, fmt.Errorf("tags: more than %d", marketTagMost)
+	}
+	for _, tag := range t.Tags {
+		if strings.TrimSpace(tag) == "" || utf8.RuneCountInString(tag) > 24 {
+			return nil, errors.New("tags: each tag must be 1 to 24 characters")
+		}
 	}
 	for _, name := range sortedKeys(t.Configuration) {
 		if err := t.Configuration[name].check("configuration." + name); err != nil {
@@ -322,6 +331,16 @@ func (ts Translations) Description(l i18n.Lang, own string) string {
 		texts = append(texts, t.Description)
 	}
 	return firstText(own, texts...)
+}
+
+// Tags are the marketplace entry's tags (own) in l.
+func (ts Translations) Tags(l i18n.Lang, own []string) []string {
+	for _, t := range ts.chain(l) {
+		if len(t.Tags) > 0 {
+			return slices.Clone(t.Tags)
+		}
+	}
+	return slices.Clone(own)
 }
 
 // Secret is s with its title and description in l.
