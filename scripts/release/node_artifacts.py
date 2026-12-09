@@ -10,6 +10,9 @@ import stat
 import subprocess
 
 PLATFORMS = {'linux-amd64', 'darwin-arm64'}
+_BUILDINFO_MAGIC = b'\xff Go buildinf:'
+_BUILDINFO_START = bytes.fromhex('3077af0c9274080241e1c107e6d618e6')
+_BUILDINFO_END = bytes.fromhex('f932433186182072008242104116d8f2')
 
 
 def node_files(manifest):
@@ -105,10 +108,6 @@ def verify_binary(path, platform, manifest, program='personad'):
             raise ValueError('Node executable platform mismatch')
     else:
         raise ValueError('Unexpected node platform')
-    start = data.find(b'\xff Go buildinf:')
-    if start < 0 or start % 16 or data[start + 14:start + 16] != b'\x08\x02':
-        raise ValueError('Unsupported Go build info')
-
     def read_string(position):
         size = 0
         for shift in range(0, 70, 7):
@@ -124,11 +123,31 @@ def verify_binary(path, platform, manifest, program='personad'):
                 return data[position:end], end
         raise ValueError('Invalid Go build info length')
 
-    _, position = read_string(start + 32)
-    module, _ = read_string(position)
-    # Go surrounds the module text with fixed 16-byte framing markers.
-    lines = module[16:-16].decode().splitlines()
-    settings = dict(line[6:].split('=', 1) for line in lines if line.startswith('build\t'))
+    modules = []
+    search = 0
+    while True:
+        start = data.find(_BUILDINFO_MAGIC, search)
+        if start < 0:
+            break
+        search = start + 1
+        if start % 16 or data[start + 14:start + 16] != b'\x08\x02':
+            continue
+        try:
+            _, position = read_string(start + 32)
+            module, _ = read_string(position)
+        except ValueError:
+            continue
+        # Go surrounds the module text with fixed 16-byte framing markers.
+        if len(module) < 32 or not module.startswith(_BUILDINFO_START) or not module.endswith(_BUILDINFO_END):
+            continue
+        try:
+            modules.append(module[16:-16].decode('utf-8'))
+        except UnicodeDecodeError:
+            continue
+    if len(modules) != 1:
+        raise ValueError('Unsupported Go build info')
+    lines = modules[0].splitlines()
+    settings = dict(line[6:].split('=', 1) for line in lines if line.startswith('build\t') and '=' in line[6:])
     system, architecture = platform.split('-')
     expected = {'GOOS': system, 'GOARCH': architecture, 'CGO_ENABLED': '0',
                 'vcs.revision': manifest['commit'], 'vcs.modified': 'false'}

@@ -164,6 +164,46 @@ class NodeArtifactTests(unittest.TestCase):
                 with self.subTest(platform=platform, size=len(content)), self.assertRaises(ValueError):
                     artifacts.verify_binary(binary, platform, self.manifest)
 
+    def test_binary_identity_scans_past_rodata_magic_and_enforces_single_framed_header(self):
+        binary = Path(self.temporary.name) / 'binary'
+        valid = go_binary('linux-amd64')
+        elf_header, buildinfo = valid[:64], valid[64:]
+
+        # Unaligned literal magic in .rodata (as in binaries importing debug/buildinfo) before .go.buildinfo.
+        rodata_unaligned = b'xxxx' + b'\xff Go buildinf:' + b'==' + bytes(12)  # 32 bytes total -> keeps buildinfo 16-aligned
+        binary.write_bytes(elf_header + rodata_unaligned + buildinfo)
+        artifacts.verify_binary(binary, 'linux-amd64', self.manifest)
+
+        # Aligned decoy header without valid framing markers before real .go.buildinfo.
+        rodata_aligned = b'\xff Go buildinf:\x08\x02' + bytes(16) + encoded_string(b'go1.24.13') + encoded_string(b'x' * 40)
+        rodata_aligned += bytes((-len(rodata_aligned)) % 16)
+        binary.write_bytes(elf_header + rodata_aligned + buildinfo)
+        artifacts.verify_binary(binary, 'linux-amd64', self.manifest)
+
+        # Corrupted framing markers must be rejected even if inner text looks right.
+        bad_framed = valid.replace(bytes.fromhex('3077af0c9274080241e1c107e6d618e6'), b'0' * 16, 1)
+        binary.write_bytes(bad_framed)
+        with self.assertRaisesRegex(ValueError, 'Unsupported Go build info'):
+            artifacts.verify_binary(binary, 'linux-amd64', self.manifest)
+
+        # Appending a valid buildinfo block to a mismatched binary must be rejected (no duplicate headers).
+        wrong = go_binary('linux-amd64', commit='b' * 40)
+        padded_wrong = wrong + bytes((-len(wrong)) % 16)
+        binary.write_bytes(padded_wrong + buildinfo)
+        with self.assertRaisesRegex(ValueError, 'Unsupported Go build info'):
+            artifacts.verify_binary(binary, 'linux-amd64', self.manifest)
+
+        # A valid buildinfo with a valueless build\t line must not crash settings parsing.
+        start_marker = bytes.fromhex('3077af0c9274080241e1c107e6d618e6')
+        end_marker = bytes.fromhex('f932433186182072008242104116d8f2')
+        mod_start = valid.index(start_marker)
+        mod_end = valid.index(end_marker) + 16
+        mod_text = valid[mod_start + 16:mod_end - 16] + b'build\t-trimpath\n'
+        new_module = start_marker + mod_text + end_marker
+        info_prefix = valid[:64 + 32] + encoded_string(b'go1.24.13')
+        binary.write_bytes(info_prefix + encoded_string(new_module))
+        artifacts.verify_binary(binary, 'linux-amd64', self.manifest)
+
     def test_prepare_checks_both_packages_without_changing_pointer(self):
         old = self.old_publication()
         with patch.object(artifacts.subprocess, 'check_output', return_value=native_result(self.manifest)):
