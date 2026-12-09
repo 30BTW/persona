@@ -48,30 +48,57 @@ const NAME = "persona-meetings";
 const MEETINGS = "meetings";
 const SOUND = "sound";
 
+function pcmBuffer(pcm: Int16Array): ArrayBuffer {
+  if (pcm.buffer instanceof ArrayBuffer && pcm.byteOffset === 0 && pcm.byteLength === pcm.buffer.byteLength) {
+    return pcm.buffer;
+  }
+  const copy = new Int16Array(pcm.length);
+  copy.set(pcm);
+  return copy.buffer;
+}
+
 /** The browser's IndexedDB; every call fails where the browser keeps none (then the sound lives in memory only). */
 export function browserKeptSound(): KeptSound {
   let connection: Promise<IDBDatabase> | undefined;
-  const database = () =>
-    (connection ??= new Promise<IDBDatabase>((resolve, reject) => {
+  const database = () => {
+    if (connection) return connection;
+    let opening: Promise<IDBDatabase>;
+    opening = new Promise<IDBDatabase>((resolve, reject) => {
+      let blocked = false;
       const request = indexedDB.open(NAME, 1);
       request.onupgradeneeded = () => {
-        request.result.createObjectStore(MEETINGS, { keyPath: "id" });
-        request.result.createObjectStore(SOUND, { keyPath: ["id", "at"] });
+        const db = request.result;
+        if (!db.objectStoreNames.contains(MEETINGS)) db.createObjectStore(MEETINGS, { keyPath: "id" });
+        if (!db.objectStoreNames.contains(SOUND)) db.createObjectStore(SOUND, { keyPath: ["id", "at"] });
       };
       request.onerror = () => reject(request.error);
-      request.onblocked = () => reject(new Error("blocked"));
+      request.onblocked = () => {
+        blocked = true;
+        reject(new Error("blocked"));
+      };
       request.onsuccess = () => {
         const db = request.result;
+        if (blocked) {
+          db.close();
+          return;
+        }
+        const reset = () => {
+          if (connection === opening) connection = undefined;
+        };
         db.onversionchange = () => {
           db.close();
-          connection = undefined;
+          reset();
         };
+        db.onclose = reset;
         resolve(db);
       };
     }).catch((e: unknown) => {
-      connection = undefined;
+      if (connection === opening) connection = undefined;
       throw e;
-    }));
+    });
+    connection = opening;
+    return opening;
+  };
   const run = <T>(stores: string[], mode: IDBTransactionMode, work: (tx: IDBTransaction) => IDBRequest<T> | void): Promise<T | undefined> =>
     database().then(
       (db) =>
@@ -106,7 +133,7 @@ export function browserKeptSound(): KeptSound {
   return {
     bounds,
     save: (m) => run([MEETINGS], "readwrite", (tx) => void tx.objectStore(MEETINGS).put(m)).then(() => {}),
-    add: (id, c) => run([SOUND], "readwrite", (tx) => void tx.objectStore(SOUND).put({ id, at: c.at, pcm: c.pcm.buffer })).then(() => {}),
+    add: (id, c) => run([SOUND], "readwrite", (tx) => void tx.objectStore(SOUND).put({ id, at: c.at, pcm: pcmBuffer(c.pcm) })).then(() => {}),
     read: (id, from = -Infinity, to = Infinity) =>
       run<{ at: number; pcm: ArrayBuffer }[]>([SOUND], "readonly", (tx) => tx.objectStore(SOUND).getAll(within(id, from, to))).then((rows) =>
         (rows ?? []).map((r) => ({ at: r.at, pcm: new Int16Array(r.pcm) })),
@@ -172,6 +199,8 @@ export function uploadBody(m: KeptMeeting, revision: number, complete: boolean, 
   };
 }
 
+const EPS = 1e-9;
+
 /** Sends the sound kept for `id` over `PUT …/audio` (only what lies in `only`, when given), a window at a time; the hub
  *  keeps none twice. With `removeSent` each window is forgotten once it went up, so a later try goes on from there.
  *  Settles with the seconds sent; throws the first refusal. */
@@ -180,8 +209,13 @@ export async function sendKept(d: SendDeps, id: string, only?: [number, number][
   if (!kept) return 0;
   let sent = 0;
   for (const [from, to] of only ?? [[kept.first, kept.end]]) {
-    for (let w = Math.floor(Math.max(from, kept.first)); w < Math.min(to, kept.end); w += WINDOW) {
-      for (const run of keptRuns(await d.kept.read(id, w, w + WINDOW), RATE, MOST)) {
+    const spanFrom = Math.max(from, kept.first);
+    const spanTo = Math.min(to, kept.end);
+    if (spanTo <= spanFrom) continue;
+    const start = only ? Math.max(kept.first, from - 1) : Math.floor(spanFrom);
+    for (let w = start; w < spanTo; w += WINDOW) {
+      const chunks = await d.kept.read(id, w, w + WINDOW);
+      for (const run of keptRuns(chunks, RATE, MOST)) {
         const a = Math.max(from, run.at);
         const b = Math.min(to, run.at + run.pcm.length / RATE);
         if (b <= a) continue;
@@ -191,10 +225,27 @@ export async function sendKept(d: SendDeps, id: string, only?: [number, number][
         sent += pcm.length / RATE;
       }
       if (!removeSent) continue;
-      // only what went up whole is forgotten: with `only`, a chunk (a second) wholly inside [from, to)
-      const lo = only ? Math.max(w, Math.ceil(from)) : w;
-      const hi = only ? Math.min(w + WINDOW, Math.floor(to)) : w + WINDOW;
-      if (hi > lo) await d.kept.remove(id, lo, hi);
+      if (!only) {
+        await d.kept.remove(id, w, w + WINDOW);
+        continue;
+      }
+      // only what went up whole is forgotten: with `only`, chunks whose full [at, end] lies inside [from, to]
+      const sorted = [...chunks].sort((a, b) => a.at - b.at);
+      const whollyInside = (c: KeptChunk) => c.pcm.length > 0 && c.at >= from - EPS && c.at + c.pcm.length / RATE <= to + EPS;
+      for (let i = 0; i < sorted.length; ) {
+        if (!whollyInside(sorted[i])) {
+          i++;
+          continue;
+        }
+        let j = i + 1;
+        while (j < sorted.length && whollyInside(sorted[j])) j++;
+        const first = sorted[i];
+        const last = sorted[j - 1];
+        const nextAt = j < sorted.length ? sorted[j].at : Infinity;
+        const hi = Math.min(w + WINDOW, to, last.at + last.pcm.length / RATE, nextAt);
+        if (hi > first.at) await d.kept.remove(id, first.at, hi);
+        i = j;
+      }
     }
   }
   return sent;

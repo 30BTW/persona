@@ -90,6 +90,103 @@ describe("a long outage's sound", () => {
     await sendKept(d, "m1", [[0.5, 5]], true);
     expect((await kept.read("m1")).map((c) => c.at)).toEqual([0, 5, 6, 7, 8, 9]);
   });
+
+  it("recovers fractional-timestamp chunks overlapping a gap start and keeps partially-sent fractional chunks", async () => {
+    await kept.add("m1", second(9.4, 9));
+    await kept.add("m1", second(10.4, 10));
+    await kept.add("m1", second(11.4, 11));
+    await kept.add("m1", second(12.4, 12));
+    const sent: [number, number, number, number][] = [];
+    const d = {
+      kept,
+      uploadAudio: vi.fn(async (_id: string, at: number, pcm: Int16Array) => {
+        sent.push([at, pcm.length, pcm[0], pcm[pcm.length - 1]]);
+        return {};
+      }),
+      upload: vi.fn(),
+      now: () => 0,
+    };
+    expect(await sendKept(d, "m1", [[11.0, 12.0]], true)).toBeCloseTo(1);
+    expect(sent).toEqual([[11, RATE, 10, 11]]);
+    // Neither 10.4 ([10.4, 11.4)) nor 11.4 ([11.4, 12.4)) lies wholly inside [11.0, 12.0]
+    expect((await kept.read("m1")).map((c) => c.at)).toEqual([9.4, 10.4, 11.4, 12.4]);
+
+    // When a fractional chunk lies wholly inside [from, to], only that chunk is removed
+    await sendKept(d, "m1", [[11.0, 12.5]], true);
+    expect((await kept.read("m1")).map((c) => c.at)).toEqual([9.4, 10.4, 12.4]);
+  });
+});
+
+describe("browserKeptSound storage and IndexedDB lifecycle", () => {
+  it("persists only the Int16Array subarray slice instead of the whole backing buffer", async () => {
+    const backing = new Int16Array(RATE * 3);
+    backing.fill(99);
+    backing.fill(42, RATE, RATE * 2);
+    const slice = backing.subarray(RATE, RATE * 2);
+    await kept.add("m1", { at: 1, pcm: slice });
+
+    const [chunk] = await kept.read("m1");
+    expect(chunk.pcm.length).toBe(RATE);
+    expect(chunk.pcm[0]).toBe(42);
+    expect(chunk.pcm[chunk.pcm.length - 1]).toBe(42);
+    expect(await kept.bounds("m1")).toEqual({ first: 1, end: 2, count: 1 });
+  });
+
+  it("closes a database handle that finishes opening after onblocked", async () => {
+    const close = vi.fn();
+    const lateDb = { close, onversionchange: null, onclose: null } as unknown as IDBDatabase;
+    let openReq: {
+      result: IDBDatabase;
+      error: DOMException | null;
+      onupgradeneeded: (() => void) | null;
+      onerror: (() => void) | null;
+      onblocked: (() => void) | null;
+      onsuccess: (() => void) | null;
+    } | null = null;
+    vi.stubGlobal("indexedDB", {
+      open: vi.fn(() => {
+        openReq = {
+          result: lateDb,
+          error: null,
+          onupgradeneeded: null,
+          onerror: null,
+          onblocked: null,
+          onsuccess: null,
+        };
+        queueMicrotask(() => openReq?.onblocked?.());
+        return openReq;
+      }),
+    });
+
+    const local = browserKeptSound();
+    await expect(local.meetings()).rejects.toThrow("blocked");
+    openReq!.onsuccess?.();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("reopens IndexedDB after browser-initiated db.onclose", async () => {
+    const real = new IDBFactory();
+    const opened: IDBDatabase[] = [];
+    const open = vi.fn((name: string, version?: number) => {
+      const req = real.open(name, version);
+      req.addEventListener("success", () => opened.push(req.result));
+      return req;
+    });
+    vi.stubGlobal("indexedDB", { open } as unknown as IDBFactory);
+
+    const local = browserKeptSound();
+    await local.add("m1", second(0, 7));
+    expect(opened).toHaveLength(1);
+
+    // Simulate browser forcibly closing the database connection
+    const firstDb = opened[0];
+    firstDb.close();
+    firstDb.onclose?.(new Event("close"));
+
+    const chunks = await local.read("m1");
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(chunks.map((c) => [c.at, c.pcm[0]])).toEqual([[0, 7]]);
+  });
 });
 
 describe("finishing a kept meeting", () => {
