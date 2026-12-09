@@ -181,6 +181,10 @@ extension View {
                                      hasCancel: hasCancel, showsMessage: false, actions: actions, message: { EmptyView() })
     }
 
+    /// A title already in words (`String(localized:)`, a name), drawn as it is. Disfavored, as SwiftUI's own
+    /// `Text(_: some StringProtocol)` is: a literal title is then the `LocalizedStringKey` overload's and looked up in the
+    /// catalog; without it Swift picked this one for every literal and drew the English key in every language.
+    @_disfavoredOverload
     func accessibleConfirmationDialog<S: StringProtocol, Actions: View>(
         _ title: S, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic,
         hasCancel: Bool = false, @ViewBuilder actions: @escaping () -> Actions
@@ -206,6 +210,7 @@ extension View {
                                      hasCancel: hasCancel, showsMessage: true, actions: actions, message: message)
     }
 
+    @_disfavoredOverload
     func accessibleConfirmationDialog<S: StringProtocol, Actions: View, Message: View>(
         _ title: S, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic,
         hasCancel: Bool = false, @ViewBuilder actions: @escaping () -> Actions,
@@ -233,6 +238,7 @@ extension View {
                                          message: { _ in EmptyView() })
     }
 
+    @_disfavoredOverload
     func accessibleConfirmationDialog<S: StringProtocol, Actions: View, Item>(
         _ title: S, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic,
         hasCancel: Bool = false, presenting data: Item?, @ViewBuilder actions: @escaping (Item) -> Actions
@@ -260,6 +266,7 @@ extension View {
                                          hasCancel: hasCancel, showsMessage: true, data: data, actions: actions, message: message)
     }
 
+    @_disfavoredOverload
     func accessibleConfirmationDialog<S: StringProtocol, Actions: View, Message: View, Item>(
         _ title: S, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic,
         hasCancel: Bool = false, presenting data: Item?, @ViewBuilder actions: @escaping (Item) -> Actions,
