@@ -766,19 +766,17 @@ func TestTaskFailingBeforeTheWatcherSeesItWorking(t *testing.T) {
 	n.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusOffline, State: proto.StateIdle, Assistant: true,
 		Cwd: "/home/me/.persona/assistant"})
 	from := n.callCount()
+	// The error lands as the watcher's last-item read returns, before its first poll: a goroutine lost that race (#28031).
+	n.hookReads(receiptHooks{afterCall: func(DeviceCall) {
+		if n.itemsReadAfter(from) {
+			n.mu.Lock()
+			n.items = append(n.items[:1:1], proto.Item{ID: "err", Role: "assistant", Kind: "text", Text: "There's an issue with the selected model (gone)."})
+			n.mu.Unlock()
+		}
+	}})
 	if _, err := runNow(t, h, "p"); err != nil {
 		t.Fatal(err)
 	}
-	go func() {
-		// After the watcher read the last item, before its first poll (a turnPoll later): a fixed sleep raced with
-		// a watcher goroutine that started late.
-		for stop := time.Now().Add(15 * time.Second); !n.itemsReadAfter(from) && time.Now().Before(stop); {
-			time.Sleep(5 * time.Millisecond)
-		}
-		n.mu.Lock()
-		n.items = append(n.items, proto.Item{ID: "err", Role: "assistant", Kind: "text", Text: "There's an issue with the selected model (gone)."})
-		n.mu.Unlock()
-	}()
 	waitFor(t, "the failure before the first working poll to be recorded", func() bool {
 		return slices.ContainsFunc(scheduleRuns(h), func(r schedule.ScheduleRun) bool { return r.RefID == "p" && r.Status == schedule.RunFailed })
 	})

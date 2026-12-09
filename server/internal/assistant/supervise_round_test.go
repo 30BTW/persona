@@ -192,6 +192,7 @@ func TestBackgroundSwitchFlippedWithAQueuedWake(t *testing.T) {
 	setSettings(t, s, func(v *Settings) { v.BackgroundSupervisorKeepsContext = &on })
 	s.drainRelays("server", listRound(f, bg, proto.StatusIdle, false))
 	waitFor(t, "the first message", func() bool { return len(assistantSendsTo(f, bg)) == 1 })
+	waitFor(t, "its relay to finish (#28031)", func() bool { s.relays.mu.Lock(); defer s.relays.mu.Unlock(); return !s.relays.draining[bg] })
 	if a := assistantSendsTo(f, bg)[0]; a[superviseRoundParam] != nil || !prompts.IsSuperviseRound(a["text"].(string)) {
 		t.Fatalf("rendered as a round, switched on: %v", a[superviseRoundParam])
 	}
@@ -201,6 +202,7 @@ func TestBackgroundSwitchFlippedWithAQueuedWake(t *testing.T) {
 	setSettings(t, s, func(v *Settings) { v.BackgroundSupervisorKeepsContext = &off })
 	s.drainRelays("server", listRound(f, bg, proto.StatusIdle, false))
 	waitFor(t, "the second message", func() bool { return len(assistantSendsTo(f, bg)) == 2 })
+	waitFor(t, "its relay to finish (#28031)", func() bool { s.relays.mu.Lock(); defer s.relays.mu.Unlock(); return !s.relays.draining[bg] })
 	if a := assistantSendsTo(f, bg)[1]; a[superviseRoundParam] != nil || prompts.IsSuperviseRound(a["text"].(string)) {
 		t.Fatalf("rendered whole, switched off: %v", a[superviseRoundParam])
 	}
