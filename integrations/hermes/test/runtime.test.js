@@ -744,3 +744,69 @@ test('failed overlapping scan clears rescanning instead of permanently poisoning
   assert.ok(res1.rows.some((r) => r.session_id === 'hermes-native-seeded'))
   assert.ok(res2.rows.some((r) => r.session_id === 'hermes-native-seeded'))
 })
+
+test('undated catalog sessions do not fabricate now() and adopt real timestamps on later scans', async (t) => {
+  const { node, cwd, storage, call } = await setup(t)
+  const missingFile = join(storage, 'undated-missing.json')
+  const invalidFile = join(storage, 'undated-invalid.json')
+  const datedFile = join(storage, 'dated-old.json')
+  const ancientTs = '2025-01-01T00:00:00.000Z'
+  const recoveredTs = '2025-02-01T12:00:00.000Z'
+
+  await Promise.all([
+    writeFile(missingFile, JSON.stringify({
+      info: { sessionId: 'undated-missing', cwd },
+      updates: [sessionText('user_message_chunk', 'historical prompt')],
+    })),
+    writeFile(invalidFile, JSON.stringify({
+      info: { sessionId: 'undated-invalid', cwd, updatedAt: 'not-a-timestamp' },
+      updates: [],
+    })),
+    writeFile(datedFile, JSON.stringify({
+      info: { sessionId: 'dated-old', cwd, updatedAt: ancientTs },
+      updates: [],
+    })),
+  ])
+
+  const recentHistory = await call('sessions.history', {
+    since: new Date(Date.now() - 60_000).toISOString(),
+    until: new Date(Date.now() + 60_000).toISOString(),
+  })
+  assert.deepEqual(
+    recentHistory.rows.map((r) => r.session_id),
+    [],
+    'undated sessions must not appear in a recent history window',
+  )
+
+  const allHistory = await call('sessions.history', { since: new Date(0).toISOString() })
+  assert.deepEqual(
+    allHistory.rows.map((r) => r.session_id),
+    ['hermes-dated-old'],
+    'undated sessions must be excluded from history until a real timestamp is reported',
+  )
+
+  const recentListed = node.last('runtime.sessions')?.sessions ?? []
+  assert.equal(recentListed.some((r) => r.session_id === 'hermes-undated-missing'), false)
+  assert.equal(recentListed.some((r) => r.session_id === 'hermes-undated-invalid'), false)
+
+  // A subsequent scan reporting the real persisted timestamp must populate s.updated and replay fallbackTs.
+  await writeFile(missingFile, JSON.stringify({
+    info: { sessionId: 'undated-missing', cwd, updatedAt: recoveredTs },
+    updates: [sessionText('user_message_chunk', 'historical prompt')],
+  }))
+
+  const afterRecovery = await call('sessions.history', { since: new Date(0).toISOString() })
+  const recoveredRow = afterRecovery.rows.find((r) => r.session_id === 'hermes-undated-missing')
+  assert.ok(recoveredRow, 'session must appear in history once a real updatedAt is scanned')
+  assert.equal(recoveredRow.updated_at, recoveredTs)
+
+  const { items } = await call('session.items', { session_id: 'hermes-undated-missing' })
+  assert.equal(items.length, 1)
+  assert.equal(items[0].ts, recoveredTs)
+
+  // Locally created sessions must still receive a current updated_at timestamp.
+  const beforeStart = Date.now()
+  const { session: created } = await call('session.start', { cwd })
+  assert.ok(Number.isFinite(Date.parse(created.updated_at)))
+  assert.ok(Date.parse(created.updated_at) >= beforeStart - 1000)
+})
