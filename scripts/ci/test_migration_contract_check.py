@@ -144,6 +144,52 @@ class ContractDDLUnitTests(unittest.TestCase):
         )
         self.assertEqual(["drop_column"], [item[2] for item in v])
 
+    def test_destructive_ddl_inside_do_elsif_loop_and_exception_blocked(self):
+        v = self._check(
+            "CREATE TABLE items (id text PRIMARY KEY, a text, b text, c text, d text);",
+            """
+            DO $$
+            BEGIN
+                IF false THEN
+                    NULL;
+                ELSIF to_regclass('items') IS NOT NULL THEN
+                    ALTER TABLE items DROP COLUMN a;
+                ELSEIF true THEN
+                    ALTER TABLE items DROP COLUMN b;
+                END IF;
+                FOR i IN 1..1 LOOP
+                    ALTER TABLE items DROP COLUMN c;
+                END LOOP;
+            EXCEPTION WHEN others THEN
+                ALTER TABLE items DROP COLUMN d;
+            END $$;
+            """,
+        )
+        self.assertEqual(["drop_column", "drop_column", "drop_column", "drop_column"], [item[2] for item in v])
+
+    def test_set_not_null_after_or_before_drop_default_in_same_migration_blocked(self):
+        cases = (
+            """
+            ALTER TABLE items ALTER COLUMN opt SET DEFAULT '';
+            ALTER TABLE items ALTER COLUMN opt DROP DEFAULT;
+            ALTER TABLE items ALTER COLUMN opt SET NOT NULL;
+            """,
+            """
+            ALTER TABLE items ALTER COLUMN opt SET NOT NULL;
+            ALTER TABLE items ALTER COLUMN opt SET DEFAULT '';
+            ALTER TABLE items ALTER COLUMN opt DROP DEFAULT;
+            """,
+            """
+            ALTER TABLE items ALTER COLUMN opt SET DEFAULT '';
+            ALTER TABLE items ALTER COLUMN opt SET NOT NULL;
+            ALTER TABLE items ALTER COLUMN opt DROP DEFAULT;
+            """,
+        )
+        for sql in cases:
+            with self.subTest(sql=sql.strip()):
+                v = self._check("CREATE TABLE items (id text PRIMARY KEY, opt text);", sql)
+                self.assertEqual(["set_not_null_no_default"], [item[2] for item in v])
+
     def test_base_option_catches_edited_historical_migration(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)

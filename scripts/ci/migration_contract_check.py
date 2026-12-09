@@ -260,7 +260,8 @@ def _strip_plpgsql_wrappers(stmt):
     text = stmt.strip()
     while True:
         match = re.match(
-            r"^(?:declare\b.*?\bbegin|begin|else|loop|end\s+if|end\s+loop|if\b.*?\bthen)\s+",
+            r"^(?:declare\b.*?\bbegin|begin|else|loop|end\s+if|end\s+loop|end\s+case|exception"
+            r"|(?:if|elsif|elseif|case\b.*?\bwhen|when)\b.*?\bthen|(?:for|while)\b.*?\bloop)\s+",
             text,
             re.IGNORECASE | re.DOTALL,
         )
@@ -488,13 +489,15 @@ class _ContractChecker:
                 # ALTER COLUMN ... DROP DEFAULT
                 m = re.match(r"^alter\s+(?:column\s+)?" + IDENT_RE + r"\s+drop\s+default\b", unquoted, re.IGNORECASE)
                 if m:
-                    table.defaults[_ident(m.group(1))] = False
+                    col = _ident(m.group(1))
+                    table.defaults[col] = False
+                    set_default_cols.discard((tname, col))
                     continue
                 # ALTER COLUMN ... SET NOT NULL
                 m = re.match(r"^alter\s+(?:column\s+)?" + IDENT_RE + r"\s+set\s+not\s+null\b", unquoted, re.IGNORECASE)
                 if m:
                     col = _ident(m.group(1))
-                    if not table.defaults.get(col, False):
+                    if tname not in temp_tables:
                         deferred_set_not_null.append((tname, col))
                     continue
                 # ADD [CONSTRAINT name] CHECK (...)
