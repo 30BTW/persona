@@ -260,6 +260,106 @@ export interface AgentEmbedDocumentOptions {
   localTailwindUrl?: string;
 }
 
+function isAsciiWhitespace(ch: string): boolean {
+  return ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f";
+}
+
+function skipLeadingTrivia(html: string, start: number): number {
+  let pos = start;
+  while (pos < html.length) {
+    while (pos < html.length && isAsciiWhitespace(html[pos])) pos++;
+    if (!html.startsWith("<!--", pos)) break;
+    // HTML5 abrupt-closing comments (<!--> and <!--->) and standard/bang endings (--> and --!>).
+    if (html.startsWith("<!-->", pos)) {
+      pos += 5;
+      continue;
+    }
+    if (html.startsWith("<!--->", pos)) {
+      pos += 6;
+      continue;
+    }
+    const endStandard = html.indexOf("-->", pos + 4);
+    const endBang = html.indexOf("--!>", pos + 4);
+    if (endStandard === -1 && endBang === -1) break;
+    if (endStandard !== -1 && (endBang === -1 || endStandard < endBang)) {
+      pos = endStandard + 3;
+    } else {
+      pos = endBang + 4;
+    }
+  }
+  return pos;
+}
+
+function matchDoctype(html: string, pos: number): number {
+  if (html.slice(pos, pos + 9).toLowerCase() !== "<!doctype") return -1;
+  const after = html[pos + 9];
+  if (after !== undefined && !isAsciiWhitespace(after) && after !== ">") return -1;
+  const close = html.indexOf(">", pos + 9);
+  if (close === -1) return -1;
+  const nestedOpen = html.indexOf("<", pos + 9);
+  if (nestedOpen !== -1 && nestedOpen < close) return -1;
+  return close + 1;
+}
+
+function matchOpeningTag(html: string, pos: number, tagName: string): number {
+  const prefix = `<${tagName}`;
+  if (html.slice(pos, pos + prefix.length).toLowerCase() !== prefix) return -1;
+  let i = pos + prefix.length;
+  if (i >= html.length || (!isAsciiWhitespace(html[i]) && html[i] !== ">")) return -1;
+  while (i < html.length) {
+    while (i < html.length && isAsciiWhitespace(html[i])) i++;
+    if (i >= html.length) return -1;
+    if (html[i] === ">") return i + 1;
+    if (html[i] === "/" || html[i] === "<" || html[i] === "=" || html[i] === '"' || html[i] === "'") return -1;
+    while (
+      i < html.length &&
+      !isAsciiWhitespace(html[i]) &&
+      html[i] !== "=" &&
+      html[i] !== ">" &&
+      html[i] !== "/" &&
+      html[i] !== "<"
+    ) {
+      i++;
+    }
+    while (i < html.length && isAsciiWhitespace(html[i])) i++;
+    if (html[i] !== "=") continue;
+    i++;
+    while (i < html.length && isAsciiWhitespace(html[i])) i++;
+    if (i >= html.length) return -1;
+    const ch = html[i];
+    if (ch === '"' || ch === "'") {
+      const end = html.indexOf(ch, i + 1);
+      if (end === -1) return -1;
+      i = end + 1;
+    } else {
+      if (ch === ">" || ch === "<") return -1;
+      while (i < html.length && !isAsciiWhitespace(html[i]) && html[i] !== ">") {
+        if (html[i] === '"' || html[i] === "'" || html[i] === "<" || html[i] === "`") return -1;
+        i++;
+      }
+    }
+  }
+  return -1;
+}
+
+function findPrologHeadInsertion(html: string): { mode: "in-head" | "after-html"; index: number } | null {
+  let pos = skipLeadingTrivia(html, 0);
+  const doctypeEnd = matchDoctype(html, pos);
+  if (doctypeEnd !== -1) {
+    pos = skipLeadingTrivia(html, doctypeEnd);
+  }
+  const htmlEnd = matchOpeningTag(html, pos, "html");
+  if (htmlEnd !== -1) {
+    const afterHtml = skipLeadingTrivia(html, htmlEnd);
+    const headEnd = matchOpeningTag(html, afterHtml, "head");
+    if (headEnd !== -1) return { mode: "in-head", index: headEnd };
+    return { mode: "after-html", index: htmlEnd };
+  }
+  const headEnd = matchOpeningTag(html, pos, "head");
+  if (headEnd !== -1) return { mode: "in-head", index: headEnd };
+  return null;
+}
+
 /**
  * Produces the final sandboxed `srcdoc` HTML with strict CSP, local Tailwind rewrite,
  * Antigravity semantic theme CSS variables, base typography, live `themechange` sync,
@@ -271,7 +371,8 @@ export function buildAgentEmbedDocument({
   theme,
   localTailwindUrl = localTailwindURL(),
 }: AgentEmbedDocumentOptions): { srcDoc: string; tailwindReplaced: boolean; csp: string } {
-  const { html: rewrittenHtml, replaced } = rewriteTailwindScriptTag(html, localTailwindUrl);
+  const withoutBom = html.replace(/^\uFEFF+/, "");
+  const { html: rewrittenHtml, replaced } = rewriteTailwindScriptTag(withoutBom, localTailwindUrl);
   const csp = buildAgentEmbedCsp(replaced ? localTailwindUrl : undefined);
   const themeVars = mapPersonaToAntigravityThemeVars(theme);
   const headInjection = [
@@ -280,17 +381,14 @@ export function buildAgentEmbedDocument({
     `<script data-persona-agent-embed-shim>${buildShimScript(nonce, theme.dark)}</script>`,
   ].join("\n");
 
-  const headOpen = /<head(?:\s[^>]*)?>/i.exec(rewrittenHtml);
-  if (headOpen) {
-    const insertAt = headOpen.index + headOpen[0].length;
-    const srcDoc = `${rewrittenHtml.slice(0, insertAt)}\n${headInjection}\n${rewrittenHtml.slice(insertAt)}`;
+  const insertion = findPrologHeadInsertion(rewrittenHtml);
+  if (insertion?.mode === "in-head") {
+    const srcDoc = `${rewrittenHtml.slice(0, insertion.index)}\n${headInjection}\n${rewrittenHtml.slice(insertion.index)}`;
     return { srcDoc, tailwindReplaced: replaced, csp };
   }
 
-  const htmlOpen = /<html(?:\s[^>]*)?>/i.exec(rewrittenHtml);
-  if (htmlOpen) {
-    const insertAt = htmlOpen.index + htmlOpen[0].length;
-    const srcDoc = `${rewrittenHtml.slice(0, insertAt)}\n<head>\n${headInjection}\n</head>\n${rewrittenHtml.slice(insertAt)}`;
+  if (insertion?.mode === "after-html") {
+    const srcDoc = `${rewrittenHtml.slice(0, insertion.index)}\n<head>\n${headInjection}\n</head>\n${rewrittenHtml.slice(insertion.index)}`;
     return { srcDoc, tailwindReplaced: replaced, csp };
   }
 

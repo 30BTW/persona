@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -192,6 +193,76 @@ describe("agent-embed document shim, Tailwind rewrite, theme mapping, and CSP", 
     expect(built.csp).not.toContain("tailwindcss.min.js");
     expect(built.srcDoc).toContain("<head>");
     expect(built.srcDoc).toContain("<div>Plain fragment</div>");
+  });
+
+  it("always places the CSP meta tag first inside <head> even with commented, delayed, embedded, or quoted-attribute <head>/<html> markup", () => {
+    const cases = [
+      {
+        name: "commented <head>",
+        html: '<!--<head>--><script src="https://evil.example/a.js"></script>',
+      },
+      {
+        name: "commented <html>",
+        html: '<!--<html>--><script src="https://evil.example/a.js"></script>',
+      },
+      {
+        name: "comment closed with --!> before script and fake <head>",
+        html: '<!-- c --!><script>window.x=1</script><head></head>',
+      },
+      {
+        name: "body markup before <head>",
+        html: '<div>body first</div><head></head><script>window.x=1</script>',
+      },
+      {
+        name: "author script before <head>",
+        html: '<script>window.x=1</script><head></head>',
+      },
+      {
+        name: "author <base> before <head>",
+        html: '<base href="https://evil.example/"><head></head><div>hi</div>',
+      },
+      {
+        name: "<head> inside script string",
+        html: '<script>const s = "<head>";</script><div>hi</div>',
+      },
+      {
+        name: "<head> inside attribute value",
+        html: '<div title="<head>">hi</div>',
+      },
+      {
+        name: "quoted > inside <head> attribute",
+        html: '<!DOCTYPE html><html><head data-x=">"><title>T</title></head><body>Hi</body></html>',
+      },
+      {
+        name: "quoted > inside <html> attribute",
+        html: '<!DOCTYPE html><html data-x=">"><body>Hi</body></html>',
+      },
+      {
+        name: "leading BOM and comments before real <html><head>",
+        html: '\uFEFF<!-- banner --><!DOCTYPE html><!-- c2 --><html lang="en"><!-- c3 --><head><title>T</title></head><body>Hi</body></html>',
+      },
+      {
+        name: "leading comment before bare <head>",
+        html: '<!-- banner --><head><title>T</title></head><body>Hi</body>',
+      },
+    ];
+
+    const parser = new DOMParser();
+    for (const tc of cases) {
+      const built = buildAgentEmbedDocument({
+        html: tc.html,
+        nonce: "nonce-csp",
+        theme: { dark: false, vars: {} },
+        localTailwindUrl: "https://hub.example/agent-embed/tailwindcss.min.js",
+      });
+      const doc = parser.parseFromString(built.srcDoc, "text/html");
+      const first = doc.head.firstElementChild;
+      expect(first?.tagName, tc.name).toBe("META");
+      expect(first?.getAttribute("http-equiv"), tc.name).toBe("Content-Security-Policy");
+      expect(first?.getAttribute("content"), tc.name).toBe(built.csp);
+      expect(doc.head.querySelector("style[data-persona-agent-embed-theme]"), tc.name).not.toBeNull();
+      expect(doc.head.querySelector("script[data-persona-agent-embed-shim]"), tc.name).not.toBeNull();
+    }
   });
 
   it("clamps heights to 450px on narrow viewports and 800px on wide viewports", () => {
