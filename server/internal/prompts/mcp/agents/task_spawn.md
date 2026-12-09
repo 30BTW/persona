@@ -1,4 +1,4 @@
-Start a separate Agent for part of your supervised task, in your directory. It joins the same to-do and supervisor. Use this scoped tool for work within your assignment. The child inherits your launch defaults{{if not .InheritSpawnDefaults}} unless you select a collaboration role or override its model, effort, or speed{{end}}. Permissions cannot exceed yours. Unknown permissions stay read-only. The receipt identifies the child{{if not .InheritSpawnDefaults}} and records its launch{{end}}. Ask your supervisor about uncertain starts before retrying.{{template "shared/mcp_language" .}}
+Spawn an Agent for part of your assignment in your directory, with the same to-do and supervisor. It inherits launch defaults{{if not .InheritSpawnDefaults}} unless you choose a role or override model, effort, or speed{{end}}. Permissions are capped by yours; unknown permissions stay read-only. The receipt identifies the child{{if not .InheritSpawnDefaults}} and its launch{{end}}. Ask your supervisor before retrying an uncertain start.{{template "shared/mcp_language" .}}
 
 ```json
 {

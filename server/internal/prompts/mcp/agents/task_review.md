@@ -1,4 +1,4 @@
-Review done_when and findings. Uncovered scope: needs_user or deferred_scope. Waits: evidence.wake_on/.watch; else timer. Non-main: accept/cancel. Internal date delay: owner consent first.{{template "shared/proposal_follow_up" .}}{{template "shared/mcp_language" .}}
+Review criteria, findings and uncovered scope. Waits: evidence.wake_on or watch/timer. Rules: persona-work references/task-review.md.{{template "shared/proposal_follow_up" .}}{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -36,7 +36,6 @@ Review done_when and findings. Uncovered scope: needs_user or deferred_scope. Wa
     },
     "findings_review": {
       "type": "object",
-      "description": "findings",
       "required": ["version"],
       "properties": {
         "version": {"type":"integer","minimum":1},
@@ -183,7 +182,7 @@ Review done_when and findings. Uncovered scope: needs_user or deferred_scope. Wa
     "deferred_scope": {
       "type": "string",
       "maxLength": 600,
-      "description": "Accepted only. Without follow_up_todo_id: keep an open needs_user decision if user_check is false; else guided rejects, model-led advises."
+      "description": "Accepted only. No follow-up: keep open needs_user unless user_check; otherwise guided rejects, model-led advises."
     },
     "follow_up_todo_id": { "type": "string" },
     "reversible": {
@@ -198,7 +197,7 @@ Review done_when and findings. Uncovered scope: needs_user or deferred_scope. Wa
           "enum": ["person_reply", "merge_review", "external_event", "date", "watch"]
         },
         "target": {"type": "string", "maxLength": 200},
-        "wake": {"type": "string", "maxLength": 600, "description": "change ending wait"},
+        "wake": {"type": "string", "maxLength": 600},
         "next_actor": {"type": "string", "enum": ["external", "internal", "owner"], "description": "internal date: consent; owner: needs_user"},
         "url": {"type": "string", "maxLength": 2000},
         "interaction_id": {"type": "string", "maxLength": 200},

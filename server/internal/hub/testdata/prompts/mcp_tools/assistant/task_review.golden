@@ -1,6 +1,6 @@
 {
   "name": "task_review",
-  "description": "Review done_when and findings. Uncovered scope: needs_user or deferred_scope. Waits: evidence.wake_on/.watch; else timer. Non-main: accept/cancel. Internal date delay: owner consent first. 方案/建议：开落地子待办或发卡问是否落地。",
+  "description": "Review criteria, findings and uncovered scope. Waits: evidence.wake_on or watch/timer. Rules: persona-work references/task-review.md. 方案/建议：开落地子待办或发卡问是否落地。",
   "input_schema": {
     "type": "object",
     "required": [
@@ -46,7 +46,6 @@
       },
       "findings_review": {
         "type": "object",
-        "description": "findings",
         "required": [
           "version"
         ],
@@ -337,7 +336,7 @@
       "deferred_scope": {
         "type": "string",
         "maxLength": 600,
-        "description": "Accepted only. Without follow_up_todo_id: keep an open needs_user decision if user_check is false; else guided rejects, model-led advises."
+        "description": "Accepted only. No follow-up: keep open needs_user unless user_check; otherwise guided rejects, model-led advises."
       },
       "follow_up_todo_id": {
         "type": "string"
@@ -370,8 +369,7 @@
           },
           "wake": {
             "type": "string",
-            "maxLength": 600,
-            "description": "change ending wait"
+            "maxLength": 600
           },
           "next_actor": {
             "type": "string",

@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/compat"
@@ -181,16 +182,26 @@ const foldUsageInstruction = " This server advertises a small fixed core set plu
 // slow or unreachable node must never delay initialize beyond it; the server then answers with the base instructions.
 const foldInitProbeTimeout = 3 * time.Second
 
-// foldInstructions returns the base initialize instructions, appending the folding usage sentence when a fresh
+// initializeInstructions returns the base initialize instructions, appending the folding usage sentence when a fresh
 // list reply carries folding:true. The probe is a single listToolsOnce (no retry loop, no watcher).
-func foldInstructions(ctx context.Context, base string) string {
+func initializeInstructions(ctx context.Context, base, client string) string {
 	probeCtx, cancel := context.WithTimeout(ctx, foldInitProbeTimeout)
 	defer cancel()
 	snap, err := listToolsOnce(probeCtx, toolSnapshot{})
-	if err != nil || snap.Fold == nil {
+	if err != nil {
 		return base
 	}
-	return base + foldUsageInstruction
+	base += assistantInstructions(snap.Tools)
+	if snap.Fold != nil {
+		base += foldUsageInstruction
+	}
+	// The isolated Claude Code pilot verified English guidance in initialize.instructions.
+	// Other locales and clients keep the rule beside each tool description.
+	if state, ok := ctx.Value(mcpLanguageKey{}).(*atomic.Pointer[string]); ok && client == "claude-code" && snap.ToolLanguage == "en" {
+		base += prompts.MCPLanguageGuidance(snap.ToolLanguage)
+		state.Store(&snap.ToolLanguage)
+	}
+	return base
 }
 
 // foldSnapshot fetches a current list snapshot for a meta-tool call. Meta calls validate against the live permitted

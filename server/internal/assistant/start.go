@@ -210,10 +210,8 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 		workGuide := settings.workGuideOn()
 		variants := renderAssistantInstructionVariants(d, workGuide)
 		own, onDemand, viewsGuide = variants.Full, variants.WorkGuide, variants.Views
-		if d.PromptRuntimeSlim {
-			d.NonClaude = true
-			nonClaude = renderAssistantInstructionVariants(d, workGuide)
-		}
+		d.NonClaude = true
+		nonClaude = renderAssistantInstructionVariants(d, workGuide)
 		sum := sha256.Sum256([]byte(own))
 		pluginParams["base_digest"] = hex.EncodeToString(sum[:16])
 	}

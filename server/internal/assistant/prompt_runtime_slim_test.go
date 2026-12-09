@@ -33,8 +33,23 @@ func TestPromptRuntimeSlim(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy := f.prepared[0]
-	if _, ok := legacy["non_claude_instructions"]; ok {
-		t.Fatal("disabled setting sent an alternate prompt")
+	legacyRaw, err := json.Marshal(legacy["non_claude_instructions"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacyNonClaude nodeproto.AssistantInstructionVariants
+	if err := json.Unmarshal(legacyRaw, &legacyNonClaude); err != nil {
+		t.Fatal(err)
+	}
+	for _, prompt := range []string{legacyNonClaude.Full, legacyNonClaude.WorkGuide, legacyNonClaude.Views} {
+		if !strings.Contains(prompt, "`ask_user`") || !strings.Contains(prompt, compat.SettingsTool) {
+			t.Fatal("full non-Claude instructions lost shared guidance or legacy aliases")
+		}
+		for _, directive := range []string{"claude -p", "AskUserQuestion", "Monitor", "run_in_background", "~/.claude/projects/", "~/.claude/skills"} {
+			if strings.Contains(prompt, directive) {
+				t.Errorf("full non-Claude instructions contain %q", directive)
+			}
+		}
 	}
 
 	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = new(true) })

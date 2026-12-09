@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeclient"
+	"github.com/nwverse/persona/server/internal/prompts"
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
@@ -47,6 +48,8 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
+type mcpLanguageKey struct{}
+
 // notification is a JSON-RPC message the server sends unasked (no id): notifications/progress.
 type notification struct {
 	JSONRPC string `json:"jsonrpc"`
@@ -62,6 +65,7 @@ type notification struct {
 func Serve(ctx context.Context, version string, in io.Reader, out io.Writer) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	ctx = context.WithValue(ctx, mcpLanguageKey{}, new(atomic.Pointer[string]))
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 64*1024), 32*1024*1024)
 	enc := json.NewEncoder(out)
@@ -353,6 +357,9 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 	case "initialize":
 		var p struct {
 			ProtocolVersion string `json:"protocolVersion"`
+			ClientInfo      struct {
+				Name string `json:"name"`
+			} `json:"clientInfo"`
 		}
 		_ = json.Unmarshal(req.Params, &p)
 		if p.ProtocolVersion == "" {
@@ -365,8 +372,8 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 		} else {
 			instructions = "Persona tools reach the user's iPhone (phone_* tools: contacts, calendar, reminders, location, health, photos, " +
 				"clipboard, notifications) and email accounts (mail_* tools). phone_* tools need the Persona app to be open on the iPhone. " +
-				"mail_send asks the user to approve on the phone before sending." + assistantInstructions()
-			instructions = foldInstructions(ctx, instructions)
+				"mail_send asks the user to approve on the phone before sending."
+			instructions = initializeInstructions(ctx, instructions, p.ClientInfo.Name)
 		}
 		return map[string]any{
 			"protocolVersion": p.ProtocolVersion,
@@ -645,6 +652,12 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 	// in the local fold snapshot (regardless of the manager's folding flag) so
 	// search and persona_tool_call dispatch by the original name still work.
 	aliasMode := foldAliasMode()
+	var languageSuffix string
+	if state, ok := ctx.Value(mcpLanguageKey{}).(*atomic.Pointer[string]); ok {
+		if lang := state.Load(); lang != nil && *lang == res.ToolLanguage {
+			languageSuffix = prompts.MCPLanguageGuidance(*lang)
+		}
+	}
 	for _, t := range res.Tools {
 		if os.Getenv("PERSONA_MCP_EXCLUDE_A2A") == "1" && assistantwire.IsA2ATool(t.Name) {
 			continue
@@ -656,6 +669,7 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 			work[t.Name] = true
 		}
 		schema, description := t.InputSchema, t.Description
+		description = strings.TrimSuffix(description, languageSuffix)
 		if len(schema) == 0 {
 			schema = json.RawMessage(`{"type":"object","properties":{}}`)
 		}
@@ -753,13 +767,26 @@ func sessionID() string {
 	return os.Getenv("CLAUDE_SESSION_ID")
 }
 
-func assistantInstructions() string {
+func assistantInstructions(tools []map[string]any) string {
 	if !isAssistant() {
 		return ""
 	}
-	return " As the Persona assistant you also have: ask_user (questions shown on the phone; AskUserQuestion does not work here), " +
-		"notify_user (push notification), schedule_followup / list_followups / cancel_followup (wake yourself up later), " +
-		"agents_* (the coding agents on the user's computers) and lark_* (Feishu chats, calendar, docs, search)."
+	var names []string
+	for _, tool := range tools {
+		name := tool["name"].(string)
+		switch name {
+		case "ask_user", "notify_user", "schedule_followup", "list_followups", "cancel_followup":
+			names = append(names, name)
+		default:
+			if strings.HasPrefix(name, "agents_") || strings.HasPrefix(name, "lark_") {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return " As the Persona assistant you also have: " + strings.Join(names, ", ") + "."
 }
 
 func toolResult(r proto.ToolResult) map[string]any {
