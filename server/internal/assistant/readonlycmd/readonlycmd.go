@@ -152,6 +152,32 @@ func safeReadonlySegment(words []string, cwd string) bool {
 		return safeReadonlyCut(words[1:], cwd)
 	case "tr":
 		return safeReadonlyTr(words[1:])
+	case "nl":
+		return safeReadonlyNl(words[1:], cwd)
+	case "diff":
+		return safeReadonlyDiff(words[1:], cwd)
+	case "cmp":
+		return safeReadonlyCmp(words[1:], cwd)
+	case "comm":
+		return safeReadonlyComm(words[1:], cwd)
+	case "tac":
+		return safeReadonlyTac(words[1:], cwd)
+	case "rev":
+		return safeReadonlyStrictFileTool(words[1:], cwd, "", "", nil, nil, -1)
+	case "fold":
+		return safeReadonlyFold(words[1:], cwd)
+	case "stat":
+		return safeReadonlyStat(words[1:], cwd)
+	case "file":
+		return safeReadonlyFile(words[1:], cwd)
+	case "sha256sum", "md5sum":
+		return safeReadonlyChecksum(words[1:], cwd, false)
+	case "shasum":
+		return safeReadonlyChecksum(words[1:], cwd, true)
+	case "basename", "dirname":
+		return safeReadonlyPathNameUtil(words[0], words[1:])
+	case "uname":
+		return safeReadonlyUname(words[1:])
 	case "cat":
 		return safeReadonlyFileTool(words[1:], cwd, false, false, false, nil)
 	case "head":
@@ -237,7 +263,11 @@ func safeReadonlyGit(args []string, cwd string) bool {
 		return safeReadonlyGitTag(args[i+1:], curCwd)
 	case "symbolic-ref":
 		return safeReadonlyGitSymbolicRef(args[i+1:], curCwd)
-	case "show", "diff", "log", "status", "rev-parse", "rev-list", "merge-base", "ls-files", "ls-tree", "cat-file", "grep", "blame", "describe", "shortlog", "show-ref", "name-rev", "for-each-ref":
+	case "remote":
+		return safeReadonlyGitRemote(args[i+1:], curCwd)
+	case "stash":
+		return safeReadonlyGitStash(args[i+1:], curCwd)
+	case "show", "diff", "diff-tree", "diff-index", "diff-files", "log", "status", "rev-parse", "rev-list", "merge-base", "ls-files", "ls-tree", "cat-file", "grep", "blame", "describe", "shortlog", "show-ref", "name-rev", "for-each-ref":
 	default:
 		return false
 	}
@@ -295,7 +325,7 @@ func safeReadonlyGit(args []string, cwd string) bool {
 					if matchesLongFlagPrefix(flag, "--resolve-git-dir", len("--resolve-g")) {
 						return false
 					}
-				case "diff":
+				case "diff", "diff-tree", "diff-index", "diff-files":
 					if flag == "--word-diff-regex" && !hasVal {
 						if j+1 >= len(rest) {
 							return false
@@ -304,11 +334,21 @@ func safeReadonlyGit(args []string, cwd string) bool {
 					}
 				case "log", "shortlog", "show":
 					// On git shortlog, --committer (-c) is a boolean grouping flag (not a pattern filter) and shortlog has no diff output.
-					if (flag == "--grep" || flag == "--author" || (sub != "shortlog" && (flag == "--committer" || flag == "--word-diff-regex"))) && !hasVal {
-						if j+1 >= len(rest) {
-							return false
+					switch flag {
+					case "--grep", "--author", "--since", "--after", "--until", "--before", "--max-count", "--skip", "--date":
+						if !hasVal {
+							if j+1 >= len(rest) {
+								return false
+							}
+							j++
 						}
-						j++
+					case "--committer", "--word-diff-regex":
+						if sub != "shortlog" && !hasVal {
+							if j+1 >= len(rest) {
+								return false
+							}
+							j++
+						}
 					}
 				case "rev-list":
 					switch flag {
@@ -361,7 +401,7 @@ func safeReadonlyGit(args []string, cwd string) bool {
 					return false
 				}
 				switch sub {
-				case "diff", "show", "log", "rev-list":
+				case "diff", "diff-tree", "diff-index", "diff-files", "show", "log", "rev-list":
 					bundle := a[1:]
 					for k := 0; k < len(bundle); k++ {
 						ch := bundle[k]
@@ -602,6 +642,53 @@ func safeReadonlyGitSymbolicRef(args []string, curCwd string) bool {
 		posCount++
 	}
 	return posCount <= 1
+}
+
+func safeReadonlyGitRemote(args []string, curCwd string) bool {
+	if len(args) == 0 {
+		return true
+	}
+	if args[0] == "get-url" {
+		posCount := 0
+		afterEnd := false
+		for _, arg := range args[1:] {
+			if !afterEnd && arg == "--" {
+				afterEnd = true
+				continue
+			}
+			if !afterEnd && strings.HasPrefix(arg, "-") {
+				if arg != "--push" && arg != "--all" {
+					return false
+				}
+				continue
+			}
+			if !safeReadonlyGitArg(arg, curCwd) {
+				return false
+			}
+			posCount++
+		}
+		return posCount == 1
+	}
+	for _, arg := range args {
+		if arg != "-v" && arg != "--verbose" {
+			return false
+		}
+	}
+	return true
+}
+
+func safeReadonlyGitStash(args []string, curCwd string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "list":
+		return safeReadonlyGit(append([]string{"log"}, args[1:]...), curCwd)
+	case "show":
+		return safeReadonlyGit(append([]string{"diff"}, args[1:]...), curCwd)
+	default:
+		return false
+	}
 }
 
 func gitArgEmbeddedPaths(arg string) []string {
@@ -1147,6 +1234,197 @@ func safeReadonlyTr(args []string) bool {
 		posCount++
 	}
 	return posCount >= 1 && posCount <= 2
+}
+
+func safeReadonlyNl(args []string, cwd string) bool {
+	return safeReadonlyStrictFileTool(args, cwd, "p", "bdfhilnsvw", map[string]bool{
+		"--body-numbering": true, "--section-delimiter": true, "--footer-numbering": true,
+		"--header-numbering": true, "--line-increment": true, "--join-blank-lines": true,
+		"--number-format": true, "--no-renumber": false, "--number-separator": true,
+		"--starting-line-number": true, "--number-width": true,
+	}, nil, -1)
+}
+
+func safeReadonlyDiff(args []string, cwd string) bool {
+	// File-to-file non-recursive diff only: rejects -r/--recursive, --from-file, --to-file, -X/--exclude-from.
+	return safeReadonlyStrictFileTool(args, cwd, "abBcdeinpqstuwyZ", "CUWLFI", map[string]bool{
+		"--brief": false, "--report-identical-files": false, "--unified": false, "--context": false,
+		"--minimal": false, "--ignore-case": false, "--ignore-space-change": false,
+		"--ignore-all-space": false, "--ignore-blank-lines": false, "--ignore-trailing-space": false,
+		"--strip-trailing-cr": false, "--show-c-function": false, "--side-by-side": false,
+		"--suppress-common-lines": false, "--text": false, "--expand-tabs": false,
+		"--no-dereference": false, "--color": false,
+		"--width": true, "--label": true, "--show-function-line": true, "--ignore-matching-lines": true,
+	}, map[string]bool{"--unified": true, "--context": true, "--color": true}, 2)
+}
+
+func safeReadonlyCmp(args []string, cwd string) bool {
+	return safeReadonlyStrictFileTool(args, cwd, "bls", "in", map[string]bool{
+		"--print-bytes": false, "--verbose": false, "--quiet": false, "--silent": false,
+		"--ignore-initial": true, "--bytes": true,
+	}, nil, 2)
+}
+
+func safeReadonlyComm(args []string, cwd string) bool {
+	return safeReadonlyStrictFileTool(args, cwd, "123iz", "", map[string]bool{
+		"--check-order": false, "--nocheck-order": false, "--total": false,
+		"--zero-terminated": false, "--output-delimiter": true,
+	}, nil, 2)
+}
+
+func safeReadonlyTac(args []string, cwd string) bool {
+	return safeReadonlyStrictFileTool(args, cwd, "br", "s", map[string]bool{
+		"--before": false, "--regex": false, "--separator": true,
+	}, nil, -1)
+}
+
+func safeReadonlyFold(args []string, cwd string) bool {
+	return safeReadonlyStrictFileTool(args, cwd, "bs", "w", map[string]bool{
+		"--bytes": false, "--spaces": false, "--width": true,
+	}, nil, -1)
+}
+
+func safeReadonlyStat(args []string, cwd string) bool {
+	// Rejects -L/--dereference (symlink following) as well as -f and -t (whose arity differs between GNU and BSD/macOS stat).
+	return safeReadonlyStrictFileTool(args, cwd, "xsrln", "c", map[string]bool{
+		"--format": true, "--printf": true, "--terse": false, "--file-system": false,
+	}, nil, -1)
+}
+
+func safeReadonlyFile(args []string, cwd string) bool {
+	// Rejects -L/--dereference, -f/--files-from, -m/--magic-file, -z/-Z/--uncompress, and -s/--special-files.
+	return safeReadonlyStrictFileTool(args, cwd, "biIhkN0", "", map[string]bool{
+		"--brief": false, "--mime": false, "--mime-type": false, "--mime-encoding": false,
+		"--no-dereference": false, "--keep-going": false, "--no-pad": false, "--print0": false,
+	}, nil, -1)
+}
+
+func safeReadonlyChecksum(args []string, cwd string, isShasum bool) bool {
+	// Hashing workspace files only: rejects -c/--check (which reads paths from inside the checksum file).
+	if isShasum {
+		return safeReadonlyStrictFileTool(args, cwd, "btU0", "a", map[string]bool{
+			"--algorithm": true, "--binary": false, "--text": false,
+			"--UNIVERSAL": false, "--01": false, "--tag": false,
+		}, nil, -1)
+	}
+	return safeReadonlyStrictFileTool(args, cwd, "btz", "", map[string]bool{
+		"--binary": false, "--text": false, "--tag": false, "--zero": false,
+	}, nil, -1)
+}
+
+func safeReadonlyPathNameUtil(cmd string, args []string) bool {
+	multi := false
+	posCount := 0
+	afterEnd := false
+	seenOperand := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !afterEnd && arg == "--" {
+			if seenOperand {
+				return false
+			}
+			afterEnd = true
+			continue
+		}
+		if !afterEnd && strings.HasPrefix(arg, "--") {
+			if seenOperand {
+				return false
+			}
+			key, _, inline := strings.Cut(arg, "=")
+			switch key {
+			case "--zero":
+				if inline {
+					return false
+				}
+			case "--multiple":
+				if cmd != "basename" || inline {
+					return false
+				}
+				multi = true
+			case "--suffix":
+				if cmd != "basename" {
+					return false
+				}
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+				}
+				multi = true
+			default:
+				return false
+			}
+			continue
+		}
+		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			if seenOperand {
+				return false
+			}
+			for j := 1; j < len(arg); j++ {
+				switch arg[j] {
+				case 'z':
+				case 'a':
+					if cmd != "basename" {
+						return false
+					}
+					multi = true
+				case 's':
+					if cmd != "basename" {
+						return false
+					}
+					if j+1 == len(arg) {
+						if i+1 >= len(args) {
+							return false
+						}
+						i++
+					}
+					multi = true
+					j = len(arg)
+				default:
+					return false
+				}
+			}
+			continue
+		}
+		if strings.ContainsRune(arg, '\x00') {
+			return false
+		}
+		seenOperand = true
+		posCount++
+	}
+	if posCount == 0 {
+		return false
+	}
+	if cmd == "basename" && !multi && posCount > 2 {
+		return false
+	}
+	return true
+}
+
+func safeReadonlyUname(args []string) bool {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--") {
+			switch arg {
+			case "--all", "--kernel-name", "--nodename", "--kernel-release",
+				"--kernel-version", "--machine", "--processor",
+				"--hardware-platform", "--operating-system":
+			default:
+				return false
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			for j := 1; j < len(arg); j++ {
+				if !strings.ContainsRune("asnrvmpio", rune(arg[j])) {
+					return false
+				}
+			}
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func normalizeReadonlySlash(p string) string {
