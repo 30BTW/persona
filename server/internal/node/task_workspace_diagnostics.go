@@ -5,7 +5,27 @@ import "strings"
 const (
 	workspaceGitStderrTail         = 8 << 10
 	workspaceGitStderrSummaryLimit = 384
+	// workspaceGitTimeoutSummary is the receipt label for a Git command cut by the executor timeout.
+	// It is a fixed, path-free phrase so a timeout is never collapsed into "unrecognized git diagnostic".
+	workspaceGitTimeoutSummary = "git command timed out"
 )
+
+// workspaceGitFailureSummary builds the bounded receipt summary for a failed Git command. A context
+// deadline (the executor's command timeout) is reported with an explicit label first; the captured
+// stderr is still scanned for recognized local worktree/checkout phrases.
+func workspaceGitFailureSummary(stderr string, timedOut bool) string {
+	summary := workspaceGitStderrSummary(stderr)
+	if !timedOut {
+		return summary
+	}
+	if summary == "" || summary == "unrecognized git diagnostic" {
+		return workspaceGitTimeoutSummary
+	}
+	if len(workspaceGitTimeoutSummary)+len(", ")+len(summary) > workspaceGitStderrSummaryLimit {
+		return workspaceGitTimeoutSummary
+	}
+	return workspaceGitTimeoutSummary + ", " + summary
+}
 
 // Git, remotes and credential helpers can write arbitrary text to stderr.
 // Persist only recognized diagnostic phrases so URLs, headers, and unlabeled
@@ -38,6 +58,19 @@ func workspaceGitStderrSummary(stderr string) string {
 		"remote end hung up unexpectedly",
 		"no space left on device",
 		"disk quota exceeded",
+		// Local worktree/checkout diagnostics (#26906). These phrases are path-free on purpose:
+		// Git may append the offending path after the phrase, but the matched token itself carries
+		// no user path or credential, and the summary is whitespace-normalized and length-bounded.
+		"already exists",
+		"already checked out",
+		"already used by worktree",
+		"missing but already registered worktree",
+		"invalid reference",
+		"not a valid object name",
+		"cannot lock ref",
+		"unable to create file",
+		"index.lock",
+		"context deadline exceeded",
 	} {
 		if !strings.Contains(normalized, phrase) {
 			continue

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/managedworkspace"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
@@ -159,6 +160,139 @@ func TestLocalTaskWorkspacePreservesAnExplicitExistingBranch(t *testing.T) {
 		t.Fatal(got)
 	}
 	workspaceGit(t, repo, "show-ref", "--verify", "refs/heads/topic/keep")
+}
+
+func TestLocalTaskWorkspaceRecoversOrphanBranchAfterFailedWorktreeAdd(t *testing.T) {
+	home := workspaceTemp(t)
+	n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+	repo := workspaceRemote(t, "trunk")
+	src := localWorkspaceSource(t, n, repo, "")
+	plan := localWorkspacePlan(t, n, src, "")
+	req := taskworkspace.Request{WorkspaceID: "ws_local_orphan", OperationID: "op_local_orphan", Plan: plan}
+	branch := plan.Repositories[0].TaskBranch
+	resolved := src.Repository.Local.Commit
+	commonDir := src.Repository.Local.CommonDir
+	root := plan.RootPath
+
+	// First prepare succeeds and checks out the task branch.
+	ready := workspaceCall(t, n, "prepare", req)
+	if ready.State != "ready" || ready.Error != nil {
+		t.Fatalf("initial prepare failed: %+v", ready)
+	}
+	if got := strings.TrimSpace(workspaceGit(t, root, "rev-parse", "HEAD")); got != resolved {
+		t.Fatalf("initial worktree HEAD = %q, want %q", got, resolved)
+	}
+
+	// Simulate the #26906 failure residue: the checkout is gone but the task branch ref created by
+	// `worktree add -b` survives as an unregistered orphan at the frozen commit, and the persisted
+	// receipt still records the repository as materializing.
+	workspaceGit(t, commonDir, "worktree", "remove", "--force", "--", root)
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("worktree root still exists after remove: %v", err)
+	}
+	if tip := strings.TrimSpace(workspaceGit(t, commonDir, "rev-parse", "refs/heads/"+branch)); tip != resolved {
+		t.Fatalf("orphan branch tip = %q, want frozen %q", tip, resolved)
+	}
+	receiptPath := filepath.Join(n.dir, "task-workspaces", taskworkspace.Hash(req.WorkspaceID), "receipt.json")
+	raw, err := os.ReadFile(receiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var j workspaceJournal
+	if err := json.Unmarshal(raw, &j); err != nil {
+		t.Fatal(err)
+	}
+	j.State = "failed"
+	j.Repositories[0].State = "materializing"
+	if err := workspaceWrite(receiptPath, &j); err != nil {
+		t.Fatal(err)
+	}
+
+	// Retry must resume the exact orphan branch instead of returning branch_conflict.
+	n = &Node{home: home, dir: n.dir}
+	recovered := workspaceCall(t, n, "prepare", req)
+	if recovered.State != "ready" || recovered.Error != nil {
+		t.Fatalf("retry after orphan branch failed: %+v", recovered)
+	}
+	if got := strings.TrimSpace(workspaceGit(t, root, "rev-parse", "HEAD")); got != resolved {
+		t.Fatalf("recovered worktree HEAD = %q, want %q", got, resolved)
+	}
+	if got := strings.TrimSpace(workspaceGit(t, root, "symbolic-ref", "--quiet", "--short", "HEAD")); got != branch {
+		t.Fatalf("recovered worktree branch = %q, want %q", got, branch)
+	}
+}
+
+func TestLocalTaskWorkspaceRejectsOrphanBranchAtDifferentTip(t *testing.T) {
+	home := workspaceTemp(t)
+	n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+	repo := workspaceRemote(t, "trunk")
+	src := localWorkspaceSource(t, n, repo, "")
+	plan := localWorkspacePlan(t, n, src, "")
+	req := taskworkspace.Request{WorkspaceID: "ws_local_orphan_bad", OperationID: "op_local_orphan_bad", Plan: plan}
+	branch := plan.Repositories[0].TaskBranch
+	resolved := src.Repository.Local.Commit
+	commonDir := src.Repository.Local.CommonDir
+	root := plan.RootPath
+	receiptPath := filepath.Join(n.dir, "task-workspaces", taskworkspace.Hash(req.WorkspaceID), "receipt.json")
+
+	// First prepare creates the task branch at the frozen commit and checks out the worktree.
+	ready := workspaceCall(t, n, "prepare", req)
+	if ready.State != "ready" || ready.Error != nil {
+		t.Fatalf("setup prepare failed: %+v", ready)
+	}
+
+	// Advance the SOURCE checkout with a new commit (commonDir is repo/.git for a non-bare local
+	// repo, so commits must run in the working tree `repo`).
+	advanceFile := filepath.Join(repo, "advance.txt")
+	if err := os.WriteFile(advanceFile, []byte("advance\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	workspaceGit(t, repo, "add", "advance.txt")
+	workspaceGit(t, repo, "commit", "-m", "Advance source")
+	advanced := strings.TrimSpace(workspaceGit(t, repo, "rev-parse", "HEAD"))
+	if advanced == resolved {
+		t.Fatal("test setup: advancing commit did not move HEAD")
+	}
+	// Remove the task worktree first so its branch is no longer checked out, then move the orphan
+	// task branch to the advanced tip: the residue is a branch that no longer points at the frozen
+	// resolved commit.
+	workspaceGit(t, commonDir, "worktree", "remove", "--force", "--", root)
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("setup: task worktree root still exists after remove: %v", err)
+	}
+	workspaceGit(t, commonDir, "update-ref", "refs/heads/"+branch, advanced)
+
+	raw, err := os.ReadFile(receiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var j workspaceJournal
+	if err := json.Unmarshal(raw, &j); err != nil {
+		t.Fatal(err)
+	}
+	j.State = "failed"
+	j.Repositories[0].State = "materializing"
+	if err := workspaceWrite(receiptPath, &j); err != nil {
+		t.Fatal(err)
+	}
+
+	n = &Node{home: home, dir: n.dir}
+	retry := workspaceCall(t, n, "prepare", req)
+	if retry.Error == nil || retry.Error.Code != "branch_conflict" {
+		t.Fatalf("advanced orphan branch retry = %+v, want branch_conflict", retry.Error)
+	}
+	// branch_conflict must not register a worktree at the task path (the reserve step may create the
+	// empty container directory, but there must be no checkout/.git and no worktree registration).
+	if _, err := os.Stat(filepath.Join(root, ".git")); !os.IsNotExist(err) {
+		t.Fatalf("branch_conflict must not create the worktree checkout, .git exists: %v", err)
+	}
+	fields, err := managedworkspace.WorktreeList(t.Context(), commonDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if managedworkspace.Listed(fields, root) {
+		t.Fatalf("branch_conflict must not register the task worktree: %v", fields)
+	}
 }
 
 func bareWorktreeConfigFixture(t *testing.T, formatVersion string) (bare, checkout, head string) {

@@ -47,7 +47,13 @@ func (e *workspaceExecutor) materialize(ctx context.Context, r *taskworkspace.In
 	} else if tip, err := managedworkspace.RefTip(ctx, r.CommonDir, "refs/heads/"+r.TaskBranch); err != nil {
 		return "inspection_failed"
 	} else if tip != "" {
-		if r.Input.Local != nil || r.WorkspaceOrigin() != repository.WorkspaceOriginLegacyPrivate ||
+		// A branch ref left by a failed `worktree add -b` is safe to resume: Git creates the branch
+		// before the checkout can fail or time out (#26906). For remote/private stores keep the
+		// historical LegacyPrivate provenance gate; a local repository shares the user's own CommonDir
+		// and is admitted on the same three proofs below: the persisted attempt is still materializing,
+		// the orphan tip is exactly the frozen resolved commit, and no worktree has the branch checked
+		// out. The pre-existing explicit-existing-branch path above handles plans that named a real branch.
+		if (r.Input.Local == nil && r.WorkspaceOrigin() != repository.WorkspaceOriginLegacyPrivate) ||
 			r.State != "materializing" || tip != r.ResolvedCommit {
 			return "branch_conflict"
 		}
