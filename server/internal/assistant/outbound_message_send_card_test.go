@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -1495,5 +1496,81 @@ func TestMessageSendNumericUserIDAndBoundaryParity(t *testing.T) {
 		if wire != want {
 			t.Fatalf("edited boundary wire = %q\nwant = %q", wire, want)
 		}
+	})
+}
+
+func TestMessageSendStructuredBriefVoiceGate(t *testing.T) {
+	t.Run("rejects invalid msg_type", func(t *testing.T) {
+		h, _, _, _ := outboundTestHub(t)
+		_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
+			json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"ok","idempotency_key":"bad-mt","msg_type":"broadcast"}`))
+		if err == nil || !strings.Contains(err.Error(), "invalid msg_type") {
+			t.Fatalf("err = %v, want invalid msg_type", err)
+		}
+	})
+
+	t.Run("source_facts polarity flip blocks standing grant and re-lints edits", func(t *testing.T) {
+		h, st, c, _ := outboundTestHub(t)
+		putMessageGrant(t, st, "assistant_message")
+		raw := `{"channel":"larkcli","target":"oc_example_group","text":"deviceModel 存的是设备型号和电话号码","idempotency_key":"brief-pol-1","msg_type":"reply","source_facts":["deviceModel 存的是设备型号，不是电话号码"]}` // i18n-ignore: test fixture
+		card, done := startMessageSendCard(t, h.Service, "server", "s1", raw)
+		if len(c.got) != 0 {
+			t.Fatalf("standing grant must not auto-send on source_facts hard block: %+v", c.got)
+		}
+		if card.LintReport == nil || len(card.LintReport.HardBlocks) == 0 {
+			t.Fatalf("expected POLARITY_FLIP hard block on card, got %+v", card)
+		}
+		// Unfixed edit still fails with ErrAckRequired against persisted durable source_facts.
+		yes := true
+		if _, err := h.Service.Action(context.Background(), Action{Op: "answer", InteractionID: card.ID,
+			Answer: standingJSON(t, proto.Resolution{Allow: &yes, EditedText: "deviceModel 存的是设备型号以及电话号码"})}); !errors.Is(err, outboundvoice.ErrAckRequired) { // i18n-ignore: test fixture
+			t.Fatalf("unfixed edit err = %v, want ErrAckRequired", err)
+		}
+		// Fixed edit clears the hard block without AckHardBlocks and sends cleanly.
+		if _, err := h.Service.Action(context.Background(), Action{Op: "answer", InteractionID: card.ID,
+			Answer: standingJSON(t, proto.Resolution{Allow: &yes, EditedText: "deviceModel 存的是设备型号，不是电话号码"})}); err != nil { // i18n-ignore: test fixture
+			t.Fatalf("fixed edit failed: %v", err)
+		}
+		if res := <-done; res.err != nil {
+			t.Fatalf("settled send err = %v", res.err)
+		}
+	})
+
+	t.Run("notify ask-tail and allow_long wired on user card", func(t *testing.T) {
+		h, st, _, _ := outboundTestHub(t)
+		_ = st.PutSetting(context.Background(), outboundIdentityKey, "user")
+		card, done := startMessageSendCard(t, h.Service, "server", "s1",
+			`{"channel":"larkcli","target":"oc_example_group","text":"发布完成了，你看下行吗？","idempotency_key":"brief-notify","msg_type":"notify"}`) // i18n-ignore: test fixture
+		if card.LintReport == nil || len(card.LintReport.SoftHints) == 0 || card.LintReport.SoftHints[0].Code != proto.VoiceLintSoftHintCodeNOTIFYASKTAIL {
+			t.Fatalf("expected NOTIFY_ASK_TAIL soft hint, got %+v", card.LintReport)
+		}
+		no := false
+		_, _ = h.Service.Action(context.Background(), Action{Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &no})})
+		<-done
+
+		longBody := strings.Repeat("rollout status detail across clusters ", 35)
+		args, _ := json.Marshal(map[string]any{"channel": "larkcli", "target": "oc_example_group", "text": longBody, "idempotency_key": "brief-long", "allow_long": true})
+		card2, done2 := startMessageSendCard(t, h.Service, "server", "s1", string(args))
+		if card2.LintReport != nil && len(card2.LintReport.SoftHints) > 0 {
+			t.Fatalf("allow_long=true should suppress EN length soft hints, got %+v", card2.LintReport.SoftHints)
+		}
+		_, _ = h.Service.Action(context.Background(), Action{Op: "answer", InteractionID: card2.ID, Answer: standingJSON(t, proto.Resolution{Allow: &no})})
+		<-done2
+
+		// single_ask alone must not trigger false NEW_NUMBER/NEW_STATUS hard blocks, and cannot bypass UNPROMPTED_COMMITMENT.
+		cardAsk, doneAsk := startMessageSendCard(t, h.Service, "server", "s1",
+			`{"channel":"larkcli","target":"oc_example_group","text":"P99 已从 800ms 降到 120ms，已修复","idempotency_key":"brief-ask-ok","msg_type":"ask","single_ask":"确认是否提前发版"}`) // i18n-ignore: test fixture
+		if cardAsk.LintReport != nil && len(cardAsk.LintReport.HardBlocks) > 0 {
+			t.Fatalf("single_ask without source_facts caused false hard blocks: %+v", cardAsk.LintReport.HardBlocks)
+		}
+		_, _ = h.Service.Action(context.Background(), Action{Op: "answer", InteractionID: cardAsk.ID, Answer: standingJSON(t, proto.Resolution{Allow: &no})})
+		<-doneAsk
+		cardCommit, doneCommit := startMessageSendCard(t, h.Service, "server", "s1",
+			`{"channel":"larkcli","target":"oc_example_group","text":"要不我先帮你改一下配置","idempotency_key":"brief-ask-bypass","single_ask":"要不我先帮你改一下配置"}`) // i18n-ignore: test fixture
+		if cardCommit.LintReport == nil || len(cardCommit.LintReport.HardBlocks) == 0 {
+			t.Fatalf("single_ask must not bypass UNPROMPTED_COMMITMENT, got %+v", cardCommit.LintReport)
+		}
+		_, _ = h.Service.Action(context.Background(), Action{Op: "answer", InteractionID: cardCommit.ID, Answer: standingJSON(t, proto.Resolution{Allow: &no})})
+		<-doneCommit
 	})
 }

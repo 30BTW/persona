@@ -456,8 +456,8 @@ func (s *Service) channelResolveAt(ctx context.Context, ch, id string, r proto.R
 	}
 	s.questions.mu.Unlock()
 	s.fleet.mu.Lock()
-	if p := s.fleet.interactions[id]; p != nil && p.prepared != nil && p.prepared.durable != nil {
-		sourceFacts = outboundvoice.DurableSourceFacts(p.prepared.durable.Meta())
+	if sf := preparedSourceFacts(s.fleet.interactions[id]); sf != "" {
+		sourceFacts = sf
 	}
 	s.fleet.mu.Unlock()
 	if err := outboundvoice.ValidateVoiceGateResolution(ix, r, sourceFacts); err != nil {

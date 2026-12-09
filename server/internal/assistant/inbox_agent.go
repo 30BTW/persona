@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -562,6 +563,7 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 				j.todoID = a.TodoID
 				j.chat = b.kbChatOf(j.it)
 				j.styleTarget = b.ownerStyleTargetLocked(j.it)
+				j.styleTarget.targetLang = outboundvoice.InferTargetLang(j.it.Context, j.it.Summary, j.it.Title, a.Task)
 				j.carried = a.told
 				j.contentVersion = replyPolicyContentVersion(j.it)
 				j.prompt = func(kbc *prompts.KBContext, allowKBContext bool, targets []prompts.InboxHandoffTarget, style ownerStyleGuidance, suggested []prompts.InboxSuggestedTask) string {

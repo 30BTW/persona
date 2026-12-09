@@ -44,10 +44,9 @@ func (s *Service) resolvePreparedAnswerAt(ctx context.Context, p *pending, r pro
 	if err := validateSenderSelection(p.ix, r); err != nil {
 		return err
 	}
-	var sourceFacts string
-	if p.prepared != nil && p.prepared.durable != nil {
-		sourceFacts = outboundvoice.DurableSourceFacts(p.prepared.durable.Meta())
-	}
+	s.fleet.mu.Lock()
+	sourceFacts := preparedSourceFacts(p)
+	s.fleet.mu.Unlock()
 	if err := outboundvoice.ValidateVoiceGateResolution(p.ix, r, sourceFacts); err != nil {
 		return err
 	}
@@ -208,6 +207,19 @@ func (s *Service) resolvePreparedAnswerAt(ctx context.Context, p *pending, r pro
 		s.keepAlways(p.ix, r)
 	}
 	return nil
+}
+
+func preparedSourceFacts(p *pending) string {
+	if p == nil || p.prepared == nil {
+		return ""
+	}
+	if p.prepared.durable != nil {
+		return outboundvoice.DurableSourceFacts(p.prepared.durable.Meta())
+	}
+	if p.prepared.op.Durable != nil {
+		return outboundvoice.DurableSourceFacts(p.prepared.op.Durable.Meta())
+	}
+	return ""
 }
 
 // endPreparedByID routes a lifecycle ending through the prepared card's one

@@ -540,6 +540,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 		}
 		item = b.promptItemIn(it, language)
 		styleTarget = b.ownerStyleTargetLocked(it)
+		styleTarget.targetLang = outboundvoice.InferTargetLang(it.Context, it.Summary, it.Title, instruction)
 		if policy.enabled {
 			policyItem = snapshotItemForReplyPolicyLocked(it)
 			existingSnap = cloneReplyPolicySnapshot(it.ReplyPolicy)

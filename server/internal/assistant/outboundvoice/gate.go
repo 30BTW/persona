@@ -49,10 +49,21 @@ func ShouldApplyStyleAndAutoFix(identity string, options []proto.SenderOption, f
 // HasHardBlocks reports whether standalone outbound text triggers any hard-block rule
 // (such as an unprompted commitment) so auto-send fast paths fail closed into manual review.
 func HasHardBlocks(text string) bool {
+	return HasHardBlocksWithSource(text, "")
+}
+
+// HasHardBlocksWithSource reports whether outbound text triggers any hard-block rule
+// (including source-anchored polarity, entity-number, status, and commitment guards when sourceFacts is non-empty)
+// so auto-send fast paths fail closed into manual review.
+func HasHardBlocksWithSource(text, sourceFacts string) bool {
 	if strings.TrimSpace(text) == "" {
 		return false
 	}
-	return len(voicelint.LintMessage(text, voicelint.WithHardBlocksOnly()).HardBlocks) > 0
+	opts := []voicelint.Option{voicelint.WithHardBlocksOnly()}
+	if strings.TrimSpace(sourceFacts) != "" {
+		opts = append(opts, voicelint.WithSource(sourceFacts), voicelint.WithSourceOnlyFacts())
+	}
+	return len(voicelint.LintMessage(text, opts...).HardBlocks) > 0
 }
 
 // AutoFixMessageSendRaw applies zero-semantic-risk mechanical formatting fixes to raw message_send text
@@ -66,9 +77,21 @@ func AutoFixMessageSendRaw(rawText, identity string, options []proto.SenderOptio
 
 // LintMessageSend computes the deterministic VoiceLintReport and canonical DraftSHA256 for a frozen message_send draft.
 func LintMessageSend(editableText, sourceFacts, identity string, options []proto.SenderOption, autoFixes []proto.VoiceAutoFixCode) (*proto.VoiceLintReport, string) {
+	return LintMessageSendBrief(editableText, sourceFacts, "", false, identity, options, autoFixes)
+}
+
+// LintMessageSendBrief computes the deterministic VoiceLintReport and canonical DraftSHA256 for a frozen message_send
+// draft using optional structured brief controls (sourceFacts, msgType, allowLong).
+func LintMessageSendBrief(editableText, sourceFacts, msgType string, allowLong bool, identity string, options []proto.SenderOption, autoFixes []proto.VoiceAutoFixCode) (*proto.VoiceLintReport, string) {
 	var opts []voicelint.Option
 	if strings.TrimSpace(sourceFacts) != "" {
 		opts = append(opts, voicelint.WithSource(sourceFacts), voicelint.WithSourceOnlyFacts())
+	}
+	if mt := strings.TrimSpace(msgType); mt != "" {
+		opts = append(opts, voicelint.WithMsgType(mt))
+	}
+	if allowLong {
+		opts = append(opts, voicelint.WithAllowLong(true))
 	}
 	if !ShouldApplyStyleAndAutoFix(identity, options, false) {
 		opts = append(opts, voicelint.WithHardBlocksOnly())

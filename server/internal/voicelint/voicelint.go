@@ -25,6 +25,7 @@ type lintOptions struct {
 	msgType         string
 	pureSamples     []string
 	hardBlocksOnly  bool
+	allowLong       bool
 }
 
 // WithDraft sets the original draft whose URLs, mentions, incident times, and polarity are checked against out.
@@ -61,6 +62,12 @@ func WithPureSamples(samples []string) Option {
 // WithHardBlocksOnly disables non-blocking style and length soft_hints, running only hard_blocks.
 func WithHardBlocksOnly() Option {
 	return func(o *lintOptions) { o.hardBlocksOnly = true }
+}
+
+// WithAllowLong suppresses ZH (>120/>260 chars) and EN (>120/>220 words) length soft hints
+// while keeping all hard blocks and all other soft hints active.
+func WithAllowLong(allow bool) Option {
+	return func(o *lintOptions) { o.allowLong = allow }
 }
 
 // DraftSHA256 returns the canonical lowercase hex SHA-256 digest of text (CRLF/CR normalized to LF).
@@ -1156,7 +1163,7 @@ func LintMessage(out string, opts ...Option) proto.VoiceLintReport {
 				zhLen++
 			}
 		}
-		if cfg.tier != "F" && cfg.msgType != "announce" {
+		if !cfg.allowLong && cfg.tier != "F" && cfg.msgType != "announce" {
 			if zhLen > 260 {
 				hints = append(hints, proto.VoiceLintSoftHint{
 					Code: proto.VoiceLintSoftHintCodeZHMSGTOOLONG,
@@ -1199,7 +1206,7 @@ func LintMessage(out string, opts ...Option) proto.VoiceLintReport {
 		}
 
 		enWords := len(strings.Fields(stripMentions(clean)))
-		if cfg.tier != "F" && cfg.msgType != "announce" {
+		if !cfg.allowLong && cfg.tier != "F" && cfg.msgType != "announce" {
 			if enWords > 220 {
 				hints = append(hints, proto.VoiceLintSoftHint{
 					Code: proto.VoiceLintSoftHintCodeENMSGTOOLONG,

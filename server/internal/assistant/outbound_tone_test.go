@@ -209,162 +209,37 @@ func TestOutboundToneAdaptInvariantGuard(t *testing.T) {
 		reply     string
 		truncated bool
 	}{
-		{
-			name:     "mutated_time",
-			original: "Example Owner这边明天14:30前同步。",
-			reply:    "我这边明天15:00前同步。",
-		},
-		{
-			name:     "mutated_date",
-			original: "Example Owner will ship by 2026-12-05.",
-			reply:    "I will ship by 2026-12-06.",
-		},
-		{
-			name:     "dropped_currency_symbol",
-			original: "Example Owner approved $1,200.50.",
-			reply:    "I approved 1,200.50.",
-		},
-		{
-			name:     "mutated_percentage",
-			original: "Example Owner confirmed 99.5% pass.",
-			reply:    "I confirmed 98.5% pass.",
-		},
-		{
-			name:     "fabricated_number",
-			original: "Example Owner这边马上处理。",
-			reply:    "我这边10分钟内处理。",
-		},
-		{
-			name:     "mutated_fullwidth_digit",
-			original: "Example Owner这边下午３点发给你。",
-			reply:    "我这边下午4点发给你。",
-		},
-		{
-			name:     "mutated_url",
-			original: "Example Owner updated https://example.com/pr/42 today.",
-			reply:    "I updated https://example.com/pr/43 today.",
-		},
-		{
-			name:     "mutated_markdown_link_url",
-			original: "Example Owner checked [the doc](https://example.com/doc/1).",
-			reply:    "I checked [the doc](https://example.com/doc/2).",
-		},
-		{
-			name:     "dropped_at_tag",
-			original: `<at user_id="ou_123">Alice</at> Example Owner will handle this.`,
-			reply:    `I will handle this.`,
-		},
-		{
-			name:     "mutated_at_tag_user_id",
-			original: `<at user_id="ou_123">Alice</at> Example Owner will handle this.`,
-			reply:    `<at user_id="all">Alice</at> I will handle this.`,
-		},
-		{
-			name:     "smuggled_raw_at_tag",
-			original: "Example Owner will handle this.",
-			reply:    `<at user_id="all">everyone</at> I will handle this.`,
-		},
-		{
-			name:     "smuggled_malformed_at_tag",
-			original: "Example Owner will handle this.",
-			reply:    `<at user_id="all" I will handle this.`,
-		},
-		{
-			name:     "dropped_at_mention",
-			original: "@Alice Example Owner will review today.",
-			reply:    "I will review today.",
-		},
-		{
-			name:     "mutated_at_mention",
-			original: "@Alice Example Owner will review today.",
-			reply:    "@Bob I will review today.",
-		},
-		{
-			name:     "mutated_inline_code",
-			original: "Example Owner ran `make test`.",
-			reply:    "I ran `make build`.",
-		},
-		{
-			name:     "mutated_fenced_code",
-			original: "Example Owner checked:\n```sh\ngo test ./...\n```",
-			reply:    "I checked:\n```sh\ngo test ./pkg\n```",
-		},
-		{
-			name:     "mutated_email",
-			original: "Example Owner sent it to team@example.com.",
-			reply:    "I sent it to other@example.com.",
-		},
-		{
-			name:     "empty_reply",
-			original: "Example Owner will reply soon.",
-			reply:    "   \n  ",
-		},
-		{
-			name:      "truncated_reply",
-			original:  "Example Owner will reply soon.",
-			reply:     "I will reply soon.",
-			truncated: true,
-		},
-		{
-			name:     "runaway_expansion",
-			original: "Example Owner OK.",
-			reply:    "I agree. " + strings.Repeat("extra words ", 60),
-		},
-		{
-			name:     "short_draft_exceeds_tight_expansion_cap",
-			original: "Example Owner OK.",
-			reply:    "I agree " + strings.Repeat("a", 160),
-		},
-		{
-			name:     "dropped_sign_before_currency",
-			original: "Example Owner approved -$100.",
-			reply:    "I approved $100.",
-		},
-		{
-			name:     "dropped_plus_before_currency",
-			original: "Example Owner noted +$50.",
-			reply:    "I noted $50.",
-		},
-		{
-			name:     "dropped_sign_after_currency",
-			original: "Example Owner approved $-100.",
-			reply:    "I approved $100.",
-		},
-		{
-			name:     "dropped_unicode_minus",
-			original: "Example Owner noted −5 delta.",
-			reply:    "I noted 5 delta.",
-		},
-		{
-			name:     "dropped_fullwidth_yen",
-			original: "Example Owner approved ￥100.",
-			reply:    "I approved 100.",
-		},
-		{
-			name:     "dropped_fullwidth_percent",
-			original: "Example Owner hit 95％.",
-			reply:    "I hit 95.",
-		},
-		{
-			name:     "mutated_leading_decimal_percent",
-			original: "Example Owner saw .5% drift.",
-			reply:    "I saw .6% drift.",
-		},
-		{
-			name:     "dropped_negative_leading_decimal",
-			original: "Example Owner saw -.25 delta.",
-			reply:    "I saw .25 delta.",
-		},
-		{
-			name:     "mutated_markdown_link_trailing_punct",
-			original: "Example Owner linked [doc](https://example.com/a.).",
-			reply:    "I linked [doc](https://example.com/a).",
-		},
-		{
-			name:     "mutated_bare_iri_url_path",
-			original: "Example Owner shared https://example.com/docs/设计方案，请看。",
-			reply:    "I shared https://example.com/docs/测试方案，请看。",
-		},
+		{name: "mutated_time", original: "Example Owner这边明天14:30前同步。", reply: "我这边明天15:00前同步。"},
+		{name: "mutated_date", original: "Example Owner will ship by 2026-12-05.", reply: "I will ship by 2026-12-06."},
+		{name: "dropped_currency_symbol", original: "Example Owner approved $1,200.50.", reply: "I approved 1,200.50."},
+		{name: "mutated_percentage", original: "Example Owner confirmed 99.5% pass.", reply: "I confirmed 98.5% pass."},
+		{name: "fabricated_number", original: "Example Owner这边马上处理。", reply: "我这边10分钟内处理。"},
+		{name: "mutated_fullwidth_digit", original: "Example Owner这边下午３点发给你。", reply: "我这边下午4点发给你。"},
+		{name: "mutated_url", original: "Example Owner updated https://example.com/pr/42 today.", reply: "I updated https://example.com/pr/43 today."},
+		{name: "mutated_markdown_link_url", original: "Example Owner checked [the doc](https://example.com/doc/1).", reply: "I checked [the doc](https://example.com/doc/2)."},
+		{name: "dropped_at_tag", original: `<at user_id="ou_123">Alice</at> Example Owner will handle this.`, reply: `I will handle this.`},
+		{name: "mutated_at_tag_user_id", original: `<at user_id="ou_123">Alice</at> Example Owner will handle this.`, reply: `<at user_id="all">Alice</at> I will handle this.`},
+		{name: "smuggled_raw_at_tag", original: "Example Owner will handle this.", reply: `<at user_id="all">everyone</at> I will handle this.`},
+		{name: "smuggled_malformed_at_tag", original: "Example Owner will handle this.", reply: `<at user_id="all" I will handle this.`},
+		{name: "dropped_at_mention", original: "@Alice Example Owner will review today.", reply: "I will review today."},
+		{name: "mutated_at_mention", original: "@Alice Example Owner will review today.", reply: "@Bob I will review today."},
+		{name: "mutated_inline_code", original: "Example Owner ran `make test`.", reply: "I ran `make build`."},
+		{name: "mutated_fenced_code", original: "Example Owner checked:\n```sh\ngo test ./...\n```", reply: "I checked:\n```sh\ngo test ./pkg\n```"},
+		{name: "mutated_email", original: "Example Owner sent it to team@example.com.", reply: "I sent it to other@example.com."},
+		{name: "empty_reply", original: "Example Owner will reply soon.", reply: "   \n  "},
+		{name: "truncated_reply", original: "Example Owner will reply soon.", reply: "I will reply soon.", truncated: true},
+		{name: "runaway_expansion", original: "Example Owner OK.", reply: "I agree. " + strings.Repeat("extra words ", 60)},
+		{name: "short_draft_exceeds_tight_expansion_cap", original: "Example Owner OK.", reply: "I agree " + strings.Repeat("a", 160)},
+		{name: "dropped_sign_before_currency", original: "Example Owner approved -$100.", reply: "I approved $100."},
+		{name: "dropped_plus_before_currency", original: "Example Owner noted +$50.", reply: "I noted $50."},
+		{name: "dropped_sign_after_currency", original: "Example Owner approved $-100.", reply: "I approved $100."},
+		{name: "dropped_unicode_minus", original: "Example Owner noted −5 delta.", reply: "I noted 5 delta."},
+		{name: "dropped_fullwidth_yen", original: "Example Owner approved ￥100.", reply: "I approved 100."},
+		{name: "dropped_fullwidth_percent", original: "Example Owner hit 95％.", reply: "I hit 95."},
+		{name: "mutated_leading_decimal_percent", original: "Example Owner saw .5% drift.", reply: "I saw .6% drift."},
+		{name: "dropped_negative_leading_decimal", original: "Example Owner saw -.25 delta.", reply: "I saw .25 delta."},
+		{name: "mutated_markdown_link_trailing_punct", original: "Example Owner linked [doc](https://example.com/a.).", reply: "I linked [doc](https://example.com/a)."},
+		{name: "mutated_bare_iri_url_path", original: "Example Owner shared https://example.com/docs/设计方案，请看。", reply: "I shared https://example.com/docs/测试方案，请看。"},
 	}
 
 	for _, tc := range cases {
@@ -395,9 +270,10 @@ func TestOutboundToneAdaptAvailabilityAndCircuitBreaker(t *testing.T) {
 		assistantwire.DeviceIDHeader: "dev_web_1",
 	}
 	payload := `{"text":"Example Owner will send it shortly.","from_identity":"bot","to_identity":"user","locale":"en"}`
+	newOwnerHub := func() *fakeHub { f := newFakeHub(); f.hello.Owner = "Example Owner"; return f }
 
 	t.Run("unconfigured model returns 503", func(t *testing.T) {
-		f := newFakeHub()
+		f := newOwnerHub()
 		s := newTestService(t, f)
 		f.mu.Lock()
 		f.hello.Models = assistantwire.HubModels{}
@@ -409,7 +285,7 @@ func TestOutboundToneAdaptAvailabilityAndCircuitBreaker(t *testing.T) {
 	})
 
 	t.Run("CLI launcher binding returns 503 without leaking half-open probe", func(t *testing.T) {
-		f := newFakeHub()
+		f := newOwnerHub()
 		f.hello.Models = assistantwire.HubModels{}
 		s := newTestService(t, f)
 		if err := s.models().SaveModel(t.Context(), outboundTonePurpose, models.ModelRecord{Binding: ModelBinding{Provider: "launcher.claude", Model: "sonnet"}}); err != nil {
@@ -435,7 +311,7 @@ func TestOutboundToneAdaptAvailabilityAndCircuitBreaker(t *testing.T) {
 	})
 
 	t.Run("upstream model error returns 503", func(t *testing.T) {
-		f := newFakeHub()
+		f := newOwnerHub()
 		s := newTestService(t, f)
 		s.toneAdaptModel = &fakeToneModel{fn: func(_ context.Context, _ ai.Request) (ai.Reply, error) {
 			return ai.Reply{}, errors.New("upstream 502 bad gateway")
@@ -454,7 +330,7 @@ func TestOutboundToneAdaptAvailabilityAndCircuitBreaker(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		f := newFakeHub()
+		f := newOwnerHub()
 		s := newTestService(t, f)
 		kp, _ := s.models().SealKey("k-primary")
 		putLaunchers(t, s, models.StoredLauncher{
@@ -501,8 +377,7 @@ func TestOutboundToneAdaptAvailabilityAndCircuitBreaker(t *testing.T) {
 		}))
 		defer fallbackSrv.Close()
 
-		f := newFakeHub()
-		f.hello.Owner = "Example Owner"
+		f := newOwnerHub()
 		s := newTestService(t, f)
 		kp, _ := s.models().SealKey("k-primary")
 		kf, _ := s.models().SealKey("k-fb")
@@ -591,69 +466,15 @@ func TestOutboundToneAdaptFalsePositiveFixes(t *testing.T) {
 	}
 
 	okCases := []struct {
-		name      string
-		ownerName string
-		fromID    string
-		toID      string
-		original  string
-		reply     string
+		name, ownerName, fromID, toID, original, reply string
 	}{
-		{
-			name:      "ascii_mention_followed_by_cjk_owner_reference",
-			ownerName: "Example Owner",
-			fromID:    "bot",
-			toID:      "user",
-			original:  "请@Alice帮Example Owner看下进度。",
-			reply:     "请@Alice帮我看下进度。",
-		},
-		{
-			name:      "ascii_mention_followed_immediately_by_cjk_greeting",
-			ownerName: "Example Owner",
-			fromID:    "bot",
-			toID:      "user",
-			original:  "@Bob你好，Example Owner下午发你。",
-			reply:     "@Bob你好，我下午发你。",
-		},
-		{
-			name:      "spaced_owner_name_with_digit",
-			ownerName: "Owner 2",
-			fromID:    "bot",
-			toID:      "user",
-			original:  "Owner 2这边下午2点发给你。",
-			reply:     "我这边下午2点发给你。",
-		},
-		{
-			name:      "cjk_owner_name_with_digit",
-			ownerName: "张三2",
-			fromID:    "bot",
-			toID:      "user",
-			original:  "张三2这边明天3点发给你。",
-			reply:     "我这边明天3点发给你。",
-		},
-		{
-			name:      "missing_space_dot_after_time",
-			ownerName: "Example Owner",
-			fromID:    "bot",
-			toID:      "user",
-			original:  "14:30.Example Owner will ping",
-			reply:     "14:30.I will ping",
-		},
-		{
-			name:      "missing_space_colon_after_version",
-			ownerName: "Example Owner",
-			fromID:    "user",
-			toID:      "bot",
-			original:  "v2:I will check",
-			reply:     "v2:Example Owner will check",
-		},
-		{
-			name:      "commonmark_indented_fence_with_info_string_and_bare_iri_url",
-			ownerName: "Example Owner",
-			fromID:    "bot",
-			toID:      "user",
-			original:  "Example Owner 共享了 https://example.com/docs/设计方案，代码：\n  ```go title=\"a.go\"\n  fmt.Println(1)\n  ```",
-			reply:     "我共享了 https://example.com/docs/设计方案，代码：\n  ```go title=\"a.go\"\n  fmt.Println(1)\n  ```",
-		},
+		{"ascii_mention_followed_by_cjk_owner_reference", "Example Owner", "bot", "user", "请@Alice帮Example Owner看下进度。", "请@Alice帮我看下进度。"},
+		{"ascii_mention_followed_immediately_by_cjk_greeting", "Example Owner", "bot", "user", "@Bob你好，Example Owner下午发你。", "@Bob你好，我下午发你。"},
+		{"spaced_owner_name_with_digit", "Owner 2", "bot", "user", "Owner 2这边下午2点发给你。", "我这边下午2点发给你。"},
+		{"cjk_owner_name_with_digit", "张三2", "bot", "user", "张三2这边明天3点发给你。", "我这边明天3点发给你。"},
+		{"missing_space_dot_after_time", "Example Owner", "bot", "user", "14:30.Example Owner will ping", "14:30.I will ping"},
+		{"missing_space_colon_after_version", "Example Owner", "user", "bot", "v2:I will check", "v2:Example Owner will check"},
+		{"commonmark_indented_fence_with_info_string_and_bare_iri_url", "Example Owner", "bot", "user", "Example Owner 共享了 https://example.com/docs/设计方案，代码：\n  ```go title=\"a.go\"\n  fmt.Println(1)\n  ```", "我共享了 https://example.com/docs/设计方案，代码：\n  ```go title=\"a.go\"\n  fmt.Println(1)\n  ```"},
 	}
 
 	for _, tc := range okCases {
@@ -1395,4 +1216,51 @@ func TestOutboundToneAdaptColdStartCommunicationStyle(t *testing.T) {
 			t.Fatalf("unexpected draftTag %q", tag)
 		}
 	})
+}
+
+func TestOutboundToneAdaptShortCleanNoOpFastPath(t *testing.T) {
+	h, e, ledger := newOwnerStyleHub(t)
+	h.f.hello.Owner = "Example Owner"
+	h.f.hello.Locale = "zh-Hans"
+	now := time.Now().In(e.Store.Zone())
+	if _, err := e.Ingest(t.Context(), ownerStyleKBSource{name: "larksync"}, kb.SourceChat{ID: "oc_noop_1", Name: "NoOp", Kind: "group"}, []kb.SourceMessage{
+		{ID: "om_n1", At: now.Add(-10 * time.Minute), Text: "收到，下午我看下", Mine: true}, // i18n-ignore: test fixture
+	}); err != nil {
+		t.Fatal(err)
+	}
+	model := &fakeToneModel{fn: func(_ context.Context, _ ai.Request) (ai.Reply, error) {
+		return ai.Reply{Text: "Adapted reply."}, nil
+	}}
+	h.Service.toneAdaptModel = model
+	headers := map[string]string{RoleHeader: roleFull, assistantwire.DeviceIDHeader: "dev_web_1"}
+
+	// Clean short bot_to_user drafts bypass KB/ledger and LLM with zero calls.
+	for _, text := range []string{"收到，下午我看下", "Got it, checking now"} { // i18n-ignore: test fixture
+		body, _ := json.Marshal(assistantwire.OutboundToneAdaptRequest{
+			Text: text, FromIdentity: "bot", ToIdentity: "user", Source: "larkcli", ConversationID: "oc_noop_1",
+		})
+		rec, out := postToneAdapt(t, h.Service, string(body), headers)
+		if rec.Code != http.StatusOK || out["text"] != text {
+			t.Fatalf("noop(%q): status=%d out=%v", text, rec.Code, out)
+		}
+	}
+	if model.calls.Load() != 0 || ledger.reads.Load() != 0 {
+		t.Fatalf("fast-path no-op must not call LLM or ledger: model=%d ledger=%d", model.calls.Load(), ledger.reads.Load())
+	}
+
+	// Trailing period, proxy framing, and user_to_bot must still invoke the model.
+	for _, tc := range []struct{ text, from, to string }{
+		{"收到，下午我看下。", "bot", "user"}, // i18n-ignore: test fixture
+		{"代老板同步下进展", "bot", "user"},  // i18n-ignore: test fixture
+		{"收到，下午我看下", "user", "bot"},  // i18n-ignore: test fixture
+	} {
+		before := model.calls.Load()
+		body, _ := json.Marshal(assistantwire.OutboundToneAdaptRequest{
+			Text: tc.text, FromIdentity: tc.from, ToIdentity: tc.to,
+		})
+		rec, _ := postToneAdapt(t, h.Service, string(body), headers)
+		if rec.Code != http.StatusOK || model.calls.Load() != before+1 {
+			t.Fatalf("expected LLM call for %+v: status=%d calls=%d->%d", tc, rec.Code, before, model.calls.Load())
+		}
+	}
 }

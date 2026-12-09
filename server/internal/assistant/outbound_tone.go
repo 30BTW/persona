@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -286,9 +287,15 @@ func (s *Service) outboundToneRoutes() {
 		if fromID == connectorwire.OutboundIdentityBot && toID == connectorwire.OutboundIdentityUser {
 			direction = "bot_to_user"
 		}
+		if cleaned, ok := outboundvoice.TryShortCleanNoOp(req.Text, direction, ownerName); ok {
+			apierr.WriteJSON(w, assistantwire.OutboundToneAdaptResponse{Text: cleaned})
+			return
+		}
 		var styleGuidance ownerStyleGuidance
 		if direction == "bot_to_user" && convSource != "" && convID != "" {
-			styleGuidance = s.ownerStyleGuidance(ctx, convSource, convID)
+			target := normalizeOwnerStyleTarget(convSource, convID)
+			target.targetLang = outboundvoice.InferTargetLang(req.Text)
+			styleGuidance = s.ownerStyleGuidanceForTarget(ctx, target, nil, false)
 		}
 		draftTag := newOutboundToneDraftTag(req.Text, styleGuidance.Samples, styleGuidance.Profile)
 		var styleSamplesTag string
@@ -394,73 +401,8 @@ func stringCountsEqual(a, b map[string]int) bool {
 	return true
 }
 
-func normalizeToneNewlines(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	return strings.ReplaceAll(s, "\r", "\n")
-}
-
-// stripUnsafeToneControls removes ANSI/CSI/OSC escape sequences, C0/C1 control
-// characters (while preserving \n and \t), Unicode BiDi/line/paragraph controls,
-// BOM, and invalid UTF-8 bytes without altering emoji ZWJ sequences or normal
-// formatting.
-func stripUnsafeToneControls(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); {
-		if s[i] == 0x1b {
-			i++
-			if i >= len(s) {
-				break
-			}
-			switch s[i] {
-			case '[': // CSI
-				i++
-				for i < len(s) && s[i] >= 0x30 && s[i] <= 0x3f {
-					i++
-				}
-				for i < len(s) && s[i] >= 0x20 && s[i] <= 0x2f {
-					i++
-				}
-				if i < len(s) && s[i] >= 0x40 && s[i] <= 0x7e {
-					i++
-				}
-			case ']': // OSC
-				i++
-				for i < len(s) {
-					if s[i] == 0x07 {
-						i++
-						break
-					}
-					if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
-						i += 2
-						break
-					}
-					i++
-				}
-			default:
-				if s[i] >= 0x40 && s[i] <= 0x5f {
-					i++
-				}
-			}
-			continue
-		}
-		r, size := utf8.DecodeRuneInString(s[i:])
-		i += size
-		if r == utf8.RuneError && size == 1 {
-			continue
-		}
-		if r == '\n' || r == '\t' {
-			b.WriteRune(r)
-			continue
-		}
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) ||
-			r == 0x2028 || r == 0x2029 || r == 0xFEFF || isUnsafeOutboundBidiRune(r) {
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
+func normalizeToneNewlines(s string) string   { return outboundvoice.NormalizeToneNewlines(s) }
+func stripUnsafeToneControls(s string) string { return outboundvoice.StripUnsafeToneControls(s) }
 
 func matchToneFenceOpen(line string) (fence string, ok bool) {
 	if m := toneBacktickFenceRe.FindStringSubmatch(line); m != nil {

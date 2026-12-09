@@ -864,6 +864,12 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 	if in.SourceAccount != "" && !validOutboundToken(in.SourceAccount, 128) {
 		return "", errors.New("source_account must be a valid account identifier without spaces or control characters")
 	}
+	normMsgType, normSingleAsk, normFacts, normPriorRef, err := outboundvoice.ValidateAndNormalizeBrief(in.MsgType, in.SingleAsk, in.SourceFacts, in.PriorThreadRef)
+	if err != nil {
+		return "", err
+	}
+	in.MsgType, in.SingleAsk, in.SourceFacts, in.PriorThreadRef = normMsgType, normSingleAsk, normFacts, normPriorRef
+	lintSource := outboundvoice.BuildLintSource(normFacts)
 	prepared, err := prepareOutboundMessage(in.Text, in.Mentions)
 	if err != nil {
 		return "", err
@@ -914,7 +920,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		}
 	)
 
-	hasVoiceHardBlocks := outboundvoice.HasHardBlocks(prepared.editableText)
+	hasVoiceHardBlocks := outboundvoice.HasHardBlocksWithSource(prepared.editableText, lintSource)
 	needsPrivacyReview := (grant != nil || s.autonomousOrchestration(ctx)) && s.outboundPrivacyNeedsOwner(ctx, prepared.wireText)
 	if grant != nil && !needsPrivacyReview && !hasVoiceHardBlocks {
 		visCfg, vErr := loadFreshCfg(ctx)
@@ -1241,7 +1247,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 			in.Text, prepared, autoFixes = fixedRaw, reprepared, fixes
 		}
 	}
-	lintReport, draftSHA := outboundvoice.LintMessageSend(prepared.editableText, "", identity, protoOpts, autoFixes)
+	lintReport, draftSHA := outboundvoice.LintMessageSendBrief(prepared.editableText, lintSource, in.MsgType, in.AllowLong, identity, protoOpts, autoFixes)
 	chatTitle := outboundvoice.ChatTitle(prepOptions, defaultSender, sanitizeOutboundDisplay)
 	if chatTitle == "" && validMessageChat(in.Target) {
 		chatTitle = s.lookupOutboundChatTitle(ctx, in.Channel, in.Target)
@@ -1295,6 +1301,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		PrepCanonicalTargets: prepCanonicalTargets,
 		LintReport:           lintReport,
 		DraftSHA256:          draftSHA,
+		SourceFacts:          lintSource,
 	}
 	recordDecline := func(declineCtx context.Context) {
 		declineOnce.Do(func() {

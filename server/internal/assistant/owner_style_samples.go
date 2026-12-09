@@ -2,12 +2,8 @@ package assistant
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"html"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,8 +15,8 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/managerconf"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
@@ -45,13 +41,6 @@ var (
 	// ownerStyleLookupTimeout bounds local KB + sent_as_user ledger reads on
 	// interactive hot paths (draftReply, inbox.agent, outbound/adapt-tone).
 	ownerStyleLookupTimeout = 400 * time.Millisecond
-
-	// Archive attachment links and standalone placeholders written by kb/archive.go
-	// (including fullwidth CJK bracket variants).
-	ownerStyleAttachmentLinkRe = lazyre.New(`\[附件\]\([^)\n]*\)`)                                                                                                                                                     // i18n-ignore: KB archive attachment marker
-	ownerStylePlaceholderRe    = lazyre.New(`(?i)(?:\[(?:附件|图片|视频|文件|语音|表情|合并转发|卡片|系统消息|撤回了一条消息|已撤回|sticker|image|file|audio|video|voice|recalled|card|system)\]|【(?:附件|图片|视频|文件|语音|表情|合并转发|卡片|系统消息|撤回了一条消息|已撤回)】)`) // i18n-ignore: KB archive placeholders
-	ownerStyleBareURLRe        = lazyre.New(`(?i)https?://\S+`)
-	ownerStyleLogPrefixRe      = lazyre.New(`^(?:\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}|\d{2}:\d{2}:\d{2}|(?:INFO|WARN|ERROR|DEBUG|FATAL|TRACE)\b|\s*at\s+\S+|\s*File\s+"|goroutine\s+\d+)`)
 )
 
 type ownerStyleSentStore interface {
@@ -65,9 +54,11 @@ type ownerStyleTarget struct {
 	kbChat       string
 	itemID       string
 	todoID       string
-	contactID    string // trusted peer contact ID for DM/mail only (empty for groups/bots)
-	isDirect     bool   // true when the conversation is explicitly a DM, bot, or mail exchange
-	isBot        bool   // true for bot items: keeps DirectChats fail-closed while blocking Person fallback
+	contactID    string              // trusted peer contact ID for DM/mail only (empty for groups/bots)
+	isDirect     bool                // true when the conversation is explicitly a DM, bot, or mail exchange
+	isBot        bool                // true for bot items: keeps DirectChats fail-closed while blocking Person fallback
+	targetLang   proto.VoiceLintLang // optional inferred target language ("zh" | "en") for language-partitioned retrieval
+	msgType      string              // optional outbound brief msg_type for stable sample preference ordering
 }
 
 func (t ownerStyleTarget) empty() bool {
@@ -206,7 +197,7 @@ func (s *Service) ownerStyleGuidanceForTarget(ctx context.Context, target ownerS
 				return ownerStyleGuidance{}
 			}
 			var failClosed bool
-			samples, failClosed = extractPureOwnerStyleSamples(lookupCtx, e, ledger, chats, chatTargets, windowDays, ledgerKeepDays)
+			samples, failClosed = extractPureOwnerStyleSamples(lookupCtx, e, ledger, chats, chatTargets, windowDays, ledgerKeepDays, target.targetLang, target.msgType)
 			if failClosed {
 				return ownerStyleGuidance{}
 			}
@@ -219,7 +210,10 @@ func (s *Service) ownerStyleGuidanceForTarget(ctx context.Context, target ownerS
 	if lookupCtx.Err() != nil {
 		return ownerStyleGuidance{Samples: samples}
 	}
-	profile := s.resolveOwnerStyleColdStartProfile(lookupCtx, e, target, chats, visCfg)
+	profile, blocked := s.resolveOwnerStyleColdStartProfile(lookupCtx, e, target, chats, visCfg)
+	if !blocked && profile == "" && target.targetLang == proto.VoiceLintLangEn {
+		profile = outboundvoice.ENTechnicalSyncSkeleton(target.msgType)
+	}
 	return ownerStyleGuidance{Samples: samples, Profile: profile}
 }
 
@@ -516,7 +510,7 @@ func (s *Service) ownerStyleVisibilityExcluded(ctx context.Context, target owner
 	return s.inboxConversationVisibilityExcluded(ctx, target, chats, targetIDs, visCfg)
 }
 
-func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger ownerStyleSentStore, chats []*kb.Chat, chatTargets map[string]bool, windowDays, ledgerKeepDays int) ([]string, bool) {
+func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger ownerStyleSentStore, chats []*kb.Chat, chatTargets map[string]bool, windowDays, ledgerKeepDays int, targetLang proto.VoiceLintLang, msgType string) ([]string, bool) {
 	nowUTC := time.Now().UTC()
 	minDay := nowUTC.AddDate(0, 0, -windowDays).Format("2006-01-02")
 	maxDay := nowUTC.AddDate(0, 0, 2).Format("2006-01-02")
@@ -671,10 +665,10 @@ func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger owne
 					}
 
 					cleaned, ok := cleanOwnerStyleSample(body)
-					if !ok {
+					if !ok || !outboundvoice.SampleMatchesTargetLang("", cleaned, targetLang) {
 						continue
 					}
-					dedupKey := ownerStyleDedupKey(cleaned)
+					dedupKey := outboundvoice.StyleDedupKey(cleaned)
 					if dedupKey == "" || seenKeys[dedupKey] || daySeen[dedupKey] {
 						continue
 					}
@@ -731,7 +725,7 @@ func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger owne
 					if sampleRunes < ownerStyleMinSampleRunes || !stringContainsLetter(cleaned) {
 						continue
 					}
-					dedupKey = ownerStyleDedupKey(cleaned)
+					dedupKey = outboundvoice.StyleDedupKey(cleaned)
 					if dedupKey == "" || seenKeys[dedupKey] {
 						continue
 					}
@@ -763,6 +757,9 @@ func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger owne
 	out := make([]string, len(collected))
 	for i, c := range collected {
 		out[i] = c.text
+	}
+	if msgType != "" {
+		out = outboundvoice.RankStyleSamplesForMsgType(out, msgType)
 	}
 	return out, false
 }
@@ -822,18 +819,7 @@ func fetchOwnerStyleLedgerBatch(ctx context.Context, ledger ownerStyleSentStore,
 }
 
 func parseOwnerStyleDayMessage(text, day string, zone *time.Location) (time.Time, string, string, bool) {
-	if len(text) < 7 || text[5] != ' ' {
-		return time.Time{}, "", "", false
-	}
-	at, err := time.ParseInLocation("2006-01-02 15:04", day+" "+text[:5], zone)
-	if err != nil || at.In(zone).Format("2006-01-02 15:04") != day+" "+text[:5] {
-		return time.Time{}, "", "", false
-	}
-	sender, body, ok := strings.Cut(text[6:], ": ")
-	if !ok {
-		return time.Time{}, "", "", false
-	}
-	return at, sender, body, true
+	return outboundvoice.ParseArchiveDayMessage(text, day, zone)
 }
 
 func ownerStyleSentRef(row db.SentAsUser) string {
@@ -1011,17 +997,9 @@ func ownerStyleCrossLarkFormatMismatch(chat *kb.Chat, row db.SentAsUser) bool {
 	return sawAny
 }
 
-func ownerStyleMatchKey(s string) string {
-	return strings.Join(strings.Fields(s), "")
-}
+func ownerStyleMatchKey(s string) string { return outboundvoice.StyleMatchKey(s) }
 
-func ownerStyleTrimEllipsis(s string) (trimmed string, clipped bool) {
-	s = strings.TrimSpace(s)
-	if before, ok := strings.CutSuffix(s, "…"); ok {
-		return strings.TrimSpace(before), true
-	}
-	return s, false
-}
+func ownerStyleTrimEllipsis(s string) (string, bool) { return outboundvoice.TrimStyleEllipsis(s) }
 
 func ownerStyleMailTextMatches(body, bodyKey, rowText, rowKey, subject string) bool {
 	bodyTrim, bodyClipped := ownerStyleTrimEllipsis(body)
@@ -1171,156 +1149,28 @@ func ownerStyleMatchedByLedger(chat *kb.Chat, chatTargets map[string]bool, id kb
 	return false
 }
 
-// ownerStyleRepeatedMinute matches kbsent's DST rollback ambiguity guard so a
-// repeated local wall-clock minute without an exact receipt timestamp is skipped.
 func ownerStyleRepeatedMinute(at time.Time, zone *time.Location) bool {
-	if zone == nil {
-		zone = time.UTC
-	}
-	local := at.In(zone)
-	clock := local.Format("2006-01-02 15:04")
-	start, end := local.ZoneBounds()
-	_, offset := local.Zone()
-	for _, edge := range []time.Time{start, end} {
-		if edge.IsZero() {
-			continue
-		}
-		for _, near := range []time.Time{edge.Add(-time.Second), edge} {
-			_, other := near.In(zone).Zone()
-			if other == offset {
-				continue
-			}
-			shifted := at.Add(time.Duration(offset-other) * time.Second)
-			if shifted.In(zone).Format("2006-01-02 15:04") == clock && !shifted.Equal(at) {
-				return true
-			}
-		}
-	}
-	return false
+	return outboundvoice.RepeatedLocalMinute(at, zone)
 }
 
-func stripOwnerStyleAttachments(s string) string {
-	s = ownerStyleAttachmentLinkRe.ReplaceAllString(s, " ")
-	s = ownerStylePlaceholderRe.ReplaceAllString(s, " ")
-	return s
-}
+func stripOwnerStyleAttachments(s string) string { return outboundvoice.StripStyleAttachments(s) }
 
 func cleanOwnerStyleSample(raw string) (string, bool) {
-	s := stripUnsafeToneControls(normalizeToneNewlines(raw))
-	s = stripOwnerStyleAttachments(s)
-
-	rawLines := strings.Split(s, "\n")
-	cleanedLines := make([]string, 0, len(rawLines))
-	for _, line := range rawLines {
-		compact := strings.Join(strings.Fields(line), " ")
-		if compact == "" {
-			continue
+	return outboundvoice.CleanStyleSample(raw, kb.PrivateProfileLine, hasOutboundPrivacySignal, func(s string) bool {
+		blocks, nonFenced := splitToneFencedBlocks(s)
+		if startsWithToneFence(s) && len(blocks) == 0 {
+			return false
 		}
-		cleanedLines = append(cleanedLines, compact)
-	}
-	if len(cleanedLines) == 0 {
-		return "", false
-	}
-	s = strings.Join(cleanedLines, "\n")
-	if utf8.RuneCountInString(s) < ownerStyleMinSampleRunes || !stringContainsLetter(s) {
-		return "", false
-	}
-
-	// Skip pure URL/link-only messages.
-	if withoutURLs := strings.TrimSpace(ownerStyleBareURLRe.ReplaceAllString(s, " ")); !stringContainsLetter(withoutURLs) {
-		return "", false
-	}
-
-	// Skip raw JSON payloads.
-	if (s[0] == '{' || s[0] == '[') && json.Valid([]byte(s)) {
-		return "", false
-	}
-
-	// Skip fenced code dumps (including unclosed pastes) with little or no surrounding human prose.
-	if strings.Contains(s, "```") || strings.Contains(s, "~~~") {
-		if startsWithToneFence(s) {
-			blocks, nonFenced := splitToneFencedBlocks(s)
-			if len(blocks) == 0 {
-				return "", false
-			}
-			prose := strings.TrimSpace(strings.Join(nonFenced, " "))
-			if utf8.RuneCountInString(prose) < 10 || !stringContainsLetter(prose) {
-				return "", false
-			}
-		} else {
-			blocks, nonFenced := splitToneFencedBlocks(s)
-			if len(blocks) > 0 {
-				prose := strings.TrimSpace(strings.Join(nonFenced, " "))
-				if utf8.RuneCountInString(prose) < 10 || !stringContainsLetter(prose) {
-					return "", false
-				}
-			}
+		if len(blocks) == 0 {
+			return true
 		}
-	}
-
-	// Skip multi-line stack traces / raw log dumps.
-	if len(cleanedLines) >= 5 {
-		logLike := 0
-		for _, l := range cleanedLines {
-			if ownerStyleLogPrefixRe.MatchString(l) || strings.HasPrefix(l, "panic:") || strings.HasPrefix(l, "Traceback (") {
-				logLike++
-			}
-		}
-		if logLike*2 >= len(cleanedLines) {
-			return "", false
-		}
-	}
-
-	// Never inject private person-profile quotes/inferences or past credentials/PII.
-	if kb.PrivateProfileLine(s) {
-		return "", false
-	}
-	normalizedPrivacy := strings.Map(func(r rune) rune {
-		if r >= '！' && r <= '～' { // i18n-ignore: ASCII fullwidth normalization for PII screening
-			return r - '！' + '!' // i18n-ignore: ASCII fullwidth normalization for PII screening
-		}
-		return r
-	}, html.UnescapeString(s))
-	if hasOutboundPrivacySignal(normalizedPrivacy) {
-		return "", false
-	}
-
-	if utf8.RuneCountInString(s) > ownerStyleMaxSampleRunes {
-		s = clipOwnerStyleBudget(s, ownerStyleMaxSampleRunes, ownerStyleMaxTotalBytes)
-	}
-	if utf8.RuneCountInString(s) < ownerStyleMinSampleRunes || !stringContainsLetter(s) {
-		return "", false
-	}
-	return s, true
+		prose := strings.TrimSpace(strings.Join(nonFenced, " "))
+		return utf8.RuneCountInString(prose) >= 10 && stringContainsLetter(prose)
+	})
 }
 
 func clipOwnerStyleBudget(s string, maxRunes, maxBytes int) string {
-	const ellipsis = "…"
-	if maxRunes <= 1 || maxBytes <= len(ellipsis) {
-		return ""
-	}
-	if utf8.RuneCountInString(s) <= maxRunes && len(s) <= maxBytes {
-		return s
-	}
-	limitBytes := maxBytes - len(ellipsis)
-	cut := 0
-	runes := 0
-	for i, r := range s {
-		rLen := utf8.RuneLen(r)
-		if runes >= maxRunes-1 || i+rLen > limitBytes {
-			break
-		}
-		cut = i + rLen
-		runes++
-	}
-	if cut == 0 {
-		return ""
-	}
-	return strings.TrimSpace(s[:cut]) + ellipsis
-}
-
-func ownerStyleDedupKey(s string) string {
-	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+	return outboundvoice.ClipStyleBudget(s, maxRunes, maxBytes)
 }
 
 // newOwnerStyleTag generates a per-request random nonce XML-like delimiter tag
@@ -1361,29 +1211,7 @@ func newOutboundToneStyleProfileTag(draftTag, styleSamplesTag, draft string, sam
 }
 
 func newIsolatedStyleNonceTag(prefix string, avoid []string, texts []string) string {
-	lowerAvoid := make([]string, 0, len(avoid))
-	for _, a := range avoid {
-		if a = strings.ToLower(strings.TrimSpace(a)); a != "" {
-			lowerAvoid = append(lowerAvoid, a)
-		}
-	}
-	lowerTexts := make([]string, len(texts))
-	for i, t := range texts {
-		lowerTexts[i] = strings.ToLower(t)
-	}
-	var raw [8]byte
-	for range 8 {
-		_, _ = rand.Read(raw[:])
-		tag := prefix + hex.EncodeToString(raw[:])
-		low := strings.ToLower(tag)
-		if slices.Contains(lowerAvoid, low) {
-			continue
-		}
-		if !slices.ContainsFunc(lowerTexts, func(s string) bool { return strings.Contains(s, low) }) {
-			return tag
-		}
-	}
-	return prefix + hex.EncodeToString(raw[:])
+	return outboundvoice.NewIsolatedStyleNonceTag(prefix, avoid, texts)
 }
 
 // ---- Wave E-2: KB entity communication_style cold-start resolution & privacy guards ----
@@ -1569,13 +1397,7 @@ func ownerStyleProfileContentSafe(raw string) (string, bool) {
 	if kb.PrivateProfileLine(s) {
 		return "", false
 	}
-	normalizedPrivacy := strings.Map(func(r rune) rune {
-		if r >= '！' && r <= '～' { // i18n-ignore: ASCII fullwidth normalization for PII screening
-			return r - '！' + '!' // i18n-ignore: ASCII fullwidth normalization for PII screening
-		}
-		return r
-	}, html.UnescapeString(s))
-	if hasOutboundPrivacySignal(normalizedPrivacy) {
+	if hasOutboundPrivacySignal(outboundvoice.NormalizeStylePrivacyText(s)) {
 		return "", false
 	}
 	return s, true
@@ -1608,9 +1430,9 @@ func (s *Service) resolveOwnerStyleColdStartProfile(
 	target ownerStyleTarget,
 	chats []*kb.Chat,
 	visCfg *assistantwire.InboxVisibilityConfig,
-) string {
+) (string, bool) {
 	if e == nil || e.Store == nil {
-		return ""
+		return "", true
 	}
 	// If any resolved chat alias (or linked peer in a non-group chat) is sensitive/private/health
 	// or fails direct-peer visibility/quarantine checks, fail closed for the whole conversation.
@@ -1618,7 +1440,7 @@ func (s *Service) resolveOwnerStyleColdStartProfile(
 		if kbEntitySensitive(e, c.Tagging, c.Projects) ||
 			kbChatDirectPersonSensitive(e, c) ||
 			s.ownerStyleChatDirectPeopleExcluded(ctx, e, c, visCfg) {
-			return ""
+			return "", true
 		}
 	}
 
@@ -1641,20 +1463,23 @@ func (s *Service) resolveOwnerStyleColdStartProfile(
 		style, ok := ownerStyleProfileContentSafe(c.CommunicationStyle)
 		if !ok {
 			// Fail closed if the chat's style note triggered privacy/PII screening.
-			return ""
+			return "", true
 		}
-		return style
+		if !outboundvoice.ProfileMatchesTargetLang(style, target.targetLang) {
+			continue
+		}
+		return style, false
 	}
 
 	// Priority 2: exact contact (Person) entity communication_style — STRICTLY direct/mail conversations only.
 	// Never apply an individual contact's 1:1 style profile to a group, bot, or ambiguous conversation.
 	if target.isBot {
-		return ""
+		return "", true
 	}
 	if len(chats) > 0 {
 		for _, c := range chats {
 			if c.Kind != "dm" && c.Kind != "mail" {
-				return ""
+				return "", false
 			}
 		}
 	} else {
@@ -1662,23 +1487,26 @@ func (s *Service) resolveOwnerStyleColdStartProfile(
 			(isLarkFamilySource(target.source) && strings.HasPrefix(target.conversation, "ou_")) ||
 			(target.source == "mail" && strings.Contains(target.conversation, "@"))
 		if !directContact {
-			return ""
+			return "", false
 		}
 	}
 
 	people, ok := resolveOwnerStyleDirectPeople(e, target, chats)
-	if !ok || len(people) == 0 {
-		return ""
+	if !ok {
+		return "", true
+	}
+	if len(people) == 0 {
+		return "", false
 	}
 
 	// Validate every matched person record against sensitivity and DM/mail visibility exclusion
 	// (preventing bypass via user ID when the contact's DM chat is excluded or quarantined).
 	for _, p := range people {
 		if kbEntitySensitive(e, p.Tagging, p.Projects) {
-			return ""
+			return "", true
 		}
 		if s.ownerStylePersonDMExcluded(ctx, e, p, visCfg) {
-			return ""
+			return "", true
 		}
 	}
 
@@ -1704,11 +1532,14 @@ func (s *Service) resolveOwnerStyleColdStartProfile(
 		}
 		style, ok := ownerStyleProfileContentSafe(p.CommunicationStyle)
 		if !ok {
-			return ""
+			return "", true
 		}
-		return style
+		if !outboundvoice.ProfileMatchesTargetLang(style, target.targetLang) {
+			continue
+		}
+		return style, false
 	}
-	return ""
+	return "", false
 }
 
 func ownerStylePersonMatchesContactID(p *kb.Person, source, contactID string) bool {

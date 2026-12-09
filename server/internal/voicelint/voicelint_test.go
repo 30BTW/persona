@@ -376,3 +376,67 @@ func TestHasListIndexLineUTF8Space(t *testing.T) {
 		t.Fatal("non-space CJK rune after '1.' must not be treated as whitespace")
 	}
 }
+
+func TestWithAllowLongAndNotifyAskTail(t *testing.T) {
+	longZH := strings.Repeat("今天下午排查了服务缓存和路由配置的细节变化，", 16) + "非常感谢" // i18n-ignore: Chinese long message test fixture
+	baseZH := LintMessage(longZH)
+	if !hasSoftHint(baseZH, proto.VoiceLintSoftHintCodeZHMSGTOOLONG) {
+		t.Fatalf("expected ZH_MSG_TOO_LONG without allow_long, got %+v", baseZH.SoftHints)
+	}
+	allowZH := LintMessage(longZH, WithAllowLong(true))
+	if hasSoftHint(allowZH, proto.VoiceLintSoftHintCodeZHMSGTOOLONG) || hasSoftHint(allowZH, proto.VoiceLintSoftHintCodeZHMSGLONG) {
+		t.Fatalf("WithAllowLong(true) must suppress ZH length soft hints, got %+v", allowZH.SoftHints)
+	}
+	if !hasSoftHint(allowZH, proto.VoiceLintSoftHintCodeZHMSGCLICHE) {
+		t.Fatalf("WithAllowLong(true) must preserve non-length ZH soft hints, got %+v", allowZH.SoftHints)
+	}
+
+	longEN := strings.Repeat("status update detail across rollout clusters ", 30) + "hope this helps — done"
+	baseEN := LintMessage(longEN)
+	if !hasSoftHint(baseEN, proto.VoiceLintSoftHintCodeENMSGLONG) && !hasSoftHint(baseEN, proto.VoiceLintSoftHintCodeENMSGTOOLONG) {
+		t.Fatalf("expected EN length hint without allow_long, got %+v", baseEN.SoftHints)
+	}
+	allowEN := LintMessage(longEN, WithAllowLong(true))
+	if hasSoftHint(allowEN, proto.VoiceLintSoftHintCodeENMSGLONG) || hasSoftHint(allowEN, proto.VoiceLintSoftHintCodeENMSGTOOLONG) {
+		t.Fatalf("WithAllowLong(true) must suppress EN length soft hints, got %+v", allowEN.SoftHints)
+	}
+	if !hasSoftHint(allowEN, proto.VoiceLintSoftHintCodeENMSGFILLER) || !hasSoftHint(allowEN, proto.VoiceLintSoftHintCodeENDASH) {
+		t.Fatalf("WithAllowLong(true) must preserve EN filler and dash soft hints, got %+v", allowEN.SoftHints)
+	}
+
+	// Hard blocks remain active even with allow_long=true.
+	src := "deviceModel 存的是设备型号，不是电话号码"                                          // i18n-ignore: Chinese polarity test fixture
+	inverted := strings.Repeat("补充说明当前字段映射逻辑，", 12) + "deviceModel 存的是设备型号和电话号码" // i18n-ignore: Chinese polarity inversion fixture
+	hbRep := LintMessage(inverted, WithSource(src), WithSourceOnlyFacts(), WithAllowLong(true))
+	if !hasHardBlock(hbRep, proto.VoiceLintHardBlockCodePOLARITYFLIP) {
+		t.Fatalf("WithAllowLong(true) must never suppress POLARITY_FLIP hard block, got %+v", hbRep.HardBlocks)
+	}
+
+	// WithMsgType("notify") triggers NOTIFY_ASK_TAIL.
+	notifyRep := LintMessage("配置已经更新完了，你看下行吗？", WithMsgType("notify")) // i18n-ignore: Chinese notify ask-tail fixture
+	if !hasSoftHint(notifyRep, proto.VoiceLintSoftHintCodeNOTIFYASKTAIL) {
+		t.Fatalf("expected NOTIFY_ASK_TAIL for msg_type=notify, got %+v", notifyRep.SoftHints)
+	}
+	askRep := LintMessage("配置已经更新完了，你看下行吗？", WithMsgType("ask")) // i18n-ignore: Chinese ask fixture
+	if hasSoftHint(askRep, proto.VoiceLintSoftHintCodeNOTIFYASKTAIL) {
+		t.Fatalf("unexpected NOTIFY_ASK_TAIL for msg_type=ask, got %+v", askRep.SoftHints)
+	}
+}
+
+func hasSoftHint(rep proto.VoiceLintReport, code proto.VoiceLintSoftHintCode) bool {
+	for _, h := range rep.SoftHints {
+		if h.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func hasHardBlock(rep proto.VoiceLintReport, code proto.VoiceLintHardBlockCode) bool {
+	for _, h := range rep.HardBlocks {
+		if h.Code == code {
+			return true
+		}
+	}
+	return false
+}

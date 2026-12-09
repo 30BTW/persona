@@ -2021,6 +2021,9 @@ func (s *Service) Action(ctx context.Context, a Action) (ActionResult, error) {
 	if err := validateSenderSelection(q.ix, r); err != nil {
 		return ActionResult{}, err
 	}
+	if err := outboundvoice.ValidateVoiceGateResolution(q.ix, r, q.sourceFacts); err != nil {
+		return ActionResult{}, err
+	}
 	r = honest(q.ix, r)
 	if err := s.ledgerCardDecisions(ctx, q.ix, r, "resolved"); err != nil {
 		return ActionResult{}, err

@@ -1,6 +1,6 @@
 {
   "name": "message_send",
-  "description": "Send IM text (not CLI/ask_user). Approval or oc_ bot-group grant; never switches identity. Reuse idempotency_key; verify uncertain.",
+  "description": "Send IM text (not CLI/ask_user). Approval or oc_ bot-group grant; never switches identity. Reuse idempotency_key; verify uncertain. Optional brief fields feed pre-send checks.",
   "input_schema": {
     "type": "object",
     "properties": {
@@ -35,6 +35,34 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 200
+      },
+      "msg_type": {
+        "type": "string",
+        "enum": [
+          "notify",
+          "ask",
+          "reply",
+          "handoff",
+          "announce"
+        ]
+      },
+      "single_ask": {
+        "type": "string",
+        "maxLength": 500
+      },
+      "source_facts": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 20
+      },
+      "prior_thread_ref": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "allow_long": {
+        "type": "boolean"
       }
     },
     "required": [
