@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/pgdocker"
+	"github.com/nwverse/persona/server/internal/update"
 )
 
 // A manager as a service of its own (docs/assistant/managers.md, "Commands"): on Linux the systemd user unit
@@ -41,6 +42,8 @@ type env struct {
 	getenv func(string) string
 	// version is what a program says to `version -v` (update.BuildOf when nil).
 	version func(ctx context.Context, path string) (string, error)
+	// inspectPID reads a Linux process's /proc/<pid>/exe (update.InspectLinuxProcessExe when nil).
+	inspectPID func(pid int) (exe string, deleted bool, info os.FileInfo, ok bool)
 
 	// The manager's own Postgres (database.go): docker, a free port on 127.0.0.1, a connection check.
 	docker   pgdocker.Runner
@@ -57,7 +60,8 @@ func newEnv(stdout io.Writer) *env {
 			out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 			return string(out), err
 		},
-		docker: pgdocker.RunCommand, freePort: pgdocker.FreeLoopbackPort, ping: pingPostgres, dbWait: 30 * time.Second}
+		inspectPID: update.InspectLinuxProcessExe,
+		docker:     pgdocker.RunCommand, freePort: pgdocker.FreeLoopbackPort, ping: pingPostgres, dbWait: 30 * time.Second}
 	if u, err := user.Current(); err == nil {
 		e.user = u.Username
 	}

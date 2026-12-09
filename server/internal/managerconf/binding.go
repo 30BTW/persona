@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"strings"
 )
 
@@ -130,4 +131,15 @@ func LocalHubURL(listen string) string {
 // install the built-in manager's service here (exit 0): `persona-hub setup --manager-service` runs it first.
 func BuiltinCheckArgs() []string {
 	return []string{"manager", "install", "--builtin", "--check"}
+}
+
+// BuiltinRestartedNewVersion is printed by `manager install --builtin` when it restarts an active service
+// because its binary changed or its running executable was replaced or deleted; `hub setup` reads it to report
+// the restart without restarting the service a second time.
+const BuiltinRestartedNewVersion = "restarted (new version)"
+
+// BuiltinServiceStamp is where `manager install --builtin` and `hub setup` record the SHA-256 digest of the
+// binary the built-in manager's service was last started or confirmed running with.
+func BuiltinServiceStamp(home string) string {
+	return filepath.Join(DefaultDir(home), ".service-binary.sha256")
 }
