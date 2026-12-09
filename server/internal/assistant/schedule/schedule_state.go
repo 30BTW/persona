@@ -269,6 +269,94 @@ func currentTaskStateRun(items []proto.Item, key string) bool {
 	return i >= 0 && current == key
 }
 
+// taskStateUnknownLimit bounds consecutive history reads that cannot prove what happened to this run. Active
+// session/transcript work resets the streak, so a slow or lagging page gets several chances without holding a run
+// forever when the node is persistently unreadable.
+const taskStateUnknownLimit = 3
+
+const (
+	promptStatusNotRead    = "not_read"
+	promptStatusCurrent    = "current"
+	promptStatusSuperseded = "superseded"
+	promptStatusMissing    = "missing"
+	promptStatusUnreadable = "unreadable"
+)
+
+// watchSettlement is the non-private evidence behind one watcher decision. It carries item identifiers and kinds,
+// never prompt or state text.
+type watchSettlement struct {
+	exitReason   string
+	promptStatus string
+	promptFound  bool
+	items        int
+	lastItemID   string
+	lastItemKind string
+	staged       bool
+}
+
+func (d *watchSettlement) observe(items []proto.Item, key string) {
+	d.items = len(items)
+	d.lastItemID, d.lastItemKind = "", ""
+	if len(items) > 0 {
+		last := items[len(items)-1]
+		d.lastItemID, d.lastItemKind = last.ID, last.Kind
+	}
+	d.promptStatus = runPromptEvidence(items, key)
+	d.promptFound = d.promptStatus == promptStatusCurrent || d.promptStatus == promptStatusSuperseded
+}
+
+// runPromptEvidence separates a page that proves another scheduled prompt is latest from one that simply does not
+// contain this run's prompt. The latter can be a stale, partial or lagging read and must not tear the run down by
+// itself.
+func runPromptEvidence(items []proto.Item, key string) string {
+	idx, current := latestRunPrompt(items)
+	switch {
+	case idx < 0:
+		return promptStatusMissing
+	case current == key:
+		return promptStatusCurrent
+	default:
+		return promptStatusSuperseded
+	}
+}
+
+// pageHasItemID reports whether the page reaches an item the newest-item read already saw. A different run prompt on
+// a page that does not cover that item is older/stale evidence, not proof that a newer prompt replaced this run.
+func pageHasItemID(items []proto.Item, id string) bool {
+	if id == "" {
+		return false
+	}
+	for i := range items {
+		if items[i].ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Component) newestItemInPage(ctx context.Context, machine, sid string, items []proto.Item) bool {
+	id, ok := c.lastItemID(ctx, machine, sid)
+	if !ok {
+		return false
+	}
+	if id == "" {
+		return len(items) == 0
+	}
+	return pageHasItemID(items, id)
+}
+
+func (c *Component) logWatchSettlement(run ScheduleRun, key string, d watchSettlement) {
+	if d.exitReason == "" {
+		d.exitReason = "unknown"
+	}
+	if d.promptStatus == "" {
+		d.promptStatus = promptStatusNotRead
+	}
+	c.host.Logf("scheduled run watch decision run_id=%s session_id=%s exit_reason=%s prompt_status=%s prompt_found=%t last_item_id=%s last_item_kind=%s staged=%t items=%d",
+		run.ID, run.SessionID, d.exitReason, d.promptStatus, d.promptFound, d.lastItemID, d.lastItemKind,
+		d.staged || c.taskStateStaged(key), d.items)
+}
+
 // finishTaskStateRun saves the state a run staged, once the run is over and went well. A run's turn can end while work
 // it sent to the background still runs (background subagents and commands, workflows): their notices wake the
 // conversation and the run carries on there, staging its state only then (#8913). waitTurnEnd ends the run at its first
@@ -277,32 +365,74 @@ func currentTaskStateRun(items []proto.Item, key string) bool {
 // has background work that has not reported back, the draft stays open until it has and the conversation is idle, or
 // the run's watch (ctx) ends. A run that staged its state already, or sent nothing to the background, is saved at its
 // first stop as before. sess is the conversation as its turn ended.
-func (c *Component) finishTaskStateRun(ctx context.Context, t Task, run ScheduleRun, machine string, sess proto.Session) proto.Session {
-	if sess.State == proto.StateNeedsYou || sess.Starting || schedulewatch.SessionHardStopped(sess) {
-		return sess
+func (c *Component) finishTaskStateRun(ctx context.Context, t Task, run ScheduleRun, machine string, sess proto.Session) (proto.Session, watchSettlement) {
+	d := watchSettlement{promptStatus: promptStatusNotRead}
+	if schedulewatch.SessionHardStopped(sess) {
+		d.exitReason = "hard_stop"
+		return sess, d
 	}
-	items, ok := c.taskStateItems(ctx, machine, run.SessionID)
-	needWait := !ok || c.shouldWaitTaskStateRun(ctx, machine, run.SessionID, t.StateRunKey, items)
+	if sess.Starting {
+		d.exitReason = "starting"
+		return sess, d
+	}
+	if sess.State == proto.StateNeedsYou {
+		d.exitReason = "needs_you"
+		return sess, d
+	}
+	items, read := c.taskStateItems(ctx, machine, run.SessionID)
+	if read {
+		d.observe(items, t.StateRunKey)
+		if runPromptEvidence(items, t.StateRunKey) == promptStatusSuperseded &&
+			c.newestItemInPage(ctx, machine, run.SessionID, items) {
+			d.exitReason = "prompt_superseded"
+			return sess, d
+		}
+	} else {
+		d.promptStatus = promptStatusUnreadable
+	}
+	needWait := true
+	if read && runPromptEvidence(items, t.StateRunKey) == promptStatusCurrent {
+		needWait = c.shouldWaitTaskStateRun(ctx, machine, run.SessionID, t.StateRunKey, items)
+	}
 	for {
 		if needWait {
-			var settled proto.Session
-			items, settled, ok = c.waitRunBackground(ctx, machine, run.SessionID, t.StateRunKey)
+			var why string
+			var ok bool
+			items, sess, ok, why = c.waitRunBackground(ctx, machine, run.SessionID, t.StateRunKey)
+			d.exitReason = why
 			if !ok {
-				return sess
+				if items != nil {
+					d.observe(items, t.StateRunKey)
+				}
+				return sess, d
 			}
-			sess = settled
+			d.observe(items, t.StateRunKey)
 		}
-		if !currentTaskStateRun(items, t.StateRunKey) {
-			return sess
+		status := runPromptEvidence(items, t.StateRunKey)
+		d.promptStatus, d.promptFound = status, status == promptStatusCurrent || status == promptStatusSuperseded
+		if status == promptStatusSuperseded {
+			if c.newestItemInPage(ctx, machine, run.SessionID, items) {
+				d.exitReason = "prompt_superseded"
+				return sess, d
+			}
+			needWait = true // a stale older prompt is not a replacement: reread with a bounded unknown budget
+			continue
+		}
+		if status != promptStatusCurrent {
+			needWait = true
+			continue
 		}
 		if c.stillEnded(ctx, machine, run.SessionID, items) {
+			d.staged = c.taskStateStaged(t.StateRunKey)
 			if sess.TurnError == "" && c.LastTurnAPIError(ctx, machine, run.SessionID) == "" {
 				c.FinishTaskState(ctx, t, run)
 			}
-			return sess
+			d.exitReason = "turn_ended"
+			return sess, d
 		}
 		if ctx.Err() != nil {
-			return sess
+			d.exitReason = "watch_context"
+			return sess, d
 		}
 		needWait = true
 	}
@@ -316,7 +446,8 @@ func (s *Component) shouldWaitTaskStateRun(ctx context.Context, machine, sid, ke
 	if !staged && runBackground(items, key) > 0 {
 		return true
 	}
-	if currentTaskStateRun(items, key) && !runPromptAnswered(items, key) {
+	if currentTaskStateRun(items, key) &&
+		(schedulewatch.TailShowsMidTurnWork(items, TurnDurationKind) || !runPromptAnswered(items, key)) {
 		return true
 	}
 	if c, ok := s.ownSession(ctx, machine, sid); ok && schedulewatch.SessionInProgress(c) {
@@ -338,60 +469,104 @@ func runPromptAnswered(items []proto.Item, key string) bool {
 	return schedulewatch.RunPromptAnswered(items, start, TurnDurationKind)
 }
 
-func (s *Component) waitRunBackground(ctx context.Context, machine, sid, key string) (items []proto.Item, sess proto.Session, ok bool) {
+// waitRunBackground waits for a settled, answered page of this run. A page that does not contain the run prompt is
+// unknown unless it is fresh and carries a different latest scheduled prompt; unknown reads get a short bounded
+// grace. Active session or transcript work keeps the wait open past that budget until the watch context ends.
+func (s *Component) waitRunBackground(ctx context.Context, machine, sid, key string) (items []proto.Item, sess proto.Session, ok bool, exitReason string) {
 	poll := TurnPollInterval
 	if s.turnPoll > 0 {
 		poll = s.turnPoll
 	}
-	quiet, needsYou, looked, hasLooked, lookedStaged := 0, 0, "", false, false
+	quiet, needsYou, unknown := 0, 0, 0
+	looked, needsYouID := "", ""
+	hasLooked, lookedStaged, lookedCurrent := false, false, false
 	for {
 		select {
 		case <-ctx.Done():
-			return nil, proto.Session{}, false
+			return nil, proto.Session{}, false, "watch_context"
 		case <-time.After(poll):
 		}
 		c, read := s.ownSession(ctx, machine, sid)
 		if !read {
-			continue
-		}
-		if schedulewatch.SessionHardStopped(c) {
-			return nil, proto.Session{}, false
-		}
-		if c.State == proto.StateNeedsYou {
-			quiet = 0
-			if needsYou++; needsYou >= 2 {
-				return nil, proto.Session{}, false
+			unknown++
+			if unknown >= taskStateUnknownLimit {
+				return nil, proto.Session{}, false, "session_read_unknown"
 			}
 			continue
 		}
-		needsYou = 0
-		if schedulewatch.SessionInProgress(c) {
+		if schedulewatch.SessionHardStopped(c) {
+			return nil, proto.Session{}, false, "hard_stop"
+		}
+		if c.State == proto.StateNeedsYou {
 			quiet = 0
+			if needsYou == 0 {
+				if it, found := s.lastItem(ctx, machine, sid); found {
+					needsYouID = it.ID
+				}
+			}
+			needsYou++
+			if needsYou >= 2 {
+				// A new tool item after the first NeedsYou poll means the turn moved again; a pending approval with
+				// the same newest item is a real wait for the user and must not be held until the watch timeout.
+				if it, found := s.lastItem(ctx, machine, sid); found && it.ID != needsYouID && schedulewatch.ItemShowsMidTurnWork(it) {
+					needsYou, needsYouID = 0, it.ID
+					continue
+				}
+				return nil, proto.Session{}, false, "needs_you"
+			}
+			continue
+		}
+		needsYou, needsYouID = 0, ""
+		if schedulewatch.SessionInProgress(c) {
+			quiet, unknown = 0, 0
 			continue
 		}
 		if quiet++; quiet < 2 {
 			continue
 		}
-		last, read := s.lastItemID(ctx, machine, sid)
+		last, read := s.lastItem(ctx, machine, sid)
 		staged := s.taskStateStaged(key)
-		if !read || (hasLooked && last == looked && staged == lookedStaged) {
+		if !read {
+			if unknown++; unknown >= taskStateUnknownLimit {
+				return nil, proto.Session{}, false, "item_read_unknown"
+			}
+			continue
+		}
+		if hasLooked && last.ID == looked && staged == lookedStaged && lookedCurrent {
 			continue
 		}
 		if items, read = s.taskStateItems(ctx, machine, sid); !read {
+			lookedCurrent = false
+			if unknown++; unknown >= taskStateUnknownLimit {
+				return nil, c, false, "history_read_unknown"
+			}
 			continue
 		}
-		looked, hasLooked, lookedStaged = last, true, staged
-		if !currentTaskStateRun(items, key) {
-			return nil, proto.Session{}, false
-		}
+		looked, hasLooked, lookedStaged = last.ID, true, staged
 		if c.TurnError != "" || s.LastTurnAPIError(ctx, machine, sid) != "" {
-			return nil, proto.Session{}, false
+			return items, c, false, "turn_error"
 		}
+		status := runPromptEvidence(items, key)
+		lookedCurrent = status == promptStatusCurrent
+		if status == promptStatusSuperseded && pageHasItemID(items, last.ID) {
+			return items, c, false, "prompt_superseded"
+		}
+		if status != promptStatusCurrent {
+			// A missing prompt on a page with active tool work is not evidence of a stopped turn. Keep rereading even
+			// when the last item ID is unchanged; otherwise bound the unknown grace and let the watcher settle.
+			if schedulewatch.TailShowsMidTurnWork(items, TurnDurationKind) || schedulewatch.ItemShowsMidTurnWork(last) {
+				unknown = 0
+			} else if unknown++; unknown >= taskStateUnknownLimit {
+				return items, c, false, "prompt_unknown_limit"
+			}
+			continue
+		}
+		unknown = 0
 		if !runPromptAnswered(items, key) {
 			continue
 		}
 		if staged || runBackground(items, key) == 0 {
-			return items, c, true
+			return items, c, true, "answered"
 		}
 	}
 }

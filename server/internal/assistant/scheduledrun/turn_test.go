@@ -11,15 +11,19 @@ import (
 )
 
 type fakeTurnHost struct {
-	mu        sync.Mutex
-	session   proto.Session
-	items     []proto.Item
-	transient bool
+	mu             sync.Mutex
+	session        proto.Session
+	items          []proto.Item
+	transient      bool
+	lastUnreadable bool
 }
 
 func (h *fakeTurnHost) LastItem(context.Context, string, string) (proto.Item, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.lastUnreadable {
+		return proto.Item{}, false
+	}
 	if len(h.items) == 0 {
 		return proto.Item{}, true
 	}
@@ -47,6 +51,12 @@ func (h *fakeTurnHost) TransientRetryPending(context.Context, string, string, pr
 func (h *fakeTurnHost) set(session proto.Session, transient bool, items ...proto.Item) {
 	h.mu.Lock()
 	h.session, h.transient, h.items = session, transient, items
+	h.mu.Unlock()
+}
+
+func (h *fakeTurnHost) setLastUnreadable(unreadable bool) {
+	h.mu.Lock()
+	h.lastUnreadable = unreadable
 	h.mu.Unlock()
 }
 
@@ -295,6 +305,119 @@ func TestToolResultMediaKeepsWatchOpen(t *testing.T) {
 		case <-done:
 		default:
 			t.Fatal("final assistant reply did not end the watch")
+		}
+	})
+}
+
+func TestUnreadableNewestItemDoesNotCountAsIdle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		host := &fakeTurnHost{}
+		working := proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true}
+		idle := proto.Session{SessionID: "s1", Status: proto.StatusDone, State: proto.StateIdle, Assistant: true}
+		host.set(working, false, proto.Item{ID: "p1", Role: "user", Kind: proto.KindText, Text: "Run"})
+
+		watcher := NewTurnWatcher(host, time.Second, false, Baseline{}, "turn_duration")
+		done := make(chan struct{})
+		var ended, ran bool
+		go func() {
+			ended, ran = watcher.Wait(context.Background(), "server", "s1", nil)
+			close(done)
+		}()
+		synctest.Wait()
+		<-time.After(time.Second)
+		synctest.Wait()
+
+		host.set(idle, false, proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Done."})
+		host.setLastUnreadable(true)
+		<-time.After(4 * time.Second)
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Fatal("unreadable newest item was counted as an unchanged idle turn")
+		default:
+		}
+
+		host.setLastUnreadable(false)
+		<-time.After(3 * time.Second)
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("readable unchanged idle turn did not end the watch")
+		}
+		if !ended || !ran {
+			t.Fatalf("Wait = (%v, %v), want (true, true)", ended, ran)
+		}
+	})
+}
+
+func TestPersistentUnreadableItemsEndAtTheUnknownBound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		host := &fakeTurnHost{}
+		working := proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true}
+		idle := proto.Session{SessionID: "s1", Status: proto.StatusDone, State: proto.StateIdle, Assistant: true}
+		host.set(working, false, proto.Item{ID: "p1", Role: "user", Kind: proto.KindText, Text: "Run"})
+		watcher := NewTurnWatcher(host, time.Second, false, Baseline{}, "turn_duration")
+		done := make(chan struct{})
+		go func() {
+			watcher.Wait(context.Background(), "server", "s1", nil)
+			close(done)
+		}()
+		synctest.Wait()
+		<-time.After(time.Second)
+		host.set(idle, false, proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Done."})
+		host.setLastUnreadable(true)
+		<-time.After(8 * time.Second)
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("persistent unknown item reads held the watch past its bounded grace")
+		}
+	})
+}
+
+func TestNeedsYouFollowedByNewToolWorkStaysOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		host := &fakeTurnHost{}
+		working := proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true}
+		blocked := proto.Session{SessionID: "s1", Status: proto.StatusBlocked, State: proto.StateNeedsYou, Assistant: true}
+		idle := proto.Session{SessionID: "s1", Status: proto.StatusDone, State: proto.StateIdle, Assistant: true}
+		host.set(working, false, proto.Item{ID: "p1", Role: "user", Kind: proto.KindText, Text: "Run"})
+
+		watcher := NewTurnWatcher(host, time.Second, false, Baseline{}, "turn_duration")
+		done := make(chan struct{})
+		var ended, ran bool
+		go func() {
+			ended, ran = watcher.Wait(context.Background(), "server", "s1", nil)
+			close(done)
+		}()
+		synctest.Wait()
+		<-time.After(time.Second)
+		synctest.Wait()
+
+		host.set(blocked, false, proto.Item{ID: "tu1", Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "c1"})
+		<-time.After(time.Second) // first NeedsYou poll records tu1
+		synctest.Wait()
+		host.set(blocked, false, proto.Item{ID: "tu2", Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "c2"})
+		<-time.After(time.Second) // second NeedsYou poll sees new work instead of ending
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Fatal("new tool work after the first NeedsYou poll ended the watch")
+		default:
+		}
+
+		host.set(idle, false, proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Finished."})
+		<-time.After(3 * time.Second)
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("final answer did not end the watch after work resumed")
+		}
+		if !ended || !ran {
+			t.Fatalf("Wait = (%v, %v), want (true, true)", ended, ran)
 		}
 	})
 }
