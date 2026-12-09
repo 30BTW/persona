@@ -277,3 +277,43 @@ func TestNormalizeRuntimeRowsArchivedDoneBecomesIdle(t *testing.T) {
 		t.Fatalf("active runtime row got status=%q asks=%q, want done with question", rows[1].Status, rows[1].Asks)
 	}
 }
+
+// While a listing pass cannot read the Codex home (as when a rollout cache is busy before the home's first snapshot),
+// a live app-server still says what holds for its threads (#26964): an archived thread does not come back from the last
+// listing, and a thread with no rollout and no last row is listed from its owner rather than hidden.
+func TestCodexOwnerThreadsWhileTheHomeCannotBeRead(t *testing.T) {
+	n := remoteTestNode(t)
+	home := n.codexHome()
+	_, c := connectRemoteFixture(t, n, home, "one", remoteRaw)
+	rows := n.codexSessions(map[string]bool{})
+	if len(rows) != 1 || rows[0].SourceThreadID != remoteRaw {
+		t.Fatalf("listed: %+v", rows)
+	}
+	id := rows[0].SessionID
+	src, known := n.codexSource(id)
+	if !known {
+		t.Fatalf("no source for %s", id)
+	}
+	unreadable := func() []proto.Session {
+		pass := newCodexListPass()
+		pass.index = &n.codices.index
+		pass.markHomeUnavailable(src.home, codexHomeFailure{reason: "rollout_cache_busy"})
+		return n.codexSessionsIn(map[string]bool{}, pass)
+	}
+
+	params, _ := json.Marshal(map[string]any{"threadId": remoteRaw})
+	c.message(codexMessage{Method: "thread/archived", Params: params})
+	if rows := unreadable(); len(rows) != 0 {
+		t.Fatalf("an archived thread came back from the last listing: %+v", rows)
+	}
+	if rows := n.codexSessions(map[string]bool{}); len(rows) != 0 { // the last listing now has no row for it
+		t.Fatalf("archived thread listed: %+v", rows)
+	}
+
+	c.message(codexMessage{Method: "thread/unarchived", Params: params})
+	rows = unreadable()
+	if len(rows) != 1 || rows[0].SessionID != id || rows[0].SourceKind != "codex_app_server" || rows[0].SourceThreadID != remoteRaw ||
+		rows[0].Status != proto.StatusIdle || rows[0].Title == "" {
+		t.Fatalf("a live thread with no rollout, listed from its owner: %+v", rows)
+	}
+}

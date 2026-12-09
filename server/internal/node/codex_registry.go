@@ -1198,10 +1198,29 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 	nativeQueues := map[string]map[string][]string{}
 	nativeQueueRead := map[string]bool{}
 	emitUnavailable := func(id string, src codexSource) {
-		if last, ok := previous[id]; ok && !seen[id] && !pass.runtimeOf(src.thread).live &&
+		last, ok := previous[id]
+		if _, t, err := n.codexOwner(id); err == nil {
+			// A live app-server owns the thread, and what it says holds while the home cannot be read in this pass
+			// (#26964): an archived thread does not come back from the last listing, and one with no rollout yet,
+			// which needs nothing from disk, is listed from its owner (unavailableCodexRow) even with no last row.
+			if t.archived {
+				return
+			}
+			if !ok && src.path == "" && !n.isAssistantSessionIn(id, pass) && !n.ownedAssistantSource(src.thread) {
+				last, ok = proto.Session{SessionID: id, Agent: "codex", AgentName: filepath.Base(src.home), SourceThreadID: src.thread}, true
+			}
+		}
+		if ok && !seen[id] && !pass.runtimeOf(src.thread).live &&
 			(!n.agentFiltered("codex", src.path) || n.keptSessions()[id]) {
 			seen[id] = true
-			out = append(out, n.unavailableCodexRow(last))
+			row := n.unavailableCodexRow(last)
+			if row.Title == "" { // only a row from the owner alone: a listed row always has one
+				row.Title = "Codex"
+				if row.Cwd != "" {
+					row.Title = filepath.Base(row.Cwd)
+				}
+			}
+			out = append(out, row)
 			if pass.unavailable == nil {
 				pass.unavailable = make(map[string]bool)
 			}
