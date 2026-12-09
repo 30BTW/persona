@@ -3,9 +3,11 @@ package memorydream
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"html"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -13,6 +15,8 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 )
+
+var styleProgressFallbackMu sync.Mutex
 
 const (
 	StyleMaxPages      = 10
@@ -144,72 +148,22 @@ func IsStyleTruncationPseudoDiff(rawBefore, rawAfter, normBefore, normAfter stri
 	return false
 }
 
-func ClipStyleDiffPair(before, after string, maxRunes, maxBytes int, clip func(string, int, int) string) (string, string) {
-	if utf8.RuneCountInString(before) <= maxRunes && len(before) <= maxBytes &&
-		utf8.RuneCountInString(after) <= maxRunes && len(after) <= maxBytes {
-		return before, after
+// StyleLangWatermarkKey partitions an entity's style watermark by language so approving or
+// rejecting edits in one language never swallows held edits in another language of a bilingual chat.
+func StyleLangWatermarkKey(entityKey string, lang assistantwire.MemoryDreamProposalLang) string {
+	if entityKey == "" || !lang.Valid() {
+		return entityKey
 	}
-	br := []rune(before)
-	ar := []rune(after)
-	pre := 0
-	for pre < len(br) && pre < len(ar) && br[pre] == ar[pre] {
-		pre++
-	}
-	suf := 0
-	for suf < len(br)-pre && suf < len(ar)-pre && br[len(br)-1-suf] == ar[len(ar)-1-suf] {
-		suf++
-	}
-	bClip := clipDreamStyleRunesAround(br, pre, len(br)-suf, maxRunes, maxBytes, clip)
-	aClip := clipDreamStyleRunesAround(ar, pre, len(ar)-suf, maxRunes, maxBytes, clip)
-	return bClip, aClip
+	return entityKey + "|lang:" + string(lang)
 }
 
-func clipDreamStyleRunesAround(runes []rune, diffStart, diffEnd, maxRunes, maxBytes int, clip func(string, int, int) string) string {
-	s := string(runes)
-	if len(runes) <= maxRunes && len(s) <= maxBytes {
-		return s
+// GlobalBoundaryWatermarkKey partitions global boundary watermarks by pattern so one pattern
+// never swallows pending edits belonging to another boundary pattern.
+func GlobalBoundaryWatermarkKey(pattern assistantwire.MemoryDreamBoundaryPattern) string {
+	if !pattern.Valid() {
+		return GlobalBoundaryEntityKey
 	}
-	if diffStart < 0 {
-		diffStart = 0
-	}
-	if diffEnd < diffStart {
-		diffEnd = diffStart
-	}
-	if diffEnd > len(runes) {
-		diffEnd = len(runes)
-	}
-	// Reserve room for up to two ellipsis markers ("…").
-	budgetRunes := max(maxRunes-2, 16)
-	start := 0
-	end := len(runes)
-	if len(runes) > budgetRunes {
-		diffLen := diffEnd - diffStart
-		if diffLen >= budgetRunes {
-			start = diffStart
-			end = min(diffStart+budgetRunes, len(runes))
-		} else {
-			pad := (budgetRunes - diffLen) / 2
-			start = max(diffStart-pad, 0)
-			end = start + budgetRunes
-			if end > len(runes) {
-				end = len(runes)
-				start = max(end-budgetRunes, 0)
-			}
-		}
-	}
-	var b strings.Builder
-	if start > 0 {
-		b.WriteString("…")
-	}
-	b.WriteString(strings.TrimSpace(string(runes[start:end])))
-	if end < len(runes) {
-		b.WriteString("…")
-	}
-	res := b.String()
-	if utf8.RuneCountInString(res) > maxRunes || len(res) > maxBytes {
-		return clip(res, maxRunes, maxBytes)
-	}
-	return res
+	return GlobalBoundaryEntityKey + ":" + string(pattern)
 }
 
 func MaxStyleWatermark(progress StyleProgress, keys []string) int64 {
@@ -220,6 +174,68 @@ func MaxStyleWatermark(progress StyleProgress, keys []string) int64 {
 		}
 	}
 	return best
+}
+
+// MaxStyleWatermarkForLang returns the effective watermark for (peerKeys, lang), honoring both
+// legacy entity-level keys as a floor and the language-partitioned watermark key.
+func MaxStyleWatermarkForLang(progress StyleProgress, peerKeys []string, lang assistantwire.MemoryDreamProposalLang) int64 {
+	best := MaxStyleWatermark(progress, peerKeys)
+	if !lang.Valid() {
+		return best
+	}
+	for _, k := range peerKeys {
+		if st, ok := progress.Entities[StyleLangWatermarkKey(k, lang)]; ok && st.LastProcessedID > best {
+			best = st.LastProcessedID
+		}
+	}
+	return best
+}
+
+// MaxGlobalBoundaryWatermark returns the effective watermark for a global boundary pattern,
+// honoring the legacy global:action_boundary key as a floor.
+func MaxGlobalBoundaryWatermark(progress StyleProgress, pattern assistantwire.MemoryDreamBoundaryPattern) int64 {
+	best := MaxStyleWatermark(progress, []string{GlobalBoundaryEntityKey})
+	if pattern.Valid() {
+		if st, ok := progress.Entities[GlobalBoundaryWatermarkKey(pattern)]; ok && st.LastProcessedID > best {
+			best = st.LastProcessedID
+		}
+	}
+	return best
+}
+
+// UpdateStyleProgressCAS applies mutate to the style progress setting using optimistic CAS
+// revision retries so concurrent background runs and user approve/reject decisions never lose updates.
+func UpdateStyleProgressCAS(ctx context.Context, store Store, key string, mutate func(*StyleProgress) bool) error {
+	if store == nil {
+		return ErrUnavailable
+	}
+	if st, ok := store.(revisionStore); ok {
+		for range 8 {
+			var progress StyleProgress
+			rev, _, err := st.SettingWithRevision(ctx, key, &progress)
+			if err != nil {
+				return err
+			}
+			if !mutate(&progress) {
+				return nil
+			}
+			_, saved, err := st.CompareSettingsRevisions(ctx, map[string]int64{key: rev}, map[string]any{key: progress})
+			if err != nil || saved {
+				return err
+			}
+		}
+		return ErrActive
+	}
+	styleProgressFallbackMu.Lock()
+	defer styleProgressFallbackMu.Unlock()
+	var progress StyleProgress
+	if _, err := store.Setting(ctx, key, &progress); err != nil {
+		return err
+	}
+	if !mutate(&progress) {
+		return nil
+	}
+	return store.PutSetting(ctx, key, progress)
 }
 
 func SetStyleWatermark(progress *StyleProgress, key string, id int64, now time.Time, oldestScannedID int64, cutoff time.Time) {
@@ -292,4 +308,29 @@ func pruneDreamStyleWatermarks(progress *StyleProgress, oldestScannedID int64, c
 	for i := range drop {
 		delete(progress.Entities, entries[i].key)
 	}
+}
+
+// DecodeStringOrList decodes a JSON string or array of strings into trimmed non-empty entries.
+func DecodeStringOrList(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var single string
+	if json.Unmarshal(raw, &single) == nil {
+		if s := strings.TrimSpace(single); s != "" {
+			return []string{s}
+		}
+		return nil
+	}
+	var list []string
+	if json.Unmarshal(raw, &list) == nil {
+		var out []string
+		for _, item := range list {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
 }

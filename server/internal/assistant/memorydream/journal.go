@@ -67,8 +67,10 @@ func At(store Store) Journal { return Journal{store: store} }
 type Checkpoint func(context.Context, Run) (key string, value any, err error)
 
 type otherSetting struct {
-	key   string
-	value any
+	key    string
+	value  any
+	hasRev bool
+	rev    int64
 }
 
 func (j Journal) edit(ctx context.Context, change func(*book) (bool, otherSetting, error)) error {
@@ -86,11 +88,15 @@ func (j Journal) edit(ctx context.Context, change func(*book) (bool, otherSettin
 			if err != nil || !write {
 				return err
 			}
+			expect := map[string]int64{settingKey: rev}
 			values := map[string]any{settingKey: b}
 			if other.key != "" {
 				values[other.key] = other.value
+				if other.hasRev {
+					expect[other.key] = other.rev
+				}
 			}
-			_, saved, err := st.CompareSettingsRevisions(ctx, map[string]int64{settingKey: rev}, values)
+			_, saved, err := st.CompareSettingsRevisions(ctx, expect, values)
 			if err != nil || saved {
 				return err
 			}
@@ -139,8 +145,18 @@ func (j Journal) Wait(ctx context.Context, reason assistantwire.MemoryDreamReaso
 	})
 }
 
+// NewOperationID builds a timestamp-prefixed operation ID matching Journal.Begin and ReconcileClaimedProposals.
+func NewOperationID(now time.Time, nonce string) assistantwire.MemoryDreamOperationID {
+	return assistantwire.MemoryDreamOperationID(fmt.Sprintf("%013d-%s", now.UTC().UnixMilli(), nonce))
+}
+
 func (j Journal) Begin(ctx context.Context, kind assistantwire.MemoryDreamKind, now time.Time, nonce string) (Run, error) {
-	run := Run{ID: assistantwire.MemoryDreamOperationID(fmt.Sprintf("%013d-%s", now.UnixMilli(), nonce)), Kind: kind, StartedAt: now}
+	return j.BeginWithID(ctx, kind, NewOperationID(now, nonce), now)
+}
+
+// BeginWithID starts an active run with a caller-generated operation ID so proposal claims and journal runs bind atomically.
+func (j Journal) BeginWithID(ctx context.Context, kind assistantwire.MemoryDreamKind, id assistantwire.MemoryDreamOperationID, now time.Time) (Run, error) {
+	run := Run{ID: id, Kind: kind, StartedAt: now}
 	return run, j.edit(ctx, func(b *book) (bool, otherSetting, error) {
 		if b.Active != nil {
 			return false, otherSetting{}, ErrActive
@@ -178,21 +194,72 @@ func (j Journal) Finish(ctx context.Context, run Run, state assistantwire.Memory
 			}
 			other = otherSetting{key: key, value: value}
 		}
-		entry := Entry{MemoryDreamRunIntent: *b.Active, State: state, Reason: reason, FinishedAt: now}
-		b.Active = nil
-		if state == assistantwire.MemoryDreamStateChanged {
-			entry.Undo = assistantwire.MemoryDreamUndoAvailable
-		} else {
-			entry.Change = nil
-		}
-		b.History = append([]Entry{entry}, b.History...)
-		kept := 0
-		b.History = slices.DeleteFunc(b.History, func(candidate Entry) bool {
-			kept++
-			return kept > historyLimit && candidate.Undo != assistantwire.MemoryDreamUndoPending
-		})
-		return true, other, nil
+		return j.commitFinishedLocked(b, state, reason, now, other)
 	})
+}
+
+// FinishWithStyleCheckpoint completes a style/boundary run and atomically CAS-merges its style watermark
+// against styleKey in the same settings transaction so concurrent watermark writes are never lost.
+func (j Journal) FinishWithStyleCheckpoint(
+	ctx context.Context,
+	run Run,
+	state assistantwire.MemoryDreamState,
+	reason assistantwire.MemoryDreamReason,
+	now time.Time,
+	styleKey string,
+) error {
+	return j.edit(ctx, func(b *book) (bool, otherSetting, error) {
+		if b.Active == nil || b.Active.ID != run.ID {
+			return false, otherSetting{}, nil
+		}
+		var other otherSetting
+		change := b.Active.Change
+		if state != assistantwire.MemoryDreamStateFailed && change != nil && change.StyleWatermark > 0 && styleKey != "" {
+			wmKey := change.StyleWatermarkKey
+			if wmKey == "" {
+				if change.BoundaryPattern != "" {
+					wmKey = GlobalBoundaryWatermarkKey(change.BoundaryPattern)
+				} else if change.StyleKind != "" && change.StyleID != "" {
+					wmKey = string(change.StyleKind) + ":" + string(change.StyleID)
+				}
+			}
+			if wmKey != "" {
+				var progress StyleProgress
+				if st, ok := j.store.(revisionStore); ok {
+					rev, _, err := st.SettingWithRevision(ctx, styleKey, &progress)
+					if err != nil {
+						return false, otherSetting{}, err
+					}
+					SetStyleWatermark(&progress, wmKey, change.StyleWatermark, now.UTC(), change.StyleOldestID, change.StyleCutoff)
+					other = otherSetting{key: styleKey, value: progress, hasRev: true, rev: rev}
+				} else {
+					if _, err := j.store.Setting(ctx, styleKey, &progress); err != nil {
+						return false, otherSetting{}, err
+					}
+					SetStyleWatermark(&progress, wmKey, change.StyleWatermark, now.UTC(), change.StyleOldestID, change.StyleCutoff)
+					other = otherSetting{key: styleKey, value: progress}
+				}
+			}
+		}
+		return j.commitFinishedLocked(b, state, reason, now, other)
+	})
+}
+
+func (j Journal) commitFinishedLocked(b *book, state assistantwire.MemoryDreamState, reason assistantwire.MemoryDreamReason, now time.Time, other otherSetting) (bool, otherSetting, error) {
+	entry := Entry{MemoryDreamRunIntent: *b.Active, State: state, Reason: reason, FinishedAt: now}
+	b.Active = nil
+	if state == assistantwire.MemoryDreamStateChanged {
+		entry.Undo = assistantwire.MemoryDreamUndoAvailable
+	} else {
+		entry.Change = nil
+	}
+	b.History = append([]Entry{entry}, b.History...)
+	kept := 0
+	b.History = slices.DeleteFunc(b.History, func(candidate Entry) bool {
+		kept++
+		return kept > historyLimit && candidate.Undo != assistantwire.MemoryDreamUndoPending
+	})
+	return true, other, nil
 }
 
 func (j Journal) RequestUndo(ctx context.Context, id string, now time.Time) (Entry, error) {

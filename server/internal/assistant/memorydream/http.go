@@ -57,3 +57,75 @@ func WriteStatus(w http.ResponseWriter, code int, status assistantwire.MemoryDre
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(status)
 }
+
+func ServeProposals(
+	handle func(string, http.HandlerFunc),
+	owner func(*http.Request) bool,
+	list func(context.Context) (assistantwire.MemoryDreamProposalsResponse, error),
+	approve func(context.Context, assistantwire.MemoryDreamProposalID) (assistantwire.MemoryDreamProposalDecisionResponse, error),
+	reject func(context.Context, assistantwire.MemoryDreamProposalID) (assistantwire.MemoryDreamProposalDecisionResponse, error),
+) {
+	handle(assistantwire.RouteGetMemoryDreamProposals, func(w http.ResponseWriter, r *http.Request) {
+		if !owner(r) {
+			apierr.Write(w, http.StatusForbidden, errors.New(http.StatusText(http.StatusForbidden)))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		resp, err := list(ctx)
+		w.Header().Set("Cache-Control", "no-store")
+		if err != nil {
+			apierr.Write(w, http.StatusServiceUnavailable, errors.New(http.StatusText(http.StatusServiceUnavailable)))
+			return
+		}
+		if resp.Proposals == nil {
+			resp.Proposals = []assistantwire.MemoryDreamProposal{}
+		}
+		for i := range resp.Proposals {
+			if resp.Proposals[i].Pairs == nil {
+				resp.Proposals[i].Pairs = []assistantwire.MemoryDreamFewShotPair{}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(resp)
+	})
+
+	writeDecision := func(w http.ResponseWriter, resp assistantwire.MemoryDreamProposalDecisionResponse, err error) {
+		w.Header().Set("Cache-Control", "no-store")
+		switch {
+		case errors.Is(err, ErrProposalMissing):
+			apierr.Write(w, http.StatusNotFound, errors.New(http.StatusText(http.StatusNotFound)))
+		case errors.Is(err, ErrProposalDecided), errors.Is(err, ErrProposalConflict), errors.Is(err, ErrActive):
+			apierr.Write(w, http.StatusConflict, errors.New(http.StatusText(http.StatusConflict)))
+		case err != nil:
+			apierr.Write(w, http.StatusServiceUnavailable, errors.New(http.StatusText(http.StatusServiceUnavailable)))
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(resp)
+		}
+	}
+
+	handle(assistantwire.RouteApproveMemoryDreamProposal, func(w http.ResponseWriter, r *http.Request) {
+		if !owner(r) {
+			apierr.Write(w, http.StatusForbidden, errors.New(http.StatusText(http.StatusForbidden)))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		resp, err := approve(ctx, assistantwire.MemoryDreamProposalID(r.PathValue("id")))
+		writeDecision(w, resp, err)
+	})
+
+	handle(assistantwire.RouteRejectMemoryDreamProposal, func(w http.ResponseWriter, r *http.Request) {
+		if !owner(r) {
+			apierr.Write(w, http.StatusForbidden, errors.New(http.StatusText(http.StatusForbidden)))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		resp, err := reject(ctx, assistantwire.MemoryDreamProposalID(r.PathValue("id")))
+		writeDecision(w, resp, err)
+	})
+}

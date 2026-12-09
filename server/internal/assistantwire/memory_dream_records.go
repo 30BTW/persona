@@ -35,8 +35,11 @@ type MemoryDreamChangeIntent struct {
 	StyleKind                     MemoryDreamStyleEntityKind
 	StyleRevision                 string
 	StyleID                       MemoryDreamStyleEntityID
+	StyleWatermarkKey             string
 	StyleWatermark, StyleOldestID int64
 	StyleCutoff                   time.Time
+	BoundaryPattern               MemoryDreamBoundaryPattern
+	ProposalID                    MemoryDreamProposalID
 }
 
 type MemoryDreamRunIntent struct {
@@ -91,4 +94,52 @@ type MemoryDreamStyleEntityCheckpoint struct {
 type MemoryDreamStyleCheckpoint struct {
 	CheckedAt time.Time                                   `json:"checked_at,omitzero"`
 	Entities  map[string]MemoryDreamStyleEntityCheckpoint `json:"entities,omitempty"`
+}
+
+// MemoryDreamProposalRecord persists a proposal together with the internal entity provenance
+// required to re-verify visibility, sensitivity, locks, and CAS revisions when approved.
+type MemoryDreamProposalRecord struct {
+	MemoryDreamProposal
+	ApplyingRunID   MemoryDreamOperationID   `json:"applying_run_id,omitempty"`
+	SeedSource      string                   `json:"seed_source,omitempty"`
+	SeedConv        string                   `json:"seed_conv,omitempty"`
+	SeedContact     string                   `json:"seed_contact,omitempty"`
+	AllowPerson     bool                     `json:"allow_person,omitempty"`
+	ExtraAliases    []string                 `json:"extra_aliases,omitempty"`
+	StyleID         MemoryDreamStyleEntityID `json:"style_id,omitempty"`
+	StyleRevision   string                   `json:"style_revision,omitempty"`
+	MaxRowID        int64                    `json:"max_row_id,omitempty"`
+	OldestScannedID int64                    `json:"oldest_scanned_id,omitempty"`
+	Cutoff          time.Time                `json:"cutoff,omitzero"`
+}
+
+type MemoryDreamProposalBook struct {
+	Proposals []MemoryDreamProposalRecord `json:"proposals,omitempty"`
+}
+
+type MemoryDreamRegressionBook struct {
+	Cases []MemoryDreamRegressionCase `json:"cases,omitempty"`
+}
+
+// MemoryDreamGlobalBoundaryPriorUndo records a superseded completed undo for idempotent replay.
+type MemoryDreamGlobalBoundaryPriorUndo struct {
+	OperationID MemoryDreamOperationID `json:"operation_id"`
+	Before      string                 `json:"before,omitempty"`
+	After       string                 `json:"after"`
+}
+
+// MemoryDreamGlobalBoundaryEntry persists one owner-approved global outbound action boundary
+// together with its operation receipt for atomic undo and recovery.
+type MemoryDreamGlobalBoundaryEntry struct {
+	Pattern       MemoryDreamBoundaryPattern           `json:"pattern"`
+	Guidance      string                               `json:"guidance"`
+	UpdatedAt     time.Time                            `json:"updated_at"`
+	OperationID   MemoryDreamOperationID               `json:"operation_id,omitempty"`
+	PriorGuidance string                               `json:"prior_guidance,omitempty"`
+	Undone        bool                                 `json:"undone,omitempty"`
+	PriorUndos    []MemoryDreamGlobalBoundaryPriorUndo `json:"prior_undos,omitempty"`
+}
+
+type MemoryDreamGlobalBoundaryBook struct {
+	Entries []MemoryDreamGlobalBoundaryEntry `json:"entries,omitempty"`
 }

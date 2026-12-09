@@ -347,6 +347,11 @@ def memory_dream_statuses():
         yield "MemoryDreamStatus", where, case["expected"]
 
 
+def memory_dream_proposals():
+    for where, case in domain_cases("memory-dream-proposals"):
+        yield case["expected"]["definition"], f"{where}.expected.value", case["expected"]["value"]
+
+
 def voice_lint_values():
     for where, case in domain_cases("voice-lint"):
         yield case["expected"]["definition"], f"{where}.expected.value", case["expected"]["value"]
@@ -364,7 +369,7 @@ SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "hub-upgrade.schema.json": hub_upgrade_statuses,
            "inbox-offers.schema.json": inbox_offers, "inbox-sources.schema.json": inbox_sources,
            "integrations-projection.schema.json": integrations_projections, "live-calls.schema.json": live_calls_values,
-           "machine-handoff.schema.json": machine_handoffs, "map-tiles.schema.json": map_tiles, "memory-dream.schema.json": memory_dream_statuses, "plan-start.schema.json": plan_starts, "prompt-cache.schema.json": prompt_caches,
+           "machine-handoff.schema.json": machine_handoffs, "map-tiles.schema.json": map_tiles, "memory-dream.schema.json": memory_dream_statuses, "memory-dream-proposals.schema.json": memory_dream_proposals, "plan-start.schema.json": plan_starts, "prompt-cache.schema.json": prompt_caches,
            "recents.schema.json": recent_setups, "session-clear-support.schema.json": session_clear_support,
            "speech-setup.schema.json": speech_setups,
            "urgent-call.schema.json": urgent_call_values,

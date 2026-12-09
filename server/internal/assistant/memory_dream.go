@@ -175,37 +175,34 @@ func memoryDreamUserText(it proto.Item) (string, bool) {
 	return msg.Text, ok
 }
 
-func (s *Service) beginMemoryDreamRun(ctx context.Context, kind memoryDreamKind) (memoryDreamRun, error) {
-	return memorydream.At(s.store()).Begin(ctx, kind, time.Now(), randomHex(12))
-}
-
 func (s *Service) prepareMemoryDreamChange(ctx context.Context, run memoryDreamRun, change memoryDreamChange) error {
 	return memorydream.At(s.store()).Prepare(ctx, run, change)
 }
 
 func (s *Service) finishMemoryDreamRun(ctx context.Context, run memoryDreamRun, state memoryDreamState, reason memoryDreamReason) error {
-	var checkpoint memorydream.Checkpoint
-	if state != dreamFailed {
-		checkpoint = s.memoryDreamCheckpoint
+	now := time.Now()
+	var err error
+	if run.Kind == dreamStyle {
+		err = memorydream.At(s.store()).FinishWithStyleCheckpoint(ctx, run, state, reason, now, memoryDreamStyleKey)
+	} else {
+		var checkpoint memorydream.Checkpoint
+		if state != dreamFailed {
+			checkpoint = memorydream.PreferenceCheckpoint
+		}
+		err = memorydream.At(s.store()).Finish(ctx, run, state, reason, now, checkpoint)
 	}
-	return memorydream.At(s.store()).Finish(ctx, run, state, reason, time.Now(), checkpoint)
-}
-
-func (s *Service) memoryDreamCheckpoint(ctx context.Context, run memoryDreamRun) (string, any, error) {
-	if run.Kind != dreamStyle {
-		return memorydream.PreferenceCheckpoint(ctx, run)
+	if err != nil {
+		return err
 	}
-	change := run.Change
-	if change == nil || change.StyleWatermark <= 0 {
-		return "", nil, nil
+	if run.Change != nil && run.Change.ProposalID != "" {
+		ps := memorydream.ProposalsAt(s.store())
+		if state == dreamChanged {
+			_, _ = ps.SettleFromRun(ctx, run.Change.ProposalID, run.ID, now)
+		} else {
+			_ = ps.ReleaseApplying(ctx, run.Change.ProposalID, run.ID)
+		}
 	}
-	var progress memoryDreamStyleProgress
-	if _, err := s.store().Setting(ctx, memoryDreamStyleKey, &progress); err != nil {
-		return "", nil, err
-	}
-	key := string(change.StyleKind) + ":" + string(change.StyleID)
-	setDreamStyleWatermark(&progress, key, change.StyleWatermark, time.Now().UTC(), change.StyleOldestID, change.StyleCutoff)
-	return memoryDreamStyleKey, progress, nil
+	return nil
 }
 
 func (s *Service) recoverMemoryDreamRuns(parent context.Context) {
@@ -215,6 +212,9 @@ func (s *Service) recoverMemoryDreamRuns(parent context.Context) {
 		return
 	}
 	memorydream.At(s.store()).Recover(ctx, s.memoryDreamOutcome, s.finishMemoryDreamRun, s.finishMemoryDreamUndo, s.logf)
+	if err := memorydream.ReconcileClaimedProposals(ctx, s.store(), time.Now().UTC(), 30*time.Second); err != nil {
+		s.logf("memory dreaming: reconcile proposals: %v", err)
+	}
 }
 
 func (s *Service) memoryDreamOutcome(ctx context.Context, run memoryDreamRun) (memoryDreamState, memoryDreamReason, error) {
@@ -248,6 +248,19 @@ func (s *Service) memoryDreamRoutes() {
 		}
 		return s.finishMemoryDreamUndo(ctx, entry)
 	})
+	memorydream.ServeProposals(
+		s.handle,
+		fullRole,
+		func(ctx context.Context) (assistantwire.MemoryDreamProposalsResponse, error) {
+			return listMemoryDreamProposals(ctx, s)
+		},
+		func(ctx context.Context, id assistantwire.MemoryDreamProposalID) (assistantwire.MemoryDreamProposalDecisionResponse, error) {
+			return approveMemoryDreamProposal(ctx, s, id)
+		},
+		func(ctx context.Context, id assistantwire.MemoryDreamProposalID) (assistantwire.MemoryDreamProposalDecisionResponse, error) {
+			return rejectMemoryDreamProposal(ctx, s, id)
+		},
+	)
 }
 
 func (s *Service) writeMemoryDreamStatus(w http.ResponseWriter, r *http.Request, code int) {

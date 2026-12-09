@@ -4,15 +4,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/memorydream"
-	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -21,26 +20,19 @@ import (
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
-	"github.com/nwverse/persona/server/internal/lazyre"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-var dreamStyleExtraURLRe = lazyre.New(`(?i)\b(?:www\.[a-z0-9-]+\.[a-z]{2,}|mailto:)`)
-
 const (
-	memoryDreamStyleKey            = "assistant.memory_dream_style"
-	memoryDreamStyleTimeout        = 90 * time.Second
-	memoryDreamStyleInterval       = 24 * time.Hour
-	memoryDreamStyleMinEdits       = 3
-	memoryDreamStyleMaxEntities    = 5
-	memoryDreamStyleMaxDiffs       = 12
-	memoryDreamStyleDiffMaxRunes   = 400
-	memoryDreamStyleDiffMaxBytes   = 1200
-	memoryDreamStyleMaxPages       = memorydream.StyleMaxPages
-	memoryDreamStyleMaxWatermarks  = memorydream.StyleMaxWatermarks
-	memoryDreamStyleModelMaxTokens = 400
-	memoryDreamStyleLookbackDays   = 90
+	memoryDreamStyleKey           = "assistant.memory_dream_style"
+	memoryDreamStyleTimeout       = 90 * time.Second
+	memoryDreamStyleInterval      = 24 * time.Hour
+	memoryDreamStyleMinEdits      = 2
+	memoryDreamStyleMaxEntities   = 5
+	memoryDreamStyleMaxDiffs      = 12
+	memoryDreamStyleMaxPages      = memorydream.StyleMaxPages
+	memoryDreamStyleMaxWatermarks = memorydream.StyleMaxWatermarks
+	memoryDreamStyleLookbackDays  = 90
 )
 
 type memoryDreamSentStore = memorydream.StyleSentStore
@@ -59,12 +51,17 @@ type dreamStyleEditRow struct {
 	OriginMachine       string
 	OriginSession       string
 	OriginExtension     string
+	EditReason          proto.VoiceLintEditReason
+	Lang                assistantwire.MemoryDreamProposalLang
+	OriginKind          assistantwire.MemoryDreamRegressionOriginKind
+	LintHits            *proto.VoiceLintReport
 }
 
 type dreamStyleEntityRef struct {
 	Kind         assistantwire.MemoryDreamStyleEntityKind
 	ID           string
 	Key          string // "<kind>:<id>"
+	Label        string
 	CurrentStyle string
 	Locked       bool
 	PeerKeys     []string
@@ -81,10 +78,19 @@ type dreamStyleCandidate struct {
 	ExtraAliases map[string]bool
 }
 
-// memoryDreamStyle distills per-contact / per-chat communication_style preferences from
-// owner-edited approval sends recorded in sent_as_user, gated by per-entity edit count
-// threshold (>= 3) and independent per-entity watermarks so advancing one entity never
-// swallows below-threshold edits belonging to another entity.
+type dreamBoundaryBucket struct {
+	pattern  assistantwire.MemoryDreamBoundaryPattern
+	lang     assistantwire.MemoryDreamProposalLang
+	rows     []dreamStyleEditRow
+	maxRowID int64
+}
+
+// memoryDreamStyle classifies owner-edited approval sends into 4 deterministic buckets:
+//  1. fact_or_polarity_fix -> anonymized offline regression pool (never enters tone/style)
+//  2. action_boundary -> deduplicated global boundary proposal (never scoped to a single contact)
+//  3. new_info_added -> ignored (watermark advances cleanly)
+//  4. stable_tone_preference -> grouped by (entity, lang) at >= 2 edits into human-confirmed
+//     compact before -> after few-shot proposals (never auto-writes KB communication_style).
 func (s *Service) memoryDreamStyle(ctx context.Context) {
 	h := s.hello(ctx)
 	if h.Assistant.Standby {
@@ -166,7 +172,7 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		if parsed.ID <= memorydream.MaxStyleWatermark(progress, ref.PeerKeys) {
+		if parsed.ID <= memorydream.MaxStyleWatermarkForLang(progress, ref.PeerKeys, parsed.Lang) {
 			continue
 		}
 		cand := grouped[ref.Key]
@@ -197,15 +203,13 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 			}
 		}
 	}
-
-	var candidates []*dreamStyleCandidate
-	for _, cand := range grouped {
-		if len(cand.Rows) >= memoryDreamStyleMinEdits {
-			candidates = append(candidates, cand)
-		}
-	}
-	if len(candidates) == 0 {
+	if len(grouped) == 0 {
 		return
+	}
+
+	candidates := make([]*dreamStyleCandidate, 0, len(grouped))
+	for _, cand := range grouped {
+		candidates = append(candidates, cand)
 	}
 	slices.SortStableFunc(candidates, func(a, b *dreamStyleCandidate) int {
 		if c := cmp.Compare(b.MaxRowID, a.MaxRowID); c != 0 {
@@ -214,43 +218,47 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 		return cmp.Compare(a.Entity.Key, b.Entity.Key)
 	})
 
-	lang := outboundTonePromptLanguage(s.lang(ctx))
-	distilledAttempts := 0
-	checkedAtSaved := false
+	now := time.Now().UTC()
+	var regressionBatch []assistantwire.MemoryDreamRegressionCase
+	boundaryBuckets := map[assistantwire.MemoryDreamBoundaryPattern]*dreamBoundaryBucket{}
+	wmUpdates := map[string]int64{}
+	recordWM := func(key string, id int64) {
+		if key != "" && id > wmUpdates[key] {
+			wmUpdates[key] = id
+		}
+	}
+	proposalCount := 0
+	anyWork := false
 
 	for _, cand := range candidates {
-		if ctx.Err() != nil || distilledAttempts >= memoryDreamStyleMaxEntities {
-			break
+		if ctx.Err() != nil {
+			return
 		}
 		verified, allowed := s.verifyDreamStyleEntity(ctx, e, cand, visCfg)
-		if !allowed {
-			continue
-		}
-		if verified.Key != cand.Entity.Key {
+		if !allowed || verified.Key != cand.Entity.Key {
 			continue
 		}
 		if verified.Locked {
-			// Skip LLM when the user or an extension locked communication_style, and
-			// advance this entity's watermark safely so future runs do not spin on it.
 			if s.memoryDreamCanCommit(ctx, cfg, machine) && s.knowledge.Writable(ctx) {
-				setDreamStyleWatermark(&progress, verified.Key, cand.MaxRowID, time.Now().UTC(), oldestScannedID, cutoff)
-				if err := st.PutSetting(ctx, memoryDreamStyleKey, progress); err != nil {
-					s.logf("memory dreaming (style): checkpoint locked entity %s: %v", verified.Key, err)
+				if err := memorydream.ProposalsAt(st).DismissPendingForEntity(ctx, verified.Key); err != nil {
+					s.logf("memory dreaming (style): dismiss locked proposals for %s: %v", verified.Key, err)
 				}
+				recordWM(verified.Key, cand.MaxRowID)
+				anyWork = true
 			}
 			continue
 		}
 		if verified.CurrentStyle != "" {
 			if _, safeCur := ownerStyleProfileContentSafe(verified.CurrentStyle); !safeCur || !s.memoryDreamStyleKBWriteAllowed(ctx, verified.CurrentStyle, "") {
-				// Existing profile carries unsafe/sensitive signals: fail closed without sending it to LLM.
 				continue
 			}
 		}
 
-		// Filter diffs through kbWriteCheckOf / exitPolicy BEFORE enforcing the >= 3 threshold
-		// and before calling the distillation model.
+		// Filter diffs through kbWriteCheckOf / exitPolicy chronologically (oldest -> newest).
+		ordered := slices.Clone(cand.Rows)
+		slices.Reverse(ordered)
 		var cleanRows []dreamStyleEditRow
-		for _, r := range cand.Rows {
+		for _, r := range ordered {
 			if ctx.Err() != nil {
 				return
 			}
@@ -258,204 +266,170 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 				continue
 			}
 			cleanRows = append(cleanRows, r)
-			if len(cleanRows) >= memoryDreamStyleMaxDiffs {
-				break
-			}
 		}
-		if len(cleanRows) < memoryDreamStyleMinEdits {
+		if len(cleanRows) == 0 {
 			continue
-		}
-		// Present edits chronologically (oldest -> newest).
-		slices.Reverse(cleanRows)
-		promptDiffs := make([]prompts.MemoryDreamStyleDiff, len(cleanRows))
-		for i, r := range cleanRows {
-			bClip, aClip := clipDreamStyleDiffPair(r.Before, r.After, memoryDreamStyleDiffMaxRunes, memoryDreamStyleDiffMaxBytes)
-			promptDiffs[i] = prompts.MemoryDreamStyleDiff{Before: bClip, After: aClip}
 		}
 
-		if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.knowledge.Writable(ctx) {
-			return
+		toneByLang := map[assistantwire.MemoryDreamProposalLang][]dreamStyleEditRow{}
+		nonToneByLang := map[assistantwire.MemoryDreamProposalLang][]int64{}
+		for _, r := range cleanRows {
+			cls, pattern, codes := outboundvoice.ClassifyDreamEditDiff(r.Before, r.After, r.EditReason, r.LintHits, proto.VoiceLintLang(r.Lang))
+			switch cls {
+			case assistantwire.MemoryDreamDiffClassFactOrPolarityFix:
+				if reg, ok := memorydream.BuildRegressionCase(r.ID, r.Before, r.After, r.Lang, r.OriginKind, r.EditReason, codes, now); ok {
+					regressionBatch = append(regressionBatch, reg)
+				}
+				nonToneByLang[r.Lang] = append(nonToneByLang[r.Lang], r.ID)
+			case assistantwire.MemoryDreamDiffClassActionBoundary:
+				if r.ID > memorydream.MaxGlobalBoundaryWatermark(progress, pattern) {
+					bkt := boundaryBuckets[pattern]
+					if bkt == nil {
+						bkt = &dreamBoundaryBucket{pattern: pattern, lang: r.Lang}
+						boundaryBuckets[pattern] = bkt
+					}
+					bkt.rows = append(bkt.rows, r)
+					if r.ID > bkt.maxRowID {
+						bkt.maxRowID = r.ID
+					}
+				} else {
+					nonToneByLang[r.Lang] = append(nonToneByLang[r.Lang], r.ID)
+				}
+			case assistantwire.MemoryDreamDiffClassNewInfoAdded:
+				nonToneByLang[r.Lang] = append(nonToneByLang[r.Lang], r.ID)
+			case assistantwire.MemoryDreamDiffClassStableTonePreference:
+				toneByLang[r.Lang] = append(toneByLang[r.Lang], r)
+			}
 		}
-		revision, err := e.CommunicationStyleDreamRevision(string(verified.Kind), verified.ID, verified.CurrentStyle)
-		if err != nil {
-			continue
+
+		// Track earliest unconsumed tone row per language so advancing non-tone watermarks never swallows it.
+		minHeldByLang := map[assistantwire.MemoryDreamProposalLang]int64{}
+		holdTone := func(lang assistantwire.MemoryDreamProposalLang, id int64) {
+			if id > 0 && (minHeldByLang[lang] == 0 || id < minHeldByLang[lang]) {
+				minHeldByLang[lang] = id
+			}
 		}
-		if !checkedAtSaved {
-			// Throttle failed model attempts once per interval, matching memoryDream.
-			progress.CheckedAt = time.Now().UTC()
-			if err := st.PutSetting(ctx, memoryDreamStyleKey, progress); err != nil {
-				s.logf("memory dreaming (style): save progress: %v", err)
+		allowWrite := func(after string) bool {
+			_, safe := ownerStyleProfileContentSafe(after)
+			return safe && s.memoryDreamStyleKBWriteAllowed(ctx, after, "")
+		}
+		for _, lang := range slices.Sorted(maps.Keys(toneByLang)) {
+			toneRows := toneByLang[lang]
+			if len(toneRows) > memoryDreamStyleMaxDiffs {
+				toneRows = toneRows[len(toneRows)-memoryDreamStyleMaxDiffs:]
+			}
+			if len(toneRows) < memoryDreamStyleMinEdits || proposalCount >= memoryDreamStyleMaxEntities {
+				holdTone(lang, toneRows[0].ID)
+				continue
+			}
+			if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.knowledge.Writable(ctx) {
 				return
 			}
-			checkedAtSaved = true
+			revision, err := e.CommunicationStyleDreamRevision(string(verified.Kind), verified.ID, verified.CurrentStyle)
+			if err != nil {
+				holdTone(lang, toneRows[0].ID)
+				continue
+			}
+			rawPairs := make([]assistantwire.MemoryDreamFewShotPair, len(toneRows))
+			sentIDs := make([]int64, len(toneRows))
+			var maxRowID int64
+			for i, r := range toneRows {
+				rawPairs[i] = assistantwire.MemoryDreamFewShotPair{Before: r.Before, After: r.After}
+				sentIDs[i] = r.ID
+				if r.ID > maxRowID {
+					maxRowID = r.ID
+				}
+			}
+			sources, allowedSrc := s.memoryDreamStyleSources(ctx, cfg, toneRows, visCfg, getDevices())
+			if !allowedSrc {
+				holdTone(lang, toneRows[0].ID)
+				continue
+			}
+			rec, okRec := memorydream.BuildEntityStyleProposal(
+				verified.Key, verified.Label, verified.Kind, verified.ID, verified.CurrentStyle, revision,
+				lang, rawPairs, sentIDs, sources,
+				cand.SeedSource, cand.SeedConv, cand.SeedContact, cand.AllowPerson, slices.Sorted(maps.Keys(cand.ExtraAliases)),
+				maxRowID, oldestScannedID, cutoff, now, randomHex(8), memoryDreamStyleMinEdits, allowWrite,
+			)
+			if !okRec {
+				holdTone(lang, toneRows[0].ID)
+				continue
+			}
+			if _, changed, err := memorydream.ProposalsAt(st).UpsertPending(ctx, rec, allowWrite); err != nil {
+				s.logf("memory dreaming (style): enqueue proposal for %s: %v", verified.Key, err)
+				return
+			} else if changed {
+				proposalCount++
+				anyWork = true
+			}
+			holdTone(lang, toneRows[0].ID)
 		}
-		run, err := s.beginMemoryDreamRun(ctx, dreamStyle)
+
+		for _, lang := range slices.Sorted(maps.Keys(nonToneByLang)) {
+			minHeld := minHeldByLang[lang]
+			var safeWM int64
+			for _, id := range nonToneByLang[lang] {
+				if (minHeld == 0 || id < minHeld) && id > safeWM {
+					safeWM = id
+				}
+			}
+			if safeWM > 0 && s.memoryDreamCanCommit(ctx, cfg, machine) {
+				recordWM(memorydream.StyleLangWatermarkKey(verified.Key, lang), safeWM)
+				anyWork = true
+			}
+		}
+	}
+
+	if !s.memoryDreamCanCommit(ctx, cfg, machine) {
+		return
+	}
+	if len(regressionBatch) > 0 {
+		added, err := memorydream.RegressionPoolAt(st).Append(ctx, regressionBatch)
 		if err != nil {
-			s.logf("memory dreaming (style): record attempt: %v", err)
+			s.logf("memory dreaming (style): append regression pool: %v", err)
 			return
 		}
-		finish := func(state memoryDreamState, reason memoryDreamReason) bool {
-			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			defer cancel()
-			if err := s.finishMemoryDreamRun(fctx, run, state, reason); err != nil {
-				s.logf("memory dreaming (style): record outcome: %v", err)
-				return false
+		if added > 0 {
+			anyWork = true
+		}
+	}
+
+	for _, pattern := range slices.Sorted(maps.Keys(boundaryBuckets)) {
+		bkt := boundaryBuckets[pattern]
+		rawPairs := make([]assistantwire.MemoryDreamFewShotPair, len(bkt.rows))
+		sentIDs := make([]int64, len(bkt.rows))
+		for i, r := range bkt.rows {
+			rawPairs[i] = assistantwire.MemoryDreamFewShotPair{Before: r.Before, After: r.After}
+			sentIDs[i] = r.ID
+		}
+		sources, allowedSrc := s.memoryDreamStyleSources(ctx, cfg, bkt.rows, visCfg, getDevices())
+		if !allowedSrc {
+			continue
+		}
+		changed, advanceWM, err := memorydream.EnqueueGlobalBoundary(ctx, st, pattern, bkt.lang, rawPairs, sentIDs, sources, bkt.maxRowID, oldestScannedID, cutoff, now, randomHex(8))
+		if err != nil {
+			s.logf("memory dreaming (style): enqueue global boundary %s: %v", pattern, err)
+			return
+		}
+		if advanceWM {
+			recordWM(memorydream.GlobalBoundaryWatermarkKey(pattern), bkt.maxRowID)
+		}
+		if changed {
+			anyWork = true
+		}
+	}
+
+	if anyWork {
+		if err := memorydream.UpdateStyleProgressCAS(ctx, st, memoryDreamStyleKey, func(p *memoryDreamStyleProgress) bool {
+			for key, id := range wmUpdates {
+				setDreamStyleWatermark(p, key, id, now, oldestScannedID, cutoff)
+			}
+			if now.After(p.CheckedAt) {
+				p.CheckedAt = now
 			}
 			return true
-		}
-
-		distilledAttempts++
-		currentTag, diffsTag, beforeTag, afterTag := newDreamStyleNonceTags(verified.CurrentStyle, promptDiffs)
-		entityKindLabel := "chat"
-		if verified.Kind == assistantwire.MemoryDreamStylePerson {
-			entityKindLabel = "person"
-		}
-		sysPrompt := prompts.RenderMemoryDreamStyle(prompts.MemoryDreamStyle{
-			Language:   lang,
-			CurrentTag: currentTag,
-			DiffsTag:   diffsTag,
-			BeforeTag:  beforeTag,
-			AfterTag:   afterTag,
-		})
-		userPrompt := prompts.RenderMemoryDreamStyleInput(prompts.MemoryDreamStyleInput{
-			EntityKind:   entityKindLabel,
-			CurrentStyle: verified.CurrentStyle,
-			CurrentTag:   currentTag,
-			DiffsTag:     diffsTag,
-			BeforeTag:    beforeTag,
-			AfterTag:     afterTag,
-			Diffs:        promptDiffs,
-		})
-
-		var result struct {
-			NoChange           bool   `json:"no_change"`
-			CommunicationStyle string `json:"communication_style"`
-		}
-		if err := s.models().PurposeModel("kb").JSONMaxNoThinking(ctx, sysPrompt, userPrompt, memoryDreamStyleModelMaxTokens, &result); err != nil {
-			if ctx.Err() == nil && !ai.IsPaused(err) {
-				s.logf("memory dreaming (style): model request failed for %s", verified.Key)
-			}
-			if !finish(dreamFailed, dreamModel) || ai.IsPaused(err) || ctx.Err() != nil {
-				return
-			}
-			continue
-		}
-
-		rawStyle := strings.TrimSpace(result.CommunicationStyle)
-		if result.NoChange || rawStyle == "" {
-			if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.knowledge.Writable(ctx) {
-				finish(dreamFailed, dreamInterrupted)
-				return
-			}
-			setDreamStyleWatermark(&progress, verified.Key, cand.MaxRowID, time.Now().UTC(), oldestScannedID, cutoff)
-			if err := st.PutSetting(ctx, memoryDreamStyleKey, progress); err != nil {
-				s.logf("memory dreaming (style): checkpoint progress: %v", err)
-				finish(dreamFailed, dreamMemory)
-				return
-			}
-			if !finish(dreamNoChange, "") {
-				return
-			}
-			continue
-		}
-
-		nonceTags := []string{currentTag, diffsTag, beforeTag, afterTag}
-		cleanStyle, valid := s.validateDreamStyleOutput(ctx, rawStyle, verified.CurrentStyle, promptDiffs, nonceTags)
-		if !valid {
-			if !finish(dreamFailed, dreamModel) {
-				return
-			}
-			continue
-		}
-
-		// Double fail-closed verification right before writing back to KB.
-		if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.knowledge.Writable(ctx) {
-			finish(dreamFailed, dreamInterrupted)
-			return
-		}
-		freshInboxCfg, freshErr := s.inboxConfigFresh(ctx)
-		if freshErr != nil {
-			finish(dreamFailed, dreamInterrupted)
-			return
-		}
-		reverified, stillAllowed := s.verifyDreamStyleEntity(ctx, e, cand, freshInboxCfg.Visibility)
-		if !stillAllowed || reverified.Key != verified.Key {
-			if !finish(dreamFailed, dreamInterrupted) {
-				return
-			}
-			continue
-		}
-		if reverified.Locked {
-			setDreamStyleWatermark(&progress, reverified.Key, cand.MaxRowID, time.Now().UTC(), oldestScannedID, cutoff)
-			if err := st.PutSetting(ctx, memoryDreamStyleKey, progress); err != nil {
-				s.logf("memory dreaming (style): checkpoint locked entity %s: %v", reverified.Key, err)
-				finish(dreamFailed, dreamMemory)
-				return
-			}
-			if !finish(dreamNoChange, "") {
-				return
-			}
-			continue
-		}
-		if reverified.CurrentStyle != verified.CurrentStyle {
-			// Concurrent update to communication_style happened during the model call;
-			// skip writing and leave watermark untouched so a later run sees the fresh value.
-			if !finish(dreamFailed, dreamInterrupted) {
-				return
-			}
-			continue
-		}
-
-		if cleanStyle != reverified.CurrentStyle {
-			sources, allowed := s.memoryDreamStyleSources(ctx, cfg, cleanRows, freshInboxCfg.Visibility, getDevices())
-			if !allowed {
-				if !finish(dreamFailed, dreamInterrupted) {
-					return
-				}
-				continue
-			}
-			change := memoryDreamChange{
-				Before: verified.CurrentStyle, After: cleanStyle, Sources: sources,
-				Summary:   memorydream.Summary(verified.CurrentStyle, cleanStyle),
-				StyleKind: verified.Kind, StyleID: assistantwire.MemoryDreamStyleEntityID(verified.ID), StyleRevision: revision,
-				StyleWatermark: cand.MaxRowID, StyleOldestID: oldestScannedID, StyleCutoff: cutoff,
-			}
-			if err := s.prepareMemoryDreamChange(ctx, run, change); err != nil {
-				s.logf("memory dreaming (style): record change: %v", err)
-				return
-			}
-			if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.knowledge.Writable(ctx) {
-				finish(dreamFailed, dreamInterrupted)
-				return
-			}
-			state, err := e.ApplyCommunicationStyleDream(string(verified.Kind), verified.ID, string(run.ID), revision, change.Before, change.After)
-			if err != nil {
-				// The file write may have succeeded before the error. Reconcile the receipt before a new attempt.
-				s.logf("memory dreaming (style): write %s: %v", reverified.Key, err)
-				return
-			}
-			if state != kb.CommunicationStyleDreamApplied {
-				if !finish(dreamFailed, dreamInterrupted) {
-					return
-				}
-				continue
-			}
-			if !finish(dreamChanged, "") {
-				return
-			}
-			// Completing the journal entry also commits the durable style checkpoint.
-			setDreamStyleWatermark(&progress, reverified.Key, cand.MaxRowID, time.Now().UTC(), oldestScannedID, cutoff)
-			continue
-		}
-
-		setDreamStyleWatermark(&progress, reverified.Key, cand.MaxRowID, time.Now().UTC(), oldestScannedID, cutoff)
-		if err := st.PutSetting(ctx, memoryDreamStyleKey, progress); err != nil {
+		}); err != nil {
 			s.logf("memory dreaming (style): checkpoint progress: %v", err)
-			finish(dreamFailed, dreamMemory)
-			return
-		}
-		if !finish(dreamNoChange, "") {
-			return
 		}
 	}
 }
@@ -478,6 +452,16 @@ func (s *Service) memoryDreamStyleSources(ctx context.Context, cfg Settings, row
 }
 
 func (s *Service) recoverMemoryDreamStyle(ctx context.Context, run memoryDreamRun, change memoryDreamChange) (memoryDreamState, memoryDreamReason, error) {
+	if change.BoundaryPattern != "" {
+		state, err := memorydream.GlobalBoundariesAt(s.store()).Receipt(ctx, change.BoundaryPattern, run.ID)
+		if err != nil {
+			return "", "", err
+		}
+		if state == memorydream.Applied {
+			return dreamChanged, "", nil
+		}
+		return dreamFailed, dreamInterrupted, nil
+	}
 	e, err := s.knowledge.Get(ctx)
 	if err != nil {
 		return "", "", err
@@ -496,6 +480,9 @@ func (s *Service) recoverMemoryDreamStyle(ctx context.Context, run memoryDreamRu
 }
 
 func (s *Service) undoMemoryDreamStyle(ctx context.Context, run memoryDreamRun, change memoryDreamChange) (memoryDreamWriteState, error) {
+	if change.BoundaryPattern != "" {
+		return memorydream.GlobalBoundariesAt(s.store()).Undo(ctx, change.BoundaryPattern, run.ID, change.Before, change.After)
+	}
 	if !s.knowledge.Writable(ctx) {
 		return "", kb.ErrReadOnly
 	}
@@ -628,31 +615,15 @@ func parseDreamStyleEditRow(row db.SentAsUser) (dreamStyleEditRow, bool) {
 		OriginMachine:       originMachine,
 		OriginSession:       originSession,
 		OriginExtension:     originExt,
+		EditReason:          row.EditReason,
+		Lang:                outboundvoice.DetectProposalLang(before, after, row.Lang),
+		OriginKind:          memorydream.ToRegressionOriginKind(row.OriginKind),
+		LintHits:            outboundvoice.CloneLintReport(row.LintHits),
 	}, true
 }
 
 func decodeStringOrList(raw json.RawMessage) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	var single string
-	if json.Unmarshal(raw, &single) == nil {
-		if s := strings.TrimSpace(single); s != "" {
-			return []string{s}
-		}
-		return nil
-	}
-	var list []string
-	if json.Unmarshal(raw, &list) == nil {
-		var out []string
-		for _, item := range list {
-			if s := strings.TrimSpace(item); s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	}
-	return nil
+	return memorydream.DecodeStringOrList(raw)
 }
 
 func extractDreamStyleTarget(
@@ -1109,10 +1080,15 @@ func resolveDreamStyleEntity(e *kb.Engine, source, conv, contactID string, allow
 		if canonical == nil {
 			canonical = chats[0]
 		}
+		label := strings.TrimSpace(canonical.Name)
+		if label == "" {
+			label = canonical.ID
+		}
 		return dreamStyleEntityRef{
 			Kind:         assistantwire.MemoryDreamStyleChat,
 			ID:           canonical.ID,
 			Key:          kb.KindChat + ":" + canonical.ID,
+			Label:        label,
 			CurrentStyle: kb.SanitizeCommunicationStyle(canonical.CommunicationStyle),
 			Locked:       locked,
 			PeerKeys:     peerKeys,
@@ -1148,10 +1124,15 @@ func resolveDreamStyleEntity(e *kb.Engine, source, conv, contactID string, allow
 	if canonical == nil {
 		canonical = allPeople[0]
 	}
+	label := strings.TrimSpace(canonical.Name)
+	if label == "" {
+		label = canonical.ID
+	}
 	return dreamStyleEntityRef{
 		Kind:         assistantwire.MemoryDreamStylePerson,
 		ID:           canonical.ID,
 		Key:          kb.KindPerson + ":" + canonical.ID,
+		Label:        label,
 		CurrentStyle: kb.SanitizeCommunicationStyle(canonical.CommunicationStyle),
 		Locked:       locked,
 		PeerKeys:     peerKeys,
@@ -1314,160 +1295,154 @@ func setDreamStyleWatermark(progress *memoryDreamStyleProgress, key string, id i
 	memorydream.SetStyleWatermark(progress, key, id, now, oldestScannedID, cutoff)
 }
 
-func clipDreamStyleDiffPair(before, after string, maxRunes, maxBytes int) (string, string) {
-	return memorydream.ClipStyleDiffPair(before, after, maxRunes, maxBytes, clipOwnerStyleBudget)
+func verifyDreamStyleProposalRecord(ctx context.Context, s *Service, e *kb.Engine, rec assistantwire.MemoryDreamProposalRecord, vis *assistantwire.InboxVisibilityConfig) (dreamStyleEntityRef, bool) {
+	aliases := make(map[string]bool, len(rec.ExtraAliases))
+	for _, a := range rec.ExtraAliases {
+		aliases[a] = true
+	}
+	cand := &dreamStyleCandidate{
+		SeedSource: rec.SeedSource, SeedConv: rec.SeedConv, SeedContact: rec.SeedContact,
+		AllowPerson: rec.AllowPerson, ExtraAliases: aliases,
+	}
+	return s.verifyDreamStyleEntity(ctx, e, cand, vis)
 }
 
-func newDreamStyleNonceTags(currentStyle string, diffs []prompts.MemoryDreamStyleDiff) (currentTag, diffsTag, beforeTag, afterTag string) {
-	texts := make([]string, 0, len(diffs)*2+1)
-	if currentStyle != "" {
-		texts = append(texts, currentStyle)
+func listMemoryDreamProposals(ctx context.Context, s *Service) (assistantwire.MemoryDreamProposalsResponse, error) {
+	st := s.store()
+	if st == nil || s.hello(ctx).Assistant.Standby {
+		return assistantwire.MemoryDreamProposalsResponse{}, memorydream.ErrUnavailable
 	}
-	for _, d := range diffs {
-		texts = append(texts, d.Before, d.After)
+	inboxCfg, err := s.inboxConfigFresh(ctx)
+	if err != nil {
+		return assistantwire.MemoryDreamProposalsResponse{}, memorydream.ErrUnavailable
 	}
-	var avoid []string
-	if currentStyle != "" {
-		currentTag = newIsolatedStyleNonceTag("dream-style-current-", avoid, texts)
-		avoid = append(avoid, currentTag)
+	recs, err := memorydream.ProposalsAt(st).ListPending(ctx)
+	if err != nil {
+		return assistantwire.MemoryDreamProposalsResponse{}, err
 	}
-	diffsTag = newIsolatedStyleNonceTag("dream-style-diffs-", avoid, texts)
-	avoid = append(avoid, diffsTag)
-	beforeTag = newIsolatedStyleNonceTag("dream-style-before-", avoid, texts)
-	avoid = append(avoid, beforeTag)
-	afterTag = newIsolatedStyleNonceTag("dream-style-after-", avoid, texts)
-	return currentTag, diffsTag, beforeTag, afterTag
-}
-
-func countASCIIDigits(s string) int {
-	n := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] >= '0' && s[i] <= '9' {
-			n++
-		}
+	regCount, err := memorydream.RegressionPoolAt(st).Count(ctx)
+	if err != nil {
+		return assistantwire.MemoryDreamProposalsResponse{}, err
 	}
-	return n
-}
-
-func hasCurrencyOrHashPrefix(tok string) bool {
-	if tok == "" {
-		return false
-	}
-	r, _ := utf8.DecodeRuneInString(tok)
-	return r == '$' || r == '¥' || r == '€' || r == '£' || r == '#'
-}
-
-func (s *Service) validateDreamStyleOutput(
-	ctx context.Context,
-	rawStyle string,
-	currentStyle string,
-	diffs []prompts.MemoryDreamStyleDiff,
-	nonceTags []string,
-) (string, bool) {
-	if !utf8.ValidString(rawStyle) {
-		return "", false
-	}
-	if strings.Contains(rawStyle, "```") || strings.Contains(rawStyle, "~~~") {
-		return "", false
-	}
-	stripZeroWidth := func(in string) string {
-		return strings.Map(func(r rune) rune {
-			switch r {
-			case '\u200b', '\u200c', '\u200d', '\ufeff', '\u00ad':
-				return -1
-			default:
-				return r
-			}
-		}, in)
-	}
-	hasForbiddenMarker := func(lower string) bool {
-		collapsed := stripZeroWidth(lower)
-		for _, tag := range nonceTags {
-			if tag == "" {
+	e, kbErr := s.knowledge.Get(ctx)
+	proposals := make([]assistantwire.MemoryDreamProposal, 0, len(recs))
+	for _, r := range recs {
+		if r.Scope == assistantwire.MemoryDreamProposalScopeEntityStyle {
+			if kbErr != nil || e == nil || e.Store == nil {
 				continue
 			}
-			lt := strings.ToLower(tag)
-			if strings.Contains(lower, lt) || strings.Contains(collapsed, lt) {
-				return true
+			verified, allowed := verifyDreamStyleProposalRecord(ctx, s, e, r, inboxCfg.Visibility)
+			if !allowed || verified.Key != r.EntityKey || verified.Locked {
+				continue
 			}
 		}
-		for _, marker := range []string{"dream-style-", "owner-style-", "persona-context"} {
-			if strings.Contains(lower, marker) || strings.Contains(collapsed, marker) {
-				return true
-			}
+		prop := r.MemoryDreamProposal
+		if prop.Pairs == nil {
+			prop.Pairs = []assistantwire.MemoryDreamFewShotPair{}
 		}
-		return false
+		proposals = append(proposals, prop)
 	}
-	if hasForbiddenMarker(strings.ToLower(rawStyle)) {
-		return "", false
+	// Run all KB/visibility checks outside conversationWrites.RLock; hold RLock only for the final tombstone check.
+	cfg := s.settings(ctx)
+	devices := s.devices(ctx)
+	vctx, vcancel := context.WithTimeout(ctx, 2*time.Second)
+	refs := memorydream.FilterProposalSourcesOnly(proposals, s.id, func(machine, id string) bool {
+		return validSessionID(id) && s.conversationIDAvailable(vctx, id) == nil &&
+			s.conversationAvailable(vctx, machine, id) == nil && !s.isShadowedAssistant(cfg, machine, id) &&
+			!s.justMeNow(machine, id) && !s.checkDreamStyleOriginBlocked(vctx, cfg, machine, id, inboxCfg.Visibility, devices)
+	})
+	vcancel()
+
+	s.conversationWrites.RLock()
+	tctx, tcancel := context.WithTimeout(ctx, 2*time.Second)
+	proposals, err = memorydream.DropDeletedProposals(proposals, refs, func(id string) (bool, error) {
+		cerr := s.conversationIDAvailable(tctx, id)
+		if isConversationDeletedErr(cerr) {
+			return true, nil
+		}
+		return false, cerr
+	})
+	tcancel()
+	s.conversationWrites.RUnlock()
+	if err != nil {
+		return assistantwire.MemoryDreamProposalsResponse{}, err
+	}
+	return assistantwire.MemoryDreamProposalsResponse{Proposals: proposals, RegressionCount: regCount}, nil
+}
+
+func approveMemoryDreamProposal(ctx context.Context, s *Service, id assistantwire.MemoryDreamProposalID) (assistantwire.MemoryDreamProposalDecisionResponse, error) {
+	st := s.store()
+	if st == nil || s.hello(ctx).Assistant.Standby {
+		return assistantwire.MemoryDreamProposalDecisionResponse{}, memorydream.ErrUnavailable
+	}
+	now := time.Now().UTC()
+	runID := memorydream.NewOperationID(now, randomHex(12))
+	ps := memorydream.ProposalsAt(st)
+	rec, err := ps.ClaimApplying(ctx, id, runID)
+	if err != nil {
+		return assistantwire.MemoryDreamProposalDecisionResponse{}, err
+	}
+	release := func() {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		_ = ps.ReleaseApplying(rctx, id, runID)
 	}
 
-	clean := kb.SanitizeCommunicationStyle(rawStyle)
-	if clean == "" || utf8.RuneCountInString(clean) > kb.CommunicationStyleMaxRunes || len(clean) > kb.CommunicationStyleMaxBytes {
-		return "", false
+	beginRun := func(c context.Context, opID assistantwire.MemoryDreamOperationID) (memoryDreamRun, error) {
+		return memorydream.At(st).BeginWithID(c, dreamStyle, opID, now)
 	}
-	// Re-check markers after SanitizeCommunicationStyle strips invisible/zero-width controls
-	// so split payloads like "dream-style\u200b-diffs-..." cannot reassemble a nonce/marker.
-	if hasForbiddenMarker(strings.ToLower(clean)) {
-		return "", false
-	}
-	if strings.Count(clean, "&lt;") > strings.Count(rawStyle, "&lt;") {
-		// Reject model outputs that emitted XML/HTML closing or prompt-delimiter tags.
-		return "", false
-	}
-	safe, ok := ownerStyleProfileContentSafe(clean)
-	if !ok {
-		return "", false
-	}
-	if strings.Contains(safe, "```") || strings.Contains(safe, "~~~") {
-		return "", false
-	}
-	if dreamStyleExtraURLRe.MatchString(safe) {
-		return "", false
+	if rec.Scope == assistantwire.MemoryDreamProposalScopeGlobalBoundary {
+		if !s.memoryDreamStyleKBWriteAllowed(ctx, rec.After, "") {
+			release()
+			return assistantwire.MemoryDreamProposalDecisionResponse{}, memorydream.ErrProposalConflict
+		}
+		return memorydream.ApproveGlobalBoundary(ctx, st, rec, runID, now, beginRun, s.prepareMemoryDreamChange, s.finishMemoryDreamRun)
 	}
 
-	candInv := extractToneInvariants(safe, "")
-	if len(candInv.urls) > 0 || len(candInv.emails) > 0 || len(candInv.atTags) > 0 || candInv.rawAtCount > 0 ||
-		len(candInv.mentions) > 0 || len(candInv.fencedBlocks) > 0 {
-		return "", false
+	e, err := s.knowledge.Get(ctx)
+	if err != nil || e == nil || e.Store == nil || e.Store.ReadOnly() || !s.knowledge.Writable(ctx) {
+		release()
+		return assistantwire.MemoryDreamProposalDecisionResponse{}, memorydream.ErrUnavailable
 	}
-	curInv := extractToneInvariants(currentStyle, "")
-	diffNumTokens := map[string]bool{}
-	diffInlineCode := map[string]bool{}
-	for _, d := range diffs {
-		for _, side := range []string{d.Before, d.After} {
-			inv := extractToneInvariants(side, "")
-			for tok := range inv.numTokens {
-				diffNumTokens[strings.ToLower(tok)] = true
-			}
-			for code := range inv.inlineCode {
-				diffInlineCode[code] = true
-			}
-		}
+	inboxCfg, err := s.inboxConfigFresh(ctx)
+	if err != nil {
+		release()
+		return assistantwire.MemoryDreamProposalDecisionResponse{}, err
 	}
-	for code := range candInv.inlineCode {
-		if curInv.inlineCode[code] > 0 {
-			continue
-		}
-		if diffInlineCode[code] {
-			return "", false
-		}
+	verified, allowed := verifyDreamStyleProposalRecord(ctx, s, e, rec, inboxCfg.Visibility)
+	if !allowed || verified.Key != rec.EntityKey || verified.Locked || verified.CurrentStyle != rec.Before {
+		release()
+		return assistantwire.MemoryDreamProposalDecisionResponse{}, memorydream.ErrProposalConflict
 	}
-	for tok := range candInv.numTokens {
-		if curInv.numTokens[tok] > 0 || tok == "1:1" {
-			continue
-		}
-		digits := countASCIIDigits(tok)
-		if digits >= 4 || hasCurrencyOrHashPrefix(tok) {
-			return "", false
-		}
-		if diffNumTokens[strings.ToLower(tok)] && (digits >= 2 || memrecall.HasASCIILetter(tok)) {
-			return "", false
-		}
+	rev, err := e.CommunicationStyleDreamRevision(string(verified.Kind), verified.ID, verified.CurrentStyle)
+	if err != nil || (rec.StyleRevision != "" && rev != rec.StyleRevision) {
+		release()
+		return assistantwire.MemoryDreamProposalDecisionResponse{}, memorydream.ErrProposalConflict
 	}
+	cleanAfter := kb.SanitizeCommunicationStyle(rec.After)
+	if cleanAfter == "" || cleanAfter != rec.After || cleanAfter == verified.CurrentStyle {
+		release()
+		return assistantwire.MemoryDreamProposalDecisionResponse{}, memorydream.ErrProposalConflict
+	}
+	if _, safe := ownerStyleProfileContentSafe(cleanAfter); !safe || !s.memoryDreamStyleKBWriteAllowed(ctx, cleanAfter, "") {
+		release()
+		return assistantwire.MemoryDreamProposalDecisionResponse{}, memorydream.ErrProposalConflict
+	}
+	return memorydream.ApproveEntityStyle(
+		ctx, st, rec, runID, now, verified.Kind, verified.ID, verified.CurrentStyle, cleanAfter, rev,
+		beginRun, s.prepareMemoryDreamChange,
+		func(_ context.Context, opID assistantwire.MemoryDreamOperationID, change memoryDreamChange) (bool, error) {
+			state, err := e.ApplyCommunicationStyleDream(string(verified.Kind), verified.ID, string(opID), rev, change.Before, change.After)
+			return state == kb.CommunicationStyleDreamApplied, err
+		},
+		s.finishMemoryDreamRun,
+	)
+}
 
-	if !s.memoryDreamStyleKBWriteAllowed(ctx, safe, "") {
-		return "", false
+func rejectMemoryDreamProposal(ctx context.Context, s *Service, id assistantwire.MemoryDreamProposalID) (assistantwire.MemoryDreamProposalDecisionResponse, error) {
+	st := s.store()
+	if st == nil || s.hello(ctx).Assistant.Standby {
+		return assistantwire.MemoryDreamProposalDecisionResponse{}, memorydream.ErrUnavailable
 	}
-	return safe, true
+	return memorydream.RejectProposal(ctx, st, memoryDreamStyleKey, id, time.Now().UTC())
 }
