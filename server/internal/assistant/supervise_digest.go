@@ -948,6 +948,7 @@ func mergeTwoSignals(cur, g superviseSignal) superviseSignal {
 	}
 	g = preserveIdleHandoff(cur, g)
 	g.P0 = g.P0 || cur.P0
+	g.ParkWake = g.ParkWake || cur.ParkWake
 	if g.digestUrgency == "" {
 		g.digestUrgency = cur.digestUrgency
 	}

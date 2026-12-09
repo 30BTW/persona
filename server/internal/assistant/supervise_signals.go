@@ -139,6 +139,10 @@ type superviseSignal struct {
 	// Handoff is an idle-shaped report that an owner's decision or review rework did not reach the agent.
 	// It is not a turn-end stop, so a native wakeup must not defer it.
 	Handoff bool
+	// ParkWake marks a sigReview that a park watch raised after its condition fired: a distinct external event
+	// opened a new review round even when the worker's last answer is unchanged. Its round Key must participate
+	// in the semantic fingerprint, or the previous round's identical-answer receipt swallows the wake (#26188).
+	ParkWake bool `json:"park_wake,omitempty"`
 	// P0 is an explicitly supplied top-priority marker from a structured source. It is never inferred from prose.
 	// A P0 notice takes the immediate Decision path and releases its recipient's whole held digest.
 	P0 bool `json:"p0,omitempty"`
@@ -1395,6 +1399,7 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 			g.Recipient = cur.Recipient
 		}
 		g = preserveIdleHandoff(cur, g)
+		g.ParkWake = g.ParkWake || cur.ParkWake
 		if g.Kind == sigInbox {
 			if cur.Key != g.Key {
 				g = joinInbox(cur, g) // more messages before the message went: the newest, with how many came

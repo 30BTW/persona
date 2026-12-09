@@ -133,7 +133,7 @@ func digestFingerprint(e prompts.SuperviseEntry, g superviseSignal) (string, str
 	if len(e.Asks) > 0 { // the cards it lists are what is new about it
 		fields = append(fields, e.Asks)
 	}
-	if keyIsNews(g.Kind) || (g.Kind == sigOrphaned && strings.HasPrefix(g.Key, nodeRecoveryKeyPrefix)) {
+	if keyIsNews(g.Kind) || g.ParkWake || (g.Kind == sigOrphaned && strings.HasPrefix(g.Key, nodeRecoveryKeyPrefix)) {
 		fields = append(fields, g.Key)
 	}
 	if g.Kind == sigAllStopped || g.Kind == sigLoopNoop {
@@ -283,6 +283,12 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 			retry := undelivered && current.Key == signals[i].Key &&
 				(seen.Key == signals[i].Key || slices.Contains(current.PendingPredecessors, seen.Key))
 			if !retry {
+				// The same rendered stretch was told (or its reservation is older than the window) and this key
+				// does not name an undelivered successor. Log it: a silent drop here made a park-watch review
+				// look lost for ten minutes (#26188). Park-wake reviews include their round Key in the hash, so
+				// a genuinely new review round never reaches this branch.
+				s.logf("supervise: signal deduplicated without delivery: todo=%s kind=%s key=%s seen_at=%s reserved_key=%q",
+					signals[i].Todo, signals[i].Kind, signals[i].Key, seen.At.UTC().Format(time.RFC3339Nano), seen.Key)
 				continue
 			}
 		}

@@ -389,7 +389,8 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 		}
 	}
 	b.mu.Unlock()
-	if admitted := taskapp.PersistURLCandidates(ctx, s.store(), s.logf, candidates, time.Now().UTC()); len(admitted) > 0 {
+	admitted := taskapp.PersistURLCandidates(ctx, s.store(), s.logf, candidates, time.Now().UTC())
+	if len(admitted) > 0 {
 		b.mu.Lock()
 		for _, c := range admitted {
 			it := candItems[c.ItemID()]
@@ -418,6 +419,13 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 		if !failed[it.ID] {
 			kept = append(kept, it)
 		}
+	}
+	// handPass runs the forward pass before this exact-link pass, so a link newly
+	// admitted here (an event arrived before its task/PR binding existed) would wait
+	// for the next collection round. Re-trigger the single-flight forward now; the
+	// forward ledger makes the extra pass idempotent (#26188).
+	if len(admitted) > 0 && s.inboxTodoForwardOn(ctx) {
+		s.forwardInboxSoon(ctx)
 	}
 	s.superviseInbox(ctx, kept, linked)
 	s.fileTaskDone(ctx, kept)

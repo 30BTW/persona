@@ -121,7 +121,7 @@ func (s *Service) applyParkIssueState(ctx context.Context, id string, held *Task
 		return
 	}
 	if changed && v.State == reviewPending {
-		s.signal(superviseSignal{Todo: id, Kind: sigReview, Key: reviewKey(&v),
+		s.signal(superviseSignal{Todo: id, Kind: sigReview, Key: reviewKey(&v), ParkWake: true,
 			Detail: "The issue this park waits on is closed: " + url + ". Reassess the task against its criteria."})
 	}
 }

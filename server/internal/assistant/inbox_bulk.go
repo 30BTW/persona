@@ -362,6 +362,13 @@ func (s *Service) SyncInboxTaskLink(ctx context.Context, item assistantwire.Exte
 	} else if len(notify) > 0 {
 		s.inboxChanged(ctx, notify)
 	}
+	// A manual binding can match an older unforwarded event whose PR/task link did
+	// not exist when its collection round ran. Run the idempotent forward pass now
+	// instead of waiting for the next inbox collection (#26188). The forward ledger
+	// makes the extra pass safe; a clear only removes a binding and needs no forward.
+	if setTask != "" && s.inboxTodoForwardOn(ctx) {
+		s.forwardInboxSoon(ctx)
+	}
 }
 
 func taskInboxArchive(it *InboxItem, task string) string {
