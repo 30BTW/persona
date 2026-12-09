@@ -646,8 +646,8 @@ func (b *Book) RecordReplenishTodoDeleted(ctx context.Context, st SettingStore, 
 // replenishDirSnapshot returns a cloned snapshot of dirID's replenish state.
 func (b *Book) replenishDirSnapshot(dirID string) replenishDirState {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	entry := b.replenishState[dirID]
-	b.mu.Unlock()
 	return replenishDirState{
 		LastWakeAt:    entry.LastWakeAt,
 		TodoIDs:       slices.Clone(entry.TodoIDs),
