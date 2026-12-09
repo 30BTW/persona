@@ -1,4 +1,7 @@
 {
+  "link_unknown": "Waiting to confirm which tasks this assistant can show.",
+  "link_forbidden": "You don’t have access to this assistant’s tasks.",
+  "legacy_readonly": "To-dos from this assistant are read-only here.",
   "checking": "Getting Personal To-dos ready…",
   "starting": "Restarting the assistant. Personal To-dos will be ready in a moment…",
   "hidden_title": "Personal To-dos is hidden in this browser",

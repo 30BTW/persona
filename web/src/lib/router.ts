@@ -16,6 +16,8 @@ import { preserveSafeUi } from "./settings/safe-ui";
 /** What the middle of an agent's page shows (docs/web/web.md "Terminal ⇄ chat"): its conversation, or its terminal in place. */
 export type SessionView = "chat" | "term";
 
+type TaskAddress = { id?: string; manager?: string; conversation?: string; direction?: string };
+
 export type Route =
   | { name: "home" }
   | { name: "request"; id: string }
@@ -81,9 +83,9 @@ export type Route =
   | { name: "split" }
   // view=calendar: the to-dos' calendar (#2029), its mode and the day it shows ("YYYY-MM-DD"); view=board: the read-only
   // progress board (#12713). Either view keeps the open to-do beside it.
-  | { name: "todos"; id?: string; direction?: string; conversation?: string; manager?: string; view?: "list" | "calendar" | "board"; mode?: "day" | "week" | "month" | "year"; date?: string }
+  | ({ name: "todos"; view?: "list" | "calendar" | "board"; mode?: "day" | "week" | "month" | "year"; date?: string } & TaskAddress)
   // Core Task Kernel flat list and independent (manager, id) cold-read detail (#19908).
-  | { name: "tasks"; id?: string; manager?: string }
+  | ({ name: "tasks" } & TaskAddress)
   | { name: "extension"; extension: string; ui: string; state?: string }
   // the source subscription pages (#2041), their first state in ?state=
   | { name: "subscriptions" }
@@ -133,6 +135,20 @@ function legacyReviewCenterRoute(p: readonly string[]): Route | null {
     return p[1] ? { name: "review-center", id: p[1] } : { name: "review-center" };
   }
   return null;
+}
+
+function taskAddress(q: URLSearchParams, pathId?: string): TaskAddress {
+  const id = pathId || q.get("id");
+  const manager = q.get("manager");
+  const conversation = q.get("conversation");
+  const direction = q.get("direction");
+  return { ...(id && { id }), ...(manager && { manager }), ...(conversation && { conversation }), ...(direction && { direction }) };
+}
+
+function writeTaskScope(q: URLSearchParams, route: TaskAddress) {
+  if (route.direction) q.set("direction", route.direction);
+  if (route.conversation) q.set("conversation", route.conversation);
+  if (route.manager) q.set("manager", route.manager);
 }
 
 export function parse(path: string, search = "", hash = ""): Route {
@@ -232,23 +248,13 @@ export function parse(path: string, search = "", hash = ""): Route {
     return state ? { name: "extension", extension: p[1], ui: p[2], state } : { name: "extension", extension: p[1], ui: p[2] };
   }
   if (p[0] === "tasks") {
-    const q = new URLSearchParams(search);
-    const id = p[1] || q.get("id") || undefined;
-    const manager = q.get("manager") || undefined;
-    return { name: "tasks", ...(id && { id }), ...(manager && { manager }) };
+    return { name: "tasks", ...taskAddress(new URLSearchParams(search), p[1]) };
   }
   if (p[0] === "todos") {
-    // the link's own query (#9930): reading the page's made routeAt() on a /todos?id= link open the to-do on screen
+    // Read the link's own query, including the manager of list and calendar links without an item.
     const q = new URLSearchParams(search);
-    const id = p[1] || q.get("id") || undefined;
-    const manager = q.get("manager");
-    const direction = q.get("direction");
-    const conversation = q.get("conversation");
-    if (conversation) return { name: "todos", view: "list", conversation, ...(id && { id }), ...(manager && { manager }) };
-    if (!id && direction) return { name: "todos", direction, ...(manager && { manager }) };
-    const r: Route = { name: "todos", id, ...(id && manager && { manager }) };
+    const r = { name: "todos" as const, ...taskAddress(q, p[1]) };
     const view = q.get("view");
-    if (view === "board" || view === "list") return { ...r, view };
     if (view === "calendar") {
       const mode = q.get("mode");
       const date = q.get("date");
@@ -259,6 +265,8 @@ export function parse(path: string, search = "", hash = ""): Route {
         ...(date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? { date } : {}),
       };
     }
+    if (view === "list" || r.conversation) return { ...r, view: "list" };
+    if (view === "board") return { ...r, view };
     return r;
   }
   return notFound(path, search);
@@ -359,8 +367,10 @@ export function routePath(r: Route): string {
     case "split":
       return "/split";
     case "tasks": {
-      const query = r.manager ? `?manager=${encodeURIComponent(r.manager)}` : "";
-      return r.id ? `/tasks/${encodeURIComponent(r.id)}${query}` : `/tasks${query}`;
+      const q = new URLSearchParams();
+      writeTaskScope(q, r);
+      const query = q.toString();
+      return `/tasks${r.id ? `/${encodeURIComponent(r.id)}` : ""}${query ? `?${query}` : ""}`;
     }
     case "todos": {
       const q = new URLSearchParams();
@@ -370,9 +380,7 @@ export function routePath(r: Route): string {
         if (r.date) q.set("date", r.date);
       }
       if (r.id) q.set("id", r.id);
-      else if (r.direction) q.set("direction", r.direction);
-      if (r.conversation) q.set("conversation", r.conversation);
-      if ((r.id || r.direction || r.conversation) && r.manager) q.set("manager", r.manager);
+      writeTaskScope(q, r);
       const s = q.toString();
       return s ? `/todos?${s}` : "/todos";
     }

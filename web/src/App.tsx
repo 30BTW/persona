@@ -137,8 +137,8 @@ const StarredMessages = lazyPage(() => import("./views/StarredMessages").then((m
 const PublishedPages = lazyPage(() => import("./views/artifacts/PublishedPages").then((m) => m.PublishedPages), { routes: ["published"] });
 const ArtifactSignIn = lazyPage(() => import("./views/artifacts/ArtifactSignIn").then((m) => m.ArtifactSignIn));
 const Knowledge = lazyPage(() => import("./views/knowledge/Knowledge").then((m) => m.Knowledge), { routes: ["kb"] });
-const TodosView = lazyPage(() => import("./views/Todos").then((m) => m.TodosView), { routes: ["todos"] });
 const TasksBasicPage = lazyPage(() => import("./views/tasks/TasksBasicPage").then((m) => m.TasksBasicPage), { routes: ["tasks"] });
+const ScopedTasksPage = lazyPage(() => import("./views/TodosLinkPages").then((m) => m.ScopedTasksPage), { listed: false });
 // an address that is no page (lib/router.ts "not-found"): loaded only by one
 const NotFound = lazyPage(() => import("./views/NotFound").then((m) => m.NotFound));
 // Keep the shortcut palette warm. The new-agent dialog loads only when opened.
@@ -829,14 +829,12 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
       main = <WorkspaceBoard onToggleSidebar={toggle} />;
       break;
     case "todos":
-      main = (
-        <TodosSplitGate route={route}>
-          <TodosView selectedId={route.id} directionId={route.direction} conversation={route.conversation} manager={route.manager} view={route.view} mode={route.mode} date={route.date} onToggleSidebar={toggle} />
-        </TodosSplitGate>
-      );
+      main = <TodosSplitGate route={route} onToggleSidebar={toggle} />;
       break;
     case "tasks":
-      main = <TasksBasicPage selectedId={route.id} manager={route.manager} onToggleSidebar={toggle} />;
+      main = route.conversation || route.direction
+        ? <ScopedTasksPage route={route} onToggleSidebar={toggle} />
+        : <TasksBasicPage selectedId={route.id} manager={route.manager} onToggleSidebar={toggle} />;
       break;
     case "agents":
       main = <AgentsView key={route.id ?? ""} id={route.id} onToggleSidebar={toggle} />;

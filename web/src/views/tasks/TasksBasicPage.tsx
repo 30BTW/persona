@@ -91,7 +91,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
   const isMultiManager = multiManager(roster);
 
   // In a multi-manager hub, omitting the target would read an aggregate even on the default assistant's page.
-  const listManager = isMultiManager ? shownManager : (chosenManager ?? undefined);
+  const listManager = (!selectedId && routeManager?.trim()) || (isMultiManager ? shownManager : (chosenManager ?? undefined));
   const detailCapability = resolveTargetTasksCapability({ roster, linkManager: routeManager, selectedManager: listManager });
   const detailManager = detailCapability.manager ?? defaultManager();
 

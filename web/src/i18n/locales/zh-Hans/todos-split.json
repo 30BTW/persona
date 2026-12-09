@@ -1,4 +1,7 @@
 {
+  "link_unknown": "正在确认这个助手可以显示哪些任务。",
+  "link_forbidden": "你没有查看这个助手的任务的权限。",
+  "legacy_readonly": "这个助手的待办在这里仅供查看。",
   "checking": "正在准备个人待办…",
   "starting": "正在重启助手，个人待办马上就好…",
   "hidden_title": "个人待办已在当前浏览器隐藏",

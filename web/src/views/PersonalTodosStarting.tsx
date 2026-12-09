@@ -35,8 +35,9 @@ type Phase =
 const offline = (e: unknown) => e instanceof ApiError && e.status === 503;
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export function PersonalTodosStarting({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
-  const manager = useShownManager();
+export function PersonalTodosStarting({ targetManager, onToggleSidebar }: { targetManager?: string; onToggleSidebar?: () => void }) {
+  const shown = useShownManager();
+  const manager = targetManager ?? shown;
   const browserHidden = useSyncExternalStore(
     subscribeModules,
     () => moduleSwitchedOff(PERSONAL_TODOS_PAGE),

@@ -5,7 +5,7 @@ import type { DirectionDetailRead } from "../../lib/direction-sessions";
 import { useDirectionSessionsOn } from "../../lib/direction-sessions-gate";
 import { directionTitle, useDirectionTree } from "../../lib/direction-tree";
 import { sameManager, useShownManager } from "../../lib/manager-choice";
-import { navigate } from "../../lib/router";
+import { navigate, type Route } from "../../lib/router";
 import { useStore } from "../../lib/store";
 import { isCancelled, openAsk } from "../../lib/todos";
 import { Button, IconButton, Loading } from "../../ui/atoms";
@@ -20,10 +20,11 @@ const DirectionFiledSessionsCard = lazy(() =>
   import("./DirectionFiledSessionsCard").then((m) => ({ default: m.DirectionFiledSessionsCard })),
 );
 
-export function DirectionDetail({ id, manager: named, onToggleSidebar }: {
+export function DirectionDetail({ id, manager: named, onToggleSidebar, backRoute = { name: "todos" } }: {
   id: string;
   manager?: string;
   onToggleSidebar?: () => void;
+  backRoute?: Route;
 }) {
   const current = useShownManager();
   const manager = named ?? current;
@@ -65,7 +66,7 @@ export function DirectionDetail({ id, manager: named, onToggleSidebar }: {
       history.back();
       return;
     }
-    navigate({ name: "todos" });
+    navigate(backRoute);
   };
 
   return (

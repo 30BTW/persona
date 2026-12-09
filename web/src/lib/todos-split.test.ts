@@ -1,63 +1,89 @@
-// Where a To-dos address goes once To-dos has split into Personal To-dos and Tasks (#24893): the old links (Overview,
-// chats, notifications, the Inbox's events, reminders) keep working.
 import { afterEach, describe, expect, it, vi } from "vitest";
-vi.mock("./api", async (original) => ({ ...await original<typeof import("./api")>(), api: vi.fn() }));
+import { resolveTargetTasksCapability } from "../features/tasks/target-capability";
 import { api, ApiError } from "./api";
-import { isPersonalTodosAddress, todosSplitTarget } from "./todos-split";
+import { parse, routePath } from "./router";
+import { isPersonalTodosAddress, probeTodosTarget, readPersonalItem, todosSplitTarget } from "./todos-split";
 
+vi.mock("./api", async (original) => ({ ...await original<typeof import("./api")>(), api: vi.fn() }));
 const answer = vi.mocked(api);
-const missing = () => new ApiError(404, "not found", { code: "not_found" });
+const signal = new AbortController().signal;
+const missing = () => new ApiError(404, "Not found", { code: "not_found" });
+const refused = () => new ApiError(409, "Contract unavailable", { code: "tasks_contracts_unavailable" });
+const supported = { status: "supported", manager: "work", canWrite: true } as const;
 
-afterEach(() => { vi.resetAllMocks(); });
+afterEach(() => vi.resetAllMocks());
 
 describe("todosSplitTarget", () => {
-  it("opens one of Personal To-dos' items on its page there", async () => {
-    answer.mockResolvedValueOnce({ item: { id: "todo_1", title: "Pay rent" } });
-    expect(await todosSplitTarget({ name: "todos", id: "todo_1" }, true)).toEqual({ name: "module", module: "personal-todos", base: "personal-todos", path: ["items", "todo_1"] });
-    expect(answer).toHaveBeenCalledWith("/modules/personal-todos/items/todo_1", expect.objectContaining({ headers: undefined }));
-  });
-
-  it("opens any other to-do on Tasks, a task with a personal schedule too", async () => {
-    answer.mockRejectedValueOnce(missing());
-    expect(await todosSplitTarget({ name: "todos", id: "todo_2" }, true)).toEqual({ name: "tasks", id: "todo_2" });
-    answer.mockResolvedValueOnce({ item: { id: "todo_3", schedule_only: true } });
-    expect(await todosSplitTarget({ name: "todos", id: "todo_3" }, true)).toEqual({ name: "tasks", id: "todo_3" });
-  });
-
-  it("keeps the assistant the address named", async () => {
-    answer.mockRejectedValueOnce(missing());
-    expect(await todosSplitTarget({ name: "todos", id: "todo_4", manager: "work" }, true)).toEqual({ name: "tasks", id: "todo_4", manager: "work" });
-    expect(await todosSplitTarget({ name: "todos", view: "calendar", manager: "work" }, true)).toEqual({ name: "module", module: "personal-todos", base: "personal-todos", path: ["calendar"], manager: "work" });
-  });
-
-  it("opens Tasks for the page itself and Personal To-dos' calendar for the calendar", async () => {
-    expect(await todosSplitTarget({ name: "todos" }, true)).toEqual({ name: "tasks" });
-    expect(await todosSplitTarget({ name: "todos", view: "board" }, true)).toEqual({ name: "tasks" });
-    expect(await todosSplitTarget({ name: "todos", view: "calendar" }, false)).toEqual({ name: "module", module: "personal-todos", base: "personal-todos", path: ["calendar"] });
+  it.each([
+    ["/todos", "/tasks"],
+    ["/todos?manager=work", "/tasks?manager=work"],
+    ["/todos?conversation=side&manager=work", "/tasks?conversation=side&manager=work"],
+    ["/todos?id=goal&direction=design&manager=work", "/tasks/goal?direction=design&manager=work"],
+    ["/todos?view=board&direction=design", "/tasks?direction=design"],
+    ["/todos?view=calendar&mode=week&date=2026-12-09&manager=work", "/personal-todos/calendar/week/2026-12-09?manager=work"],
+    ["/todos?view=calendar&date=2026-12-09", "/personal-todos/calendar/default/2026-12-09"],
+  ])("normalizes %s to %s with Personal To-dos off", (link, expected) => {
+    const url = new URL(link, "https://example.test");
+    const route = parse(url.pathname, url.search);
+    if (route.name !== "todos") throw new Error("Expected a To-dos link");
+    const destination = todosSplitTarget(route, supported, false);
+    expect(destination.kind === "replace" && routePath(destination.route)).toBe(expected);
     expect(answer).not.toHaveBeenCalled();
   });
 
-  it("opens every to-do on Tasks while Personal To-dos is not on, so none lands on a page that only offers to turn it on (#26743)", async () => {
-    const signal = new AbortController().signal;
-    expect(await todosSplitTarget({ name: "todos", id: "todo_6", manager: "work" }, false, signal)).toEqual({ name: "tasks", id: "todo_6", manager: "work" });
-    expect(await todosSplitTarget({ name: "todos", id: "todo_7" }, false)).toEqual({ name: "tasks", id: "todo_7" });
-    expect(answer).not.toHaveBeenCalled();
+  it("leaves scope on a task addressed by both conversation and direction", () => {
+    const route = { name: "todos", id: "shared", conversation: "side", direction: "design", manager: "work" } as const;
+    const destination = todosSplitTarget(route, supported, true);
+    expect(destination).toEqual({ kind: "replace", route: { ...route, name: "tasks" } });
+    if (destination.kind !== "replace") throw new Error("Expected a task link");
+    const reloaded = new URL(routePath(destination.route), "https://example.test");
+    expect(parse(reloaded.pathname, reloaded.search)).toEqual(destination.route);
   });
 
-  it("knows Personal To-dos' address, the module up or not", () => {
-    expect(isPersonalTodosAddress({ name: "module", module: "personal-todos", base: "personal-todos", path: ["calendar"] })).toBe(true);
-    expect(isPersonalTodosAddress({ name: "not-found", path: "/personal-todos" })).toBe(true);
-    expect(isPersonalTodosAddress({ name: "not-found", path: "/personal-todos/items/todo_1" })).toBe(true);
+  it("runs the personal lookup only for an unscoped item while the target serves the module", () => {
+    const route = { name: "todos", id: "one", manager: "work" } as const;
+    expect(todosSplitTarget(route, supported, true)).toEqual({ kind: "read-item", manager: "work", id: "one" });
+    expect(todosSplitTarget(route, supported, true, true)).toMatchObject({ kind: "replace", route: { name: "module", path: ["items", "one"], manager: "work" } });
+    expect(todosSplitTarget(route, supported, true, false)).toEqual({ kind: "replace", route: { name: "tasks", id: "one", manager: "work" } });
+  });
+
+  it("only picks the read-only legacy adapter for a confirmed legacy target", () => {
+    const route = { name: "todos", id: "same", manager: "work" } as const;
+    const legacy = { status: "confirmed_legacy", manager: "work", canWrite: false } as const;
+    expect(todosSplitTarget(route, legacy, true)).toEqual({ kind: "legacy", target: legacy });
+    for (const status of ["unknown", "offline", "forbidden"] as const) {
+      expect(todosSplitTarget(route, { status, manager: "work", canWrite: false }, true)).toEqual({ kind: "unavailable", status });
+    }
+  });
+
+  it("knows Personal To-dos' address while its module is unavailable", () => {
+    expect(isPersonalTodosAddress({ name: "not-found", path: "/personal-todos/items/one" })).toBe(true);
     expect(isPersonalTodosAddress({ name: "not-found", path: "/personal-todos-old" })).toBe(false);
-    expect(isPersonalTodosAddress({ name: "module", module: "health", base: "health", path: [] })).toBe(false);
+  });
+});
+
+describe("addressed reads", () => {
+  it.each([true, false, undefined])("checks the target profile after a refusal (tasks_kernel %s)", async (tasksKernel) => {
+    answer.mockRejectedValueOnce(refused()).mockResolvedValueOnce({ tasks_kernel: tasksKernel });
+    const readError = await probeTodosTarget("work", signal);
+    expect(resolveTargetTasksCapability({ linkManager: "work", readError }).status).toBe(tasksKernel ? "unknown" : "confirmed_legacy");
+    expect(answer.mock.calls.map(([path, init]) => [path, new Headers(init?.headers).get("X-Persona-Manager")])).toEqual([
+      ["/tasks/revision", "work"],
+      ["/assistant", "work"],
+    ]);
   });
 
-  it("stops when the address is left before the answer", async () => {
-    const asked = new AbortController();
-    answer.mockImplementationOnce(async () => {
-      asked.abort();
-      throw new DOMException("aborted", "AbortError");
-    });
-    await expect(todosSplitTarget({ name: "todos", id: "todo_5" }, true, asked.signal)).rejects.toThrow();
+  it("reports a refusal of access without trying the legacy read", async () => {
+    const forbidden = new ApiError(403, "Forbidden", { code: "other_manager" });
+    answer.mockRejectedValueOnce(forbidden);
+    const readError = await probeTodosTarget("work", signal);
+    expect(resolveTargetTasksCapability({ linkManager: "work", readError }).status).toBe("forbidden");
+    expect(answer).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a Core task after a missing personal item or a schedule-only projection", async () => {
+    answer.mockRejectedValueOnce(missing()).mockResolvedValueOnce({ item: { schedule_only: true } });
+    await expect(readPersonalItem("one", "work", signal)).resolves.toBe(false);
+    await expect(readPersonalItem("one", "work", signal)).resolves.toBe(false);
   });
 });
