@@ -211,3 +211,85 @@ func TestParseForWaitPreservesDeclarationBeyondDisplay(t *testing.T) {
 		}
 	}
 }
+
+func TestParseAndStripIgnoreProseCloseoutMentions(t *testing.T) {
+	cases := []struct {
+		name         string
+		reply        string
+		wantOK       bool
+		wantStatus   proto.CloseoutStatus
+		wantDid      string
+		wantWaiting  string
+		wantStripped string
+	}{
+		{
+			name:         "bare closeout tag in prose before real closeout",
+			reply:        "Updated the parser to handle <closeout> tags.\n\n<closeout status=\"done\" merged=\"yes\" deployed=\"n/a\">\ndid: Fixed parser\nverified: go test\n</closeout>",
+			wantOK:       true,
+			wantStatus:   proto.CloseoutDone,
+			wantDid:      "Fixed parser",
+			wantStripped: "Updated the parser to handle <closeout> tags.",
+		},
+		{
+			name:         "unclosed tag prefix without angle bracket before real closeout",
+			reply:        "The stop hook scans for <closeout blocks.\n\n<closeout status=\"done\">\ndid: Fixed scanner\n</closeout>",
+			wantOK:       true,
+			wantStatus:   proto.CloseoutDone,
+			wantDid:      "Fixed scanner",
+			wantStripped: "The stop hook scans for <closeout blocks.",
+		},
+		{
+			name:         "unclosed tag prefix followed by arrow before real closeout",
+			reply:        "Mapped <closeout input -> parsed fields.\n\n<closeout status=\"done\">\ndid: Preserved arrow prose\n</closeout>",
+			wantOK:       true,
+			wantStatus:   proto.CloseoutDone,
+			wantDid:      "Preserved arrow prose",
+			wantStripped: "Mapped <closeout input -> parsed fields.",
+		},
+		{
+			name:         "unclosed valid opener in prose before real closeout",
+			reply:        "Example opener <closeout status=\"done\"> is shown here.\n\n<closeout status=\"blocked\" merged=\"no\" deployed=\"n/a\">\nwaiting: review approval\n</closeout>",
+			wantOK:       true,
+			wantStatus:   proto.CloseoutBlocked,
+			wantWaiting:  "review approval",
+			wantStripped: "Example opener <closeout status=\"done\"> is shown here.",
+		},
+		{
+			name:         "bare closeout tag inside valid closeout body",
+			reply:        "Done.\n\n<closeout status=\"done\">\ndid: Ignore bare <closeout> in prose\n</closeout>",
+			wantOK:       true,
+			wantStatus:   proto.CloseoutDone,
+			wantDid:      "Ignore bare <closeout> in prose",
+			wantStripped: "Done.",
+		},
+		{
+			name:         "invalid closeout without status stays visible",
+			reply:        "Kept text.\n<closeout merged=\"yes\">\ndid: not a closeout\n</closeout>",
+			wantOK:       false,
+			wantStripped: "Kept text.\n<closeout merged=\"yes\">\ndid: not a closeout\n</closeout>",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, ok := Parse(tc.reply)
+			if ok != tc.wantOK {
+				t.Fatalf("Parse() ok = %v, want %v (closeout=%+v)", ok, tc.wantOK, c)
+			}
+			if tc.wantOK {
+				if c.Status != tc.wantStatus {
+					t.Errorf("Status = %q, want %q", c.Status, tc.wantStatus)
+				}
+				if tc.wantDid != "" && (len(c.Did) != 1 || c.Did[0] != tc.wantDid) {
+					t.Errorf("Did = %v, want [%q]", c.Did, tc.wantDid)
+				}
+				if c.Waiting != tc.wantWaiting {
+					t.Errorf("Waiting = %q, want %q", c.Waiting, tc.wantWaiting)
+				}
+			}
+			if got := Strip(tc.reply); got != tc.wantStripped {
+				t.Errorf("Strip() = %q, want %q", got, tc.wantStripped)
+			}
+		})
+	}
+}
