@@ -598,6 +598,11 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 				agyBackgroundTasks{running: s.Background, ended: s.BackgroundEnded()}.apply(s)
 				if conversation, ok := strings.CutPrefix(s.SessionID, agyAgent+"-"); ok {
 					n.agyRuntimeTaskLogs(s, conversation, pass)
+					// The companion streams a reply; its landed steps are still what the row shows as activity (#26900).
+					// A row the companion gave its own activity keeps it when there is no step to show.
+					if u, readable := n.agyTranscriptMetaForList(conversation, pass); readable && u.turn.activity != "" && !n.live.agyOff.Load() {
+						n.applyAgyActivity(s, u.turn)
+					}
 				}
 			}
 		}

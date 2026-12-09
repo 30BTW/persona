@@ -498,6 +498,7 @@ machines.read        GET /api/v1/machines/{id}/usage
 -                    GET /api/v1/machines/{mid}/launchers
 -                    GET /api/v1/machines/{mid}/launchers/{name}/models
 -                    GET /api/v1/machines/{mid}/launchers/{name}/start-options
+-                    GET /api/v1/machines/{mid}/live-replies
 -                    GET /api/v1/machines/{mid}/network
 -                    GET /api/v1/machines/{mid}/omp-settings
 -                    GET /api/v1/machines/{mid}/orca-chat-starts
@@ -1301,6 +1302,7 @@ kb.write             PUT /api/v1/kb/{kind}/{id}
 -                    PUT /api/v1/machines/{mid}/herdr
 -                    PUT /api/v1/machines/{mid}/herdr/sessions/blocked
 -                    PUT /api/v1/machines/{mid}/iphone
+-                    PUT /api/v1/machines/{mid}/live-replies
 -                    PUT /api/v1/machines/{mid}/omp-settings
 -                    PUT /api/v1/machines/{mid}/orca-chat-starts
 -                    PUT /api/v1/machines/{mid}/persona-session-filter

@@ -619,6 +619,10 @@ var Routes = []string{
 	"PUT /api/v1/machines/{mid}/agent-dirs/hidden",
 	"GET /api/v1/machines/{mid}/claude-live-replies",
 	"PUT /api/v1/machines/{mid}/claude-live-replies",
+	// The per-machine live replies switch for every engine it covers (#26900, internal/devices live_replies.go): the
+	// old claude-live-replies route above stays as it was.
+	"GET /api/v1/machines/{mid}/live-replies",
+	"PUT /api/v1/machines/{mid}/live-replies",
 	// Sharing the machine's clipboard with the phone (#3064, internal/devices clipboard.go).
 	"GET /api/v1/machines/{mid}/clipboard",
 	"PUT /api/v1/machines/{mid}/clipboard",

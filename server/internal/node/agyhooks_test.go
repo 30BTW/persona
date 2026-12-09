@@ -463,6 +463,11 @@ func TestAgyPostToolUsePreservesLifecycle(t *testing.T) {
 		if !got.at.After(prev.at) || got.loopbackAddr != "127.0.0.1:12345" || got.pid != 42 {
 			t.Fatalf("tool observation metadata: %+v", got)
 		}
+		// Each landed step bumps toolReports, so the list follows it (#26900); the lifecycle fields stay.
+		if got.toolReports != prev.toolReports+1 {
+			t.Fatalf("tool reports %d, want %d", got.toolReports, prev.toolReports+2)
+		}
+		got.toolReports = prev.toolReports
 		n.hookReport("w1:p1", "PostToolUse", hookConvA)
 		if later := n.agyReports["w1:p1"]; later.loopbackAddr != got.loopbackAddr || later.pid != got.pid {
 			t.Fatalf("tool observation lost endpoint metadata: %+v", later)

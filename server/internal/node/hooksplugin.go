@@ -105,6 +105,12 @@ func (n *Node) setLiveReplies(on bool) {
 	}()
 }
 
+// setAgyLiveReplies is node.configure live_replies' Antigravity entry (Settings › Live replies, #26900). Antigravity
+// gets no --plugin-dir: the switch covers its ACP stream (session.delta, runtimes_events.go) and the landed-step
+// activity its rows show (applyAgyActivity). One already running is not restarted; the next step it lands follows the
+// setting at once.
+func (n *Node) setAgyLiveReplies(on bool) { n.live.agyOff.Store(!on) }
+
 // pluginFiles is a plugin named name with hooks as files, by path under its directory; its version is the hooks' hash,
 // so it changes when they do.
 func pluginFiles(name, description string, hooks any) (map[string][]byte, error) {

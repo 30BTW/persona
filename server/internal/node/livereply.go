@@ -85,6 +85,10 @@ type liveReplies struct {
 	// replies plugin; the zero value is on, as for an older hub that never says. Batches of a session started before
 	// are still taken: its terminal pays for them anyway.
 	off atomic.Bool
+	// agyOff: the machine's live replies switch is off for Antigravity (node.configure live_replies {"agy": false},
+	// #26900): its ACP stream is not forwarded and its rows carry no landed-step activity. The zero value is on, as for
+	// an older hub that never says.
+	agyOff atomic.Bool
 }
 
 type liveReply struct {

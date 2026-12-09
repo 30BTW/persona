@@ -697,6 +697,8 @@ func (m *agySessionMeta) ownStrings() {
 	m.first = strings.Clone(m.first)
 	m.systemPrompt = strings.Clone(m.systemPrompt)
 	m.turn.lastText = strings.Clone(m.turn.lastText)
+	m.turn.activity = strings.Clone(m.turn.activity)
+	m.turn.activityWords = strings.Clone(m.turn.activityWords)
 	m.turn.turnError = strings.Clone(m.turn.turnError)
 }
 
@@ -711,6 +713,7 @@ func (n *Node) mergeAgyTranscriptIn(s *proto.Session, conversation string, pass 
 	}
 	if u, ok := n.agyTranscriptMetaForList(conversation, pass); ok {
 		u.background.apply(s)
+		n.applyAgyActivity(s, u.turn) // the newest landed step, as a transcript row's activity (#26900)
 		if s.Model == "" && u.model != "" {
 			s.Model = u.model
 		}

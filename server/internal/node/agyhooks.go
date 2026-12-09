@@ -300,8 +300,11 @@ type agyHookReport struct {
 	promptDigest    string
 	invocationSteps int
 	settled         bool
-	loopbackAddr    string
-	pid             int
+	// toolReports counts this conversation's PostToolUse reports: each is a step that just landed, and the list is
+	// rebuilt so the row's activity follows it without any polling of the node's own (#26900).
+	toolReports  int
+	loopbackAddr string
+	pid          int
 }
 
 // agyReportBytes bounds one report's input; the fields are a few hundred bytes.
@@ -398,17 +401,19 @@ func (n *Node) agyHookKind(req sockRequest) map[string]any {
 	if next.event == "PostToolUse" && next.conversation == prev.conversation {
 		next.path, next.event, next.promptDigest = prev.path, prev.event, prev.promptDigest
 		next.invocationSteps, next.settled = prev.invocationSteps, prev.settled
+		next.toolReports = prev.toolReports + 1
 	} else if next.event == "PreInvocation" {
 		next.invocationSteps = rep.InvocationSteps
 	} else if next.conversation == prev.conversation && next.promptDigest != "" && next.promptDigest == prev.promptDigest {
 		// Stop carries no step count. Keep the current invocation's position so a later repetition of the same
 		// prompt cannot inherit this completion.
 		next.invocationSteps, next.settled = prev.invocationSteps, rep.Settled
+		next.toolReports = prev.toolReports
 	}
 	n.agyReports[req.Pane] = next
 	n.mu.Unlock()
 	if prev.conversation != next.conversation || prev.event != next.event || prev.promptDigest != next.promptDigest ||
-		prev.invocationSteps != next.invocationSteps || prev.settled != next.settled {
+		prev.invocationSteps != next.invocationSteps || prev.settled != next.settled || prev.toolReports != next.toolReports {
 		if sig, ok := n.watcherSignal(host.ParsePane(req.Pane).Kind); ok {
 			sig.poke(false)
 		}

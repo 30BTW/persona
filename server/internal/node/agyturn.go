@@ -1,6 +1,8 @@
 package node
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -8,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // A companion snapshot can advance for a delivery marker while retaining the previous words.
@@ -34,14 +37,20 @@ func nextAgyPreviews(previous map[string]agyPreview, rows []proto.Session) map[s
 }
 
 type agyTurnEvidence struct {
-	inputDigest        string
-	inputAt            time.Time
-	inputSeq           int
-	lastSeq            int
-	replyAt            time.Time
-	lastTextAt         time.Time
-	finalSeq           int
-	lastText           string
+	inputDigest string
+	inputAt     time.Time
+	inputSeq    int
+	lastSeq     int
+	replyAt     time.Time
+	lastTextAt  time.Time
+	finalSeq    int
+	lastText    string
+	// activity / activityAt / activityWords: the newest landed tool call no assistant text or new prompt came after
+	// (transcript.Activity's wording and transcript.ActivityWords' quoted words), for the row's step-level progress
+	// while a terminal agy writes its reply (#26900). Bounded where they are read, so a long call costs a line.
+	activity           string
+	activityAt         time.Time
+	activityWords      string
 	turnError          string
 	turnErrorKind      string
 	turnErrorCode      string
@@ -79,10 +88,19 @@ func classifyAgyTurnErrorKind(text string) string {
 }
 
 // summarizeAgyTurn uses the same explicit inputs, visible assistant text, and trailing error steps as the pane history.
+// It also keeps the newest landed tool call the row shows as its activity, in transcript.Activity's wording.
 func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 	var input, reply, final, turnErrStep *agyStep
 	var afterWork, turnErrAfterWork bool
 	var out agyTurnEvidence
+	// activity is the newest tool call no assistant text or new prompt came after (as transcript.trackActivity keeps
+	// LastTool): a reported step lands within the list's next pass, without any polling of its own. Only the call
+	// that survives is worded, once, so a long transcript costs no more than the evidence beside it.
+	var actName string
+	var actArgs json.RawMessage
+	var actAt time.Time
+	var hasAct bool
+	clearActivity := func() { actName, actArgs, actAt, hasAct = "", nil, time.Time{}, false }
 	for i := range steps {
 		step := &steps[i]
 		out.lastSeq = step.seq
@@ -93,18 +111,29 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 			afterWork, turnErrAfterWork = false, false
 			if step.Source == "" || step.Source == "USER_EXPLICIT" {
 				input = step
+				clearActivity()
 			}
 		case "PLANNER_RESPONSE":
 			final, turnErrStep, turnErrAfterWork = nil, nil, false
 			if strings.TrimSpace(step.Content) != "" {
 				reply = step
 				afterWork = true
+				clearActivity() // the reply's words came after the tool call
 				if step.Status == "DONE" && len(step.ToolCalls) == 0 {
 					final = step
 				}
 			}
 			if len(step.ToolCalls) != 0 {
 				afterWork = true
+			}
+			truncated := slices.Contains(step.TruncatedFields, "tool_calls")
+			for _, call := range step.ToolCalls {
+				if call == nil {
+					continue
+				}
+				actName, actArgs = agyToolInput(call.Name, call.Args, truncated)
+				actAt, _ = time.Parse(time.RFC3339Nano, step.CreatedAt)
+				hasAct = true
 			}
 		case "GENERIC":
 			final = nil
@@ -116,9 +145,14 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 			}
 			turnErrStep = step
 			turnErrAfterWork = afterWork
+			clearActivity() // an error's words came after the call
 		case "SYSTEM_MESSAGE", "CHECKPOINT":
 			final = nil
 		}
+	}
+	if hasAct {
+		out.activity, out.activityWords = transcript.ActivityWords(actName, actArgs)
+		out.activityAt = actAt
 	}
 	if reply != nil {
 		out.lastText = snippet(agyAssistantText(reply.Content))
@@ -188,12 +222,35 @@ func (out agyTurnEvidence) withScreenError(step agyStep) agyTurnEvidence {
 	return out
 }
 
+// applyAgyActivity puts the newest landed tool call on the row as its activity, as putActivity does for a Claude
+// transcript's row: the line is transcript.Activity's wording (a tool name and a few bounded words, never a command's
+// output), and ActivityOriginal the words it quotes (#26900). The machine's live replies switch covers it: off, the row
+// says no step, as before the switch existed.
+func (n *Node) applyAgyActivity(s *proto.Session, turn agyTurnEvidence) {
+	if n.live.agyOff.Load() {
+		s.Activity, s.ActivityAt = "", nil
+		s.SetActivityParts("", "")
+		return
+	}
+	s.Activity, s.ActivityAt = turn.activity, nil
+	if s.Activity == "" {
+		s.SetActivityParts("", "")
+		return
+	}
+	if !turn.activityAt.IsZero() {
+		at := turn.activityAt.UTC()
+		s.ActivityAt = &at
+	}
+	s.SetActivityParts(transcript.ActivityParts(turn.activity, turn.activityWords))
+}
+
 // applyAgyTurnEvidence annotates the engine state for readers. The engine still supplies the control state.
 func (n *Node) applyAgyTurnEvidence(s *proto.Session, conversation string, turn agyTurnEvidence) {
 	if conversation == "" || n.agyConversation(s.SessionID, s.PaneID) != conversation {
 		return
 	}
 	s.LastText = turn.lastText
+	n.applyAgyActivity(s, turn)
 	if s.Status != proto.StatusWorking && (turn.turnError != "" || turn.turnErrorKind != "") {
 		if s.TurnError == "" {
 			s.TurnError = turn.turnError

@@ -142,6 +142,12 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 		if n.peer == nil {
 			return
 		}
+		// Antigravity's ACP stream is live replies like Claude's (#26900): the machine's switch for the engine settles
+		// whether its text goes out at all, and, as for a Claude session's live text (livereply.go), only a session the
+		// hub watches is told: a chat nobody has open gets no full text. Its turns' presence above is kept either way.
+		if h.agent() == agyAgent && (n.live.agyOff.Load() || !n.runtimes.watchedOn(h, p.SessionID)) {
+			return
+		}
 		if p.Text != "" {
 			n.ttft.firstToken(p.SessionID, time.Now(), "")
 		}
