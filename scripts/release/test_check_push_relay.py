@@ -31,6 +31,8 @@ class ProblemTest(unittest.TestCase):
                  "http://relay.example.com/relay": "is not an https URL", "relay.example.com/relay": "is not an https URL",
                  "https:///relay": "has no host", "https://relay.example.com:port/relay": "is not a URL",
                  "https://user@relay.example.com/relay": "carries credentials",
+                 "https://relay.example.com/a b": "is not a plain URL",
+                 "https://relay.example.com/\nrelay": "is not a plain URL",
                  RELAY + "?token=1": "has a query or fragment", RELAY + "#x": "has a query or fragment",
                  RELAY + "?": "has a query or fragment"}
         for value, why in cases.items():
@@ -70,6 +72,17 @@ class CheckTest(unittest.TestCase):
                 errors = relay.check_bundle(str(self.app), cfg, {})
                 self.assertEqual(len(errors), 1)
                 self.assertTrue(errors[0].startswith("PersonaPushRelay in the archived Persona.app " + why), errors)
+
+    def test_macos_contents_info_plist_and_trailing_slashes_work(self):
+        cfg = {"app": {"push_relay": RELAY + "/"}}
+        mac_app = self.app.parent / "PersonaMac.app"
+        (mac_app / "Contents").mkdir(parents=True)
+        (mac_app / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"PersonaPushRelay": RELAY + "/"}))
+        self.assertEqual(relay.check_bundle(str(mac_app) + "/", cfg, {}), [])
+        (mac_app / "Contents" / "Info.plist").write_bytes(plistlib.dumps({}))
+        errors = relay.check_bundle(str(mac_app) + "/", cfg, {})
+        self.assertEqual(len(errors), 1)
+        self.assertTrue(errors[0].startswith("PersonaPushRelay in the archived PersonaMac.app is empty"), errors)
 
     def test_an_unreadable_info_plist_fails(self):
         self.assertIn("cannot read", relay.check_bundle(str(self.app), {}, {})[0])

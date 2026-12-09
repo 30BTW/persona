@@ -32,7 +32,7 @@ def problem(value) -> str:
     (apple/Persona/App/PushRelay.swift) and the hub ignores a relay with a query (server/internal/hub/push.go)."""
     if not isinstance(value, str) or not value.strip():
         return "is empty"
-    if value != value.strip() or "$(" in value:
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value) or "$(" in value:
         return "is not a plain URL"
     try:
         parts = urlsplit(value)
@@ -69,7 +69,10 @@ def check_config(cfg, env) -> list[str]:
 def check_bundle(app, cfg, env) -> list[str]:
     if opted_out(env):
         return []
-    info = os.path.join(app, "Info.plist")
+    app_path = os.fspath(app).rstrip("/\\") or os.fspath(app)
+    app_name = os.path.basename(app_path)
+    mac_info = os.path.join(app_path, "Contents", "Info.plist")
+    info = mac_info if os.path.isfile(mac_info) else os.path.join(app_path, "Info.plist")
     try:
         with open(info, "rb") as source:
             plist = plistlib.load(source)
@@ -80,11 +83,11 @@ def check_bundle(app, cfg, env) -> list[str]:
     shipped = plist.get(INFO_KEY, "")
     why = problem(shipped)
     if why:
-        return [f"{INFO_KEY} in the archived {os.path.basename(app)} {why}: the App would never register with the push"
+        return [f"{INFO_KEY} in the archived {app_name} {why}: the App would never register with the push"
                 " relay (docs/operations/push-relay.md)."]
     configured = persona_config.get(cfg, "app.push_relay", "")
-    if isinstance(configured, str) and configured.rstrip("/") != shipped:
-        return [f"{INFO_KEY} in the archived {os.path.basename(app)} is not the release config's app.push_relay"
+    if isinstance(configured, str) and configured.rstrip("/") != shipped.rstrip("/"):
+        return [f"{INFO_KEY} in the archived {app_name} is not the release config's app.push_relay"
                 " (written to apple/Config.xcconfig as PERSONA_PUSH_RELAY)."]
     return []
 
