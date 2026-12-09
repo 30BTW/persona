@@ -122,7 +122,7 @@ internal fun CollaborationRoleEditor(
             JTextField(draft.name, { draft = draft.copy(name = it) }, Modifier.fillMaxWidth(),
                 label = stringResource(R.string.settings_roles_name), singleLine = true, enabled = !busy)
             JTextField(draft.description, { draft = draft.copy(description = it) }, Modifier.fillMaxWidth(),
-                label = stringResource(R.string.settings_roles_description), singleLine = true, enabled = !busy)
+                label = stringResource(R.string.settings_roles_description), maxLines = 4, enabled = !busy, readingContent = true)
 
             JSectionHeader(stringResource(R.string.settings_roles_binding))
             if (editor.builtIn) {

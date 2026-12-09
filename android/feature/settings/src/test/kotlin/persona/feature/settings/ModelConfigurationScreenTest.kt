@@ -151,6 +151,7 @@ class ModelConfigurationScreenTest {
 
     @Test fun collaborationRolesUseOnlyTheEnabledSelectedAssistantAndFollowTheDailyModels() {
         val config = object : ModelConfiguration by models {
+            override fun forManager(manager: String): ModelConfiguration = super<ModelConfiguration>.forManager(manager)
             override suspend fun profiles() = ModelProfilesView(profiles = listOf(ModelProfile("default", "Everyday")))
         }
         val snapshot = MutableStateFlow(AssistantSnapshot(managerId = "work", collaborationRoles = false))
@@ -217,7 +218,9 @@ class ModelConfigurationScreenTest {
     @Test fun collaborationRolesAndEditorRenderAcrossThemesAndTextSizes() {
         val launcher = ModelProvider("launcher.local", "Local runtime")
         val config = object : ModelConfiguration by models {
+            override fun forManager(manager: String): ModelConfiguration = super<ModelConfiguration>.forManager(manager)
             override suspend fun catalog() = ModelCatalog(purposes, listOf(launcher))
+            override suspend fun profiles() = ModelProfilesView(profiles = listOf(ModelProfile("default", "Everyday")))
         }
         val assistant = object : AssistantRepository {
             override val assistant = MutableStateFlow(AssistantSnapshot(managerId = "work", collaborationRoles = true))
