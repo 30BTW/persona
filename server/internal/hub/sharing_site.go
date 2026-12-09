@@ -3,8 +3,12 @@ package hub
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -13,24 +17,33 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// The sharing site is the independent origin public share links open at (docs/server/agent-sharing.md, "Deployment
-// and transport"). hub.json's sharing.public_origin wins when it is set; otherwise the owner of a single-owner hub sets
-// it from the web app in one step (#26515): it is kept in Postgres (settings sharing_site), checked against the hub's
-// own addresses and other public origins exactly as hub.json's is at start, and applied at once (the dispatcher reads
-// it per request, managers get it in their next hand-over), with no restart.
+// Conversation and Agent session share links use the hub's own public address by default so sharing works out of the
+// box on a newly installed single-owner hub (#26752; docs/server/agent-sharing.md, "Deployment and transport").
+// A separate sharing origin is optional hardening: hub.json's sharing.public_origin wins when set; otherwise the owner
+// can set a custom address (or an internet address behind a reverse proxy) in Postgres (settings sharing_site) from
+// the app in one step (#26515), applied at once with no restart.
 
 const sharingSiteSetting = "sharing_site"
 
 type sharingSiteRecord struct {
-	Origin string    `json:"origin"`
-	SetAt  time.Time `json:"set_at"`
+	Origin string `json:"origin"`
+	// SameOrigin records that the address shares the hub's own app origin (for example when filling in a
+	// reverse-proxy address for a hub whose configured public_url is private), so non-share routes keep serving
+	// the app instead of returning 404.
+	SameOrigin bool      `json:"same_origin,omitempty"`
+	SetAt      time.Time `json:"set_at"`
 	// SetBy is the credential that set it, for the record; never shown to other clients.
 	SetBy string `json:"set_by,omitempty"`
 }
 
+type sharingSiteValue struct {
+	origin     string
+	sameOrigin bool
+}
+
 // sharingSiteState holds the web-set origin, canonical, or nil.
 type sharingSiteState struct {
-	origin atomic.Pointer[string]
+	value atomic.Pointer[sharingSiteValue]
 }
 
 // firstShareEnrollStore lets the owner of a single-owner hub share from their own device on first use.
@@ -90,22 +103,213 @@ func (h *Hub) loadSharingSite(ctx context.Context) {
 		h.logf("sharing site %q set in the app is not used (%s); set it again in Settings", rec.Origin, code)
 		return
 	}
-	h.shareSite.origin.Store(&origin)
+	h.shareSite.value.Store(&sharingSiteValue{
+		origin:     origin,
+		sameOrigin: rec.SameOrigin || h.isAppOrigin(origin, nil),
+	})
 }
 
-// configuredSharingOrigin is the raw sharing origin in force: hub.json's, else the one set in the app.
+// isPublicShareOrigin reports whether raw is a canonical HTTP(S) origin reachable from the internet (not a loopback,
+// RFC1918/ULA private, CGNAT/VPN, link-local, or local-only hostname).
+func isPublicShareOrigin(raw string) bool {
+	origin := canonicalShareOrigin(raw)
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" {
+		return false
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		if ip.Zone() != "" {
+			return false
+		}
+		_, ok := publicIP(ip)
+		return ok && ip.IsGlobalUnicast()
+	}
+	if host == "localhost" || !strings.Contains(host, ".") || strings.HasPrefix(host, ".") || strings.Contains(host, "..") {
+		return false
+	}
+	for _, suffix := range []string{".localhost", ".local", ".home.arpa", ".internal", ".lan", ".localdomain", ".invalid"} {
+		if strings.HasSuffix(host, suffix) {
+			return false
+		}
+	}
+	return true
+}
+
+// originFromPublicURL parses an explicit http:// or https:// address whose path is empty or "/".
+func originFromPublicURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !strings.Contains(raw, "://") {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return ""
+	}
+	return canonicalShareOrigin(u.Scheme + "://" + u.Host)
+}
+
+// localPublicShareOrigins returns this hub's explicitly configured internet-reachable origins (public_url and
+// public.advertise, never unmanaged interface IPv6 addresses).
+func (h *Hub) localPublicShareOrigins() []string {
+	if h.cfg == nil || h.cfg.Security.PrivateNetworkOnly {
+		return nil
+	}
+	scheme, port := "http", 0
+	if tlsPort, _ := h.tlsPin(); tlsPort != 0 {
+		scheme, port = "https", tlsPort
+	} else if _, p, err := net.SplitHostPort(strings.TrimSpace(h.cfg.Public.TLSListen)); err == nil {
+		if n, err := strconv.Atoi(p); err == nil && n > 0 && n <= 65535 {
+			scheme, port = "https", n
+		}
+	} else if _, p, err := net.SplitHostPort(strings.TrimSpace(h.cfg.Listen)); err == nil {
+		if n, err := strconv.Atoi(p); err == nil && n > 0 && n <= 65535 {
+			port = n
+		}
+	}
+	var out []string
+	add := func(origin string) {
+		if isPublicShareOrigin(origin) && !slices.Contains(out, origin) {
+			out = append(out, origin)
+		}
+	}
+	add(originFromPublicURL(h.cfg.PublicURL))
+	for _, raw := range h.cfg.Public.Advertise {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if strings.Contains(raw, "://") {
+			add(originFromPublicURL(raw))
+			continue
+		}
+		if port > 0 {
+			if ep, ok := configuredEndpoint(raw, scheme, port, time.Time{}); ok {
+				add(canonicalShareOrigin(ep.URL))
+			}
+		} else {
+			add(originFromPublicURL(scheme + "://" + raw))
+		}
+	}
+	return out
+}
+
+func shareOriginRank(origin string, local bool) int {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return 1 << 20
+	}
+	_, ipErr := netip.ParseAddr(u.Hostname())
+	isIP := ipErr == nil
+	rank := 0
+	if u.Scheme != "https" {
+		rank += 4
+	}
+	if isIP {
+		rank += 2
+	}
+	if !local {
+		rank++
+	}
+	return rank
+}
+
+func (h *Hub) sharingOriginConflicts(origin string) bool {
+	if h.cfg == nil {
+		return false
+	}
+	c := *h.cfg
+	c.Sharing = &SharingConfig{PublicOrigin: origin}
+	if h.cfg.Sharing != nil {
+		c.Sharing.IngressKey = h.cfg.Sharing.IngressKey
+	}
+	return c.checkArtifacts() != nil || c.checkPreview() != nil || c.checkSandboxOrigin() != nil
+}
+
+// defaultSharingOrigin chooses the hub's own internet-reachable public address (or an online entry hub's public
+// address when this hub sits behind a private network) so conversation sharing works with zero extra setup.
+func (h *Hub) defaultSharingOrigin() string {
+	if h.cfg == nil || h.cfg.Security.PrivateNetworkOnly || h.isMember() {
+		return ""
+	}
+	best := ""
+	bestRank := 1 << 30
+	consider := func(origin string, local bool) {
+		if !isPublicShareOrigin(origin) || h.sharingOriginConflicts(origin) {
+			return
+		}
+		rank := shareOriginRank(origin, local)
+		if rank < bestRank {
+			best, bestRank = origin, rank
+		}
+	}
+	for _, o := range h.localPublicShareOrigins() {
+		consider(o, true)
+	}
+	if v := h.meshView(); v != nil {
+		self := h.hubID()
+		for _, id := range v.reachableIDs() {
+			if id == self {
+				continue
+			}
+			vh := v.hubs[id]
+			if vh == nil || !vh.reachable || vh.rec == nil || vh.rec.Center != self {
+				continue
+			}
+			origins := vh.rec.ShareOrigins
+			if len(origins) == 0 {
+				origins = vh.rec.AppOrigins
+			}
+			for _, raw := range origins {
+				consider(originFromPublicURL(raw), false)
+			}
+		}
+	}
+	return best
+}
+
+// configuredSharingOrigin is the explicitly set sharing origin: hub.json's, else the one set in the app.
 func (h *Hub) configuredSharingOrigin() (raw, source string) {
 	if h.cfg != nil && h.cfg.Sharing != nil && strings.TrimSpace(h.cfg.Sharing.PublicOrigin) != "" {
 		return h.cfg.Sharing.PublicOrigin, "config"
 	}
-	if p := h.shareSite.origin.Load(); p != nil && *p != "" {
-		return *p, "settings"
+	if v := h.shareSite.value.Load(); v != nil && v.origin != "" {
+		return v.origin, "settings"
 	}
 	return "", ""
 }
 
-// appOrigins are the origins this hub's app answers at as far as its configuration says, plus the one this request
-// came through: a sharing site there would take the app's own address over.
+// sharingOriginTarget returns the active conversation-sharing origin, where it came from ("config", "settings",
+// "default", or ""), and whether it runs as a dedicated share-only host (returning 404 on non-share paths) rather
+// than sharing the hub's app origin (serving /share/... alongside the app).
+func (h *Hub) sharingOriginTarget() (origin, source string, dedicated bool) {
+	if h.cfg == nil || h.cfg.Security.PrivateNetworkOnly || h.isMember() {
+		return "", "", false
+	}
+	if h.cfg.Sharing != nil && strings.TrimSpace(h.cfg.Sharing.PublicOrigin) != "" {
+		if o := canonicalShareOrigin(strings.TrimSpace(h.cfg.Sharing.PublicOrigin)); o != "" {
+			return o, "config", !h.isAppOrigin(o, nil)
+		}
+		return "", "config", false
+	}
+	if v := h.shareSite.value.Load(); v != nil && v.origin != "" {
+		return v.origin, "settings", !v.sameOrigin && !h.isAppOrigin(v.origin, nil)
+	}
+	if def := h.defaultSharingOrigin(); def != "" {
+		return def, "default", false
+	}
+	return "", "", false
+}
+
+// appOrigins are the origins this hub's app (or its online entry hubs) answers at, plus the one this request came
+// through. Used to tell whether a configured sharing address is same-origin with the app or a dedicated host.
 func (h *Hub) appOrigins(r *http.Request) []string {
 	var raws []string
 	if h.cfg != nil {
@@ -115,6 +319,22 @@ func (h *Hub) appOrigins(r *http.Request) []string {
 		if host, port, ok := strings.Cut(strings.TrimSpace(h.cfg.Public.TLSListen), ":"); ok && host != "" && port != "" {
 			raws = append(raws, "https://"+h.cfg.Public.TLSListen)
 		}
+		raws = append(raws, h.localPublicShareOrigins()...)
+	}
+	if v := h.meshView(); v != nil {
+		self := h.hubID()
+		for _, id := range v.reachableIDs() {
+			if id == self {
+				continue
+			}
+			vh := v.hubs[id]
+			if vh == nil || !vh.reachable || vh.rec == nil || vh.rec.Center != self {
+				continue
+			}
+			raws = append(raws, vh.rec.ShareOrigins...)
+			raws = append(raws, vh.rec.AppOrigins...)
+			raws = append(raws, vh.rec.Endpoints...)
+		}
 	}
 	if r != nil {
 		scheme := "http"
@@ -123,6 +343,10 @@ func (h *Hub) appOrigins(r *http.Request) []string {
 		}
 		if r.Host != "" {
 			raws = append(raws, scheme+"://"+r.Host)
+			if scheme == "http" {
+				// Behind a TLS-terminating reverse proxy r.TLS is nil while browsers reach https://<Host>.
+				raws = append(raws, "https://"+r.Host)
+			}
 		}
 		if o := r.Header.Get("Origin"); o != "" {
 			raws = append(raws, o)
@@ -141,11 +365,18 @@ func (h *Hub) appOrigins(r *http.Request) []string {
 		if err != nil || u.Host == "" {
 			continue
 		}
-		if o := canonicalShareOrigin(u.Scheme + "://" + u.Host); o != "" {
+		if o := canonicalShareOrigin(u.Scheme + "://" + u.Host); o != "" && !slices.Contains(out, o) {
 			out = append(out, o)
 		}
 	}
 	return out
+}
+
+func (h *Hub) isAppOrigin(origin string, r *http.Request) bool {
+	if origin == "" {
+		return false
+	}
+	return slices.Contains(h.appOrigins(r), origin)
 }
 
 // normalizeSharingSite accepts what a person types: surrounding spaces, a missing scheme (https) and one trailing
@@ -164,18 +395,19 @@ func normalizeSharingSite(raw string) string {
 	return raw
 }
 
-// checkSharingSite returns the canonical origin, or a code saying why raw can't be the sharing site: not an origin,
-// one of the app's own, or refused by the checks hub.json's sharing.public_origin goes through at start (private
-// network mode, published pages, previews, the sandbox origin).
+// checkSharingSite returns the canonical origin, or a code saying why raw can't be the sharing site: not a valid
+// origin, private-network-only mode, a private/local address outsiders cannot open, or a conflict with published
+// pages, previews, or the sandbox origin.
 func (h *Hub) checkSharingSite(raw string, r *http.Request) (string, string) {
 	origin := canonicalShareOrigin(normalizeSharingSite(raw))
 	if origin == "" {
 		return "", "site_invalid"
 	}
-	for _, app := range h.appOrigins(r) {
-		if app == origin {
-			return "", "site_same_as_app"
-		}
+	if h.cfg != nil && h.cfg.Security.PrivateNetworkOnly {
+		return "", "site_private_network"
+	}
+	if !isPublicShareOrigin(origin) {
+		return "", "site_private_address"
 	}
 	if h.cfg == nil {
 		return origin, ""
@@ -195,15 +427,19 @@ func (h *Hub) checkSharingSite(raw string, r *http.Request) (string, string) {
 }
 
 type sharingSiteView struct {
-	// Origin is the sharing site in force, canonical; empty when none is.
+	// Origin is the sharing address in force, canonical; empty when none is available.
 	Origin string `json:"origin"`
-	// Source: "config" (hub.json, changed there), "settings" (set in the app) or "".
+	// DefaultOrigin is the hub's own public address (or an entry hub's) used when no separate address is set.
+	DefaultOrigin string `json:"default_origin,omitempty"`
+	// Source: "config" (hub.json, changed there), "settings" (set in the app), "default" (hub's own public address) or "".
 	Source string `json:"source"`
 	// Ready: links can be created (an origin is in force and the public viewer is installed; without the viewer an
 	// origin is set but not ready).
 	Ready bool `json:"ready"`
 	// HTTP: links travel without encryption; the app shows the warning before creating one.
 	HTTP bool `json:"http"`
+	// PrivateNetwork is true when the hub is restricted to or only configured with private-network addresses.
+	PrivateNetwork bool `json:"private_network,omitempty"`
 	// CanEdit: this caller may change it now. Reason says why not when false: "config", "private_network",
 	// "member_hub", "needs_admin" or "unavailable".
 	CanEdit bool   `json:"can_edit"`
@@ -271,14 +507,17 @@ func firstShareEligible(r *http.Request) bool {
 }
 
 func (h *Hub) sharingSiteView(ctx context.Context, r *http.Request) sharingSiteView {
-	raw, source := h.configuredSharingOrigin()
-	origin := h.sharingOrigin()
-	v := sharingSiteView{Origin: origin, Source: source}
-	if origin == "" && raw != "" {
-		v.Origin = canonicalShareOrigin(raw)
+	origin, source, _ := h.sharingOriginTarget()
+	def := h.defaultSharingOrigin()
+	v := sharingSiteView{
+		Origin:        origin,
+		DefaultOrigin: def,
+		Source:        source,
+		Ready:         origin != "" && h.publicShareBuildExists(),
+		HTTP:          strings.HasPrefix(origin, "http://"),
+		PrivateNetwork: (h.cfg != nil && h.cfg.Security.PrivateNetworkOnly) ||
+			(origin == "" && def == "" && !h.isMember()),
 	}
-	v.Ready = origin != "" && h.publicShareBuildExists()
-	v.HTTP = strings.HasPrefix(v.Origin, "http://")
 	v.CanEdit, v.Reason = h.sharingSiteEditor(ctx, r, false)
 	return v
 }
@@ -308,28 +547,36 @@ func (h *Hub) sharingSiteRoutes(api *http.ServeMux) {
 			return
 		}
 		origin := ""
+		sameOrigin := false
 		if strings.TrimSpace(in.Origin) != "" {
 			var code string
 			if origin, code = h.checkSharingSite(in.Origin, r); code != "" {
 				writeErrCode(w, http.StatusBadRequest, code, i18n.Err("sharing."+code))
 				return
 			}
+			sameOrigin = h.isAppOrigin(origin, r) || h.defaultSharingOrigin() == ""
 		}
-		rec := sharingSiteRecord{Origin: origin, SetAt: time.Now().UTC(), SetBy: principalOf(r.Context()).ID}
+		rec := sharingSiteRecord{
+			Origin:     origin,
+			SameOrigin: sameOrigin,
+			SetAt:      time.Now().UTC(),
+			SetBy:      principalOf(r.Context()).ID,
+		}
 		if err := h.store.PutSetting(ctx, sharingSiteSetting, rec); err != nil {
 			h.logf("sharing site: save: %v", err)
 			writeErr(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
 			return
 		}
 		if origin == "" {
-			h.shareSite.origin.Store(nil)
+			h.shareSite.value.Store(nil)
 			h.logf("sharing site cleared in the app")
 		} else {
-			h.shareSite.origin.Store(&origin)
-			h.logf("sharing site set in the app: %s", origin)
+			h.shareSite.value.Store(&sharingSiteValue{origin: origin, sameOrigin: sameOrigin})
+			h.logf("sharing site set in the app: %s (same_origin=%v)", origin, sameOrigin)
 		}
-		// Managers create links with the origin they were handed: hand it over now, not at the next restart.
-		h.devicesConfigChanged()
+		// Hand managers the updated origin synchronously and advertise it to entry hubs.
+		h.pushDevicesConfigNow()
+		h.meshTouch()
 		writeJSON(w, h.sharingSiteView(ctx, r))
 	})
 }

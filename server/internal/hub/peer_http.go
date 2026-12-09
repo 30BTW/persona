@@ -179,6 +179,11 @@ func (h *Hub) setupPeerHTTP(l *peerLink) {
 			if r.Context().Err() != nil {
 				return
 			}
+			if strings.HasPrefix(r.URL.Path, publicSharePrefix) {
+				shareHeaders(w)
+				shareNotFound(w)
+				return
+			}
 			if isPublicArtifactStateRoute(r.URL.Path) {
 				h.artifactStateUnavailable(w, r) // the page retries; a 404 would say the page is gone
 				return
@@ -427,6 +432,11 @@ func (h *Hub) memberForward(next http.Handler) http.Handler {
 func (h *Hub) forwardToCenter(w http.ResponseWriter, r *http.Request) {
 	c := h.centerID()
 	if h.meshForwardTo(w, r, c) {
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, publicSharePrefix) {
+		shareHeaders(w)
+		shareNotFound(w)
 		return
 	}
 	if isPublicArtifactStateRoute(r.URL.Path) {

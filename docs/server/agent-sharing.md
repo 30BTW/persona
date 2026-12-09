@@ -6,49 +6,74 @@ subscription, a transcript download, or an alternate login credential.
 
 ## Deployment and transport
 
-Configure the hub's `sharing.public_origin` explicitly, for example
-`http://share.example.test:18081` or `https://share.example.test`, or let the owner
-set it from the app (below). Both HTTP and HTTPS
-are supported. The origin must have no userinfo, path, query, fragment, or invalid
-port and must differ from the authenticated application's configured origin.
-The same host with a different port is an independent origin. Links never use
-request Host or forwarded headers. HTTPS is recommended, not mandatory.
+Conversation and Agent session share links work out of the box on a hub with an
+internet-reachable address (#26752). When no separate sharing address is set,
+the hub uses its own public address (`public_url` or `public.advertise`, or an
+online entry hub's public address when the primary hub sits behind a private
+network) and serves `/share/{token}`, `/share-assets/…`, and the anonymous
+`GET /api/public/agent-shares/{token}` route alongside the authenticated app.
+Published web pages (`artifacts.public_origin`, arbitrary owner HTML) keep
+their separate origin requirement and are not affected by this default.
 
-The independent viewer is the web build's `public-share/index.html` plus its
-`share-assets/` graph, deployed beneath the normal web distribution. The hub
-serves only `/share/{token}`, `/share-assets/…`, and the exact public GET API on
-the configured sharing host. Every other path is a real 404, including the
-application shell, admin, health, pairing, WebSocket, manifests and workers.
-A missing independent build fails closed and is not replaced with the app shell;
-creation is unavailable until the hub hands a configured origin to the manager.
-The public origin must actually be routed to the hub by the deployment's listeners
-or reverse proxy; configuring a URL alone does not open a listener.
+A separate sharing address (`sharing.public_origin` in `hub.json`, or set from
+the app below) is optional hardening. When a separate host or port is
+configured, the hub serves only `/share/{token}`, `/share-assets/…`, favicons,
+review share routes, and the exact public GET API on that host; every other
+path returns 404, including the application shell, admin, health, pairing,
+WebSocket, manifests and workers. In both same-origin and separate-origin
+modes, the independent viewer (`public-share/index.html` plus its isolated
+`share-assets/` bundle) runs with zero main-app scripts, strict CSP,
+`noindex`/`noarchive`/`nofollow`, `no-referrer`, `no-store`, `X-Frame-Options:
+DENY`, and no app credentials or cookies needed or forwarded; invalid share
+paths return 404 with those same headers and never fall through to the app
+shell. The web service worker passes `/share`, `/share/`, `/share-assets/`,
+and `/api/` directly to the network without intercepting them.
 
-### Sharing site set in the app (#26515)
+Both HTTP and HTTPS are supported; HTTPS is preferred when choosing a default
+and recommended overall. Any configured origin must have no userinfo, path,
+query, fragment, or invalid port, and links never use unvalidated request Host
+or forwarded headers. A missing independent build fails closed and is not
+replaced with the app shell; creation is unavailable until the hub hands an
+origin to the manager. When a hub is reached through a paired entry hub, the
+primary hub advertises its active sharing origin and isolation mode in its
+mesh record so the entry hub serves the public viewer and forwards the
+credential-stripped public share API back to the primary hub.
 
-When hub.json has no `sharing.public_origin`, the owner of a single-owner hub sets
-the sharing site in one step from Settings › Hub › Sharing links or from the Share
-dialog (`GET`/`PUT /api/v1/sharing/site`, `server/internal/hub/sharing_site.go`).
-The hub accepts what a person types (a missing `https://`, one trailing slash),
-holds it to `canonicalShareOrigin`, and refuses an origin the app answers at
-(`public_url`, `public.advertise`, `public.link_advertise`, the TLS listener, the
-request's own origin and `Origin` header: `site_same_as_app`), one the start-up
-checks refuse for hub.json (published pages, previews, the sandbox origin:
-`site_conflict`), and any origin in private network mode (`site_private_network`).
-The value is stored in Postgres (settings `sharing_site`, with who set it and when),
-takes effect at once (the dispatcher reads it per request, managers get it in their
-next hand-over) and is read again at start, where one that no longer passes the
-checks is ignored and logged. hub.json wins when it sets an origin (`source:
-"config"`, read-only in the app). Who may set it: a full device credential on a
-primary hub with at most one owner subject that is, or by this request becomes
-(first-share enrollment below), the sole owner's. Otherwise `403` with
-`site_needs_admin`, `site_member_hub`, `site_config` or `site_private_network`.
+### Sharing site set in the app (#26515, #26752)
 
-`GET` answers `{origin,source,ready,http,can_edit,reason?}`: `ready` when an origin
-is in force and the public viewer is installed, `http` when links travel without
-encryption (the app shows the warning beside its Create button), `reason` why
-`can_edit` is false. The Share dialog reads it as it opens and lists a missing site
-with the other prerequisites.
+When `hub.json` has no `sharing.public_origin`, the hub defaults to its own
+internet-reachable address (`source: "default"`) and needs no setup step. If
+the hub is configured only with private-network addresses (so outsiders could
+not open a link), `GET /api/v1/sharing/site` reports `origin: ""`,
+`ready: false`, `private_network: true`, and the Share dialog and Settings ›
+Hub › Sharing links explain plainly that sharing needs an internet address and
+offer a one-click button to use the public browser address when the owner
+opened Persona through a reverse proxy.
+
+The owner of a single-owner hub can also set an optional separate sharing
+address (or clear it to return to the hub's default address) in one step from
+Settings › Hub › Sharing links (`GET`/`PUT /api/v1/sharing/site`,
+`server/internal/hub/sharing_site.go`). The hub accepts what a person types (a
+missing `https://`, one trailing slash), holds it to `canonicalShareOrigin`,
+and refuses private/local addresses (`site_private_address`), origins that
+conflict with published pages, previews, or the sandbox origin
+(`site_conflict`), and any origin in private network mode
+(`site_private_network`). The value is stored in Postgres (settings
+`sharing_site`, with `same_origin`, who set it, and when), takes effect at
+once (the dispatcher reads it per request, managers receive it immediately,
+and entry hubs receive it via mesh records) and is read again at start, where
+one that no longer passes the checks is ignored and logged. `hub.json` wins
+when it sets an origin (`source: "config"`, read-only in the app). Who may set
+it: a full device credential on a primary hub with at most one owner subject
+that is, or by this request becomes (first-share enrollment below), the sole
+owner's. Otherwise `403` with `site_needs_admin`, `site_member_hub`,
+`site_config` or `site_private_network`.
+
+`GET` answers `{origin,default_origin?,source,ready,http,private_network?,can_edit,reason?}`:
+`source` is `"config"`, `"settings"`, `"default"`, or `""`; `ready` is true
+when an origin is in force and the public viewer is installed; `http` is true
+when links travel without encryption; `private_network` is true when no
+internet-reachable address is available; `reason` says why `can_edit` is false.
 
 ### Independent HTTP ingress
 

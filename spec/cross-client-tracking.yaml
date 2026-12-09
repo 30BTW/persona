@@ -1390,3 +1390,43 @@ items:
         - apple/Persona/Features/AgentSharing/AgentSharingSheet.swift
         - android/feature/chat/src/main/kotlin/persona/feature/chat/AgentShareSheet.kt
         - harmony/entry/src/main/ets/components/AgentSharingSheet.ets
+  - id: share-default-hub-address
+    title: Default conversation sharing to the hub's own public address
+    priority: P1
+    kind: feature
+    client_changes:
+      - 'Accept valid same-origin `/share/<64-char-token>` URLs (do not reject links whose origin matches the hub''s own address).'
+      - 'Read `default_origin`, `private_network`, and `source: "default"` from `GET /api/v1/sharing/site`; open straight to creating links when ready without requiring a separate sharing domain.'
+      - 'Show a plain private-network notice when `private_network` is true with no active origin, offering a one-click "Use this address" action when connected through a public reverse-proxy URL and mapping `site_private_address`.'
+      - 'Present the separate sharing address in Settings › Hub › Sharing links as optional, with a one-click "Use hub address" revert when a custom address overrides a hub default.'
+    impact: Without it, iOS rejects same-origin share links returned by newly installed hubs and mobile sheets still prompt for a separate sharing address instead of treating it as optional.
+    rollout: 'Additive server fields (`default_origin`, `private_network`, `source: "default"`) and same-origin `/share/...` dispatch; separate `sharing.public_origin` deployments and published pages (`artifacts.public_origin`) keep existing behaviour.'
+    clients:
+      server:
+        status: shipped
+        note: "Defaults conversation sharing to the hub's or entry hub's public address, propagates sharing dispatch targets across mesh entry hubs, and keeps strict CSP/noindex/no-credential protections (#26752)."
+      web:
+        status: shipped
+        note: "Accepts same-origin share links (`web/src/sharing/model.ts`), adds private-network guidance and one-click fix (`web/src/sharing/SharingDialog.tsx`), and makes separate sharing address optional with revert (`web/src/views/settings/SharingSiteSettings.tsx`) (#26752)."
+      ios:
+        status: gap
+        note: "`AgentSharePublicURLValidator` in `apple/Persona/Features/AgentSharing/AgentSharingTypes.swift` still rejects same-origin URLs and the sharing UI needs #26752 updates (listed in #26752's PR)."
+      android:
+        status: gap
+        note: "`AgentShareModel` and `AgentShareSheet` need `default_origin`, `private_network`, optional separate address, and `site_private_address` handling (#26768)."
+      harmony:
+        status: gap
+        note: "`AgentSharing.ts` and `AgentSharingSheet.ets` need `default_origin`, `private_network`, optional separate address, and `site_private_address` handling (#26769)."
+    exit_bar: Every client accepts same-origin share links, shares out of the box when the hub has a public address, treats a separate sharing address as optional, and explains private-network hubs with a one-click fix where available.
+    evidence:
+      issues: [26752, 26768, 26769]
+      paths:
+        - server/internal/hub/sharing_site.go
+        - server/internal/hub/sharing_http.go
+        - web/src/sharing/model.ts
+        - web/src/sharing/SharingDialog.tsx
+        - web/src/views/settings/SharingSiteSettings.tsx
+        - docs/server/agent-sharing.md
+        - apple/Persona/Features/AgentSharing/AgentSharingTypes.swift
+        - android/feature/chat/src/main/kotlin/persona/feature/chat/AgentShareModel.kt
+        - harmony/entry/src/main/ets/core/AgentSharing.ts

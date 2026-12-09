@@ -194,6 +194,32 @@ func (h *Hub) devicesConfigChanged() {
 	h.queueDevicesConfig(false)
 }
 
+// pushDevicesConfigNow hands every connected manager the latest config synchronously when it changed.
+func (h *Hub) pushDevicesConfigNow() {
+	d := &h.devices
+	for _, p := range h.busRoster() {
+		if p.Role != bus.RoleManager {
+			continue
+		}
+		cfg := h.devicesConfigFor(p.ID)
+		b, _ := json.Marshal(cfg)
+		d.mu.Lock()
+		same := string(b) == string(d.sent[p.ID])
+		d.mu.Unlock()
+		if !same {
+			if err := h.notifyBus(p.ID, devicewire.EventConfig, json.RawMessage(b)); err != nil {
+				continue
+			}
+			d.mu.Lock()
+			if d.sent == nil {
+				d.sent = map[string][]byte{}
+			}
+			d.sent[p.ID] = b
+			d.mu.Unlock()
+		}
+	}
+}
+
 // An explicit policy write can be repeated after the publisher activates its
 // immutable packages. It must reach managers even when the config is unchanged.
 func (h *Hub) queueDevicesConfig(checkNodes bool) {
@@ -212,27 +238,7 @@ func (h *Hub) queueDevicesConfig(checkNodes bool) {
 		checkNodes := d.nodeUpdateDue
 		d.nodeUpdateDue = false
 		d.mu.Unlock()
-		for _, p := range h.busRoster() {
-			if p.Role != bus.RoleManager {
-				continue
-			}
-			cfg := h.devicesConfigFor(p.ID)
-			b, _ := json.Marshal(cfg)
-			d.mu.Lock()
-			same := string(b) == string(d.sent[p.ID])
-			d.mu.Unlock()
-			if !same {
-				if err := h.notifyBus(p.ID, devicewire.EventConfig, json.RawMessage(b)); err != nil {
-					continue
-				}
-				d.mu.Lock()
-				if d.sent == nil {
-					d.sent = map[string][]byte{}
-				}
-				d.sent[p.ID] = b
-				d.mu.Unlock()
-			}
-		}
+		h.pushDevicesConfigNow()
 		if checkNodes && h.upd.nodesEnabled() && h.upd.isConfirmed() {
 			h.updateNodes(context.Background())
 		}

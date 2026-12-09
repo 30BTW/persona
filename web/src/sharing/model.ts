@@ -53,11 +53,66 @@ export interface SharingState {
   requiresInsecureTransportAck: boolean; transportWarning: string | null;
   issuingLinkID: string | null; issuedLinks: Record<string, boolean>;
 }
+const PRIVATE_HOST_SUFFIXES = [".localhost", ".local", ".home.arpa", ".internal", ".lan", ".localdomain", ".invalid"];
+
+function isPrivateIPv4(host: string): boolean {
+  const parts = host.split(".");
+  if (parts.length !== 4 || parts.some((p) => !/^\d+$/.test(p))) return false;
+  const nums = parts.map(Number);
+  if (nums.some((n) => n < 0 || n > 255)) return true;
+  const [a, b] = nums;
+  return a === 0
+    || a === 10
+    || (a === 100 && b >= 64 && b <= 127)
+    || a === 127
+    || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168)
+    || a >= 224;
+}
+
+function isPrivateIPv6(host: string): boolean {
+  const ip = host.toLowerCase();
+  if (ip === "::" || ip === "::1") return true;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
+  if (mapped) return isPrivateIPv4(mapped[1]);
+  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    return isPrivateIPv4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  }
+  const first = ip.split(":")[0] || "0";
+  const head = parseInt(first, 16);
+  if (Number.isNaN(head)) return true;
+  // Unique local fc00::/7, link-local fe80::/10, multicast ff00::/8.
+  return (head & 0xfe00) === 0xfc00 || (head & 0xffc0) === 0xfe80 || (head & 0xff00) === 0xff00;
+}
+
+/** Returns the browser's current origin when it is reachable from the internet (e.g. behind a reverse proxy), else "". */
+export function publicBrowserOrigin(raw?: string): string {
+  const source = raw ?? (typeof location !== "undefined" ? location.origin : "");
+  if (!source) return "";
+  try {
+    const url = new URL(source);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || !url.hostname) return "";
+    const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+    if (!host) return "";
+    if (host.includes(":")) return isPrivateIPv6(host) ? "" : url.origin;
+    if (/^\d+(?:\.\d+){3}$/.test(host)) return isPrivateIPv4(host) ? "" : url.origin;
+    if (host === "localhost" || !host.includes(".") || host.startsWith(".") || host.includes("..")) return "";
+    if (PRIVATE_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))) return "";
+    return url.origin;
+  } catch {
+    return "";
+  }
+}
+
 function validShareURL(raw: string | undefined): string | null {
   if (!raw) return null;
   try {
     const url = new URL(raw);
-    if (!["http:", "https:"].includes(url.protocol) || url.origin === location.origin || url.username || url.password || url.search || url.hash || !/^\/share\/[A-Za-z0-9_-]{64}$/.test(url.pathname)) return null;
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash || !/^\/share\/[A-Za-z0-9_-]{64}$/.test(url.pathname)) return null;
     return raw;
   } catch {
     return null;

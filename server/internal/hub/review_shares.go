@@ -362,8 +362,8 @@ func (h *Hub) reviewNotFoundPage(w http.ResponseWriter, r *http.Request) {
 		reviewNotFound(w)
 		return
 	}
-	if so := h.sharingOrigin(); so != "" {
-		if u, err := url.Parse(so); err == nil && u != nil && canonicalShareOrigin(u.Scheme+"://"+r.Host) == so {
+	if so, dedicated := h.sharingDispatchTarget(); dedicated && so != "" {
+		if matchesShareOriginHost(r, so) {
 			publicpage.WriteUnavailableHTML(w, r, http.StatusNotFound)
 			return
 		}

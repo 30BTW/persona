@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/db"
@@ -122,23 +123,40 @@ func TestFirstShareKeepsApprovalOnMultiOwnerHub(t *testing.T) {
 	}
 }
 
-// The owner sets the sharing site from the app in one step: checked, stored in the database, in force at once (the
-// dispatcher and the managers' hand-over), and again after a restart. hub.json still wins when it sets one.
+// A fresh hub with a public address shares on its own address by default; an optional separate sharing address can be
+// set from the app (checked, persisted in Postgres, applied at once with dedicated isolation, and reverted to default
+// when cleared). hub.json still wins when it sets one.
 func TestSharingSiteSetInApp(t *testing.T) {
 	ctx := context.Background()
 	h, store, id, tok := firstShareHub(t)
 
 	code, view := shareSiteCall(t, h, http.MethodGet, "/api/v1/sharing/site", tok, "en", nil)
-	if code != http.StatusOK || view["origin"] != "" || view["ready"] != false || view["can_edit"] != true {
-		t.Fatalf("fresh hub sharing site = %d %v", code, view)
+	if code != http.StatusOK || view["origin"] != "https://app.example.test" || view["default_origin"] != "https://app.example.test" ||
+		view["source"] != "default" || view["ready"] != h.publicShareBuildExists() || view["private_network"] == true || view["can_edit"] != true {
+		t.Fatalf("fresh public hub sharing site = %d %v", code, view)
+	}
+	if h.sharingOrigin() != "https://app.example.test" {
+		t.Fatalf("default sharing origin = %q, want https://app.example.test", h.sharingOrigin())
+	}
+	if h.publicShareBuildExists() {
+		if got := h.devicesConfigFor(devicesOwner).SharePublicOrigin; got != "https://app.example.test" {
+			t.Fatalf("managers handed default origin %q", got)
+		}
 	}
 
+	lanHost := netip.AddrFrom4([4]byte{192, 168, 1, 10}).String()
+	cgnatHost := netip.AddrFrom4([4]byte{100, 64, 1, 2}).String()
 	for _, tc := range []struct{ origin, code string }{
 		{"not a url at all", "site_invalid"},
 		{"https://share.example.test/path", "site_invalid"},
 		{"ftp://share.example.test", "site_invalid"},
-		{"https://app.example.test", "site_same_as_app"}, // public_url
-		{"app.example.test", "site_same_as_app"},         // what someone types, scheme and all
+		{"http://" + lanHost + ":18660", "site_private_address"},
+		{"http://127.0.0.1:18660", "site_private_address"},
+		{"http://localhost:18660", "site_private_address"},
+		{"http://" + cgnatHost + ":18660", "site_private_address"},
+		{"https://my-mac.local", "site_private_address"},
+		{"https://hub.internal", "site_private_address"},
+		{"http://myhost:18660", "site_private_address"},
 	} {
 		code, out := shareSiteCall(t, h, http.MethodPut, "/api/v1/sharing/site", tok, "en", map[string]string{"origin": tc.origin})
 		if code != http.StatusBadRequest || out["code"] != tc.code {
@@ -148,21 +166,23 @@ func TestSharingSiteSetInApp(t *testing.T) {
 			t.Fatalf("PUT %q has no message: %v", tc.origin, out)
 		}
 	}
-	if h.sharingOrigin() != "" {
-		t.Fatal("a refused sharing site was applied")
+	if h.sharingOrigin() != "https://app.example.test" {
+		t.Fatalf("a refused sharing site changed the default: %q", h.sharingOrigin())
 	}
 
+	// Setting an optional separate sharing address applies dedicated isolation at once.
 	code, view = shareSiteCall(t, h, http.MethodPut, "/api/v1/sharing/site", tok, "en", map[string]string{"origin": " share.example.test/ "})
-	if code != http.StatusOK || view["origin"] != "https://share.example.test" || view["source"] != "settings" || view["can_edit"] != true {
+	if code != http.StatusOK || view["origin"] != "https://share.example.test" || view["default_origin"] != "https://app.example.test" ||
+		view["source"] != "settings" || view["can_edit"] != true {
 		t.Fatalf("PUT sharing site = %d %v", code, view)
 	}
-	if h.sharingOrigin() != "https://share.example.test" {
-		t.Fatalf("sharing origin in force = %q", h.sharingOrigin())
+	if got, src, dedicated := h.sharingOriginTarget(); got != "https://share.example.test" || src != "settings" || !dedicated {
+		t.Fatalf("sharing origin target = (%q, %q, %v)", got, src, dedicated)
 	}
 	if b, err := store.OwnerBinding(ctx, h.hubID(), id); err != nil || b.Subject == nil {
 		t.Fatalf("setting the site did not make the device the owner's: %+v, %v", b, err)
 	}
-	// In force at once: share paths on the new host never reach the app.
+	// Dedicated separate host returns 404 on non-share paths (never reaches the app).
 	called := false
 	handler := h.sharingDispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }))
 	w := httptest.NewRecorder()
@@ -176,21 +196,34 @@ func TestSharingSiteSetInApp(t *testing.T) {
 		}
 	}
 
-	// A restart reads it back.
+	// A restart reads it back as dedicated.
 	h2 := newTestHub(t)
 	h2.store = store
 	h2.cfg.PublicURL = h.cfg.PublicURL
 	h2.loadSharingSite(ctx)
-	if h2.sharingOrigin() != "https://share.example.test" {
-		t.Fatalf("after a restart the sharing origin is %q", h2.sharingOrigin())
+	if got, src, dedicated := h2.sharingOriginTarget(); got != "https://share.example.test" || src != "settings" || !dedicated {
+		t.Fatalf("after a restart the sharing origin is (%q, %q, %v)", got, src, dedicated)
 	}
 
-	// Clearing it.
-	if code, view := shareSiteCall(t, h, http.MethodPut, "/api/v1/sharing/site", tok, "en", map[string]string{"origin": ""}); code != http.StatusOK || view["origin"] != "" {
+	// Clearing it reverts to the hub's own public address by default.
+	if code, view := shareSiteCall(t, h, http.MethodPut, "/api/v1/sharing/site", tok, "en", map[string]string{"origin": ""}); code != http.StatusOK ||
+		view["origin"] != "https://app.example.test" || view["source"] != "default" {
 		t.Fatalf("clear = %d %v", code, view)
 	}
-	if h.sharingOrigin() != "" {
-		t.Fatal("cleared sharing site still in force")
+	if got, src, dedicated := h.sharingOriginTarget(); got != "https://app.example.test" || src != "default" || dedicated {
+		t.Fatalf("after clear target = (%q, %q, %v)", got, src, dedicated)
+	}
+
+	// Setting the hub's own public address explicitly is allowed and stays same-origin (never locks out /).
+	if code, view := shareSiteCall(t, h, http.MethodPut, "/api/v1/sharing/site", tok, "en", map[string]string{"origin": "app.example.test"}); code != http.StatusOK ||
+		view["origin"] != "https://app.example.test" || view["source"] != "settings" {
+		t.Fatalf("PUT own app origin = %d %v", code, view)
+	}
+	called = false
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://app.example.test/", nil))
+	if !called {
+		t.Fatal("same-origin setting locked out the app root")
 	}
 
 	// hub.json wins and is changed there.
@@ -205,7 +238,6 @@ func TestSharingSiteSetInApp(t *testing.T) {
 	h.cfg.Sharing = nil
 
 	// Private network mode refuses public links altogether.
-	// (The hub answers only its private network then, so the check is called directly.)
 	h.cfg.Security.PrivateNetworkOnly = true
 	if _, code := h.checkSharingSite("https://share.example.test", nil); code != "site_private_network" {
 		t.Fatalf("sharing site in private network mode = %q, want site_private_network", code)
@@ -214,6 +246,10 @@ func TestSharingSiteSetInApp(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+tok)
 	if ok, reason := h.sharingSiteEditor(ctx, r, false); ok || reason != "private_network" {
 		t.Fatalf("editor in private network mode = %v %q", ok, reason)
+	}
+	pv := h.sharingSiteView(ctx, r)
+	if pv.Origin != "" || pv.Ready || !pv.PrivateNetwork || pv.CanEdit || pv.Reason != "private_network" {
+		t.Fatalf("private network mode view = %+v", pv)
 	}
 	h.cfg.Security.PrivateNetworkOnly = false
 
@@ -224,17 +260,54 @@ func TestSharingSiteSetInApp(t *testing.T) {
 	}
 }
 
-// A request's own origin is the app's even when hub.json does not list it (an address on the LAN, a TLS port).
-func TestSharingSiteRefusesTheRequestsOwnOrigin(t *testing.T) {
-	h, _, _, tok := firstShareHub(t)
-	r := httptest.NewRequest(http.MethodPut, "https://192.0.2.10:18662/api/v1/sharing/site", bytes.NewReader([]byte(`{"origin":"https://192.0.2.10:18662"}`)))
+// A hub configured only with a private address reports private_network=true and no default origin; saving the public
+// reverse-proxy address the owner opened Persona with enables sharing in same-origin mode without locking out "/".
+func TestSharingSitePrivateNetworkHubAndOneClickFix(t *testing.T) {
+	ctx := context.Background()
+	h, store, _, tok := firstShareHub(t)
+	lanURL := "http://" + netip.AddrFrom4([4]byte{192, 168, 1, 10}).String() + ":18660"
+	h.cfg.PublicURL = lanURL
+
+	r := httptest.NewRequest(http.MethodGet, lanURL+"/api/v1/sharing/site", nil)
+	r.RemoteAddr = netip.AddrFrom4([4]byte{192, 168, 1, 20}).String() + ":12345"
 	r.Header.Set("Authorization", "Bearer "+tok)
-	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	h.routes().ServeHTTP(w, r)
+	var view map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &view)
+	if w.Code != http.StatusOK || view["origin"] != "" || view["ready"] != false || view["private_network"] != true || view["can_edit"] != true {
+		t.Fatalf("private hub GET sharing site = %d %v", w.Code, view)
+	}
+
+	// Saving the owner's public reverse-proxy address succeeds and stays same-origin (also after restart).
+	putReq := httptest.NewRequest(http.MethodPut, "https://proxy.example.test/api/v1/sharing/site", bytes.NewReader([]byte(`{"origin":"https://proxy.example.test"}`)))
+	putReq.Header.Set("Authorization", "Bearer "+tok)
+	putReq.Header.Set("Origin", "https://proxy.example.test")
+	putReq.Header.Set("Content-Type", "application/json")
+	pw := httptest.NewRecorder()
+	h.routes().ServeHTTP(pw, putReq)
 	var out map[string]any
-	_ = json.Unmarshal(w.Body.Bytes(), &out)
-	if w.Code != http.StatusBadRequest || out["code"] != "site_same_as_app" {
-		t.Fatalf("PUT the request's own origin = %d %v", w.Code, out)
+	_ = json.Unmarshal(pw.Body.Bytes(), &out)
+	if pw.Code != http.StatusOK || out["origin"] != "https://proxy.example.test" || out["source"] != "settings" || out["private_network"] == true {
+		t.Fatalf("PUT reverse-proxy origin = %d %v", pw.Code, out)
+	}
+	if got, src, dedicated := h.sharingOriginTarget(); got != "https://proxy.example.test" || src != "settings" || dedicated {
+		t.Fatalf("reverse-proxy target = (%q, %q, %v), want same-origin", got, src, dedicated)
+	}
+	appCalled := false
+	disp := h.sharingDispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { appCalled = true; w.WriteHeader(http.StatusNoContent) }))
+	rw := httptest.NewRecorder()
+	disp.ServeHTTP(rw, httptest.NewRequest(http.MethodGet, "https://proxy.example.test/", nil))
+	if !appCalled || rw.Code != http.StatusNoContent {
+		t.Fatalf("same-origin reverse-proxy app root = %d (called=%v), want 204", rw.Code, appCalled)
+	}
+
+	// After a restart, the saved SameOrigin flag keeps "/" serving the app.
+	h2 := newTestHub(t)
+	h2.store = store
+	h2.cfg.PublicURL = h.cfg.PublicURL
+	h2.loadSharingSite(ctx)
+	if got, src, dedicated := h2.sharingOriginTarget(); got != "https://proxy.example.test" || src != "settings" || dedicated {
+		t.Fatalf("after restart reverse-proxy target = (%q, %q, %v), want same-origin", got, src, dedicated)
 	}
 }

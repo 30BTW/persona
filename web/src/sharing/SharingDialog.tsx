@@ -14,7 +14,7 @@ import { onSegmentKey, SegmentedTrack } from "../ui/Segmented";
 import { ShareSize } from "../ui/share-tokens";
 import "../ui/share-tokens.css";
 import { SharesClient } from "./client";
-import { EXPIRY_DAYS, SharingModel, type ExpiryChoice, type Missing } from "./model";
+import { EXPIRY_DAYS, publicBrowserOrigin, SharingModel, type ExpiryChoice, type Missing } from "./model";
 import type { Catalog, PublicMessage, Selection, ShareMetadata, ShareTargetKind } from "./types";
 
 // The Share dialog (#26515; docs/design/DESIGN_SYSTEM.md 4.9), one for a Persona conversation and an Agent session:
@@ -179,31 +179,56 @@ function Need({ model, need, computer }: { model: SharingModel; need: Missing; c
   }
 }
 
-const SITE_ERRORS = new Set(["site_invalid", "site_same_as_app", "site_conflict", "site_private_network", "site_config", "site_member_hub", "site_needs_admin"]);
-/** The sharing address: set here in one step when this device may, said plainly when it may not. */
+const SITE_ERRORS = new Set(["site_invalid", "site_private_address", "site_same_as_app", "site_conflict", "site_private_network", "site_config", "site_member_hub", "site_needs_admin"]);
+/** The sharing address: only shown when the hub has no internet-reachable address (or is missing the viewer build). */
 function SiteNeed({ model }: { model: SharingModel }) {
   const s = model.state; const site = s.site;
   const [value, setValue] = useState("");
+  const [manual, setManual] = useState(false);
   const id = useId();
+  if (site?.origin && !site.ready) {
+    return <><strong>{label("need_site_unready")}</strong><p>{label("site_unready")}</p></>;
+  }
+  if (site?.reason === "private_network") {
+    return <><strong>{label("need_site_off")}</strong><p>{label("site_private_network")}</p></>;
+  }
   if (site && !site.can_edit) {
-    const why = site.origin ? "site_unready" : site.reason === "private_network" ? "site_private_network" : site.reason === "member_hub" ? "site_member_hub" : site.reason === "config" ? "site_unready" : "site_needs_admin";
-    return <><strong>{label(site.reason === "private_network" ? "need_site_off" : "need_site")}</strong><p>{label(why)}</p></>;
+    const why = site.reason === "member_hub" ? "site_member_hub" : site.reason === "config" ? "site_unready" : site.private_network ? "site_private_needs_admin" : "site_needs_admin";
+    return <><strong>{label(site.private_network ? "need_site_private" : "need_site")}</strong><p>{label(why)}</p></>;
   }
   if (!site) return <><strong>{label("need_site")}</strong><p>{label("site_needs_admin")}</p></>;
   const error = s.siteError ? label(SITE_ERRORS.has(s.siteError) ? s.siteError : "site_failure") : "";
+  const suggested = publicBrowserOrigin();
+  if (suggested && !manual) {
+    return (
+      <div className="share-stack share-site" data-settings-sharing-site>
+        <div>
+          <strong>{label("need_site_private")}</strong>
+          <p>{label("need_site_private_current")}</p>
+        </div>
+        <div className="share-site-suggested" data-sharing-site-suggested>{suggested}</div>
+        <div className="share-buttons">
+          <Button size="sm" tone="primary" className="whitespace-nowrap" disabled={s.siteBusy} busy={s.siteBusy} onClick={() => void model.saveSite(suggested)} testId="sharing-site-use-current">{label("site_use_current")}</Button>
+          <Button size="sm" tone="quiet" className="whitespace-nowrap" disabled={s.siteBusy} onClick={() => setManual(true)} testId="sharing-site-other">{label("site_use_other")}</Button>
+        </div>
+        {error && <p role="alert" className="share-error share-label">{error}</p>}
+      </div>
+    );
+  }
   return (
     <form className="share-stack share-site" data-settings-sharing-site onSubmit={(e) => { e.preventDefault(); void model.saveSite(value); }}>
       <div>
-        <label htmlFor={id}><strong>{label("need_site")}</strong></label>
-        <p>{label("need_site_body")}</p>
+        <label htmlFor={id}><strong>{label("need_site_private")}</strong></label>
+        <p>{label("need_site_private_body")}</p>
       </div>
       <div className="share-site-row">
         <input id={id} className="share-field share-site-field" type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder={label("site_placeholder")} value={value}
           aria-invalid={Boolean(error) || undefined} aria-describedby={error ? `${id}-error` : undefined} onChange={(e) => setValue(e.target.value)} disabled={s.siteBusy} />
-        <Button type="submit" tone="primary" disabled={!value.trim() || s.siteBusy} busy={s.siteBusy} testId="sharing-site-save">{label("site_save")}</Button>
+        <Button type="submit" tone="primary" className="whitespace-nowrap" disabled={!value.trim() || s.siteBusy} busy={s.siteBusy} testId="sharing-site-save">{label("site_save")}</Button>
+        {suggested && <Button type="button" tone="quiet" className="whitespace-nowrap" disabled={s.siteBusy} onClick={() => setManual(false)}>{label("site_back_current")}</Button>}
       </div>
       {error && <p id={`${id}-error`} role="alert" className="share-error share-label">{error}</p>}
-      {!value.trim() && !error && <p className="share-label">{label("site_save_hint")}</p>}
+      {!value.trim() && !error && <p className="share-label" data-sharing-site-hint>{label("site_save_missing")}</p>}
     </form>
   );
 }

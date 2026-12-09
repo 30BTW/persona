@@ -3394,12 +3394,15 @@ One way in and one dialog for a Persona conversation and an Agent session (#2651
 conversation's header at every width (`share`), and Share… first in a conversation's ⋯ and first in an Agent's More.
 The dialog serves everyday owners: plain words, never enrollment, owners, hubs' roles or engines.
 
-- **Prerequisites at once.** The dialog reads the links, the conversation and the sharing site together as it opens
-  and lists everything missing in one numbered list ("Before you can share"), each with its fix where the owner can
-  make it: the sharing address as a field with Save (applied by the hub at once), "It's mine" for an Agent session
-  started outside Persona, Check again for an offline computer or an outdated node. What only an administrator can do
-  (a new device on a hub with more than one person, an assistant without a sharing owner) says who to ask. The form
-  is never shown while a link cannot be made.
+- **Prerequisites at once.** Conversation share links use the hub's own public address by default so a newly installed
+  hub needs no sharing-address setup (#26752); a separate sharing address is optional in Settings › Hub › Sharing links.
+  The dialog reads the links, the conversation and the sharing site together as it opens and lists everything missing in
+  one numbered list ("Before you can share"), each with its fix where the owner can make it: when the hub is only
+  reachable on a private network, a plain notice with a one-click "Use this address" button (when opened through a
+  public reverse-proxy address) or an internet-address field with Save and an explicit disabled-button hint; "It's mine"
+  for an Agent session started outside Persona; Check again for an offline computer or an outdated node. What only an
+  administrator can do (a new device on a hub with more than one person, an assistant without a sharing owner) says who
+  to ask. The form is never shown while a link cannot be made.
 - **Links as rows.** Each active link is one row: the address (one line, truncated), **Copy** and **Stop sharing**,
   then a quiet line of what it holds and when it expires, and Edit. Stop sharing asks once (4.4 rung 2) and toasts.
   A new link is copied as it is made and marked. Stopped and expired links fold under one header.

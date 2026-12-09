@@ -106,9 +106,10 @@
 .share-need-body p { margin: 0; }
 .share-need-body .share-buttons { margin-top: var(--share-space-xs); }
 .share-site { gap: var(--share-space-s); }
+.share-site-suggested { font-family: var(--share-mono); font-size: var(--share-code); padding: var(--share-space-xs) var(--share-space-s); border-radius: var(--share-control-radius); background: var(--field); border: 1px solid var(--line); color: var(--ink); overflow-wrap: anywhere; user-select: all; }
 .share-site-row { display: flex; flex-wrap: wrap; gap: var(--share-space-s); min-width: 0; }
 .share-site-field { flex: 1 1 14rem; min-width: 0; min-height: 2rem; padding-block: 0; font-size: 0.8125rem; }
-.share-site-row > button { min-height: 2rem; }
+.share-site-row > button, .share-site .share-buttons > button { min-height: 2rem; }
 .share-links { gap: var(--share-space-m); }
 .share-link-card { display: flex; flex-direction: column; min-width: 0; border-radius: var(--share-radius); background: var(--surface); box-shadow: var(--shadow-card); overflow: hidden; }
 .share-link-row { display: flex; flex-direction: column; gap: var(--share-space-s); padding: var(--share-space-m); min-width: 0; }

@@ -22,6 +22,9 @@ type hubRecord struct {
 	Term                   int64               `json:"term,omitempty"`
 	Machines               []recMachine        `json:"machines,omitempty"`
 	AppOrigins             []string            `json:"app_origins,omitempty"`
+	ShareOrigins           []string            `json:"share_origins,omitempty"`
+	SharingOrigin          string              `json:"sharing_origin,omitempty"`
+	SharingDedicated       bool                `json:"sharing_dedicated,omitempty"`
 	ArtifactsOrigin        string              `json:"artifacts_origin,omitempty"`
 	ArtifactsAliasOrigins  []string            `json:"artifacts_alias_origins,omitempty"`
 	ArtifactsAllowIndexing bool                `json:"artifacts_allow_indexing,omitempty"`

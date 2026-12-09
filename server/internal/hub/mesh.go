@@ -265,7 +265,12 @@ func (h *Hub) buildRecord() *hubRecord {
 	ms.mu.Unlock()
 	rec.Machines = h.recordEntries() // how the manager reaches each (devices_link.go)
 	rec.AppOrigins = h.localArtifactAppOrigins()
+	rec.ShareOrigins = h.localPublicShareOrigins()
 	if h.isCenter() {
+		if origin, _, dedicated := h.sharingOriginTarget(); origin != "" {
+			rec.SharingOrigin = origin
+			rec.SharingDedicated = dedicated
+		}
 		if origin := h.artifactsOrigin(); origin != "" {
 			rec.ArtifactsOrigin = origin
 			rec.ArtifactsAliasOrigins = h.localArtifactsAliasOrigins()
@@ -474,6 +479,8 @@ func (h *Hub) viewLoop(ctx context.Context) {
 	resend := time.NewTicker(revocationResendEvery)
 	defer resend.Stop()
 	var applied *meshView
+	var lastShareOrigin string
+	var lastShareDedicated bool
 	for {
 		select {
 		case <-ctx.Done():
@@ -486,6 +493,14 @@ func (h *Hub) viewLoop(ctx context.Context) {
 		v := ms.view.Load()
 		if reachableHubs(applied) != reachableHubs(v) {
 			h.sendLinkEndpoints()
+		}
+		if h.isCenter() {
+			shareOrigin, _, shareDedicated := h.sharingOriginTarget()
+			if shareOrigin != lastShareOrigin || shareDedicated != lastShareDedicated {
+				lastShareOrigin, lastShareDedicated = shareOrigin, shareDedicated
+				h.devicesConfigChanged()
+				h.meshTouch()
+			}
 		}
 		h.fleetRegroup()
 		h.handOverCredentials()

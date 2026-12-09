@@ -157,27 +157,36 @@ describe("sharing uses the frozen HTTP contract", () => {
     expect(formatTimeRange(day, day)).not.toContain("–");
   });
 
-  it("drops invalid or same-origin URLs from list and rejects them from issueLink", async () => {
+  it("accepts valid same-origin share URLs while still rejecting invalid shapes", async () => {
+    const sameOriginLink = `${location.origin}/share/${"A".repeat(64)}`;
     const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
       if (String(url).endsWith("/link") && init?.method === "POST") {
-        return response({ share: share(), public_url: `${location.origin}/share/${"A".repeat(64)}` });
+        if (String(url).includes("/bad-path/")) {
+          return response({ share: share({ share_id: "bad-path" }), public_url: "https://share.example.com/not-share/short" });
+        }
+        return response({ share: share({ share_id: "same-origin" }), public_url: sameOriginLink });
       }
       return response({
         shares: [
-          share({ share_id: "same-origin", public_url: `${location.origin}/share/${"A".repeat(64)}` }),
+          share({ share_id: "same-origin", public_url: sameOriginLink }),
           share({ share_id: "bad-path", public_url: "https://share.example.com/not-share/short" }),
+          share({ share_id: "bad-query", public_url: `https://share.example.com/share/${"C".repeat(64)}?x=1` }),
           share({ share_id: "good", public_url: `https://share.example.com/share/${"B".repeat(64)}` }),
         ],
       });
     });
     const model = setup(fetch);
     await model.list();
-    expect(model.state.shares.find((s) => s.share_id === "same-origin")?.public_url).toBeUndefined();
+    expect(model.state.shares.find((s) => s.share_id === "same-origin")?.public_url).toBe(sameOriginLink);
     expect(model.state.shares.find((s) => s.share_id === "bad-path")?.public_url).toBeUndefined();
+    expect(model.state.shares.find((s) => s.share_id === "bad-query")?.public_url).toBeUndefined();
     expect(model.state.shares.find((s) => s.share_id === "good")?.public_url).toBe(`https://share.example.com/share/${"B".repeat(64)}`);
     await model.issueLink("same-origin");
+    expect(model.state.error).toBeNull();
+    expect(model.state.shares.find((s) => s.share_id === "same-origin")?.public_url).toBe(sameOriginLink);
+    await model.issueLink("bad-path");
     expect(model.state.error).toBe("invalid_response");
-    expect(model.state.shares.find((s) => s.share_id === "same-origin")?.public_url).toBeUndefined();
+    expect(model.state.shares.find((s) => s.share_id === "bad-path")?.public_url).toBeUndefined();
     model.dispose();
   });
 
