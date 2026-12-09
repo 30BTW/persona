@@ -2,6 +2,7 @@ package update
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -34,6 +35,8 @@ import (
 const DeployedCommitsName = "deployed-commits.txt"
 
 const DeployedCommitsHeader = "# persona deployed commits v1"
+
+const maxDeployedManifestSize = 8 << 20
 
 var (
 	squashSubject = lazyre.New(`\(#([0-9]+)\)\s*$`)
@@ -172,7 +175,6 @@ type deployedFile struct {
 
 // For returns the manifest that names the running build, or nil when none does.
 func (c *DeploymentFiles) For(hub string, paths []string) *DeploymentHistory {
-	const maxManifestSize = 8 << 20
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.files == nil {
@@ -180,7 +182,7 @@ func (c *DeploymentFiles) For(hub string, paths []string) *DeploymentHistory {
 	}
 	for _, p := range paths {
 		st, err := os.Stat(p)
-		if err != nil || !st.Mode().IsRegular() || st.Size() > maxManifestSize {
+		if err != nil || !st.Mode().IsRegular() || st.Size() > maxDeployedManifestSize {
 			continue
 		}
 		f, ok := c.files[p]
@@ -189,9 +191,9 @@ func (c *DeploymentFiles) For(hub string, paths []string) *DeploymentHistory {
 			if err != nil {
 				continue
 			}
-			raw, err := io.ReadAll(io.LimitReader(file, maxManifestSize+1))
+			raw, err := io.ReadAll(io.LimitReader(file, maxDeployedManifestSize+1))
 			file.Close()
-			if err != nil || len(raw) > maxManifestSize {
+			if err != nil || len(raw) > maxDeployedManifestSize {
 				continue
 			}
 			f = deployedFile{size: st.Size(), mod: st.ModTime(), list: parseDeployedCommits(string(raw))}
@@ -202,6 +204,54 @@ func (c *DeploymentFiles) For(hub string, paths []string) *DeploymentHistory {
 		}
 	}
 	return nil
+}
+
+// PruneStaleDeployedCommits removes regular deployed-commits manifests in paths whose header matches
+// DeployedCommitsHeader and whose first commit does not match head. Unrecognized files, symlinks, matching manifests,
+// and calls with an empty or too-short head are left untouched.
+func PruneStaleDeployedCommits(paths []string, head string) ([]string, error) {
+	head = commitPrefix(strings.TrimSuffix(strings.TrimSpace(head), "-dirty"))
+	if head == "" {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(paths))
+	var removed []string
+	var errs []error
+	for _, rawPath := range paths {
+		if rawPath == "" {
+			continue
+		}
+		p := filepath.Clean(rawPath)
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		st, err := os.Lstat(p)
+		if err != nil || !st.Mode().IsRegular() || st.Size() > maxDeployedManifestSize {
+			continue
+		}
+		file, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		raw, err := io.ReadAll(io.LimitReader(file, maxDeployedManifestSize+1))
+		file.Close()
+		if err != nil || len(raw) > maxDeployedManifestSize {
+			continue
+		}
+		list := parseDeployedCommits(string(raw))
+		if list == nil || list.runs(head) {
+			continue
+		}
+		if err := os.Remove(p); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		removed = append(removed, p)
+	}
+	return removed, errors.Join(errs...)
 }
 
 // DeployedHead recovers the running commit from the build stamp or the git-describe version.

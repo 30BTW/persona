@@ -1212,3 +1212,42 @@ func TestUpdateNowConfirmsAcceptedWaitingAttempt(t *testing.T) {
 	}
 	waitFor(t, "explicitly confirmed restart", func() bool { return len(execs()) == 1 })
 }
+
+func TestFinishConfirmationPrunesStaleDeployedCommits(t *testing.T) {
+	oldSHA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	curSHA := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+	h := newTestHub(t)
+	h.build.Commit = curSHA
+	h.build.Version = "v1.0.0-202612090400"
+	h.build.Number = 202612090400
+
+	binDir := filepath.Join(h.cfg.dir, "bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stalePath := filepath.Join(binDir, update.DeployedCommitsName)
+	staleBody := update.DeployedCommitsHeader + "\n# repo: example/persona\n" + oldSHA + " fix: prior direct deploy (#10)\n"
+	if err := os.WriteFile(stalePath, []byte(staleBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	matchPath := filepath.Join(h.cfg.dir, update.DeployedCommitsName)
+	matchBody := update.DeployedCommitsHeader + "\n# repo: example/persona\n" + curSHA + " fix: current release (#11)\n"
+	if err := os.WriteFile(matchPath, []byte(matchBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	h.upd.finishConfirmation(context.Background(), update.Pending{
+		FromVersion: "v1.0.0-202612090300",
+		ToVersion:   h.build.Version,
+		ToBuild:     h.build.Number,
+		Started:     time.Now().Add(-time.Second),
+	})
+
+	if _, err := os.Stat(stalePath); !os.IsNotExist(err) {
+		t.Fatalf("expected stale deployed-commits.txt to be removed, err=%v", err)
+	}
+	if _, err := os.Stat(matchPath); err != nil {
+		t.Fatalf("expected matching deployed-commits.txt to remain, err=%v", err)
+	}
+}

@@ -705,6 +705,7 @@ func (u *updater) finishConfirmation(ctx context.Context, p update.Pending) {
 		}
 	}
 	update.ClearAdoption(u.dir, p)
+	u.pruneStaleDeployedCommits(p)
 	u.set("updated", "", why)
 	u.h.logf("update: %s -> %s confirmed", p.FromVersion, p.ToVersion)
 	if p.Auto { // one the user started is watched in the app
@@ -717,6 +718,37 @@ func (u *updater) finishConfirmation(ctx context.Context, p update.Pending) {
 	if nodeErr == nil {
 		u.removeDownloads(u.stagedDir(p.ToBuild))
 	} // retain failed package preparation for recovery
+}
+
+// pruneStaleDeployedCommits drops deployed-commits.txt manifests left over from an earlier direct deploy whose head
+// no longer matches the newly confirmed Hub build, so deploy checks fall back cleanly instead of keeping stale files.
+func (u *updater) pruneStaleDeployedCommits(p update.Pending) {
+	head := update.DeployedHead(u.h.build.Version, u.h.build.Commit)
+	if head == "" {
+		return
+	}
+	dir := u.h.cfg.dir
+	if dir == "" {
+		dir = filepath.Dir(u.dir)
+	}
+	paths := update.DeployedCommitPaths(dir)
+	if p.Target != "" {
+		targetManifest := filepath.Join(filepath.Dir(p.Target), update.DeployedCommitsName)
+		if !slices.Contains(paths, targetManifest) {
+			paths = append(paths, targetManifest)
+		}
+	}
+	removed, err := update.PruneStaleDeployedCommits(paths, head)
+	short := head
+	if len(short) > 12 {
+		short = short[:12]
+	}
+	for _, path := range removed {
+		u.h.logf("update: removed stale %s (running %s)", path, short)
+	}
+	if err != nil {
+		u.h.logf("update: prune stale %s: %v", update.DeployedCommitsName, err)
+	}
 }
 
 // offline lists which of ids are not connected.
