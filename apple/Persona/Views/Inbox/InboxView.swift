@@ -2259,10 +2259,8 @@ struct InboxDetailView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: Theme.Space.s)
-                Label(showsOriginalSource ? String(localized: "Collapse") : String(localized: "View original"), systemImage: Theme.Icon.openDocument)
-                    .font(Theme.Font.captionMedium)
-                    .foregroundStyle(Theme.accent)
-                    .lineLimit(1)
+                // The item's own chat or mail, under the summary: the shared fold's Original (3.10.1 `.raw`, #23900).
+                DisclosureLabel(kind: .raw, open: showsOriginalSource)
                     .fixedSize()
                     .layoutPriority(1)
             }
@@ -2272,6 +2270,7 @@ struct InboxDetailView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .accessibilityValue(showsOriginalSource ? String(localized: "Expanded") : String(localized: "Collapsed [Readiness Card ee6046]"))
         .accessibilityIdentifier("inbox.detail.source")
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }

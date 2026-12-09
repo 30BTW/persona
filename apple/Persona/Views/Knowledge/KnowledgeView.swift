@@ -1096,9 +1096,11 @@ struct KnowledgeDetailView: View {
                     .accessibilityIdentifier("kb.moment")
             }
             if moments.count > Self.linksShown {
+                // Show All N / Show Less (3.10.1 `.all`, #23900).
                 Button { withAnimation(Theme.Motion.standard) { allMoments.toggle() } } label: {
-                    Text(allMoments ? String(localized: "Collapse") : String(localized: "All \(moments.count) [Knowledge View 7c7192]")).font(Theme.Font.secondaryMedium).lineLimit(1)
+                    DisclosureLabel(kind: .all(moments.count), open: allMoments)
                 }
+                .accessibilityValue(allMoments ? String(localized: "Expanded") : String(localized: "Collapsed [Readiness Card ee6046]"))
             }
         } header: { sectionHeader(String(localized: "Related \(KBMoments.feedName(moments))"), moments.count) }
     }
@@ -1159,8 +1161,9 @@ struct KnowledgeDetailView: View {
             }
             if matches.count > Self.matchesShown {
                 Button { withAnimation(Theme.Motion.standard) { allMatches.toggle() } } label: {
-                    Text(allMatches ? String(localized: "Collapse") : String(localized: "Show All \(matches.count) Matches")).font(Theme.Font.secondaryMedium).lineLimit(1)
+                    DisclosureLabel(kind: .all(matches.count), open: allMatches)
                 }
+                .accessibilityValue(allMatches ? String(localized: "Expanded") : String(localized: "Collapsed [Readiness Card ee6046]"))
             }
         } header: {
             HStack(spacing: Theme.Space.sm) {
@@ -1186,8 +1189,9 @@ struct KnowledgeDetailView: View {
             }
             if lines.count > Self.logShown {
                 Button { withAnimation(Theme.Motion.standard) { allLog.toggle() } } label: {
-                    Text(allLog ? String(localized: "Collapse") : String(localized: "Show All \(lines.count) Entries")).font(Theme.Font.secondaryMedium).lineLimit(1)
+                    DisclosureLabel(kind: .all(lines.count), open: allLog)
                 }
+                .accessibilityValue(allLog ? String(localized: "Expanded") : String(localized: "Collapsed [Readiness Card ee6046]"))
                 .listRowSeparator(.hidden)
             }
         } header: { sectionHeader(String(localized: "Timeline [Knowledge View f1241a]"), lines.count) }
@@ -1213,8 +1217,9 @@ struct KnowledgeDetailView: View {
                                 if open { openKinds.remove(k.rawValue) } else { openKinds.insert(k.rawValue) }
                             }
                         } label: {
-                            Text(open ? String(localized: "Collapse") : String(localized: "All \(group.count) [Knowledge View 1f585d]")).font(Theme.Font.secondaryMedium).lineLimit(1)
+                            DisclosureLabel(kind: .all(group.count), open: open)
                         }
+                        .accessibilityValue(open ? String(localized: "Expanded") : String(localized: "Collapsed [Readiness Card ee6046]"))
                     }
                 } header: { sectionHeader(String(localized: "Linked \(k.title)"), group.count) }
             }

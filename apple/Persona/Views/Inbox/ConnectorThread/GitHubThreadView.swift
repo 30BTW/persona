@@ -447,17 +447,14 @@ struct GitHubChecksCard: View {
                 Text(c.name).font(Theme.Font.secondary).lineLimit(1)
                 Spacer(minLength: Theme.Space.s)
                 if hasLog {
-                    Button {
+                    // A check's last log lines are its Original (3.10.1 `.raw`, #23900).
+                    DisclosureButton(kind: .raw, open: isOpen, identifier: "github.check.log") {
                         withAnimation(Theme.Motion.reveal) {
                             var s = shown ?? []
                             if isOpen { s.remove(id) } else { s.insert(id) }
                             shown = s
                         }
-                    } label: {
-                        Label(isOpen ? String(localized: "Hide Logs") : String(localized: "Logs"), systemImage: isOpen ? Theme.Icon.collapse : Theme.Icon.expand)
-                            .font(Theme.Font.label).lineLimit(1)
                     }
-                    .buttonStyle(.borderless)
                 } else if let u = c.url {
                     Button { open(u) } label: {
                         ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.label).foregroundStyle(.tertiary)

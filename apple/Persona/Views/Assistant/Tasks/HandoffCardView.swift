@@ -12,6 +12,8 @@ struct HandoffCardView: View {
     @State private var editing = false
     @State private var text = ""
     @State private var openRecap = false
+    /// Whether the recap runs past its three lines (`ClampMeasure`).
+    @State private var recapCut: Set<Int> = []
     /// The item read by id when neither the list nor the history has it (an older, done one).
     @State private var fetched: InboxItem?
     @State private var model: InboxSuggestionModel?
@@ -63,12 +65,19 @@ struct HandoffCardView: View {
                     VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                         Text("Summary [Hand-Off Card]").font(Theme.Font.captionStrong).foregroundStyle(.secondary)
                         Text(recap).font(Theme.Font.body).lineLimit(openRecap ? nil : 3).multilineTextAlignment(.leading)
+                            .background { ClampMeasure(text: AttributedString(recap), lines: 3, font: Theme.Font.body, cuts: $recapCut) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("handoffCard.recap")
+                // A recap cut to three lines says so: the shared Full Text fold (3.10.1 `.full`, #23900).
+                if !recapCut.isEmpty || openRecap {
+                    FoldToggle(open: openRecap, prefix: "handoffCard.recap") {
+                        toggleInPlace(pin, pinKey, animation: Theme.Motion.state, closing: openRecap) { openRecap.toggle() }
+                    }
+                }
             }
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Label(heading(state), systemImage: icon(state))

@@ -953,15 +953,8 @@ private struct DecisionRowTextBody: View {
                     .accessibilityIdentifier("decision.default")
             }
             if !cuts.isEmpty || expanded {
-                Button {
-                    expanded.toggle()
-                } label: {
-                    Text(expanded ? String(localized: "Show less") : String(localized: "Show full text"))
-                        .font(Theme.Font.caption)
-                        .foregroundStyle(Color.accentColor)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("decision.expand")
+                // The shared Full Text fold (3.10.1 `.full`, #23900): decision.expand / decision.collapse.
+                FoldToggle(open: expanded, prefix: "decision") { expanded.toggle() }
             }
         }
     }

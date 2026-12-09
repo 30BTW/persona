@@ -3612,29 +3612,28 @@ private struct AgentsList: View {
         if let cap = AgentRowCap.capped(items.count, cap: cap), query.isEmpty, quick == .all, !model.sessionLists.paged {
             if expandedIdle.contains(key) {
                 ForEach(items) { row($0) }
-                collapseRow(String(localized: "Collapse"), key: key, depth: depth)
+                showAllRow(items.count, key: key, depth: depth, open: true)
             } else {
                 ForEach(items.prefix(cap)) { row($0) }
-                showAllRow(items.count, key: key, depth: depth)
+                showAllRow(items.count, key: key, depth: depth, open: false)
             }
         } else {
             ForEach(items) { row($0) }
         }
     }
 
-    private func showAllRow(_ count: Int, key: String, depth: Int) -> some View {
+    /// The list's last row: Show All N folded, Show Less open, N the run's whole length (3.10.1 `.all`, #23900).
+    private func showAllRow(_ count: Int, key: String, depth: Int, open: Bool) -> some View {
         Button {
             Haptics.tap()
-            withAnimation(Theme.Motion.standard) { _ = expandedIdle.insert(key) }
+            withAnimation(Theme.Motion.standard) {
+                if open { _ = expandedIdle.remove(key) } else { _ = expandedIdle.insert(key) }
+            }
         } label: {
             HStack(spacing: compact ? CompactList.gap : Theme.Space.s) {
-                ThemedIcon(Theme.Icon.expand)
-                    .font(compact ? CompactList.metaStrong : Theme.Font.secondaryMedium)
-                    .scaledFrame(width: compact ? CompactList.mark : Theme.Size.iconS)
-                Text("Show All \(count)").font(compact ? CompactList.title : Theme.Font.secondaryMedium).lineLimit(1)
+                DisclosureLabel(kind: .all(count), open: open)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(Theme.accent)
             .contentShape(.rect)
             .padding(.leading, nested(depth))
             .modifier(TreeIndent(level: repoTree ? depth : 0))
@@ -3644,7 +3643,8 @@ private struct AgentsList: View {
         .modifier(ButtonRowInsets(edges: rowInsets(level: depth)))
         .listRowBackground(repoTree ? treeBackground(false) : floating ? AnyView(Color.clear) : nil)
         .listRowSeparator(floating || repoTree ? .hidden : .automatic)
-        .accessibilityIdentifier("agents.showAll")
+        .accessibilityValue(open ? String(localized: "Expanded") : String(localized: "Collapsed [Readiness Card ee6046]"))
+        .accessibilityIdentifier(open ? "agents.collapse" : "agents.showAll")
     }
 
     /// Quiet rows behind one "N more…" row (always open while searching).

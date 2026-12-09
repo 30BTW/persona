@@ -292,8 +292,10 @@ struct FeishuDocReader: View {
                     Image(systemName: Theme.Icon.ai).foregroundStyle(LarkColor.hue("purple"))
                     Text("AI Summary").font(Theme.Font.secondaryStrong)
                     Spacer()
-                    Button(summaryExpanded ? String(localized: "Collapse") : String(localized: "Expand")) { withAnimation(Theme.Motion.standard) { summaryExpanded.toggle() } }
-                        .font(Theme.Font.caption).lineLimit(1)
+                    // The summary cut at 96 pt: the shared Full Text fold (3.10.1 `.full`, #23900).
+                    DisclosureButton(kind: .full, open: summaryExpanded, identifier: "feishu.doc.summary.fold") {
+                        withAnimation(Theme.Motion.standard) { summaryExpanded.toggle() }
+                    }
                 }
                 Markdown(SingleTildeEscape.apply(Links.markdown(s.summary)))
                     .markdownTheme(.feishuDocsSmall)

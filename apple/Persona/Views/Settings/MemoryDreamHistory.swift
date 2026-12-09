@@ -104,7 +104,7 @@ struct MemoryDreamHistorySection: View {
                     }
                     .accessibilityIdentifier("memory-dream-last")
                     if status.history.count > 1 {
-                        DisclosureGroup("Organization History", isExpanded: $showHistory) {
+                        DisclosureSection("Organization History", isExpanded: $showHistory) {
                             ForEach(status.history.dropFirst(), id: \.id) { run in
                                 NavigationLink {
                                     MemoryDreamRunDetail(history: history, id: run.id, refreshMemory: refreshMemory)

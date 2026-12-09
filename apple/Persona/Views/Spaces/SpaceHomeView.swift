@@ -243,15 +243,10 @@ struct SpaceHomeView: View {
                         .accessibilityIdentifier("space-md")
                 }
                 if !written.isEmpty && aboutTall {
-                    Button {
+                    // The shared Full Text fold (3.10.1 `.full`, #23900).
+                    DisclosureButton(kind: .full, open: aboutOpen, identifier: "space-md-more") {
                         withAnimation(Theme.Motion.standard) { aboutOpen.toggle() }
-                    } label: {
-                        Text(aboutOpen ? String(localized: "Show less [Spaces]") : String(localized: "Show more [Spaces]"))
-                            .font(Theme.Font.labelStrong).lineLimit(1)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.accent)
-                    .accessibilityIdentifier("space-md-more")
                 }
                 let state = md.state.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !state.isEmpty {
