@@ -102,7 +102,7 @@ func TestReadonlyReportKeepsOtherApprovals(t *testing.T) {
 				"Bash", "other Persona tool", "other legacy tool", "other MCP server", "unqualified report", "report suffix", "other interaction kind", "unstarted plan"} {
 				t.Run(name, func(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
-						s, _ := readonlyTaskService(t)
+						s, f := readonlyTaskService(t)
 						if name != "unsupervised task" {
 							setSettings(t, s, func(v *Settings) { v.Main = "readonly-chat" })
 						}
@@ -134,6 +134,7 @@ func TestReadonlyReportKeepsOtherApprovals(t *testing.T) {
 							if err != nil {
 								t.Fatal(err)
 							}
+							f.listSession(agent.MachineID, agent.SessionID)
 							e.must("PUT", "/api/v1/todos/"+other.ID+"/agents/"+agent.MachineID+"/"+agent.SessionID, "")
 							s.superviseTodo(context.Background(), other.ID, "readonly-chat", nil, 0)
 						case "Bash":

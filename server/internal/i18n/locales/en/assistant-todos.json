@@ -24,7 +24,7 @@
   "someday_until": "Pick a time ahead, no later than the year 9999",
   "not_found": "This to-do no longer exists",
   "round_not_found": "That part of the to-do's conversation is no longer there",
-  "agent_not_listed": "This Agent isn't listed on its computer yet. Try again in a moment.",
+  "agent_not_listed": "This Agent isn't listed on its computer yet. Try again in a moment; if it never shows up, check its session ID in that computer's session list.",
   "not_told_yet": "This to-do can't be checked right now. Try again in a moment.",
   "machine_not_found": "This computer isn't one of the hub's computers.",
   "machine_offline": "This computer is off right now. Try again once it's back.",

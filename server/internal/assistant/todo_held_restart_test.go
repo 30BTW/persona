@@ -41,12 +41,12 @@ func TestHeldTodoChangedSurvivesManagerRestart(t *testing.T) {
 
 			// Now make three untold changes (unlisted runs with no saved cwd): created, updated, deleted.
 			created := e.create("New untold task")
-			e.must("PUT", "/api/v1/todos/"+created.ID+"/agents/server/u_create", "")
+			e.linkUnlisted(created.ID, "server", "u_create")
 
-			e.must("PUT", "/api/v1/todos/"+updated.ID+"/agents/server/u_update", "")
+			e.linkUnlisted(updated.ID, "server", "u_update")
 			e.must("PATCH", "/api/v1/todos/"+updated.ID, `{"title":"Renamed after untold"}`)
 
-			e.must("PUT", "/api/v1/todos/"+deleted.ID+"/agents/server/u_delete", "")
+			e.linkUnlisted(deleted.ID, "server", "u_delete")
 			e.must("DELETE", "/api/v1/todos/"+deleted.ID, "")
 
 			if got := e.settle(); len(got) != 0 {
@@ -141,7 +141,7 @@ func TestHeldTodoDecisionAndLeaderReportSurviveManagerRestart(t *testing.T) {
 			e.sessions("server", scopeListed()...)
 
 			td := e.create("Confirm the schedule")
-			e.must("PUT", "/api/v1/todos/"+td.ID+"/agents/server/u_dec", "")
+			e.linkUnlisted(td.ID, "server", "u_dec")
 			if got := e.settle(); len(got) != 0 {
 				t.Fatalf("initial settle while untold = %+v, want none", got)
 			}
@@ -385,7 +385,7 @@ func TestNewHoldBeforeRecoveryPreservesPersistedEntries(t *testing.T) {
 	e1.sessions("server", scopeListed()...)
 
 	td := e1.create("Keep earlier held notice")
-	e1.must("PUT", "/api/v1/todos/"+td.ID+"/agents/server/u_early", "")
+	e1.linkUnlisted(td.ID, "server", "u_early")
 	_ = e1.settle()
 	if w := e1.do("POST", "/api/v1/todos/"+td.ID+"/decisions", `{"question":"Earlier?","choice":"A","source":"manual"}`); w.Code != http.StatusOK {
 		t.Fatalf("earlier decision: %d", w.Code)
@@ -452,7 +452,7 @@ func TestHeldTodoDeletedBetweenFlushesSurvivesManagerRestart(t *testing.T) {
 			}
 
 			// First flush holds the untold update (Known=true, Was="Known before untold", Gone=nil).
-			e.must("PUT", "/api/v1/todos/"+td.ID+"/agents/server/u_between", "")
+			e.linkUnlisted(td.ID, "server", "u_between")
 			e.must("PATCH", "/api/v1/todos/"+td.ID, `{"title":"Renamed while untold"}`)
 			if got := e.settle(); len(got) != 0 {
 				t.Fatalf("told while untold = %+v, want none", got)

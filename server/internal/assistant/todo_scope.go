@@ -605,9 +605,9 @@ func (s *Service) todoTakeRefused(ctx context.Context, mid string, c proto.Sessi
 	return slices.ContainsFunc(holders, func(id string) bool { return hidden[id] })
 }
 
-// takeComputer is how computer mid stands when an extension's take finds no run of it listed (PUT
-// …/agents/{mid}/{sid}), getErr the read of that run: standingComputerRemoved when it is not one of the hub's
-// computers, standingComputerOffline when it is not connected now (or did not answer), "" when it is on (#12216). The
+// takeComputer is how computer mid stands when a take finds no run of it listed (PUT …/agents/{mid}/{sid}), getErr
+// the read of that run: standingComputerRemoved when it is not one of the hub's computers, standingComputerOffline
+// when it is not connected now (or did not answer), "" when it is on (#12216, #27110). The
 // manager's own fleet answers a computer that left from what it last listed, so its connection is read, never only
 // the read's error.
 func (s *Service) takeComputer(ctx context.Context, mid string, getErr error) string {

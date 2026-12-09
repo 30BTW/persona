@@ -1871,25 +1871,36 @@ func (s *Service) todoRoutes() {
 		if found {
 			title, cwd, agent = c.Title, c.Cwd, c.Agent
 		}
+		// A run its computer does not list answers by the computer. On one that is on, every caller gets 409
+		// agent_not_listed, to be tried again: a session just started is answered before its computer lists it, and an
+		// id the computer never lists (a guessed one: a T3 Code thread started over MCP is not "t3code-" and its UUID,
+		// docs/integrations/engines.md) would otherwise be a link no state ever reaches, its task "working" for good
+		// (#27110). The owner's token still links one on a computer that is off or gone, where nothing can tell.
 		// An extension's token takes no run it cannot be shown (todo_scope.go): one in a hidden space or one off a
-		// to-do it is not shown answers 404. One whose computer does not list it, whose space cannot be told, answers
-		// by the computer (#12216): 404 machine_not_found for a computer that is not one of the hub's, 503
-		// machine_offline for one that is off now, and only on one that is on 409 agent_not_listed, to be tried again
-		// (a session just started is answered before its computer lists it).
-		if r.Header.Get(RoleHeader) == roleExtension {
-			if !found {
-				switch s.takeComputer(r.Context(), mid, getErr) {
-				case standingComputerRemoved:
+		// to-do it is not shown answers 404, and an unlisted one, whose space cannot be told, answers by the computer
+		// whatever it stands (#12216): 404 machine_not_found for a computer that is not one of the hub's, 503
+		// machine_offline for one that is off now.
+		extension := r.Header.Get(RoleHeader) == roleExtension
+		if !found {
+			switch s.takeComputer(r.Context(), mid, getErr) {
+			case standingComputerRemoved:
+				if extension {
 					apierr.WriteCode(w, http.StatusNotFound, "machine_not_found", i18n.Err("assistant-todos.machine_not_found"))
-				case standingComputerOffline:
+					return
+				}
+			case standingComputerOffline:
+				if extension {
 					w.Header().Set("Retry-After", strconv.Itoa(todoTakeOfflineRetrySeconds))
 					apierr.WriteCode(w, http.StatusServiceUnavailable, "machine_offline", i18n.Err("assistant-todos.machine_offline"))
-				default:
-					w.Header().Set("Retry-After", strconv.Itoa(todoTakeRetrySeconds))
-					apierr.WriteCode(w, http.StatusConflict, "agent_not_listed", i18n.Err("assistant-todos.agent_not_listed"))
+					return
 				}
+			default:
+				w.Header().Set("Retry-After", strconv.Itoa(todoTakeRetrySeconds))
+				apierr.WriteCode(w, http.StatusConflict, "agent_not_listed", i18n.Err("assistant-todos.agent_not_listed"))
 				return
 			}
+		}
+		if extension {
 			if s.todoTakeRefused(r.Context(), mid, c) {
 				apierr.Write(w, http.StatusNotFound, errors.New("agent not found"))
 				return

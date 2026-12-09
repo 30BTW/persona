@@ -506,6 +506,7 @@ func testReusedWritableTaskKeepsApproval(t *testing.T, report bool) {
 					e.must("DELETE", "/api/v1/todos/"+todo.ID+"/agents/"+oldAgent.MachineID+"/"+oldAgent.SessionID, "")
 				} else {
 					other := e.create("Another task")
+					f.listSession(oldAgent.MachineID, oldAgent.SessionID)
 					e.must("PUT", "/api/v1/todos/"+other.ID+"/agents/"+oldAgent.MachineID+"/"+oldAgent.SessionID, "")
 				}
 				task.Readonly, task.Permission, task.Continues, task.ContinuesWhy = false, "bypassPermissions", todo.ID, "The inspection is done; fix what it found."

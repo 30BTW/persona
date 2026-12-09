@@ -1157,6 +1157,19 @@ func (f *fakeHub) setSessions(machine string, list ...proto.Session) {
 	f.mu.Unlock()
 }
 
+// listSession adds an idle row for each of ids machine's node does not list yet, as a session that exists before a
+// test links it: PUT …/agents/{mid}/{sid} refuses one that a computer that is on does not list (#27110).
+func (f *fakeHub) listSession(machine string, ids ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, id := range ids {
+		if !slices.ContainsFunc(f.sessions[machine], func(s proto.Session) bool { return s.SessionID == id }) {
+			f.sessions[machine] = append(f.sessions[machine], proto.Session{MachineID: machine, SessionID: id,
+				Status: proto.StatusIdle, State: proto.StateIdle})
+		}
+	}
+}
+
 func init() { hookPromptSyncWait = 2 * time.Second } // a hook whose prompt never reaches a fake transcript waits this long
 
 func (f *fakeHub) setItems(items ...proto.Item) {

@@ -327,6 +327,7 @@ func TestAskTodoHandedToAnAgentIsNoTask(t *testing.T) {
 	e.expire()
 	todo := e.onlyAskTodo()
 	ctx := context.Background()
+	e.f.listSession("server", "a1")
 	e.must("PUT", "/api/v1/todos/"+todo.ID+"/agents/server/a1", "")
 	agent := func(status, state, text string) {
 		e.sessions("server", proto.Session{SessionID: "m1", Assistant: true, Status: proto.StatusIdle},
