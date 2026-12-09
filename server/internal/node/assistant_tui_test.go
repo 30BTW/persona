@@ -368,8 +368,11 @@ func TestFallbackForwardsOnlyMessages(t *testing.T) {
 	if err := os.WriteFile(printer, []byte("#!/bin/sh\nwhile IFS= read -r l; do printf 'got %s\\n' \"$l\"; done\nexit 7\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// a tmux that starts and then fails every command a second later: the start fails after the lines below came in
-	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte("#!/bin/sh\n/bin/sleep 1\nexit 1\n"), 0o700); err != nil {
+	// a tmux whose server (-D) exits a second after it starts, so the start fails after the lines below came in, and
+	// whose other commands fail at once, as with no server listening. Had they taken a second too, each newSession retry
+	// would cost one, and once the server is gone its select picks the exit or another retry by chance: under load the
+	// start ran past the 10 s this test waits for it.
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte("#!/bin/sh\n[ \"$1\" = -D ] && /bin/sleep 1\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
