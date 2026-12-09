@@ -93,6 +93,7 @@ func installMac(e *env, withNode bool, personad string, nodeBinAny bool, invite 
 		fmt.Fprintln(e.stdout, text("link-service.binary_installed", i18n.Args{"path": bin}))
 	}
 	file := e.linkPlistPath()
+	prev, prevErr := os.ReadFile(file)
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
 	}
@@ -103,6 +104,11 @@ func installMac(e *env, withNode bool, personad string, nodeBinAny bool, invite 
 	_, _ = e.command("launchctl", "bootout", domain+"/"+linkLabel)
 	started := e.now()
 	if out, err := e.bootstrapLaunchd(domain, file); err != nil {
+		if errors.Is(prevErr, os.ErrNotExist) {
+			_ = os.Remove(file)
+		} else if prevErr == nil {
+			_ = os.WriteFile(file, prev, 0o644)
+		}
 		return fmt.Errorf("%s", text("link-service.bootstrap_failed", i18n.Args{"detail": orErr(out, err)}))
 	}
 	fmt.Fprintln(e.stdout, text("link-service.installed", i18n.Args{"label": linkLabel, "path": file}))

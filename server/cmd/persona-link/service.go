@@ -269,6 +269,7 @@ func install(e *env, args []string) error {
 		oldPID = st.PID
 	}
 	unit := e.unitPath()
+	prev, prevErr := os.ReadFile(unit)
 	if err := os.MkdirAll(filepath.Dir(unit), 0o755); err != nil {
 		return err
 	}
@@ -276,9 +277,23 @@ func install(e *env, args []string) error {
 		return err
 	}
 	started := e.now()
+	enabled := false
 	for _, step := range [][]string{{"daemon-reload"}, {"enable", e.linkUnitName()}, {"restart", e.linkUnitName()}} {
 		if out, err := e.systemctl(step...); err != nil {
+			if errors.Is(prevErr, os.ErrNotExist) {
+				if enabled {
+					_, _ = e.systemctl("disable", e.linkUnitName())
+				}
+				_ = os.Remove(unit)
+				_, _ = e.systemctl("daemon-reload")
+			} else if prevErr == nil {
+				_ = os.WriteFile(unit, prev, 0o644)
+				_, _ = e.systemctl("daemon-reload")
+			}
 			return link.NewTextError("link-cli.systemctl_step_failed", nil, i18n.Args{"step": strings.Join(step, " "), "error": orErr(out, err)})
+		}
+		if step[0] == "enable" {
+			enabled = true
 		}
 	}
 	fmt.Fprintln(e.stdout, terminalText("link-cli.systemd_installed", i18n.Args{"unit": e.linkUnitName(), "path": unit}))
