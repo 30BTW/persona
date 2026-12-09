@@ -1,6 +1,35 @@
 import Foundation
 import Observation
 
+/// A prerequisite the sharing sheet can explain or offer to fix.
+nonisolated struct AgentSharePrerequisite: Equatable, Sendable {
+    enum Kind: Hashable, Sendable {
+        case device, site, claim, ownership, assistant, offline, outdated, mesh, empty, notOwner, unsupported, unavailable
+    }
+
+    let kind: Kind
+    var reason: String? = nil
+
+    static func forCode(_ code: String?, canClaim: Bool = false) -> Self? {
+        switch code {
+        case "owner_enrollment_required": Self(kind: .device)
+        case "public_origin_unavailable": Self(kind: .site)
+        case "ownership_unbound": Self(kind: canClaim ? .claim : .ownership)
+        case "manager_owner_unbound": Self(kind: .assistant)
+        case "machine_offline": Self(kind: .offline)
+        case "node_outdated": Self(kind: .outdated)
+        case "mesh_machine_unsupported": Self(kind: .mesh)
+        case "empty_after_filter": Self(kind: .empty)
+        case "not_owner": Self(kind: .notOwner)
+        case "source_unsupported", "source_incomplete", "source_limit", "conversation_cleared", "conversation_archived":
+            Self(kind: .unsupported, reason: code)
+        case "authority_unavailable", "manager_unsupported", "member_hub", "hub_outdated":
+            Self(kind: .unavailable, reason: code)
+        default: nil
+        }
+    }
+}
+
 /// Sheet-local, nonpersistent controller for Agent and Assistant conversation sharing.
 @MainActor @Observable
 final class AgentSharingModel {
@@ -28,6 +57,7 @@ final class AgentSharingModel {
     var busy = false
     var errorCode: String?
     var shares: [AgentShareMetadata] = []
+    private(set) var site: AgentSharingSite?
     var catalog: AgentShareCatalog?
     var catalogTimeRange: String?
     var recentMessageSummaries: [RecentMessageSummary] = []
@@ -59,6 +89,9 @@ final class AgentSharingModel {
     var isAssistant = false
     private(set) var expiryTick = 0
 
+    private var listFailureCode: String?
+    private var catalogFailureCode: String?
+
     @ObservationIgnored private var transport: (any AgentSharingTransport)?
     @ObservationIgnored private var mainActorScopeCheck: (@MainActor () -> Bool)?
     @ObservationIgnored private var onInvalidateAuthority: (() -> Void)?
@@ -84,7 +117,6 @@ final class AgentSharingModel {
     ) {
         self.transport = transport
         self.isAssistant = isAssistant
-        if isAssistant { self.showTools = false }
         self.mainActorScopeCheck = mainActorScopeCheck
         self.onInvalidateAuthority = onInvalidateAuthority
         self.nowProvider = now
@@ -114,6 +146,9 @@ final class AgentSharingModel {
         recentMessageSummaries = []
         sealed = nil
         shares = []
+        site = nil
+        listFailureCode = nil
+        catalogFailureCode = nil
         target = nil
         prepared = nil
         copied = false
@@ -142,6 +177,33 @@ final class AgentSharingModel {
     }
 
     // MARK: - Derived State
+
+    var isPrivateNetwork: Bool { site?.privateNetwork == true }
+
+    var siteError: AgentSharingSiteErrorCode? {
+        errorCode.flatMap(AgentSharingSiteErrorCode.init(rawValue:))
+    }
+
+    var missingPrerequisites: [AgentSharePrerequisite] {
+        var missing = [AgentSharePrerequisite.forCode(listFailureCode)].compactMap { $0 }
+        if site?.ready == false || errorCode == "public_origin_unavailable" {
+            missing.append(AgentSharePrerequisite(kind: .site))
+        }
+        if let catalog, !catalog.canShare {
+            let reason = catalog.reason
+            missing.append(AgentSharePrerequisite.forCode(reason, canClaim: !isAssistant && catalog.canClaim)
+                ?? AgentSharePrerequisite(kind: .unavailable, reason: reason))
+        } else if let blocked = AgentSharePrerequisite.forCode(catalogFailureCode) {
+            missing.append(blocked)
+        }
+        var seen: Set<AgentSharePrerequisite.Kind> = []
+        let unique = missing.filter { seen.insert($0.kind).inserted }
+        return unique.filter { $0.kind == .device } + unique.filter { $0.kind != .device }
+    }
+
+    var canCreate: Bool {
+        !busy && catalog?.canShare == true && missingPrerequisites.isEmpty
+    }
 
     var isActiveTarget: Bool {
         guard let target else { return true }
@@ -222,12 +284,13 @@ final class AgentSharingModel {
                 return nil
             }
             if stage == .create {
+                guard missingPrerequisites.isEmpty else { return nil }
                 return .create(AgentShareCreatePolicy(
                     snapshotID: snapshotID,
                     snapshotVersion: snapshotVersion,
                     selection: selection,
                     includeFuture: includeFuture,
-                    showTools: isAssistant ? false : showTools,
+                    showTools: showTools,
                     openAt: openAt,
                     expiresInDays: lifetime
                 ))
@@ -250,7 +313,7 @@ final class AgentSharingModel {
             update.includeFuture = includeFuture
             hasChange = true
         }
-        if !isAssistant, showTools != target.showTools {
+        if showTools != target.showTools {
             update.showTools = showTools
             hasChange = true
         }
@@ -300,7 +363,7 @@ final class AgentSharingModel {
     }
 
     var requiresTransportAck: Bool {
-        let insecure = requiresInsecureTransportAck || (preview?.requiresInsecureTransportAck == true)
+        let insecure = site?.http == true || requiresInsecureTransportAck || preview?.requiresInsecureTransportAck == true
         guard insecure else { return false }
         return stage == .create || isWidening
     }
@@ -394,13 +457,7 @@ final class AgentSharingModel {
             requiresInsecureTransportAck = false
             transportWarning = nil
             seenCatalogCursors.removeAll()
-            let loaded = try await api.catalog(snapshotID: nil, cursor: nil)
-            _ = try requireTransport()
-            setCatalog(loaded)
-            applyTransportMeta(
-                requiresInsecureTransportAck: loaded.requiresInsecureTransportAck,
-                transportWarning: loaded.transportWarning
-            )
+            try await reloadCatalog(using: api)
         }
     }
 
@@ -443,11 +500,11 @@ final class AgentSharingModel {
         }
     }
 
-    private func sanitizeShare(_ share: AgentShareMetadata, hubOrigin: URL?) -> AgentShareMetadata {
+    private func sanitizeShare(_ share: AgentShareMetadata) -> AgentShareMetadata {
         var copy = share
         if copy.status == .active,
            let raw = copy.publicURL,
-           AgentSharePublicURLValidator.isValid(raw, hubOrigin: hubOrigin, insecureTransportAcknowledged: true) {
+           AgentSharePublicURLValidator.isValid(raw, insecureTransportAcknowledged: true) {
             copy.publicURL = raw
         } else {
             copy.publicURL = nil
@@ -531,7 +588,7 @@ final class AgentSharingModel {
 
     func setShowTools(_ value: Bool) {
         guard !busy, !disposed else { return }
-        showTools = isAssistant ? false : value
+        showTools = value
         invalidatePreview()
     }
 
@@ -634,21 +691,85 @@ final class AgentSharingModel {
         }
     }
 
+    private nonisolated static func read<T: Sendable>(
+        _ request: @Sendable () async throws -> T
+    ) async -> Result<T, any Error> {
+        do { return .success(try await request()) }
+        catch { return .failure(error) }
+    }
+
+    /// Loads the sharing sheet's initial state and checks all prerequisites together.
     func list() async {
         await run {
             let api = try requireTransport()
-            let response = try await api.list()
+            async let links = Self.read { try await api.list() }
+            async let conversation = Self.read { try await api.catalog(snapshotID: nil, cursor: nil) }
+            // Hubs predating the site route still check the address when creating a link.
+            async let sharingSite = try? api.site()
+            let (listResult, catalogResult, loadedSite) = await (links, conversation, sharingSite)
+            try Task.checkCancellation()
             _ = try requireTransport()
-            shares = response.shares.map { sanitizeShare($0, hubOrigin: api.hubOrigin) }
+
             stage = .list
             copied = false
             copiedShareID = nil
             issuingLinkID = nil
             issuedLinkIDs.removeAll()
+            site = loadedSite
+            requiresInsecureTransportAck = false
+            transportWarning = nil
+            seenCatalogCursors.removeAll()
+            invalidatePreview()
+
+            switch listResult {
+            case .success(let response):
+                shares = response.shares.map(sanitizeShare)
+                listFailureCode = nil
+            case .failure(let error):
+                shares = []
+                listFailureCode = (error as? AgentShareError)?.code ?? "failure"
+            }
+            switch catalogResult {
+            case .success(let loaded):
+                applyCatalog(loaded)
+            case .failure(let error):
+                setCatalog(nil)
+                catalogFailureCode = (error as? AgentShareError)?.code ?? "failure"
+            }
+            errorCode = listFailureCode ?? catalogFailureCode ?? siteUnavailableCode
+        }
+    }
+
+    /// Sends the address as entered. An empty address restores the hub's default.
+    func saveSite(origin: String) async {
+        await run {
+            let api = try requireTransport()
+            let updated = try await api.setSite(origin: origin)
+            _ = try requireTransport()
+            site = updated
             requiresInsecureTransportAck = false
             transportWarning = nil
             invalidatePreview()
         }
+    }
+
+    private var siteUnavailableCode: String? {
+        site?.ready == false ? "public_origin_unavailable" : nil
+    }
+
+    private func applyCatalog(_ loaded: AgentShareCatalog) {
+        setCatalog(loaded)
+        catalogFailureCode = nil
+        applyTransportMeta(
+            requiresInsecureTransportAck: loaded.requiresInsecureTransportAck,
+            transportWarning: loaded.transportWarning
+        )
+    }
+
+    private func reloadCatalog(using api: any AgentSharingTransport) async throws {
+        let loaded = try await api.catalog(snapshotID: nil, cursor: nil)
+        _ = try requireTransport()
+        applyCatalog(loaded)
     }
 
     func issueLink(shareID: String) async {
@@ -670,14 +791,13 @@ final class AgentSharingModel {
             }
             guard AgentSharePublicURLValidator.isValid(
                 result.publicURL,
-                hubOrigin: api.hubOrigin,
                 insecureTransportAcknowledged: true
             ) else {
                 throw AgentShareError(code: "invalid_response")
             }
             var rawShare = result.share
             rawShare.publicURL = result.publicURL
-            let updated = sanitizeShare(rawShare, hubOrigin: api.hubOrigin)
+            let updated = sanitizeShare(rawShare)
             shares = shares.map { $0.shareID == shareID ? updated : $0 }
             if target?.shareID == shareID {
                 target = updated
@@ -694,12 +814,12 @@ final class AgentSharingModel {
     func beginCreate() async {
         await run {
             let api = try requireTransport()
+            let cached = stage == .list ? catalog : nil
             stage = .create
             target = nil
             publicURL = nil
             copied = false
             copiedShareID = nil
-            setCatalog(nil)
             sealed = nil
             replacing = false
             removedIDs = []
@@ -708,17 +828,16 @@ final class AgentSharingModel {
             showTools = false
             openAt = loadRememberedOpenAt()
             lifetime = .threeDays
-            requiresInsecureTransportAck = false
-            transportWarning = nil
             seenCatalogCursors.removeAll()
             invalidatePreview()
-            let loaded = try await api.catalog(snapshotID: nil, cursor: nil)
-            _ = try requireTransport()
-            setCatalog(loaded)
-            applyTransportMeta(
-                requiresInsecureTransportAck: loaded.requiresInsecureTransportAck,
-                transportWarning: loaded.transportWarning
-            )
+            let cachedExpiry = cached?.expiresAt.flatMap(AgentShareDates.parseISO)
+            if cached == nil || (cachedExpiry ?? .distantFuture) <= nowProvider() {
+                requiresInsecureTransportAck = false
+                transportWarning = nil
+                setCatalog(nil)
+                try await reloadCatalog(using: api)
+            }
+            errorCode = listFailureCode ?? siteUnavailableCode
         }
     }
 
@@ -730,13 +849,12 @@ final class AgentSharingModel {
             requiresInsecureTransportAck = false
             transportWarning = nil
             seenCatalogCursors.removeAll()
-            let loaded = try await api.catalog(snapshotID: nil, cursor: nil)
+            async let sharingSite = try? api.site()
+            try await reloadCatalog(using: api)
+            let loadedSite = await sharingSite
             _ = try requireTransport()
-            setCatalog(loaded)
-            applyTransportMeta(
-                requiresInsecureTransportAck: loaded.requiresInsecureTransportAck,
-                transportWarning: loaded.transportWarning
-            )
+            if let loadedSite { site = loadedSite }
+            errorCode = listFailureCode ?? siteUnavailableCode
         }
     }
 
@@ -797,13 +915,13 @@ final class AgentSharingModel {
             let detail = try await api.get(shareID: shareID)
             _ = try requireTransport()
             let previousTargetID = target?.shareID
-            let share = sanitizeShare(detail.share, hubOrigin: api.hubOrigin)
+            let share = sanitizeShare(detail.share)
             stage = .edit
             target = share
             canWiden = detail.canWiden
             widenReason = detail.reason
             includeFuture = share.includeFuture
-            showTools = isAssistant ? false : share.showTools
+            showTools = share.showTools
             openAt = share.effectiveOpenAt
             expiresAt = share.expiresAt
             replacing = false
@@ -988,14 +1106,13 @@ final class AgentSharingModel {
                     _ = try requireTransport()
                     guard AgentSharePublicURLValidator.isValid(
                         result.publicURL,
-                        hubOrigin: api.hubOrigin,
                         insecureTransportAcknowledged: ack?.insecureTransport == true
                     ) else {
                         throw AgentShareError(code: "invalid_response")
                     }
                     var rawShare = result.share
                     rawShare.publicURL = result.publicURL
-                    let savedShare = sanitizeShare(rawShare, hubOrigin: api.hubOrigin)
+                    let savedShare = sanitizeShare(rawShare)
                     publicURL = result.publicURL
                     copied = false
                     copiedShareID = nil
@@ -1005,6 +1122,11 @@ final class AgentSharingModel {
                     invalidatePreview()
                 } catch let error as AgentShareError {
                     invalidatePreview()
+                    if error.code == "public_origin_unavailable" {
+                        let refreshed = try? await api.site()
+                        _ = try requireTransport()
+                        if let refreshed { site = refreshed }
+                    }
                     let preserve: Set<String> = [
                         "public_origin_unavailable", "revision_conflict",
                         "owner_enrollment_required", "ownership_unbound", "manager_owner_unbound",
@@ -1032,7 +1154,7 @@ final class AgentSharingModel {
                 if rawShare.publicURL == nil, rawShare.status == .active {
                     rawShare.publicURL = currentTarget.publicURL
                 }
-                let updated = sanitizeShare(rawShare, hubOrigin: api.hubOrigin)
+                let updated = sanitizeShare(rawShare)
                 self.target = updated
                 if let activeURL = updated.publicURL {
                     publicURL = activeURL
@@ -1043,7 +1165,7 @@ final class AgentSharingModel {
                 removedIDs = []
                 replacing = false
                 includeFuture = updated.includeFuture
-                showTools = isAssistant ? false : updated.showTools
+                showTools = updated.showTools
                 openAt = updated.effectiveOpenAt
                 expiresAt = updated.expiresAt
                 seenSealedCursors.removeAll()

@@ -224,8 +224,9 @@ nonisolated final class AgentSharingAuthorityGate: @unchecked Sendable {
 
 /// Transport contract for device-side Agent sharing routes (`devicewire.ShareRoutes`).
 nonisolated protocol AgentSharingTransport: Sendable {
-    var hubOrigin: URL? { get }
     func isScopeValid() -> Bool
+    func site() async throws -> AgentSharingSite
+    func setSite(origin: String) async throws -> AgentSharingSite
     func catalog(snapshotID: String?, cursor: String?) async throws -> AgentShareCatalog
     func claimConfirm() async throws -> AgentShareOwnershipClaimResult
     func previewCreate(_ policy: AgentShareCreatePolicy) async throws -> AgentSharePreview
@@ -254,6 +255,7 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
     static let maxResponseBytes = 512 * 1024
     static let requestTimeout: TimeInterval = 45
     static let pageLimit = "25"
+    private static let sitePath = "/api/v1/sharing/site"
 
     private static let noRedirectDelegate = AgentSharingNoRedirectDelegate()
     private static let ephemeralSession: URLSession = {
@@ -293,6 +295,15 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
         guard isScopeValid() else { throw AgentShareError(code: "scope_changed") }
     }
 
+    func site() async throws -> AgentSharingSite {
+        try await perform("GET", path: Self.sitePath, hubRoute: true, as: AgentSharingSite.self)
+    }
+
+    func setSite(origin: String) async throws -> AgentSharingSite {
+        let body = try encodeBody(AgentSharingSiteUpdate(origin: origin))
+        return try await perform("PUT", path: Self.sitePath, body: body, hubRoute: true, as: AgentSharingSite.self)
+    }
+
     private func mapErrorCode(
         extracted: String?,
         status: Int,
@@ -329,20 +340,21 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
         query: [String: String] = [:],
         body: Data? = nil,
         missingRouteCode: String? = nil,
+        hubRoute: Bool = false,
         as type: T.Type
     ) async throws -> T {
-        let effectiveMissingRouteCode = missingRouteCode ?? (mapMissingRouteToHubOutdated ? "hub_outdated" : nil)
+        let effectiveMissingRouteCode = missingRouteCode ?? (mapMissingRouteToHubOutdated && !hubRoute ? "hub_outdated" : nil)
         try ensureScope()
         if let body, body.count > Self.maxRequestBytes {
             throw AgentShareError(code: "request_limit")
         }
 
-        let headers: [String: String] = [
-            APIClient.managerHeader: manager,
+        var headers: [String: String] = [
             "Cache-Control": "no-store",
             "Accept": "application/json",
             "Accept-Language": LanguageStore.shared.launched,
         ]
+        if !hubRoute { headers[APIClient.managerHeader] = manager }
 
         let rawData: Data
         if let transport = api.transport {
@@ -482,8 +494,6 @@ nonisolated struct HTTPAgentSharingClient: AgentSharingTransport, Sendable {
     var isAssistant: Bool = false
     let scopeValid: @Sendable () -> Bool
 
-    var hubOrigin: URL? { api.config.url }
-
     private var executor: AgentSharingHTTPExecutor {
         AgentSharingHTTPExecutor(api: api, manager: manager, mapMissingRouteToHubOutdated: false, scopeValid: scopeValid)
     }
@@ -516,6 +526,14 @@ nonisolated struct HTTPAgentSharingClient: AgentSharingTransport, Sendable {
     }
 
     // MARK: - devicewire.ShareRoutes
+
+    func site() async throws -> AgentSharingSite {
+        try await executor.site()
+    }
+
+    func setSite(origin: String) async throws -> AgentSharingSite {
+        try await executor.setSite(origin: origin)
+    }
 
     func catalog(snapshotID: String?, cursor: String?) async throws -> AgentShareCatalog {
         var query = ["limit": AgentSharingHTTPExecutor.pageLimit]
@@ -757,8 +775,6 @@ nonisolated struct HTTPAssistantSharingClient: AgentSharingTransport, Sendable {
     let sessionID: String
     let scopeValid: @Sendable () -> Bool
 
-    var hubOrigin: URL? { api.config.url }
-
     private var executor: AgentSharingHTTPExecutor {
         AgentSharingHTTPExecutor(api: api, manager: manager, mapMissingRouteToHubOutdated: true, scopeValid: scopeValid)
     }
@@ -779,6 +795,14 @@ nonisolated struct HTTPAssistantSharingClient: AgentSharingTransport, Sendable {
         "/api/v1/assistant-shares"
     }
 
+    func site() async throws -> AgentSharingSite {
+        try await executor.site()
+    }
+
+    func setSite(origin: String) async throws -> AgentSharingSite {
+        try await executor.setSite(origin: origin)
+    }
+
     func catalog(snapshotID: String?, cursor: String?) async throws -> AgentShareCatalog {
         var query = ["limit": AgentSharingHTTPExecutor.pageLimit]
         if let snapshotID, !snapshotID.isEmpty { query["snapshot_id"] = snapshotID }
@@ -797,7 +821,7 @@ nonisolated struct HTTPAssistantSharingClient: AgentSharingTransport, Sendable {
             let snapshotVersion: String
             let selection: AgentShareSelection
             let includeFuture: Bool
-            let showTools = false
+            let showTools: Bool
             let expiresInDays: AgentShareLifetime
 
             enum CodingKeys: String, CodingKey {
@@ -815,6 +839,7 @@ nonisolated struct HTTPAssistantSharingClient: AgentSharingTransport, Sendable {
             snapshotVersion: policy.snapshotVersion,
             selection: policy.selection,
             includeFuture: policy.includeFuture,
+            showTools: policy.showTools,
             expiresInDays: policy.expiresInDays
         ))
         return try await executor.perform(
@@ -860,7 +885,7 @@ nonisolated struct HTTPAssistantSharingClient: AgentSharingTransport, Sendable {
             snapshotVersion: policy.snapshotVersion,
             selection: policy.selection,
             includeFuture: policy.includeFuture,
-            showTools: policy.showTools == nil ? nil : false,
+            showTools: policy.showTools,
             expiresAt: policy.expiresAt
         ))
         return try await executor.perform(
@@ -890,7 +915,7 @@ nonisolated struct HTTPAssistantSharingClient: AgentSharingTransport, Sendable {
             let snapshotVersion: String
             let selection: AgentShareSelection
             let includeFuture: Bool
-            let showTools = false
+            let showTools: Bool
             let openAt: AgentShareOpenAt
             let expiresInDays: AgentShareLifetime
             let acknowledgement: AgentShareAcknowledgement?
@@ -917,6 +942,7 @@ nonisolated struct HTTPAssistantSharingClient: AgentSharingTransport, Sendable {
             snapshotVersion: policy.snapshotVersion,
             selection: policy.selection,
             includeFuture: policy.includeFuture,
+            showTools: policy.showTools,
             openAt: policy.openAt,
             expiresInDays: policy.expiresInDays,
             acknowledgement: acknowledgement
@@ -974,7 +1000,7 @@ nonisolated struct HTTPAssistantSharingClient: AgentSharingTransport, Sendable {
             selection: policy.selection,
             removeMessageIDs: policy.removeMessageIDs,
             includeFuture: policy.includeFuture,
-            showTools: policy.showTools == nil ? nil : false,
+            showTools: policy.showTools,
             openAt: policy.openAt,
             expiresAt: policy.expiresAt,
             acknowledgement: acknowledgement

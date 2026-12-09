@@ -657,6 +657,54 @@ nonisolated struct AgentShareRevokeResponse: Codable, Equatable, Sendable {
     }
 }
 
+/// The hub's effective sharing address and the caller's ability to change it.
+nonisolated struct AgentSharingSite: Decodable, Equatable, Sendable {
+    enum Source: String, Decodable, Equatable, Sendable {
+        case config, settings
+        case hubDefault = "default"
+        case unset = ""
+        case unknown
+
+        init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .unknown
+        }
+    }
+
+    let origin: String
+    let defaultOrigin: String?
+    let source: Source
+    let ready: Bool
+    let http: Bool
+    let privateNetwork: Bool?
+    let canEdit: Bool
+    let reason: String?
+
+    enum CodingKeys: String, CodingKey {
+        case origin, source, ready, http, reason
+        case defaultOrigin = "default_origin"
+        case privateNetwork = "private_network"
+        case canEdit = "can_edit"
+    }
+}
+
+nonisolated struct AgentSharingSiteUpdate: Encodable, Sendable {
+    /// An empty origin clears the override and lets the hub choose its default.
+    let origin: String
+}
+
+nonisolated enum AgentSharingSiteErrorCode: String, Equatable, Sendable {
+    case invalid = "site_invalid"
+    case privateAddress = "site_private_address"
+    case sameAsApp = "site_same_as_app"
+    case conflict = "site_conflict"
+    case privateNetwork = "site_private_network"
+    case config = "site_config"
+    case memberHub = "site_member_hub"
+    case needsAdmin = "site_needs_admin"
+    case unavailable = "site_unavailable"
+}
+
 /// Structural sharing failure carrying only an allowlisted code and optional HTTP status—never raw bodies, tokens, or URLs.
 nonisolated struct AgentShareError: Error, Equatable, Sendable, CustomStringConvertible {
     var code: String
@@ -672,40 +720,21 @@ nonisolated struct AgentShareError: Error, Equatable, Sendable, CustomStringConv
 
 /// Validates returned public share URLs before presenting them to the user.
 nonisolated enum AgentSharePublicURLValidator {
-    private static let tokenPathRegex = try! NSRegularExpression(pattern: #"^/share/[A-Za-z0-9_-]{64}$"#)
+    private static let tokenPathRegex = try! NSRegularExpression(pattern: #"\A/share/[A-Za-z0-9_-]{64}\z"#)
 
-    static func isValid(_ raw: String, hubOrigin: URL?, insecureTransportAcknowledged: Bool) -> Bool {
+    static func isValid(_ raw: String, insecureTransportAcknowledged: Bool) -> Bool {
         guard let components = URLComponents(string: raw),
               let scheme = components.scheme?.lowercased(),
               scheme == "https" || (scheme == "http" && insecureTransportAcknowledged),
-              let host = components.host?.lowercased(), !host.isEmpty,
+              let host = components.host, !host.isEmpty,
               components.user == nil, components.password == nil,
               components.query == nil, components.fragment == nil else {
             return false
         }
+        if let port = components.port, !(1...65535).contains(port) { return false }
         let path = components.percentEncodedPath
         let range = NSRange(path.startIndex..., in: path)
-        guard tokenPathRegex.firstMatch(in: path, range: range) != nil else { return false }
-        if let hubOrigin, sameOrigin(components, hubOrigin) { return false }
-        return true
-    }
-
-    private static func sameOrigin(_ a: URLComponents, _ bURL: URL) -> Bool {
-        guard let b = URLComponents(url: bURL, resolvingAgainstBaseURL: false),
-              let sA = a.scheme?.lowercased(), let sB = b.scheme?.lowercased(),
-              let hA = a.host?.lowercased(), let hB = b.host?.lowercased() else {
-            return false
-        }
-        return sA == sB && hA == hB && effectivePort(scheme: sA, port: a.port) == effectivePort(scheme: sB, port: b.port)
-    }
-
-    private static func effectivePort(scheme: String, port: Int?) -> Int? {
-        if let port { return port }
-        switch scheme {
-        case "https": return 443
-        case "http": return 80
-        default: return nil
-        }
+        return tokenPathRegex.firstMatch(in: path, range: range) != nil
     }
 }
 
