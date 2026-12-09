@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, writeFile, readFile, realpath, rm, readdir, lstat, rename } from 'node:fs/promises'
-import { join, relative, resolve, isAbsolute, dirname, basename } from 'node:path'
+import { join, relative, resolve, isAbsolute, dirname, basename, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { RpcError } from '../../runtime-sdk/index.js'
 import { OpencodeAcpClient, privateAcpArgs } from './acp.js'
@@ -15,7 +15,7 @@ const MAX_POLICY_BYTES = 128 * 1024
 const OWNER_KIND = 'persona-opencode-policy'
 const refusal = () => new RpcError('OpenCode could not apply isolated follow-up instructions. Nothing was sent.', 'assistant_supervision_runtime')
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
-const contained = (parent, path) => { const rel = relative(parent, path); return rel === '' || !rel.startsWith('..') && !isAbsolute(rel) }
+const contained = (parent, path) => { const rel = relative(parent, path); return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith('../') && !isAbsolute(rel)) }
 
 export function supportsSystemPrompt(capabilities) {
   // ACP: {} advertises append; mode only lists additional delivery modes.

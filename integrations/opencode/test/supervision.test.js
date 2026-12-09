@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSupervisionStore, policyEnvironment, supportsSystemPrompt } from '../lib/supervision.js'
@@ -88,6 +88,31 @@ test('missing/replaced or oversized policies fail closed; no shared Persona poli
   await assert.rejects(f.store.verify(record))
   const unsafe = createSupervisionStore({ home: f.home, directory: join(f.home, '.persona', 'assistant', 'policies'), bin: 'fake', env: {} })
   await assert.rejects(unsafe.create('policy'), (error) => error.code === 'assistant_supervision_runtime')
+})
+
+test('supervision containment rejects ".."-prefixed directories and symlinks inside ~/.persona', async (t) => {
+  const f = await fixture(t)
+  const dotdot = join(f.home, '.persona', '..policies')
+  const direct = createSupervisionStore({ home: f.home, directory: dotdot, bin: 'fake', env: {} })
+  await assert.rejects(direct.create('policy'), (error) => error.code === 'assistant_supervision_runtime')
+  await assert.rejects(stat(dotdot), { code: 'ENOENT' })
+
+  await mkdir(dotdot, { recursive: true })
+  await assert.rejects(direct.collectStale(), (error) => error.code === 'assistant_supervision_runtime')
+  await assert.rejects(direct.removeForSession('native-a'), (error) => error.code === 'assistant_supervision_runtime')
+
+  if (process.platform !== 'win32') {
+    const link = join(f.home, 'policy-link')
+    await symlink(dotdot, link)
+    const viaLink = createSupervisionStore({ home: f.home, directory: link, bin: 'fake', env: {} })
+    await assert.rejects(viaLink.create('policy'), (error) => error.code === 'assistant_supervision_runtime')
+    await assert.rejects(viaLink.collectStale(), (error) => error.code === 'assistant_supervision_runtime')
+  }
+
+  const sibling = createSupervisionStore({ home: f.home, directory: join(f.home, '.persona-other'), bin: 'fake', env: {} })
+  const allowed = await sibling.create('outside policy')
+  assert.equal(await readFile(allowed.file, 'utf8'), 'outside policy')
+  await sibling.stop()
 })
 
 test('ACP append is advertised by an object, never by unknown/boolean capabilities or override alone', () => {
