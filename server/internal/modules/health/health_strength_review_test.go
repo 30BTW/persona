@@ -191,6 +191,8 @@ func TestStrengthRenameCollisionPreservesInput(t *testing.T) {
 	other := e
 	other.ID = healthIntakeUUID("rename-other")
 	other.Name = "Row"
+	// A shared alias would cause even a rename to a unique name to fail.
+	other.Aliases = nil
 	if _, _, err := d.HealthStrengthExerciseSave(ctx, other); err != nil {
 		t.Fatal(err)
 	}
