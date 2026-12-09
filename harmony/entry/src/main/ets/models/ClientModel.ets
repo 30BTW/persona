@@ -2227,7 +2227,10 @@ export class ClientModel {
       if (error.status === 401) { this.pairingRequired = true; this.reconnectPaused = true; }
       this.error = error.resultPending ? 'pending' : error.userMessage ? error.userMessage : error.resultUnknown ? 'result_unknown' : error.code === 'response_too_large' ? 'hub_sync_too_large' : error.status === 401 ? 'welcome' :
         error.status === 403 ? 'permission_denied' : error.status === 409 || error.status === 410 ? 'request_updated' : 'failed';
-    } else this.error = ['offline', 'pending_action'].includes(error.message) ? error.message : 'failed';
+    } else {
+      const localErr = outboundSenderErrorKey(0, '', '', error.message);
+      this.error = localErr ? localErr : ['offline', 'pending_action'].includes(error.message) ? error.message : 'failed';
+    }
   }
   private async saveProfiles(): Promise<void> {
     if (this.detached) return;
@@ -6091,12 +6094,12 @@ export class ClientModel {
     if (this.demo && this.demoRepository === repo) this.refreshDemo(); else this.queueRefresh();
     return true;
   }
-  async sendOwnerApprovalPhrase(decision: Decision, admit?: () => boolean): Promise<boolean> {
+  async sendOwnerApprovalPhrase(decision: Decision, admit?: () => boolean, ackHardBlocks: boolean = false): Promise<boolean> {
     if (admit && !admit()) return false;
     if (!this.connected || !interactionCanSubmit(decision)) return false;
     const rawData = interactionRawData(decision);
     const phrase = extractOwnerApprovalPhrase(rawData);
-    if (!interactionCanUseOwnerApprovalPhrase(decision)) {
+    if (!interactionCanUseOwnerApprovalPhrase(decision, '', undefined, '', ackHardBlocks)) {
       this.error = 'request_updated';
       return false;
     }
@@ -6180,7 +6183,8 @@ export class ClientModel {
       const selectedSender = typeof values['selected_sender'] === 'string' ? (values['selected_sender'] as string) : '';
       const editedText = typeof values['edited_text'] === 'string' ? (values['edited_text'] as string) : undefined;
       const denyReason = Wire.text(values, 'message') || Wire.text(values, 'feedback');
-      if (!phrase || !interactionCanUseOwnerApprovalPhrase(decision, selectedSender, editedText, denyReason) ||
+      const ackHardBlocks = values['ack_hard_blocks'] === true;
+      if (!phrase || !interactionCanUseOwnerApprovalPhrase(decision, selectedSender, editedText, denyReason, ackHardBlocks) ||
         (requestedPhrase && requestedPhrase !== phrase) || !targetMachine || !targetSession) {
         this.error = 'request_updated';
         return;

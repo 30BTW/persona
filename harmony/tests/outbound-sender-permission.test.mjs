@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 
@@ -77,10 +78,17 @@ registerHooks({
 });
 
 const {
+  draftSha256,
+  normalizeDraftLineEndings,
+  sha256Hex
+} = await import('../entry/src/main/ets/core/DraftSha256.ts');
+
+const {
   parseSenderOptions,
   resolveOutboundSenderState,
   permissionOffersAlways,
   permissionAnsweredEcho,
+  isPermissionTextEdited,
   outboundSenderErrorKey
 } = await import('../entry/src/main/ets/core/OutboundSenders.ts');
 
@@ -91,6 +99,9 @@ const {
   interactionDefaultSender,
   interactionHasEditableText,
   interactionEditableText,
+  interactionVoiceLintReport,
+  interactionHasVoiceLintHardBlocks,
+  interactionDraftSha256,
   interactionOccurrenceKey,
   interactionSenderState,
   interactionPermissionOffersAlways,
@@ -532,15 +543,323 @@ test('Pass 1 P0/P1/P2 regressions: ArkTS ForEach slice/key, V2 occurrence monito
   );
   assert.doesNotMatch(decisionModelSrc, /export type\s*\{[^}]*OutboundSenderState/);
 
-  // P2-4: ClientModel.ets forwards selectedSender, editedText, denyReason into interactionCanUseOwnerApprovalPhrase.
+  // P2-4: ClientModel.ets forwards selectedSender, editedText, denyReason, ackHardBlocks into interactionCanUseOwnerApprovalPhrase.
   const clientSrc = readFileSync(
     new URL('../entry/src/main/ets/models/ClientModel.ets', import.meta.url),
     'utf8'
   );
-  assert.match(clientSrc, /interactionCanUseOwnerApprovalPhrase\(decision,\s*selectedSender,\s*editedText,\s*denyReason\)/);
+  assert.match(clientSrc, /interactionCanUseOwnerApprovalPhrase\(decision,\s*selectedSender,\s*editedText,\s*denyReason,\s*ackHardBlocks\)/);
 
   // P2-5: InteractionDecisionForm.ets responseFooter() guards all 3 branches with status !== 'resolved'.
   const footerStart = formSrc.indexOf('@Builder responseFooter()');
   const footerBlock = formSrc.slice(footerStart, formSrc.indexOf('@Builder formBody()'));
   assert.equal((footerBlock.match(/this\.request\.status\s*!==\s*'resolved'/g) || []).length, 3);
+});
+
+test('DraftSha256 matches all cross-platform FIPS 180-4 vectors, LF normalization, and surrogate/U+FFFD UTF-8 parity', () => {
+  assert.equal(draftSha256(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+  assert.equal(draftSha256('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+
+  const cjkWant = '61f8655a9b219b9ce122c6c7cd59ad09feac38240699cfec8d0c9b1e81a748ab';
+  assert.equal(normalizeDraftLineEndings('第一行\r\n第二行'), '第一行\n第二行');
+  assert.equal(normalizeDraftLineEndings('第一行\r第二行'), '第一行\n第二行');
+  assert.equal(draftSha256('第一行\r\n第二行'), cjkWant);
+  assert.equal(draftSha256('第一行\r第二行'), cjkWant);
+  assert.equal(draftSha256('第一行\n第二行'), cjkWant);
+
+  assert.equal(draftSha256('Ship 🚀🎉 now'), 'a7173d6f2f27a86bc92ace6e12ededf9407587403158f09a72c81ddfb7aa0c5d');
+
+  // Block-boundary lengths and lone surrogates match Node TextEncoder (U+FFFD) + crypto SHA-256.
+  for (const sample of ['a'.repeat(55), 'b'.repeat(56), 'c'.repeat(64), 'd'.repeat(130), 'hi\ud800there', 'hi\udc00there', 'trail\ud800']) {
+    const expected = createHash('sha256').update(new TextEncoder().encode(sample)).digest('hex');
+    assert.equal(sha256Hex(sample), expected, `sha256Hex mismatch for length ${sample.length}`);
+  }
+});
+
+test('outbound voice gate: lenient report parsing, interactionResolution full matrix, CRLF revert, 409 error routing, and guards', async () => {
+  const HARD_BLOCK_REPORT = {
+    lang: 'en',
+    hard_blocks: [
+      {
+        code: 'POLARITY_FLIP',
+        msg: 'Polarity reversed compared to source',
+        source_clause: 'Rollout is not ready yet',
+        out_clause: 'Rollout is ready now'
+      }
+    ],
+    soft_hints: [{ code: 'EN_MSG_FILLER', msg: 'Trim filler' }],
+    auto_fixes: ['cjk_latin_space', 'trailing_period']
+  };
+  const draft = 'Line one\r\nLine two';
+  const expectedSha = draftSha256(draft);
+
+  const lintReq = makePermissionDecision({
+    editable_text: draft,
+    draft_sha256: expectedSha,
+    lint_report: HARD_BLOCK_REPORT,
+    owner_proposal: true,
+    owner_approval_phrases: ['send it']
+  });
+
+  // Lenient parsing retains report, hard blocks, and draft_sha256; future unknown codes fail closed.
+  const parsed = interactionVoiceLintReport(lintReq);
+  assert.ok(parsed);
+  assert.equal(parsed.hard_blocks?.length, 1);
+  assert.equal(parsed.soft_hints?.length, 1);
+  assert.deepEqual(parsed.auto_fixes, ['cjk_latin_space', 'trailing_period']);
+  assert.equal(interactionHasVoiceLintHardBlocks(lintReq), true);
+  assert.equal(interactionDraftSha256(lintReq), expectedSha);
+
+  const futureReq = makePermissionDecision({
+    lint_report: {
+      lang: 'fr',
+      hard_blocks: [{ code: 'FUTURE_GUARD', msg: 'Future safety rule' }]
+    }
+  });
+  assert.equal(interactionHasVoiceLintHardBlocks(futureReq), true);
+  assert.equal(interactionVoiceLintReport(futureReq)?.hard_blocks?.[0]?.msg, 'Future safety rule');
+
+  const emptyLintReq = makePermissionDecision({ lint_report: { lang: 'en', hard_blocks: [] } });
+  assert.equal(interactionVoiceLintReport(emptyLintReq), undefined);
+  assert.equal(interactionHasVoiceLintHardBlocks(emptyLintReq), false);
+
+  const malformedLintReq = makePermissionDecision({ lint_report: 'not-an-object' });
+  assert.equal(interactionVoiceLintReport(malformedLintReq), undefined);
+
+  // Occurrence key changes when draft_sha256 or hard_blocks change.
+  const otherShaReq = makePermissionDecision({
+    editable_text: draft,
+    draft_sha256: draftSha256('different'),
+    lint_report: HARD_BLOCK_REPORT
+  });
+  const otherBlockReq = makePermissionDecision({
+    editable_text: draft,
+    draft_sha256: expectedSha,
+    lint_report: {
+      lang: 'en',
+      hard_blocks: [{ code: 'NEW_NUMBER', msg: 'Unexpected number' }]
+    }
+  });
+  assert.notEqual(interactionOccurrenceKey(lintReq), interactionOccurrenceKey(otherShaReq));
+  assert.notEqual(interactionOccurrenceKey(lintReq), interactionOccurrenceKey(otherBlockReq));
+
+  // Unedited Allow with hard_blocks requires explicit ack_hard_blocks.
+  assert.throws(() => interactionResolution(lintReq, 'allow', {}), /voice_lint_ack_required/);
+
+  // CRLF-normalized revert counts as unchanged: re-locks Allow and rejects edit_reason.
+  assert.equal(isPermissionTextEdited(true, 'Line one\r\nLine two', 'Line one\nLine two'), false);
+  assert.throws(
+    () => interactionResolution(lintReq, 'allow', { edited_text: 'Line one\nLine two' }),
+    /voice_lint_ack_required/
+  );
+  assert.throws(
+    () => interactionResolution(lintReq, 'allow', { edited_text: 'Line one\nLine two', ack_hard_blocks: true, edit_reason: 'tone' }),
+    /invalid_edit_reason/
+  );
+
+  // Unedited Allow with ack_hard_blocks succeeds and carries canonical approved_text_sha256.
+  assert.deepEqual(
+    interactionResolution(lintReq, 'allow', { ack_hard_blocks: true }),
+    { allow: true, ack_hard_blocks: true, approved_text_sha256: expectedSha }
+  );
+
+  // Unedited Allow with edit_reason is rejected.
+  assert.throws(
+    () => interactionResolution(lintReq, 'allow', { ack_hard_blocks: true, edit_reason: 'fact_error' }),
+    /invalid_edit_reason/
+  );
+
+  // Edited Allow unlocks without ack_hard_blocks, hashes edited text, and accepts valid edit_reason.
+  const edited = 'Rollout is not ready yet.';
+  assert.deepEqual(
+    interactionResolution(lintReq, 'allow', { edited_text: edited, edit_reason: 'fact_error' }),
+    { allow: true, edited_text: edited, edit_reason: 'fact_error', approved_text_sha256: draftSha256(edited) }
+  );
+  // Edited Allow with explicit ack_hard_blocks carries ack_hard_blocks: true (post-relint override).
+  assert.deepEqual(
+    interactionResolution(lintReq, 'allow', { edited_text: edited, ack_hard_blocks: true }),
+    { allow: true, edited_text: edited, ack_hard_blocks: true, approved_text_sha256: draftSha256(edited) }
+  );
+  // Edited Allow with unknown edit_reason fails.
+  assert.throws(
+    () => interactionResolution(lintReq, 'allow', { edited_text: edited, edit_reason: 'not_a_reason' }),
+    /invalid_edit_reason/
+  );
+
+  // Soft-hints-only card omits ack_hard_blocks even if passed, and still encodes approved_text_sha256.
+  const softOnlyReq = makePermissionDecision({
+    editable_text: 'Short note',
+    draft_sha256: draftSha256('Short note'),
+    lint_report: { lang: 'en', soft_hints: [{ code: 'EMOJI', msg: 'Avoid emoji' }] }
+  });
+  assert.deepEqual(
+    interactionResolution(softOnlyReq, 'allow', { ack_hard_blocks: true }),
+    { allow: true, approved_text_sha256: draftSha256('Short note') }
+  );
+
+  // Card with draft_sha256 but no editable_text falls back to draft_sha256; card with neither editable_text nor draft_sha256 omits approved_text_sha256.
+  const hashOnlyReq = makePermissionDecision({
+    draft_sha256: expectedSha,
+    lint_report: HARD_BLOCK_REPORT
+  });
+  assert.deepEqual(
+    interactionResolution(hashOnlyReq, 'allow', { ack_hard_blocks: true }),
+    { allow: true, ack_hard_blocks: true, approved_text_sha256: expectedSha }
+  );
+  assert.deepEqual(
+    interactionResolution(futureReq, 'allow', { ack_hard_blocks: true }),
+    { allow: true, ack_hard_blocks: true }
+  );
+
+  // Deny strips ack_hard_blocks, approved_text_sha256, selected_sender, edited_text, and keeps valid edit_reason.
+  const denied = interactionResolution(lintReq, 'deny', {
+    selected_sender: 'bot:release',
+    edited_text: 'ignored',
+    ack_hard_blocks: true,
+    message: 'Needs rewrite',
+    edit_reason: 'overstepped'
+  });
+  assert.deepEqual(denied, { allow: false, message: 'Needs rewrite', edit_reason: 'overstepped' });
+  assert.equal('ack_hard_blocks' in denied, false);
+  assert.equal('approved_text_sha256' in denied, false);
+  assert.throws(() => interactionResolution(lintReq, 'deny', { edit_reason: 'bogus' }), /invalid_edit_reason/);
+
+  // Dismiss never includes edit_reason, ack_hard_blocks, or approved_text_sha256.
+  assert.deepEqual(
+    interactionResolution(lintReq, 'dismiss', { ack_hard_blocks: true, edit_reason: 'tone' }),
+    { dismiss: true }
+  );
+
+  // Always is hidden & rejected whenever hard_blocks exist (even without sender_options or editable_text).
+  assert.equal(interactionSessionAllowance(futureReq), false);
+  assert.equal(interactionPermissionOffersAlways(futureReq, undefined, ''), false);
+  assert.equal(permissionOffersAlways(false, false, false, false, true, true), false);
+  assert.throws(() => interactionResolution(futureReq, 'allow_session', {}), /unsupported/);
+
+  // Ordinary Always rejects edit_reason and never emits voice-gate fields.
+  const plainSessionReq = makePermissionDecision({ session_id: 's1' });
+  assert.throws(() => interactionResolution(plainSessionReq, 'allow_session', { edit_reason: 'tone' }), /invalid_edit_reason/);
+  assert.deepEqual(interactionResolution(plainSessionReq, 'allow_session', {}), { allow: true, always: true });
+
+  // Owner approval phrase requires ackHardBlocks when hard_blocks exist.
+  assert.equal(interactionCanUseOwnerApprovalPhrase(lintReq, '', draft, '', false), false);
+  assert.equal(interactionCanUseOwnerApprovalPhrase(lintReq, '', draft, '', true), true);
+  assert.equal(interactionCanUseOwnerApprovalPhrase(lintReq, '', edited, '', true), false);
+
+  // HTTP 409 approved_text_mismatch, 400 voice-gate errors, and local Error messages route BEFORE status === 400.
+  assert.equal(outboundSenderErrorKey(409, 'approved_text_mismatch'), 'approved_text_mismatch');
+  assert.equal(outboundSenderErrorKey(400, 'voice_lint_ack_required'), 'voice_lint_ack_required');
+  assert.equal(outboundSenderErrorKey(400, 'invalid_edit_reason'), 'invalid_edit_reason');
+  assert.equal(outboundSenderErrorKey(0, '', '', 'voice_lint_ack_required'), 'voice_lint_ack_required');
+  assert.equal(outboundSenderErrorKey(0, '', '', 'invalid_edit_reason'), 'invalid_edit_reason');
+  assert.equal(outboundSenderErrorKey(0, '', '', 'approved_text_mismatch'), 'approved_text_mismatch');
+  const clientModelSrc = readFileSync(
+    new URL('../entry/src/main/ets/models/ClientModel.ets', import.meta.url),
+    'utf8'
+  );
+  assert.match(clientModelSrc, /outboundSenderErrorKey\(0,\s*'',\s*'',\s*error\.message\)/);
+
+  // AgentDecisionCard.quickOptions returns [] on hard-block-only cards.
+  assert.equal(interactionRequiresCardInput(futureReq), true);
+  const stubOwner = { scope: () => 'hub-1:work' };
+  const hardBlockCard = new AgentDecisionCard(stubOwner, 'work', 'm1', 's1', {
+    id: 'perm-hb',
+    kind: 'permission',
+    status: 'open',
+    tool_name: 'messenger_send',
+    summary: 'Send update',
+    created_at: '2026-12-01T10:00:00Z',
+    lint_report: HARD_BLOCK_REPORT
+  });
+  assert.deepEqual(hardBlockCard.quickOptions(), []);
+
+  // HubRepository blocks !fromCard allow on hard-block-only cards with 403 outbound_card_only, allows Deny and fromCard=true.
+  const calls = [];
+  globalThis.__senderPermRequest = async (req) => {
+    calls.push(req);
+    return { ok: true };
+  };
+  const repo = new HubRepository(new EndpointConfig(), undefined);
+  await assert.rejects(
+    () => repo.resolve(hashOnlyReq, 'allow', { ack_hard_blocks: true }, '', undefined, false),
+    (err) => err instanceof HttpFailure && err.status === 403 && err.code === 'outbound_card_only'
+  );
+  assert.equal(calls.length, 0);
+  await repo.resolve(hashOnlyReq, 'deny', { edit_reason: 'other' }, '', undefined, false);
+  assert.deepEqual(calls[0].body, { allow: false, edit_reason: 'other' });
+  await repo.resolve(hashOnlyReq, 'allow', { ack_hard_blocks: true }, '', undefined, true);
+  assert.deepEqual(calls[1].body, { allow: true, ack_hard_blocks: true, approved_text_sha256: expectedSha });
+
+  // XiaoYi safety guards block inline approval on hasVoiceLintHardBlocks or lint_report.hard_blocks.
+  const xiaoYiBase = {
+    id: 'p1', machineId: 'm1', sessionId: 's1', kind: 'permission', status: 'open',
+    summary: 'Send', toolName: 'messenger_send', createdAt: '2026-12-01T10:00:00Z',
+    delegating: false, muted: false, quiet: false, planThen: '', hasRequiredFields: false
+  };
+  assert.deepEqual(
+    buildApprovalPayload({ ...xiaoYiBase, hasVoiceLintHardBlocks: true }),
+    { kind: 'needs_screen', reason: 'outbound_review_required' }
+  );
+  const blockedByFlag = parseAgentCardPayload({
+    variant: 'approval', decisionId: 'p1', decisionKind: 'permission', canApproveInline: true, hasVoiceLintHardBlocks: true
+  });
+  assert.equal(blockedByFlag.canApproveInline, false);
+  assert.equal(blockedByFlag.safetyReason, 'requires_review');
+  const blockedByReport = parseAgentCardPayload({
+    variant: 'approval', decisionId: 'p1', decisionKind: 'permission', canApproveInline: true, lint_report: HARD_BLOCK_REPORT
+  });
+  assert.equal(blockedByReport.canApproveInline, false);
+  assert.equal(blockedByReport.safetyReason, 'requires_review');
+
+  // HeadlessHubService parses lint_report.hard_blocks into hasVoiceLintHardBlocks.
+  const headlessSrc = readFileSync(
+    new URL('../entry/src/main/ets/xiaoyi/HeadlessHubService.ets', import.meta.url),
+    'utf8'
+  );
+  assert.match(headlessSrc, /Wire\.object\(data,\s*'lint_report'\)/);
+  assert.match(headlessSrc, /Wire\.rows\(lintReport,\s*'hard_blocks'\)\.length\s*>\s*0/);
+
+  // VoiceLintBanner & InteractionDecisionForm UI wiring + deny_send edit_reason forwarding.
+  const bannerSrc = readFileSync(
+    new URL('../entry/src/main/ets/components/VoiceLintBanner.ets', import.meta.url),
+    'utf8'
+  );
+  assert.match(bannerSrc, /@ComponentV2/);
+  assert.match(bannerSrc, /Colors\.dangerWash/);
+  assert.match(bannerSrc, /Colors\.danger/);
+  assert.match(bannerSrc, /Tokens\.touch/);
+  assert.match(bannerSrc, /ForEach\(\s*this\.hardBlocks\(\)\.slice\(\)/);
+  assert.match(bannerSrc, /ForEach\(\s*this\.softHints\(\)\.slice\(\)/);
+  assert.match(bannerSrc, /ForEach\(\s*this\.autoFixes\(\)\.slice\(\)/);
+  assert.match(bannerSrc, /Disclosure\(/);
+  assert.match(bannerSrc, /voice_lint_auto_fix_cjk_latin_space/);
+  assert.match(bannerSrc, /voice_lint_auto_fix_trailing_period/);
+
+  const formSrc = readFileSync(
+    new URL('../entry/src/main/ets/components/InteractionDecisionForm.ets', import.meta.url),
+    'utf8'
+  );
+  assert.match(formSrc, /VoiceLintBanner\(/);
+  assert.match(formSrc, /@Local\s+private\s+ackHardBlocks:\s*boolean\s*=\s*false;/);
+  assert.match(formSrc, /@Local\s+private\s+editReason:\s*string\s*=\s*'';/);
+  assert.match(formSrc, /if\s*\(action\s*!==\s*'deny'\s*&&\s*!this\.shouldShowEditReasonChips\(\)\)\s*this\.editReason\s*=\s*'';/);
+  assert.match(formSrc, /const\s+editReason\s*=\s*this\.currentEditReason\(\);[\s\S]*if\s*\(editReason\)\s*payload\['edit_reason'\]\s*=\s*editReason;[\s\S]*this\.submitFromCard\('deny',\s*payload\)/);
+
+  // All 4 locale JSONs share identical key sets and accurate non-inverted cjk_latin_space labels.
+  const locales = ['base', 'en_US', 'zh_CN', 'ja_JP'];
+  const maps = new Map();
+  for (const loc of locales) {
+    const parsedJson = JSON.parse(readFileSync(
+      new URL(`../entry/src/main/resources/${loc}/element/outbound_senders_items.json`, import.meta.url),
+      'utf8'
+    ));
+    maps.set(loc, new Map(parsedJson.string.map((e) => [e.name, e.value])));
+  }
+  const baseKeys = [...maps.get('base').keys()].sort();
+  for (const loc of locales) {
+    assert.deepEqual([...maps.get(loc).keys()].sort(), baseKeys, `${loc} keys must match base`);
+  }
+  assert.match(maps.get('base').get('voice_lint_auto_fix_cjk_latin_space'), /Removed extra spacing/);
+  assert.match(maps.get('zh_CN').get('voice_lint_auto_fix_cjk_latin_space'), /已去掉中英文与数字间的多余空格/);
+  assert.match(maps.get('ja_JP').get('voice_lint_auto_fix_cjk_latin_space'), /文字と英数字の間のスペースを取り除きました/);
 });

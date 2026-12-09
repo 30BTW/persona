@@ -1,11 +1,23 @@
 import { Decision, DecisionField, Wire } from './Wire';
 import type {
+  VoiceAutoFixCode,
+  VoiceLintEditReason,
+  VoiceLintHardBlock,
+  VoiceLintHardBlockCode,
+  VoiceLintLang,
+  VoiceLintReport,
+  VoiceLintSoftHint,
+  VoiceLintSoftHintCode
+} from './VoiceLintWire';
+import { VOICE_LINT_EDIT_REASONS } from './VoiceLintWire';
+import type {
   OutboundSenderState,
   PermissionAnsweredEcho,
   SenderOption
 } from '../core/OutboundSenders';
 import {
   canUsePermissionOwnerPhrase,
+  draftSha256,
   isPermissionEditedTextBlank,
   isPermissionTextEdited,
   MAX_DENY_REASON_LENGTH,
@@ -288,6 +300,82 @@ export function interactionEditableText(request: Decision): string {
   return Wire.text(rawInteraction(request), 'editable_text');
 }
 
+function parseVoiceLintReport(raw: Object | undefined): VoiceLintReport | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, Object>;
+  const rawLang = Wire.text(rec, 'lang').trim();
+  const lang: VoiceLintLang = rawLang === 'zh' ? 'zh' : 'en';
+
+  const hardBlocks: VoiceLintHardBlock[] = [];
+  for (const row of Wire.rows(rec, 'hard_blocks')) {
+    const code = Wire.text(row, 'code').trim();
+    const msg = Wire.text(row, 'msg');
+    if (!code && !msg.trim()) continue;
+    const item: VoiceLintHardBlock = {
+      code: (code || 'NEW_STATUS') as VoiceLintHardBlockCode,
+      msg: msg
+    };
+    const sourceClause = Wire.text(row, 'source_clause');
+    const outClause = Wire.text(row, 'out_clause');
+    if (sourceClause) item.source_clause = sourceClause;
+    if (outClause) item.out_clause = outClause;
+    hardBlocks.push(item);
+  }
+
+  const softHints: VoiceLintSoftHint[] = [];
+  for (const row of Wire.rows(rec, 'soft_hints')) {
+    const code = Wire.text(row, 'code').trim();
+    const msg = Wire.text(row, 'msg');
+    if (!code && !msg.trim()) continue;
+    softHints.push({
+      code: (code || 'EMOJI') as VoiceLintSoftHintCode,
+      msg: msg
+    });
+  }
+
+  const autoFixes: VoiceAutoFixCode[] = [];
+  for (const rawFix of Wire.strings(rec, 'auto_fixes')) {
+    const clean = rawFix.trim();
+    if (clean) autoFixes.push(clean as VoiceAutoFixCode);
+  }
+
+  if (hardBlocks.length === 0 && softHints.length === 0 && autoFixes.length === 0) {
+    return undefined;
+  }
+
+  const report: VoiceLintReport = { lang: lang };
+  if (hardBlocks.length > 0) report.hard_blocks = hardBlocks;
+  if (softHints.length > 0) report.soft_hints = softHints;
+  if (autoFixes.length > 0) report.auto_fixes = autoFixes;
+  return report;
+}
+
+function voiceLintHardBlockSignature(report: VoiceLintReport | undefined): string {
+  const blocks = report?.hard_blocks;
+  if (!blocks || blocks.length === 0) return '';
+  const parts: string[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    parts.push([String(b.code), b.msg, b.source_clause || '', b.out_clause || ''].join('\u001e'));
+  }
+  return parts.join('\u001f');
+}
+
+export function interactionVoiceLintReport(request: Decision): VoiceLintReport | undefined {
+  if (request.kind !== 'permission') return undefined;
+  return parseVoiceLintReport(rawInteraction(request)['lint_report']);
+}
+
+export function interactionHasVoiceLintHardBlocks(request: Decision): boolean {
+  const report = interactionVoiceLintReport(request);
+  return Boolean(report && report.hard_blocks && report.hard_blocks.length > 0);
+}
+
+export function interactionDraftSha256(request: Decision): string {
+  if (request.kind !== 'permission') return '';
+  return Wire.text(rawInteraction(request), 'draft_sha256').trim();
+}
+
 export function interactionCreatedAt(request: Decision): string {
   const outer = rawRecord(request);
   const inner = Wire.object(outer, 'interaction');
@@ -306,7 +394,9 @@ export function interactionOccurrenceKey(request: Decision): string {
     interactionSenderOptions(request),
     interactionDefaultSender(request),
     interactionHasEditableText(request),
-    interactionEditableText(request)
+    interactionEditableText(request),
+    interactionDraftSha256(request),
+    voiceLintHardBlockSignature(interactionVoiceLintReport(request))
   );
 }
 
@@ -332,7 +422,7 @@ export function interactionRequiresCardInput(request: Decision): boolean {
     return !!request.contextView || Wire.rows(data, 'questions').some((question: Record<string, Object>) =>
       !!Wire.text(question, 'body').trim());
   }
-  if (request.kind === 'permission' && (interactionHasSenderOptions(request) || interactionHasEditableText(request))) return true;
+  if (request.kind === 'permission' && (interactionHasSenderOptions(request) || interactionHasEditableText(request) || interactionHasVoiceLintHardBlocks(request))) return true;
   return request.kind === 'permission' && request.fields.some((field: DecisionField) => field.required);
 }
 
@@ -628,7 +718,7 @@ export function interactionPermissionSubject(request:Decision):string {
 export function interactionSessionAllowance(request:Decision):boolean {
   const data=rawInteraction(request), agent=Wire.text(data,'agent');
   if (request.kind!=='permission' || ['secret_run','secret_handoff'].includes(Wire.text(data,'tool_name'))) return false;
-  if (interactionHasSenderOptions(request) || interactionHasEditableText(request)) return false;
+  if (interactionHasSenderOptions(request) || interactionHasEditableText(request) || interactionHasVoiceLintHardBlocks(request)) return false;
   if (Wire.has(data,'always_honored')) return Wire.bool(data,'always_honored');
   if (agent && agent!=='claude') return !!Wire.text(data,'always_label').trim();
   return !!request.session;
@@ -642,12 +732,14 @@ export function interactionPermissionOffersAlways(
   const hasSenders = interactionHasSenderOptions(request);
   const hasEditable = interactionHasEditableText(request);
   const textEdited = isPermissionTextEdited(hasEditable, interactionEditableText(request), editedText);
+  const hasHardBlocks = interactionHasVoiceLintHardBlocks(request);
   return permissionOffersAlways(
     hasSenders,
     hasEditable,
     textEdited,
     denyReason.trim().length > 0,
-    interactionSessionAllowance(request)
+    interactionSessionAllowance(request),
+    hasHardBlocks
   );
 }
 
@@ -655,7 +747,8 @@ export function interactionCanUseOwnerApprovalPhrase(
   request: Decision,
   selectedSender: string = '',
   editedText: string | undefined = undefined,
-  denyReason: string = ''
+  denyReason: string = '',
+  ackHardBlocks: boolean = false
 ): boolean {
   const phrase = interactionOwnerApprovalPhrase(request);
   if (!phrase) return false;
@@ -664,8 +757,10 @@ export function interactionCanUseOwnerApprovalPhrase(
   const originalEditable = interactionEditableText(request);
   const textEdited = isPermissionTextEdited(hasEditable, originalEditable, editedText);
   const blankEdit = isPermissionEditedTextBlank(hasEditable, originalEditable, editedText);
+  const hasHardBlocks = interactionHasVoiceLintHardBlocks(request);
+  const hardBlockSatisfied = !hasHardBlocks || ackHardBlocks;
   const state = interactionSenderState(request, selectedSender);
-  const canAllow = state.canSend && !blankEdit && denyReason.trim().length === 0;
+  const canAllow = state.canSend && !blankEdit && denyReason.trim().length === 0 && hardBlockSatisfied;
   return canUsePermissionOwnerPhrase(
     phrase,
     canAllow,
@@ -1487,12 +1582,20 @@ export function interactionResolution(request: Decision, action: string, values:
     const rawEditedText = typeof values['edited_text'] === 'string' ? (values['edited_text'] as string) : undefined;
     const textEdited = isPermissionTextEdited(hasEditable, originalEditable, rawEditedText);
     const rawSelectedSender = typeof values['selected_sender'] === 'string' ? (values['selected_sender'] as string).trim() : '';
+    const lintReport = interactionVoiceLintReport(request);
+    const hasHardBlocks = Boolean(lintReport && lintReport.hard_blocks && lintReport.hard_blocks.length > 0);
+    const draftSha = interactionDraftSha256(request);
+    const ackHardBlocks = values['ack_hard_blocks'] === true;
+    const rawEditReason = typeof values['edit_reason'] === 'string' ? (values['edit_reason'] as string).trim() : '';
 
     const sessionAllowance=action==='allow_session';
     if (sessionAllowance) {
-      if (!interactionSessionAllowance(request) || hasSenders || hasEditable || textEdited || !!rawSelectedSender ||
+      if (!interactionSessionAllowance(request) || hasSenders || hasEditable || textEdited || hasHardBlocks || !!rawSelectedSender ||
         (!hasEditable && values['edited_text'] !== undefined)) {
         throw new Error('unsupported');
+      }
+      if (rawEditReason) {
+        throw new Error('invalid_edit_reason');
       }
     }
     if (!sessionAllowance && action !== 'allow' && action !== 'approve' && action !== 'deny') throw new Error('unsupported');
@@ -1528,11 +1631,34 @@ export function interactionResolution(request: Decision, action: string, values:
         } else if (values['edited_text'] !== undefined) {
           throw new Error('unsupported');
         }
+        if (hasHardBlocks && !textEdited && !ackHardBlocks) {
+          throw new Error('voice_lint_ack_required');
+        }
+        if (rawEditReason) {
+          if (!VOICE_LINT_EDIT_REASONS.includes(rawEditReason as VoiceLintEditReason) || !textEdited) {
+            throw new Error('invalid_edit_reason');
+          }
+          body['edit_reason'] = rawEditReason;
+        }
+        if (hasHardBlocks && ackHardBlocks) {
+          body['ack_hard_blocks'] = true;
+        }
+        if (draftSha || lintReport) {
+          const effective = textEdited ? (rawEditedText || '') : (hasEditable ? originalEditable : '');
+          const sha = effective !== '' ? draftSha256(effective) : draftSha;
+          if (sha) body['approved_text_sha256'] = sha;
+        }
       }
     } else if (tool !== 'secret_run') {
       const reason = (Wire.text(values, 'message') || Wire.text(values, 'feedback')).trim();
       if (reason.length > MAX_DENY_REASON_LENGTH) throw new Error('invalid_deny_reason');
       if (reason) body['message'] = reason;
+      if (rawEditReason) {
+        if (!VOICE_LINT_EDIT_REASONS.includes(rawEditReason as VoiceLintEditReason)) {
+          throw new Error('invalid_edit_reason');
+        }
+        body['edit_reason'] = rawEditReason;
+      }
     }
     return body;
   }

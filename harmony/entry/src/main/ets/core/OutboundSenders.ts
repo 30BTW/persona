@@ -9,6 +9,10 @@
  * Zero ArkUI or platform dependencies so host `node --test` suites can import directly.
  */
 
+import { draftSha256, normalizeDraftLineEndings } from './DraftSha256.ts';
+
+export { draftSha256, normalizeDraftLineEndings };
+
 export const SENDERS_TTL_MS: number = 30_000;
 export const MAX_SENDERS_CACHE_ENTRIES: number = 100;
 export const MAX_DENY_REASON_LENGTH: number = 4000;
@@ -297,8 +301,8 @@ export function senderChatScopeKey(scope: string): string {
 }
 
 /**
- * Builds an occurrence-scoped state key for permission cards so edited text and sender choice
- * stay strictly isolated per card instance (`id`, `created_at`, session, options, default, editable text).
+ * Builds an occurrence-scoped state key for permission cards so edited text, sender choice,
+ * and voice-lint acknowledgement stay strictly isolated per card instance.
  */
 export function permissionOccurrenceKey(
   machine: string,
@@ -308,7 +312,9 @@ export function permissionOccurrenceKey(
   options: readonly SenderOption[],
   defaultSender: string,
   hasEditableText: boolean,
-  editableText: string
+  editableText: string,
+  draftSha256Value: string = '',
+  hardBlockSignature: string = ''
 ): string {
   return [
     machine,
@@ -318,7 +324,9 @@ export function permissionOccurrenceKey(
     defaultSender,
     hasEditableText ? '1' : '0',
     editableText,
-    senderOptionsSignature(options)
+    senderOptionsSignature(options),
+    draftSha256Value,
+    hardBlockSignature
   ].join('\u0000');
 }
 
@@ -328,20 +336,21 @@ export function permissionOffersAlways(
   hasEditableText: boolean,
   textEdited: boolean,
   hasDenyReason: boolean,
-  baseOffersAlways: boolean
+  baseOffersAlways: boolean,
+  hasHardBlocks: boolean = false
 ): boolean {
-  if (hasSenderOptions || hasEditableText || textEdited || hasDenyReason) return false;
+  if (hasSenderOptions || hasEditableText || textEdited || hasDenyReason || hasHardBlocks) return false;
   return baseOffersAlways;
 }
 
-/** Whether the edited outbound text differs from the server-provided original text. */
+/** Whether the edited outbound text differs from the server-provided original text (CRLF-normalized). */
 export function isPermissionTextEdited(
   hasEditableText: boolean,
   originalText: string,
   draftText: string | undefined
 ): boolean {
   if (!hasEditableText || draftText === undefined) return false;
-  return draftText !== originalText;
+  return normalizeDraftLineEndings(draftText) !== normalizeDraftLineEndings(originalText);
 }
 
 /** Whether an edited outbound text is blank (whitespace-only) and must block Allow. */
@@ -648,7 +657,7 @@ export function shouldInvalidateMessagingSenders(
   return status === 400 && hadSenderSelection;
 }
 
-/** Maps known sender-selection and edited-text 400/protocol errors onto localized i18n keys. */
+/** Maps known sender-selection, edited-text, and voice-gate protocol errors onto localized i18n keys. */
 export function outboundSenderErrorKey(status: number, code: string, rawBody: string = '', message: string = ''): string {
   if (code === 'invalid_sender_selection') return 'outbound_error_invalid_sender';
   if (code === 'outbound_sender_changed') return 'outbound_error_sender_changed';
@@ -657,6 +666,9 @@ export function outboundSenderErrorKey(status: number, code: string, rawBody: st
   if (code === 'outbound_send_refused') return 'outbound_error_send_refused';
   if (code === 'outbound_send_unavailable') return 'outbound_error_send_unavailable';
   if (code === 'invalid_edited_text') return 'outbound_error_edited_text';
+  if (code === 'voice_lint_ack_required' || (!code && message === 'voice_lint_ack_required')) return 'voice_lint_ack_required';
+  if (code === 'approved_text_mismatch' || (!code && message === 'approved_text_mismatch')) return 'approved_text_mismatch';
+  if (code === 'invalid_edit_reason' || (!code && message === 'invalid_edit_reason')) return 'invalid_edit_reason';
   if (status === 400) {
     const lowered = (extractRawErrorText(rawBody) + ' ' + message).toLowerCase();
     if (lowered.includes('selected_sender') || lowered.includes('sender_options') || (lowered.includes('sender') && lowered.includes('unavailable'))) {

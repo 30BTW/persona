@@ -163,6 +163,78 @@
     {
       "name": "items_auto_retrying",
       "value": "自動的に再試行しています…"
+    },
+    {
+      "name": "voice_lint_hard_block_title",
+      "value": "送信前に確認してください（{count}件）"
+    },
+    {
+      "name": "voice_lint_source_label",
+      "value": "元の内容"
+    },
+    {
+      "name": "voice_lint_draft_label",
+      "value": "現在の下書き"
+    },
+    {
+      "name": "voice_lint_ack_checkbox",
+      "value": "上記の注意点を確認したうえで送信します"
+    },
+    {
+      "name": "voice_lint_edit_unlocks_note",
+      "value": "編集後のメッセージは送信前にもう一度確認されます。"
+    },
+    {
+      "name": "voice_lint_soft_hints_title",
+      "value": "表現・長さのメモ（{count}件）"
+    },
+    {
+      "name": "voice_lint_auto_fixes_title",
+      "value": "確認前に体裁を整えました"
+    },
+    {
+      "name": "voice_lint_auto_fix_cjk_latin_space",
+      "value": "文字と英数字の間のスペースを取り除きました"
+    },
+    {
+      "name": "voice_lint_auto_fix_trailing_period",
+      "value": "短い返信の末尾の句点を除きました"
+    },
+    {
+      "name": "voice_lint_ack_required",
+      "value": "上記の注意点を確認してチェックするか、内容を編集してから許可してください。"
+    },
+    {
+      "name": "approved_text_mismatch",
+      "value": "承認内容が最新の下書きと一致しなかったため送信しませんでした。確認してやり直してください。"
+    },
+    {
+      "name": "invalid_edit_reason",
+      "value": "選択した理由はこの操作では使えません。"
+    },
+    {
+      "name": "edit_reason_label",
+      "value": "編集または拒否した理由（任意）"
+    },
+    {
+      "name": "edit_reason_too_long",
+      "value": "長すぎる"
+    },
+    {
+      "name": "edit_reason_tone",
+      "value": "口調が違う"
+    },
+    {
+      "name": "edit_reason_fact_error",
+      "value": "事実が違う"
+    },
+    {
+      "name": "edit_reason_overstepped",
+      "value": "踏み込みすぎ"
+    },
+    {
+      "name": "edit_reason_other",
+      "value": "その他"
     }
   ]
 }

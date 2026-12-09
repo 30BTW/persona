@@ -163,6 +163,78 @@
     {
       "name": "items_auto_retrying",
       "value": "正在自动重试…"
+    },
+    {
+      "name": "voice_lint_hard_block_title",
+      "value": "发送前请核对（{count} 项）"
+    },
+    {
+      "name": "voice_lint_source_label",
+      "value": "原意 / 依据"
+    },
+    {
+      "name": "voice_lint_draft_label",
+      "value": "当前草稿"
+    },
+    {
+      "name": "voice_lint_ack_checkbox",
+      "value": "我已核对以上提醒，确认按当前内容发送"
+    },
+    {
+      "name": "voice_lint_edit_unlocks_note",
+      "value": "修改后的内容会在发送前再次核对。"
+    },
+    {
+      "name": "voice_lint_soft_hints_title",
+      "value": "措辞与长度提示（{count} 条）"
+    },
+    {
+      "name": "voice_lint_auto_fixes_title",
+      "value": "展示前已自动整理格式"
+    },
+    {
+      "name": "voice_lint_auto_fix_cjk_latin_space",
+      "value": "已去掉中英文与数字间的多余空格"
+    },
+    {
+      "name": "voice_lint_auto_fix_trailing_period",
+      "value": "已去掉短消息末尾句号"
+    },
+    {
+      "name": "voice_lint_ack_required",
+      "value": "请先勾选确认以上提醒，或修改消息内容后再允许发送。"
+    },
+    {
+      "name": "approved_text_mismatch",
+      "value": "审批内容与最新草稿不一致，未发送，请核对后重试。"
+    },
+    {
+      "name": "invalid_edit_reason",
+      "value": "当前操作不支持所选原因，请调整后重试。"
+    },
+    {
+      "name": "edit_reason_label",
+      "value": "修改或拒绝原因（可选）"
+    },
+    {
+      "name": "edit_reason_too_long",
+      "value": "太长"
+    },
+    {
+      "name": "edit_reason_tone",
+      "value": "语气不对"
+    },
+    {
+      "name": "edit_reason_fact_error",
+      "value": "事实有误"
+    },
+    {
+      "name": "edit_reason_overstepped",
+      "value": "越权承诺"
+    },
+    {
+      "name": "edit_reason_other",
+      "value": "其他"
     }
   ]
 }

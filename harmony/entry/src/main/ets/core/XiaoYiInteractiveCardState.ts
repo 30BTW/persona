@@ -197,6 +197,21 @@ function hasOwnerApprovalPhraseFlag(map: Record<string, Object>): boolean {
     hasNonEmptyStringArray(map['owner_approval_phrases']);
 }
 
+function hasVoiceLintHardBlocksFlag(map: Record<string, Object>): boolean {
+  if (readBool(map, 'hasVoiceLintHardBlocks') || readBool(map, 'has_voice_lint_hard_blocks')) {
+    return true;
+  }
+  const reportObj = map['lint_report'] !== undefined ? map['lint_report'] : map['lintReport'];
+  if (reportObj && typeof reportObj === 'object' && !Array.isArray(reportObj)) {
+    const rec = reportObj as Record<string, Object>;
+    const blocks = rec['hard_blocks'] !== undefined ? rec['hard_blocks'] : rec['hardBlocks'];
+    if (Array.isArray(blocks) && (blocks as Object[]).length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Strictest fail-closed safety guard for inline approval inside AgentUIExtensionAbility.
  * NEVER allows inline approval for bypassPermissions, root escalation, secret/keychain handoffs,
@@ -226,7 +241,8 @@ export function evaluateInteractiveApprovalSafety(
   if (hasOwnerApprovalPhraseFlag(map)) {
     return { canApproveInline: false, blockedReason: 'owner_approval_phrase', requiresAppHandoff: true };
   }
-  if (readBool(map, 'hasSenderOptions') || readBool(map, 'hasEditableText') || readBool(map, 'requiresCardInput')) {
+  if (readBool(map, 'hasSenderOptions') || readBool(map, 'hasEditableText') ||
+    readBool(map, 'requiresCardInput') || hasVoiceLintHardBlocksFlag(map)) {
     return { canApproveInline: false, blockedReason: 'requires_review', requiresAppHandoff: true };
   }
   if (variant !== 'approval' && variant !== 'permission_diff' && variant !== 'plan') {

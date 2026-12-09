@@ -9,7 +9,7 @@ registerHooks({
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('../core/')) {
       return { url: new URL(specifier.endsWith('.ts') ? specifier : specifier + '.ts', context.parentURL).href, shortCircuit: true };
     }
-    if (context.parentURL?.endsWith('.ets') && ['./Wire','./ProjectCatalog','./SessionSpace','./AgentRepositoryPlace','./InteractionDecision','./AgentViews','./AgentViewWire'].includes(specifier)) {
+    if (context.parentURL?.endsWith('.ets') && ['./Wire','./ProjectCatalog','./SessionSpace','./AgentRepositoryPlace','./InteractionDecision','./AgentViews','./AgentViewWire','./VoiceLintWire'].includes(specifier)) {
       return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };
     }
     return next(specifier, context);

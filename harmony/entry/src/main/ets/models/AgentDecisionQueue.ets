@@ -232,7 +232,7 @@ export class AgentDecisionQueue {
       }
     }
   }
-  async answerOwnerReply(root:ClientModel,row:ResourceRow,card:AgentDecisionCard,visible:()=>boolean):Promise<boolean> {
+  async answerOwnerReply(root:ClientModel,row:ResourceRow,card:AgentDecisionCard,visible:()=>boolean,ackHardBlocks:boolean=false):Promise<boolean> {
     if (!visible() || !this.enabled(root,row,card)) return false;
     const generation=this.generation, owner=card.owner, ownerGeneration=owner.connectionGeneration(), ownerScope=owner.scope();
     const rootGeneration=root.connectionGeneration(), rootScope=root.scope(), rootManager=root.profile?.manager;
@@ -240,7 +240,7 @@ export class AgentDecisionQueue {
       this.current===root && visible() && root.directoryOwnerFor(row)===owner && owner.owns(ownerGeneration,ownerScope) && owner.canApproveSession(row);
     this.submitted=this.submitted.concat([card.key]); this.error='';
     try {
-      const ok=await owner.sendOwnerApprovalPhrase(card.request,current);
+      const ok=await owner.sendOwnerApprovalPhrase(card.request,current,ackHardBlocks);
       if (!ok) {
         if (current() && owner.error) this.error=owner.error;
         return false;
