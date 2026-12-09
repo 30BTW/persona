@@ -125,7 +125,7 @@ func (n *Node) codexGoalSync(ctx context.Context, p assistantwire.GoalSyncParams
 	}
 	if err != nil {
 		n.logf("session %s: Codex goal sync (%s) failed once for generation %s: %v", id, goalDirection(p.Waiting), generation, err)
-		return assistantwire.GoalSyncReply{Action: assistantwire.GoalSyncFailed, Error: err.Error()}, nil
+		return assistantwire.GoalSyncReply{Action: assistantwire.GoalSyncFailed, Error: assistantwire.GoalSyncError(err.Error())}, nil
 	}
 	if action == assistantwire.GoalSyncPaused || action == assistantwire.GoalSyncResumed {
 		n.logf("session %s: Codex goal %sd for task wait generation %s", id, action, generation)
@@ -142,7 +142,7 @@ func goalDirection(waiting bool) string {
 
 func goalSyncReply(s codexGoalSyncState) assistantwire.GoalSyncReply {
 	if s.lastFailure != "" {
-		return assistantwire.GoalSyncReply{Action: assistantwire.GoalSyncFailed, Error: s.lastFailure}
+		return assistantwire.GoalSyncReply{Action: assistantwire.GoalSyncFailed, Error: assistantwire.GoalSyncError(s.lastFailure)}
 	}
 	if s.pauseOwned {
 		return assistantwire.GoalSyncReply{Action: assistantwire.GoalSyncPaused}

@@ -36,9 +36,13 @@ type GoalSyncParams struct {
 // GoalSyncReply reports what the node did. Failed is true after the one attempt for this generation;
 // the manager records it once and does not send the same generation again except for reconciliation.
 type GoalSyncReply struct {
-	Action string `json:"action,omitempty"` // pause, resume, unchanged, failed
-	Error  string `json:"error,omitempty"`
+	Action string        `json:"action,omitempty"` // pause, resume, unchanged, failed
+	Error  GoalSyncError `json:"error,omitempty"`
 }
+
+// GoalSyncError is why a failed goal sync failed, as the node or the manager's call reported it; empty unless Action
+// is failed.
+type GoalSyncError string
 
 const (
 	GoalSyncUnchanged = "unchanged"
