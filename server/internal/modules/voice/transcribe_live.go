@@ -233,6 +233,9 @@ func (j *trJob) startFailed(sl *trSlot, s *trSession, err error) {
 		j.memo().captions.Store(trNotGranted)
 	}
 	switch {
+	case !j.readySent && keyRefused(err):
+		j.fatalErr(err)
+		return
 	case !j.readySent && sl.kind == trCaption:
 		j.noCaptions(fmt.Sprintf("session %d (caption) did not start", s.no))
 		return
@@ -266,6 +269,9 @@ func (j *trJob) startFailed(sl *trSlot, s *trSession, err error) {
 
 // keyRefused: the service refused the key (401, 403): opening the session again would not help.
 func keyRefused(err error) bool {
+	if errCode(err) == codeUpstreamForbidden {
+		return true
+	}
 	var hs *httpStatusError
 	return errors.As(err, &hs) && (hs.status == 401 || hs.status == 403)
 }
