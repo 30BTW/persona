@@ -581,7 +581,7 @@ func (j *trJob) ack(at int64) {
 func (j *trJob) hole(from, to int64) {
 	if j.mode == modeReplay {
 		j.holes = append(j.holes, [2]int64{from, to})
-		if rw := j.rw; rw != nil && rw.to < 0 && from > rw.from && from < rw.cap {
+		if rw := j.rw; rw != nil && rw.to < 0 && from > rw.from && from <= rw.cap {
 			rw.cap, rw.edgeCut = from, true
 			for _, s := range rw.sessions {
 				s.limit.Store(from)

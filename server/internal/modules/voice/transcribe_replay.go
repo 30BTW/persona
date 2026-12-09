@@ -207,7 +207,7 @@ func (j *trJob) replayCap(from int64, covered bool, bare [][2]int64) (int64, boo
 		}
 	}
 	for _, h := range j.holes {
-		if h[0] > from && h[0] < limit {
+		if h[0] > from && h[0] <= limit {
 			limit, edge = h[0], true
 		}
 	}
@@ -215,21 +215,38 @@ func (j *trJob) replayCap(from int64, covered bool, bare [][2]int64) (int64, boo
 }
 
 // replayCut decides where window rw ends: at its edge, else at the first silence after its length, at the latest
-// trReplayOver after it (or trReplayWindowMost), or where the audio ends.
+// trReplayOver after it (or trReplayWindowMost), at an audio hole, or where the audio ends.
 func (j *trJob) replayCut(rw *trReplayWin) {
 	gap := trSamples(trWindowGap)
+	holeAt := int64(-1)
+	for _, h := range j.holes {
+		if h[0] > rw.from && (holeAt < 0 || h[0] < holeAt) {
+			holeAt = h[0]
+		}
+	}
 	switch {
 	case rw.edgeCut && j.edge >= rw.cap:
 		rw.to = rw.cap
 	case !rw.edgeCut && j.edge >= rw.cap:
-		if at := j.vad.silenceAfter(rw.cap, gap, j.edge); at >= 0 {
+		hard := min(rw.from+trSamples(trReplayWindowMost), rw.cap+trSamples(trReplayOver))
+		searchEnd := j.edge
+		if holeAt >= 0 && holeAt < searchEnd {
+			searchEnd = holeAt
+		}
+		if at := j.vad.silenceAfter(rw.cap, gap, searchEnd); at >= 0 {
 			rw.to = at + gap/2
-		} else if hard := min(rw.from+trSamples(trReplayWindowMost), rw.cap+trSamples(trReplayOver)); j.edge >= hard {
+		} else if holeAt >= 0 && holeAt <= hard && j.edge >= holeAt {
+			rw.to = holeAt
+		} else if j.edge >= hard {
 			rw.to = hard
 		}
 	}
 	if rw.to < 0 && j.ending {
-		rw.to = j.edge
+		if holeAt >= 0 && holeAt < j.edge {
+			rw.to = holeAt
+		} else {
+			rw.to = j.edge
+		}
 	}
 	if rw.to >= 0 {
 		for _, s := range rw.sessions {
