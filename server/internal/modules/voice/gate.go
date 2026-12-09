@@ -316,21 +316,22 @@ func latest(ts ...time.Time) time.Time {
 type noiseFloor struct {
 	sec [floorSeconds]int64   // which second (Unix) each slot is of
 	low [floorSeconds]float64 // the lowest mean square of a frame in it
+	set [floorSeconds]bool    // whether each slot has received a frame
 }
 
 // add takes a frame of mean square ms at now and returns the floor's level (a mean square): the lowest of the slots,
 // 0 until each of the last floorSeconds seconds had a frame (a call just begun, a gap in the audio).
 func (f *noiseFloor) add(now time.Time, ms float64) float64 {
 	s := now.Unix()
-	i := int(s % floorSeconds)
-	if f.sec[i] != s {
-		f.sec[i], f.low[i] = s, ms
+	i := int(((s % floorSeconds) + floorSeconds) % floorSeconds)
+	if !f.set[i] || f.sec[i] != s {
+		f.sec[i], f.low[i], f.set[i] = s, ms, true
 	} else if ms < f.low[i] {
 		f.low[i] = ms
 	}
 	level := f.low[i]
 	for k := range floorSeconds {
-		if s-f.sec[k] >= floorSeconds {
+		if !f.set[k] || s < f.sec[k] || s-f.sec[k] >= floorSeconds {
 			return 0
 		}
 		level = min(level, f.low[k])
