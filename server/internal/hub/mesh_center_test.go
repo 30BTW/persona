@@ -579,13 +579,16 @@ func TestCenterTwoEntriesOneComputer(t *testing.T) {
 	center := startTestHub(t, hubB, "Office", []MachineConfig{{ID: "mac", Name: "Mac", Kind: "link"}, {ID: "mac-ssh", Name: "Mac (ssh)", Kind: "ssh"}},
 		[]*meshNode{mac, mac})
 	tok, _ := center.deviceToken(t, roleFull)
-	eventually(t, 20*time.Second, "one machine", func() bool {
+	eventually(t, 20*time.Second, "one machine and the ssh entry absorbed to it", func() bool {
 		ms := center.machines(t, tok)
-		return len(ms) == 1 && ms["mac"].Online && len(ms["mac"].Paths) == 2
+		if len(ms) != 1 || !ms["mac"].Online || len(ms["mac"].Paths) != 2 {
+			return false
+		}
+		// The merged list can publish before the byID/absorbed alias lookup converges after the ssh path exits;
+		// wait for the alias to resolve to the same machine (#27847).
+		m := center.h.machineByID("mac-ssh")
+		return m != nil && m.cfg.ID == "mac"
 	})
-	if m := center.h.machineByID("mac-ssh"); m == nil || m.cfg.ID != "mac" {
-		t.Fatalf("the second entry's id leads to %v", m)
-	}
 }
 
 // fakeConnector plays a computer's connector in passive mode (docs/operations/link.md "Passive mode"): TLS on its own key, a
