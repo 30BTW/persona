@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -200,12 +201,18 @@ func (s *Service) setWorkspaceDispatching(todoID string, active bool) {
 	s.tasks.mu.Unlock()
 }
 
-// preclaimWorkspaceLocked reserves (machine, cwd) in workspaceClaims for todoID if no other task occupies it.
+// preclaimWorkspace reserves (machine, cwd) in workspaceClaims for todoID if no other task occupies it.
 func (s *Service) preclaimWorkspace(ctx context.Context, machine, cwd, todoID string) bool {
+	owner, _ := s.preclaimWorkspaceWithOwner(ctx, machine, cwd, todoID, false)
+	return owner == nil
+}
+
+// preclaimWorkspaceWithOwner reserves (machine, cwd) for todoID or returns the occupying to-do and path.
+func (s *Service) preclaimWorkspaceWithOwner(ctx context.Context, machine, cwd, todoID string, isolated bool) (*Todo, string) {
 	s.tasks.workspaceMu.Lock()
 	defer s.tasks.workspaceMu.Unlock()
-	if owner := s.taskWorkspaceOwner(ctx, machine, cwd, todoID); owner != nil {
-		return false
+	if owner, ownerPath := s.taskWorkspaceOccupant(ctx, machine, cwd, todoID, isolated); owner != nil {
+		return owner, ownerPath
 	}
 	claim := s.effectiveBoardMachine(machine) + "\x00" + s.taskDirKey(ctx, machine)(cwd)
 	s.tasks.mu.Lock()
@@ -214,7 +221,7 @@ func (s *Service) preclaimWorkspace(ctx context.Context, machine, cwd, todoID st
 	}
 	s.tasks.workspaceClaims[claim] = todoID
 	s.tasks.mu.Unlock()
-	return true
+	return nil, ""
 }
 
 // queueWorkspaceBusy parks task (planID, i) in the durable workspace queue when admission observes occupancy.
@@ -289,7 +296,7 @@ func (s *Service) drainWorkspaceQueue(ctx context.Context, machine, cwd string) 
 				continue
 			}
 			dir := key(q.Workspace.Path)
-			if seen[dir] || !taskDirsOverlap(dir, released, container) {
+			if seen[dir] || !managedworkspace.DirsOverlap(dir, released, container) {
 				continue
 			}
 			seen[dir] = true

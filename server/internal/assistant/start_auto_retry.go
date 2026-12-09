@@ -139,19 +139,6 @@ func (s *Service) autoRetryStillWanted(id string) bool {
 	return ok && t.DoneAt == nil && !t.Cancelled() && len(activeTodoAgents(t)) == 0
 }
 
-// hasDedicatedTaskWorkspace reports whether t owns an isolated workspace directory
-// allocated specifically for this task (new worktree, scratch, or prepared backend
-// workspace), as opposed to a shared or existing checkout (#21106).
-func (t PlanTask) hasDedicatedTaskWorkspace() bool {
-	if t.usesPreparedWorkspace() {
-		return true
-	}
-	if t.Workspace != nil && (t.Workspace.Mode == workspaceNew || t.Workspace.Mode == workspaceScratch) {
-		return true
-	}
-	return t.WorkspaceResolved != nil && (t.WorkspaceResolved.Created || t.WorkspaceResolved.Reused)
-}
-
 // liveWorkspaceSession reports whether c is a live non-assistant session that
 // should be reconciled or guarded against duplicate concurrent starts in a
 // dedicated task workspace (#21106).
@@ -176,19 +163,44 @@ func (s *Service) queryStartOpStatus(ctx context.Context, machineID, opID string
 	return st, st.State != ""
 }
 
+func (t PlanTask) dedicatedWorkspaceDir() (string, bool) {
+	hasResolved, resolvedPath, createdOrReused := false, "", false
+	if t.WorkspaceResolved != nil {
+		hasResolved = true
+		resolvedPath = t.WorkspaceResolved.Path
+		createdOrReused = t.WorkspaceResolved.Created || t.WorkspaceResolved.Reused
+	}
+	newOrScratch := t.Workspace != nil && (t.Workspace.Mode == workspaceNew || t.Workspace.Mode == workspaceScratch)
+	return startfailure.DedicatedWorkspaceDir(t.Cwd, hasResolved, resolvedPath, t.usesPreparedWorkspace(), newOrScratch, createdOrReused)
+}
+
+func (t PlanTask) workspaceErrorStage() string {
+	if t.WorkspaceError == nil {
+		return ""
+	}
+	return t.WorkspaceError.Stage
+}
+
 // findLateWorkspaceSessions returns live unlinked sessions in t's workspace that
 // were not present before t's start attempt began (#21106).
 func (s *Service) findLateWorkspaceSessions(ctx context.Context, m Device, t PlanTask, list []proto.Session, linked map[string]bool) []proto.Session {
-	if strings.TrimSpace(t.Cwd) == "" {
+	if startfailure.PreLaunchWorkspaceFailure(t.workspaceErrorStage()) || (t.preStartSessionIDs == nil && t.startAttemptAt.IsZero()) {
+		return nil
+	}
+	wsDir, dedicated := t.dedicatedWorkspaceDir()
+	matchDir := t.Cwd
+	if dedicated {
+		matchDir = wsDir
+	}
+	if strings.TrimSpace(matchDir) == "" {
 		return nil
 	}
 	dirKey := s.taskDirKey(ctx, m.ID)
 	launcher := s.models().StartLauncher(ctx, t.Launcher)
 	wantAgent := s.models().LauncherAgent(ctx, m.ID, launcher)
-	dedicated := t.hasDedicatedTaskWorkspace()
 	var matches []proto.Session
 	for _, c := range list {
-		if !liveWorkspaceSession(c) || sessionLinkedToOpenTodo(linked, c) || !sessionMatchesTaskDir(dirKey, c, t.Cwd) {
+		if !liveWorkspaceSession(c) || startfailure.SessionBelongsToOtherTodo(c, t.TodoID, linked) || !sessionMatchesTaskDir(dirKey, c, matchDir) {
 			continue
 		}
 		if t.preStartSessionIDs != nil && t.preStartSessionIDs[c.SessionID] {
@@ -198,20 +210,16 @@ func (s *Service) findLateWorkspaceSessions(ctx context.Context, m Device, t Pla
 			if c.SourceKind != proto.SourceRuntime && !c.StartedByPersona {
 				continue
 			}
-			if t.preStartSessionIDs == nil && !t.startAttemptAt.IsZero() && !c.UpdatedAt.IsZero() && c.UpdatedAt.Before(t.startAttemptAt.Add(-5*time.Second)) {
+			if (t.preStartSessionIDs == nil || !c.UpdatedAt.IsZero()) && !startfailure.FreshSince(c.UpdatedAt, t.startAttemptAt) {
 				continue
 			}
 			matches = append(matches, c)
 			continue
 		}
-		if t.preStartSessionIDs == nil || !c.StartedByPersona || c.UpdatedAt.IsZero() {
+		if t.preStartSessionIDs == nil || !c.StartedByPersona || !startfailure.FreshSince(c.UpdatedAt, t.startAttemptAt) {
 			continue
 		}
-		if !t.startAttemptAt.IsZero() && c.UpdatedAt.Before(t.startAttemptAt.Add(-5*time.Second)) {
-			continue
-		}
-		launcherMatch := launcher == "" || c.Launcher == launcher || (wantAgent != "" && c.Agent == wantAgent)
-		if !launcherMatch {
+		if launcher != "" && c.Launcher != launcher && (wantAgent == "" || c.Agent != wantAgent) {
 			continue
 		}
 		matches = append(matches, c)
@@ -220,12 +228,7 @@ func (s *Service) findLateWorkspaceSessions(ctx context.Context, m Device, t Pla
 }
 
 // startedMeanwhile reconciles a start whose result was unknown before any retry
-// dispatches a second session.start (#21106). It checks:
-//  1. start.status(op_id) on the node (started -> adopt; pending -> wait without retrying),
-//  2. creation_id matching t.TodoID,
-//  3. a newly-created unlinked live session running in t's workspace.
-//
-// listed is false when the machine's session list or open-todo book could not be read.
+// dispatches a second session.start (#21106).
 func (s *Service) startedMeanwhile(ctx context.Context, t PlanTask) (mid, sid string, found, pending, listed bool) {
 	m, ok := s.machineByName(ctx, t.Machine)
 	if !ok {
@@ -236,8 +239,12 @@ func (s *Service) startedMeanwhile(ctx context.Context, t PlanTask) (mid, sid st
 			switch st.State {
 			case proto.StartStatusStarted:
 				if id := strings.TrimSpace(st.SessionID.String()); id != "" {
-					if linked, ok := s.openTodoSessionIDs(ctx, m.ID); ok && !linked[id] {
-						return m.ID, id, true, false, true
+					if linked, ok := s.knownTodoSessionIDs(ctx, m.ID); ok {
+						sess, _ := s.session(ctx, m.ID, id)
+						sess.SessionID = id
+						if !startfailure.SessionBelongsToOtherTodo(sess, t.TodoID, linked) {
+							return m.ID, id, true, false, true
+						}
 					}
 				}
 			case proto.StartStatusPending:
@@ -249,12 +256,12 @@ func (s *Service) startedMeanwhile(ctx context.Context, t PlanTask) (mid, sid st
 	if err != nil {
 		return "", "", false, false, false
 	}
-	linked, ok := s.openTodoSessionIDs(ctx, m.ID)
+	linked, ok := s.knownTodoSessionIDs(ctx, m.ID)
 	if !ok {
 		return "", "", false, false, false
 	}
 	for _, c := range list {
-		if c.CreationID() == t.TodoID && !sessionLinkedToOpenTodo(linked, c) {
+		if c.CreationID() == t.TodoID && !startfailure.SessionOwnedByAnyTodo(linked, c) {
 			return m.ID, c.SessionID, true, false, true
 		}
 	}
@@ -290,7 +297,9 @@ func (s *Service) autoRetryStart(ctx context.Context, t *PlanTask, retry bool, m
 		}
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), t.planStartTimeout())
 		*cancels = append(*cancels, rcancel)
-		if t.startAttempt == nil && (startResultUnknown(err) || taskStartUnconfirmed(err) || t.StartOpID != "") {
+		if t.startAttempt == nil &&
+			startfailure.LaunchCouldHaveStarted(t.StartOpID, t.HandoffID, t.startAttemptAt, t.preStartSessionIDs != nil, t.workspaceErrorStage()) &&
+			(startResultUnknown(err) || taskStartUnconfirmed(err) || t.StartOpID != "") {
 			m, session, found, pending, listed := s.startedMeanwhile(rctx, *t)
 			if found {
 				s.logf("task %s: the unknown start made session %s/%s; taken as its start", t.TodoID, m, session)

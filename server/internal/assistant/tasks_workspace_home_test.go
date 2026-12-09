@@ -117,21 +117,3 @@ func TestTaskWorkspaceInferredBusyUnderTheOtherHomeSpelling(t *testing.T) {
 		t.Fatalf("workspace = %+v, want a new checkout beside the busy folder", task.Workspace)
 	}
 }
-
-func TestHomeDirKey(t *testing.T) {
-	for _, c := range []struct{ dir, home, real, want string }{
-		{"/data/home/me/src", "/home/me", "/data/home/me", "/home/me/src"},
-		{"/data/home/me/", "/home/me", "/data/home/me", "/home/me"},
-		{"/home/me/src/", "/home/me", "/data/home/me", "/home/me/src"},
-		{"/data/home/meow/src", "/home/me", "/data/home/me", "/data/home/meow/src"},
-		{"/data/home/me/src", "/home/me", "", "/data/home/me/src"},
-		{"/data/home/me/src", "", "/data/home/me", "/data/home/me/src"},
-		{`d:/profiles/me/trees/x`, `C:\Users\me`, `D:\Profiles\me`, `C:\USERS\ME\TREES\X`},
-		{`C:\Users\me\trees\x\`, `C:\Users\me`, `D:\Profiles\me`, `C:\USERS\ME\TREES\X`},
-		{`D:\Profiles\me\x`, "/home/me", `D:\Profiles\me`, `D:\PROFILES\ME\X`},
-	} {
-		if got := homeDirKey(c.dir, c.home, c.real); got != c.want {
-			t.Errorf("homeDirKey(%q, %q, %q) = %q, want %q", c.dir, c.home, c.real, got, c.want)
-		}
-	}
-}

@@ -244,6 +244,9 @@ func (e *workspaceExecutor) observedLaunch(ctx context.Context) *proto.Session {
 			if row.Assistant || row.Starting || row.Archived || row.StartError != "" || row.Cwd != e.journal.Plan.RootPath {
 				continue
 			}
+			if cid := strings.TrimSpace(row.CreationID()); cid != "" && cid != e.journal.Plan.Source.TodoID {
+				continue
+			}
 			if row.SourceKind != proto.SourceRuntime && !row.StartedByPersona {
 				continue
 			}

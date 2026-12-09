@@ -329,18 +329,24 @@ func (n *Node) worktreeRemove(ctx context.Context, kind, path string, deleteBran
 
 // agentRunsIn: a live agent's folder is dir or inside it.
 func (n *Node) agentRunsIn(dir string) bool {
+	_, _, ok := n.agentRunningIn(dir)
+	return ok
+}
+
+// agentRunningIn returns a live agent's session id and directory when it runs in dir or inside it.
+func (n *Node) agentRunningIn(dir string) (string, string, bool) {
 	d := realPath(filepath.Clean(dir))
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for _, a := range n.agents {
+	for id, a := range n.agents {
 		if a.AgentStatus == proto.StatusOffline {
 			continue
 		}
 		for _, cwd := range []string{a.Cwd, a.ForegroundCwd} {
 			if cwd != "" && within(realPath(filepath.Clean(cwd)), d) {
-				return true
+				return id, cwd, true
 			}
 		}
 	}
-	return false
+	return "", "", false
 }

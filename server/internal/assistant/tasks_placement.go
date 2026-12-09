@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
+	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
@@ -943,7 +944,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if t.TodoID != "" && s.supportsTodoCreationID(m) {
 		params["todo_creation_id"] = t.TodoID
 	}
-	if t.TodoID != "" && t.hasDedicatedTaskWorkspace() {
+	if _, dedicated := t.dedicatedWorkspaceDir(); t.TodoID != "" && dedicated {
 		params["exclusive_workspace"] = true
 	}
 	// Name the session ourselves for a Claude start, so an unanswered start is reconciled by this exact id: two
@@ -1068,7 +1069,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		if t.startAttempt != nil && (startAttemptUnconfirmed(err) || s.reconnectStartError(ctx, *t, err)) {
 			return "", "", err // only replay the saved key on its original computer
 		}
-		if refusedWith(err, proto.CodeWorkspaceSessionActive) && t.hasDedicatedTaskWorkspace() {
+		if _, dedicated := t.dedicatedWorkspaceDir(); refusedWith(err, proto.CodeWorkspaceSessionActive) && dedicated {
 			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartListTimeout)
 			rm, rsid, found, _, _ := s.startedMeanwhile(rctx, *t)
 			rcancel()
@@ -1090,13 +1091,16 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 					switch st.State {
 					case proto.StartStatusStarted:
 						if rsid := strings.TrimSpace(st.SessionID.String()); rsid != "" {
-							if linked, lok := s.openTodoSessionIDs(context.WithoutCancel(ctx), m.ID); lok && !linked[rsid] {
-								s.logf("task %s: start.status(%s) confirmed session %s/%s; adopting", t.TodoID, opID, m.ID, rsid)
+							if linked, lok := s.knownTodoSessionIDs(context.WithoutCancel(ctx), m.ID); lok {
 								sess, _ := s.session(context.WithoutCancel(ctx), m.ID, rsid)
-								t.startedAgent = cmp.Or(sess.Agent, fit.Snapshot)
-								noteDeferredStart(sess)
-								s.nameAgentTabLater(agentTabNameStart(m.ID, sess, params["tab_name"].(string), t.Title))
-								return m.ID, rsid, nil
+								sess.SessionID = rsid
+								if !startfailure.SessionBelongsToOtherTodo(sess, t.TodoID, linked) {
+									s.logf("task %s: start.status(%s) confirmed session %s/%s; adopting", t.TodoID, opID, m.ID, rsid)
+									t.startedAgent = cmp.Or(sess.Agent, fit.Snapshot)
+									noteDeferredStart(sess)
+									s.nameAgentTabLater(agentTabNameStart(m.ID, sess, params["tab_name"].(string), t.Title))
+									return m.ID, rsid, nil
+								}
 							}
 						}
 					case proto.StartStatusPending:
@@ -1125,7 +1129,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			// The node may still have built the tab and launched the agent. Ask the machine itself before this is
 			// called a failure: an adopted session returns through the normal success path, so the task is linked
 			// once, with no failure receipt, retry or reroute (and no duplicate agent on another computer, #6540).
-			if sess, ok := s.adoptTaskStartSession(ctx, m, s.models().StartLauncher(ctx, picked), t.Cwd, expectID, knownIDs); ok {
+			if sess, ok := s.adoptTaskStartSession(ctx, m, s.models().StartLauncher(ctx, picked), t.Cwd, expectID, knownIDs, t.TodoID); ok {
 				s.logf("task %s: start answered late on %s; adopted session %s from the machine's own list", t.TodoID, m.ID, sess.SessionID)
 				t.startedAgent = cmp.Or(sess.Agent, fit.Snapshot)
 				noteDeferredStart(sess)
@@ -1140,7 +1144,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 				if back {
 					// A start that may have reached the node is looked for until the node's own start has run out
 					// of time, so a retry never opens a second agent beside one still being built (#6540).
-					if sess, ok := s.adoptTaskStartSessionUntil(ctx, m, s.models().StartLauncher(ctx, picked), t.Cwd, expectID, knownIDs, startMayHaveArrived(err, sentAt)); ok {
+					if sess, ok := s.adoptTaskStartSessionUntil(ctx, m, s.models().StartLauncher(ctx, picked), t.Cwd, expectID, knownIDs, startMayHaveArrived(err, sentAt), t.TodoID); ok {
 						s.logf("task %s: start's link dropped; adopted session %s on %s after it reconnected", t.TodoID, sess.SessionID, m.ID)
 						t.startedAgent = cmp.Or(sess.Agent, fit.Snapshot)
 						noteDeferredStart(sess)
@@ -1229,14 +1233,14 @@ var (
 // only the heuristic: the exact expectID still needs no snapshot. With neither a snapshot nor an exact id nothing can
 // be adopted, but a nonzero until still holds the retry while the original request may be running. A machine that
 // cannot answer confirms nothing: the caller keeps its failure behavior, and nothing is started elsewhere.
-func (s *Service) adoptTaskStartSession(ctx context.Context, m Device, launcher, cwd, expectID string, knownIDs map[string]bool) (proto.Session, bool) {
-	return s.adoptTaskStartSessionUntil(ctx, m, launcher, cwd, expectID, knownIDs, time.Time{})
+func (s *Service) adoptTaskStartSession(ctx context.Context, m Device, launcher, cwd, expectID string, knownIDs map[string]bool, todoID ...string) (proto.Session, bool) {
+	return s.adoptTaskStartSessionUntil(ctx, m, launcher, cwd, expectID, knownIDs, time.Time{}, todoID...)
 }
 
 // adoptTaskStartSessionUntil is adoptTaskStartSession that keeps looking until until when that is later than
 // taskStartAdoptWait from now. For a start that may have reached its node (nonzero until), one final lookup uses a
 // fresh context after the polling deadline: the last pre-deadline list can just miss the session (#7772).
-func (s *Service) adoptTaskStartSessionUntil(ctx context.Context, m Device, launcher, cwd, expectID string, knownIDs map[string]bool, until time.Time) (proto.Session, bool) {
+func (s *Service) adoptTaskStartSessionUntil(ctx context.Context, m Device, launcher, cwd, expectID string, knownIDs map[string]bool, until time.Time, todoID ...string) (proto.Session, bool) {
 	if knownIDs == nil && expectID == "" && until.IsZero() {
 		return proto.Session{}, false
 	}
@@ -1244,7 +1248,7 @@ func (s *Service) adoptTaskStartSessionUntil(ctx context.Context, m Device, laun
 	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wait)
 	defer cancel()
 	for {
-		if sess, ok := s.adoptStartedSession(actx, m, launcher, cwd, expectID, knownIDs); ok {
+		if sess, ok := s.adoptStartedSession(actx, m, launcher, cwd, expectID, knownIDs, todoID...); ok {
 			return sess, true
 		}
 		if actx.Err() == nil {
@@ -1262,7 +1266,7 @@ func (s *Service) adoptTaskStartSessionUntil(ctx context.Context, m Device, laun
 		// The final whole-call deadline also covers the todo book load used by heuristic adoption.
 		fctx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), taskStartFinalAdoptTimeout)
 		defer fcancel()
-		return s.adoptStartedSession(fctx, m, launcher, cwd, expectID, knownIDs)
+		return s.adoptStartedSession(fctx, m, launcher, cwd, expectID, knownIDs, todoID...)
 	}
 }
 

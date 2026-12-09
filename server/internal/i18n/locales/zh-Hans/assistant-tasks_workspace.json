@@ -27,5 +27,8 @@
   "own_path_taken": "这个任务的检出文件夹 {path} 里已有文件，没有在那里新建检出；如果那是这个待办之前的工作，请用 workspace {\"existing\": \"{path}\"} 重新安排任务以在那里继续，或删除它",
   "scratch_unsupported": "电脑 {machine} 运行的 Persona Node 版本较旧，不支持受管隔离 scratch 工作区；请升级节点或显式指定 cwd。未启动 Agent",
   "scratch_create": "受管隔离 scratch 工作区准备失败；未启动 Agent",
-  "scratch_path": "节点未返回有效的绝对 scratch 目录路径；未启动 Agent"
+  "scratch_path": "节点未返回有效的绝对 scratch 目录路径；未启动 Agent",
+  "worktree_in_use_task": "电脑 {machine} 上的工作区 {path} 正被任务 {id}（{title}）占用；请等该任务结束、取消它，或换一个工作区启动。",
+  "worktree_in_use_task_at": "电脑 {machine} 上的工作区 {path} 正被任务 {id}（{title}）占用（路径 {owner_path}）；请等该任务结束、取消它，或换一个工作区启动。",
+  "worktree_in_use_path": "电脑 {machine} 上的工作区 {path} 仍被其他任务或 Agent 占用；请先停止或完成占用方，或换一个工作区启动。"
 }

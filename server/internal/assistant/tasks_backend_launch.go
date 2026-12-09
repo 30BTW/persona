@@ -240,8 +240,9 @@ func (s *Service) admitPreparedTaskWorkspace(ctx context.Context, t *PlanTask, o
 	// Every retry of this plan slot presents the same use. A different plan must first retire the old session.
 	use := "launch_" + taskworkspace.Hash([]string{t.planID, strconv.Itoa(t.planIndex), r.OperationID})[:32]
 	if t.nodeDispatchedWorkspace() {
-		if !s.preclaimWorkspace(ctx, t.Machine, t.Cwd, t.TodoID) {
-			return taskworkspace.Failure("worktree_in_use", "admission", op, "", t.Cwd)
+		if owner, ownerPath := s.preclaimWorkspaceWithOwner(ctx, t.Machine, t.Cwd, t.TodoID, true); owner != nil {
+			reason := managedworkspace.WorktreeInUseReason(s.lang(ctx), owner.ID, owner.Title, s.machineName(t.Machine), t.Cwd, ownerPath)
+			return taskworkspace.FailureReason("worktree_in_use", "admission", op, "", t.Cwd, errors.New(reason))
 		}
 		t.WorkspaceResolved.Created = true
 		s.resolveTaskRepo(ctx, t)

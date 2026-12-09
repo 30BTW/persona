@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/lifecycle"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/todo/duegroups"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
@@ -2508,8 +2509,8 @@ func (s *Service) writeTodoAgentLink(ctx context.Context, todoID, mid, sid, titl
 func (s *Service) writeTodoAgentMembership(ctx context.Context, todoID, mid, sid, title, cwd, agent, startError, source, via string, mode todoAgentLinkMode, runs ...*db.TodoRun) error {
 	now := time.Now().UTC()
 	if mode.recovered != nil {
-		linked, ok := s.openTodoSessionIDs(ctx, mid)
-		if !ok || sessionLinkedToOpenTodo(linked, *mode.recovered) {
+		linked, ok := s.knownTodoSessionIDs(ctx, mid)
+		if !ok || startfailure.SessionBelongsToOtherTodo(*mode.recovered, todoID, linked) {
 			return i18n.Err("assistant-tasks.start_outcome_unknown")
 		}
 	}

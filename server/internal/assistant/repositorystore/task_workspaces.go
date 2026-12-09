@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -140,7 +141,8 @@ func (d *Store) BeginTaskWorkspace(ctx context.Context, todo, op, manager string
 				return workspaceProblem("resource_conflict", op)
 			}
 			if len(current.Uses) > 0 {
-				return workspaceProblem("worktree_in_use", op)
+				return taskworkspace.FailureReason("worktree_in_use", "manager", op, "", current.Plan.RootPath,
+					fmt.Errorf("workspace %s still has active use(s) %s", current.Plan.RootPath, strings.Join(current.Uses, ", ")))
 			}
 			r.WorkspaceID = current.WorkspaceID
 			r.PreviousOperationID = current.OperationID
@@ -187,7 +189,8 @@ func (d *Store) MutateTaskWorkspace(ctx context.Context, todo, op string, versio
 			}
 		case "cleanup":
 			if len(r.Uses) > 0 {
-				return workspaceProblem("worktree_in_use", op)
+				return taskworkspace.FailureReason("worktree_in_use", "manager", op, "", r.Plan.RootPath,
+					fmt.Errorf("workspace %s still has active use(s) %s", r.Plan.RootPath, strings.Join(r.Uses, ", ")))
 			}
 			if r.State != "removed" {
 				r.State = "cleaning"
@@ -197,7 +200,8 @@ func (d *Store) MutateTaskWorkspace(ctx context.Context, todo, op string, versio
 				return workspaceProblem("not_ready", op)
 			}
 			if strings.HasPrefix(use, "launch_") && slices.ContainsFunc(r.Uses, func(other string) bool { return strings.HasPrefix(other, "launch_") && other != use }) {
-				return workspaceProblem("worktree_in_use", op)
+				return taskworkspace.FailureReason("worktree_in_use", "manager", op, "", r.Plan.RootPath,
+					fmt.Errorf("workspace %s already has active launch use(s) %s", r.Plan.RootPath, strings.Join(r.Uses, ", ")))
 			}
 			if !slices.Contains(r.Uses, use) {
 				r.Uses = append(r.Uses, use)

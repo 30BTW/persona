@@ -260,3 +260,46 @@ func TestCleanAgyProcessExitDoesNotCreateModelErrorNeedsYouCard(t *testing.T) {
 	// Keep rpc import check clean for coded refusal helper if needed later.
 	var _ *rpc.Error
 }
+
+func TestAutoRetryNeverAdoptsClosedTodoSession(t *testing.T) {
+	shortenStartAdoptForTest(t)
+	s, f, _ := failedStartReviewService(t, false)
+	s.startAutoRetry, s.taskRetry = []time.Duration{10 * time.Millisecond}, time.Millisecond
+	closed, err := s.createTodo(t.Context(), "Closed review", "", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.linkTodoAgent(t.Context(), closed.ID, "box", "closed-review-sess", closed.Title, "/code/app", "agy"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.autoDoneTodo(t.Context(), closed.ID, "done", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	var startCwd string
+	f.mu.Lock()
+	f.failStart = context.DeadlineExceeded
+	f.onStart = func(_ *fakeHub, a map[string]any) {
+		calls.Add(1)
+		if cwd, _ := a["cwd"].(string); cwd != "" && startCwd == "" {
+			startCwd = cwd
+		}
+	}
+	f.onList = func(f *fakeHub, device string) {
+		if device != "box" || calls.Load() != 1 || startCwd == "" || len(f.sessions["box"]) > 0 {
+			return
+		}
+		other := proto.Session{SessionID: "other-todo-sess", MachineID: "box", Cwd: startCwd, Launcher: "agy", Agent: "agy", SourceKind: proto.SourceRuntime, StartedByPersona: true, Status: proto.StatusDone, UpdatedAt: time.Now().UTC()}
+		other.SetCreationID("todo_someone_else")
+		f.sessions["box"] = []proto.Session{
+			{SessionID: "closed-review-sess", MachineID: "box", Cwd: startCwd, Launcher: "agy", Agent: "agy", SourceKind: proto.SourceRuntime, StartedByPersona: true, Status: proto.StatusDone, UpdatedAt: time.Now().UTC()},
+			other,
+		}
+		f.failStart = nil
+	}
+	f.mu.Unlock()
+	todo := planDedicatedWorkspaceTask(t, s, map[string]any{"title": "auto retry skips closed todo session"})
+	if len(todo.Agents) != 1 || todo.Agents[0].SessionID == "closed-review-sess" || todo.Agents[0].SessionID == "other-todo-sess" || calls.Load() != 2 {
+		t.Fatalf("agents=%+v calls=%d, want 1 fresh agent across 2 starts", todo.Agents, calls.Load())
+	}
+}

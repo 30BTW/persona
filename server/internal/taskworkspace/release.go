@@ -2,6 +2,7 @@ package taskworkspace
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -85,7 +86,8 @@ func ReleaseStoppedUses(
 		}
 		if !unstarted && !superseded && (obs.Launch == nil || obs.Launch.UseID != use || launchID == "") {
 			if firstErr == nil {
-				firstErr = Failure("worktree_in_use", "release", r.OperationID, "", r.Plan.RootPath)
+				firstErr = FailureReason("worktree_in_use", "release", r.OperationID, "", r.Plan.RootPath,
+					fmt.Errorf("workspace %s still has active launch use %s", r.Plan.RootPath, use))
 			}
 			continue
 		}

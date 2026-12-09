@@ -2,6 +2,8 @@ package managedworkspace
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
@@ -51,7 +53,13 @@ func (c Component) PrepareAcrossHosts(ctx context.Context, id, op string, old *t
 		}
 	}
 	if len(old.Uses) != 0 || len(observed.Uses) != 0 || observed.Launch != nil {
-		return nil, taskworkspace.Failure("worktree_in_use", "prepare", old.OperationID, "", old.Plan.RootPath)
+		reason := fmt.Errorf("workspace %s on %s still has an active use or session", old.Plan.RootPath, old.Plan.Source.MachineID)
+		if observed.Launch != nil && observed.Launch.SessionID != "" {
+			reason = fmt.Errorf("workspace %s on %s is still held by agent %s", old.Plan.RootPath, old.Plan.Source.MachineID, observed.Launch.SessionID)
+		} else if len(old.Uses) > 0 {
+			reason = fmt.Errorf("workspace %s on %s still has active use(s) %s", old.Plan.RootPath, old.Plan.Source.MachineID, strings.Join(old.Uses, ", "))
+		}
+		return nil, taskworkspace.FailureReason("worktree_in_use", "prepare", old.OperationID, "", old.Plan.RootPath, reason)
 	}
 	return c.Prepare(ctx, id, op, old)
 }

@@ -111,7 +111,8 @@ func (s *Service) dedicatedTaskWorkspaceTodoWithKey(ctx context.Context, machine
 			continue
 		}
 		pt := p.Tasks[idx]
-		if !pt.hasDedicatedTaskWorkspace() || strings.TrimSpace(pt.Cwd) == "" {
+		wsDir, dedicated := pt.dedicatedWorkspaceDir()
+		if !dedicated {
 			continue
 		}
 		if s.effectiveBoardMachine(pt.Machine) != effMachine {
@@ -126,7 +127,7 @@ func (s *Service) dedicatedTaskWorkspaceTodoWithKey(ctx context.Context, machine
 				return Todo{}, false
 			}
 		}
-		if dirKey(pt.Cwd) != wantCwd {
+		if dirKey(wsDir) != wantCwd {
 			continue
 		}
 		active := t.DoneAt == nil || t.failedStart()

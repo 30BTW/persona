@@ -90,35 +90,6 @@ func TestTaskWorkspaceOwnerHomeIsAContainer(t *testing.T) {
 	}
 }
 
-func TestTaskDirsOverlap(t *testing.T) {
-	container := func(dir string) bool {
-		dir = taskDirSlash(dir)
-		return dir == "" || dir == "/home/me" || dir == "/home"
-	}
-	for _, tc := range []struct {
-		a, b string
-		want bool
-	}{
-		{"/code/app", "/code/app", true},
-		{"/code/app", "/code/app/", true},
-		{"/code/app/sub", "/code/app", true},
-		{"/code/app", "/code/app/sub", true},
-		{"/code/app", "/code/application", false},
-		{"/code/app", "/code/other", false},
-		{"/home/me/code", "/home/me", false},
-		{"/home/me", "/home/me/code", false},
-		{"/home/me", "/home/me", true},
-		{"/code", "/", false},
-		{`c:\code\app`, `c:\code\app\sub`, true},
-		{`c:\code\app`, `c:\code\apple`, false},
-		{"", "/code", false},
-	} {
-		if got := taskDirsOverlap(tc.a, tc.b, container); got != tc.want {
-			t.Errorf("taskDirsOverlap(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
-		}
-	}
-}
-
 // The hold follows the run: an Agent that never started, a cancelled to-do, and a session that has ended release the
 // folder; an Agent waiting on its owner keeps it, and an unlisted one stays fail-closed.
 func TestTaskWorkspaceOwnerFollowsTheRunLifecycle(t *testing.T) {

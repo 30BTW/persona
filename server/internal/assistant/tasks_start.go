@@ -1824,8 +1824,9 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		code, args = startfailure.FromWords(err.Error()) // a missing directory, Claude Code's sign-in screen (#24265)
 	}
 	limit := 200
-	if code != "" {
-		limit = proto.CodedStartErrorMax // the hub's sentence, whose remedy comes last (#1642): kept whole
+	var wsProblem *taskworkspace.Problem
+	if code != "" || errors.As(err, &wsProblem) {
+		limit = proto.CodedStartErrorMax // keep full coded/workspace details and remedies
 	}
 	reason := clip(oneLine(s.startFailureText(ctx, t.Machine, s.models().StartLauncher(ctx, t.Launcher), err)), limit)
 	if t.Queue != nil && !t.reconnectReplay {
@@ -2346,15 +2347,11 @@ func (s *Service) reconcileBeforeManualRetry(ctx context.Context, planID string,
 		t.run = run
 		t.startedAgent = row.Agent
 		sid := row.SessionID
-		if t.startAttempt == nil {
-			err = s.linkPlanAgent(ctx, t, m.ID, sid, false)
-		} else {
-			source, via := t.linkSource()
-			err = s.linkTodoAgentMembership(ctx, t.TodoID, m.ID, sid, t.Title, t.Cwd, row.Agent, "", source, via,
-				todoAgentLinkMode{recovered: &row}, t.run)
-			if err == nil {
-				s.estimateAdmitted(ctx, t, m.ID, sid)
-			}
+		source, via := t.linkSource()
+		err = s.linkTodoAgentMembership(ctx, t.TodoID, m.ID, sid, t.Title, cmp.Or(row.Cwd, t.Cwd), row.Agent, "", source, via,
+			todoAgentLinkMode{recovered: &row}, t.run)
+		if err == nil {
+			s.estimateAdmitted(ctx, t, m.ID, sid)
 		}
 		if err != nil {
 			if ferr := s.failTodo(ctx, cur.ID, err.Error(), run); ferr != nil {
@@ -2408,13 +2405,15 @@ func (s *Service) reconcileBeforeManualRetry(ctx context.Context, planID string,
 				return nil, false, retryRefused{fmt.Errorf("a previous start for this task is still running on %s; wait for it to settle instead of starting a duplicate", m.Name)}
 			case proto.StartStatusStarted:
 				if sid := strings.TrimSpace(st.SessionID.String()); sid != "" {
-					if linked, lok := s.openTodoSessionIDs(ctx, m.ID); lok && !linked[sid] {
-						if with.launcher != "" {
-							return nil, false, retryRefused{fmt.Errorf("a previous start already created session %s on %s; inspect or stop it before starting on %s", sid, m.Name, with.launcher)}
-						}
+					if linked, lok := s.knownTodoSessionIDs(ctx, m.ID); lok {
 						sess, _ := s.session(ctx, m.ID, sid)
 						sess.SessionID = sid
-						return attachExisting(sess)
+						if !startfailure.SessionBelongsToOtherTodo(sess, cur.ID, linked) {
+							if with.launcher != "" {
+								return nil, false, retryRefused{fmt.Errorf("a previous start already created session %s on %s; inspect or stop it before starting on %s", sid, m.Name, with.launcher)}
+							}
+							return attachExisting(sess)
+						}
 					}
 				}
 			}
@@ -2430,31 +2429,31 @@ func (s *Service) reconcileBeforeManualRetry(ctx context.Context, planID string,
 		}
 	}
 
-	dedicated := t.hasDedicatedTaskWorkspace() && strings.TrimSpace(t.Cwd) != ""
+	wsDir, dedicated := t.dedicatedWorkspaceDir()
+	checkDedicated := dedicated && !startfailure.PreLaunchWorkspaceFailure(t.workspaceErrorStage())
 	list, err := s.sessions(ctx, m.ID)
 	if err != nil {
-		if dedicated || t.startAttempt != nil {
+		if checkDedicated || t.startAttempt != nil {
 			return nil, false, retryRefused{agentListUnavailableErr(m.Name, cur.ID, err)}
 		}
 		return unresolvedRefusal()
 	}
-	if !s.currentConnectionListed(m.ID) && (unresolved || dedicated || t.startAttempt != nil) {
+	if !s.currentConnectionListed(m.ID) && (unresolved || checkDedicated || t.startAttempt != nil) {
 		return nil, false, retryRefused{agentStateUnknownErr(m.Name, cur.ID)}
 	}
-	linked, ok := s.openTodoSessionIDs(ctx, m.ID)
+	linked, ok := s.knownTodoSessionIDs(ctx, m.ID)
 	if !ok {
 		if t.startAttempt != nil {
 			return nil, false, retryRefused{i18n.Err("assistant-tasks.start_outcome_unknown")}
 		}
 		return unresolvedRefusal()
 	}
-	// Exact creation_id reconciliation applies to both dedicated and shared workspaces
-	// so a late session created for this to-do in a shared checkout is never duplicated.
+	// Exact creation_id reconciliation applies to both dedicated and shared workspaces.
 	for _, c := range list {
 		if !liveWorkspaceSession(c) || c.CreationID() != cur.ID {
 			continue
 		}
-		if sessionLinkedToOpenTodo(linked, c) {
+		if startfailure.SessionOwnedByAnyTodo(linked, c) {
 			if t.startAttempt != nil {
 				return nil, false, retryRefused{i18n.Err("assistant-tasks.start_outcome_unknown")}
 			}
@@ -2465,16 +2464,21 @@ func (s *Service) reconcileBeforeManualRetry(ctx context.Context, planID string,
 		}
 		return attachExisting(c)
 	}
-	if unresolved {
-		return unresolvedRefusal()
-	}
-	if !t.hasDedicatedTaskWorkspace() || strings.TrimSpace(t.Cwd) == "" {
+	if unresolved || !checkDedicated {
+		if unresolved {
+			return unresolvedRefusal()
+		}
 		return nil, false, nil
+	}
+	since := cur.CreatedAt
+	if cur.ReopenedAt != nil && cur.ReopenedAt.After(since) {
+		since = *cur.ReopenedAt
 	}
 	dirKey := s.taskDirKey(ctx, m.ID)
 	var live []proto.Session
 	for _, c := range list {
-		if !liveWorkspaceSession(c) || sessionLinkedToOpenTodo(linked, c) || !sessionMatchesTaskDir(dirKey, c, t.Cwd) {
+		if !liveWorkspaceSession(c) || startfailure.SessionBelongsToOtherTodo(c, cur.ID, linked) ||
+			!sessionMatchesTaskDir(dirKey, c, wsDir) || !startfailure.FreshForDedicatedReconcile(c, since) {
 			continue
 		}
 		if c.SourceKind != proto.SourceRuntime && !c.StartedByPersona {
@@ -2492,7 +2496,7 @@ func (s *Service) reconcileBeforeManualRetry(ctx context.Context, planID string,
 	for _, c := range live {
 		ids = append(ids, c.SessionID)
 	}
-	return nil, false, retryRefused{fmt.Errorf("workspace %s on %s already has live session(s) (%s); inspect or stop them instead of launching another concurrent Agent", t.Cwd, m.Name, strings.Join(ids, ", "))}
+	return nil, false, retryRefused{fmt.Errorf("workspace %s on %s already has live session(s) (%s); inspect or stop them instead of launching another concurrent Agent", wsDir, m.Name, strings.Join(ids, ", "))}
 }
 
 // continueText is what goes on a cut-off turn: what the chat's "Retry" on an API error card sends.

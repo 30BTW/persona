@@ -1149,4 +1149,92 @@ func TestBackendWorkspaceLaunchStoppedRecoveryAndFailClosed(t *testing.T) {
 			t.Fatalf("locally held presence lock released checkout on closed:true items: %+v", r)
 		}
 	})
+
+	t.Run("observedLaunch ignores other todo creation_id", func(t *testing.T) {
+		n, f, rh, req := setupWorkspace(t, "ws_obs_cid", "op_obs_cid", "launch_obs_cid")
+		f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
+		writeLaunch(t, n, req, &taskworkspace.Launch{UseID: req.UseID, TaskDispatch: true})
+
+		rt := dialRuntimeAt(t, rh.path, map[string]any{
+			"runtime": "agy",
+			"name":    "Antigravity",
+			"agent":   "agy",
+			"version": "test",
+			"caps":    map[string]any{"start": true, "send": true, "interrupt": true, "close": true},
+		})
+		other := map[string]any{
+			"session_id":         "agy-other-todo",
+			"cwd":                req.Plan.RootPath,
+			"status":             "done",
+			"agent":              "agy",
+			"launcher":           "agy",
+			"started_by_persona": true,
+			"source_kind":        "runtime",
+			"creation_id":        "todo_other_task",
+		}
+		if err := rt.peer.Notify("runtime.sessions", map[string]any{"sessions": []any{other}}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "other todo runtime session listed", func() bool {
+			for _, s := range n.sessionList(t.Context(), false) {
+				if s.SessionID == "agy-other-todo" {
+					return true
+				}
+			}
+			return false
+		})
+
+		exec, lock, err := n.lockBackendReceipt(req.WorkspaceID, "inspect", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		if got := exec.observedLaunch(t.Context()); got != nil {
+			t.Fatalf("observedLaunch adopted another to-do's session: %+v", got)
+		}
+	})
+
+	t.Run("inspectWorkspaceOccupancy includes detail reason", func(t *testing.T) {
+		n, f, rh, req := setupWorkspace(t, "ws_occ_reason", "op_occ_reason", "launch_occ_reason")
+		f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
+
+		rt := dialRuntimeAt(t, rh.path, map[string]any{
+			"runtime": "agy",
+			"name":    "Antigravity",
+			"agent":   "agy",
+			"version": "test",
+			"caps":    map[string]any{"start": true, "send": true, "interrupt": true, "close": true},
+		})
+		active := map[string]any{
+			"session_id": "agy-holder-1",
+			"cwd":        req.Plan.RootPath,
+			"status":     "working",
+			"agent":      "agy",
+			"launcher":   "agy",
+		}
+		if err := rt.peer.Notify("runtime.sessions", map[string]any{"sessions": []any{active}}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "holder runtime session listed", func() bool {
+			for _, s := range n.sessionList(t.Context(), false) {
+				if s.SessionID == "agy-holder-1" {
+					return true
+				}
+			}
+			return false
+		})
+
+		exec, lock, err := n.lockBackendReceipt(req.WorkspaceID, "inspect", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		prob := exec.inspectWorkspaceOccupancy(t.Context())
+		if prob == nil || prob.Code != "worktree_in_use" {
+			t.Fatalf("inspectWorkspaceOccupancy = %+v, want worktree_in_use", prob)
+		}
+		if !strings.Contains(prob.Reason, "agy-holder-1") || !strings.Contains(prob.Reason, req.Plan.RootPath) {
+			t.Fatalf("worktree_in_use reason = %q, want session id and path", prob.Reason)
+		}
+	})
 }

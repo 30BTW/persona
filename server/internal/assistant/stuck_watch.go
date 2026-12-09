@@ -227,7 +227,7 @@ func stuckOf(t Todo, agents []proto.Session, starting bool, progressAt, now time
 func stuckDetail(t Todo, c stuckCase, retries *startAutoRetries) string {
 	switch c.cause {
 	case stuckFailed:
-		d := "its Agent did not start: " + clip(oneLine(t.StartError), 200)
+		d := "its Agent did not start: " + clip(oneLine(t.StartError), proto.CodedStartErrorMax)
 		if sum := autoRetrySummary(retries); sum != "" {
 			d += "; " + sum
 		} else {

@@ -27,5 +27,8 @@
   "own_path_taken": "The folder for this task's checkout, {path}, already holds files, so no new checkout was made there; if it is this to-do's earlier work, plan the task with workspace {\"existing\": \"{path}\"} to continue there, or remove it",
   "scratch_unsupported": "Computer {machine} runs an older Persona Node that does not support managed scratch workspaces; upgrade the node or provide an explicit cwd. No agent was started",
   "scratch_create": "The managed scratch workspace was not prepared; no agent was started",
-  "scratch_path": "The node returned no absolute managed scratch directory path; no agent was started"
+  "scratch_path": "The node returned no absolute managed scratch directory path; no agent was started",
+  "worktree_in_use_task": "Workspace {path} on {machine} is occupied by task {id} ({title}); wait for that task to finish, cancel it, or start in a different workspace.",
+  "worktree_in_use_task_at": "Workspace {path} on {machine} is occupied by task {id} ({title}) at {owner_path}; wait for that task to finish, cancel it, or start in a different workspace.",
+  "worktree_in_use_path": "Workspace {path} on {machine} is still in use by another task or agent; stop or finish it, or start in a different workspace."
 }
