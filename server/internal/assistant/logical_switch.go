@@ -202,7 +202,8 @@ func (s *Service) logicalSwitchRoutes() {
 			return
 		}
 		if p.AutoFreshSegment {
-			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-model_pick.err_role"))
+			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-conversation_segments.internal_auto_fresh_segment",
+				i18n.Args{"field": "auto_fresh_segment"}))
 			return
 		}
 		p.AllowOfflineSource = false

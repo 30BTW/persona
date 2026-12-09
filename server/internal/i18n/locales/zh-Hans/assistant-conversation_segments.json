@@ -21,6 +21,7 @@
   "unsupported_policy": "此引擎无法应用对话的督办指令。",
   "in_doubt": "正在核对执行结果，请勿重复发送。",
   "explicit_switch_required": "请在此对话的模型面板中确认切换连接，再用其他引擎继续。",
+  "internal_auto_fresh_segment": "请从请求中去掉 {field} 字段。Persona 自动开启新一段对话时会设置它。",
   "switch_expired_notice": "「{title}」切换到 {target} 超过 {limit} 仍未完成，已退回 {source}，恢复收消息。期间发出的消息会在那里送达。稍后可以再试一次切换。",
   "switch_expired_untitled": "一个对话",
   "switch_rejected_notice": "「{title}」切换到 {target} 失败（{reason}），已保留在 {source}，可继续收消息。",

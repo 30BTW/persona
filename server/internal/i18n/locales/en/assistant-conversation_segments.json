@@ -21,6 +21,7 @@
   "unsupported_policy": "This engine cannot apply the conversation’s supervision instructions.",
   "in_doubt": "The result is being reconciled. Do not send it again.",
   "explicit_switch_required": "Use the conversation’s model panel to confirm a connection switch before continuing on another engine.",
+  "internal_auto_fresh_segment": "Remove {field} from the request. Persona sets it when it starts a new section automatically.",
   "switch_expired_notice": "Switching “{title}” to {target} did not finish within {limit}, so it went back to {source} and takes messages again. Messages sent meanwhile are delivered there. You can try the switch again later.",
   "switch_expired_untitled": "a conversation",
   "switch_rejected_notice": "Switching “{title}” to {target} failed ({reason}), so it stayed on {source} and takes messages again.",

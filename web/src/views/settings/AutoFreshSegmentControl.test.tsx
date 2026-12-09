@@ -96,3 +96,55 @@ it("keeps an edit available after a failed or unconfirmed save", async () => {
   expect(host.querySelector('[role="status"]')?.textContent).toBe("Saved");
   expect(saved.idle_minutes).toBe(50);
 });
+
+const showManager = async (manager: string, value: AutoFreshSegmentSettings, onSaved = vi.fn()) => {
+  await act(async () => root.render(<AutoFreshSegmentControl manager={manager} value={value} disabled={false} onSaved={onSaved} />));
+};
+
+it("drops an unfinished edit when the selected assistant changes", async () => {
+  await showManager("personal", { ...defaults, enabled: true });
+  await enterIdle("75");
+  expect(idle()?.value).toBe("75");
+
+  await showManager("team", { ...defaults, enabled: true, idle_minutes: 45 });
+
+  expect(idle()?.value).toBe("45");
+  expect(button("Save").disabled).toBe(true);
+  expect(api).not.toHaveBeenCalled();
+});
+
+it.each(["saved", "failed"])("removes %s feedback when the selected assistant changes", async (result) => {
+  saved.enabled = true;
+  await showManager("personal", saved);
+  await enterIdle("75");
+  if (result === "failed") api.mockRejectedValueOnce(new Error("Network unavailable"));
+  await click(button("Save"));
+  expect(host.querySelector(result === "saved" ? '[role="status"]' : '[role="alert"]')).not.toBeNull();
+
+  await showManager("team", { ...defaults, enabled: true, idle_minutes: 45 });
+
+  expect(host.querySelector('[role="status"], [role="alert"]')).toBeNull();
+  expect(idle()?.value).toBe("45");
+});
+
+it("ignores an earlier assistant's save response after switching assistants", async () => {
+  const personal = { ...defaults, enabled: true };
+  const onPersonalSaved = vi.fn();
+  const onTeamSaved = vi.fn();
+  let finishSave!: (value: { manager: string; auto_fresh_segment: AutoFreshSegmentSettings }) => void;
+  api.mockImplementationOnce(() => new Promise((resolve) => { finishSave = resolve; }));
+  await showManager("personal", personal, onPersonalSaved);
+  await enterIdle("75");
+  await click(button("Save"));
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("Saving…");
+
+  await showManager("team", { ...defaults, enabled: true, idle_minutes: 45 }, onTeamSaved);
+  expect(idle()?.value).toBe("45");
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  await act(async () => finishSave({ manager: "personal", auto_fresh_segment: { ...personal, idle_minutes: 75 } }));
+
+  expect(onPersonalSaved).not.toHaveBeenCalled();
+  expect(onTeamSaved).not.toHaveBeenCalled();
+  expect(idle()?.value).toBe("45");
+  expect(host.querySelector('[role="status"], [role="alert"]')).toBeNull();
+});

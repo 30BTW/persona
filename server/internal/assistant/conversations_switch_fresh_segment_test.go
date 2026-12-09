@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,6 +57,34 @@ func freshSegmentSwitchToolCall(t *testing.T, s *Service, arguments string) fres
 		t.Fatalf("conversation switch items: %+v", report)
 	}
 	return report
+}
+
+func TestConversationSwitchRejectsClientAutomaticSectionMarker(t *testing.T) {
+	s := newTestService(t, newFakeHub().withMachine())
+	const body = `{"operation_id":"operation","expected_epoch":1,"source_machine_id":"box","machine_id":"box","launcher":"example","auto_fresh_segment":true}`
+	for _, tc := range []struct{ lang, message string }{
+		{"en", "Remove auto_fresh_segment from the request. Persona sets it when it starts a new section automatically."},
+		{"zh-Hans", "请从请求中去掉 auto_fresh_segment 字段。Persona 自动开启新一段对话时会设置它。"},                 // i18n-ignore: expected localized HTTP response
+		{"ja", "リクエストから auto_fresh_segment フィールドを除いてください。Persona が会話に新しい区切りを自動で作るときに設定します。"}, // i18n-ignore: expected localized HTTP response
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			r := appRequest(t, s, http.MethodPost, "/api/v1/assistant/conversations/chat/switch", body, tc.lang)
+			if r.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400. Body: %s", r.Code, r.Body.String())
+			}
+			var response struct {
+				Code  string `json:"code"`
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(r.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if response.Code != "bad_request" || response.Error != tc.message {
+				t.Fatalf("error = %+v, want bad_request with %q", response, tc.message)
+			}
+			t.Logf("HTTP %d, %s: %s", r.Code, response.Code, response.Error)
+		})
+	}
 }
 
 func TestConversationSwitchFreshSegmentToolSchema(t *testing.T) {

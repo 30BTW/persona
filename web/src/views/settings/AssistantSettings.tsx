@@ -1133,7 +1133,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
 
       {info?.auto_fresh_segment && (
         <Group>
-          <AutoFreshSegmentControl manager={manager} value={info.auto_fresh_segment} disabled={readOnlySession || info.manager !== manager}
+          <AutoFreshSegmentControl key={manager} manager={manager} value={info.auto_fresh_segment} disabled={readOnlySession || info.manager !== manager}
             onSaved={(setting) => setInfo((current) => current && { ...current, auto_fresh_segment: setting })} />
         </Group>
       )}

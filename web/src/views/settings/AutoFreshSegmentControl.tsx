@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
@@ -11,15 +11,26 @@ const thresholds = ["idle_minutes", "min_compactions"] as const;
 type Threshold = (typeof thresholds)[number];
 type SettingPatch = Partial<Pick<AutoFreshSegmentSettings, "enabled" | Threshold>>;
 
-export function AutoFreshSegmentControl({ value, manager, disabled, onSaved }: {
+type AutoFreshSegmentControlProps = {
   value: AutoFreshSegmentSettings;
   manager: string;
   disabled: boolean;
   onSaved: (value: AutoFreshSegmentSettings) => void;
-}) {
+};
+
+export function AutoFreshSegmentControl(props: AutoFreshSegmentControlProps) {
+  return <AutoFreshSegmentControlForManager key={props.manager} {...props} />;
+}
+
+function AutoFreshSegmentControlForManager({ value, manager, disabled, onSaved }: AutoFreshSegmentControlProps) {
   const [draft, setDraft] = useState<Partial<Record<Threshold, string>>>({});
   const [saving, setSaving] = useState<SettingPatch>();
   const [result, setResult] = useState<"saved" | "failed">();
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const id = useId();
   const title = t("settings-assistantsettings.fresh_section_title");
   const enabled = saving?.enabled ?? value.enabled;
@@ -48,6 +59,8 @@ export function AutoFreshSegmentControl({ value, manager, disabled, onSaved }: {
       const reply = await api<AssistantInfo>("/assistant", {
         method: "PUT", headers: { [MANAGER_HEADER]: manager }, json: { auto_fresh_segment: next },
       });
+      // A submitted save belongs to the assistant that was selected when it started.
+      if (!mounted.current) return;
       const confirmed = reply.auto_fresh_segment;
       if (reply.manager !== manager || !confirmed || Object.entries(next).some(([key, v]) => confirmed[key as keyof SettingPatch] !== v)) {
         throw new Error("Assistant settings reply did not confirm the update");
@@ -57,9 +70,9 @@ export function AutoFreshSegmentControl({ value, manager, disabled, onSaved }: {
       setResult("saved");
       void refreshAssistant().catch(() => {});
     } catch {
-      setResult("failed");
+      if (mounted.current) setResult("failed");
     } finally {
-      setSaving(undefined);
+      if (mounted.current) setSaving(undefined);
     }
   };
 

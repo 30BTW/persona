@@ -21,6 +21,7 @@
   "unsupported_policy": "このエンジンは会話の監督指示を適用できません。",
   "in_doubt": "実行結果を確認中です。再送しないでください。",
   "explicit_switch_required": "別のエンジンで続けるには、このチャットのモデルパネルで接続の切り替えを確認してください。",
+  "internal_auto_fresh_segment": "リクエストから {field} フィールドを除いてください。Persona が会話に新しい区切りを自動で作るときに設定します。",
   "switch_expired_notice": "「{title}」の {target} への切り替えが {limit} 以内に終わらなかったため、{source} に戻し、メッセージを受け付けられる状態に戻しました。その間に送ったメッセージはそちらに届きます。切り替えは後でもう一度試せます。",
   "switch_expired_untitled": "会話",
   "switch_rejected_notice": "「{title}」の {target} への切り替えに失敗しました（{reason}）。{source} のまま維持され、メッセージを受け付けられます。",

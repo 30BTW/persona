@@ -654,7 +654,7 @@ function AutomationPageInner({
             </>
           )}
           {info.auto_fresh_segment && (
-            <AutoFreshSegmentControl manager={manager} value={info.auto_fresh_segment} disabled={readOnlySession || readOnly}
+            <AutoFreshSegmentControl key={manager} manager={manager} value={info.auto_fresh_segment} disabled={readOnlySession || readOnly}
               onSaved={(setting) => setInfo((current) => current && { ...current, auto_fresh_segment: setting })} />
           )}
         </Group>
