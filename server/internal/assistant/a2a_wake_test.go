@@ -694,7 +694,7 @@ func TestA2ATruthfulReasonsWhenUnableToWake(t *testing.T) {
 func TestA2AUrgentPriorityInterruptAndQueueAlert(t *testing.T) {
 	s, h, st, cfg, caller, mainRef := a2aAssistantWakeFixture(t)
 	ctx := t.Context()
-	base := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	base := time.Now().UTC().Truncate(time.Minute).Add(time.Minute) // events carry the real clock (a2aTask.append): start <1m ahead
 	now, mu := a2aVirtualClock(s, base)
 	h.mu.Lock()
 	h.sessions[mainRef.Machine][0].Status = proto.StatusWorking
