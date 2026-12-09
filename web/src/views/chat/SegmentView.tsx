@@ -24,6 +24,7 @@ import { cx, EASE } from "../../ui/atoms";
 import { ChannelMark, OriginMark } from "../../ui/ChannelMark";
 import { openerFrom, type ExternalOrigin } from "../../lib/conversation-origins";
 import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
+import { BlockShareContext, type BlockShareHandler } from "../../ui/block-share";
 import { CardConversation, CardItem } from "../../ui/AssistantCard";
 import { cardReply } from "../../lib/assistant-blocks";
 import { CardReplyPlaces } from "../../lib/card-reply-place";
@@ -43,7 +44,7 @@ import { useFullText } from "./FullText";
 import { LazyFileCards, LazyReplyFiles } from "./LazyFileCards";
 import { LazyReplyPorts, LazyTurnChanges, LazyTurnImages } from "./LazyTurnExtras";
 import { MessageActions } from "./MessageActions";
-import { useChatActions } from "./chat-actions";
+import { useChatActions, type ChatActions } from "./chat-actions";
 import { skillEditText } from "../../lib/skill-mentions";
 import { contextXML } from "../../lib/context-xml";
 import type { ContextRef } from "../../lib/links";
@@ -172,6 +173,25 @@ function SendGutterMark({ state, processing }: { state?: SendGutterState; proces
   );
 }
 
+function shareBlockFrom(
+  element: HTMLElement,
+  boundary: Element | null,
+  shareSelection: NonNullable<ChatActions["shareSelection"]>,
+  meta: { role: "assistant" | "user"; itemId?: string; speaker?: string; ts?: string },
+): void {
+  if (!element.isConnected) return;
+  const doc = element.ownerDocument;
+  doc.getSelection()?.removeAllRanges();
+  const range = doc.createRange();
+  range.selectNode(element);
+  void import("../../lib/selection-snapshot").then(({ captureSelectionSnapshot }) => {
+    if (!element.isConnected) return;
+    const snapshot = captureSelectionSnapshot(range, { boundary });
+    if (!snapshot) return;
+    shareSelection({ ...meta, snapshot });
+  });
+}
+
 /** `sendState`: a message not in the transcript yet (a sending bubble, the outbox's), marked for the sync scenarios
  *  (spec/fixtures/sync); the transcript's own bubbles have none. `starting`: the first message of a conversation still
  *  starting (the new-conversation page, #1697): drawn as it will be once sent, without actions (there is nothing yet to
@@ -184,6 +204,16 @@ export function UserBubble({ msg, mid, sid, lineId, pending, sendState, dimmed, 
 }) {
   const own = isOwnMessage(msg);
   const chat = useChatActions();
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const shareSelection = chat?.shareSelection;
+  const shareBlock = useMemo<BlockShareHandler | null>(() => {
+    if (pending || starting || sendState || onDelete || !shareSelection) return null;
+    return (element) => shareBlockFrom(element, bubbleRef.current ?? element.parentElement, shareSelection, {
+      role: "user",
+      itemId: msg.id,
+      ts: msg.ts,
+    });
+  }, [pending, starting, sendState, onDelete, shareSelection, msg.id, msg.ts]);
   const feedback = useMessageFeedback(mid, sid, msg.client_msg_id ?? msg.id?.replace(/^(pending:|outbox:)/, "") ?? "");
   // the chat's last message keeps its time on screen under the bubble (#5285); a hover shows the others' beside it
   const pinned = useIsLatestMessage(msg.ts) && !pending && !starting;
@@ -252,7 +282,7 @@ export function UserBubble({ msg, mid, sid, lineId, pending, sendState, dimmed, 
     const imageOnlyRewind = !editNode && !displayText && forwards.length === 0 && msg.images.length > 0 && !pending && !starting && !onDelete && Boolean(chat?.rewind?.editInPlace) && !chat?.viewingHistory;
     const imageStrip = msg.images.length > 0 && <MessagePictures items={msg.images} mid={mid} sid={sid} />;
     return (
-      <div className="ml-auto flex max-w-[min(100%,488px)] min-w-0 flex-col items-end gap-1.5 pl-[12%]" style={pending ? { animation: `fade-up 300ms ${EASE} both` } : undefined} data-user-bubble data-source-fingerprint={msg.rawInput?.[0]?.source_fingerprint} data-send-state={sendState} data-items={pending || starting || sendState ? undefined : [msg.id, ...msg.images.map((i) => i.id)].join(" ")}>
+      <div ref={bubbleRef} className="ml-auto flex max-w-[min(100%,488px)] min-w-0 flex-col items-end gap-1.5 pl-[12%]" style={pending ? { animation: `fade-up 300ms ${EASE} both` } : undefined} data-user-bubble data-source-fingerprint={msg.rawInput?.[0]?.source_fingerprint} data-send-state={sendState} data-items={pending || starting || sendState ? undefined : [msg.id, ...msg.images.map((i) => i.id)].join(" ")}>
         {imageOnlyRewind ? (
           <MessageActions text="" isUser imageOnly userMessage={msg} ts={msg.ts} side messageId={msg.id} images={msg.images} className="max-w-full">
             {imageStrip}
@@ -268,7 +298,7 @@ export function UserBubble({ msg, mid, sid, lineId, pending, sendState, dimmed, 
             starSource={!onDelete && !sendState ? { mid, sid, item: msg.id, fingerprint: msg.rawInput?.[0]?.source_fingerprint, userInputs: msg.rawInput } : undefined}
             pinSource={!onDelete && !sendState && !pending && !starting && mid && sid && msg.id ? { mid, sid, id: msg.id, lineId, role: "user", ts: msg.ts } : undefined}
             images={msg.images} photos={msg.photos} disabled={Boolean(starting || pending)} className="max-w-full">
-            {bubble}
+            <BlockShareContext.Provider value={shareBlock}>{bubble}</BlockShareContext.Provider>
           </MessageActions>
         ))}
         {full.more}
@@ -418,7 +448,20 @@ export const Answer = memo(function Answer({ item, streaming, mid, sid, lineId, 
   replyModel?: ReplyModel;
 }) {
   // a long answer the hub cut for the page: its start, and "View full text" under it
+  const chat = useChatActions();
+  const answerRef = useRef<HTMLDivElement>(null);
   const live = streaming !== undefined;
+  const shareSelection = chat?.shareSelection;
+  const speaker = chat?.speaker;
+  const shareBlock = useMemo<BlockShareHandler | null>(() => {
+    if (live || !shareSelection) return null;
+    return (element) => shareBlockFrom(
+      element,
+      answerRef.current ?? element.closest<HTMLElement>("[data-answer]") ?? element.parentElement,
+      shareSelection,
+      { role: "assistant", itemId: item?.id, speaker, ts: item?.ts },
+    );
+  }, [live, shareSelection, item?.id, item?.ts, speaker]);
   const full = useFullText(live ? undefined : item, mid, sid);
   const text = streaming ?? (stripCloseout ? stripCloseout(full.text, !item?.full_size || (Boolean(mid && sid) && !full.more)) : full.text);
   if (!text) return null;
@@ -436,11 +479,13 @@ export const Answer = memo(function Answer({ item, streaming, mid, sid, lineId, 
         },
       } : undefined}>
       {cut && <p className="mb-1 text-[13px] leading-[1.384615] text-ink-2" data-cut-short>{t("chat-messageactions.cut_short")}</p>}
-      <div className={ANSWER} data-answer={live ? "streaming" : true} data-source-fingerprint={item?.source_fingerprint} data-items={item?.id}>
+      <div ref={answerRef} className={ANSWER} data-answer={live ? "streaming" : true} data-source-fingerprint={item?.source_fingerprint} data-items={item?.id}>
         {/* the cards in it are this item's blocks (ui/AssistantCard.tsx): `<item id>/<n>` */}
-        <CardItem.Provider value={item?.id ? { id: item.id, text } : null}>
-          <MarkdownOnDemand text={text} mid={mid} cwd={cwd} replyItem={item?.id} streaming={live || undefined} fade={fade || undefined} lineBreaks />
-        </CardItem.Provider>
+        <BlockShareContext.Provider value={shareBlock}>
+          <CardItem.Provider value={item?.id ? { id: item.id, text } : null}>
+            <MarkdownOnDemand text={text} mid={mid} cwd={cwd} replyItem={item?.id} streaming={live || undefined} fade={fade || undefined} lineBreaks />
+          </CardItem.Provider>
+        </BlockShareContext.Provider>
       </div>
       {full.more}
       {!live && mid && sid && <LazyReplyFiles text={text} mid={mid} cwd={cwd} />}

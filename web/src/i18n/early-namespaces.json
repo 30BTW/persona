@@ -550,6 +550,7 @@
   "ui-markdown.copy",
   "ui-markdown.quote_less",
   "ui-markdown.quote_more",
+  "ui-markdown.share_image",
   "ui-markdown.toggle_wrap",
   "ui-markdown.wrap"
 ]

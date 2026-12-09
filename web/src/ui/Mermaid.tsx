@@ -1,9 +1,10 @@
 // A ```mermaid block drawn as its diagram (lib/mermaid.ts), with the source a click away. While a reply is still
 // streaming the code changes: it is drawn once it has been still for a moment, keeping the last drawing until then.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cachedMermaid, mermaidProblem, renderMermaid } from "../lib/mermaid";
 import { isNoHover } from "./media-query";
 import { copyText, cx } from "./atoms";
+import { useBlockShare } from "./block-share";
 import { Disclosure } from "./Disclosure";
 import { t } from "../i18n";
 import { Icon } from "./icons";
@@ -20,6 +21,8 @@ const preloadViewer = () => void MermaidViewer.preload().catch(() => {});
 
 export function MermaidBlock({ code }: { code: string }) {
   const dark = useDark();
+  const blockRef = useRef<HTMLDivElement>(null);
+  const shareBlock = useBlockShare();
   const [svg, setSvg] = useState(() => (typeof document === "undefined" ? undefined : cachedMermaid(code, dark)));
   const [error, setError] = useState<{ summary: string; detail: string } | null>(null);
   const [source, setSource] = useState(false);
@@ -68,22 +71,37 @@ export function MermaidBlock({ code }: { code: string }) {
           <Icon name="external" size={13} />
         </button>
       )}
+      {shareBlock && (
+        <button
+          type="button"
+          data-mermaid-share=""
+          aria-label={t("ui-mermaid.share_image")}
+          title={t("ui-mermaid.share_image")}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (blockRef.current) shareBlock(blockRef.current);
+          }}
+          className={tool}
+        >
+          <Icon name="share" size={13} />
+        </button>
+      )}
       <button type="button" aria-label={t("ui-mermaid.copy_code")} title={t("ui-mermaid.copy")} onClick={() => copyText(code)} className={tool}>
         <Icon name="copy" size={13} />
       </button>
     </>
   );
   return (
-    <div className="group/code relative my-3" data-mermaid="">
+    <div ref={blockRef} className="group/code relative my-3" data-mermaid="">
       {/* #25169: on the long source view the same chip strip rides a zero-height sticky anchor: the chips stay
           absolutely placed over the pre's top-right at rest, and the anchor pins them to the outer scroller while
           this block is in view. The drawn diagram keeps the plain absolute hover overlay. */}
       {sourceView ? (
         <div className="code-sticky-head h-0" data-mermaid-source-head="">
-          <div className={stripClass}>{stripButtons}</div>
+          <div data-mermaid-actions="" className={stripClass}>{stripButtons}</div>
         </div>
       ) : (
-        <div className={stripClass}>{stripButtons}</div>
+        <div data-mermaid-actions="" className={stripClass}>{stripButtons}</div>
       )}
       {sourceView ? (
         <pre className={cx(!svg && !error && "opacity-60")}>

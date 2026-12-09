@@ -130,7 +130,7 @@ const blocks = `<blockquote id="quote-block" data-reply-quote>
   </blockquote>
   <div id="fence" class="code-block" data-code-block>
     <div data-code-head><div data-code-bar><span>text</span><div>
-      <button type="button" data-code-copy>${toolIcon} Copy</button><button type="button" data-code-wrap aria-pressed="false">${toolIcon} Wrap</button>
+      <button type="button" data-code-copy>${toolIcon} Copy</button><button type="button" data-code-wrap aria-pressed="false">${toolIcon} Wrap</button><button type="button" data-code-share>${toolIcon}</button>
     </div></div><div data-code-notice></div></div>
     <pre id="pre"><code id="fenced-code"><span>draft</span></code></pre>
   </div>

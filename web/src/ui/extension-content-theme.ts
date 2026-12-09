@@ -72,7 +72,7 @@ const REPLY_IMAGES = ":is(div, span)[data-reply-images]";
 const IMAGE_GATE = 'button:is([data-external-image="gate"], [data-external-image="retry"])';
 const KATEX_MATHML = ".katex > .katex-mathml > math";
 const PROSE_BUTTON = `:is(
-  ${CODE_TOOLS} > button:is([data-code-copy], [data-code-wrap], [data-put-in-terminal]),
+  ${CODE_TOOLS} > button:is([data-code-copy], [data-code-wrap], [data-code-share], [data-put-in-terminal]),
   ${QUOTE} > button:is([data-quote-copy], [data-quote-fold]), ${TABLE_COPY} > button,
   ${REPLY_IMAGES} button:is([data-reply-picture], [data-local-image-retry]), ${IMAGE_GATE}
 )[type="button"]`;

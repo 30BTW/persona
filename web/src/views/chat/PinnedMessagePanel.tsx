@@ -27,6 +27,7 @@ import { getSession, getState } from "../../lib/store";
 import { mediaMatches, NARROW } from "../../lib/viewport";
 import { copyText, cx, Menu, toast, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { BlockShareContext, type BlockShareHandler } from "../../ui/block-share";
 import { Markdown } from "../../ui/Markdown";
 import { PanelHeader } from "../../ui/PanelHeader";
 
@@ -295,6 +296,39 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
     });
   }, [selection]);
 
+  const shareRangeAsImage = useCallback(
+    (activeRange: Range) => {
+      const body = bodyRef.current;
+      if (!body) return;
+      const speaker = role === "assistant" ? panel.speaker?.trim() || undefined : undefined;
+      void Promise.all([
+        import("../../lib/selection-snapshot"),
+        import("./share-image"),
+      ]).then(([{ captureSelectionSnapshot }, { openShareSelection }]) => {
+        if (!activeRange.startContainer.isConnected || !activeRange.endContainer.isConnected) return;
+        const snapshot = captureSelectionSnapshot(activeRange, { boundary: body });
+        if (!snapshot) return;
+        const session = getSession(mid, sid);
+        const state = getState();
+        const assistant = Boolean(
+          state.assistant?.main === sid ||
+          state.assistant?.conversations.some((c) => c.machine_id === mid && c.session_id === sid),
+        );
+        const cached = readMemoryPage(feedCacheScope(), mid, sid);
+        const chat: ForwardChat = {
+          mid,
+          sid,
+          assistant,
+          title: session?.title ?? "",
+          items: cached?.items ?? [],
+          session,
+        };
+        return openShareSelection(chat, { role, itemId: id, speaker, ts, snapshot });
+      });
+    },
+    [mid, sid, id, role, ts, panel.speaker],
+  );
+
   const handleShareSelectionImage = useCallback(() => {
     const body = bodyRef.current;
     if (!selection || !body) return;
@@ -306,32 +340,21 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
         : selection.range.cloneRange();
     doc.getSelection()?.removeAllRanges();
     setSelection(null);
-    const speaker = role === "assistant" ? panel.speaker?.trim() || undefined : undefined;
-    void Promise.all([
-      import("../../lib/selection-snapshot"),
-      import("./share-image"),
-    ]).then(([{ captureSelectionSnapshot }, { openShareSelection }]) => {
-      if (!activeRange.startContainer.isConnected || !activeRange.endContainer.isConnected) return;
-      const snapshot = captureSelectionSnapshot(activeRange, { boundary: body });
-      if (!snapshot) return;
-      const session = getSession(mid, sid);
-      const state = getState();
-      const assistant = Boolean(
-        state.assistant?.main === sid ||
-        state.assistant?.conversations.some((c) => c.machine_id === mid && c.session_id === sid),
-      );
-      const cached = readMemoryPage(feedCacheScope(), mid, sid);
-      const chat: ForwardChat = {
-        mid,
-        sid,
-        assistant,
-        title: session?.title ?? "",
-        items: cached?.items ?? [],
-        session,
-      };
-      return openShareSelection(chat, { role, itemId: id, speaker, ts, snapshot });
-    });
-  }, [selection, mid, sid, id, role, ts, panel.speaker]);
+    shareRangeAsImage(activeRange);
+  }, [selection, shareRangeAsImage]);
+
+  const handleShareBlock = useCallback<BlockShareHandler>(
+    (element) => {
+      if (!element.isConnected) return;
+      const doc = element.ownerDocument;
+      doc.getSelection()?.removeAllRanges();
+      setSelection(null);
+      const range = doc.createRange();
+      range.selectNode(element);
+      shareRangeAsImage(range);
+    },
+    [shareRangeAsImage],
+  );
 
   const handleLocate = useCallback(() => {
     jumpToConversationMessage(mid, sid, { id, lineId });
@@ -446,7 +469,9 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
       >
         {text.trim() ? (
           <div className="min-w-0 text-ink [overflow-wrap:anywhere]">
-            <Markdown text={text} mid={mid} cwd={cwd} lineBreaks skipFade />
+            <BlockShareContext.Provider value={handleShareBlock}>
+              <Markdown text={text} mid={mid} cwd={cwd} lineBreaks skipFade />
+            </BlockShareContext.Provider>
           </div>
         ) : (
           <p data-pinned-message-empty className="text-sm text-ink-3">

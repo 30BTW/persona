@@ -40,6 +40,7 @@ import { MarkdownText } from "./markdown-text";
 import "./markdown-links.css";
 import "./stream/stream.css";
 import { ReplyQuote, ReplyStreaming, rehypeLinkedCode } from "./ReplyBlocks";
+import { useBlockShare } from "./block-share";
 import { CodeTerminal, isShellLanguage } from "./code-terminal";
 import { parseStandaloneAgentEmbedTag } from "../lib/agent-embed";
 
@@ -805,6 +806,7 @@ function textOf(node: React.ReactNode): string {
 // A fenced block colors itself once the grammars are in and it is near the viewport (stream/highlight.ts, #2465): its
 // <code> takes rehype-highlight's classes and tokens. Copying takes its text, which highlighting does not change.
 function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: string }) {
+  const blockRef = useRef<HTMLDivElement>(null);
   const pre = useRef<HTMLPreElement>(null);
   const code = Array.isArray(children) ? (children.length === 1 ? children[0] : null) : children;
   const lit = useBlockHighlight(pre, isValidElement(code) ? codeClass(code) : undefined, textOf(children));
@@ -816,6 +818,7 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
   // the DOM (drawn left of them, so neither moves when it comes), saying what happened under the bar
   const chat = useContext(CodeTerminal);
   const streaming = useContext(ReplyStreaming);
+  const shareBlock = useBlockShare();
   const terminal = chat && !streaming && isShellLanguage(label) ? chat : null;
   const [notice, setNotice] = useState<HTMLDivElement | null>(null);
 
@@ -833,6 +836,7 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
   // (#25133, styles.css `[data-code-head]`), so Copy is in reach wherever the block is read and a notice shows by the bar
   return (
     <div
+      ref={blockRef}
       className="code-block group/code"
       data-code-block=""
       data-wrap={wrapped ? "true" : undefined}
@@ -868,6 +872,18 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
               <Icon name="wrap" size={12.5} />
               {t("ui-markdown.wrap")}
             </button>
+            {shareBlock && !streaming && (
+              <button
+                type="button"
+                aria-label={t("ui-markdown.share_image")}
+                title={t("ui-markdown.share_image")}
+                data-code-share
+                onClick={() => blockRef.current && shareBlock(blockRef.current)}
+                className="touch-hit inline-flex size-6 shrink-0 items-center justify-center whitespace-nowrap rounded-chip text-ink-3 transition-colors duration-150 hover:bg-hover-2 hover:text-ink focus-visible:text-ink"
+              >
+                <Icon name="share" size={12.5} />
+              </button>
+            )}
             {terminal && (
               <Suspense fallback={null}>
                 <terminal.Action chat={terminal} text={textOf(children)} lang={label} notice={notice} />
@@ -894,8 +910,12 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
 // read laid out every table's exchange when a long chat opened, the ones skipped off screen too (#2905). A table in a
 // skipped exchange is placed when the exchange is drawn; the button only shows on hover, so it is there before it is seen.
 function TableBlock({ children, ref: _ref, ...rest }: React.ComponentProps<"table">) {
+  const wrapRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const capRef = useRef<HTMLSpanElement>(null);
+  const shareBlock = useBlockShare();
+  const streaming = useContext(ReplyStreaming);
+  const canShare = Boolean(shareBlock && !streaming);
   useEffect(() => {
     const table = tableRef.current;
     const cap = capRef.current;
@@ -919,16 +939,33 @@ function TableBlock({ children, ref: _ref, ...rest }: React.ComponentProps<"tabl
     if (cap.parentElement) obs.observe(cap.parentElement);
     return () => obs.disconnect();
   }, []);
+  const tableTool = "flex size-6 shrink-0 items-center justify-center rounded-chip bg-surface text-ink-3 shadow-btn pointer-events-none group-hover/table:pointer-events-auto hover:text-ink focus-visible:pointer-events-auto [@media(hover:none)]:pointer-events-auto";
   return (
-    <div className="md-table group/table relative">
+    <div ref={wrapRef} className="md-table group/table relative">
       <table {...rest} ref={tableRef}>
         {children}
       </table>
       <span
         ref={capRef}
         data-table-copy
-        className="pointer-events-none absolute top-0 right-0 flex h-9 w-9 items-center justify-end rounded-tr-card bg-linear-to-r from-transparent to-inset to-40% pr-1.5 opacity-0 transition-opacity duration-150 group-hover/table:opacity-100 has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100"
+        className={
+          canShare
+            ? "pointer-events-none absolute top-0 right-0 flex h-9 items-center justify-end gap-1 rounded-tr-card bg-linear-to-r from-transparent to-inset to-30% pl-3 pr-1.5 opacity-0 transition-opacity duration-150 group-hover/table:opacity-100 has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100"
+            : "pointer-events-none absolute top-0 right-0 flex h-9 w-9 items-center justify-end rounded-tr-card bg-linear-to-r from-transparent to-inset to-40% pr-1.5 opacity-0 transition-opacity duration-150 group-hover/table:opacity-100 has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100"
+        }
       >
+        {canShare && (
+          <button
+            type="button"
+            data-table-share=""
+            aria-label={t("ui-markdown.share_image")}
+            title={t("ui-markdown.share_image")}
+            onClick={() => wrapRef.current && shareBlock?.(wrapRef.current)}
+            className={tableTool}
+          >
+            <Icon name="share" size={13} />
+          </button>
+        )}
         <button
           type="button"
           aria-label={t("ui-markdown.copy_table")}
@@ -946,7 +983,7 @@ function TableBlock({ children, ref: _ref, ...rest }: React.ComponentProps<"tabl
               toast(ok ? t("ui-atoms.copied") : t("ui-atoms.copy_failed"), ok ? "ok" : "error");
             });
           }}
-          className="flex size-6 shrink-0 items-center justify-center rounded-chip bg-surface text-ink-3 shadow-btn pointer-events-none group-hover/table:pointer-events-auto hover:text-ink focus-visible:pointer-events-auto [@media(hover:none)]:pointer-events-auto"
+          className={tableTool}
         >
           <Icon name="copy" size={13} />
         </button>

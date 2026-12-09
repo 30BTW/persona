@@ -315,6 +315,53 @@ describe("PinnedMessagePanel", () => {
     expect(inputArg.snapshot.expandedHtml).not.toContain("share-ellipsis");
   });
 
+  it("shares code blocks and Markdown tables directly from the side reading panel (#27075)", async () => {
+    const panel: MessagePanel = {
+      kind: "message",
+      mid: "m",
+      sid: "s",
+      id: "a2#0",
+      role: "assistant",
+      speaker: "Persona",
+      ts: "2026-12-09T11:00:00Z",
+      text: "```ts\nconst ok = true;\n```\n\n| Metric | Value |\n| --- | --- |\n| Latency | 12ms |",
+    };
+
+    act(() => {
+      root.render(<PinnedMessagePanel panel={panel} onClose={() => {}} />);
+    });
+
+    const codeShare = host.querySelector<HTMLButtonElement>("[data-code-share]");
+    const tableShare = host.querySelector<HTMLButtonElement>("[data-table-share]");
+    expect(codeShare).not.toBeNull();
+    expect(tableShare).not.toBeNull();
+
+    await act(async () => {
+      codeShare!.click();
+      await vi.dynamicImportSettled();
+    });
+    await vi.waitFor(() => expect(openShareSelectionMock).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      tableShare!.click();
+      await vi.dynamicImportSettled();
+    });
+    await vi.waitFor(() => expect(openShareSelectionMock).toHaveBeenCalledTimes(2));
+
+    const [, codeInput] = openShareSelectionMock.mock.calls[0]!;
+    expect(codeInput).toMatchObject({ role: "assistant", itemId: "a2#0", speaker: "Persona", ts: "2026-12-09T11:00:00Z" });
+    expect(codeInput.snapshot.hasPartialEdges).toBe(false);
+    expect(codeInput.snapshot.html).toContain("data-code-block");
+    expect(codeInput.snapshot.html).toContain("ts");
+    expect(codeInput.snapshot.html).not.toContain("<button");
+
+    const [, tableInput] = openShareSelectionMock.mock.calls[1]!;
+    expect(tableInput.snapshot.hasPartialEdges).toBe(false);
+    expect(tableInput.snapshot.html).toContain("<thead>");
+    expect(tableInput.snapshot.html).not.toContain("data-table-copy");
+    expect(tableInput.snapshot.html).not.toContain("<button");
+  });
+
   it("lazy-loads PinnedMessagePanel inside SidePanel when kind: message is opened", async () => {
     act(() => {
       openPanel({
