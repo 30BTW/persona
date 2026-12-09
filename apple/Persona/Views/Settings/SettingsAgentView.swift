@@ -2,11 +2,24 @@ import SwiftUI
 
 /// Agent tools and automation retain their existing routes for saved links and launch arguments.
 struct SettingsAgentView: View {
+    var inSettingsV2 = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
         SettingsForm {
-            DefaultPermissionsSettingsSection()
+            if !inSettingsV2 { DefaultPermissionsSettingsSection() }
+            #if os(iOS)
+            if inSettingsV2 {
+                Section {
+                    Group {
+                        ForEach(SettingsV2Registry.links(to: [.repositories, .templates], for: model)) { entry in
+                            SettingsEntryRow(entry: entry)
+                        }
+                    }
+                    .bareListRow()
+                }
+            }
+            #endif
             Section {
                 NavigationLink { HiddenAgentDirsView() } label: {
                     SettingsRow(title: String(localized: "agentDirs.title", defaultValue: "Agent Folders"), symbol: Theme.Icon.options, tint: Theme.ai)
@@ -27,11 +40,13 @@ struct SettingsAgentView: View {
                 }
                 .lineLimit(1)
                 .accessibilityIdentifier("settings-agent-agy")
-                NavigationLink(value: SettingsPage.triage) {
-                    SettingsRow(title: String(localized: "Session Triage"), symbol: Theme.Icon.triage, tint: Theme.ai)
+                if !inSettingsV2 {
+                    NavigationLink(value: SettingsPage.triage) {
+                        SettingsRow(title: String(localized: "Session Triage"), symbol: Theme.Icon.triage, tint: Theme.ai)
+                    }
+                    .lineLimit(1)
+                    .accessibilityIdentifier("settings-triage")
                 }
-                .lineLimit(1)
-                .accessibilityIdentifier("settings-triage")
             } footer: {
                 Text("Agent tools and automation for this assistant's computers.")
             }
@@ -41,9 +56,16 @@ struct SettingsAgentView: View {
             readSection
         }
         .themedGroupedPage()
-        .detailTitle(String(localized: "Agent"))
+        .detailTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.refreshReadSettings() }
+    }
+
+    private var title: String {
+        #if os(iOS)
+        if inSettingsV2 { return SettingsV2Registry.Category.agents.title(in: model) }
+        #endif
+        return String(localized: "Agent")
     }
 
     /// Manual mark as read (#7356): the hub's switch, the same on every device; off unless turned on.

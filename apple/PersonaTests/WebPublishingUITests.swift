@@ -507,7 +507,7 @@ struct WebPublishingUITests {
         #expect(entry.shows(in: app))
         #expect(SettingsCatalog.rows(.advanced, in: .hub, app).contains { $0.id == "published-pages" })
         #if os(iOS)
-        #expect(SettingsV2Registry.entries(in: .hub, for: app).contains { $0.id == "published-pages" })
+        #expect(SettingsV2Registry.entries(in: .devices, for: app).contains { $0.id == "published-pages" })
         #endif
 
         // Hidden again when switching to an older Hub returning 404

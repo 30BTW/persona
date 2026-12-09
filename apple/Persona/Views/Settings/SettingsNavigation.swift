@@ -4,7 +4,7 @@ import PersonaModuleAPI
 extension SettingsPage {
     @MainActor func belongsToCurrentAssistant(in model: AppModel) -> Bool {
         switch self {
-        case .models, .agents, .labs, .assistant, .assistantProfile, .defaultPermissions, .claude, .codex, .agy, .modelConfiguration, .triage, .standingAuthorizations, .agentFollowUp,
+        case .models, .agents, .labs, .assistantProfile, .defaultPermissions, .claude, .codex, .agy, .modelConfiguration, .triage, .standingAuthorizations, .agentFollowUp,
              .integrations, .connectors, .plugins, .channels, .extensionSlot,
              .mail, .feishuBot, .sent, .skills,
              .knowledgeSelection, .pluginMarket, .marketExtension, .pluginMarkets, .inboxSources, .sourcesGraph, .computers:
@@ -13,7 +13,10 @@ extension SettingsPage {
              .subscriptions(_, let manager), .feishu(let manager):
             manager == nil || model.settingsRoute(manager) == nil
         #if os(iOS)
-        case .meetings, .repositories: true
+        case .assistant: !SettingsV2Registry.isEnabled(state: model.assistantConfig)
+        case .meetings, .repositories, .launcherQuota: true
+        #else
+        case .assistant: true
         #endif
         default: false
         }
@@ -105,7 +108,7 @@ enum SettingsCatalog {
         var rows: [SettingsEntry] = [
             .init(id: "templates", title: String(localized: "Templates"), symbol: Theme.Icon.style, group: .device, page: .templates,
                   aliases: String(localized: "Agent console")),
-                        .init(id: "models", title: String(localized: "Models"), symbol: Theme.Icon.model, group: .assistant, page: .models,
+            .init(id: "models", title: String(localized: "Models"), symbol: Theme.Icon.model, group: .assistant, page: .models,
                   aliases: String(localized: "settings.search.models")),
             .init(id: "assistant", title: String(localized: "Assistant Profile"), symbol: Theme.Icon.ai, group: .assistant, page: .assistant,
                   aliases: String(localized: "settings.search.assistant")),

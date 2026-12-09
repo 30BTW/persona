@@ -4,36 +4,33 @@ import Foundation
 /// The SwiftUI Settings shell can group and search the existing native destinations without owning their settings.
 enum SettingsV2Registry {
     enum Group: String, CaseIterable, Identifiable {
-        case preferences, intelligence, capabilities, system
+        case capabilities, preferences, system
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
-            case .preferences: String(localized: "Preferences [Settings V2]")
-            case .intelligence: String(localized: "Intelligence [Settings V2]")
-            case .capabilities: String(localized: "Capabilities [Settings V2]")
-            case .system: String(localized: "System")
+            case .capabilities: String(localized: "Assistant & Capabilities")
+            case .preferences: String(localized: "Experience [Settings V2]")
+            case .system: String(localized: "Devices & System")
             }
         }
 
-        var assistantScoped: Bool { self == .intelligence || self == .capabilities }
+        var assistantScoped: Bool { self == .capabilities }
     }
 
     enum Category: String, CaseIterable, Identifiable, Hashable {
-        case general, appearance, notifications
-        case assistant, memory, knowledge, automation, safety
-        case models, agents, repositories, skills, integrations
-        case modules, devices, hub, labs
+        case models, assistant, automation, agents, integrations
+        case appearance, general, notifications
+        case devices, labs
 
         var id: String { rawValue }
 
         var group: Group {
             switch self {
-            case .general, .appearance, .notifications: .preferences
-            case .assistant, .memory, .knowledge, .automation, .safety: .intelligence
-            case .models, .agents, .repositories, .skills, .integrations: .capabilities
-            case .modules, .devices, .hub, .labs: .system
+            case .models, .assistant, .automation, .agents, .integrations: .capabilities
+            case .appearance, .general, .notifications: .preferences
+            case .devices, .labs: .system
             }
         }
 
@@ -41,23 +38,38 @@ enum SettingsV2Registry {
 
         var title: String {
             switch self {
-            case .general: String(localized: "General [Settings V2]")
-            case .appearance: String(localized: "Appearance")
+            case .general: String(localized: "General & Features")
+            case .appearance: String(localized: "Appearance & Navigation")
             case .notifications: String(localized: "Notifications")
-            case .assistant: String(localized: "Assistant")
-            case .memory: String(localized: "Memory [Assistant Profile View 7a6335]")
-            case .knowledge: String(localized: "Knowledge")
-            case .automation: String(localized: "Automation [Settings V2]")
-            case .safety: String(localized: "Safety [Settings V2]")
-            case .models: String(localized: "Models")
-            case .agents: String(localized: "Agents")
-            case .repositories: String(localized: "Repositories")
-            case .skills: String(localized: "Skills")
-            case .integrations: String(localized: "Integrations [Settings Entry]")
-            case .modules: String(localized: "Modules [Settings V2]")
-            case .devices: String(localized: "Devices & Pairing")
-            case .hub: String(localized: "Hub")
-            case .labs: String(localized: "Labs [Settings Entry]")
+            case .assistant: String(localized: "Persona, Memory & Knowledge")
+            case .automation: String(localized: "Automation & Safety")
+            case .models: String(localized: "Models & Quota")
+            case .agents: String(localized: "Agents & Repositories")
+            case .integrations: String(localized: "Integrations & Extensions")
+            case .devices: String(localized: "Devices & Hub")
+            case .labs: String(localized: "About & Labs")
+            }
+        }
+
+        func title(in model: AppModel) -> String {
+            guard model.isDemo else { return title }
+            switch self {
+            case .agents: return String(localized: "Agents")
+            case .devices: return String(localized: "Devices")
+            case .labs: return String(localized: "About")
+            default: return title
+            }
+        }
+
+        fileprivate var directPage: SettingsPage? {
+            switch self {
+            case .models: .models
+            case .assistant: .assistant
+            case .agents: .agents
+            case .integrations: .integrations
+            case .appearance: .appearance
+            case .notifications: .notifications
+            case .automation, .general, .devices, .labs: nil
             }
         }
 
@@ -67,42 +79,33 @@ enum SettingsV2Registry {
             case .appearance: Theme.Icon.style
             case .notifications: Theme.Icon.notifications
             case .assistant: Theme.Icon.ai
-            case .memory: Theme.Icon.memory
-            case .knowledge: Theme.Icon.knowledge
             case .automation: Theme.Icon.schedule
-            case .safety: Theme.Icon.permissions
             case .models: Theme.Icon.model
             case .agents: Theme.Icon.agents
-            case .repositories: Theme.Icon.gitRepository
-            case .skills: Theme.Icon.skills
             case .integrations: Theme.Icon.integrations
-            case .modules: Theme.Icon.options
             case .devices: Theme.Icon.credentials
-            case .hub: Theme.Icon.server
-            case .labs: Theme.Icon.labs
+            case .labs: Theme.Icon.info
             }
         }
 
-        /// Use the route to classify entries. Registered modules share the Modules category regardless of their IDs.
+        /// Use the route to classify search results. Registered modules share General & Features.
         fileprivate init?(page: SettingsPage) {
             switch page {
-            case .language, .messages, .translation, .storage, .about: self = .general
+            case .language, .messages, .translation, .storage, .meetings, .health, .alarms, .module,
+                 .assistantProfile(.replySpeech): self = .general
             case .appearance, .themeColor, .style, .colorScheme, .layout, .sidebarPages: self = .appearance
             case .notifications: self = .notifications
-            case .assistant, .persona, .managers: self = .assistant
-            case .assistantProfile(.memory), .assistantProfile(.notes): self = .memory
-            case .knowledgeSelection: self = .knowledge
-            case .assistantProfile(.routines), .triage, .agentFollowUp: self = .automation
-            case .standingAuthorizations, .sent, .defaultPermissions: self = .safety
+            case .assistant, .persona, .managers, .knowledgeSelection, .skills,
+                 .assistantProfile(.memory), .assistantProfile(.notes), .assistantProfile(.prompts),
+                 .assistantProfile(.places): self = .assistant
+            case .assistantProfile(.routines), .assistantProfile(.runs), .assistantProfile(.taskTrust),
+                 .assistantProfile(.watches), .triage, .agentFollowUp, .standingAuthorizations,
+                 .sent, .defaultPermissions: self = .automation
             case .models, .modelConfiguration: self = .models
-            case .agents, .templates, .claude, .codex, .agy: self = .agents
-            case .repositories: self = .repositories
-            case .skills, .assistantProfile(.prompts): self = .skills
+            case .agents, .templates, .claude, .codex, .agy, .repositories: self = .agents
             case .integrations: self = .integrations
-            case .meetings, .health, .alarms, .module, .assistantProfile(.replySpeech): self = .modules
-            case .pairing, .phoneData, .computers: self = .devices
-            case .hubs, .hub, .sharingLinks, .publishedPages: self = .hub
-            case .labs: self = .labs
+            case .pairing, .phoneData, .computers, .hubs, .hub, .sharingLinks, .publishedPages: self = .devices
+            case .about, .labs: self = .labs
             default: return nil
             }
         }
@@ -159,48 +162,72 @@ enum SettingsV2Registry {
         }
     }
 
-    static let groups = Group.allCases
+    private static let homeSections = Group.allCases.map { group in
+        GroupSection(group: group, categories: Category.allCases.filter { $0.group == group })
+    }
 
     static func isEnabled(state: APIClient.AssistantState?) -> Bool { state?.settingsV2 == true }
 
-    static func categories(in group: Group, for model: AppModel) -> [Category] {
-        let visible = Set(visibleEntries(for: model).map(\.category))
-        return Category.allCases.filter { $0.group == group && visible.contains($0) }
-    }
-
-    static func sections(for model: AppModel, modifiedOnly: Bool = false, modified: Set<Category> = []) -> [GroupSection] {
-        let visible = Set(visibleEntries(for: model).map(\.category))
-        return groups.compactMap { group in
-            let categories = Category.allCases.filter { category in
-                category.group == group && visible.contains(category) && (!modifiedOnly || modified.contains(category))
-            }
-            return categories.isEmpty ? nil : GroupSection(group: group, categories: categories)
+    static func sections(modifiedOnly: Bool = false, modified: Set<Category> = []) -> [GroupSection] {
+        guard modifiedOnly else { return homeSections }
+        return homeSections.compactMap { section in
+            let categories = section.categories.filter { modified.contains($0) }
+            return categories.isEmpty ? nil : GroupSection(group: section.group, categories: categories)
         }
     }
 
     static func entries(in category: Category, for model: AppModel) -> [SettingsEntry] {
-        visibleEntries(for: model).filter { $0.category == category }.map(\.entry)
+        let visible = catalog.filter { Category(page: $0.page) == category && $0.shows(in: model) }
+        let pages = Set(visible.map(\.page))
+        var added = Set<SettingsPage>()
+        return visible.filter { entry in
+            if let parent = navigationParent(of: entry.page), pages.contains(parent) { return false }
+            return added.insert(destinationIdentity(entry.page)).inserted
+        }
     }
 
-    /// Single-entry categories open their native page directly; multi-entry categories open a focused category list.
+    /// The native model, profile, runtime, integration, appearance and notification pages already own their subpages.
     static func destination(for category: Category, model: AppModel) -> SettingsPage {
-        let visible = entries(in: category, for: model)
-        if visible.count == 1, let only = visible.first {
-            return only.page
-        }
-        return .v2Category(category)
+        if category == .labs, model.isDemo { return .about }
+        return category.directPage ?? .v2Category(category)
     }
 
     static func search(_ query: String, for model: AppModel) -> SearchResults {
         let words = query.split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return SearchResults(categories: [], entries: []) }
-        let results = visibleEntries(for: model)
-        let visible = Set(results.map(\.category))
+        let entries = searchIndex(for: model).filter { $0.entry.matches(query) }
+        let matchedPages = Set(entries.map { destinationIdentity($0.entry.page) })
         let categories = Category.allCases.filter { category in
-            let text = category.title + " " + category.rawValue
-            return visible.contains(category) && words.allSatisfy { text.localizedStandardContains(String($0)) }
+            let page = destination(for: category, model: model)
+            let title = category.title(in: model)
+            return !matchedPages.contains(page) && words.allSatisfy { title.localizedStandardContains(String($0)) }
         }
-        return SearchResults(categories: categories, entries: results.filter { $0.entry.matches(query) })
+        return SearchResults(categories: categories, entries: entries)
+    }
+
+    /// Links incorporated into the existing native pages in v2. Their search results keep the same IDs and routes.
+    static func links(to pages: Set<SettingsPage>, for model: AppModel) -> [SettingsEntry] {
+        catalog.filter { pages.contains($0.page) && $0.shows(in: model) }
+    }
+
+    private static func navigationParent(of page: SettingsPage) -> SettingsPage? {
+        switch page {
+        case .themeColor, .style, .colorScheme, .layout, .sidebarPages: .appearance
+        case .persona, .managers, .knowledgeSelection, .skills, .assistantProfile(.places),
+             .assistantProfile(.notes), .assistantProfile(.memory), .assistantProfile(.prompts): .assistant
+        case .claude, .codex, .agy, .templates, .repositories: .agents
+        default: nil
+        }
+    }
+
+    /// Several legacy routes render the same native page. Keep the route in search while keying navigation by its target.
+    private static func destinationIdentity(_ page: SettingsPage) -> SettingsPage {
+        switch page {
+        case .modelConfiguration: .models
+        case .assistantProfile(.standing): .standingAuthorizations
+        case .assistantProfile(.agentFollowUp): .agentFollowUp
+        default: page
+        }
     }
 
     /// Marks categories with known non-default values. Missing profile fields carry no evidence of a change.
@@ -214,22 +241,23 @@ enum SettingsV2Registry {
         if state.mainTasksQuiet == false || state.ownerReplyApproval == true {
             modified.insert(.assistant)
         }
-        if state.notes?.isEmpty == false || state.memoryDreaming == true { modified.insert(.memory) }
-        if state.kbTopics == false { modified.insert(.knowledge) }
+        if state.notes?.isEmpty == false || state.memoryDreaming == true || state.kbTopics == false { modified.insert(.assistant) }
         if state.startRequestedTasks == false || state.mainSupervisesOwnTasks == true || state.agentTasks == true ||
             state.orchestrationPolicy == "model_led" || state.orchestrationPolicy == "autonomous" {
             modified.insert(.automation)
         }
-        if let mode = state.defaultPermissionMode, !mode.isEmpty, mode != "default" { modified.insert(.safety) }
+        if let mode = state.defaultPermissionMode, !mode.isEmpty, mode != "default" { modified.insert(.automation) }
         if let attendance = state.meetingAttendanceDefault, !attendance.isEmpty, attendance != "off" {
-            modified.insert(.modules)
+            modified.insert(.general)
         }
         if state.settingsV2 == false || state.agentsHighlights == true { modified.insert(.labs) }
         return modified
     }
 
-    private static func visibleEntries(for model: AppModel) -> [SearchResult] {
-        (SettingsCatalog.entries + directEntries).compactMap { entry in
+    private static var catalog: [SettingsEntry] { SettingsCatalog.entries + directEntries }
+
+    private static func searchIndex(for model: AppModel) -> [SearchResult] {
+        catalog.compactMap { entry in
             guard entry.shows(in: model), let category = Category(page: entry.page) else { return nil }
             return SearchResult(category: category, entry: entry)
         }
@@ -241,6 +269,8 @@ enum SettingsV2Registry {
               group: .assistant, page: .assistantProfile(.memory), aliases: ""),
         .init(id: "about-me", title: String(localized: "About Me"), symbol: Theme.Icon.person,
               group: .assistant, page: .assistantProfile(.notes), aliases: ""),
+        .init(id: "saved-places", title: String(localized: "Saved Places"), symbol: Theme.Icon.place,
+              group: .assistant, page: .assistantProfile(.places), aliases: ""),
         .init(id: "repositories", title: String(localized: "Repositories"), symbol: Theme.Icon.gitRepository,
               group: .assistant, page: .repositories, aliases: "Git", shown: .pairedHub),
         .init(id: "skills", title: String(localized: "Skills"), symbol: Theme.Icon.skills,
@@ -249,14 +279,18 @@ enum SettingsV2Registry {
               group: .assistant, page: .assistantProfile(.prompts), aliases: ""),
         .init(id: "routines", title: String(localized: "Scheduled Tasks"), symbol: Theme.Icon.schedule,
               group: .assistant, page: .assistantProfile(.routines), aliases: String(localized: "Routines"), shown: .scheduledTasks),
+        .init(id: "routine-runs", title: String(localized: "Run History"), symbol: Theme.Icon.recent,
+              group: .assistant, page: .assistantProfile(.runs), aliases: ""),
+        .init(id: "task-trust", title: String(localized: "Auto-Start Tasks"), symbol: Theme.Icon.taskTrust,
+              group: .assistant, page: .assistantProfile(.taskTrust), aliases: ""),
+        .init(id: "watches", title: String(localized: "Watching for You"), symbol: Theme.Icon.watching,
+              group: .assistant, page: .assistantProfile(.watches), aliases: "", row: "assistant-watches"),
         .init(id: "sent", title: String(localized: "Records sent as you"), symbol: Theme.Icon.sentAsYou,
               group: .assistant, page: .sent, aliases: "", shown: .pairedHub),
         .init(id: "default-permissions", title: String(localized: "Default Permissions"), symbol: Theme.Icon.permissions,
               group: .assistant, page: .defaultPermissions, aliases: "", shown: .pairedHub),
-        .init(id: "model-configuration", title: String(localized: "Model Settings [Launcher Model Picker 8cbcf7]"), symbol: Theme.Icon.model,
-              group: .assistant, page: .modelConfiguration, aliases: ""),
         .init(id: "reply-speech", title: String(localized: "Read Replies Aloud"), symbol: Theme.Icon.answersAloud,
-              group: .assistant, page: .assistantProfile(.replySpeech), aliases: "", shown: .phone)
+              group: .assistant, page: .assistantProfile(.replySpeech), aliases: "", shown: .phone, row: "reply-speech-settings")
     ]
 }
 #endif

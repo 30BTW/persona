@@ -2,9 +2,7 @@
 import BeautifulUI
 import SwiftUI
 
-/// Native iOS/iPadOS Settings v2 home (#24134), rendered inside `SettingsView`'s `SplitNavigation` when
-/// `assistant.settings_v2` is enabled in Labs. Groups existing native destinations into 4 flat sections
-/// (`Preferences`, `Intelligence`, `Capabilities`, `System`) without duplicating setting forms.
+/// Settings v2's home inside the shared Settings navigation, with search across its native destinations.
 struct SettingsV2Home: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -16,6 +14,7 @@ struct SettingsV2Home: View {
 
     @State private var modifiedOnly = false
     @State private var searchResults = SettingsV2Registry.SearchResults(categories: [], entries: [])
+    @State private var quota: (request: LauncherQuotaSummary.Request, value: LauncherQuotaSummary)?
 
     private var trimmedSearch: String {
         search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -37,13 +36,21 @@ struct SettingsV2Home: View {
         let _ = PerfTrace.body("SettingsV2Home")
         #endif
         let modified = SettingsV2Registry.modifiedCategories(state: model.assistantConfig, device: devicePreferences)
-        let sections = SettingsV2Registry.sections(for: model, modifiedOnly: modifiedOnly, modified: modified)
+        let sections = SettingsV2Registry.sections(modifiedOnly: modifiedOnly, modified: modified)
         let currentAssistant = model.managerRoster?.isMulti == true ? model.currentAssistant : nil
-        let firstAssistantGroup = sections.first(where: { $0.group.assistantScoped })?.group
-        let lastAssistantGroup = sections.last(where: { $0.group.assistantScoped })?.group
+        let quotaRequest = trimmedSearch.isEmpty && !modifiedOnly ? LauncherQuotaSummary.Request(model) : nil
 
         List {
             if trimmedSearch.isEmpty {
+                if let currentAssistant {
+                    assistantScopeSection(manager: currentAssistant)
+                }
+                if let quota, quota.request == quotaRequest {
+                    Section {
+                        LauncherQuotaSettingsCard(summary: quota.value, launcher: quota.request.launcher)
+                    }
+                }
+
                 // The web sign-in QR scanner one tap from the Settings root (#26595); shared with the legacy home.
                 ScanWebSignInSection()
 
@@ -56,9 +63,6 @@ struct SettingsV2Home: View {
                 }
 
                 ForEach(sections) { section in
-                    if section.group == firstAssistantGroup, let manager = currentAssistant {
-                        assistantScopeSection(manager: manager)
-                    }
                     Section {
                         Group {
                             ForEach(section.categories) { category in
@@ -67,18 +71,8 @@ struct SettingsV2Home: View {
                         }
                         .bareListRow()
                     } header: {
-                        SettingsV2GroupHeader(
-                            group: section.group,
-                            assistantName: section.group.assistantScoped ? currentAssistant?.name : nil
-                        )
-                    } footer: {
-                        if section.group == lastAssistantGroup {
-                            if let manager = currentAssistant {
-                                Text("Applies to \(manager.name). Switch assistants above to configure another. [Settings V2]")
-                            } else {
-                                Text("Applies to this assistant. [Settings V2]")
-                            }
-                        }
+                        SettingsHeading(section.group.title)
+                            .accessibilityIdentifier("settings-v2-group-" + section.group.id)
                     }
                 }
             } else {
@@ -88,6 +82,12 @@ struct SettingsV2Home: View {
         .accessibilityIdentifier("settings-v2-list")
         .themedPage()
         .modifier(SettingsSearchable(text: $search, prompt: String(localized: "Search Settings")))
+        .task(id: quotaRequest) {
+            guard let quotaRequest else { return }
+            let value = await quotaRequest.load(in: model)
+            guard !Task.isCancelled, quotaRequest == LauncherQuotaSummary.Request(model) else { return }
+            quota = value.map { (quotaRequest, $0) }
+        }
         .onChange(of: search, initial: true) {
             searchResults = SettingsV2Registry.search(search, for: model)
         }
@@ -199,11 +199,11 @@ struct SettingsV2Home: View {
     @ViewBuilder private func categoryRow(_ category: SettingsV2Registry.Category, modified: Bool) -> some View {
         let target = SettingsV2Registry.destination(for: category, model: model)
         SettingsListLink(value: target) {
-            if category == .hub {
+            if category == .devices, !model.isDemo {
                 SettingsV2HubRow(category: category, modified: modified)
             } else {
                 SettingsV2CategoryRowLabel(
-                    title: category.title,
+                    title: category.title(in: model),
                     symbol: category.symbol,
                     tint: Theme.accent,
                     modified: modified
@@ -224,11 +224,11 @@ struct SettingsV2Home: View {
                     ForEach(searchResults.categories) { category in
                         let target = SettingsV2Registry.destination(for: category, model: model)
                         SettingsListLink(value: target) {
-                            if category == .hub {
+                            if category == .devices, !model.isDemo {
                                 SettingsV2HubRow(category: category, modified: modified.contains(category))
                             } else {
                                 SettingsV2CategoryRowLabel(
-                                    title: category.title,
+                                    title: category.title(in: model),
                                     symbol: category.symbol,
                                     tint: Theme.accent,
                                     modified: modified.contains(category)
@@ -259,7 +259,7 @@ struct SettingsV2Home: View {
                                 title: result.entry.title,
                                 symbol: result.entry.symbol,
                                 tint: Theme.accent,
-                                value: result.category.title,
+                                value: result.category.title(in: model),
                                 look: .oneLine
                             )
                         }
@@ -288,17 +288,9 @@ struct SettingsV2Home: View {
 struct SettingsV2CategoryView: View {
     @Environment(AppModel.self) private var model
     let category: SettingsV2Registry.Category
-    @State private var plugins: [HubExtension]? = nil
-
-    nonisolated private struct SlotsKey: Hashable, Sendable {
-        var source: ExtensionSlots.Source
-        var revision: Int
-    }
 
     var body: some View {
         let entries = SettingsV2Registry.entries(in: category, for: model)
-        let source = ExtensionSlots.source(model)
-        let extensions = ExtensionText.listSummary(plugins)
         let currentAssistant = category.assistantScoped && model.managerRoster?.isMulti == true ? model.currentAssistant : nil
 
         List {
@@ -326,11 +318,8 @@ struct SettingsV2CategoryView: View {
 
             Section {
                 Group {
-                    if category == .assistant, !model.isDemo {
-                        ChecklistSettingsRow(inSection: false)
-                    }
                     ForEach(entries) { entry in
-                        SettingsEntryRow(entry: entry, extensions: extensions)
+                        SettingsEntryRow(entry: entry)
                     }
                 }
                 .bareListRow()
@@ -338,42 +327,29 @@ struct SettingsV2CategoryView: View {
         }
         .accessibilityIdentifier("settings-v2-category-list-" + category.id)
         .themedPage()
-        .detailTitle(category.title)
-        .task(id: category == .assistant && model.hubFeatures.contains(AssistantReadiness.feature)) {
-            if category == .assistant, !model.isDemo {
-                await model.refreshReadiness(force: false)
-            }
-        }
-        .task(id: SlotsKey(source: source, revision: model.managersRevision)) {
-            guard category == .integrations, !Task.isCancelled, source == ExtensionSlots.source(model), let api = model.api else { return }
-            let context = api.currentAssistantSettings()
-            let loaded = try? await context.plugins()
-            if source == ExtensionSlots.source(model), !Task.isCancelled {
-                plugins = loaded.map {
-                    ManagerRoster.settingsItems($0, roster: model.managerRoster, manager: context.managerID, stamped: { $0.manager })
-                }
-            }
-        }
+        .detailTitle(category.title(in: model))
     }
 }
 
-/// Group header showing the group title and, for assistant-scoped groups in multi-assistant mode, the active assistant name.
-private struct SettingsV2GroupHeader: View {
-    let group: SettingsV2Registry.Group
-    let assistantName: String?
+/// Keep the assistant roster and avatar reachable even when the current assistant is offline.
+struct SettingsV2AssistantPage: View {
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        HStack(spacing: Theme.Space.s) {
-            SettingsHeading(group.title)
-            if let assistantName, !assistantName.isEmpty {
-                Spacer(minLength: Theme.Space.s)
-                Text(assistantName)
-                    .font(Theme.Font.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        if let offline = model.assistantManagerOffline {
+            SettingsForm {
+                Section { ManagerOfflineNote(manager: offline) }
+                Section {
+                    ForEach(SettingsV2Registry.links(to: [.persona, .managers], for: model)) { entry in
+                        SettingsEntryRow(entry: entry)
+                    }
+                }
             }
+            .themedGroupedPage()
+            .detailTitle(SettingsV2Registry.Category.assistant.title)
+        } else {
+            AssistantProfileView(inSettingsV2: true)
         }
-        .accessibilityIdentifier("settings-v2-group-" + group.id)
     }
 }
 
@@ -386,7 +362,7 @@ private struct SettingsV2HubRow: View {
     var body: some View {
         let badge = SettingsV2Registry.HubBadge.status(for: model)
         SettingsV2CategoryRowLabel(
-            title: category.title,
+            title: category.title(in: model),
             symbol: category.symbol,
             tint: Theme.accent,
             modified: modified

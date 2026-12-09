@@ -401,6 +401,7 @@ enum SettingsPage: Hashable {
     /// Settings v2 (#24134): focused native list for a multi-entry v2 category.
     case v2Category(SettingsV2Registry.Category)
     case repositories
+    case launcherQuota(String)
     #endif
     case persona, themeColor, style, colorScheme, language, assistant, claude, codex, agy, devices, phoneData, mail, feishuBot, messages, notifications, storage, translation, modelConfiguration
     /// Settings › Connectors › This iPhone › iPhone Control: the guided setup (#8199).
@@ -531,7 +532,12 @@ private struct SettingsDestinations: ViewModifier {
         case .models: ModelConfigurationView()
         case .advanced: SettingsAdvancedPage()
         case .templates: NativeTemplatesView()
-        case .agents: SettingsAgentView()
+        case .agents:
+            #if os(iOS)
+            SettingsAgentView(inSettingsV2: SettingsV2Registry.isEnabled(state: model.assistantConfig))
+            #else
+            SettingsAgentView()
+            #endif
         case .labs: LabsSettingsView()
         case .appearance: AppearanceSettingsPage()
         case .about: SettingsAboutPage()
@@ -565,7 +571,13 @@ private struct SettingsDestinations: ViewModifier {
         case .knowledgeSelection: EmptyView()
         #endif
         case .colorScheme: ColorSchemeSettingsPage()
-        case .assistant: AssistantProfileView()
+        case .assistant:
+            #if os(iOS)
+            if SettingsV2Registry.isEnabled(state: model.assistantConfig) { SettingsV2AssistantPage() }
+            else { AssistantProfileView() }
+            #else
+            AssistantProfileView()
+            #endif
         case .assistantProfile(let route): route.destination
         case .defaultPermissions: DefaultPermissionsView()
         case .claude: ClaudeSettingsView()
@@ -590,6 +602,10 @@ private struct SettingsDestinations: ViewModifier {
         case .alarms: AlarmsPage()
         case .v2Category(let category): SettingsV2CategoryView(category: category)
         case .repositories: RepositoriesCatalogPage()
+        case .launcherQuota(let name):
+            SettingsForm { LauncherQuotaSection(name: name) }
+                .themedGroupedPage()
+                .detailTitle(String(localized: "Quota"))
         #endif
         case .module(let id): Modules.registry.settingsEntry(id: id)?.page()
         case .messages: MessagesSettingsView()
