@@ -298,7 +298,8 @@ func checkFileEnd(f fileReadHandle, offset int64) error {
 // maxStatPaths bounds one fs.stat: a page of conversation mentions a few dozen paths at most.
 const maxStatPaths = 200
 
-// PathStat is whether a path mentioned in a conversation is there on this machine: file, dir, denied (macOS keeps
+// PathStat is whether a path mentioned in a conversation is there on this machine: file, dir, device (a block or
+// character device, socket or pipe — something that exists but is not a file the panel can open), denied (macOS keeps
 // the folder from personad; opening it explains what to do) or missing (also: not resolvable, iCloud Drive).
 type PathStat struct {
 	Path string `json:"path"` // as asked
@@ -376,6 +377,23 @@ func (n *Node) statPaths(paths []string, cwd string, detail ...bool) []PathStat 
 	return out
 }
 
+// pathKindOf classifies a stat'd entry for the path links in messages. Only regular files and directories are things
+// the file panel opens; a /dev/vda1 block device (or a character device, socket or FIFO) exists but must not be turned
+// into a file card labelled with its basename ("vda1"). Callers that lstat a symlink first pass the resolved target's
+// mode, as statDetail does.
+func pathKindOf(mode fs.FileMode, isDir bool) string {
+	switch {
+	case isDir:
+		return "dir"
+	case mode.IsRegular():
+		return "file"
+	case mode&(fs.ModeDevice|fs.ModeCharDevice|fs.ModeSocket|fs.ModeNamedPipe) != 0:
+		return "device"
+	default:
+		return "other"
+	}
+}
+
 func (n *Node) statPath(asked, cwd string) PathStat {
 	s := PathStat{Path: asked, Kind: "missing"}
 	p := n.resolvePath(asked, cwd)
@@ -384,10 +402,11 @@ func (n *Node) statPath(asked, cwd string) PathStat {
 	}
 	_, st, err := n.statSafe(p)
 	switch {
-	case err == nil && st.IsDir():
-		s.Kind = "dir"
 	case err == nil:
-		s.Kind, s.Size = "file", st.Size()
+		s.Kind = pathKindOf(st.Mode(), st.IsDir())
+		if s.Kind == "file" {
+			s.Size = st.Size()
+		}
 	case errors.Is(err, fs.ErrPermission):
 		s.Kind = "denied"
 	case errors.Is(err, fs.ErrNotExist):

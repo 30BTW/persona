@@ -423,17 +423,41 @@ describe("where the numbers came from (#2595)", () => {
     expect(html).toContain("来源：MacBook · Relay");
   });
   it.each([
-    ["en", "No quota data connected"],
-    ["zh-Hans", "未接入额度数据"],
-    ["ja", "利用量データ未連携"],
-  ])("keeps the launcher row and names its missing quota data in %s", async (lang, label) => {
+    ["en", "Usage not connected"],
+    ["zh-Hans", "用量未连接"],
+    ["ja", "利用量が未接続です"],
+  ])("keeps the unconnected strip readable and explains the click in %s (D13)", async (lang, label) => {
     await initI18n(lang);
     try {
       const html = renderToStaticMarkup(<UsageBars accounts={[]} unconnected={[{ id: "claude", title: "Claude Code", agent: "claude" }]} now={NOW} />);
+      // The provider name stays in the button's tooltip/accessible name (not a truncated visible chip).
       expect(html).toContain("Claude Code");
       expect(html).toContain(label);
+      expect(html).toContain('data-usage-unconnected="claude"');
+      expect(html).toContain('aria-label=');
     } finally {
       await initI18n("zh-Hans");
+    }
+  });
+  it("keeps the connected strip button's content-derived accessible name instead of overriding it (D13 finding 4)", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(<UsageBars accounts={[account("claude", 10, 30, { provider: "claude", name: "Claude Code" })]} now={NOW} />),
+      );
+      const stripBtn = host.querySelector<HTMLButtonElement>("[data-usage-bars] > button")!;
+      expect(stripBtn).not.toBeNull();
+      // Connected state: no overriding aria-label (the old `unconnectedTip ?? tr("usage.title")` fallback replaced
+      // the name built from visible provider names, percentages and warnings with just the title).
+      expect(stripBtn.getAttribute("aria-label")).toBeNull();
+      // The accessible name still comes from the visible summary content, and the tooltip keeps the title fallback.
+      expect(stripBtn.textContent).toContain("Claude Code");
+      expect(stripBtn.title).toBe(t("usage.title"));
+    } finally {
+      act(() => root.unmount());
+      host.remove();
     }
   });
   it("shows agy quota windows instead of its missing-data row", () => {
@@ -504,9 +528,12 @@ describe("where the numbers came from (#2595)", () => {
     expect(strip).not.toContain("未接入额度数据");
 
     const unconnectedOnlyStrip = renderToStaticMarkup(<UsageBars accounts={[]} unconnected={unconnected} now={NOW} />);
+    // D13: one readable generic status line; the provider names live in the tooltip/aria and the popover.
     expect(unconnectedOnlyStrip).toContain("Claude Code");
     expect(unconnectedOnlyStrip).toContain("Antigravity");
-    expect(unconnectedOnlyStrip).toContain("未接入额度数据");
+    expect(unconnectedOnlyStrip).toContain(t("usage.sidebar_unconnected"));
+    // the click affordance is an icon chevron at the row's end
+    expect((unconnectedOnlyStrip.match(/<svg/g) || []).length).toBeGreaterThan(0);
 
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -2715,12 +2742,16 @@ describe("UsagePanel in the right-hand SidePanel (#19348)", () => {
       resetPinnedUsageAccounts();
     }
 
-    // Unconnected fallback truncates trailing status gracefully on ultra-narrow widths
+    // Unconnected fallback keeps one readable, truncatable status line (D13): the provider name moves to the
+    // button's tooltip/accessible name instead of a truncated "Claude C… +1" chip.
     host.innerHTML = renderToStaticMarkup(
       <UsageBars accounts={[]} unconnected={[{ id: "claude", title: "Claude Code", agent: "claude" }]} now={NOW} />,
     );
     const unconnectedBtn = host.querySelector<HTMLButtonElement>("[data-usage-bars] > button")!;
-    expect(unconnectedBtn.querySelector(".truncate.text-ink-3")).not.toBeNull();
+    const unconnectedLabel = unconnectedBtn.querySelector<HTMLElement>("[data-usage-unconnected]");
+    expect(unconnectedLabel).not.toBeNull();
+    expect(unconnectedLabel?.classList.contains("truncate")).toBe(true);
+    expect(unconnectedBtn.getAttribute("title")).toContain("Claude Code");
   });
 
   it("re-anchors fitAnchor UsagePopover flush above multi-row triggers across live resize transitions (#21634)", async () => {

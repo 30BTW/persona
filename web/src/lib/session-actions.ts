@@ -2,7 +2,7 @@
 // (docs/protocol/protocol.md `/mutes`, `/modes`, `/rename`; iOS Pins.togglingMute, SessionModes).
 import { t } from "../i18n";
 import type { AgentMutes } from "./agent-groups";
-import { herdrTabName, sessionCan, sessionHasRenameTab, sessionHasRenameTitle } from "./format";
+import { sessionCan, sessionHasRenameTab, sessionHasRenameTitle } from "./format";
 import type { Session } from "./types";
 
 export interface ModeOption {
@@ -136,18 +136,19 @@ export function toggleMute(s: Pick<Session, "machine_id" | "session_id" | "space
   return { spaces: m.spaces, sessions: spaceMuted ? sessions : [...sessions, k], allowed };
 }
 
-/** The rename request (iOS RenameSessionAlert): only what changed; the herdr tab only for an agent in a herdr pane.
- * Returns null when nothing changed. */
-export function renameBody(s: Session, tab: string, title: string, unified = false): { tab_name?: string; title?: string } | null {
-  const t = tab.trim(), n = title.trim();
-  if (unified) {
-    if (!t || !sessionHasRenameTab(s)) return null;
-    const syncTitle = s.source_kind !== "runtime" && sessionHasRenameTitle(s);
-    if (t === herdrTabName(s) && (!syncTitle || t === s.title)) return null;
-    return syncTitle ? { tab_name: t, title: t } : { tab_name: t };
-  }
+/** The one-name rename (UX review G15): the user types a single name and Persona writes it to every renameable target
+ *  the product owns — the engine tab (herdr/Orca/…) and, where the CLI supports it, the session name (Claude/Codex).
+ *  Returns null when the trimmed name is empty or already equals every target, so Save stays disabled / Enter closes. */
+export function renameUnifiedBody(s: Session, name: string): { tab_name?: string; title?: string } | null {
+  const n = name.trim();
+  if (!n) return null;
+  const hasTab = sessionHasRenameTab(s);
+  const hasTitle = sessionHasRenameTitle(s);
+  if (!hasTab && !hasTitle) return null;
   const body: { tab_name?: string; title?: string } = {};
-  if (sessionHasRenameTab(s) && t && t !== (s.slot_name ?? "")) body.tab_name = t;
-  if (sessionHasRenameTitle(s) && n && n !== s.title) body.title = n;
+  // A target whose current name differs converges to the one typed name, even when the field opened on the other
+  // target's current value (the two underlying names had drifted apart).
+  if (hasTab && n !== (s.slot_name ?? "")) body.tab_name = n;
+  if (hasTitle && n !== s.title) body.title = n;
   return Object.keys(body).length ? body : null;
 }

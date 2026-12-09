@@ -13,5 +13,6 @@
   "needs_calendar": "需使用手机日历",
   "load_failed": "无法加载主对话：{error}",
   "retry": "重试",
-  "still_starting": "仍在启动 {launcher}…"
+  "still_starting": "仍在启动 {launcher}…",
+  "new_chat_status": "新的对话"
 }

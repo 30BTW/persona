@@ -331,7 +331,7 @@
   "usage.hours",
   "usage.left_short",
   "usage.minutes",
-  "usage.not_connected",
+  "usage.sidebar_unconnected",
   "usage.remaining_label",
   "usage.reset_",
   "usage.source_local",

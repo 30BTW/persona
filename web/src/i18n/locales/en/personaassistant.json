@@ -13,5 +13,6 @@
   "needs_calendar": "Uses your phone's calendar",
   "load_failed": "Couldn't load main conversation: {error}",
   "retry": "Retry",
-  "still_starting": "Still starting {launcher}…"
+  "still_starting": "Still starting {launcher}…",
+  "new_chat_status": "New conversation"
 }

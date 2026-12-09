@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { calendarLayout, dayTotal, fetchUsageDays, heatLevels, hourLayout, lastDays, weeksThatFit, type UsageDay } from "./usage-history";
 
 const api = vi.hoisted(() => vi.fn());
-vi.mock("./api", () => ({ api }));
+// The usage reads now await ensureBrowserTimezoneSynced(), which starts the sync on demand; with no
+// token the sync settles immediately without a PUT, so the response-validation tests stay focused.
+vi.mock("./api", () => ({
+  api,
+  getToken: () => "",
+  isTemporaryViewSession: () => false,
+  onCredentialChange: () => {},
+}));
 
 const days = (list: [string, number][]): UsageDay[] => list.map(([date, n]) => ({ date, cache_read: n }));
 

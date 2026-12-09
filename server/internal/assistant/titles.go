@@ -650,7 +650,7 @@ func (s *Service) makeTitle(ctx context.Context, started time.Time, input prompt
 		if topic == "" {
 			topic = "新对话"
 		}
-		return day + " | " + titleFallback + " | " + topic, final, answered && (thin || genericTitleText.MatchString(topic))
+		return titleguard.Compose(day, titleFallback, topic, titleguard.LeadingTag(first.User)), final, answered && (thin || genericTitleText.MatchString(topic))
 	}
 	if first.User == "" && len(first.Contexts) == 0 && !refining {
 		return fallback(false, false)
@@ -698,12 +698,12 @@ func (s *Service) makeTitle(ctx context.Context, started time.Time, input prompt
 			return "", true, false
 		}
 		if ok && !leaked {
-			return day + " | " + kind + " | " + topic, true, thin || generic
+			return titleguard.Compose(day, kind, topic, titleguard.LeadingTag(first.User)), true, thin || generic
 		}
 		if misformed {
 			if kind != "" && topic != "" && !leaked { // a known kind and a topic that is still too long: cut it
 				topic = cutRunes(topic, max)
-				return day + " | " + kind + " | " + topic, true, thin || genericTitleText.MatchString(topic)
+				return titleguard.Compose(day, kind, topic, titleguard.LeadingTag(first.User)), true, thin || genericTitleText.MatchString(topic)
 			}
 			return fallback(true, true)
 		}

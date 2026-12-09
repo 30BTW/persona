@@ -8,6 +8,7 @@ import { useSidebarUsageMode, useUsageAlertAt } from "../lib/sidebar-usage";
 import { canonicalUsageProvider, isBalanceAccount, isHistoricalCodexReading, liveAccounts, protectReserve, remainingPercent, remainingTone, selectSidebarUsageItems, sidebarUsageNeedsAttention, sidebarWindowTitle, sourceNames, tightestRemaining, usedPercent, usePinnedUsageAccounts, useUsagePercentScale, useUsageWindows, type RemainingTone, type UnconnectedProvider, type UsageAccount, type UsageWindow } from "../lib/usage-windows";
 import { AgentMark } from "../ui/AgentMark";
 import { cx } from "../ui/atoms";
+import { Icon } from "../ui/icons";
 import { useEscapeClose } from "../ui/overlay";
 import { lazyDialog } from "./LazyOverlay";
 import { UsageUnconnectedLoader } from "./UsageUnconnectedLoader";
@@ -108,6 +109,12 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now = Dat
   const showHistorical = !items.length && live.some(isHistoricalCodexReading);
   const showUnconnected = !items.length && !notices.length && !showHistorical && unconnected.length > 0;
   if (!items.length && !notices.length && !showUnconnected && !showHistorical) return null;
+
+  // The unconnected strip names what it is and where the click goes (UX review D13): the provider list lives in the
+  // popover, while the strip stays one readable line with a chevron instead of a truncated "Claude C… +1".
+  const unconnectedTip = showUnconnected
+    ? tr("usage.sidebar_unconnected_tip", { names: unconnected.map((p) => p.title).join(", ") })
+    : undefined;
 
   const totalCount = items.length + notices.length;
   const dense = totalCount >= 3;
@@ -213,7 +220,10 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now = Dat
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={tr("usage.title")}
+        // Only override the accessible name for the unconnected strip; a connected button keeps the name built
+        // from its visible provider names, percentages and warnings (review finding 4).
+        aria-label={unconnectedTip}
+        title={unconnectedTip ?? tr("usage.title")}
         className={cx(
           "touch-hit flex w-full items-center rounded-control text-left shadow-hairline transition-colors hover:bg-hover",
           dense
@@ -235,14 +245,15 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now = Dat
           </span>
         )}
         {showUnconnected && (
-          <span className="flex min-w-0 flex-1 items-center gap-1.5 text-submeta" title={unconnected.map((p) => p.title).join(" · ")}>
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 text-submeta">
             <StripRing />
-            <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-ink-2">
-              <span data-usage-unconnected={unconnected[0].id} className="truncate">{unconnected[0].title}</span>
-              {unconnected[1] && <span data-usage-unconnected={unconnected[1].id} className="sr-only">{unconnected[1].title}</span>}
-              {unconnected.length > 1 && <span className="shrink-0 text-ink-3">+{unconnected.length - 1}</span>}
+            <span
+              data-usage-unconnected={unconnected[0]?.id}
+              className="min-w-0 flex-1 truncate text-left font-medium text-ink-2"
+            >
+              {tr("usage.sidebar_unconnected")}
             </span>
-            <span className="min-w-0 truncate text-ink-3">{tr("usage.not_connected")}</span>
+            <Icon name="chevronRight" size={12} stroke={2.2} className="shrink-0 text-ink-3" aria-hidden="true" />
           </span>
         )}
       </button>

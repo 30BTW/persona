@@ -13,5 +13,6 @@
   "needs_calendar": "スマホのカレンダーを使います",
   "load_failed": "メインチャットを読み込めませんでした：{error}",
   "retry": "再試行",
-  "still_starting": "{launcher} を起動しています…"
+  "still_starting": "{launcher} を起動しています…",
+  "new_chat_status": "新しい会話"
 }

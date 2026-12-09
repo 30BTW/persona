@@ -61,6 +61,18 @@ const MOVE_MS = 220;
 const NO_SESSIONS: never[] = [];
 const noop = () => {};
 
+/** The /persona/new page starts a standalone one-off conversation, so the top-right line must not report the main
+ *  chat's runtime ("Main chat hasn't started yet", UX review G21): it names the fresh conversation instead. */
+function NewChatStatus() {
+  return (
+    <div className="flex shrink-0 justify-end px-3 pb-1 sm:px-4">
+      <span data-new-chat-status className="rounded-control px-2 py-1 text-xs text-ink-3">
+        {t("personaassistant.new_chat_status")}
+      </span>
+    </div>
+  );
+}
+
 // @ in a new conversation: other sessions as context; no chat yet, so no files it touched (typed / and ~ paths still browse)
 
 /** What a conversation's address says of it (lib/conversation-page.ts): the computer it runs on, its manager when
@@ -451,7 +463,7 @@ function Starter({ main, cleared, onToggleSidebar }: { main?: boolean; cleared?:
         </button>
       </header>
       )}
-      <MainRuntimeSlot starting={Boolean(main && sending)} />
+      {main ? <MainRuntimeSlot starting={Boolean(main && sending)} /> : <NewChatStatus />}
       {main && <MainRotationNotice manager={manager} />}
       <div className={docked ? "flex min-h-0 flex-1 flex-col" : "flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 pb-[10vh]"}>
         <div className={docked ? "contents" : "w-full max-w-[640px]"} style={docked ? undefined : { animation: `fade-up 450ms ${EASE} backwards` }}>

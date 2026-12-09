@@ -123,6 +123,27 @@ describe("links in messages", () => {
     ]);
   });
 
+  it("keeps a device path like /dev/vda1 as written instead of a basename file chip (UX review D8)", async () => {
+    // Simulate an older node that classifies the block device as a regular file; the client guard must still refuse it.
+    api.mockImplementation(async (url: string) => {
+      const q = new URL(url, "http://x").searchParams;
+      return { stats: q.get("paths")!.split("\n").map((p) => ({ path: p, kind: p === "/dev/vda1" ? "file" : "missing", size: 0 })) };
+    });
+    const text = "| 检查项 | 结果 | 说明 |\n| --- | --- | --- |\n| 根分区设备 | `/dev/vda1` | 挂载点 / |\n";
+    askPaths("mac", "/repo", textPaths(text));
+    await settle();
+    for (const html of [
+      renderToStaticMarkup(<Markdown text={text} mid="mac" cwd="/repo" />),
+      renderToStaticMarkup(<PathText text={text} mid="mac" cwd="/repo" />),
+    ]) {
+      expect(linkLabels(html)).toEqual([]);
+      expect(html).not.toContain("<a ");
+      expect(html).toContain("/dev/vda1");
+      // the label must not be shortened to the basename "vda1" with a file glyph chip
+      expect(html).not.toMatch(/>\s*vda1\s*</);
+    }
+  });
+
   it("disambiguates actual Markdown links across prose and table cells, not hidden code or explicit links", async () => {
     const text = "See `~/项目/项目笔记.md` and /checkout/b/src/index.ts.\n\n" +
       "| File | Notes |\n| --- | --- |\n| `/tmp/other/项目笔记.md#L17` | `/tmp/My Notes/meeting notes.md:22` |\n\n" +

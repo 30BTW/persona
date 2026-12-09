@@ -390,7 +390,7 @@ it("the ⋯ menu starts the Rename and Delete dialogs' chunk, so Rename… draws
   await settle();
   const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.includes(t("chat-chatview.rename")))!;
   act(() => item.click());
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(t("chat-sessiondialogs.session_name"));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(t("chat-sessiondialogs.name"));
 });
 
 it("an agent's page: pushed items leave its header and composer alone, a session change still reaches them", async () => {

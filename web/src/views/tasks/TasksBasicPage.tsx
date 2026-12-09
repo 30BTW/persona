@@ -654,7 +654,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                 <SegmentedTrack
                   role="radiogroup"
                   label={t("tasks-core.filter_label")}
-                  className="grid grid-cols-3 rounded-control bg-inset p-0.5 shadow-hairline"
+                  className="tasks-core-filter-track rounded-control bg-inset p-0.5 shadow-hairline"
                   thumbClassName="rounded-chip bg-surface shadow-btn"
                 >
                   {filters.map((item, i) => {
@@ -670,11 +670,11 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                         onClick={() => setFilter(item.id)}
                         onKeyDown={(e) => onSegmentKey(e, i, filters.length, (j) => setFilter(filters[j]!.id))}
                         className={cx(
-                          "relative z-[1] flex min-w-0 items-center justify-center gap-1.5 rounded-chip px-2 py-1.5 text-label font-medium transition-colors whitespace-nowrap",
+                          "relative z-[1] flex items-center justify-center gap-1.5 rounded-chip px-2 py-1.5 text-label font-medium transition-colors whitespace-nowrap",
                           selected ? "text-ink" : "text-ink-2 hover:text-ink",
                         )}
                       >
-                        <span className="truncate">{item.label}</span>
+                        <span className="tasks-core-filter-label">{item.label}</span>
                         <span
                           className={cx(
                             "text-submeta tabular-nums",

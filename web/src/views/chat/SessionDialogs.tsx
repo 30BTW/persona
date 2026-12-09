@@ -3,7 +3,7 @@
 // what stays here is what the first screen uses.
 import { useRef } from "react";
 import { api, errorText, HubTimeoutError, pastHub, sessionPath } from "../../lib/api";
-import { BYPASS_MODE, renameBody } from "../../lib/session-actions";
+import { BYPASS_MODE, renameUnifiedBody } from "../../lib/session-actions";
 import { bypassRestarts } from "../../lib/header-mode";
 import { sessionLauncher } from "../../lib/model-switch";
 import { getSession, refreshAssistant, upsertSession } from "../../lib/store";
@@ -29,22 +29,22 @@ export function preloadSessionDialogs(): void {
   for (const d of [RenameDialog, RenameSpaceDialog, DeleteSessionDialog, SideChatDialog]) void d.preload().catch(() => {});
 }
 
-/** Saves a new title from the header's in-place rename (#5421, cindy's double-click on the title, which updates at once and
- *  puts the old title back if the save fails): only the title, the tab keeps its name. False when nothing changed or it
- *  failed (the error toasted). */
+/** Saves a new name from the header's in-place rename (#5421, cindy's double-click on the title, which updates at once and
+ *  puts the old title back if the save fails). Like the Rename dialog (UX review G15), the one name syncs the engine tab
+ *  too where the session has one; False when nothing changed or it failed (the error toasted). */
 export async function renameTitle(session: Session, title: string): Promise<boolean> {
-  const body = renameBody(session, "", title);
+  const body = renameUnifiedBody(session, title);
   if (!body?.title) return false;
   // the header and the list show the new name at once; the hub's push confirms it
-  upsertSession({ ...session, title: body.title });
+  upsertSession({ ...session, title: body.title, ...(body.tab_name ? { slot_name: body.tab_name } : {}) });
   try {
-    await api(`${sessionPath(session.machine_id, session.session_id)}/rename`, { method: "POST", json: { title: body.title } });
+    await api(`${sessionPath(session.machine_id, session.session_id)}/rename`, { method: "POST", json: body });
     if (session.assistant) void refreshAssistant().catch(() => {});
     return true;
   } catch (e) {
-    // back to the old title, unless something renamed it meanwhile
+    // back to the old title/tab, unless something renamed it meanwhile
     const now = getSession(session.machine_id, session.session_id);
-    if (!now || now.title === body.title) upsertSession({ ...(now ?? session), title: session.title });
+    if (!now || now.title === body.title) upsertSession({ ...(now ?? session), title: session.title, slot_name: session.slot_name });
     toast(t("chat-sessiondialogs.change_failed", { error: errorText(e) }), "error");
     return false;
   }

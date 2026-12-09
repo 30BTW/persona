@@ -33,12 +33,12 @@ func TestBadAgentNames(t *testing.T) {
 			t.Errorf("meaningful name rejected: %q", name)
 		}
 	}
-	for _, name := range []string{"请求重试机制", "请求限流", "请假审批"} {
+	for _, name := range []string{"请求重试机制", "请求限流", "请假审批", "整理测试目录文件", "List persona hub files"} {
 		if !ValidAgentName(name) {
 			t.Errorf("meaningful model name rejected: %q", name)
 		}
 	}
-	for _, name := range []string{"◐ 修复导出", "# 修复导出", "Claude Code", strings.Repeat("名", 41), "two\nlines", "<title>"} {
+	for _, name := range []string{"◐ 修复导出", "# 修复导出", "Claude Code", strings.Repeat("名", 41), "two\nlines", "<title>", "list-persona-hub-files", "list_persona_hub_files"} {
 		if ValidAgentName(name) {
 			t.Errorf("invalid model name accepted: %q", name)
 		}

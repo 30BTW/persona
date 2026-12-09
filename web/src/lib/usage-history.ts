@@ -3,6 +3,7 @@
 // user's zone, the same count as today's tokens on the Machines page. Pure helpers here: the steps, where each day
 // goes, the sums; the iPhone has the same rules (PersonaWire HeatLevels, TokenCalendarLayout).
 import { api } from "./api";
+import { ensureBrowserTimezoneSynced } from "./user-timezone";
 
 export interface UsageDay {
   /** 2006-01-02, the day in the hub's user zone. */
@@ -33,6 +34,7 @@ export function lastDays(days: UsageDay[], n: number): number {
 /** The last `days` days (1–371), oldest first, the last today. An answer without the days fails like a failed request,
  *  so each caller's failure path runs instead of a read of `undefined` (#20663). */
 export async function fetchUsageDays(days: number): Promise<UsageDays> {
+  await ensureBrowserTimezoneSynced(); // order the profile zone write before the first day read (review findings 3/r2-1)
   const res = await api<{ usage?: UsageDays }>(`/usage/days?days=${days}`);
   if (!Array.isArray(res?.usage?.days)) throw new Error("usage/days: the answer has no days");
   return res.usage;
@@ -188,6 +190,7 @@ export interface UsagePace {
 
 /** The last `days` days (1–7) by the hour, oldest first, the last the hour under way. */
 export async function fetchUsageHours(days = 7): Promise<UsageHours> {
+  await ensureBrowserTimezoneSynced(); // order the profile zone write before the first hour read (review findings 3/r2-1)
   const res = await api<{ usage: UsageHours }>(`/usage/hours?days=${days}`);
   return res.usage;
 }

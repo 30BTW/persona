@@ -243,6 +243,26 @@
   flex-shrink: 0;
 }
 
+/* The Active / Needs you / Done track (UX review D10): columns are at least their content and share the extra
+   width, so "Needs you" is never ellipsized to "Needs …". The old grid-cols-3 with min-w-0 + truncate forced
+   equal shrinking columns. */
+.tasks-core-filter-track {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(max-content, 1fr));
+}
+
+.tasks-core-filter-label {
+  white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  .tasks-core-filter-track button {
+    gap: 4px;
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+}
+
 .tasks-core-quick-add {
   display: flex;
   align-items: center;

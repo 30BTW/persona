@@ -9,10 +9,12 @@ import (
 
 func RenderAgentSessionName() string { return render("agents/session_name", nil) }
 
-// AgentSessionNameInput contains only bounded dialogue, never machine paths or credentials.
+// AgentSessionNameInput contains only bounded dialogue, never machine paths or credentials. Language is a trusted
+// language name derived from the first user message (e.g. "Chinese"); empty lets the prompt match the request itself.
 type AgentSessionNameInput struct {
-	First  string
-	Recent string
+	First    string
+	Recent   string
+	Language string
 }
 
 func RenderAgentSessionNameInput(v AgentSessionNameInput) string {

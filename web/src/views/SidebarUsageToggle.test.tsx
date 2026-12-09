@@ -199,7 +199,11 @@ describe("sidebar usage card setting", () => {
     await act(async () => { await vi.dynamicImportSettled(); });
     expect(host.querySelector("[data-usage-bars]")).not.toBeNull();
     expect(host.querySelector('[data-usage-unconnected="claude"]')).not.toBeNull();
-    expect(host.textContent).toContain(t("usage.not_connected"));
+    // G13: one readable status line instead of a truncated provider name plus cryptic "+1".
+    expect(host.textContent).toContain(t("usage.sidebar_unconnected"));
+    const strip = host.querySelector<HTMLButtonElement>("[data-usage-bars] button")!;
+    expect(strip.getAttribute("aria-label")).toContain("Claude Code");
+    expect(strip.getAttribute("title")).toBe(t("usage.sidebar_unconnected_tip", { names: "Claude Code" }));
   });
 
   it("keeps unconnected providers in the sidebar-flush usage popover when quota accounts exist, without cluttering the sidebar strip", async () => {

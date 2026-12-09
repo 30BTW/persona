@@ -81,10 +81,13 @@ func (n *Node) statDetail(asked, cwd string) PathStat {
 		s.Kind = "dir"
 		s.Items, s.ItemsMore = countItems(at)
 	default:
-		s.Kind = "file"
-		s.Size = info.Size()
-		if info.Mode().IsRegular() {
-			s.Mime = mimeAt(p, at)
+		// A device node, socket or pipe is "device"/"other", never a regular file card (#ux-review D8).
+		s.Kind = pathKindOf(info.Mode(), false)
+		if s.Kind == "file" {
+			s.Size = info.Size()
+			if info.Mode().IsRegular() {
+				s.Mime = mimeAt(p, at)
+			}
 		}
 	}
 	mode := unixMode(info.Mode())
