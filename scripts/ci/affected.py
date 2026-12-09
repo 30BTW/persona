@@ -116,11 +116,29 @@ def owning_packages(paths, graph):
     """The import paths the changed files belong to: the package whose directory is the file's nearest ancestor (a
     server package, or an sdk/go package by its directory). A file in no package's directory counts for none."""
     dirs = package_directories(graph)
+    sdk_pkgs = {
+        imported
+        for _, imports, tests in graph.values()
+        for imported in (imports | tests)
+        if imported == SDK_MODULE or imported.startswith(SDK_MODULE + "/")
+    }
     found = set()
     for changed in paths:
         if changed.startswith("sdk/go/"):
             directory = posixpath.dirname(changed)
-            found.add(SDK_MODULE + directory[len("sdk/go"):] if directory != "sdk/go" else SDK_MODULE)
+            matched = False
+            while directory and directory != ".":
+                pkg = SDK_MODULE + directory[len("sdk/go"):] if directory != "sdk/go" else SDK_MODULE
+                if pkg in sdk_pkgs:
+                    found.add(pkg)
+                    matched = True
+                    break
+                if directory == "sdk/go":
+                    break
+                directory = posixpath.dirname(directory)
+            if not matched:
+                directory = posixpath.dirname(changed)
+                found.add(SDK_MODULE + directory[len("sdk/go"):] if directory != "sdk/go" else SDK_MODULE)
             continue
         if not changed.startswith("server/"):
             continue

@@ -128,6 +128,36 @@ class GoPackageTests(unittest.TestCase):
         got = affected.affected_packages(affected.owning_packages(["sdk/go/ext/a.go"], graph), graph)
         self.assertIn(M + "internal/extmgr", got)
 
+    def test_sdk_embedded_and_testdata_subdirectories_resolve_to_nearest_imported_sdk_package(self):
+        graph = dict(GRAPH)
+        graph[M + "internal/extmgr"] = ("server/internal/extmgr", {affected.SDK_MODULE + "/ext"}, set())
+        graph[M + "internal/schema"] = ("server/internal/schema", {affected.SDK_MODULE + "/wire"}, set())
+        graph[M + "internal/scaffold"] = ("server/internal/scaffold", {affected.SDK_MODULE}, set())
+        self.assertEqual(
+            affected.owning_packages(["sdk/go/wire/schema/protocol.schema.json"], graph),
+            {affected.SDK_MODULE + "/wire"},
+        )
+        self.assertIn(
+            M + "internal/schema",
+            affected.affected_packages(affected.owning_packages(["sdk/go/wire/schema/protocol.schema.json"], graph), graph),
+        )
+        self.assertEqual(
+            affected.owning_packages(["sdk/go/bundle/sdk.tar.gz"], graph),
+            {affected.SDK_MODULE},
+        )
+        self.assertIn(
+            M + "internal/scaffold",
+            affected.affected_packages(affected.owning_packages(["sdk/go/bundle/sdk.tar.gz"], graph), graph),
+        )
+        self.assertEqual(
+            affected.owning_packages(["sdk/go/ext/testdata/sample.json"], graph),
+            {affected.SDK_MODULE + "/ext"},
+        )
+        self.assertIn(
+            M + "internal/extmgr",
+            affected.affected_packages(affected.owning_packages(["sdk/go/ext/testdata/sample.json"], graph), graph),
+        )
+
     def test_check_fast_groups_add_the_packages_under_them(self):
         self.assertEqual(affected.expand_groups(["internal/hub"], GRAPH), {M + "internal/hub", M + "internal/hub/route"})
         self.assertEqual(affected.expand_groups(["internal/hu"], GRAPH), set())
