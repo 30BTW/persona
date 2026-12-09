@@ -38,6 +38,7 @@ func decodeWebP(raw []byte) (*Animation, error) {
 
 	pos := 12
 	for pos+8 <= len(raw) {
+		chunkStart := pos
 		tag := string(raw[pos : pos+4])
 		size := int(binary.LittleEndian.Uint32(raw[pos+4 : pos+8]))
 		dataStart := pos + 8
@@ -50,7 +51,7 @@ func decodeWebP(raw []byte) (*Animation, error) {
 
 		switch tag {
 		case "VP8X":
-			if len(data) < 10 {
+			if hasVP8X || chunkStart != 12 || len(data) < 10 {
 				return nil, ErrNotImage
 			}
 			hasVP8X = true
@@ -128,6 +129,9 @@ func decodeWebP(raw []byte) (*Animation, error) {
 
 	if len(frames) == 0 {
 		return nil, ErrNotImage
+	}
+	if err := checkSourceFrameBudget(len(frames), canvasW, canvasH); err != nil {
+		return nil, err
 	}
 	if len(frames) > 1 {
 		totalMS := 0

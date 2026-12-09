@@ -150,3 +150,82 @@ func TestDecodeWebPRefusesBitstreamDimensionMismatchAndPixelBomb(t *testing.T) {
 		}
 	})
 }
+
+func makeVP8XChunk(flags byte, w, h int) []byte {
+	var vp8x [10]byte
+	vp8x[0] = flags
+	putTestLE24(vp8x[4:7], w-1)
+	putTestLE24(vp8x[7:10], h-1)
+	return makeRIFFChunk("VP8X", vp8x[:])
+}
+
+func makeANMFChunk(x, y, w, h, delayMS int, imageTag string, imagePayload []byte) []byte {
+	var hdr [16]byte
+	putTestLE24(hdr[0:3], x/2)
+	putTestLE24(hdr[3:6], y/2)
+	putTestLE24(hdr[6:9], w-1)
+	putTestLE24(hdr[9:12], h-1)
+	putTestLE24(hdr[12:15], delayMS)
+	var anmf bytes.Buffer
+	anmf.Write(hdr[:])
+	anmf.Write(makeRIFFChunk(imageTag, imagePayload))
+	return makeRIFFChunk("ANMF", anmf.Bytes())
+}
+
+func TestDecodeWebPRefusesDuplicateAndMisplacedVP8X(t *testing.T) {
+	t.Run("duplicate_vp8x_expands_canvas_past_source_pixel_budget", func(t *testing.T) {
+		var body bytes.Buffer
+		body.Write(makeVP8XChunk(0x12, 64, 64))
+		var anim [6]byte
+		body.Write(makeRIFFChunk("ANIM", anim[:]))
+		framePayload := encodeSolidVP8L(2, 2, color.NRGBA{20, 40, 200, 255})
+		for range 10 {
+			body.Write(makeANMFChunk(0, 0, 2, 2, 100, "VP8L", framePayload))
+		}
+		// 10 * 4500 * 4500 = 202,500,000 > MaxSourcePixels (200,000,000), while 4500*4500 <= MaxCanvasPixels.
+		body.Write(makeVP8XChunk(0x12, 4500, 4500))
+		raw := wrapTestWEBP(body.Bytes())
+		if decoded, err := lookmedia.Decode(raw); !errors.Is(err, lookmedia.ErrNotImage) {
+			t.Fatalf("duplicate VP8X budget bypass: decoded=%v err=%v, want ErrNotImage", decoded != nil, err)
+		}
+	})
+
+	t.Run("duplicate_vp8x_changes_canvas_dimensions", func(t *testing.T) {
+		var body bytes.Buffer
+		body.Write(makeVP8XChunk(0x12, 64, 64))
+		var anim [6]byte
+		body.Write(makeRIFFChunk("ANIM", anim[:]))
+		framePayload := encodeSolidVP8L(16, 16, color.NRGBA{20, 40, 200, 255})
+		body.Write(makeANMFChunk(0, 0, 16, 16, 120, "VP8L", framePayload))
+		body.Write(makeANMFChunk(0, 0, 16, 16, 120, "VP8L", framePayload))
+		body.Write(makeVP8XChunk(0x12, 128, 128))
+		raw := wrapTestWEBP(body.Bytes())
+		if decoded, err := lookmedia.Decode(raw); !errors.Is(err, lookmedia.ErrNotImage) {
+			t.Fatalf("duplicate VP8X canvas change: decoded=%v err=%v, want ErrNotImage", decoded != nil, err)
+		}
+	})
+
+	t.Run("duplicate_vp8x_shrinks_canvas_below_frame_bounds", func(t *testing.T) {
+		var body bytes.Buffer
+		body.Write(makeVP8XChunk(0x12, 128, 128))
+		var anim [6]byte
+		body.Write(makeRIFFChunk("ANIM", anim[:]))
+		framePayload := encodeSolidVP8L(64, 64, color.NRGBA{200, 40, 20, 255})
+		body.Write(makeANMFChunk(64, 64, 64, 64, 120, "VP8L", framePayload))
+		body.Write(makeVP8XChunk(0x12, 64, 64))
+		raw := wrapTestWEBP(body.Bytes())
+		if decoded, err := lookmedia.Decode(raw); !errors.Is(err, lookmedia.ErrNotImage) {
+			t.Fatalf("duplicate VP8X shrink: decoded=%v err=%v, want ErrNotImage", decoded != nil, err)
+		}
+	})
+
+	t.Run("misplaced_vp8x_after_image_chunk", func(t *testing.T) {
+		var body bytes.Buffer
+		body.Write(makeRIFFChunk("VP8L", encodeSolidVP8L(64, 64, color.NRGBA{30, 90, 210, 255})))
+		body.Write(makeVP8XChunk(0x10, 64, 64))
+		raw := wrapTestWEBP(body.Bytes())
+		if decoded, err := lookmedia.Decode(raw); !errors.Is(err, lookmedia.ErrNotImage) {
+			t.Fatalf("misplaced VP8X after VP8L: decoded=%v err=%v, want ErrNotImage", decoded != nil, err)
+		}
+	})
+}
