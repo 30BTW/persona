@@ -23,7 +23,6 @@ type trSlot struct {
 	cur     *trSession
 	old     []*trSession
 	pending *trSession
-	drops   int // windows in a row it was not trusted in
 	tries   int // reconnects in a row
 	retryAt time.Time
 	rollAt  time.Time
@@ -832,10 +831,10 @@ func (j *trJob) finalizeOne(w *trWin) bool {
 			d += " (dropped)"
 			tally.dropped++
 			if !quietWin {
-				c.sl.drops++
+				c.s.drops++
 			}
 		case !quietWin:
-			c.sl.drops = 0
+			c.s.drops = 0
 		}
 		dist = append(dist, d)
 	}
@@ -853,7 +852,7 @@ func (j *trJob) finalizeOne(w *trWin) bool {
 		j.warn(extwire.TWBehind, fmt.Sprintf("%d sessions had not answered for a window in time", behind+late))
 	}
 	for _, c := range cands {
-		if c.sl.drops >= 2 {
+		if c.s.drops >= 2 && c.s == c.sl.cur {
 			j.replace(c.sl, w)
 		}
 	}
@@ -887,7 +886,7 @@ func (j *trJob) replace(sl *trSlot, w *trWin) {
 	if old == nil || sl.pending != nil {
 		return
 	}
-	sl.cur, sl.drops = nil, 0
+	sl.cur = nil
 	old.close(false)
 	j.replaced++
 	j.logf("session %d (%s) was not trusted in two windows in a row: replaced", old.no, old.kind)
