@@ -684,8 +684,6 @@ func (s *Service) memoryExtensionStandingBytes(ctx context.Context) int {
 }
 
 func (v Settings) workGuideOn() bool { return v.WorkGuide == nil || *v.WorkGuide }
-func (Settings) todosV2On() bool     { return true }
-func (Settings) tasksKernelOn() bool { return true }
 
 func (v Settings) hasTaskWorkspaceSettings() bool {
 	return len(v.Leaders) > 0 || string(v.OwnerWordsTriageEnabled) == "true" ||

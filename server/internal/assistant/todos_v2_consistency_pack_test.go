@@ -325,7 +325,7 @@ func TestTodosV2ConsistencyPackPersonaSettings(t *testing.T) {
 
 	// Verify that the attention preferences persist alongside the saved Labs opt-out.
 	cfg := s.settings(ctx)
-	if cfg.TodosV2 == nil || *cfg.TodosV2 || !cfg.todosV2On() {
+	if cfg.TodosV2 == nil || *cfg.TodosV2 || !s.viewWithSettings(ctx, cfg, false).TodosV2 {
 		t.Fatal("attention settings must preserve the saved opt-out and effective GA view")
 	}
 	if cfg.todosV2AutoSeenMode() != todosV2AutoSeenSubtasks ||

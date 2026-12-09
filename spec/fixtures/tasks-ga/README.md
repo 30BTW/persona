@@ -1,27 +1,43 @@
 # Tasks GA regression baseline
 
-These samples serve maintainers verifying the Server and Web cutover. They cover settings writes, a Manager database with
-pending inheritance, and the route a person reaches from an old To-dos link. [GA tracker](https://github.com/nwverse/persona/issues/27236) · [Tasks architecture](https://github.com/nwverse/persona/issues/19908)
+Phase 2B completed general availability for To-dos v2 and Task Kernel on Server and Web. These release notes and
+regression samples serve people upgrading Persona and maintainers checking compatibility across versions.
+[GA tracker](https://github.com/nwverse/persona/issues/27236) · [Tasks architecture](https://github.com/nwverse/persona/issues/19908)
+
+## Release notes
+
+- Tasks is available by default. The Web Labs switches for To-dos v2 and Task Kernel and the old writable To-dos page
+  have been retired. Turn on Personal To-dos or Task Workspace independently in Settings › Modules. The six settings
+  for automatic seen status, review timing, can-wait timing, folding subtasks, quiet hours, and digest timing are in
+  Settings › Automation.
+- On a fresh installation, Personal To-dos and Task Workspace are both off. If a Manager database previously saved
+  `tasks_kernel: false` and module seeding is still pending, the first GA startup enables each matching module once
+  when there is real usage evidence. Personal items, including undated plain-text to-dos, count toward Personal To-dos.
+  Saved directions, including directions without notes, or workspace settings count toward Task Workspace. Explicit
+  module choices to enable or disable either module always take priority.
+- Saved `todos_v2: false` and `tasks_kernel: false` values stay as written so an older binary can read them after a
+  rollback. Older clients can still use `/api/v1/todos*` against the same ledger as Core Tasks and the optional modules
+  through Phase 5.
 
 ## Settings conflict and inheritance samples
 
-The GA Manager reports `todos_v2: true` and `tasks_kernel: true` on GET. The old preferences remain in storage for
-binary rollback. An explicitly addressed `PUT /api/v1/assistant` with either flag set to `false` returns `409` with
+`GET /api/v1/assistant` on a GA Manager reports `todos_v2: true` and `tasks_kernel: true`. An explicitly addressed
+`PUT /api/v1/assistant` with either flag set to `false` returns `409` with
 `todos_v2_graduated` or `tasks_kernel_graduated`, even when an accompanying expectation is stale. A `true` write with
 the corresponding `expected_todos_v2: false` or `expected_tasks_kernel: false` returns `409 configuration_conflict`.
 Each conflict contains a nonempty `error` message. The fixture includes a launcher, a conversation opened by an
 extension, and a time zone in the same patch. Rejection takes place before model saves, conversation-origin changes,
 settings writes, broadcasts, or snapshot publication. [Integrations handler](../../../server/internal/assistant/integrations_compat.go) · [HTTP fixture](../../../server/internal/hub/tasks_ga_baseline_test.go)
 
-An accepted `true` write or a `tasks_kernel: null` reset can accompany other settings and preserves the saved Labs
-values. The six attention preferences are independently writable. [Profile lifecycle](../../../server/internal/assistant/profile_tasks_kernel_test.go) · [GA tracker](https://github.com/nwverse/persona/issues/27236)
+An accepted `true` write or a `tasks_kernel: null` reset can accompany other settings edits while preserving the saved
+Labs values. The six attention preferences are independently writable. [Profile lifecycle](../../../server/internal/assistant/profile_tasks_kernel_test.go)
 
 The PostgreSQL fixture starts with both Labs flags stored as `false`, an untyped dated reminder, and saved direction
-usage. The first GA boot inherits both optional modules when no choices are saved. An explicit Task Workspace opt-out
-keeps that module off. A second boot retains the inherited choice after removal of the evidence. Both boots preserve
-the Labs values for binary rollback. Fresh databases keep both modules off. PR 2 covers undated plain-text items and
-saved directions without notes. The GA release notes should mention that previously opted-out, unseeded databases can
-inherit a module for the first time when eligible usage exists. [PostgreSQL fixture](../../../server/internal/assistant/task/taskapp/tasks_ga_inheritance_baseline_test.go) · [GA tracker](https://github.com/nwverse/persona/issues/27236)
+usage. The first GA boot seeds the choices and inherits both optional modules when there are no explicit choices. A
+separate case keeps Task Workspace off when it was explicitly disabled. A second boot retains the inherited choice
+after removal of the evidence. Both boots preserve the saved `false` values. The broader seeding test also covers
+fresh databases, undated plain-text items, and saved directions without notes.
+[Upgrade fixture](../../../server/internal/assistant/task/taskapp/tasks_ga_inheritance_baseline_test.go) · [Module seeding tests](../../../server/internal/assistant/task/taskapp/module_seeding_integration_test.go) · [HTTP rollback regression](../../../server/internal/hub/todo_v2_rollback_e2e_test.go)
 
 ## Manager and address samples
 
@@ -31,21 +47,20 @@ connection has advertised read routes and its first snapshot is pending. Once B 
 reads return their own Manager's record. An offline B returns `503 assistant_offline`. An authenticated extension owned
 by B that requests A receives `403 other_manager`. [Hub fixture](../../../server/internal/hub/tasks_ga_baseline_test.go)
 
-The Web samples start from actual `/todos` URLs and preserve `conversation`, `direction`, calendar `mode` and `date`,
-and `(manager, id)` where supported by today's parser. The same ID can open Personal To-dos on one Manager and Tasks on
-another when the latter has only a task schedule. When the personal module is off, Tasks owns the ordinary list and
-item links. An explicit calendar link still reaches the personal calendar address. [Web fixture](../../../web/src/lib/todos-ga-baseline.test.ts) · [Single-home rollout](https://github.com/nwverse/persona/pull/26822)
+The Web samples start from saved `/todos` URLs and preserve `conversation`, `direction`, calendar `mode` and `date`,
+and the `(manager, id)` pair used for a direct item read. The same ID can open Personal To-dos on one Manager and Tasks
+on another when the latter has only a task schedule. When Personal To-dos is off, ordinary list and item links open
+Tasks and explicit calendar links offer setup for the target Manager. [Web fixture](../../../web/src/lib/todos-ga-baseline.test.ts) · [Single-home rollout](https://github.com/nwverse/persona/pull/26822)
 
 ## Web rollback handoff with #24893
 
-The original rollout acceptance promised an identical To-dos experience with the switch off. The Phase 2B handoff
-records how GA changes that promise. Batch A and later changes already route to Tasks on a capable Manager even with
-Personal To-dos off. [Phase 2B handoff](https://github.com/nwverse/persona/issues/24893#issuecomment-7553066182) · [Batch A](https://github.com/nwverse/persona/pull/24913) · [Module-off correction](https://github.com/nwverse/persona/pull/24980)
+Phase 2B delivered the five Web rollback boundaries recorded in the #24893 handoff. The iPhone rollout uses its own
+release gates. [Phase 2B handoff](https://github.com/nwverse/persona/issues/24893#issuecomment-7553066182)
 
-| Area | Current Web or Server boundary | Handoff for GA |
-| --- | --- | --- |
-| Labs rollback and navigation | Task Kernel is on by default for supporting Managers. The Labs copy promises that Off immediately restores standard To-dos in the sidebar and at `/todos`, and Reset restores Tasks with the saved optional module choices. `todos_v2` still switches the legacy layout. [Labs copy](../../../web/src/i18n/locales/en/settings-labs.json) · [Default-on rollout](https://github.com/nwverse/persona/pull/25291) | Remove both rollback promises when the Manager starts rejecting `false`. Keep the Tasks page key and needs-you badge and show Personal To-dos when served and visible. Retain stored Labs values for binary rollback. |
-| One switch and restart | Turning on Task Kernel can save and load Personal To-dos and restart the selected Manager, while respecting a saved opt-out. The Web module-visibility preference only affects the browser. [One-switch rollout](https://github.com/nwverse/persona/pull/25297) · [Manager save and restart](../../../web/src/views/settings/ManagerModulesPanel.tsx) · [Browser visibility](../../../web/src/core/module-features.ts) | Move the real Manager-backed save, pending restart, reload and recovery flow to Settings › Modules before removing the Labs entry. Keep progress and retry available. Keep both modules independently opt-in and move the six attention controls out of Labs before retiring them. [Attention settings source](../../../web/src/lib/settings/task-attention.ts) |
-| Old links and page selection | The split gate uses the displayed Manager's roster entry or the Hub/profile fallback, and leaves conversation links in the old shell. The old parser drops Manager scope on bare list or calendar addresses, and the split redirect drops direction and calendar mode/date. The current ordinary item fallback already lands in Tasks when the personal module is off. [Split gate](../../../web/src/views/TodosSplitGate.tsx) · [Parser](../../../web/src/lib/router.ts) · [Route selection](../../../web/src/lib/todos-split.ts) | Route by the link's target Manager, preserve the conversation, direction, calendar mode/date and Manager scope, and cold-read by `(manager, id)`. Continue to replace the old address and land the saved To-dos start page and ordinary module-off links in Tasks. Only an explicit calendar request offers Personal To-dos setup for its target while the module is off. |
-| Writable legacy fallback | The old shell still offers writes. Current Core list and detail affordances also permit writes while capability is unknown. Hub negotiation is per Manager, and `tasks_contracts_unavailable` alone is also possible before a snapshot arrives. [Core Web affordances](../../../web/src/views/tasks/TasksBasicPage.tsx) · [Hub negotiation](../../../server/internal/hub/task_reads.go) | Offer the thin read-only adapter only to confirmed legacy targets. Keep capability pending, offline, and forbidden distinct, and hold writes until the selected Manager advertises support. Keep the target scope during failures. |
-| Compatibility and shared Web flows | The Core and legacy APIs still read one ledger. Core detail uses a legacy defer-write path, and shared features such as progress and the calendar still depend on the old feature tree. [Core detail](../../../web/src/views/tasks/TaskDetailView.tsx) · [GA tracker](https://github.com/nwverse/persona/issues/27236) | Move the shared flows before removing the writable Web shell. Keep `/api/v1/todos*` and its existing compatibility for older clients, and verify rollback artifacts before cutover. Hold the iPhone rollout changes with their own release gates. |
+| Area | GA contract |
+| --- | --- |
+| Labs rollback and navigation | Web has retired both experiment switches. Tasks keeps its page key and needs-you badge. Personal To-dos appears when its Manager module is loaded and visible in the browser. Binary rollback reads the saved Labs values. [Labs retirement](https://github.com/nwverse/persona/pull/27813) |
+| Module controls and attention settings | Settings › Modules saves each choice on the selected Manager and handles pending restart, reload, and retry. Browser visibility is a separate preference. The six attention controls are in Settings › Automation. [Manager module controls](../../../web/src/views/settings/ManagerModulesPanel.tsx) · [Attention settings](../../../web/src/views/settings-v2/AutomationPage.tsx) |
+| Saved links and page selection | `/todos*` resolves by the target Manager and preserves conversation, direction, calendar mode and date, and `(manager, id)`. Tasks receives the saved To-dos start page and ordinary module-off links. Explicit calendar requests offer setup for their target. [Split gate](../../../web/src/views/TodosSplitGate.tsx) · [Link normalization](https://github.com/nwverse/persona/pull/27498) |
+| Read-only legacy adapter | Confirmed legacy Managers use a thin read-only adapter. The Web client keeps capability pending, offline, and forbidden states distinct within the target scope. Writes require advertised support. [Legacy adapter](../../../web/src/views/TodosLinkPages.tsx) · [Capability negotiation](../../../server/internal/hub/task_reads.go) |
+| Legacy API and shared Web flows | Shared flows moved out of `features/todos/`, and the writable shell was removed. Core Task Details uses the Core Tasks API to defer and restore decisions. Older clients keep using `/api/v1/todos*` on the shared ledger through Phase 5. [Shell retirement](https://github.com/nwverse/persona/pull/27863) · [Core decision endpoints](https://github.com/nwverse/persona/pull/27853) |

@@ -424,9 +424,10 @@ and listings the page reads (`noteHomeRows`, `noteHomeListing`) and say which gr
   a valid value: the "1" of a day "15" is already the 1st. A field that saves on `onChange` and disables itself while
   saving stores the half-typed day and takes the focus away before the next digit. Save typed changes on blur or Enter
   and a change with no key before it (the browser's picker) at once, and never disable a field mid-edit
-  (`PlanField` in `web/src/views/Todos.tsx`). A half-typed field reads `""` with `validity.badInput`: go back to the
+  (as in the former To-dos page's `PlanField`). A half-typed field reads `""` with `validity.badInput`: go back to the
   saved value, do not clear it. Chrome's first Tab out of the last segment stops on the picker button. Playwright's
-  `fill` sends no keys, so a test needs real `keyboard.type` (`web/e2e/todos-keyboard-layout.mjs`).
+  `fill` sends no keys, so a test needs real `keyboard.type`. See the original
+  [keyboard regression](https://github.com/nwverse/persona/blob/c9671191c614c4a066e1164854332e772fe02de0/web/e2e/todos-keyboard-layout.mjs).
 - A list hidden with `display: none` under a phone-width detail takes the focused row with it: the focus falls to
   `<body>`. Move it to the detail's Back when a row opens it, and back to that row on the way back (Back, Esc, the
   browser's Back). Chrome keeps a hidden scroller's offset but reads `scrollTop` as 0 while hidden and fires a scroll

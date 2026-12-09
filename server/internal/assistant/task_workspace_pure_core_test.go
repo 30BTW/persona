@@ -56,7 +56,7 @@ func pureCoreEnv(t *testing.T, st *repositorystore.Store, f *fakeHub) *todoEnv {
 	}))
 	t.Cleanup(s.waitWorkEvents)
 	t.Cleanup(s.stopQuietTimers)
-	if !s.settings(t.Context()).tasksKernelOn() || s.modules.Loaded(taskWorkspaceID) {
+	if !s.view(t.Context(), false).TasksKernel || s.modules.Loaded(taskWorkspaceID) {
 		t.Fatal("Pure Core requires Tasks Kernel on and Task Workspace off")
 	}
 	e := &todoEnv{t: t, s: s, f: f}
