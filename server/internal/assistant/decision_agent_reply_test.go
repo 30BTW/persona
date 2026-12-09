@@ -67,6 +67,11 @@ func TestUserPromptSubmitPausesPendingAgentDecision(t *testing.T) {
 // block unseen there (#26600). Read once it lands: a source block (a script's, Persona's) leaves the default alone,
 // the owner's own words still pause it.
 func TestHookPromptReadOnceItLandsDecidesTheDecision(t *testing.T) {
+	// The production second and window scaled down (they took 11 s here): the prompt lands after the first look and a
+	// retry well inside the window finds it, then the test waits past the window and its last retry, as before.
+	oldWait, oldRetry := hookPromptSyncWait, hookPromptRetry
+	hookPromptSyncWait, hookPromptRetry = 500*time.Millisecond, 100*time.Millisecond
+	t.Cleanup(func() { hookPromptSyncWait, hookPromptRetry = oldWait, oldRetry })
 	for _, tc := range []struct {
 		text  string
 		pause bool
@@ -82,10 +87,10 @@ func TestHookPromptReadOnceItLandsDecidesTheDecision(t *testing.T) {
 		if !s.NodeEvent(a.MachineID, "hook.event", params) {
 			t.Fatal("hook event was not accepted")
 		}
-		time.AfterFunc(600*time.Millisecond, func() { // read after the first look: the retry finds it
+		time.AfterFunc(150*time.Millisecond, func() { // read after the first look: a retry finds it
 			f.setItems(proto.Item{Seq: 2, Role: "user", Kind: proto.KindText, TS: at.Add(time.Second), Text: tc.text})
 		})
-		time.Sleep(hookPromptSyncWait + 1500*time.Millisecond) // sleep-ok: past the read-again window, then the queue
+		time.Sleep(hookPromptSyncWait + 4*hookPromptRetry) // sleep-ok: past the read-again window and its last retry, then the queue
 		waitFleetOrder(t, s)
 		if got := askOf(s, todo.ID); (got.AgentReply != nil) != tc.pause {
 			t.Fatalf("%.40q: paused %v, want %v", tc.text, got.AgentReply != nil, tc.pause)

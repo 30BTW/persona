@@ -58,6 +58,9 @@ const hookPromptClockSkew = 5 * time.Second
 // stands (agentDecisionPrompt).
 var hookPromptSyncWait = 15 * time.Second
 
+// hookPromptRetry: how often an unread prompt is looked for again within hookPromptSyncWait (var for tests).
+var hookPromptRetry = time.Second
+
 // hookPromptAllowsDecision is the hub-side backstop for the hook path, whose event carries no
 // prompt text. The node classifies prompt_source precisely once it knows side conversations;
 // this catches an older node that still reports one as "user". It blocks only on concrete
@@ -555,7 +558,7 @@ func (s *Service) agentDecisionPrompt(machine, session string, p map[string]any)
 	// the hook acquires the lock in event order.
 	// The prompt lands in the transcript after its hook, and a long relayed or scripted one reaches the hook wrapped as
 	// a paste, its source block unseen (#26600). For a task waiting on the owner, an unread prompt is looked for again
-	// each second off the ordered queue, up to hookPromptSyncWait after the hook; past that the node's prompt_source
+	// each hookPromptRetry (a second) off the ordered queue, up to hookPromptSyncWait after the hook; past that the node's prompt_source
 	// stands: the owner's words are never taken for a script's, at worst a script's for the owner's.
 	r := SessionRef{MachineID: machine, SessionID: session}
 	var settle func()
@@ -568,7 +571,7 @@ func (s *Service) agentDecisionPrompt(machine, session string, p map[string]any)
 			} else if !seen && time.Since(at) < hookPromptSyncWait {
 				go func() {
 					select {
-					case <-time.After(time.Second):
+					case <-time.After(hookPromptRetry):
 						s.inOrder(settle)
 					case <-s.runCtx().Done():
 					}
