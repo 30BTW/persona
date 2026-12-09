@@ -1000,7 +1000,16 @@ export function TaskDetailView({
   const activeDismissal = serverDismissal ?? localDismissal;
   const decisionIsDismissed = Boolean(activeDismissal && ask?.outcome === "decide");
   const visibleAsk = decisionIsDismissed ? undefined : ask;
-  const options = visibleAsk ? askOptions(visibleAsk) : [];
+  const expiredQuestions = visibleAsk?.questions;
+  const isExpiredQuestionAsk = Boolean(expiredQuestions?.length);
+  const rawOptions = visibleAsk ? askOptions(visibleAsk) : [];
+  const options = rawOptions.length > 0
+    ? rawOptions
+    : isExpiredQuestionAsk && expiredQuestions?.length === 1 && !expiredQuestions[0].multi_select && expiredQuestions[0].options?.length
+      ? expiredQuestions[0].options
+          .filter((o) => o && typeof o.label === "string" && o.label.trim())
+          .map((o) => ({ label: o.label, leads_to: o.description ?? "" }))
+      : [];
   const takeKind = visibleAsk ? askTake(visibleAsk) : undefined;
   const decisionAskId = visibleAsk?.asked_at ? `todo:decision@${visibleAsk.asked_at}` : undefined;
   // a blocked round (#25490) takes only its recorded answer again; Don't handle hands it to the supervisor (#25534)
@@ -2091,47 +2100,55 @@ export function TaskDetailView({
                     {visibleAsk.outcome === "decide" && canWrite && !kept && (
                       <>
                         <div className="flex flex-wrap gap-1.5">
-                          <Button tone="quiet" size="sm" busy={busyAction === "resp:decide_yourself"} onClick={() => answerAskResponse("decide_yourself")}>
-                            {t("tasks-core.ask_decide_yourself")}
-                          </Button>
-                          <Button tone="quiet" size="sm" busy={busyAction === "resp:explain_first"} onClick={() => answerAskResponse("explain_first")}>
-                            {t("tasks-core.ask_explain_first")}
-                          </Button>
-                          <Button tone="quiet" size="sm" busy={busyAction === "resp:not_what_i_asked"} onClick={() => answerAskResponse("not_what_i_asked")}>
-                            {t("tasks-core.ask_not_what_i_asked")}
-                          </Button>
+                          {!isExpiredQuestionAsk && (
+                            <>
+                              <Button tone="quiet" size="sm" busy={busyAction === "resp:decide_yourself"} onClick={() => answerAskResponse("decide_yourself")}>
+                                {t("tasks-core.ask_decide_yourself")}
+                              </Button>
+                              <Button tone="quiet" size="sm" busy={busyAction === "resp:explain_first"} onClick={() => answerAskResponse("explain_first")}>
+                                {t("tasks-core.ask_explain_first")}
+                              </Button>
+                              <Button tone="quiet" size="sm" busy={busyAction === "resp:not_what_i_asked"} onClick={() => answerAskResponse("not_what_i_asked")}>
+                                {t("tasks-core.ask_not_what_i_asked")}
+                              </Button>
+                            </>
+                          )}
                           <Button tone="quiet" size="sm" busy={busyAction === "ask-later"} onClick={handleAskLater}>
                             {t("tasks-core.ask_later")}
                           </Button>
-                          <Button tone="quiet" size="sm" busy={busyAction === "dismiss"} onClick={handleDismissAsk}>
-                            {t("tasks-core.ask_dismiss")}
-                          </Button>
+                          {!isExpiredQuestionAsk && (
+                            <Button tone="quiet" size="sm" busy={busyAction === "dismiss"} onClick={handleDismissAsk}>
+                              {t("tasks-core.ask_dismiss")}
+                            </Button>
+                          )}
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={askReplyText}
-                            placeholder={t("tasks-core.ask_reply_placeholder")}
-                            onChange={(e) => setAskReplyText(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" && askReplyText.trim()) {
-                                e.preventDefault();
-                                answerAskText();
-                              }
-                            }}
-                            className="tasks-core-input flex-1"
-                          />
-                          <Button
-                            tone="secondary"
-                            size="sm"
-                            disabled={!askReplyText.trim()}
-                            busy={busyAction === "ask-text"}
-                            onClick={answerAskText}
-                          >
-                            {t("tasks-core.ask_send")}
-                          </Button>
-                        </div>
+                        {(!expiredQuestions || expiredQuestions.length <= 1) && (
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={askReplyText}
+                              placeholder={t("tasks-core.ask_reply_placeholder")}
+                              onChange={(e) => setAskReplyText(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" && askReplyText.trim()) {
+                                  e.preventDefault();
+                                  answerAskText();
+                                }
+                              }}
+                              className="tasks-core-input flex-1"
+                            />
+                            <Button
+                              tone="secondary"
+                              size="sm"
+                              disabled={!askReplyText.trim()}
+                              busy={busyAction === "ask-text"}
+                              onClick={answerAskText}
+                            >
+                              {t("tasks-core.ask_send")}
+                            </Button>
+                          </div>
+                        )}
                       </>
                     )}
                   </>
