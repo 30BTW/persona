@@ -427,7 +427,10 @@ func TestDistBudget(t *testing.T) {
 	// landed): packed runtime packages measure 495,410 B, i.e. +307 B of concurrent runtime
 	// drift merged in the same minute window that the prior accounting could not see on its
 	// measurement base (Go 1.27.1, releasecheck tag). Issue #27219.
-	const budget = 495_410
+	// Preserving persisted explicit session models across companion restarts on Antigravity fork
+	// and clearing them on rejected-model fallback (`integrations/antigravity/lib/runtime.js`,
+	// #27631) adds 76 B packed (495,410 B -> 495,486 B at f35961279e).
+	const budget = 495_486
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

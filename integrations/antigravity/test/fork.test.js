@@ -1473,3 +1473,80 @@ test('session.close, session.modes, and session.interrupt refuse while a native 
     await pendingFork
   }
 })
+
+test('fork preserves persisted explicit session models across companion restarts', async (t) => {
+  const catalogModels = [
+    { modelId: 'gemini-future-medium', name: 'Gemini Future (medium)' },
+    { modelId: 'gemini-future-xhigh', name: 'Gemini Future (xhigh)' },
+    { modelId: 'gemini-future-low', name: 'Gemini Future (low)' },
+  ]
+  const withMediumTranscript = records.map((step) =>
+    step.type === 'PLANNER_RESPONSE' ? { ...step, model: 'Gemini Future (medium)' } : step)
+
+  await t.test('cold fork after restart inherits parent persisted session model over older transcript model', async (t) => {
+    const { node, config, fork, calls, restart, rowOf } = await fixture(t, {
+      models: catalogModels,
+      resumeDefaults: { model: 'gemini-future-medium', mode: 'default' },
+      sourceRecords: withMediumTranscript,
+    })
+    await node.peer.call('launchers.models', {})
+    await node.peer.call('session.modes', { session_id: sessionId, model: 'gemini-future-xhigh' })
+    assert.equal(readFileSync(join(config, 'brain', source, '.persona-model'), 'utf8').trim(), 'gemini-future-xhigh')
+
+    await restart()
+    await node.peer.call('launchers.models', {})
+
+    const result = await fork()
+    assert.equal(result.session.model, 'gemini-future-xhigh')
+    assert.equal(result.session.effort, 'xhigh')
+    assert.equal(readFileSync(join(config, 'brain', branch, '.persona-model'), 'utf8').trim(), 'gemini-future-xhigh')
+
+    await node.peer.call('session.send', { session_id: branched, text: 'Continue cold persisted model' })
+    await until('prompt reached', () => calls().some((call) => call.method === 'session/prompt' && call.params?.sessionId === branch))
+    const setModels = calls().filter((call) => call.method === 'session/set_model' && call.params?.sessionId === branch).map((call) => call.params.modelId)
+    assert.deepEqual(setModels, ['gemini-future-xhigh'])
+    await until('row keeps persisted parent model', () => rowOf(branched)?.model === 'gemini-future-xhigh' && rowOf(branched)?.effort === 'xhigh')
+  })
+
+  await t.test('explicit fork model override survives companion restart before turn 1', async (t) => {
+    const { node, config, fork, calls, restart, rowOf } = await fixture(t, {
+      models: catalogModels,
+      resumeDefaults: { model: 'gemini-future-medium', mode: 'default' },
+      sourceRecords: withMediumTranscript,
+    })
+    await node.peer.call('launchers.models', {})
+    const result = await fork('', sessionId, { model: 'gemini-future-low' })
+    assert.equal(result.session.model, 'gemini-future-low')
+    assert.equal(readFileSync(join(config, 'brain', branch, '.persona-model'), 'utf8').trim(), 'gemini-future-low')
+
+    await restart()
+    await node.peer.call('launchers.models', {})
+
+    await node.peer.call('session.send', { session_id: branched, text: 'Run fork override after restart' })
+    await until('prompt reached', () => calls().some((call) => call.method === 'session/prompt' && call.params?.sessionId === branch))
+    const setModels = calls().filter((call) => call.method === 'session/set_model' && call.params?.sessionId === branch).map((call) => call.params.modelId)
+    assert.deepEqual(setModels, ['gemini-future-low'])
+    await until('row keeps fork override after restart', () => rowOf(branched)?.model === 'gemini-future-low' && rowOf(branched)?.effort === 'low')
+  })
+
+  await t.test('rejected implicit inherited model clears persisted .persona-model on branch', async (t) => {
+    const { node, config, fork, calls, snapshot } = await fixture(t, {
+      models: catalogModels,
+      resumeDefaults: { model: 'gemini-future-medium', mode: 'default' },
+    })
+    await node.peer.call('launchers.models', {})
+    writeFileSync(join(config, 'settings.json'), JSON.stringify({ model: 'gemini-future-low', agentMode: 'default' }))
+    await node.peer.call('session.modes', { session_id: sessionId, model: 'gemini-future-xhigh' })
+    await fork()
+    assert.equal(readFileSync(join(config, 'brain', branch, '.persona-model'), 'utf8').trim(), 'gemini-future-xhigh')
+
+    snapshot({
+      models: catalogModels.filter((m) => m.modelId !== 'gemini-future-xhigh'),
+      rejectModels: ['gemini-future-xhigh'],
+    })
+
+    await node.peer.call('session.send', { session_id: branched, text: 'Recover retired persisted model' })
+    await until('fallback prompt reached', () => calls().some((call) => call.method === 'session/prompt' && call.params?.sessionId === branch))
+    assert.equal(readFileSync(join(config, 'brain', branch, '.persona-model'), 'utf8').trim(), '')
+  })
+})
