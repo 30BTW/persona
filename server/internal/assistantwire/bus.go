@@ -102,6 +102,8 @@ const (
 	CapabilityAssistantPages = "assistant_pages"
 	// CapabilityTaskInput: the manager validates and saves structured scheduled prompts.
 	CapabilityTaskInput = "task_input"
+	// CapabilityModelRoles advertises the live collaboration roles catalog.
+	CapabilityModelRoles = "model_roles"
 	// CapabilityAssistantSegments promises persistent logical routing and explicit switches.
 	CapabilityAssistantSegments = "assistant_segments"
 	// CapabilityAssistantDirectionClear promises the direction clear action and history boundary.

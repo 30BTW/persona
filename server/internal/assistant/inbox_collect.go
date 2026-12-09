@@ -211,10 +211,13 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	s.settleInbox(ctx) // "Needs you" events the owner answered in the source, or that were closed there (inbox_settle.go)
 	s.translateInbox(ctx)
 	s.admitInbox(ctx, batch, todo)
-	if slices.ContainsFunc(changed, func(it *InboxItem) bool {
+	b.mu.Lock()
+	followDue := slices.ContainsFunc(changed, func(it *InboxItem) bool {
 		return it.open() && it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetExternalEntity &&
 			(it.Follow.Due || it.Follow.CheckAt != nil && !it.Follow.CheckAt.After(now))
-	}) {
+	})
+	b.mu.Unlock()
+	if followDue {
 		s.handInbox(ctx)
 	}
 	return nil

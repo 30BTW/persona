@@ -63,6 +63,10 @@ export interface TierDraftEntry {
   originalName?: string;
   name: string;
   description: string;
+  displayName?: string;
+  prompt?: string;
+  host?: string;
+  candidatePolicy?: string;
   /** Read-only aliases preserved across round-trips. */
   aliases?: string[];
   candidates: CandidateDraftEntry[];
@@ -74,6 +78,8 @@ export interface ProfileDraft {
   purposes: Record<string, PurposeDraftEntry>;
   launchers: Record<string, LauncherDraftEntry>;
   tiers: TierDraftEntry[];
+  /** A historical supervise preset can coexist with the full custom role catalog. */
+  hasSavedSuperviseTier: boolean;
   /** Tier names the hub returned with a `candidates` list when this profile was loaded. */
   listedTierNames?: string[];
 }
@@ -139,6 +145,10 @@ export function profileToDraft(profile: ModelProfile, catalogPurposeIds?: readon
         originalName: name,
         name,
         description: tier.description ?? "",
+        displayName: tier.display_name,
+        prompt: tier.prompt,
+        host: tier.host,
+        candidatePolicy: tier.candidate_policy,
         aliases: tier.aliases?.length ? [...tier.aliases] : undefined,
         candidates: sourceCandidates.map((c, ci) => ({
           key: `tier-${index}-${name}-cand-${ci}`,
@@ -157,6 +167,7 @@ export function profileToDraft(profile: ModelProfile, catalogPurposeIds?: readon
   return {
     name: profile.name ?? "",
     description: profile.description ?? "",
+    hasSavedSuperviseTier: profile.tiers?.supervise !== undefined,
     purposes,
     launchers,
     tiers,
@@ -210,6 +221,11 @@ function providerSupportsPermission(providerId: string, mode: string, providers:
   if (purpose && (purpose.id === "inbox.agent" || agent === "traex")) return permissionModesForProvider(purpose, provider, agent).some((item) => item.id === mode);
   if (provider?.permission_modes?.length) return provider.permission_modes.includes(mode);
   return permissionModesForLauncher(provider, providerAgent(provider, providerId)).some((item) => item.id === mode);
+}
+
+export function profileDraftTierCount(draft: ProfileDraft): number {
+  const retainsSupervise = draft.hasSavedSuperviseTier && draft.tiers.some((tier) => tier.name.trim() === "supervise");
+  return draft.tiers.length - Number(retainsSupervise);
 }
 
 /** Client-side checks mirroring server/internal/assistant/models/model_profiles_edit.go so users see clear inline reasons before saving. */
@@ -295,7 +311,7 @@ export function profileDraftProblems(
       }
     }
   }
-  if (draft.tiers.length > MAX_MODEL_TIERS) {
+  if (profileDraftTierCount(draft) > MAX_MODEL_TIERS) {
     problems.push(t("settings-modelprofiles.err_tiers_limit", { max: MAX_MODEL_TIERS }));
   }
   const seenTiers = new Set<string>();
@@ -431,6 +447,10 @@ export function draftToProfileInput(draft: ProfileDraft, revision: number): Mode
     if (primary.speed) out.speed = primary.speed;
     const description = entry.description.trim();
     if (description) out.description = description;
+    if (entry.displayName) out.display_name = entry.displayName;
+    if (entry.prompt) out.prompt = entry.prompt;
+    if (entry.host !== undefined) out.host = entry.host;
+    if (entry.candidatePolicy) out.candidate_policy = entry.candidatePolicy;
     // State `candidates` when there is more than one or the submitted tier name was listed with candidates by the hub,
     // so cutting a tier down to one (including delete-and-recreate or name swaps) sends `[the one]` rather than the
     // flat-only shape that causes the hub to keep stored candidates. Never emit `[]`.

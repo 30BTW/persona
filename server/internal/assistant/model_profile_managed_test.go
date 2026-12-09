@@ -178,8 +178,9 @@ func TestManagedProfileRejectsInvalidInputBeforeCard(t *testing.T) {
 	}
 }
 
-func TestModelProfileCapturePreservesTiersAndCurrentConfiguration(t *testing.T) {
+func TestModelProfileCaptureCopiesLiveRolesAndPreservesCurrentConfiguration(t *testing.T) {
 	s, _, st := managedProfileService(t)
+	setCollaborationRoles(t, s, true)
 	ctx := context.Background()
 	live := models.ModelRecord{Revision: 4, Binding: ModelBinding{Provider: "launcher.gw", Model: "live-new", Effort: "high"}}
 	if err := st.PutSetting(ctx, models.ModelRecordKey("agent.new"), live); err != nil {
@@ -189,7 +190,6 @@ func TestModelProfileCapturePreservesTiersAndCurrentConfiguration(t *testing.T) 
 		Candidates: []models.TierCandidate{{Launcher: "gw", Model: "kept-tier"}, {Launcher: "claude", Model: "fallback-model"}}, Aliases: []string{"standard"}}}
 	storeProfiles(t, st, models.ModelProfile{ID: "performance", Name: "Performance", Purposes: map[string]ModelBinding{
 		"agent.new": {Provider: "launcher.gw", Model: "stored-old"}}, Tiers: customTiers})
-	tiersBefore := managedJSON(t, customTiers)
 	captureNote := i18n.T(i18n.Default, "assistant-settings_tool.model_profile_capture_note")
 	result := runManagedProfileTool(t, s, "model_profile_capture", map[string]any{"id": "performance"}, true, func(card proto.Interaction) {
 		if card.ToolName != "model_profile_capture" || !strings.Contains(card.Summary, captureNote) {
@@ -201,8 +201,8 @@ func TestModelProfileCapturePreservesTiersAndCurrentConfiguration(t *testing.T) 
 	if len(p.Purposes) != len(models.ModelCategoryIDs) || p.Purposes["agent.new"] != live.Binding {
 		t.Fatalf("capture purposes: %+v", p.Purposes)
 	}
-	if managedJSON(t, p.Tiers) != tiersBefore {
-		t.Fatalf("capture changed tiers:\nbefore %s\nafter  %s", tiersBefore, managedJSON(t, p.Tiers))
+	if got := p.Tiers["dev"]; got.Model != "live-new" || len(got.Candidates) != 0 || len(p.Tiers) != 5 {
+		t.Fatalf("capture did not copy live roles: %s", managedJSON(t, p.Tiers))
 	}
 	if current, err := s.models().ModelRecord(ctx, "agent.new"); err != nil || !reflect.DeepEqual(current, live) {
 		t.Fatalf("capture changed current purpose: %+v %v", current, err)

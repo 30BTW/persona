@@ -100,6 +100,7 @@ export default memo(function EarlierStretches({
   waitForRetry,
   renderLine,
 }: EarlierStretchesProps) {
+  const { collaborationRoles } = useChatContext();
   const callbacks = useRef({ loadPage, loadFoldPage, isHistoryNotFound, waitForRetry });
   callbacks.current = { loadPage, loadFoldPage, isHistoryNotFound, waitForRetry };
   const windows = useMemo(() => stretchWindows(history, sid), [history, sid]);
@@ -289,12 +290,12 @@ export default memo(function EarlierStretches({
   const hasMore = plan.next !== undefined;
   // Use the days actually drawn in each stretch, so a folded-only day cannot suppress another divider.
   const stretchRows = useMemo(() => stretches.map((s) => {
-    const lines = chatLines(s.items).map((l) => ({ ...l, id: `${s.key}/${l.id}` }));
+    const lines = chatLines(s.items, { collaborationRoles: collaborationRoles === true }).map((l) => ({ ...l, id: `${s.key}/${l.id}` }));
     const days = withDayDividers(lines, Date.now(), { includeLeadingDay: true })
       .map(dayRowKey)
       .filter((d): d is string => d !== undefined);
     return { lines, days };
-  }), [stretches]);
+  }), [stretches, collaborationRoles]);
   const dayKeys = useMemo(() => [...new Set(stretchRows.flatMap((r) => r.days))], [stretchRows]);
   const projectedLivePage = live.earlierPage;
   const projectedOtherPage = state.scope === scope ? state.page : undefined;
@@ -338,8 +339,8 @@ const StretchLines = memo(function StretchLines({ mid, stretch, lines, skipDays,
   }), [lines, skipDays]);
   const tasks = useMemo(() => buildTaskIndex(items), [items]);
   const ctx = useMemo<ChatContextValue>(
-    () => ({ tasks, subagents: NO_SUBAGENTS, scope: `${mid}/${sid}:${key}:`, workflowCalls: NO_WORKFLOW_CALLS, lineStyle: base.lineStyle }),
-    [tasks, mid, sid, key, base.lineStyle],
+    () => ({ tasks, subagents: NO_SUBAGENTS, scope: `${mid}/${sid}:${key}:`, workflowCalls: NO_WORKFLOW_CALLS, lineStyle: base.lineStyle, collaborationRoles: base.collaborationRoles }),
+    [tasks, mid, sid, key, base.lineStyle, base.collaborationRoles],
   );
   const readOnly = useMemo<ChatActions | null>(
     () => (actions ? { ...actions, canCompose: false, forward: undefined, fork: undefined, rewind: undefined, images: () => items.filter((i) => i.kind === "image") } : null),

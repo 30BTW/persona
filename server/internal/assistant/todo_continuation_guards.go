@@ -31,6 +31,8 @@ type todoPredecessorInfo struct {
 	session      proto.Session
 	hasSess      bool
 	planLauncher string
+	planModel    string
+	tier         string
 	planPerm     string
 	planReadonly bool
 }
@@ -59,10 +61,19 @@ func (s *Service) todoPredecessor(ctx context.Context, todo Todo) (todoPredecess
 	} else if c, ok := s.session(ctx, picked.MachineID, picked.SessionID); ok {
 		info.session, info.hasSess = c, true
 	}
-	if strings.TrimSpace(info.session.PermissionMode) == "" || strings.TrimSpace(info.session.Launcher) == "" {
+	if r, ok := s.resolvedLaunchFor(ctx, picked.MachineID, picked.SessionID); ok {
+		info.planLauncher, info.planModel, info.tier = r.LegacyLauncher, r.EffectiveModel(), r.Preset
+	}
+	if info.tier == "" || info.model() == "" || strings.TrimSpace(info.session.PermissionMode) == "" || strings.TrimSpace(info.session.Launcher) == "" {
 		if p, idx, err := s.currentPlanAssignment(ctx, todo); err == nil && p != nil && idx >= 0 && idx < len(p.Tasks) {
 			pt := p.Tasks[idx]
-			info.planLauncher = strings.TrimSpace(pt.Launcher)
+			info.planLauncher = cmp.Or(info.planLauncher, strings.TrimSpace(pt.Launcher))
+			if pt.Resolved != nil {
+				info.planModel = cmp.Or(info.planModel, pt.Resolved.EffectiveModel())
+				info.tier = cmp.Or(info.tier, pt.Resolved.Preset)
+			}
+			info.planModel = cmp.Or(info.planModel, strings.TrimSpace(pt.Model))
+			info.tier = cmp.Or(info.tier, strings.TrimSpace(pt.Tier))
 			if strings.TrimSpace(info.session.PermissionMode) == "" {
 				info.planPerm = strings.TrimSpace(cmp.Or(pt.StartPermission, pt.Permission))
 				info.planReadonly = pt.Readonly
@@ -73,6 +84,14 @@ func (s *Service) todoPredecessor(ctx context.Context, todo Todo) (todoPredecess
 		}
 	}
 	return info, true
+}
+
+func (p todoPredecessorInfo) model() string {
+	requested := ""
+	if p.session.RequestedModel != nil {
+		requested = *p.session.RequestedModel
+	}
+	return strings.TrimSpace(cmp.Or(requested, p.planModel, p.session.Model))
 }
 
 func (p todoPredecessorInfo) launcher() string {
@@ -126,34 +145,41 @@ func (p todoPredecessorInfo) permission() string {
 type continuationSwitch struct {
 	machineChanged  bool
 	launcherChanged bool
+	modelChanged    bool
 }
 
 func (c continuationSwitch) any() bool {
-	return c.machineChanged || c.launcherChanged
+	return c.machineChanged || c.launcherChanged || c.modelChanged
 }
 
-// continuationSwitchKind classifies how continuing todo on (targetMachine, targetLauncher, targetAgent)
-// differs from its predecessor. Both machine moves and launcher/provider switches require auditable handoffs
-// and non-escalation checks.
-func (s *Service) continuationSwitchKind(ctx context.Context, todo Todo, targetMachine, targetLauncher, targetAgent string) continuationSwitch {
+// continuationSwitchKind classifies machine, launcher, model and role changes for the handoff and permission checks.
+func (s *Service) continuationSwitchKind(ctx context.Context, todo Todo, targetMachine, targetLauncher, targetAgent, model, tier string) continuationSwitch {
 	pred, ok := s.todoPredecessor(ctx, todo)
 	if !ok {
 		return continuationSwitch{}
 	}
-	return pred.switchTo(targetMachine, s.models().StartLauncher(ctx, strings.TrimSpace(targetLauncher)), targetAgent)
+	return s.classifyContinuationSwitch(ctx, pred, targetMachine, s.models().StartLauncher(ctx, strings.TrimSpace(targetLauncher)), targetAgent, model, tier)
 }
 
-func (p todoPredecessorInfo) switchTo(machine, launcher, agent string) continuationSwitch {
+func (s *Service) classifyContinuationSwitch(ctx context.Context, pred todoPredecessorInfo, machine, launcher, agent, model, tier string) continuationSwitch {
+	if !s.collaborationRolesEnabled(ctx) {
+		model, tier = "", ""
+	}
+	return pred.switchTo(machine, launcher, agent, model, tier)
+}
+
+func (p todoPredecessorInfo) switchTo(machine, launcher, agent, model, tier string) continuationSwitch {
 	return continuationSwitch{
 		machineChanged:  machine != "" && p.agent.MachineID != "" && machine != p.agent.MachineID,
 		launcherChanged: launcher != p.launcher() || agent != "" && agent != p.agentKind(),
+		modelChanged:    model != "" && p.model() != "" && model != p.model() || tier != "" && tier != p.tier,
 	}
 }
 
 // isProviderSwitchContinuation reports whether continuing todo on (targetMachine, targetLauncher)
 // moves work to another launcher, provider, or machine relative to its predecessor.
 func (s *Service) isProviderSwitchContinuation(ctx context.Context, todo Todo, targetMachine, targetLauncher string) bool {
-	return s.continuationSwitchKind(ctx, todo, targetMachine, targetLauncher, "").any()
+	return s.continuationSwitchKind(ctx, todo, targetMachine, targetLauncher, "", "", "").any()
 }
 
 // continuationNeedsOwner keeps implicit health detours and non-supervisory continuations behind

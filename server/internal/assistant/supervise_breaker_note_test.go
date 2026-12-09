@@ -30,7 +30,7 @@ func TestBackgroundBreakerNoteFollowsTheDigestLanguage(t *testing.T) {
 			{"ja", "バックグラウンドの監督"},
 		} {
 			t.Run(kind.name+"/"+tc.locale, func(t *testing.T) {
-				f.hello.Locale = tc.locale
+				f.setLocale(tc.locale)
 				b := kind.breaker
 				g := stopped
 				g.Breaker = &b
@@ -59,7 +59,7 @@ func TestBackgroundBreakerNoteFollowsTheDigestLanguage(t *testing.T) {
 // A signal queued by an older hub carries the note as finished text: it is shown as it is, never dropped.
 func TestBackgroundBreakerNoteFromAnOlderHubIsShownAsItIs(t *testing.T) {
 	s, f, _, _, nextSignal := setupAllStoppedBackground(t)
-	f.hello.Locale = "en"
+	f.setLocale("en")
 	g := nextSignal(1)
 	g.BreakerNote = "note queued before the language change"
 	e, ok := s.digestEntry(t.Context(), g, "")

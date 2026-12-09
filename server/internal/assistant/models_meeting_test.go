@@ -260,8 +260,8 @@ func TestMeetingRoomRunsOnlyOnClaudeCode(t *testing.T) {
 	f.mu.Lock()
 	f.zshrc = map[string][]proto.Launcher{"server": {{Name: "cc-wrapper", Source: "zshrc"}, {Name: "cx", Agent: "codex", Source: "zshrc"}}}
 	f.mu.Unlock()
-	putLaunchers(t, s, apiProvider(t, s, "msgs", "messages"), apiProvider(t, s, "resp", "responses"),
-		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex-gw", Agent: "codex", BaseURL: "https://gw.example.invalid/v1", Model: "gpt"}})
+	putLaunchers(t, s, withFreshGatewayCatalog(t, apiProvider(t, s, "msgs", "messages")), withFreshGatewayCatalog(t, apiProvider(t, s, "resp", "responses")),
+		withFreshGatewayCatalog(t, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex-gw", Agent: "codex", BaseURL: "https://gw.example.invalid/v1", Model: "gpt"}}))
 	l := s.models().RequestCtxLang(ctx)
 	claudeOnly := i18n.T(l, "assistant-models.err_meeting_room_claude_only")
 

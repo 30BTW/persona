@@ -154,13 +154,19 @@ func relayRefusalEnv(t *testing.T, refusal error) (*Service, *fakeHub, *[]string
 // Not-now refusals stay queued and retry after relayRetryGap; setup refusals notify the owner once.
 func TestQueuedNotNowRefusalWaitsForTheGap(t *testing.T) {
 	testkit.Slow(t, "drains every relay failure code through the database (about 10 s)")
+	const gap = 100 * time.Millisecond
+	oldGap := relayRetryGap
+	relayRetryGap = gap
+	t.Cleanup(func() { relayRetryGap = oldGap })
 	for _, code := range append(slices.Clone(relayBusyCodes), relaySetupCodes...) {
 		t.Run(code, func(t *testing.T) {
 			s, f := newQuietService(t)
-			gap := relayRetryGap
-			relayRetryGap = 100 * time.Millisecond
-			t.Cleanup(func() { relayRetryGap = gap })
 			idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+			t.Cleanup(func() {
+				s.stopping.Store(true)
+				stopRelayTimer(s, idle.SessionID)
+				waitFor(t, "the relay worker to finish", func() bool { return drainFinished(s, idle.SessionID) })
+			})
 			s.queueRelay("conv1", relayMsg{From: "conv2", FromTitle: "Planning", Tool: "conversation_send", Text: "status?", At: time.Now().UTC()})
 			var at []time.Time
 			f.mu.Lock()
@@ -176,13 +182,13 @@ func TestQueuedNotNowRefusalWaitsForTheGap(t *testing.T) {
 				defer f.mu.Unlock()
 				return slices.Clone(at)
 			}
-			drainSettled(t, s, idle)
+			drainRelayTest(t, s, idle)
 			if len(tries()) != 1 || s.queuedFor("conv1") != 1 {
 				t.Fatalf("after the first try: %d tries, %d queued", len(tries()), s.queuedFor("conv1"))
 			}
 			s.drainRelays("server", []proto.Session{idle}) // at once: it waits for the gap, then its timer drains it
-			waitFor(t, "the try after the gap", func() bool { return len(tries()) == 2 && !drainingNow(s, "conv1") })
-			if got := tries(); got[1].Sub(got[0]) < relayRetryGap {
+			waitFor(t, "the try after the gap", func() bool { return len(tries()) == 2 && drainFinished(s, idle.SessionID) })
+			if got := tries(); got[1].Sub(got[0]) < gap {
 				t.Fatalf("tried again after %v, sooner than the gap", got[1].Sub(got[0]))
 			}
 			wantPush := map[bool]int{true: 1}[slices.Contains(relaySetupCodes, code)]

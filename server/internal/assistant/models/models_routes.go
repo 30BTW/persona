@@ -397,9 +397,17 @@ func (c *Component) ModelConfigRoutes() {
 			apierr.Write(w, 400, i18n.Err("assistant-models.err_revision_required"))
 			return
 		}
+		ctx, id := r.Context(), r.PathValue("id")
+		superviseChanged := false
+		defer func() {
+			if superviseChanged {
+				c.host.ProfileChanged(ctx)
+				state, _ := c.ReadModelProfileState(ctx)
+				c.ProfileEvent(ctx, state.Active)
+			}
+		}()
 		c.models.Mu.Lock()
 		defer c.models.Mu.Unlock()
-		ctx, id := r.Context(), r.PathValue("id")
 		providers := c.ModelProviders(ctx)
 		p, err := c.ModelPurpose(ctx, id, providers)
 		if err != nil {
@@ -495,6 +503,7 @@ func (c *Component) ModelConfigRoutes() {
 		if id == PurposeReviewPlan {
 			c.host.ProfileChanged(ctx)
 		}
+		superviseChanged = id == PurposeSupervise
 		// Read the saved settings with a memo created after the write.
 		detail(WithSettingsMemo(ctx), w, r)
 	}

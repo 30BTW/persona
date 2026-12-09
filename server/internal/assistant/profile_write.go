@@ -42,6 +42,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		ExpectedIntegrationsV2       *bool                   `json:"expected_integrations_v2"`
 		ExpectedAgentsHighlights     *bool                   `json:"expected_agents_highlights"`
 		ExpectedTimelineHighlights   *bool                   `json:"expected_timeline_highlights"`
+		ExpectedCollaborationRoles   *bool                   `json:"expected_collaboration_roles"`
 		ExpectedVisualAnswersDensity *string                 `json:"expected_visual_answers_density"`
 		ExpectedIntelligentUIV1      *bool                   `json:"expected_intelligent_ui_v1"`
 		ExpectedVisualAnswersLane2B  *bool                   `json:"expected_visual_answers_lane2b"`
@@ -120,7 +121,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		in.TodosV2AutoSeen != "" || in.TodosV2PendingReviewSLAHours != nil ||
 		in.TodosV2CanWaitSLAHours != nil || in.TodosV2FoldChildren != nil ||
 		in.TodosV2QuietHoursPatch != nil || in.TodosV2DigestWindowMinutes != nil ||
-		in.IntegrationsV2 != nil || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.MemoryExtensionStandingBytes != nil ||
+		in.IntegrationsV2 != nil || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.CollaborationRoles != nil || in.MemoryExtensionStandingBytes != nil ||
 		settings.VisualAnswersTouched(in.VisualAnswersDensityRaw, in.IntelligentUIV1, in.VisualAnswersLane2B) ||
 		in.WorktreeBuildCache != nil ||
 		in.MemoryDreaming != nil || in.MemoryEntityNonMain != nil || in.MemoryApplicability != nil || in.MemoryHandoffStanding != nil || in.ApprovalPlainExplain != nil || in.PromptWorkerSlim != nil) && !s.explicitSettingsTarget(w, r) {
@@ -489,6 +490,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			settings.BoolLock("todos_v2", in.TodosV2, in.ExpectedTodosV2, v.todosV2On()),
 			settings.BoolLock("agents_highlights", in.AgentsHighlights, in.ExpectedAgentsHighlights, v.agentsHighlightsOn()),
 			settings.BoolLock("timeline_highlights", in.TimelineHighlights, in.ExpectedTimelineHighlights, v.timelineHighlightsOn()),
+			settings.BoolLock("collaboration_roles", in.CollaborationRoles, in.ExpectedCollaborationRoles, v.collaborationRolesOn()),
 			settings.BoolLock("intelligent_ui_v1", in.IntelligentUIV1, in.ExpectedIntelligentUIV1, settings.BoolOn(v.IntelligentUIV1)),
 			settings.BoolLock("visual_answers_lane2b", in.VisualAnswersLane2B, in.ExpectedVisualAnswersLane2B, settings.BoolOn(v.VisualAnswersLane2B)),
 			settings.BoolLock("worktree_build_cache", in.WorktreeBuildCache, in.ExpectedWorktreeBuildCache, settings.BoolOn(v.WorktreeBuildCache))); err != nil {
@@ -701,6 +703,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.TimelineHighlights != nil {
 			v.TimelineHighlights = in.TimelineHighlights
+		}
+		if in.CollaborationRoles != nil {
+			v.CollaborationRoles = in.CollaborationRoles
 		}
 		settings.ApplyVisualAnswers(&v.VisualAnswersDensity, &v.IntelligentUIV1, &v.VisualAnswersLane2B, in.VisualAnswersDensityRaw, in.VisualAnswersDensity, in.IntelligentUIV1, in.VisualAnswersLane2B)
 		if in.WorktreeBuildCache != nil {
@@ -930,6 +935,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		settingsV2Changed ||
 		saved.agentsHighlightsOn() != beforeTodoSettings.agentsHighlightsOn() ||
 		saved.timelineHighlightsOn() != beforeTodoSettings.timelineHighlightsOn() ||
+		saved.collaborationRolesOn() != beforeTodoSettings.collaborationRolesOn() ||
 		settings.VisualAnswersChanged(beforeTodoSettings.VisualAnswersDensity, saved.VisualAnswersDensity, beforeTodoSettings.IntelligentUIV1, saved.IntelligentUIV1, beforeTodoSettings.VisualAnswersLane2B, saved.VisualAnswersLane2B) ||
 		settings.BoolOn(saved.WorktreeBuildCache) != settings.BoolOn(beforeTodoSettings.WorktreeBuildCache) ||
 		saved.supervisedTasksQuietUnreadOn() != beforeTodoSettings.supervisedTasksQuietUnreadOn() {

@@ -77,7 +77,7 @@ Hand part of your own task to workers: each task you give this starts a new codi
           },
           "tier": {
             "type": "string",
-            "description": "optional preset shortcut; explicit launcher/model/effort/speed override"
+            "description": "optional collaboration role handle; use the snapshot and honor explicit launcher/model/effort/speed"
           },
           "speed": {
             "type": "string",

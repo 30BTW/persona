@@ -52,6 +52,11 @@ func setupNeedsUserTaskWithLark(t *testing.T, st Store) (*Service, *fakeHub, Tod
 	t.Helper()
 	presenceTimes(t, 0, 0)
 	ownerTurnTimes(t, 0, 0)
+	return newNeedsUserTaskWithLark(t, st)
+}
+
+func newNeedsUserTaskWithLark(t *testing.T, st Store) (*Service, *fakeHub, Todo, func() []string, func() []string) {
+	t.Helper()
 	s, f, todo, posts, _ := conclusionServiceOn(t, st, false)
 	var mu sync.Mutex
 	var updatedCards []string

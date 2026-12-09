@@ -230,6 +230,28 @@ describe("SubagentCard with controlled props", () => {
     expectNoDefaultSingletons();
   });
 
+  it("keeps the collaboration trace folded until its own disclosure is opened", async () => {
+    const step = makeStep("role#0", "call-role", { ...defaultInput, tier: "review" }, {
+      text: JSON.stringify({ session_id: "review-session", launch: { preset: "review" } }),
+    });
+    step.use.tool_name = "task_spawn";
+    await mount({ step, collaborationRoles: true, expanded: true, onOpenFull: null });
+
+    const role = host.querySelector('[data-collaboration-role="review"]')!;
+    const trace = Array.from(role.querySelectorAll("button")).find((button) => button.textContent === t("chat-lines.collaboration_trace"))!;
+    const bodyId = trace.getAttribute("aria-controls");
+    expect(bodyId).toBeTruthy();
+    const body = document.getElementById(bodyId!);
+    expect(trace.getAttribute("aria-expanded")).toBe("false");
+    expect(body?.closest("[inert]")).toBeTruthy();
+
+    act(() => trace.click());
+    expect(trace.getAttribute("aria-expanded")).toBe("true");
+    expect(body?.closest("[inert]")).toBeNull();
+    expect(body?.textContent).toContain('"tier": "review"');
+    expect(body?.textContent).toContain('"session_id": "review-session"');
+  });
+
   it("loads clipped results via loadFullText, supports failure retry, and prevents cross-session / ABA loading lock and stale overwrites", async () => {
     let resolveA1!: (text: string) => void;
     let rejectA2!: (err: Error) => void;

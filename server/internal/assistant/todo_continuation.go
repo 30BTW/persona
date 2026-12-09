@@ -17,9 +17,10 @@ import (
 )
 
 type ownerTodoHandoffPlan struct {
-	pred        todoPredecessorInfo
-	task        PlanTask
-	targetAgent string
+	pred           todoPredecessorInfo
+	task           PlanTask
+	targetLauncher string
+	targetAgent    string
 }
 
 func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req todoHandoffPostRequest) (ownerTodoHandoffPlan, int, string, error) {
@@ -29,6 +30,9 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 			!machineHandoffOwnsAgent(todo, source.MachineID, source.SessionID) {
 			return ownerTodoHandoffPlan{}, http.StatusConflict, "source_changed", i18n.Err("assistant-machine_handoff.agent_changed")
 		}
+		req.Launcher = pred.launcher()
+	}
+	if req.Rerun || req.expectedSource.SessionID != "" {
 		history, err := s.listTodoContextHandoffs(ctx, todo.ID)
 		if err != nil {
 			return ownerTodoHandoffPlan{}, http.StatusServiceUnavailable, "handoff_unavailable", err
@@ -36,7 +40,6 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 		if len(history) > 0 && (history[0].DeliveryStatus == handoffDeliveryPending || history[0].DeliveryStatus == handoffDeliveryUnknown) {
 			return ownerTodoHandoffPlan{}, http.StatusConflict, "prior_unconfirmed", i18n.Err("assistant-machine_handoff.prior_unconfirmed")
 		}
-		req.Launcher = pred.launcher()
 	}
 	targetMachine := cmp.Or(req.Machine, pred.agent.MachineID)
 	m, ok := s.machineByName(ctx, targetMachine)
@@ -70,7 +73,7 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 		return ownerTodoHandoffPlan{}, http.StatusBadRequest, "invalid_workspace", i18n.Err("rpc-errors.agent_assistant_workspace")
 	}
 
-	if req.expectedSource.SessionID != "" {
+	if req.Rerun || req.expectedSource.SessionID != "" {
 		ws, err := s.taskWorkspaceResolve(ctx, m.ID, targetCwd)
 		if err != nil || !ws.Available || !proto.NodeAbs(ws.Cwd) || assistantWorkspace(m, ws.Cwd) {
 			return ownerTodoHandoffPlan{}, http.StatusConflict, "workspace_unavailable", i18n.Err("assistant-machine_handoff.workspace")
@@ -84,14 +87,16 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 		d := prev.DefaultsInput()
 		prevDefs = &d
 	}
-	resolved, _, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
+	resolved, picked, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
 		Draft: assistantwire.LaunchDraftInput{
 			Machine: m.ID, Workdir: targetCwd, Launcher: req.Launcher,
-			Model: req.Model, Effort: req.Effort,
+			Preset: req.Tier, Model: req.Model, Effort: req.Effort, Speed: req.Speed,
 			LegacyPermissionMode: effectivePerm, ReadonlyWork: effectivePerm == "plan", Todo: todo.ID,
 		},
 		DraftFn:       launchadapt.DraftFromHandoff,
 		SpaceDefaults: prevDefs,
+		TaskDispatch:  true,
+		Target:        &m,
 		Caller:        assistantwire.LaunchCallerInput{Ceiling: effectivePerm, Outbound: "allowed"},
 	})
 	if err != nil {
@@ -105,14 +110,14 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 		}
 		return ownerTodoHandoffPlan{}, http.StatusConflict, "launcher_unavailable", err
 	}
-	req.Model = resolved.EffectiveModel()
-	targetAgent := cmp.Or(resolved.Runtime, s.models().LauncherAgent(ctx, m.ID, req.Launcher))
-	if err := models.StartModesRefused(req.Launcher, targetAgent, req.Permission, req.Effort); err != nil {
+	launcher := cmp.Or(resolved.LegacyLauncher, resolved.Runtime, req.Launcher)
+	targetAgent := cmp.Or(resolved.Runtime, s.models().LauncherAgent(ctx, m.ID, launcher))
+	if err := models.StartModesRefused(launcher, targetAgent, req.Permission, req.Effort); err != nil {
 		return ownerTodoHandoffPlan{}, http.StatusBadRequest, "unsupported_launch_modes", err
 	}
-	if r, bad := s.models().LauncherUnusableNow(ctx, m.ID, req.Launcher); bad {
+	if r, bad := s.models().LauncherUnusableNow(ctx, m.ID, launcher); bad {
 		return ownerTodoHandoffPlan{}, http.StatusConflict, "launcher_unhealthy", i18n.Err("assistant-tasks.fixed_launcher_unhealthy", i18n.Args{
-			"machine": m.ID, "launcher": req.Launcher, "reason": r.Error,
+			"machine": m.ID, "launcher": launcher, "reason": r.Error,
 		})
 	}
 
@@ -124,13 +129,22 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 	if prompt == "" {
 		prompt = fmt.Sprintf("Continue to-do %s (%s) from the recorded handoff context above.", todo.ID, todo.Title)
 	}
+	resolved.RequestedPreset = req.Tier
+	var dispatch *models.TaskDispatch
+	taskLauncher, taskModel := launcher, resolved.EffectiveModel()
+	if picked != nil && !picked.Bypass {
+		// Preserve the selection as a role request when starting. A selected fallback launcher is
+		// not an explicit override of the role's first candidate.
+		taskLauncher, taskModel = req.Launcher, req.Model
+		dispatch = picked.Dispatch()
+	}
 	resolvedCopy := resolved
 	return ownerTodoHandoffPlan{
-		pred: pred, targetAgent: targetAgent,
+		pred: pred, targetLauncher: launcher, targetAgent: targetAgent,
 		task: PlanTask{
 			Title: todo.Title, Prompt: prompt, Machine: m.ID, MachinePolicy: machineFixed, Cwd: targetCwd,
-			Launcher: req.Launcher, Runtime: resolved.Runtime, Channel: resolved.Channel,
-			Model: req.Model, Effort: resolved.Effort, Permission: effectivePerm,
+			Launcher: taskLauncher, Runtime: resolved.Runtime, Channel: resolved.Channel, Tier: resolved.Preset,
+			Model: taskModel, Effort: resolved.Effort, Speed: resolved.Speed, Permission: effectivePerm, Dispatch: dispatch,
 			Readonly: effectivePerm == "plan", Continues: todo.ID, ReuseTodo: todo.ID, TodoID: todo.ID,
 			OwnerStarted: true, HandoffOperationID: opID, preservePermission: true, Resolved: &resolvedCopy,
 		},
@@ -143,9 +157,13 @@ func (s *Service) executeOwnerTodoHandoff(ctx context.Context, todoID string, re
 	}
 	req.OperationID, req.Machine, req.Launcher = strings.TrimSpace(req.OperationID), strings.TrimSpace(req.Machine), strings.TrimSpace(req.Launcher)
 	req.Model, req.Effort = strings.TrimSpace(req.Model), strings.TrimSpace(req.Effort)
+	req.Tier, req.Speed = strings.TrimSpace(req.Tier), strings.TrimSpace(req.Speed)
 	req.Prompt, req.Permission = strings.TrimSpace(req.Prompt), strings.TrimSpace(req.Permission)
-	if req.Launcher == "" && req.expectedSource.SessionID == "" {
-		return nil, http.StatusBadRequest, "invalid_request", errors.New("launcher is required")
+	if req.Rerun && (req.Tier == "" || req.Launcher != "" || req.Prompt != "" || req.Regenerate || req.DeferOnMissingSources) {
+		return nil, http.StatusBadRequest, "invalid_rerun", i18n.Err("assistant-machine_handoff.rerun_options")
+	}
+	if req.Launcher == "" && req.Tier == "" && req.expectedSource.SessionID == "" {
+		return nil, http.StatusBadRequest, "invalid_request", errors.New("launcher or tier is required")
 	}
 	if len(req.OperationID) > 128 {
 		return nil, http.StatusBadRequest, "invalid_operation_id", errors.New("operation_id must be at most 128 characters")
@@ -161,12 +179,15 @@ func (s *Service) executeOwnerTodoHandoff(ctx context.Context, todoID string, re
 				return nil, http.StatusServiceUnavailable, "handoff_unavailable", err
 			}
 			if existing != nil {
-				return existing, http.StatusOK, "", nil
+				return replayOwnerHandoff(*existing, req.Rerun)
 			}
 		}
 		if claimErr != nil {
 			return nil, http.StatusConflict, "handoff_in_progress", claimErr
 		}
+	}
+	if (req.Rerun || req.Tier != "" || req.Speed != "") && !s.collaborationRolesEnabled(ctx) {
+		return nil, http.StatusConflict, "collaboration_roles_disabled", i18n.Err("assistant-model_profiles.err_roles_disabled")
 	}
 	todo, ok := s.todoNow(todoID)
 	if !ok {
@@ -177,9 +198,19 @@ func (s *Service) executeOwnerTodoHandoff(ctx context.Context, todoID string, re
 		return nil, status, code, err
 	}
 	task := &plan.task
+	if req.Rerun {
+		original, err := s.todoRerunPrompt(ctx, todo)
+		if err != nil {
+			return nil, http.StatusServiceUnavailable, "handoff_unavailable", err
+		}
+		if original == "" {
+			return nil, http.StatusConflict, "rerun_request_unavailable", i18n.Err("assistant-machine_handoff.rerun_request")
+		}
+		task.Prompt, task.freshRerun = original, true
+	}
 	if brief, ok := s.briefOfTodo(todoID); ok {
 		task.Brief = &brief
-	} else if !req.Preview && !req.DeferOnMissingSources {
+	} else if !req.Preview && !req.DeferOnMissingSources && !req.Rerun {
 		brief, err := s.ensureTaskBrief(ctx, todo)
 		if err != nil {
 			return nil, http.StatusServiceUnavailable, "handoff_unavailable", err
@@ -189,7 +220,7 @@ func (s *Service) executeOwnerTodoHandoff(ctx context.Context, todoID string, re
 	if task.Brief != nil {
 		task.DoneWhen = task.Brief.Criteria
 	}
-	snapshot := s.continuationSnapshot(ctx, todo, plan.pred, *task, task.Launcher, plan.targetAgent)
+	snapshot := s.continuationSnapshot(ctx, todo, plan.pred, *task, plan.targetLauncher, plan.targetAgent)
 	if req.Preview {
 		return &snapshot, http.StatusOK, "", nil
 	}
@@ -202,9 +233,9 @@ func (s *Service) executeOwnerTodoHandoff(ctx context.Context, todoID string, re
 		return nil, http.StatusServiceUnavailable, "handoff_persist_failed", err
 	}
 	if !created {
-		return &saved, http.StatusOK, "", nil
+		return replayOwnerHandoff(saved, req.Rerun)
 	}
-	task.HandoffID = saved.ID
+	task.HandoffID = string(saved.ID)
 	todo, err = s.recheckContinuationSnapshot(ctx, task, saved)
 	if err != nil {
 		return s.finishOwnerHandoff(ctx, saved, handoffLaunchResult{
@@ -221,6 +252,13 @@ func (s *Service) executeOwnerTodoHandoff(ctx context.Context, todoID string, re
 		})
 	}
 	return s.finishOwnerHandoff(ctx, saved, s.launchOwnerContinuation(ctx, task, todo, stopped, plan.targetAgent))
+}
+
+func replayOwnerHandoff(saved TodoContextHandoff, rerun bool) (*TodoContextHandoff, int, string, error) {
+	if (saved.Strategy == handoffStrategyOriginalRerun) != rerun {
+		return nil, http.StatusConflict, "handoff_operation_conflict", i18n.Err("assistant-machine_handoff.handoff_action_changed")
+	}
+	return &saved, http.StatusOK, "", nil
 }
 
 type handoffLaunchResult struct {
@@ -281,7 +319,7 @@ func (s *Service) finishOwnerHandoff(ctx context.Context, saved TodoContextHando
 	}
 	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 	defer cancel()
-	updated, err := s.recordTodoHandoffDelivery(write, saved.ID, result.machine, result.session, result.agent, status, detail)
+	updated, err := s.recordTodoHandoffDelivery(write, string(saved.ID), result.machine, result.session, result.agent, status, detail)
 	if err != nil {
 		return &saved, http.StatusServiceUnavailable, "handoff_delivery_record_failed",
 			errors.Join(result.err, fmt.Errorf("record handoff delivery: %w", err))
@@ -301,13 +339,27 @@ func continuationBlockerCode(err error, fallback string) string {
 }
 
 func (s *Service) continuationSnapshot(ctx context.Context, todo Todo, pred todoPredecessorInfo, task PlanTask, launcher, agent string) TodoContextHandoff {
-	var supersedes string
+	var supersedes assistantwire.TodoHandoffID
 	if prev := s.latestTodoContextHandoff(ctx, todo.ID); prev != nil {
 		supersedes = prev.ID
+	}
+	targetModel := task.Model
+	targetTier := task.Tier
+	if task.Resolved != nil {
+		targetModel = cmp.Or(task.Resolved.EffectiveModel(), targetModel)
+		targetTier = cmp.Or(task.Resolved.Preset, targetTier)
+	}
+	targetContext := task.Context
+	if targetTier != "" && !task.freshRerun && s.collaborationRolesEnabled(ctx) {
+		if catalog, err := s.models().ActiveTiers(ctx); err == nil && catalog != nil {
+			targetContext += "\n" + catalog.Tiers[targetTier].Prompt
+		}
 	}
 	return s.buildTodoContextHandoff(ctx, todoHandoffBuildInput{
 		todo: todo, source: pred, brief: task.Brief, operationID: task.HandoffOperationID, supersedesID: supersedes,
 		targetMachine: task.Machine, targetLauncher: launcher, targetAgent: agent, targetCwd: taskRunDir(task),
+		targetModel: targetModel, targetTier: targetTier, prompt: task.Prompt, context: targetContext,
+		rerun: task.freshRerun,
 	})
 }
 
@@ -317,16 +369,26 @@ func (s *Service) prepareContinuationHandoff(ctx context.Context, task *PlanTask
 	if !found {
 		return nil, nil
 	}
-	launcher := strings.TrimSpace(task.Launcher)
-	if launcher == "" && task.Tier != "" {
-		if pick, err := s.models().PickTierCandidate(ctx, task.Tier, models.TierFacts{Machine: task.Machine, Model: task.Model}); err == nil && !pick.Bypass {
-			launcher = pick.Tier.Launcher
-		}
-	}
-	launcher = s.models().StartLauncher(ctx, launcher)
+	launcher := s.models().StartLauncher(ctx, strings.TrimSpace(task.Launcher))
 	agent := s.models().LauncherAgent(ctx, task.Machine, launcher)
+	model := strings.TrimSpace(task.Model)
+	tier := task.Tier
+	if task.Resolved != nil {
+		launcher = cmp.Or(task.Resolved.LegacyLauncher, task.Resolved.Runtime, launcher)
+		agent = cmp.Or(task.Resolved.Runtime, agent)
+		model = cmp.Or(task.Resolved.EffectiveModel(), model)
+		tier = cmp.Or(task.Resolved.Preset, tier)
+	} else if task.Tier != "" {
+		resolved, _, _, _, err := s.resolvePlanTask(ctx, task, launchadapt.DraftFromTaskPlan, s.taskKeep(ctx, task))
+		if err != nil {
+			return nil, err
+		}
+		launcher, agent = cmp.Or(resolved.LegacyLauncher, resolved.Runtime, launcher), cmp.Or(resolved.Runtime, agent)
+		model = cmp.Or(resolved.EffectiveModel(), model)
+		tier = cmp.Or(resolved.Preset, tier)
+	}
 	if task.HandoffOperationID == "" {
-		if !pred.switchTo(task.Machine, launcher, agent).any() {
+		if !s.classifyContinuationSwitch(ctx, pred, task.Machine, launcher, agent, model, tier).any() {
 			return nil, nil
 		}
 		task.HandoffOperationID = "op_" + randomHex(12)
@@ -341,7 +403,7 @@ func (s *Service) prepareContinuationHandoff(ctx context.Context, task *PlanTask
 	if err != nil {
 		return nil, err
 	}
-	task.HandoffID = saved.ID
+	task.HandoffID = string(saved.ID)
 	return &saved, nil
 }
 
@@ -384,12 +446,12 @@ func (s *Service) rejectPlannedHandoff(ctx context.Context, task *PlanTask, caus
 }
 
 func (s *Service) recheckContinuationSnapshot(ctx context.Context, task *PlanTask, snapshot TodoContextHandoff) (Todo, error) {
-	todo, ok := s.todoNow(snapshot.TodoID)
+	todo, ok := s.todoNow(snapshot.TodoID.String())
 	if !ok {
 		return Todo{}, errors.New("to-do disappeared during handoff")
 	}
 	pred, ok := s.todoPredecessor(ctx, todo)
-	if !ok || pred.agent.MachineID != snapshot.SourceMachine || pred.agent.SessionID != snapshot.SourceSession {
+	if !ok || pred.agent.MachineID != snapshot.SourceMachine.String() || pred.agent.SessionID != snapshot.SourceSession.String() {
 		return Todo{}, handoffBlockerError{code: "source_changed", msg: i18n.Err("assistant-machine_handoff.agent_changed").Error()}
 	}
 	if err := s.checkContinuationScope(task); err != nil {
@@ -399,7 +461,7 @@ func (s *Service) recheckContinuationSnapshot(ctx context.Context, task *PlanTas
 		return Todo{}, err
 	}
 	// The predecessor can change modes while the transcript and workspace are read.
-	if live, ok := s.session(ctx, snapshot.SourceMachine, snapshot.SourceSession); ok && live.PermissionMode != "" {
+	if live, ok := s.session(ctx, snapshot.SourceMachine.String(), snapshot.SourceSession.String()); ok && live.PermissionMode != "" {
 		pred.session, pred.hasSess = live, true
 	}
 	return todo, checkContinuationPermission(todo.ID, pred, task.Permission, task.Readonly, task.ReadonlyOwnerApproved || ownerStarts(ctx))

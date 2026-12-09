@@ -230,7 +230,7 @@ func TestSupervisorWithdrawalRespectsOwnerActivity(t *testing.T) {
 // (EventFleetResolved todo-ask:<id>) so any delivered phone notification is recalled (#13916).
 func TestTodoCloseDeleteAndOutsideWithdrawTellHubResolved(t *testing.T) {
 	t.Run("direct close", func(t *testing.T) {
-		s, f, todo, _, _ := setupNeedsUserTaskWithLark(t, nil)
+		s, f, todo, _, _ := newNeedsUserTaskWithLark(t, nil)
 		done := true
 		if _, err := s.editTodo(context.Background(), todo.ID, db.TodoEdit{Done: &done}); err != nil {
 			t.Fatal(err)
@@ -240,7 +240,7 @@ func TestTodoCloseDeleteAndOutsideWithdrawTellHubResolved(t *testing.T) {
 		}
 	})
 	t.Run("delete", func(t *testing.T) {
-		s, f, todo, _, _ := setupNeedsUserTaskWithLark(t, nil)
+		s, f, todo, _, _ := newNeedsUserTaskWithLark(t, nil)
 		if err := s.deleteTodo(context.Background(), todo.ID); err != nil {
 			t.Fatal(err)
 		}

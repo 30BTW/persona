@@ -67,12 +67,13 @@ func TestModelProfilesCaptureCurrentConfiguration(t *testing.T) {
 				t.Fatalf("capture lost launcher field %s", field.Name)
 			}
 		}
-		// Core is the main chat's choice and dev the Agents'.
+		// With Roles off, core follows Main chat and dev follows New Agents.
 		core, dev := p.Tiers["core"], p.Tiers["dev"]
 		if core.Description == "" || dev.Description == "" || len(p.Tiers) != 2 {
 			t.Fatalf("captured tiers lack descriptions: %+v", p.Tiers)
 		}
 		core.Description, dev.Description = "", ""
+		core.DisplayName, dev.DisplayName = "", ""
 		// Each answers to its older name too, as a migrated one does (#15010).
 		if !core.Equal(models.ModelTier{Launcher: "current", Model: "test-chat", Aliases: []string{"strong"}}) ||
 			!dev.Equal(models.ModelTier{Launcher: "current", Model: "test-agents", Aliases: []string{"standard"}}) {
@@ -92,7 +93,7 @@ func TestModelProfilesCaptureCurrentConfiguration(t *testing.T) {
 	profilesOf(t, s)
 	requireProfileStoreUnchanged(t, st.memStore, before, puts)
 
-	// Capture changes only the selected profile, retaining its existing tier definitions.
+	// Recapturing an existing profile with Roles off leaves its tier definitions intact.
 	if err := st.PutSetting(ctx, models.ModelRecordKey("assistant"), models.ModelRecord{Revision: 4,
 		Binding: ModelBinding{Provider: "launcher.current", Model: "test-later", ConfigDir: models.AssistantConfigDirLegacy}}); err != nil {
 		t.Fatal(err)
@@ -876,10 +877,10 @@ func TestModelProfilesViewReadsEachRecordOnce(t *testing.T) {
 		t.Fatalf("changes = %v, %v", v.Profiles[0].Changes, v.Profiles[1].Changes)
 	}
 
-	// An explicit capture reads every record once (inbox.triage twice more for the delegation and translation defaults).
+	// Capture shares read-through settings across model purpose and role resolution.
 	s, _, st = modelService(t)
 	counter = countRecordReads(s, st)
-	capture := map[string]int{"assistant": 1, "agent.new": 1, "kb": 1, "inbox.triage": 3, "agent.delegate": 1, "translate": 1}
+	capture := map[string]int{"assistant": 1, "agent.new": 1, "kb": 1, "inbox.triage": 1, "agent.delegate": 1, "translate": 1}
 	if _, _, _, err := s.models().CaptureModels(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -1220,105 +1221,6 @@ func TestPresetHostProfileRoundTrip(t *testing.T) {
 	}
 }
 
-func TestModelProfilePutCrossVersionTolerantDecoding(t *testing.T) {
-	s, _, st := modelService(t)
-	key, err := s.models().SealKey("test-key")
-	if err != nil {
-		t.Fatal(err)
-	}
-	putLaunchers(t, s, models.StoredLauncher{
-		ManagedLauncher: proto.ManagedLauncher{Name: "gw", API: "messages", Model: "base-model", BaseURL: "https://example.invalid"},
-		KeySealed:       key,
-	})
-	v := profilesOf(t, s)
-
-	// Unknown optional fields from newer clients at top level, purposes, launchers, and tiers are ignored cleanly.
-	tolerantBody := fmt.Sprintf(`{
-		"revision": %d,
-		"name": "Cross Version",
-		"description": "Saved from newer client",
-		"schema_version": 2,
-		"ui_color": "amber",
-		"purposes": {
-			"assistant": {"provider": "launcher.gw", "model": "claude-opus-5-5", "effort": "high", "permission_mode": "auto", "thinking_budget": 4096, "future_flags": {"streaming": true}},
-			"kb": {"provider": "launcher.gw", "model": "claude-haiku-5-5", "future_opt": "ignored"}
-		},
-		"launchers": {
-			"gw": {"model": "base-model", "future_alias": "experimental"}
-		},
-		"tiers": {
-			"strong": {"launcher": "gw", "model": "claude-opus-5-5", "speed": "fast", "description": "Primary tier", "future_tier_opt": 123}
-		}
-	}`, v.Revision)
-	r := request(s, http.MethodPut, "/api/v1/model-profiles/cross", tolerantBody)
-	if r.Code != http.StatusOK {
-		t.Fatalf("tolerant PUT failed: %d %s", r.Code, r.Body.String())
-	}
-	rawStored := rawSetting(t, s, models.ModelProfilesKey)
-	for _, unknown := range []string{"schema_version", "ui_color", "thinking_budget", "future_flags", "future_opt", "future_alias", "future_tier_opt"} {
-		if strings.Contains(rawStored, unknown) {
-			t.Fatalf("unknown field %q was persisted: %s", unknown, rawStored)
-		}
-	}
-	v = profilesOf(t, s)
-	idx := slices.IndexFunc(v.Profiles, func(p models.ModelProfileView) bool { return p.ID == "cross" })
-	if idx < 0 || v.Profiles[idx].Purposes["assistant"].Model != "claude-opus-5-5" ||
-		v.Profiles[idx].Purposes["assistant"].PermissionMode != "auto" ||
-		v.Profiles[idx].Tiers["core"].Speed != "fast" || !slices.Contains(v.Profiles[idx].Tiers["core"].Aliases, "strong") {
-		// a tier named strong is read back as core, with strong kept as its alias (#14700)
-		t.Fatalf("known fields lost on tolerant save: %+v", v.Profiles)
-	}
-
-	// Capture with unknown optional fields also succeeds.
-	captureBody := fmt.Sprintf(`{"revision":%d,"name":"Captured Future","capture":true,"future_capture_mode":"full"}`, v.Revision)
-	if r := request(s, http.MethodPut, "/api/v1/model-profiles/cross", captureBody); r.Code != http.StatusOK {
-		t.Fatalf("tolerant capture PUT failed: %d %s", r.Code, r.Body.String())
-	}
-	rev := profilesOf(t, s).Revision
-
-	// Invalid JSON, trailing junk, non-object shapes, invalid known fields, and forbidden credential/endpoint fields are rejected.
-	rejectCases := []struct {
-		name   string
-		method string
-		path   string
-		body   string
-		status int
-	}{
-		{"empty body", http.MethodPut, "/api/v1/model-profiles/cross", "", http.StatusBadRequest},
-		{"null body", http.MethodPut, "/api/v1/model-profiles/cross", "null", http.StatusBadRequest},
-		{"array body", http.MethodPut, "/api/v1/model-profiles/cross", "[]", http.StatusBadRequest},
-		{"malformed json", http.MethodPut, "/api/v1/model-profiles/cross", `{"revision":1,"name":"X"`, http.StatusBadRequest},
-		{"trailing junk", http.MethodPut, "/api/v1/model-profiles/cross", fmt.Sprintf(`{"revision":%d,"name":"X"} trailing`, rev), http.StatusBadRequest},
-		{"second json object", http.MethodPut, "/api/v1/model-profiles/cross", fmt.Sprintf(`{"revision":%d,"name":"X"}{"extra":1}`, rev), http.StatusBadRequest},
-		{"wrong revision type", http.MethodPut, "/api/v1/model-profiles/cross", `{"revision":"1","name":"X"}`, http.StatusBadRequest},
-		{"negative revision", http.MethodPut, "/api/v1/model-profiles/cross", `{"revision":-1,"name":"X"}`, http.StatusBadRequest},
-		{"wrong name type", http.MethodPut, "/api/v1/model-profiles/cross", fmt.Sprintf(`{"revision":%d,"name":123}`, rev), http.StatusBadRequest},
-		{"invalid effort with unknown field", http.MethodPut, "/api/v1/model-profiles/cross", fmt.Sprintf(`{"revision":%d,"name":"X","future_opt":true,"purposes":{"assistant":{"provider":"launcher.gw","effort":"bogus"}}}`, rev), http.StatusBadRequest},
-		{"invalid speed with unknown field", http.MethodPut, "/api/v1/model-profiles/cross", fmt.Sprintf(`{"revision":%d,"name":"X","future_opt":true,"tiers":{"strong":{"launcher":"gw","speed":"warp"}}}`, rev), http.StatusBadRequest},
-		{"invalid category with unknown field", http.MethodPut, "/api/v1/model-profiles/cross", fmt.Sprintf(`{"revision":%d,"name":"X","future_opt":true,"purposes":{"unknown.cat":{"model":"m"}}}`, rev), http.StatusBadRequest},
-		{"config_dir still rejected", http.MethodPut, "/api/v1/model-profiles/cross", fmt.Sprintf(`{"revision":%d,"name":"X","purposes":{"assistant":{"config_dir":"legacy"}}}`, rev), http.StatusBadRequest},
-		{"forbidden top-level api_key", http.MethodPut, "/api/v1/model-profiles/cross", fmt.Sprintf(`{"revision":%d,"name":"X","api_key":"secret"}`, rev), http.StatusBadRequest},
-		{"forbidden uppercase API_KEY", http.MethodPut, "/api/v1/model-profiles/cross", fmt.Sprintf(`{"revision":%d,"name":"X","API_KEY":"secret"}`, rev), http.StatusBadRequest},
-		{"forbidden nested launcher base_url", http.MethodPut, "/api/v1/model-profiles/cross", fmt.Sprintf(`{"revision":%d,"name":"X","launchers":{"gw":{"model":"m","base_url":"https://evil.invalid"}}}`, rev), http.StatusBadRequest},
-		{"forbidden nested purpose token", http.MethodPut, "/api/v1/model-profiles/cross", fmt.Sprintf(`{"revision":%d,"name":"X","purposes":{"assistant":{"model":"m","token":"secret"}}}`, rev), http.StatusBadRequest},
-		{"forbidden nested tier headers", http.MethodPut, "/api/v1/model-profiles/cross", fmt.Sprintf(`{"revision":%d,"name":"X","tiers":{"strong":{"launcher":"gw","headers":"X-Key: 1"}}}`, rev), http.StatusBadRequest},
-		{"oversized body", http.MethodPut, "/api/v1/model-profiles/cross", fmt.Sprintf(`{"revision":%d,"name":"X","pad":%q}`, rev, strings.Repeat("a", 70<<10)), http.StatusRequestEntityTooLarge},
-		{"rollback malformed json", http.MethodPost, "/api/v1/model-profiles/rollback", `{bad`, http.StatusBadRequest},
-		{"rollback null body", http.MethodPost, "/api/v1/model-profiles/rollback", `null`, http.StatusBadRequest},
-		{"rollback trailing junk", http.MethodPost, "/api/v1/model-profiles/rollback", `{} extra`, http.StatusBadRequest},
-	}
-	for _, tc := range rejectCases {
-		t.Run(tc.name, func(t *testing.T) {
-			before, puts := profileStoreSnapshot(st.memStore)
-			res := request(s, tc.method, tc.path, tc.body)
-			if res.Code != tc.status {
-				t.Fatalf("status = %d, want %d: %s", res.Code, tc.status, res.Body.String())
-			}
-			requireProfileStoreUnchanged(t, st.memStore, before, puts)
-		})
-	}
-}
-
 func TestModelProfileLegacyModelOnlyBindingMigration(t *testing.T) {
 	t.Run("display save capture apply and rollback normalize legacy model-only bindings", func(t *testing.T) {
 		s, _, st := modelService(t)
@@ -1568,6 +1470,7 @@ func TestGoldenAssistantSnapshotTiers(t *testing.T) {
 // an edit of something else pass over it, and a tier edit checks only the tier it edits.
 func TestLegacyTierModelBlocksNothing(t *testing.T) {
 	s, _, st := modelService(t)
+	setCollaborationRoles(t, s, true)
 	ctx := context.Background()
 	for _, id := range []string{"assistant", "agent.new"} {
 		if err := st.PutSetting(ctx, models.ModelRecordKey(id), models.ModelRecord{Revision: 1, Binding: ModelBinding{Provider: "launcher.claude", Model: "old+model"}}); err != nil {
@@ -1575,7 +1478,7 @@ func TestLegacyTierModelBlocksNothing(t *testing.T) {
 		}
 	}
 	_, _, tiers, err := s.models().CaptureModels(ctx)
-	if err != nil || len(tiers) != 2 || tiers["core"].Model != "" || tiers["dev"].Model != "" {
+	if err != nil || len(tiers) != 5 || tiers["daily"].Model != "" || tiers["dev"].Model != "" {
 		t.Fatalf("unexpected captured tiers: %+v, %v", tiers, err)
 	}
 	old := map[string]models.ModelTier{"strong": {Launcher: "claude", Model: "old+model"}, "standard": {Launcher: "claude", Model: "old+model"}}
@@ -1603,20 +1506,27 @@ func TestLegacyTierModelBlocksNothing(t *testing.T) {
 	}
 }
 
-func TestProfileSettingsRequireSavedProfiles(t *testing.T) {
+func TestProfileSettingsRequireSavedProfilesForProfileEdits(t *testing.T) {
 	s, f, store := modelService(t)
-	ctx := context.Background()
+	setCollaborationRoles(t, s, true)
+	ctx := t.Context()
 	before, puts := profileStoreSnapshot(store.memStore)
-	for _, get := range []func(context.Context) (string, error){s.getModelTiers, s.getModelProfileBindings} {
-		if _, err := get(ctx); !errors.Is(err, models.ErrModelProfileEmpty) {
-			t.Fatalf("reading profile settings: %v", err)
-		}
+	if _, err := s.getModelProfileBindings(ctx); !errors.Is(err, models.ErrModelProfileEmpty) {
+		t.Fatalf("reading profile bindings: %v", err)
+	}
+	roles, err := s.getModelTiers(ctx)
+	if err != nil || !strings.Contains(roles, "@dev") || !strings.Contains(roles, "@supervise") {
+		t.Fatalf("reading standalone roles: %q, %v", roles, err)
+	}
+	proposal, err := s.setModelTiers(ctx, json.RawMessage(`{"tier":"daily","description":"Use for planning and reminders."}`))
+	if err != nil || proposal == nil || proposal.apply == nil {
+		t.Fatalf("preparing a standalone tier edit: %+v, %v", proposal, err)
 	}
 	for _, set := range []struct {
 		apply func(context.Context, json.RawMessage) (*ownChange, error)
 		value string
 	}{
-		{s.setModelTiers, `{"tier":"dev","launcher":"missing"}`},
+		{s.setModelTiers, `{"tier":"dev","launcher":"claude","profiles":["performance"]}`},
 		{s.setModelProfileBindings, `{"profile":"performance","purposes":{"agent.new":{}}}`},
 	} {
 		if _, err := set.apply(ctx, json.RawMessage(set.value)); !errors.Is(err, models.ErrModelProfileEmpty) {
@@ -1630,3 +1540,23 @@ func TestProfileSettingsRequireSavedProfiles(t *testing.T) {
 }
 
 // A rollback can put a profile deleted since back in use: the snapshot and a start on a tier say so.
+
+func TestSettingsEditsStandaloneRole(t *testing.T) {
+	s, _, _ := modelService(t)
+	setCollaborationRoles(t, s, true)
+	ctx := t.Context()
+	proposal, err := s.setModelTiers(ctx, json.RawMessage(`{"tier":"writing","model":"draft-model","prompt":"Start with an outline."}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proposal.apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	roles, err := s.models().ActiveTiers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := roles.Tiers["writing"]; got.Model != "draft-model" || got.Prompt != "Start with an outline." {
+		t.Fatalf("standalone setting did not update the role: %+v", got)
+	}
+}

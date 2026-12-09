@@ -443,14 +443,12 @@ type PickerTier struct {
 	Candidate int    `json:"candidate,omitempty"`
 }
 
-// PickerTiers are the presets the New Agent form offers on a machine with these launchers: the tiers of the profile
-// in use, by name. Under an explicit ordered policy (or single-candidate tier) each is shown on its first candidate the
+// PickerTiers are the live roles the New Agent form offers on a machine with these launchers, by name. Under an explicit ordered policy (or single-candidate tier) each is shown on its first candidate the
 // machine has; under the default pace policy multi-candidate tiers align with pickTierCandidate's default priority
 // (agy > Claude family > other non-Codex > Codex fallback). Tiers with no candidate the machine has (a direct API
-// provider is in no machine's list) or whose latest check failed are omitted. None when no profile is in use or it
-// cannot be read: the form then has no preset row.
+// provider is in no machine's list) or whose latest check failed are omitted.
 func (s *Component) PickerTiers(ctx context.Context, machine string, launchers []assistantwire.ConfiguredLauncher) (*ModelProfile, []PickerTier) {
-	p, _, err := s.ActiveModelProfile(ctx)
+	p, err := s.ActiveTiers(ctx)
 	if err != nil || p == nil {
 		return nil, nil
 	}

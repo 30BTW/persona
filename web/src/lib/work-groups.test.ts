@@ -9,6 +9,7 @@ import {
   workLineOpen,
   workLineStyle,
   groupsHolding,
+  collaborationHandle,
   explorationSummary,
   groupOpens,
   groupTitle,
@@ -70,6 +71,43 @@ const briefThenNotify = (body: string): Item[] => [
   say("wrap", "本轮有 3 条首次亮相的 PR 需要你决策，已触发通知。"),
 ];
 const longPlain = `本轮 7 条有活动，3 条首次亮相。${"逐条核对了改动落在哪些产品面。".repeat(50)}`;
+
+describe("collaboration steps", () => {
+  it("recognizes Persona's wire and runtime tool names without classifying another provider's tools", () => {
+    const handleFor = (tool_name: string) => collaborationHandle(mk("assistant", "tool_use", undefined, { tool_name, tool_input: { tier: "@review" } }));
+    expect(handleFor("task_spawn")).toBe("review");
+    expect(handleFor("mcp__persona__agent_start")).toBe("review");
+    expect(handleFor("mcp_persona_0123abcd_task_spawn")).toBe("review");
+    expect(handleFor("mcp__other__task_spawn")).toBeUndefined();
+  });
+
+  it("keeps roles in order around a single folded summary for tools and older words", () => {
+    const seg = segments([
+      user("role-exchange"),
+      ...tool("role-review", "mcp__persona__task_spawn", undefined, undefined, { tier: "review" }),
+      ...tool("read-before", "Read"),
+      say("narration", "Checking the outline first."),
+      ...tool("role-writing", "mcp__persona__agent_start", undefined, undefined, { tier: "writing" }),
+      ...tool("read-after", "Read"),
+      say("answer", "The updated outline is ready."),
+    ])[0];
+    const steps = exchangeSteps(seg);
+    const opts = { live: false, identity: seg.id };
+    const enabled = workBlocks(steps, { ...opts, collaborationRoles: true });
+    expect(enabled.map((node) => node.kind)).toEqual(["step", "group", "step", "step"]);
+    expect(topSteps(enabled)).toEqual(["role-review", "role-writing", "answer"]);
+    expect(groupsHolding(enabled, "tu-role-review")).toEqual([]);
+    expect(groupsHolding(enabled, "tu-role-writing")).toEqual([]);
+    expect(groupsHolding(enabled, "tu-read-before")?.[0]).toBe(groups(enabled)[0].id);
+    expect(groupsHolding(enabled, "tu-read-after")?.[0]).toBe(groups(enabled)[0].id);
+    expect(folded(enabled, "narration")).toBe(true);
+
+    const disabled = workBlocks(steps, opts);
+    expect(topSteps(disabled)).toEqual(["answer"]);
+    expect(groupsHolding(disabled, "tu-role-review")).not.toEqual([]);
+    expect(folded(disabled, "role-writing")).toBe(true);
+  });
+});
 
 describe("only the final text stays outside execution (#2602)", () => {
   it("folds long intermediate text along with the tools", () => {

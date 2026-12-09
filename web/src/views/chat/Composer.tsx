@@ -792,6 +792,11 @@ export const Composer = memo(function Composer({
 
   // Replace the query from @ or /, or use the selection the field kept while the + search had focus.
   const pickRow = (r: MentionRow, at: MentionToken | null) => {
+    if (r.kind === "role") {
+      replaceAtCaret([`@${r.handle}`], at, true);
+      if (hasFinePointer()) requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
+      return;
+    }
     let ref: ContextRef | undefined;
     if (r.kind === "session") {
       const q = r.toContext();

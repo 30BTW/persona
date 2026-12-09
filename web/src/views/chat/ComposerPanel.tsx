@@ -16,6 +16,7 @@ import type { FsListing } from "../../lib/files";
 import { displayTitle } from "../../lib/mentions";
 import { browseTarget, byPrefix, nameMatches, otherSessions, pageSessions, relPath, sessionDetail, sessionQuote } from "../../lib/mentions-panel";
 import type { RepositoryMentionRow } from "../../lib/mentions-repositories";
+import type { ModelRoles } from "../../lib/model-profiles";
 import { modeTitle } from "../../lib/session-actions";
 import type { Session } from "../../lib/types";
 import type { Workspace } from "../../lib/workspace-board";
@@ -106,12 +107,15 @@ export interface MentionSource {
   workspaces?: boolean;
   /** Offer the assistant's bound repositories (GET /assistant/repositories); string names the manager for X-Persona-Manager. */
   repositories?: string | boolean;
+  /** Collaboration roles from the conversation's assistant manager. */
+  roles?: string | true;
   /** Execution catalog. Ordinary Agents use session-owned facts; environment changes invalidate visible rows. */
   skills?: SkillSource;
 }
 
 export type MentionRow =
   | { kind: "skill"; id: string; skill: MentionSkill }
+  | { kind: "role"; id: string; handle: string; name: string; detail: string }
   | { kind: "file"; id: string; name: string; detail: string; insert: string; dir: boolean }
   | { kind: "workspace"; id: string; name: string; detail: string; workspace: Workspace; toContext: () => { title: string; url: string; text: string; attrs: Record<string, string> } }
   | RepositoryMentionRow
@@ -264,7 +268,9 @@ function useMentionRowsCore(
     }
     // A large skill inventory must not crowd the existing resource groups out of the empty panel.
     const matches: MentionRow[] = matchingSkills(skills ?? [], q).map(skill => ({ kind: "skill", id: `skill:${skill.id}`, skill }));
-    return [...matches, ...(q.trim() ? out : firstOfEach(out)).slice(0, MAX_ROWS)];
+    const roleRows = out.filter((row) => row.kind === "role");
+    const resources = out.filter((row) => row.kind !== "role");
+    return [...roleRows, ...matches, ...(q.trim() ? resources : firstOfEach(resources)).slice(0, MAX_ROWS)];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, source, listing, candidateSessions, cwd, files, assistant, skills]);
 
@@ -305,6 +311,49 @@ function firstOfEach(rows: MentionRow[]): MentionRow[] {
 }
 
 export function ComposerPanel(props: ComposerPanelProps) {
+  if (props.rows === undefined && props.source?.roles) {
+    return <RoleMentionRows {...props} manager={props.source.roles === true ? undefined : props.source.roles} />;
+  }
+  return <ComposerPanelWithRoles {...props} />;
+}
+
+function RoleMentionRows({ manager, assistant: surrounding, ...props }: ComposerPanelProps & { manager?: string }) {
+  const [result, setResult] = useState<{ manager?: string; data: ModelRoles | null }>();
+  useEffect(() => {
+    const request = new AbortController();
+    void import("../../lib/model-profiles")
+      .then((m) => m.modelRoles(manager, { signal: request.signal }))
+      .then((data) => { if (!request.signal.aborted) setResult({ manager, data }); })
+      .catch(() => { if (!request.signal.aborted) setResult({ manager, data: null }); });
+    return () => request.abort();
+  }, [manager]);
+  const active = result?.manager === manager ? result : undefined;
+  const assistant = useMemo<AssistantMentions>(() => ({
+    ...surrounding,
+    rows: (query) => {
+      const key = query.trim().toLowerCase();
+      const roles: MentionRow[] = [];
+      const purposeMatches: MentionRow[] = [];
+      for (const [handle, role] of Object.entries(active?.data?.roles ?? {})) {
+        const display = role.display_name?.replace(/^@/, "");
+        const purpose = role.description?.trim();
+        const identityMatches = !key || handle.includes(key) || display?.toLowerCase().includes(key);
+        if (!identityMatches && !purpose?.toLowerCase().includes(key)) continue;
+        const resolved = role.effective_resolved;
+        (identityMatches ? roles : purposeMatches).push({
+          kind: "role", id: `role:${handle}`, handle, name: `@${display || handle}`,
+          detail: purpose || resolved?.model_name?.trim() || resolved?.model?.trim()
+            || role.candidates?.[0]?.model?.trim() || role.model?.trim() || resolved?.provider_name?.trim() || "",
+        });
+      }
+      return [...roles, ...purposeMatches, ...(surrounding?.rows(query) ?? [])];
+    },
+    loading: !active || Boolean(surrounding?.loading),
+  }), [active, surrounding]);
+  return <ComposerPanelWithRoles {...props} assistant={assistant} />;
+}
+
+function ComposerPanelWithRoles(props: ComposerPanelProps) {
   if (props.rows === undefined && props.skillCatalog === undefined && Boolean(props.source?.skills)) {
     return <DefaultSkillCatalogBridge {...props} />;
   }
@@ -434,6 +483,7 @@ function ComposerPanelView({
   const searchLabel = t(source?.skills || hasSkillStatus ? "chat-composerpanel.search_skills" : "chat-composerpanel.search");
   const browsing = Boolean(source && browseTarget(q, source.cwd));
   const empty = !q.trim();
+  const rolesFirst = from === "at" && empty && rows.some((row) => row.kind === "role");
 
   const entries = useMemo<Entry[]>(() => {
     const actions: Extract<Entry, { kind: "action" }>[] = [];
@@ -441,8 +491,11 @@ function ComposerPanelView({
       actions.push({ kind: "action", action: "attach", label: t(attach === "files" ? "chat-composerpanel.add_files" : "chat-composerpanel.add_images"), icon: "clip", hint: attach === "files" ? t("chat-composerpanel.add_files_hint") : undefined });
     }
     if (plan) actions.push({ kind: "action", action: "plan", label: modeTitle("plan"), icon: "list", checked: plan.on });
-    const resources: Entry[] = rows.map((row) => ({ kind: "row", row }));
+    const resources: Extract<Entry, { kind: "row" }>[] = rows.map((row) => ({ kind: "row", row }));
     if (browsing) return resources;
+    if (rolesFirst) {
+      return [...resources.filter(({ row }) => row.kind === "role"), ...actions, ...resources.filter(({ row }) => row.kind !== "role")];
+    }
     if (empty) return [...actions, ...resources];
     // a typed query is a resource first: an Add row comes after them, and only when a word of it starts with the query,
     // so `@a` + Enter picks api.ts rather than opening the file picker
@@ -452,7 +505,7 @@ function ComposerPanelView({
       return l.startsWith(lq) || l.split(/[\s…]+/).some((w) => w.startsWith(lq));
     };
     return [...resources, ...actions.filter((a) => starts(a.label))];
-  }, [attach, plan, rows, empty, browsing, q]);
+  }, [attach, plan, rows, empty, browsing, q, rolesFirst]);
 
   const itemKey = (e: Entry) => e.kind === "action" ? e.action : e.row.id;
   const [selection, setSelection] = useState<{ query: string; id: string }>();
@@ -516,7 +569,7 @@ function ComposerPanelView({
 
   const group = (e: Entry) => {
     if (e.kind === "action") return t("chat-composerpanel.add");
-    return t(({ skill: "chat-composerpanel.skills", file: "chat-composerpanel.files",
+    return t(({ skill: "chat-composerpanel.skills", role: "chat-composerpanel.roles", file: "chat-composerpanel.files",
       session: "chat-composerpanel.sessions", workspace: "chat-composerpanel.workspaces",
       repository: "chat-composerpanel.repositories" } as const)[e.row.kind]);
   };
@@ -532,6 +585,20 @@ function ComposerPanelView({
     }
     const r = e.row;
     if (r.kind === "skill") return <SkillRow skill={r.skill} common={common} />;
+    if (r.kind === "role") {
+      const handle = `@${r.handle}`;
+      return (
+        <button {...common} title={[r.name, handle !== r.name && handle, r.detail].filter(Boolean).join(" · ")}
+          className="relative flex h-11 w-full items-center gap-2 rounded-control px-2.5 text-left">
+          <Icon name="sparkles" size={16} className="shrink-0 text-accent-ink" />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="truncate text-sm leading-tight font-medium text-ink">{r.name}</span>
+            {r.detail && <span className="truncate text-xs leading-tight text-ink-2">{r.detail}</span>}
+          </span>
+          {handle !== r.name && <span className="max-w-1/3 shrink-0 truncate text-meta text-ink-3">{handle}</span>}
+        </button>
+      );
+    }
     const folder = r.kind === "file" && r.dir;
     return (
       <button key={r.id} {...common} title={r.detail ? `${r.name} · ${r.detail}` : r.name} className="relative flex h-9 w-full items-center gap-2 rounded-control px-2.5 text-left text-sm text-ink [@media(pointer:coarse)]:h-11"
@@ -595,7 +662,7 @@ function ComposerPanelView({
         </div>
       )}
       footer={<><SkillCatalogStatus status={skillStatus} />
-        {from === "at" && empty && entries.length > 0 && <div className="mt-1 shrink-0 border-t border-line px-2.5 pt-1.5 pb-1 text-xs text-ink-3">{searchLabel}</div>}
+        {from === "at" && empty && !rolesFirst && entries.length > 0 && <div className="mt-1 shrink-0 border-t border-line px-2.5 pt-1.5 pb-1 text-xs text-ink-3">{searchLabel}</div>}
       </>} />
   );
 }

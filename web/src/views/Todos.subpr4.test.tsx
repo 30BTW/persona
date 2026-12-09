@@ -331,9 +331,9 @@ describe("Sub-PR 4/4: Left list fixes, parity & metadata search (#18345)", () =>
 
 describe("Sub-PR 4/4: Keyboard triage, visible row ⋯ menu & SharedBlockersStrip (#18345)", () => {
   it("supports ArrowDown/ArrowUp/j/k + Enter keyboard triage with input/dialog guards", async () => {
-    const t1 = makeTodo("t1", "First item", { item_type: "personal" });
-    const t2 = makeTodo("t2", "Second item", { item_type: "personal" });
-    const t3 = makeTodo("t3", "Third item", { item_type: "personal" });
+    const t1 = makeTodo("t1", "First item", { item_type: "personal", updated_at: iso(HOUR) });
+    const t2 = makeTodo("t2", "Second item", { item_type: "personal", updated_at: iso(2 * HOUR) });
+    const t3 = makeTodo("t3", "Third item", { item_type: "personal", updated_at: iso(3 * HOUR) });
     seed({ todos: [t1, t2, t3], todosV2: true });
     await act(async () => root.render(<TodosView selectedId="t1" />));
     await flush();

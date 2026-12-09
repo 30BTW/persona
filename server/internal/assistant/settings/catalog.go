@@ -671,10 +671,10 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			Value: `{"profile": id from model_profiles_list, "purposes": {purpose id: {provider, model, effort, permission_mode} | null}, "launchers": {launcher name: {model field: string | null}}}; a purpose object replaces that whole binding, null or {} inherits on the next switch; omitted launcher fields stay unchanged, null or "" clears to the launcher default on the next switch (model cannot be cleared)`,
 		},
 		"model_profiles.tiers": {
-			Title: "Agent presets (the model profiles' tiers)",
-			About: "the Agent presets: each model profile's named tiers, what agent_start / task_plan's tier and the New Agent " +
-				"form's presets run on (launcher, model, effort) and when to use each; get lists every profile's, set adds, " +
-				"changes or removes one tier, in every profile unless profiles names some (a switch then keeps it)",
+			Title: "Collaboration roles",
+			About: "the live collaboration roles used by agent_start, task_plan, task_spawn, and New Agent presets. " +
+				"Read to see live roles and saved profile tiers. Edit the standalone roles when no profile is active, " +
+				"or select saved profiles explicitly. Supervision always uses its live role.",
 			Value: ModelTiersValue,
 		},
 		DiscoveredOptInKey: {

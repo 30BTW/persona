@@ -146,6 +146,9 @@ func TestHiddenDirectorySupervisedTaskStillObserved(t *testing.T) {
 
 func TestHiddenDirectorySupervisionNoticeDelivered(t *testing.T) {
 	e := newSupervisedEnvWith(t, false, newMemAgentDirs())
+	runCtx, cancel := context.WithCancel(t.Context())
+	e.s.running.Store(&runCtx)
+	t.Cleanup(func() { drainFleetBackground(t, e.s, cancel) })
 	todo := e.task("conv1", "conv1")
 	hideExposureDirectory(e.s, "mac", "/code/app")
 	e.f.mu.Lock()

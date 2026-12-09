@@ -171,44 +171,45 @@ func TestModelsResolvedManagedProviderAndProfilesPinResolved(t *testing.T) {
 		},
 		KeySealed: sealed,
 	})
-	if err := st.PutSetting(ctx, models.ModelRecordKey("assistant"), models.ModelRecord{
-		Revision: 1,
-		Binding:  ModelBinding{Provider: "launcher.fast"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.PutSetting(ctx, models.ModelRecordKey("agent.new"), models.ModelRecord{
-		Revision: 1,
-		Binding:  ModelBinding{Provider: "launcher.fast"},
-	}); err != nil {
-		t.Fatal(err)
+	for _, purpose := range []string{"assistant", "agent.new"} {
+		if err := st.PutSetting(ctx, models.ModelRecordKey(purpose), models.ModelRecord{
+			Revision: 1, Binding: ModelBinding{Provider: "launcher.fast"},
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// Capture with pin_resolved: true freezes concrete provider/model/effort on purposes and tiers.
-	r := request(s, http.MethodPut, "/api/v1/model-profiles/pinned", `{"revision":0,"name":"Pinned","capture":true,"pin_resolved":true}`)
-	if r.Code != http.StatusOK {
-		t.Fatalf("capture pin_resolved = %d %s", r.Code, r.Body.String())
-	}
-	v := profilesOf(t, s)
-	if len(v.Profiles) != 1 {
-		t.Fatalf("expected 1 profile, got %d", len(v.Profiles))
-	}
-	prof := v.Profiles[0]
-	if prof.Purposes["assistant"].Provider != "launcher.fast" || prof.Purposes["assistant"].Model != "gpt-6.2-sol" ||
-		prof.Purposes["assistant"].Effort != "high" {
-		t.Fatalf("expected pinned concrete fields on captured purpose, got %+v", prof.Purposes["assistant"])
-	}
-	if prof.Tiers["core"].Model != "gpt-6.2-sol" || prof.Tiers["core"].Effort != "high" {
-		t.Fatalf("expected concrete core tier model/effort, got %+v", prof.Tiers["core"])
-	}
-	pr := prof.PurposesResolved["assistant"]
-	if pr.Model != "gpt-6.2-sol" || pr.ModelName != "GPT-6.2 Sol" || pr.Effort != "high" ||
-		!slices.Equal(pr.ModelEfforts, []string{"low", "medium", "high"}) {
-		t.Fatalf("unexpected PurposesResolved: %+v", prof.PurposesResolved)
-	}
-	tr := prof.TiersResolved["core"]
-	if tr.Model != "gpt-6.2-sol" || tr.ModelName != "GPT-6.2 Sol" || tr.Effort != "high" {
-		t.Fatalf("unexpected TiersResolved: %+v", prof.TiersResolved)
+	for revision, tier := range []string{"core", "daily"} {
+		if tier == "daily" {
+			setCollaborationRoles(t, s, true)
+		}
+		r := request(s, http.MethodPut, "/api/v1/model-profiles/pinned", `{"revision":`+jsonInt(int64(revision))+`,"name":"Pinned","capture":true,"pin_resolved":true}`)
+		if r.Code != http.StatusOK {
+			t.Fatalf("capture pin_resolved for %s = %d %s", tier, r.Code, r.Body.String())
+		}
+		v := profilesOf(t, s)
+		if len(v.Profiles) != 1 {
+			t.Fatalf("expected 1 profile, got %d", len(v.Profiles))
+		}
+		prof := v.Profiles[0]
+		if p := prof.Purposes["assistant"]; p.Provider != "launcher.fast" || p.Model != "gpt-6.2-sol" || p.Effort != "high" {
+			t.Fatalf("expected pinned concrete fields on captured purpose, got %+v", p)
+		}
+		if name, ok := prof.LookupTier("core"); !ok || name != tier {
+			t.Fatalf("legacy core tier resolved to %q, found=%v, want %q", name, ok, tier)
+		}
+		if p := prof.Tiers[tier]; p.Model != "gpt-6.2-sol" || p.Effort != "high" {
+			t.Fatalf("expected concrete model/effort for %s, got %+v", tier, p)
+		}
+		pr := prof.PurposesResolved["assistant"]
+		if pr.Model != "gpt-6.2-sol" || pr.ModelName != "GPT-6.2 Sol" || pr.Effort != "high" ||
+			!slices.Equal(pr.ModelEfforts, []string{"low", "medium", "high"}) {
+			t.Fatalf("unexpected PurposesResolved: %+v", prof.PurposesResolved)
+		}
+		if tr := prof.TiersResolved[tier]; tr.Model != "gpt-6.2-sol" || tr.ModelName != "GPT-6.2 Sol" || tr.Effort != "high" {
+			t.Fatalf("unexpected TiersResolved for %s: %+v", tier, prof.TiersResolved)
+		}
 	}
 }
 

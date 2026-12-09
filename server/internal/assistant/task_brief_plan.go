@@ -261,6 +261,9 @@ func (s *Service) checkContinuationScope(t *PlanTask) error {
 		return nil
 	}
 	current, ok := s.briefOfTodo(t.Continues)
+	if t.freshRerun && !ok && t.Brief == nil {
+		return nil
+	}
 	if !ok || t.Brief == nil || current.ID != t.Brief.ID || !current.scopeRevision().Equal(t.Brief.scopeRevision()) {
 		return continuationScopeChanged(t.Continues)
 	}

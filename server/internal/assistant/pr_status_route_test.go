@@ -826,6 +826,7 @@ func TestPREventsRouteUncertainDeliveryPreservesSupervisionWakes(t *testing.T) {
 	}
 	st := &memStore{}
 	s, f, task := newBoundPRTask(t, st, idleAgent)
+	s.stopSuperviseTimers()
 	turnPREventsRouteOn(t, s)
 
 	var sendCalls int

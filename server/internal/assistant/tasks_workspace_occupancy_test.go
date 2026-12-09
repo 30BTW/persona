@@ -147,7 +147,9 @@ func TestTaskWorkspaceOwnerFollowsTheRunLifecycle(t *testing.T) {
 			s, f := workspaceTaskService(t)
 			owner := occupancyWriter(t, s, "/code/app")
 			if tc.session != nil {
+				f.mu.Lock()
 				f.sessions["box"] = append(f.sessions["box"], *tc.session)
+				f.mu.Unlock()
 			}
 			if tc.change != nil {
 				setAgent(s, owner.ID, tc.change)

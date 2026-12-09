@@ -6,18 +6,20 @@
 // remembered per card: what it was asked, what it reported (a long report folds), its last tool and its output file.
 // A background subagent's call returns at once with a launch receipt, which is not its result: the card runs until its
 // report comes back as a notice.
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { bytes } from "../../lib/format";
+import { replyModelName } from "../../lib/model-change";
 import { agentSummary, isLaunchReceipt, modelChipLabel, subagentCardKey, subagentEnded, subagentFor, subagentTitle, type TaskIndex } from "../../lib/tasks";
 import { openPanel, useReadOnlyFile, type Panel } from "../../lib/panel";
 import { formatTokens } from "../../lib/tokens";
 import { withoutCutMark } from "../../lib/tool-detail";
 import type { Item, Subagent, TaskNote } from "../../lib/types";
-import { tsMs, workDuration, type AgentStatus, type ToolStep, type WorkLineStyle } from "../../lib/work-groups";
+import { collaborationHandle, tsMs, workDuration, type AgentStatus, type ToolStep, type WorkLineStyle } from "../../lib/work-groups";
 import { agentName } from "../../lib/agent-kind";
 import { Collapse, cx, Spinner } from "../../ui/atoms";
 import { DisclosureButton } from "../../ui/Disclosure";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { useClamped } from "../../ui/use-clamped";
 import { useChatContext } from "./chat-context";
@@ -27,6 +29,8 @@ import { useFullText } from "./FullText";
 import { liveToolLabel } from "../../lib/live-action";
 import { StepTelemetry } from "./StepTelemetry";
 import { ModelChip, RunningFor, TaskCard } from "./TaskCard";
+import { CollaborationHeader } from "./CollaborationHeader";
+import { HandoffActions } from "./HandoffActions";
 
 export type SubagentCardPanel = Extract<Panel, { kind: "subagent" }>;
 
@@ -36,6 +40,7 @@ export interface SubagentCardProps {
   mid: string;
   sid?: string;
   scope?: string;
+  collaborationRoles?: boolean;
   /** Explicit subagent metadata (`null` for none) skips `subagents` and `ChatContext.subagents` lookup. */
   subagent?: Subagent | null;
   /** Explicit session subagent list skips `ChatContext.subagents` lookup when `subagent` is omitted. */
@@ -178,6 +183,7 @@ interface SubagentCardViewProps extends SubagentCardResolvedContextProps {
 
 function SubagentCardView({
   step,
+  collaborationRoles,
   status,
   mid,
   sid,
@@ -194,12 +200,19 @@ function SubagentCardView({
   loadFullText,
 }: SubagentCardViewProps) {
   const { use, result } = step;
+  const detailId = useId();
+  const traceId = useId();
   // The read-only archive has no panel to open a subagent's writer chat in: its "View full" stays hidden there.
   const readOnly = useReadOnlyFile();
   const call = use.tool_use_id ?? use.id;
   const inp = (use.tool_input ?? {}) as Record<string, unknown>;
-  const meta = subagent !== undefined ? (subagent ?? undefined) : subagentFor(resolvedSubagents ?? [], use);
-  const running = status === "running";
+  const role = collaborationRoles === true ? collaborationHandle(use) : undefined;
+  const receipt = role !== undefined ? collaborationReceipt(result?.text) : undefined;
+  const meta = subagent !== undefined ? (subagent ?? undefined) : (
+    subagentFor(resolvedSubagents ?? [], use) ??
+    (receipt && resolvedSubagents?.find((child) => child.session_id === receipt.session_id))
+  );
+  const running = status === "running" || Boolean(receipt && meta?.running);
   const description = typeof inp.description === "string" ? inp.description : "";
   const summary = typeof inp.toolSummary === "string" ? inp.toolSummary : description;
   const prompt = typeof inp.prompt === "string" ? inp.prompt : "";
@@ -226,33 +239,35 @@ function SubagentCardView({
     running && start !== undefined && <RunningFor key="running" since={start} />,
   ].filter(Boolean);
   const output = notes?.findLast((n) => n.output_file)?.output_file;
-  const fullSid = meta?.session_id || (meta?.id && sid ? `${sid}@${meta.id}` : "");
+  const fullSid = meta?.session_id || receipt?.session_id || (meta?.id && sid ? `${sid}@${meta.id}` : "");
+  const launch = receipt?.launch;
+  const model = launch?.actual_model || launch?.model || (typeof inp.model === "string" ? inp.model : "");
+  const speed = launch?.speed || (typeof inp.speed === "string" ? inp.speed : "");
+  const speedLabel = speed === "standard" ? t("lib-agent-settings.speed_standard") : speed === "fast" ? t("chat-sessiondialogs.speed_fast") : speed;
+  const roleMeta = role === undefined ? "" : [m.model || (model ? replyModelName(model) : ""), speedLabel].filter(Boolean).join(" · ");
+  const roleTitle = role !== undefined && typeof inp.title === "string" && inp.title !== prompt && inp.title !== summary ? inp.title : "";
   const openFull = () => {
     if (!fullSid || onOpenFull === null) return;
-    const target: SubagentCardPanel = { kind: "subagent", mid, sid: fullSid, parentMid: mid, parentSid: sid, call, from: "card" };
+    const target: SubagentCardPanel = { kind: "subagent", mid: receipt?.machine_id || mid, sid: fullSid, parentMid: mid, parentSid: sid, call, from: "card" };
     if (onOpenFull) onOpenFull(target);
     else openPanel(target);
   };
-  return (
-    <TaskCard
-      label={t("chat-subagentcard.subagent")}
-      title={title}
-      status={status}
-      meta={parts}
-      onClick={onToggle}
-      expanded={open}
-      ariaLabel={open ? t("chat-subagentcard.collapse_details") : t("chat-subagentcard.expand_details")}
-      data={{ "data-subagent-card": status, "data-tool-use": use.tool_use_id }}
-    >
+  const details = (
       <Collapse open={open} lazy>
-        <div className="mt-1 mr-3.5 mb-2.5 ml-11 border-l-2 border-tool-rail pl-3 text-[13px] leading-5 text-ink-2" data-subagent-details>
+        <div id={role !== undefined ? detailId : undefined} className={cx(
+          "mt-1 mb-2.5 leading-5 text-ink-2",
+          role === undefined ? "mr-3.5 ml-11 border-l-2 border-tool-rail pl-3 text-[13px]"
+            : "ms-2 min-w-0 border-s-2 border-tool-rail ps-3 pe-2 text-meta",
+        )} data-subagent-details>
+          {roleTitle && <p className="mb-1 font-medium text-ink [overflow-wrap:anywhere]">{roleTitle}</p>}
+          {roleMeta && <p className="mb-1 text-label text-ink-3 [overflow-wrap:anywhere] sm:hidden">{roleMeta}</p>}
           <StepTelemetry items={stepItems} durationMs={tookMs} className="mb-1.5" />
           {summary && prompt && summary !== prompt && <p className="mb-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{summary}</p>}
           {(prompt || summary) && <p className="mb-1 whitespace-pre-wrap [overflow-wrap:anywhere]" data-subagent-prompt>{prompt || summary}</p>}
-          {open && <SubagentArguments input={inp} />}
+          {open && role === undefined && <SubagentArguments input={inp} />}
           <SubagentResult
-            item={resultItem(result, reports)}
-            fallback={running ? "" : reportOf(result, notes) || agentSummary(result, meta)}
+            item={resultItem(receipt ? undefined : result, reports)}
+            fallback={running ? "" : reportOf(receipt ? undefined : result, notes) || agentSummary(receipt ? undefined : result, meta)}
             mid={mid}
             sid={sid}
             loadFullText={loadFullText}
@@ -271,10 +286,59 @@ function SubagentCardView({
               </button>
             </div>
           )}
+          {open && receipt?.todo_id && !running && !readOnly && <HandoffActions todo={receipt.todo_id} machine={receipt.machine_id || mid} />}
+          {open && role !== undefined && (
+            <DisclosureSection header={t("chat-lines.collaboration_trace")} bodyId={traceId}
+              className="mt-2 text-label text-ink-3" headerClassName="flex w-full min-w-0 items-center gap-2 [@media(pointer:coarse)]:min-h-11">
+              <SubagentArguments input={inp} />
+              {receipt && <pre className="m-0 whitespace-pre-wrap break-words">{JSON.stringify(receipt, null, 2)}</pre>}
+            </DisclosureSection>
+          )}
         </div>
       </Collapse>
+  );
+  if (role !== undefined) {
+    return (
+      <section className="min-w-0" data-collaboration-role={role} data-tool-use={use.tool_use_id} data-items={stepItems.map((item) => item.id).join(" ")}>
+        <CollaborationHeader name={launch?.preset_display_name || launch?.preset || role || t("chat-lines.collaborator")} running={running}
+          failed={status === "failed" || status === "stopped"}
+          status={running ? t("chat-lines.supervision_running") : status === "completed" ? t("chat-lines.supervision_done") : undefined}
+          open={open} controls={open ? detailId : undefined} onToggle={onToggle} meta={roleMeta} />
+        {details}
+      </section>
+    );
+  }
+  return (
+    <TaskCard
+      label={t("chat-subagentcard.subagent")}
+      title={title}
+      status={status}
+      meta={parts}
+      onClick={onToggle}
+      expanded={open}
+      ariaLabel={open ? t("chat-subagentcard.collapse_details") : t("chat-subagentcard.expand_details")}
+      data={{ "data-subagent-card": status, "data-tool-use": use.tool_use_id }}
+    >
+      {details}
     </TaskCard>
   );
+}
+
+interface CollaborationReceipt {
+  session_id: string;
+  machine_id?: string;
+  todo_id?: string;
+  launch?: { preset?: string; preset_display_name?: string; actual_model?: string; model?: string; speed?: string };
+}
+
+function collaborationReceipt(text: string | undefined): CollaborationReceipt | undefined {
+  if (!text?.trimStart().startsWith("{")) return;
+  try {
+    const value = JSON.parse(text) as CollaborationReceipt;
+    if (typeof value?.session_id === "string") return value;
+  } catch {
+    // Older tools may return human-readable receipts.
+  }
 }
 
 function SubagentArguments({ input }: { input: Record<string, unknown> }) {

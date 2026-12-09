@@ -1049,9 +1049,25 @@ Clients adopt the tray entry by entry (#25810 phases 2 to 4); the fallback goes 
 | Older manager reading a task list a newer one saved | The unknown `wake_on` is ignored and dropped when that manager saves the list: the follow-up runs at its time, without waiting for a reply. |
 | Older clients | They ignore `wake_on` on a task, and their edits keep it: no app route sets or clears it. |
 
+## Collaboration roles (`model_roles`)
+
+The manager announces `model_roles` after it registers `GET /api/v1/model-roles` and the role edit routes. The hub advertises the feature only for the default manager. Clients keep the existing model settings and saved profiles when that manager has no roles route. Existing tier fields and candidate aliases remain readable. `display_name` and `prompt` are optional tier fields. A new manager receiving an older profile edit that omits them keeps their stored values. The standalone catalog lives in the additive `model_tiers` setting. Its absence derives defaults from existing model purposes. The shared `assistant.supervise` override retains its existing binding and revision fields, so older managers still read that binding.
+
+The capability advertises support. The selected Assistant's separate `collaboration_roles` Labs setting enables
+the trial (absent or false is off). An older client can omit it in partial settings updates. Disabling the trial
+leaves persisted roles and the supervision purpose binding in place. Existing profile tiers remain available.
+
 ## Apple 端交接
 
 原生协议兼容跟踪 #6192；本地状态与系统身份跟踪 #6152。Apple 的实现应遵循上述能力和字节约定；本清单不替它们宣称 Keychain、Intent、偏好、Shortcut、旧 controls、活动或 watch 在途数据已经验证。
+
+## Compact handoff for a to-do continuation (#26447)
+
+With the Collaboration roles trial on, new to-do handoffs may include source and target models and roles, `budget`, and omitted-range markers on the existing `source_ranges`. When off, cross-machine and cross-engine continuation use the original bounded text summary. The manager stores the new metadata in an additive column. An old record keeps its original summary and delivery receipt. Older clients ignore the metadata and can still read the saved summary.
+
+A new manager sends the complete compact handoff inline with the start and an optional `compact_handoff_id`. Older nodes use that same inline summary. A node can import it as a history item into a prepared replacement thread when the runtime supports native import. A method-not-found response keeps the inline block. An ambiguous outcome stops the start for reconciliation using its existing delivery operation, with no inline resend.
+
+The owner handoff POST also accepts optional `rerun: true` with a role. Its artifact uses `strategy: "rerun_original_request"` and `summary` holds the verified opening request. Reruns use the ordinary fresh start on both old and new nodes. Older managers reject the extra request field, and clients surface that response rather than resending as a continuation.
 
 ## Wire corpus
 

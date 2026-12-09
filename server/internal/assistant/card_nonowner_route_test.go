@@ -1118,8 +1118,7 @@ func TestHandNonOwnerCardQueuedDefersHoldAndRecoversAfterPriorTurnEnds(t *testin
 	ix := askPermission("ix_nonowner_queued", "standalone-agent")
 	ix.ToolInput = json.RawMessage(`{"command":"git status"}`)
 	now := time.Now().UTC()
-	e.s.fleet.mu.Lock()
-	e.s.fleet.interactions[ix.ID] = &pending{
+	putPending(e.s, &pending{
 		ix: ix,
 		route: &askRoute{
 			machine:         "server",
@@ -1129,8 +1128,7 @@ func TestHandNonOwnerCardQueuedDefersHoldAndRecoversAfterPriorTurnEnds(t *testin
 			held:            now,
 			standaloneUntil: now.Add(time.Hour),
 		},
-	}
-	e.s.fleet.mu.Unlock()
+	})
 	msg := routedCardRelay(ix, cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
 	onceID := relayMsgID("conv1", msg)
 	landedText := prompts.RelayMessageText(msg.Text, &proto.MessageSource{Kind: proto.SourceSupervision}, onceID)

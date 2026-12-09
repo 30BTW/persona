@@ -14,6 +14,7 @@ import {
   MAX_PROFILE_DESCRIPTION,
   MAX_PROFILE_NAME,
   modelProfiles,
+  modelRoles,
   parseProfileChange,
   PROFILE_CATEGORY_IDS,
   profileApplyDrift,
@@ -81,7 +82,7 @@ function primaryCandidate(tier: ModelProfileTier | undefined): ModelProfileTierC
 }
 
 /** Build the latest target with all current purpose and active Agent-preset permissions kept byte-for-byte. */
-function planProfilePermissionPreservation(target: ModelProfile, active: ModelProfile | undefined, catalog: ModelConfigurationBody, revision: number): PermissionPreservationPlan {
+function planProfilePermissionPreservation(target: ModelProfile, liveTiers: ModelProfile["tiers"], catalog: ModelConfigurationBody, revision: number): PermissionPreservationPlan {
   const profile = structuredClone(target);
   let changed = false;
   const byId = new Map(catalog.purposes.map((p) => [p.id, p]));
@@ -97,7 +98,7 @@ function planProfilePermissionPreservation(target: ModelProfile, active: ModelPr
     profile.purposes![id] = binding;
   }
   for (const [name, original] of Object.entries(profile.tiers ?? {})) {
-    const activeTier = active?.tiers?.[name];
+    const activeTier = liveTiers?.[name];
     const tier = { ...original };
     if (original.candidates?.length) {
       const updated: ModelProfileTierCandidate[] = [];
@@ -139,13 +140,19 @@ function livePermissionRevision(target: ModelProfile, purposes: ModelPurpose[]):
   });
 }
 
+function tierPermissions(target: ModelProfile, tiers: ModelProfile["tiers"]): string[][] {
+  return Object.keys(target.tiers ?? {}).map((id) => {
+    const tier = tiers?.[id];
+    return tier?.candidates?.length ? tier.candidates.map(permissionValue) : [permissionValue(tier)];
+  });
+}
 
 type ProfileRequestContext = { token: string; tokenOwner: string; isAuthContextCurrent: () => boolean; signal?: AbortSignal };
 
 /** Applies the latest stored profile, not a stale row. The existing route replaces whole purpose bindings, so first
  * save an equivalent target whose purpose and Agent-preset permissions match the current policy. No repair writes run
  * after apply. A concurrent catalog revision or an unsupported preserved mode stops the apply before it can change it. */
-async function applyProfilePreservingPermissions(manager: string, id: string, context: ProfileRequestContext, purposes?: ModelPurpose[], onPrepared?: (prepared: Profiles) => void): Promise<Profiles> {
+async function applyProfilePreservingPermissions(manager: string, id: string, context: ProfileRequestContext, rolesSupported: boolean, purposes?: ModelPurpose[], onPrepared?: (prepared: Profiles) => void): Promise<Profiles> {
   const latest = await modelProfiles(manager, context);
   const target = latest.profiles.find((profile) => profile.id === id);
   if (!target) return switchModelProfile(id, manager, context); // the route returns its ordinary not-found error
@@ -153,11 +160,14 @@ async function applyProfilePreservingPermissions(manager: string, id: string, co
   if (!needed) return switchModelProfile(id, manager, context);
   const headers = manager ? { [MANAGER_HEADER]: manager } : undefined;
   const read = () => api<ModelConfigurationBody>("/model-config", { ...context, dedupe: false, headers });
-  const body = await read();
+  const readRoles = () => rolesSupported && Object.keys(target.tiers ?? {}).length > 0
+    ? modelRoles(manager, { ...context, dedupe: false }) : null;
+  const [body, roles] = await Promise.all([read(), readRoles()]);
   // A hub old enough not to return the permission catalog has no new policy field for this client to preserve.
   if (!Array.isArray(body.purposes) || !Array.isArray(body.providers)) return switchModelProfile(id, manager, context);
   const active = latest.profiles.find((profile) => profile.id === latest.active) ?? latest.profiles.find((profile) => profile.active);
-  const plan = planProfilePermissionPreservation(target, active, body, latest.revision ?? 0);
+  const liveTiers = roles?.roles ?? active?.tiers;
+  const plan = planProfilePermissionPreservation(target, liveTiers, body, latest.revision ?? 0);
   if (!plan.ok) {
     if (plan.reason === "missing") throw new Error(t("settings-modelprofiles.conflict"));
     throw new Error(t("settings-modelprofiles.permission_preserve_unsupported", { name: purposeLabel(plan.id, purposes) }));
@@ -167,9 +177,12 @@ async function applyProfilePreservingPermissions(manager: string, id: string, co
     const prepared = await saveModelProfile(id, plan.input, manager, context);
     onPrepared?.(prepared);
   }
-  const latestLive = await read();
+  const [latestLive, latestRoles] = await Promise.all([read(), readRoles()]);
   const after = livePermissionRevision(target, latestLive.purposes);
-  if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error(t("settings-modelprofiles.conflict"));
+  if (JSON.stringify(before) !== JSON.stringify(after) ||
+      (roles && JSON.stringify(tierPermissions(target, liveTiers)) !== JSON.stringify(tierPermissions(target, latestRoles?.roles)))) {
+    throw new Error(t("settings-modelprofiles.conflict"));
+  }
   return switchModelProfile(id, manager, context);
 }
 
@@ -236,6 +249,7 @@ export function ModelProfiles({
   manager,
   providers,
   purposes,
+  rolesSupported = false,
   onChanged,
   onJump,
   onActiveProfileChange,
@@ -243,6 +257,7 @@ export function ModelProfiles({
   manager?: string;
   providers?: ModelProvider[];
   purposes?: ModelPurpose[];
+  rolesSupported?: boolean;
   onChanged: () => void;
   onJump?: (target: string) => void;
   onActiveProfileChange?: (profile: ModelProfile | undefined) => void;
@@ -258,6 +273,7 @@ export function ModelProfiles({
       context={context}
       providers={providers}
       purposes={purposes}
+      rolesSupported={rolesSupported}
       onChanged={onChanged}
       onJump={onJump}
       onActiveProfileChange={onActiveProfileChange}
@@ -271,6 +287,7 @@ function ModelProfilesForOwner({
   context,
   providers,
   purposes,
+  rolesSupported,
   onChanged,
   onJump,
   onActiveProfileChange,
@@ -280,6 +297,7 @@ function ModelProfilesForOwner({
   context: string;
   providers?: ModelProvider[];
   purposes?: ModelPurpose[];
+  rolesSupported: boolean;
   onChanged: () => void;
   onJump?: (target: string) => void;
   onActiveProfileChange?: (profile: ModelProfile | undefined) => void;
@@ -368,7 +386,7 @@ function ModelProfilesForOwner({
     setReadError(""); setActionError(""); setConflict(false);
     const reqContext = { token, tokenOwner: owner, isAuthContextCurrent: current };
     try {
-      const result = await (id ? applyProfilePreservingPermissions(manager, id, reqContext, purposes) : rollbackModelProfile(manager, reqContext));
+      const result = await (id ? applyProfilePreservingPermissions(manager, id, reqContext, rolesSupported, purposes) : rollbackModelProfile(manager, reqContext));
       if (current()) {
         setData(result);
         if (edit === interaction.current) { setConfirmingApply(false); setEditing(false); setSelected(null); }
@@ -442,7 +460,7 @@ function ModelProfilesForOwner({
       if (edit === interaction.current) setEditRevision(saved.revision ?? 0);
       let latestSaved = saved;
       try {
-        const applied = await applyProfilePreservingPermissions(manager, id, reqContext, purposes, (prepared) => {
+        const applied = await applyProfilePreservingPermissions(manager, id, reqContext, rolesSupported, purposes, (prepared) => {
           latestSaved = prepared;
           if (current()) {
             setData(prepared);
@@ -543,7 +561,7 @@ function ModelProfilesForOwner({
       if (!current()) return;
       setData(captured);
       try {
-        const applied = await applyProfilePreservingPermissions(manager, nextTarget.id, reqContext, purposes);
+        const applied = await applyProfilePreservingPermissions(manager, nextTarget.id, reqContext, rolesSupported, purposes);
         if (current()) {
           setData(applied);
           if (edit === interaction.current) {
@@ -666,7 +684,7 @@ function ModelProfilesForOwner({
           setEditing(false);
           setSelected(null);
         }
-        toast(t("settings-modelprofiles.deactivated"), "ok");
+        toast(t(rolesSupported ? "settings-collaborationroles.profile_deactivated" : "settings-modelprofiles.deactivated"), "ok");
         changed.current();
       }
     } catch (e) {
@@ -749,7 +767,7 @@ function ModelProfilesForOwner({
           setEditing(false);
           setSelected(null);
         }
-        toast(t("settings-modelprofiles.cleared_all"), "ok");
+        toast(t(rolesSupported ? "settings-collaborationroles.profiles_cleared" : "settings-modelprofiles.cleared_all"), "ok");
         changed.current();
       }
     } catch (e) {
@@ -1047,16 +1065,19 @@ function ModelProfilesForOwner({
     </div>
   ) : undefined;
 
-  const groupFooter = hasProfiles
-    ? (data && !data.active ? `${t("settings-modelprofiles.footer")} ${t("settings-modelprofiles.none_active")}` : t("settings-modelprofiles.footer"))
-    : undefined;
+  const optionalProfilesHint = t("settings-collaborationroles.optional_profiles");
+  const deactivateHint = t(rolesSupported ? "settings-collaborationroles.profile_deactivate" : "settings-modelprofiles.deactivate_hint");
+  const groupFooter = hasProfiles ? [
+    t("settings-modelprofiles.footer"),
+    data && !data.active && (rolesSupported ? optionalProfilesHint : t("settings-modelprofiles.none_active")),
+  ].filter(Boolean).join(" ") : undefined;
 
   return <>
     <Group anchor="model-profiles" title={t("settings-modelprofiles.title")} right={groupRight} footer={groupFooter}>
       {data && !hasProfiles ? (
         <Row
           label={t("settings-modelprofiles.empty_title")}
-          hint={t("settings-modelprofiles.empty_hint")}
+          hint={rolesSupported ? optionalProfilesHint : t("settings-modelprofiles.empty_hint")}
           wrapHint
           stackOnNarrow
         >
@@ -1090,7 +1111,7 @@ function ModelProfilesForOwner({
       {data?.active && (
         <Row
           label={t("settings-modelprofiles.deactivate_row_title", { name: activeProfile?.name ?? data.active })}
-          hint={t("settings-modelprofiles.deactivate_hint")}
+          hint={deactivateHint}
           wrapHint
           stackOnNarrow
         >
@@ -1129,6 +1150,7 @@ function ModelProfilesForOwner({
             syncKey={editSyncKey}
             purposes={purposes}
             providers={providers}
+            rolesSupported={rolesSupported}
             busy={busy}
             saving={busyAction === "save"}
             savingAndApplying={busyAction === "save-apply"}
@@ -1147,7 +1169,7 @@ function ModelProfilesForOwner({
         <div data-testid="model-profile-delete-confirm" className="flex flex-col gap-3">
           <p className="text-label leading-relaxed text-ink-2">
             {profile.active
-              ? t("settings-modelprofiles.confirm_delete_active", { name: profile.name })
+              ? t(rolesSupported ? "settings-collaborationroles.profile_delete_active" : "settings-modelprofiles.confirm_delete_active", { name: profile.name })
               : t("settings-modelprofiles.confirm_delete_inactive", { name: profile.name })}
           </p>
         </div>
@@ -1209,7 +1231,7 @@ function ModelProfilesForOwner({
                 <div className="mb-1 flex items-center gap-2">
                   <Pill>{t("settings-modelprofiles.active")}</Pill>
                 </div>
-                <p className="leading-relaxed">{t("settings-modelprofiles.deactivate_hint")}</p>
+                <p className="leading-relaxed">{deactivateHint}</p>
               </div>
               <Button
                 tone="secondary"
@@ -1247,7 +1269,7 @@ function ModelProfilesForOwner({
             <p className="leading-relaxed">
               {profile.active && profile.changes.length > 0
                 ? t("settings-modelprofiles.active_drift")
-                : t("settings-modelprofiles.capture_hint")}
+                : t(rolesSupported ? "settings-collaborationroles.profile_capture" : "settings-modelprofiles.capture_hint")}
             </p>
             <div>
               <Button
@@ -1263,13 +1285,14 @@ function ModelProfilesForOwner({
             </div>
           </div>
 
-          <p className="mb-1.5 text-label font-semibold text-ink-2">{t("settings-modelprofiles.tiers")}</p>
+          <p className="mb-1.5 text-label font-semibold text-ink-2">{t(rolesSupported ? "settings-collaborationroles.title" : "settings-modelprofiles.tiers")}</p>
           {tiers.length ? (
             <ul data-testid="model-profile-tiers" className="mb-4 flex flex-col gap-1.5">
               {tiers.map(([name, x]) => {
                 // the launcher by its display name, its startup ID after it in small mono (#5029); an rc alias by its ID
                 const multiCandidates = x.candidates && x.candidates.length > 1 ? x.candidates : null;
                 const tr = profile.tiers_resolved?.[name];
+                const label = rolesSupported ? `@${x.display_name || name}` : name;
                 const renderCandidate = (c: { launcher: string; model?: string; effort?: string; orchestrator?: { planner?: string; executor?: string }; speed?: string }, isPrimary = false) => {
                   const l = namedLauncher(c.launcher, names);
                   const id = providerIdNote(l);
@@ -1295,7 +1318,7 @@ function ModelProfilesForOwner({
                     {multiCandidates ? (
                       <>
                         <div className="flex min-w-0 flex-wrap items-baseline gap-2">
-                          <span className="shrink-0 font-mono text-ink">{name}</span>
+                          <span className="min-w-0 break-words font-mono text-ink">{label}</span>
                           {x.aliases && x.aliases.length > 0 && (
                             <span data-testid="model-profile-tier-aliases" className="text-submeta text-ink-3">
                               {t("settings-modelprofiles.tier_aliases_inline", { aliases: x.aliases.join(", ") })}
@@ -1314,7 +1337,7 @@ function ModelProfilesForOwner({
                     ) : (
                       <>
                         <div className="flex min-w-0 items-baseline gap-2">
-                          <span className="shrink-0 font-mono text-ink">{name}</span>
+                          <span className="min-w-0 break-words font-mono text-ink">{label}</span>
                           <span className="min-w-0 [overflow-wrap:anywhere] text-ink-3">
                             {renderCandidate(x, true)}
                           </span>
@@ -1334,7 +1357,7 @@ function ModelProfilesForOwner({
               })}
             </ul>
           ) : (
-            <p className="mb-4 text-label text-ink-3">{t("settings-modelprofiles.no_tiers")}</p>
+            <p className="mb-4 text-label text-ink-3">{t(rolesSupported ? "settings-collaborationroles.profile_empty" : "settings-modelprofiles.no_tiers")}</p>
           )}
 
           <p className="mb-1.5 text-label font-semibold text-ink-2">{t("settings-modelprofiles.purposes_section")}</p>
@@ -1459,7 +1482,7 @@ function ModelProfilesForOwner({
     >
       <div data-testid="model-profile-create-dialog" className="flex flex-col gap-3">
         <p className="rounded-control bg-inset px-3 py-2.5 text-label leading-relaxed text-ink-2">
-          {t("settings-modelprofiles.create_note")}
+          {t(rolesSupported ? "settings-collaborationroles.profile_create" : "settings-modelprofiles.create_note")}
         </p>
         <label className="block">
           <span className="mb-1 block text-label font-medium text-ink-2">{t("settings-modelprofiles.name")}</span>
@@ -1545,7 +1568,7 @@ function ModelProfilesForOwner({
       <div data-testid="model-profile-clear-all-confirm" className="flex flex-col gap-3">
         <p className="text-label leading-relaxed text-ink-2">
           {hasProfiles
-            ? t("settings-modelprofiles.confirm_clear_all_body", { count: profiles.length })
+            ? t(rolesSupported ? "settings-collaborationroles.profile_clear" : "settings-modelprofiles.confirm_clear_all_body", { count: profiles.length })
             : t("settings-modelprofiles.confirm_clear_all_rollbacks_only")}
         </p>
       </div>

@@ -33,12 +33,15 @@ export const LAUNCHER_EXTRA_MODEL_FIELDS = [
 export const MAX_MODEL_PROFILES = 20;
 export const MAX_MODEL_TIERS = 12;
 export const MAX_TIER_CANDIDATES = 6;
+export const MODEL_ROLES_FEATURE = "model_roles";
 export const MAX_PROFILE_NAME = 40;
 export const MAX_PROFILE_DESCRIPTION = 300;
-export const MAX_TIER_DESCRIPTION = 100;
+export const MAX_TIER_DESCRIPTION = 500;
+export const MAX_ROLE_DISPLAY_NAME = 80;
+export const MAX_ROLE_PROMPT = 2_000;
 export const MAX_PROFILE_VALUE = 200;
 export const PROFILE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
-export const TIER_NAME_RE = /^[a-z][a-z0-9_-]{0,23}$/;
+export const TIER_NAME_RE = /^[a-z0-9_-]{1,24}$/;
 export const TIER_SPEEDS = ["", "fast", "ultrafast"] as const;
 
 export type ModelProfileLauncherModels = Partial<Record<LauncherModelField, string>>;
@@ -65,8 +68,29 @@ export interface ModelProfileTier {
   permission_mode?: string;
   speed?: string;
   description?: string;
+  display_name?: string;
+  prompt?: string;
   candidates?: ModelProfileTierCandidate[];
   aliases?: string[];
+  host?: string;
+  candidate_policy?: string;
+}
+
+export interface ModelRole extends ModelProfileTier {
+  built_in?: boolean;
+  inherited?: boolean;
+  effective_resolved?: ResolvedBinding;
+}
+
+export interface ModelRoles {
+  revision: number;
+  roles: Record<string, ModelRole>;
+}
+
+export interface ModelRoleSaveInput extends ModelProfileTier {
+  revision: number;
+  previous_id?: string;
+  inherit?: boolean;
 }
 
 export interface ModelProfileTrial {
@@ -208,6 +232,35 @@ export function profileApplyDrift(
 }
 
 type RequestContext = { token: string; tokenOwner: string; isAuthContextCurrent: () => boolean; signal?: AbortSignal };
+
+/** A missing route identifies a hub that predates live collaboration roles. */
+export async function modelRoles(manager?: string, context?: Partial<RequestContext> & { dedupe?: boolean }): Promise<ModelRoles | null> {
+  try {
+    return await api<ModelRoles>("/model-roles", {
+      ...context,
+      headers: manager ? { [MANAGER_HEADER]: manager } : undefined,
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export const saveModelRole = (id: string, input: ModelRoleSaveInput, manager?: string, context?: RequestContext) =>
+  api<ModelRoles>(`/model-roles/${enc(id)}`, {
+    ...context,
+    method: "PUT",
+    json: input,
+    headers: manager ? { [MANAGER_HEADER]: manager } : undefined,
+  });
+
+export const deleteModelRole = (id: string, revision: number, manager?: string, context?: RequestContext) =>
+  api<ModelRoles>(`/model-roles/${enc(id)}`, {
+    ...context,
+    method: "DELETE",
+    query: { revision: String(revision) },
+    headers: manager ? { [MANAGER_HEADER]: manager } : undefined,
+  });
 
 export const modelProfiles = (manager?: string, context?: RequestContext) =>
   api<ModelProfiles>("/model-profiles", { ...context, headers: manager ? { [MANAGER_HEADER]: manager } : undefined });

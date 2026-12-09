@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -500,7 +501,9 @@ func TestServiceCodexAnnounceOnlyPermissionStormStaysSuppressedWhenTripped(t *te
 		hub.waitPushCount(t, 3)
 
 		gotPushes := hub.pushIDs()
-		if len(gotPushes) != 3 || gotPushes[0] != "codex-1" || gotPushes[1] != "codex-2" || gotPushes[2] != "codex-delete" {
+		wantPushes := []string{"codex-1", "codex-2", "codex-delete"}
+		slices.Sort(gotPushes)
+		if !slices.Equal(gotPushes, wantPushes) {
 			t.Fatalf("expected pushes only for [codex-1 codex-2 codex-delete], got %v", gotPushes)
 		}
 

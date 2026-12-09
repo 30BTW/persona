@@ -27,19 +27,21 @@ const (
 	ModelProfilesKey     = "model_profiles"       // modelProfiles: the profiles
 	ModelProfileStateKey = "model_profiles.state" // modelProfileState: which one is in use, the rollback, the history
 
-	maxModelProfiles    = 20
-	MaxModelTiers       = 12
-	MaxTierCandidates   = 6 // the ordered candidates one tier lists (#14700)
-	MaxTierAliases      = 8 // older names one tier answers to
-	maxProfileEvents    = 50
-	MaxProfileRollbacks = 10
-	modelProfileName    = 40  // runes
-	modelProfileAbout   = 300 // runes
-	ModelTierAbout      = 100 // runes: a tier's description is in every turn's snapshot
-	modelProfileValue   = 200 // bytes of a provider, model or launcher name
-	shownProfileEvents  = 20
-	modelProfileRolling = "rollback" // not an id: POST /api/v1/model-profiles/rollback
-	LegacyRollbackID    = "previous" // fallback rollback id for legacy single-slot Previous images
+	maxModelProfiles     = 20
+	MaxModelTiers        = 12
+	MaxTierCandidates    = 6 // the ordered candidates one tier lists (#14700)
+	MaxTierAliases       = 8 // older names one tier answers to
+	maxProfileEvents     = 50
+	MaxProfileRollbacks  = 10
+	modelProfileName     = 40  // runes
+	modelProfileAbout    = 300 // runes
+	ModelTierAbout       = 500 // runes
+	modelTierNameLimit   = 80
+	modelTierPromptLimit = 2000
+	modelProfileValue    = 200 // bytes of a provider, model or launcher name
+	shownProfileEvents   = 20
+	modelProfileRolling  = "rollback" // not an id: POST /api/v1/model-profiles/rollback
+	LegacyRollbackID     = "previous" // fallback rollback id for legacy single-slot Previous images
 
 	CandidatePolicyPace    = assistantwire.CandidatePolicyPace
 	CandidatePolicyOrdered = assistantwire.CandidatePolicyOrdered
@@ -104,6 +106,7 @@ type ModelProfileState struct {
 	Previous       *ModelProfileImage  `json:"previous,omitempty"`         // latest rollback point (synced with Rollbacks for backward compatibility)
 	Rollbacks      []ModelProfileImage `json:"rollbacks,omitempty"`        // oldest first, up to maxProfileRollbacks
 	NextRollbackID int64               `json:"next_rollback_id,omitempty"` // monotonic id sequence for rollback points
+	RoleRevision   int64               `json:"role_revision,omitempty"`    // advances when a different role catalog becomes live
 	Events         []ModelProfileEvent `json:"events,omitempty"`           // oldest first, the last maxProfileEvents
 }
 
@@ -386,6 +389,9 @@ func (c *Component) normalizeProfilePurposes(ctx context.Context, purposes map[s
 }
 
 func (st *ModelProfileState) clearActive() {
+	if st.Active != "" {
+		st.RoleRevision++
+	}
 	st.Active, st.At, st.By = "", time.Time{}, ProfileActor{}
 }
 
@@ -519,10 +525,8 @@ func (c *Component) ModelProfilesLocked(ctx context.Context) (ModelProfiles, err
 	return ps, err
 }
 
-// CaptureModels is the configuration as a profile would set it: every category's own choice, the model fields of the
-// providers added in Persona those categories run on, and two tiers named by the kind of work (core: the main chat's
-// choice, for core design and implementation; dev: the Agents', for development, debugging and research), each
-// answering to its older name too (strong, standard), as a migrated one does.
+// CaptureModels reads the current category and launcher settings and the live collaboration roles.
+// The built-in supervision role always reads its own purpose binding.
 func (c *Component) CaptureModels(ctx context.Context) (map[string]assistantwire.ModelBinding, map[string]LauncherModels, map[string]ModelTier, error) {
 	return c.captureModelsWithOptions(ctx, false)
 }
@@ -532,7 +536,7 @@ func (c *Component) captureModelsWithOptions(ctx context.Context, pinResolved bo
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	ctx = WithManagedSnapshot(ctx, stored)
+	ctx = WithManagedSnapshot(WithSettingsMemo(ctx), stored)
 	var providers []ModelProvider
 	if pinResolved {
 		providers = c.ModelProviders(ctx)
@@ -540,6 +544,7 @@ func (c *Component) captureModelsWithOptions(ctx context.Context, pinResolved bo
 	purposes := map[string]assistantwire.ModelBinding{}
 	used := map[string]bool{}
 	tiers := map[string]ModelTier{}
+	rolesEnabled := c.collaborationRolesEnabled(ctx)
 	l := c.RequestCtxLang(ctx)
 	for _, id := range ModelCategoryIDs {
 		r, err := c.ModelRecord(ctx, id)
@@ -594,25 +599,48 @@ func (c *Component) captureModelsWithOptions(ctx context.Context, pinResolved bo
 			continue
 		}
 		used[name] = true
+		if rolesEnabled {
+			continue
+		}
 		tier := map[string]string{"assistant": "core", "agent.new": "dev"}[id]
-		if tier != "" {
-			model := effective.Model
-			effort := effective.Effort
-			orch := effective.Orchestrator
-			if pinResolved {
-				model = resolvedModel
-				effort = cmp.Or(effective.Effort, resolvedEffort)
-				orch = b.Orchestrator
-			} else if !proto.ValidModelID(model) {
-				model = "" // configured before #1644 held models to the rule: the launcher's default, as applyModel runs it
+		if tier == "" {
+			continue
+		}
+		model, effort, orch := effective.Model, effective.Effort, effective.Orchestrator
+		if pinResolved {
+			model, effort, orch = resolvedModel, cmp.Or(effective.Effort, resolvedEffort), b.Orchestrator
+		} else if !proto.ValidModelID(model) {
+			model = ""
+		}
+		if proto.IsOrchestratorModelID(model) {
+			effort = ""
+		} else if model != "" {
+			orch = proto.OrchestratorConfig{}
+		}
+		tiers[tier] = ModelTier{Launcher: name, Model: model, Effort: effort, Orchestrator: orch,
+			Description: i18n.T(l, "assistant-model_profiles.tier_"+tier), Aliases: seededTierAliases(tier)}
+	}
+	if rolesEnabled {
+		profile, _, err := c.activeRoleCatalog(ctx)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		tiers = profile.Tiers
+		delete(tiers, SuperviseRole)
+	}
+	for id, tier := range tiers {
+		list := slices.Clone(tier.List())
+		for i, candidate := range list {
+			used[candidate.Launcher] = true
+			if pinResolved && rolesEnabled {
+				candidate.Model, candidate.Effort = c.ResolveConcreteModelAndEffort(ctx, bindingForTierCandidate(candidate), true, stored)
+				list[i] = candidate
 			}
-			if proto.IsOrchestratorModelID(model) {
-				effort = ""
-			} else if model != "" {
-				orch = proto.OrchestratorConfig{}
-			}
-			tiers[tier] = ModelTier{Launcher: name, Model: model, Effort: effort, Orchestrator: orch,
-				Description: i18n.T(l, "assistant-model_profiles.tier_"+tier), Aliases: seededTierAliases(tier)}
+		}
+		if pinResolved && rolesEnabled {
+			tier.Candidates = list
+			tier.Normalize()
+			tiers[id] = tier
 		}
 	}
 	launchers := map[string]LauncherModels{}

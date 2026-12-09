@@ -110,7 +110,7 @@ describe("Settings loading boundaries", () => {
     expect(settings).toMatch(/const LabsSettings = lazyPage\(\(\) => import\("\.\/settings\/Labs"\)/);
     for (const path of ["views/SidebarParts.tsx", "lib/labs-catalog.ts", "lib/labs-seen.ts"]) {
       const source = readFileSync(new URL(path, root), "utf8");
-      expect(source, path).not.toMatch(/^import\s+(?!type\b)[^;]*from\s+["'][^"']*\/(?:Labs|ConfigurationForm|labs-seen-write|labs-(?:terminal|todos-v2|integrations-v2|timeline-highlights|agents-highlights|settings-v2))["']/m);
+      expect(source, path).not.toMatch(/^import\s+(?!type\b)[^;]*from\s+["'][^"']*\/(?:Labs|ConfigurationForm|labs-seen-write|labs-(?:terminal|todos-v2|integrations-v2|timeline-highlights|collaboration-roles|agents-highlights|settings-v2))["']/m);
     }
   });
 });

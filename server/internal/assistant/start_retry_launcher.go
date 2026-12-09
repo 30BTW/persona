@@ -155,7 +155,7 @@ func (s *Service) launcherAlternatives(ctx context.Context, m Device, t PlanTask
 	}
 	tierDesc := ""
 	if strings.TrimSpace(t.Tier) != "" {
-		if p, _, err := s.models().ActiveModelProfile(ctx); err == nil && p != nil {
+		if p, err := s.models().ActiveTiers(ctx); err == nil && p != nil {
 			if own, ok := p.LookupTier(t.Tier); ok {
 				tierDesc = p.Tiers[own].Description
 			}

@@ -138,7 +138,7 @@
       },
       "tier": {
         "type": "string",
-        "description": "profile tier; replaces launcher/model/effort"
+        "description": "role; replaces launcher/model/effort"
       },
       "launcher": {
         "type": "string",

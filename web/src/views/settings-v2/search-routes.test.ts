@@ -32,6 +32,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "agents", "inbox-todo-forward", "advanced-automation", "main-supervises", "auto-supervision-mode", "supervision-triage",
     "delivery-gate", "orchestration-policy", "claude-interactive", "main-auto-rotate", "triage", "triage-decide",
     "triage-auto-continue", "triage-wake", "triage-tool-loop", "triage-closeout", "triage-closeout-ask", "triage-reply-reminder",
+    "stale-todo-enabled", "stale-todo-after-minutes", "stale-todo-brief-after-minutes", "stale-todo-owner-after-minutes",
   ]],
   ["persona", { category: "models" }, ["main-compact-window", "idle-auto-compact", "agy-idle-auto-compact", "idle-release"]],
   ["persona", { category: "safety" }, [
@@ -68,6 +69,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ["labs", { category: "labs" }, [
     "labs", "todo-detail-layout-lab", "verify-drawer-lab", "review-report-lab", "configuration-assistant-todos-v2-todos_v2",
     "configuration-assistant-tasks-kernel-tasks_kernel", "configuration-assistant-timeline-highlights-timeline_highlights",
+    "configuration-assistant-collaboration-roles-collaboration_roles",
     "configuration-assistant-agents-highlights-agents_highlights",
     "configuration-assistant-worktree-build-cache-worktree_build_cache", "configuration-terminal-renderer",
     "configuration-sidebar-derived-nav-derived_nav",

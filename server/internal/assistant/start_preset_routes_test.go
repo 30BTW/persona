@@ -3,10 +3,8 @@
 package assistant
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -14,11 +12,11 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 )
 
-// GET /api/v1/assistant/worker-presets lists only the profile's presets whose launcher the computer has, with the
-// launchers whose health check fails now marked, and 404 for a computer that does not exist.
+// GET /api/v1/assistant/worker-presets lists runnable presets and marks failed launcher health checks.
 func TestWorkerPresetsRoute(t *testing.T) {
-	s, f := defaultsHub(t)
-	ctx := context.Background()
+	s, _ := defaultsHub(t)
+	ctx := t.Context()
+	const path = "/api/v1/assistant/worker-presets?machine="
 	saveTiers(t, s, map[string]models.ModelTier{
 		"deep":      {Launcher: "gateway", Model: "gw-deep", Effort: "high", Description: "the deep one"},
 		"elsewhere": {Launcher: "other", Model: "o-1"}, // l4's launcher, not box's
@@ -28,23 +26,24 @@ func TestWorkerPresetsRoute(t *testing.T) {
 	s.models().RecordHealth(ctx, "box", "gateway", models.HealthResult{Err: "usage limit reached", Source: models.HealthSourceSession,
 		Kind: models.ErrKindUsageLimit, ResetsAt: &resets})
 
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/worker-presets?machine=box", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("code %d: %s", rec.Code, rec.Body.String())
+	presets := func() map[string]workerPreset {
+		t.Helper()
+		rec := request(s, http.MethodGet, path+"box", "")
+		var body struct {
+			Presets []workerPreset `json:"presets"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+			t.Fatalf("code %d: %s", rec.Code, rec.Body.String())
+		}
+		byName := map[string]workerPreset{}
+		for _, p := range body.Presets {
+			byName[p.Name] = p
+		}
+		return byName
 	}
-	var body struct {
-		Presets []workerPreset `json:"presets"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]workerPreset{}
-	for _, p := range body.Presets {
-		got[p.Name] = p
-	}
-	if len(got) != 2 { // "elsewhere" is not offered on box
-		t.Fatalf("presets = %+v", body.Presets)
+	got := presets()
+	if len(got) != 2 { // "elsewhere" is unavailable on box and Labs is off by default.
+		t.Fatalf("presets = %+v", got)
 	}
 	deep, plain := got["deep"], got["plain"]
 	if deep.Launcher != "gateway" || deep.Model != "gw-deep" || deep.Effort != "high" || !deep.Unavailable {
@@ -54,23 +53,18 @@ func TestWorkerPresetsRoute(t *testing.T) {
 		t.Fatalf("plain = %+v", plain)
 	}
 
-	rec = httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/worker-presets?machine=nope", nil))
-	if rec.Code != http.StatusNotFound {
+	if rec := request(s, http.MethodGet, path+"nope", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown machine: code %d", rec.Code)
 	}
 
-	// No profile in use: an empty list, not an error.
 	if err := s.store().PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{}); err != nil {
 		t.Fatal(err)
 	}
-	rec = httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/worker-presets?machine=box", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("no profile: code %d", rec.Code)
+	if rec := request(s, http.MethodGet, path+"box", ""); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"presets":[]}` {
+		t.Fatalf("no profile with Labs off: %d %s", rec.Code, rec.Body.String())
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"presets":[]}` {
-		t.Fatalf("body = %q", got)
+	setCollaborationRoles(t, s, true)
+	if got := presets(); got["dev"].Launcher == "" || got[models.SuperviseRole].Launcher == "" {
+		t.Fatalf("standalone presets = %+v", got)
 	}
-	_ = f
 }

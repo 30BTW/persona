@@ -6,11 +6,32 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // subagentTools are the calls that launch a subagent (Claude Code's Task, renamed Agent).
 var subagentTools = map[string]bool{"Task": true, "Agent": true}
+
+var collaborationHandle = lazyre.New(`^@?[a-z0-9_-]+$`)
+
+// The transcript is independent of the assistant's Labs preference. Keep the call and receipt
+// available so a client can promote them on opt-in, including from an already loaded page.
+func collaborationCall(it proto.Item) bool {
+	switch compat.MCPToolIdentity(it.ToolName) {
+	case "task_spawn":
+		return true
+	case "agent_start":
+		var input struct{ Tier string }
+		return json.Unmarshal(it.ToolInput, &input) == nil && collaborationHandle.MatchString(input.Tier)
+	case "task_plan":
+		var input struct{ Tasks []struct{ Tier string } }
+		return json.Unmarshal(it.ToolInput, &input) == nil && len(input.Tasks) == 1 && collaborationHandle.MatchString(input.Tasks[0].Tier)
+	default:
+		return false
+	}
+}
 
 // A run of work shorter than this (and lighter than foldMinBytes) stays on the page: opening it would cost a round
 // trip for a few hundred bytes.
@@ -83,7 +104,7 @@ func foldWorkKeeping(items []proto.Item, latestPage bool, opening map[int]bool) 
 		switch it.Kind {
 		case proto.KindToolUse:
 			taskUses[it.ToolUseID] = *it
-			if subagentTools[it.ToolName] {
+			if subagentTools[it.ToolName] || collaborationCall(*it) {
 				agents[it.ToolUseID] = true
 			}
 		case proto.KindToolResult:

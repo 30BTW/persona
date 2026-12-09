@@ -265,6 +265,7 @@ describe("Settings › Labs", () => {
         ["todos_v2", t("settings-labs.todos_v2_unsupported")],
         ["tasks_kernel", t("settings-labs.tasks_kernel_unsupported")],
         ["timeline_highlights", t("settings-labs.timeline_highlights_unsupported")],
+        ["collaboration_roles", t("settings-labs.collaboration_roles_unsupported")],
         ["agents_highlights", t("settings-labs.agents_highlights_unsupported")],
       ]) {
         const row = host.querySelector<HTMLElement>(`[data-configuration-field="${field}"]`)!;
@@ -278,7 +279,10 @@ describe("Settings › Labs", () => {
     }
   });
 
-  it("mounts the assistant-scoped Chat timeline highlights toggle and persists optimistic updates", async () => {
+  it.each([
+    ["timeline_highlights", "assistant-timeline-highlights"],
+    ["collaboration_roles", "assistant-collaboration-roles"],
+  ])("mounts the assistant-scoped %s toggle and persists compare-and-swap updates", async (field, id) => {
     let enabled = false;
     const writes: unknown[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -286,36 +290,36 @@ describe("Settings › Labs", () => {
       if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (!url.endsWith("/api/v1/assistant")) return new Response("{}", { status: 404 });
       if (init?.method === "PUT") {
-        const body = JSON.parse(String(init.body ?? "{}")) as { timeline_highlights?: boolean };
+        const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
         writes.push(body);
         expect(new Headers(init.headers).get(MANAGER_HEADER)).toBe("example");
-        enabled = body.timeline_highlights === true;
+        enabled = body[field] === true;
       }
-      return Response.json({ manager: "example", todos_v2: false, integrations_v2: true, timeline_highlights: enabled });
+      return Response.json({ manager: "example", todos_v2: false, integrations_v2: true, [field]: enabled });
     });
     chooseManager("example");
     try {
       await render();
-      const form = host.querySelector<HTMLElement>('[data-configuration="assistant-timeline-highlights"]')!;
+      const form = host.querySelector<HTMLElement>(`[data-configuration="${id}"]`)!;
       expect(form).not.toBeNull();
-      const row = form.querySelector<HTMLElement>('[data-configuration-field="timeline_highlights"]')!;
-      expect(row.textContent).toContain(t("settings-labs.timeline_highlights_title"));
-      expect(row.textContent).toContain(t("settings-labs.timeline_highlights_hint"));
+      const row = form.querySelector<HTMLElement>(`[data-configuration-field="${field}"]`)!;
+      expect(row.textContent).toContain(t(`settings-labs.${field}_title`));
+      expect(row.textContent).toContain(t(`settings-labs.${field}_hint`));
       expect([...row.querySelectorAll("dd")].map((d) => d.textContent)).toEqual([
-        t("settings-labs.timeline_highlights_scope"),
-        t("settings-labs.timeline_highlights_activation"),
-        t("settings-labs.timeline_highlights_rollback"),
+        t(`settings-labs.${field}_scope`),
+        t(`settings-labs.${field}_activation`),
+        t(`settings-labs.${field}_rollback`),
       ]);
       const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
       expect(toggle.getAttribute("aria-checked")).toBe("false");
       await click(toggle);
       expect(toggle.getAttribute("aria-checked")).toBe("true");
-      expect(row.textContent).toContain(t("settings-labs.timeline_highlights_saved"));
+      expect(row.textContent).toContain(t(`settings-labs.${field}_saved`));
       await click(toggle);
       expect(toggle.getAttribute("aria-checked")).toBe("false");
       expect(writes).toEqual([
-        { timeline_highlights: true, expected_timeline_highlights: false },
-        { timeline_highlights: false, expected_timeline_highlights: true },
+        { [field]: true, [`expected_${field}`]: false },
+        { [field]: false, [`expected_${field}`]: true },
       ]);
     } finally {
       act(() => chooseManager(null));

@@ -95,6 +95,11 @@ func TestAPIConnectionSendsThroughAComputer(t *testing.T) {
 	if code, res := save("PUT", "/api/v1/launchers/direct", conn); code != 200 {
 		t.Fatalf("set via_machine: %d %s", code, res)
 	}
+	stored := s.models().StoredLaunchers(t.Context())
+	if len(stored) != 1 || stored[0].Name != "direct" {
+		t.Fatalf("expected one stored provider, got %d", len(stored))
+	}
+	putLaunchers(t, s, withFreshGatewayCatalog(t, stored[0]))
 	if code, res := launcherCall(t, s, "GET", "/api/v1/launchers", ""); code != 200 || !strings.Contains(res, `"via_machine":"server"`) {
 		t.Fatalf("list: %d %s", code, res)
 	}

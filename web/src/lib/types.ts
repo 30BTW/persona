@@ -1492,6 +1492,8 @@ export interface AssistantInfo extends TodoReadMetadata {
   integrations_v2?: boolean;
   /** Experimental chat timeline highlights Labs toggle (#18813, #18863); off by default and absent from older hubs. */
   timeline_highlights?: boolean;
+  /** Experimental collaboration roles and compact handoffs (#26447); off by default and absent from older managers. */
+  collaboration_roles?: boolean;
   /** Experimental Agents Highlights tab Labs toggle (#18803, #18807); off by default and absent from older hubs. */
   agents_highlights?: boolean;
   /** Settings preview Labs toggle (#23352). On by default and absent from older hubs. */

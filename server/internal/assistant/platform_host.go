@@ -162,31 +162,23 @@ func (h settingsHost) BroadcastLabsSeen(ctx context.Context, event assistantwire
 	h.s.broadcastEvent(ctx, event)
 }
 
-func (h settingsHost) ReadTierProfiles(ctx context.Context) (int64, []assistantwire.ModelProfile, error) {
-	h.s.models().LockModels()
-	defer h.s.models().UnlockModels()
-	ps, err := h.s.models().ModelProfilesLocked(ctx)
-	return ps.Revision, ps.Profiles, err
+func (h settingsHost) ReadTierProfiles(ctx context.Context, target string) (int64, []assistantwire.ModelProfile, error) {
+	return h.s.models().ReadTierEditCatalog(ctx, target)
 }
 
 func (h settingsHost) ListTierProfiles(ctx context.Context) (string, []assistantwire.ModelProfile, error) {
-	v, err := h.s.models().ModelProfilesView(ctx)
-	if err != nil {
-		return "", nil, err
-	}
-	profiles := make([]assistantwire.ModelProfile, 0, len(v.Profiles))
-	for _, p := range v.Profiles {
-		profiles = append(profiles, p.ModelProfile)
-	}
-	return v.Active, profiles, nil
+	return h.s.models().ListTierEditCatalog(ctx)
 }
 
-func (h settingsHost) SaveTierProfiles(ctx context.Context, edit func(int64, []assistantwire.ModelProfile, time.Time) ([]string, error)) (string, error) {
+func (h settingsHost) SaveTierProfiles(ctx context.Context, live bool, edit func(int64, []assistantwire.ModelProfile, time.Time) ([]string, error)) (string, error) {
+	if live {
+		return h.s.models().SaveLiveTiers(ctx, edit)
+	}
 	return h.s.models().SaveTierProfiles(ctx, edit)
 }
 
 func (h settingsHost) CheckEditedTiers(ctx context.Context, tiers map[string]assistantwire.ModelTier, edited string, before *assistantwire.ModelTier) error {
-	if err := h.s.models().CheckModelProfileTiers(ctx, tiers); err != nil {
+	if err := h.s.models().CheckSettingsRoleTiers(ctx, tiers, edited, before); err != nil {
 		return err
 	}
 	if tier, ok := tiers[edited]; ok {

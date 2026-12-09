@@ -375,6 +375,8 @@ type SnapshotTier struct {
 
 // Snapshot is the live context a starting assistant gets in its system prompt.
 type Snapshot struct {
+	Language           string
+	Roles              []SnapshotRole
 	SourceSyncHeading  string
 	SourceSync         []string
 	ModelProfile       *SnapshotProfile // nil: none in use; always refreshed outside the cached sources

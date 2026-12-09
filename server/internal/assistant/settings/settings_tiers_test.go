@@ -23,19 +23,19 @@ type tierTestHost struct {
 	paths    []string
 }
 
-func (h *tierTestHost) ReadTierProfiles(ctx context.Context) (int64, []assistantwire.ModelProfile, error) {
+func (h *tierTestHost) ReadTierProfiles(ctx context.Context, _ string) (int64, []assistantwire.ModelProfile, error) {
 	var profiles []assistantwire.ModelProfile
 	_, err := h.Store().Setting(ctx, "model_profiles", &profiles)
 	return h.revision, profiles, err
 }
 
 func (h *tierTestHost) ListTierProfiles(ctx context.Context) (string, []assistantwire.ModelProfile, error) {
-	_, profiles, err := h.ReadTierProfiles(ctx)
+	_, profiles, err := h.ReadTierProfiles(ctx, "")
 	return "economy", profiles, err
 }
 
-func (h *tierTestHost) SaveTierProfiles(ctx context.Context, edit func(int64, []assistantwire.ModelProfile, time.Time) ([]string, error)) (string, error) {
-	revision, profiles, err := h.ReadTierProfiles(ctx)
+func (h *tierTestHost) SaveTierProfiles(ctx context.Context, _ bool, edit func(int64, []assistantwire.ModelProfile, time.Time) ([]string, error)) (string, error) {
+	revision, profiles, err := h.ReadTierProfiles(ctx, "")
 	if err != nil {
 		return "", err
 	}
@@ -112,7 +112,7 @@ func TestModelTiersSetting(t *testing.T) {
 			t.Errorf("card %q lacks %q", card, want)
 		}
 	}
-	if _, current, err := h.ReadTierProfiles(ctx); err != nil || len(current[0].Tiers) != 1 || len(current[1].Tiers) != 0 {
+	if _, current, err := h.ReadTierProfiles(ctx, ""); err != nil || len(current[0].Tiers) != 1 || len(current[1].Tiers) != 0 {
 		t.Fatalf("preview changed the saved profiles: %v, %v", current, err)
 	}
 	if text := apply(add); !strings.Contains(text, "economy, performance") ||
@@ -145,7 +145,7 @@ func TestModelTiersSetting(t *testing.T) {
 		t.Fatalf("remove: %q", text)
 	}
 	out, err = ListModelTiers(ctx, h)
-	if err != nil || !strings.Contains(out, "- Economy (economy), in use:\n  - dev = claude — Default work (also answers to standard)") ||
+	if err != nil || !strings.Contains(out, "- Economy (economy), in use:\n  - @dev = claude — Default work (also answers to standard)") ||
 		!strings.Contains(out, "- Performance (performance): no tiers") {
 		t.Fatalf("list: %q, %v", out, err)
 	}

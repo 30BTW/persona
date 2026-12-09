@@ -32,7 +32,7 @@ func newReviewCodeComponent(t *testing.T) (*Component, *reviewCodeHost) {
 	h := &reviewCodeHost{
 		base:     platformtest.NewBase(t),
 		mux:      http.NewServeMux(),
-		settings: NewSettingsView("server", "conv-main", "server", "claude", "", nil),
+		settings: NewSettingsView("server", "conv-main", "server", "claude", "", nil, false),
 	}
 	h.base.SetHello(assistantwire.Hello{Locale: string(i18n.En)})
 	h.base.SetDevices(assistantwire.Device{ID: "server", Name: "Server", Online: true})

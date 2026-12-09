@@ -1,40 +1,35 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"slices"
-	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+type taskSpawnLaunchKey struct{}
+
+func (s *Service) withRoleInstruction(ctx context.Context, agent, prompt string, pick *models.TierPick) string {
+	if pick == nil || pick.Bypass || pick.Tier.Prompt == "" || !s.collaborationRolesEnabled(ctx) {
+		return prompt
+	}
+	return agentprompt.WithContext(agent, prompt, pick.Tier.Prompt)
+}
 
 // taskSpawn keeps a separate coding session on its caller's task. Unlike a leader's task_plan, it creates no task,
 // role or supervision level. The node supplies the caller; none of those identities come from tool arguments.
 func (s *Service) taskSpawn(ctx context.Context, machine, session string, args json.RawMessage) (string, error) {
-	var a struct {
-		Title  string `json:"title"`
-		Prompt string `json:"prompt"`
-	}
-	dec := json.NewDecoder(bytes.NewReader(args))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&a); err != nil {
-		return "", fmt.Errorf("task_spawn arguments: %w", err)
-	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		return "", errors.New("task_spawn expects one JSON object")
-	}
-	a.Title, a.Prompt = strings.TrimSpace(a.Title), strings.TrimSpace(a.Prompt)
-	if a.Title == "" || a.Prompt == "" {
-		return "", errors.New("task_spawn requires title and prompt; nothing was started")
+	a, err := assistantwire.DecodeTaskSpawn(args, s.collaborationRolesEnabled(ctx))
+	if err != nil {
+		return "", err
 	}
 	machine = s.canonical(machine)
 	t, ok := s.spawnTask(ctx, machine, session)
@@ -98,17 +93,28 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 	if launcherDefault {
 		parentDefaults.Model = ""
 	}
-	resolved, _, rerr := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
-		Draft:   assistantwire.LaunchDraftInput{Machine: machine, Workdir: parent.Cwd, Todo: t.ID, LegacyPermissionMode: mode, ReadonlyWork: mode == "plan"},
-		DraftFn: launchadapt.DraftFromTaskSpawn, SpaceDefaults: &parentDefaults,
-		FailClosedReadonly: true, Caller: assistantwire.LaunchCallerInput{Ceiling: mode, ParentMachine: machine, ParentSession: session, Outbound: "allowed"}, SkipModelDefaults: launcherDefault,
-	})
+	caller := assistantwire.LaunchCallerInput{Ceiling: mode, ParentMachine: machine, ParentSession: session, Outbound: "allowed"}
 	child := PlanTask{TodoID: t.ID, Project: project, Supervisor: t.Supervision.Supervisor,
 		Title: a.Title, Prompt: a.Prompt, Machine: machine, Cwd: parent.Cwd,
 		Launcher: parent.Launcher, Model: parentDefaults.Model, Effort: parent.Effort,
 		Permission: mode, Readonly: mode == "plan", preservePermission: true,
 		LauncherDefaultModel: launcherDefault}
-	if rerr == nil {
+	child.Tier = a.Tier
+	override := a.OverridesExecution()
+	if override {
+		if child.Tier != "" {
+			child.Launcher, child.Model, child.Effort = "", "", ""
+			child.LauncherDefaultModel = false
+		}
+		if a.Model != "" {
+			child.Model, child.LauncherDefaultModel = a.Model, false
+		}
+		child.Effort, child.Speed = firstNonEmpty(a.Effort, child.Effort), a.Speed
+	} else if resolved, _, rerr := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
+		Draft:   assistantwire.LaunchDraftInput{Machine: machine, Workdir: parent.Cwd, Todo: t.ID, LegacyPermissionMode: mode, ReadonlyWork: mode == "plan"},
+		DraftFn: launchadapt.DraftFromTaskSpawn, SpaceDefaults: &parentDefaults,
+		FailClosedReadonly: true, Caller: caller, SkipModelDefaults: launcherDefault,
+	}); rerr == nil {
 		child.Resolved = &resolved
 		child.Launcher = firstNonEmpty(resolved.LegacyLauncher, parent.Launcher)
 		child.Model, child.Effort = firstNonEmpty(parentDefaults.Model, resolved.EffectiveModel()), resolved.Effort
@@ -116,6 +122,9 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 	// A caller disconnecting must not abandon a start before its ownership is recorded.
 	startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
+	if override {
+		startCtx = context.WithValue(startCtx, taskSpawnLaunchKey{}, caller)
+	}
 	mid, sid, err := s.startTaskAgent(startCtx, &child, false)
 	// This path is not wrapped by runPlanTaskStart, so release the gate's claim itself once the child is linked or the
 	// start has failed for good (by then the ledger carries the linked agent, or nothing runs).
@@ -138,6 +147,11 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 		return "", fmt.Errorf("child %s/%s was not linked: %w; stop result: %v; tell your supervisor", mid, sid, err, stopErr)
 	}
 	s.recordSubagentLink(mid, sid, machine, session, proto.SubagentOriginSpawned)
+	if override && child.Resolved != nil {
+		s.recordCustodyResolvedLaunch(startCtx, mid, sid, *child.Resolved, launchCustodyMeta{
+			ParentMachine: machine, ParentSession: session, Origin: proto.SubagentOriginSpawned, TodoID: t.ID,
+		})
+	}
 	if s.fleetOn() {
 		go s.publishSessions(mid)
 	}
@@ -145,8 +159,12 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 	if !ok {
 		return "", fmt.Errorf("child %s/%s was linked, but the task closed or lost its supervisor; tell your supervisor", mid, sid)
 	}
-	out, _ := json.Marshal(map[string]string{"machine_id": mid, "session_id": sid, "todo_id": t.ID,
-		"supervisor": t.Supervision.Supervisor, "parent": machine + "/" + session})
+	receipt := map[string]any{"machine_id": mid, "session_id": sid, "todo_id": t.ID,
+		"supervisor": t.Supervision.Supervisor, "parent": machine + "/" + session}
+	if override && child.Resolved != nil {
+		receipt["launch"] = child.Resolved
+	}
+	out, _ := json.Marshal(receipt)
 	return string(out), nil
 }
 
@@ -161,40 +179,7 @@ func (s *Service) taskSpawnModel(ctx context.Context, machine string, parent pro
 			return assignment.Model
 		}
 	}
-	if parent.RequestedModel != nil {
-		return *parent.RequestedModel
-	}
-	if !proto.ValidModelID(parent.Model) {
-		return parent.Model
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if parent.Host != "" {
-		ctx = context.WithValue(ctx, models.LauncherModelHostKey{}, parent.Host)
-	}
-	catalog, err := s.models().LauncherModelRows(ctx, machine, parent.Launcher, false)
-	if err != nil {
-		return parent.Model
-	}
-	// Use the launcher's original rows: the picker folds rows that run the same model. An exact ID always
-	// wins, and separate routes or context windows with the same reported resolution are ambiguous.
-	match := ""
-	for _, row := range catalog.Models {
-		if row.ID == parent.Model || row.ResolvedOffered && row.Resolved == parent.Model || slices.Contains(row.Aliases, parent.Model) {
-			return parent.Model
-		}
-		if row.Resolved != parent.Model || !proto.ValidModelID(row.ID) || row.ID == "default" || slices.Contains(models.UnfoldedAliases, strings.TrimSuffix(strings.ToLower(row.ID), "[1m]")) {
-			continue
-		}
-		if match != "" && match != row.ID {
-			return parent.Model
-		}
-		match = row.ID
-	}
-	if match == "" || s.models().DeclaredSpawnModel(ctx, machine, parent) {
-		return parent.Model
-	}
-	return match
+	return s.models().InheritedSpawnModel(ctx, machine, parent)
 }
 
 func (s *Service) spawnTask(ctx context.Context, machine, session string) (Todo, bool) {
@@ -203,8 +188,12 @@ func (s *Service) spawnTask(ctx context.Context, machine, session string) (Todo,
 }
 
 func (s *Service) spawnTools(ctx context.Context, machine, session string) []proto.Tool {
-	if _, ok := s.spawnTask(ctx, s.canonical(machine), session); ok {
+	if _, ok := s.spawnTask(ctx, s.canonical(machine), session); !ok {
+		return nil
+	}
+	if s.collaborationRolesEnabled(ctx) {
 		return toolsNamed([]string{"task_spawn"})
 	}
-	return nil
+	tool := prompts.InheritedTaskSpawnTool(s.toolLanguage(ctx))
+	return []proto.Tool{{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema}}
 }

@@ -59,7 +59,7 @@ const settingsFresh = 5 * time.Second
 // modelSettings are the settings in effect as the models read them (settingsView).
 func (s *Service) modelSettings(ctx context.Context) models.SettingsView {
 	v := s.settings(ctx)
-	return models.NewSettingsView(v.MachineID, v.Main, v.mainRouteMachine(), v.Launcher, v.DefaultPermissionMode, v.LimitFallbacks)
+	return models.NewSettingsView(v.MachineID, v.Main, v.mainRouteMachine(), v.Launcher, v.DefaultPermissionMode, v.LimitFallbacks, v.collaborationRolesOn())
 }
 
 // savedLauncher is the main chat's launcher as saved ("": none); false while the settings cannot be read.
@@ -258,7 +258,9 @@ type Settings struct {
 	// AgentsHighlights enables the experimental Agents Highlights tab (#18803). nil is off (the default).
 	AgentsHighlights *bool `json:"agents_highlights,omitempty"`
 	// TimelineHighlights enables experimental important-turn markers on the chat timeline (#18813). nil is off (the default).
-	TimelineHighlights   *bool  `json:"timeline_highlights,omitempty"`
+	TimelineHighlights *bool `json:"timeline_highlights,omitempty"`
+	// CollaborationRoles opts this assistant into collaboration roles and compact handoff (#26447).
+	CollaborationRoles   *bool  `json:"collaboration_roles,omitempty"`
 	VisualAnswersDensity string `json:"visual_answers_density,omitempty"`
 	IntelligentUIV1      *bool  `json:"intelligent_ui_v1,omitempty"`
 	VisualAnswersLane2B  *bool  `json:"visual_answers_lane2b,omitempty"`
@@ -687,6 +689,15 @@ func (v Settings) agentsHighlightsOn() bool {
 }
 func (v Settings) timelineHighlightsOn() bool {
 	return v.TimelineHighlights != nil && *v.TimelineHighlights
+}
+
+func (v Settings) collaborationRolesOn() bool {
+	return settings.BoolOn(v.CollaborationRoles)
+}
+
+func (s *Service) collaborationRolesEnabled(ctx context.Context) bool {
+	v, _ := s.settingsLastGood(ctx)
+	return v.collaborationRolesOn()
 }
 
 // labsPreference distinguishes an omitted Labs preference from an explicit opt-out.
@@ -1290,6 +1301,7 @@ type assistantView struct {
 	IntegrationsV2               bool     `json:"integrations_v2"`
 	AgentsHighlights             bool     `json:"agents_highlights"`
 	TimelineHighlights           bool     `json:"timeline_highlights"`
+	CollaborationRoles           bool     `json:"collaboration_roles"`
 	VisualAnswersDensity         string   `json:"visual_answers_density"`
 	IntelligentUIV1              bool     `json:"intelligent_ui_v1"`
 	VisualAnswersLane2B          bool     `json:"visual_answers_lane2b"`
@@ -1457,6 +1469,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		IntegrationsV2:                  integrationsV2CompatibilityValue,
 		AgentsHighlights:                v.agentsHighlightsOn(),
 		TimelineHighlights:              v.timelineHighlightsOn(),
+		CollaborationRoles:              v.collaborationRolesOn(),
 		VisualAnswersDensity:            settings.VisualAnswersDensityMode(v.VisualAnswersDensity),
 		IntelligentUIV1:                 settings.BoolOn(v.IntelligentUIV1),
 		VisualAnswersLane2B:             settings.BoolOn(v.VisualAnswersLane2B),

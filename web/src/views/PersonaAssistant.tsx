@@ -32,6 +32,7 @@ import { MainRotationNotice } from "./assistant/MainRotationNotice";
 import { MainRuntimeSlot } from "./assistant/MainRuntimeSlot";
 import { UserBubble } from "./chat/SegmentView";
 import { Composer, type Outgoing } from "./chat/Composer";
+import { collaborationRolesEnabled } from "./chat/chat-context";
 import { AssistantModelPill } from "./chat/ModelPill";
 import { PersonaAvatar, usePersona } from "./assistant/Persona";
 import { ChatOnlyNote, FailureCard, ReadinessCard, useReadinessGate } from "./assistant/Readiness";
@@ -295,9 +296,10 @@ function Starter({ main, cleared, onToggleSidebar }: { main?: boolean; cleared?:
   const assistant = useStore((s) => s.assistant);
   const manager = useShownManager();
   const selectedLauncher = usePickedLauncher(NEW_CONVERSATION);
-  const mention = useMemo<MentionSource>(() => ({ self: "persona-new", files: () => [], workspaces: true, repositories: manager,
+  const collaborationRoles = collaborationRolesEnabled(assistant, manager);
+  const mention = useMemo<MentionSource>(() => ({ self: "persona-new", files: () => [], workspaces: true, repositories: manager, roles: collaborationRoles ? manager || true : undefined,
     skills: { manager, launcher: selectedLauncher, environment: assistant?.launcher ?? "" },
-  }), [manager, selectedLauncher, assistant?.launcher]);
+  }), [manager, selectedLauncher, assistant?.launcher, collaborationRoles]);
   const persona = usePersona();
   const [seed, setSeed] = useState(0);
 

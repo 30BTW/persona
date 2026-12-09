@@ -27,12 +27,46 @@ func (c *Component) ApplyModelBinding(ctx context.Context, id string, params map
 	if err != nil {
 		return err
 	}
-	b, err := c.ResolveModel(ctx, id)
+	var record *ModelRecord
+	if id == PurposeSupervise {
+		read, err := c.ModelRecord(ctx, id)
+		if err != nil {
+			return err
+		}
+		record = &read
+	}
+	b, err := c.ResolveModelRecord(ctx, id, record)
 	if err != nil {
 		return err
 	}
 	params["launch"] = p.LaunchForm() // a caller cannot override the purpose's execution form
 	launcher, _ := params["launcher"].(string)
+	if record != nil && record.Role != nil && launcher == "" {
+		speed := record.Role.Speed
+		if len(record.Role.Fallbacks) > 0 {
+			tier, err := c.supervisionTier(ctx, *record)
+			if err != nil {
+				return err
+			}
+			profile := &ModelProfile{Tiers: map[string]ModelTier{SuperviseRole: tier}}
+			pick, err := c.PickTierCandidate(ctx, SuperviseRole, TierFacts{Machine: p.MachineID, Profile: profile})
+			if err != nil {
+				return err
+			}
+			if pick.Candidate > 0 {
+				b = bindingForTierCandidate(pick.Tier.First())
+				speed = pick.Tier.Speed
+			}
+		}
+		// The runtime acknowledges the native tier before the first turn. Existing
+		// chats retain the speed their thread has already accepted.
+		if _, set := params["service_tier"]; !set && params["session_id"] == nil && proto.FasterSpeed(speed) {
+			name, _ := strings.CutPrefix(b.Provider, "launcher.")
+			if c.LauncherAgent(ctx, p.MachineID, name) == "codex" {
+				params["service_tier"] = proto.CodexServiceTier(speed)
+			}
+		}
+	}
 	if launcher != "" && LauncherProvider(launcher) != b.Provider {
 		b = assistantwire.ModelBinding{Provider: LauncherProvider(launcher)}
 	}

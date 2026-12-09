@@ -32,16 +32,17 @@ func outcomeLeadInTurn(before ...proto.Item) []proto.Item {
 		proto.Item{Kind: proto.KindToolResult, Role: "user", Text: ""})
 }
 
-// outcomeLogs captures what s logs.
-func outcomeLogs(s *Service) func() string {
+// outcomeEnvCapturingLogs installs the recorder before the service starts its background work.
+func outcomeEnvCapturingLogs(t *testing.T, st Store) (*Service, *fakeHub, Todo, func() string) {
+	t.Helper()
 	var mu sync.Mutex
 	var lines []string
-	s.logf = func(format string, args ...any) {
+	s, f, todo := outcomeEnvWithLog(t, st, outcomeReply, func(format string, args ...any) {
 		mu.Lock()
 		lines = append(lines, fmt.Sprintf(format, args...))
 		mu.Unlock()
-	}
-	return func() string {
+	})
+	return s, f, todo, func() string {
 		mu.Lock()
 		defer mu.Unlock()
 		return strings.Join(lines, "\n")
@@ -79,10 +80,9 @@ func TestOutcomeTurnReplySkipsLeadIn(t *testing.T) {
 // written, and that is logged.
 func TestTaskOutcomeIgnoresLeadInNarration(t *testing.T) {
 	database := todoTestDB(t)
-	s, f, todo := outcomeEnv(t, database, outcomeReply)
+	s, f, todo, logs := outcomeEnvCapturingLogs(t, database)
 	f.setItems(outcomeLeadInTurn()...)
 	f.setSessions("box", proto.Session{SessionID: "s1", Title: "修登录", Cwd: "/code/weather/ios", LastText: outcomeLeadIn})
-	logs := outcomeLogs(s)
 	s.recordTaskOutcome(todo, time.Now().UTC()) // f.outcome empty: the model would fail
 	if list, _ := database.ListTodoDecisions(context.Background(), todo.ID, true); len(list) != 0 {
 		t.Fatalf("decisions = %+v, want no conclusion", list)
@@ -90,8 +90,11 @@ func TestTaskOutcomeIgnoresLeadInNarration(t *testing.T) {
 	if log := kbEng(t, s).Store.Log("天气-app", 10); len(log) != 0 {
 		t.Fatalf("log = %v, want no line", log)
 	}
-	if len(f.outcomeAsked) != 0 || !strings.Contains(logs(), "outcome: no agent reply to read") {
-		t.Fatalf("model asked %d times; logs = %q", len(f.outcomeAsked), logs())
+	f.mu.Lock()
+	asked := len(f.outcomeAsked)
+	f.mu.Unlock()
+	if asked != 0 || !strings.Contains(logs(), "outcome: no agent reply to read") {
+		t.Fatalf("model asked %d times; logs = %q", asked, logs())
 	}
 }
 
@@ -145,9 +148,8 @@ func TestTaskOutcomeReadsAcceptedReview(t *testing.T) {
 	})
 	t.Run("fallback", func(t *testing.T) {
 		database := todoTestDB(t)
-		s, f, todo := outcomeEnv(t, database, outcomeReply)
+		s, f, todo, logs := outcomeEnvCapturingLogs(t, database)
 		f.setItems(outcomeLeadInTurn()...)
-		logs := outcomeLogs(s)
 		acceptReviewed(t, s, todo, note, "PR 合并") // f.outcome empty: the model fails
 		list, _ := database.ListTodoDecisions(context.Background(), todo.ID, true)
 		if len(list) != 1 || list[0].Source != db.DecisionOutcome || list[0].Choice != note {
@@ -191,9 +193,8 @@ func TestTaskOutcomeReportTextNotDetail(t *testing.T) {
 // nothing is left to fall back on, so no conclusion is written (no row, no timeline line) and the log says why.
 func TestTaskOutcomeNothingUsableWritesNoConclusion(t *testing.T) {
 	database := todoTestDB(t)
-	s, f, todo := outcomeEnv(t, database, outcomeReply)
+	s, f, todo, logs := outcomeEnvCapturingLogs(t, database)
 	f.setItems(outcomeLeadInTurn()...)
-	logs := outcomeLogs(s)
 	acceptReviewed(t, s, todo, "", "PR 合并")
 	if list, _ := database.ListTodoDecisions(context.Background(), todo.ID, true); len(list) != 0 {
 		t.Fatalf("decisions = %+v, want none", list)
@@ -225,8 +226,7 @@ func TestTaskOutcomeFallbackLogged(t *testing.T) {
 		{"model", taskOutcome{Outcome: "修好了"}, nil, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s, _, todo := outcomeEnv(t, nil, outcomeReply)
-			logs := outcomeLogs(s)
+			s, _, todo, logs := outcomeEnvCapturingLogs(t, nil)
 			s.tasks.outcomeAsk = func(context.Context, prompts.TodoOutcomeInput) (taskOutcome, error) { return c.out, c.err }
 			s.recordTaskOutcome(todo, time.Now().UTC())
 			log := kbEng(t, s).Store.Log("天气-app", 10)

@@ -39,10 +39,10 @@ type labsHost interface {
 
 type tierHost interface {
 	platform.Base
-	ReadTierProfiles(context.Context) (int64, []assistantwire.ModelProfile, error)
+	ReadTierProfiles(context.Context, string) (int64, []assistantwire.ModelProfile, error)
 	ListTierProfiles(context.Context) (string, []assistantwire.ModelProfile, error)
 	// SaveTierProfiles edits the catalog under its write lock and records the returned history paths.
-	SaveTierProfiles(context.Context, func(int64, []assistantwire.ModelProfile, time.Time) ([]string, error)) (string, error)
+	SaveTierProfiles(context.Context, bool, func(int64, []assistantwire.ModelProfile, time.Time) ([]string, error)) (string, error)
 	CheckEditedTiers(ctx context.Context, tiers map[string]assistantwire.ModelTier, edited string, before *assistantwire.ModelTier) error
 	ManagedTierLaunchers(context.Context) iter.Seq2[string, bool]
 	ComputerTierLaunchers(ctx context.Context, refresh bool) []string

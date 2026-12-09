@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -266,20 +265,5 @@ func (s *Service) modelProfileContext(ctx context.Context) *prompts.SnapshotProf
 	s.models().LockModels() // the profiles and the state of one switch, not one from either side of it
 	p, active, err := s.models().ActiveModelProfile(ctx)
 	s.models().UnlockModels()
-	switch {
-	case err != nil:
-		return &prompts.SnapshotProfile{Unreadable: true}
-	case p == nil && active != "":
-		return &prompts.SnapshotProfile{ID: active, Gone: true}
-	case p == nil:
-		return nil
-	}
-	out := &prompts.SnapshotProfile{ID: p.ID, Name: p.Name}
-	for _, name := range slices.Sorted(maps.Keys(p.Tiers)) {
-		t := p.Tiers[name]
-		// The first candidate, with how many others follow it: the whole list would grow every turn's snapshot.
-		out.Tiers = append(out.Tiers, prompts.SnapshotTier{Name: name, Launcher: t.Launcher, Model: t.Model, Effort: t.Effort, Speed: t.Speed,
-			PermissionMode: t.PermissionMode, Description: t.Description, More: len(t.List()) - 1, Aliases: t.Aliases})
-	}
-	return out
+	return prompts.ModelProfileSnapshot(p, active, err)
 }

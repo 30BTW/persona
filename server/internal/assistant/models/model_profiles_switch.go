@@ -74,7 +74,8 @@ func (c *Component) modelProfileSwitchLocked(ctx context.Context, id string, by 
 	if p.Purposes, err = c.normalizeProfilePurposes(ctx, p.Purposes, map[string]ModelRecord{}, stored); err != nil {
 		return modelProfileSwitch{}, false, err
 	}
-	if err := c.checkModelProfile(ctx, &p, stored); err != nil {
+	// A live role edit can leave a historical supervise tier in the saved profile.
+	if err := c.checkModelProfile(ctx, &p, customTierCount(p.Tiers), stored); err != nil {
 		return modelProfileSwitch{}, false, err
 	}
 	state, err := c.ReadModelProfileState(ctx)
@@ -180,6 +181,7 @@ func (c *Component) modelProfileSwitchLocked(ctx context.Context, id string, by 
 		writes[LaunchersManagedKey] = persistedLaunchers(stored)
 	}
 	state.Active, state.At, state.By = id, now, by
+	state.RoleRevision++
 	state.pushRollback(*image)
 	state.record(ModelProfileEvent{At: now, Action: "switch", From: sw.From, To: id, By: by, Changed: sw.Changed})
 	writes[ModelProfileStateKey] = state
@@ -325,6 +327,7 @@ func (c *Component) modelProfileRollbackLocked(ctx context.Context, targetID str
 		return sw, false, nil
 	}
 	state.Active, state.At, state.By = prev.Profile, now, by
+	state.RoleRevision++
 	if remaining := slices.Clone(stack[:idx]); len(remaining) > 0 {
 		state.SetRollbacks(remaining)
 	} else {

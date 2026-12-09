@@ -311,7 +311,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	dedicatedInstructions := execution.TaskInstructions != "" && slices.Contains(argv, codexTaskConfig(execution.TaskInstructions))
 	if execution.CodexEffortFallback == proto.CodexFallbackAnnounced {
 		runs.Effort = execution.Effort
-	} else if !(runtime.GOOS == "windows" && codexModeIsReadOnly(mode) && !codexOnRemote(argv)) && (clearingSession(ctx) != nil || shouldPrepareCodexThread(argv, cwd, runs, dedicatedInstructions)) {
+	} else if !(runtime.GOOS == "windows" && codexModeIsReadOnly(mode) && !codexOnRemote(argv)) && (clearingSession(ctx) != nil || execution.CompactHandoffID != "" || shouldPrepareCodexThread(argv, cwd, runs, dedicatedInstructions)) {
 		var err error
 		prepared, err = n.prepareCodexEffort(ctx, launch, argv, cwd, execution)
 		if err != nil {
@@ -341,6 +341,14 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 				prepared.discard()
 			}
 		}()
+		if execution.CompactHandoffID != "" {
+			var err error
+			prompt, err = deliverCompactHandoff(ctx, prompt, execution.CompactHandoffID, prepared.injectHandoff)
+			if err != nil {
+				n.logf("could not confirm compact handoff import: %v", err)
+				return nil, unknownStartOutcome()
+			}
+		}
 		argv = []string{argv[0], "--remote", prepared.server.spec.Endpoint}
 		if noAltScreen {
 			argv = append(argv, "--no-alt-screen")

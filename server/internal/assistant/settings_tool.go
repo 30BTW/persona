@@ -2045,6 +2045,6 @@ func (s *Service) setModelTiers(ctx context.Context, raw json.RawMessage) (*ownC
 	}
 	return &ownChange{
 		cardText: proposal.CardText, apply: proposal.Apply,
-		revision: &revision, modelProfileWrite: true, profileAfter: after, applyChecksProposal: true,
+		revision: &revision, modelProfileWrite: !proposal.EditsLiveRoles(), profileAfter: after, applyChecksProposal: true,
 	}, nil
 }

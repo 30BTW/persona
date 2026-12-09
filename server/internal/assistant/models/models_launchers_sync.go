@@ -244,9 +244,9 @@ func (c *Component) gatewayModelBindings(ctx context.Context) map[string][]strin
 			}
 		}
 	}
-	profile, _, err := c.ActiveModelProfile(ctx)
+	profile, err := c.ActiveTiers(ctx)
 	if err != nil {
-		return nil
+		return byLauncher
 	}
 	if profile != nil {
 		for _, tier := range profile.Tiers {

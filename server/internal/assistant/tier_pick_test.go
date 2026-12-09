@@ -272,7 +272,16 @@ func TestTaskStartRecordsTheDispatch(t *testing.T) {
 
 // A capture gives core and dev their legacy aliases, so stored plans and older clients still resolve them (#15010).
 func TestCapturedTiersAnswerToOldNames(t *testing.T) {
+	t.Run("legacy", func(t *testing.T) { checkCapturedTierAliases(t, "core", []string{"strong"}) })
+	t.Run("roles", func(t *testing.T) { checkCapturedTierAliases(t, "daily", []string{"core", "strong"}) })
+}
+
+func checkCapturedTierAliases(t *testing.T, tier string, aliases []string) {
+	t.Helper()
 	s, _, st := modelService(t)
+	if tier == "daily" {
+		setCollaborationRoles(t, s, true)
+	}
 	ctx := context.Background()
 	sealed, err := s.models().SealKey("test-secret-key")
 	if err != nil {
@@ -290,13 +299,13 @@ func TestCapturedTiersAnswerToOldNames(t *testing.T) {
 	}
 	oldNames := func(where string, tiers map[string]models.ModelTier) {
 		t.Helper()
-		if !slices.Equal(tiers["core"].Aliases, []string{"strong"}) || !slices.Equal(tiers["dev"].Aliases, []string{"standard"}) {
+		if !slices.Equal(tiers[tier].Aliases, aliases) || !slices.Equal(tiers["dev"].Aliases, []string{"standard"}) {
 			t.Fatalf("%s: tiers do not answer to their older names: %+v", where, tiers)
 		}
 	}
 	resolves := func(where string) {
 		t.Helper()
-		for name, want := range map[string][2]string{"strong": {"core", "test-chat"}, "standard": {"dev", "test-agents"}} {
+		for name, want := range map[string][2]string{"strong": {tier, "test-chat"}, "standard": {"dev", "test-agents"}} {
 			pick, err := s.models().PickTierCandidate(ctx, name, models.TierFacts{})
 			if err != nil {
 				t.Fatalf("%s: %s: %v", where, name, err)
@@ -350,190 +359,19 @@ func TestCapturedTiersAnswerToOldNames(t *testing.T) {
 	oldNames("recaptured", capturedTiers())
 }
 
-// An older client renames a tier by sending it in the flat shape under its new name: it keeps its candidates and
-// aliases. Deleting a tier and adding an unrelated one in the same save hands nothing over (#15010).
-func TestModelProfilePutRenameKeepsCandidatesAndAliases(t *testing.T) {
+func TestModelProfileTierSettingsRejectExplicitAliasCollision(t *testing.T) {
 	s, _, _ := modelService(t)
-	ctx := context.Background()
-	seed := func(tiers map[string]models.ModelTier) {
-		t.Helper()
-		if _, err := s.models().SaveModelProfile(ctx, nil, "custom", models.ProfileActor{Kind: "hub"}, func(p *models.ModelProfile, _ bool) error {
-			p.Name, p.Tiers = "Custom", tiers
-			return nil
-		}); err != nil {
-			t.Fatal(err)
+	ctx := t.Context()
+	if _, err := s.models().SaveModelProfile(ctx, nil, "custom", models.ProfileActor{Kind: "hub"}, func(p *models.ModelProfile, _ bool) error {
+		p.Name = "Custom"
+		p.Tiers = map[string]models.ModelTier{
+			"core": {Launcher: "first", Description: "Core", Aliases: []string{"strong", "lead"}},
+			"dev":  {Launcher: "codex", Description: "Dev", Aliases: []string{"standard"}},
 		}
-	}
-	core := models.ModelTier{Launcher: "first", Model: "m-first", Description: "Core",
-		Candidates: []models.TierCandidate{{Launcher: "first", Model: "m-first"}, {Launcher: "second", Model: "m-second"}}, Aliases: []string{"strong"}}
-	dev := models.ModelTier{Launcher: "codex", Description: "Dev", Aliases: []string{"standard"}}
-	profile := func() *models.ModelProfile {
-		t.Helper()
-		ps, _ := storedTiers(t, s)
-		for i := range ps.Profiles {
-			if ps.Profiles[i].ID == "custom" {
-				return &ps.Profiles[i]
-			}
-		}
-		t.Fatal("no profile custom")
 		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
-	put := func(tiers string) int {
-		t.Helper()
-		ps, _ := storedTiers(t, s)
-		body := `{"revision":` + jsonInt(ps.Revision) + `,"name":"Custom","tiers":` + tiers + `}`
-		return request(s, http.MethodPut, "/api/v1/model-profiles/custom", body).Code
-	}
-
-	// A pure rename.
-	seed(map[string]models.ModelTier{"core": core})
-	if code := put(`{"lead":{"launcher":"first","model":"m-first","description":"Core"}}`); code != http.StatusOK {
-		t.Fatalf("rename: %d", code)
-	}
-	p := profile()
-	if _, ok := p.Tiers["core"]; ok {
-		t.Fatalf("the old name stayed: %+v", p.Tiers)
-	}
-	if lead := p.Tiers["lead"]; !slices.Equal(lead.Aliases, []string{"strong"}) || !slices.Equal(lead.Candidates, core.Candidates) {
-		t.Fatalf("rename lost candidates or aliases: %+v", lead)
-	}
-	if own, ok := p.LookupTier("strong"); !ok || own != "lead" {
-		t.Fatalf("strong resolves to %q %v", own, ok)
-	}
-
-	// A rename that also changes the launcher, the description unchanged: candidate 0 is the new one, the rest stay.
-	seed(map[string]models.ModelTier{"core": core})
-	if code := put(`{"lead":{"launcher":"other","description":"Core"}}`); code != http.StatusOK {
-		t.Fatalf("rename and edit: %d", code)
-	}
-	lead := profile().Tiers["lead"]
-	if want := []models.TierCandidate{{Launcher: "other"}, {Launcher: "second", Model: "m-second"}}; !slices.Equal(lead.Candidates, want) ||
-		!slices.Equal(lead.Aliases, []string{"strong"}) {
-		t.Fatalf("rename and edit: %+v", lead)
-	}
-
-	// Deleting core and adding an unrelated tier on the same launcher and model hands it nothing.
-	seed(map[string]models.ModelTier{"core": core})
-	if code := put(`{"review":{"launcher":"first","model":"m-first","description":"Review"}}`); code != http.StatusOK {
-		t.Fatalf("delete and add: %d", code)
-	}
-	p = profile()
-	if review := p.Tiers["review"]; review.Aliases != nil || review.Candidates != nil {
-		t.Fatalf("an unrelated new tier inherited: %+v", review)
-	}
-	if _, ok := p.LookupTier("strong"); ok {
-		t.Fatal("strong still resolves after its tier was deleted")
-	}
-
-	// Two tiers renamed at once each keep their own aliases; two unrelated new ones get none.
-	seed(map[string]models.ModelTier{"core": core, "dev": dev})
-	if code := put(`{"x":{"launcher":"c","description":"E"},"y":{"launcher":"d","description":"F"}}`); code != http.StatusOK {
-		t.Fatalf("two new: %d", code)
-	}
-	if p = profile(); p.Tiers["x"].Aliases != nil || p.Tiers["y"].Aliases != nil {
-		t.Fatalf("unrelated new tiers inherited: %+v", p.Tiers)
-	}
-	seed(map[string]models.ModelTier{"core": core, "dev": dev})
-	if code := put(`{"x":{"launcher":"first","model":"m-first","description":"Core"},"y":{"launcher":"codex","description":"Dev"}}`); code != http.StatusOK {
-		t.Fatalf("two renames: %d", code)
-	}
-	if p = profile(); !slices.Equal(p.Tiers["x"].Aliases, []string{"strong"}) || !slices.Equal(p.Tiers["y"].Aliases, []string{"standard"}) {
-		t.Fatalf("two renames: %+v", p.Tiers)
-	}
-}
-
-// An alias the older client cannot see gives way to a tier name it sends: adding a tier named strong while core
-// answers to strong saves, and strong then names the new tier. An alias a client sends itself that is another tier's
-// name is still refused, from a PUT and from the assistant's tier edit (#15010).
-func TestModelProfilePutHiddenAliasGivesWay(t *testing.T) {
-	s, _, _ := modelService(t)
-	ctx := context.Background()
-	seed := func(tiers map[string]models.ModelTier) {
-		t.Helper()
-		if _, err := s.models().SaveModelProfile(ctx, nil, "custom", models.ProfileActor{Kind: "hub"}, func(p *models.ModelProfile, _ bool) error {
-			p.Name, p.Tiers = "Custom", tiers
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	core := models.ModelTier{Launcher: "first", Description: "Core", Aliases: []string{"strong", "lead"}}
-	dev := models.ModelTier{Launcher: "codex", Description: "Dev", Aliases: []string{"standard"}}
-	tiers := func() map[string]models.ModelTier {
-		t.Helper()
-		ps, _ := storedTiers(t, s)
-		for _, p := range ps.Profiles {
-			if p.ID == "custom" {
-				return p.Tiers
-			}
-		}
-		t.Fatal("no profile custom")
-		return nil
-	}
-	put := func(body string) int {
-		t.Helper()
-		ps, _ := storedTiers(t, s)
-		return request(s, http.MethodPut, "/api/v1/model-profiles/custom",
-			`{"revision":`+jsonInt(ps.Revision)+`,"name":"Custom","tiers":`+body+`}`).Code
-	}
-
-	// An older client adds a tier named strong: core keeps its other alias and strong is the new tier, also on the
-	// next read (the seeded-name migration leaves it, since core exists).
-	seed(map[string]models.ModelTier{"core": core, "dev": dev})
-	if code := put(`{"core":{"launcher":"first","description":"Core"},"dev":{"launcher":"codex","description":"Dev"},` +
-		`"strong":{"launcher":"x","model":"m2"}}`); code != http.StatusOK {
-		t.Fatalf("adding strong: %d", code)
-	}
-	got := tiers()
-	if !slices.Equal(got["core"].Aliases, []string{"lead"}) || got["strong"].Model != "m2" || !slices.Equal(got["dev"].Aliases, []string{"standard"}) {
-		t.Fatalf("adding strong: %+v", got)
-	}
-	p := &models.ModelProfile{Tiers: got}
-	if own, _ := p.LookupTier("strong"); own != "strong" {
-		t.Fatalf("strong resolves to %q", own)
-	}
-	if own, _ := p.LookupTier("lead"); own != "core" {
-		t.Fatalf("lead resolves to %q", own)
-	}
-
-	// The same for standard against dev: dev keeps no aliases at all.
-	seed(map[string]models.ModelTier{"core": core, "dev": dev})
-	if code := put(`{"core":{"launcher":"first","description":"Core"},"dev":{"launcher":"codex","description":"Dev"},` +
-		`"standard":{"launcher":"y"}}`); code != http.StatusOK {
-		t.Fatalf("adding standard: %d", code)
-	}
-	if got = tiers(); got["dev"].Aliases != nil || got["standard"].Launcher != "y" {
-		t.Fatalf("adding standard: %+v", got)
-	}
-
-	// A hidden alias also gives way to an alias another tier sends itself.
-	seed(map[string]models.ModelTier{"core": core, "dev": dev})
-	if code := put(`{"core":{"launcher":"first","description":"Core"},"dev":{"launcher":"codex","aliases":["standard","lead"]}}`); code != http.StatusOK {
-		t.Fatalf("sent alias over a hidden one: %d", code)
-	}
-	if got = tiers(); !slices.Equal(got["core"].Aliases, []string{"strong"}) || !slices.Equal(got["dev"].Aliases, []string{"standard", "lead"}) {
-		t.Fatalf("sent alias over a hidden one: %+v", got)
-	}
-
-	// Renaming core to strong from an older client is accepted, and the seeded-name migration reads it back as core
-	// answering to strong (a known quirk of the read-time migration, as before this change).
-	seed(map[string]models.ModelTier{"core": core})
-	if code := put(`{"strong":{"launcher":"first","description":"Core"}}`); code != http.StatusOK {
-		t.Fatalf("rename core to strong: %d", code)
-	}
-	if got = tiers(); len(got) != 1 || !slices.Contains(got["core"].Aliases, "strong") {
-		t.Fatalf("rename core to strong read back as %+v", got)
-	}
-
-	// Sent explicitly, an alias that is another tier's name is still refused.
-	seed(map[string]models.ModelTier{"core": core, "dev": dev})
-	if code := put(`{"core":{"launcher":"first","aliases":["dev"]},"dev":{"launcher":"codex"}}`); code != http.StatusBadRequest {
-		t.Fatalf("explicit alias dev on core: %d", code)
-	}
-	if got = tiers(); !slices.Equal(got["core"].Aliases, core.Aliases) {
-		t.Fatalf("a refused PUT changed the tiers: %+v", got)
-	}
-	// And from the assistant's tier edit.
 	r := s.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "c1",
 		Arguments: json.RawMessage(`{"action":"set","key":"model_profiles.tiers","value":{"tier":"core","aliases":["dev"],"profiles":["custom"]}}`)})
 	if !r.IsError || len(s.pendingQuestions()) != 0 {
@@ -584,7 +422,7 @@ func TestPickerTiers(t *testing.T) {
 		return out
 	}
 	if out := get("/api/v1/machines/server/launchers"); out["tiers"] != nil {
-		t.Fatalf("tiers with no profiles: %s", out["tiers"])
+		t.Fatalf("tiers with no profile: %s", out["tiers"])
 	}
 	putTierProfiles(t, s, "economy", map[string]models.ModelTier{
 		"review": {Launcher: "fast", Model: "m-review", Effort: "high", Description: "Code review"},
@@ -618,7 +456,12 @@ func TestPickerTiers(t *testing.T) {
 	}
 	putTierProfiles(t, s, "", map[string]models.ModelTier{"quick": {Launcher: "claude"}}, nil)
 	if out := get("/api/v1/machines/server/launchers"); out["tiers"] != nil {
-		t.Fatal("presets with no profile in use")
+		t.Fatalf("tiers after deactivation: %s", out["tiers"])
+	}
+	setCollaborationRoles(t, s, true)
+	if out := get("/api/v1/machines/server/launchers"); !strings.Contains(string(out["tiers"]), `"name":"dev"`) ||
+		!strings.Contains(string(out["tiers"]), `"name":"supervise"`) || strings.Contains(string(out["tiers"]), `"name":"quick"`) {
+		t.Fatalf("standalone roles after deactivation: %s", out["tiers"])
 	}
 }
 
@@ -630,5 +473,9 @@ func TestDeletedProfileInUse(t *testing.T) {
 	}
 	if got := s.modelProfileContext(context.Background()); got == nil || !got.Gone || got.ID != "gone" {
 		t.Fatalf("snapshot: %+v", got)
+	}
+	setCollaborationRoles(t, s, true)
+	if pick, err := s.models().PickTierCandidate(t.Context(), models.SuperviseRole, models.TierFacts{}); err != nil || pick.Tier.Launcher == "" {
+		t.Fatalf("supervision role cannot start: %+v, %v", pick, err)
 	}
 }

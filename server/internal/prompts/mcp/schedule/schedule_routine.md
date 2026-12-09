@@ -110,7 +110,7 @@ Inherits Main launcher/model/effort (or `tier`); keeps permission mode. `fresh_e
     },
     "tier": {
       "type": "string",
-      "description": "preset from 模型档位; replaces launcher/model/effort"
+      "description": "role; replaces launcher/model/effort"
     }
   }
 }

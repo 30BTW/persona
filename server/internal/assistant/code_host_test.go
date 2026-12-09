@@ -158,6 +158,7 @@ func TestAcceptedReadsNodeAdapterDelivery(t *testing.T) {
 			})
 			deliveryOn(t, s)
 			s.deploy.forge = &fakeForge{}
+			todosTold(t, s) // Drain the fixture's pending publication before replacing its devices.
 			d := reviewAdapterDevices(s, tc.link, tc.detail)
 
 			reply, err := acceptReview(s, todo.ID, map[string]any{

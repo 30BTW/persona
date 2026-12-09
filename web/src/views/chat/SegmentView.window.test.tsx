@@ -7,6 +7,7 @@ import { emptyTaskIndex } from "../../lib/tasks";
 import { chatLines, type Segment } from "../../lib/turns";
 import type { Item } from "../../lib/types";
 import { ChatContext } from "./chat-context";
+import { openToCall } from "./jump";
 import { clearReveal, revealItem } from "./search-reveal";
 import { SegmentView } from "./SegmentView";
 
@@ -33,10 +34,11 @@ class FakeIntersectionObserver {
   }
 }
 
-function segment(): Segment {
+function segment(work: Item[] = []): Segment {
   const items: Item[] = [
     { id: "u1#0", seq: 1, role: "user", kind: "text", text: "Find the synthetic question" },
-    { id: "a2#0", seq: 2, role: "assistant", kind: "text", text: "The **synthetic answer** is ready." },
+    ...work,
+    { id: "a2#0", seq: 2 + work.length, role: "assistant", kind: "text", text: "The **synthetic answer** is ready." },
   ];
   const line = chatLines(items).find((l) => l.kind === "segment");
   if (!line || line.kind !== "segment") throw new Error("fixture has no exchange");
@@ -70,13 +72,37 @@ describe("deferred long-chat exchanges", () => {
     windowDrawn.mockClear();
   });
 
-  function draw(seg: Segment, watch?: typeof offscreen, live = false) {
+  function draw(seg: Segment, watch?: typeof offscreen, live = false, collaborationRoles?: boolean) {
     root.render(
-      <ChatContext.Provider value={{ tasks: emptyTaskIndex(), subagents: [], scope: "m/s:", windowHistory: true, windowDrawn }}>
+      <ChatContext.Provider value={{ tasks: emptyTaskIndex(), subagents: [], scope: "m/s:", windowHistory: true, windowDrawn, collaborationRoles }}>
         <SegmentView seg={seg} live={live} mid="m" sid="s" streaming={live ? "Live synthetic words" : undefined} expandFold={async () => {}} offscreen={watch} />
       </ChatContext.Provider>,
     );
   }
+
+  it("makes collaboration a directly reachable sibling of folded tools only when enabled", async () => {
+    const seg = segment([
+      { id: "read#0", seq: 2, role: "assistant", kind: "tool_use", tool_name: "Read", tool_use_id: "read" },
+      { id: "role#0", seq: 3, role: "assistant", kind: "tool_use", tool_name: "mcp__persona__task_spawn", tool_use_id: "review", tool_input: { tier: "review", title: "Check the outline" } },
+      { id: "result#0", seq: 4, role: "user", kind: "tool_result", tool_use_id: "review", text: '{"session_id":"review-session","launch":{"preset":"review"}}' },
+    ]);
+    const role = () => host.querySelector('[data-collaboration-role="review"]');
+    await act(async () => draw(seg, undefined, false, true));
+    await act(async () => vi.dynamicImportSettled());
+    expect(role()?.parentElement).toBe(host.querySelector("[data-segment]"));
+    expect(role()?.getAttribute("data-tool-use")).toBe("review");
+    expect(role()?.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector('[data-tool-use="read"]')).toBeNull();
+    await act(async () => expect(openToCall("m/s:", "review")).toBe(true));
+    expect(host.querySelector('[data-tool-use="read"]')).toBeNull();
+
+    await act(async () => draw(seg, undefined, false, false));
+    expect(role()).toBeNull();
+    expect(host.querySelector('[data-tool-use="review"]')).toBeNull();
+    await act(async () => expect(openToCall("m/s:", "review")).toBe(true));
+    expect(host.querySelector('[data-work-group] [data-action-row][data-tool-use="review"]')).not.toBeNull();
+    expect(role()).toBeNull();
+  });
 
   it("keeps the section and estimate, mounts near the viewport, and stays mounted", async () => {
     const seg = segment();

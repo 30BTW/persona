@@ -32,6 +32,18 @@ func baseHandoffData() prompts.TodoContextHandoff {
 	}
 }
 
+func TestLegacySnapshotRetainsCharacterCapAndOriginalRange(t *testing.T) {
+	data := baseHandoffData()
+	data.InitialPrompt = strings.Repeat("Task requirement.\n", 3000)
+	got := RenderSnapshot(data, "", "", false, LegacySnapshotOptions())
+	if n := utf8.RuneCountInString(got.Text()); n > legacySummaryRunes || !strings.Contains(got.Text(), handoffEndMarker) {
+		t.Fatalf("invalid stable handoff length %d", n)
+	}
+	if got.Budget().LimitTokens != 0 || len(got.SourceRanges()) != 1 || got.SourceRanges()[0] != data.SourceRanges[0] {
+		t.Fatalf("stable handoff changed source references or added a token budget: %+v", got)
+	}
+}
+
 func TestRenderSnapshotPreservesShortMediumAndLongInitialPrompt(t *testing.T) {
 	tailConstraint := "HARD_CONSTRAINT_END: never modify public wire types and run go test -race."
 	cases := []struct {
@@ -43,6 +55,7 @@ func TestRenderSnapshotPreservesShortMediumAndLongInitialPrompt(t *testing.T) {
 		{name: "medium_3300_ascii_prompt", padRunes: 3300, fillChunk: "requirement line with constraint details.\n"},
 		{name: "medium_3300_multibyte_cjk_emoji", padRunes: 3300, fillChunk: "约束条件：保留完整首条任务说明🚀"},
 		{name: "near_cap_7500_runes", padRunes: 7500, fillChunk: "step-check "},
+		{name: "long_18000_rune_request", padRunes: 18000, fillChunk: "Detailed requirement with references.\n"},
 	}
 
 	for _, tc := range cases {
@@ -67,12 +80,13 @@ func TestRenderSnapshotPreservesShortMediumAndLongInitialPrompt(t *testing.T) {
 
 			data.InitialPrompt = initial
 			data.RecentTurns = remaining
-			got, gaps := RenderSnapshot(data, sourceHint, TranscriptSourceHint(data.SourceMachine, data.SourceSession), preserveOpening)
+			snapshot := RenderSnapshot(data, sourceHint, TranscriptSourceHint(data.SourceMachine, data.SourceSession), preserveOpening, SnapshotOptions{})
+			got, gaps := snapshot.Text(), snapshot.Gaps()
 			if !utf8.ValidString(got) {
 				t.Fatal("rendered summary contains invalid UTF-8")
 			}
-			if utf8.RuneCountInString(got) > MaxSummaryRunes {
-				t.Fatalf("summary exceeded hard cap: %d > %d", utf8.RuneCountInString(got), MaxSummaryRunes)
+			if snapshot.Budget().KeptTokens+snapshot.Budget().ReservedTokens > snapshot.Budget().LimitTokens {
+				t.Fatalf("summary exceeded token budget: %+v", snapshot.Budget())
 			}
 			if len(gaps) != 0 {
 				t.Fatalf("expected no truncation gaps for %d-rune initial prompt, got %+v", utf8.RuneCountInString(prompt), gaps)
@@ -91,9 +105,9 @@ func TestRenderSnapshotPreservesShortMediumAndLongInitialPrompt(t *testing.T) {
 }
 
 func TestRenderSnapshotOverCapInitialPromptIsExplicitlyMarkedAndUTF8Safe(t *testing.T) {
-	// 12,000 runes of mixed multi-byte CJK + 4-byte emoji + ASCII exceeding InitialPromptCap (8,000).
+	// Mixed multi-byte CJK, four-byte emoji and ASCII beyond the initial prompt cap.
 	unit := "中文硬约束🔒check-"
-	raw := strings.Repeat(unit, 1200)
+	raw := strings.Repeat(unit, 3000)
 	// Inject an invalid UTF-8 byte to confirm output is always valid UTF-8.
 	raw = raw[:60] + string([]byte{0xff, 0xfe}) + raw[60:]
 
@@ -103,12 +117,14 @@ func TestRenderSnapshotOverCapInitialPromptIsExplicitlyMarkedAndUTF8Safe(t *test
 		{Speaker: "assistant", Text: "Ran initial verification."},
 	}
 
-	got, gaps := RenderSnapshot(data, "to-do todo_1 notes", "predecessor transcript box/sess_old", false)
+	snapshot := RenderSnapshot(data, "to-do todo_1 notes", "predecessor transcript box/sess_old", false, SnapshotOptions{})
+
+	got, gaps := snapshot.Text(), snapshot.Gaps()
 	if !utf8.ValidString(got) {
 		t.Fatal("rendered summary contains invalid UTF-8")
 	}
-	if utf8.RuneCountInString(got) > MaxSummaryRunes {
-		t.Fatalf("summary exceeded hard cap: %d > %d", utf8.RuneCountInString(got), MaxSummaryRunes)
+	if snapshot.Budget().KeptTokens+snapshot.Budget().ReservedTokens > snapshot.Budget().LimitTokens {
+		t.Fatalf("summary exceeded token budget: %+v", snapshot.Budget())
 	}
 	if !strings.Contains(got, "[truncated: showing first ") || !strings.Contains(got, "to-do todo_1 notes") || !strings.Contains(got, "report_to_supervisor") {
 		t.Fatalf("over-cap initial prompt missing explicit truncation marker or recovery hint:\n%s", got)
@@ -148,7 +164,8 @@ func TestResolveInitialPromptMultiTurnAndTruncatedTranscriptRetention(t *testing
 	data.TodoID = "todo_9"
 	data.InitialPrompt = initial
 	data.RecentTurns = remaining
-	got, gaps := RenderSnapshot(data, sourceHint, TranscriptSourceHint("box", "sess_long"), preserveOpening)
+	snapshot := RenderSnapshot(data, sourceHint, TranscriptSourceHint("box", "sess_long"), preserveOpening, SnapshotOptions{})
+	got, gaps := snapshot.Text(), snapshot.Gaps()
 	if len(gaps) != 0 {
 		t.Fatalf("expected no gaps, got %+v", gaps)
 	}
@@ -181,7 +198,8 @@ func TestResolveInitialPromptFallbackAndDistinctOpeningTurn(t *testing.T) {
 		data := baseHandoffData()
 		data.InitialPrompt = initial
 		data.RecentTurns = remaining
-		got, gaps := RenderSnapshot(data, sourceHint, "", false)
+		snapshot := RenderSnapshot(data, sourceHint, "", false, SnapshotOptions{})
+		got, gaps := snapshot.Text(), snapshot.Gaps()
 		if len(gaps) != 0 || !strings.Contains(got, tail) || !strings.Contains(got, "Step 12 done.") {
 			t.Fatalf("fallback initial prompt not preserved across 12 turns: gaps=%+v", gaps)
 		}
@@ -205,7 +223,8 @@ func TestResolveInitialPromptFallbackAndDistinctOpeningTurn(t *testing.T) {
 		data := baseHandoffData()
 		data.InitialPrompt = initial
 		data.RecentTurns = remaining
-		got, gaps := RenderSnapshot(data, sourceHint, TranscriptSourceHint("box", "sess_3"), preserveOpening)
+		snapshot := RenderSnapshot(data, sourceHint, TranscriptSourceHint("box", "sess_3"), preserveOpening, SnapshotOptions{})
+		got, gaps := snapshot.Text(), snapshot.Gaps()
 		if len(gaps) != 0 {
 			t.Fatalf("expected no gaps, got %+v", gaps)
 		}
@@ -255,9 +274,10 @@ func TestRenderSnapshotOrdinaryLongTurnAndExtremeOverflow(t *testing.T) {
 	t.Run("ordinary_long_turn_marks_truncation_explicitly", func(t *testing.T) {
 		data := baseHandoffData()
 		data.RecentTurns = []prompts.TodoContextTurn{
-			{Speaker: "assistant", Text: strings.Repeat("日志分析内容", 250)}, // 1,500 runes > 600
+			{Speaker: "assistant", Text: strings.Repeat("日志分析内容", 500)}, // 3,000 runes > 2,600
 		}
-		got, gaps := RenderSnapshot(data, "", "", false)
+		snapshot := RenderSnapshot(data, "", "", false, SnapshotOptions{})
+		got, gaps := snapshot.Text(), snapshot.Gaps()
 		if len(gaps) != 0 {
 			t.Fatalf("ordinary turn clip should not add initial_prompt gap, got %+v", gaps)
 		}
@@ -271,7 +291,8 @@ func TestRenderSnapshotOrdinaryLongTurnAndExtremeOverflow(t *testing.T) {
 		data := baseHandoffData()
 		data.Request = same
 		data.InitialPrompt = same
-		got, _ := RenderSnapshot(data, "", "", false)
+		snapshot := RenderSnapshot(data, "", "", false, SnapshotOptions{})
+		got := snapshot.Text()
 		if strings.Count(got, same) != 1 {
 			t.Fatalf("identical request and initial prompt duplicated (%d times):\n%s", strings.Count(got, same), got)
 		}
@@ -280,15 +301,16 @@ func TestRenderSnapshotOrdinaryLongTurnAndExtremeOverflow(t *testing.T) {
 	t.Run("extreme_overflow_stays_under_cap_with_explicit_marker_and_gap", func(t *testing.T) {
 		data := baseHandoffData()
 		data.InitialPrompt = strings.Repeat("核心约束🌟", 4000)
-		for i := range 80 {
+		for i := range 240 {
 			data.Criteria = append(data.Criteria, fmt.Sprintf("Criterion %d: %s", i, strings.Repeat("verify-detail-", 25)))
 		}
-		got, gaps := RenderSnapshot(data, "to-do todo_1 notes", "", false)
+		snapshot := RenderSnapshot(data, "to-do todo_1 notes", "", false, SnapshotOptions{})
+		got, gaps := snapshot.Text(), snapshot.Gaps()
 		if !utf8.ValidString(got) {
 			t.Fatal("extreme overflow output contains invalid UTF-8")
 		}
-		if utf8.RuneCountInString(got) > MaxSummaryRunes {
-			t.Fatalf("extreme overflow exceeded cap: %d > %d", utf8.RuneCountInString(got), MaxSummaryRunes)
+		if snapshot.Budget().KeptTokens+snapshot.Budget().ReservedTokens > snapshot.Budget().LimitTokens {
+			t.Fatalf("extreme overflow exceeded token budget: %+v", snapshot.Budget())
 		}
 		if !strings.Contains(got, "[truncated: handoff summary exceeded ") || !strings.HasSuffix(got, handoffEndMarker) {
 			t.Fatalf("extreme overflow missing explicit marker or end sentinel:\n%s", got[max(0, len(got)-400):])
@@ -384,6 +406,71 @@ func TestExtractTranscriptAttributesMessageSourceToPersona(t *testing.T) {
 	for i, want := range wantSpeakers {
 		if turns[i].Speaker != want {
 			t.Errorf("turn %d speaker = %q, want %q (text=%q)", i, turns[i].Speaker, want, turns[i].Text)
+		}
+	}
+}
+
+func TestCompactHandoffBudgetAndSourceRanges(t *testing.T) {
+	data := baseHandoffData()
+	data.InitialPrompt = "Keep the original constraint."
+	output := "ancient command output\n" + strings.Repeat("filler test output\n", 140) + "recent failure tail"
+	code := 3
+	items := []proto.Item{
+		{Seq: 70, Role: "assistant", Kind: proto.KindToolUse, ToolName: "shell", ToolUseID: "verify", ToolInput: []byte(`{"command":"verify"}`)},
+		{Seq: 71, Role: "user", Kind: proto.KindToolResult, ToolUseID: "verify", Text: output, Outcome: &proto.ToolOutcome{ExitCode: &code}},
+		{Seq: 72, Role: "assistant", Kind: proto.KindThinking, Text: "private reasoning sentinel"},
+		{Seq: 73, Role: "assistant", Kind: proto.KindText, Text: "Interrupted after isolating the failure.\n<thinking>extra private reasoning</thinking>\n" + strings.Repeat("QmFzZTY0", 90)},
+		{Seq: 74, Role: "user", Kind: proto.KindToolResult, ToolUseID: "earlier-command", Text: "clipped head only", FullSize: 9000,
+			Outcome: &proto.ToolOutcome{ExitCode: &code, Tail: "typed final output"}},
+	}
+	data.SourceRanges = []prompts.TodoContextSourceRange{{MachineID: "box", SessionID: "sess_old", FromSeq: 40, ToSeq: 74, Truncated: true, History: "gen-1"}}
+	data.Files, data.Commands, data.Failed, data.RecentTurns, data.CommandResults = ExtractTranscriptWithResults(items)
+	input := SnapshotOptions{newPrompt: strings.Repeat("new instructions\n", 100), targetContext: "scope"}
+	for seq := 40; seq < 70; seq += 2 {
+		input.transcriptSeqs = append(input.transcriptSeqs, seq)
+	}
+	input.transcriptSeqs = append(input.transcriptSeqs, 70, 71, 72, 73, 74)
+	got := RenderSnapshot(data, "", "", false, input)
+	for _, want := range []string{"Keep the original constraint", "verify (exit 3)", "recent failure tail", "Interrupted after isolating", "seq 1..39", "typed final output"} {
+		if !strings.Contains(got.Text(), want) {
+			t.Errorf("summary lacks %q", want)
+		}
+	}
+	for _, forbidden := range []string{"ancient command output", "private reasoning", "QmFzZTY0", "clipped head only"} {
+		if strings.Contains(got.Text(), forbidden) {
+			t.Errorf("summary retained %q", forbidden)
+		}
+	}
+	if got.Budget().LimitTokens != DefaultBudgetTokens || got.Budget().ReservedTokens <= handoffContextReserve || got.Budget().KeptTokens+got.Budget().ReservedTokens > got.Budget().LimitTokens {
+		t.Fatalf("budget mismatch: %+v", got.Budget())
+	}
+	if got.SourceRanges()[1].History != "gen-1" || !got.SourceRanges()[1].Omitted || got.SourceRanges()[1].ItemCount != 0 {
+		t.Fatalf("prior page reference lost its generation or unknown count: %+v", got.SourceRanges()[1])
+	}
+	for _, tt := range []struct{ window, want int }{{450, 450}, {8000, 8000}, {32000, 16000}} {
+		input.targetTokenCap = tt.window
+		adjusted := RenderSnapshot(data, "", "", false, input)
+		if adjusted.Budget().LimitTokens != tt.want ||
+			adjusted.Budget().KeptTokens+adjusted.Budget().ReservedTokens > adjusted.Budget().LimitTokens {
+			t.Fatalf("target window %d: %+v, want limit %d", tt.window, adjusted.Budget(), tt.want)
+		}
+	}
+}
+
+func TestCompactHandoffBoundsDisjointOmittedRanges(t *testing.T) {
+	data := baseHandoffData()
+	var input SnapshotOptions
+	for i := 1; i <= 60; i += 2 {
+		input.transcriptSeqs = append(input.transcriptSeqs, i)
+	}
+	data.SourceRanges[0].ToSeq = 60
+	got := RenderSnapshot(data, "", "", false, input)
+	if len(got.SourceRanges()) != maxSourceRanges || got.Budget().OmittedItems != 30 {
+		t.Fatalf("omitted ranges or count ignored the bound: %+v", got)
+	}
+	for _, span := range got.SourceRanges()[1:] {
+		if !span.Omitted || span.FromSeq != span.ToSeq || span.FromSeq%2 != 1 {
+			t.Fatalf("range crossed unseen source sequences: %+v", span)
 		}
 	}
 }

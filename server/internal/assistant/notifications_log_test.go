@@ -319,7 +319,8 @@ func TestNotificationsLogDeduplicatesLongRoutineRuns(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	ft.sessions("mac", proto.Session{
+	// Seed the node's reply before testing the single completion below.
+	ft.d.setSessions("mac", []proto.Session{{
 		MachineID: "mac",
 		SessionID: "sess-long",
 		Title:     "Deep audit",
@@ -327,7 +328,7 @@ func TestNotificationsLogDeduplicatesLongRoutineRuns(t *testing.T) {
 		Status:    proto.StatusDone,
 		LastText:  "Deep audit completed with 0 regressions",
 		UpdatedAt: now,
-	})
+	}})
 
 	longTask := schedule.Task{ID: "job-long", Title: "Deep audit", RunMachineID: "mac", RunSessionID: "sess-long"}
 	legacyTask := schedule.Task{ID: "job-legacy", Title: "Legacy check", RunMachineID: "mac", RunSessionID: "sess-legacy"}

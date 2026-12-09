@@ -4,7 +4,7 @@ import { lazy, memo, type RefObject, Suspense, useEffect, useMemo, useState } fr
 import { childMachineOf, childSessionOf, isChildSessionStep } from "../../lib/child-cards";
 import { useSessionLive } from "../../lib/live";
 import type { Item } from "../../lib/types";
-import { actionSummary, groupTitle, isThinkingOnlyGroup, thinkingOnlyTitle, nestedLineDefault, togglesLiveOverride, workLineOpen, workLineOpens, isAgentStep, isPlanStep, isRowStep, isWorkflowStep, planTodos, type AgentStatus, type ToolStep, type WorkGroupNode, type WorkLineStyle, type WorkNode } from "../../lib/work-groups";
+import { actionSummary, groupTitle, isThinkingOnlyGroup, thinkingOnlyTitle, nestedLineDefault, togglesLiveOverride, workLineOpen, workLineOpens, isAgentStep, isCollaborationStep, isPlanStep, isRowStep, isWorkflowStep, planTodos, type AgentStatus, type ToolStep, type WorkGroupNode, type WorkLineStyle, type WorkNode } from "../../lib/work-groups";
 import type { WorkflowCalls } from "../../lib/workflows";
 import type { Step } from "../../lib/turns";
 import { Collapse, cx, Spinner } from "../../ui/atoms";
@@ -23,7 +23,7 @@ import { WorkflowCallCard } from "./WorkflowCard";
 import { LiveThinking as LiveThinkingLine } from "./ThinkingCard";
 import { t } from "../../i18n";
 
-// Subagent cards sit inside the folded work (super rule 2), drawn only once a reader opens it: off the first screen.
+// Subagent cards load when their row is drawn, including standalone collaboration rows.
 const SubagentCard = lazy(() => import("./SubagentCard").then((m) => ({ default: m.SubagentCard })));
 // the plan's card loads with an opened summary, off the first screen (#5156)
 const PlanCard = lazy(() => import("./PlanCard").then((m) => ({ default: m.PlanCard })));
@@ -56,6 +56,7 @@ export interface WorkProps {
   trace?: boolean;
   /** How its work lines open (work-groups.ts workLineOpen): "assistant" in a Persona conversation; "agents" when unset. */
   lineStyle?: WorkLineStyle;
+  collaborationRoles?: boolean;
   /** The exchange these steps are of is still running. */
   turnLive?: boolean;
   /** The step that draws the exchange's plan card (work-groups.ts planCardStep; "" for none): its other plan updates are
@@ -72,7 +73,7 @@ const workflowCard = (s: ToolStep, p: WorkProps) => isWorkflowStep(s) && Boolean
 
 /** A step drawn as an action row, sitting with the rows next to it. */
 const drawnAsRow = (s: Step, p: WorkProps): s is ToolStep =>
-  (p.trace && s.kind === "tool") || isRowStep(s) || (isWorkflowStep(s) && !workflowCard(s, p)) || (isPlanStep(s) && p.plan !== undefined && s.id !== p.plan);
+  (p.trace && s.kind === "tool") || (isRowStep(s) && !(p.collaborationRoles && isCollaborationStep(s))) || (isWorkflowStep(s) && !workflowCard(s, p)) || (isPlanStep(s) && p.plan !== undefined && s.id !== p.plan);
 
 /** A step drawn as a task the agent started (TaskCard): a subagent, a child session or a workflow run. Those next to
  *  each other are rows of one card (#24666, P6 Q3), in the order they were started. */
@@ -442,7 +443,7 @@ export const StepView = memo(function StepView({ step, p, live, fade }: { step: 
     case "tool":
       if (p.trace) return <ActionRow step={step} running={live && !step.result} mid={p.mid} sid={p.sid} trace />;
       if (isChildSessionStep(step)) return <Suspense fallback={null}><ChildSessionCard mid={childMachineOf(step, p.mid)} sid={childSessionOf(step)} parentMid={p.mid} parentSid={p.sid} scope={p.scope} /></Suspense>;
-      if (isAgentStep(step)) return <Suspense fallback={null}><SubagentCard step={step} status={p.agentStatus(step)} mid={p.mid} sid={p.sid} scope={p.scope} /></Suspense>;
+      if (isAgentStep(step) || (p.collaborationRoles && isCollaborationStep(step))) return <Suspense fallback={null}><SubagentCard step={step} status={p.agentStatus(step)} mid={p.mid} sid={p.sid} scope={p.scope} collaborationRoles={p.collaborationRoles} /></Suspense>;
       if (isPlanStep(step)) return <Suspense fallback={null}><PlanCard id={step.id} todos={planTodos(step)} live={live} /></Suspense>;
       if (workflowCard(step, p)) return <WorkflowCallCard step={step} mid={p.mid} sid={p.sid} scope={p.scope} />;
       return <ActionRow step={step} running={live && !step.result} mid={p.mid} sid={p.sid} />;

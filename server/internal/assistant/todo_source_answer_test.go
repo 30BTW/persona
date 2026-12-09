@@ -243,7 +243,9 @@ func TestSourceReportBackgroundWaitSurvivesUnclearReads(t *testing.T) {
 	e := newAskEnv(t, nil)
 	minutes := 0
 	e.fullReply, e.reportDelay = true, &minutes
+	e.f.mu.Lock()
 	e.f.pageTurns = true
+	e.f.mu.Unlock()
 	e.ask(ownerAsk("om_long_background", "/ai Check the release"))
 	todo := onlyTodo(e.s)
 	items := backgroundHandoff(todo.Source.Handoff)
@@ -298,7 +300,9 @@ func TestSourceReportEndsAtAnotherRequest(t *testing.T) {
 	e := newAskEnv(t, nil)
 	minutes := 0
 	e.fullReply, e.reportDelay = true, &minutes
+	e.f.mu.Lock()
 	e.f.pageTurns = true
+	e.f.mu.Unlock()
 	e.ask(ownerAsk("om_interrupted", "/ai Check the release"))
 	todo := onlyTodo(e.s)
 	items := backgroundHandoff(todo.Source.Handoff)

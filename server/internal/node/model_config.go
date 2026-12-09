@@ -29,6 +29,7 @@ type modelExecution struct {
 	Strict              bool   `json:",omitempty"` // scheduled execution never substitutes another model or agent
 	TaskInstructions    string `json:"-"`
 	TaskAttachments     string `json:"-"`
+	CompactHandoffID    string `json:"-"`
 	Model               string
 	Effort              string
 	Orchestrator        *proto.OrchestratorConfig `json:"-"`

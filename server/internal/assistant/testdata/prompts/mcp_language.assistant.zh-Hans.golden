@@ -358,7 +358,7 @@
         },
         "tier": {
           "type": "string",
-          "description": "profile tier; replaces launcher/model/effort"
+          "description": "role; replaces launcher/model/effort"
         },
         "launcher": {
           "type": "string",
@@ -548,7 +548,7 @@
         },
         "tier": {
           "type": "string",
-          "description": "preset from 模型档位; replaces launcher/model/effort"
+          "description": "role; replaces launcher/model/effort"
         }
       }
     }

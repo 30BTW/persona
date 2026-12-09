@@ -134,11 +134,14 @@ func (s *Service) prepareModelProfileProposal(ctx context.Context, id string, ca
 	before := models.CloneModelProfile(ps.Profiles[i])
 	after := models.CloneModelProfile(before)
 	if capture {
-		purposes, launchers, _, err := s.models().CaptureModels(ctx)
+		purposes, launchers, tiers, err := s.models().CaptureModels(ctx)
 		if err != nil {
 			return nil, err
 		}
 		after.Purposes, after.Launchers = purposes, launchers
+		if s.collaborationRolesEnabled(ctx) {
+			after.Tiers = tiers
+		}
 	} else if edit != nil {
 		if err := edit(&after); err != nil {
 			return nil, err

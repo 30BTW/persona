@@ -1,14 +1,17 @@
 [To-do context handoff · internal context]
-You are continuing existing to-do {{ctx .TodoID}} ({{ctx .TodoTitle}}) on a replacement provider/launcher.
+You are continuing existing to-do {{ctx .TodoID}} ({{ctx .TodoTitle}}) {{if .BudgetTokens}}with the execution target below{{else}}on a replacement provider/launcher{{end}}.
 - Handoff ID: {{ctx .HandoffID}} (operation {{ctx .OperationID}}, strategy {{ctx .Strategy}}, generator {{ctx .Generator}})
 {{- if .SupersedesID}}
 - Supersedes handoff: {{ctx .SupersedesID}}
 {{- end}}
 {{- if or .SourceLauncher .SourceSession}}
-- Previous execution: {{if .SourceMachine}}{{ctx .SourceMachine}}/{{end}}{{ctx .SourceSession}}{{if .SourceLauncher}} (launcher {{ctx .SourceLauncher}}{{if .SourceAgent}}, {{ctx .SourceAgent}}{{end}}){{else if .SourceAgent}} ({{ctx .SourceAgent}}){{end}}
+- Previous execution: {{if .SourceMachine}}{{ctx .SourceMachine}}/{{end}}{{ctx .SourceSession}}{{if .SourceLauncher}} (launcher {{ctx .SourceLauncher}}{{if .SourceAgent}}, {{ctx .SourceAgent}}{{end}}){{else if .SourceAgent}} ({{ctx .SourceAgent}}){{end}}{{with .SourceModel}} · {{ctx .}}{{end}}{{with .SourceTier}} · @{{ctx .}}{{end}}
 {{- end}}
 {{- if or .TargetLauncher .TargetMachine}}
-- Replacement target: {{if .TargetMachine}}{{ctx .TargetMachine}} · {{end}}launcher {{ctx .TargetLauncher}}{{if .TargetAgent}} ({{ctx .TargetAgent}}){{end}}
+- Replacement target: {{if .TargetMachine}}{{ctx .TargetMachine}} · {{end}}launcher {{ctx .TargetLauncher}}{{if .TargetAgent}} ({{ctx .TargetAgent}}){{end}}{{with .TargetModel}} · {{ctx .}}{{end}}{{with .TargetTier}} · @{{ctx .}}{{end}}
+{{- end}}
+{{- if .BudgetTokens}}
+- Compact handoff budget: {{.BudgetTokens}} estimated tokens ({{.ReservedTokens}} reserved for the new request and its context). Omitted or shortened transcript items: {{.OmittedItems}}.
 {{- end}}
 {{- if .BriefRevision}}
 - Brief revision: {{ctx .BriefRevision}}
@@ -52,11 +55,11 @@ Out of bounds:
 - [{{ctx .By}}] {{ctx .Question}} -> {{ctx .Choice}}{{if .Reason}} ({{ctx .Reason}}){{end}}
 {{- end}}
 {{- end}}
-{{- if or .SourceRanges .Files .Commands .Failed .RecentTurns}}
+{{- if or .SourceRanges .Files .Commands .CommandResults .Failed .RecentTurns}}
 
 == Predecessor transcript evidence ==
 {{- range .SourceRanges}}
-- Source range: {{ctx .MachineID}}/{{ctx .SessionID}}{{if .Agent}} ({{ctx .Agent}}){{end}} seq {{.FromSeq}}..{{.ToSeq}} ({{.ItemCount}} items{{if .Truncated}}, truncated{{end}})
+- {{if .Omitted}}Omitted source range{{else}}Source range{{end}}: {{ctx .MachineID}}/{{ctx .SessionID}}{{if .Agent}} ({{ctx .Agent}}){{end}} seq {{.FromSeq}}..{{.ToSeq}}{{if .ItemCount}} ({{.ItemCount}} items{{if .Truncated}}, truncated{{end}}){{end}}
 {{- end}}
 {{- if .Files}}
 Files touched in transcript:
@@ -74,6 +77,13 @@ Commands run (most recent):
 Failed commands/tests:
 {{- range .Failed}}
 - {{ctx .}}
+{{- end}}
+{{- end}}
+{{- if .CommandResults}}
+Command result excerpts:
+{{- range .CommandResults}}
+- {{ctx .Command}}
+{{ctx .Tail}}
 {{- end}}
 {{- end}}
 {{- if .RecentTurns}}

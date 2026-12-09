@@ -337,25 +337,33 @@ func TestStartTierModelIsExplicit(t *testing.T) {
 func TestProfileSnapshotFreshOutsideCache(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()
-	ps := models.ModelProfiles{Revision: 1, Profiles: []models.ModelProfile{{ID: "economy", Name: "Economy"}, {ID: "performance", Name: "Performance"}}}
+	ps := models.ModelProfiles{Revision: 1, Profiles: []models.ModelProfile{
+		{ID: "economy", Name: "Economy", Tiers: map[string]models.ModelTier{"daily": {Launcher: "claude", Model: "economy-model"}}},
+		{ID: "performance", Name: "Performance", Tiers: map[string]models.ModelTier{"daily": {Launcher: "claude", Model: "performance-model"}}},
+	}}
 	if err := st.PutSetting(ctx, models.ModelProfilesKey, ps); err != nil {
 		t.Fatal(err)
 	}
-	s.live.snap = &prompts.Snapshot{Now: time.Now(), Zone: "UTC"}
-	s.live.at = time.Now()
-	for _, id := range []string{"economy", "performance", ""} {
-		if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: id}); err != nil {
-			t.Fatal(err)
+	for _, roles := range []bool{false, true} {
+		if roles {
+			setCollaborationRoles(t, s, true)
 		}
-		got := s.contextSnapshot(ctx, "", false, nil)
-		if !strings.Contains(got, "- 模型档位：") {
-			t.Fatal("profile line missing")
-		}
-		if id != "" && !strings.Contains(got, "("+id+")") {
-			t.Fatalf("cached profile: %s", got)
-		}
-		if id == "" && strings.Contains(got, "(performance)") {
-			t.Fatal("rollback retained stale profile")
+		s.live.snap, s.live.at = &prompts.Snapshot{Now: time.Now(), Zone: "UTC"}, time.Now()
+		for _, id := range []string{"economy", "performance", ""} {
+			if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: id}); err != nil {
+				t.Fatal(err)
+			}
+			got := s.contextSnapshot(ctx, "", false, nil)
+			if strings.Contains(got, "@daily") != roles || strings.Contains(got, "@supervise") != roles ||
+				strings.Contains(got, "@dev") != (roles && id == "") || !roles && !strings.Contains(got, "- 模型档位：") {
+				t.Fatalf("snapshot with collaboration roles %t and profile %q: %s", roles, id, got)
+			}
+			for _, profile := range []string{"economy", "performance"} {
+				want := profile == id
+				if strings.Contains(got, "("+profile+")") != want || roles && strings.Contains(got, profile+"-model") != want {
+					t.Fatalf("expected current profile %q with collaboration roles %t: %s", id, roles, got)
+				}
+			}
 		}
 	}
 }

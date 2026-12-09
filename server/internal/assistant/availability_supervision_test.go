@@ -356,11 +356,11 @@ func TestSwitchingTheSuperviseModelChangesOnlyTheModel(t *testing.T) {
 	}
 }
 
-// The main chat's rule for a task's model (#5086) picks tier by kind of work (#14700; reworded short in #25291),
-// passes explicit user-requested models verbatim without naming any provider's model, and says what to do when no preset fits.
+// The main chat's rule for a task's model picks a collaboration role by kind of work,
+// passes explicit user-requested models verbatim, and says what to do when no role fits.
 func TestTaskModelRuleNamesNoModel(t *testing.T) {
 	md := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{})
-	_, rest, ok := strings.Cut(md, "按工作类型选 `tier`")
+	_, rest, ok := strings.Cut(md, "按工作选协作角色 `tier`")
 	if !ok {
 		t.Fatal("CLAUDE.md has no rule for a task's model")
 	}
@@ -368,7 +368,7 @@ func TestTaskModelRuleNamesNoModel(t *testing.T) {
 	if !ok {
 		t.Fatal("the rule does not end with stating the choice in why")
 	}
-	for _, want := range []string{"`medium`", "返工先加档", "省略 `effort`", "无合适预设用默认", "`model` 原样传", "保留模型"} {
+	for _, want := range []string{"`medium`", "返工先加档", "省略 `effort`", "无合适角色用默认", "`model` 原样传", "保留模型"} {
 		if !strings.Contains(rule, want) {
 			t.Errorf("the rule lacks %q", want)
 		}

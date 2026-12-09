@@ -32,10 +32,10 @@ func validProfileValue(v string) bool {
 // CheckModelProfile is what saving p needs: its id, name and the form of what it sets. Whether the providers and
 // models can run is checked when it is switched to (applyModelProfile), against the configuration of that moment.
 func CheckModelProfile(p *ModelProfile, stored []StoredLauncher) error {
-	return checkModelProfile(p, stored, nil, nil)
+	return checkModelProfile(p, len(p.Tiers), stored, nil, nil)
 }
 
-func checkModelProfile(p *ModelProfile, stored []StoredLauncher, agentFor func(string, string) string, purposeProvider func(string, string) (string, string)) error {
+func checkModelProfile(p *ModelProfile, tierCount int, stored []StoredLauncher, agentFor func(string, string) string, purposeProvider func(string, string) (string, string)) error {
 	p.Name, p.Description = strings.TrimSpace(p.Name), strings.TrimSpace(p.Description)
 	if !modelProfileID.MatchString(p.ID) || p.ID == modelProfileRolling {
 		return i18n.Err("assistant-model_profiles.err_id")
@@ -173,7 +173,7 @@ func checkModelProfile(p *ModelProfile, stored []StoredLauncher, agentFor func(s
 			delete(p.Launchers, name)
 		}
 	}
-	if err := checkModelTiers(p.Tiers, stored, agentFor); err != nil {
+	if err := checkModelTiers(p.Tiers, tierCount, stored, agentFor); err != nil {
 		return err
 	}
 	if len(p.Purposes) == 0 {
@@ -207,20 +207,20 @@ func CheckModelTiers(tiers map[string]ModelTier, stored ...[]StoredLauncher) err
 	if len(stored) > 0 {
 		list = stored[0]
 	}
-	return checkModelTiers(tiers, list, nil)
+	return checkModelTiers(tiers, len(tiers), list, nil)
 }
 
-// CheckModelProfileTiers validates the Agent presets edited on their own by the settings tool.
+// CheckModelProfileTiers validates the collaboration catalog, including the reserved role's alias ownership.
 func (c *Component) CheckModelProfileTiers(ctx context.Context, tiers map[string]ModelTier) error {
 	stored, err := c.ReadStoredLaunchers(ctx)
 	if err != nil {
 		return err
 	}
-	return checkModelTiers(tiers, stored, func(machine, name string) string { return c.profileShellAgent(ctx, machine, name) })
+	return checkModelTiers(tiers, customTierCount(tiers), stored, func(machine, name string) string { return c.profileShellAgent(ctx, machine, name) })
 }
 
-func checkModelTiers(tiers map[string]ModelTier, stored []StoredLauncher, agentFor func(string, string) string) error {
-	if len(tiers) > MaxModelTiers {
+func checkModelTiers(tiers map[string]ModelTier, tierCount int, stored []StoredLauncher, agentFor func(string, string) string) error {
+	if tierCount > MaxModelTiers {
 		return i18n.Err("assistant-model_profiles.err_tiers", i18n.Args{"max": MaxModelTiers})
 	}
 	for name, t := range tiers {
@@ -242,9 +242,8 @@ func checkModelTiers(tiers map[string]ModelTier, stored []StoredLauncher, agentF
 				return err
 			}
 		}
-		if t.Description = strings.TrimSpace(t.Description); utf8.RuneCountInString(t.Description) > ModelTierAbout ||
-			strings.ContainsAny(t.Description, "\r\n\x00") {
-			return i18n.Err("assistant-model_profiles.err_tier_description", i18n.Args{"tier": name, "max": ModelTierAbout})
+		if err := checkTierText(name, &t); err != nil {
+			return err
 		}
 		tiers[name] = t
 	}
@@ -277,6 +276,21 @@ func candidateWhere(name string, i int) string {
 
 // checkTierCandidate is what one candidate of a tier needs: a launcher Persona can start an Agent on, and the form of
 // its model, effort, speed and permission mode.
+func checkTierText(name string, t *ModelTier) error {
+	if t.Description = strings.TrimSpace(t.Description); utf8.RuneCountInString(t.Description) > ModelTierAbout ||
+		strings.ContainsAny(t.Description, "\r\n\x00") {
+		return i18n.Err("assistant-model_profiles.err_tier_description", i18n.Args{"tier": name, "max": ModelTierAbout})
+	}
+	if t.DisplayName = strings.TrimSpace(t.DisplayName); utf8.RuneCountInString(t.DisplayName) > modelTierNameLimit ||
+		strings.ContainsAny(t.DisplayName, "\r\n\t\x00") {
+		return i18n.Err("assistant-model_profiles.err_role_display_name", i18n.Args{"tier": name, "max": modelTierNameLimit})
+	}
+	if t.Prompt = strings.TrimSpace(t.Prompt); utf8.RuneCountInString(t.Prompt) > modelTierPromptLimit || strings.ContainsRune(t.Prompt, 0) {
+		return i18n.Err("assistant-model_profiles.err_role_prompt", i18n.Args{"tier": name, "max": modelTierPromptLimit})
+	}
+	return nil
+}
+
 func checkTierCandidate(where string, c TierCandidate, stored []StoredLauncher, agentFor func(string, string) string) error {
 	if proto.IsExternalLauncher(c.Launcher) {
 		return i18n.Err("external-adapter.purpose_unsupported")
@@ -429,7 +443,7 @@ func (c *Component) profileShellAgent(ctx context.Context, machine, name string)
 	return AssistantKind(name)
 }
 
-func (c *Component) checkModelProfile(ctx context.Context, p *ModelProfile, stored []StoredLauncher) error {
+func (c *Component) checkModelProfile(ctx context.Context, p *ModelProfile, tierCount int, stored []StoredLauncher) error {
 	agentFor := func(machine, name string) string { return c.profileShellAgent(ctx, machine, name) }
 	var resolve func(*Component, context.Context, string) (assistantwire.ModelBinding, error)
 	resolve = func(s *Component, ctx context.Context, id string) (assistantwire.ModelBinding, error) {
@@ -444,7 +458,7 @@ func (c *Component) checkModelProfile(ctx context.Context, p *ModelProfile, stor
 		base, _, err := s.modelBaselineWith(ctx, purpose, resolve)
 		return EffectiveModel(purpose, base, b), err
 	}
-	return checkModelProfile(p, stored, agentFor, func(id, provider string) (string, string) {
+	return checkModelProfile(p, tierCount, stored, agentFor, func(id, provider string) (string, string) {
 		purpose, err := c.ModelPurposeDef(ctx, id)
 		if err != nil {
 			return provider, ""
@@ -512,7 +526,11 @@ func (c *Component) CheckModelProfileForSave(ctx context.Context, p *ModelProfil
 	if p.Purposes, err = c.normalizeProfilePurposes(ctx, p.Purposes, map[string]ModelRecord{}, stored); err != nil {
 		return err
 	}
-	if err := c.checkModelProfile(ctx, p, stored); err != nil {
+	tierCount := len(p.Tiers)
+	if _, legacy := saved[SuperviseRole]; legacy {
+		tierCount = customTierCount(p.Tiers)
+	}
+	if err := c.checkModelProfile(ctx, p, tierCount, stored); err != nil {
 		return err
 	}
 	if err := c.checkProfilePermissionModes(ctx, *p); err != nil {

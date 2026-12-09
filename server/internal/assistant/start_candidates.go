@@ -57,7 +57,7 @@ type profileCandidateSource struct{ s *Service }
 // pace policy it matches pickTierCandidate's default priority (agy > Claude family > other non-Codex > Codex fallback).
 // With none available it says why its first is not.
 func (p profileCandidateSource) candidates(ctx context.Context, machine string, names []string) (map[string]startCandidate, error) {
-	prof, _, err := p.s.models().ActiveModelProfile(ctx)
+	prof, err := p.s.models().ActiveTiers(ctx)
 	if err != nil {
 		return nil, err
 	}

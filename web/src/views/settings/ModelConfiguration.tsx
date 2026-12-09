@@ -14,6 +14,7 @@ import {
 import { CODEX_EFFORTS, effortTitle } from "../../lib/session-actions";
 import { ASSISTANT_MODEL_PICK_FEATURE, mainChatAgentMismatch } from "../../lib/assistant-models";
 import { SUPERVISE_PURPOSE } from "../../lib/background-supervisor";
+import { MODEL_ROLES_FEATURE } from "../../lib/model-profiles";
 import type { AssistantLaunchers } from "../../lib/session-models";
 import { launcherBindingState } from "../../lib/launcher-model-binding";
 import { ALL_EFFORTS } from "../../lib/launcher-models";
@@ -28,12 +29,13 @@ import { DisclosureBody, DisclosureHeader, DisclosureSection } from "../../ui/Di
 import { Icon } from "../../ui/icons";
 import { LauncherEffortSelect } from "../../ui/LauncherEffortSelect";
 import { Group, Pill, Row } from "./SettingsParts";
-import { MANAGER_HEADER } from "../../lib/manager-choice";
+import { MANAGER_HEADER, sameManager } from "../../lib/manager-choice";
 import { ConfigurationManager } from "./ConfigurationManager";
 import { ApiModelSelect, ModelIdValidation } from "./ApiModelSelect";
 import { DirectAPIEditor, DirectEffortSelect, directEffortState } from "./DirectAPIEditor";
 import { ModelPicker, useDiscoveredApiModels, useLauncherModels } from "./ModelBindingPickers";
 import { ModelProfiles } from "./ModelProfiles";
+import { CollaborationRoles } from "./CollaborationRoles";
 import { OrchestratorPickers } from "./OrchestratorPickers";
 import { isOrchestratorModelId, resolveOrchestratorRoleDefaults, roleDisplayName, validateRoleModelInput } from "../../lib/orchestrator-models";
 import { candidateDraft, candidateProblem, candidateProviders, candidateUpdate, type CandidateDraft } from "../../lib/model-candidates";
@@ -80,6 +82,9 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
   const [resettingId, setResettingId] = useState<string | null>(null);
   const resettingRef = useRef(false);
   const [activeProfileName, setActiveProfileName] = useState<string | undefined>(undefined);
+  const [rolesRefresh, setRolesRefresh] = useState(0);
+  const rolesEnabled = useStore(({ features, assistant }) => features.includes(MODEL_ROLES_FEATURE)
+    && assistant?.collaboration_roles === true && sameManager(assistant.manager, manager));
   // Each load's number: only the latest one's answer is shown, so an older GET still on its way (the first one, a
   // Refresh) cannot put back what a save's reload has just replaced.
   const loads = useRef(0);
@@ -104,6 +109,10 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
     }
   };
   useEffect(() => { void load(); }, []);
+  const reload = () => {
+    setRolesRefresh((value) => value + 1);
+    return load(true);
+  };
   const groups = useMemo(() => purposeGroups(data?.purposes ?? [], query, data?.providers), [data, query]);
   const overview = useMemo(
     () => (data ? effectiveOverviewItems(data.purposes, data.providers, effortTitle) : []),
@@ -135,7 +144,7 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
     let undone = false;
     try {
       await clearPurposeOverride(purpose, manager);
-      await load(true);
+      await reload();
       resettingRef.current = false;
       setResettingId(null);
       toast(
@@ -151,7 +160,7 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
             resettingRef.current = true;
             setResettingId(purpose.id);
             void restorePurposeOverride(purpose, previousOverride, manager)
-              .then(() => load(true))
+              .then(reload)
               .catch((e) => {
                 undone = false;
                 toast(errorText(e), "error");
@@ -228,12 +237,14 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
           </div>
         </div>
       )}
+      {data && rolesEnabled && <CollaborationRoles manager={manager} providers={data.providers} refresh={rolesRefresh} onChanged={() => void load(true)} />}
       <ModelProfiles
         manager={manager}
         providers={data?.providers}
         purposes={data?.purposes}
+        rolesSupported={rolesEnabled}
         onActiveProfileChange={(profile) => setActiveProfileName(profile?.name || profile?.id)}
-        onChanged={() => void load()}
+        onChanged={() => void reload()}
         onJump={onJump}
       />
       <div className="mb-4 flex items-center gap-2">
@@ -243,7 +254,7 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
             className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3" />
           {query && <IconButton icon="x" label={t("settings-modelconfiguration.clear")} size={22} iconSize={12} onClick={() => setQuery("")} />}
         </label>
-        <IconButton icon="retry" label={t("settings-modelconfiguration.refresh")} onClick={() => void load(true)} />
+        <IconButton icon="retry" label={t("settings-modelconfiguration.refresh")} onClick={() => void reload()} />
       </div>
       <p className="mb-5 px-1 text-[12px] leading-relaxed text-ink-3">{t("settings-modelconfiguration.intro")}</p>
       {!data && !error && <Loading />}
@@ -293,7 +304,7 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
         headerClassName="flex w-full min-w-0 select-none items-center gap-2 text-label font-medium text-ink-2" header={t("settings-modelconfiguration.advanced_section")}>
         <Button tone="quiet" onClick={onProviders}>{t("settings-modelconfiguration.manage_providers")}</Button>
       </DisclosureSection>
-      <PurposeEditor manager={manager} key={open} id={open} sourceName={sourceName} catalog={data?.purposes} onOpen={onOpen} onProviders={onProviders} onJump={onJump} onClose={() => onOpen(null)} onSaved={() => void load()} />
+      <PurposeEditor manager={manager} key={open} id={open} sourceName={sourceName} catalog={data?.purposes} onOpen={onOpen} onProviders={onProviders} onJump={onJump} onClose={() => onOpen(null)} onSaved={() => void reload()} />
     </>
   );
 }

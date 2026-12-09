@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -543,8 +544,9 @@ func TestReviewCardlessWaitHoldsWhenAcceptBookUnreadable(t *testing.T) {
 	holdDigest(s)
 	ctx := context.Background()
 	waitsForReview(t, s, f, todo.ID, "做完了。")
+	s.stopSuperviseTimers()
 	// Force the next acceptance-book read to fail rather than report an empty map.
-	st.fail = true
+	st.fail.Store(true)
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Hour))
 	if slices.Contains(pendingKinds(s, todo.ID), sigCardlessWait) {
 		t.Fatal("the hand-back fired while the acceptance book was unreadable")
@@ -553,8 +555,10 @@ func TestReviewCardlessWaitHoldsWhenAcceptBookUnreadable(t *testing.T) {
 		t.Fatal("the round marker was stamped while the acceptance book was unreadable")
 	}
 	// Once the book reads again, the same review round is handed back normally.
-	st.fail = false
+	st.fail.Store(false)
+	s.accept.mu.Lock()
 	s.accept.loaded = false
+	s.accept.mu.Unlock()
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+2*time.Hour))
 	if !slices.Contains(pendingKinds(s, todo.ID), sigCardlessWait) {
 		t.Fatalf("the hand-back did not fire after the acceptance book recovered: %v", pendingKinds(s, todo.ID))
@@ -570,21 +574,26 @@ func TestCardlessDigestRetriesWhenAcceptBookUnreadable(t *testing.T) {
 	holdDigest(s)
 	ctx := context.Background()
 	waitsForReview(t, s, f, todo.ID, "做完了。")
+	s.stopSuperviseTimers()
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Minute))
 	g := pendingCardlessSignal(t, s, todo.ID)
 	if _, ok := s.digestEntry(ctx, g, ""); !ok {
 		t.Fatal("the card-less entry did not render while the book was readable and card-less")
 	}
-	st.fail = true
+	st.fail.Store(true)
+	s.accept.mu.Lock()
 	s.accept.loaded = false
+	s.accept.mu.Unlock()
 	if !s.cardlessDigestShouldRetry(g) {
 		t.Fatal("an unreadable acceptance book should mark the card-less entry for delivery retry")
 	}
 	if _, ok, deferRetry := s.digestEntryChecked(ctx, g, ""); ok || !deferRetry {
 		t.Fatalf("unreadable book: got ok=%v deferRetry=%v, want ok=false deferRetry=true", ok, deferRetry)
 	}
-	st.fail = false
+	st.fail.Store(false)
+	s.accept.mu.Lock()
 	s.accept.loaded = false
+	s.accept.mu.Unlock()
 	if s.cardlessDigestShouldRetry(g) {
 		t.Fatal("a readable acceptance book must not mark the entry for retry")
 	}
@@ -597,11 +606,11 @@ func TestCardlessDigestRetriesWhenAcceptBookUnreadable(t *testing.T) {
 // inject a transient ledger outage without losing the task_plan / supervision tables every other read needs.
 type acceptReadFailStore struct {
 	Store
-	fail bool
+	fail atomic.Bool
 }
 
 func (s *acceptReadFailStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if s.fail && key == acceptanceKey {
+	if key == acceptanceKey && s.fail.Load() {
 		return false, errors.New("synthetic acceptance store outage")
 	}
 	return s.Store.Setting(ctx, key, out)

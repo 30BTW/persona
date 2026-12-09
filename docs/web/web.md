@@ -2756,6 +2756,20 @@ uniform timeline rail immediately and stops all background model calls with zero
 Older hubs that omit boolean `timeline_highlights` degrade to a read-only row with an update hint. Graduation or
 removal is tracked in #18813.
 
+**Collaboration roles** (#26447, `web/src/lib/labs-collaboration-roles.ts`) is an opt-in trial for the selected Assistant.
+It defaults to off. `GET /api/v1/assistant` reports the boolean `collaboration_roles`. Settings saves it for that
+explicit manager with `PUT /api/v1/assistant` and checks `expected_collaboration_roles` to avoid overwriting another
+save. An older manager that omits the boolean shows a read-only switch. The `assistant_settings` event updates open
+clients when the save takes effect.
+
+Turning it on shows the role editor in Models & Engines › By purpose and enables role suggestions in the composer.
+Role dispatches appear as folded rows in the transcript, alongside background supervision. Other tool calls stay in
+the turn's work summary. The assistant can read the roles in its snapshot, use one to start a child task, or pass its
+work to a different model or role with a Compact handoff. Turning it off restores the ordinary picker and transcript
+layout, model profile tiers, inherited child launches, and the existing cross-engine handoff workflow. It keeps saved
+roles, profiles, tasks and conversation history. #26447 tracks graduation or removal after verification of role
+selection, legible transcript grouping and a lossless return to the previous behavior.
+
 **Terminal renderer** (#9877, #14468, `web/src/lib/labs-terminal.ts` over `web/src/lib/labs.ts`). WebGL now draws both
 Single pane and Full view terminals by default. The addon loads when a visible terminal needs it. During Stage 2, choose
 **Standard** in Settings › Labs to use xterm's DOM renderer. Keep this opt-out in Labs for at least one stable release

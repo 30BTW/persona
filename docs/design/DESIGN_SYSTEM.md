@@ -2248,6 +2248,12 @@ like the iOS folded report: a short text preview stays in view until the reader 
 beside **Show full report** / **Show less**, which reuse the quiet button and shared chevron. The full report opens in its
 bounded scroll area below the control. On narrow panes the header and row actions wrap independently of their text.
 
+Compact handoffs (#26447) show the direction and summary first. The reading area uses chat body typography, with a
+capacity meter and the source references grouped underneath it. Execution details open separately. Changing engine
+or rerunning with another role uses outlined secondary buttons with a pressed state and keeps the preview before the
+confirmation. With Collaboration roles on in Labs, delegated roles appear at the same level as supervision.
+Both use the same disclosure row with the role name badge and background status. Other work stays in the work summary.
+
 ### Web skill mentions (#5357)
 
 Reuse the composer's existing `ComposerPanel` surface for `@` and `SlashPalette` surface for `/`, their neutral sliding
@@ -2259,6 +2265,12 @@ failure status stays secondary and never disables ordinary chat. No new primary 
 native client pattern is introduced. Use the existing surface/hover/ink/accent tokens in light/dark and narrow layouts.
 Ordinary Claude Code and Codex Agent chats use this same picker. The catalog belongs to the actual session;
 unsupported or unavailable environments show the existing quiet failure status while text and other references remain usable.
+
+Collaboration roles (#26447) use the same picker and load when it opens. A typed `@` places roles before attachment
+actions. Each role shows its display name and a line for its purpose, falling back to its model when the purpose is
+empty. A different handle stays visible beside them.
+Queries that match a handle or display name rank ahead of matches in the role's purpose text. The `+` menu keeps its
+attachment actions first, and both entry points insert the same handle into the draft.
 
 #### Inline references in the web composer (#15409)
 
@@ -5879,6 +5891,11 @@ own model). The everyday answer is the first page; each later page is one step m
   with `shadow-inset-field`, `text-meta`, and the accent ring on focus (`settingsInputClass` across a row,
   `settingsFieldClass` sized by its content, 44 px on touch); switches are `Switch`, choices of two to four are
   `Segmented`, checkboxes take the accent color. A prose box (About me) and a path box (mono) keep their own size.
+- **Collaboration roles (#26447)** sit in By purpose between the everyday model overview and model profiles. The
+  list leads with each role's name, handle and purpose, with execution details in a separate column when the card
+  has room and below the role on narrow screens. The existing Settings dialog opens on request with identity,
+  description, execution and an optional instruction. Backup choices stay collapsed until opened. The built-in
+  supervision role shares its settings with the background supervision purpose.
 
 ## Integrations & Extensions in web Settings
 

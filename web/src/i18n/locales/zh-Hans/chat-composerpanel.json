@@ -24,5 +24,6 @@
   "repo_context_path": "路径：{path}",
   "repo_context_url": "地址：{url}",
   "repo_context_purpose": "用途：{purpose}",
-  "search_skills": "搜索技能、文件和会话"
+  "search_skills": "搜索技能、文件和会话",
+  "roles": "协作角色"
 }

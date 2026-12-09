@@ -291,20 +291,28 @@ func TestAsyncAskAnswersCannotCloseAReopenedRound(t *testing.T) {
 // An answer claimed but never sent (the assistant restarted right then) does not hold the to-do for good: once the
 // claim has lapsed, the next decision goes back.
 func TestAskTodoAnswerLostInARestartLetsTheNextOneGo(t *testing.T) {
-	old := askClaimHold
-	askClaimHold = 50 * time.Millisecond
-	t.Cleanup(func() { askClaimHold = old })
+	ctx := t.Context()
 	database := todoTestDB(t)
 	e := newAskTodoEnv(t, database)
 	e.expire()
 	todo := e.onlyAskTodo()
-	if _, ok := e.s.claimAskTodo(context.Background(), todo.ID, true); !ok { // claimed, then the process went away
+	if _, ok := e.s.claimAskTodo(ctx, todo.ID, true); !ok { // claimed, then the process went away
 		t.Fatal("no claim")
 	}
+	e.s.askTodos.mu.Lock()
+	e.s.askTodos.list[0].ClaimedAt = time.Now().Add(-askClaimHold - time.Second)
+	err := e.s.saveAskTodosLocked(ctx)
+	e.s.askTodos.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
 	again := newAskTodoEnv(t, database)
-	time.Sleep(100 * time.Millisecond)
 	again.must("POST", "/api/v1/todos/"+todo.ID+"/decisions", `{"question":"Merge the release PR now?","choice":"Wait"}`)
-	waitFor(t, "the to-do closed", func() bool { cur := again.get(todo.ID); return cur != nil && cur.DoneAt != nil })
+	waitFor(t, "the to-do closed and its answer settled", func() bool {
+		cur := again.get(todo.ID)
+		a, _ := again.s.askTodoOf(ctx, todo.ID)
+		return cur != nil && cur.DoneAt != nil && !a.AnsweredAt.IsZero()
+	})
 	if got := again.told("c1x1x1"); len(got) != 1 || !strings.Contains(got[0], "Wait") {
 		t.Fatalf("told %q", got)
 	}

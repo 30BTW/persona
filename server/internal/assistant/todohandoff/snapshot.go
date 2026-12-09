@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -23,12 +24,14 @@ import (
 )
 
 const (
-	// MaxSummaryRunes is the hard rune cap on a rendered to-do context handoff summary.
-	MaxSummaryRunes = 16000
-
 	// InitialPromptCap is the high rune cap used to preserve the original initial task prompt
 	// verbatim before explicit truncation kicks in.
-	InitialPromptCap = 8000
+	InitialPromptCap      = 24000
+	DefaultBudgetTokens   = 16000
+	handoffContextReserve = 1000
+	maxSourceRanges       = 20
+	commandTailRunes      = 2000
+	legacySummaryRunes    = 16000
 
 	handoffStartMarker = "[To-do context handoff · internal context]"
 	handoffEndMarker   = "== End of to-do context handoff; the task prompt follows =="
@@ -36,7 +39,9 @@ const (
 
 var (
 	reminderRe = lazyre.New(`(?s)<system-reminder\b[^>]*>.*?</system-reminder>`)
-	dataURIRe  = lazyre.New(`data:image/[\w.+-]+;base64,[A-Za-z0-9+/=]+`)
+	dataURIRe  = lazyre.New(`data:[\w.+/-]+;base64,[A-Za-z0-9+/_=-]+`)
+	base64Re   = lazyre.New(`[A-Za-z0-9+/_-]{512,}={0,2}`)
+	thinkingRe = lazyre.New(`(?is)<(?:think|thinking|reasoning|analysis)\b[^>]*>.*?</(?:think|thinking|reasoning|analysis)>`)
 	patchRe    = lazyre.New(`(?m)^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$`)
 	exitRe     = lazyre.New(`(?i)\bexit(?:ed)?(?:\s+code)?[:\s]+(-?\d+)`)
 	failRe     = lazyre.New(`\bFAIL\s+(\S+)`)
@@ -55,8 +60,16 @@ type renderLevel struct {
 }
 
 var renderLevels = []renderLevel{
-	{initialPromptCap: InitialPromptCap, openingTurnCap: 4000, requestCap: 2000, decisionCap: 20, turnCount: 8, turnCap: 600, fileCap: 25, cmdCap: 12, diffFileCap: 40},
-	{initialPromptCap: InitialPromptCap, openingTurnCap: 4000, requestCap: 1200, decisionCap: 15, turnCount: 6, turnCap: 400, fileCap: 18, cmdCap: 8, diffFileCap: 25},
+	{initialPromptCap: InitialPromptCap, openingTurnCap: 4000, requestCap: 2000, decisionCap: 20, turnCount: 8, turnCap: 2600, fileCap: 25, cmdCap: 12, diffFileCap: 40},
+	{initialPromptCap: InitialPromptCap, openingTurnCap: 4000, requestCap: 1200, decisionCap: 15, turnCount: 6, turnCap: 1600, fileCap: 18, cmdCap: 8, diffFileCap: 25},
+	{initialPromptCap: 16000, openingTurnCap: 2400, requestCap: 800, decisionCap: 10, turnCount: 4, turnCap: 900, fileCap: 12, cmdCap: 6, diffFileCap: 15},
+	{initialPromptCap: 10000, openingTurnCap: 1200, requestCap: 400, decisionCap: 6, turnCount: 2, turnCap: 600, fileCap: 8, cmdCap: 4, diffFileCap: 10},
+	{initialPromptCap: 6000, openingTurnCap: 600, requestCap: 240, decisionCap: 4, turnCount: 1, turnCap: 240, fileCap: 5, cmdCap: 2, diffFileCap: 5},
+}
+
+var legacyRenderLevels = []renderLevel{
+	{initialPromptCap: 8000, openingTurnCap: 4000, requestCap: 2000, decisionCap: 20, turnCount: 8, turnCap: 600, fileCap: 25, cmdCap: 12, diffFileCap: 40},
+	{initialPromptCap: 8000, openingTurnCap: 4000, requestCap: 1200, decisionCap: 15, turnCount: 6, turnCap: 400, fileCap: 18, cmdCap: 8, diffFileCap: 25},
 	{initialPromptCap: 6000, openingTurnCap: 2400, requestCap: 800, decisionCap: 10, turnCount: 4, turnCap: 240, fileCap: 12, cmdCap: 6, diffFileCap: 15},
 	{initialPromptCap: 4000, openingTurnCap: 1200, requestCap: 400, decisionCap: 6, turnCount: 2, turnCap: 160, fileCap: 8, cmdCap: 4, diffFileCap: 10},
 	{initialPromptCap: 2400, openingTurnCap: 600, requestCap: 240, decisionCap: 4, turnCount: 1, turnCap: 120, fileCap: 5, cmdCap: 3, diffFileCap: 5},
@@ -111,11 +124,46 @@ func todoNotesSourceHint(todoID string) string {
 	return "the to-do notes"
 }
 
-// RenderSnapshot renders data within MaxSummaryRunes using progressively tighter bounds while
-// prioritizing the initial task prompt. Any truncation of the initial task prompt, a distinct
-// opening prompt, or the overall summary is marked explicitly in the text with a recovery hint
-// and returned as extra gaps so the persisted MissingSources stays aligned with the summary.
-func RenderSnapshot(data prompts.TodoContextHandoff, initialPromptSource, transcriptSource string, preserveOpeningTurn bool) (string, []prompts.TodoContextGap) {
+// SnapshotOptions describes the target budget and immutable predecessor transcript positions.
+type SnapshotOptions struct {
+	legacy         bool
+	targetTokenCap int
+	newPrompt      string
+	targetContext  string
+	transcriptSeqs []int
+	initialSeq     int
+}
+
+// LegacySnapshotOptions keeps the existing character budget and transcript range for the stable path.
+func LegacySnapshotOptions() SnapshotOptions { return SnapshotOptions{legacy: true} }
+
+// NewSnapshotOptions accounts for the next prompt and its context, and identifies the predecessor items read.
+func NewSnapshotOptions(targetTokenCap int, newPrompt, targetContext string, transcriptSeqs []int, initialSeq int) SnapshotOptions {
+	return SnapshotOptions{
+		targetTokenCap: targetTokenCap, newPrompt: newPrompt, targetContext: targetContext,
+		transcriptSeqs: transcriptSeqs, initialSeq: initialSeq,
+	}
+}
+
+// Snapshot carries the compact text and the exact predecessor spans available for lookup.
+type Snapshot struct {
+	text         string
+	gaps         []prompts.TodoContextGap
+	sourceRanges []prompts.TodoContextSourceRange
+	budget       assistantwire.TodoHandoffBudget
+}
+
+func (s Snapshot) Text() string { return s.text }
+
+func (s Snapshot) Gaps() []prompts.TodoContextGap { return s.gaps }
+
+func (s Snapshot) SourceRanges() []prompts.TodoContextSourceRange { return s.sourceRanges }
+
+func (s Snapshot) Budget() assistantwire.TodoHandoffBudget { return s.budget }
+
+// RenderSnapshot fits the handoff within the destination budget, keeping the original request
+// ahead of recent transcript evidence and indexing omitted or shortened source items.
+func RenderSnapshot(data prompts.TodoContextHandoff, initialPromptSource, transcriptSource string, preserveOpeningTurn bool, options SnapshotOptions) Snapshot {
 	initialHint := strings.TrimSpace(initialPromptSource)
 	if initialHint == "" {
 		initialHint = todoNotesSourceHint(data.TodoID)
@@ -125,13 +173,25 @@ func RenderSnapshot(data prompts.TodoContextHandoff, initialPromptSource, transc
 		transcriptHint = TranscriptSourceHint(data.SourceMachine, data.SourceSession)
 	}
 
-	var rendered string
-	var lastGaps []prompts.TodoContextGap
-	for _, level := range renderLevels {
+	levels := renderLevels
+	if options.legacy {
+		levels = legacyRenderLevels
+		data.CommandResults = nil
+	} else {
+		data.BudgetTokens = DefaultBudgetTokens
+		if options.targetTokenCap > 0 {
+			data.BudgetTokens = min(data.BudgetTokens, options.targetTokenCap)
+		}
+		data.ReservedTokens = min(data.BudgetTokens, handoffContextReserve+estimatedTokens(options.newPrompt)+estimatedTokens(options.targetContext))
+	}
+	budget := data.BudgetTokens - data.ReservedTokens
+	var last Snapshot
+	for _, level := range levels {
 		part := data
 		var levelGaps []prompts.TodoContextGap
 
 		part.Request, _ = ClipTurn(data.Request, level.requestCap)
+		keptInitial := true
 		if data.InitialPrompt != "" {
 			if data.Request != "" && data.InitialPrompt == data.Request && part.Request == data.Request {
 				part.InitialPrompt = ""
@@ -139,6 +199,7 @@ func RenderSnapshot(data prompts.TodoContextHandoff, initialPromptSource, transc
 				clipped, kept, total, cut := ClipWithNotice(data.InitialPrompt, level.initialPromptCap, initialHint)
 				part.InitialPrompt = clipped
 				if cut {
+					keptInitial = false
 					levelGaps = append(levelGaps, prompts.TodoContextGap{
 						Source: "initial_prompt",
 						Reason: fmt.Sprintf("initial task prompt truncated to %d of %d runes; read full text from %s or ask the supervisor via report_to_supervisor", kept, total, initialHint),
@@ -150,6 +211,7 @@ func RenderSnapshot(data prompts.TodoContextHandoff, initialPromptSource, transc
 		part.Decisions = tailSlice(data.Decisions, level.decisionCap)
 		part.Files = tailSlice(data.Files, level.fileCap)
 		part.Commands = tailSlice(data.Commands, level.cmdCap)
+		part.CommandResults = selectCommandResults(data.CommandResults, level.cmdCap)
 		part.Failed = tailSlice(data.Failed, level.cmdCap)
 		part.RecentTurns, levelGaps = selectAndClipTurns(data.RecentTurns, preserveOpeningTurn, level, transcriptHint, levelGaps)
 		part.DiffFiles = tailSlice(data.DiffFiles, level.diffFileCap)
@@ -161,29 +223,60 @@ func RenderSnapshot(data prompts.TodoContextHandoff, initialPromptSource, transc
 			part.MissingSources = gaps
 		}
 
-		rendered = prompts.RenderTodoContextHandoff(part)
-		lastGaps = levelGaps
-		if utf8.RuneCountInString(rendered) <= MaxSummaryRunes {
-			return rendered, levelGaps
+		if options.legacy {
+			last = Snapshot{text: prompts.RenderTodoContextHandoff(part), gaps: levelGaps, sourceRanges: data.SourceRanges}
+			if utf8.RuneCountInString(last.text) <= legacySummaryRunes {
+				return last
+			}
+			continue
+		}
+		part.SourceRanges, part.OmittedItems = sourceRanges(data.SourceRanges, part, options, keptInitial)
+		rendered := prompts.RenderTodoContextHandoff(part)
+		last = Snapshot{
+			text: rendered, gaps: levelGaps, sourceRanges: part.SourceRanges,
+			budget: assistantwire.TodoHandoffBudget{
+				LimitTokens: part.BudgetTokens, ReservedTokens: part.ReservedTokens,
+				KeptTokens: estimatedTokens(rendered), OmittedItems: part.OmittedItems,
+			},
+		}
+		if last.budget.KeptTokens <= budget {
+			return last
 		}
 	}
 
-	rendered = strings.ToValidUTF8(rendered, "")
-	total := utf8.RuneCountInString(rendered)
-	marker := fmt.Sprintf(
-		"\n[truncated: handoff summary exceeded %d-rune cap (%d runes); read full details from %s or ask the supervisor via report_to_supervisor]\n%s",
-		MaxSummaryRunes, total, initialHint, handoffEndMarker,
-	)
-	budget := max(MaxSummaryRunes-utf8.RuneCountInString(marker), 0)
-	out := textfmt.Cut(rendered, budget) + marker
-	if utf8.RuneCountInString(out) > MaxSummaryRunes {
-		out = textfmt.Cut(out, MaxSummaryRunes)
+	if options.legacy {
+		return trimLegacySnapshot(last, initialHint)
 	}
-	gaps := append(slices.Clone(lastGaps), prompts.TodoContextGap{
+	total := last.budget.KeptTokens
+	// The last resort can remove transcript evidence that rendered within the individual sections.
+	// Keep lookup ranges for all observed items in that case.
+	last.sourceRanges, last.budget.OmittedItems = sourceRanges(data.SourceRanges, prompts.TodoContextHandoff{}, options, false)
+	marker := fmt.Sprintf(
+		"\n[truncated: handoff summary exceeded %d-token budget (%d estimated tokens); read full details from %s or ask the supervisor via report_to_supervisor]\n%s",
+		budget, total, transcriptHint, handoffEndMarker,
+	)
+	marker = tokenPrefix(marker, budget)
+	body, _, _ := strings.Cut(last.text, handoffEndMarker)
+	last.text = tokenPrefix(body, budget-estimatedTokens(marker)) + marker
+	last.budget.KeptTokens = estimatedTokens(last.text)
+	last.gaps = append(last.gaps, prompts.TodoContextGap{
 		Source: "summary",
-		Reason: fmt.Sprintf("handoff summary truncated to %d of %d runes; read full details from %s or ask the supervisor via report_to_supervisor", MaxSummaryRunes, total, initialHint),
+		Reason: fmt.Sprintf("handoff summary truncated to %d of %d estimated tokens; read full details from %s or ask the supervisor via report_to_supervisor", last.budget.KeptTokens, total, transcriptHint),
 	})
-	return out, gaps
+	return last
+}
+
+func trimLegacySnapshot(last Snapshot, source string) Snapshot {
+	total := utf8.RuneCountInString(last.text)
+	marker := fmt.Sprintf("\n[truncated: handoff summary exceeded %d-rune cap (%d runes); read full details from %s or ask the supervisor via report_to_supervisor]\n%s",
+		legacySummaryRunes, total, source, handoffEndMarker)
+	keep := max(legacySummaryRunes-utf8.RuneCountInString(marker), 0)
+	last.text = textfmt.Cut(textfmt.Cut(last.text, keep)+marker, legacySummaryRunes)
+	last.gaps = append(last.gaps, prompts.TodoContextGap{
+		Source: "summary",
+		Reason: fmt.Sprintf("handoff summary truncated to %d of %d runes; read full details from %s or ask the supervisor via report_to_supervisor", legacySummaryRunes, total, source),
+	})
+	return last
 }
 
 func selectAndClipTurns(turns []prompts.TodoContextTurn, preserveOpening bool, level renderLevel, transcriptHint string, gaps []prompts.TodoContextGap) ([]prompts.TodoContextTurn, []prompts.TodoContextGap) {
@@ -215,13 +308,120 @@ func selectAndClipTurns(turns []prompts.TodoContextTurn, preserveOpening bool, l
 					Reason: fmt.Sprintf("predecessor opening prompt truncated to %d of %d runes; read full text from %s or ask the supervisor via report_to_supervisor", kept, total, transcriptHint),
 				})
 			}
-			out = append(out, prompts.TodoContextTurn{Speaker: t.Speaker, Text: clipped})
+			t.Text, t.Clipped = clipped, t.Clipped || cut
+			out = append(out, t)
 			continue
 		}
-		clipped, _ := ClipTurn(t.Text, level.turnCap)
-		out = append(out, prompts.TodoContextTurn{Speaker: t.Speaker, Text: clipped})
+		clipped, cut := ClipTurn(t.Text, level.turnCap)
+		t.Text, t.Clipped = clipped, t.Clipped || cut
+		out = append(out, t)
 	}
 	return out, gaps
+}
+
+func estimatedTokens(text string) int {
+	var weight int64
+	for _, r := range text {
+		weight++
+		if r >= utf8.RuneSelf {
+			weight += 3
+		}
+	}
+	return transcript.EstimateTokens(weight)
+}
+
+func tokenPrefix(text string, tokens int) string {
+	left := max(tokens, 0) * 4
+	for i, r := range text {
+		left--
+		if r >= utf8.RuneSelf {
+			left -= 3
+		}
+		if left < 0 {
+			return text[:i]
+		}
+	}
+	return text
+}
+
+func selectCommandResults(results []prompts.TodoContextCommandResult, count int) []prompts.TodoContextCommandResult {
+	recent := tailSlice(results, count)
+	if len(recent) == len(results) || slices.ContainsFunc(recent, func(r prompts.TodoContextCommandResult) bool { return r.Failed }) {
+		return recent
+	}
+	// Keep the latest failure even if enough successful commands followed to displace it.
+	for i := len(results) - len(recent) - 1; i >= 0; i-- {
+		if results[i].Failed {
+			return append([]prompts.TodoContextCommandResult{results[i]}, recent[1:]...)
+		}
+	}
+	return recent
+}
+
+func sourceRanges(read []prompts.TodoContextSourceRange, kept prompts.TodoContextHandoff, opts SnapshotOptions, keptInitial bool) ([]prompts.TodoContextSourceRange, int) {
+	if len(read) == 0 {
+		return nil, 0
+	}
+	included := make(map[int]bool)
+	if keptInitial && opts.initialSeq > 0 {
+		included[opts.initialSeq] = true
+	}
+	for _, turn := range kept.RecentTurns {
+		included[turn.Seq] = !turn.Clipped
+	}
+	for _, result := range kept.CommandResults {
+		included[result.Seq] = !result.Clipped
+	}
+	source := read[0]
+	newRange := func(from, to, count int, truncated bool) prompts.TodoContextSourceRange {
+		return prompts.TodoContextSourceRange{
+			MachineID: source.MachineID, SessionID: source.SessionID, Agent: source.Agent, History: source.History,
+			FromSeq: from, ToSeq: to, ItemCount: count, Omitted: true, Truncated: truncated,
+		}
+	}
+	var omitted []prompts.TodoContextSourceRange
+	if source.Truncated && source.FromSeq > 1 {
+		// The earlier page's sequence bounds are known, but the number of items within them is not.
+		before := source.FromSeq - 1
+		if included[opts.initialSeq] && opts.initialSeq <= before {
+			if opts.initialSeq > 1 {
+				omitted = append(omitted, newRange(1, opts.initialSeq-1, 0, true))
+			}
+			if opts.initialSeq < before {
+				omitted = append(omitted, newRange(opts.initialSeq+1, before, 0, true))
+			}
+		} else {
+			omitted = append(omitted, newRange(1, before, 0, true))
+		}
+	}
+	earlier := len(omitted)
+	omittedItems := 0
+	var active *prompts.TodoContextSourceRange
+	for _, seq := range opts.transcriptSeqs {
+		if included[seq] {
+			active = nil
+			continue
+		}
+		omittedItems++
+		if seq < 1 {
+			active = nil
+			continue
+		}
+		if active != nil && seq <= active.ToSeq+1 {
+			active.ToSeq = max(active.ToSeq, seq)
+			active.ItemCount++
+		} else {
+			omitted = append(omitted, newRange(seq, seq, 1, false))
+			active = &omitted[len(omitted)-1]
+		}
+	}
+	read = read[:min(len(read), maxSourceRanges)]
+	remaining := maxSourceRanges - len(read)
+	if len(omitted) > remaining {
+		earlier = min(earlier, remaining)
+		omitted = append(omitted[:earlier], tailSlice(omitted, remaining-earlier)...)
+	}
+	return append(slices.Clone(read), omitted...), omittedItems
 }
 
 // ClipWithNotice returns s unchanged (after valid UTF-8 normalization) when its rune count is
@@ -292,6 +492,12 @@ func ClipTurn(s string, maxRunes int) (string, bool) {
 // predecessor transcript items, stripping system reminders, inline image data URIs, injected
 // Persona context wrappers, and nested prior to-do handoff blocks.
 func ExtractTranscript(items []proto.Item) (files, commands, failed []string, turns []prompts.TodoContextTurn) {
+	files, commands, failed, turns, _ = ExtractTranscriptWithResults(items)
+	return files, commands, failed, turns
+}
+
+// ExtractTranscriptWithResults also returns bounded stdout and stderr tails from tracked commands.
+func ExtractTranscriptWithResults(items []proto.Item) (files, commands, failed []string, turns []prompts.TodoContextTurn, results []prompts.TodoContextCommandResult) {
 	fileSeen := map[string]bool{}
 	cmdIdx := map[string]int{}
 	fileTools := map[string]bool{
@@ -314,13 +520,13 @@ func ExtractTranscript(items []proto.Item) (files, commands, failed []string, tu
 			} else if prompts.ItemSource(it) != nil || prompts.ParseInjected(it.Text) != nil {
 				speaker = "persona"
 			}
-			turns = append(turns, prompts.TodoContextTurn{Speaker: speaker, Text: txt})
+			turns = append(turns, prompts.TodoContextTurn{Speaker: speaker, Text: txt, Seq: it.Seq, Clipped: it.FullSize != 0})
 		case it.Role == "assistant" && it.Kind == proto.KindText:
-			txt := strings.TrimSpace(CleanText(it.Text))
+			txt := cleanEvidence(it.Text)
 			if txt == "" {
 				continue
 			}
-			turns = append(turns, prompts.TodoContextTurn{Speaker: "assistant", Text: txt})
+			turns = append(turns, prompts.TodoContextTurn{Speaker: "assistant", Text: txt, Seq: it.Seq, Clipped: it.FullSize != 0})
 		case it.Role == "assistant" && it.Kind == proto.KindToolUse && (fileTools[it.ToolName] || cmdTools[it.ToolName]):
 			var input map[string]any
 			if json.Unmarshal(it.ToolInput, &input) != nil {
@@ -354,14 +560,19 @@ func ExtractTranscript(items []proto.Item) (files, commands, failed []string, tu
 				if it.ToolUseID != "" {
 					cmdIdx[it.ToolUseID] = len(commands)
 				}
-				commands = append(commands, textfmt.Clip(textfmt.OneLine(cmd), 140))
+				commands = append(commands, textfmt.Clip(textfmt.OneLine(CleanText(cmd)), 140))
 			}
 		case it.Kind == proto.KindToolResult && it.ToolUseID != "":
 			idx, ok := cmdIdx[it.ToolUseID]
 			if !ok {
-				continue
+				if it.Outcome == nil || it.Outcome.ExitCode == nil {
+					continue
+				}
+				idx = len(commands)
+				commands = append(commands, "Command result")
 			}
-			isErr := it.IsError || (it.Outcome != nil && it.Outcome.Status == proto.OutcomeFailed)
+			isErr := it.IsError || (it.Outcome != nil && (it.Outcome.Status == proto.OutcomeFailed ||
+				it.Outcome.Status == proto.OutcomeInterrupted || it.Outcome.Status == proto.OutcomeTimedOut))
 			exitCode := 0
 			hasExit := false
 			if it.Outcome != nil && it.Outcome.ExitCode != nil {
@@ -389,9 +600,22 @@ func ExtractTranscript(items []proto.Item) (files, commands, failed []string, tu
 					failed = append(failed, commands[idx])
 				}
 			}
+			output, clipped := it.Text, it.FullSize != 0
+			if it.Outcome != nil && it.Outcome.Tail != "" {
+				output, clipped = it.Outcome.Tail, true
+			}
+			if output = cleanEvidence(output); output != "" {
+				runes := []rune(output)
+				cut := clipped || len(runes) > commandTailRunes
+				tail := string(tailSlice(runes, commandTailRunes))
+				if cut {
+					tail = "[… earlier command output omitted]\n" + tail
+				}
+				results = append(results, prompts.TodoContextCommandResult{Seq: it.Seq, Command: commands[idx], Tail: tail, Clipped: cut, Failed: isErr})
+			}
 		}
 	}
-	return files, commands, failed, turns
+	return files, commands, failed, turns, results
 }
 
 // CleanText strips system reminders, inline image data URIs, trailing line whitespace, and
@@ -404,6 +628,9 @@ func CleanText(s string) string {
 	if strings.Contains(s, ";base64,") {
 		s = dataURIRe.ReplaceAllString(s, "[image]")
 	}
+	if len(s) >= 512 {
+		s = base64Re.ReplaceAllString(s, "[encoded data]")
+	}
 	var b bytes.Buffer
 	for _, line := range strings.Split(s, "\n") {
 		if b.Len() > 0 {
@@ -412,6 +639,13 @@ func CleanText(s string) string {
 		b.WriteString(strings.TrimRight(line, " \t\r"))
 	}
 	return strings.TrimSpace(b.String())
+}
+
+func cleanEvidence(text string) string {
+	if strings.Contains(text, "<") {
+		text = thinkingRe.ReplaceAllString(text, "")
+	}
+	return CleanText(text)
 }
 
 func stripPriorTodoHandoff(s string) string {

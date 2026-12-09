@@ -108,18 +108,18 @@ type TierRankInput struct {
 // user's order. An index that is not a usable candidate is ignored.
 type tierRanker func(ctx context.Context, in TierRankInput) (index int, reason string, ok bool)
 
-// PickTierCandidate is the candidate a start on tier runs on, in the profile in use (or facts.Profile).
+// PickTierCandidate is the candidate a start on a live role runs on (or on a trial profile).
 func (c *Component) PickTierCandidate(ctx context.Context, tier string, facts TierFacts) (TierPick, error) {
 	p, active := facts.Profile, false
 	if p == nil {
-		var id string
+		var dangling string
 		var err error
-		p, id, err = c.ActiveModelProfile(ctx)
+		p, dangling, err = c.executionTierCatalog(ctx)
 		if err != nil {
 			return TierPick{}, err
 		}
-		if p == nil && id != "" {
-			return TierPick{}, i18n.ErrEnglish("assistant-model_profiles.err_active_profile_missing", i18n.Args{"profile": i18n.Verbatim(id)})
+		if dangling != "" && (p == nil || strings.TrimPrefix(strings.TrimSpace(tier), "@") != SuperviseRole) {
+			return TierPick{}, missingRoleProfile(dangling)
 		}
 		if p == nil {
 			return TierPick{}, i18n.ErrEnglish("assistant-model_profiles.err_no_active_profile")
@@ -138,10 +138,15 @@ func (c *Component) pickTierCandidateIn(ctx context.Context, p *ModelProfile, ac
 func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfile, active bool, tier string, facts TierFacts) (TierPick, error) {
 	name, ok := p.LookupTier(tier)
 	if !ok {
-		return TierPick{}, i18n.ErrEnglish("assistant-model_profiles.err_tier_not_found", i18n.Args{
-			"profile": i18n.Verbatim(cmp.Or(p.Name, p.ID)), "tier": i18n.Verbatim(strings.TrimSpace(tier)),
+		args := i18n.Args{
+			"tier":  i18n.Verbatim(strings.TrimSpace(tier)),
 			"tiers": i18n.Verbatim(strings.Join(slices.Sorted(maps.Keys(p.Tiers)), ", ")),
-		})
+		}
+		if p.ID == "" {
+			return TierPick{}, i18n.ErrEnglish("assistant-model_profiles.err_live_role_not_found", args)
+		}
+		args["profile"] = i18n.Verbatim(cmp.Or(p.Name, p.ID))
+		return TierPick{}, i18n.ErrEnglish("assistant-model_profiles.err_tier_not_found", args)
 	}
 	t := p.Tiers[name]
 	configured := slices.Clone(s.ReprojectCandidates(ctx, t.List()))
@@ -312,21 +317,26 @@ func (s *Component) tierCandidatesRejected(ctx context.Context, tier string, che
 // tier, the candidate taken of how many, what it runs, and the reason code the clients render. Hub-owned: a tool call
 // never sets it.
 type TaskDispatch struct {
-	Tier      string         `json:"tier"`
-	Candidate int            `json:"candidate"`
-	Of        int            `json:"of"`
-	Launcher  string         `json:"launcher"`
-	Model     string         `json:"model,omitempty"`
-	Reason    string         `json:"reason"`
-	Args      map[string]any `json:"args,omitempty"`
-	QuotaNote string         `json:"quota_note,omitempty"`
+	Tier          string         `json:"tier"`
+	RequestedTier string         `json:"requested_tier,omitempty"`
+	Candidate     int            `json:"candidate"`
+	Of            int            `json:"of"`
+	Launcher      string         `json:"launcher"`
+	Model         string         `json:"model,omitempty"`
+	Effort        string         `json:"effort,omitempty"`
+	Speed         string         `json:"speed,omitempty"`
+	ActualModel   string         `json:"actual_model,omitempty"`
+	Reason        string         `json:"reason"`
+	Args          map[string]any `json:"args,omitempty"`
+	QuotaNote     string         `json:"quota_note,omitempty"`
 	// Failed counts this candidate's failed starts in a row for the task (a continuation re-picks at three).
 	Failed int `json:"failed,omitempty"`
 }
 
 // Dispatch is the pick as a plan task records it.
 func (p TierPick) Dispatch() *TaskDispatch {
-	d := &TaskDispatch{Tier: p.Name, Candidate: p.Candidate, Of: p.Of, Launcher: p.Tier.Launcher, Model: p.Tier.Model, Reason: p.Reason, QuotaNote: p.QuotaNote}
+	d := &TaskDispatch{Tier: p.Name, Candidate: p.Candidate, Of: p.Of, Launcher: p.Tier.Launcher, Model: p.Tier.Model,
+		Effort: p.Tier.Effort, Speed: p.Tier.Speed, Reason: p.Reason, QuotaNote: p.QuotaNote}
 	if p.Policy == CandidatePolicyOrdered {
 		d.Args = map[string]any{dispatchPolicyArg: CandidatePolicyOrdered}
 	}

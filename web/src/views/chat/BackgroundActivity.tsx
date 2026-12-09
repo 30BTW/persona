@@ -18,7 +18,7 @@ const NO_FEED: FeedItem[] = [];
 const NO_SUBAGENTS: never[] = [];
 
 /** The same read-only full quiet-round renderer from either entry. Nothing here calls viewSession or marks seen. */
-export default function BackgroundActivity({ open, onClose, mid, sid, updatedAt, rev, live = false }: {
+export default function BackgroundActivity({ open, onClose, mid, sid, updatedAt, rev, live = false, collaborationRoles = false }: {
   open: boolean;
   onClose: () => void;
   mid: string;
@@ -26,15 +26,16 @@ export default function BackgroundActivity({ open, onClose, mid, sid, updatedAt,
   updatedAt?: string;
   rev?: number;
   live?: boolean;
+  collaborationRoles?: boolean;
 }) {
   return (
     <Dialog open={open} onClose={onClose} title={t("chat-chatview.background_activity")} width={760}>
-      {open && <ActivityBody mid={mid} sid={sid} updatedAt={updatedAt} rev={rev} live={live} />}
+      {open && <ActivityBody mid={mid} sid={sid} updatedAt={updatedAt} rev={rev} live={live} collaborationRoles={collaborationRoles} />}
     </Dialog>
   );
 }
 
-function ActivityBody({ mid, sid, updatedAt, rev, live }: { mid: string; sid: string; updatedAt?: string; rev?: number; live: boolean }) {
+function ActivityBody({ mid, sid, updatedAt, rev, live, collaborationRoles }: { mid: string; sid: string; updatedAt?: string; rev?: number; live: boolean; collaborationRoles: boolean }) {
   const tr = useTranscript(mid, sid, { assistant: true, updatedAt, rev, readOnly: true });
   const feed = useFeed((s) => s.feeds[sid] ?? NO_FEED);
   const needsYou = useStore((s) => s.interactions.some((ix) => ix.machine_id === mid && ix.session_id === sid));
@@ -46,11 +47,11 @@ function ActivityBody({ mid, sid, updatedAt, rev, live }: { mid: string; sid: st
   const oldest = useMemo(() => loadedFrom(tr.items), [tr.items]);
   useEarlierFeed(tr.firstRead ? sid : undefined, oldest);
   const activity = useMemo(
-    () => splitBackgroundActivity(chatLines(tr.items, { background: true, main: true, live, needsYou }), feed, tr.hasMore ? oldest : undefined).activity,
-    [tr.items, tr.hasMore, oldest, feed, live, needsYou],
+    () => splitBackgroundActivity(chatLines(tr.items, { background: true, main: true, live, needsYou, collaborationRoles }), feed, tr.hasMore ? oldest : undefined).activity,
+    [tr.items, tr.hasMore, oldest, feed, live, needsYou, collaborationRoles],
   );
   const tasks = useMemo(() => buildTaskIndex(tr.items), [tr.items]);
-  const ctx = useMemo<ChatContextValue>(() => ({ tasks, subagents: NO_SUBAGENTS, scope: `${mid}/${sid}:background:`, workflowCalls: NO_WORKFLOW_CALLS }), [tasks, mid, sid]);
+  const ctx = useMemo<ChatContextValue>(() => ({ tasks, subagents: NO_SUBAGENTS, scope: `${mid}/${sid}:background:`, workflowCalls: NO_WORKFLOW_CALLS, collaborationRoles }), [tasks, mid, sid, collaborationRoles]);
   return (
     <div className="flex flex-col gap-4" data-background-activity>
       <HeldPushesEntry className="inline-flex h-8 shrink-0 items-center gap-2 self-start rounded-full bg-field px-3 text-label font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink" />

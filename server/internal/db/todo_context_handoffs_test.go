@@ -44,6 +44,9 @@ func TestTodoContextHandoffsCRUDIdempotencyAndCascade(t *testing.T) {
 	if !created || first == nil || first.ID != "handoff_1" || first.DeliveryStatus != "pending" {
 		t.Fatalf("unexpected first create result: created=%v row=%+v", created, first)
 	}
+	if string(first.Metadata) != "{}" {
+		t.Fatalf("a legacy handoff should have empty metadata: %s", first.Metadata)
+	}
 
 	// Duplicate (todo_id, operation_id) must stay idempotent and return the original row.
 	dup, created, err := d.CreateTodoContextHandoff(ctx, TodoContextHandoffRow{
@@ -86,6 +89,7 @@ func TestTodoContextHandoffsCRUDIdempotencyAndCascade(t *testing.T) {
 		Summary:        "saved summary v2",
 		DeliveryStatus: "rejected",
 		DeliveryError:  "launcher missing",
+		Metadata:       json.RawMessage(`{"target_tier":"review","budget":{"limit_tokens":16000}}`),
 		CreatedAt:      t2,
 		UpdatedAt:      t2,
 	})
@@ -99,6 +103,15 @@ func TestTodoContextHandoffsCRUDIdempotencyAndCascade(t *testing.T) {
 	}
 	if len(list) != 2 || list[0].ID != "handoff_2" || list[0].SupersedesID != "handoff_1" || list[1].ID != "handoff_1" {
 		t.Fatalf("list ordering/preservation mismatch: %+v", list)
+	}
+	var metadata struct {
+		TargetTier string `json:"target_tier"`
+		Budget     struct {
+			LimitTokens int `json:"limit_tokens"`
+		} `json:"budget"`
+	}
+	if err := json.Unmarshal(list[0].Metadata, &metadata); err != nil || metadata.TargetTier != "review" || metadata.Budget.LimitTokens != 16000 {
+		t.Fatalf("compact metadata did not round-trip: %s (%v)", list[0].Metadata, err)
 	}
 
 	byOp, err := d.GetTodoContextHandoffByOperation(ctx, "todo_h1", "op_1")

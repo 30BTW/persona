@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -22,23 +23,20 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-type blockingStartHub struct {
-	Hub
-	entered chan struct{}
-	release chan struct{}
+type todoHandoffTestResponse struct {
+	Handoff TodoContextHandoff `json:"handoff"`
 }
 
-func (b *blockingStartHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	if p.Method == DeviceSessionStart {
-		select {
-		case b.entered <- struct{}{}:
-		default:
-		}
-		<-b.release
+func decodeTodoHandoffResponse(t *testing.T, w *httptest.ResponseRecorder) todoHandoffTestResponse {
+	t.Helper()
+	var result todoHandoffTestResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode handoff response (%d), body %s: %v", w.Code, w.Body, err)
 	}
-	return b.Hub.DeviceCall(ctx, p)
+	return result
 }
 
 // Acceptance Criterion A1:
@@ -64,6 +62,11 @@ func TestTodoContextHandoffClaudeToCodexAndProfileSwitch(t *testing.T) {
 			})
 			ctx := context.Background()
 			setSettings(t, e.s, func(v *Settings) { enabled := true; v.AgentTasks = &enabled })
+			off := todoHandoffHTTPReq(t, e.s, http.MethodPost, "/api/v1/todos/"+todo.ID+"/handoff", `{"preview":true,"launcher":"`+tc.targetLauncher+`"}`, "")
+			if off.Code != http.StatusOK || !strings.Contains(off.Body.String(), "deterministic_v1") || strings.Contains(off.Body.String(), `"budget":`) {
+				t.Fatalf("default handoff must keep its stable renderer: %d %s", off.Code, off.Body)
+			}
+			setCollaborationRoles(t, e.s, true)
 
 			e.s.mainPlansWait = false
 			// The main conversation may select another provider as part of its existing dispatch
@@ -137,10 +140,10 @@ func TestTodoContextHandoffClaudeToCodexAndProfileSwitch(t *testing.T) {
 				t.Fatalf("expected optional handoff on to-do detail: %s", detailW.Body.String())
 			}
 			h := detail.Handoff
-			if h.Generator != handoffGeneratorDeterministicV1 || h.Strategy != handoffStrategyFreshFull {
+			if h.Generator != handoffGeneratorDeterministicV2 || h.Strategy != handoffStrategyFreshFull {
 				t.Fatalf("unexpected generator/strategy: %+v", h)
 			}
-			if h.DeliveryStatus != handoffDeliveryAccepted || h.TargetSession != replacement.SessionID || h.DeliveredAt == nil {
+			if h.DeliveryStatus != handoffDeliveryAccepted || h.TargetSession.String() != replacement.SessionID || h.DeliveredAt == nil {
 				t.Fatalf("delivery not recorded as accepted: %+v", h)
 			}
 			if h.SourceSession != "agent01" || h.SourceLauncher != "claude" || h.TargetLauncher != tc.targetLauncher {
@@ -149,7 +152,7 @@ func TestTodoContextHandoffClaudeToCodexAndProfileSwitch(t *testing.T) {
 			if !strings.HasPrefix(h.BriefRevision, brief.ID+"@") {
 				t.Fatalf("brief_revision mismatch: %q", h.BriefRevision)
 			}
-			if len(h.SourceRanges) != 1 || h.SourceRanges[0].FromSeq != 1 || h.SourceRanges[0].ToSeq != 5 || h.SourceRanges[0].ItemCount != 5 {
+			if len(h.SourceRanges) == 0 || h.SourceRanges[0].FromSeq != 1 || h.SourceRanges[0].ToSeq != 5 || h.SourceRanges[0].ItemCount != 5 {
 				t.Fatalf("source_ranges mismatch: %+v", h.SourceRanges)
 			}
 			if h.DiffRef == nil || h.DiffRef.Scope != proto.ReviewUncommitted || h.DiffRef.BaseShort != "1111222" || h.DiffRef.Branch != "fix/auth-race" {
@@ -158,7 +161,7 @@ func TestTodoContextHandoffClaudeToCodexAndProfileSwitch(t *testing.T) {
 			if !strings.Contains(h.Summary, "server/auth.go (+18/-4)") || !strings.Contains(h.Summary, ".env.local [refused]") || !strings.Contains(h.Summary, "Initial task prompt:\nInvestigate and fix the refresh race.") {
 				t.Fatalf("summary missing workspace snapshot or refused marker:\n%s", h.Summary)
 			}
-			if utf8.RuneCountInString(h.Summary) > todoHandoffMaxRunes {
+			if h.Budget == nil || h.Budget.KeptTokens+h.Budget.ReservedTokens > h.Budget.LimitTokens {
 				t.Fatalf("summary exceeded cap: %d runes", utf8.RuneCountInString(h.Summary))
 			}
 
@@ -170,9 +173,10 @@ func TestTodoContextHandoffClaudeToCodexAndProfileSwitch(t *testing.T) {
 				t.Fatalf("expected 1 start, got %d", len(starts))
 			}
 			sentPrompt, _ := starts[0]["prompt"].(string)
-			handoffIdx := strings.Index(sentPrompt, h.Summary)
+			handoffIdx := strings.Index(sentPrompt, prompts.ContextBody(h.Summary))
 			taskIdx := strings.Index(sentPrompt, "Finish the remaining auth refresh test")
-			if handoffIdx != 0 || taskIdx <= handoffIdx {
+			if !strings.HasPrefix(sentPrompt, `<persona-context kind="engine-switch"`) || !strings.Contains(sentPrompt, `handoff_id="`+string(h.ID)+`"`) ||
+				starts[0]["compact_handoff_id"] != string(h.ID) || handoffIdx < 0 || taskIdx <= handoffIdx {
 				t.Fatalf("saved handoff was not injected before the task prompt: handoffIdx=%d taskIdx=%d", handoffIdx, taskIdx)
 			}
 			if starts[0]["permission_mode"] != "acceptEdits" {
@@ -197,7 +201,9 @@ func TestTodoContextHandoffClaudeToCodexAndProfileSwitch(t *testing.T) {
 				var extBody struct {
 					Handoff *TodoContextHandoff `json:"handoff"`
 				}
-				_ = json.Unmarshal(extDetail.Body.Bytes(), &extBody)
+				if err := json.Unmarshal(extDetail.Body.Bytes(), &extBody); err != nil {
+					t.Fatal(err)
+				}
 				if extBody.Handoff != nil {
 					t.Fatal("extension token received private handoff on to-do detail")
 				}
@@ -209,6 +215,181 @@ func TestTodoContextHandoffClaudeToCodexAndProfileSwitch(t *testing.T) {
 				t.Fatalf("extension POST handoff = %d, want 403", extPost.Code)
 			}
 		})
+	}
+}
+
+func TestTodoContextHandoffSameLauncherChanges(t *testing.T) {
+	pred := todoPredecessorInfo{
+		agent: TodoAgent{MachineID: "box"}, tier: "fast", hasSess: true,
+		session: proto.Session{Agent: "runtime", Launcher: "local", Model: "small"},
+	}
+	if got := pred.switchTo("box", "local", "runtime", "small", "fast"); got.any() {
+		t.Fatalf("same model and role reported as a switch: %+v", got)
+	}
+	e, _, _ := setupHandoffFixture(t, nil, "claude", "claude", "default", proto.Session{SessionID: "agent01"})
+	ctx := context.WithValue(t.Context(), models.ManagedSnapshotKey{}, []models.StoredLauncher{{ManagedLauncher: proto.ManagedLauncher{
+		Name: "local", Model: "small", CompactWindow: 32000, MaxContext: 12000,
+		Models: []proto.ProviderModel{{ID: "small", ContextWindow: 8000}, {ID: "large", ContextWindow: 64000}},
+	}}})
+	if small, large := e.s.handoffTargetTokenCap(ctx, "local", ""), e.s.handoffTargetTokenCap(ctx, "local", "large"); small != 8000 || large != 12000 {
+		t.Fatalf("destination context limits: default %d, explicit %d", small, large)
+	}
+	for _, destination := range []struct{ model, tier string }{{"large", "fast"}, {"small", "review"}} {
+		setCollaborationRoles(t, e.s, false)
+		if got := e.s.classifyContinuationSwitch(t.Context(), pred, "box", "local", "runtime", destination.model, destination.tier); got.any() {
+			t.Fatalf("experiment off classified a model or role change as a move: %+v", got)
+		}
+		setCollaborationRoles(t, e.s, true)
+		got := e.s.classifyContinuationSwitch(t.Context(), pred, "box", "local", "runtime", destination.model, destination.tier)
+		if !got.modelChanged || !got.any() || got.launcherChanged || got.machineChanged {
+			t.Fatalf("expected only model or role switch for %+v, got %+v", destination, got)
+		}
+	}
+}
+
+func TestTodoContextHandoffRerunsOriginalTaskWithSelectedRole(t *testing.T) {
+	store := &planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}
+	e, todo, _ := setupHandoffFixture(t, store, "claude", "claude", "default", proto.Session{
+		SessionID: "agent01", Status: proto.StatusIdle, State: proto.StateIdle,
+	})
+	allowRerunWorkspace(e)
+	setCollaborationRoles(t, e.s, true)
+	const original = "Check the token refresh lock and add a regression for concurrent refresh."
+	plan := &TaskPlan{
+		ID: "plan_original", Conversation: todo.Origin, State: planStarted,
+		Tasks: []PlanTask{
+			{TodoID: "todo_other", Prompt: "Unrelated request in the same plan"},
+			{ReservedTodoID: todo.ID, Prompt: original}, // the current assignment already retired this TodoID
+		},
+	}
+	if err := e.s.savePlan(t.Context(), plan); err != nil {
+		t.Fatal(err)
+	}
+	e.s.todos.mu.Lock()
+	e.s.todos.todos[todo.ID].PlanID = plan.ID
+	e.s.todos.mu.Unlock()
+	role := todoHandoffHTTPReq(t, e.s, http.MethodPut, "/api/v1/model-roles/verify",
+		`{"revision":0,"launcher":"codex","prompt":"Run the focused tests before the full suite."}`, "")
+	if role.Code != http.StatusOK {
+		t.Fatalf("save role: %d %s", role.Code, role.Body)
+	}
+
+	path := "/api/v1/todos/" + todo.ID + "/handoff"
+	execute := func(body string) TodoContextHandoff {
+		t.Helper()
+		w := todoHandoffHTTPReq(t, e.s, http.MethodPost, path, body, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("rerun: %d %s", w.Code, w.Body)
+		}
+		h := decodeTodoHandoffResponse(t, w).Handoff
+		if h.Strategy != handoffStrategyOriginalRerun || h.Summary != original || h.TargetTier != "verify" || h.TargetLauncher != "codex" ||
+			h.Budget != nil || len(h.SourceRanges) != 0 || h.DiffRef != nil {
+			t.Fatalf("rerun artifact: %+v", h)
+		}
+		return h
+	}
+	request := `{"operation_id":"rerun-1","tier":"verify","rerun":true}`
+	execute(`{"operation_id":"rerun-1","tier":"verify","rerun":true,"preview":true}`)
+	if records, err := e.s.listTodoContextHandoffs(t.Context(), todo.ID); err != nil || len(records) != 0 {
+		t.Fatalf("preview wrote a record: %+v %v", records, err)
+	}
+	e.f.mu.Lock()
+	previewStarts, previewStops := len(e.f.starts), len(e.f.stopped)
+	e.f.mu.Unlock()
+	if previewStarts != 0 || previewStops != 0 {
+		t.Fatalf("preview started %d and stopped %d sessions", previewStarts, previewStops)
+	}
+
+	saved := execute(request)
+	if saved.DeliveryStatus != handoffDeliveryAccepted || execute(request).ID != saved.ID {
+		t.Fatalf("operation did not keep its accepted result: %+v", saved)
+	}
+	conflict := todoHandoffHTTPReq(t, e.s, http.MethodPost, path, `{"operation_id":"rerun-1","tier":"verify"}`, "")
+	if conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "handoff_operation_conflict") {
+		t.Fatalf("continuation reused rerun ID: %d %s", conflict.Code, conflict.Body)
+	}
+
+	e.f.mu.Lock()
+	starts := append([]map[string]any(nil), e.f.starts...)
+	e.f.mu.Unlock()
+	if len(starts) != 1 {
+		t.Fatalf("rerun started %d sessions", len(starts))
+	}
+	got := starts[0]
+	prompt, _ := got["prompt"].(string)
+	if strings.Count(prompt, original) != 1 || !strings.Contains(prompt, "Run the focused tests before the full suite.") ||
+		strings.Contains(prompt, "Identified the race in refreshLocked") || strings.Contains(prompt, `kind="engine-switch"`) ||
+		got["compact_handoff_id"] != nil || got["op_id"] != string(saved.ID) || got["cwd"] != "/code/app" || got["permission_mode"] != "default" {
+		t.Fatalf("rerun received the wrong prompt or launch settings: %+v", got)
+	}
+	current := todoNow(e.s, todo.ID)
+	if todoCount(e.s) != 1 || len(current.Agents) != 2 || current.Agents[0].ReleasedAt == nil || current.Agents[1].SessionID != saved.TargetSession.String() {
+		t.Fatalf("rerun did not retain task history: %+v", current.Agents)
+	}
+}
+
+func TestTodoContextHandoffRerunRequiresVerifiableOriginal(t *testing.T) {
+	e, todo, _ := setupHandoffFixture(t, nil, "claude", "claude", "default", proto.Session{
+		SessionID: "agent01", Status: proto.StatusIdle, State: proto.StateIdle,
+	})
+	allowRerunWorkspace(e)
+	setCollaborationRoles(t, e.s, true)
+	for _, body := range []string{
+		`{"rerun":true,"launcher":"codex"}`,
+		`{"rerun":true,"tier":"daily","launcher":"codex"}`,
+		`{"rerun":true,"tier":"daily","prompt":"a new request"}`,
+		`{"rerun":true,"tier":"daily","defer_on_missing_sources":true}`,
+		`{"rerun":true,"tier":"daily","regenerate":true}`,
+	} {
+		w := todoHandoffHTTPReq(t, e.s, http.MethodPost, "/api/v1/todos/"+todo.ID+"/handoff", body, "")
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("accepted conflicting options %s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	for _, tc := range []struct {
+		name      string
+		seq, size int
+		want      int
+	}{
+		{name: "later message", seq: 4, want: http.StatusConflict},
+		{name: "truncated opening", seq: 1, size: 100, want: http.StatusConflict},
+		{name: "exact opening", seq: 1, want: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e.f.mu.Lock()
+			e.f.nodes[DeviceSessionItems] = func(_ string, _ json.RawMessage) (any, error) {
+				return map[string]any{"items": []proto.Item{{Seq: tc.seq, FullSize: tc.size, Role: "user", Kind: proto.KindText, Text: todo.Notes}}}, nil
+			}
+			e.f.mu.Unlock()
+			path := "/api/v1/todos/" + todo.ID + "/handoff"
+			w := todoHandoffHTTPReq(t, e.s, http.MethodPost, path, `{"rerun":true,"tier":"daily","preview":true}`, "")
+			if w.Code != tc.want {
+				t.Fatalf("preview: %d %s", w.Code, w.Body)
+			}
+			if tc.want == http.StatusConflict {
+				w = todoHandoffHTTPReq(t, e.s, http.MethodPost, path, `{"rerun":true,"tier":"daily"}`, "")
+				if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "rerun_request_unavailable") {
+					t.Fatalf("rerun with unverifiable request = %d %s", w.Code, w.Body)
+				}
+			}
+			if records, err := e.s.listTodoContextHandoffs(t.Context(), todo.ID); err != nil || len(records) != 0 {
+				t.Fatalf("unconfirmed rerun wrote a record: %+v %v", records, err)
+			}
+			e.f.mu.Lock()
+			starts, stops := len(e.f.starts), len(e.f.stopped)
+			e.f.mu.Unlock()
+			if starts != 0 || stops != 0 {
+				t.Fatalf("unconfirmed rerun started %d and stopped %d sessions", starts, stops)
+			}
+		})
+	}
+}
+
+func allowRerunWorkspace(e *threadEnv) {
+	e.f.mu.Lock()
+	defer e.f.mu.Unlock()
+	e.f.nodes["workspace.resolve"] = func(_ string, _ json.RawMessage) (any, error) {
+		return proto.Workspace{Available: true, Cwd: "/code/app"}, nil
 	}
 }
 
@@ -275,12 +456,7 @@ func TestTodoContextHandoffInterruptionFixturesWithoutOldModelResponse(t *testin
 			if w.Code != http.StatusOK {
 				t.Fatalf("handoff = %d %s", w.Code, w.Body.String())
 			}
-			var resp struct {
-				Handoff TodoContextHandoff `json:"handoff"`
-			}
-			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-				t.Fatal(err)
-			}
+			resp := decodeTodoHandoffResponse(t, w)
 			if resp.Handoff.DeliveryStatus != handoffDeliveryAccepted || resp.Handoff.TargetSession == "" {
 				t.Fatalf("handoff not accepted: %+v", resp.Handoff)
 			}
@@ -290,7 +466,7 @@ func TestTodoContextHandoffInterruptionFixturesWithoutOldModelResponse(t *testin
 
 			// 3. Regenerating creates a new artifact superseding the first and preserving both for audit.
 			e.sessions("box", proto.Session{
-				SessionID:      resp.Handoff.TargetSession,
+				SessionID:      resp.Handoff.TargetSession.String(),
 				MachineID:      "box",
 				Cwd:            "/code/app",
 				Agent:          "codex",
@@ -304,12 +480,7 @@ func TestTodoContextHandoffInterruptionFixturesWithoutOldModelResponse(t *testin
 			if w2.Code != http.StatusOK {
 				t.Fatalf("regenerate handoff = %d %s", w2.Code, w2.Body.String())
 			}
-			var resp2 struct {
-				Handoff TodoContextHandoff `json:"handoff"`
-			}
-			if err := json.Unmarshal(w2.Body.Bytes(), &resp2); err != nil {
-				t.Fatal(err)
-			}
+			resp2 := decodeTodoHandoffResponse(t, w2)
 			if resp2.Handoff.SupersedesID != resp.Handoff.ID {
 				t.Fatalf("supersedes_id = %q, want %q", resp2.Handoff.SupersedesID, resp.Handoff.ID)
 			}
@@ -317,7 +488,9 @@ func TestTodoContextHandoffInterruptionFixturesWithoutOldModelResponse(t *testin
 			var listed struct {
 				Handoffs []TodoContextHandoff `json:"handoffs"`
 			}
-			_ = json.Unmarshal(listW.Body.Bytes(), &listed)
+			if err := json.Unmarshal(listW.Body.Bytes(), &listed); err != nil {
+				t.Fatal(err)
+			}
 			if len(listed.Handoffs) != 2 {
 				t.Fatalf("expected 2 preserved handoffs for audit, got %d", len(listed.Handoffs))
 			}
@@ -458,10 +631,7 @@ func TestTodoContextHandoffRejectionIdempotencyConcurrencyUnknownAndGaps(t *test
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "target_start_rejected") {
 			t.Fatalf("expected 409 target_start_rejected, got %d %s", w.Code, w.Body.String())
 		}
-		var rejected struct {
-			Handoff TodoContextHandoff `json:"handoff"`
-		}
-		_ = json.Unmarshal(w.Body.Bytes(), &rejected)
+		rejected := decodeTodoHandoffResponse(t, w)
 		if rejected.Handoff.DeliveryStatus != handoffDeliveryRejected || !strings.Contains(rejected.Handoff.DeliveryError, "codex is missing") {
 			t.Fatalf("rejected handoff metadata mismatch: %+v", rejected.Handoff)
 		}
@@ -480,10 +650,7 @@ func TestTodoContextHandoffRejectionIdempotencyConcurrencyUnknownAndGaps(t *test
 		if w2.Code != http.StatusOK {
 			t.Fatalf("recovery handoff failed: %d %s", w2.Code, w2.Body.String())
 		}
-		var recovered struct {
-			Handoff TodoContextHandoff `json:"handoff"`
-		}
-		_ = json.Unmarshal(w2.Body.Bytes(), &recovered)
+		recovered := decodeTodoHandoffResponse(t, w2)
 		if recovered.Handoff.DeliveryStatus != handoffDeliveryAccepted || recovered.Handoff.SupersedesID != rejected.Handoff.ID {
 			t.Fatalf("recovery handoff mismatch: %+v", recovered.Handoff)
 		}
@@ -501,11 +668,8 @@ func TestTodoContextHandoffRejectionIdempotencyConcurrencyUnknownAndGaps(t *test
 		if w1.Code != http.StatusOK || w2.Code != http.StatusOK {
 			t.Fatalf("codes = %d, %d", w1.Code, w2.Code)
 		}
-		var r1, r2 struct {
-			Handoff TodoContextHandoff `json:"handoff"`
-		}
-		_ = json.Unmarshal(w1.Body.Bytes(), &r1)
-		_ = json.Unmarshal(w2.Body.Bytes(), &r2)
+		r1 := decodeTodoHandoffResponse(t, w1)
+		r2 := decodeTodoHandoffResponse(t, w2)
 		if r1.Handoff.ID != r2.Handoff.ID || len(e.f.starts) != 1 {
 			t.Fatalf("idempotent retry duplicated work: id1=%s id2=%s starts=%d", r1.Handoff.ID, r2.Handoff.ID, len(e.f.starts))
 		}
@@ -519,9 +683,22 @@ func TestTodoContextHandoffRejectionIdempotencyConcurrencyUnknownAndGaps(t *test
 		})
 		entered := make(chan struct{}, 1)
 		release := make(chan struct{})
-		setHub(e.s, &blockingStartHub{Hub: e.f, entered: entered, release: release})
-
 		var wg sync.WaitGroup
+		releaseStart := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(func() { releaseStart(); wg.Wait() })
+		e.f.beforeNodeCall(DeviceSessionStart, func(ctx context.Context, _ DeviceCall) error {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+
 		var w1, w2 *httptest.ResponseRecorder
 		wg.Add(1)
 		go func() {
@@ -529,10 +706,10 @@ func TestTodoContextHandoffRejectionIdempotencyConcurrencyUnknownAndGaps(t *test
 			w1 = todoHandoffHTTPReq(t, e.s, "POST", "/api/v1/todos/"+todo.ID+"/handoff",
 				`{"operation_id":"op_race_a","launcher":"codex"}`, "")
 		}()
-		<-entered
+		recvWithin(t, entered, 5*time.Second, "the first handoff never reached session.start")
 		w2 = todoHandoffHTTPReq(t, e.s, "POST", "/api/v1/todos/"+todo.ID+"/handoff",
 			`{"operation_id":"op_race_b","launcher":"profiles-ag"}`, "")
-		close(release)
+		releaseStart()
 		wg.Wait()
 
 		if w1.Code != http.StatusOK {
@@ -565,10 +742,7 @@ func TestTodoContextHandoffRejectionIdempotencyConcurrencyUnknownAndGaps(t *test
 		if w.Code != http.StatusAccepted {
 			t.Fatalf("expected 202 for unknown delivery, got %d %s", w.Code, w.Body.String())
 		}
-		var unknown struct {
-			Handoff TodoContextHandoff `json:"handoff"`
-		}
-		_ = json.Unmarshal(w.Body.Bytes(), &unknown)
+		unknown := decodeTodoHandoffResponse(t, w)
 		if unknown.Handoff.DeliveryStatus != handoffDeliveryUnknown {
 			t.Fatalf("expected delivery_status=unknown, got %+v", unknown.Handoff)
 		}
@@ -582,10 +756,7 @@ func TestTodoContextHandoffRejectionIdempotencyConcurrencyUnknownAndGaps(t *test
 		if wRetry.Code != http.StatusOK {
 			t.Fatalf("retry of unknown op = %d %s", wRetry.Code, wRetry.Body.String())
 		}
-		var retried struct {
-			Handoff TodoContextHandoff `json:"handoff"`
-		}
-		_ = json.Unmarshal(wRetry.Body.Bytes(), &retried)
+		retried := decodeTodoHandoffResponse(t, wRetry)
 		if retried.Handoff.ID != unknown.Handoff.ID || retried.Handoff.DeliveryStatus != handoffDeliveryUnknown {
 			t.Fatalf("unknown op replayed or mutated: %+v", retried.Handoff)
 		}
@@ -626,10 +797,7 @@ func TestTodoContextHandoffRejectionIdempotencyConcurrencyUnknownAndGaps(t *test
 		if goW.Code != http.StatusOK {
 			t.Fatalf("handoff with gaps = %d %s", goW.Code, goW.Body.String())
 		}
-		var got struct {
-			Handoff TodoContextHandoff `json:"handoff"`
-		}
-		_ = json.Unmarshal(goW.Body.Bytes(), &got)
+		got := decodeTodoHandoffResponse(t, goW)
 		if len(got.Handoff.MissingSources) < 2 {
 			t.Fatalf("expected transcript and git_diff gaps, got %+v", got.Handoff.MissingSources)
 		}
@@ -685,12 +853,7 @@ func TestTodoContextHandoffPostgresPersistence(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("handoff = %d %s", w.Code, w.Body.String())
 	}
-	var got struct {
-		Handoff TodoContextHandoff `json:"handoff"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
+	got := decodeTodoHandoffResponse(t, w)
 	// Reload in a brand new Service backed by the same database: handoff survives restarts
 	// and preserves idempotency for op_pg_1.
 	restarted := newServiceOn(t, e.f, database)
@@ -718,11 +881,9 @@ func TestTodoContextHandoffPostgresPersistence(t *testing.T) {
 	if retryW.Code != http.StatusOK {
 		t.Fatalf("restarted idempotent retry = %d %s", retryW.Code, retryW.Body.String())
 	}
-	var retried struct {
-		Handoff TodoContextHandoff `json:"handoff"`
-	}
-	if err := json.Unmarshal(retryW.Body.Bytes(), &retried); err != nil || retried.Handoff.ID != got.Handoff.ID {
-		t.Fatalf("restarted retry created new handoff: %+v err=%v", retried, err)
+	retried := decodeTodoHandoffResponse(t, retryW)
+	if retried.Handoff.ID != got.Handoff.ID {
+		t.Fatalf("restarted retry created new handoff: %+v", retried)
 	}
 	if len(e.f.starts) != startsBefore {
 		t.Fatalf("restarted retry started another worker: before=%d after=%d", startsBefore, len(e.f.starts))
@@ -742,8 +903,11 @@ func TestTodoContextHandoffPostgresWriteFailureKeepsPredecessor(t *testing.T) {
 			e, todo, brief := setupHandoffFixture(t, database, "claude", "claude", "default", proto.Session{
 				SessionID: "agent01", Status: proto.StatusWorking, State: proto.StateWorking,
 			})
-			stops := 0
-			setHub(e.s, &stopHookHub{Hub: e.f, onStop: func(string) { stops++ }})
+			var stops atomic.Int32
+			e.f.beforeNodeCall(deviceSessionStop, func(context.Context, DeviceCall) error {
+				stops.Add(1)
+				return nil
+			})
 			conn, err := pgx.Connect(t.Context(), url)
 			if err != nil {
 				t.Fatal(err)
@@ -781,8 +945,8 @@ func TestTodoContextHandoffPostgresWriteFailureKeepsPredecessor(t *testing.T) {
 					t.Fatalf("plan start error = %q", plan.Tasks[0].Error)
 				}
 			}
-			if stops != 0 || len(e.f.starts) != 0 {
-				t.Fatalf("failed snapshot write stopped %d predecessors and launched %d replacements", stops, len(e.f.starts))
+			if stopped, started := stops.Load(), len(startCalls(e.f)); stopped != 0 || started != 0 {
+				t.Fatalf("failed snapshot write stopped %d predecessors and launched %d replacements", stopped, started)
 			}
 			current := todoNow(e.s, todo.ID)
 			if len(current.Agents) != 1 || current.Agents[0].SessionID != "agent01" || !current.Agents[0].active() {
@@ -1179,45 +1343,31 @@ func TestTodoContextHandoffOwnerValidationBeforeStoppingPredecessor(t *testing.T
 	})
 }
 
-type stopHookHub struct {
-	Hub
-	onStop func(machine string)
-}
-
-func (h *stopHookHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	if p.Method == deviceSessionStop && h.onStop != nil {
-		h.onStop(p.Device)
-	}
-	return h.Hub.DeviceCall(ctx, p)
-}
-
 func TestTodoContextHandoffSnapshotIsCommittedBeforeStop(t *testing.T) {
 	database := taskRecoveryDatabase(t)
 	e, todo, brief := setupHandoffFixture(t, database, "claude", "claude", "default", proto.Session{
 		SessionID: "agent01", Status: proto.StatusWorking, State: proto.StateWorking, TurnError: "pre-stop failure",
 	})
 	prior, _, err := e.s.persistTodoContextHandoff(t.Context(), TodoContextHandoff{
-		ID: "handoff_prior", OperationID: "op_prior", TodoID: todo.ID, Summary: "prior handoff",
+		ID: "handoff_prior", OperationID: "op_prior", TodoID: wireids.TodoID(todo.ID), Summary: "prior handoff",
 		DeliveryStatus: handoffDeliveryRejected,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var seen *db.TodoContextHandoffRow
-	setHub(e.s, &stopHookHub{
-		Hub: e.f,
-		onStop: func(machine string) {
-			var readErr error
-			seen, readErr = database.GetTodoContextHandoffByOperation(t.Context(), todo.ID, "op_before_stop")
-			if readErr != nil {
-				t.Error(readErr)
-			}
-			e.sessions(machine, proto.Session{
-				MachineID: machine, SessionID: "agent01", Cwd: "/code/app",
-				Agent: "claude", Launcher: "claude", PermissionMode: "default",
-				Status: proto.StatusDone, State: proto.StateIdle, TurnError: "post-stop failure",
-			})
-		},
+	e.f.beforeNodeCall(deviceSessionStop, func(ctx context.Context, call DeviceCall) error {
+		var readErr error
+		seen, readErr = database.GetTodoContextHandoffByOperation(ctx, todo.ID, "op_before_stop")
+		if readErr != nil {
+			return readErr
+		}
+		e.sessions(call.Device, proto.Session{
+			MachineID: call.Device, SessionID: "agent01", Cwd: "/code/app",
+			Agent: "claude", Launcher: "claude", PermissionMode: "default",
+			Status: proto.StatusDone, State: proto.StateIdle, TurnError: "post-stop failure",
+		})
+		return nil
 	})
 
 	response := todoHandoffHTTPReq(t, e.s, "POST", "/api/v1/todos/"+todo.ID+"/handoff",
@@ -1225,14 +1375,9 @@ func TestTodoContextHandoffSnapshotIsCommittedBeforeStop(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("handoff = %d %s", response.Code, response.Body.String())
 	}
-	var result struct {
-		Handoff TodoContextHandoff `json:"handoff"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
-	if seen == nil || seen.ID != result.Handoff.ID || seen.DeliveryStatus != handoffDeliveryPending ||
-		seen.BriefRevision != handoffBriefRevision(&brief) || seen.SupersedesID != prior.ID ||
+	result := decodeTodoHandoffResponse(t, response)
+	if seen == nil || seen.ID != string(result.Handoff.ID) || seen.DeliveryStatus != handoffDeliveryPending ||
+		seen.BriefRevision != handoffBriefRevision(&brief) || seen.SupersedesID != string(prior.ID) ||
 		seen.Summary != result.Handoff.Summary || !strings.Contains(seen.Summary, "pre-stop failure") ||
 		strings.Contains(seen.Summary, "post-stop failure") {
 		t.Fatalf("snapshot visible at stop = %+v", seen)
@@ -1367,10 +1512,8 @@ func TestTodoContextHandoffReviewRegressions(t *testing.T) {
 		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "handoff_delivery_record_failed") {
 			t.Fatalf("expected 503 handoff_delivery_record_failed, got %d %s", w.Code, w.Body.String())
 		}
-		var resp struct {
-			Handoff TodoContextHandoff `json:"handoff"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Handoff.ID == "" {
+		resp := decodeTodoHandoffResponse(t, w)
+		if resp.Handoff.ID == "" {
 			t.Fatalf("expected non-empty saved handoff in 503 response, got %s", w.Body.String())
 		}
 	})
@@ -1392,12 +1535,7 @@ func TestTodoContextHandoffReviewRegressions(t *testing.T) {
 		if fs.linkAttempts < 2 {
 			t.Fatalf("linkAttempts = %d, want retry (>=2)", fs.linkAttempts)
 		}
-		var resp struct {
-			Handoff TodoContextHandoff `json:"handoff"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-			t.Fatal(err)
-		}
+		resp := decodeTodoHandoffResponse(t, w)
 		if resp.Handoff.DeliveryStatus != handoffDeliveryUnknown {
 			t.Fatalf("delivery_status = %q, want %q on link failure", resp.Handoff.DeliveryStatus, handoffDeliveryUnknown)
 		}
@@ -1757,7 +1895,7 @@ func TestTodoContextHandoffAuthorizedLauncherSwitches(t *testing.T) {
 							continue
 						}
 						h := e.s.latestTodoContextHandoff(ctx, task.TodoID)
-						if task.TodoID != task.Continues || h == nil || h.ID != task.HandoffID || h.OperationID != task.HandoffOperationID || h.DeliveryStatus != handoffDeliveryAccepted || len(h.SourceRanges) == 0 || h.DiffRef == nil {
+						if task.TodoID != task.Continues || h == nil || string(h.ID) != task.HandoffID || string(h.OperationID) != task.HandoffOperationID || h.DeliveryStatus != handoffDeliveryAccepted || len(h.SourceRanges) == 0 || h.DiffRef == nil {
 							t.Fatalf("continuation audit broken: task=%+v handoff=%+v", task, h)
 						}
 					}

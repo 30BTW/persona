@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/wireids"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -393,7 +394,7 @@ func TestCoreTaskReadsUseTheStoredDetailAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := e.s.persistTodoContextHandoff(ctx, TodoContextHandoff{
-		ID: "handoff-samples", OperationID: "op-samples", TodoID: task.ID, Summary: "Continue the checks", DeliveryStatus: handoffDeliveryRejected,
+		ID: "handoff-samples", OperationID: "op-samples", TodoID: wireids.TodoID(task.ID), Summary: "Continue the checks", DeliveryStatus: handoffDeliveryRejected,
 	}); err != nil {
 		t.Fatal(err)
 	}

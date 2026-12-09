@@ -1,0 +1,247 @@
+import { useId, useRef, useState } from "react";
+import { t } from "../../i18n";
+import { launcherBindingState, useCanonicalLauncherBinding } from "../../lib/launcher-model-binding";
+import { takesEffort } from "../../lib/launcher-models";
+import { modelProviderTitle, type ModelProvider } from "../../lib/model-config";
+import { resolvedEffortFallback } from "../../lib/model-config-execution";
+import { profileLauncherAgent, profileLauncherEfforts } from "../../lib/model-profile-editor";
+import {
+  MAX_ROLE_DISPLAY_NAME, MAX_ROLE_PROMPT, MAX_TIER_CANDIDATES, MAX_TIER_DESCRIPTION, TIER_NAME_RE, TIER_SPEEDS,
+  type ModelProfileTierCandidate, type ModelRole, type ModelRoleSaveInput,
+} from "../../lib/model-profiles";
+import { Button, Dialog, Switch } from "../../ui/atoms";
+import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
+import { LauncherModelSelect, pickerInputClass, ProfileEffortSelect, useLauncherModels } from "./ModelBindingPickers";
+import { settingsInputClass } from "./SettingsParts";
+
+type Binding = { key: number; fields: ModelProfileTierCandidate };
+type Props = {
+  manager: string;
+  id: string;
+  role?: ModelRole;
+  handles: string[];
+  providers: ModelProvider[];
+  busy: boolean;
+  error: string;
+  onClose: () => void;
+  onSave: (id: string, fields: Omit<ModelRoleSaveInput, "revision">) => void;
+  onDelete?: () => void;
+};
+
+const fieldTitle = "mb-1 block text-label font-medium text-ink-2";
+const groupTitle = "mb-1 block text-label font-semibold text-ink";
+const proseClass = "block w-full resize-y rounded-control bg-field px-3 py-2 text-meta text-ink shadow-inset-field outline-none focus-visible:outline-accent";
+const runeLength = (value: string) => Array.from(value).length;
+
+function primaryFields(role?: ModelRole): ModelProfileTierCandidate {
+  return {
+    launcher: role?.launcher ?? "",
+    runtime: role?.runtime,
+    channel: role?.channel,
+    model: role?.model,
+    effort: role?.effort,
+    speed: role?.speed,
+    permission_mode: role?.permission_mode,
+    orchestrator: role?.orchestrator,
+  };
+}
+
+export function CollaborationRoleEditor({ manager, id, role, handles, providers, busy, error, onClose, onSave, onDelete }: Props) {
+  const [handle, setHandle] = useState(id);
+  const [displayName, setDisplayName] = useState(role?.display_name ?? "");
+  const [description, setDescription] = useState(role?.description ?? "");
+  const [prompt, setPrompt] = useState(role?.prompt ?? "");
+  const [inherit, setInherit] = useState(Boolean(role?.inherited));
+  const [bindings, setBindings] = useState<Binding[]>(() =>
+    (role?.candidates?.length ? role.candidates : [primaryFields(role)]).map((fields, key) => ({ fields, key })));
+  const nextKey = useRef(bindings.length);
+  const [fallbacksOpen, setFallbacksOpen] = useState(false);
+  const fallbackId = useId();
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [validation, setValidation] = useState("");
+  const cleanHandle = handle.trim().replace(/^@/, "");
+
+  const patchBinding = (key: number, patch: Partial<ModelProfileTierCandidate>) => {
+    setBindings((current) => current.map((binding) => binding.key === key ? { ...binding, fields: { ...binding.fields, ...patch } } : binding));
+  };
+  const moveFallback = (index: number, direction: number) => {
+    setBindings((current) => {
+      const next = [...current];
+      [next[index], next[index + direction]] = [next[index + direction], next[index]];
+      return next;
+    });
+  };
+  const addFallback = () => {
+    const key = nextKey.current++;
+    setBindings((current) => [...current, { key, fields: { launcher: "" } }]);
+    setFallbacksOpen(true);
+  };
+  const save = () => {
+    const name = displayName.trim();
+    const about = description.trim();
+    const instruction = prompt.trim();
+    const candidates = bindings.map(({ fields }) => ({
+      ...fields,
+      model: fields.model?.trim() || undefined,
+      speed: fields.speed === "standard" ? undefined : fields.speed,
+    }));
+    const invalid = !TIER_NAME_RE.test(cleanHandle) ? t("settings-collaborationroles.invalid_handle")
+      : cleanHandle !== id && handles.includes(cleanHandle) ? t("settings-collaborationroles.duplicate_handle")
+      : runeLength(name) > MAX_ROLE_DISPLAY_NAME ? t("settings-collaborationroles.invalid_display_name", { max: MAX_ROLE_DISPLAY_NAME })
+      : runeLength(about) > MAX_TIER_DESCRIPTION || /[\r\n]/.test(about) ? t("settings-collaborationroles.invalid_description", { max: MAX_TIER_DESCRIPTION })
+      : runeLength(instruction) > MAX_ROLE_PROMPT ? t("settings-collaborationroles.invalid_prompt", { max: MAX_ROLE_PROMPT })
+      : !inherit && candidates.some((candidate) => !candidate.launcher && !candidate.runtime && !candidate.channel)
+        ? t("settings-collaborationroles.invalid_launcher")
+        : "";
+    setValidation(invalid);
+    if (invalid) return;
+    onSave(cleanHandle, {
+      ...(inherit ? { launcher: "", inherit: true } : candidates[0]),
+      ...(id && id !== cleanHandle ? { previous_id: id } : {}),
+      ...(!inherit && candidates.length > 1 ? { candidates } : {}),
+      display_name: name || undefined,
+      description: about || undefined,
+      prompt: instruction || undefined,
+      aliases: role?.aliases,
+      host: role?.host,
+      candidate_policy: !inherit && candidates.length > 1 ? "ordered" : role?.candidate_policy,
+    });
+  };
+
+  return (
+    <Dialog open onClose={onClose}
+      title={t(confirmingDelete ? "settings-collaborationroles.delete" : id ? "settings-collaborationroles.edit" : "settings-collaborationroles.add")}
+      footer={<>
+        {onDelete && !confirmingDelete && <Button tone="quiet" className="mr-auto text-red pointer-coarse:min-h-11" disabled={busy} onClick={() => { setValidation(""); setConfirmingDelete(true); }}>{t("settings-collaborationroles.delete")}</Button>}
+        <Button tone="quiet" className="pointer-coarse:min-h-11" disabled={busy} onClick={confirmingDelete ? () => setConfirmingDelete(false) : onClose}>{t("common.cancel")}</Button>
+        {confirmingDelete
+          ? <Button tone="danger" className="pointer-coarse:min-h-11" busy={busy} onClick={onDelete}>{t("settings-collaborationroles.delete")}</Button>
+          : <Button tone="accent" className="pointer-coarse:min-h-11" testId="save-collaboration-role" busy={busy} onClick={save}>{t("common.save")}</Button>}
+      </>}
+    >
+      {confirmingDelete ? (
+        <p className="break-words text-label text-ink-2">{t("settings-collaborationroles.delete_confirm", { role: `@${role?.display_name || id}` })}</p>
+      ) : (
+        <div data-testid="collaboration-role-editor" className="flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="min-w-0">
+              <span className={groupTitle}>{t("settings-collaborationroles.handle")}</span>
+              <input className={`${settingsInputClass} pointer-coarse:min-h-11`} spellCheck={false} autoComplete="off" autoCapitalize="none"
+                value={handle} disabled={busy || role?.built_in} onChange={(event) => setHandle(event.target.value)} />
+            </label>
+            <label className="min-w-0">
+              <span className={groupTitle}>{t("settings-collaborationroles.display_name")}</span>
+              <input className={`${settingsInputClass} pointer-coarse:min-h-11`} value={displayName} disabled={busy} onChange={(event) => setDisplayName(event.target.value)} />
+            </label>
+          </div>
+          <label>
+            <span className={groupTitle}>{t("settings-collaborationroles.description")}</span>
+            <textarea className={proseClass} rows={2} value={description} disabled={busy} onChange={(event) => setDescription(event.target.value)} />
+          </label>
+          <fieldset className="min-w-0" disabled={busy}>
+            <legend className={groupTitle}>{t("settings-collaborationroles.execution")}</legend>
+            <div className="rounded-control bg-inset px-3 pt-2 pb-2.5">
+              {role?.built_in && (
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-label text-ink-2">{t("settings-collaborationroles.inherit")}</span>
+                  <Switch label={t("settings-collaborationroles.inherit")} on={inherit} onChange={setInherit} disabled={busy} />
+                </div>
+              )}
+              {!inherit && <>
+                <RoleBinding manager={manager} role={role} binding={bindings[0]} providers={providers} busy={busy}
+                  onChange={(patch) => patchBinding(bindings[0].key, patch)} />
+                {bindings.length > 1 && (
+                  <div className="mt-2">
+                    <DisclosureHeader open={fallbacksOpen} onToggle={() => setFallbacksOpen(!fallbacksOpen)} controls={fallbackId}
+                      className="flex w-full items-center gap-2 text-label text-ink-2 pointer-coarse:min-h-11">
+                      {t("settings-collaborationroles.fallbacks", { count: bindings.length - 1 })}
+                    </DisclosureHeader>
+                    <DisclosureBody id={fallbackId} open={fallbacksOpen} lazy>
+                      {bindings.slice(1).map((binding, offset) => {
+                        const index = offset + 1;
+                        return <div className="mt-2 rounded-control bg-surface p-2" key={binding.key}>
+                          <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                            <span className="text-submeta text-ink-2">{t("settings-collaborationroles.fallback", { index })}</span>
+                            <div className="flex flex-wrap">
+                              <Button size="sm" tone="quiet" className="pointer-coarse:min-h-11" disabled={busy || index === 1}
+                                aria-label={t("settings-modelprofiles.candidate_move_up_aria", { index })} onClick={() => moveFallback(index, -1)}>{t("settings-modelprofiles.candidate_move_up")}</Button>
+                              <Button size="sm" tone="quiet" className="pointer-coarse:min-h-11" disabled={busy || index === bindings.length - 1}
+                                aria-label={t("settings-modelprofiles.candidate_move_down_aria", { index })} onClick={() => moveFallback(index, 1)}>{t("settings-modelprofiles.candidate_move_down")}</Button>
+                              <Button size="sm" tone="quiet" className="pointer-coarse:min-h-11" disabled={busy}
+                                aria-label={t("settings-modelprofiles.candidate_remove_aria", { index })}
+                                onClick={() => setBindings((current) => current.filter((item) => item.key !== binding.key))}>{t("settings-modelprofiles.remove")}</Button>
+                            </div>
+                          </div>
+                          <RoleBinding manager={manager} binding={binding} providers={providers} busy={busy} onChange={(patch) => patchBinding(binding.key, patch)} />
+                        </div>;
+                      })}
+                    </DisclosureBody>
+                  </div>
+                )}
+                <Button tone="quiet" size="sm" icon="plus" className="mt-1 pointer-coarse:min-h-11" disabled={busy || bindings.length >= MAX_TIER_CANDIDATES} onClick={addFallback}>{t("settings-collaborationroles.add_fallback")}</Button>
+              </>}
+            </div>
+          </fieldset>
+          <label>
+            <span className={groupTitle}>{t("settings-collaborationroles.prompt")}</span>
+            <textarea className={proseClass} rows={2} value={prompt} disabled={busy} onChange={(event) => setPrompt(event.target.value)} />
+          </label>
+        </div>
+      )}
+      {(validation || error) && <p role="alert" className="mt-2 break-words text-label text-red">{validation || error}</p>}
+    </Dialog>
+  );
+}
+
+function RoleBinding({ manager, role, binding, providers, busy, onChange }: {
+  manager: string;
+  role?: ModelRole;
+  binding: Binding;
+  providers: ModelProvider[];
+  busy: boolean;
+  onChange: (patch: Partial<ModelProfileTierCandidate>) => void;
+}) {
+  const candidate = binding.fields;
+  const options = providers.filter((provider) => provider.kind === "launcher" && provider.id.startsWith("launcher.") && (!provider.hidden || provider.id === `launcher.${candidate.launcher}`));
+  const providerId = candidate.launcher ? `launcher.${candidate.launcher}` : "";
+  const provider = options.find((item) => item.id === providerId);
+  const { list, reload, hasPicker } = useLauncherModels(providerId, { manager });
+  const agent = profileLauncherAgent(providerId, list.list?.agent || provider?.agent);
+  const resolved = role?.effective_resolved?.provider === providerId ? role?.effective_resolved : undefined;
+  const followed = { model: provider?.model || resolved?.model, effort: provider?.effort || resolved?.effort };
+  const modelBinding = launcherBindingState(list.list, { model: candidate.model ?? "", effort: candidate.effort ?? "" }, followed, {
+    allowed: profileLauncherEfforts(agent), allowUnknown: takesEffort(agent ?? "claude", provider),
+  });
+  useCanonicalLauncherBinding(modelBinding.legacy, onChange);
+
+  return <div className="flex flex-col gap-2 pointer-coarse:[&_:is(input,select,button[aria-expanded])]:min-h-11">
+    <label>
+      <span className={fieldTitle}>{t("settings-modelprofiles.tier_launcher")}</span>
+      <select className={`${pickerInputClass} pointer-coarse:min-h-11`} value={providerId} disabled={busy}
+        onChange={(event) => onChange({ launcher: event.target.value.slice("launcher.".length), runtime: undefined, channel: undefined, model: undefined, effort: undefined, orchestrator: undefined, speed: undefined })}>
+        <option value="">{t("settings-collaborationroles.choose_launcher")}</option>
+        {providerId && !provider && <option value={providerId}>{candidate.launcher}</option>}
+        {options.map((item) => <option key={item.id} value={item.id}>{modelProviderTitle(item)}</option>)}
+      </select>
+    </label>
+    <div>
+      <span className={fieldTitle}>{t("settings-modelconfiguration.specific_model")}</span>
+      <LauncherModelSelect models={list} hasPicker={hasPicker} onReload={reload} model={modelBinding.model} followed={followed}
+        defaultLabel={t("settings-modelconfiguration.follow_launcher_default")} disabled={busy || !providerId}
+        ariaLabel={t("settings-modelconfiguration.specific_model")}
+        onChange={(model) => onChange({ ...modelBinding.pickModel(model), orchestrator: undefined })} />
+    </div>
+    <div className="grid grid-cols-2 gap-2">
+      <ProfileEffortSelect chosen={provider} launcherBinding={modelBinding} model={candidate.model ?? ""} followed={followed}
+        defaultEffort={resolvedEffortFallback(followed.effort, resolved, list.list?.local_default)} value={candidate.effort ?? ""}
+        disabled={busy || !providerId || list.status === "loading"} onChange={(effort) => onChange(modelBinding.pickEffort(effort))} />
+      <label className="min-w-0">
+        <span className={fieldTitle}>{t("settings-modelprofiles.tier_speed")}</span>
+        <select className={`${pickerInputClass} pointer-coarse:min-h-11`} value={candidate.speed === "standard" ? "" : candidate.speed ?? ""}
+          disabled={busy || (agent !== "claude" && agent !== "codex" && !candidate.speed)} onChange={(event) => onChange({ speed: event.target.value || undefined })}>
+          {TIER_SPEEDS.map((speed) => <option key={speed} value={speed}>{t(`settings-modelprofiles.tier_speed_${speed || "default"}`)}</option>)}
+        </select>
+      </label>
+    </div>
+  </div>;
+}

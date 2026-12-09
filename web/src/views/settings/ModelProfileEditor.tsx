@@ -16,6 +16,7 @@ import {
   draftToProfileInput,
   isProfileDraftDirty,
   profileDraftProblems,
+  profileDraftTierCount,
   profileLauncherAgent,
   profileLauncherEfforts,
   profilePurposeEfforts,
@@ -100,6 +101,7 @@ export function ModelProfileEditor({
   syncKey = 0,
   purposes: propPurposes,
   providers: propProviders,
+  rolesSupported,
   busy,
   saving,
   savingAndApplying,
@@ -119,6 +121,7 @@ export function ModelProfileEditor({
   syncKey?: number;
   purposes?: ModelPurpose[];
   providers?: ModelProvider[];
+  rolesSupported?: boolean;
   busy: boolean;
   saving?: boolean;
   savingAndApplying?: boolean;
@@ -258,6 +261,7 @@ export function ModelProfileEditor({
   // a candidate whose four dimensions the hub blocks (views/execution/ExecutionCheck.tsx) keeps the preset from saving
   const execBlocked = useAnyBlocked(PROFILE_EXECUTION_SCOPE);
   const canSave = !busy && !conflict && problems.length === 0 && !execBlocked;
+  const tierCount = profileDraftTierCount(draft);
 
   const updatePurpose = (id: string, patch: Partial<PurposeDraftEntry>) => {
     setDraft((prev) => ({
@@ -298,7 +302,7 @@ export function ModelProfileEditor({
   };
 
   const addTier = () => {
-    if (draft.tiers.length >= MAX_MODEL_TIERS) return;
+    if (tierCount >= MAX_MODEL_TIERS) return;
     const defaultLauncher =
       launcherProviders[0]?.id.slice("launcher.".length) ??
       managedLaunchers.find((l) => l.kind !== "api")?.name ??
@@ -361,7 +365,7 @@ export function ModelProfileEditor({
       <div className="flex flex-col gap-2 rounded-control bg-inset px-3 py-2.5 text-label leading-relaxed text-ink-2">
         <p>
           {profile.active
-            ? t("settings-modelprofiles.save_note_active")
+            ? t(rolesSupported ? "settings-collaborationroles.profile_save_active" : "settings-modelprofiles.save_note_active")
             : t("settings-modelprofiles.save_note_inactive")}
         </p>
         {onCapture && (
@@ -504,22 +508,22 @@ export function ModelProfileEditor({
         <div className="flex items-start justify-between gap-2">
           <div>
             <h3 className="text-label font-semibold text-ink-2">
-              {t("settings-modelprofiles.tiers")} ({draft.tiers.length}/{MAX_MODEL_TIERS})
+              {t(rolesSupported ? "settings-collaborationroles.title" : "settings-modelprofiles.tiers")} ({tierCount}/{MAX_MODEL_TIERS})
             </h3>
-            <p className="mt-0.5 text-submeta text-ink-3">{t("settings-modelprofiles.tiers_hint")}</p>
+            <p className="mt-0.5 text-submeta text-ink-3">{t(rolesSupported ? "settings-collaborationroles.profile_hint" : "settings-modelprofiles.tiers_hint")}</p>
           </div>
           <Button
             tone="secondary"
             size="sm"
             className="whitespace-nowrap"
-            disabled={busy || draft.tiers.length >= MAX_MODEL_TIERS}
+            disabled={busy || tierCount >= MAX_MODEL_TIERS}
             onClick={addTier}
           >
-            {t("settings-modelprofiles.add_tier")}
+            {t(rolesSupported ? "settings-collaborationroles.add" : "settings-modelprofiles.add_tier")}
           </Button>
         </div>
         {draft.tiers.length === 0 ? (
-          <p className="text-label text-ink-3">{t("settings-modelprofiles.no_tiers")}</p>
+          <p className="text-label text-ink-3">{t(rolesSupported ? "settings-collaborationroles.profile_empty" : "settings-modelprofiles.no_tiers")}</p>
         ) : (
           <div className="flex flex-col gap-2.5">
             {draft.tiers.map((tier) => (

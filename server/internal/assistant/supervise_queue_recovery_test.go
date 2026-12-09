@@ -726,10 +726,6 @@ func TestRelayDeliveryQueuedGapSchedule(t *testing.T) {
 // (e.g. lost across a restart or compaction) must self-heal on the very first drain after hub restart: if its
 // supervision signals are already stale, it retires silently without resending, alerting, or leaving a poll timer.
 func TestDeliveryQueuedExpiredRestartStaleRetiresQuietly(t *testing.T) {
-	oldDelays := supervisionConfirmDelays
-	supervisionConfirmDelays = nil
-	t.Cleanup(func() { supervisionConfirmDelays = oldDelays })
-
 	store := &memStore{}
 	s, f := newQuietServiceOn(t, store)
 	t.Cleanup(func() { stopRelayTimer(s, "conv2") })
@@ -821,6 +817,9 @@ func TestDeliveryQueuedExpiredRestartStaleRetiresQuietly(t *testing.T) {
 	if !restarted.deliverDigest(ctx, restarted.settings(ctx), "conv2", []superviseSignal{freshSig}, "", time.Now(), time.Time{}) {
 		t.Fatal("fresh supervision failed to deliver after zombie head retired")
 	}
+	waitFor(t, "fresh supervision relay to drain", func() bool {
+		return restarted.queuedFor("conv2") == 0 && drainFinished(restarted, "conv2")
+	})
 	if sent := f2.sentTo("conv2"); sent != 1 {
 		t.Fatalf("post-recovery sends = %d, want 1", sent)
 	}

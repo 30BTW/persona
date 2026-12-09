@@ -4,9 +4,9 @@ import { LABS_CATALOG, unseenLabs, visibleLabs } from "./labs-catalog";
 describe("the Labs catalog", () => {
   it("offers supported experiments and ignores the retired Integrations flag even when false", () => {
     expect(visibleLabs({})).toEqual(["terminal"]);
-    const profile = { todos_v2: false, tasks_kernel: false, integrations_v2: false, timeline_highlights: false, agents_highlights: false, settings_v2: false };
+    const profile = { todos_v2: false, tasks_kernel: false, integrations_v2: false, timeline_highlights: false, collaboration_roles: false, agents_highlights: false, settings_v2: false };
     expect(visibleLabs(profile)).toEqual(LABS_CATALOG);
-    expect(unseenLabs(profile, false, [])).toEqual(["todos_v2", "tasks_kernel", "timeline_highlights", "agents_highlights", "settings_v2", "terminal"]);
+    expect(unseenLabs(profile, false, [])).toEqual(["todos_v2", "tasks_kernel", "timeline_highlights", "collaboration_roles", "agents_highlights", "settings_v2", "terminal"]);
   });
 
   it("shows the Settings preview only when the assistant publishes a boolean", () => {

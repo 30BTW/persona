@@ -71,6 +71,7 @@ func TestHeldMessagesAreDrawnOnAgentRowsOnly(t *testing.T) {
 	ft.f.hello.Locale = "ja"
 	ft.f.mu.Unlock()
 	s.fleetTakeSnapshot(s.snapshot(context.Background()))
+	settleOriginsBackfill(t, s)
 	ft.d.mu.Lock()
 	before := ft.d.heldAsked["mac"]
 	ft.d.mu.Unlock()

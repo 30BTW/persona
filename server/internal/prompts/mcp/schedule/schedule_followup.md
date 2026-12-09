@@ -87,7 +87,7 @@ Recurring supervised work takes `todo_id` (omit keeps, "" clears; one-shots refu
       "type": ["string", "null"],
       "description": "RFC3339 or 30m/2h/1d; null clears"
     },
-    "tier": { "type": "string", "description": "profile tier; replaces launcher/model/effort" },
+    "tier": { "type": "string", "description": "role; replaces launcher/model/effort" },
     "launcher": {
       "type": "string",
       "description": "own launcher; \"\"=Main, omit=keep"

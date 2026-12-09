@@ -5,8 +5,9 @@
 import { createContext, useContext } from "react";
 import type { ChildPlace } from "../../lib/child-cards";
 import type { ExternalOrigin } from "../../lib/conversation-origins";
+import { sameManager } from "../../lib/manager-choice";
 import { emptyTaskIndex, type TaskIndex } from "../../lib/tasks";
-import type { Subagent } from "../../lib/types";
+import type { AssistantInfo, Subagent } from "../../lib/types";
 import { NO_WORKFLOW_CALLS, type WorkflowCalls } from "../../lib/workflows";
 import type { WorkLineStyle } from "../../lib/work-groups";
 
@@ -27,6 +28,7 @@ export interface ChatContextValue {
   workflowCalls?: WorkflowCalls;
   /** Conversation identity; both styles share the collapsed work-line default (#2602). */
   lineStyle?: WorkLineStyle;
+  collaborationRoles?: boolean;
   /** What runs the chat's subagents, as its agent is called ("Claude Code", "Codex", a Paseo provider's label, #8142);
    *  unset: Claude Code. */
   harness?: string;
@@ -62,4 +64,8 @@ export const LiveClockContext = createContext<((delta: 1 | -1) => void) | null>(
 
 export function useChatContext() {
   return useContext(ChatContext);
+}
+
+export function collaborationRolesEnabled(assistant: AssistantInfo | null, manager: string | undefined): boolean {
+  return assistant?.collaboration_roles === true && sameManager(assistant.manager, manager);
 }

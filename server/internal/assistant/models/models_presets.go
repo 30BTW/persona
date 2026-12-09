@@ -393,9 +393,47 @@ func (c *Component) presetModels(ctx context.Context, machine, name string, res 
 	return res
 }
 
+// InheritedSpawnModel finds the launch argument represented by a parent session's model receipt.
+func (c *Component) InheritedSpawnModel(ctx context.Context, machine string, parent proto.Session) string {
+	if parent.RequestedModel != nil {
+		return *parent.RequestedModel
+	}
+	if !proto.ValidModelID(parent.Model) {
+		return parent.Model
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if parent.Host != "" {
+		ctx = context.WithValue(ctx, LauncherModelHostKey{}, parent.Host)
+	}
+	catalog, err := c.LauncherModelRows(ctx, machine, parent.Launcher, false)
+	if err != nil {
+		return parent.Model
+	}
+	// Use the launcher's original rows: the picker folds rows that run the same model. An exact ID always
+	// wins, and separate routes or context windows with the same reported resolution are ambiguous.
+	match := ""
+	for _, row := range catalog.Models {
+		if row.ID == parent.Model || row.ResolvedOffered && row.Resolved == parent.Model || slices.Contains(row.Aliases, parent.Model) {
+			return parent.Model
+		}
+		if row.Resolved != parent.Model || !proto.ValidModelID(row.ID) || row.ID == "default" || slices.Contains(UnfoldedAliases, strings.TrimSuffix(strings.ToLower(row.ID), "[1m]")) {
+			continue
+		}
+		if match != "" && match != row.ID {
+			return parent.Model
+		}
+		match = row.ID
+	}
+	if match == "" || c.declaredSpawnModel(ctx, machine, parent) {
+		return parent.Model
+	}
+	return match
+}
+
 // A legacy session's reply may also be a usable ID in its own right. Consult these declarations only
 // after the node returned one possible reverse mapping. The picker's merged rows hide this distinction.
-func (c *Component) DeclaredSpawnModel(ctx context.Context, machine string, parent proto.Session) bool {
+func (c *Component) declaredSpawnModel(ctx context.Context, machine string, parent proto.Session) bool {
 	name, model := parent.Launcher, parent.Model
 	if proto.IsExternalLauncher(name) || parent.SourceKind == proto.SourceRuntime || proto.RuntimeEngine(parent.Host) {
 		return false // a runtime's rows belong to its provider, even when a shell launcher shares its name

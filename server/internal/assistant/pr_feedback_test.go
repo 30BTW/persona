@@ -279,6 +279,7 @@ func TestPRFeedbackQueuedDiscussionFollowsPRWhileQueuedReviewsFollowHead(t *test
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Second)
 			s, _, _ := newBoundPRTask(t, &memStore{}, feedbackTestAgent(now, true))
+			s.stopSuperviseTimers()
 			turnPREventsRouteOn(t, s)
 			source, forge := newFeedbackTestForge(t)
 			s.deploy.forge = forge

@@ -32,7 +32,7 @@ type computerPresets struct {
 // profile in use has no tiers.
 func (s *Service) presetsOn(ctx context.Context, machines []Device) map[string]computerPresets {
 	out := map[string]computerPresets{}
-	if p, _, err := s.models().ActiveModelProfile(ctx); err != nil || p == nil || len(p.Tiers) == 0 || len(machines) == 0 {
+	if p, err := s.models().ActiveTiers(ctx); err != nil || p == nil || len(p.Tiers) == 0 || len(machines) == 0 {
 		return out
 	}
 	ctx, cancel := context.WithTimeout(ctx, presetsWait)

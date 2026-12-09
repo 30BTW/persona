@@ -1,5 +1,5 @@
 // Transcript notices, recaps and model errors. Background continuation belongs to the normal execution summary.
-import { lazy, memo, Suspense, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { lineItemIds } from "../../lib/chat-search";
 import { useChatContext } from "./chat-context";
 import { useExpanded } from "./expanded";
@@ -13,7 +13,6 @@ import { isInterruptNotice, type ChatLine, type OpenRecap, type UserMessage } fr
 import { sourceLabel } from "../../lib/message-source";
 import type { Item } from "../../lib/types";
 import { Button, cx, Dialog } from "../../ui/atoms";
-import { DisclosureHeader } from "../../ui/DisclosureSection";
 import { ErrorDetailsText, ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
@@ -25,6 +24,7 @@ import { ScrollFold } from "./fold-scroll";
 import { lazyPage } from "../../lib/lazy-page";
 
 import { OverlayBoundary } from "../LazyOverlay";
+import { CollaborationHeader } from "./CollaborationHeader";
 
 export const APIErrorDetails = lazyPage(() => import("./APIErrorDetails").then((m) => m.APIErrorDetails));
 export const RefusalNotice = lazyPage(() => import("./RefusalNotice").then((m) => m.RefusalNotice));
@@ -132,6 +132,7 @@ function LineBody({ line, mid, sid, streaming, expandFold, assistant, launcher, 
 /** One gray line for a whole triage round; expansion uses the actual transcript renderer, not a lossy summary. */
 function SupervisionLine({ line, ...props }: LineProps & { line: Extract<ChatLine, { kind: "supervision" }> }) {
   const { scope } = useChatContext();
+  const detail = useId();
   const [open, setOpen] = useExpanded(`${scope}supervision:${line.id}`);
   const ids = useMemo(() => lineItemIds(line), [line]);
   useReveal(scope, ids, () => {
@@ -141,11 +142,10 @@ function SupervisionLine({ line, ...props }: LineProps & { line: Extract<ChatLin
   });
   return (
     <section className="flex min-w-0 flex-col gap-3" data-supervision={line.live ? "running" : "done"} data-background-round={line.source?.kind}>
-      <DisclosureHeader open={open} onToggle={() => setOpen((o) => !o)} chevron="end" chevronSize={14} className="touch-hit flex w-full min-w-0 items-center gap-1.5 rounded-control py-1 text-[length:var(--chat-secondary)] whitespace-nowrap text-ink-3 hover:text-ink-2">
-        <span className={cx("text-accent-ink", line.source ? "max-w-[60%] min-w-0 shrink-0 truncate" : "shrink-0")}>@{line.source ? sourceLabel(line.source) : t("chat-messages.source_supervision")} · </span>
-        <span className="min-w-0 truncate">{t(line.source ? (line.live ? "chat-lines.background_running" : "chat-lines.background_done") : line.live ? "chat-lines.supervision_running" : "chat-lines.supervision_done")}</span>
-      </DisclosureHeader>
-      {open && <Suspense fallback={null}><SupervisionTrace line={line} {...props} renderLine={LineBody} /></Suspense>}
+      <CollaborationHeader name={line.source ? sourceLabel(line.source) : t("chat-messages.source_supervision")} running={line.live}
+        status={line.source ? undefined : t(line.live ? "chat-lines.supervision_running" : "chat-lines.supervision_done")}
+        open={open} controls={open ? detail : undefined} onToggle={() => setOpen((o) => !o)} />
+      {open && <div id={detail}><Suspense fallback={null}><SupervisionTrace line={line} {...props} renderLine={LineBody} /></Suspense></div>}
     </section>
   );
 }

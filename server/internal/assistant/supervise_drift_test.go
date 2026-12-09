@@ -640,6 +640,7 @@ func TestDriftCheckCircuitProbeNoLeakAndBudgetCancelExempt(t *testing.T) {
 	t.Run("local digest budget expiry cancels with context.Canceled and never trips M4b circuit breaker", func(t *testing.T) {
 		now := time.Now().UTC()
 		s, f, todo := newDriftTestLeaderService(t, now)
+		waitAgentTabNaming(t, s)
 		ctx := t.Context()
 
 		var serverHits atomic.Int32

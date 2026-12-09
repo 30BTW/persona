@@ -94,7 +94,7 @@ describe("quiet supervision rendering", () => {
     draw([...initial, next]);
     expect(toggle().textContent).toBe("@督办巡检 · 已在后台处理");
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
-    expect(toggle().className).toContain("text-ink-3");
+    expect(toggle().className).toContain("text-ink-2");
     expect(toggle().className).toContain("whitespace-nowrap");
     expect(host.textContent).not.toContain("Fictional final reply");
     expect(host.textContent).not.toContain("Original fictional input");

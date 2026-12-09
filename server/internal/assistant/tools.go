@@ -1226,7 +1226,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if a.Pool != "" {
 			params["require_launcher"] = true // as fitted above: the node does not swap the pool's launcher either
 		}
-		prompt := a.Prompt
+		prompt := s.withRoleInstruction(ctx, fit.Agent, a.Prompt, tierChoice)
 		if a.Ultracode {
 			params["ultracode"] = true
 		}
@@ -1469,6 +1469,10 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		s.nameStartedAgent(sctx, am.ID, res.Session, title)
 		s.nameAgentTabLater(agentTabNameStart(am.ID, res.Session, title, a.Prompt))
 		s.models().RecordStartSuccess(ctx, am.ID, models.RanLauncher(launcher, res.Instead, res.Session))
+		resolved.RequestedPreset, resolved.ActualModel = draftIn.Preset, res.Session.Model
+		if tierChoice != nil && !tierChoice.Bypass {
+			resolved.PresetDisplayName = tierChoice.Tier.DisplayName
+		}
 		s.recordCustodyResolvedLaunch(sctx, am.ID, res.Session.SessionID, resolved, launchCustodyMeta{
 			ParentKind: db.CustodyParentConversation, ParentSession: self, Origin: "assistant_start", TodoID: task.ID,
 		})

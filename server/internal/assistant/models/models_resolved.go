@@ -1067,3 +1067,39 @@ func localEffortAppliesToModel(agent, model string, local *proto.LocalCLIDefault
 	}
 	return effortAllowedForModel(local.Effort, allowed)
 }
+
+// DefaultCodingAgentSummary describes the configured Coding (agent.new) default for the snapshot line using stored
+// bindings and managed metadata only (never RPCs), so main chat and orchestrators honor it instead of guessing.
+func (c *Component) DefaultCodingAgentSummary(ctx context.Context) string {
+	b, err := c.ResolveModel(ctx, "agent.new")
+	if err != nil || b.Provider == "" {
+		return ""
+	}
+	name, ok := strings.CutPrefix(b.Provider, "launcher.")
+	if !ok || name == "" {
+		return ""
+	}
+	label := name
+	if managed, ok := c.ManagedNamed(ctx, name); ok {
+		display := cmp.Or(managed.DisplayName, name)
+		if agent := AgentDisplayName(managed.AgentType()); agent != "" && !strings.EqualFold(display, agent) {
+			label = display + " (" + agent + ")"
+		} else {
+			label = display
+		}
+	} else if agent := AgentDisplayName(InferAgentFromLauncherName(name)); agent != "" {
+		if strings.EqualFold(name, agent) {
+			label = agent
+		} else {
+			label = agent + " (" + name + ")"
+		}
+	}
+	parts := []string{label}
+	if b.Model != "" {
+		parts = append(parts, b.Model)
+	}
+	if b.Effort != "" && !proto.IsOrchestratorModelID(b.Model) {
+		parts = append(parts, b.Effort)
+	}
+	return strings.Join(parts, " · ")
+}

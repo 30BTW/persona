@@ -185,7 +185,7 @@
   "change_orphan_task": "{task}: {before} → {after}",
   "orphan_task_inherit": "inherit Main chat now",
   "model_launcher_default": "clear on apply (launcher default)",
-  "model_profile_capture_note": "Only purposes and launcher model fields are captured; every tier stays unchanged.",
+  "model_profile_capture_note": "Captures current purpose and launcher settings and the current collaboration roles. Supervision keeps its own setting.",
   "model_profile_save_only": "Saving changes the stored profile only; current purpose and launcher settings stay unchanged until you explicitly switch to it.",
   "model_profile_unchanged": "Model profile {profile} already has exactly those values; nothing to save.",
   "change_model_tier": "{profile} · {tier}: {before} → {after}",

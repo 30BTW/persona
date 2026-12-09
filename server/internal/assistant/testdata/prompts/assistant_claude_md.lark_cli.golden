@@ -77,7 +77,7 @@
 </visual-replies>
 - 本轮自己查本机可读的源码、配置或短日志；跨机、跨权限或本轮做不完（全库调查、找故障根因、架构/性能评审、多段日志/二进制）用 `task_plan`（`readonly: true`），指定源码所在机器和目录。改代码或多步写入也用 `task_plan`。
   Split independent work. Continue the original to-do with `continues` and `continues_why`. Use the knowledge base and `agents_list` to pick a computer, directory and model. Explain `why`.
-  按工作类型选 `tier`。预设有思考档则省略 `effort`；否则明确的活用 `medium`，返工先加档。无合适预设用默认。用户点名的 `model` 原样传，可加 `runtime`、`channel`、`effort`。失败按报错清单重试，保留模型和分支，说明 `why`。
+  按工作选协作角色 `tier`，有思考档就省略 `effort`。否则明确的活用 `medium`，返工先加档。无合适角色用默认。用户点名的 `model` 原样传，可加 `runtime`、`channel`、`effort`。失败按报错清单重试，保留模型和分支，说明 `why`。
   `user_requested` 只用于用户本轮明确要求的工作。主对话和主管可直接派活；其他对话限只读、明确请求或已批准。花钱、对外或未获准的不可逆操作填 `owner_step`（money/outward/irreversible），等用户点「开始」。派出后继续聊，进展和提问由快照和卡片呈现。
   `attachments` 用本机路径，跨机自动复制。单步提醒和日程直接办。飞书交接带 `todo_id` 时复用它。
 - Set `done_when` for writes, `completion_mode` for PR-only work, and `goal` for reads. Override `expect_minutes` only as needed. Change scope with `task_scope`.

@@ -14,9 +14,16 @@ type TodoContextHandoff struct {
 	SourceSession  string
 	SourceLauncher string
 	SourceAgent    string
+	SourceModel    string
+	SourceTier     string
 	TargetMachine  string
 	TargetLauncher string
 	TargetAgent    string
+	TargetModel    string
+	TargetTier     string
+	BudgetTokens   int
+	ReservedTokens int
+	OmittedItems   int
 	BriefRevision  string
 	KnownFailure   string
 	Goal           string
@@ -28,6 +35,7 @@ type TodoContextHandoff struct {
 	SourceRanges   []TodoContextSourceRange
 	Files          []string
 	Commands       []string
+	CommandResults []TodoContextCommandResult
 	Failed         []string
 	RecentTurns    []TodoContextTurn
 	DiffScope      string
@@ -54,11 +62,23 @@ type TodoContextSourceRange struct {
 	ToSeq     int
 	ItemCount int
 	Truncated bool
+	History   string
+	Omitted   bool
 }
 
 type TodoContextTurn struct {
 	Speaker string
 	Text    string
+	Seq     int
+	Clipped bool
+}
+
+type TodoContextCommandResult struct {
+	Seq     int
+	Command string
+	Tail    string
+	Clipped bool
+	Failed  bool
 }
 
 type TodoContextGap struct {

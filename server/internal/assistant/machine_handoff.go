@@ -310,7 +310,7 @@ func (s *Service) advanceMachineHandoff(ctx context.Context, st machineHandoffSt
 func finishMachineHandoffItem(item *assistantwire.MachineHandoffItem, h *TodoContextHandoff, code string) {
 	item.AttemptUntil = time.Time{}
 	if h != nil && h.DeliveryStatus == handoffDeliveryAccepted {
-		item.State, item.TargetSessionID = assistantwire.MachineHandoffItemStateMoved, wireids.SessionID(h.TargetSession)
+		item.State, item.TargetSessionID = assistantwire.MachineHandoffItemStateMoved, h.TargetSession
 		return
 	}
 	if code == "prior_unconfirmed" || code == "interrupted" && h == nil ||

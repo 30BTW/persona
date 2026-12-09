@@ -185,7 +185,7 @@
   "change_orphan_task": "{task}：{before} → {after}",
   "orphan_task_inherit": "ただちにメインチャットを継承",
   "model_launcher_default": "適用時に消去（ランチャーのデフォルト）",
-  "model_profile_capture_note": "用途とランチャーのモデル項目だけを取り込み、すべてのプリセットを変更しません。",
+  "model_profile_capture_note": "現在の用途、ランチャー設定、コラボレーションロールを取り込みます。バックグラウンド監督は専用の設定を保持します。",
   "model_profile_save_only": "保存するのはプロファイルだけです。現在の用途とランチャー設定は、明示的に切り替えるまで変更されません。",
   "model_profile_unchanged": "モデルプロファイル {profile} はすでに指定どおりです。保存する変更はありません。",
   "change_model_tier": "{profile} · {tier}：{before} → {after}",

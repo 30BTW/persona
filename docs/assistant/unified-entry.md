@@ -1054,17 +1054,21 @@ personad tool task_spawn '{"title":"Check the regression","prompt":"Inspect the 
   `via: <parent machine>/<parent session>` on the **same to-do** before returning the child, to-do and supervisor IDs.
   The child participates in the existing task's progress, completion review and retirement. No new task, task-leader
   role or supervision level is created. An ordinary worker still cannot use a leader's `task_plan` or `task_review`.
-- **Scope**: only `title` and `prompt` are accepted, and the assignment must remain within the current task. Task,
-  supervisor, parent, machine, directory and permissions cannot be supplied by the Agent. The current launcher and
-  effort are reused. For the model, an original plan assignment that names one wins for its own Agent while it still
-  runs on that assignment's launcher (the default launcher when it named none), instead of carrying over a model
+- **Scope**: `title` and `prompt` describe work within the current task. Optional `tier` selects a collaboration role,
+  and `model`, `effort` and `speed` can override the launch defaults. The role's instruction goes with the prompt.
+  Persona derives the task, supervisor, parent, machine, directory and permission from the verified caller.
+  With all optional fields omitted, the current launcher and effort are reused. For the model, an original plan
+  assignment that names one wins for its own Agent while it still runs on that assignment's launcher
+  (the default launcher when it named none), instead of carrying over a model
   switched in the app after the start. Otherwise a managed parent's `requested_model` supplies its exact launch ID;
   an explicitly empty value keeps the launcher's own default. For older nodes and observed sessions, an exact offered
   ID is kept. A reply that uniquely resolves one concrete offered ID uses that ID. An ambiguous, unmatched or unknown
   catalog keeps the reported model (#10557). Permission comes from
   the live parent, or its persisted original plan assignment when Codex does not expose it; unknown permission stays in
   plan mode, never a writable owner default. Another spawned session with unknown permission cannot borrow the original
-  Agent's plan permission.
+  Agent's plan permission. A start with an override includes the resolved launch under `launch` in its receipt, with
+  `actual_model` when reported by the runtime. The canonical role handle is `preset`, and the requested handle is
+  `requested_preset`.
 - **Failure**: an unbound pane, unrelated Agent, completed task or guest cannot dispatch this
   way. A known Codex thread needs no pane. The terminal entry also runs the Agent's other own tools (`callerTools`,
   #12096): its to-do's `todo_decisions`, `todo_decision_add`, `todo_bind_thread` and repository tools,

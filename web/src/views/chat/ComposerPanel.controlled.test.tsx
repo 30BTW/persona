@@ -30,6 +30,7 @@ vi.mock("../../lib/back-close", () => ({
 }));
 
 const { ComposerPanel } = await import("./ComposerPanel");
+const { AssistantComposerPanel } = await import("./AssistantComposerPanel");
 const { t } = await import("../../i18n");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -101,6 +102,54 @@ afterEach(() => {
 });
 
 describe("ComposerPanel with controlled props", () => {
+  it("puts roles first for a typed mention and matches purpose after names and handles", async () => {
+    mocks.api.mockResolvedValue({ roles: {
+      review: { display_name: "Deep review", description: "Review checks first." },
+      checks: {
+        display_name: "Quick checks", description: " ",
+        effective_resolved: { model_name: "Quick model", model: "quick-model-id" },
+      },
+    } });
+    const handle = createRef<ComposerPanelHandle>();
+    const props: ComposerPanelProps = {
+      from: "at", attach: "files", source: { files: () => [], roles: true, sessions: false },
+      handle, onPick: vi.fn(), onClose: vi.fn(),
+    };
+    await mount(props);
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(options().map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Review checks first."),
+      expect.stringContaining("Quick model"),
+      t("chat-composerpanel.add_files"),
+    ]);
+    expect(options()[1].textContent).toContain("@checks");
+    expect(options()[1].textContent).not.toContain("quick-model-id");
+
+    await mount({ ...props, query: "checks" });
+    expect(options().map((row) => row.textContent)).toEqual([
+      expect.stringContaining("@Quick checks"),
+      expect.stringContaining("@Deep review"),
+    ]);
+    act(() => { expect(handle.current?.key("Enter")).toBe(true); });
+    expect(props.onPick).toHaveBeenLastCalledWith({ kind: "row", row: expect.objectContaining({ handle: "checks" }) });
+
+    await mount({ ...props, from: "plus" });
+    expect(options()[0].textContent).toBe(t("chat-composerpanel.add_files"));
+  });
+
+  it.each(["at", "plus"] as const)("keeps role suggestions and their request off with the feature disabled in %s", async (from) => {
+    const source: MentionSource = { files: () => [], sessions: false };
+    const props: ComposerPanelProps = { from, source, attach: "files", onPick: vi.fn(), onClose: vi.fn() };
+    await mount(props);
+    expect(options().map((row) => row.textContent)).toContain(t("chat-composerpanel.add_files"));
+    expect(mocks.api).not.toHaveBeenCalled();
+
+    await act(async () => root.render(<AssistantComposerPanel {...props} source={{ ...source, workspaces: true }} machines={[]} workspaces={[]} />));
+    await act(async () => vi.dynamicImportSettled());
+    expect(options().map((row) => row.textContent)).toContain(t("chat-composerpanel.add_files"));
+    expect(mocks.api).not.toHaveBeenCalled();
+  });
+
   it("renders explicit rows, loading, skill status, controlled search, and keyboard actions without touching default singletons", async () => {
     const onPick = vi.fn();
     const onClose = vi.fn();

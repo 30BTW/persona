@@ -673,6 +673,7 @@ func TestModelProfilePermissionModeValidationAndCapture(t *testing.T) {
 	// Capture preserves purpose permission_mode and leaves the generated presets' permission modes empty.
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", PermissionMode: "bypassPermissions"})
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.claude", PermissionMode: "acceptEdits"})
+	setCollaborationRoles(t, s, true)
 	purposes, _, tiers, err := s.models().CaptureModels(ctx)
 	if err != nil {
 		t.Fatalf("captureModels: %v", err)
@@ -680,10 +681,10 @@ func TestModelProfilePermissionModeValidationAndCapture(t *testing.T) {
 	if purposes["assistant"].PermissionMode != "bypassPermissions" || purposes["agent.new"].PermissionMode != "acceptEdits" {
 		t.Fatalf("captured purposes missing permission_mode: %+v", purposes)
 	}
-	if len(tiers) != 2 || tiers["core"].PermissionMode != "" || tiers["dev"].PermissionMode != "" {
+	if len(tiers) != 5 || tiers["daily"].PermissionMode != "" || tiers["dev"].PermissionMode != "" {
 		t.Fatalf("captureModels leaked permission_mode into captured tiers: %+v", tiers)
 	}
-	if !slices.Equal(tiers["core"].Aliases, []string{"strong"}) || !slices.Equal(tiers["dev"].Aliases, []string{"standard"}) {
+	if !slices.Equal(tiers["daily"].Aliases, []string{"core", "strong"}) || !slices.Equal(tiers["dev"].Aliases, []string{"standard"}) {
 		t.Fatalf("captured tiers do not answer to their older names: %+v", tiers)
 	}
 }

@@ -41,16 +41,18 @@ func TestCustodyReleaseStopCloseAndForceClose(t *testing.T) {
 
 		var resolved proto.Resolution
 		ix := proto.Interaction{ID: "ix_sub_perm", MachineID: "mac", SessionID: row.SessionID, Kind: proto.IxPermission, ExpiresAt: time.Now().Add(time.Hour)}
-		ft.s.ixMapLocked()[ix.ID] = &pending{ix: ix, local: func(_ context.Context, r proto.Resolution) error {
+		putPending(ft.s, &pending{ix: ix, local: func(_ context.Context, r proto.Resolution) error {
 			resolved = r
 			return nil
-		}}
+		}})
+		ft.d.mu.Lock()
 		ft.d.machines["mac"].call = func(method string, _ json.RawMessage) (any, error) {
 			if method == "session.interrupt" {
 				return map[string]any{"settled": true}, nil
 			}
 			return map[string]any{}, nil
 		}
+		ft.d.mu.Unlock()
 
 		res, err := runJSON(t, ft.s, "space-conv", "agent_interrupt", map[string]any{"machine": "mac", "session_id": row.SessionID})
 		if err != nil {

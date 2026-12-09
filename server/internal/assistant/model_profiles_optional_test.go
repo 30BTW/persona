@@ -40,8 +40,8 @@ func TestModelProfilesEmptyCatalogAndFirstSave(t *testing.T) {
 	if _, _, err := s.testResolve(ctx, assistantwire.LaunchDraftInput{Machine: "box"}, false); err != nil {
 		t.Fatalf("start without a tier: %v", err)
 	}
-	if _, _, err := s.testResolve(ctx, assistantwire.LaunchDraftInput{Machine: "box", Preset: "dev"}, false); err == nil {
-		t.Fatal("a tier was resolved without an active profile")
+	if _, pick, err := s.testResolve(ctx, assistantwire.LaunchDraftInput{Machine: "box", Preset: "dev"}, false); err == nil {
+		t.Fatalf("standalone role resolved with Labs off: %+v", pick)
 	}
 	if r := request(s, http.MethodGet, path+"/performance/candidates", ""); r.Code != http.StatusNotFound {
 		t.Fatalf("candidate lookup on a fresh hub: %d %s", r.Code, r.Body.String())
