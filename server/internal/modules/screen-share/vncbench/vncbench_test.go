@@ -5,12 +5,16 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
+	"io"
 	"math"
 	"net"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -442,4 +446,182 @@ func TestRFBProtocolBoundsDecodeAndSmallRegionMetrics(t *testing.T) {
 	if err := c3.Run(); err == nil {
 		t.Fatal("expected ZRLE RLE tile overrun to fail")
 	}
+}
+
+type shapedFakeConn struct {
+	readCh    chan []byte
+	closeCh   chan struct{}
+	closeOnce sync.Once
+	writeErr  error
+}
+
+func newShapedFakeConn() *shapedFakeConn {
+	return &shapedFakeConn{
+		readCh:  make(chan []byte, 4),
+		closeCh: make(chan struct{}),
+	}
+}
+
+func (c *shapedFakeConn) Read(p []byte) (int, error) {
+	select {
+	case <-c.closeCh:
+		return 0, net.ErrClosed
+	case b, ok := <-c.readCh:
+		if !ok {
+			return 0, io.EOF
+		}
+		return copy(p, b), nil
+	}
+}
+
+func (c *shapedFakeConn) Write(p []byte) (int, error) {
+	select {
+	case <-c.closeCh:
+		return 0, net.ErrClosed
+	default:
+	}
+	if c.writeErr != nil {
+		return 0, c.writeErr
+	}
+	return len(p), nil
+}
+
+func (c *shapedFakeConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closeCh) })
+	return nil
+}
+
+func (c *shapedFakeConn) LocalAddr() net.Addr              { return nil }
+func (c *shapedFakeConn) RemoteAddr() net.Addr             { return nil }
+func (c *shapedFakeConn) SetDeadline(time.Time) error      { return nil }
+func (c *shapedFakeConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *shapedFakeConn) SetWriteDeadline(time.Time) error { return nil }
+
+func TestShapedLifecycle(t *testing.T) {
+	t.Run("close stops pumpUp without goroutine leak", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			conn := newShapedFakeConn()
+			s := shape(conn, 50*time.Millisecond, 0)
+			synctest.Wait()
+			if err := s.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+		})
+	})
+
+	t.Run("write fails after close", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			conn := newShapedFakeConn()
+			s := shape(conn, 0, 0)
+			if err := s.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			if _, err := s.Write([]byte("after-close")); !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("Write after Close err = %v, want net.ErrClosed", err)
+			}
+		})
+	})
+
+	t.Run("write propagates underlying write error", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			writeBoom := errors.New("write boom")
+			conn := newShapedFakeConn()
+			conn.writeErr = writeBoom
+			s := shape(conn, 0, 0)
+			defer s.Close()
+
+			if _, err := s.Write([]byte("first")); err != nil {
+				t.Fatalf("first Write: %v", err)
+			}
+			synctest.Wait()
+			if _, err := s.Write([]byte("second")); !errors.Is(err, writeBoom) {
+				t.Fatalf("Write after underlying failure err = %v, want %v", err, writeBoom)
+			}
+		})
+	})
+
+	t.Run("close interrupts delayed read immediately", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			conn := newShapedFakeConn()
+			s := shape(conn, 10*time.Second, 0)
+			conn.readCh <- []byte("hello")
+			synctest.Wait()
+
+			readErr := make(chan error, 1)
+			go func() {
+				buf := make([]byte, 16)
+				_, err := s.Read(buf)
+				readErr <- err
+			}()
+			synctest.Wait()
+
+			t0 := time.Now()
+			if err := s.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			if err := <-readErr; !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("Read after Close err = %v, want net.ErrClosed", err)
+			}
+			if elapsed := time.Since(t0); elapsed >= time.Second {
+				t.Fatalf("Read waited %v after Close, want immediate return", elapsed)
+			}
+		})
+	})
+
+	t.Run("close interrupts delayed pumpUp and unblocks full write queue", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			conn := newShapedFakeConn()
+			s := shape(conn, 10*time.Second, 0)
+			if _, err := s.Write([]byte("in-flight")); err != nil {
+				t.Fatalf("initial Write: %v", err)
+			}
+			synctest.Wait()
+
+			sh := s.(*shaped)
+			for range cap(sh.up) {
+				if _, err := s.Write([]byte("q")); err != nil {
+					t.Fatalf("fill Write: %v", err)
+				}
+			}
+
+			writeErr := make(chan error, 1)
+			go func() {
+				_, err := s.Write([]byte("blocked"))
+				writeErr <- err
+			}()
+			synctest.Wait()
+
+			t0 := time.Now()
+			if err := s.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			if err := <-writeErr; !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("blocked Write after Close err = %v, want net.ErrClosed", err)
+			}
+			if elapsed := time.Since(t0); elapsed >= time.Second {
+				t.Fatalf("blocked Write waited %v after Close, want immediate return", elapsed)
+			}
+		})
+	})
+
+	t.Run("peer EOF still delivers queued delayed bytes", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			conn := newShapedFakeConn()
+			s := shape(conn, 50*time.Millisecond, 0)
+			defer s.Close()
+
+			conn.readCh <- []byte("tail")
+			close(conn.readCh)
+			synctest.Wait()
+
+			buf := make([]byte, 16)
+			n, err := s.Read(buf)
+			if err != nil || string(buf[:n]) != "tail" {
+				t.Fatalf("Read before EOF = (%q, %v), want (%q, nil)", string(buf[:n]), err, "tail")
+			}
+			if _, err := s.Read(buf); !errors.Is(err, io.EOF) {
+				t.Fatalf("Read at EOF err = %v, want io.EOF", err)
+			}
+		})
+	})
 }
