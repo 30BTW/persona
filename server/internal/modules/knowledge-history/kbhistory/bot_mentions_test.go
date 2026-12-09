@@ -369,3 +369,143 @@ func TestHistoryPositionalCoexistingBotAndHumanAnchorsNarrowBotPage(t *testing.T
 		t.Fatalf("dropped bot anchor #100 must not be archived; kept=%v", got)
 	}
 }
+
+// With mentions.include_all=false, the positional (search-anchors) path must drop search mention
+// anchors that the around page proves are @all-only (MentionedAll && !Mentioned), for both non-zero
+// and zero mention context spans. Direct named mentions (including messages carrying both Mentioned
+// and MentionedAll), pages that omit mention flags (fail open), and owner Mine anchors stay intact.
+func TestHistoryPositionalIncludeAllFalseDropsAtAllSearchAnchor(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		mentionCtx int
+	}{
+		{name: "with_mention_context", mentionCtx: 8},
+		{name: "zero_mention_context", mentionCtx: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const n = 700
+			step := 10 * time.Minute
+			start := recentStart(n, step)
+			msgs := historyConv("g", n, start, step, 600) // owner at 600
+			msgs[150].MentionedAll = true                 // @all-only search hit: must be dropped
+			msgs[250].Mentioned = true                    // direct + @all: must stay
+			msgs[250].MentionedAll = true
+			msgs[350].Mentioned = true // direct named mention: must stay
+			// msgs[450] omits both Mentioned and MentionedAll: fail-open search hit must stay.
+			msgs[600].MentionedAll = true // owner's own message: keeps mine window
+
+			src := positionalSource("g", msgs, 600)
+			y := msgs[150].At.Year()
+			src.anchors[y] = append(src.anchors[y],
+				connectorwire.HistoryAnchor{Chat: "g", Position: msgs[150].Position, At: msgs[150].At, Mention: true},
+				connectorwire.HistoryAnchor{Chat: "g", Position: msgs[250].Position, At: msgs[250].At, Mention: true},
+				connectorwire.HistoryAnchor{Chat: "g", Position: msgs[350].Position, At: msgs[350].At, Mention: true},
+				connectorwire.HistoryAnchor{Chat: "g", Position: msgs[450].Position, At: msgs[450].At, Mention: true},
+			)
+			ht := newHistoryTest(t, src)
+			ht.selection(func(s *kb.Selection) {
+				mr := historyMessages(t, intPtr(50), intPtr(tc.mentionCtx), false)
+				r := mr.Rules[kb.RuleMentions]
+				r.IncludeAll = boolPtr(false)
+				mr.Rules[kb.RuleMentions] = r
+				s.History[testSource] = kb.HistorySelection{Messages: mr}
+			})
+			ht.plan(true, nil)
+			ht.run()
+
+			var want []int
+			want = append(want, span(250-tc.mentionCtx, 250+tc.mentionCtx)...)
+			want = append(want, span(350-tc.mentionCtx, 350+tc.mentionCtx)...)
+			want = append(want, span(450-tc.mentionCtx, 450+tc.mentionCtx)...)
+			want = append(want, span(550, 650)...)
+			if got := ht.kept("g"); !slices.Equal(got, want) {
+				t.Fatalf("positional archived positions %v, want %v", got, want)
+			}
+			if st := ht.state("g"); st.State != kb.HistoryDone {
+				t.Fatalf("chat not done: %+v", st)
+			}
+		})
+	}
+}
+
+// Dropping an @all-only search anchor on a narrow around page must not blanket-cover a coexisting
+// overlapping named-mention window.
+func TestHistoryPositionalDroppedAtAllAnchorPreservesOverlappingNamedMention(t *testing.T) {
+	const n = 300
+	step := 10 * time.Minute
+	start := recentStart(n, step)
+	msgs := historyConv("g", n, start, step)
+	msgs[100].MentionedAll = true
+	msgs[160].Mentioned = true
+
+	src := &fakeHistory{
+		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true},
+		chats: groupChat("g"),
+		convs: map[string][]kb.SourceMessage{"g": msgs},
+		hook: func(_ int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
+			if q.Around != "100" {
+				return connectorwire.HistoryPage{}, nil, false
+			}
+			return connectorwire.HistoryPage{
+				Messages: slices.Clone(msgs[90:110]),
+				More:     true,
+				Older:    "90",
+				Newer:    "109",
+			}, nil, true
+		},
+	}
+	ht := newHistoryTest(t, src)
+	ht.selection(func(s *kb.Selection) {
+		mr := historyMessages(t, intPtr(50), intPtr(50), false)
+		r := mr.Rules[kb.RuleMentions]
+		r.IncludeAll = boolPtr(false)
+		mr.Rules[kb.RuleMentions] = r
+		s.History[testSource] = kb.HistorySelection{Messages: mr}
+	})
+	ht.plan(true, nil)
+	sel, ret := Selection(ht.e)
+	chat := planChat{ID: "g", Name: "Group g", Kind: "group", FiledAs: testSource}
+	w := historyWork{
+		chat: chat,
+		id:   kb.ChatID(testSource, "g"),
+		need: Need(sel, ret, testSource, chat),
+	}
+	ht.d.source = testSource
+	ht.d.info = src.info
+	ht.d.pacer = newHistoryPacer(PaceFor(ht.cfg.Sources[0]), ht.d.rng, time.UTC, ht.clock.Now(), time.Time{})
+
+	ctx := context.Background()
+	st := &kb.HistoryState{
+		Source: testSource,
+		Mode:   kb.HistoryAnchor,
+		State:  kb.HistoryRunning,
+		Positions: &kb.PositionState{
+			Anchors: []kb.PositionAnchor{
+				{Pos: 160, At: msgs[160].At},
+				{Pos: 100, At: msgs[100].At},
+			},
+		},
+	}
+
+	if _, err := ht.d.stepPositional(ctx, ht.e, w, st); err != nil {
+		t.Fatalf("narrow @all step: %v", err)
+	}
+	if len(st.Positions.Anchors) != 1 || st.Positions.Anchors[0].Pos != 160 {
+		t.Fatalf("@all anchor 100 should be dropped and named mention 160 kept, anchors=%+v", st.Positions.Anchors)
+	}
+	if len(st.Positions.Have) != 0 {
+		t.Fatalf("surviving named-mention window [110,210] must not be covered, Have=%+v", st.Positions.Have)
+	}
+
+	for i := 0; i < 200 && !st.Positions.WindowsDone; i++ {
+		if _, err := ht.d.stepPositional(ctx, ht.e, w, st); err != nil {
+			t.Fatalf("named-mention window step %d: %v", i, err)
+		}
+	}
+	if !st.Positions.WindowsDone {
+		t.Fatal("positional scan did not finish")
+	}
+	if got := ht.kept("g"); !slices.Equal(got, span(110, 210)) {
+		t.Fatalf("archived positions %v, want %v", got, span(110, 210))
+	}
+}
