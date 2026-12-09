@@ -323,12 +323,17 @@ func guidLike(s string) bool {
 	return true
 }
 
-type replyMask uint8
+// replyMask is when replied masks codes, as the facts that decide it rather than a numbered mode: on every text, on a
+// text the 40-rune cut shortens, or, the zero value, never.
+type replyMask struct {
+	always    bool // every text, as Changes hands them on
+	truncated bool // only a text the cut shortens, as Messages lists them for Persona (KeepContacts)
+}
 
-const (
-	replyMaskNone replyMask = iota
-	replyMaskTruncated
-	replyMaskAlways
+var (
+	replyMaskNone      = replyMask{}
+	replyMaskTruncated = replyMask{truncated: true}
+	replyMaskAlways    = replyMask{always: true}
 )
 
 // replied are the starts of the messages that others answer in a thread, by guid. When mask requires masking,
@@ -356,13 +361,8 @@ func (r *Reader) replied(ctx context.Context, guids []string, mask replyMask) (m
 		if !ok || text == "" {
 			continue
 		}
-		switch mask {
-		case replyMaskAlways:
+		if mask.always || (mask.truncated && utf8.RuneCountInString(text) > 40) {
 			text = MaskCodes(text)
-		case replyMaskTruncated:
-			if utf8.RuneCountInString(text) > 40 {
-				text = MaskCodes(text)
-			}
 		}
 		if r := []rune(text); len(r) > 40 {
 			text = string(r[:40]) + "…"
