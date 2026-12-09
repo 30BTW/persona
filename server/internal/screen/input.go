@@ -88,7 +88,7 @@ type run struct {
 var escRE = lazyre.New(`\x1b(?:\[([0-?]*)[ -/]*([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])`)
 
 // sgrRuns splits an ANSI line by dim (SGR 2) and inverse (SGR 7); 38/48/58 colors are skipped whole, so the 2 of
-// `38;2;r;g;b` is not dim.
+// `38;2;r;g;b` is not dim, and colon-subparameter SGR codes (e.g. `38:2::r:g:b`, `4:3`) do not reset state.
 func sgrRuns(line string) []run {
 	var out []run
 	dim, inverse := false, false
@@ -98,7 +98,7 @@ func sgrRuns(line string) []run {
 			out = append(out, run{line[off:m[0]], dim, inverse})
 		}
 		off = m[1]
-		if m[4] < 0 || line[m[4]:m[5]] != "m" {
+		if m[4] < 0 || line[m[4]:m[5]] != "m" || !sgrParams.MatchString(line[m[0]:m[1]]) {
 			continue
 		}
 		params := "0"
@@ -107,11 +107,22 @@ func sgrRuns(line string) []run {
 		}
 		codes := strings.Split(params, ";")
 		for i := 0; i < len(codes); i++ {
-			c := atoi(codes[i])
+			c, hasSub, ok := parseSGRCode(codes[i])
+			if !ok || hasSub {
+				continue
+			}
 			switch c {
 			case 38, 48, 58:
 				if i+1 < len(codes) {
-					switch atoi(codes[i+1]) {
+					next, nextSub, nextOK := parseSGRCode(codes[i+1])
+					if !nextOK {
+						continue
+					}
+					if nextSub {
+						i++
+						continue
+					}
+					switch next {
 					case 5:
 						i += 2
 					case 2:
@@ -135,6 +146,24 @@ func sgrRuns(line string) []run {
 		out = append(out, run{line[off:], dim, inverse})
 	}
 	return out
+}
+
+func parseSGRCode(s string) (code int, hasSub, ok bool) {
+	if s == "" {
+		return 0, false, true
+	}
+	head, _, hasSub := strings.Cut(s, ":")
+	if head == "" {
+		return 0, hasSub, false
+	}
+	n := 0
+	for i := 0; i < len(head); i++ {
+		if head[i] < '0' || head[i] > '9' {
+			return 0, hasSub, false
+		}
+		n = n*10 + int(head[i]-'0')
+	}
+	return n, hasSub, true
 }
 
 func atoi(s string) int {

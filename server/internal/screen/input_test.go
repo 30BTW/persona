@@ -101,6 +101,41 @@ func TestSGRColorIsNotDim(t *testing.T) {
 	}
 }
 
+func TestSGRColonSubparamsAndPrivateCSIMPreserveState(t *testing.T) {
+	// ITU T.416 colon-subparameter colors and underline styles must not reset dim/inverse or consume following SGR params.
+	runs := sgrRuns("\x1b[2;38:2::128:128:128ma\x1b[38:5:245mb\x1b[7;4:3mc\x1b[0md")
+	if len(runs) != 4 || !runs[0].dim || runs[0].inverse ||
+		!runs[1].dim || runs[1].inverse ||
+		!runs[2].dim || !runs[2].inverse ||
+		runs[3].dim || runs[3].inverse {
+		t.Fatalf("colon subparams corrupted dim/inverse: %+v", runs)
+	}
+
+	// A colon-form 38: color followed by `;2` must still apply SGR 2 (not skip it as a semicolon color payload).
+	runs = sgrRuns("\x1b[38:2::128:128:128;2mgray\x1b[0mplain")
+	if len(runs) != 2 || !runs[0].dim || runs[1].dim {
+		t.Fatalf("colon 38: swallowed following SGR 2: %+v", runs)
+	}
+
+	// Private CSI m sequences such as xterm modifyOtherKeys (\x1b[>4;2m) are not SGR and must not reset or enable dim.
+	runs = sgrRuns("\x1b[>4;2mplain\x1b[2m\x1b[>4;0mdim")
+	if len(runs) != 2 || runs[0].dim || !runs[1].dim {
+		t.Fatalf("private CSI m mutated dim state: %+v", runs)
+	}
+
+	// End-to-end ClaudeInput: dim suggestion using colon-subparameter RGB color must not be misclassified as a draft.
+	rule := "\x1b[0m\x1b[38:2::136:136:136m────────────────────\x1b[0m"
+	claudeScreen := rule + "\n❯\u00a0\x1b[7mr\x1b[0m\x1b[2;38:2::136:136:136mun tests\x1b[0m\n" + rule + "\n  footer"
+	if code, in := CheckClaude(claudeScreen); code != "" || in.Draft || in.Suggestion != "run tests" {
+		t.Fatalf("ClaudeInput with colon-subparam dim suggestion: code=%q in=%+v", code, in)
+	}
+
+	// End-to-end undimmed (used by ReadCodex): colon-subparameter dim placeholder text must stay dimmed.
+	if got := undimmed("› \x1b[2;38:5:245mAsk Codex to do anything\x1b[0m"); strings.TrimSpace(got) != "›" {
+		t.Fatalf("undimmed leaked colon-subparam dim placeholder: %q", got)
+	}
+}
+
 func TestSuggestion(t *testing.T) {
 	for _, c := range []struct{ name, want string }{
 		{"claude-2.1.312-suggestion-171.ansi", "add all three to the README"},
