@@ -1,9 +1,11 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // The ledger of what was written as the user (migrations/0420_sent_as_user.sql, docs/extensions/connectors.md "Sent as the user").
@@ -27,17 +30,146 @@ const (
 	SentAsUserMost    = 200
 )
 
-// RecordSentAsUser adds a row (At: now when zero) and returns its id. An empty JSON field is an empty object.
+// RecordSentAsUser adds a row (At: now when zero) and returns its id. An empty JSON field is an empty object;
+// unset voice-gate observability fields are stored as SQL NULL, and invalid non-empty enum values are rejected.
 func (d *DB) RecordSentAsUser(ctx context.Context, s SentAsUser) (int64, error) {
 	if s.At.IsZero() {
 		s.At = time.Now()
 	}
+	originKind, err := nullableOriginKind(s.OriginKind)
+	if err != nil {
+		return 0, err
+	}
+	lang, err := nullableVoiceLang(s.Lang)
+	if err != nil {
+		return 0, err
+	}
+	voiceTier, err := nullableVoiceTier(s.VoiceTier)
+	if err != nil {
+		return 0, err
+	}
+	editReason, err := nullableEditReason(s.EditReason)
+	if err != nil {
+		return 0, err
+	}
+	lintHits, err := nullableLintHits(s.LintHits)
+	if err != nil {
+		return 0, err
+	}
+	nodeID := nullableSentText(string(s.NodeID), 200)
+	pipelineVersion := nullableSentText(s.PipelineVersion, 64)
 	var id int64
-	err := d.pool.QueryRow(ctx, `INSERT INTO sent_as_user (at, connector, action, target, text, summary, origin, let_through, message_ref)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+	err = d.pool.QueryRow(ctx, `INSERT INTO sent_as_user (
+			at, connector, action, target, text, summary, origin, let_through, message_ref,
+			origin_kind, node_id, lang, voice_tier, pipeline_version, lint_hits, edit_reason
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
 		s.At, s.Connector, s.Action, objectOrEmpty(s.Target), s.Text, s.Summary, objectOrEmpty(s.Origin), objectOrEmpty(s.LetThrough),
-		s.MessageRef).Scan(&id)
+		s.MessageRef, originKind, nodeID, lang, voiceTier, pipelineVersion, lintHits, editReason).Scan(&id)
 	return id, err
+}
+
+func nullableOriginKind(v connectorwire.SentOriginKind) (any, error) {
+	if v == "" {
+		return nil, nil
+	}
+	if !v.Valid() {
+		return nil, fmt.Errorf("sent_as_user: invalid origin_kind %q", v)
+	}
+	return string(v), nil
+}
+
+func nullableVoiceLang(v proto.VoiceLintLang) (any, error) {
+	if v == "" {
+		return nil, nil
+	}
+	if !v.Valid() {
+		return nil, fmt.Errorf("sent_as_user: invalid lang %q", v)
+	}
+	return string(v), nil
+}
+
+func nullableVoiceTier(v connectorwire.VoiceTier) (any, error) {
+	if v == "" {
+		return nil, nil
+	}
+	if !v.Valid() {
+		return nil, fmt.Errorf("sent_as_user: invalid voice_tier %q", v)
+	}
+	return string(v), nil
+}
+
+func nullableEditReason(v proto.VoiceLintEditReason) (any, error) {
+	if v == "" {
+		return nil, nil
+	}
+	if !v.Valid() {
+		return nil, fmt.Errorf("sent_as_user: invalid edit_reason %q", v)
+	}
+	return string(v), nil
+}
+
+func cleanJSONBString(s string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "")
+}
+
+func nullableLintHits(rep *proto.VoiceLintReport) (any, error) {
+	if rep == nil {
+		return nil, nil
+	}
+	clean := proto.VoiceLintReport{
+		Lang: proto.VoiceLintLang(cleanJSONBString(string(rep.Lang))),
+	}
+	if len(rep.HardBlocks) > 0 {
+		clean.HardBlocks = make([]proto.VoiceLintHardBlock, len(rep.HardBlocks))
+		for i, hb := range rep.HardBlocks {
+			clean.HardBlocks[i] = proto.VoiceLintHardBlock{
+				Code:         proto.VoiceLintHardBlockCode(cleanJSONBString(string(hb.Code))),
+				Msg:          cleanJSONBString(hb.Msg),
+				SourceClause: cleanJSONBString(hb.SourceClause),
+				OutClause:    cleanJSONBString(hb.OutClause),
+			}
+		}
+	}
+	if len(rep.SoftHints) > 0 {
+		clean.SoftHints = make([]proto.VoiceLintSoftHint, len(rep.SoftHints))
+		for i, sh := range rep.SoftHints {
+			clean.SoftHints[i] = proto.VoiceLintSoftHint{
+				Code: proto.VoiceLintSoftHintCode(cleanJSONBString(string(sh.Code))),
+				Msg:  cleanJSONBString(sh.Msg),
+			}
+		}
+	}
+	if len(rep.AutoFixes) > 0 {
+		clean.AutoFixes = make([]proto.VoiceAutoFixCode, len(rep.AutoFixes))
+		for i, af := range rep.AutoFixes {
+			clean.AutoFixes[i] = proto.VoiceAutoFixCode(cleanJSONBString(string(af)))
+		}
+	}
+	if clean.Lang == "" && len(clean.HardBlocks) == 0 && len(clean.SoftHints) == 0 && len(clean.AutoFixes) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal(&clean)
+	if err != nil {
+		return nil, fmt.Errorf("sent_as_user: marshal lint_hits: %w", err)
+	}
+	return b, nil
+}
+
+func nullableSentText(raw string, maxBytes int) any {
+	clean := strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(raw, "\x00", ""), ""))
+	if clean == "" {
+		return nil
+	}
+	if len(clean) > maxBytes {
+		clean = clean[:maxBytes]
+		for len(clean) > 0 && !utf8.ValidString(clean) {
+			clean = clean[:len(clean)-1]
+		}
+	}
+	if clean == "" {
+		return nil
+	}
+	return clean
 }
 
 // SetSentAsUserOutcome completes a durable, pre-send audit attempt. A pending
@@ -166,14 +298,46 @@ func objectOrEmpty(raw json.RawMessage) []byte {
 }
 
 // sentAsUserColumns are a row's columns in the order scanSentAsUser reads them.
-const sentAsUserColumns = `id, at, connector, action, target, text, summary, origin, let_through, message_ref, recalled_at`
+const sentAsUserColumns = `id, at, connector, action, target, text, summary, origin, let_through, message_ref, recalled_at, origin_kind, node_id, lang, voice_tier, pipeline_version, lint_hits, edit_reason`
 
 func scanSentAsUser(r pgx.Row) (SentAsUser, error) {
 	var s SentAsUser
-	var target, origin, through []byte
-	err := r.Scan(&s.ID, &s.At, &s.Connector, &s.Action, &target, &s.Text, &s.Summary, &origin, &through, &s.MessageRef, &s.RecalledAt)
+	var target, origin, through, lintHits []byte
+	var originKind, nodeID, lang, voiceTier, pipelineVersion, editReason *string
+	err := r.Scan(
+		&s.ID, &s.At, &s.Connector, &s.Action, &target, &s.Text, &s.Summary, &origin, &through, &s.MessageRef, &s.RecalledAt,
+		&originKind, &nodeID, &lang, &voiceTier, &pipelineVersion, &lintHits, &editReason,
+	)
+	if err != nil {
+		return s, err
+	}
 	s.Target, s.Origin, s.LetThrough = target, origin, through
-	return s, err
+	if originKind != nil {
+		s.OriginKind = connectorwire.SentOriginKind(*originKind)
+	}
+	if nodeID != nil {
+		s.NodeID = wireids.MachineID(*nodeID)
+	}
+	if lang != nil {
+		s.Lang = proto.VoiceLintLang(*lang)
+	}
+	if voiceTier != nil {
+		s.VoiceTier = connectorwire.VoiceTier(*voiceTier)
+	}
+	if pipelineVersion != nil {
+		s.PipelineVersion = *pipelineVersion
+	}
+	if trimmed := bytes.TrimSpace(lintHits); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		var rep proto.VoiceLintReport
+		if json.Unmarshal(trimmed, &rep) == nil &&
+			(rep.Lang != "" || len(rep.HardBlocks) > 0 || len(rep.SoftHints) > 0 || len(rep.AutoFixes) > 0) {
+			s.LintHits = &rep
+		}
+	}
+	if editReason != nil {
+		s.EditReason = proto.VoiceLintEditReason(*editReason)
+	}
+	return s, nil
 }
 
 // SentAsUsers are the ledger's rows newest first (by id): those before the id before (0: from the newest), at most

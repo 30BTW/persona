@@ -2,12 +2,137 @@ package outboundvoice
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// ValidMessageChat reports whether target is a valid Feishu/Lark oc_ chat identifier.
+func ValidMessageChat(target string) bool {
+	if !strings.HasPrefix(target, "oc_") || len(target) < 4 || len(target) > 200 {
+		return false
+	}
+	for _, ch := range target[3:] {
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidOutboundChannel validates an outbound connector/channel identifier.
+func ValidOutboundChannel(channel string) bool {
+	if channel == "" || len(channel) > 64 || !utf8.ValidString(channel) || strings.TrimSpace(channel) != channel {
+		return false
+	}
+	if strings.Contains(channel, "..") {
+		return false
+	}
+	for i := 0; i < len(channel); i++ {
+		c := channel[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 && !isAlphaNum {
+			return false
+		}
+		if !isAlphaNum && c != '.' && c != '_' && c != ':' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidOutboundToken validates a single-token outbound identifier (target, reply_to, source_account).
+func ValidOutboundToken(raw string, maxBytes int) bool {
+	if raw == "" || len(raw) > maxBytes || !utf8.ValidString(raw) || strings.TrimSpace(raw) != raw {
+		return false
+	}
+	if raw == "." || raw == ".." || strings.Contains(raw, "..") || strings.HasPrefix(raw, "-") {
+		return false
+	}
+	for _, r := range raw {
+		if r <= 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) ||
+			unicode.IsSpace(r) || r == 0x2028 || r == 0x2029 || unicode.Is(unicode.Cf, r) {
+			return false
+		}
+		switch r {
+		case '/', '\\', '?', '#', '%', '*', '<', '>', '"', '\'', '`', '{', '}', '[', ']', '|', ';', '&', '$', '!':
+			return false
+		}
+	}
+	return true
+}
+
+// ValidOutboundTarget validates an outbound chat or recipient target identifier.
+func ValidOutboundTarget(target string) bool {
+	if !ValidOutboundToken(target, 200) {
+		return false
+	}
+	if strings.HasPrefix(target, "oc_") {
+		return ValidMessageChat(target)
+	}
+	return true
+}
+
+// ChooseDefaultSender selects the initial DefaultSender for an approval card without ever
+// auto-promoting to a personal ("user") identity when the preferred sender is disabled or absent.
+func ChooseDefaultSender(options []assistantwire.InboxOutboundOption, preferredChannel, preferredIdentity string) proto.SenderKey {
+	if len(options) == 0 {
+		return ""
+	}
+	for _, opt := range options {
+		if opt.Connector == preferredChannel && opt.OptionKey == preferredIdentity && string(opt.Identity) == preferredIdentity {
+			return opt.Key
+		}
+	}
+	if preferredIdentity == "bot" {
+		for _, opt := range options {
+			if opt.Identity == connectorwire.OutboundIdentityBot {
+				return opt.Key
+			}
+		}
+	}
+	return ""
+}
+
+// ChooseMessageSendDefaultSender selects the initial DefaultSender for a message_send approval card
+// without auto-promoting to personal identity, picking cross-target options, or dropping reply_to.
+func ChooseMessageSendDefaultSender(options []assistantwire.InboxOutboundOption, channel, target, replyTo, sourceAccount, preferredIdentity string) proto.SenderKey {
+	if len(options) == 0 || sourceAccount != "" {
+		return ""
+	}
+	if channel != "larkcli" && !ValidMessageChat(target) {
+		return ""
+	}
+	eligible := func(opt assistantwire.InboxOutboundOption) bool {
+		if opt.DispatchTarget != "" && opt.DispatchTarget != target {
+			return false
+		}
+		if replyTo != "" && !OptionSupportsNativeReply(opt, target, replyTo) {
+			return false
+		}
+		if opt.Disabled && (!ValidMessageChat(target) || opt.Connector != channel) {
+			return false
+		}
+		return true
+	}
+	for _, opt := range options {
+		if eligible(opt) && opt.Connector == channel && opt.OptionKey == preferredIdentity && string(opt.Identity) == preferredIdentity {
+			return opt.Key
+		}
+	}
+	if preferredIdentity == "bot" {
+		for _, opt := range options {
+			if eligible(opt) && opt.Identity == connectorwire.OutboundIdentityBot {
+				return opt.Key
+			}
+		}
+	}
+	return ""
+}
 
 const maxChatTitleRunes = 120
 

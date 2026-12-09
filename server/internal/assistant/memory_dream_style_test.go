@@ -380,8 +380,11 @@ func TestMemoryDreamStyleFilteringRules(t *testing.T) {
 		db.SentAsUser{ID: 5, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "", "edited_from": "您好，已收到"})},
 		// Missing outcome on non-node-sent row
 		db.SentAsUser{ID: 6, At: time.Now(), Connector: "larkcli", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "edited_from": "您好，已收到"})},
-		// Bot identity & missing identity
+		// Bot identity, bot selected_sender, bot_dm scope, & missing identity (all >= 3 edits must still be isolated)
 		db.SentAsUser{ID: 7, At: time.Now(), Connector: "larkcli", Text: "收到", Target: botTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好，已收到"})},
+		db.SentAsUser{ID: 28, At: time.Now(), Connector: "larkcli", Text: "好滴，这就看下", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "selected_sender": "larkcli:bot", "edited_from": "您好，我马上确认"})},                                                                                           // i18n-ignore: test fixture
+		db.SentAsUser{ID: 29, At: time.Now(), Connector: "larkcli", Text: "下午同步你", Target: mustMarshalDreamJSON(map[string]string{"chat": "f_filter", "identity": "user", "chat_scope": "bot_dm"}), Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好，下午给您同步"})},                                 // i18n-ignore: test fixture
+		db.SentAsUser{ID: 30, At: time.Now(), Connector: connector.Lark, Text: "行，按这个走", Target: mustMarshalDreamJSON(map[string]string{"method": "POST", "path": "/conversations/f_filter/messages", "conversation": "f_filter", "identity": "bot"}), Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "edited_from": "非常感谢，按此推进"})}, // i18n-ignore: test fixture
 		db.SentAsUser{ID: 8, At: time.Now(), Connector: "larkcli", Text: "收到", Target: noIdentityTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好，已收到"})},
 		// Non-card kinds & assistant-answered cards
 		db.SentAsUser{ID: 9, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "standing_authorization", "outcome": "sent", "edited_from": "您好，已收到"})},

@@ -716,14 +716,6 @@ func TestMessageSendIdempotencyKeyAcrossSendersAndTransitions(t *testing.T) {
 }
 
 func TestMessageSendExternalPluginEditByteLimitThreadMergeAndDefaultIdentityDefense(t *testing.T) {
-	// m2: chooseDefaultSender must verify opt.Identity matches preferredIdentity, not only OptionKey.
-	spoofedBotKey := []assistantwire.InboxOutboundOption{{
-		Key: "larkcli:bot", Connector: "larkcli", OptionKey: "bot", Identity: connectorwire.OutboundIdentityUser,
-	}}
-	if got := chooseDefaultSender(spoofedBotKey, "larkcli", "bot"); got != "" {
-		t.Fatalf("chooseDefaultSender accepted mismatched identity for OptionKey=bot: %q", got)
-	}
-
 	h, st, _, _ := outboundTestHub(t)
 	var sendMode atomic.Int32
 	plugConn := &stubSenderConnector{

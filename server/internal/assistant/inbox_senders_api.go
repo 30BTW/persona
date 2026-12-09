@@ -659,8 +659,14 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 		liveCopy.Moment = &m
 	}
 	var machine, session string
+	var lintReport *proto.VoiceLintReport
 	if live.Agent != nil {
 		machine, session = live.Agent.MachineID, live.Agent.SessionID
+	}
+	if sel.surface == inboxSurfaceSuggestion {
+		if g := currentSuggestion(live); g != nil {
+			lintReport = outboundvoice.CloneLintReport(g.LintReport)
+		}
 	}
 	repeated := !suggestionSendOnly(ctx) && r.once.repeated(live, r.sendID)
 	b.mu.Unlock()
@@ -737,6 +743,7 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 		Session:        session,
 		Thread:         spec.thread,
 		SelectedSender: string(chosen.Key),
+		LintReport:     lintReport,
 	}
 
 	sendReplyTo := spec.replyTo

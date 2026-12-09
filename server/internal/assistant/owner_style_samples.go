@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -156,7 +157,7 @@ func normalizeOwnerStyleTarget(source, conversationID string) ownerStyleTarget {
 }
 
 func (s *Service) ownerStyleGuidanceForTarget(ctx context.Context, target ownerStyleTarget, callerVis *assistantwire.InboxVisibilityConfig, hasCallerVis bool) ownerStyleGuidance {
-	if s == nil || target.empty() || ctx.Err() != nil {
+	if s == nil || target.empty() || target.isBot || ctx.Err() != nil {
 		return ownerStyleGuidance{}
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, ownerStyleLookupTimeout)
@@ -181,6 +182,11 @@ func (s *Service) ownerStyleGuidanceForTarget(ctx context.Context, target ownerS
 	if !okChats {
 		// Corrupted/symlink crosswalk fails closed so hidden excluded aliases cannot be missed.
 		return ownerStyleGuidance{}
+	}
+	for _, c := range chats {
+		if c != nil && c.Kind == "bot" {
+			return ownerStyleGuidance{}
+		}
 	}
 
 	chatTargets := collectOwnerStyleTargetIDs(target, chats)
@@ -1112,6 +1118,9 @@ func ownerStyleMatchedByLedger(chat *kb.Chat, chatTargets map[string]bool, id kb
 	}
 
 	for _, row := range rows {
+		if outboundvoice.IsBotIdentitySend(row) {
+			continue
+		}
 		if row.At.Before(winStart) || row.At.After(winEnd) {
 			continue
 		}

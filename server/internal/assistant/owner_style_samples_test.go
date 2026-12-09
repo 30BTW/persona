@@ -105,9 +105,10 @@ func TestOwnerStyleSamplesSelfPollutionAndBoundedLookback(t *testing.T) {
 		// Exact ref beats text mismatch:
 		db.SentAsUser{ID: 10, At: dayAt(0, 9, 10), Connector: "lark", Target: json.RawMessage(`{"chat":"f_team"}`), Text: "completely different ledger text", MessageRef: "agent_ref_9"},
 		// Cross-connector larkcli (oc_ chat, om_ ref) -> archived in lark gateway (f_team):
-		db.SentAsUser{ID: 11, At: dayAt(0, 9, 20).Add(15 * time.Second), Connector: "larkcli", Target: json.RawMessage(`{"chat":"oc_team_alias","identity":"user"}`), Text: "好的，我这边已通过 CLI 通道同步进展。", MessageRef: "om_cli_10"}, // i18n-ignore: test fixture
-		db.SentAsUser{ID: 12, At: dayAt(0, 9, 30), Connector: "lark", Target: json.RawMessage(`{"chat":"f_team"}`), Text: "您好，请查收最新排期表。", MessageRef: "agent_ref_11"},                                                         // i18n-ignore: test fixture
-		db.SentAsUser{ID: 13, At: dayAt(0, 9, 40), Connector: "lark", Target: json.RawMessage(`{"chat":"f_team"}`), Text: "已确认完成，欢迎随时沟通。", MessageRef: "agent_ref_12"},                                                        // i18n-ignore: test fixture
+		db.SentAsUser{ID: 11, At: dayAt(0, 9, 20).Add(15 * time.Second), Connector: "larkcli", Target: json.RawMessage(`{"chat":"oc_team_alias","identity":"user"}`), Text: "好的，我这边已通过 CLI 通道同步进展。", MessageRef: "om_cli_10"},                                                                  // i18n-ignore: test fixture
+		db.SentAsUser{ID: 12, At: dayAt(0, 9, 30), Connector: "lark", Target: json.RawMessage(`{"chat":"f_team"}`), Text: "您好，请查收最新排期表。", MessageRef: "agent_ref_11"},                                                                                                                          // i18n-ignore: test fixture
+		db.SentAsUser{ID: 13, At: dayAt(0, 9, 40), Connector: "lark", Target: json.RawMessage(`{"chat":"f_team"}`), Text: "已确认完成，欢迎随时沟通。", MessageRef: "agent_ref_12"},                                                                                                                         // i18n-ignore: test fixture
+		db.SentAsUser{ID: 14, At: dayAt(1, 14, 0).Add(10 * time.Second), Connector: "larkcli", Target: json.RawMessage(`{"chat":"oc_team_alias","identity":"bot"}`), LetThrough: json.RawMessage(`{"kind":"card","selected_sender":"larkcli:bot","edited_from":"draft"}`), Text: "嗯嗯，这周先这样定吧"}, // i18n-ignore: test fixture
 	)
 
 	got := h.Service.ownerStyleSamples(ctx, "lark", "f_team")
@@ -1625,25 +1626,25 @@ func TestOwnerStyleColdStartPrivacyAndCrossEntityIsolation(t *testing.T) {
 			t.Fatalf("conflicting crosswalk contacts failed open: %+v", g)
 		}
 
-		// 6. KindBot inbox item preserves DirectChats fail-closed while blocking Person fallback (P1-4).
-		if err := e.Store.PutPerson(&kb.Person{
-			ID: kb.PersonID("lark", "ou_bot_sender"), Source: "lark", SourceID: "ou_bot_sender", Name: "BotUser",
-			CommunicationStyle: "机器人会话绝不可回退到 Person 画像", // i18n-ignore: test fixture
-		}); err != nil {
+		// 6. KindBot inbox item & kb.Chat(Kind=bot) block samples and Person/Chat profiles fail-closed.
+		if err := e.Store.PutPerson(&kb.Person{ID: kb.PersonID("lark", "ou_bot_sender"), Source: "lark", SourceID: "ou_bot_sender", Name: "BotUser", CommunicationStyle: "机器人会话绝不可回退到 Person 画像"}); err != nil { // i18n-ignore: test fixture
 			t.Fatal(err)
 		}
-		botItem := &InboxItem{
-			ID: "lark:f_bot_chat:1", Source: "lark", Kind: KindBot,
-			Lark: &InboxLark{FeedID: "f_bot_chat", IsGroup: false, SenderID: "ou_bot_sender"},
+		if err := e.Store.PutChat(&kb.Chat{ID: kb.ChatID("lark", "f_bot_chat"), Source: "lark", SourceID: "f_bot_chat", Kind: "bot", Name: "CI Bot", CommunicationStyle: "bot profile must never leak"}); err != nil {
+			t.Fatal(err)
 		}
+		botItem := &InboxItem{ID: "lark:f_bot_chat:1", Source: "lark", Kind: KindBot, Lark: &InboxLark{FeedID: "f_bot_chat", IsGroup: false, SenderID: "ou_bot_sender"}}
 		h.Service.inbox.mu.Lock()
 		botTarget := h.Service.inbox.ownerStyleTargetLocked(botItem)
 		h.Service.inbox.mu.Unlock()
 		if !botTarget.isDirect || !botTarget.isBot || botTarget.contactID != "" {
 			t.Fatalf("KindBot target = %+v, want isDirect=true isBot=true contactID=\"\"", botTarget)
 		}
-		if g := h.Service.ownerStyleGuidanceWithVisibility(ctx, botTarget, nil); g.Profile != "" {
-			t.Fatalf("KindBot unexpectedly fell back to Person profile: %+v", g)
+		if g := h.Service.ownerStyleGuidanceWithVisibility(ctx, botTarget, nil); g.Profile != "" || len(g.Samples) != 0 {
+			t.Fatalf("KindBot leaked style guidance: %+v", g)
+		}
+		if g := h.Service.ownerStyleGuidance(ctx, "lark", "f_bot_chat"); g.Profile != "" || len(g.Samples) != 0 {
+			t.Fatalf("kb.Chat(Kind=bot) leaked style guidance: %+v", g)
 		}
 	})
 }

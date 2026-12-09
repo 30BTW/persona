@@ -7,8 +7,11 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // larkSentManager is a manager with the ledger in memory and a computer "box" connected.
@@ -125,13 +128,20 @@ func TestRecordNodeSentTrustsTheConnectionOnly(t *testing.T) {
 	}
 
 	forged := map[string]any{"machine_id": "stranger", "origin": map[string]any{"machine_id": "stranger", "extension": "x"},
-		"connector": "github", "action": "other", "summary": "forged"}
+		"connector": "github", "action": "other", "summary": "forged",
+		"origin_kind": "main", "node_id": "stranger", "lang": "en", "voice_tier": "A", "pipeline_version": "spoof",
+		"edit_reason": "tone"}
 	if _, err := h.RecordNodeSent(ctx, "box", larkSentParams(t, s, forged)); err != nil {
 		t.Fatal(err)
 	}
 	rows := st.all()
 	if len(rows) != 1 || rows[0].Connector != "lark" || rows[0].Action != "POST /conversations/oc_1/messages" || rows[0].MessageRef != "" || rows[0].Summary != rows[0].Action {
 		t.Fatalf("rows %+v", rows)
+	}
+	if rows[0].NodeID != wireids.MachineID("box") || rows[0].OriginKind != connectorwire.SentOriginAPI ||
+		rows[0].Lang != proto.VoiceLintLangZh || rows[0].VoiceTier != "" ||
+		rows[0].PipelineVersion != connectorwire.SentVoicePipelineVersion || rows[0].EditReason != "" {
+		t.Fatalf("forged observability fields leaked: %+v", rows[0])
 	}
 	if origin := objectOf(t, rows[0].Origin); origin["machine_id"] != "box" || len(origin) != 1 {
 		t.Fatalf("origin %s", rows[0].Origin)
@@ -248,5 +258,218 @@ func TestRecordNodeSentKeepsTheMessageRefOfACreationRoute(t *testing.T) {
 		if len(rows) != before+1 || rows[before].MessageRef != c.want || rows[before].Text != "hi" {
 			t.Errorf("%s: %+v, want message_ref %q", c.name, rows[before:], c.want)
 		}
+	}
+}
+
+type nodeSentInteractionMemStore struct {
+	*sentLedgerStore
+	recs map[string]*db.InteractionRecord
+}
+
+func (s *nodeSentInteractionMemStore) InteractionRecord(_ context.Context, id string) (*db.InteractionRecord, error) {
+	return s.recs[id], nil
+}
+
+func TestRecordNodeSentVoiceGateMetadata(t *testing.T) {
+	h, baseStore := larkSentManager(t)
+	cardRep := &proto.VoiceLintReport{
+		Lang: proto.VoiceLintLangZh,
+		HardBlocks: []proto.VoiceLintHardBlock{
+			{Code: proto.VoiceLintHardBlockCodeUNPROMPTEDCOMMITMENT, Msg: "unprompted offer"},
+		},
+	}
+	yes := true
+	st := &nodeSentInteractionMemStore{
+		sentLedgerStore: baseStore,
+		recs: map[string]*db.InteractionRecord{
+			"ix_store": {
+				Interaction: proto.Interaction{
+					ID: "ix_store", MachineID: "box", SessionID: "s_store",
+					EditableText: "Deploying the release update now.", LintReport: cardRep,
+				},
+				Resolution: &proto.Resolution{
+					Allow: &yes, EditedText: "Deploying the release update now.", EditReason: proto.VoiceLintEditReasonTone,
+				},
+			},
+			"ix_n1_edited": {
+				Interaction: proto.Interaction{
+					ID: "ix_n1_edited", MachineID: "box", SessionID: "s_store",
+					EditableText: "Original draft line 1\r\nline 2", LintReport: cardRep,
+				},
+				Resolution: &proto.Resolution{
+					Allow: &yes, EditedText: "Shortened draft", EditReason: proto.VoiceLintEditReasonTone,
+				},
+			},
+			"ix_crlf_only": {
+				Interaction: proto.Interaction{
+					ID: "ix_crlf_only", MachineID: "box", SessionID: "s_store",
+					EditableText: "Line 1\r\nLine 2",
+				},
+				Resolution: &proto.Resolution{
+					Allow: &yes, EditedText: "Line 1\nLine 2", EditReason: proto.VoiceLintEditReasonTone,
+				},
+			},
+			"ix_other_machine": {
+				Interaction: proto.Interaction{
+					ID: "ix_other_machine", MachineID: "other-box", SessionID: "s_store", LintReport: cardRep,
+				},
+			},
+		},
+	}
+	h.store = st
+
+	// 1. Manager-attested NodeSentContext (origin_kind + card lint_hits + attested edit_reason) persists edit_reason;
+	// node-supplied edit_reason cannot override manager-attested reason.
+	ctxMain := connectorwire.WithNodeSentContext(context.Background(), connectorwire.NodeSentContext{
+		OriginKind:    connectorwire.SentOriginMain,
+		LintHits:      cardRep,
+		EditReason:    proto.VoiceLintEditReasonOverstepped,
+		HasCardRecord: true,
+	})
+	if _, err := h.RecordNodeSent(ctxMain, "box", larkSentParams(t, proto.LarkSent{
+		Command: "ex", Method: "POST", Path: "/conversations/oc_1/messages",
+		Text: "收到，我看下", SessionID: "s_main", // i18n-ignore: Chinese text test fixture
+		LetThrough: proto.LarkLetThrough{
+			Kind: proto.LarkThroughCard, InteractionID: "ix_1",
+			EditedFrom: "要不我先帮你改一下文档",                      // i18n-ignore: Chinese text test fixture
+			EditReason: proto.VoiceLintEditReasonFactError, // spoofed: manager attested overstepped wins
+		},
+	}, nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Store InteractionRecord fallback: unedited card ignores forged EditReason.
+	if _, err := h.RecordNodeSent(context.Background(), "box", larkSentParams(t, proto.LarkSent{
+		Command: "ex", Method: "POST", Path: "/conversations/oc_1/messages",
+		Text: "Deploying the release update now.", SessionID: "s_store",
+		LetThrough: proto.LarkLetThrough{
+			Kind: proto.LarkThroughCard, InteractionID: "ix_store",
+			EditedFrom: "Deploying the release update now.", // identical to Text -> unedited
+			EditReason: proto.VoiceLintEditReasonTone,
+		},
+	}, nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Cross-machine InteractionID never leaks another machine's LintReport; non-text route leaves PipelineVersion and Lang empty.
+	if _, err := h.RecordNodeSent(context.Background(), "box", larkSentParams(t, proto.LarkSent{
+		Command: "ex", Method: "POST", Path: "/messages/om_2/reactions",
+		SessionID: "s_store",
+		LetThrough: proto.LarkLetThrough{
+			Kind: proto.LarkThroughCard, InteractionID: "ix_other_machine",
+		},
+	}, nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Uncarded message write (LarkThroughAlways) falls back to deterministic voicelint for LintHits and ignores EditReason.
+	ctxInbox := connectorwire.WithNodeSentContext(context.Background(), connectorwire.NodeSentContext{
+		OriginKind: connectorwire.SentOriginInboxAgent,
+	})
+	if _, err := h.RecordNodeSent(ctxInbox, "box", larkSentParams(t, proto.LarkSent{
+		Command: "ex", Method: "POST", Path: "/conversations/oc_1/messages",
+		Text: "要不我先帮你改一下文档", SessionID: "s_inbox", // i18n-ignore: Chinese unprompted commitment fixture
+		LetThrough: proto.LarkLetThrough{
+			Kind: proto.LarkThroughAlways, EditedFrom: "old", EditReason: proto.VoiceLintEditReasonTone,
+		},
+	}, nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 5. N-1 node omitting LetThrough.EditReason still persists manager-attested Resolution.EditReason when genuinely edited.
+	if _, err := h.RecordNodeSent(context.Background(), "box", larkSentParams(t, proto.LarkSent{
+		Command: "ex", Method: "POST", Path: "/conversations/oc_1/messages",
+		Text: "Shortened draft", SessionID: "s_store",
+		LetThrough: proto.LarkLetThrough{
+			Kind: proto.LarkThroughCard, InteractionID: "ix_n1_edited",
+			EditedFrom: "Original draft line 1\r\nline 2",
+		},
+	}, nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 6. Spoofed nonexistent InteractionID cannot inject EditReason.
+	if _, err := h.RecordNodeSent(context.Background(), "box", larkSentParams(t, proto.LarkSent{
+		Command: "ex", Method: "POST", Path: "/conversations/oc_1/messages",
+		Text: "Sent message text here", SessionID: "s_store",
+		LetThrough: proto.LarkLetThrough{
+			Kind: proto.LarkThroughCard, InteractionID: "ix_nonexistent",
+			EditedFrom: "Different original draft",
+			EditReason: proto.VoiceLintEditReasonOverstepped,
+		},
+	}, nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 7. CRLF-only diff in manager Resolution or node EditedFrom does not persist EditReason;
+	// and edited card where node sends EditedFrom == Text (with CRLF) also drops EditReason.
+	if _, err := h.RecordNodeSent(context.Background(), "box", larkSentParams(t, proto.LarkSent{
+		Command: "ex", Method: "POST", Path: "/conversations/oc_1/messages",
+		Text: "Line 1\nLine 2", SessionID: "s_store",
+		LetThrough: proto.LarkLetThrough{
+			Kind: proto.LarkThroughCard, InteractionID: "ix_crlf_only",
+			EditedFrom: "Line 1\r\nLine 2",
+			EditReason: proto.VoiceLintEditReasonTone,
+		},
+	}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.RecordNodeSent(ctxMain, "box", larkSentParams(t, proto.LarkSent{
+		Command: "ex", Method: "POST", Path: "/conversations/oc_1/messages",
+		Text: "Same\nText", SessionID: "s_main",
+		LetThrough: proto.LarkLetThrough{
+			Kind: proto.LarkThroughCard, InteractionID: "ix_1",
+			EditedFrom: "Same\r\nText",
+		},
+	}, nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 8. Non-text delete route leaves PipelineVersion empty.
+	if _, err := h.RecordNodeSent(context.Background(), "box", larkSentParams(t, proto.LarkSent{
+		Command: "ex", Method: "DELETE", Path: "/messages/om_3",
+		SessionID:  "s_store",
+		LetThrough: proto.LarkLetThrough{Kind: proto.LarkThroughAlways},
+	}, nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	rows := baseStore.all()
+	if len(rows) != 9 {
+		t.Fatalf("got %d rows, want 9", len(rows))
+	}
+	if r := rows[0]; r.NodeID != wireids.MachineID("box") || r.OriginKind != connectorwire.SentOriginMain ||
+		r.Lang != proto.VoiceLintLangZh || r.PipelineVersion != connectorwire.SentVoicePipelineVersion ||
+		r.EditReason != proto.VoiceLintEditReasonOverstepped || r.LintHits == nil || len(r.LintHits.HardBlocks) != 1 {
+		t.Fatalf("row 0 = %+v", r)
+	}
+	if r := rows[1]; r.OriginKind != connectorwire.SentOriginAPI || r.Lang != proto.VoiceLintLangEn ||
+		r.PipelineVersion != connectorwire.SentVoicePipelineVersion ||
+		r.EditReason != "" || r.LintHits == nil || len(r.LintHits.HardBlocks) != 1 {
+		t.Fatalf("row 1 = %+v", r)
+	}
+	if r := rows[2]; r.Lang != "" || r.PipelineVersion != "" || r.LintHits != nil || r.EditReason != "" {
+		t.Fatalf("row 2 (reaction route) = %+v", r)
+	}
+	if r := rows[3]; r.OriginKind != connectorwire.SentOriginInboxAgent || r.Lang != proto.VoiceLintLangZh ||
+		r.PipelineVersion != connectorwire.SentVoicePipelineVersion ||
+		r.EditReason != "" || r.LintHits == nil || len(r.LintHits.HardBlocks) == 0 ||
+		r.LintHits.HardBlocks[0].Code != proto.VoiceLintHardBlockCodeUNPROMPTEDCOMMITMENT {
+		t.Fatalf("row 3 = %+v (lint_hits=%+v)", r, r.LintHits)
+	}
+	if r := rows[4]; r.EditReason != proto.VoiceLintEditReasonTone || r.PipelineVersion != connectorwire.SentVoicePipelineVersion || r.LintHits == nil {
+		t.Fatalf("row 4 (N-1 node attested EditReason) = %+v", r)
+	}
+	if r := rows[5]; r.EditReason != "" || r.PipelineVersion != connectorwire.SentVoicePipelineVersion {
+		t.Fatalf("row 5 (spoofed nonexistent card) = %+v", r)
+	}
+	if r := rows[6]; r.EditReason != "" {
+		t.Fatalf("row 6 (CRLF-only resolution edit) = %+v", r)
+	}
+	if r := rows[7]; r.EditReason != "" {
+		t.Fatalf("row 7 (CRLF-only EditedFrom == Text) = %+v", r)
+	}
+	if r := rows[8]; r.PipelineVersion != "" || r.LintHits != nil || r.EditReason != "" {
+		t.Fatalf("row 8 (DELETE non-text route) = %+v", r)
 	}
 }

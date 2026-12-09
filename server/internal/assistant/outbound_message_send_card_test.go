@@ -16,6 +16,7 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -44,23 +45,30 @@ func (c *chatTitleOutboundConnector) titleCalls() int {
 	return c.calls
 }
 
+type toolSendResult struct {
+	out string
+	err error
+}
+
+func startMessageSendCard(t *testing.T, s *Service, machine, session, raw string) (proto.Interaction, <-chan toolSendResult) {
+	t.Helper()
+	done := make(chan toolSendResult, 1)
+	go func() {
+		out, err := s.runTool(context.Background(), machine, session, "message_send", json.RawMessage(raw))
+		done <- toolSendResult{out, err}
+	}()
+	card, ok := awaitCard(s)
+	if !ok {
+		t.Fatal("missing message_send card")
+	}
+	return card, done
+}
+
 func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T) {
 	t.Run("edited allow sends edited body and records edited_from", func(t *testing.T) {
 		h, st, c, _ := outboundTestHub(t)
-		type result struct {
-			out string
-			err error
-		}
-		done := make(chan result, 1)
-		go func() {
-			out, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
-				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Original assistant draft.","idempotency_key":"edit-1"}`))
-			done <- result{out, err}
-		}()
-		card, ok := awaitCard(h.Service)
-		if !ok {
-			t.Fatal("missing message_send card")
-		}
+		card, done := startMessageSendCard(t, h.Service, "server", "s1",
+			`{"channel":"larkcli","target":"oc_example_group","text":"Original assistant draft.","idempotency_key":"edit-1"}`)
 		if card.EditableText != "Original assistant draft." {
 			t.Fatalf("EditableText = %q, want original draft", card.EditableText)
 		}
@@ -73,9 +81,7 @@ func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T
 
 		yes := true
 		if _, err := h.Service.Action(context.Background(), Action{
-			Op:            "answer",
-			InteractionID: card.ID,
-			Answer:        standingJSON(t, proto.Resolution{Allow: &yes, EditedText: "Owner-edited update."}),
+			Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &yes, EditedText: "Owner-edited update."}),
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -103,8 +109,10 @@ func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T
 			t.Fatalf("audit rows = %d, want 1", len(st.audit))
 		}
 		row := st.audit[0]
-		if row.Text != "Owner-edited update." || row.Summary != "Owner-edited update." {
-			t.Fatalf("audit row text/summary = %q / %q", row.Text, row.Summary)
+		if row.Text != "Owner-edited update." || row.Summary != "Owner-edited update." ||
+			row.OriginKind != connectorwire.SentOriginAPI || row.NodeID != "server" || row.Lang != proto.VoiceLintLangEn ||
+			row.PipelineVersion != "" || row.EditReason != "" || row.LintHits != nil {
+			t.Fatalf("bot audit row = %+v", row)
 		}
 		var through map[string]string
 		if err := json.Unmarshal(row.LetThrough, &through); err != nil {
@@ -116,27 +124,43 @@ func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T
 		}
 	})
 
-	t.Run("unchanged edited_text omits edited_from", func(t *testing.T) {
-		h, st, c, _ := outboundTestHub(t)
-		type result struct {
-			out string
-			err error
+	t.Run("user edited card records origin_kind, lang, pipeline_version, lint_hits, and edit_reason", func(t *testing.T) {
+		h, st, _, _ := outboundTestHub(t)
+		setSettings(t, h.Service, func(v *Settings) { v.Main, v.MainMachineID, v.MachineID = "s_main", "server", "server" })
+		if err := st.PutSetting(context.Background(), outboundIdentityKey, "user"); err != nil {
+			t.Fatal(err)
 		}
-		done := make(chan result, 1)
-		go func() {
-			out, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
-				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Unchanged body.","idempotency_key":"edit-same"}`))
-			done <- result{out, err}
-		}()
-		card, ok := awaitCard(h.Service)
-		if !ok {
-			t.Fatal("missing message_send card")
+		card, done := startMessageSendCard(t, h.Service, "server", "s_main",
+			`{"channel":"larkcli","target":"oc_example_group","text":"要不我先帮你改一下文档。","idempotency_key":"user-voice-meta"}`) // i18n-ignore: Chinese voice-gate fixture
+		if card.LintReport == nil || len(card.LintReport.HardBlocks) == 0 {
+			t.Fatalf("expected card with hard_blocks, got %+v", card)
 		}
 		yes := true
+		if _, err := h.Service.Action(context.Background(), Action{Op: "answer", InteractionID: card.ID,
+			Answer: standingJSON(t, proto.Resolution{Allow: &yes, EditedText: "收到，我看下", EditReason: proto.VoiceLintEditReasonOverstepped})}); err != nil { // i18n-ignore: test fixture
+			t.Fatal(err)
+		}
+		if res := <-done; res.err != nil {
+			t.Fatalf("user edited send failed: %v", res.err)
+		}
+		if len(st.audit) != 1 {
+			t.Fatalf("audit rows = %d, want 1", len(st.audit))
+		}
+		r := st.audit[0]
+		if r.OriginKind != connectorwire.SentOriginMain || r.NodeID != "server" || r.Lang != proto.VoiceLintLangZh ||
+			r.PipelineVersion != connectorwire.SentVoicePipelineVersion || r.EditReason != proto.VoiceLintEditReasonOverstepped ||
+			r.LintHits == nil || len(r.LintHits.HardBlocks) == 0 || len(r.LintHits.AutoFixes) != 1 {
+			t.Fatalf("user voice-gate audit row = %+v (lint_hits=%+v)", r, r.LintHits)
+		}
+	})
+
+	t.Run("unchanged edited_text omits edited_from", func(t *testing.T) {
+		h, st, c, _ := outboundTestHub(t)
+		card, done := startMessageSendCard(t, h.Service, "server", "s1",
+			`{"channel":"larkcli","target":"oc_example_group","text":"Unchanged body.","idempotency_key":"edit-same"}`)
+		yes := true
 		if _, err := h.Service.Action(context.Background(), Action{
-			Op:            "answer",
-			InteractionID: card.ID,
-			Answer:        standingJSON(t, proto.Resolution{Allow: &yes, EditedText: "Unchanged body."}),
+			Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &yes, EditedText: "Unchanged body."}),
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -164,16 +188,8 @@ func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T
 func TestMessageSendCardEditedTextFailsClosedOnInvalidOrOversizeInput(t *testing.T) {
 	t.Run("invalid edited envelopes do not consume card", func(t *testing.T) {
 		h, st, c, _ := outboundTestHub(t)
-		done := make(chan error, 1)
-		go func() {
-			_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
-				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Draft.","idempotency_key":"invalid-edit"}`))
-			done <- err
-		}()
-		card, ok := awaitCard(h.Service)
-		if !ok {
-			t.Fatal("missing card")
-		}
+		card, done := startMessageSendCard(t, h.Service, "server", "s1",
+			`{"channel":"larkcli","target":"oc_example_group","text":"Draft.","idempotency_key":"invalid-edit"}`)
 		yes, no := true, false
 		rawOversize := strings.Repeat("界", 5334) // 16002 UTF-8 bytes > 16000
 		if editedAnswerAllowed(card, proto.Resolution{Allow: &yes, EditedText: "\xff\xfe"}) {
@@ -202,9 +218,9 @@ func TestMessageSendCardEditedTextFailsClosedOnInvalidOrOversizeInput(t *testing
 			t.Fatal(err)
 		}
 		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatalf("shortened edit failed: %v", err)
+		case res := <-done:
+			if res.err != nil {
+				t.Fatalf("shortened edit failed: %v", res.err)
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("card did not settle")
@@ -216,16 +232,8 @@ func TestMessageSendCardEditedTextFailsClosedOnInvalidOrOversizeInput(t *testing
 
 	t.Run("post-expansion oversize edited text fails closed before audit or transport", func(t *testing.T) {
 		h, st, c, _ := outboundTestHub(t)
-		done := make(chan error, 1)
-		go func() {
-			_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
-				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"<at user_id=\"ou_example_alice\">Alice</at> Short draft.","idempotency_key":"oversize-edit"}`))
-			done <- err
-		}()
-		card, ok := awaitCard(h.Service)
-		if !ok {
-			t.Fatal("missing card")
-		}
+		card, done := startMessageSendCard(t, h.Service, "server", "s1",
+			`{"channel":"larkcli","target":"oc_example_group","text":"<at user_id=\"ou_example_alice\">Alice</at> Short draft.","idempotency_key":"oversize-edit"}`)
 		yes := true
 		// Raw EditedText is <= 16000 bytes, so it passes envelope pre-validation,
 		// but restoring <at user_id="ou_example_alice">Alice</at> exceeds 16000 bytes.
@@ -236,9 +244,9 @@ func TestMessageSendCardEditedTextFailsClosedOnInvalidOrOversizeInput(t *testing
 			t.Fatal(err)
 		}
 		select {
-		case err := <-done:
-			if !errors.Is(err, errOutboundEditedLimit) {
-				t.Fatalf("post-expansion oversize error = %v, want errOutboundEditedLimit", err)
+		case res := <-done:
+			if !errors.Is(res.err, errOutboundEditedLimit) {
+				t.Fatalf("post-expansion oversize error = %v, want errOutboundEditedLimit", res.err)
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("oversize edit did not settle")
@@ -252,29 +260,19 @@ func TestMessageSendCardEditedTextFailsClosedOnInvalidOrOversizeInput(t *testing
 func TestMessageSendCardDenyForwardsOwnerNoteAndHandlesDismissAndPending(t *testing.T) {
 	t.Run("deny with reason forwards owner note", func(t *testing.T) {
 		h, st, c, _ := outboundTestHub(t)
-		done := make(chan error, 1)
-		go func() {
-			_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
-				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Draft update.","idempotency_key":"deny-note-1"}`))
-			done <- err
-		}()
-		card, ok := awaitCard(h.Service)
-		if !ok {
-			t.Fatal("missing card")
-		}
+		card, done := startMessageSendCard(t, h.Service, "server", "s1",
+			`{"channel":"larkcli","target":"oc_example_group","text":"Draft update.","idempotency_key":"deny-note-1"}`)
 		no := false
 		if _, err := h.Service.Action(context.Background(), Action{
-			Op:            "answer",
-			InteractionID: card.ID,
-			Answer:        standingJSON(t, proto.Resolution{Allow: &no, Message: "  Please send this to the release group instead.  "}),
+			Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &no, Message: "  Please send this to the release group instead.  "}),
 		}); err != nil {
 			t.Fatal(err)
 		}
 		select {
-		case err := <-done:
-			if err == nil || !strings.Contains(err.Error(), "nothing was sent") ||
-				!strings.Contains(err.Error(), "Owner note: Please send this to the release group instead.") {
-				t.Fatalf("deny error = %v, want owner note propagated", err)
+		case res := <-done:
+			if res.err == nil || !strings.Contains(res.err.Error(), "nothing was sent") ||
+				!strings.Contains(res.err.Error(), "Owner note: Please send this to the release group instead.") {
+				t.Fatalf("deny error = %v, want owner note propagated", res.err)
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("deny did not settle")
@@ -301,29 +299,19 @@ func TestMessageSendCardDenyForwardsOwnerNoteAndHandlesDismissAndPending(t *test
 		}
 
 		h, _, _, _ := outboundTestHub(t)
-		done := make(chan error, 1)
-		go func() {
-			_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
-				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Draft.","idempotency_key":"deny-sanitize"}`))
-			done <- err
-		}()
-		card, ok := awaitCard(h.Service)
-		if !ok {
-			t.Fatal("missing card")
-		}
+		card, done := startMessageSendCard(t, h.Service, "server", "s1",
+			`{"channel":"larkcli","target":"oc_example_group","text":"Draft.","idempotency_key":"deny-sanitize"}`)
 		no := false
 		if _, err := h.Service.Action(context.Background(), Action{
-			Op:            "answer",
-			InteractionID: card.ID,
-			Answer:        standingJSON(t, proto.Resolution{Allow: &no, Message: dirty}),
+			Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &no, Message: dirty}),
 		}); err != nil {
 			t.Fatal(err)
 		}
 		select {
-		case err := <-done:
-			if err == nil || strings.ContainsAny(err.Error(), "\x1b\x07\x00\u202e\n\r") ||
-				!strings.Contains(err.Error(), "Owner note: Stop now ") {
-				t.Fatalf("sanitized deny error = %q", err)
+		case res := <-done:
+			if res.err == nil || strings.ContainsAny(res.err.Error(), "\x1b\x07\x00\u202e\n\r") ||
+				!strings.Contains(res.err.Error(), "Owner note: Stop now ") {
+				t.Fatalf("sanitized deny error = %q", res.err)
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("deny sanitize did not settle")
@@ -332,16 +320,8 @@ func TestMessageSendCardDenyForwardsOwnerNoteAndHandlesDismissAndPending(t *test
 
 	t.Run("resolve HTTP route bounds body size and strips spoofed pending", func(t *testing.T) {
 		h, _, _, _ := outboundTestHub(t)
-		done := make(chan error, 1)
-		go func() {
-			_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
-				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Draft.","idempotency_key":"resolve-route"}`))
-			done <- err
-		}()
-		card, ok := awaitCard(h.Service)
-		if !ok {
-			t.Fatal("missing card")
-		}
+		card, done := startMessageSendCard(t, h.Service, "server", "s1",
+			`{"channel":"larkcli","target":"oc_example_group","text":"Draft.","idempotency_key":"resolve-route"}`)
 		handler := h.Service.fleetHandler(http.NotFoundHandler())
 		oversizedBody := `{"allow":false,"message":"` + strings.Repeat("a", (1<<18)+64) + `"}`
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/interactions/"+card.ID+"/resolve", strings.NewReader(oversizedBody))
@@ -359,9 +339,9 @@ func TestMessageSendCardDenyForwardsOwnerNoteAndHandlesDismissAndPending(t *test
 			t.Fatalf("spoof /resolve status = %d (body=%s)", rec2.Code, rec2.Body.String())
 		}
 		select {
-		case err := <-done:
-			if err == nil || !strings.Contains(err.Error(), "Do not assume the owner declined") {
-				t.Fatalf("spoofed pending on /resolve returned %v, want unanswered error", err)
+		case res := <-done:
+			if res.err == nil || !strings.Contains(res.err.Error(), "Do not assume the owner declined") {
+				t.Fatalf("spoofed pending on /resolve returned %v, want unanswered error", res.err)
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("/resolve did not settle")
@@ -370,28 +350,18 @@ func TestMessageSendCardDenyForwardsOwnerNoteAndHandlesDismissAndPending(t *test
 
 	t.Run("dismiss does not claim owner declined and warns against blind retry", func(t *testing.T) {
 		h, st, c, _ := outboundTestHub(t)
-		done := make(chan error, 1)
-		go func() {
-			_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send",
-				json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Draft update.","idempotency_key":"dismiss-1"}`))
-			done <- err
-		}()
-		card, ok := awaitCard(h.Service)
-		if !ok {
-			t.Fatal("missing card")
-		}
+		card, done := startMessageSendCard(t, h.Service, "server", "s1",
+			`{"channel":"larkcli","target":"oc_example_group","text":"Draft update.","idempotency_key":"dismiss-1"}`)
 		if _, err := h.Service.Action(context.Background(), Action{
-			Op:            "answer",
-			InteractionID: card.ID,
-			Answer:        standingJSON(t, proto.Resolution{Dismiss: true}),
+			Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Dismiss: true}),
 		}); err != nil {
 			t.Fatal(err)
 		}
 		select {
-		case err := <-done:
-			if err == nil || !strings.Contains(err.Error(), "Do not assume the owner declined") ||
-				!strings.Contains(err.Error(), "do not retry automatically") {
-				t.Fatalf("dismiss error = %v", err)
+		case res := <-done:
+			if res.err == nil || !strings.Contains(res.err.Error(), "Do not assume the owner declined") ||
+				!strings.Contains(res.err.Error(), "do not retry automatically") {
+				t.Fatalf("dismiss error = %v", res.err)
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("dismiss did not settle")

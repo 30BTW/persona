@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
@@ -87,67 +86,12 @@ func checkMessageAuthorization(g StandingAuthorization) error {
 	return nil
 }
 
-func validMessageChat(target string) bool {
-	if !strings.HasPrefix(target, "oc_") || len(target) < 4 || len(target) > 200 {
-		return false
-	}
-	for _, ch := range target[3:] {
-		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_') {
-			return false
-		}
-	}
-	return true
-}
-
-func validOutboundChannel(channel string) bool {
-	if channel == "" || len(channel) > 64 || !utf8.ValidString(channel) || strings.TrimSpace(channel) != channel {
-		return false
-	}
-	if strings.Contains(channel, "..") {
-		return false
-	}
-	for i := 0; i < len(channel); i++ {
-		c := channel[i]
-		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		if i == 0 && !isAlphaNum {
-			return false
-		}
-		if !isAlphaNum && c != '.' && c != '_' && c != ':' && c != '-' {
-			return false
-		}
-	}
-	return true
-}
-
+func validMessageChat(target string) bool      { return outboundvoice.ValidMessageChat(target) }
+func validOutboundChannel(channel string) bool { return outboundvoice.ValidOutboundChannel(channel) }
 func validOutboundToken(raw string, maxBytes int) bool {
-	if raw == "" || len(raw) > maxBytes || !utf8.ValidString(raw) || strings.TrimSpace(raw) != raw {
-		return false
-	}
-	if raw == "." || raw == ".." || strings.Contains(raw, "..") || strings.HasPrefix(raw, "-") {
-		return false
-	}
-	for _, r := range raw {
-		if r <= 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) ||
-			unicode.IsSpace(r) || r == 0x2028 || r == 0x2029 || unicode.Is(unicode.Cf, r) {
-			return false
-		}
-		switch r {
-		case '/', '\\', '?', '#', '%', '*', '<', '>', '"', '\'', '`', '{', '}', '[', ']', '|', ';', '&', '$', '!':
-			return false
-		}
-	}
-	return true
+	return outboundvoice.ValidOutboundToken(raw, maxBytes)
 }
-
-func validOutboundTarget(target string) bool {
-	if !validOutboundToken(target, 200) {
-		return false
-	}
-	if strings.HasPrefix(target, "oc_") {
-		return validMessageChat(target)
-	}
-	return true
-}
+func validOutboundTarget(target string) bool { return outboundvoice.ValidOutboundTarget(target) }
 
 func (s *Service) outboundIdentity(ctx context.Context) (string, error) {
 	identity := "bot" // the existing lark-cli sender; other connectors keep their own defaults
@@ -210,8 +154,42 @@ func (s *Service) messageGrant(ctx context.Context, channel, target, scenario, i
 type outboundApproval struct {
 	ID, Kind, Surface, Scenario, Identity, Machine, Session, Thread, EditedFrom, SelectedSender, Decision, Todo, ReplyTo, Recipient string
 	ReplyInThread                                                                                                                   bool
+	OriginKind                                                                                                                      connectorwire.SentOriginKind
+	VoiceTier                                                                                                                       connectorwire.VoiceTier
+	LintReport                                                                                                                      *proto.VoiceLintReport
+	EditReason                                                                                                                      proto.VoiceLintEditReason
 }
 type outboundApprovalKey struct{}
+
+func classifySentOrigin(s *Service, ctx context.Context, kind, scenario, machine, session string) connectorwire.SentOriginKind {
+	if kind == "user_direct" {
+		return connectorwire.SentOriginDesktop
+	}
+	isInbox := session != "" && s.isInboxOrigin(ctx, machine, session, false)
+	cfg := s.settings(ctx)
+	isMain := session != "" && session == cfg.Main && (machine == "" || cfg.mainRouteMachine() == "" || s.sameMachine(machine, cfg.mainRouteMachine()))
+	isLeader := session != "" && session != cfg.Main && slices.Contains(cfg.Leaders, session)
+	return outboundvoice.ClassifyOriginKind(kind, scenario, isInbox, isMain, isLeader)
+}
+
+func nodeSentCtx(s *Service, ctx context.Context, machine string, params json.RawMessage) context.Context {
+	sessionID, interactionID, isCard := outboundvoice.ParseNodeSentMeta(params)
+	meta := connectorwire.NodeSentContext{OriginKind: classifySentOrigin(s, ctx, "", "", machine, sessionID)}
+	if isCard {
+		if recorder, ok := s.store().(interactionRecorder); ok {
+			readCtx, cancel := context.WithTimeout(ctx, historyTimeout)
+			rec, err := recorder.InteractionRecord(readCtx, interactionID)
+			cancel()
+			if err == nil && rec != nil && s.sameMachine(rec.Interaction.MachineID, machine) &&
+				(sessionID == "" || rec.Interaction.SessionID == "" || rec.Interaction.SessionID == sessionID) {
+				meta.HasCardRecord = true
+				meta.LintHits = outboundvoice.CloneLintReport(rec.Interaction.LintReport)
+				meta.EditReason = outboundvoice.AttestedEditReason(rec.Interaction.EditableText, rec.Resolution)
+			}
+		}
+	}
+	return connectorwire.WithNodeSentContext(ctx, meta)
+}
 
 type outboundAuditStore interface {
 	RecordSentAsUser(context.Context, db.SentAsUser) (int64, error)
@@ -342,12 +320,18 @@ func (s *Service) auditedOutboundMessage(ctx context.Context, source, target, te
 	if a.ReplyInThread {
 		targetMeta["reply_in_thread"] = "true"
 	}
-	id, err := st.RecordSentAsUser(ctx, db.SentAsUser{Connector: source, Action: "message_send",
+	row := db.SentAsUser{Connector: source, Action: "message_send",
 		Text:       outboundAuditText(text),
 		Summary:    clipRunesTo(oneLine(text), 300),
 		Target:     marshal(targetMeta),
 		Origin:     marshal(map[string]string{"machine_id": a.Machine, "session_id": a.Session}),
-		LetThrough: marshal(through)})
+		LetThrough: marshal(through)}
+	originKind := a.OriginKind
+	if !originKind.Valid() {
+		originKind = classifySentOrigin(s, ctx, a.Kind, a.Scenario, a.Machine, a.Session)
+	}
+	outboundvoice.StampSentVoiceMeta(&row, a.Identity, originKind, a.Machine, a.VoiceTier, a.LintReport, a.EditReason)
+	id, err := st.RecordSentAsUser(ctx, row)
 	if err != nil {
 		relCtx, relCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		_ = st.SettleSend(relCtx, attempt, "") // no transport call happened
@@ -781,68 +765,12 @@ func (s *Service) prepareOutboundOptions(ctx context.Context, channel, target st
 	return res.Options
 }
 
-// chooseDefaultSender selects the initial DefaultSender for an approval card
-// with SenderOptions. It NEVER auto-promotes DefaultSender to a personal
-// ("user") identity when the preferred sender is disabled or absent, so older
-// clients that omit selected_sender safely receive HTTP 400 rather than
-// silently sending as the owner.
 func chooseDefaultSender(options []assistantwire.InboxOutboundOption, preferredChannel, preferredIdentity string) proto.SenderKey {
-	if len(options) == 0 {
-		return ""
-	}
-	for _, opt := range options {
-		if opt.Connector == preferredChannel && opt.OptionKey == preferredIdentity && string(opt.Identity) == preferredIdentity {
-			return opt.Key
-		}
-	}
-	if preferredIdentity == "bot" {
-		for _, opt := range options {
-			if opt.Identity == connectorwire.OutboundIdentityBot {
-				return opt.Key
-			}
-		}
-	}
-	return ""
+	return outboundvoice.ChooseDefaultSender(options, preferredChannel, preferredIdentity)
 }
 
-// chooseMessageSendDefaultSender selects the initial DefaultSender for a
-// message_send approval card. It NEVER auto-promotes to a personal ("user")
-// identity, NEVER picks a phase-2 cross-target option, NEVER selects an option
-// that would silently drop reply_to, and returns "" for explicit source_account,
-// non-larkcli non-oc_ targets, or disabled bot options on non-oc_ / cross-channel
-// targets so the owner explicitly chooses a sender on the card.
 func chooseMessageSendDefaultSender(options []assistantwire.InboxOutboundOption, channel, target, replyTo, sourceAccount, preferredIdentity string) proto.SenderKey {
-	if len(options) == 0 || sourceAccount != "" {
-		return ""
-	}
-	if channel != "larkcli" && !validMessageChat(target) {
-		return ""
-	}
-	eligible := func(opt assistantwire.InboxOutboundOption) bool {
-		if opt.DispatchTarget != "" && opt.DispatchTarget != target {
-			return false
-		}
-		if replyTo != "" && !outboundvoice.OptionSupportsNativeReply(opt, target, replyTo) {
-			return false
-		}
-		if opt.Disabled && (!validMessageChat(target) || opt.Connector != channel) {
-			return false
-		}
-		return true
-	}
-	for _, opt := range options {
-		if eligible(opt) && opt.Connector == channel && opt.OptionKey == preferredIdentity && string(opt.Identity) == preferredIdentity {
-			return opt.Key
-		}
-	}
-	if preferredIdentity == "bot" {
-		for _, opt := range options {
-			if eligible(opt) && opt.Identity == connectorwire.OutboundIdentityBot {
-				return opt.Key
-			}
-		}
-	}
-	return ""
+	return outboundvoice.ChooseMessageSendDefaultSender(options, channel, target, replyTo, sourceAccount, preferredIdentity)
 }
 
 func (s *Service) sendPreparedOutbound(ctx context.Context, chosen *assistantwire.InboxOutboundOption, channel, dispatchTarget, sendText, auditText, sendID string, mentions []connectorwire.OutboundMention, replyTo string, replyInThread bool, sendApproval outboundApproval) (bool, error) {

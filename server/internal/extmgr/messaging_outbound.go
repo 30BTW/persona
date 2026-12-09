@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/voicelint"
 )
 
 const (
@@ -1016,16 +1017,28 @@ func (h *Manager) serveMessagingOutbound(w http.ResponseWriter, r *http.Request)
 	origin := map[string]string{
 		"device_id": p.ID,
 	}
-	ledgerID, err := st.RecordSentAsUser(r.Context(), db.SentAsUser{
+	auditText := cutRunes(cleanText(sendText), connector.SentTextMost)
+	sentRow := db.SentAsUser{
 		At:         sentLedgerNow(),
 		Connector:  chosen.Connector,
 		Action:     "message_send",
-		Text:       cutRunes(cleanText(sendText), connector.SentTextMost),
+		Text:       auditText,
 		Summary:    cutRunes(oneLine(cleanText(sendText)), sentSummaryMost),
 		Target:     marshal(targetMeta),
 		Origin:     marshal(origin),
 		LetThrough: marshal(through),
-	})
+		OriginKind: connectorwire.SentOriginDesktop,
+	}
+	if strings.TrimSpace(auditText) != "" {
+		sentRow.Lang = voicelint.DetectLanguage(auditText)
+	}
+	if chosen.Identity == connectorwire.OutboundIdentityUser &&
+		chosen.ChatScope != connectorwire.OutboundChatScopeBotDM &&
+		!strings.EqualFold(chosen.OptionKey, string(connectorwire.OutboundIdentityBot)) &&
+		!strings.HasPrefix(strings.ToLower(chosen.OptionKey), "bot:") {
+		sentRow.PipelineVersion = connectorwire.SentVoicePipelineVersion
+	}
+	ledgerID, err := st.RecordSentAsUser(r.Context(), sentRow)
 	if err != nil {
 		relCtx, relCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 		_ = st.SettleSend(relCtx, claimKey, "")

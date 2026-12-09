@@ -727,6 +727,8 @@ func TestOutboundRegistryAndLedgerPersistInDatabase(t *testing.T) {
 	}
 	rows, _, err := database.SentAsUsers(ctx, 0, 10, "larkcli")
 	if err != nil || sends != 1 || len(rows) != 1 || rows[0].Text != text || rows[0].MessageRef != "om_example_durable" ||
+		rows[0].OriginKind != connectorwire.SentOriginAPI || rows[0].NodeID != "server" || rows[0].Lang != proto.VoiceLintLangEn ||
+		rows[0].PipelineVersion != "" || rows[0].LintHits != nil || rows[0].EditReason != "" ||
 		!strings.Contains(string(rows[0].LetThrough), "sa_messages") ||
 		!strings.Contains(string(rows[0].LetThrough), `"outcome": "sent"`) {
 		t.Fatalf("durable ledger: %+v sends=%d err=%v", rows, sends, err)
@@ -771,8 +773,9 @@ func TestOutboundCapturesMessageRefOnlyOnConfirmedDelivery(t *testing.T) {
 		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Auto reply."}`); err != nil {
 			t.Fatal(err)
 		}
-		if len(st.audit) != 1 || st.audit[0].MessageRef != "om_example_inbox_reply" {
-			t.Fatalf("audit row = %+v, want MessageRef om_example_inbox_reply", st.audit)
+		if len(st.audit) != 1 || st.audit[0].MessageRef != "om_example_inbox_reply" ||
+			st.audit[0].OriginKind != connectorwire.SentOriginInboxAgent || st.audit[0].PipelineVersion != "" {
+			t.Fatalf("audit row = %+v, want inbox_agent bot row", st.audit)
 		}
 	})
 

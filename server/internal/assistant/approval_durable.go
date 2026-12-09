@@ -1098,12 +1098,16 @@ func (s *Service) applyPreparedMessageSend(
 		approvalKind = "autonomous"
 	}
 	a := outboundApproval{
-		ID:       cardID,
-		Kind:     approvalKind,
-		Scenario: meta.Scenario,
-		Identity: meta.Identity,
-		Machine:  machine,
-		Session:  session,
+		ID:         cardID,
+		Kind:       approvalKind,
+		Scenario:   meta.Scenario,
+		Identity:   meta.Identity,
+		Machine:    machine,
+		Session:    session,
+		LintReport: meta.LintReport,
+	}
+	if edited && res.EditReason.Valid() {
+		a.EditReason = res.EditReason
 	}
 	var (
 		already        bool
