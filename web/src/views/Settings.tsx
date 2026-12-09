@@ -2,7 +2,8 @@ import { lazy, useRef, type ComponentProps } from "react";
 import { useStore } from "../lib/store";
 import { Settings as LegacySettings } from "./SettingsLegacy";
 
-export { assistantFooter, LauncherDetailDialog } from "./SettingsLegacy";
+export { assistantFooter } from "./SettingsLegacy";
+export { LauncherDetailDialog } from "./settings/ModelProviders";
 
 const SettingsV2Entry = lazy(() => import("./settings-v2/SettingsV2Entry"));
 

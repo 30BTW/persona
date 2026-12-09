@@ -7,7 +7,9 @@ const root = new URL("../../", import.meta.url);
 const retiredPages = ["Extensions", "Channels", "Connectors", "HubConnector", "FeishuBot", "ChannelResource"];
 // each module, and the modules allowed to import it statically (admin/ is an entry of its own)
 const pages: Record<string, string[]> = {
+  SettingsLegacy: ["views/Settings.tsx"],
   SettingsV2Entry: [],
+  BrowserExtensionCard: [],
   AdmissionSettingsPage: [],
   IntegrationDetail: [],
   Integrations: [],
@@ -85,9 +87,14 @@ describe("Settings loading boundaries", () => {
   });
 
   it("loads extension UI when a launcher's extension sections mount", () => {
-    const settings = readFileSync(new URL("../SettingsLegacy.tsx", import.meta.url), "utf8");
-    expect(settings).not.toMatch(/^import\s+[^;]*from\s+["']\.\/settings\/ExtensionView["']/m);
-    expect(settings).toContain('lazyPage(() => import("./settings/ExtensionView").then((m) => m.LauncherExtensionSections))');
+    const providers = readFileSync(new URL("./ModelProviders.tsx", import.meta.url), "utf8");
+    expect(providers).not.toMatch(/^import\s+[^;]*from\s+["']\.\/ExtensionView["']/m);
+    expect(providers).toContain('lazyPage(() => import("./ExtensionView").then((m) => m.LauncherExtensionSections))');
+  });
+
+  it("loads the browser extension card on demand in Devices", () => {
+    const devices = readFileSync(new URL("./Devices.tsx", import.meta.url), "utf8");
+    expect(devices).toContain('lazyPage(() => import("./BrowserExtensionCard").then((m) => m.BrowserExtensionCard), { listed: false })');
   });
 
   it("loads the catalog, market item, and market management only through lazy routes", () => {

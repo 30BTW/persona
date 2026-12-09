@@ -6,7 +6,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { api, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
-import { Models } from "../SettingsLegacy";
+import { Models } from "../settings/ModelProviders";
 import { AutoCompactSettings, type AutoCompactProfile } from "../settings/AutoCompactSettings";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import type { ModelsPage } from "../settings/models-pages";

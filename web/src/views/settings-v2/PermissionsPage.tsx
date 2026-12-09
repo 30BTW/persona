@@ -11,7 +11,7 @@ import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
 import { textareaClass } from "../assistant/parts";
 import { PageBoundary } from "../PageBoundary";
-import { LocalApprovalSettings } from "../SettingsLegacy";
+import { LocalApprovalSettings } from "../settings/LocalApprovalSettings";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { SafetyApprovalsSettings } from "../settings/SafetyApprovalsSettings";
 import { Group, Row, settingsFieldClass, Switch } from "../settings/SettingsParts";

@@ -15,6 +15,8 @@ vi.mock("../lib/store", () => ({
 vi.mock("./SettingsLegacy", () => ({
   Settings: ({ onToggleSidebar }: { onToggleSidebar: () => void }) => <button onClick={onToggleSidebar}>Legacy Settings</button>,
   assistantFooter: vi.fn(),
+}));
+vi.mock("./settings/ModelProviders", () => ({
   LauncherDetailDialog: vi.fn(),
 }));
 vi.mock("./settings-v2/SettingsV2Entry", () => {

@@ -10,6 +10,10 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 // assistants, purposes, profiles) are named by what is in them, not by fixed labels, and are left out.
 const PAGES = [
   "../SettingsLegacy.tsx",
+  "./About.tsx",
+  "./Devices.tsx",
+  "./LocalApprovalSettings.tsx",
+  "./ModelProviders.tsx",
   "./LookSettings.tsx",
   "./LanguageRow.tsx",
   "./AccountLanguageRow.tsx",
