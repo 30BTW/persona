@@ -65,10 +65,11 @@ export class OpencodeAcpClient extends EventEmitter {
       return { capabilities: this.capabilities, agentInfo: this.agentInfo }
     }
     if (this.starting) return this.starting
-    this.starting = this._start(timeoutMs).finally(() => {
-      this.starting = null
+    const starting = this._start(timeoutMs).finally(() => {
+      if (this.starting === starting) this.starting = null
     })
-    return this.starting
+    this.starting = starting
+    return starting
   }
 
   async _start(timeoutMs) {
@@ -113,7 +114,7 @@ export class OpencodeAcpClient extends EventEmitter {
     child.on('exit', (code, signal) => {
       // A native launcher may have spawned a server beneath itself. A crashed
       // group leader must not leave that server driving the retired session.
-      if (this.processGroup) {
+      if (this.processGroup && child.pid > 1) {
         try { process.kill(-child.pid, 'SIGKILL') } catch {}
       }
       const reason = signal ? `signal ${signal}` : `exit code ${code}`
@@ -134,6 +135,10 @@ export class OpencodeAcpClient extends EventEmitter {
       if (this.proc === child) this._clearProc()
       this._terminateChild(child)
       throw err
+    }
+    if (this.stopped || this.proc !== child) {
+      this._terminateChild(child)
+      throw new Error('opencode acp stopped')
     }
     this.capabilities = init?.agentCapabilities || {}
     this.agentInfo = init?.agentInfo || null
@@ -165,6 +170,7 @@ export class OpencodeAcpClient extends EventEmitter {
     this.proc = null
     this.loadedSessions.clear()
     this.capabilities = null
+    this.agentInfo = null
     this.emit('process', 0)
   }
 
@@ -366,6 +372,7 @@ export class OpencodeAcpClient extends EventEmitter {
 
   async stopChild() {
     const child = this.proc
+    this.starting = null
     this._failAll(new Error('opencode acp stopped'))
     if (!child) return
     this._clearProc()
