@@ -15,26 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The owner's choice of the memory extension's standing budget (assistant.memory_extension_standing_bytes): 4096 (4 KB, default), 8192 (8 KB), 16384 (16 KB) or 32768 (32 KB, H5), in bytes (memory_assemble.go "Budgets", docs/assistant/health.md "Budgets").
-
-// standingBudget with each choice: the choice when the extension states none; a stated budget up to the larger of the choice and 8192; an unknown choice is the default.
-func TestMemoryExtensionStandingBudgetChoice(t *testing.T) {
-	for _, c := range []struct {
-		owner, stated, want int
-	}{
-		// The default choice keeps the budgets from before it existed.
-		{4096, 0, 4096}, {4096, -1, 4096}, {4096, 1000, 1000}, {4096, 6144, 6144}, {4096, 8192, 8192}, {4096, 20000, 8192},
-		{8192, 0, 8192}, {8192, 1000, 1000}, {8192, 8192, 8192}, {8192, 8193, 8192}, {8192, 20000, 8192},
-		{16384, 0, 16384}, {16384, 1000, 1000}, {16384, 8192, 8192}, {16384, 12000, 12000}, {16384, 16384, 16384}, {16384, 1 << 30, 16384},
-		{32768, 0, 32768}, {32768, 1000, 1000}, {32768, 16384, 16384}, {32768, 20000, 20000}, {32768, 32768, 32768}, {32768, 1 << 30, 32768},
-		// Not a choice there is: the default, never another bound (24 KB sits between the 16 KB and 32 KB tiers).
-		{0, 0, 4096}, {-1, 0, 4096}, {5000, 0, 4096}, {24576, 0, 4096}, {24576, 20000, 8192}, {32769, 0, 4096},
-	} {
-		if got := (memoryExtensionBatch{StandingBytes: c.stated}).standingBudget(c.owner); got != c.want {
-			t.Errorf("standingBudget(owner %d, stated %d) = %d, want %d", c.owner, c.stated, got, c.want)
-		}
-	}
-}
+// The owner's choice of the memory extension's standing budget is validated by the profile and applied by memoryapp.StandingBudget; the assembly cases below cover the byte behavior.
 
 // The assembler takes as many bytes of standing entries as each choice allows, newest (most important) first, never more than the largest tier (32768 after H5) whatever it is told.
 func TestMemoryExtensionStandingChoiceAssembles(t *testing.T) {

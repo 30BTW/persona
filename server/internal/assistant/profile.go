@@ -273,9 +273,9 @@ type Settings struct {
 	// outside the main chat: direction leaders, space/track conversations and ordinary non-main chats. nil/false is
 	// the default and keeps the historical main-conversation-only behavior byte-for-byte; the same switch is the
 	// one-step rollback. Read on every assembly, so a change applies from the next message.
-	MemoryEntityNonMain *bool `json:"memory_entity_non_main,omitempty"`
-	// MemoryApplicability enables H2 triple checks and the id-only delivery journal; nil/false is the unchanged default.
-	MemoryApplicability *bool `json:"memory_applicability,omitempty"`
+	MemoryEntityNonMain   *bool `json:"memory_entity_non_main,omitempty"`
+	MemoryApplicability   *bool `json:"memory_applicability,omitempty"`
+	MemoryHandoffStanding *bool `json:"memory_handoff_standing,omitempty"`
 	// LabsSeen is the set of experiment IDs acknowledged on any client of this assistant.
 	LabsSeen []string `json:"labs_seen,omitempty"`
 	// MeetingAttendanceDefault: the role a meeting recording pre-selects on the phone (off, listener, participant;
@@ -1292,8 +1292,9 @@ type assistantView struct {
 	// MemoryEntityNonMain is in effect (the saved switch; default false): entity-mentioned memory also reaches the
 	// owner's direction leaders, space/track and ordinary non-main conversations.
 	MemoryEntityNonMain bool `json:"memory_entity_non_main"`
-	// MemoryApplicability is in effect (default false): H2 triple checks and id-only delivery journaling.
-	MemoryApplicability bool `json:"memory_applicability"`
+	// MemoryApplicability is in effect; MemoryHandoffStanding is the saved H3 switch (active only with H2).
+	MemoryApplicability   bool `json:"memory_applicability"`
+	MemoryHandoffStanding bool `json:"memory_handoff_standing"`
 	// MeetingAttendanceDefault is in effect (off until changed).
 	MeetingAttendanceDefault      string   `json:"meeting_attendance_default"`
 	MeetingTranscriptionDefault   string   `json:"meeting_transcription_default"`
@@ -1450,6 +1451,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		MemoryExtensionStandingBytes:    v.memoryExtensionStandingBytes(),
 		MemoryEntityNonMain:             s.memoryEntityNonMainOn(ctx),
 		MemoryApplicability:             s.memoryApplicabilityOn(ctx),
+		MemoryHandoffStanding:           s.memoryHandoffStandingOn(ctx),
 		LabsSeen:                        append([]string{}, v.LabsSeen...),
 		RecentTaskChats:                 v.RecentTaskChats != nil && *v.RecentTaskChats,
 		DeliveryGate:                    deliveryGateOf(v),

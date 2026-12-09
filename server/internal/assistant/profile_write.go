@@ -123,7 +123,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		in.IntegrationsV2 != nil || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.MemoryExtensionStandingBytes != nil ||
 		settings.VisualAnswersTouched(in.VisualAnswersDensityRaw, in.IntelligentUIV1, in.VisualAnswersLane2B) ||
 		in.WorktreeBuildCache != nil ||
-		in.MemoryDreaming != nil || in.MemoryEntityNonMain != nil || in.MemoryApplicability != nil || in.ApprovalPlainExplain != nil || in.PromptWorkerSlim != nil) && !s.explicitSettingsTarget(w, r) {
+		in.MemoryDreaming != nil || in.MemoryEntityNonMain != nil || in.MemoryApplicability != nil || in.MemoryHandoffStanding != nil || in.ApprovalPlainExplain != nil || in.PromptWorkerSlim != nil) && !s.explicitSettingsTarget(w, r) {
 		return
 	}
 	if err := settings.ValidateVisualAnswers(in.VisualAnswersDensityRaw, in.ExpectedVisualAnswersDensity, &in.VisualAnswersDensity); err != nil {
@@ -773,6 +773,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.MemoryApplicability != nil {
 			v.MemoryApplicability = in.MemoryApplicability
+		}
+		if in.MemoryHandoffStanding != nil {
+			v.MemoryHandoffStanding = in.MemoryHandoffStanding
 		}
 		if in.CloseEndedTerminals != nil {
 			v.CloseEndedTerminals = in.CloseEndedTerminals

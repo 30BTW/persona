@@ -744,6 +744,20 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"range through assistant.memory_deliveries.list. Applies from the next message; off is the one-step rollback.",
 			Value: "true or false (default false)",
 		},
+		"assistant.memory_handoff_standing": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_memory_handoff_standing"),
+			About: "off (the default): a dispatched worker's first message selects memory exactly as before, with the two-term " +
+				"query match and 1,536-byte hand-off caps. On, and only while assistant.memory_applicability is also on: " +
+				"the extension's standing entries that pass the where/who/when check for a worker are carried whole within " +
+				"the standing budget instead, without matching the task's words; entries limited to main or leader stay out, " +
+				"and provenance tails are appended before budgeting. Non-standing facts and ledger entries keep the old " +
+				"query match and 1,536-byte cap, and the channels are deduplicated by entry id. Sensitive entries still need " +
+				"the owner-confirmed plan topic, and personal entries still go only to the owner's computer. An explicit task " +
+				"project wins; otherwise one unique knowledge-base project whose code directory contains the task's working " +
+				"directory supplies the project coordinate, while no or several matches leave it empty. The main chat and " +
+				"other conversations are unchanged. Applies from the next dispatched task; off is the one-step rollback.",
+			Value: "true or false (default false; requires assistant.memory_applicability)",
+		},
 	}
 })
 
@@ -836,6 +850,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.memory_dreaming":                     "title_memory_dreaming",
 	"assistant.memory_entity_non_main":              "title_memory_entity_non_main",
 	"assistant.memory_applicability":                "title_memory_applicability",
+	"assistant.memory_handoff_standing":             "title_memory_handoff_standing",
 	"assistant.close_ended_terminals":               "title_close_ended_terminals",
 	"assistant.agent_card_supervision":              "title_agent_card_supervision",
 	"assistant.agent_cards_to_owner":                "title_agent_cards_to_owner",

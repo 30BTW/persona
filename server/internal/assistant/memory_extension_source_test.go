@@ -62,7 +62,6 @@ func (f *fakeMemoryReader) readsNow(t *testing.T, c *memoryExtensionCache) int {
 	return f.reads
 }
 
-// qaMemoryPage is one tagged page of a fake memory extension's entries.
 func qaMemoryPage(entries ...wire.MemoryEntry) []wire.MemoryEntriesResult {
 	return []wire.MemoryEntriesResult{{Tagged: true, Entries: entries}}
 }
@@ -185,7 +184,6 @@ func TestMemoryExtensionCacheNoWaitAndGeneration(t *testing.T) {
 	}
 }
 
-// Explicit tags rank full matches first and backfill by hits/rank within budget; visibility still applies.
 func TestDecisionsQueryMemoryTags(t *testing.T) {
 	s, _, st, _ := memoryAssembleService(t)
 	s.memoryEntries = &memEntrySource{}
@@ -303,7 +301,6 @@ func TestContextStandingMemory(t *testing.T) {
 	}
 }
 
-// Only the extension's standing entries go to a standing channel; the others come in only by relevance or a recall.
 func TestMemoryExtensionStandingOnlyStanding(t *testing.T) {
 	ctx := context.Background()
 	s, src := memoryExtensionService(t, true)
@@ -355,7 +352,6 @@ func TestStandingMemorySection(t *testing.T) {
 	}
 }
 
-// The standing memory section in each language (#13586).
 func TestGoldenStandingMemory(t *testing.T) {
 	ctx := context.Background()
 	for _, locale := range []string{"zh-Hans", "en", "ja"} {
@@ -397,7 +393,6 @@ func TestRecallExtensionMemory(t *testing.T) {
 	}
 }
 
-// An Agent started outside a plan carries the general entries its work bears on, never a sensitive one, and only on the owner's computer.
 func TestAgentStartMemory(t *testing.T) {
 	ctx := context.Background()
 	s, _ := memoryExtensionService(t, true)
@@ -411,6 +406,11 @@ func TestAgentStartMemory(t *testing.T) {
 	}
 	if got := s.withProjectContextForTodo(ctx, "qa-machine", "", "", Todo{}, query); !strings.HasSuffix(got, "\n\n"+query) || !strings.Contains(got, extQAMain.Text) {
 		t.Errorf("first message = %q", got)
+	}
+	on := true
+	setSettings(t, s, func(v *Settings) { v.MemoryApplicability, v.MemoryHandoffStanding = &on, &on })
+	if got := s.agentStartMemory(ctx, "qa-machine", "an unrelated task"); !strings.Contains(got, extQAPlain.Text) || !strings.Contains(got, extQAMain.Text) || strings.Contains(got, extQAFinance.Text) {
+		t.Errorf("H3 agent start = %q", got)
 	}
 }
 

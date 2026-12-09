@@ -47,8 +47,8 @@ func (s *Service) nonSensitiveExtensionEntries(ctx context.Context, session stri
 			Status:      "active",
 			Where:       e.Where, Who: e.Who, When: e.When, MemoryExtension: e.Source,
 		}
-		ae.Scope.Executor = memoryExecutor(ae, f)
-		if !entryApplicable(ae, f) {
+		ae.Scope.Executor = memoryapp.MemoryExecutor(ae, f.MemoryCheck, f.MemoryRole)
+		if !memoryapp.EntryApplicable(ae, f.MemoryCheck, f.MemoryPlace, f.MemoryMain, f.MemoryRole, f.MemoryNow, f.MemoryTodoClosed) {
 			continue
 		}
 		u := info(ae)

@@ -44,7 +44,7 @@ func TestMemoryApplicabilityAssembly(t *testing.T) {
 	}
 	entries := []proto.AssistantEntry{entry("qa-leader", who("leader")), entry("qa-plain", nil), entry("qa-worker", who("worker"))}
 	off := assembleEntries(entries, standingMain, knownGeneral)
-	if got := strings.Join(off.IDs(), ","); got != "memory-extension:qa-leader,memory-extension:qa-plain,memory-extension:qa-worker" {
+	if got := strings.Join(memoryapp.EntryIDs(off.Entries), ","); got != "memory-extension:qa-leader,memory-extension:qa-plain,memory-extension:qa-worker" {
 		t.Fatalf("off ids = %s", got)
 	}
 	if off.Entries[0].Scope.Executor != "any" {
@@ -53,7 +53,7 @@ func TestMemoryApplicabilityAssembly(t *testing.T) {
 	f := standingMain
 	f.MemoryCheck, f.MemoryRole = true, "worker"
 	on := assembleEntries(entries, f, knownGeneral)
-	if got := strings.Join(on.IDs(), ","); got != "memory-extension:qa-plain,memory-extension:qa-worker" {
+	if got := strings.Join(memoryapp.EntryIDs(on.Entries), ","); got != "memory-extension:qa-plain,memory-extension:qa-worker" {
 		t.Fatalf("on ids = %s", got)
 	}
 	for _, e := range on.Entries {
@@ -133,14 +133,8 @@ func TestMemoryExtensionStandingBudgetStated(t *testing.T) {
 			t.Errorf("stated %d: %v, want %v", c.stated, got, want)
 		}
 	}
-	for stated, want := range map[int]int{-1: 4096, 0: 4096, 800: 800, 4096: 4096, 8192: 8192, 8193: 8192} {
-		if got := (memoryExtensionBatch{StandingBytes: stated}).standingBudget(memoryExtensionStandingDefault); got != want {
-			t.Errorf("standingBudget(%d) = %d, want %d", stated, got, want)
-		}
-	}
 }
 
-// Handoff budgets are independent too.
 func TestMemoryHandOffBudgetsApart(t *testing.T) {
 	ext := budgetEntries(memoryExtensionIDPrefix+"qa-", 3, 600)
 	ledger := budgetEntries("entry-qa-", 3, 600)

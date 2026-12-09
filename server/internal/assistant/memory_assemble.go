@@ -20,6 +20,7 @@ const (
 	assembleStanding assembleRole = iota + 1
 	assembleRecall
 	assembleHandOff
+	assembleHandOffRules
 	assembleInbox
 )
 
@@ -27,66 +28,53 @@ const (
 const (
 	memoryStandingSpaceMax    = 1536
 	memoryStandingPersonalMax = 1536
-	memoryHandOffMax          = 1536
 	// Default standing budget when the extension states none and the owner kept the default choice.
 	memoryExtensionStandingDefault = 4096
 	// Most an extension may state while the owner's choice is below it; a larger choice raises the cap to itself.
 	memoryExtensionStandingMost = 8192
 	// Largest owner tier and stated-budget cap (32768, H5).
 	memoryExtensionStandingCeiling = 32768
-	memoryExtensionHandOffMax      = 1536
 	// Ledger pages read newest first; older entries would not fit before newer ones.
 	memoryAssemblePages = 10
 )
 
 // assembleFor is where entries go.
 type assembleFor struct {
-	Role assembleRole
-	// Space is the receiving track ("" main); SpaceKnown says it could be told.
-	Space      string
-	SpaceKnown bool
-	// Topic carries the categories that make sensitive entries relevant; TopicKnown says all were told.
-	Topic      []string
-	TopicKnown bool
-	Query      string // text a hand-off or Inbox entry must bear on
-	// ExtensionStanding is the extension's stated/owner standing budget, capped by the ceiling.
+	Role              assembleRole
+	Space             string
+	SpaceKnown        bool
+	Topic             []string
+	TopicKnown        bool
+	Query             string
 	ExtensionStanding int
-	// H2 facts; MemoryCheck is on only when the owner switch is on, and zero values keep the old path.
-	MemoryCheck      bool
-	MemoryPlace      [4]string
-	MemoryMain       bool
-	MemoryRole       string
-	MemoryNow        time.Time
-	MemoryLang       string
-	MemoryTodoClosed func(string) bool
+	MemoryCheck       bool
+	MemoryPlace       [4]string
+	MemoryMain        bool
+	MemoryRole        string
+	MemoryNow         time.Time
+	MemoryLang        string
+	MemoryTodoClosed  func(string) bool
+	handoffRules      bool
 }
 
 // assembled is what an assembly carries, in the ledger's order, and the ids of the sensitive ones among them.
 type assembled struct {
 	Entries   []proto.AssistantEntry
 	Sensitive []string
-}
-
-// IDs are the ids of the entries carried.
-func (a assembled) IDs() []string {
-	out := make([]string, 0, len(a.Entries))
-	for _, e := range a.Entries {
-		out = append(out, string(e.ID))
-	}
-	return out
+	project   string
 }
 
 // assembleEntries filters newest first and keeps what fits each source's budget; pure: info classifies each entry.
 func assembleEntries(entries []proto.AssistantEntry, f assembleFor, info func(proto.AssistantEntry) infoUse) assembled {
 	var out assembled
-	spaceLeft, personalLeft, handOffLeft := memoryStandingSpaceMax, memoryStandingPersonalMax, memoryHandOffMax
-	extStandingLeft, extHandOffLeft := cmp.Or(min(f.ExtensionStanding, memoryExtensionStandingCeiling), memoryExtensionStandingDefault), memoryExtensionHandOffMax
+	spaceLeft, personalLeft, handOffLeft := memoryStandingSpaceMax, memoryStandingPersonalMax, memoryapp.HandoffFactMax
+	extStandingLeft, extHandOffLeft := cmp.Or(min(f.ExtensionStanding, memoryExtensionStandingCeiling), memoryExtensionStandingDefault), memoryapp.HandoffFactMax
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
 		u := info(e)
 		ext := strings.HasPrefix(string(e.ID), memoryExtensionIDPrefix)
 		if ext {
-			e.Scope.Executor = memoryExecutor(e, f)
+			e.Scope.Executor = memoryapp.MemoryExecutor(e, f.MemoryCheck, f.MemoryRole)
 		}
 		if !entryCarried(e, u, f) {
 			continue
@@ -98,7 +86,7 @@ func assembleEntries(entries []proto.AssistantEntry, f assembleFor, info func(pr
 		size := len(e.Text)
 		var left *int
 		switch {
-		case f.Role == assembleStanding && ext:
+		case ext && (f.Role == assembleStanding || f.Role == assembleHandOffRules):
 			left = &extStandingLeft
 		case f.Role == assembleStanding && entryScene(u, f) == sceneSourceTrack:
 			left = &spaceLeft
@@ -106,7 +94,7 @@ func assembleEntries(entries []proto.AssistantEntry, f assembleFor, info func(pr
 			left = &personalLeft
 		case f.Role == assembleHandOff && ext:
 			left = &extHandOffLeft
-		case f.Role == assembleHandOff:
+		case f.Role == assembleHandOff || f.Role == assembleHandOffRules:
 			left = &handOffLeft
 		}
 		if left != nil {
@@ -128,7 +116,7 @@ func assembleEntries(entries []proto.AssistantEntry, f assembleFor, info func(pr
 // entryScene is source-track for the same track, elsewhere otherwise; hand-off and Inbox have fixed scenes.
 func entryScene(info infoUse, f assembleFor) scene {
 	switch f.Role {
-	case assembleHandOff:
+	case assembleHandOff, assembleHandOffRules:
 		return sceneHandOff
 	case assembleInbox:
 		return sceneOthers
@@ -139,23 +127,9 @@ func entryScene(info infoUse, f assembleFor) scene {
 	return sceneElsewhere
 }
 
-// memoryExecutor keeps the historical "any" unless H2 is on and this entry carries a triple.
-func memoryExecutor(e proto.AssistantEntry, f assembleFor) string {
-	if f.MemoryCheck && (e.Where != nil || e.Who != nil || e.When != nil) {
-		return f.MemoryRole
-	}
-	return "any"
-}
-
-// entryApplicable checks an extension entry's H2 triple; ledger entries and the off path are unchanged.
-func entryApplicable(e proto.AssistantEntry, f assembleFor) bool {
-	return !f.MemoryCheck || !strings.HasPrefix(string(e.ID), memoryExtensionIDPrefix) ||
-		memoryapp.Allows(e.Where, e.Who, e.When, f.MemoryPlace, f.MemoryMain, f.MemoryRole, f.MemoryNow, f.MemoryTodoClosed)
-}
-
 // entryCarried: entry e, of info, goes where f says, by usage's rule for its scene.
 func entryCarried(e proto.AssistantEntry, info infoUse, f assembleFor) bool {
-	if !entryApplicable(e, f) {
+	if !memoryapp.EntryApplicable(e, f.MemoryCheck, f.MemoryPlace, f.MemoryMain, f.MemoryRole, f.MemoryNow, f.MemoryTodoClosed) {
 		return false
 	}
 	switch usage(info, entryScene(info, f), extensionGrant{}) {
@@ -163,33 +137,15 @@ func entryCarried(e proto.AssistantEntry, info infoUse, f assembleFor) bool {
 		// Its own track's, or a general entry the Inbox's helper may use: there only when the message bears on it.
 		return f.Role != assembleInbox || memoryapp.EntryRelevant(e, f.Query)
 	case usageRelevant:
-		switch f.Role {
-		case assembleStanding:
-			return e.Scope.Personal // elsewhere's general entries are recalled, not standing, unless personal
-		case assembleRecall:
-			return true
-		case assembleHandOff:
-			return memoryapp.EntryRelevant(e, f.Query)
-		}
+		return f.Role == assembleRecall || f.Role == assembleHandOffRules ||
+			(f.Role == assembleStanding && e.Scope.Personal) ||
+			(f.Role == assembleHandOff && memoryapp.EntryRelevant(e, f.Query))
 	case usageMinimal: // sensitive, elsewhere: recalled when on topic, never standing
-		return f.Role == assembleRecall && onTopic(info, f)
+		return f.Role == assembleRecall && memoryapp.OnTopic(info.Categories, info.Known, f.TopicKnown, f.Topic)
 	case usageConfirm: // sensitive, handed out (after the owner confirmed a plan on its topic) or sent to others (never)
-		return f.Role == assembleHandOff && onTopic(info, f)
+		return (f.Role == assembleHandOff || f.Role == assembleHandOffRules) && memoryapp.OnTopic(info.Categories, info.Known, f.TopicKnown, f.Topic)
 	}
 	return false
-}
-
-// onTopic requires every category known and carried by f's topic.
-func onTopic(info infoUse, f assembleFor) bool {
-	if !info.Known || !f.TopicKnown || len(info.Categories) == 0 {
-		return false
-	}
-	for _, c := range info.Categories {
-		if !slices.Contains(f.Topic, c) {
-			return false
-		}
-	}
-	return true
 }
 
 // memoryEntriesFor reads up to memoryAssemblePages newest active pages, oldest first; none without a ledger.
@@ -244,6 +200,11 @@ func (s *Service) assembleForConversation(ctx context.Context, sid string, r ass
 func (s *Service) memoryApplicabilityOn(ctx context.Context) bool {
 	v, ok := s.settingsLastGood(ctx)
 	return ok && v.MemoryApplicability != nil && *v.MemoryApplicability
+}
+
+func (s *Service) memoryHandoffStandingOn(ctx context.Context) bool {
+	v, _ := s.settingsLastGood(ctx)
+	return v.MemoryHandoffStanding != nil && *v.MemoryHandoffStanding
 }
 
 // checkMemoryApplicability fills place/role/time facts and returns off; space is an optional read value, project overrides for a task.

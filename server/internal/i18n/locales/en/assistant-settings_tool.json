@@ -354,6 +354,8 @@
   "change_memory_entity_non_main": "“Entity-mentioned memory in other conversations”: {before} → {after}. Applies from the next message; the main chat stays unchanged.",
   "title_memory_applicability": "Memory applicability checks and delivery journal",
   "change_memory_applicability": "“Memory applicability checks and delivery journal”: {before} → {after}. Applies from the next message; only entry ids and metadata are journaled, never entry text.",
+  "title_memory_handoff_standing": "Carry standing rules whole in dispatched tasks",
+  "change_memory_handoff_standing": "“Carry standing rules whole in dispatched tasks”: {before} → {after}. Applies from the next dispatched task while memory applicability checks are also on; fact details keep the word match and byte cap.",
   "title_orchestration_policy": "Task orchestration",
   "title_leader_acceptance_prompt": "Lead acceptance guidance",
   "title_auto_review_focus_prompt": "Automatic code review focus",

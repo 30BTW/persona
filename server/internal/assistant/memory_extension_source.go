@@ -157,6 +157,9 @@ func (s *Service) assembleExtension(ctx context.Context, f assembleFor, b memory
 		return assembled{}
 	}
 	f.ExtensionStanding = b.standingBudget(s.memoryExtensionStandingBytes(ctx))
+	if f.handoffRules {
+		return assembleHandoffChannels(all, f, info, b)
+	}
 	return assembleEntries(all, f, info)
 }
 
@@ -226,7 +229,7 @@ func (s *Service) withStandingMemoryWith(ctx context.Context, machine, session, 
 	return appendSnapshotSection(snapshot, s.standingMemorySectionWith(ctx, machine, session, dedup))
 }
 
-// agentStartMemory is the context block of the memory extension's entries an Agent started outside a plan carries on machine (an agent the assistant starts, a to-do handed to a new Agent): general entries query (what it is asked) bears on, only on the owner's own computer; never a sensitive one, as no confirmed plan named their categories.
+// agentStartMemory is the memory block for an Agent started outside a plan: general query-selected entries on the owner's computer, never sensitive ones.
 func (s *Service) agentStartMemory(ctx context.Context, machine, query string) string {
 	if machine == "" || machine != s.settings(ctx).MachineID {
 		return ""
@@ -237,6 +240,7 @@ func (s *Service) agentStartMemory(ctx context.Context, machine, query string) s
 	}
 	f := assembleFor{Role: assembleHandOff, Query: query}
 	s.checkMemoryApplicability(ctx, &f, "", "worker", "")
+	f.handoffRules = memoryapp.HandoffRulesOn(s.memoryApplicabilityOn(ctx), s.memoryHandoffStandingOn(ctx))
 	a := s.assembleExtension(ctx, f, b)
 	if len(a.Entries) == 0 {
 		return ""
