@@ -40,9 +40,10 @@ func (e *env) personaNodeBin() string {
 }
 
 // nodeBin is the program a new node service runs: the device's own persona-node where this computer has it, else
-// personad. A computer that runs a hub or a manager too keeps its node on the personad it has (hostsHubOrManager).
+// personad. Windows always runs personad.exe, and a computer that runs a hub or a manager too keeps its node on the
+// personad it has (hostsHubOrManager).
 func (e *env) nodeBin() string {
-	if fileExists(e.personadBin()) && e.hostsHubOrManager() {
+	if e.goos == "windows" || (fileExists(e.personadBin()) && e.hostsHubOrManager()) {
 		return e.personadBin()
 	}
 	if p := e.personaNodeBin(); e.programOf(p) == programPersonaNode {

@@ -328,3 +328,57 @@ func TestStatusOnWindowsWithAnotherDataDirectorysTask(t *testing.T) {
 		t.Fatalf("this data directory's task: installed = %v\n%s", installed, text)
 	}
 }
+
+func TestInstallOnWindowsIgnoresPersonaNodeBinary(t *testing.T) {
+	f, _ := newWindowsEnv(t)
+	f.pairHere(t)
+
+	if err := os.MkdirAll(filepath.Dir(f.personaNodeBin()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const personaNodeBytes = "persona-node build"
+	if err := os.WriteFile(f.personaNodeBin(), []byte(personaNodeBytes), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	node := filepath.Join(t.TempDir(), "personad.exe")
+	const personadBytes = "personad build"
+	if err := os.WriteFile(node, []byte(personadBytes), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	answer := f.onCommand
+	f.onCommand = func(call string) (string, error) {
+		switch {
+		case call == f.personaNodeBin()+" node-update-check":
+			b, err := os.ReadFile(f.personaNodeBin())
+			if err != nil {
+				return "", err
+			}
+			if string(b) == personaNodeBytes {
+				return `{"program":"persona-node"}`, nil
+			}
+			return `{"program":"personad"}`, nil
+		case strings.HasPrefix(call, "schtasks /Run"):
+			f.saveStatus(t, link.Status{State: "connected", Kind: "lan", Address: "https://192.0.2.10:18662", Node: "online"}, 42)
+		}
+		return answer(call)
+	}
+
+	if got := f.nodeBin(); got != f.personadBin() {
+		t.Errorf("nodeBin() = %q, want %q", got, f.personadBin())
+	}
+	if err := install(f.env, []string{"--personad", node}); err != nil {
+		t.Fatalf("install: %v\n%s", err, f.out)
+	}
+	if got, err := os.ReadFile(f.personadBin()); err != nil || string(got) != personadBytes {
+		t.Fatalf("personad.exe = %q (%v), want %q", got, err, personadBytes)
+	}
+	if got, err := os.ReadFile(f.personaNodeBin()); err != nil || string(got) != personaNodeBytes {
+		t.Fatalf("persona-node.exe was modified: %q (%v), want %q", got, err, personaNodeBytes)
+	}
+	st := nodeStatus(f.env)
+	if st.Bin != f.personadBin() || !st.HasBin {
+		t.Fatalf("nodeStatus() = %+v, want Bin=%q HasBin=true", st, f.personadBin())
+	}
+}
