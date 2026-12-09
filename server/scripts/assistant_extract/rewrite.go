@@ -442,7 +442,7 @@ func (pl *plan) apply(fe *fileEdit) ([]byte, error) {
 		group := func(last string) string {
 			var b strings.Builder
 			for i, path := range paths {
-				if i == 0 && stdlib(last) && !stdlib(path) {
+				if i == 0 && last != "" && stdlib(last) && !stdlib(path) {
 					b.WriteString("\n")
 				}
 				fmt.Fprintf(&b, "\t%q\n", path)
@@ -450,6 +450,9 @@ func (pl *plan) apply(fe *fileEdit) ([]byte, error) {
 			return b.String()
 		}
 		switch {
+		case block != nil && block.Lparen.IsValid() && len(block.Specs) == 0:
+			at := pl.p.offset(block.Rparen)
+			fe.edits = append(fe.edits, edit{at, at, "\n" + group("")})
 		case block != nil && block.Lparen.IsValid():
 			lastSpec := block.Specs[len(block.Specs)-1].(*ast.ImportSpec)
 			last, _ := strconv.Unquote(lastSpec.Path.Value)

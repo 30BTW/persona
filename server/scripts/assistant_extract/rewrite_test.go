@@ -82,3 +82,39 @@ func (s *Service) kbUseExtraLock() {
 	}
 	mustGo(t, dir, "build", "./...")
 }
+
+func TestRewriteAddsImportToEmptyImportBlock(t *testing.T) {
+	dir := copyToy(t)
+	if err := os.WriteFile(filepath.Join(dir, "svc", "kb_empty_import.go"), []byte(`package svc
+
+import ()
+
+func kbEmptyImportForward(s string) string {
+	return oneLine(s)
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "svc", "kb_comment_import.go"), []byte(`package svc
+
+import (
+	// placeholder comment
+)
+
+func kbCommentImportForward(s string) string {
+	return oneLine(s)
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mustRun(t, "rewrite")
+
+	for _, name := range []string{"kb_empty_import.go", "kb_comment_import.go"} {
+		got := readFile(t, filepath.Join(dir, "svc", "knowledge", name))
+		if !strings.Contains(got, `"example.com/toy/textx"`) {
+			t.Errorf("%s missing added textx import:\n%s", name, got)
+		}
+	}
+	mustGo(t, dir, "build", "./...")
+}
