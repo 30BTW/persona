@@ -24,6 +24,7 @@ import type { HubPin } from "./tls-pin.js";
 import { HtmlSandboxController, isSandboxedWindowOpen } from "./html-sandbox.js";
 import { setBadge } from "./badge.js";
 import { installDesktopIPC, DesktopNotifications } from "./ipc.js";
+import { installTerminalLocalIPC } from "./terminal-local-ipc.js";
 import { applyDesktopThemeSource, parseDesktopThemeSource } from "./theme-source.js";
 import { applyMacSurfaceStyle, liquidGlassVibrancy, seedMacSurfaceState } from "./surface-style.js";
 import { PageRoutes } from "./page-routes.js";
@@ -551,6 +552,7 @@ async function showMain(): Promise<BrowserWindow | undefined> {
   windowHtmlSandboxes.set(current, htmlSandbox);
   htmlSandbox.install();
   closeToTray(current, () => quitting);
+  if (process.platform === "darwin") installTerminalLocalIPC(current, owner);
   // A call ringing in this window's page (ring.ts, #21403): its notification's Answer and Decline, the Dock bouncing
   // (the taskbar flashing elsewhere), and the window shown in front without taking the keyboard.
   const ringer = new DesktopRinger({

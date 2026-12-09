@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopBridge, DesktopDictationEvent, DesktopHtmlSandbox, DesktopHtmlSandboxEvent, DesktopHtmlSandboxOpenOptions, DesktopHtmlSandboxStatus, DesktopHtmlSandboxUpdateOptions, DesktopIslandState, DesktopLive, DesktopLiveAction, DesktopMeetingTranscriptionEvent, DesktopNotification, DesktopRing, DesktopRingAction, DesktopPresence, DesktopSurfaceStyle, DesktopThemeSource, DesktopWindowChrome } from "../../spec/desktop-bridge";
+import type { DesktopTerminalLocal } from "../../spec/desktop-bridge";
 
 // Fixed, self-contained CommonJS capabilities; no arbitrary IPC, tokens, socket messages or Node access.
 // The annotation makes every version-1 capability, including its signature, a compile-time requirement.
@@ -48,6 +49,23 @@ function readVerifiedHtmlSandbox(): DesktopHtmlSandbox | undefined {
 }
 
 const htmlSandbox = readVerifiedHtmlSandbox();
+const terminalLocal = Object.freeze({
+  prepare(target) {
+    return ipcRenderer.invoke("desktop:terminal-local-prepare", target)
+      .catch(() => ({ ok: false, reason: "unavailable" }));
+  },
+  confirm(handle, commitment) {
+    return ipcRenderer.invoke("desktop:terminal-local-confirm", handle, commitment)
+      .catch(() => ({ ok: false, reason: "closed" }));
+  },
+  read(handle) {
+    return ipcRenderer.invoke("desktop:terminal-local-read", handle)
+      .catch(() => ({ frames: [], closed: true, reason: "closed" }));
+  },
+  close(handle) {
+    return ipcRenderer.invoke("desktop:terminal-local-close", handle).catch(() => undefined);
+  },
+} satisfies DesktopTerminalLocal);
 const api = Object.freeze({
   version: 1,
   dictationSupported() { return ipcRenderer.sendSync("desktop:dictation-supported") === true; },
@@ -123,6 +141,7 @@ const api = Object.freeze({
     return () => { ipcRenderer.removeListener("desktop:ring-action", listener); };
   },
   ...(htmlSandbox ? { htmlSandbox } : {}),
+  ...(process.platform === "darwin" && process.isMainFrame ? { terminalLocal } : {}),
 } satisfies DesktopBridge);
 
 contextBridge.exposeInMainWorld("personaDesktop", api);

@@ -36,6 +36,10 @@ Preloads expose fixed operations, not arbitrary IPC, WebSocket messages, paths, 
 
 **Compatibility rule:** the desktop application may update more slowly than the hub-hosted web it loads. Version 1 therefore only adds capabilities. The web checks for an additive method or field before using it and keeps its browser fallback when an older desktop does not provide it. `openLocalSettings` is such an optional addition: without it, the Settings entry stays absent. A removed or incompatible method, parameter, return value or meaning requires incrementing `version` and an explicit migration, never silently changing the version-1 contract.
 
+On macOS, the optional `terminalLocal` capability lets the Agents terminal read output from the local Node after the Hub authorizes the existing subscription. The main process checks ownership and POSIX permissions on the account's `~/.persona/node.sock` path and rejects symlinks. `prepare` checks the canonical machine ID with `ping` before opening the output socket and returns `not_local` for any other machine. `confirm` checks the socket proof against the Hub's commitment. Each handle binds the output to the exact subscription ID in main. `read` returns bounded batches with `epoch`, `seq`, `full`, `cols`, `rows` and `data`. `close` is idempotent. Reloading, leaving the Hub path, a renderer crash or closing the window releases the document's handles.
+
+The Hub WebSocket remains the path for subscription, input, resize and replay. This bridge requires the canonical machine ID and the standard local service path. An unavailable or incompatible local service leaves the normal Hub transport available. The bridge is an additive shell capability that a Hub-hosted renderer can opt into.
+
 Closing the main window hides it to the tray while the signed-in renderer stays alive. The tray opens the current main window, not a destroyed setup window; explicit Quit exits. Only the desktop app itself is controlled by launch at login, not the Link service. macOS may still require approval in System Settings, which the setting must report rather than claim success.
 
 ### Icons

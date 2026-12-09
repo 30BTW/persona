@@ -197,6 +197,42 @@ export interface DesktopHtmlSandbox extends DesktopHtmlSandboxStatus {
   onEvent(callback: (event: DesktopHtmlSandboxEvent) => void): () => void;
 }
 
+export interface DesktopTerminalLocalTarget {
+  /** The canonical ID of the machine running the terminal. */
+  machineId: string;
+  /** The exact Hub subscription ID, including the `pane:` prefix for a standalone pane. */
+  sessionId: string;
+  /** When supplied for a standalone pane, this must match the address after the `pane:` prefix. */
+  paneAddress?: string;
+}
+
+/** Output for the handle's session. Data is standard base64 of the VT bytes. */
+export interface DesktopTerminalLocalFrame {
+  epoch: string;
+  seq: number;
+  full: boolean;
+  cols: number;
+  rows: number;
+  data: string;
+}
+
+export interface DesktopTerminalLocal {
+  /** Reserves a Node socket. Use the nonce and machine ID for the existing Hub terminal authorization. */
+  prepare(target: DesktopTerminalLocalTarget): Promise<
+    | { ok: true; handle: string; nonce: string; machineId: string }
+    | { ok: false; reason: "not_local" | "unavailable" | "unsupported" | "denied" | "timeout" }
+  >;
+  /** The Hub's unpadded base64url SHA-256 commitment for this reservation. */
+  confirm(handle: string, commitment: string): Promise<
+    | { ok: true }
+    | { ok: false; reason: "mismatch" | "denied" | "closed" | "timeout" | "invalid_handle" }
+  >;
+  /** Waits for a bounded batch. A second outstanding read is refused without consuming the first read. */
+  read(handle: string): Promise<{ frames: DesktopTerminalLocalFrame[]; closed?: boolean; reason?: string }>;
+  /** Releases a handle. Repeated calls have no effect. */
+  close(handle: string): Promise<void>;
+}
+
 export interface DesktopBridge {
   dictationSupported?(): boolean;
   startDictation?(options?: { readonly lang?: string }): Promise<{ readonly ok: boolean; readonly error?: DesktopDictationErrorCode }>;
@@ -264,4 +300,6 @@ export interface DesktopBridge {
    * renderer falls back automatically to Lane 2A.
    */
   readonly htmlSandbox?: DesktopHtmlSandbox;
+  /** Read-only terminal output for a local Node. Available on macOS shells that support the bridge. */
+  readonly terminalLocal?: DesktopTerminalLocal;
 }
