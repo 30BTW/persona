@@ -41,6 +41,11 @@ func (c *Component) ApplyModelBinding(ctx context.Context, id string, params map
 	}
 	params["launch"] = p.LaunchForm() // a caller cannot override the purpose's execution form
 	launcher, _ := params["launcher"].(string)
+	if launcher == "" {
+		if poolBinding, ok := c.purposePoolBinding(ctx, p); ok {
+			b = poolBinding
+		}
+	}
 	if record != nil && record.Role != nil && launcher == "" {
 		speed := record.Role.Speed
 		if len(record.Role.Fallbacks) > 0 {

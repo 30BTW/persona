@@ -182,6 +182,7 @@ type Component struct {
 	models             modelsState
 	gatewayModels      gatewayModelRefreshes
 	purposeHealth      PurposeHealthBook
+	poolPort           PurposePoolPort
 	refPrices          referencePrices
 	tierRank           tierRanker
 }

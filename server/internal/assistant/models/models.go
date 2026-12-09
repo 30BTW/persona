@@ -42,6 +42,8 @@ type ModelRecord struct {
 	Candidates *CandidateSetting `json:"candidates,omitempty"`
 	// Role holds the supplementary fields of assistant.supervise. Its launch binding is Binding above.
 	Role *supervisionRole `json:"role,omitempty"`
+	// Pool is an optional node execution pool reference (purpose_pools.go), active when the execution-pools module is on.
+	Pool proto.ExecutionPoolID `json:"pool,omitempty"`
 }
 
 // ModelProvider is one provider as Settings › Model configuration offers it: never its key.
@@ -115,6 +117,8 @@ type ModelPurpose struct {
 	Usage *db.ModelUsage `json:"usage,omitempty"`
 	// Circuit is the live sliding-window error-rate health of an API purpose (purpose_circuit.go), omitted when untouched.
 	Circuit *assistantwire.PurposeModelHealth `json:"circuit,omitempty"`
+	// Pool is the node execution pool reference saved on this purpose, omitted when unset or when execution-pools is off.
+	Pool proto.ExecutionPoolID `json:"pool,omitempty"`
 }
 
 // LaunchForm is the purpose's execution form, independent of its provider.
@@ -422,7 +426,7 @@ func (c *Component) SaveModelRecord(ctx context.Context, id string, revision int
 
 // WriteModelRecord is saveModelRecord that also sets an extension purpose's candidate setting when setCandidates
 // (nil: the extension's own list); otherwise the stored setting is kept.
-func (c *Component) WriteModelRecord(ctx context.Context, id string, revision int64, b assistantwire.ModelBinding, candidates *CandidateSetting, setCandidates bool) error {
+func (c *Component) WriteModelRecord(ctx context.Context, id string, revision int64, b assistantwire.ModelBinding, candidates *CandidateSetting, setCandidates bool, pool ...*proto.ExecutionPoolID) error {
 	if err := checkExternalPurpose(b); err != nil {
 		return err
 	}
@@ -431,13 +435,23 @@ func (c *Component) WriteModelRecord(ctx context.Context, id string, revision in
 		return i18n.Err("assistant-models.err_no_database")
 	}
 	r := ModelRecord{Revision: revision + 1, Binding: b, Candidates: candidates}
-	if id == PurposeSupervise || !setCandidates && isExtensionPurpose(id) {
+	var poolPatch *proto.ExecutionPoolID
+	if len(pool) > 0 {
+		poolPatch = pool[0]
+	}
+	if poolPatch != nil {
+		r.Pool = *poolPatch
+	}
+	if id == PurposeSupervise || (!setCandidates && isExtensionPurpose(id)) || (poolPatch == nil && poolPurpose(id)) {
 		var old ModelRecord
 		if _, err := st.Setting(ctx, ModelRecordKey(id), &old); err != nil {
 			return err
 		}
 		if old.Revision != revision {
 			return ErrModelConflict
+		}
+		if poolPatch == nil {
+			r.Pool = old.Pool
 		}
 		if id == PurposeSupervise {
 			if old.Role != nil {

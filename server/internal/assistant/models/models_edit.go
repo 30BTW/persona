@@ -31,6 +31,8 @@ type ModelPatch struct {
 	Orchestrator json.RawMessage `json:"orchestrator"`
 	// Candidates: an extension's purpose only (#10398): {mode, custom}, or null for the extension's own lists.
 	Candidates json.RawMessage `json:"candidates"`
+	// Pool: optional node execution pool reference for core purposes (purpose_pools.go); null or "" clears it.
+	Pool json.RawMessage `json:"pool"`
 }
 
 func PatchModel(b assistantwire.ModelBinding, in ModelPatch) (assistantwire.ModelBinding, error) {

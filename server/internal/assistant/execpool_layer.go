@@ -38,8 +38,47 @@ var poolCapabilities = []string{assistantwire.CapabilityExecutionPools, assistan
 func (s *Service) executionPoolRoutes() {
 	if l, ok := execpoolhost.New(s.moduleSwitch, execPoolHost{s}); ok {
 		s.execPools = l
+		s.models().SetPoolPort(purposePoolAdapter{s: s})
 		l.Routes(s.handle)
 	}
+}
+
+type purposePoolAdapter struct{ s *Service }
+
+func (a purposePoolAdapter) LookupNodePool(ctx context.Context, idOrAlias string) (proto.ExecutionPoolID, error) {
+	if a.s.execPools == nil {
+		return "", errPoolsOff
+	}
+	res, err := a.ResolvePurposePool(ctx, idOrAlias, "")
+	if err != nil {
+		return "", err
+	}
+	if res.Kind != proto.ExecutionPoolNode {
+		return "", i18n.Err("assistant-execution.err_pool_not_node", i18n.Args{"pool": idOrAlias})
+	}
+	return res.PoolID, nil
+}
+
+func (a purposePoolAdapter) ResolvePurposePool(ctx context.Context, poolID, machine string) (proto.ExecutionPoolResolveResult, error) {
+	if a.s.execPools == nil {
+		return proto.ExecutionPoolResolveResult{}, errPoolsOff
+	}
+	req := proto.ExecutionPoolResolveRequest{Pool: poolID}
+	if m := strings.TrimSpace(machine); m != "" {
+		req.StickyMachine, req.AllowedMachines = m, []string{m}
+	}
+	raw, err := json.Marshal(assistantwire.ExecutionPoolResolveParams{Request: req})
+	if err != nil {
+		return proto.ExecutionPoolResolveResult{}, err
+	}
+	out, err := a.s.execPools.HandleBus(ctx, assistantwire.MethodExecutionPoolResolve, func(dst any) error {
+		return json.Unmarshal(raw, dst)
+	})
+	if err != nil {
+		return proto.ExecutionPoolResolveResult{}, err
+	}
+	res, _ := out.(proto.ExecutionPoolResolveResult)
+	return res, nil
 }
 
 // poolsOn says whether the execution pools module is loaded.

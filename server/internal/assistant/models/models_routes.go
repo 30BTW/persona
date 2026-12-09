@@ -30,6 +30,9 @@ func (c *Component) ModelPurpose(ctx context.Context, id string, providers []Mod
 		return p, err
 	}
 	p.Override, p.Revision = r.Binding, r.Revision
+	if c.poolPort != nil && poolPurpose(id) {
+		p.Pool = r.Pool
+	}
 	readOnly := recordID != id
 	if readOnly {
 		p.Override = assistantwire.ModelBinding{}
@@ -456,6 +459,13 @@ func (c *Component) ModelConfigRoutes() {
 				return
 			}
 		}
+		var poolPatch *proto.ExecutionPoolID
+		if in.Pool != nil {
+			if poolPatch, err = c.patchPurposePool(ctx, id, in.Pool); err != nil {
+				apierr.Write(w, 400, err)
+				return
+			}
+		}
 		if p.Kind == "launcher" { // passed to an agent as --model: a model id (#1644)
 			if err := CheckModelID(b.Model); err != nil {
 				apierr.Write(w, 400, err)
@@ -492,7 +502,7 @@ func (c *Component) ModelConfigRoutes() {
 				return
 			}
 		}
-		if err = c.WriteModelRecord(ctx, id, p.Revision, b, candidates, in.Candidates != nil); err != nil {
+		if err = c.WriteModelRecord(ctx, id, p.Revision, b, candidates, in.Candidates != nil, poolPatch); err != nil {
 			status := 500
 			if errors.Is(err, ErrModelConflict) {
 				status = 409
