@@ -500,7 +500,7 @@ func (n *Node) claudeSessionFile(pid int) string {
 	}
 	var best string
 	var bestT time.Time
-	for _, dir := range n.existingClaudeDirs() {
+	for _, dir := range n.claudeSessionSearchDirs() {
 		p := filepath.Join(dir, name)
 		if st, err := os.Stat(p); err == nil && st.ModTime().After(bestT) {
 			best, bestT = p, st.ModTime()
@@ -510,6 +510,43 @@ func (n *Node) claudeSessionFile(pid int) string {
 		return n.claudeSessionFileIn(n.defaultClaudeDir(), name)
 	}
 	return best
+}
+
+// claudeSessionSearchDirs returns the config-root spellings to fan out a
+// sessions/<pid>.json lookup across. It deliberately uses the current candidate
+// spellings instead of existingClaudeDirs: the latter runs discoverClaudeDirState,
+// which can force a fresh /proc scan and resolve every root to decide expiry.
+// Looking up one pid's file must not pay that cost on every miss — on a host
+// with many ephemeral automation roots the expiration predicate stays true and
+// each miss triggered a full process scan. The os.Stat in the caller already
+// checks existence and follows symlinks, and the list layer applies blocking /
+// expiry filtering on top of the resolved session row.
+func (n *Node) claudeSessionSearchDirs() []string {
+	if n.sessionScope != nil {
+		return []string{n.sessionScope.claude}
+	}
+	snapshot := n.claudeDirCandidates()
+	dirs := make([]string, 0, len(snapshot.candidates))
+	seen := make(map[string]bool, len(snapshot.candidates))
+	for _, c := range snapshot.candidates {
+		if c.dir == "" {
+			continue
+		}
+		// Resolve the spelling so an unresolvable root (e.g. a missing ".."
+		// component) is dropped exactly as existingClaudeDirs would drop it;
+		// the fan-out's filepath.Join would otherwise clean the ".." and look
+		// in the parent directory.
+		real, err := filepath.EvalSymlinks(c.dir)
+		if err != nil {
+			continue
+		}
+		if seen[real] {
+			continue
+		}
+		seen[real] = true
+		dirs = append(dirs, real)
+	}
+	return dirs
 }
 
 func (n *Node) claudeSessionFileIn(dir, name string) string {
