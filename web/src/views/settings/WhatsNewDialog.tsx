@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { ApiError } from "../../lib/api";
 import { getReadSetting, setManualRead } from "../../lib/read-setting";
 import { navigate } from "../../lib/router";
 import { Button, Dialog, Loading, toast } from "../../ui/atoms";
+import { DisclosureButton, DisclosurePanel } from "../../ui/Disclosure";
+import { fadeInStyle } from "../../ui/motion";
 import {
   AUTO_POPUP_SETTING, loadChangelog, MANUAL_READ_SETTING, prLink, safeToggle, saveAutoPopupPreference,
   settingsPath, useAutoPopupPreference, type Change, type Changelog, type ChangeKind, type Highlight, type ToggleKey,
@@ -105,6 +107,30 @@ function GroupedChanges({ changes, preview = false }: { changes: Change[]; previ
   );
 }
 
+/** Every change behind the shared fold's "Show all N" (docs/design/DESIGN_SYSTEM.md 3.10.1). Under the highlights
+ *  the list opens under the button; with no highlights the preview is the list's first rows, so it grows in place and
+ *  the button stays its last row. */
+function AllChanges({ changes, preview = false }: { changes: Change[]; preview?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const button = <DisclosureButton kind="all" count={changes.length} open={open} onToggle={() => setOpen((o) => !o)}
+    controls={id} className="self-start" />;
+  if (preview) {
+    return (
+      <div className="flex min-w-0 flex-col gap-2">
+        <div id={id}><GroupedChanges changes={changes} preview={!open} /></div>
+        {button}
+      </div>
+    );
+  }
+  return (
+    <div className="flex min-w-0 flex-col">
+      {button}
+      <DisclosurePanel open={open} id={id}><GroupedChanges changes={changes} /></DisclosurePanel>
+    </div>
+  );
+}
+
 function Highlights({ items, close }: { items: Highlight[]; close: () => void }) {
   const preference = useAutoPopupPreference();
   const [undoable, setUndoable] = useState<Partial<Record<ToggleKey, boolean>>>({});
@@ -130,7 +156,7 @@ function Highlights({ items, close }: { items: Highlight[]; close: () => void })
   };
 
   return (
-    <div className="space-y-2 motion-safe:animate-[fade-in_220ms_var(--ease-out-strong)_both]">
+    <div className="space-y-2" style={fadeInStyle()}>
       {items.map((item, index) => {
         const action = item.try_it;
         const key = safeToggle(action);
@@ -197,15 +223,8 @@ export default function WhatsNewDialog({ open, request, onDismiss }: {
       {data && (highlights.length > 0 || data.changes.length > 0) && (
         <div className="space-y-3">
           {polling && <p role="status" className="text-meta text-ink-2">{t("whats-new.summary_pending")}</p>}
-          {highlights.length > 0
-            ? <Highlights items={highlights} close={close} />
-            : <GroupedChanges changes={data.changes} preview />}
-          {data.changes.length > 0 && <details className="rounded-card border border-line">
-            <summary className="cursor-pointer px-4 py-3 text-meta font-medium text-ink pointer-coarse:min-h-11">
-              {t("whats-new.all_changes", { count: data.changes.length })}
-            </summary>
-            <div className="border-t border-line px-4 py-3"><GroupedChanges changes={data.changes} /></div>
-          </details>}
+          {highlights.length > 0 && <Highlights items={highlights} close={close} />}
+          {data.changes.length > 0 && <AllChanges changes={data.changes} preview={!highlights.length} />}
           {data.truncated && <p className="text-label text-ink-2">{t("whats-new.recent_only")}</p>}
         </div>
       )}

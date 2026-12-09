@@ -106,10 +106,13 @@ it("puts the cached highlights first and exposes every change and its GitHub lin
   await render();
   expect(dialog().querySelector("h2")?.textContent).toBe(t("whats-new.title"));
   expect(dialog().querySelector("article")?.textContent).toContain(manualRead.description);
-  const list = dialog().querySelector("details")!;
-  expect(list.open).toBe(false);
-  expect(list.querySelector("summary")?.textContent).toBe("View all 4 changes");
-  list.open = true;
+  expect(dialog().querySelector("details")).toBeNull();
+  const fold = button("Show all 4")!;
+  expect(fold.getAttribute("aria-expanded")).toBe("false");
+  expect(dialog().querySelector("li")).toBeNull();
+  await act(async () => fold.click());
+  expect(fold.getAttribute("aria-expanded")).toBe("true");
+  const list = document.getElementById(fold.getAttribute("aria-controls")!)!;
   expect([...list.querySelectorAll("li")].map((li) => li.querySelector("span")?.textContent)).toEqual(changes.map((change) => change.title));
   expect(list.querySelector("a")?.getAttribute("href")).toBe(changes[0].pr_url);
   expect(list.querySelector("a")?.getAttribute("rel")).toContain("noopener");
@@ -230,6 +233,22 @@ it("shows the fallback without polling if the summary generator is unavailable",
   expect(text()).toContain(t("whats-new.performance"));
   expect(dialog().querySelector('[role="status"]')).toBeNull();
   expect(reads()).toHaveLength(0);
+});
+
+it("grows the fallback preview into the full list in place, with the fold as its last row", async () => {
+  const many = [...changes, { kind: "feature" as const, title: "Pin a conversation" }, { kind: "feature" as const, title: "Share a reply" }];
+  await render({ ...result, summary_status: "fallback", highlights: [], changes: many });
+  const titles = () => [...dialog().querySelectorAll("li")].map((li) => li.querySelector("span")?.textContent);
+  expect(titles()).not.toContain("Share a reply");
+  expect(dialog().querySelector("a")).toBeNull();
+  const fold = button(`Show all ${many.length}`)!;
+  await act(async () => fold.click());
+  expect(fold.getAttribute("aria-expanded")).toBe("true");
+  expect(titles()).toHaveLength(many.length);
+  expect(titles()).toContain("Share a reply");
+  expect(dialog().querySelector("a")?.getAttribute("href")).toBe(changes[0].pr_url);
+  const list = document.getElementById(fold.getAttribute("aria-controls")!)!;
+  expect(list.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it("keeps the current preview if the Hub upgrades again while a summary is pending", async () => {

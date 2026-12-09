@@ -5,7 +5,6 @@
   "disable_auto": "自動で表示しない",
   "auto_disabled": "自動表示をオフにしました。「設定 › ハブ」で再びオンにできます。",
   "summary_pending": "主な変更点をまとめています…",
-  "all_changes": "すべての変更（{count} 件）を見る",
   "empty": "表示できる更新情報はありません。",
   "recent_only": "最近の変更を表示しています。",
   "try_it": "試してみる",

@@ -5,7 +5,6 @@
   "disable_auto": "不再自动弹出",
   "auto_disabled": "已关闭自动弹出。可在「设置 › Hub」重新开启。",
   "summary_pending": "正在整理更新亮点…",
-  "all_changes": "查看全部 {count} 条变更",
   "empty": "暂无可查看的更新日志。",
   "recent_only": "仅显示近期变更。",
   "try_it": "试一试",

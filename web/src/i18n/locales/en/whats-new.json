@@ -5,8 +5,6 @@
   "disable_auto": "Don’t show automatically",
   "auto_disabled": "Automatic update notes are off. Turn them back on in Settings › Hub.",
   "summary_pending": "Preparing the highlights…",
-  "all_changes_one": "View {count} change",
-  "all_changes_other": "View all {count} changes",
   "empty": "There are no update notes to show.",
   "recent_only": "Showing recent changes.",
   "try_it": "Try it",
