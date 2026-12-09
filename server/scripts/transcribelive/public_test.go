@@ -164,6 +164,69 @@ func TestWavFirstChannel16k(t *testing.T) {
 	}
 }
 
+func extensibleWav(channels, rate, bits int, cbSize, validBits uint16, subFormat []byte, frames [][]int16) []byte {
+	var fmtBody bytes.Buffer
+	binary.Write(&fmtBody, binary.LittleEndian, uint16(0xFFFE))
+	binary.Write(&fmtBody, binary.LittleEndian, uint16(channels))
+	binary.Write(&fmtBody, binary.LittleEndian, uint32(rate))
+	binary.Write(&fmtBody, binary.LittleEndian, uint32(rate*channels*bits/8))
+	binary.Write(&fmtBody, binary.LittleEndian, uint16(channels*bits/8))
+	binary.Write(&fmtBody, binary.LittleEndian, uint16(bits))
+	if subFormat != nil {
+		binary.Write(&fmtBody, binary.LittleEndian, cbSize)
+		binary.Write(&fmtBody, binary.LittleEndian, validBits)
+		binary.Write(&fmtBody, binary.LittleEndian, uint32(0))
+		fmtBody.Write(subFormat)
+	}
+	var data bytes.Buffer
+	for _, f := range frames {
+		for _, v := range f {
+			binary.Write(&data, binary.LittleEndian, v)
+		}
+	}
+	var b bytes.Buffer
+	b.WriteString("RIFF")
+	binary.Write(&b, binary.LittleEndian, uint32(4+8+fmtBody.Len()+8+data.Len()))
+	b.WriteString("WAVE")
+	b.WriteString("fmt ")
+	binary.Write(&b, binary.LittleEndian, uint32(fmtBody.Len()))
+	b.Write(fmtBody.Bytes())
+	b.WriteString("data")
+	binary.Write(&b, binary.LittleEndian, uint32(data.Len()))
+	b.Write(data.Bytes())
+	return b.Bytes()
+}
+
+func TestWavFirstChannel16kExtensibleValidation(t *testing.T) {
+	pcmGUID := []byte{0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}
+	floatGUID := []byte{0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}
+	adpcmGUID := []byte{0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}
+	frames := [][]int16{{11, 22}, {-33, 44}}
+
+	for _, validBits := range []uint16{16, 0} {
+		pcm, err := wavFirstChannel16k(extensibleWav(2, 16000, 16, 22, validBits, pcmGUID, frames))
+		if err != nil || !slices.Equal(samples(pcm), []int16{11, -33}) {
+			t.Fatalf("valid extensible PCM (validBits=%d): %v (%v)", validBits, samples(pcm), err)
+		}
+	}
+
+	cases := []struct {
+		name string
+		data []byte
+	}{
+		{"float subformat", extensibleWav(1, 16000, 16, 22, 16, floatGUID, [][]int16{{1}, {2}})},
+		{"adpcm subformat", extensibleWav(1, 16000, 16, 22, 16, adpcmGUID, [][]int16{{1}, {2}})},
+		{"truncated fmt", extensibleWav(1, 16000, 16, 0, 0, nil, [][]int16{{1}, {2}})},
+		{"short cbSize", extensibleWav(1, 16000, 16, 16, 16, pcmGUID, [][]int16{{1}, {2}})},
+		{"non-16 valid bits", extensibleWav(1, 16000, 16, 22, 12, pcmGUID, [][]int16{{1}, {2}})},
+	}
+	for _, tc := range cases {
+		if _, err := wavFirstChannel16k(tc.data); err == nil {
+			t.Errorf("%s: expected error for non-PCM or malformed WAVE_FORMAT_EXTENSIBLE, got nil", tc.name)
+		}
+	}
+}
+
 // An import writes what a run reuses: the audio to the minutes asked for, raised when quiet, and the lines that end
 // by then.
 func TestImportPublic(t *testing.T) {

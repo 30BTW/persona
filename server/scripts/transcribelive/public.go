@@ -78,8 +78,11 @@ func importPublic(wavPath, gridPath, lang string, minutes float64, out string) (
 	return lines, float64(len(pcm)) / 32000, nil
 }
 
+// wavPCMSubFormat is KSDATAFORMAT_SUBTYPE_PCM in WAVE_FORMAT_EXTENSIBLE.
+var wavPCMSubFormat = []byte{0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}
+
 // wavFirstChannel16k is a RIFF WAVE file's first channel as PCM16 at 16 kHz. Only 16-bit integer PCM is read
-// (format 1, or WAVE_FORMAT_EXTENSIBLE).
+// (format 1, or WAVE_FORMAT_EXTENSIBLE with KSDATAFORMAT_SUBTYPE_PCM).
 func wavFirstChannel16k(b []byte) ([]byte, error) {
 	if len(b) < 12 || string(b[:4]) != "RIFF" || string(b[8:12]) != "WAVE" {
 		return nil, errors.New("not a RIFF WAVE file")
@@ -87,9 +90,9 @@ func wavFirstChannel16k(b []byte) ([]byte, error) {
 	var channels, bits, format int
 	var rate int
 	var data []byte
-	for p := 12; p+8 <= len(b); {
-		id, size := string(b[p:p+4]), int(binary.LittleEndian.Uint32(b[p+4:p+8]))
-		body := b[p+8 : min(len(b), p+8+size)]
+	for p := uint64(12); p+8 <= uint64(len(b)); {
+		id, size := string(b[p:p+4]), uint64(binary.LittleEndian.Uint32(b[p+4:p+8]))
+		body := b[p+8 : min(uint64(len(b)), p+8+size)]
 		switch id {
 		case "fmt ":
 			if len(body) < 16 {
@@ -99,6 +102,17 @@ func wavFirstChannel16k(b []byte) ([]byte, error) {
 			channels = int(binary.LittleEndian.Uint16(body[2:4]))
 			rate = int(binary.LittleEndian.Uint32(body[4:8]))
 			bits = int(binary.LittleEndian.Uint16(body[14:16]))
+			if format == 0xFFFE {
+				if len(body) < 40 || binary.LittleEndian.Uint16(body[16:18]) < 22 {
+					return nil, errors.New("short WAVE_FORMAT_EXTENSIBLE fmt chunk")
+				}
+				if !bytes.Equal(body[24:40], wavPCMSubFormat) {
+					return nil, fmt.Errorf("WAVE_FORMAT_EXTENSIBLE subformat %x: only 16-bit PCM is read (convert it first)", body[24:40])
+				}
+				if valid := int(binary.LittleEndian.Uint16(body[18:20])); valid != 0 && valid != 16 {
+					return nil, fmt.Errorf("WAVE_FORMAT_EXTENSIBLE with %d valid bits: only 16-bit PCM is read (convert it first)", valid)
+				}
+			}
 		case "data":
 			data = body
 		}
