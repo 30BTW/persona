@@ -545,8 +545,6 @@ var Routes = []string{
 	"POST /api/v1/todos/{id}/accept",
 	"POST /api/v1/todos/{id}/decision-dismiss",
 	"POST /api/v1/todos/{id}/decision-undo-dismiss",
-	RouteTodoDecisionLater,
-	RouteTodoUndoDecisionLater,
 	// Any answer to a to-do's own ask, by the id its view lists (todo_asks_routes.go, #10465).
 	"POST /api/v1/todos/{id}/asks/{ask}/answer",
 	"POST /api/v1/later/{id}/handled", // a question that can wait, marked handled (later.go)

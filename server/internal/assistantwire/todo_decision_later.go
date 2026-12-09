@@ -7,6 +7,9 @@ const (
 	RouteTodoUndoDecisionLater = "DELETE /api/v1/todos/{id}/decision-later"
 )
 
+// The two routes are relayed like the rest of a to-do's (Routes, bus.go); listed here, as agents.go and board.go list theirs.
+func init() { Routes = append(Routes, RouteTodoDecisionLater, RouteTodoUndoDecisionLater) }
+
 // DecisionLaterReceipt identifies one deferral, so Undo cannot clear a newer one even on the same round.
 type DecisionLaterReceipt string
 
