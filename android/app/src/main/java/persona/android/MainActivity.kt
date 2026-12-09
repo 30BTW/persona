@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import persona.android.navigation.LaunchAdapter
 import persona.android.navigation.LocalDeveloperTools
@@ -37,6 +39,7 @@ import persona.android.navigation.terminalLink
 import persona.android.platform.LockScreenTests
 import persona.android.platform.PlatformPairing
 import persona.android.platform.PlatformRoot
+import persona.android.platform.NotificationSetup
 import persona.android.ui.AppServices
 import persona.android.ui.AppearanceOverride
 import persona.feature.assistant.conversationOpeningSource
@@ -106,6 +109,12 @@ class MainActivity : ComponentActivity() {
             input.style?.let { (application as PersonaApp).appearance.setStyle(it) }
         }
         val app = application as PersonaApp
+        val notificationSetup = NotificationSetup(this) { app.hub.value != null && !shell.automation }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                app.hub.collect { notificationSetup.check() }
+            }
+        }
         app.appearance.restoreGlassThrottle()
         lifecycleScope.launch { shell.restoreDemo() }
         persona.android.platform.GlassFrameMonitor.attach(
