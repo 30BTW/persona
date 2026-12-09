@@ -61,10 +61,9 @@ func validCopyKey(keys []assistantwire.SettingsCopyKey, key assistantwire.Settin
 }
 
 type copyHost interface {
-	SettingsV2Enabled(context.Context) bool
 	CopyManager() assistantwire.ManagerID
-	ReadCopyPreferences(context.Context) (CopyPreferences, bool, error)
-	UpdateCopyPreferences(context.Context, func(CopyPreferences, bool) error) error
+	ReadCopyPreferences(context.Context) (CopyPreferences, error)
+	UpdateCopyPreferences(context.Context, func(CopyPreferences) error) error
 	CopySettingsChanged(context.Context)
 	RelayCopyTarget(context.Context, assistantwire.SettingsCopyRelay) (assistantwire.SettingsCopyOutcome, error)
 }
@@ -105,10 +104,6 @@ func copyHTTP(h copyHost, apply bool) http.HandlerFunc {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("http-status.forbidden"))
 			return
 		}
-		if !h.SettingsV2Enabled(ctx) {
-			writeCopyDisabled(w)
-			return
-		}
 		source := h.CopyManager()
 		if !RequireManager(w, r, string(source), true) {
 			return
@@ -124,13 +119,9 @@ func copyHTTP(h copyHost, apply bool) http.HandlerFunc {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("http-status.forbidden"))
 			return
 		}
-		profile, enabled, err := h.ReadCopyPreferences(ctx)
+		profile, err := h.ReadCopyPreferences(ctx)
 		if err != nil {
 			apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
-			return
-		}
-		if !enabled {
-			writeCopyDisabled(w)
 			return
 		}
 		keys := req.Keys
@@ -152,10 +143,6 @@ func copyHTTP(h copyHost, apply bool) http.HandlerFunc {
 		workers.Wait()
 		apierr.WriteJSON(w, out)
 	}
-}
-
-func writeCopyDisabled(w http.ResponseWriter) {
-	apierr.WriteCode(w, http.StatusForbidden, assistantwire.CodeSettingsCopyDisabled, i18n.Err("http-status.forbidden"))
 }
 
 func validCopyRequest(req assistantwire.SettingsCopyRequest, source assistantwire.ManagerID, apply bool) bool {
@@ -192,7 +179,6 @@ func relayCopyTarget(ctx context.Context, h copyHost, proof string, target assis
 
 // These outcomes return from the edit callback before persistence, including a no-op on retry.
 var (
-	errCopyDenied   = errors.New("settings copy is disabled")
 	errCopyConflict = errors.New("portable settings changed")
 	errCopyNoChange = errors.New("portable settings already match")
 )
@@ -200,7 +186,7 @@ var (
 // CopyTargetHandler previews or applies the edit against the profile owned by the receiving manager.
 func CopyTargetHandler(h copyHost) func(context.Context, assistantwire.SettingsCopyEdit) (assistantwire.SettingsCopyOutcome, error) {
 	return func(ctx context.Context, edit assistantwire.SettingsCopyEdit) (assistantwire.SettingsCopyOutcome, error) {
-		if !h.SettingsV2Enabled(ctx) || len(edit.Values) == 0 || len(edit.Values) > len(portableKeys) {
+		if len(edit.Values) == 0 || len(edit.Values) > len(portableKeys) {
 			return assistantwire.SettingsCopyOutcome{Status: assistantwire.SettingsCopyDenied}, nil
 		}
 		keys := make([]assistantwire.SettingsCopyKey, 0, len(edit.Values))
@@ -212,10 +198,7 @@ func CopyTargetHandler(h copyHost) func(context.Context, assistantwire.SettingsC
 		}
 		manager := h.CopyManager()
 		var out assistantwire.SettingsCopyOutcome
-		check := func(profile CopyPreferences, enabled bool) error {
-			if !enabled {
-				return errCopyDenied
-			}
+		compare := func(profile CopyPreferences) []assistantwire.SettingsCopyValue {
 			current, revision := profile.snapshot(manager, keys)
 			out = assistantwire.SettingsCopyOutcome{Status: assistantwire.SettingsCopyOK, Revision: revision}
 			for i, value := range edit.Values {
@@ -223,16 +206,25 @@ func CopyTargetHandler(h copyHost) func(context.Context, assistantwire.SettingsC
 					out.ChangedKeys = append(out.ChangedKeys, value.Key)
 				}
 			}
-			if !edit.Apply {
-				return nil
+			return current
+		}
+		if !edit.Apply {
+			profile, err := h.ReadCopyPreferences(ctx)
+			if err != nil {
+				return assistantwire.SettingsCopyOutcome{Status: assistantwire.SettingsCopyUnknown}, nil
 			}
+			compare(profile)
+			return out, nil
+		}
+		err := h.UpdateCopyPreferences(ctx, func(profile CopyPreferences) error {
+			current := compare(profile)
 			if edit.Revision == "" {
 				return errCopyConflict
 			}
 			if len(out.ChangedKeys) == 0 {
 				return errCopyNoChange
 			}
-			if edit.Revision != revision {
+			if edit.Revision != out.Revision {
 				return errCopyConflict
 			}
 			for i, value := range edit.Values {
@@ -244,22 +236,10 @@ func CopyTargetHandler(h copyHost) func(context.Context, assistantwire.SettingsC
 			}
 			_, out.Revision = profile.snapshot(manager, keys)
 			return nil
-		}
-		if !edit.Apply {
-			profile, enabled, err := h.ReadCopyPreferences(ctx)
-			if err != nil {
-				return assistantwire.SettingsCopyOutcome{Status: assistantwire.SettingsCopyUnknown}, nil
-			}
-			if check(profile, enabled) != nil {
-				return assistantwire.SettingsCopyOutcome{Status: assistantwire.SettingsCopyDenied}, nil
-			}
-			return out, nil
-		}
-		switch err := h.UpdateCopyPreferences(ctx, check); err {
+		})
+		switch err {
 		case errCopyNoChange:
 			return out, nil
-		case errCopyDenied:
-			return assistantwire.SettingsCopyOutcome{Status: assistantwire.SettingsCopyDenied}, nil
 		case errCopyConflict:
 			return assistantwire.SettingsCopyOutcome{Status: assistantwire.SettingsCopyConflict}, nil
 		case nil:

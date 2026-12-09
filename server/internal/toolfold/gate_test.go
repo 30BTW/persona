@@ -38,9 +38,9 @@ func TestDecideFoldingPartialSizesStillFolds(t *testing.T) {
 // TestDecideFoldingFullCoverageWithinBudgetExempts: complete sizes whose total is at or under the scene budget
 // keep every tool direct with Fold=false.
 func TestDecideFoldingFullCoverageWithinBudgetExempts(t *testing.T) {
-	names := []string{"ask_user", "todo_list", "inbox_move"}
+	names := []string{"ask_user", "todo_list", SettingsToolName}
 	sizes := sizesMap(names, 100) // 300 bytes << Ordinary budget
-	plan := Decide(NewInput(SceneOrdinary, names, WithFolding(true), WithSizes(sizes)))
+	plan := Decide(NewInput(SceneOrdinary, names, WithFolding(true), WithDeferring(true), WithSizes(sizes)))
 	if plan.Fold() {
 		t.Fatal("fully covered list within budget must not fold")
 	}
@@ -76,13 +76,13 @@ func TestDecideFoldingKeepsAgentCommunicationDirect(t *testing.T) {
 }
 
 // TestDecideFoldingS2NeverEagerEvenWithAllSwitches: the hard invariant — an S2 tool is never direct in a folding
-// plan even when TaskKernel/SettingsV2/PageRoutine/Leader overrides are all on and a declaration callback is absent.
+// plan even when TaskKernel/PageRoutine/Leader overrides are all on and a declaration callback is absent.
 func TestDecideFoldingS2NeverEagerEvenWithAllSwitches(t *testing.T) {
 	s2 := []string{"secret_run", "computer_run", "browser_run", "iphone_do", "cloud_host_action",
 		"model_probe", "machine_redeploy", "launcher_import", "skill_import"}
-	names := namesWithExtras(Core(SceneMain), append(s2, "task_list", "task_create", "persona_settings", "page")...)
+	names := namesWithExtras(Core(SceneMain), append(s2, "task_list", "task_create", SettingsToolName, "page")...)
 	plan := Decide(NewInput(SceneMain, names,
-		WithFolding(true), WithTaskKernel(true), WithSettingsV2(true), WithPageRoutine(true), WithLeader(true),
+		WithFolding(true), WithTaskKernel(true), WithPageRoutine(true), WithLeader(true),
 		WithSizes(sizesMap(names, 3000))))
 	if !plan.Fold() {
 		t.Fatal("fixture should fold")

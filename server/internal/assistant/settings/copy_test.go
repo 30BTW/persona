@@ -13,22 +13,20 @@ import (
 )
 
 type copyTestHost struct {
-	enabled, enabledOnSave bool
-	mainTasksQuiet         *bool
-	writes, relays         int
+	mainTasksQuiet *bool
+	writes, relays int
 }
 
-func (h *copyTestHost) CopyManager() assistantwire.ManagerID   { return "m-010203" }
-func (h *copyTestHost) SettingsV2Enabled(context.Context) bool { return h.enabled }
-func (h *copyTestHost) ReadCopyPreferences(context.Context) (CopyPreferences, bool, error) {
+func (h *copyTestHost) CopyManager() assistantwire.ManagerID { return "m-010203" }
+func (h *copyTestHost) ReadCopyPreferences(context.Context) (CopyPreferences, error) {
 	return CopyPreferences{
 		assistantwire.CopyMainTasksQuiet: BindCopyPreference(&h.mainTasksQuiet, h.mainTasksQuiet == nil || *h.mainTasksQuiet),
-	}, h.enabled, nil
+	}, nil
 }
 
-func (h *copyTestHost) UpdateCopyPreferences(ctx context.Context, edit func(CopyPreferences, bool) error) error {
-	profile, _, _ := h.ReadCopyPreferences(ctx)
-	if err := edit(profile, h.enabledOnSave); err != nil {
+func (h *copyTestHost) UpdateCopyPreferences(ctx context.Context, edit func(CopyPreferences) error) error {
+	profile, _ := h.ReadCopyPreferences(ctx)
+	if err := edit(profile); err != nil {
 		return err
 	}
 	h.writes++
@@ -43,7 +41,7 @@ func (h *copyTestHost) RelayCopyTarget(context.Context, assistantwire.SettingsCo
 }
 
 func TestSettingsCopyRejectsNonportableKeys(t *testing.T) {
-	h := &copyTestHost{enabled: true, enabledOnSave: true}
+	h := &copyTestHost{}
 	mux := http.NewServeMux()
 	CopyRoutes(func(route string, f http.HandlerFunc) { mux.Handle(route, f) }, h)
 	for _, key := range []assistantwire.SettingsCopyKey{
@@ -78,8 +76,8 @@ func TestSettingsCopyRejectsNonportableKeys(t *testing.T) {
 	}
 }
 
-func TestSettingsCopyTargetRechecksGateAndSavedValues(t *testing.T) {
-	h := &copyTestHost{enabled: true}
+func TestSettingsCopyTargetRechecksSavedValues(t *testing.T) {
+	h := &copyTestHost{}
 	change := CopyTargetHandler(h)
 	edit := assistantwire.SettingsCopyEdit{Values: []assistantwire.SettingsCopyValue{{Key: assistantwire.CopyMainTasksQuiet, Value: false}}}
 	call := func(want assistantwire.SettingsCopyStatus) assistantwire.SettingsCopyOutcome {
@@ -95,12 +93,10 @@ func TestSettingsCopyTargetRechecksGateAndSavedValues(t *testing.T) {
 		t.Fatalf("preview = %+v, saved = %v, writes = %d", preview, h.mainTasksQuiet, h.writes)
 	}
 	edit.Apply, edit.Revision = true, preview.Revision
-	call(assistantwire.SettingsCopyDenied) // The flag went off between admission and the write lock.
-	h.enabledOnSave = true
 	h.mainTasksQuiet = new(true) // The explicit write resolves to the old default but still changes the revision.
 	call(assistantwire.SettingsCopyConflict)
 	if h.writes != 0 || !*h.mainTasksQuiet {
-		t.Fatal("a denied or conflicting target was written")
+		t.Fatal("a conflicting target was written")
 	}
 	edit.Revision = ""
 	call(assistantwire.SettingsCopyConflict) // A target that recovered after preview has no approved before-image.

@@ -612,7 +612,7 @@ func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settin
 	mcpSettings := func(v Settings) settings.MCPToolSettings {
 		v = s.effective(ctx, v)
 		return settings.NewMCPToolSettings(v.ToolFolding, v.LoadAllTools, v.WorkGuide, v.Dashboards, v.OwnerReplyApproval,
-			s.SettingsV2Enabled(ctx), v.WaitUntil != nil && *v.WaitUntil, v.MachineID, v.Main, v.mainRouteMachine(),
+			v.WaitUntil != nil && *v.WaitUntil, v.MachineID, v.Main, v.mainRouteMachine(),
 			v.BackgroundSupervisor, cmp.Or(v.BackgroundSupervisorMachineID, v.MachineID), v.Leaders)
 	}
 	before := mcpSettings(v)
@@ -695,9 +695,6 @@ func (v Settings) hasTaskWorkspaceSettings() bool {
 func (v Settings) promptContextDedupOn() bool {
 	return v.PromptContextDedup != nil && *v.PromptContextDedup
 }
-
-// SettingsV2Enabled reports that Settings v2 is standard for every assistant.
-func (s *Service) SettingsV2Enabled(context.Context) bool { return true }
 
 func (v Settings) restartAutoResumeOn() bool {
 	return v.RestartAutoResume != nil && *v.RestartAutoResume
@@ -1507,7 +1504,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ConversationTopicsContext:       settings.BoolOn(v.ConversationTopicsContext),
 		ConversationTopicsAuto:          settings.BoolOn(v.ConversationTopicsAuto),
 		TasksKernel:                     true,
-		SettingsV2:                      s.SettingsV2Enabled(ctx),
+		SettingsV2:                      true,
 		TodosV2:                         true,
 		TodosV2AutoSeen:                 v.todosV2AutoSeenMode(),
 		TodosV2PendingReviewSLAHours:    v.todosV2PendingReviewSLAHours(),

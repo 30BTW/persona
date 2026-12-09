@@ -22,9 +22,9 @@ func namesWithExtras(core []string, extras ...string) []string {
 // TestDecideFoldingLoadAllNeverFolds: load_all=true forces Fold=false and every tool direct even when the list is
 // far over the scene budget.
 func TestDecideFoldingLoadAllNeverFolds(t *testing.T) {
-	names := namesWithExtras(Core(SceneMain), "inbox_move", "computer_run", "mail_send")
+	names := namesWithExtras(Core(SceneMain), "inbox_move", "computer_run", "mail_send", SettingsToolName)
 	in := NewInput(SceneMain, names,
-		WithFolding(true), WithLoadAll(true), WithSizes(sizesMap(names, 4000)))
+		WithFolding(true), WithLoadAll(true), WithDeferring(true), WithSizes(sizesMap(names, 4000)))
 	plan := Decide(in)
 	if plan.Fold() {
 		t.Fatal("load_all=true must set Fold=false")
@@ -140,14 +140,14 @@ func TestDecideFoldingPageRoutineKeepsPageDirect(t *testing.T) {
 	}
 }
 
-// TestDecideFoldingSettingsV2AndKernelOverridesApply: the migrated special cases adjust the scene-core base too.
-func TestDecideFoldingSettingsV2AndKernelOverridesApply(t *testing.T) {
+// TestDecideFoldingSettingsAndKernelOverridesApply: the special cases adjust the scene-core base too.
+func TestDecideFoldingSettingsAndKernelOverridesApply(t *testing.T) {
 	// Main core contains todo_list/todo_get/todo_update; Task Kernel forces those deferred and task_list eager.
 	names := namesWithExtras(Core(SceneMain), SettingsToolName, "task_list", "task_get", "task_create", "task_update",
 		"agent_archive", "direction_name", "inbox_move", "mail_send", "computer_run", "secret_run",
 		"browser_run", "iphone_do", "cloud_host_action", "model_probe", "machine_redeploy", "launcher_import",
 		"skill_import", "conn_read", "extension_foo", "calendar_create", "mail_read", "phone_notify")
-	plan := Decide(NewInput(SceneMain, names, WithFolding(true), WithTaskKernel(true), WithSettingsV2(true),
+	plan := Decide(NewInput(SceneMain, names, WithFolding(true), WithTaskKernel(true),
 		WithSizes(sizesMap(names, 2000))))
 	if !plan.Fold() {
 		t.Fatal("fixture should fold")
@@ -156,7 +156,7 @@ func TestDecideFoldingSettingsV2AndKernelOverridesApply(t *testing.T) {
 		return plan.DeferAt(slices.Index(names, name))
 	}
 	if !mark(SettingsToolName) {
-		t.Error("SettingsV2: persona_settings must be deferred")
+		t.Errorf("%s must be deferred", SettingsToolName)
 	}
 	for _, name := range []string{"task_list", "task_get", "task_create", "task_update"} {
 		if mark(name) {
@@ -193,9 +193,9 @@ func TestNewInputDefaultsAndOptions(t *testing.T) {
 		t.Fatalf("zero options changed defaults: %+v", in)
 	}
 	in = NewInput(SceneAgent, []string{"a"}, WithFolding(true), WithLoadAll(true), WithTaskKernel(true),
-		WithSettingsV2(true), WithPageRoutine(true), WithLeader(true), WithGuide(true), WithCleanRound(true),
+		WithPageRoutine(true), WithLeader(true), WithGuide(true), WithCleanRound(true),
 		WithDeferring(true), WithSizes(map[string]int{"a": 1}), WithSensitivity(BuiltinSensitivity))
-	if !in.folding || !in.loadAll || !in.taskKernel || !in.settingsV2 || !in.pageRoutine || !in.leader ||
+	if !in.folding || !in.loadAll || !in.taskKernel || !in.pageRoutine || !in.leader ||
 		!in.guide || !in.cleanRound || !in.deferring || in.sizes["a"] != 1 || in.sensitivity("secret_run") != SensitivityHigh {
 		t.Fatalf("options not applied: %+v", in)
 	}

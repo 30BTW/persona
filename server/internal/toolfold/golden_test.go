@@ -59,11 +59,10 @@ type legacyFacts struct {
 	guide       bool
 	cleanRound  bool
 	taskKernel  bool
-	settingsV2  bool
 }
 
-// referenceLegacyMarks is the pre-ST1 withToolLoading per-tool rule copied verbatim (server/internal/assistant/
-// tool_loading.go at the ST1 base), over the same migrated tables. It is the golden oracle for the migration.
+// referenceLegacyMarks is the pre-ST1 withToolLoading per-tool rule with Settings v2 enabled, over the same
+// migrated tables. It is the golden oracle for the legacy loading policy.
 func referenceLegacyMarks(names []string, f legacyFacts) (deferMark, guideMark []bool) {
 	deferMark = make([]bool, len(names))
 	guideMark = make([]bool, len(names))
@@ -72,7 +71,7 @@ func referenceLegacyMarks(names []string, f legacyFacts) (deferMark, guideMark [
 			!(f.cleanRound && (name == "task_plan" || GrantSafeTools[name]))
 		eager := slices.Contains(LegacyCoreTools, name) || (f.leader && slices.Contains(LegacyLeaderCoreTools, name)) ||
 			(f.pageRoutine && name == PageToolName)
-		if name == SettingsToolName && f.settingsV2 {
+		if name == SettingsToolName {
 			eager = false
 		}
 		if f.deferring && f.taskKernel {
@@ -123,7 +122,7 @@ func goldenNames() []string {
 }
 
 // TestDecideLegacyGoldenAllBranches pins Decide(folding=false) mark-for-mark against the copied old rule for every
-// withToolLoading branch the task matrix lists: main, leader, pageRoutine, TaskKernel, SettingsV2, load_all, guest,
+// withToolLoading branch the task matrix lists: main, leader, pageRoutine, TaskKernel, load_all, guest,
 // Work Guide and clean-round grant.
 func TestDecideLegacyGoldenAllBranches(t *testing.T) {
 	names := goldenNames()
@@ -133,8 +132,6 @@ func TestDecideLegacyGoldenAllBranches(t *testing.T) {
 		"pageRoutine":               {deferring: true, pageRoutine: true},
 		"taskKernel main":           {deferring: true, taskKernel: true},
 		"taskKernel leader":         {deferring: true, leader: true, taskKernel: true},
-		"settingsV2":                {deferring: true, settingsV2: true},
-		"settingsV2 taskKernel":     {deferring: true, settingsV2: true, taskKernel: true},
 		"load_all clears deferring": {deferring: false},
 		"guest no deferral":         {deferring: false},
 		"agent no deferral":         {deferring: false},
@@ -142,17 +139,16 @@ func TestDecideLegacyGoldenAllBranches(t *testing.T) {
 		"workGuide taskKernel":      {deferring: true, guide: true, taskKernel: true},
 		"cleanRound grant":          {deferring: true, guide: true, cleanRound: true},
 		"cleanRound without guide":  {deferring: true, cleanRound: true},
-		"leader pageRoutine kernel settingsV2 guide clean": {
+		"leader pageRoutine kernel guide clean": {
 			deferring: true, leader: true, pageRoutine: true, taskKernel: true,
-			settingsV2: true, guide: true, cleanRound: true,
+			guide: true, cleanRound: true,
 		},
 	}
 	for branch, f := range branches {
 		t.Run(branch, func(t *testing.T) {
 			in := NewInput(SceneMain, names,
 				WithDeferring(f.deferring), WithLeader(f.leader), WithPageRoutine(f.pageRoutine),
-				WithGuide(f.guide), WithCleanRound(f.cleanRound), WithTaskKernel(f.taskKernel),
-				WithSettingsV2(f.settingsV2))
+				WithGuide(f.guide), WithCleanRound(f.cleanRound), WithTaskKernel(f.taskKernel))
 			plan := Decide(in)
 			if plan.Fold() {
 				t.Fatal("legacy mode must report Fold=false")
@@ -189,7 +185,7 @@ func TestDecideLegacyGoldenAllBranches(t *testing.T) {
 // reference implementation.
 func TestLegacyBranchKeyNames(t *testing.T) {
 	names := []string{
-		"agent_read", "ask_user", "lark_chats", "task_plan", "persona_settings", // legacy core
+		"agent_read", "ask_user", "lark_chats", "task_plan", SettingsToolName, // legacy core
 		"agent_transfer", "leader_progress", "todo_create", "ask_escalate", "direction_name", // leader only
 		"page",                                                // page routine
 		"task_list", "task_get", "task_create", "task_update", // kernel eager
@@ -204,8 +200,7 @@ func TestLegacyBranchKeyNames(t *testing.T) {
 	decide := func(f legacyFacts) Plan {
 		return Decide(NewInput(SceneMain, names,
 			WithDeferring(f.deferring), WithLeader(f.leader), WithPageRoutine(f.pageRoutine),
-			WithGuide(f.guide), WithCleanRound(f.cleanRound), WithTaskKernel(f.taskKernel),
-			WithSettingsV2(f.settingsV2)))
+			WithGuide(f.guide), WithCleanRound(f.cleanRound), WithTaskKernel(f.taskKernel)))
 	}
 	mark := func(p Plan, name string) (defer_, guide bool) {
 		i := slices.Index(names, name)
@@ -215,12 +210,15 @@ func TestLegacyBranchKeyNames(t *testing.T) {
 		return p.DeferAt(i), p.WorkGuideAt(i)
 	}
 
-	// Main default: core eager, leader-only and unknown deferred.
+	// Main default: settings, leader-only and unknown tools are deferred.
 	p := decide(legacyFacts{deferring: true})
-	for _, name := range []string{"agent_read", "ask_user", "lark_chats", "task_plan", "persona_settings"} {
+	for _, name := range []string{"agent_read", "ask_user", "lark_chats", "task_plan"} {
 		if d, _ := mark(p, name); d {
 			t.Errorf("main: core %s must be eager", name)
 		}
+	}
+	if d, _ := mark(p, SettingsToolName); !d {
+		t.Errorf("main: %s must be deferred", SettingsToolName)
 	}
 	for _, name := range []string{"agent_transfer", "todo_create", "page", "task_list", "inbox_move", "computer_run"} {
 		if d, _ := mark(p, name); !d {
@@ -256,18 +254,8 @@ func TestLegacyBranchKeyNames(t *testing.T) {
 		}
 	}
 
-	// Settings v2 defers persona_settings even though it is a legacy core tool.
-	p = decide(legacyFacts{deferring: true, settingsV2: true})
-	if d, _ := mark(p, SettingsToolName); !d {
-		t.Error("settingsV2: persona_settings must be deferred")
-	}
-	p = decide(legacyFacts{deferring: true})
-	if d, _ := mark(p, SettingsToolName); d {
-		t.Error("settingsV2 off: persona_settings must stay eager")
-	}
-
 	// load_all / guest / agent: the adapter clears deferring before Decide, so every mark is eager.
-	for _, f := range []legacyFacts{{deferring: false}, {deferring: false, taskKernel: true, settingsV2: true}} {
+	for _, f := range []legacyFacts{{deferring: false}, {deferring: false, taskKernel: true}} {
 		p = decide(f)
 		for i := range names {
 			if p.DeferAt(i) {

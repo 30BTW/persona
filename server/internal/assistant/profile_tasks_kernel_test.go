@@ -110,8 +110,8 @@ func TestSettingsV2ProfileLifecycle(t *testing.T) {
 				}
 				receipt(http.MethodGet, path, "")
 				receipt(http.MethodGet, path+"?archived=true", "")
-				if !s.SettingsV2Enabled(ctx) || rawSetting(t, s, settingsKey) != string(initial) {
-					t.Fatal("settings v2 should be enabled without changing the stored profile")
+				if rawSetting(t, s, settingsKey) != string(initial) {
+					t.Fatal("reading the profile changed the stored preference")
 				}
 
 				s.originSet(ctx, "server", "extension-chat", OriginExtension, "", "example-ext")

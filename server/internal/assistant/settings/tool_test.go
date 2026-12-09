@@ -20,14 +20,10 @@ import (
 
 type catalogHost struct {
 	*platformtest.FakeBase
-	enabled     bool
-	own, ext    []assistantwire.Setting
-	extFilter   assistantwire.SettingsFilter
-	extErr      error
-	extRequests int
+	own, ext  []assistantwire.Setting
+	extFilter assistantwire.SettingsFilter
+	extErr    error
 }
-
-func (h *catalogHost) SettingsV2Enabled(context.Context) bool { return h.enabled }
 
 func (h *catalogHost) ManagerSettings(context.Context) iter.Seq[assistantwire.Setting] {
 	return slices.Values(h.own)
@@ -35,11 +31,9 @@ func (h *catalogHost) ManagerSettings(context.Context) iter.Seq[assistantwire.Se
 
 func (h *catalogHost) ListExtensionSettings(_ context.Context, f assistantwire.SettingsFilter) (assistantwire.SettingsCatalog, error) {
 	h.extFilter = f
-	h.extRequests++
 	return settingscatalog.Filter(f, slices.Values(h.ext)), h.extErr
 }
 
-func (*catalogHost) SkipLegacySetting(key string) bool { return key == "assistant.disabled_module" }
 func (*catalogHost) RunHubSetting(context.Context, assistantwire.ToolCall) proto.ToolResult {
 	return proto.TextResult("hub action", false)
 }
@@ -56,38 +50,8 @@ func runList(t *testing.T, h toolHost, args string) proto.ToolResult {
 	})
 }
 
-func TestSettingsListLegacyOutput(t *testing.T) {
+func TestSettingsListFiltersAndIsolatesOwners(t *testing.T) {
 	h := &catalogHost{FakeBase: platformtest.NewBase(t), own: []assistantwire.Setting{
-		{Key: "assistant.notes", Title: "About me", About: "the owner's notes", Value: "a string", Actions: []string{"get", "set"}},
-	}}
-	var hubErr error
-	h.HandleAppCalls(func(_ context.Context, app, method string, p any) (any, error) {
-		raw, _ := json.Marshal(p)
-		if app != assistantwire.AppSettings || method != assistantwire.SettingsList || string(raw) != "{}" {
-			t.Fatalf("legacy request = %s %s %s", app, method, raw)
-		}
-		return assistantwire.SettingsCatalog{Settings: []assistantwire.Setting{
-			{Key: "inbox.rules", Title: "Inbox rules", About: "how to sort", Actions: []string{"get"}},
-			{Key: "assistant.disabled_module", Title: "Obsolete"},
-		}}, hubErr
-	})
-	const want = "Settings you can read and (with the user's approval on the phone) change:\n" +
-		"- assistant.notes (About me): the owner's notes. Actions: get, set. Value: a string.\n" +
-		"- inbox.rules (Inbox rules): how to sort. Actions: get.\n" +
-		"Routines and follow-ups have their own tools (schedule_routine, schedule_followup); knowledge base tags are kb_update. " +
-		"Not changeable here: tokens, pairing, devices, the machines the hub reaches, permission modes."
-	res := runList(t, h, `{"category":"inbox","query":{"legacy_ignored_this":true}}`)
-	if res.IsError || res.Content[0].Text != want || h.extRequests != 0 {
-		t.Fatalf("legacy output = %+v; extension calls = %d", res, h.extRequests)
-	}
-	hubErr = errors.New("hub unavailable")
-	if res := runList(t, h, `{}`); !res.IsError || res.Content[0].Text != hubErr.Error() {
-		t.Fatalf("legacy error = %+v", res)
-	}
-}
-
-func TestSettingsV2FiltersAndIsolatesOwners(t *testing.T) {
-	h := &catalogHost{FakeBase: platformtest.NewBase(t), enabled: true, own: []assistantwire.Setting{
 		{Key: "assistant.notes", Title: "About me", About: "the owner's notes", Category: "future-category"},
 		{Key: "assistant.timezone", Title: "Timezone", Category: "future-category"},
 	}, ext: []assistantwire.Setting{
@@ -129,12 +93,12 @@ func TestSettingsV2FiltersAndIsolatesOwners(t *testing.T) {
 	}
 	t.Log("filtered requests reached each owner; either owner can fail independently")
 	if res := runList(t, h, `{"category":42}`); !res.IsError {
-		t.Fatalf("the opted-in list accepted a non-string category: %+v", res)
+		t.Fatalf("the list accepted a non-string category: %+v", res)
 	}
 }
 
-func TestSettingsV2BoundedCatalog(t *testing.T) {
-	h := &catalogHost{FakeBase: platformtest.NewBase(t), enabled: true}
+func TestSettingsListBoundedCatalog(t *testing.T) {
+	h := &catalogHost{FakeBase: platformtest.NewBase(t)}
 	h.SetHello(assistantwire.Hello{Locale: string(i18n.En)})
 	const lastMatch = "the phrase near the end"
 	for i := range 100 {

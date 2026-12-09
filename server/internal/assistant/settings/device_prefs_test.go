@@ -26,9 +26,9 @@ func (h *devicePrefTestHost) AskSetting(_ context.Context, card proto.Interactio
 	return h.ask(card), nil
 }
 
-func newDevicePrefTestHost(t *testing.T, on bool) *devicePrefTestHost {
+func newDevicePrefTestHost(t *testing.T) *devicePrefTestHost {
 	t.Helper()
-	h := &devicePrefTestHost{catalogHost: &catalogHost{FakeBase: platformtest.NewBase(t), enabled: on}}
+	h := &devicePrefTestHost{catalogHost: &catalogHost{FakeBase: platformtest.NewBase(t)}}
 	h.SetHello(assistantwire.Hello{Locale: string(i18n.En)})
 	h.ask = func(proto.Interaction) proto.Resolution {
 		t.Fatal("unexpected approval")
@@ -51,54 +51,33 @@ func devicePrefTestCall(t *testing.T, h toolHost, action, args string) devicewir
 	return result
 }
 
-func TestDevicePrefDisabled(t *testing.T) {
-	h := newDevicePrefTestHost(t, false)
-	h.HandleAppCalls(func(context.Context, string, string, any) (any, error) {
-		t.Fatal("disabled device operation reached the hub")
-		return nil, nil
-	})
-	for _, input := range []struct{ action, args string }{
-		{"list", `{"scope":"device"}`},
-		{"get", `{"key":"device.theme"}`},
-		{"set", `{"key":"device.theme","value":"light"}`},
-		{"reset", `{"scope":"device","key":"device.theme"}`},
-	} {
-		if got := devicePrefTestCall(t, h, input.action, input.args); got.Status != devicewire.DevicePrefStatusDisabled {
-			t.Fatalf("%s returned %+v", input.action, got)
-		}
-	}
-}
-
 func TestDevicePrefConsentAndReadBack(t *testing.T) {
 	yes, no := true, false
 	for _, tc := range []struct {
 		name, action string
 		answer       proto.Resolution
-		disable      bool
 		final        devicewire.DevicePrefResult
 		want         devicewire.DevicePrefStatus
 	}{
-		{"approved reset", "reset", proto.Resolution{Allow: &yes}, false,
+		{"approved reset", "reset", proto.Resolution{Allow: &yes},
 			devicewire.DevicePrefResult{Status: devicewire.DevicePrefStatusOk, Value: devicewire.DevicePrefValueSystem}, devicewire.DevicePrefStatusOk},
-		{"approved set", "set", proto.Resolution{Allow: &yes}, false,
+		{"approved set", "set", proto.Resolution{Allow: &yes},
 			devicewire.DevicePrefResult{Status: devicewire.DevicePrefStatusOk, Value: devicewire.DevicePrefValueLight}, devicewire.DevicePrefStatusOk},
-		{"denied", "reset", proto.Resolution{Allow: &no}, false,
+		{"denied", "reset", proto.Resolution{Allow: &no},
 			devicewire.DevicePrefResult{}, devicewire.DevicePrefStatusDenied},
-		{"assistant answered", "reset", proto.Resolution{Allow: &yes, AnsweredBy: proto.AnsweredByAssistant}, false,
+		{"assistant answered", "reset", proto.Resolution{Allow: &yes, AnsweredBy: proto.AnsweredByAssistant},
 			devicewire.DevicePrefResult{}, devicewire.DevicePrefStatusUnanswered},
-		{"remembered allow", "reset", proto.Resolution{Allow: &yes, Remembered: true}, false,
+		{"remembered allow", "reset", proto.Resolution{Allow: &yes, Remembered: true},
 			devicewire.DevicePrefResult{}, devicewire.DevicePrefStatusUnanswered},
-		{"switched off during approval", "reset", proto.Resolution{Allow: &yes}, true,
-			devicewire.DevicePrefResult{}, devicewire.DevicePrefStatusDisabled},
-		{"changed during approval", "reset", proto.Resolution{Allow: &yes}, false,
+		{"changed during approval", "reset", proto.Resolution{Allow: &yes},
 			devicewire.DevicePrefResult{Status: devicewire.DevicePrefStatusConflict}, devicewire.DevicePrefStatusConflict},
-		{"went offline", "reset", proto.Resolution{Allow: &yes}, false,
+		{"went offline", "reset", proto.Resolution{Allow: &yes},
 			devicewire.DevicePrefResult{Status: devicewire.DevicePrefStatusOffline}, devicewire.DevicePrefStatusOffline},
-		{"wrong read-back", "reset", proto.Resolution{Allow: &yes}, false,
+		{"wrong read-back", "reset", proto.Resolution{Allow: &yes},
 			devicewire.DevicePrefResult{Status: devicewire.DevicePrefStatusOk, Value: devicewire.DevicePrefValueLight}, devicewire.DevicePrefStatusUnconfirmed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newDevicePrefTestHost(t, true)
+			h := newDevicePrefTestHost(t)
 			var asked bool
 			var writes int
 			after, label := devicewire.DevicePrefValueSystem, "Follow system"
@@ -117,9 +96,6 @@ func TestDevicePrefConsentAndReadBack(t *testing.T) {
 				if err := json.Unmarshal(card.ToolInput, &preview); err != nil ||
 					preview.Before != "Dark" || preview.After != label || preview.Action != tc.action {
 					t.Fatalf("invalid card preview: %s", card.ToolInput)
-				}
-				if tc.disable {
-					h.enabled = false
 				}
 				return tc.answer
 			}
@@ -151,7 +127,7 @@ func TestDevicePrefConsentAndReadBack(t *testing.T) {
 }
 
 func TestDevicePrefGestureAndAllowlist(t *testing.T) {
-	h := newDevicePrefTestHost(t, true)
+	h := newDevicePrefTestHost(t)
 	var reads int
 	h.HandleAppCalls(func(_ context.Context, _, _ string, in any) (any, error) {
 		req := in.(assistantwire.DevicePrefCall)
@@ -189,7 +165,7 @@ func (h *fleetDevicePrefHost) FleetAutonomyDevicePref(ctx context.Context, call 
 }
 
 func TestDevicePrefFleetAutonomy(t *testing.T) {
-	base := newDevicePrefTestHost(t, true)
+	base := newDevicePrefTestHost(t)
 	base.SetHello(assistantwire.Hello{Locale: string(i18n.En), Assistant: assistantwire.Placement{InternalFleetAutonomy: true}})
 	var audited bool
 	var writes int

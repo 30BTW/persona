@@ -52,9 +52,6 @@ func devicePrefsTool(ctx context.Context, h toolHost, call assistantwire.ToolCal
 	out := func(status devicewire.DevicePrefStatus) proto.ToolResult {
 		return devicePrefToolResult(devicewire.DevicePrefResult{Status: status})
 	}
-	if !h.SettingsV2Enabled(ctx) {
-		return out(devicewire.DevicePrefStatusDisabled), true
-	}
 	if err != nil || (in.Scope != "" && in.Scope != "device") {
 		return out(devicewire.DevicePrefStatusInvalid), true
 	}
@@ -156,9 +153,6 @@ func runDevicePref(ctx context.Context, h toolHost, call assistantwire.ToolCall,
 }
 
 func callDevicePref(ctx context.Context, h toolHost, req assistantwire.DevicePrefCall, option devicePrefOption) assistantwire.DevicePrefReply {
-	if !h.SettingsV2Enabled(ctx) {
-		return assistantwire.DevicePrefReply{DevicePrefResult: devicewire.DevicePrefResult{Status: devicewire.DevicePrefStatusDisabled}}
-	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var reply assistantwire.DevicePrefReply

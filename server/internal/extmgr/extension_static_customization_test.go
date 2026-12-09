@@ -1,9 +1,7 @@
 package extmgr
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,41 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
 )
-
-func TestStaticCustomizationFailsClosedOnProfileErrors(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		status int
-		body   string
-		err    error
-	}{
-		{name: "older assistant", status: http.StatusOK, body: `{}`},
-		{name: "off", status: http.StatusOK, body: `{"settings_v2":false}`},
-		{name: "invalid type", status: http.StatusOK, body: `{"settings_v2":"true"}`},
-		{name: "unexpected status", status: http.StatusServiceUnavailable, body: `{"settings_v2":true}`},
-		{name: "assistant unavailable", err: errors.New("unavailable")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			m := &Manager{opts: Options{Assistant: func(_ context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
-				var req assistantwire.HTTPRequest
-				if method != assistantwire.MethodHTTP || json.Unmarshal(params, &req) != nil ||
-					req.Method != http.MethodGet || req.Path != "/api/v1/assistant" {
-					t.Fatalf("unexpected profile call: %s %s", method, params)
-				}
-				if tc.err != nil {
-					return nil, tc.err
-				}
-				return json.Marshal(assistantwire.HTTPResponse{Status: tc.status, Body: []byte(tc.body)})
-			}}}
-			if m.staticCustomizationEnabled(t.Context()) {
-				t.Fatal("invalid profile enabled customization")
-			}
-		})
-	}
-}
 
 func TestWebSurfacePackAndLiveDiscovery(t *testing.T) {
 	dir := declarativePackage(t, `{"manifest_version":1,"id":"report","name":"Report","version":"1.0.0","contributes":{
@@ -65,10 +30,7 @@ func TestWebSurfacePackAndLiveDiscovery(t *testing.T) {
 		t.Fatalf("pack: %v (%s)", err, stderr.String())
 	}
 
-	m, _ := extensionTestHub(t)
-	m.opts.Assistant = func(context.Context, string, json.RawMessage) (json.RawMessage, error) {
-		return json.Marshal(assistantwire.HTTPResponse{Status: http.StatusOK, Body: []byte(`{"settings_v2":true}`)})
-	}
+	m, _ := extensionTestHub(t) // Static discovery works with no Assistant connection.
 	mux := m.routes()
 	archive := filepath.Join(outDir, "report-1.0.0.tar.gz")
 	status, pv := call(t, mux, http.MethodPost, "/api/v1/extensions/-/preview", m.cfg.Token,
@@ -90,8 +52,16 @@ func TestWebSurfacePackAndLiveDiscovery(t *testing.T) {
 		mux.ServeHTTP(w, r)
 		return w
 	}
+	const listPath = "/api/v1/extensions/-/web-surfaces"
+	w := get(listPath)
+	var list extwire.WebSurfacesResponse
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.WebSurfaces) != 1 ||
+		list.WebSurfaces[0].ID != "summary" {
+		t.Fatalf("discovery: HTTP %d %s", w.Code, w.Body.String())
+	}
+
 	const payloadPath = "/api/v1/extensions/report/-/web-surfaces/summary"
-	w := get(payloadPath)
+	w = get(payloadPath)
 	var payload extwire.WebSurfacePayload
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &payload) != nil || payload.HTML != page {
 		t.Fatalf("payload: HTTP %d %s", w.Code, w.Body.String())
@@ -114,8 +84,7 @@ func TestWebSurfacePackAndLiveDiscovery(t *testing.T) {
 	if err := os.Symlink(index+".saved", index); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	w = get("/api/v1/extensions/-/web-surfaces")
-	var list extwire.WebSurfacesResponse
+	w = get(listPath)
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil || list.WebSurfaces == nil || len(list.WebSurfaces) != 0 {
 		t.Fatalf("a changed package must disappear from discovery: HTTP %d %s", w.Code, w.Body.String())
 	}

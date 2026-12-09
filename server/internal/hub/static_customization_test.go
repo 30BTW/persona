@@ -11,26 +11,23 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extwire"
 )
 
-func TestStaticCustomizationRelayFollowsSettingsV2(t *testing.T) {
-	// The hub relays to the real extension manager, which reads the profile
-	// from the owning assistant through the same wiring as production.
+func TestStaticCustomizationRelayWithoutAssistant(t *testing.T) {
+	// The hub relays to an extension manager with no Assistant connection.
 	var manager atomic.Pointer[extmgr.Manager]
-	prefs := &settingsStore{vals: map[string][]byte{"assistant": []byte(`{"settings_v2":false}`)}}
 	h, _, srv := relayTestHubServing(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if m := manager.Load(); m != nil {
 			m.ServeHTTP(w, r)
 			return
 		}
 		w.WriteHeader(http.StatusServiceUnavailable)
-	}), prefs)
+	}))
 	m := extmgr.New(extmgr.Options{
-		Dir: t.TempDir(), Config: &extmgr.Config{}, Assistant: assistantOf(t, h).bh.Answer,
+		Dir: t.TempDir(), Config: &extmgr.Config{},
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -122,9 +119,4 @@ func TestStaticCustomizationRelayFollowsSettingsV2(t *testing.T) {
 		!strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
 		t.Fatalf("surface headers: %v", w.Header())
 	}
-
-	if status, out := call(t, mux, http.MethodPut, "/api/v1/assistant?manager="+assistantwire.AssistantID, token, `{"settings_v2":false}`); status != http.StatusConflict || out["code"] != "settings_v2_graduated" {
-		t.Fatalf("refuse Settings v2 opt-out: HTTP %d %v", status, out)
-	}
-	get(payloadPath, http.StatusOK, nil)
 }

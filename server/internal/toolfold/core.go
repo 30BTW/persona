@@ -11,8 +11,8 @@ import (
 const (
 	// PageToolName is the Dashboards page tool (assistant/views/pages_tool.go). A page routine keeps it direct.
 	PageToolName = "page"
-	// SettingsToolName is the managed Settings v2 tool (assistant/settings.ToolName). With Settings v2 on it is
-	// deferred even when the legacy core table lists it.
+	// SettingsToolName is the managed Settings tool (assistant/settings.ToolName). When deferral is active,
+	// it is deferred even though the legacy core table lists it.
 	SettingsToolName = "persona_settings"
 )
 
@@ -126,10 +126,9 @@ type Input struct {
 	names       []string // the session's permitted tool names, in list order (after visibility filtering)
 	sizes       map[string]int
 	sensitivity func(string) Sensitivity
-	folding     bool // assistant.tool_folding: false reproduces the pre-ST1 rule byte for byte
+	folding     bool // assistant.tool_folding: false uses the legacy loading policy
 	loadAll     bool // assistant.load_all_tools: force every tool direct
 	taskKernel  bool // Settings.TasksKernel experiment
-	settingsV2  bool // SettingsV2 experiment defers persona_settings
 	pageRoutine bool // this session is a Page routine (keeps the page tool direct)
 	leader      bool // this session is a direction leader (legacy leader supplement)
 	guide       bool // the Work Guide lab is active for this reply
@@ -158,9 +157,6 @@ func WithLoadAll(on bool) Option { return func(in *Input) { in.loadAll = on } }
 
 // WithTaskKernel sets the Task Kernel experiment flag.
 func WithTaskKernel(on bool) Option { return func(in *Input) { in.taskKernel = on } }
-
-// WithSettingsV2 sets the Settings v2 experiment flag.
-func WithSettingsV2(on bool) Option { return func(in *Input) { in.settingsV2 = on } }
 
 // WithPageRoutine marks a Page routine session.
 func WithPageRoutine(on bool) Option { return func(in *Input) { in.pageRoutine = on } }
@@ -215,7 +211,7 @@ func (p Plan) DeferAt(i int) bool { return i >= 0 && i < len(p.deferAt) && p.def
 // WorkGuideAt reports the WorkGuideTool mark for the tool at index i.
 func (p Plan) WorkGuideAt(i int) bool { return i >= 0 && i < len(p.guideAt) && p.guideAt[i] }
 
-// Decide computes the loading marks for one reply. With Folding unset it is the exact migrated withToolLoading rule;
+// Decide computes the loading marks for one reply. With Folding unset it uses the legacy loading policy;
 // with Folding set it applies the scene core sets and the budget/load_all gates (ST1 manager annotation; the protocol
 // meta-tools are ST2).
 func Decide(in Input) Plan {
@@ -286,18 +282,18 @@ func (p *Plan) record(i int, name string, deferLoading, guide bool) {
 	}
 }
 
-// legacyBaseEager is the pre-ST1 base eager membership before the SettingsV2/TaskKernel overrides.
+// legacyBaseEager is the pre-ST1 base eager membership before the Settings and Task Kernel adjustments.
 func legacyBaseEager(name string, in Input) bool {
 	return slices.Contains(LegacyCoreTools, name) ||
 		(in.leader && slices.Contains(LegacyLeaderCoreTools, name)) ||
 		(in.pageRoutine && name == PageToolName)
 }
 
-// applySpecialCases reproduces the Settings v2 and Task Kernel adjustments in the original order. active is the
+// applySpecialCases applies the Settings and Task Kernel adjustments. active is the
 // deferral gate the old loop used (the post-loadAll deferring flag on the legacy path; true while a folding plan
 // actually marks tools).
 func applySpecialCases(name string, eager bool, in Input, active bool) bool {
-	if name == SettingsToolName && in.settingsV2 {
+	if name == SettingsToolName {
 		eager = false
 	}
 	if active && in.taskKernel {

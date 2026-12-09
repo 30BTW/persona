@@ -87,15 +87,15 @@ func (v *Settings) copyPreferences() settings.CopyPreferences {
 		assistantwire.CopyIdleAutoCompact:            settings.BindCopyPreference(&v.IdleAutoCompact, idleAutoCompactOf(*v)),
 	}
 }
-func (h settingsHost) ReadCopyPreferences(ctx context.Context) (settings.CopyPreferences, bool, error) {
+func (h settingsHost) ReadCopyPreferences(ctx context.Context) (settings.CopyPreferences, error) {
 	v, ok := h.s.savedSettings(ctx)
 	if !ok {
-		return nil, false, errAssistantSettingsUnread
+		return nil, errAssistantSettingsUnread
 	}
-	return v.copyPreferences(), h.s.SettingsV2Enabled(ctx), nil
+	return v.copyPreferences(), nil
 }
-func (h settingsHost) UpdateCopyPreferences(ctx context.Context, fn func(settings.CopyPreferences, bool) error) error {
-	_, err := h.s.updateSettings(ctx, func(v *Settings) error { return fn(v.copyPreferences(), h.s.SettingsV2Enabled(ctx)) })
+func (h settingsHost) UpdateCopyPreferences(ctx context.Context, fn func(settings.CopyPreferences) error) error {
+	_, err := h.s.updateSettings(ctx, func(v *Settings) error { return fn(v.copyPreferences()) })
 	return err
 }
 func (h settingsHost) CopySettingsChanged(ctx context.Context) {
@@ -107,8 +107,6 @@ func (h settingsHost) RelayCopyTarget(ctx context.Context, req assistantwire.Set
 	err := h.s.appCall(ctx, assistantwire.AppSettings, assistantwire.AppSettingsCopyTarget, req, &out)
 	return out, err
 }
-
-func (h settingsHost) SettingsV2Enabled(ctx context.Context) bool { return h.s.SettingsV2Enabled(ctx) }
 
 func (h settingsHost) FleetAutonomyDevicePref(ctx context.Context, call assistantwire.ToolCall, card proto.Interaction, key, action string, before, after devicewire.DevicePrefValue, target devicewire.DevicePrefTargetID, save func(context.Context) error) (bool, error) {
 	if !h.s.internalFleetAutonomyCallerOK(ctx, call.MachineID, call.SessionID) {
@@ -139,8 +137,6 @@ func (h settingsHost) ListExtensionSettings(ctx context.Context, filter assistan
 	}
 	return assistantwire.SettingsCatalog{}, nil
 }
-
-func (h settingsHost) SkipLegacySetting(key string) bool { return moduleSettingKeys[key] }
 
 func (h settingsHost) RunHubSetting(ctx context.Context, call assistantwire.ToolCall) proto.ToolResult {
 	return h.s.appTool(ctx, AppSettings, call, call.Arguments)
