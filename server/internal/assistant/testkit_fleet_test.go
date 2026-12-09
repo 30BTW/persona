@@ -1421,7 +1421,9 @@ func startCalls(f *fakeHub, routes ...bool) []map[string]any {
 		}
 		var p map[string]any
 		_ = json.Unmarshal(c.Params, &p)
-		if id, _ := p["client_msg_id"].(string); len(routes) == 0 && (strings.HasPrefix(id, "agent-resume:") || strings.HasPrefix(id, "task-start:")) {
+		if id, _ := p["client_msg_id"].(string); len(routes) == 0 && (strings.HasPrefix(id, "agent-resume:") || strings.HasPrefix(id, "task-start:") || strings.HasPrefix(id, "asend_")) {
+			// Routing ids (agent-resume:/task-start:) and the random per-call agent_send fallback
+			// (#26924) are not part of the exact start-param contract under assertion.
 			delete(p, "client_msg_id")
 		}
 		if src, ok := p["message_source"].(map[string]any); len(routes) == 0 && (p["message_source"] == nil || ok && src["title"] == nil) {

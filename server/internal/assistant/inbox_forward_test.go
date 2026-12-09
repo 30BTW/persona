@@ -932,7 +932,8 @@ func TestInboxTodoForwardLedgerWriteFailureRetries(t *testing.T) {
 		if call.Method == DeviceSessionSend {
 			var p map[string]any
 			if json.Unmarshal(call.Params, &p) == nil {
-				if cid, _ := p["client_msg_id"].(string); cid != "" {
+				if cid, _ := p["client_msg_id"].(string); cid != "" && !strings.HasPrefix(cid, "asend_") {
+					// Skip the random per-call agent_send fallback (#26924); the durable ledger id is what retries must reuse.
 					clientIDs = append(clientIDs, cid)
 				}
 			}
@@ -1017,7 +1018,7 @@ func TestInboxTodoForwardSendUnknownRetriesSameClientIDWithoutFallback(t *testin
 		if call.Method == DeviceSessionSend {
 			var p map[string]any
 			if json.Unmarshal(call.Params, &p) == nil {
-				if cid, _ := p["client_msg_id"].(string); cid != "" {
+				if cid, _ := p["client_msg_id"].(string); cid != "" && !strings.HasPrefix(cid, "asend_") {
 					ids = append(ids, cid)
 				}
 			}
