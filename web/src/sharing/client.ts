@@ -77,9 +77,10 @@ export class SharesClient {
     return this.request<Preview>(`${this.sessionPath}/share-preview?${q}`, "POST", body);
   }
   previewPage(id: string, cursor: string) { return this.request<Preview>(`${this.sessionPath}/share-preview/${encodeURIComponent(id)}?${new URLSearchParams({ cursor, limit: SHARE_PAGE_LIMIT, order: "desc" })}`); }
-  create(policy: CreatePolicy, acknowledgement?: Acknowledgement) {
+  /** `title`: the page's heading, the chat's name as the app shows it; omitted when empty (the hub then uses its own). */
+  create(policy: CreatePolicy, acknowledgement?: Acknowledgement, title = "") {
     return this.request<{ share: ShareMetadata; public_url: string }>(this.sharesBase, "POST", {
-      client_request_id: uuid(), machine: this.machine, session_id: this.session, ...policy,
+      client_request_id: uuid(), machine: this.machine, session_id: this.session, ...(title ? { title } : {}), ...policy,
       ...(acknowledgement ? { acknowledgement } : {}),
     }); // Deliberately one attempt. Check Existing links after a lost response.
   }

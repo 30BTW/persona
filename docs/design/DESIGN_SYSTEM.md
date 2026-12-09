@@ -3466,9 +3466,12 @@ The dialog serves everyday owners: plain words, never enrollment, owners, hubs' 
 - **Links as rows.** Each active link is one row: the address (one line, truncated), **Copy** and **Stop sharing**,
   then a quiet line of what it holds and when it expires, and Edit. Stop sharing asks once (4.4 rung 2) and toasts.
   A new link is copied as it is made and marked. Stopped and expired links fold under one header.
-- **A short form.** Messages (All, From a message, Choose) on the shared segmented track; the latest messages and the
-  picker rows render the message's Markdown (share-preview components, clamped to three lines with a fade), never a
-  stripped copy, so no character is lost. The speaker word is kind-specific and the server sends the authoritative
+- **A short form.** Messages (All, From a message, Choose) on the shared segmented track; with All, a card headed by the
+  link's title (the chat's name as the app shows it, the public page's heading) with the count, the time span and the
+  latest messages. The latest messages, the picker rows and the full preview render a reply's Markdown (share-preview
+  components, clamped to three lines with a fade; a table as its cell text, no chrome), never a stripped copy, and the
+  owner's own messages as plain text, as their chat bubble and the public page show them, so no character is lost or
+  rewritten. The speaker word is kind-specific and the server sends the authoritative
   `target_kind` on the public read (legacy Agent shares normalize to `agent`): an assistant-conversation share names the
   assistant with the frozen snapshot `agent_label` — the same name as the header badge, defaulting to "Persona" — while
   an Agent-session share keeps the generic Agent role word; an older hub without the field fails safe to Agent. The owner
@@ -3483,7 +3486,8 @@ The dialog serves everyday owners: plain words, never enrollment, owners, hubs' 
   position this browser used. A paused publication keeps its preference; saving with new messages on resumes it.
 
 The public viewer is a separate, read-only document with the same palette tokens and work details collapsed (section
-4.7). Web: `web/src/sharing/`, `web/public-share/`, sizes in `web/src/ui/share-tokens.ts` (`ShareSize.dialog` 560,
+4.7). Its header and footer lines put a "·" only between items that are there, drawn by each item and clipped at the
+start of a line, so a wrapped line never starts or ends with one. Web: `web/src/sharing/`, `web/public-share/`, sizes in `web/src/ui/share-tokens.ts` (`ShareSize.dialog` 560,
 `ShareSize.sheet` 760 for the full preview); Android: `AgentShareSheet`; server contract in
 `docs/server/agent-sharing.md`.
 

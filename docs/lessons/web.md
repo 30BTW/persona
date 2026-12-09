@@ -2099,3 +2099,17 @@ refusal is such an item (`API Error: Individual quota reached. … Resets in 91h
 · resets …" while the one before it read the generic "Model request failed". When the hub reads a meaning from an
 error's text, the client reads the item's text with the same rule (`assistantwire.AgyQuotaText` and `agyQuotaLimit` in
 `web/src/lib/api-errors.ts`), and a relative reset counts from the item's own time, not from now.
+
+## Words someone typed are not Markdown; a stylesheet two pages share is one namespace (#27787)
+
+The public share page rendered the owner's messages through its Markdown renderer, and the Share dialog did the same in
+its snippets: `find … -not -path '*/.*'` lost both stars to emphasis, and `1) … 2) …` became a list that swallowed the
+next line, while the chat bubble showed them as typed. The answered-card receipt ran `plainMarkdown()` over a Bash
+approval's ask, which is the command itself. Render the owner's own messages as plain text (`white-space: pre-wrap`)
+wherever they are shown, and take a card's one-line ask from `interactionAskLine` (lib/inbox.ts): a tool approval's or a
+terminal prompt's text stays verbatim, only a question's or a plan's Markdown is stripped. A snippet the hub prepares for
+Markdown must keep its line breaks (devices `shareRecentSnippet`): run onto one line, a table is just pipes.
+
+The public viewer imports `src/ui/share-tokens.css`, so the dialog's `.share-footer` / `.share-footer-note` rules laid out
+the viewer's own footer (a stray dot pushed to the far end). Give an isolated page's elements class names the shared
+stylesheet does not use (`public-share/render.test.ts` checks the footer's against it).

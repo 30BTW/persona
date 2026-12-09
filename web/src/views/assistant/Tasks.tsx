@@ -78,7 +78,7 @@ import {} from "../../lib/compatibility";
 import { reportBoundary } from "../../lib/error-hook";
 import { reloadCardChunk } from "../../lib/card-chunk-reload";
 import { isChunkError } from "../PageBoundary";
-import { interactionAsk, useInbox } from "../../lib/inbox";
+import { interactionAskLine, useInbox } from "../../lib/inbox";
 import { conversationWrapUps } from "../../lib/handoff-card";
 import { useScope } from "../../lib/current-assistant";
 import { answeredLookup, answeredSessions } from "./answered-lookup";
@@ -229,7 +229,7 @@ export function taskAsk(ix: Interaction | undefined): string | undefined {
   if (!ix) return undefined;
   const kicker =
     ix.kind === "plan" ? t("todos.kicker_plan") : ix.kind === "permission" ? t("todos.kicker_permission") : ix.kind === "screen" ? t("todos.kicker_screen") : ix.kind === "elicitation" ? t("todos.kicker_elicitation") : t("todos.kicker_question");
-  const ask = plainMarkdown(interactionAsk(ix).trim()).replace(/\s+/g, " ").trim();
+  const ask = interactionAskLine(ix);
   return ask ? `${t("todos.kicker_line", { kicker })}${ask}` : kicker;
 }
 

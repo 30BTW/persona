@@ -80,11 +80,11 @@ const model = (kind: "agent" | "assistant" = "agent") => new SharingModel(new Sh
 async function flush() {
   for (let i = 0; i < 12; i++) await act(async () => { await Promise.resolve(); });
 }
-async function render(kind: "agent" | "assistant" = "assistant") {
+async function render(kind: "agent" | "assistant" = "assistant", title?: string) {
   const session = { machine_id: "computer-synthetic", session_id: "session-synthetic", manager: "assistant-synthetic" } as Session;
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(createElement(SharingDialog, { session, targetKind: kind, onClose: () => {} })));
+  await act(async () => root.render(createElement(SharingDialog, { session, targetKind: kind, title, onClose: () => {} })));
   await flush();
   return { cleanup: async () => { await act(async () => root.unmount()); host.remove(); } };
 }
@@ -184,6 +184,7 @@ describe("the Share dialog's model", () => {
     const post = calls.find((c) => c.method === "POST" && /agent-shares$/.test(new URL(c.url, "http://x").pathname))!;
     expect(post.body).toMatchObject({ selection: { mode: "all" }, include_future: false, show_tools: false, expires_in_days: 3 });
     expect(post.body?.acknowledgement).toBeUndefined();
+    expect(post.body).not.toHaveProperty("title"); // no name of its own: the hub titles it
     expect(calls.some((c) => c.url.includes("share-preview"))).toBe(false);
     expect(m.state.createdID).toBe("share-new");
     expect(m.state.shares[0].share_id).toBe("share-new");
@@ -388,6 +389,43 @@ describe("the Share dialog", () => {
       expect(text).not.toContain("|---");
       expect(text).not.toContain("###");
       expect(document.querySelector("[data-sharing-recent] h3")?.textContent).toBe("1. Uptime");
+    } finally { await view.cleanup(); }
+  });
+
+  it("titles a new link with the name the app shows, and says that title in the dialog", async () => {
+    const { calls } = hub();
+    const m = new SharingModel(new SharesClient("assistant-synthetic", "computer-synthetic", "session-synthetic", () => true, "agent"), () => {}, () => "Read-only folder check");
+    await m.open();
+    await m.save();
+    expect(calls.find((c) => c.method === "POST" && /agent-shares$/.test(new URL(c.url, "http://x").pathname))?.body?.title).toBe("Read-only folder check");
+    m.dispose();
+
+    await initI18n("en");
+    hub();
+    const view = await render("agent", "Read-only folder check");
+    try {
+      expect(document.querySelector("[data-sharing-summary] [data-sharing-title]")?.textContent).toBe("Read-only folder check");
+    } finally { await view.cleanup(); }
+  });
+
+  it("shows the owner's words as typed and a reply's table as a table in Latest messages", async () => {
+    await initI18n("en");
+    const typed = "Run each verbatim:\n1) find ~/project -not -path '*/.*' | sort\n2) du -sh ~/project/*\nThen summarize **briefly**.";
+    // what the hub sends for the latest messages: each message's lines as written (shareRecentSnippet)
+    const reply = "Here is a summary.\n\n| Item | Notes |\n| --- | --- |\n| Calendar | Meetings and reminders |";
+    hub({ catalog: catalog({ recent_messages: [
+      { message_id: "m1", role: "user", text: typed },
+      { message_id: "m2", role: "assistant", text: reply },
+    ] }) });
+    const view = await render("agent");
+    try {
+      await vi.waitFor(() => expect(document.querySelector("[data-sharing-recent] table")).not.toBeNull());
+      const own = document.querySelector<HTMLElement>("[data-sharing-recent] [data-sharing-plain]")!;
+      expect(own.textContent).toBe(typed);
+      expect(own.querySelector("ol, li, em, strong")).toBeNull();
+      const recent = document.querySelector("[data-sharing-recent]")!.textContent!;
+      expect(recent).not.toContain("| --- |");
+      expect(recent).toContain("Meetings and reminders");
     } finally { await view.cleanup(); }
   });
 

@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -837,8 +838,52 @@ func pageLimit(r *http.Request) (int, error) {
 	}
 	return n, nil
 }
+
+// shareRecentSnippet is the start of a message for the Share dialog's "Latest messages" (#27787): its lines as written,
+// so the dialog's Markdown still sees a table, a list or a code block as one (run into a single line, a table came out
+// as its raw pipes). Control characters other than tabs go, as do trailing spaces and the blank lines past the first
+// in a run. Longer than maxRunes, it is cut at the last line break when that keeps at least half of it, so a table row
+// or a list item is not cut through, else at maxRunes.
 func shareRecentSnippet(raw string, maxRunes int) string {
-	return sanitizeShareText(raw, maxRunes)
+	var b strings.Builder
+	runes, blanks, lastBreak := 0, 0, -1
+	for line := range strings.SplitSeq(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		line = strings.TrimRightFunc(strings.Map(func(r rune) rune {
+			if r != '\t' && unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, line), unicode.IsSpace)
+		if strings.TrimSpace(line) == "" {
+			blanks++
+			continue
+		}
+		if runes > 0 {
+			sep := "\n"
+			if blanks > 0 {
+				sep = "\n\n"
+			}
+			if runes+len(sep) >= maxRunes {
+				break
+			}
+			lastBreak = b.Len()
+			b.WriteString(sep)
+			runes += len(sep)
+		}
+		blanks = 0
+		for _, r := range line {
+			if runes >= maxRunes {
+				out := b.String()
+				if lastBreak >= 0 && utf8.RuneCountInString(out[:lastBreak]) >= maxRunes/2 {
+					out = out[:lastBreak]
+				}
+				return strings.TrimRightFunc(out, unicode.IsSpace)
+			}
+			b.WriteRune(r)
+			runes++
+		}
+	}
+	return strings.TrimRightFunc(b.String(), unicode.IsSpace)
 }
 
 func shareMessageSummary(msgs []devicewire.ShareProjectionMessage) (firstAt, lastAt *time.Time, recent []map[string]any) {

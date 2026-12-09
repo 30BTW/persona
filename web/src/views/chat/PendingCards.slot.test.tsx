@@ -171,6 +171,14 @@ describe("the answered line", () => {
     expect(summary()?.textContent).toContain("允许");
     expect(summary()?.textContent).toContain("run d1");
   });
+
+  it("names the command it allowed exactly as the card showed it", () => {
+    const command = "find ~/project -maxdepth 3 -not -path '*/.*' | sort | head -100; du -sh ~/project/*";
+    const ix = { ...perm("glob"), summary: command, tool_input: { command } } as Interaction;
+    render({ answered: [{ ix, resolution: { allow: true }, at: T0 }] });
+    expect(summary()?.textContent).toContain(command);
+    expect(summary()!.querySelector("[data-answered-about]")?.textContent).toBe(command);
+  });
 });
 
 describe("narrow", () => {

@@ -4,6 +4,7 @@ import { publicPage } from "./api";
 import { createTranslator, resolveLanguage } from "./i18n";
 import { edgeLoaderView, footerView, headerView, jumpControlsView, messageAnchorId, messageView, parseMessageHash, speakerLabel, speakerLabels, workSummaryLabel } from "./render";
 import type { PublicSharePage } from "./types";
+import shareTokens from "../src/ui/share-tokens.css?raw";
 
 const en = createTranslator("en");
 const zh = createTranslator("zh-Hans");
@@ -54,6 +55,19 @@ describe("public message rendering", () => {
     expect(assistantEl.querySelector(".share-user-bubble")).toBeNull();
     expect(assistantEl.querySelector(".share-assistant-turn")).not.toBeNull();
     expect(assistantEl.querySelector<HTMLAnchorElement>("a.share-anchor")?.getAttribute("href")).toBe("#msg-a-1");
+  });
+
+  it("shows the owner's words exactly as typed, never as Markdown, while assistant turns keep Markdown", () => {
+    const typed = "Run these two commands verbatim:\n1) find ~/project -maxdepth 3 -not -path '*/.*' | sort\n2) du -sh ~/project/* 2>/dev/null\nThen summarize **briefly** in `one` line.";
+    const userEl = messageView({ message_id: "u-md", role: "user", text: typed }, en, { highlight: false });
+    const words = userEl.querySelector<HTMLElement>(".share-user-bubble .share-plain-text")!;
+    expect(words.textContent).toBe(typed);
+    expect(words.children).toHaveLength(0);
+    expect(userEl.querySelector(".share-user-bubble ol, .share-user-bubble em, .share-user-bubble strong, .share-user-bubble code")).toBeNull();
+
+    const assistantEl = messageView({ message_id: "a-md", role: "assistant", text: "1) one\n2) **two**" }, en, { highlight: false });
+    expect(assistantEl.querySelector(".share-prose-assistant ol")).not.toBeNull();
+    expect(assistantEl.querySelector(".share-prose-assistant strong")?.textContent).toBe("two");
   });
 
   it("ignores unknown internal markers without rendering provenance, interrupted, or omission labels", () => {
@@ -288,7 +302,35 @@ describe("public header and footer content", () => {
     const unavailableFooter = footerView(null, "en", en);
     expect(unavailableFooter.textContent).toContain("Persona");
     expect(unavailableFooter.textContent).not.toContain("Read-only snapshot");
-    expect(unavailableFooter.classList.contains("share-footer-minimal")).toBe(true);
+    expect(unavailableFooter.classList.contains("share-page-footer-minimal")).toBe(true);
+  });
+
+  it("puts separators only between the footer items that are there, drawn by the items so none is left at a line end", () => {
+    const items = (page: PublicSharePage | null) => [...footerView(page, "en", en).querySelectorAll(".share-page-footer-items > *")];
+    expect(items(samplePage).map((el) => el.textContent)).toEqual(["Persona", "Read-only snapshot", "Expires Dec 14, 2026"]);
+    expect(items({ ...samplePage, expires_at: undefined })).toHaveLength(2);
+    expect(items(null)).toHaveLength(1);
+    // No separator elements of its own: each item draws its dot (style.css), so a missing item leaves none behind.
+    const footer = footerView(samplePage, "en", en);
+    expect(footer.querySelector(".share-meta-sep")).toBeNull();
+    expect(footer.textContent).not.toContain("·");
+    expect(items(samplePage).every((el) => el.classList.contains("share-dot-item"))).toBe(true);
+  });
+
+  it("draws the header's separators the same way, outside the source pill", () => {
+    const header = headerView(samplePage, "en", en);
+    const cells = [...header.querySelectorAll(".share-header-meta > .share-dots > *")];
+    expect(cells.every((el) => el.classList.contains("share-dot-item"))).toBe(true);
+    expect(cells.map((el) => el.textContent)).toHaveLength(3);
+    expect(cells[0].firstElementChild?.classList.contains("share-meta-badge")).toBe(true);
+    expect(header.textContent).not.toContain("·" + "Dec");
+    expect(header.querySelector(".share-meta-sep")).toBeNull();
+  });
+
+  it("gives the footer class names the Share dialog's shared stylesheet does not style", () => {
+    const footer = footerView(samplePage, "en", en);
+    const names = new Set([footer, ...footer.querySelectorAll("*")].flatMap((el) => [...el.classList]));
+    for (const name of names) expect(shareTokens, name).not.toMatch(new RegExp(`\\.${name}(?![\\w-])`));
   });
 });
 

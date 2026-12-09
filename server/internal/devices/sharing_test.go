@@ -791,6 +791,31 @@ func TestShareTitleMetadataAndMetaEndpoint(t *testing.T) {
 	}
 }
 
+// The dialog's "Latest messages" snippet keeps a message's lines, so a table or a list still reads as one there (#27787).
+func TestShareRecentSnippetKeepsLines(t *testing.T) {
+	table := "Hello, I can help.\r\n\n\n\n| Item | Notes |   \n| --- | --- |\n| Calendar | Meetings\x07 and reminders |\n"
+	if got, want := shareRecentSnippet(table, 240), "Hello, I can help.\n\n| Item | Notes |\n| --- | --- |\n| Calendar | Meetings and reminders |"; got != want {
+		t.Fatalf("table snippet = %q, want %q", got, want)
+	}
+	command := "Run:\n1) find ~/project -not -path '*/.*' | sort\n2) du -sh ~/project/*\tdone"
+	if got := shareRecentSnippet(command, 240); got != command {
+		t.Fatalf("command snippet = %q, want it unchanged", got)
+	}
+	// Cut at the last line break once that keeps half the limit: no table row is cut through.
+	rows := "| A | B |\n| --- | --- |\n| one | two |\n| three | four |"
+	if got, want := shareRecentSnippet(rows, 40), "| A | B |\n| --- | --- |\n| one | two |"; got != want {
+		t.Fatalf("cut snippet = %q, want %q", got, want)
+	}
+	// A first line longer than the limit is cut in it, by characters.
+	if got := shareRecentSnippet("中文标题很长需要按字符截断\n第二行", 4); got != "中文标题" {
+		t.Fatalf("long first line = %q, want %q", got, "中文标题")
+	}
+	// A short first line under half the limit does not leave the snippet that short.
+	if got, want := shareRecentSnippet("Hi\nabcdefghijklmnopqrstuvwxyz", 10), "Hi\nabcdefg"; got != want {
+		t.Fatalf("short first line = %q, want %q", got, want)
+	}
+}
+
 func TestSharePublicMetadataHelpers(t *testing.T) {
 	if got := sanitizeShareText("  Line 1\n\tLine 2  ", 200); got != "Line 1 Line 2" {
 		t.Fatalf("sanitizeShareText = %q, want %q", got, "Line 1 Line 2")

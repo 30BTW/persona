@@ -43,13 +43,15 @@ function scope(session: Session, kind: ShareTargetKind) {
     session: [live.machine_id, live.session_id, live.manager, live.source_instance_id] });
 }
 
-export default function SharingDialog({ session, targetKind, onClose }: { session: Session; targetKind?: ShareTargetKind; onClose: () => void }) {
+/** `title`: the chat's name as the page that opened this shows it; a new link is titled with it (its page's heading),
+ *  and the dialog shows it. Undefined when that page shows only a placeholder: the hub then titles the link itself. */
+export default function SharingDialog({ session, targetKind, title, onClose }: { session: Session; targetKind?: ShareTargetKind; title?: string; onClose: () => void }) {
   const kind: ShareTargetKind = targetKind ?? (session.assistant ? "assistant" : "agent");
   const [, redraw] = useState(0); const modelRef = useRef<SharingModel | null>(null);
   const [model, setModel] = useState<SharingModel | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [copyState, setCopyState] = useState<{ key: string; status: "copied" | "failed" } | null>(null);
-  const props = useRef({ session, onClose, kind }); props.current = { session, onClose, kind };
+  const props = useRef({ session, onClose, kind, title }); props.current = { session, onClose, kind, title };
   useEffect(() => {
     const original = scope(session, kind);
     let manager: string;
@@ -61,7 +63,7 @@ export default function SharingDialog({ session, targetKind, onClose }: { sessio
       manager = conflict ? "" : session.manager ?? machine?.manager ?? (defaultKnown() ? defaultManager() : "");
     }
     const client = new SharesClient(manager, session.machine_id, session.session_id, () => scope(props.current.session, props.current.kind) === original, kind);
-    const next = new SharingModel(client, () => redraw((n) => n + 1));
+    const next = new SharingModel(client, () => redraw((n) => n + 1), () => props.current.title?.trim() ?? "");
     modelRef.current = next; setModel(next); void next.open();
     const retire = () => { next.dispose(); props.current.onClose(); };
     const check = () => { if (!client.valid()) retire(); };
@@ -130,7 +132,7 @@ export default function SharingDialog({ session, targetKind, onClose }: { sessio
         {ready && model && !showForm && !editing && model.canCreate() && active.length > 0 && (
           <div><Button tone="quiet" icon="plus" onClick={() => model.newLink()} disabled={state!.busy} testId="sharing-new-link">{label("new")}</Button></div>
         )}
-        {ready && model && showForm && <CreateForm model={model} heading={active.length > 0} />}
+        {ready && model && showForm && <CreateForm model={model} heading={active.length > 0} title={title?.trim()} />}
       </div>
     </Dialog>
     {model && <FullPreviewDialog
@@ -317,11 +319,11 @@ function EditPanel({ model }: { model: SharingModel }) {
   );
 }
 
-function CreateForm({ model, heading }: { model: SharingModel; heading: boolean }) {
+function CreateForm({ model, heading, title }: { model: SharingModel; heading: boolean; title?: string }) {
   return (
     <section className="share-stack" data-sharing-form aria-label={label("new")}>
       {heading && <h3>{label("new")}</h3>}
-      <CatalogSelection model={model} />
+      <CatalogSelection model={model} title={title} />
       <Options model={model} />
     </section>
   );
@@ -494,7 +496,7 @@ export function selectedCount(c: { total_messages?: number; messages: { message_
   return at < 0 || c.total_messages === undefined ? null : c.total_messages - at;
 }
 
-function CatalogSelection({ model }: { model: SharingModel }) {
+function CatalogSelection({ model, title }: { model: SharingModel; title?: string }) {
   const s = model.state, c = s.catalog;
   const selection = s.selection; const group = useId();
   const kind = model.targetKind;
@@ -512,6 +514,7 @@ function CatalogSelection({ model }: { model: SharingModel }) {
       <Choice label={label("selection")} value={selection.mode} disabled={s.busy} options={modes.map((mode) => ({ v: mode, label: label(mode) }))} onChange={(mode) => model.change({ selection: pick(mode as Selection["mode"]) })} />
     </div>
     {selection.mode === "all" ? <div className="share-summary-card" data-sharing-summary>
+      {title && <p className="share-summary-title" data-sharing-title title={title}>{title}</p>}
       <div className="share-summary-meta">
         <span className="share-summary-count" data-sharing-selected="">{label("summary_messages", { count: c.total_messages ?? c.messages.length })}</span>
         {range && <span data-sharing-time-range>· {range}</span>}
@@ -566,11 +569,18 @@ function messageRoleLabel(kind: ShareTargetKind, role: PublicMessage["role"], as
   if (kind !== "assistant") return t("public-share.assistant");
   return assistantName?.trim() || t("public-share.brand");
 }
-/** One message, rendered as Markdown (nothing in it is dropped or rewritten), clamped to a few lines. */
+/** A message's words as the public page shows them: the owner's as typed (plain text, as their chat bubble shows them:
+ *  a command's stars and a "1) … 2) …" stay as they are), a reply's as Markdown. */
+function MessageWords({ message, compact }: { message: PublicMessage; compact?: boolean }) {
+  return message.role === "user"
+    ? <div className="share-text share-plain" data-sharing-plain>{message.text}</div>
+    : <MarkdownOnDemand text={message.text} small compact={compact} sharePreview />;
+}
+/** One message, clamped to a few lines. */
 function MessageSnippet({ message, kind, assistantName }: { message: PublicMessage; kind: ShareTargetKind; assistantName?: string | null }) {
   return <div className="share-snippet" data-sharing-snippet>
     <span className="share-snippet-role">{messageRoleLabel(kind, message.role, assistantName)}</span>
-    <div className="share-snippet-text share-markdown"><MarkdownOnDemand text={message.text} small compact sharePreview /></div>
+    <div className="share-snippet-text share-markdown"><MessageWords message={message} compact /></div>
   </div>;
 }
 function MessageChoice({ message, kind, assistantName, type, name, checked, disabled, onChange }: { message: PublicMessage; kind: ShareTargetKind; assistantName?: string | null; type: "radio" | "checkbox"; name?: string; checked: boolean; disabled: boolean; onChange: () => void }) {
@@ -581,7 +591,7 @@ function MessageChoice({ message, kind, assistantName, type, name, checked, disa
   </label>;
 }
 export function PlainMessage({ message: m, kind = "agent", assistantName }: { message: PublicMessage; kind?: ShareTargetKind; assistantName?: string | null }) {
-  return <article><div className="share-label">{messageRoleLabel(kind, m.role, assistantName)}</div><div className="share-markdown"><MarkdownOnDemand text={m.text} small sharePreview /></div>
+  return <article><div className="share-label">{messageRoleLabel(kind, m.role, assistantName)}</div><div className="share-markdown"><MessageWords message={m} /></div>
     {!!m.execution?.length && <Disclosure className="share-work" panelClassName="flex flex-col gap-2">{m.execution.map((item, index) => {
       const visibleResults = item.kind === "tool" ? (item.results ?? []).filter((r) => r.text.trim().length > 0) : [];
       return <div className="share-box" key={index}>{item.kind === "tool" ? <><strong>{item.name}</strong><p>{label("arguments")}</p><pre>{item.arguments}</pre>{visibleResults.length > 0 && <><p>{label("results")}</p>{visibleResults.map((r, i) => <pre key={i}>{r.text}</pre>)}</>}</> : <>{item.kind === "agent" && <strong>{label("agent_work")}</strong>}<div className="share-markdown"><MarkdownOnDemand text={item.text} small sharePreview /></div></>}</div>;

@@ -85,6 +85,21 @@ function formatDate(iso: string, lang: PublicLang): string {
   }
 }
 
+/**
+ * Items in a row with a "·" between each two (style.css `.share-dots`). Each item after the first draws its own dot, so
+ * only items that are there get one, and the box the row sits in clips the dot of whichever item starts a line: a
+ * wrapped line neither ends nor starts with a dot. Each item is wrapped, so a pill's dot is drawn outside the pill.
+ */
+export function dottedRow(items: HTMLElement[], className = ""): HTMLElement {
+  const row = element("div", undefined, className ? `share-dots ${className}` : "share-dots");
+  for (const item of items) {
+    const cell = element("span", undefined, "share-dot-item");
+    cell.append(item);
+    row.append(cell);
+  }
+  return row;
+}
+
 export function headerView(page: PublicSharePage | null, lang: PublicLang, t: Translator): HTMLElement {
   const header = element("header", undefined, "share-header");
   const inner = element("div", undefined, "share-header-inner");
@@ -107,14 +122,7 @@ export function headerView(page: PublicSharePage | null, lang: PublicLang, t: Tr
     const count = page.total_messages ?? page.messages.length;
     items.push(element("span", t("public-share.messages", { count }), "share-meta-item"));
 
-    items.forEach((item, index) => {
-      if (index > 0) {
-        const sep = element("span", "·", "share-meta-sep");
-        sep.setAttribute("aria-hidden", "true");
-        meta.append(sep);
-      }
-      meta.append(item);
-    });
+    meta.append(dottedRow(items));
     inner.append(meta);
   }
 
@@ -181,29 +189,23 @@ export function jumpControlsView(
   return { nav, startBtn, latestBtn };
 }
 
+/**
+ * The page's footer: the brand, "Read-only snapshot" and the expiry when the link has one, in a dotted row. Its class
+ * names are its own (`share-page-footer…`): the Share dialog's `.share-footer` rules come in with share-tokens.css and
+ * must not lay it out.
+ */
 export function footerView(page: PublicSharePage | null, lang: PublicLang, t: Translator): HTMLElement {
-  const footer = element("footer", undefined, page ? "share-footer" : "share-footer share-footer-minimal");
-
-  const brand = element("span", undefined, "share-footer-brand");
+  const footer = element("footer", undefined, page ? "share-page-footer" : "share-page-footer share-page-footer-minimal");
+  const brand = element("span", undefined, "share-page-footer-brand");
   brand.append(brandMarkIcon(), element("span", t("public-share.brand")));
-
   const items: HTMLElement[] = [brand];
   if (page) {
-    items.push(element("span", t("public-share.readonly_snapshot"), "share-footer-note"));
+    items.push(element("span", t("public-share.readonly_snapshot")));
     if (page.expires_at) {
-      items.push(element("span", t("public-share.expires", { date: formatDate(page.expires_at, lang) }), "share-footer-expiry"));
+      items.push(element("span", t("public-share.expires", { date: formatDate(page.expires_at, lang) }), "share-page-footer-expiry"));
     }
   }
-
-  items.forEach((item, index) => {
-    if (index > 0) {
-      const sep = element("span", "·", "share-meta-sep");
-      sep.setAttribute("aria-hidden", "true");
-      footer.append(sep);
-    }
-    footer.append(item);
-  });
-
+  footer.append(dottedRow(items, "share-page-footer-items"));
   return footer;
 }
 
@@ -420,7 +422,7 @@ export interface MessageViewOptions {
   labels?: { user: string; assistant: string };
 }
 
-/** Renders one shared message: right-aligned soft bubble for user turns, full-width prose + collapsed tools for assistant turns. */
+/** Renders one shared message: the owner's plain words in a right-aligned soft bubble, full-width Markdown prose + collapsed tools for assistant turns. */
 export function messageView(m: PublicShareMessage, t: Translator, optionsOrOpen: boolean | MessageViewOptions = false): HTMLElement {
   const opts: MessageViewOptions = typeof optionsOrOpen === "boolean" ? { open: optionsOrOpen } : optionsOrOpen;
   const anchorId = messageAnchorId(m.message_id);
@@ -437,10 +439,10 @@ export function messageView(m: PublicShareMessage, t: Translator, optionsOrOpen:
     const row = element("div", undefined, "share-user-row");
     const anchor = messageAnchor(anchorId, t);
 
+    // The owner's words as they typed them, as the app's chat bubble shows them: plain text with its line breaks, never
+    // read as Markdown (a command's `'*/.*'` keeps its stars, "1) … 2) …" stays two lines of text).
     const bubble = element("div", undefined, "share-user-bubble");
-    const body = element("div", undefined, "share-prose share-prose-user");
-    body.append(renderMarkdown(m.text, t, { highlight: opts.highlight }));
-    bubble.append(body);
+    bubble.append(element("div", m.text, "share-prose share-prose-user share-plain-text"));
 
     row.append(anchor, bubble);
     article.append(row);

@@ -11,7 +11,7 @@ import { isDelegating } from "./delegate";
 import { supervisorHeld } from "./supervisor-held";
 import { deviceId } from "./device-id";
 import { sessionTitle } from "./format";
-import { interactionAsk } from "./inbox";
+import { interactionAskLine } from "./inbox";
 import { plainMarkdown } from "./plain-markdown";
 import { byTime } from "./times";
 import { requestHome, requestHomeMachine } from "./child-sessions";
@@ -507,7 +507,7 @@ export function waitingCard(interactions: readonly Interaction[], s: Pick<Sessio
  *  (hub interactionPayloadIn); empty when it says nothing. */
 function cardLine(ix: Interaction): string {
   if (ix.kind === "plan") return plainMarkdown((ix.plan ?? "").split("\n").find((l) => l.trim()) ?? ix.summary ?? "");
-  return plainMarkdown(interactionAsk(ix));
+  return interactionAskLine(ix);
 }
 
 const oneLine = (text: string | undefined) => text?.replace(/\s+/g, " ").trim() ?? "";

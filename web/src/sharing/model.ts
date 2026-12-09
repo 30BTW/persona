@@ -172,7 +172,8 @@ export class SharingModel {
   private dead = false;
   private epoch = 0;
   private prepared: { fingerprint: string; policy: CreatePolicy | UpdatePolicy } | null = null;
-  constructor(readonly client: SharesClient, private readonly changed: () => void) {}
+  /** `title`: what a new link is titled (the chat's name as the app shows it); empty leaves it to the hub. */
+  constructor(readonly client: SharesClient, private readonly changed: () => void, private readonly title: () => string = () => "") {}
   get targetKind() { return this.client.targetKind; }
   dispose() {
     this.dead = true; this.epoch++; this.client.dispose();
@@ -487,7 +488,7 @@ export class SharingModel {
     await this.run(async () => {
       if (create) {
         try {
-          const result = await this.client.create(policy as CreatePolicy, acknowledgement); this.valid();
+          const result = await this.client.create(policy as CreatePolicy, acknowledgement, this.title()); this.valid();
           const url = validShareURL(result.public_url);
           if (!url) throw new ShareError("invalid_response");
           const made = sanitizeShare({ ...result.share, public_url: url });

@@ -71,6 +71,8 @@
 .share-stack h3 { font-size: var(--share-heading); font-weight: var(--share-emphasis); }
 .share-work > .share-box + .share-box { margin-top: var(--share-space-s); }
 .share-summary-card { display: flex; flex-direction: column; gap: var(--share-space-s); padding: var(--share-space-m); border-radius: var(--share-radius); background: var(--inset); box-shadow: var(--shadow-hairline); min-width: 0; }
+/* The link's title as its page's heading will read (SharingDialog `title`): the card's first line, two at most. */
+.share-summary-title { margin: 0; font-size: 0.875rem; font-weight: var(--share-emphasis); line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .share-summary-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--share-space-xs) var(--share-space-s); font-size: var(--share-caption); color: var(--ink-2); }
 .share-summary-count { font-weight: var(--share-emphasis); color: var(--ink); }
 .share-recent-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); padding-top: var(--share-space-s); gap: var(--share-space-xs); min-width: 0; }
@@ -145,14 +147,17 @@
 .share-snippet-text { flex: 1; min-width: 0; max-height: 4.5em; overflow: hidden; font-size: var(--share-caption); line-height: 1.5;
   -webkit-mask-image: linear-gradient(to bottom, #000 3em, transparent 4.5em); mask-image: linear-gradient(to bottom, #000 3em, transparent 4.5em); }
 .share-snippet-text > * > :first-child { margin-top: 0; }
+/* The owner's own words (SharingDialog MessageWords): plain text as typed, at the size of the replies' Markdown beside them. */
+.share-plain { margin: 0; font-size: var(--share-caption); line-height: 1.65; color: var(--ink); }
+.share-snippet-text .share-plain { line-height: 1.55; }
 .share-recent-list .share-snippet + .share-snippet { padding-top: var(--share-space-xs); border-top: 1px solid var(--line); }
 .share-picker-row { align-items: flex-start; }
 .share-picker-row input { margin-top: 0.2rem; }
 /* A clamped snippet is a glimpse, not the page: headings at the text's size, no block margins, no table chrome. */
 .share-snippet-text .prose-j :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; line-height: inherit; margin: 0; font-weight: var(--share-emphasis); }
 .share-snippet-text .prose-j > * { margin-top: 0; margin-bottom: 0.25em; }
-.share-snippet-text .prose-j table { font-size: inherit; margin: 0; }
-.share-snippet-text .prose-j :is(th, td) { padding: 0 0.75em 0 0; }
+.share-snippet-text .prose-j table { font-size: inherit; margin: 0; box-shadow: none; border-radius: 0; }
+.share-snippet-text .prose-j :is(th, td) { padding: 0 0.75em 0 0; border: 0; background: none; }
 .share-snippet-text [data-table-copy] { display: none; }
 .share-stack > h3, .share-links > h3 { font-size: 0.9375rem; }
 .share-setting > strong, .share-options .share-toggle strong { font-size: 0.875rem; }
