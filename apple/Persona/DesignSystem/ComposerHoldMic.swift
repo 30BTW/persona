@@ -3,8 +3,9 @@ import BeautifulUI
 import SwiftUI
 
 /// What a held mic is doing, shared by the mic (which takes the finger) and the composer's box (which draws the strip
-/// and the circle under the finger over itself, `ComposerHoldOverlay`).
-@Observable
+/// and the circle under the finger over itself, `ComposerHoldOverlay`). A hold on the unfocused field runs the same
+/// hold (`ComposerFieldHoldCatcher`, #26755): one voice entry, whichever of the two the finger is on.
+@MainActor @Observable
 final class ComposerHold {
     /// The finger is holding the mic and dictation is on; what is heard waits here, not in the draft.
     private(set) var holding = false
@@ -12,8 +13,10 @@ final class ComposerHold {
     var translation: CGSize = .zero
     private(set) var heard = ""
     private(set) var since = Date.now
-    /// The mic's frame in the box (`ComposerHold.space`).
+    /// The mic's frame in the box (`ComposerHold.space`); zero while no mic is on screen.
     var micFrame: CGRect = .zero
+    /// A finger is down on the unfocused field (`ComposerFieldHoldCatcher`): its well draws pressed (`ComposerHoldHint`).
+    private(set) var fieldPressed = false
     /// The draft when the hold began; what is heard goes after it.
     @ObservationIgnored private var draft = ""
     @ObservationIgnored private var run = UUID()
@@ -22,11 +25,14 @@ final class ComposerHold {
 
     /// The finger has held long enough: dictation starts, what it hears kept aside until the finger decides. `hints`
     /// tell it the language spoken (`Dictation.start`), after the draft.
-    func begin(_ dictation: Dictation, text: Binding<String>, hints: [String] = [], reduceMotion: Bool) {
+    /// Returns false when no hold began (a live call, or one already running).
+    @discardableResult
+    func begin(_ dictation: any DictationStarting, text: Binding<String>, hints: [String] = [], reduceMotion: Bool) -> Bool {
+        guard !holding else { return false }
         // A live system call: a note, and no hold begins (dictation would cut the call's microphone).
         if let refusal = dictation.callRefusal {
             AppModel.shared.toast = Toast(refusal)
-            return
+            return false
         }
         draft = text.wrappedValue
         heard = ""
@@ -44,14 +50,20 @@ final class ComposerHold {
             AppModel.shared.toast = Toast(problem, style: .error)
             if let self, self.run == mine { self.end(reduceMotion: reduceMotion) }
         })
+        return true
     }
 
-    func finish(_ outcome: DictationHold.Outcome, _ dictation: Dictation, text: Binding<String>, reduceMotion: Bool) {
+    func finish(_ outcome: DictationHold.Outcome, _ dictation: any DictationStarting, text: Binding<String>, reduceMotion: Bool) {
         guard holding else { return }
-        dictation.stop()
+        dictation.stop(settling: false)
         if outcome == .keep { text.wrappedValue = DictationHold.joined(draft, heard) }
         run = UUID()
         end(reduceMotion: reduceMotion)
+    }
+
+    /// The field's pressed look follows the finger; written only when it changes, so a move redraws nothing.
+    func setFieldPressed(_ pressed: Bool) {
+        if fieldPressed != pressed { fieldPressed = pressed }
     }
 
     #if DEBUG
@@ -98,6 +110,7 @@ struct ComposerHoldMic: View {
                                moved: { hold.translation = $0 },
                                ended: { hold.finish($0, dictation, text: $text, reduceMotion: reduceMotion) }))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ComposerHold.space)) } action: { hold.micFrame = $0 }
+            .onDisappear { hold.micFrame = .zero }
             .micAccessibility(listening: dictation.isListening, id: id, tap: tapped)
             .shellScaled()
             #if DEBUG
@@ -125,7 +138,8 @@ struct ComposerHoldOverlay: View {
         // Each part comes and goes with its own transition: one around them all would hide theirs.
         ZStack(alignment: .topLeading) {
             if hold.holding { strip.transition(.opacity) }
-            if hold.holding { circle }
+            // A field hold while no mic is on screen (voice and stop hold the line): the strip alone.
+            if hold.holding, hold.micFrame != .zero { circle }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

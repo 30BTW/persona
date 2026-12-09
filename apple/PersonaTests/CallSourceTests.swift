@@ -225,7 +225,7 @@ struct CallSourceTests {
         #expect(voice.contains("surface == .call ? deps.microphone.claim(microphoneOwner)"), "a system call gives the microphone away")
 
         let tap = try #require(Self.body(try Self.lines("Persona/DesignSystem/DictationBar.swift"), "func start(_ dictation: any DictationStarting"))
-        let hold = try #require(Self.body(try Self.lines("Persona/DesignSystem/ComposerHoldMic.swift"), "func begin(_ dictation: Dictation"))
+        let hold = try #require(Self.body(try Self.lines("Persona/DesignSystem/ComposerHoldMic.swift"), "func begin(_ dictation: any DictationStarting"))
         for body in [tap, hold] {
             let gate = try #require(body.range(of: "if let refusal = dictation.callRefusal {"))
             #expect(gate.lowerBound < (body.range(of: "withAnimation")?.lowerBound ?? body.endIndex), "the bar opens before the refusal")

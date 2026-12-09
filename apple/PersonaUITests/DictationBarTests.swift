@@ -216,12 +216,20 @@ final class DictationBarTests: XCTestCase {
         XCTAssertEqual(try sent().count, before, "a hold sent the message")
     }
 
-    /// TEST_RUNNER_PERSONA_SHOTS=<dir> (TEST_RUNNER_PERSONA_SHOTS_APPEARANCE names them light / dark): the mic idle, tapped
+    /// TEST_RUNNER_PERSONA_SHOTS=<dir> (TEST_RUNNER_PERSONA_SHOTS_APPEARANCE names them light / dark): the mic idle, the
+    /// field focused (the open card, one mic in its row), tapped
     /// (the bar, ■ where the mic was), held, and held with the finger slid toward cancel (`-showDictationHold`).
     @MainActor func testShots() throws {
         guard ProcessInfo.processInfo.environment["PERSONA_SHOTS"] != nil else { throw XCTSkip("needs PERSONA_SHOTS") }
         openMain()
         shot("mic-idle")
+        field.tap()
+        let hide = app.buttons["shell-composer-dismiss-keyboard"].firstMatch
+        XCTAssertTrue(hide.waitForExistence(timeout: 5), "the field did not take the focus")
+        sleep(1)
+        shot("composer-focused")
+        hide.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard stayed up")
         dictate()
         shot("mic-tapped")
         bar("cancel").tap()
