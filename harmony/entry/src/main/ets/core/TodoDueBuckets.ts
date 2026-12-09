@@ -451,6 +451,29 @@ function zonedOffsetMinutes(utcMs: number, timeZone: string): number {
   return Math.round((asUtc - truncatedUtc) / 60000);
 }
 
+/** Places the Hub's civil day and clock time in the device calendar grid. */
+export function calendarDisplayTime(day: string, dueAt: string, zone: string): number {
+  const cell = new Date(day + 'T00:00:00');
+  if (!dueAt) return cell.getTime();
+  const time = zonedPartsAt(Date.parse(dueAt), resolveZoneName(zone));
+  return cell.setHours(time.hour, time.minute, time.second, 0);
+}
+
+/** Converts a selected cell and clock slot to an instant in the calendar's zone. */
+export function calendarSlotInstant(day: number, minute: number, second: number, zone: string = ''): string {
+  const date = new Date(day);
+  if (!zone || zone === 'Local') {
+    date.setHours(0, minute, second, 0);
+    return date.toISOString();
+  }
+  const wall = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), 0, minute, second);
+  const first = wall - zonedOffsetMinutes(wall, zone) * 60000;
+  const corrected = wall - zonedOffsetMinutes(first, zone) * 60000;
+  const matches = corrected + zonedOffsetMinutes(corrected, zone) * 60000 === wall;
+  // A skipped clock slot advances by the size of the daylight-saving gap.
+  return new Date(matches ? corrected : Math.max(first, corrected)).toISOString();
+}
+
 function zonedMidnightUtcMs(year: number, month: number, day: number, timeZone: string): number {
   const approx = Date.UTC(year, month - 1, day, 0, 0, 0);
   const firstOffset = zonedOffsetMinutes(approx, timeZone);

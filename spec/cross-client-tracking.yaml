@@ -286,10 +286,16 @@ items:
         note: No Core Tasks `/tasks` view or `tasks_kernel` capability routing; remains on the existing To-dos surface.
       harmony:
         status: experiment
-        note: "Default-on `tasks_kernel` Labs switch with Reset and explicit opt-out fallback to standard `/todos` (`LabsSettings.ts`, `LabsSettingsPage.ets`, #25612), `tasks_contracts_v1` capability discovery (`TasksKernel.ts`), `CoreTaskIdle` (all 6 canonical reasons and localized `idle.since` via `TaskIdleReason.ts`), `Waiting on you for`/`Decisions made` sections, `Hand task to an Agent` (new Agent handoff notes/raw payload + existing session `todo_id` messaging), read-only criterion expiry/observation, progress `entry_count`, and `directDetailOnly` split routing across Core Tasks and Personal To-dos (`CoreTasksView.ets`, `TodoWorkspacePage.ets`, `TodoScopeFilter.ts`)."
+        note: >-
+          With `tasks_kernel` on, Core Tasks uses `tasks_contracts_v1` and has every to-do until the selected manager
+          announces `module.personal-todos`. The Personal To-dos tab then uses manager-scoped `/api/v1/modules/personal-todos`
+          for items, due groups, Someday, restore, calendar and delegation to a Core Task. The client also supports the
+          handoff offers and receipts contract (#27129). Opt-out or an older hub returns to standard `/todos` (#25612).
+          Core Tasks includes `CoreTaskIdle` and localized idle reasons, "Waiting on you for" and "Decisions made",
+          Agent handoff, read-only criterion expiry and observations, progress `entry_count`, and `directDetailOnly` routing.
     exit_bar: All mobile clients support `tasks_kernel` capability discovery and Core Tasks vs Personal To-dos routes matching Server contracts, enabling Stage 2 graduation evaluation.
     evidence:
-      issues: [19908, 23118, 23382, 24893, 25201]
+      issues: [19908, 23118, 23382, 24893, 25201, 27129]
       paths:
         - server/internal/assistant/profile.go
         - server/internal/assistant/modules_task_workspace.go
@@ -310,6 +316,7 @@ items:
         - apple/Persona/Features/NavigationSchedules/SidebarNavigationController.swift
         - harmony/entry/src/main/ets/core/LabsSettings.ts
         - harmony/entry/src/main/ets/core/TasksKernel.ts
+        - harmony/entry/src/main/ets/core/PersonalTodos.ts
         - harmony/entry/src/main/ets/core/TodoScopeFilter.ts
         - harmony/entry/src/main/ets/components/LabsSettingsPage.ets
         - harmony/entry/src/main/ets/components/CoreTasksView.ets

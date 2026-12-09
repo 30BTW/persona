@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { testFixture } from './support/test-resources.mjs';
+import { resolveArkTSImport } from './support/arkts-import.mjs';
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -12,12 +13,9 @@ registerHooks({
       return { url: 'persona-todo:repository', shortCircuit: true };
     if (specifier === '../platform/HubTransport' && context.parentURL?.endsWith('/TodoWorkspace.ets'))
       return { url: 'persona-todo:transport', shortCircuit: true };
-    if (specifier === '../core/TodoScopeFilter' && context.parentURL?.endsWith('/TodoWorkspace.ets'))
-      return { url: new URL('../core/TodoScopeFilter.ts', context.parentURL).href, shortCircuit: true };
-    if (specifier === '../core/TodoDueBuckets' && context.parentURL?.endsWith('/TodoWorkspace.ets'))
-      return { url: new URL('../core/TodoDueBuckets.ts', context.parentURL).href, shortCircuit: true };
-    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.'))
-      return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };
+    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {
+      return resolveArkTSImport(specifier, context.parentURL);
+    }
     return next(specifier, context);
   },
   load(url, context, next) {
@@ -151,11 +149,17 @@ function makeHarness(options = {}) {
     scope: 'hub:' + (options.manager || 'work'), connected: true, demo: false,
     todos: (options.todos || []).map((item) => structuredClone(item)),
     sessions: options.sessions || [], machines: options.machines || [machine()], conversations: options.conversations || [],
-    calls: [], views: new Map(), blocked: new Set(), request: options.request, viewLoad: options.viewLoad
+    calls: [], views: new Map(), blocked: new Set(), request: options.request, viewLoad: options.viewLoad,
+    tasksKernel: options.tasksKernel, managers: options.managers || [], features: options.features || []
   };
   const repo = {
-    async call(path, method = 'GET', body = {}) {
+    callPersonalTodo(request, admit) {
+      if (admit && !admit()) throw new HttpFailure(0, 'request_updated');
+      return this.call(request.path, request.method, request.body, request.headers);
+    },
+    async call(path, method = 'GET', body = {}, headers = undefined) {
       const call = { path, method, body: structuredClone(body) };
+      if (headers) call.headers = headers;
       state.calls.push(call);
       if (state.request) return state.request(call, state);
       if (path.split('?')[0] === '/api/v1/todos' && method === 'GET') return { todos: structuredClone(state.todos) };
@@ -206,7 +210,11 @@ function makeHarness(options = {}) {
       if (row.manager === state.manager) return client;
       return state.otherClient;
     },
-    todos: [], features: options.features || []
+    todos: [],
+    get tasksKernel() { return state.tasksKernel; },
+    get managers() { return state.managers; },
+    get features() { return state.features; },
+    rosterDefaultId: state.manager
   };
   return { client, repo, state };
 }
@@ -219,6 +227,179 @@ async function opened(options = {}) {
 }
 
 function pathOnly(path) { return path.split('?')[0]; }
+
+const personalItemsPath = '/api/v1/modules/personal-todos/items';
+const personalFeatures = ['tasks_contracts_v1', 'modules', 'module.personal-todos'];
+
+function personalTodo(id, fields = {}) {
+  return { id, title: 'Personal ' + id, notes: '', created_at: '2026-12-08T10:00:00Z',
+    updated_at: '2026-12-08T10:00:00Z', ...fields };
+}
+
+test('Personal workspace serves list buckets, creation, batch deletion and delegation from the module', async () => {
+  const original = personalTodo('todo_personal');
+  let items = [original];
+  const { workspace, state } = await opened({
+    tasksKernel: true, features: personalFeatures,
+    request({ path, method, body }) {
+      if (path === personalItemsPath && method === 'GET') {
+        return { items, due: { groups: [{ key: 'later', total_count: items.length,
+          visible_count: items.length, todo_ids: items.map(item => item.id) }] } };
+      }
+      if (path === personalItemsPath && method === 'POST') {
+        const item = personalTodo('todo_new', body);
+        items = [...items, item];
+        return { item };
+      }
+      if (path === personalItemsPath + '/todo_personal/delegate') return { task_id: 'todo_core' };
+      if (path === personalItemsPath + '/todo_new' && method === 'DELETE') {
+        items = items.filter(item => item.id !== 'todo_new');
+        return {};
+      }
+      throw new Error('Unexpected route ' + path);
+    }
+  });
+  assert.equal(workspace.source, 'personal_todos');
+  assert.deepEqual(workspace.availableViewModes(), ['list', 'calendar']);
+  assert.equal(workspace.sections()[0]?.key, 'later');
+  assert.equal(workspace.sections()[0]?.rows[0]?.lead.id, original.id);
+  assert.equal(workspace.todoResource(workspace.items[0]).data().item_type, 'personal');
+  assert.equal(await workspace.refreshBoard(), false);
+  assert.deepEqual(await workspace.delegateToCoreTask(workspace.items[0], true), { id: 'todo_core', manager: 'work' });
+  const created = await workspace.createQuick('Add an appointment', '2026-12-20');
+  assert.equal(created?.id, 'todo_new');
+  const detached = workspace.captureBatchOwner();
+  assert.ok(detached);
+  const deleted = await TodoWorkspace.commitDetachedBatchDelete(detached, [{ id: created.id, manager: created.manager }]);
+  assert.equal(deleted.deleted, 1);
+  assert.deepEqual(state.calls.filter(call => call.method !== 'GET').map(call => [call.method, call.path, call.body]), [
+    ['POST', personalItemsPath + '/todo_personal/delegate', {}],
+    ['POST', personalItemsPath, { title: 'Add an appointment', notes: '', due_date: '2026-12-20' }],
+    ['DELETE', personalItemsPath + '/todo_new', {}]
+  ]);
+  assert.ok(state.calls.every(call => call.headers?.['X-Persona-Manager'] === 'work'));
+});
+
+test('Personal detail cold-reads the item and applies edits, completion, marks and deletion to the same address', async () => {
+  let item = personalTodo('todo_detail');
+  const path = personalItemsPath + '/todo_detail';
+  const { client, state } = makeHarness({
+    tasksKernel: true, features: personalFeatures,
+    request(call) {
+      if (call.path === path) {
+        if (call.method === 'PATCH') {
+          if (Object.hasOwn(call.body, 'done')) item = { ...item, done_at: call.body.done ? item.updated_at : undefined };
+          else item = { ...item, ...call.body };
+        }
+        return call.method === 'DELETE' ? {} : { item };
+      }
+      if (call.path === path + '/someday') {
+        item = { ...item, someday_until: call.method === 'PUT' ? '9999-12-31T23:59:59Z' : undefined };
+        return { item };
+      }
+      if (call.path === path + '/restored') {
+        item = { ...item, restored_at: item.updated_at };
+        return { item };
+      }
+      throw new Error('Unexpected route ' + call.path);
+    }
+  });
+  const workspace = createTodoWorkspace();
+  await workspace.open(client, new ResourceRow(item.id, '', 'todo'), false);
+  assert.equal(workspace.selected.id, item.id);
+  workspace.beginEdit(workspace.selected);
+  workspace.setNotesDraft('Pick a time');
+  assert.equal(await workspace.save(), true);
+  assert.equal(workspace.selected.notes, 'Pick a time');
+  assert.equal(await workspace.setDone(workspace.selected, true), true);
+  assert.equal(workspace.selected.isDone(), true);
+  assert.equal(await workspace.setDone(workspace.selected, false), true);
+  assert.equal(workspace.selected.isDone(), false);
+  assert.equal(await workspace.markPersonalTodo(workspace.selected, 'someday'), true);
+  assert.equal(workspace.selected.isSomeday(), true);
+  assert.equal(await workspace.markPersonalTodo(workspace.selected, 'active'), true);
+  assert.equal(workspace.selected.isSomeday(), false);
+  assert.equal(await workspace.markPersonalTodo(workspace.selected, 'restored'), true);
+  assert.equal(workspace.selected.data().restored_at, item.updated_at);
+  assert.equal(await workspace.remove(workspace.selected), true);
+  assert.deepEqual(state.calls.map(call => [call.method, call.path]), [
+    ['GET', path], ['PATCH', path], ['PATCH', path], ['PATCH', path],
+    ['PUT', path + '/someday'], ['DELETE', path + '/someday'], ['PUT', path + '/restored'], ['DELETE', path]
+  ]);
+  assert.ok(state.calls.every(call => call.headers?.['X-Persona-Manager'] === 'work'));
+});
+
+test('Personal calendar keeps the server day, admits schedule edits on mixed items and fences a stale range', async () => {
+  const pending = deferred();
+  const item = personalTodo('todo_mixed', { schedule_only: true, due_at: '2026-12-09T17:00:00Z' });
+  const entry = { id: item.id, title: item.title, day: '2026-12-10', due_at: item.due_at,
+    all_day: false, done: false, reminding: false, schedule_only: true };
+  const { workspace, state } = await opened({
+    tasksKernel: true, features: personalFeatures,
+    request({ path, method, body }) {
+      if (path === personalItemsPath && method === 'GET') return { items: null };
+      if (path.includes('from=2026-12-09')) return pending.promise;
+      if (path.includes('from=2026-12-10')) return { time_zone: 'Asia/Tokyo', entries: [entry] };
+      if (path === personalItemsPath + '/' + item.id) return { item: { ...item, ...body } };
+      throw new Error('Unexpected route ' + path);
+    }
+  });
+  workspace.setCalendar(true, 'day', new Date(2026, 11, 9).getTime());
+  workspace.setCalendar(true, 'day', new Date(2026, 11, 10).getTime());
+  await workspace.refresh();
+  pending.resolve({ time_zone: 'UTC', entries: [] });
+  await pending.promise;
+  const row = workspace.calendarRows()[0];
+  assert.equal(row?.id, item.id);
+  assert.equal(todoDayKey(new Date(row.due)), entry.day);
+  assert.equal(new Date(row.due).getHours(), 2);
+  assert.equal(row.dueBy, Date.parse(item.due_at));
+  assert.equal(workspace.canDelete(row), false);
+  assert.equal(await workspace.setDone(row, true, true), false);
+  await workspace.openRow(row);
+  assert.equal(workspace.selected.scheduleOnly, true);
+  assert.equal(await workspace.updateInlineDetail(workspace.selected, { title: 'Wrong route' }), false);
+  assert.equal(await workspace.updateInlineDetail(workspace.selected, { remind_at: '2026-12-09T16:00:00Z' }), true);
+  assert.ok(state.calls.some(call => call.path.endsWith('/calendar?from=2026-12-10&to=2026-12-11&show_done=true')));
+  assert.ok(state.calls.every(call => call.headers?.['X-Persona-Manager'] === 'work'));
+});
+
+test('Workspace leaves Core as the single home with the module off and only falls back on an opt-out or an older hub', async () => {
+  const { workspace, client, state } = await opened({
+    tasksKernel: true, features: ['tasks_contracts_v1', 'modules'],
+    todos: [todo('todo_old')]
+  });
+  assert.equal(workspace.source, 'core_tasks');
+  assert.deepEqual(state.calls, []);
+
+  state.tasksKernel = false;
+  await workspace.open(client);
+  assert.equal(workspace.source, 'legacy');
+  assert.equal(workspace.items[0].id, 'todo_old');
+  assert.equal(state.calls.at(-1).path, '/api/v1/todos?manager=work');
+
+  state.tasksKernel = true;
+  state.features = [];
+  await workspace.open(client);
+  assert.equal(workspace.source, 'legacy');
+  assert.equal(state.calls.at(-1).path, '/api/v1/todos?manager=work');
+});
+
+test('Workspace keeps a module failure on that source and refuses a captured deletion after capability loss', async () => {
+  const { workspace, state } = await opened({
+    tasksKernel: true, features: personalFeatures,
+    request() { throw new HttpFailure(404, 'not_found'); }
+  });
+  assert.equal(workspace.source, 'personal_todos');
+  assert.equal(workspace.error, 'todo_gone');
+  assert.deepEqual(state.calls.map(call => call.path), [personalItemsPath]);
+  const owner = workspace.captureBatchOwner();
+  assert.ok(owner);
+  state.features = ['tasks_contracts_v1', 'modules'];
+  const result = await TodoWorkspace.commitDetachedBatchDelete(owner, [{ id: 'todo_old', manager: 'work' }]);
+  assert.equal(result.aborted, true);
+  assert.equal(state.calls.length, 1);
+});
 
 test('Got It files an eligible phone row immediately, preserves its list fields and queues Undo behind the owner acknowledgement',async()=>{
   const when=new Date(Date.now()-60000).toISOString(), gate=deferred();

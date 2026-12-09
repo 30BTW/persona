@@ -22,7 +22,7 @@ import {
   toggleBatchItem
 } from '../core/BatchSelection';
 import type { BatchDomainItemMeta, BatchSelectionState, BatchTodoDueTarget, TodoReschedulePreset } from '../core/BatchSelection';
-import { computeDueBoundaryWaitMs, isTodoItemOverdue, parseDueBoundaryMs } from '../core/TodoDueBuckets';
+import { calendarSlotInstant, computeDueBoundaryWaitMs, isTodoItemOverdue, parseDueBoundaryMs } from '../core/TodoDueBuckets';
 import { BatchSelectionBar } from './BatchSelectionBar';
 import type { BatchActionDescriptor } from './BatchSelectionBar';
 import { IconActions } from '../design/IconActions';
@@ -39,7 +39,7 @@ import { ComposeListItemV2, ContentItemV2, LengthMetrics } from '@kit.ArkUI';
 import { ClientModel } from '../models/ClientModel';
 import { toastCenter } from '../models/ToastCenter';
 import { TodoWorkspace, TodoWorkspaceAgent, TodoWorkspaceGroup, TodoWorkspaceItem, TodoWorkspaceSection,
-  TodoWorkspaceSpace, TodoWorkspaceSpaceChoice, TodoCalendarBand, TodoCalendarDrop, type TodoBatchTargetRef, type TodoCalendarDue, type TodoDetachedOwner, todoCalendarDrop, todoDropDue, todoCalendarDays, todoDayKey, todoAgentStateLabel, todoMatchesDue, TODO_DUE_FILTERS, TODO_LIST_ORDERS } from '../models/TodoWorkspace';
+  TodoWorkspaceSpace, TodoWorkspaceSpaceChoice, TodoCalendarBand, TodoCalendarDrop, type TodoBatchTargetRef, type TodoCalendarDue, type TodoDetachedOwner, todoCalendarDrop, todoDropDue, todoCalendarDays, todoDayKey, todoAgentStateLabel, todoMatchesDue, todoWorkspaceSource, TODO_DUE_FILTERS, TODO_LIST_ORDERS } from '../models/TodoWorkspace';
 import { BoundRow, reconcileBoundRows } from '../models/RowBinding';
 import { TODO_HUB_SECTIONS, todoHubLabel } from '../models/TodoHubView';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -79,8 +79,8 @@ import { PersonaSkeleton } from './PersonaSkeleton';
 import { CoreTasksView } from './CoreTasksView';
 import { TODO_SCOPE_OPTIONS, todoScopeLabelKey } from '../core/TodoScopeFilter';
 import type { TodoScopeChoice } from '../core/TodoScopeFilter';
-import { CORE_TASKS_SPLIT_TABS, hasPersonalTodosModule, resolveCoreTasksTitleKey, resolveSplitTodoSide, resolveTodoRowSplitSide, shouldShowCoreTasksSwitcher } from '../core/TasksKernel';
-import type { CoreTasksSplitTab, TasksKernelManagerEntry } from '../core/TasksKernel';
+import { CORE_TASKS_SPLIT_TABS, resolveCoreTasksTitleKey, resolveTodoRowSplitSide } from '../core/TasksKernel';
+import type { CoreTasksSplitTab } from '../core/TasksKernel';
 import {
   isSidebarDerivedNavEnabled,
   parseSidebarDerivedNavEnabled,
@@ -369,9 +369,9 @@ export struct TodoWorkspacePage {
 
   private applySplitRouteForRow(): void {
     if (!this.row || !this.row.id || !this.coreTasksSwitcherEnabled()) return;
-    const loaded = this.workspace.items.find((item: TodoWorkspaceItem) => item.id === this.row?.id);
     const rawData = this.row.data();
     const itemType = Wire.text(rawData, 'item_type').trim();
+    const loaded = itemType || this.row.kind === 'task' ? undefined : this.workspace.findLiveItem(this.row.id, this.row.manager);
     const hasAgent = Wire.rows(rawData, 'agents').length > 0;
     const isAgentFlag = Wire.has(rawData, 'is_agent_task') ? Wire.bool(rawData, 'is_agent_task') : undefined;
     const hasWorkFlag = Wire.has(rawData, 'supervision') ||
@@ -398,7 +398,7 @@ export struct TodoWorkspacePage {
   @Monitor('row', 'list') routeChanged(): void {
     this.applySplitRouteForRow();
     this.syncRowBindings();
-    if (this.pageAvailable && !this.isCoreTasksTabActive()) this.openWorkspace();
+    this.reconcileWorkspaceSource(true);
   }
   @Monitor('createRevision') createRequested(): void {
     if (!this.phoneList || !this.list || !this.visible) return;
@@ -424,24 +424,24 @@ export struct TodoWorkspacePage {
     if (this.coreTasksSwitcherEnabled() && !this.personalTodosEnabled()) {
       this.tasksKernelSplitTab = 'core_tasks';
     }
+    if (!this.list) this.applySplitRouteForRow();
     this.syncRowBindings();
-    if (this.pageAvailable && !this.isCoreTasksTabActive()) this.openWorkspace();
+    this.reconcileWorkspaceSource(true);
   }
   @Monitor('model.connected') connectionChanged(): void {
     if (!this.pageAvailable || this.isCoreTasksTabActive()) return;
     if (this.model.connected) this.refreshWhenReady(true);
     else this.workspace.error = 'offline';
   }
-  @Monitor('model.tasksKernel', 'model.features', 'model.managers')
+  @Monitor('model.tasksKernel', 'model.features', 'model.managers', 'model.rosterDefaultId')
   tasksKernelCapabilityChanged(): void {
     if (!this.pageAvailable) return;
     if (this.coreTasksSwitcherEnabled() && !this.personalTodosEnabled() && this.tasksKernelSplitTab !== 'core_tasks') {
       this.tasksKernelSplitTab = 'core_tasks';
     }
-    if (!this.list) this.applySplitRouteForRow();
-    if (!this.isCoreTasksTabActive() && !this.workspaceInitialized && !this.workspaceOpening) {
-      this.openWorkspace();
-    }
+    if (!this.list && ((!this.workspaceInitialized && !this.workspaceOpening) ||
+      this.workspace.source !== todoWorkspaceSource(this.model, this.row?.manager))) this.applySplitRouteForRow();
+    this.reconcileWorkspaceSource();
   }
   @Monitor('visible') visibilityChanged(): void {
     const becameVisible = !this.lastVisible && this.visible;
@@ -538,7 +538,7 @@ export struct TodoWorkspacePage {
     this.workspaceOpening = true;
     this.workspaceInitialized = false;
     this.queuedRefresh = false;
-    this.workspace.open(this.model, this.row, this.list).catch(() => undefined).finally(() => {
+    this.workspace.open(this.model, this.row, this.list, this.weekStart).catch(() => undefined).finally(() => {
       if (serial !== this.openSerial) return;
       this.workspaceOpening = false;
       this.workspaceInitialized = true;
@@ -547,6 +547,30 @@ export struct TodoWorkspacePage {
         this.workspace.refresh().catch(() => undefined);
       }
     });
+  }
+
+  private reconcileWorkspaceSource(reopen: boolean = false): void {
+    if (!this.pageAvailable) return;
+    const hasWorkspace = this.workspaceInitialized || this.workspaceOpening;
+    const changed = this.workspace.source !== todoWorkspaceSource(this.model, this.row?.manager);
+    if (hasWorkspace && changed) {
+      this.cancelBatchDeleteTimer(true);
+      this.batchSelection = exitBatchSelection();
+      this.dayCardOpen = false;
+      this.clearDrag();
+      this.detailEditor.reset();
+    }
+    if (this.isCoreTasksTabActive()) {
+      if (hasWorkspace && (changed || reopen)) {
+        this.openSerial++;
+        this.workspaceInitialized = false;
+        this.workspaceOpening = false;
+        this.queuedRefresh = false;
+        this.workspace.close();
+      }
+    } else if (!hasWorkspace || changed || reopen) {
+      this.openWorkspace();
+    }
   }
 
   @Monitor('workspace.seenUndo','workspace.saving') seenNoticeChanged():void {
@@ -568,39 +592,12 @@ export struct TodoWorkspacePage {
     if (this.workspaceInitialized) this.workspace.refresh().catch(() => undefined);
   }
 
-  private kernelRosterEntries(): TasksKernelManagerEntry[] {
-    return this.model.managers.map((m: ResourceRow): TasksKernelManagerEntry => {
-      const data = m.data();
-      return {
-        id: m.id,
-        online: m.state === 'online' || Wire.bool(data, 'online', true),
-        tasks_contracts_v1: Wire.has(data, 'tasks_contracts_v1') ? Wire.bool(data, 'tasks_contracts_v1') : undefined,
-        tasks_write_routes_v1: Wire.has(data, 'tasks_write_routes_v1') ? Wire.bool(data, 'tasks_write_routes_v1') : undefined,
-        tasks_inbox_v1: Wire.has(data, 'tasks_inbox_v1') ? Wire.bool(data, 'tasks_inbox_v1') : undefined,
-        tasks_search_v1: Wire.has(data, 'tasks_search_v1') ? Wire.bool(data, 'tasks_search_v1') : undefined,
-        module_features: Wire.has(data, 'module_features') ? Wire.strings(data, 'module_features') : undefined
-      };
-    });
-  }
-
   private coreTasksSwitcherEnabled(): boolean {
-    return shouldShowCoreTasksSwitcher({
-      features: this.model.features,
-      assistantTasksKernel: this.model.tasksKernel,
-      roster: this.kernelRosterEntries(),
-      defaultManager: this.model.rosterDefaultId,
-      targetManager: this.model.profile.manager || this.model.rosterDefaultId
-    });
+    return todoWorkspaceSource(this.model, this.row?.manager) !== 'legacy';
   }
 
   private personalTodosEnabled(): boolean {
-    return hasPersonalTodosModule({
-      features: this.model.features,
-      assistantTasksKernel: this.model.tasksKernel,
-      roster: this.kernelRosterEntries(),
-      defaultManager: this.model.rosterDefaultId,
-      targetManager: this.model.profile.manager || this.model.rosterDefaultId
-    });
+    return todoWorkspaceSource(this.model, this.row?.manager) === 'personal_todos';
   }
 
   private isCoreTasksTabActive(): boolean {
@@ -691,12 +688,15 @@ export struct TodoWorkspacePage {
 
   private statusOptions(): SelectOption[] {
     const options: SelectOption[] = [{ value: tr('all') }];
-    ['needs_you', 'checking', 'working', 'followup', 'not_started', 'done'].forEach((state: string) => options.push({ value: tr('todo_state_' + state) }));
+    this.todoStatusKeys().slice(1).forEach((state: string) => options.push({ value: tr('todo_state_' + state) }));
     return options;
   }
+  private todoStatusKeys(): string[] {
+    return this.workspace.usesPersonalTodos() ? ['all', 'not_started', 'done']
+      : ['all', 'needs_you', 'checking', 'working', 'followup', 'not_started', 'done'];
+  }
   private statusIndex(): number {
-    const states: string[] = ['all', 'needs_you', 'checking', 'working', 'followup', 'not_started', 'done'];
-    const index = states.indexOf(this.workspace.statusFilter);
+    const index = this.todoStatusKeys().indexOf(this.workspace.statusFilter);
     return index < 0 ? 0 : index;
   }
   private hubMode(): boolean { return this.workspace.effectiveGroup() === 'hub'; }
@@ -706,7 +706,7 @@ export struct TodoWorkspacePage {
     if (this.workspace.hubCounts && this.model.todosV2 !== false) keys.push('hub');
     keys.push('status');
     if (this.workspace.hasDueBuckets()) keys.push('due');
-    keys.push('direction', 'project', 'thread');
+    if (!this.workspace.usesPersonalTodos()) keys.push('direction', 'project', 'thread');
     return keys;
   }
   private groupLabelKey(key: string): string {
@@ -1179,7 +1179,43 @@ export struct TodoWorkspacePage {
   }
   @Builder todoMenu(todo: TodoWorkspaceItem) {
     Menu() {
-      MenuItem({ content: tr('delete') }).enabled(!this.workspace.targetGone).onClick(() => this.confirmDelete(todo))
+      if (this.workspace.usesPersonalTodos() && !todo.scheduleOnly) {
+        if (!todo.isDone()) {
+          MenuItem({ content: tr(todo.isSomeday(this.clock) ? 'personal_todos_move_active' : 'personal_todos_move_someday') })
+            .enabled(this.workspace.detailEditable() && !this.workspace.saving)
+            .onClick(() => this.workspace.markPersonalTodo(todo, todo.isSomeday() ? 'active' : 'someday'))
+        }
+        if (todo.isDone() || todo.isSomeday(this.clock)) {
+          MenuItem({ content: tr('personal_todos_restore') })
+            .enabled(this.workspace.detailEditable() && !this.workspace.saving)
+            .onClick(() => this.workspace.markPersonalTodo(todo, 'restored'))
+        }
+      }
+      if (!todo.scheduleOnly) {
+        MenuItem({ content: tr('delete') }).enabled(!this.workspace.targetGone && !this.workspace.saving)
+          .onClick(() => this.confirmDelete(todo))
+      }
+    }
+  }
+
+  private openCoreTask(id: string, manager: string, title: string): void {
+    const row = ResourceRow.from(Wire.payload(['id', 'title', 'manager', 'item_type'], [id, title, manager, 'task']), 'todo');
+    row.group = this.model.profile.id;
+    this.onOpenResource(row);
+  }
+
+  private async handOffTodo(todo: TodoWorkspaceItem, listRow: boolean): Promise<void> {
+    if (!this.workspace.usesPersonalTodos()) {
+      this.onCreateAgent(this.workspace.todoResource(todo));
+      return;
+    }
+    const task = await this.workspace.delegateToCoreTask(todo, listRow);
+    if (!this.pageAvailable || !this.visible) return;
+    if (task) {
+      Haptics.success();
+      this.openCoreTask(task.id, task.manager, todo.title);
+    } else if (listRow && this.workspace.error) {
+      toastCenter.error(trError(this.workspace.error));
     }
   }
 
@@ -1248,7 +1284,7 @@ export struct TodoWorkspacePage {
       Button({ type: ButtonType.Normal }) {
         Row({ space: Tokens.spaceXs }) {
           SymbolGlyph($r('sys.symbol.paperplane')).fontSize('18vp').fontColor([Colors.onAction])
-          Text(tr('todo_detail_hand_to_agent'))
+          Text(tr(this.workspace.usesPersonalTodos() ? 'personal_todos_delegate' : 'todo_detail_hand_to_agent'))
             .fontSize(Tokens.typeSize('caption', this.listCompact()))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -1260,7 +1296,7 @@ export struct TodoWorkspacePage {
       .constraintSize({ minWidth: 88 })
       .borderRadius(PhoneStyle.cardRadius)
       .enabled(this.model.connected && !this.workspace.saving)
-      .onClick(() => { Haptics.tap(); this.onCreateAgent(this.workspace.todoResource(todo)); })
+      .onClick(() => { Haptics.tap(); void this.handOffTodo(todo, true); })
     }
   }
 
@@ -1409,7 +1445,7 @@ export struct TodoWorkspacePage {
         id: 'handoff',
         label: tr('batch_action_handoff'),
         symbol: $r('sys.symbol.paperplane'),
-        enabled: eligibility.canHandoff
+        enabled: eligibility.canHandoff && (!this.workspace.usesPersonalTodos() || this.batchSelection.selectedIds.length === 1)
       },
       {
         id: 'delete',
@@ -1786,8 +1822,8 @@ export struct TodoWorkspacePage {
       if (picked.length === 1) {
         this.batchSelection = exitBatchSelection();
         this.shiftHeld = false;
-        this.onCreateAgent(this.workspace.todoResource(picked[0]));
-      } else if (picked.length > 1) {
+        void this.handOffTodo(picked[0], true);
+      } else if (picked.length > 1 && !this.workspace.usesPersonalTodos()) {
         const snippets = picked.map((todo: TodoWorkspaceItem) => formatCrossPaneComposerSnippet({
           kind: 'todo_item',
           id: todo.id,
@@ -2318,7 +2354,7 @@ export struct TodoWorkspacePage {
         onAction: () => {
           if (!this.model.connected || this.workspace.saving) return;
           if (this.completionShown(binding.value.lead)) { Haptics.tap(); this.confirmListDelete(binding.value.lead); }
-          else { Haptics.tap(); this.onCreateAgent(this.workspace.todoResource(binding.value.lead)); }
+          else { Haptics.tap(); void this.handOffTodo(binding.value.lead, true); }
         }
       },
       edgeEffect: SwipeEdgeEffect.Spring
@@ -2430,7 +2466,7 @@ export struct TodoWorkspacePage {
       if (!this.hubMode()) MenuItemGroup({ header: tr('todo_filter_status') }) {
         ForEach(this.statusOptions(), (option: SelectOption, index: number) => {
           MenuItem({ content: option.value }).selected(this.statusIndex() === index).selectIcon(true)
-            .onClick(() => { Haptics.selection(); this.workspace.setStatusFilter(['all', 'needs_you', 'checking', 'working', 'followup', 'not_started', 'done'][index]); })
+            .onClick(() => { Haptics.selection(); this.workspace.setStatusFilter(this.todoStatusKeys()[index]); })
         }, (option: SelectOption) => String(option.value))
       }
     }.width(Tokens.popupWidth)
@@ -2440,7 +2476,7 @@ export struct TodoWorkspacePage {
 
   @Builder modePicker() {
     Row() {
-      ForEach(['list','board','calendar'],(mode:string) => {
+      ForEach(this.workspace.availableViewModes(),(mode:string) => {
         Button({type:ButtonType.Capsule}) {
           Text(tr(mode==='list' ? 'phone_todo_list' : mode==='board' ? 'kanban_mode_board' : 'calendar'))
             .fontSize(Tokens.typeSize('secondary', this.listCompact()))
@@ -2521,7 +2557,9 @@ export struct TodoWorkspacePage {
     if (Date.now()<this.ignoreClickUntil) return;
     const date=new Date(day);
     if (hour<0) this.workspace.startCreate(todoDayKey(date));
-    else { date.setHours(hour,0,0,0); this.workspace.startCreate('',date.toISOString()); }
+    else if (!this.workspace.usesPersonalTodos() || this.workspace.calendarTimeZone) {
+      this.workspace.startCreate('', calendarSlotInstant(day, hour * 60, 0, this.workspace.calendarTimeZone));
+    }
   }
   private windowFrame(id:string):TodoWindowFrame|undefined {
     try {
@@ -2602,7 +2640,7 @@ export struct TodoWorkspacePage {
     this.moveFinger(event);
     const item=this.dragged,drop=this.landing;
     this.clearDrag();
-    if (drop && this.visible && this.pageAvailable) this.workspace.reschedule(item,todoDropDue(item,drop));
+    if (drop && this.visible && this.pageAvailable) this.workspace.reschedule(item,todoDropDue(item,drop,this.workspace.calendarTimeZone));
   }
 
   private selectedDrop(day:number,hour:number):boolean {
@@ -2763,7 +2801,7 @@ export struct TodoWorkspacePage {
             }
               .width(Tokens.controlBar).height(Tokens.controlBar).padding(0).backgroundColor(Color.Transparent)
               .accessibilityText(tr(item.isDone() ? 'reopen' : 'todo_complete') + ' · ' + item.title)
-              .enabled(this.model.connected && !this.workspace.saving)
+              .enabled(this.model.connected && !this.workspace.saving && !item.scheduleOnly)
               .onClick(() => { void this.toggleCalendarListTodoDone(item); })
               .id('todos.calendar.month_list.tick.' + item.id)
 
@@ -3020,7 +3058,7 @@ export struct TodoWorkspacePage {
     Column({space:7}) {
       Flex({wrap:FlexWrap.Wrap,alignItems:ItemAlign.Center,alignContent:FlexAlign.Center,space:{main:LengthMetrics.vp(5),cross:LengthMetrics.vp(5)}}) {
         this.modePicker()
-        this.scopeButton()
+        if (!this.workspace.usesPersonalTodos()) this.scopeButton()
         Blank().flexGrow(1)
         ForEach(TODO_CALENDAR_MODES,(mode:string) => {
           Button(tr('phone_calendar_'+mode),{type:ButtonType.Capsule}).constraintSize({minHeight:32})
@@ -3303,7 +3341,7 @@ export struct TodoWorkspacePage {
       space: { main: LengthMetrics.vp(Tokens.spaceSm), cross: LengthMetrics.vp(Tokens.spaceXs) }
     }) {
       Row() {
-        ForEach(['list','board','calendar'],(mode:string) => {
+        ForEach(this.workspace.availableViewModes(),(mode:string) => {
           Button({type:ButtonType.Capsule}) {
             Text(tr(mode==='list' ? 'phone_todo_list' : mode==='board' ? 'kanban_mode_board' : 'calendar'))
               .fontSize(Tokens.typeSize('caption', this.listCompact()))
@@ -3343,7 +3381,7 @@ export struct TodoWorkspacePage {
       }.padding({left:Tokens.spaceSm,right:Tokens.spaceSm}).constraintSize({minWidth:Tokens.controlBar,minHeight:Tokens.controlBar}).borderRadius(Tokens.radiusCapsule)
         .backgroundColor(Color.Transparent).accessibilityText(tr('todo_group_by')+' · '+this.groupOptions()[Math.max(0,this.groupIndex())].value)
         .bindMenu(this.groupMenu).id('todos.group')
-      this.scopeButton()
+      if (!this.workspace.usesPersonalTodos()) this.scopeButton()
       if (this.workspace.dueFilter!=='all') Button({type:ButtonType.Capsule}) {
         Row({space:4}) {
           Text('×').fontSize(Tokens.typeSize('caption', this.listCompact())).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.onAction).accessibilityLevel('no')
@@ -3433,7 +3471,7 @@ export struct TodoWorkspacePage {
             SymbolGlyph(Symbols.down).fontSize('10vp').fontColor([Colors.secondary]).accessibilityLevel('no')
           }
         }.padding({left:12,right:12}).constraintSize({minHeight:Tokens.controlBar}).backgroundColor(Colors.surface).bindMenu(this.listFilters).id('todos.group')
-        this.scopeButton()
+        if (!this.workspace.usesPersonalTodos()) this.scopeButton()
         if (this.workspace.dueFilter !== 'all') Button(this.dueFilterLabel(this.workspace.dueFilter) + ' ×', {type:ButtonType.Capsule})
           .fontColor(Colors.onAction).backgroundColor(Colors.action)
           .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
@@ -3658,11 +3696,11 @@ export struct TodoWorkspacePage {
     return footerSpan + 26 + this.footerInset;
   }
   private footerWords(handoff:boolean):string {
-    if (handoff) return tr('todo_detail_hand_to_agent');
+    if (handoff) return tr(this.workspace.usesPersonalTodos() ? 'personal_todos_delegate' : 'todo_detail_hand_to_agent');
     return tr(this.workspace.selected.isDone() && !this.workspace.selected.startError ? 'reopen' : 'todo_detail_done');
   }
   private stackFooter():boolean {
-    if (this.workspace.selected.isDone()) return false;
+    if (this.workspace.selected.isDone() || this.workspace.selected.scheduleOnly) return false;
     const ui=this.getUIContext(), available=(Math.min(680,this.detailWidth)-42)/2;
     return [this.footerWords(true),this.footerWords(false)].some((text:string) =>
       ui.px2vp(ui.getMeasureUtils().measureText({textContent:text,fontSize:Tokens.cappedFontVp('buttonSecondary', nativeEnvironment.fontScale, this.detailCompact()),fontWeight:600}))+38>available);
@@ -3685,12 +3723,24 @@ export struct TodoWorkspacePage {
     }.width('100%').constraintSize({minHeight:this.detailFooterHeight()}).padding({left:10,right:10}).backgroundColor(handoff && !this.workspace.hasActiveSubtasks(this.workspace.selected) ? Colors.action : Colors.surface)
       .border({width:handoff && !this.workspace.hasActiveSubtasks(this.workspace.selected) ? 0 : PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(nativeEnvironment.dark),radius:this.detailFooterHeight()/2})
       .shadow(PhoneStyle.cardElevation(nativeEnvironment.dark)).enabled(this.workspace.detailEditable() && !this.workspace.saving)
-      .onClick(() => { if (handoff) { Haptics.impactMedium(); this.onCreateAgent(this.workspace.todoResource(this.workspace.selected)); } else { Haptics.impactMedium(); this.changeCompletion(); } })
+      .onClick(() => { Haptics.impactMedium(); if (handoff) void this.handOffTodo(this.workspace.selected, false); else this.changeCompletion(); })
       .id(handoff ? 'todo.handToAgent' : 'todo.toggleDone')
   }
 
   @Builder detailFooter() {
-    if (this.stackFooter()) Column({space:8}) {
+    if (this.workspace.selected.scheduleOnly) Row() {
+      Button(tr('card_action_open_task'), { type: ButtonType.Capsule })
+        .attributeModifier(ButtonStyles.primary)
+        .constraintSize({ minHeight: this.detailFooterHeight() })
+        .width('100%')
+        .enabled(!this.workspace.saving)
+        .onClick(() => {
+          const item = this.workspace.selected;
+          if (this.workspace.isSelected(item)) this.openCoreTask(item.id, item.manager, item.title);
+        })
+    }.width('100%').constraintSize({maxWidth:680}).padding({left:16,right:16,bottom:14+this.footerInset})
+      .onAreaChange((_before: Area, _after: Area): void => this.measureFooter()).id('todo.detail.footer')
+    else if (this.stackFooter()) Column({space:8}) {
       this.detailFooterAction(true)
       this.detailFooterAction(false)
     }.width('100%').constraintSize({maxWidth:680}).padding({left:16,right:16,bottom:14+this.footerInset})
@@ -3821,7 +3871,8 @@ export struct TodoWorkspacePage {
               Button({type:ButtonType.Circle}) { SymbolGlyph(Symbols.edit).fontSize('16vp').fontColor([Colors.link]) }
                 .padding(0).width(28).height(28).responseRegion(ButtonStyles.touchRegion(28))
                 .backgroundColor(Color.Transparent).accessibilityText(tr('edit')).id('todo.notes.edit')
-                .enabled(this.workspace.detailEditable() && !this.workspace.saving).onClick(() => this.workspace.beginEdit(this.workspace.selected))
+                .enabled(!this.workspace.selected.scheduleOnly && this.workspace.detailEditable() && !this.workspace.saving)
+                .onClick(() => this.workspace.beginEdit(this.workspace.selected))
             }.width('100%')
             if (this.workspace.selected.notes) MarkdownText({text:this.workspace.selected.notes,chatReply:true,onLink:(address:string) => this.onLink(address)})
             else Text(tr('todo_detail_empty_notes')).fontSize(Tokens.typeSize('secondary', this.detailCompact()))
@@ -3829,13 +3880,23 @@ export struct TodoWorkspacePage {
           }.alignItems(HorizontalAlign.Start).width('100%').padding(16).backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
             .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(nativeEnvironment.dark),radius:PhoneStyle.cardRadius})
             .shadow(PhoneStyle.cardElevation(nativeEnvironment.dark))
-          TodoDecisionsSection({
-            model: this.model,
-            todo: this.workspace.selected,
-            editable: this.workspace.detailEditable() && !this.workspace.saving,
-            onChanged: () => { this.workspace.refresh().catch(() => undefined); },
-            onLink: (address: string) => { this.openDeliverableLink(address); }
-          })
+          if (this.workspace.usesPersonalTodos()) {
+            if (!this.workspace.selected.scheduleOnly) {
+              Button({ type: ButtonType.Circle }) {
+                Image($r('sys.media.ohos_ic_public_more')).width(Tokens.symbol).height(Tokens.symbol).fillColor(Colors.link)
+              }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('more')).bindTips(tr('more'))
+                .enabled(!this.workspace.saving && !this.workspace.targetGone)
+                .bindMenu(this.todoMenu(this.workspace.selected))
+            }
+          } else {
+            TodoDecisionsSection({
+              model: this.model,
+              todo: this.workspace.selected,
+              editable: this.workspace.detailEditable() && !this.workspace.saving,
+              onChanged: () => { this.workspace.refresh().catch(() => undefined); },
+              onLink: (address: string) => { this.openDeliverableLink(address); }
+            })
+          }
           if (this.workspace.selected.project) {
             Row() { ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: this.workspace.projectTitle(this.workspace.selected) }) }) }
               .onClick(() => this.openProject())
@@ -3878,7 +3939,7 @@ export struct TodoWorkspacePage {
             }
           }
 
-          if (!this.workspace.selected.isDone()) {
+          if (!this.workspace.usesPersonalTodos() && !this.workspace.selected.isDone()) {
             if (this.workspace.candidateSessions().length) {
               Select(this.sessionOptions()).attributeModifier(SelectStyles.inline).selected(Math.max(0, this.workspace.candidateSessions().findIndex((row: ResourceRow) => this.sessionKey(row) === this.workspace.selectedAgentKey)))
                 .value(this.selectedSession()?.title || tr('todo_choose_agent'))

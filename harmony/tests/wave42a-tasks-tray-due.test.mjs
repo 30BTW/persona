@@ -4,6 +4,7 @@ import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveArkTSImport } from './support/arkts-import.mjs';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(testDir, '../..');
@@ -22,12 +23,8 @@ registerHooks({
     if (specifier === '../platform/HubTransport' && context.parentURL?.endsWith('/TodoWorkspace.ets')) {
       return { url: 'wave42a:transport', shortCircuit: true };
     }
-    if (context.parentURL?.endsWith('.ets') &&
-      ['../core/TodoScopeFilter', '../core/TodoDueBuckets', '../core/TasksKernel'].includes(specifier)) {
-      return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
-    }
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {
-      return { url: new URL(specifier.endsWith('.ets') ? specifier : specifier + '.ets', context.parentURL).href, shortCircuit: true };
+      return resolveArkTSImport(specifier, context.parentURL);
     }
     if (context.parentURL?.endsWith('.ts') && specifier.startsWith('.')) {
       return { url: new URL(specifier.endsWith('.ts') ? specifier : specifier + '.ts', context.parentURL).href, shortCircuit: true };

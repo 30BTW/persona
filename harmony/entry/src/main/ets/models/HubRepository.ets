@@ -15,6 +15,7 @@ import { ResourceRow, Wire, ChatMessage, Decision, DecisionField, SessionLaunche
 
 import { LocalStore } from '../platform/LocalStore';
 import { MutationStore, MutationRecord } from './MutationStore';
+import type { PersonalTodoRequest } from '../core/PersonalTodos';
 
 const REPO_FEED_FULL_FEATURE: string = 'feed_full';
 const HUB_SWITCH_SEND_WAIT_MS: number = 510000;
@@ -182,6 +183,13 @@ export class HubRepository {
     const data = await this.call(path, verb, body, op, undefined, false, undefined, false, undefined, extraHeaders);
     return { status: 200, data, headers: {} };
   }
+
+  callPersonalTodo(request: PersonalTodoRequest, admit?: () => boolean): Promise<Record<string, Object>> {
+    const timeout = request.method === 'POST' && request.path.endsWith('/handoff') ? 110000 : undefined;
+    return this.call(request.path, request.method, request.body || {}, '', admit, false, undefined,
+      true, undefined, request.headers, timeout);
+  }
+
   async requestDirect(
     path: string,
     method: string = 'POST',

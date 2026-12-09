@@ -64,6 +64,21 @@ import {
   buildKanbanBoardData,
   kanbanStatusLabelKey
 } from '../entry/src/main/ets/core/TodoKanban.ts';
+import {
+  buildPersonalTodoCalendarRequest,
+  buildPersonalTodoDelegateRequest,
+  buildPersonalTodoHandoffOffersRequest,
+  buildPersonalTodoHandoffRequest,
+  buildPersonalTodoItemRequest,
+  buildPersonalTodoItemsRequest,
+  buildPersonalTodoRestoreRequest,
+  buildPersonalTodoSomedayRequest,
+  parsePersonalTodoCalendar,
+  parsePersonalTodoHandoffOffers,
+  parsePersonalTodoHandoffResult,
+  parsePersonalTodoItemResponse,
+  parsePersonalTodoPage
+} from '../entry/src/main/ets/core/PersonalTodos.ts';
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -754,7 +769,8 @@ test('CoreTasksView.ets, LabsSettingsPage.ets, ClientModel.ets & TodoWorkspacePa
   assert.match(todoPageSrc, /todos\.scope\.show_all/);
   assert.match(todoPageSrc, /todos\.scope\.recovery_banner/);
   assert.match(todoPageSrc, /this\.workspace\.dueFilterCount\(/);
-  assert.match(todoPageSrc, /routeChanged\(\):\s*void\s*\{[\s\S]*?!this\.isCoreTasksTabActive\(\)[\s\S]*?this\.openWorkspace\(\)/);
+  assert.match(todoPageSrc, /routeChanged\(\):\s*void\s*\{[\s\S]*?this\.reconcileWorkspaceSource\(true\)/);
+  assert.match(todoPageSrc, /reconcileWorkspaceSource\([\s\S]*?if \(this\.isCoreTasksTabActive\(\)\)[\s\S]*?else if \(!hasWorkspace \|\| changed \|\| reopen\) \{\s*this\.openWorkspace\(\)/);
   assert.match(todoPageSrc, /createRequested\(\):\s*void\s*\{[\s\S]*?if\s*\(this\.isCoreTasksTabActive\(\)\)\s*\{\s*this\.coreTaskCreateRevision\+\+;\s*return;\s*\}/);
   assert.match(todoPageSrc, /CoreTasksView\(\{[\s\S]*?createRevision:\s*this\.coreTaskCreateRevision/);
 
@@ -805,6 +821,52 @@ test('DemoRepository enforces tasks_kernel default-off, expected_tasks_kernel co
   const detail = await demo.call('/api/v1/tasks/' + created.task.id, 'GET', {}, '', undefined, false, undefined, false, undefined, { 'X-Persona-Manager': 'demo' });
   assert.equal(detail.task.id, created.task.id);
   assert.equal(detail.task.notes, 'Verify kernel');
+});
+
+test('Demo Personal To-dos simulate the scoped contract and create one independently readable Core Task', async () => {
+  const demo = new DemoRepository(), manager = 'demo';
+  const list = buildPersonalTodoItemsRequest(manager);
+  await assert.rejects(() => demo.callPersonalTodo(list), (error) => error.status === 404);
+  assert.ok(!demo.roster().features.includes('module.personal-todos'));
+  await demo.call('/api/v1/assistant', 'PUT', { tasks_kernel: true, expected_tasks_kernel: false });
+  assert.ok(demo.roster().features.includes('module.personal-todos'));
+  await assert.rejects(() => demo.callPersonalTodo(buildPersonalTodoItemsRequest('other')), (error) => error.status === 403);
+
+  const created = parsePersonalTodoItemResponse(await demo.callPersonalTodo(buildPersonalTodoItemsRequest(manager, 'POST', {
+    title: 'Book an appointment', due_date: '2026-12-11'
+  })));
+  const id = created.id;
+  assert.ok(parsePersonalTodoPage(await demo.callPersonalTodo(list)).items.some(item => item.id === id));
+  assert.ok(!(await demo.call('/api/v1/tasks')).tasks.some(item => item.id === id));
+  const edited = parsePersonalTodoItemResponse(await demo.callPersonalTodo(buildPersonalTodoItemRequest(manager, id, 'PATCH', {
+    done: true, notes: 'After lunch'
+  })), id);
+  assert.ok(edited.done_at);
+  const calendar = parsePersonalTodoCalendar(await demo.callPersonalTodo(
+    buildPersonalTodoCalendarRequest(manager, '2026-12-11', '2026-12-12', true)));
+  assert.equal(calendar.entries.find(entry => entry.id === id)?.day, created.due_date);
+  await demo.callPersonalTodo(buildPersonalTodoItemRequest(manager, id, 'PATCH', { done: false }));
+  assert.ok(parsePersonalTodoItemResponse(await demo.callPersonalTodo(buildPersonalTodoSomedayRequest(manager, id, true)), id).someday_until);
+  assert.ok(!parsePersonalTodoItemResponse(await demo.callPersonalTodo(buildPersonalTodoSomedayRequest(manager, id, false)), id).someday_until);
+  assert.ok(parsePersonalTodoItemResponse(await demo.callPersonalTodo(buildPersonalTodoRestoreRequest(manager, id)), id).restored_at);
+
+  const delegate = buildPersonalTodoDelegateRequest(manager, id);
+  const delegated = await demo.callPersonalTodo(delegate);
+  assert.notEqual(delegated.task_id, id);
+  assert.deepEqual(await demo.callPersonalTodo(delegate), delegated);
+  const core = await demo.call('/api/v1/tasks/' + delegated.task_id);
+  assert.equal(core.task.title, created.title);
+  assert.equal(core.task.notes, edited.notes);
+  assert.equal(parsePersonalTodoItemResponse(await demo.callPersonalTodo(buildPersonalTodoItemRequest(manager, id)), id).done_at, undefined);
+
+  const offers = parsePersonalTodoHandoffOffers(await demo.callPersonalTodo(buildPersonalTodoHandoffOffersRequest(manager, id)));
+  const handoff = buildPersonalTodoHandoffRequest(manager, id, { text: 'Suggest a time', client_id: 'demo-op' });
+  const delivered = parsePersonalTodoHandoffResult(await demo.callPersonalTodo(handoff), id);
+  assert.deepEqual(delivered.session, offers.main);
+  assert.equal(delivered.reused, false);
+  assert.equal(parsePersonalTodoHandoffResult(await demo.callPersonalTodo(handoff), id).reused, true);
+  await demo.callPersonalTodo(buildPersonalTodoItemRequest(manager, id, 'DELETE'));
+  await assert.rejects(() => demo.callPersonalTodo(buildPersonalTodoItemRequest(manager, id)), (error) => error.status === 404);
 });
 
 test('TodoWorkspacePage.phoneListControls uses wrapping Flex without flexShrink or layoutWeight squeeze', () => {

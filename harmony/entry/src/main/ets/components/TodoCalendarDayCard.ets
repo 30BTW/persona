@@ -180,7 +180,7 @@ export struct TodoCalendarDayCard {
   }
 
   private async toggleTodoDone(todo: TodoWorkspaceItem): Promise<void> {
-    if (!this.model.connected || this.workspace.saving) return;
+    if (!this.model.connected || this.workspace.saving || todo.scheduleOnly) return;
     const nextDone = !todo.isDone() || !!todo.startError;
     if (nextDone) Haptics.success(); else Haptics.tap();
     const ok = await this.workspace.setDone(todo, nextDone, true);
@@ -241,6 +241,7 @@ export struct TodoCalendarDayCard {
   @Builder todoStatusMenu() {
     Menu() {
       MenuItem({ content: tr(this.workspace.selected.isDone() ? 'reopen' : 'todo_complete') })
+        .enabled(!this.workspace.selected.scheduleOnly)
         .onClick(() => {
           const item = this.activeDetailTodo();
           if (item) void this.toggleTodoDone(item);
@@ -339,7 +340,7 @@ export struct TodoCalendarDayCard {
         .height(Tokens.controlBar)
         .padding(0)
         .backgroundColor(Color.Transparent)
-        .enabled(this.model.connected && !this.workspace.saving)
+        .enabled(this.model.connected && !this.workspace.saving && !todo.scheduleOnly)
         .accessibilityText(tr(todo.isDone() ? 'reopen' : 'todo_complete') + ' · ' + todo.title)
         .onClick(() => { void this.toggleTodoDone(todo); })
         .id('todo.calendar.daycard.tick.' + todo.id)

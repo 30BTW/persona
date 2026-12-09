@@ -935,7 +935,7 @@ test('Blocking #6, #7, #8, #9 & Polish #2–#6: phone board tab, Kanban ForEach 
   const todoPageSrc = readEts('components/TodoWorkspacePage.ets');
   const phoneControlsStart = todoPageSrc.indexOf('@Builder phoneListControls()');
   const phoneControlsBlock = todoPageSrc.slice(phoneControlsStart, phoneControlsStart + 2100);
-  assert.match(phoneControlsBlock, /ForEach\(\['list','board','calendar'\]/);
+  assert.match(phoneControlsBlock, /ForEach\(this\.workspace\.availableViewModes\(\)/);
   assert.match(phoneControlsBlock, /this\.workspace\.viewMode===mode/);
   assert.match(phoneControlsBlock, /this\.workspace\.setViewMode\(mode\)/);
 

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { resolveArkTSImport } from './support/arkts-import.mjs';
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -14,10 +15,8 @@ registerHooks({
       return { url: 'persona-todo:transport', shortCircuit: true };
     if (specifier === '../core/ModelSpeed')
       return { url: new URL('../core/ModelSpeed.ts', context.parentURL).href, shortCircuit: true };
-    if (context.parentURL?.endsWith('.ets') && (specifier === '../core/OutboundSenders' || specifier === '../core/TodoScopeFilter' || specifier === '../core/TodoDueBuckets' || specifier === '../core/ComposerIdentity'))
-      return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.'))
-      return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };
+      return resolveArkTSImport(specifier, context.parentURL);
     return next(specifier, context);
   },
   load(url, context, next) {

@@ -52,7 +52,7 @@ export struct TodoCalendarYearView {
       if (item.isDone() || !Number.isFinite(item.due)) continue;
       const dueDate = new Date(item.due);
       const key = todoDayKey(dueDate);
-      const overdue = item.dueAt ? item.due < this.clock : (item.due < todayStart || key < todayKey);
+      const overdue = item.dueAt ? item.dueBy < this.clock : (item.due < todayStart || key < todayKey);
       const existing = map.get(key);
       if (overdue) {
         map.set(key, 'overdue');
