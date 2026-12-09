@@ -803,6 +803,7 @@ a.path-link { text-decoration-color: transparent; }
 [data-export-sheet] [data-reply-quote] > .quote-mark { opacity: 1; }
 [data-export-sheet] .prose-j .md-table th:last-child { padding-right: 10px; }
 .share-ellipsis { color: var(--ink-3); user-select: none; }
+.share-list-shell { list-style: none; }
 .share-selection-body > :first-child { margin-top: 0; }
 .share-selection-body > :last-child { margin-bottom: 0; }
 .prose-j hr { border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }

@@ -414,6 +414,13 @@ function ancestorChain(node: Node, stop: Node | null): Element[] {
   return out;
 }
 
+function containsOnlyLists(el: Element): boolean {
+  return el.childElementCount > 0 && Array.from(el.childNodes).every((child) => {
+    if (child instanceof Element) return child.matches("ul, ol");
+    return child.nodeType !== Node.TEXT_NODE || !child.nodeValue?.trim();
+  });
+}
+
 /** Rebuild structural wrappers above `commonAncestorContainer` (e.g. <ol start>, <ul>, <table> + <thead>, .code-block, <blockquote>)
  *  and repair leading partial structures that `cloneContents()` clipped inside `commonAncestorContainer`. */
 function normalizeClonedStructure(
@@ -496,6 +503,7 @@ function normalizeClonedStructure(
   //    Range.cloneContents() never includes commonAncestorContainer itself.
   const outerChain = commonEl ? ancestorChain(commonEl, boundary) : [];
   let wrapped: Node = container;
+  let wrappedList = container.childElementCount === 1 && containsOnlyLists(container);
 
   const wrapContentsIn = (el: HTMLElement) => {
     if (wrapped === container) {
@@ -508,6 +516,8 @@ function normalizeClonedStructure(
 
   for (const anc of outerChain) {
     const tag = anc.tagName;
+    // Once a list encloses the entire selection, higher list ancestors would add empty items.
+    if (wrappedList && (tag === "LI" || tag === "OL" || tag === "UL")) continue;
     if (tag === "CODE" && anc.closest("pre")) {
       const code = doc.createElement("code");
       if (anc.className) code.className = anc.className;
@@ -545,15 +555,15 @@ function normalizeClonedStructure(
     } else if (tag === "LI") {
       const li = doc.createElement("li");
       wrapContentsIn(li);
-    } else if (tag === "OL") {
-      const ol = doc.createElement("ol");
-      const li = firstSelectedLiInOl(anc as HTMLOListElement, range);
-      const startIndex = li ? olStartIndexFor(anc as HTMLOListElement, li) : 1;
-      if (startIndex !== 1) ol.setAttribute("start", String(startIndex));
-      wrapContentsIn(ol);
-    } else if (tag === "UL") {
-      const ul = doc.createElement("ul");
-      wrapContentsIn(ul);
+    } else if (tag === "OL" || tag === "UL") {
+      const list = doc.createElement(tag.toLowerCase());
+      if (tag === "OL") {
+        const li = firstSelectedLiInOl(anc as HTMLOListElement, range);
+        const startIndex = li ? olStartIndexFor(anc as HTMLOListElement, li) : 1;
+        if (startIndex !== 1) list.setAttribute("start", String(startIndex));
+      }
+      wrapContentsIn(list);
+      wrappedList = true;
     } else if (tag === "BLOCKQUOTE") {
       const bq = doc.createElement("blockquote");
       wrapContentsIn(bq);
@@ -680,16 +690,13 @@ function sanitizeTree(root: HTMLElement): void {
     }
   }
 
-  // 5. Prune empty block shells left behind at edges after stripping buttons or cloning edge offsets.
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const el of Array.from(root.querySelectorAll("p, li, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, div"))) {
-      if (el.hasAttribute("data-code-bar") || el.hasAttribute("data-code-head") || el.closest(".katex, svg")) continue;
-      if (!el.textContent?.trim() && !el.querySelector("img, svg, .katex, hr, input[type='checkbox']")) {
-        el.remove();
-        changed = true;
-      }
+  // 5. Prune empty blocks from the leaves up so list items are classified by their remaining content.
+  for (const el of Array.from(root.querySelectorAll("p, li, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, div")).reverse()) {
+    if (el.hasAttribute("data-code-bar") || el.hasAttribute("data-code-head") || el.closest(".katex, svg")) continue;
+    if (!el.textContent?.trim() && !el.querySelector("img, svg, .katex, hr, input[type='checkbox']")) {
+      el.remove();
+    } else if (el.tagName === "LI") {
+      el.classList.toggle("share-list-shell", containsOnlyLists(el));
     }
   }
 }

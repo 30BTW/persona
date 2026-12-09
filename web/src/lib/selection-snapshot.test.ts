@@ -137,6 +137,112 @@ describe("captureSelectionSnapshot (#26108)", () => {
     expect(parseHtml(snap!.expandedHtml!).querySelector("p")?.textContent).toBe("Closing summary note.");
   });
 
+  it("promotes a nested item with a table to a top-level list in exact and expanded selections", () => {
+    const box = makeBox(`
+      <ul>
+        <li><p>Parent notes</p><ul><li>
+          <p>Field checklist</p>
+          <table><thead><tr><th>Stage</th></tr></thead><tbody><tr><td>Packing</td></tr></tbody></table>
+        </li></ul></li>
+        <li>Other notes</li>
+      </ul>
+    `);
+    const start = box.querySelector("ul ul p")!.firstChild!;
+    const end = box.querySelector("td")!.firstChild!;
+    const snap = captureSelectionSnapshot(rangeBetween(start, "Field ".length, end, 3), { boundary: box })!;
+
+    expect(snap.hasPartialEdges).toBe(true);
+    const exact = parseHtml(snap.html);
+    const expanded = parseHtml(snap.expandedHtml!);
+    for (const dom of [exact, expanded]) {
+      expect(dom.querySelectorAll("ul, ol, li")).toHaveLength(2);
+      expect(dom.querySelector(":scope > ul > li > table th")?.textContent).toBe("Stage");
+      expect(dom.querySelector(":scope > ul > li > table td")?.textContent).toBe("Packing");
+      expect(dom.textContent).not.toMatch(/Parent notes|Other notes/);
+    }
+    expect(exact.querySelector("li > p")?.textContent).toBe("…checklist");
+    expect(expanded.querySelector("li > p")?.textContent).toBe("Field checklist");
+  });
+
+  it("drops multiple ancestor list levels while keeping an enclosing blockquote", () => {
+    const box = makeBox(`
+      <ol><li>Outline<blockquote>
+        <ul><li>Supplies<ul><li>Notebook</li><li>Pencil</li></ul></li></ul>
+      </blockquote></li></ol>
+    `);
+    const [first, last] = box.querySelectorAll("ul ul > li");
+    const snap = captureSelectionSnapshot(
+      rangeBetween(first.firstChild!, 0, last.firstChild!, "Pencil".length),
+      { boundary: box },
+    )!;
+
+    const dom = parseHtml(snap.html);
+    expect(dom.querySelectorAll("ul, ol")).toHaveLength(1);
+    expect([...dom.querySelectorAll(":scope > blockquote > ul > li")].map((li) => li.textContent)).toEqual(["Notebook", "Pencil"]);
+  });
+
+  it("preserves the selected ordinal when promoting a nested ordered list", () => {
+    const box = makeBox(`
+      <ul><li>Route<ul><li>Stops
+        <ol start="7"><li>Hill</li><li>Lake</li><li>Forest</li></ol>
+      </li></ul></li></ul>
+    `);
+    const [, first, last] = box.querySelectorAll("ol > li");
+    const snap = captureSelectionSnapshot(
+      rangeBetween(first.firstChild!, 0, last.firstChild!, "Forest".length),
+      { boundary: box },
+    )!;
+
+    const dom = parseHtml(snap.html);
+    expect(dom.querySelectorAll("ul, ol")).toHaveLength(1);
+    const list = dom.querySelector(":scope > ol[start='8']");
+    expect([...list!.children].map((li) => li.textContent)).toEqual(["Lake", "Forest"]);
+  });
+
+  it("keeps a selected sublist at the top level when the range starts before a leading image", () => {
+    const box = makeBox(`
+      <ul><li><ol start="3"><li><img src="/map.png" alt="Map"></li><li>Hiking route</li></ol></li></ul>
+    `);
+    const range = document.createRange();
+    range.selectNode(box.querySelector("ol")!);
+
+    const snap = captureSelectionSnapshot(range, { boundary: box })!;
+    const dom = parseHtml(snap.html);
+    expect(dom.querySelectorAll("ul, ol")).toHaveLength(1);
+    expect(dom.querySelector(":scope > ol[start='3'] > li > img")?.getAttribute("alt")).toBe("Map");
+    expect(dom.querySelector(":scope > ol > li:last-child")?.textContent).toBe("Hiking route");
+  });
+
+  it.each(["ul", "ol"])("keeps cross-level %s indentation and hides only the empty parent marker", (tag) => {
+    const box = makeBox(`
+      <${tag}>
+        <li><p>Parent notes</p><ol start="4"><li>Earlier stop</li><li>Second stop</li></ol></li>
+        <li>Next leg<ul><li>Final stop details</li></ul></li>
+      </${tag}>
+    `);
+    const start = box.querySelector("ol[start] > li:last-child")!.firstChild!;
+    const end = box.querySelector("li > ul > li")!.firstChild!;
+    const snap = captureSelectionSnapshot(
+      rangeBetween(start, "Second ".length, end, "Final stop".length),
+      { boundary: box },
+    )!;
+
+    expect(snap.hasPartialEdges).toBe(true);
+    const exact = parseHtml(snap.html);
+    const expanded = parseHtml(snap.expandedHtml!);
+    for (const dom of [exact, expanded]) {
+      const [shell, sibling] = dom.querySelectorAll(`:scope > ${tag} > li`);
+      expect([...dom.querySelectorAll(".share-list-shell")]).toEqual([shell]);
+      expect(shell.querySelectorAll(":scope > ol[start='5'] > li")).toHaveLength(1);
+      expect(sibling.textContent).toContain("Next leg");
+      expect(sibling.querySelector(":scope > ul > li")).not.toBeNull();
+      expect(dom.textContent).not.toMatch(/Parent notes|Earlier stop/);
+    }
+    expect(exact.querySelector(".share-list-shell > ol > li")?.textContent).toBe("…stop");
+    expect(expanded.querySelector(".share-list-shell > ol > li")?.textContent).toBe("Second stop");
+    expect(expanded.querySelector(`:scope > ${tag} > li:last-child > ul > li`)?.textContent).toBe("Final stop details");
+  });
+
   it("snaps atomic inline nodes (.katex and inline <code>) so partial drags never slice formulas or code tokens", () => {
     const box = makeBox(`
       <p>Compute <span class="katex"><span class="katex-mathml"><math>E=mc^2</math></span><span class="katex-html" aria-hidden="true"><span class="base" style="height: 0.8em; top: -0.1em;">E=mc^2</span></span></span> using <code data-copy-code="" role="button" tabindex="0">backoffMs</code> right away.</p>
