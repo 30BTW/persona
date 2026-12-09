@@ -9,6 +9,7 @@ import {
   contextTooLongError,
   isBareContextTooLongLine,
   outputBudgetRejection,
+  agyQuotaLimit,
   parseAPIError,
   parseRetryAPIError,
   retryable,
@@ -309,5 +310,30 @@ describe("bare canonical Prompt is too long lines (#24951)", () => {
       expect(parseAPIError(text)).toBeNull();
       expect(isBareContextTooLongLine(text)).toBe(false);
     }
+  });
+});
+
+describe("Antigravity quota refusals (#26984, the hub's AgyQuotaText)", () => {
+  const individual = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 91h5m36s.";
+  const thirdParty = "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 5h38m11s.";
+
+  it("reads the refusal and its reset after an API Error prefix, a warning sign or the status", () => {
+    expect(agyQuotaLimit(`API Error: ${individual}`)).toEqual({ resetsInMs: (91 * 3600 + 5 * 60 + 36) * 1000 });
+    expect(agyQuotaLimit(`⚠️ ${thirdParty}`)).toEqual({ resetsInMs: (5 * 3600 + 38 * 60 + 11) * 1000 });
+    expect(agyQuotaLimit("RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 30m.")).toEqual({ resetsInMs: 30 * 60 * 1000 });
+    expect(agyQuotaLimit("API Error: Individual quota reached.")).toEqual({});
+  });
+
+  it("leaves other texts alone", () => {
+    expect(agyQuotaLimit("API Error: 429 rate limit exceeded, resets in 5m")).toBeUndefined();
+    expect(agyQuotaLimit("The CLI said Individual quota reached earlier.")).toBeUndefined();
+    expect(agyQuotaLimit("You've hit your usage limit · resets 3pm")).toBeUndefined();
+    expect(agyQuotaLimit(undefined)).toBeUndefined();
+  });
+
+  it("names the limit and offers no retry", () => {
+    const info = parseAPIError(`API Error: ${individual}`)!;
+    expect(info.reason).toBe(t("lib-usage-limit.short"));
+    expect(info.transient).toBe(false);
   });
 });

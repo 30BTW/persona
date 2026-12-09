@@ -502,3 +502,31 @@ describe("context-too-long turn failures (#24951)", () => {
     }
   });
 });
+
+describe("an Antigravity quota refusal (#26984)", () => {
+  const quota = "API Error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 91h5m36s.";
+  const said = "2026-12-09T05:23:17Z";
+  const quotaLine = (): ErrorLine => {
+    const item = { id: "e2", seq: 2, role: "assistant", kind: "text", text: quota, ts: said } as Item;
+    return { kind: "apiError", id: "err-e2", item, info: parseAPIError(quota)!, count: 1 };
+  };
+  const resets = `用量上限 · ${usageLimitClock(new Date(Date.parse(said) + (91 * 3600 + 5 * 60 + 36) * 1000).toISOString())} 重置`;
+
+  it("reads as the usage-limit line in an earlier turn, with when it resets", () => {
+    const html = renderToStaticMarkup(<ChatLineView line={quotaLine()} mid="m" sid="s" expandFold={async () => {}} />);
+    expect(html).toContain(resets);
+    expect(html).not.toContain("模型请求失败");
+    expect(html).not.toContain("详情");
+  });
+
+  it("reads the same over the composer, with no Retry", () => {
+    const html = renderToStaticMarkup(<ErrorBanner line={quotaLine()} onRetry={() => {}} onDismiss={() => {}} />);
+    expect(html).toContain(resets);
+    expect(html).not.toContain(">重试</button>");
+  });
+
+  it("keeps the session's own limit line when the hub sends one", () => {
+    const html = renderToStaticMarkup(<ChatLineView line={quotaLine()} mid="m" sid="s" expandFold={async () => {}} limit="用量上限 · 15:00 重置" />);
+    expect(html).toContain("用量上限 · 15:00 重置");
+  });
+});

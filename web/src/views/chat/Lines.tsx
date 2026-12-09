@@ -10,6 +10,7 @@ import type { RecoveryExhaustedView } from "../../lib/model-fallback";
 import { runAction, turnErrorFix, type TurnFix } from "../../lib/readiness";
 import { wakeSummary } from "../../lib/tasks";
 import { isInterruptNotice, type ChatLine, type OpenRecap, type UserMessage } from "../../lib/turns";
+import { quotaLimitLabel } from "../../lib/usage-limit";
 import { sourceLabel } from "../../lib/message-source";
 import type { Item } from "../../lib/types";
 import { Button, cx, Dialog } from "../../ui/atoms";
@@ -111,10 +112,12 @@ function LineBody({ line, mid, sid, streaming, expandFold, assistant, launcher, 
       return <CompactDivider item={line.item} />;
     case "recaps":
       return <RecapChip items={line.items} />;
-    case "apiError":
+    case "apiError": {
       // a record in the chat, as cindy's ErrorMessageCard: Retry and Edit last message belong to the banner over the
-      // composer (ErrorBanner), while this error is the one the chat stopped on
-      if (limit) return <UsageLimitLine text={limit} />;
+      // composer (ErrorBanner), while this error is the one the chat stopped on. An Antigravity quota refusal reads as
+      // the limit wherever it is in the chat, not only on the latest turn (#26984).
+      const limitText = limit || quotaLimitLabel(line.info.raw, line.item.ts);
+      if (limitText) return <UsageLimitLine text={limitText} />;
       // the fix points at Persona's model settings: only for Persona's own conversations
       return (
         <APIErrorCard
@@ -126,6 +129,7 @@ function LineBody({ line, mid, sid, streaming, expandFold, assistant, launcher, 
           exhausted={assistant && (fix ?? turnErrorFix(line.info.code, launcher)) ? null : exhausted}
         />
       );
+    }
   }
 }
 
@@ -341,7 +345,8 @@ export function ErrorBanner({ line, assistant, launcher, limit, fix, turnErrorCo
   compactingToResend?: boolean;
   onDismiss: () => void;
 }) {
-  if (limit) return <UsageLimitLine text={limit} onDismiss={onDismiss} />;
+  const limitText = limit || quotaLimitLabel(line.info.raw, line.item.ts);
+  if (limitText) return <UsageLimitLine text={limitText} onDismiss={onDismiss} />;
   // Image-limit (#13045) and context-too-long (#24951) failures share the Compact-and-send-again recovery: no Fix-it
   // or ordinary Retry, and the card's own localized title/body keyed by the kind.
   const compactKind = compactResendKind(line.info.code, turnErrorCode);

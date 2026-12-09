@@ -152,6 +152,23 @@ export function compactResendKind(lineCode?: string | null, sessionCode?: string
   return null;
 }
 
+/** Antigravity's quota refusal at the start of an error's text, as the hub reads it (assistantwire.AgyQuotaText): a
+ *  usage limit, not a failed request. Its "Resets in 91h5m36s" counts from when it was said. */
+const AGY_QUOTA_RE = /^(?:⚠\uFE0F?[ \t]*)?(?:RESOURCE_EXHAUSTED(?: \(code 429\))?:[ \t]*)?(?:individual|third-party) quota reached\b/i;
+const RESETS_IN_RE = /\bresets in (?=\d)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?![\w])/i;
+
+/** An Antigravity quota refusal (#26984): the text is one, after an "API Error:" prefix or none, and how long after it
+ *  was said the quota resets, when the text says. Undefined for any other text. */
+export function agyQuotaLimit(text?: string): { resetsInMs?: number } | undefined {
+  let body = (text ?? "").trim();
+  if (body.startsWith("API Error:")) body = body.slice("API Error:".length).trim();
+  if (!AGY_QUOTA_RE.test(body)) return undefined;
+  const m = RESETS_IN_RE.exec(body);
+  if (!m || !(m[1] || m[2] || m[3])) return {};
+  const [h, min, sec] = [m[1], m[2], m[3]].map((v) => Number(v ?? 0));
+  return { resetsInMs: ((h * 60 + min) * 60 + sec) * 1000 };
+}
+
 function fixCode(s: string): string | undefined {
   if (s.includes("safeguards flagged this message") || s.includes("[frontier_llm]")) return "safeguards";
   if ((STATUS_400.test(s) || s.includes("not representable")) && TOOL_SEARCH.some((m) => s.includes(m))) return "tool_search_unsupported";
@@ -213,6 +230,7 @@ export function parseRetryAPIError(text?: string): APIErrorInfo | null {
 
 function explain(s: string, status?: number): [string, boolean | undefined] {
   if (unrecoverableError(s)) return [t("lib-api-errors.conversation_invalid"), false];
+  if (agyQuotaLimit(s)) return [t("lib-usage-limit.short"), false];
   if (fixCode(s) === "safeguards") return [t("lib-api-errors.safeguards"), false];
   if (imageLimitError(s)) return [t("lib-api-errors.images_too_large"), false];
   if (contextTooLongError(s)) return [t("lib-api-errors.context_too_long"), false];
