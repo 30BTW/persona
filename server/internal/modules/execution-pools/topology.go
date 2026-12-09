@@ -204,12 +204,13 @@ func (s *Service) resolveProjectPlacement(ctx context.Context, projectOrPath str
 		}
 	}
 	if matched == nil {
+		bestLen := 0
 		for i := range cfg.ProjectRoutes {
 			r := &cfg.ProjectRoutes[i]
 			pattern := strings.ToLower(strings.TrimSpace(cmp.Or(r.Match, r.ID.String())))
-			if pattern != "" && strings.Contains(needle, pattern) {
+			if len(pattern) > bestLen && strings.Contains(needle, pattern) {
 				matched = r
-				break
+				bestLen = len(pattern)
 			}
 		}
 	}

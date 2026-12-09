@@ -904,3 +904,53 @@ func TestSaveExecutionPoolNormalizesChannelModelAndRejectsUnknownChannelDefault(
 		t.Fatal("expected unknown channel with model=default to be rejected")
 	}
 }
+
+func TestResolveProjectPlacementPrefersMostSpecificMatch(t *testing.T) {
+	h := newFakeHost(t)
+	svc := New(h)
+	ctx := context.Background()
+
+	if code, body := callRoute(t, svc, http.MethodPut, "/api/v1/execution/pools/coding", `{"spec":{"runtime":"codex","channel":"gw","model":"m1"}}`, "full"); code != http.StatusOK {
+		t.Fatalf("PUT pool = %d %s", code, body)
+	}
+	if code, body := callRoute(t, svc, http.MethodPut, "/api/v1/execution/topology", `{
+		"revision": 0,
+		"zones": [
+			{"id": "general", "name": "General", "machines": ["m1"]},
+			{"id": "secure", "name": "Secure", "machines": ["m2"]}
+		],
+		"project_routes": [
+			{"id": "work-secret", "name": "Work Secret", "match": "/repo/work/secret", "zone": "secure"},
+			{"id": "work", "name": "Work", "match": "/repo/work", "zone": "general"}
+		]
+	}`, "full"); code != http.StatusOK {
+		t.Fatalf("PUT topology = %d %s", code, body)
+	}
+
+	// Child path must match the more specific /repo/work/secret route instead of being shadowed by "work".
+	resSecret, err := svc.resolveExecutionPool(ctx, proto.ExecutionPoolResolveRequest{
+		Pool:    "coding",
+		Project: "/repo/work/secret/service",
+	}, i18n.En)
+	if err != nil || resSecret.MatchedProject != "work-secret" || resSecret.Machine != "m2" {
+		t.Fatalf("child path resolve = %+v, err=%v; want MatchedProject=work-secret Machine=m2", resSecret, err)
+	}
+
+	// Sibling path under parent still resolves to the broader parent route.
+	resGeneral, err := svc.resolveExecutionPool(ctx, proto.ExecutionPoolResolveRequest{
+		Pool:    "coding",
+		Project: "/repo/work/public",
+	}, i18n.En)
+	if err != nil || resGeneral.MatchedProject != "work" || resGeneral.Machine != "m1" {
+		t.Fatalf("parent path resolve = %+v, err=%v; want MatchedProject=work Machine=m1", resGeneral, err)
+	}
+
+	// Exact route ID match continues to take precedence.
+	resExact, err := svc.resolveExecutionPool(ctx, proto.ExecutionPoolResolveRequest{
+		Pool:    "coding",
+		Project: "work",
+	}, i18n.En)
+	if err != nil || resExact.MatchedProject != "work" || resExact.Machine != "m1" {
+		t.Fatalf("exact id resolve = %+v, err=%v; want MatchedProject=work Machine=m1", resExact, err)
+	}
+}
