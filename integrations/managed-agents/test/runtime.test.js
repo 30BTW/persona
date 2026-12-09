@@ -1142,3 +1142,125 @@ test('sessions.history keeps archived rows flagged and applies the configured ag
   assert.equal(archivedRow.active_at, '2026-04-01T10:00:00.000Z')
 })
 
+test('sessions.history invalidates cache on session.start and config reload', async (t) => {
+  const ma1 = await startFakeMA()
+  const ma2 = await startFakeMA()
+  t.after(() => ma1.close())
+  t.after(() => ma2.close())
+  const s1 = pinSession(ma1, ma1.create({ title: 'First server' }), '2026-05-01T10:00:00.000Z')
+  const s2 = pinSession(ma2, ma2.create({ title: 'Second server' }), '2026-05-02T10:00:00.000Z')
+
+  const dir = await mkdtemp(join(tmpdir(), 'ma-hist-reload-'))
+  const configPath = join(dir, 'managed-agents.json')
+  const writeProfile = (url, key) => writeFile(configPath, JSON.stringify({
+    profiles: [{
+      id: 'cloud',
+      mode: 'self',
+      base_url: url,
+      api_key: `env:${key}`,
+      start: { agent: 'agent-a', environment_id: 'env-1', label: 'Helper' },
+      poll_seconds: 60,
+      stream: false,
+    }],
+  }), { mode: 0o600 })
+  await writeProfile(ma1.url, 'MA1_KEY')
+
+  const node = await startFakeNode(t, { strict: true })
+  const rt = createManagedAgentsRuntime({
+    configPath,
+    statePath: join(dir, 'state.json'),
+    env: { MA1_KEY: ma1.key, MA2_KEY: ma2.key },
+    pollScale: 0.05,
+    runtimeOptions: { socketPath: node.path, retryMs: 50, pushDelayMs: 10 },
+  })
+  await rt.start()
+  t.after(() => rt.stop())
+  await node.ready
+
+  // Warm historyCatalogs on ma1.
+  const first = await historyCall(node)
+  assert.deepEqual(first.rows.map((r) => r.session_id), [`cloud.${s1.id}`])
+
+  // Starting a new session must immediately appear in sessions.history without waiting for cache TTL.
+  const { session: created } = await node.peer.call('session.start', { launcher: 'ma-cloud', cwd: '/tmp', prompt: 'hello', client_msg_id: 'hist-start-1' })
+  const afterStart = await historyCall(node)
+  assert.ok(afterStart.rows.some((r) => r.session_id === created.session_id), 'newly started session must invalidate historyCatalogs')
+
+  // Reloading profile config to ma2 must immediately serve ma2's catalog instead of ma1's cached entries.
+  await writeProfile(ma2.url, 'MA2_KEY')
+  await rt.reload()
+  const afterReload = await historyCall(node)
+  assert.deepEqual(afterReload.rows.map((r) => r.session_id), [`cloud.${s2.id}`])
+})
+
+test('sessions.history deduplicates extra sessions, reports incomplete on getSession failure, and uses newer loaded event timestamps', async (t) => {
+  const ma = await startFakeMA({ list: true })
+  t.after(() => ma.close())
+  const listed = pinSession(ma, ma.create({ title: 'Stale summary session' }), '2025-01-01T00:00:00.000Z')
+  ma.emit(listed.id, { type: 'agent.message', processed_at: '2026-06-15T12:00:00.000Z', content: [{ type: 'text', text: 'recent reply' }] })
+  listed.updated_at = '2025-01-01T00:00:00.000Z'
+
+  const extraOnly = pinSession(ma, ma.create({ title: 'Extra only session' }), '2026-05-10T00:00:00.000Z')
+  let failExtraGet = false
+  let extraGetCalls = 0
+  const customFetch = async (url, init) => {
+    const u = String(url)
+    if (u.endsWith('/api/v3/sessions') || u.includes('/api/v3/sessions?')) {
+      const res = await fetch(url, init)
+      const json = await res.json()
+      // Omit extraOnly from list output so it is fetched via extraIds.
+      json.data = (json.data ?? []).filter((m) => m.id !== extraOnly.id)
+      return new Response(JSON.stringify(json), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    if (u.endsWith(`/api/v3/sessions/${extraOnly.id}`)) extraGetCalls++
+    if (failExtraGet && u.endsWith('/api/v3/sessions/sesn-failing')) {
+      return new Response(JSON.stringify({ error: { code: 'InternalError', message: 'boom' } }), { status: 500, headers: { 'Content-Type': 'application/json' } })
+    }
+    return fetch(url, init)
+  }
+
+  const node = await startFakeNode(t, { strict: true })
+  const dir = await mkdtemp(join(tmpdir(), 'ma-hist-dedupe-'))
+  const statePath = join(dir, 'state.json')
+  // Seed started with extraOnly so extraOnly appears in both profile.sessions and started.
+  await writeFile(statePath, JSON.stringify({ started: [{ profile: 'cloud', id: extraOnly.id }] }))
+  const config = parseConfig({
+    profiles: [{
+      id: 'cloud',
+      mode: 'self',
+      base_url: ma.url,
+      api_key: 'env:MA_KEY',
+      sessions: [extraOnly.id, extraOnly.id, 'sesn-failing'],
+      poll_seconds: 60,
+      stream: false,
+    }],
+  })
+  const rt = createManagedAgentsRuntime({
+    config,
+    statePath,
+    env: { MA_KEY: ma.key },
+    fetch: customFetch,
+    pollScale: 0.05,
+    runtimeOptions: { socketPath: node.path, retryMs: 50, pushDelayMs: 10 },
+  })
+  await rt.start()
+  t.after(() => rt.stop())
+  await node.ready
+
+  // Load events for `listed` so s.events holds the newer 2026-06-15 event while meta.updatedAt stays stale at 2025-01-01.
+  await node.peer.call('session.items', { session_id: `cloud.${listed.id}` })
+
+  extraGetCalls = 0
+  failExtraGet = true
+  const res = await historyCall(node)
+  assert.equal(res.complete, false, 'non-404 getSession failure for an extra session must report complete:false')
+  const extraRows = res.rows.filter((r) => r.session_id === `cloud.${extraOnly.id}`)
+  assert.equal(extraRows.length, 1, 'an extra session present in both profile.sessions and started must appear once')
+  assert.equal(extraGetCalls, 1, 'duplicate extra session ids must be fetched only once')
+
+  const juneWindow = await historyCall(node, { since: '2026-06-01T00:00:00.000Z' })
+  const listedRow = juneWindow.rows.find((r) => r.session_id === `cloud.${listed.id}`)
+  assert.ok(listedRow, 'loaded session with a newer event timestamp must not be dropped by stale meta.updatedAt')
+  assert.equal(listedRow.active_at, '2026-06-15T12:00:00.000Z')
+})
+

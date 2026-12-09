@@ -117,6 +117,7 @@ export function createManagedAgentsRuntime(o = {}) {
     for (const id of profiles.keys()) {
       if (!want.has(id)) {
         profiles.delete(id)
+        historyCatalogs.delete(id)
         for (const [k, s] of sessions) if (s.pid === id) dropSession(k)
       }
     }
@@ -126,8 +127,10 @@ export function createManagedAgentsRuntime(o = {}) {
     for (const p of config.profiles) {
       const had = profiles.get(p.id)
       if (had && JSON.stringify(had.profile) === JSON.stringify(p)) continue
+      historyCatalogs.delete(p.id)
       const nextClient = createClient(p, secrets, { fetch: o.fetch })
-      profiles.set(p.id, { profile: p, client: nextClient, listUnsupported: false, rows: had?.rows ?? new Map(), polling: false })
+      const sameEndpoint = had && had.profile.baseUrl === p.baseUrl && had.profile.prefix === p.prefix
+      profiles.set(p.id, { profile: p, client: nextClient, listUnsupported: false, rows: sameEndpoint ? had.rows : new Map(), polling: false })
       for (const s of sessions.values()) {
         if (s.pid !== p.id) continue
         s.client = nextClient
@@ -596,27 +599,39 @@ export function createManagedAgentsRuntime(o = {}) {
       complete = false
     }
     const known = new Set(metas.map((m) => m.id))
-    const extraIds = [...p.sessions, ...started.filter((x) => x.profile === p.id).map((x) => x.id)]
+    const extraIds = [...new Set([...p.sessions, ...started.filter((x) => x.profile === p.id).map((x) => x.id)])]
       .filter((id) => !known.has(id))
     await Promise.all(extraIds.map(async (id) => {
       try {
         const meta = await pr.client.getSession(id)
-        if (meta) metas.push(meta)
+        if (meta && !known.has(meta.id)) {
+          known.add(meta.id)
+          metas.push(meta)
+        }
       } catch (err) {
         warnOnce(`histget:${p.id}:${id}:${err.code}`, `${p.id}: history session ${id}: ${err.message}`)
+        if (err instanceof ApiError && err.status === 404) return
+        complete = false
         const had = pr.rows.get(id)
-        if (had) metas.push(had)
+        if (had && !known.has(had.id)) {
+          known.add(had.id)
+          metas.push(had)
+        }
       }
     }))
     const entry = { at: Date.now(), metas, complete }
-    historyCatalogs.set(p.id, entry)
+    if (profiles.get(p.id) === pr) historyCatalogs.set(p.id, entry)
     return entry
   }
 
   /** A history row: the live row's mapping with the persisted last-activity time and the archived flag preserved. */
   function historyRowOf(pr, meta) {
     const row = rowOf(pr, meta)
-    const activeMs = Date.parse(meta.updatedAt ?? '')
+    const metaMs = Date.parse(meta.updatedAt ?? '')
+    const s = sessions.get(keyOf(pr.profile.id, meta.id))
+    const lastEvent = s?.events.at(-1)
+    const eventMs = Date.parse(lastEvent?.processed_at ?? lastEvent?.created_at ?? '')
+    const activeMs = Number.isFinite(eventMs) && (!Number.isFinite(metaMs) || eventMs > metaMs) ? eventMs : metaMs
     if (Number.isFinite(activeMs)) row.active_at = new Date(activeMs).toISOString()
     if (meta.archived) row.archived = true
     return row
@@ -733,6 +748,7 @@ export function createManagedAgentsRuntime(o = {}) {
       started = [...started.filter((x) => !(x.profile === pr.profile.id && x.id === meta.id)), { profile: pr.profile.id, id: meta.id }].slice(-KEEP_STARTED)
       void saveState()
       pr.rows.set(meta.id, meta)
+      historyCatalogs.delete(pr.profile.id)
       const s = sessionFor(pr.profile.id, meta.id)
       s.active = Date.now()
       if (params.prompt || params.images?.length) {
