@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import re
 import shutil
 import subprocess
@@ -22,6 +23,8 @@ MANIFEST_PATH = ROOT / "upstream.json"
 MANIFEST = json.loads(MANIFEST_PATH.read_text())
 PATCHES = sorted((ROOT / "patches").glob("*.patch"))
 SHA256_NAME = re.compile(r"[0-9a-f]{64}")
+APPLE_SDK_ENV = "PERSONA_TERMINAL_VT_APPLE_SDK"
+APPLE_TARGET = re.compile(r"^[^-]+-(?:driverkit|ios|maccatalyst|macos|tvos|visionos|watchos)(?:[.-]|$)")
 
 
 def say(message):
@@ -34,6 +37,14 @@ def sha256(path):
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def apple_sdk_identity(sdk):
+    system_version = sdk / "System/Library/CoreServices/SystemVersion.plist"
+    version = None
+    if system_version.is_file():
+        version = plistlib.loads(system_version.read_bytes()).get("ProductBuildVersion")
+    return str(sdk.resolve()), version or sha256(sdk / "SDKSettings.json")
 
 
 def key_for_files(files, *values):
@@ -218,18 +229,26 @@ class Build:
             say(f"could not save {namespace} cache ({error})")
         return result
 
-    def ghostty(self, target, strip=None):
+    def ghostty(self, target, strip=None, *, apple_sdk=None):
         defaults = MANIFEST["defaults"]
         strip = defaults["strip"] if strip is None else strip
         zig = self.zig
         source = self.source
         deps = self.deps
+        build_host = host()
+        macos_host = build_host.endswith("-macos")
         # The Darwin post-process uses the selected Xcode tools; never share it with a Linux cross build.
         apple_tools = ""
-        if host().endswith("-macos") and any(os_name in target for os_name in ("macos", "ios")):
+        if macos_host and any(os_name in target for os_name in ("macos", "ios")):
             apple_tools = subprocess.check_output(["xcodebuild", "-version"], text=True).strip()
+        env = self.environment.copy()
+        env.pop(APPLE_SDK_ENV, None)
+        sdk_identity = ()
+        if apple_sdk is not None and not macos_host and APPLE_TARGET.match(target):
+            env[APPLE_SDK_ENV] = str(apple_sdk)
+            sdk_identity = apple_sdk_identity(apple_sdk)
         key = key_for_files([MANIFEST_PATH, Path(__file__).resolve(), *PATCHES],
-                            host(), target, strip, apple_tools)
+                            build_host, target, strip, apple_tools, *sdk_identity)
 
         def compile_archive(output):
             say(f"building Ghostty VT {target} offline (-j{self.jobs}, strip={str(strip).lower()})")
@@ -239,7 +258,7 @@ class Build:
                 "-Dlib-version-string=" + MANIFEST["ghostty"]["version"],
                 "-Dtarget=" + target, "-Doptimize=" + defaults["optimize"],
                 "-Dsimd=" + str(defaults["simd"]).lower(), "-Dstrip=" + str(strip).lower(),
-            ], cwd=source, env=self.environment)
+            ], cwd=source, env=env)
 
         return self.cached_artifact("ghostty-" + target, key, compile_archive) / "lib/libghostty-vt.a"
 

@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-from build_support import ROOT, Build, content_key, sha256
+from build_support import ROOT, Build, apple_sdk_identity, content_key, sha256
 
 
 FRAMEWORK = "PersonaTerminalVTC.xcframework"
@@ -76,7 +76,7 @@ def linux_sdk_root():
 def sdk_details(system, slices, env):
     root = linux_sdk_root() if system == "Linux" else None
     paths = {}
-    versions = []
+    cache_inputs = []
     for item in slices:
         if system == "Darwin":
             sdk_command = ["xcrun", "--sdk", item.sdk]
@@ -88,25 +88,20 @@ def sdk_details(system, slices, env):
             raise RuntimeError(f"missing headers in {item.sdk} SDK at {sdk}")
         if system == "Darwin":
             version = output_of([*sdk_command, "--show-sdk-build-version"], env)
+            cache_inputs.append(f"{item.zig_target} {version}")
         else:
-            system_version = sdk / "System/Library/CoreServices/SystemVersion.plist"
-            version = None
-            if system_version.is_file():
-                version = plistlib.loads(system_version.read_bytes()).get("ProductBuildVersion")
-            if not version:
-                version = sha256(sdk / "SDKSettings.json")
+            cache_inputs.extend((item.zig_target, *apple_sdk_identity(sdk)))
         paths[item.sdk] = sdk
-        versions.append(f"{item.zig_target} {version}")
     if system == "Darwin":
         clang_version = output_of(["xcrun", "clang", "--version"], env).splitlines()[0]
-        versions += [output_of(["xcodebuild", "-version"], env), clang_version]
-    return paths, versions
+        cache_inputs += [output_of(["xcodebuild", "-version"], env), clang_version]
+    return paths, cache_inputs
 
 
 def build_slice(build, system, item, sdk, directory, env):
     print(f"persona-terminal-vt-apple: building {item.identifier}", flush=True)
     directory.mkdir()
-    ghostty = build.ghostty(item.zig_target)
+    ghostty = build.ghostty(item.zig_target, apple_sdk=sdk if system == "Linux" else None)
     wrapper = directory / "persona_terminal_vt.o"
     archive = directory / LIBRARY
     if system == "Darwin":
@@ -273,8 +268,8 @@ def main():
     slices = selected_slices(system, args.simulator)
     with Build() as build:
         env = {**build.environment, "COPYFILE_DISABLE": "1"}
-        sdk_paths, versions = sdk_details(system, slices, env)
-        key = content_key(system, platform.machine(), *versions)
+        sdk_paths, sdk_inputs = sdk_details(system, slices, env)
+        key = content_key(system, platform.machine(), *sdk_inputs)
         artifact = build.cached_artifact(
             "apple", key, lambda directory: build_framework(build, system, slices, sdk_paths, directory / FRAMEWORK, env),
         )

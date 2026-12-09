@@ -19,7 +19,8 @@ until the packaging step and use the same pinned dependencies and optimization.
 
 Apple builds use Xcode on macOS. On Linux, point `APPLE_BUILD_SDK_ROOT` at imported iPhoneOS and
 iPhoneSimulator SDKs in Xcode's directory layout, or set `sdk_root` in
-`${XDG_CONFIG_HOME:-~/.config}/apple-build/config.json`. The Apple defaults are iOS 18.0 and macOS 15.0.
+`${XDG_CONFIG_HOME:-~/.config}/apple-build/config.json`. The script sets `PERSONA_TERMINAL_VT_APPLE_SDK`
+to the resolved SDK path for each slice's Ghostty build. The Apple defaults are iOS 18.0 and macOS 15.0.
 `IPHONEOS_DEPLOYMENT_TARGET` and `MACOSX_DEPLOYMENT_TARGET` override them. On macOS the build
 force-loads every archive into a C program and checks that libSystem is its only dynamic dependency.
 It compares the portable writer's iOS slice files and SHA-256 hashes and parsed plist metadata with Xcode output
