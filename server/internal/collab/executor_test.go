@@ -330,3 +330,83 @@ func TestExecutorLeavesDraftRelayMembersToTheOwner(t *testing.T) {
 		t.Fatalf("a personal Agent without safe send was dispatched directly: %v", got)
 	}
 }
+
+type preDispatchBlockStore struct {
+	Store
+	mu          sync.Mutex
+	armOnPutRun bool
+	armed       bool
+	triggered   bool
+	entered     chan struct{}
+	release     chan struct{}
+}
+
+func (s *preDispatchBlockStore) PutRun(ctx context.Context, run collabwire.GroupRun) error {
+	err := s.Store.PutRun(ctx, run)
+	if err == nil {
+		s.mu.Lock()
+		if s.armOnPutRun {
+			s.armed = true
+		}
+		s.mu.Unlock()
+	}
+	return err
+}
+
+func (s *preDispatchBlockStore) ListMembers(ctx context.Context, groupID collabwire.GroupID) ([]collabwire.GroupMember, error) {
+	members, err := s.Store.ListMembers(ctx, groupID)
+	s.mu.Lock()
+	shouldBlock := s.armed && !s.triggered
+	if shouldBlock {
+		s.triggered = true
+	}
+	s.mu.Unlock()
+	if shouldBlock {
+		close(s.entered)
+		<-s.release
+	}
+	return members, err
+}
+
+func TestExecutorDoesNotDispatchRevokedTurnAfterPreDispatchTakeover(t *testing.T) {
+	ctx := context.Background()
+	st := &preDispatchBlockStore{
+		Store:   NewMemoryStore(),
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	eng := NewEngine(st)
+	groupID := newRelayGroup(t, eng)
+	f := newFakeTransport()
+	f.answers["codex"] = "dispatched after takeover"
+	x := startExecutor(t, eng, f)
+
+	st.mu.Lock()
+	st.armOnPutRun = true
+	st.mu.Unlock()
+
+	res, err := eng.PostMessage(ctx, collabwire.PostMessageRequest{
+		GroupID:  groupID,
+		SenderID: "owner",
+		Text:     "@codex start work",
+	})
+	if err != nil || res.Run == nil {
+		t.Fatalf("post: %+v %v", res, err)
+	}
+
+	select {
+	case <-st.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for runTurn to reach pre-dispatch setup")
+	}
+
+	if _, _, err := eng.PauseRun(ctx, groupID, res.Run.ID, "owner", "stop before dispatch"); err != nil {
+		t.Fatal(err)
+	}
+	close(st.release)
+	x.Wait()
+
+	if got := f.dispatched(); len(got) != 0 {
+		t.Fatalf("revoked turn was dispatched after pre-dispatch takeover: %v", got)
+	}
+}

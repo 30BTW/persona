@@ -90,15 +90,16 @@ type Executor struct {
 	wg     sync.WaitGroup
 
 	mu       sync.Mutex
-	inflight map[collabwire.GroupRunID]*inflightTurn
+	inflight map[collabwire.GroupRunID]map[collabwire.GroupTurnID]*inflightTurn
 	closed   bool
 }
 
 type inflightTurn struct {
-	permit  collabwire.TurnPermit
-	member  collabwire.GroupMember
-	cancel  context.CancelFunc
-	revoked bool
+	permit     collabwire.TurnPermit
+	member     collabwire.GroupMember
+	cancel     context.CancelFunc
+	dispatched bool
+	revoked    bool
 }
 
 // NewExecutor makes an executor for engine over transport; Start attaches it.
@@ -108,7 +109,7 @@ func NewExecutor(engine *Engine, transport TurnTransport, logf func(string, ...a
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Executor{engine: engine, transport: transport, logf: logf, ctx: ctx, cancel: cancel,
-		inflight: map[collabwire.GroupRunID]*inflightTurn{}}
+		inflight: map[collabwire.GroupRunID]map[collabwire.GroupTurnID]*inflightTurn{}}
 }
 
 // Start subscribes the executor to the engine's events.
@@ -147,25 +148,34 @@ func (x *Executor) onEvent(ev collabwire.CollabEvent) {
 	}
 }
 
-// revoke cancels the turn in flight on runID, and tells its member to stop.
+// revoke cancels any turn in flight on runID, and tells any already-dispatched member to stop.
 func (x *Executor) revoke(runID collabwire.GroupRunID) {
+	type target struct {
+		turn       *inflightTurn
+		cancelTurn bool
+	}
+	var targets []target
 	x.mu.Lock()
-	t := x.inflight[runID]
-	if t != nil {
+	for _, t := range x.inflight[runID] {
+		if t.revoked {
+			continue
+		}
 		t.revoked = true
+		targets = append(targets, target{turn: t, cancelTurn: t.dispatched})
 	}
 	x.mu.Unlock()
-	if t == nil {
-		return
-	}
-	if c, ok := x.transport.(TurnCanceler); ok {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(x.ctx), cancelTimeout)
-		if err := c.CancelTurn(ctx, t.member, t.permit); err != nil {
-			x.logf("collab: cancelling turn %s of %s: %v", t.permit.TurnID, t.member.ParticipantID, err)
+	for _, tg := range targets {
+		if tg.cancelTurn {
+			if c, ok := x.transport.(TurnCanceler); ok {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(x.ctx), cancelTimeout)
+				if err := c.CancelTurn(ctx, tg.turn.member, tg.turn.permit); err != nil {
+					x.logf("collab: cancelling turn %s of %s: %v", tg.turn.permit.TurnID, tg.turn.member.ParticipantID, err)
+				}
+				cancel()
+			}
 		}
-		cancel()
+		tg.turn.cancel()
 	}
-	t.cancel()
 }
 
 func (x *Executor) runTurn(groupID collabwire.GroupID, runID collabwire.GroupRunID, turnID collabwire.GroupTurnID) {
@@ -204,15 +214,45 @@ func (x *Executor) runTurn(groupID collabwire.GroupID, runID collabwire.GroupRun
 	defer cancel()
 	t := &inflightTurn{permit: permit, member: member, cancel: cancel}
 	x.mu.Lock()
-	x.inflight[runID] = t
-	x.mu.Unlock()
-	out, err := x.transport.DispatchTurn(turnCtx, collabwire.TurnDispatchRequest{Permit: permit, Member: member, Context: pack, Prompt: prompt})
-	x.mu.Lock()
-	if x.inflight[runID] == t {
-		delete(x.inflight, runID)
+	if x.closed {
+		x.mu.Unlock()
+		return
 	}
-	revoked := t.revoked
+	if x.inflight[runID] == nil {
+		x.inflight[runID] = map[collabwire.GroupTurnID]*inflightTurn{}
+	}
+	x.inflight[runID][permit.TurnID] = t
 	x.mu.Unlock()
+	removeInflight := func() bool {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		if turns := x.inflight[runID]; turns != nil && turns[permit.TurnID] == t {
+			delete(turns, permit.TurnID)
+			if len(turns) == 0 {
+				delete(x.inflight, runID)
+			}
+		}
+		return t.revoked
+	}
+
+	// Re-verify the permit after registering in x.inflight: any takeover or stop that ran before registration
+	// already updated the run in the engine, and any that runs after registration marks t.revoked under x.mu.
+	curRun, err := x.engine.GetRun(ctx, runID)
+	if err != nil || curRun.GroupID != groupID || curRun.ActiveTurn == nil || !collabwire.PermitMatches(*curRun.ActiveTurn, permit) {
+		removeInflight()
+		return
+	}
+	x.mu.Lock()
+	if x.closed || t.revoked {
+		x.mu.Unlock()
+		removeInflight()
+		return
+	}
+	t.dispatched = true
+	x.mu.Unlock()
+
+	out, err := x.transport.DispatchTurn(turnCtx, collabwire.TurnDispatchRequest{Permit: permit, Member: member, Context: pack, Prompt: prompt})
+	revoked := removeInflight()
 
 	text := strings.TrimSpace(out.Text)
 	if err != nil && text == "" {
