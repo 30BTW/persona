@@ -167,7 +167,7 @@ func ExtensionCommand(ctx context.Context, args []string, stdin io.Reader, stdou
 			if err := c.do(ctx, "POST", "/api/v1/extensions/-/catalog/preview", map[string]string{"market": market, "extension": id, "plugin": id}, &pv); err != nil {
 				return err
 			}
-			if pv.Upgrade {
+			if args[0] == "install" && pv.Upgrade {
 				upgrade = pv.Manifest.ID
 				if pv.RenameFrom != "" {
 					upgrade = pv.RenameFrom

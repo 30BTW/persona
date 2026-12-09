@@ -55,6 +55,7 @@ type Preview struct {
 	source                Source
 	marketSpec, marketKey string
 	builtinHandoff        bool
+	marketRebind          bool         // same-version upgrade rebinding a non-market install to a market
 	verifiedMarketKey     string       // verified entry and package, separate from the mutable market's pin
 	fingerprint           string       // all staged package bytes/modes as approved at preview
 	root                  string       // the staged package
@@ -391,6 +392,13 @@ func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, ren
 			return fail(ErrIdentity)
 		}
 	}
+	marketID := ""
+	if src.Kind == "market" {
+		marketID = FromMarket(src.String())
+	}
+	pv.marketRebind = upgrade != "" && cur != nil && cur.Record.Source == SourceInstalled &&
+		!cur.Record.AttachedPackage() && FromMarket(cur.Record.Origin) == "" &&
+		marketID != "" && m.Version == cur.Record.Version
 	switch {
 	case upgrade == "" && cur != nil && (!r.yielding(cur) || r.handoffs[m.ID]):
 		return fail(fmt.Errorf("已经有一个叫 %s 的扩展（%s）：要换新版本用升级", m.ID, cur.Record.Source))
@@ -400,7 +408,7 @@ func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, ren
 		return fail(i18n.Err("extension-status.upgrade_not_installed", i18n.Args{"id": upgrade}))
 	case upgrade != "" && cur.Record.AttachedPackage():
 		return fail(i18n.Err("extension-status.attached_detach_first", i18n.Args{"id": cur.Record.ID}))
-	case upgrade != "" && !pv.builtinHandoff && !NewerVersion(m.Version, cur.Record.Version):
+	case upgrade != "" && !pv.builtinHandoff && !pv.marketRebind && !NewerVersion(m.Version, cur.Record.Version):
 		return fail(fmt.Errorf("%s 不比已装的 %s 新", m.Version, cur.Record.Version))
 	}
 	if renameFrom != "" {

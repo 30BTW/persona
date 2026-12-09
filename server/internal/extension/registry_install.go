@@ -92,7 +92,7 @@ func (r *Registry) RollbackTargetFor(p *Extension) (version string, builtin bool
 		return "", false, false
 	}
 	prev := p.Record.PreviousVersion
-	if prev == "" || p.Record.Remote != nil {
+	if prev == "" || prev == p.Record.Version || p.Record.Remote != nil {
 		return "", false, false
 	}
 	return prev, false, true
@@ -129,7 +129,7 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 		return r.rollbackBuiltin(ctx, old, actor, unlock)
 	}
 	prev := old.Record.PreviousVersion
-	if prev == "" || old.Record.Remote != nil {
+	if prev == "" || prev == old.Record.Version || old.Record.Remote != nil {
 		return nil, errors.New("没有可以回到的上一个版本")
 	}
 	data, err := os.ReadFile(ManifestPath(r.installedDir(old.Record.StorageKey(), prev)))

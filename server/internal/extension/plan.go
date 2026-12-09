@@ -171,7 +171,7 @@ func (r *Registry) applyPlan(ctx context.Context, id, previewID, digest string, 
 			if plan.preview.RenameFrom != "" {
 				kind = "renamed"
 			}
-			detail = map[string]any{"from": plan.row.PreviousVersion, "to": plan.row.Version, "permissions": plan.row.Granted}
+			detail = map[string]any{"from": plan.preview.From, "to": plan.row.Version, "permissions": plan.row.Granted}
 			if unlock, err := r.beginOperation(); err == nil {
 				if current := r.Snapshot(plan.row.ID); current != nil && current.Record.Version == plan.row.Version {
 					r.prune(plan.row.StorageKey(), plan.row.Version, plan.row.PreviousVersion)
@@ -460,7 +460,8 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 					return nil, err
 				}
 			}
-			if old == nil || (!pv.builtinHandoff && old.Record.Source != SourceInstalled) || old.Record.Version != pv.From {
+			if old == nil || (!pv.builtinHandoff && old.Record.Source != SourceInstalled) || old.Record.Version != pv.From ||
+				(pv.marketRebind && (pv.source.Kind != "market" || pv.Market == "" || FromMarket(old.Record.Origin) != "" || m.Version != old.Record.Version)) {
 				return nil, errors.New("扩展在预览之后变了，重新预览一次")
 			}
 			if old.Record.AttachedPackage() {
@@ -486,9 +487,17 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 				row.PreviousID = old.Record.ID
 			}
 			row.DisabledContributions = m.StartsOff(old.Full, row.DisabledContributions)
-			row.PreviousVersion, row.Version, row.UpdatedAt = row.Version, m.Version, r.now()
-			// The replaced version's provenance goes with it, for a rollback to restore.
-			row.PreviousOrigin, row.PreviousMarketKey = old.Record.Origin, old.Record.MarketKey
+			if pv.marketRebind {
+				// Same-version rebind swaps installed/<slot>/<version> in place via backupRoot, so the
+				// replaced non-market copy has no distinct directory left on disk. Clear rollback fields
+				// instead of pointing rollback at the active directory with stale provenance.
+				row.PreviousID, row.PreviousVersion, row.PreviousOrigin, row.PreviousMarketKey = "", "", "", ""
+			} else {
+				row.PreviousVersion = row.Version
+				// The replaced version's provenance goes with it, for a rollback to restore.
+				row.PreviousOrigin, row.PreviousMarketKey = old.Record.Origin, old.Record.MarketKey
+			}
+			row.Version, row.UpdatedAt = m.Version, r.now()
 			row.Origin = pv.source.String()
 			row.Granted, row.GrantedDigest = m.Permissions, pv.Digest
 			if pv.builtinHandoff {

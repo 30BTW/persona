@@ -113,10 +113,15 @@ type ExtensionView struct {
 	// MarketSignature: how an extension installed from a market was verified (extension_market_keys.go).
 	// State: official | signed | key_removed | unsigned | market_invalid.
 	MarketSignature *MarketSignatureView `json:"market_signature,omitempty"`
+	// ShadowedMarket: a registered market offering the same ID as a locally installed non-market extension.
+	ShadowedMarket *ExtensionShadowedMarket `json:"shadowed_market,omitempty"`
 
 	// manifest carries the immutable declaration used for this view into detailOut.
 	manifest *extension.Manifest
 }
+
+// ExtensionShadowedMarket aliases the contract wire shape describing a shadowed market entry.
+type ExtensionShadowedMarket = extwire.ExtensionShadowedMarket
 
 // ExtensionAttached is how an attached extension is connected (docs/extensions/extensions.md "Attached extensions").
 type ExtensionAttached struct {
@@ -495,6 +500,7 @@ func (ps *extensions) view(ctx context.Context, p *extension.Extension) Extensio
 		ps.h.extensionUpgrades().decorate(ctx, &v, p)
 		ps.h.decorateMarketMetadata(ctx, &v, p)
 		v.MarketSignature = ps.h.marketSignatureOf(ctx, p)
+		v.ShadowedMarket = ps.h.shadowedMarketOf(ctx, p)
 		ps.h.decorateInstalledLogo(&v, p)
 	}
 	if v.Auth = ps.authView(p, ps.h.contextLang(ctx)); v.Auth != nil && ps.h != nil {
