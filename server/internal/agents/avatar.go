@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"image"
@@ -236,7 +237,7 @@ func decodeAvatar(ctx context.Context, raw string) (*Avatar, error) {
 	if len(data) > avatarMaxBytes {
 		return nil, fmt.Errorf("agents: avatar too large")
 	}
-	if ctype == "image/svg+xml" || looksLikeSVG(data) {
+	if isSVGType(ctype) || looksLikeSVG(data) {
 		png, err := rasterizeSVG(data)
 		if err != nil {
 			return nil, err
@@ -250,17 +251,49 @@ func decodeAvatar(ctx context.Context, raw string) (*Avatar, error) {
 		}
 		data, ctype = png, "image/png"
 	}
-	if !strings.HasPrefix(ctype, "image/") {
-		return nil, fmt.Errorf("agents: avatar is %q, not an image", ctype)
+	safeType, ok := sniffSafeRasterType(data)
+	if !ok {
+		return nil, fmt.Errorf("agents: avatar is %q, not a supported raster image", ctype)
 	}
-	return &Avatar{Data: data, ContentType: ctype, Version: avatarVersion(raw)}, nil
+	return &Avatar{Data: data, ContentType: safeType, Version: avatarVersion(raw)}, nil
+}
+
+func isSVGType(ctype string) bool {
+	return ctype == "image/svg+xml" || ctype == "image/svg" || ctype == "image/x-svg+xml"
+}
+
+// sniffSafeRasterType identifies a safe, non-executable raster image format from its binary header.
+func sniffSafeRasterType(data []byte) (string, bool) {
+	switch {
+	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		return "image/png", true
+	case len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff:
+		return "image/jpeg", true
+	case bytes.HasPrefix(data, []byte("GIF87a")) || bytes.HasPrefix(data, []byte("GIF89a")):
+		return "image/gif", true
+	case len(data) >= 12 && bytes.Equal(data[:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")):
+		return "image/webp", true
+	case len(data) >= 12 && bytes.Equal(data[4:8], []byte("ftyp")):
+		switch string(data[8:12]) {
+		case "avif", "avis":
+			return "image/avif", true
+		case "heic", "heix", "hevc", "hevx", "mif1", "msf1":
+			return "image/heic", true
+		}
+	case len(data) >= 18 && data[0] == 'B' && data[1] == 'M':
+		dibSize := binary.LittleEndian.Uint32(data[14:18])
+		if dibSize == 12 || dibSize == 40 || dibSize == 52 || dibSize == 56 || dibSize == 108 || dibSize == 124 {
+			return "image/bmp", true
+		}
+	}
+	return "", false
 }
 
 // looksLikeSVG reports whether data starts with an <svg root element, skipping
 // any leading UTF-8 BOM, whitespace, XML declaration, comments, or DOCTYPE.
 func looksLikeSVG(data []byte) bool {
 	b := bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
-	for range 16 {
+	for len(b) > 0 {
 		b = bytes.TrimSpace(b)
 		switch {
 		case bytes.HasPrefix(b, []byte("<?")):
@@ -276,11 +309,11 @@ func looksLikeSVG(data []byte) bool {
 			}
 			b = b[4+i+3:]
 		case len(b) >= len("<!doctype") && strings.EqualFold(string(b[:len("<!doctype")]), "<!doctype"):
-			i := bytes.IndexByte(b, '>')
-			if i < 0 {
+			end := skipXMLDoctype(b)
+			if end < 0 {
 				return false
 			}
-			b = b[i+1:]
+			b = b[end:]
 		default:
 			if len(b) < 4 || !strings.EqualFold(string(b[:4]), "<svg") {
 				return false
@@ -293,6 +326,45 @@ func looksLikeSVG(data []byte) bool {
 		}
 	}
 	return false
+}
+
+func skipXMLDoctype(b []byte) int {
+	i := len("<!doctype")
+	subsetDepth := 0
+	var quote byte
+	for i < len(b) {
+		if quote != 0 {
+			if b[i] == quote {
+				quote = 0
+			}
+			i++
+			continue
+		}
+		if bytes.HasPrefix(b[i:], []byte("<!--")) {
+			end := bytes.Index(b[i+4:], []byte("-->"))
+			if end < 0 {
+				return -1
+			}
+			i += 4 + end + 3
+			continue
+		}
+		switch b[i] {
+		case '"', '\'':
+			quote = b[i]
+		case '[':
+			subsetDepth++
+		case ']':
+			if subsetDepth > 0 {
+				subsetDepth--
+			}
+		case '>':
+			if subsetDepth == 0 {
+				return i + 1
+			}
+		}
+		i++
+	}
+	return -1
 }
 
 func rasterizeSVG(data []byte) (out []byte, err error) {
