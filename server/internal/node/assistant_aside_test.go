@@ -337,4 +337,106 @@ func TestAssistantAsidePreservesModeEffortLauncherAndCwd(t *testing.T) {
 			t.Errorf("Cwd = %q, want /work/claude", made.Cwd)
 		}
 	})
+
+	t.Run("antigravity prefers live model and filters stale model effort and invalid mode/effort", func(t *testing.T) {
+		n, _ := runtimeNode(t)
+		agy := dialRuntime(t, n, map[string]any{"runtime": "agy", "agent": "agy", "launcher": "agy", "caps": map[string]any{"assistant": true, "start": true}})
+		const id = "agy-11111111-2222-4333-8444-555555555503"
+		n.state.put(id, sessionState{
+			Cwd:              "/work/agy3",
+			Launcher:         "agy",
+			Model:            "claude-opus-4-6",
+			ModelEffort:      "high",
+			RuntimeAssistant: true,
+		})
+		n.mu.Lock()
+		n.modes[id] = sessionModes{Effort: "max", agyEffortModel: "claude-opus-4-6"}
+		n.mu.Unlock()
+		_ = agy.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{
+			"session_id":      id,
+			"assistant":       true,
+			"source_kind":     "runtime",
+			"agent":           "agy",
+			"status":          "idle",
+			"model":           "gemini-4-neon-low",
+			"effort":          effortAuto, // invalid for agy
+			"permission_mode": "unknownRuntimeMode",
+		}}})
+		waitFor(t, "antigravity row listed", func() bool {
+			_, ok := n.sideParent(context.Background(), id)
+			return ok
+		})
+		made, err := n.assistantAsideRPC(context.Background(), assistantAsideParams{SessionID: id, NewSessionID: "unused", Title: "q"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if made.Model != "gemini-4-neon-low" {
+			t.Errorf("Model = %q, want live runtime model gemini-4-neon-low", made.Model)
+		}
+		if made.Effort != "" {
+			t.Errorf("Effort = %q, want empty (invalid auto + stale model effort filtered)", made.Effort)
+		}
+		if made.PermissionMode != "" {
+			t.Errorf("PermissionMode = %q, want empty (invalid runtime mode filtered)", made.PermissionMode)
+		}
+	})
+
+	t.Run("antigravity live orchestrator model clears stale state effort", func(t *testing.T) {
+		n, _ := runtimeNode(t)
+		agy := dialRuntime(t, n, map[string]any{"runtime": "agy", "agent": "agy", "launcher": "agy", "caps": map[string]any{"assistant": true, "start": true}})
+		const id = "agy-11111111-2222-4333-8444-555555555504"
+		n.state.put(id, sessionState{
+			Cwd:              "/work/agy4",
+			Launcher:         "agy",
+			Model:            "claude-opus-4-6",
+			ModelEffort:      "high",
+			RuntimeAssistant: true,
+		})
+		_ = agy.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{
+			"session_id":  id,
+			"assistant":   true,
+			"source_kind": "runtime",
+			"agent":       "agy",
+			"status":      "idle",
+			"model":       "gemini-pro-orchestrator-neon",
+			"effort":      "high",
+		}}})
+		waitFor(t, "antigravity orchestrator row listed", func() bool {
+			_, ok := n.sideParent(context.Background(), id)
+			return ok
+		})
+		made, err := n.assistantAsideRPC(context.Background(), assistantAsideParams{SessionID: id, NewSessionID: "unused", Title: "q"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if made.Model != "gemini-pro-orchestrator-neon" {
+			t.Errorf("Model = %q, want gemini-pro-orchestrator-neon", made.Model)
+		}
+		if made.Effort != "" {
+			t.Errorf("Effort = %q, want empty for orchestrator model", made.Effort)
+		}
+	})
+
+	t.Run("claude record fallback skips engine-invalid noted effort and falls back to valid state effort", func(t *testing.T) {
+		n, _ := runtimeNode(t)
+		const id = "55555555-3333-4444-8555-666666666603"
+		n.state.put(id, sessionState{
+			Cwd:         "/work/claude3",
+			Launcher:    "claude",
+			Model:       "opus",
+			AppMode:     proto.ModePlan,
+			ModelEffort: "high",
+		})
+		n.mu.Lock()
+		n.modes[id] = sessionModes{Effort: "ultra"} // Codex-only, invalid on Claude
+		n.mu.Unlock()
+		n.procs[id] = &assistantProc{id: id, agent: "claude", busy: true, exited: make(chan struct{})}
+		made, err := n.assistantAsideRPC(context.Background(), assistantAsideParams{SessionID: id, NewSessionID: "66666666-3333-4444-8555-666666666603", Title: "q"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if made.Effort != "high" {
+			t.Errorf("Effort = %q, want valid fallback high (invalid ultra skipped)", made.Effort)
+		}
+	})
 }

@@ -80,18 +80,29 @@ func (n *Node) assistantAsideRPC(ctx context.Context, p assistantAsideParams) (a
 		st, _ = n.state.get(parent.SessionID)
 	}
 	n.mu.Lock()
-	notedEffort := n.modes[parent.SessionID].Effort
+	m := n.modes[parent.SessionID]
 	n.mu.Unlock()
-	mode := firstNonEmpty(n.assistantModeOf(parent.SessionID), parent.PermissionMode)
+	mode := firstValidMode(agent, n.assistantModeOf(parent.SessionID), parent.PermissionMode)
 	if agent == "codex" {
-		mode = firstNonEmpty(n.codexPermissionMode(parent.SessionID), parent.PermissionMode)
+		mode = firstValidMode(agent, n.codexPermissionMode(parent.SessionID), parent.PermissionMode)
 	}
 	launcher := firstNonEmpty(parent.Launcher, st.Launcher)
 	model := firstNonEmpty(st.Model, parent.Model)
+	if agent == agyAgent {
+		model = firstNonEmpty(parent.Model, st.Model)
+	}
 	cwd := firstNonEmpty(parent.Cwd, st.Cwd)
-	effort := firstNonEmpty(parent.Effort, notedEffort, st.AppEffort, st.ModelEffort)
-	if proto.IsOrchestratorModelID(model) {
-		effort = ""
+	notedEffort := ""
+	if m.Effort != "" && (m.agyEffortModel == "" || model == "" || agySameModel(model, m.agyEffortModel)) {
+		notedEffort = m.Effort
+	}
+	stateEffort := firstNonEmpty(st.AppEffort, st.ModelEffort)
+	if model != "" && st.Model != "" && !agySameModel(model, st.Model) {
+		stateEffort = ""
+	}
+	effort := ""
+	if !proto.IsOrchestratorModelID(model) {
+		effort = firstValidEffort(agent, parent.Effort, notedEffort, stateEffort)
 	}
 	if agent == agyAgent {
 		// A runtime's listed row may name neither its launcher nor its directory; the manager needs both to start the

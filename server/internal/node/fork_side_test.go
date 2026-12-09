@@ -272,5 +272,21 @@ func TestSideStartPreservesHostEffortLauncherAndCwd(t *testing.T) {
 		if _, has := gotTrae["effort"]; has {
 			t.Errorf("invalid traex effort %q must be omitted: %v", effortAuto, gotTrae)
 		}
+
+		// Invalid parent permission_mode must be omitted, and invalid parent effort must not shadow valid fallback state effort.
+		n.state.put("s-fallback", sessionState{Cwd: "/w/fb", Model: "gpt-5.4", ModelEffort: "high"})
+		gotFallback := n.sideStartParams(proto.Session{
+			SessionID:      "s-fallback",
+			Agent:          traexAgent,
+			Model:          "gpt-5.4",
+			PermissionMode: "unknownMode",
+			Effort:         effortAuto,
+		}, "q", "")
+		if _, has := gotFallback["permission_mode"]; has {
+			t.Errorf("invalid permission_mode must be omitted: %v", gotFallback)
+		}
+		if gotFallback["effort"] != "high" {
+			t.Errorf("valid fallback effort = %v, want high", gotFallback["effort"])
+		}
 	})
 }
