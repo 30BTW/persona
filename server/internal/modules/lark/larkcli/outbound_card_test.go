@@ -670,3 +670,189 @@ func TestRunnerSendAndReplyStructuredMarkdownCardAndFallback(t *testing.T) {
 		t.Fatalf("oversized bot fallback line unexpected:\n%s", lines[3])
 	}
 }
+
+func splitCardBodyAndFooter(els []map[string]any) (body, footer string) {
+	var bodyBuf strings.Builder
+	for _, el := range els {
+		if el["tag"] != "markdown" {
+			continue
+		}
+		content, _ := el["content"].(string)
+		if el["text_size"] == "notation" {
+			footer = content
+			continue
+		}
+		bodyBuf.WriteString(content)
+		bodyBuf.WriteByte('\n')
+	}
+	return bodyBuf.String(), footer
+}
+
+func TestRenderOutboundCardContainerClosedEmptyAndListMarkerCodeFences(t *testing.T) {
+	t.Run("unclosed fence in blockquote preserves trailing prose mention and bold repair", func(t *testing.T) {
+		md := strings.Join([]string{
+			"> ```go",
+			"> fmt.Println(\"hi\")",
+			"",
+			`Follow-up for <at user_id="ou_1">Alice</at>: **状态：**正常`, // i18n-ignore: CJK bold fixture
+		}, "\n")
+
+		raw, ok := renderOutboundCard(md, nil)
+		if !ok {
+			t.Fatal("renderOutboundCard returned ok=false")
+		}
+		els := cardElements(t, decodeTestCard(t, raw))
+		body, footer := splitCardBodyAndFooter(els)
+		if !strings.Contains(body, "fmt.Println(\"hi\")") {
+			t.Fatalf("code block missing from body: %q", body)
+		}
+		if !strings.Contains(body, "Follow-up for @Alice: **状态**：正常") { // i18n-ignore: CJK bold assertion
+			t.Fatalf("trailing prose dropped or not repaired: %q", body)
+		}
+		if !strings.Contains(footer, "<at id=ou_1></at>") {
+			t.Fatalf("trailing mention missing from footer: %q (els=%#v)", footer, els)
+		}
+	})
+
+	t.Run("unclosed fence in list item preserves following list item mention and bold repair", func(t *testing.T) {
+		md := strings.Join([]string{
+			"- Step 1:",
+			"  ```go",
+			"  fmt.Println(1)",
+			"",
+			`- Step 2: <at user_id="ou_1">Alice</at> **状态：**正常`, // i18n-ignore: CJK bold fixture
+		}, "\n")
+
+		raw, ok := renderOutboundCard(md, nil)
+		if !ok {
+			t.Fatal("renderOutboundCard returned ok=false")
+		}
+		els := cardElements(t, decodeTestCard(t, raw))
+		body, footer := splitCardBodyAndFooter(els)
+		if !strings.Contains(body, "Step 2: @Alice **状态**：正常") { // i18n-ignore: CJK bold assertion
+			t.Fatalf("following list item dropped or not processed: %q (els=%#v)", body, els)
+		}
+		if !strings.Contains(footer, "<at id=ou_1></at>") {
+			t.Fatalf("trailing list mention missing from footer: %q (els=%#v)", footer, els)
+		}
+	})
+
+	t.Run("unclosed fence in blockquote does not consume following bare top-level fence as closer", func(t *testing.T) {
+		md := strings.Join([]string{
+			"> ```go",
+			"> x := 1",
+			"```",
+			"```",
+			"",
+			"Trailing line.",
+		}, "\n")
+
+		raw, ok := renderOutboundCard(md, nil)
+		if !ok {
+			t.Fatal("renderOutboundCard returned ok=false")
+		}
+		els := cardElements(t, decodeTestCard(t, raw))
+		body, _ := splitCardBodyAndFooter(els)
+		if !strings.Contains(body, "x := 1") || !strings.Contains(body, "Trailing line.") {
+			t.Fatalf("following top-level fence or trailing line corrupted/dropped: %q (els=%#v)", body, els)
+		}
+	})
+
+	t.Run("unclosed fence in list item does not consume column-zero top-level fence as closer", func(t *testing.T) {
+		md := strings.Join([]string{
+			"- Step 1:",
+			"  ```go",
+			"  x := 1",
+			"```",
+			"```",
+			"",
+			"Trailing line.",
+		}, "\n")
+
+		raw, ok := renderOutboundCard(md, nil)
+		if !ok {
+			t.Fatal("renderOutboundCard returned ok=false")
+		}
+		els := cardElements(t, decodeTestCard(t, raw))
+		body, _ := splitCardBodyAndFooter(els)
+		if !strings.Contains(body, "x := 1") || !strings.Contains(body, "Trailing line.") {
+			t.Fatalf("column-zero fence or trailing line corrupted/dropped: %q (els=%#v)", body, els)
+		}
+	})
+
+	t.Run("empty fence after earlier fence preserves trailing mention", func(t *testing.T) {
+		md := strings.Join([]string{
+			"```go",
+			"fmt.Println(1)",
+			"```",
+			"",
+			"```",
+			"```",
+			"",
+			`<at user_id="ou_1">Alice</at> please review`,
+		}, "\n")
+
+		raw, ok := renderOutboundCard(md, nil)
+		if !ok {
+			t.Fatal("renderOutboundCard returned ok=false")
+		}
+		els := cardElements(t, decodeTestCard(t, raw))
+		body, footer := splitCardBodyAndFooter(els)
+		if !strings.Contains(body, "@Alice please review") || strings.Contains(body, `user_id="ou_1"`) {
+			t.Fatalf("trailing mention not rewritten: %q", body)
+		}
+		if !strings.Contains(footer, "<at id=ou_1></at>") {
+			t.Fatalf("trailing mention missing from footer: %q", footer)
+		}
+	})
+
+	t.Run("indented code block containing backticks before empty fence stays intact", func(t *testing.T) {
+		md := strings.Join([]string{
+			"    ```",
+			"    literal indented line",
+			"",
+			"```",
+			"```",
+			"",
+			"After both.",
+		}, "\n")
+
+		raw, ok := renderOutboundCard(md, nil)
+		if !ok {
+			t.Fatal("renderOutboundCard returned ok=false")
+		}
+		els := cardElements(t, decodeTestCard(t, raw))
+		body, _ := splitCardBodyAndFooter(els)
+		if !strings.Contains(body, "literal indented line") || !strings.Contains(body, "After both.") {
+			t.Fatalf("indented code block or trailing prose lost: %q", body)
+		}
+	})
+
+	t.Run("fenced code block starting on bullet or ordered list marker protects literal mention", func(t *testing.T) {
+		for _, prefix := range []string{"- ", "1. "} {
+			indent := strings.Repeat(" ", len(prefix))
+			md := strings.Join([]string{
+				prefix + "```go",
+				indent + `<at user_id="ou_code">Code User</at>`,
+				indent + "```",
+				prefix + "Next item",
+			}, "\n")
+
+			raw, ok := renderOutboundCard(md, nil)
+			if !ok {
+				t.Fatalf("prefix %q: renderOutboundCard returned ok=false", prefix)
+			}
+			els := cardElements(t, decodeTestCard(t, raw))
+			body, footer := splitCardBodyAndFooter(els)
+			if !strings.Contains(body, `<at user_id="ou_code">Code User</at>`) {
+				t.Fatalf("prefix %q: mention inside list-marker fenced code block was rewritten: %q", prefix, body)
+			}
+			if strings.Contains(footer, "ou_code") {
+				t.Fatalf("prefix %q: mention inside list-marker fenced code block leaked to footer: %q", prefix, footer)
+			}
+			if !strings.Contains(body, "Next item") {
+				t.Fatalf("prefix %q: following list item lost: %q", prefix, body)
+			}
+		}
+	})
+}

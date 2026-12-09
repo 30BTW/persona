@@ -149,12 +149,34 @@ func countOutboundCardComponents(elements []map[string]any) int {
 
 // --- Code range discovery (fenced blocks, indented code blocks, inline code) ---
 
-func parseFenceOpenLine(line string) (ch byte, runLen int, ok bool) {
+func skipFenceIndent(line string, col, padding int) (int, bool) {
+	w := padding
+	curCol := col + padding
 	i := 0
-	for i < len(line) && i < 3 && line[i] == ' ' {
-		i++
+	for i < len(line) {
+		switch line[i] {
+		case ' ':
+			w++
+			curCol++
+			i++
+		case '\t':
+			tw := 4 - (curCol % 4)
+			w += tw
+			curCol += tw
+			i++
+		default:
+			return i, w <= 3
+		}
+		if w > 3 {
+			return 0, false
+		}
 	}
-	if i >= len(line) || (line[i] != '`' && line[i] != '~') {
+	return i, w <= 3
+}
+
+func parseFenceOpenLineAt(line string, col, padding int) (ch byte, runLen int, ok bool) {
+	i, ok := skipFenceIndent(line, col, padding)
+	if !ok || i >= len(line) || (line[i] != '`' && line[i] != '~') {
 		return 0, 0, false
 	}
 	ch = line[i]
@@ -172,10 +194,10 @@ func parseFenceOpenLine(line string) (ch byte, runLen int, ok bool) {
 	return ch, runLen, true
 }
 
-func isFenceCloseLine(line string, ch byte, minLen int) bool {
-	i := 0
-	for i < len(line) && i < 3 && line[i] == ' ' {
-		i++
+func isFenceCloseLineAt(line string, col, padding int, ch byte, minLen int) bool {
+	i, ok := skipFenceIndent(line, col, padding)
+	if !ok {
+		return false
 	}
 	start := i
 	for i < len(line) && line[i] == ch {
@@ -267,44 +289,11 @@ func collectMarkdownCodeRanges(s string) []byteRange {
 	}
 	lines := strings.Split(s, "\n")
 	starts := computeLineStarts(s)
-	var ranges []byteRange
 
-	chunkStart := 0
-	for i := 0; i < len(lines); {
-		if ch, n, ok := parseFenceOpenLine(lines[i]); ok {
-			j := i + 1
-			for j < len(lines) && !isFenceCloseLine(lines[j], ch, n) {
-				j++
-			}
-			fenceStart := starts[i]
-			fenceEnd := len(s)
-			if j < len(lines) {
-				fenceEnd = starts[j] + len(lines[j])
-				if fenceEnd < len(s) && s[fenceEnd] == '\n' {
-					fenceEnd++
-				}
-			}
-			if fenceStart > chunkStart {
-				ranges = scanInlineCodeRanges(s, chunkStart, fenceStart, ranges)
-			}
-			ranges = append(ranges, byteRange{start: fenceStart, end: fenceEnd})
-			chunkStart = fenceEnd
-			if j < len(lines) {
-				i = j + 1
-			} else {
-				i = len(lines)
-			}
-			continue
-		}
-		i++
-	}
-	if chunkStart < len(s) {
-		ranges = scanInlineCodeRanges(s, chunkStart, len(s), ranges)
-	}
-
-	// Include indented code blocks and nested fenced code blocks recognized by Goldmark.
+	var blockRanges []byteRange
 	src := []byte(s)
 	doc := outboundCardParser.Parse(gmtext.NewReader(src))
+	cursorLine := 0
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -321,24 +310,44 @@ func collectMarkdownCodeRanges(s string) []byteRange {
 				if rEnd < len(s) && s[rEnd] == '\n' {
 					rEnd++
 				}
-				ranges = append(ranges, byteRange{start: rStart, end: rEnd})
+				blockRanges = append(blockRanges, byteRange{start: rStart, end: rEnd})
+				if endLine+1 > cursorLine {
+					cursorLine = endLine + 1
+				}
 			}
 			return ast.WalkSkipChildren, nil
 		case *ast.FencedCodeBlock:
-			if startLine, endLine, ok := fencedCodeLineSpan(node, lines, starts, 0); ok && startLine < endLine {
+			if startLine, endLine, ok := fencedCodeLineSpan(node, lines, starts, cursorLine); ok && startLine < endLine {
 				rStart := starts[startLine]
 				last := endLine - 1
 				rEnd := starts[last] + len(lines[last])
 				if rEnd < len(s) && s[rEnd] == '\n' {
 					rEnd++
 				}
-				ranges = append(ranges, byteRange{start: rStart, end: rEnd})
+				blockRanges = append(blockRanges, byteRange{start: rStart, end: rEnd})
+				if endLine > cursorLine {
+					cursorLine = endLine
+				}
 			}
 			return ast.WalkSkipChildren, nil
 		}
 		return ast.WalkContinue, nil
 	})
 
+	var ranges []byteRange
+	chunkStart := 0
+	for _, br := range blockRanges {
+		if br.start > chunkStart {
+			ranges = scanInlineCodeRanges(s, chunkStart, br.start, ranges)
+		}
+		ranges = append(ranges, br)
+		if br.end > chunkStart {
+			chunkStart = br.end
+		}
+	}
+	if chunkStart < len(s) {
+		ranges = scanInlineCodeRanges(s, chunkStart, len(s), ranges)
+	}
 	return ranges
 }
 
@@ -1263,19 +1272,195 @@ func renderFencedCodeBlock(cb *ast.FencedCodeBlock, src []byte) string {
 	return fence + info + "\n" + body + "\n" + fence
 }
 
-func stripQuoteAndIndentPrefix(line string) string {
-	s := line
-	for {
-		trimmed := strings.TrimLeft(s, " \t")
-		if strings.HasPrefix(trimmed, ">") {
-			s = strings.TrimPrefix(trimmed, ">")
+func fencedCodeContainers(cb *ast.FencedCodeBlock) []ast.Node {
+	var rev []ast.Node
+	for p := cb.Parent(); p != nil; p = p.Parent() {
+		switch p.(type) {
+		case *ast.Blockquote, *ast.ListItem:
+			rev = append(rev, p)
+		}
+	}
+	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+		rev[i], rev[j] = rev[j], rev[i]
+	}
+	return rev
+}
+
+func precedingBlockEndLine(cb *ast.FencedCodeBlock, starts []int) int {
+	for cur := ast.Node(cb); cur != nil; cur = cur.Parent() {
+		for prev := cur.PreviousSibling(); prev != nil; prev = prev.PreviousSibling() {
+			if last := containerLastLine(prev, starts); last >= 0 {
+				return last + 1
+			}
+		}
+	}
+	return 0
+}
+
+func consumeIndentColumns(line string, idx, col, padding, width int) (int, int, int, bool) {
+	w := 0
+	curIdx := idx
+	curCol := col
+	curPad := padding
+	for w < width {
+		if curPad > 0 {
+			take := min(curPad, width-w)
+			curPad -= take
+			curCol += take
+			w += take
 			continue
 		}
-		return trimmed
+		if curIdx >= len(line) {
+			return 0, 0, 0, false
+		}
+		switch line[curIdx] {
+		case ' ':
+			curIdx++
+			curCol++
+			w++
+		case '\t':
+			tw := 4 - (curCol % 4)
+			curIdx++
+			need := width - w
+			if tw <= need {
+				curCol += tw
+				w += tw
+			} else {
+				curCol += need
+				curPad = tw - need
+				w = width
+			}
+		default:
+			return 0, 0, 0, false
+		}
 	}
+	return curIdx, curCol, curPad, true
+}
+
+func stripListMarkerPrefix(line string, idx, col, padding, offset int) (int, int, int, bool) {
+	w := padding
+	curCol := col + padding
+	p := idx
+	spacesAfterPad := 0
+	for p < len(line) {
+		if line[p] == ' ' {
+			w++
+			curCol++
+			spacesAfterPad++
+			p++
+		} else if line[p] == '\t' {
+			tw := 4 - (curCol % 4)
+			w += tw
+			curCol += tw
+			spacesAfterPad += tw
+			p++
+		} else {
+			break
+		}
+		if w > 3 {
+			return 0, 0, 0, false
+		}
+	}
+	if w > 3 || p >= len(line) {
+		return 0, 0, 0, false
+	}
+
+	markerStart := p
+	switch line[p] {
+	case '-', '*', '+':
+		p++
+	default:
+		digits := 0
+		for p < len(line) && line[p] >= '0' && line[p] <= '9' {
+			p++
+			digits++
+		}
+		if digits == 0 || digits > 9 || p >= len(line) || (line[p] != '.' && line[p] != ')') {
+			return 0, 0, 0, false
+		}
+		p++
+	}
+	if p >= len(line) || (line[p] != ' ' && line[p] != '\t') {
+		return 0, 0, 0, false
+	}
+
+	markerCols := p - markerStart
+	curCol += markerCols
+	needSpaces := offset - (spacesAfterPad + markerCols)
+	if needSpaces < 1 {
+		needSpaces = 1
+	}
+	return consumeIndentColumns(line, p, curCol, 0, needSpaces)
+}
+
+func stripContainerPrefix(line string, containers []ast.Node, allowListMarker bool) (string, int, int, bool) {
+	idx, col, padding := 0, 0, 0
+	for _, container := range containers {
+		switch c := container.(type) {
+		case *ast.Blockquote:
+			w := padding
+			curCol := col + padding
+			p := idx
+			for p < len(line) {
+				if line[p] == ' ' {
+					w++
+					curCol++
+					p++
+				} else if line[p] == '\t' {
+					tw := 4 - (curCol % 4)
+					w += tw
+					curCol += tw
+					p++
+				} else {
+					break
+				}
+				if w > 3 {
+					return "", 0, 0, false
+				}
+			}
+			if w > 3 || p >= len(line) || line[p] != '>' {
+				return "", 0, 0, false
+			}
+			p++
+			curCol++
+			nextPad := 0
+			if p < len(line) {
+				if line[p] == ' ' {
+					p++
+					curCol++
+				} else if line[p] == '\t' {
+					tw := 4 - (curCol % 4)
+					p++
+					curCol++
+					nextPad = tw - 1
+				}
+			}
+			idx, col, padding = p, curCol, nextPad
+
+		case *ast.ListItem:
+			offset := c.Offset
+			if offset < 1 {
+				offset = 1
+			}
+			if nextIdx, nextCol, nextPad, ok := consumeIndentColumns(line, idx, col, padding, offset); ok {
+				idx, col, padding = nextIdx, nextCol, nextPad
+				continue
+			}
+			if !allowListMarker {
+				return "", 0, 0, false
+			}
+			nextIdx, nextCol, nextPad, ok := stripListMarkerPrefix(line, idx, col, padding, offset)
+			if !ok {
+				return "", 0, 0, false
+			}
+			idx, col, padding = nextIdx, nextCol, nextPad
+		}
+	}
+	return line[idx:], col, padding, true
 }
 
 func fencedCodeLineSpan(cb *ast.FencedCodeBlock, lines []string, starts []int, cursorLine int) (startLine, endLine int, ok bool) {
+	containers := fencedCodeContainers(cb)
 	openLine := -1
 	if cb.Lines().Len() > 0 {
 		firstInner := byteOffsetToLine(starts, cb.Lines().At(0).Start)
@@ -1285,8 +1470,13 @@ func fencedCodeLineSpan(cb *ast.FencedCodeBlock, lines []string, starts []int, c
 	} else if cb.Info != nil {
 		openLine = byteOffsetToLine(starts, cb.Info.Segment.Start)
 	} else {
-		for l := cursorLine; l < len(lines); l++ {
-			if _, _, isOpen := parseFenceOpenLine(stripQuoteAndIndentPrefix(lines[l])); isOpen {
+		searchFrom := max(cursorLine, precedingBlockEndLine(cb, starts))
+		for l := searchFrom; l < len(lines); l++ {
+			rest, col, pad, matched := stripContainerPrefix(lines[l], containers, true)
+			if !matched {
+				continue
+			}
+			if _, _, isOpen := parseFenceOpenLineAt(rest, col, pad); isOpen {
 				openLine = l
 				break
 			}
@@ -1296,7 +1486,11 @@ func fencedCodeLineSpan(cb *ast.FencedCodeBlock, lines []string, starts []int, c
 		return 0, 0, false
 	}
 
-	ch, minLen, isOpen := parseFenceOpenLine(stripQuoteAndIndentPrefix(lines[openLine]))
+	rest, col, pad, matched := stripContainerPrefix(lines[openLine], containers, true)
+	if !matched {
+		return 0, 0, false
+	}
+	ch, minLen, isOpen := parseFenceOpenLineAt(rest, col, pad)
 	if !isOpen {
 		return 0, 0, false
 	}
@@ -1306,10 +1500,13 @@ func fencedCodeLineSpan(cb *ast.FencedCodeBlock, lines []string, starts []int, c
 		lastInner = byteOffsetToLine(starts, cb.Lines().At(cb.Lines().Len()-1).Start)
 	}
 	closeLine := lastInner + 1
-	if closeLine < len(lines) && isFenceCloseLine(stripQuoteAndIndentPrefix(lines[closeLine]), ch, minLen) {
-		return openLine, closeLine + 1, true
+	if closeLine < len(lines) {
+		closeRest, closeCol, closePad, closeMatched := stripContainerPrefix(lines[closeLine], containers, false)
+		if closeMatched && isFenceCloseLineAt(closeRest, closeCol, closePad, ch, minLen) {
+			return openLine, closeLine + 1, true
+		}
 	}
-	return openLine, len(lines), true
+	return openLine, lastInner + 1, true
 }
 
 func extractNodePlainText(root ast.Node, src []byte) string {
