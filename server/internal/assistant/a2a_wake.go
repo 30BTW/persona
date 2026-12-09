@@ -8,8 +8,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/a2ahop"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -119,7 +121,7 @@ func (b *a2aWakeBook) checkRateLocked(target a2aRef, senderKey string, now time.
 		wait := max(time.Second, ts[len(ts)-a2aWakeTargetMax].Add(a2aWakeRateWindow).Sub(now))
 		return wait, fmt.Sprintf(
 			"cannot wake the receiving assistant conversation: it already reached the wake rate limit (%d wakes in %d minutes); wait %s or until it is live",
-			a2aWakeTargetMax, windowMins, a2aFormatWait(wait),
+			a2aWakeTargetMax, windowMins, a2ahop.FormatWait(wait),
 		)
 	}
 	if senderKey != "" && a2aWakeSenderMax > 0 {
@@ -128,7 +130,7 @@ func (b *a2aWakeBook) checkRateLocked(target a2aRef, senderKey string, now time.
 			wait := max(time.Second, ts[len(ts)-a2aWakeSenderMax].Add(a2aWakeRateWindow).Sub(now))
 			return wait, fmt.Sprintf(
 				"cannot wake the receiving assistant conversation: this sender already reached the wake rate limit (%d assistant wakes in %d minutes); wait %s or until it is live",
-				a2aWakeSenderMax, windowMins, a2aFormatWait(wait),
+				a2aWakeSenderMax, windowMins, a2ahop.FormatWait(wait),
 			)
 		}
 	}
@@ -262,22 +264,6 @@ func (b *a2aWakeBook) pruneLocked(now time.Time) {
 			b.bySender[sender] = kept
 		}
 	}
-}
-
-func a2aFormatWait(d time.Duration) string {
-	d = d.Round(time.Second)
-	if d < time.Second {
-		d = time.Second
-	}
-	if d >= time.Minute {
-		mins := int(d / time.Minute)
-		secs := int((d % time.Minute) / time.Second)
-		if secs == 0 {
-			return fmt.Sprintf("%dm", mins)
-		}
-		return fmt.Sprintf("%dm%ds", mins, secs)
-	}
-	return fmt.Sprintf("%ds", int(d/time.Second))
 }
 
 func a2aWakeSenderKey(t *a2aTask, request bool) string {
@@ -433,13 +419,32 @@ func (s *Service) a2aCheckHop(ctx context.Context, from, to a2aRef) (int, bool, 
 		return 0, false, nil
 	}
 	hop, answer := b.hopLocked(from.Session, to.Session, now)
-	if maxHops := autonomy.RelayMaxHops(s.settings(ctx).OrchestrationPolicy, relayMaxHops); hop > maxHops {
-		if !fromMain {
+	maxHops := autonomy.RelayMaxHops(s.settings(ctx).OrchestrationPolicy, relayMaxHops)
+	if hop > maxHops && !fromMain {
+		hp := b.st.Hops[from.Session]
+		lastReset := b.external.Last(from.Session, now, relayHopMemory)
+		b.mu.Unlock() // transcript and sender reads never run under the relay lock
+		itemID, short, proven := s.a2aVerifyExternalOwnerTurn(ctx, from, hp, lastReset)
+		resetAt := time.Now().UTC()
+		b.mu.Lock()
+		cur, exists := b.st.Hops[from.Session]
+		if proven {
+			// A delivery or another send may have changed the hop while we read; never clear a newer round.
+			proven = s.relayLocked(ctx) && exists && cur.Hop == hp.Hop && cur.From == hp.From &&
+				cur.LastDeliveryID == hp.LastDeliveryID && cur.At.Equal(hp.At) &&
+				b.external.Claim(from.Session, lastReset, itemID, short, resetAt)
+		}
+		if !proven {
 			return 0, false, fmt.Errorf(
 				"%w: this would be hop %d from the user's own message (at most %d). Tell the user what you have instead",
 				errA2AUnavailable, hop, maxHops,
 			)
 		}
+		delete(b.st.Hops, from.Session)
+		b.roundsFrom[from.Session] = resetAt
+		s.saveRelayBestEffortLocked()
+		hop, answer = 1, false
+	} else if hop > maxHops {
 		hop = maxHops
 	}
 	if n := b.a2aTurnsLocked(from.Session, to.Session, now); n > 2*relayRoundsMax {
@@ -449,6 +454,24 @@ func (s *Service) a2aCheckHop(ctx context.Context, from, to a2aRef) (int, bool, 
 		)
 	}
 	return hop, answer, nil
+}
+
+// a2aVerifyExternalOwnerTurn reads the caller's recent transcript and, for text long enough to search, asks the
+// node whether another Agent's tool call carried it. Every error, timeout, offline node or incomplete answer fails
+// closed. The caller is known to be a non-assistant session and over its hop limit.
+func (s *Service) a2aVerifyExternalOwnerTurn(ctx context.Context, from a2aRef, hp relayHop, lastReset string) (string, bool, bool) {
+	row, ok := s.a2aSessionRow(ctx, from)
+	if !ok || row.Assistant {
+		return "", false, false
+	}
+	return a2ahop.Verify(ctx, from.Session,
+		func(readCtx context.Context) ([]proto.Item, error) { return s.a2aItems(readCtx, from) },
+		func(senderCtx context.Context, query proto.SenderQuery) (proto.SendersResult, error) {
+			var found proto.SendersResult
+			err := s.call(senderCtx, from.Machine, proto.MethodSessionsSenders,
+				proto.SendersRequest{Lines: []proto.SenderQuery{query}}, &found)
+			return found, err
+		}, hp.LastDeliveryID, hp.At, lastReset)
 }
 
 func (s *Service) a2aConsumeHopAnswer(ctx context.Context, fromSession string) {
@@ -506,7 +529,7 @@ func (s *Service) a2aRecordDeliveredHop(ctx context.Context, t *a2aTask, e a2aEv
 	key := [2]string{fromSession, toSession}
 	b.a2aSent[key] = append(b.a2aSent[key], now)
 
-	hp := relayHop{Hop: t.Hop, At: now, From: fromSession}
+	hp := relayHop{Hop: t.Hop, At: now, From: fromSession, LastDeliveryID: a2aDeliveryID(t.ID, e.Seq)}
 	if isAnswer {
 		hp.From = ""
 		if old, ok := b.st.Hops[toSession]; ok && now.Sub(old.At) <= relayHopMemory {
@@ -526,34 +549,9 @@ func (b *relayBook) a2aTurnsLocked(from, to string, now time.Time) int {
 			since = at
 		}
 	}
-	type sent struct {
-		at   time.Time
-		back bool
-	}
-	var all []sent
-	collect := func(m map[[2]string][]time.Time) {
-		for _, t := range m[[2]string{from, to}] {
-			if t.After(since) {
-				all = append(all, sent{t, false})
-			}
-		}
-		for _, t := range m[[2]string{to, from}] {
-			if t.After(since) {
-				all = append(all, sent{t, true})
-			}
-		}
-	}
-	collect(b.sent)
-	collect(b.a2aSent)
-	slices.SortStableFunc(all, func(x, y sent) int { return x.at.Compare(y.at) })
-	all = append(all, sent{now, false})
-	turns := 0
-	for i := 1; i < len(all); i++ {
-		if all[i].back != all[i-1].back {
-			turns++
-		}
-	}
-	return turns
+	forward := append(append([]time.Time{}, b.sent[[2]string{from, to}]...), b.a2aSent[[2]string{from, to}]...)
+	backward := append(append([]time.Time{}, b.sent[[2]string{to, from}]...), b.a2aSent[[2]string{to, from}]...)
+	return supervisequeue.CountRelayTurns(forward, backward, since, now)
 }
 
 // a2aAssistantWakeModel applies the assistant conversation's saved model pick, background model,

@@ -894,13 +894,16 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			params["relay_from"], params["relay_from_session"], params["relay_from_runtime"] = agentLabel(me), self, models.KindName(me.Agent)
 		}
 		inputID := ""
-		if handoff != nil {
+		switch {
+		case handoff != nil:
 			inputID = handoff.ID
-			params["client_msg_id"] = inputID
-		} else if wait > 0 {
+		case wait > 0:
 			inputID = "wait_" + randomHex(16)
-			params["client_msg_id"] = inputID
+		default:
+			// Every agent_send carries a route id: without one its transcript line looks like unmarked local typing.
+			inputID = "asend_" + randomHex(16)
 		}
+		params["client_msg_id"] = inputID
 		var handed handedAttachments
 		if mentioned := s.mentionedAttachments(ctx, machine, self, a.Text, atts); len(atts)+len(mentioned) > 0 {
 			handed = s.handAttachments(ctx, machine, am.ID, atts, mentioned)

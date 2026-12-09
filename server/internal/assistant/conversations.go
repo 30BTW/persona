@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/a2ahop"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
@@ -406,6 +407,8 @@ type relayMsg struct {
 type relayHop struct {
 	Hop int       `json:"hop"`
 	At  time.Time `json:"at"`
+	// LastDeliveryID is the client message id of the delivered A2A event that wrote this hop, when there is one.
+	LastDeliveryID string `json:"last_delivery_id,omitempty"`
 	// From: the conversation whose request this one works on and has not answered yet (#7391); "" when its work is the
 	// user's, an answer, or a request it answered already. A version that does not know it drops it on its next
 	// save: the answer then costs a hop, as every message did.
@@ -521,6 +524,8 @@ type relayBook struct {
 	// before that are not counted. In memory like sent.
 	quoted     map[string]time.Time
 	roundsFrom map[string]time.Time
+	// external consumes verified local terminal turns; guarded by mu and not persisted.
+	external a2ahop.Ledger
 	// laterTrack holds bounded in-memory tracking for active owner carries, degraded read-outage sends, and recently
 	// consumed external quiet note keys (relay_later.go, keptwatch.CarryTrack).
 	laterTrack keptwatch.CarryTrack
@@ -763,13 +768,7 @@ func (s *Service) writeRelayLocked(ctx context.Context) error {
 // are cut after 2 × relayMaxHops messages, however slowly they write. b.mu is held, the state loaded.
 func (b *relayBook) hopLocked(from, to string, now time.Time) (int, bool) {
 	hp, ok := b.st.Hops[from]
-	if !ok || now.Sub(hp.At) > relayHopMemory { // the user's own work (hop 0), or work they have moved on from
-		return 1, false
-	}
-	if hp.From != "" && hp.From == to {
-		return hp.Hop, true
-	}
-	return hp.Hop + 1, false
+	return a2ahop.NextHop(hp.Hop, hp.At, hp.From, ok, to, now, relayHopMemory)
 }
 
 // userSpoke: the user sent a message to the conversation, which works for them again (hop 0); what the system has

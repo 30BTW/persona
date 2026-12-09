@@ -114,6 +114,13 @@ var agentRelays = i18n.NewCatalogMatcher(func(key string) bool {
 	return strings.HasPrefix(key, "assistant-reports.") && strings.HasSuffix(key, "_to_agent")
 })
 
+// IsPersonaTyped reports whether words are ones the manager typed into an Agent's terminal itself by an exact
+// template: worker supervision or a task Agent's relayed answer. It shares the rule personaTyped explains.
+func IsPersonaTyped(words string) bool {
+	_, _, ok := personaTyped(words)
+	return ok
+}
+
 // personaTyped is the source of words the manager typed into an Agent's terminal itself, known by their exact
 // template: such a line reaches the transcript as typed text (a long one as a paste the reader unwraps), with no id and
 // no message-source block, as if the owner had typed it (#24235). false for anything else.
