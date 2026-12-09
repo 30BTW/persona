@@ -9,7 +9,7 @@ vi.mock("./api", async (original) => ({ ...await original<typeof import("./api")
 import { initI18n } from "../i18n";
 import { ApiError, setToken } from "./api";
 import {
-  bilingualText, copiedText, layoutMatches, replyTranslationEntry, resetReplyTranslationsForTests, translatedText,
+  bilingualText, copiedText, installSlots, layoutMatches, replyTranslationEntry, resetReplyTranslationsForTests, translatedText,
   type ReplyTranslationEntry, type TranslationBlock,
 } from "./reply-translation-stream";
 
@@ -264,5 +264,89 @@ describe("failures", () => {
     const failed = replyTranslationEntry("Another reply", "zh-Hans", "assistant");
     failed.show();
     await vi.waitFor(() => expect(failed.phase).toBe("failed"), { timeout: 5000 });
+  });
+
+  it("exits running state and drops partial text when the hub cancels the translation", async () => {
+    hub([start], [{ type: "delta", id: "1", text: "半" }, { type: "error", code: "cancelled" }]);
+    const entry = replyTranslationEntry(reply, "zh-Hans", "assistant");
+    entry.show();
+    await until(entry, "stopped");
+    expect(entry.running).toBe(false);
+    expect(entry.texts.has("1")).toBe(false);
+
+    // Calling show() again can restart after hub-initiated cancellation.
+    hub([start, { type: "end", id: "1", text: "安装" }, { type: "done" }]);
+    entry.show();
+    await until(entry, "done");
+    expect(entry.texts.get("1")).toBe("安装");
+  });
+
+  it("caps translation_gone restarts instead of looping forever", async () => {
+    let starts = 0;
+    request.mockImplementation(async (_p: string, init: { json: { stream?: boolean } }) => {
+      if (init.json.stream) {
+        if (++starts > 5) throw new Error("unbounded translation_gone retry loop");
+        return { id: `gone-${starts}`, events: [start], next: 1 };
+      }
+      throw new ApiError(404, "gone", { code: "translation_gone", error: "gone" }, true, undefined, "/translate/message");
+    });
+    const entry = replyTranslationEntry(reply, "zh-Hans", "assistant");
+    entry.show();
+    await until(entry, "failed");
+    expect(starts).toBe(2);
+    expect(entry.error).toContain("gone");
+  });
+
+  it("cancels a pending detach stop timer when stopped and restarted before the tick fires", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    hub([start]);
+    const entry = replyTranslationEntry(reply, "zh-Hans", "assistant");
+    entry.show();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(entry.phase).toBe("streaming");
+
+    const detach = entry.attach();
+    detach(); // schedules deferred stop timer for this run
+    entry.hide();
+    expect(entry.phase).toBe("stopped");
+
+    hub([start]);
+    entry.show();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(entry.running).toBe(true);
+    expect(entry.phase).toBe("streaming");
+  });
+
+  it("invalidates cached bilingual override, unplaced flag, and stale block IDs when a restarted run changes layout", async () => {
+    installSlots({ rehype: [], components: () => ({}) });
+    const text = "Hello world";
+    const start1 = {
+      type: "start",
+      target: "zh-Hans",
+      blocks: [{ id: "old1", kind: "paragraph", prefix: "", source: text }],
+      suffix: "",
+    };
+    const start2 = {
+      type: "start",
+      target: "zh-Hans",
+      blocks: [{ id: "new1", kind: "paragraph", prefix: "", source: text }],
+      suffix: "",
+    };
+    hub([start1, { type: "end", id: "old1", text: "旧" }], [{ type: "error", code: "internal", error: "boom" }]);
+    const entry = replyTranslationEntry(text, "zh-Hans", "assistant");
+    entry.show();
+    await until(entry, "failed");
+    expect(entry.override?.text).toContain("old1");
+    entry.notPlaced();
+    expect(entry.inPlace).toBe(true);
+
+    hub([start2, { type: "end", id: "new1", text: "新" }, { type: "done" }]);
+    entry.show();
+    await until(entry, "done");
+    expect(entry.inPlace).toBe(false);
+    expect(entry.override?.text).toContain("new1");
+    expect(entry.override?.text).not.toContain("old1");
+    expect(entry.texts.has("old1")).toBe(false);
+    expect(entry.ended.has("old1")).toBe(false);
   });
 });

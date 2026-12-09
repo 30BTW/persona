@@ -91,6 +91,7 @@ export class ReplyTranslationEntry {
   private stopping?: ReturnType<typeof setTimeout>;
   private run?: { abort: AbortController; id?: string };
   private busyRetried = false;
+  private goneRetried = false;
 
   constructor(
     readonly text: string,
@@ -183,10 +184,7 @@ export class ReplyTranslationEntry {
    *  again, it goes on from what the hub kept. */
   attach(): () => void {
     this.views++;
-    if (this.stopping) {
-      clearTimeout(this.stopping);
-      this.stopping = undefined;
-    }
+    this.clearStopping();
     let attached = true;
     return () => {
       if (!attached) return;
@@ -201,6 +199,7 @@ export class ReplyTranslationEntry {
 
   /** Cancels the translation on the hub and stops asking. What came stays for the next start. */
   stop() {
+    this.clearStopping();
     const run = this.run;
     this.run = undefined;
     if (run) {
@@ -213,6 +212,13 @@ export class ReplyTranslationEntry {
     this.changed();
   }
 
+  private clearStopping() {
+    if (this.stopping) {
+      clearTimeout(this.stopping);
+      this.stopping = undefined;
+    }
+  }
+
   /** The page goes away: tell the hub, with keepalive, so it stops the model now rather than after its idle wait. */
   stopForPageExit() {
     if (this.run?.id) void cancelOnHub(this.run.id, this.manager, true);
@@ -223,14 +229,16 @@ export class ReplyTranslationEntry {
     for (const id of [...this.texts.keys()]) if (!this.ended.has(id)) this.texts.delete(id);
   }
 
-  private start() {
+  private start(opts?: { busyRetried?: boolean; goneRetried?: boolean }) {
+    this.clearStopping();
     this.run?.abort.abort();
     const run = { abort: new AbortController() } as { abort: AbortController; id?: string };
     this.run = run;
     this.phase = "starting";
     this.error = undefined;
     this.notice = undefined;
-    this.busyRetried = false;
+    this.busyRetried = opts?.busyRetried ?? false;
+    this.goneRetried = opts?.goneRetried ?? false;
     this.changed();
     void this.drive(run);
   }
@@ -272,8 +280,8 @@ export class ReplyTranslationEntry {
           failures = 0;
         } catch (error) {
           if (!this.current(run)) return;
-          if (error instanceof ApiError && error.code === "translation_gone") { // the hub let it go (or restarted)
-            return this.restart(run);
+          if (error instanceof ApiError && error.code === "translation_gone" && !this.goneRetried) { // the hub let it go (or restarted)
+            return this.restart(run, { busyRetried: this.busyRetried, goneRetried: true });
           }
           if (error instanceof ApiError || ++failures > POLL_RETRIES) throw error;
           await sleep(300 * failures, signal);
@@ -292,11 +300,22 @@ export class ReplyTranslationEntry {
     let end: TranslationEvent | undefined;
     for (const ev of events) {
       switch (ev.type) {
-        case "start":
-          this.blocks = ev.blocks ?? [];
-          this.suffix = ev.suffix ?? "";
+        case "start": {
+          const nextBlocks = ev.blocks ?? [];
+          const nextSuffix = ev.suffix ?? "";
+          if (!sameLayout(this.blocks, this.suffix, nextBlocks, nextSuffix)) {
+            this.bilingual = undefined;
+            this.unplaced = false;
+            const validIds = new Set(nextBlocks.map((b) => b.id));
+            for (const id of [...this.texts.keys()]) if (!validIds.has(id)) this.texts.delete(id);
+            for (const id of [...this.ended]) if (!validIds.has(id)) this.ended.delete(id);
+            for (const id of [...this.kept]) if (!validIds.has(id)) this.kept.delete(id);
+          }
+          this.blocks = nextBlocks;
+          this.suffix = nextSuffix;
           this.phase = "streaming";
           break;
+        }
         case "delta":
           if (ev.id && !this.ended.has(ev.id)) this.texts.set(ev.id, (this.texts.get(ev.id) ?? "") + (ev.text ?? ""));
           this.notice = undefined;
@@ -335,16 +354,25 @@ export class ReplyTranslationEntry {
   /** A failure: a busy model is waited out once (Retry-After, at most BUSY_RETRY_MOST seconds), the hub's words
    *  shown meanwhile; anything else ends the translation with its words, what came kept for an explicit retry. */
   private async failed(run: { abort: AbortController; id?: string }, ev: TranslationEvent) {
-    if (ev.code === "cancelled") return;
+    if (ev.code === "cancelled") {
+      if (this.run === run) {
+        this.run = undefined;
+        this.dropPartial();
+        if (this.running) this.phase = "stopped";
+        this.notice = undefined;
+        this.changed();
+      }
+      return;
+    }
     this.dropPartial();
     const wait = ev.code === "model_busy" ? ev.retry_after : undefined;
-    if (wait !== undefined && wait <= BUSY_RETRY_MOST && !this.busyRetried) {
+    if (wait !== undefined && Number.isFinite(wait) && wait >= 0 && wait <= BUSY_RETRY_MOST && !this.busyRetried) {
       this.busyRetried = true;
       this.notice = ev.error;
       this.phase = "starting";
       this.changed();
       if (!(await sleep(wait * 1000, run.abort.signal)) || !this.current(run)) return;
-      return this.restart(run, true);
+      return this.restart(run, { busyRetried: true, goneRetried: this.goneRetried });
     }
     if (this.run === run) this.run = undefined;
     this.phase = "failed";
@@ -354,18 +382,23 @@ export class ReplyTranslationEntry {
   }
 
   /** Asks again in the same run: the hub sends at once what it translated before. */
-  private restart(run: { abort: AbortController; id?: string }, busyRetried = false) {
+  private restart(run: { abort: AbortController; id?: string }, opts?: { busyRetried?: boolean; goneRetried?: boolean }) {
     if (!this.current(run)) return;
-    this.start();
-    this.busyRetried = busyRetried;
+    this.start(opts);
   }
+}
+
+function sameLayout(a: TranslationBlock[] | null, aSuffix: string, b: TranslationBlock[], bSuffix: string): boolean {
+  if (!a || aSuffix !== bSuffix || a.length !== b.length) return false;
+  return a.every((x, i) => x.id === b[i].id && x.kind === b[i].kind && x.prefix === b[i].prefix && x.source === b[i].source && x.cont === b[i].cont);
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<boolean> {
   return new Promise((done) => {
     if (signal.aborted) return done(false);
-    const timer = setTimeout(() => done(true), ms);
-    signal.addEventListener("abort", () => { clearTimeout(timer); done(false); }, { once: true });
+    const onAbort = () => { clearTimeout(timer); done(false); };
+    const timer = setTimeout(() => { signal.removeEventListener("abort", onAbort); done(true); }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
