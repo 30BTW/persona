@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { loadOlderClosed } from "../../features/todos/closed-history";
-import { applyCompleteSessions, refreshTodos, reset, updateTodoCache } from "../../lib/store";
+import { applyCompleteSessions, getState, refreshTodos, reset, updateTodoCache } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { DerivedChatsPopover } from "./DerivedChatsPopover";
@@ -290,5 +290,23 @@ describe("DerivedChatsPopover", () => {
     expect(dialog()?.querySelector('[role="alert"]')).toBeNull();
     await act(async () => dialog()?.querySelector<HTMLButtonElement>("[data-derived-show-all]")?.click());
     expect(dialog()?.querySelector('[data-derived-todo="related-todo"]')).not.toBeNull();
+  });
+
+  it("queries ?related_conversation_id directly instead of scanning global history when supported", async () => {
+    const conv = conversation("conv_target", "Target chat");
+    updateTodoCache(() => ({
+      closedCursors: closedCursor,
+    }));
+    getState().features = ["todo_related_conversation"];
+    api.mockResolvedValueOnce({ todos: [historicalTodo(conv)], has_more: false });
+
+    await render(conv);
+
+    expect(api.mock.calls.map(([path]) => path)).toEqual([
+      "/todos?related_conversation_id=conv_target&limit=50&fields=list",
+    ]);
+    expect(historyButton()).toBeNull();
+    await act(async () => dialog()?.querySelector<HTMLButtonElement>("[data-derived-show-all]")?.click());
+    expect(dialog()?.querySelector('[data-derived-todo="older-todo"]')).not.toBeNull();
   });
 });

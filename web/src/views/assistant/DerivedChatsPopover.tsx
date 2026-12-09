@@ -2,7 +2,13 @@
 // or dispatched task row, mirroring AllChatsPopover beside Main Chat while keeping the selected view open.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { closedHistoryError, loadOlderClosed } from "../../features/todos/closed-history";
+import {
+  closedHistoryError,
+  loadConversationHistoryPage,
+  loadOlderClosed,
+  TODO_RELATED_CONVERSATION_FEATURE,
+} from "../../features/todos/closed-history";
+import { errorText } from "../../lib/api";
 import { t } from "../../i18n";
 import { conversationPage, spacePage } from "../../lib/conversation-page";
 import { conversationTitle } from "../../lib/conversations";
@@ -82,13 +88,33 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
   const historyPaging = useRef({ autoPages: 0, attempted: false });
   const isConversation = target.kind === "conversation";
   const targetManager = isConversation ? target.conversation.manager || defaultManager() : undefined;
+  const targetConversationId = isConversation ? target.conversation.session_id : "";
+  const supportsRelatedFilter = useStore((s) => s.features.includes(TODO_RELATED_CONVERSATION_FEATURE));
+  const useScopedHistory = isConversation && supportsRelatedFilter;
   const closedCursor = useStore((s) => targetManager ? s.closedCursors[targetManager] : undefined);
-  const closedLoading = useStore((s) => s.closedLoading);
-  const historyError = useStore((s) => targetManager ? closedHistoryError(s, targetManager) : null);
-  const nextCursor = closedCursor?.has_more ? closedCursor.next_cursor : "";
-  const hasOlderClosed = Boolean(nextCursor);
+  const storeClosedLoading = useStore((s) => s.closedLoading);
+  const storeHistoryError = useStore((s) => targetManager ? closedHistoryError(s, targetManager) : null);
+  const nextGlobalCursor = closedCursor?.has_more ? closedCursor.next_cursor : "";
   const targetKey = isConversation ? `c:${target.conversation.session_id}` : `t:${target.key}`;
   const headerTitle = isConversation ? conversationTitle(target.conversation) : target.title;
+
+  const [convPaging, setConvPaging] = useState<{
+    key: string;
+    cursor: string;
+    hasMore: boolean;
+    loading: boolean;
+    error: string | null;
+    attempted: boolean;
+  }>({ key: "", cursor: "", hasMore: true, loading: false, error: null, attempted: false });
+  const convAbort = useRef<AbortController | null>(null);
+  const currentConvPaging = convPaging.key === targetKey
+    ? convPaging
+    : { key: targetKey, cursor: "", hasMore: true, loading: false, error: null, attempted: false };
+
+  const closedLoading = useScopedHistory ? currentConvPaging.loading : storeClosedLoading;
+  const historyError = useScopedHistory ? currentConvPaging.error : storeHistoryError;
+  const nextCursor = useScopedHistory ? (currentConvPaging.hasMore ? currentConvPaging.cursor : "") : nextGlobalCursor;
+  const hasOlderClosed = useScopedHistory ? Boolean(nextGlobalCursor) && currentConvPaging.hasMore : Boolean(nextGlobalCursor);
 
   const { rows: children } = useChildSessions(
     isConversation ? target.conversation.machine_id : "",
@@ -181,22 +207,61 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
 
   const loadHistory = useCallback(() => {
     if (!targetManager) return;
+    if (useScopedHistory && targetConversationId) {
+      if (currentConvPaging.loading) return;
+      convAbort.current?.abort();
+      const ac = new AbortController();
+      convAbort.current = ac;
+      const cursor = currentConvPaging.cursor;
+      const reqKey = targetKey;
+      setConvPaging({ key: reqKey, cursor, hasMore: currentConvPaging.hasMore, loading: true, error: null, attempted: true });
+      void loadConversationHistoryPage({
+        conversationId: targetConversationId,
+        manager: targetManager,
+        cursor: cursor || undefined,
+        signal: ac.signal,
+      }).then((res) => {
+        if (ac.signal.aborted) return;
+        setConvPaging({ key: reqKey, cursor: res.nextCursor, hasMore: res.hasMore, loading: false, error: null, attempted: true });
+      }).catch((reason) => {
+        if (ac.signal.aborted) return;
+        setConvPaging({ key: reqKey, cursor, hasMore: true, loading: false, error: errorText(reason), attempted: true });
+      });
+      return;
+    }
     historyPaging.current.attempted = true;
     void loadOlderClosed(targetManager);
-  }, [targetManager]);
+  }, [targetManager, useScopedHistory, targetConversationId, currentConvPaging.loading, currentConvPaging.cursor, currentConvPaging.hasMore, targetKey]);
 
   useEffect(() => {
     historyPaging.current = { autoPages: 0, attempted: false };
+    convAbort.current?.abort();
+    convAbort.current = null;
+    setConvPaging({ key: targetKey, cursor: "", hasMore: true, loading: false, error: null, attempted: false });
+    return () => {
+      convAbort.current?.abort();
+      convAbort.current = null;
+    };
   }, [open, targetKey, targetManager]);
 
   useEffect(() => {
-    if (!open || !nextCursor || closedLoading || hasDerived) return;
+    if (!open || closedLoading || hasDerived) return;
+    if (useScopedHistory) {
+      if (!nextGlobalCursor || !currentConvPaging.hasMore) return;
+      if (currentConvPaging.error && currentConvPaging.attempted) return;
+      const paging = historyPaging.current;
+      if (paging.autoPages >= AUTO_HISTORY_PAGES) return;
+      paging.autoPages += 1;
+      loadHistory();
+      return;
+    }
+    if (!nextCursor) return;
     const paging = historyPaging.current;
     // A new opening gets a fresh attempt. A failure at the current cursor waits for a retry.
     if ((historyError && paging.attempted) || paging.autoPages >= AUTO_HISTORY_PAGES) return;
     paging.autoPages += 1;
     loadHistory();
-  }, [open, targetKey, nextCursor, closedLoading, historyError, hasDerived, loadHistory]);
+  }, [open, targetKey, useScopedHistory, currentConvPaging.hasMore, currentConvPaging.error, currentConvPaging.attempted, nextCursor, closedLoading, historyError, hasDerived, loadHistory]);
 
   const positioned = place !== null;
   useLayoutEffect(() => {

@@ -141,6 +141,8 @@ const (
 	CapabilityTodoRevision = "todo_revision"
 	// CapabilityTodoListNotes names support for the full-notes projection of GET /api/v1/todos.
 	CapabilityTodoListNotes = "todo_list_notes"
+	// CapabilityTodoRelatedConversation names support for filtering GET /api/v1/todos by ?related_conversation_id=.
+	CapabilityTodoRelatedConversation = "todo_related_conversation"
 	// TodoRevisionHeader carries the manager's or merged hub's lightweight to-do validator on GET /api/v1/todos and
 	// GET /api/v1/todos/revision. It is separate from the full body's ETag.
 	TodoRevisionHeader = "X-Persona-Todos-Revision"

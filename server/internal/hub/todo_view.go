@@ -89,6 +89,17 @@ func (h *Hub) todoListNotesFeatures() []string {
 	return []string{assistantwire.CapabilityTodoListNotes}
 }
 
+func (h *Hub) todoRelatedConversationFeatures() []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for _, id := range h.listManagers(ctx) {
+		if h.archiveManagerHas(id, assistantwire.CapabilityTodoRelatedConversation) != http.StatusOK {
+			return nil
+		}
+	}
+	return []string{assistantwire.CapabilityTodoRelatedConversation}
+}
+
 // A manager can downgrade after hello. Pass its rejection through so the client retries the complete fleet.
 func writeUnsupportedTodoNotes(w http.ResponseWriter, answers []listAnswer) bool {
 	for _, answer := range answers {

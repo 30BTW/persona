@@ -18,13 +18,14 @@ const (
 )
 
 type todoListQuery struct {
-	closedLimit, limit int
-	paged              bool
-	fields             string
-	after              todoPageCursor
-	conversation       string
-	waitingKind        string
-	language           i18n.Lang
+	closedLimit, limit  int
+	paged               bool
+	fields              string
+	after               todoPageCursor
+	conversation        string
+	relatedConversation string
+	waitingKind         string
+	language            i18n.Lang
 }
 
 type todoListSourceStore interface {

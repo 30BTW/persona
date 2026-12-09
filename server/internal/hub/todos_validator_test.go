@@ -145,6 +145,28 @@ func TestTodosListNotesFeatureRequiresAllManagers(t *testing.T) {
 	}
 }
 
+func TestTodosRelatedConversationFeatureRequiresAllManagers(t *testing.T) {
+	const feature = "todo_related_conversation"
+	h, _, first, second, _, _ := todoViewHub(t)
+	listed := func() bool { return slices.Contains(h.features(), feature) }
+	todoViewCapabilities(t, first, feature)
+	if listed() {
+		t.Fatal("the feature was advertised with an older manager")
+	}
+	h.keepExtReport(assistantwire.AssistantID, &extwire.Report{Features: []string{feature}})
+	if listed() {
+		t.Fatal("an extension advertised the fleet feature")
+	}
+	todoViewCapabilities(t, second, feature)
+	if !listed() {
+		t.Fatal("the feature was missing after both managers announced it")
+	}
+	todoViewCapabilities(t, second)
+	if listed() {
+		t.Fatal("the feature was kept after a manager downgraded")
+	}
+}
+
 // A manager that ignores fields=list can share a list with a manager that projects its rows (#22313).
 func TestTodosListFieldsMixedManagers(t *testing.T) {
 	const current, legacy = assistantwire.AssistantID, "m-older"

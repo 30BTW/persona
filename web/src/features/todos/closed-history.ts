@@ -5,6 +5,8 @@ import { isClosedForHistory, type Todo } from "../../lib/todos";
 
 import type { TodoClosedCursor, TodoPageMetadata } from "../../lib/todo-board-wire";
 
+export const TODO_RELATED_CONVERSATION_FEATURE = "todo_related_conversation";
+
 type TodoPageAnswer = TodoPageMetadata & { todos: Todo[] };
 type ClosedHistoryState = Pick<State, "closedCursors" | "closedErrors" | "closedLoading">;
 
@@ -81,4 +83,52 @@ export async function loadOlderClosed(manager?: string) {
     for (const [m, cursor] of starts) errors[m] = { cursor: cursor.next_cursor, message };
     updateTodoCache(() => ({ closedLoading: false, closedErrors: errors }));
   }
+}
+
+/** Loads one page of todos scoped to a single conversation without scanning unrelated workspace history. */
+export async function loadConversationHistoryPage({
+  conversationId,
+  manager,
+  cursor,
+  signal,
+}: {
+  conversationId: string;
+  manager?: string;
+  cursor?: string;
+  signal?: AbortSignal;
+}): Promise<{ nextCursor: string; hasMore: boolean }> {
+  const owner = credentialOwner();
+  const query = new URLSearchParams({
+    related_conversation_id: conversationId,
+    limit: "50",
+    fields: "list",
+  });
+  if (cursor) query.set("cursor", cursor);
+  const answer = await api<TodoPageAnswer>(`/todos?${query}`, {
+    ...(manager ? { headers: stampedHeaders(manager) } : {}),
+    signal,
+  });
+  if (credentialOwner() !== owner) return { nextCursor: "", hasMore: false };
+  const fetched = answer.todos ?? [];
+  for (const todo of fetched) {
+    if (todo.manager) noteItemManager(`/todos/${encodeURIComponent(todo.id)}`, todo.manager);
+  }
+  if (fetched.length > 0) {
+    updateTodoCache(({ todos, olderClosedTodos }) => {
+      const known = new Set(todos.map((t) => t.id));
+      const added = new Map<string, Todo>();
+      for (const todo of fetched) {
+        if (!known.has(todo.id) && !added.has(todo.id)) added.set(todo.id, todo);
+      }
+      if (added.size === 0) return {};
+      const nextRows = [...added.values()];
+      const nextOlder = nextRows.filter(isClosedForHistory);
+      return {
+        todos: [...todos, ...nextRows],
+        ...(nextOlder.length > 0 ? { olderClosedTodos: [...olderClosedTodos, ...nextOlder] } : {}),
+      };
+    });
+  }
+  const nextCursor = answer.has_more ? answer.next_cursor || "" : "";
+  return { nextCursor, hasMore: Boolean(nextCursor) };
 }
