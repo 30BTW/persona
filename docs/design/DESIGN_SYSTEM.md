@@ -594,7 +594,10 @@ on-demand model panel, not the everyday Assistant home (#6887).
   number (labels carry the index). Left, a 20 px drag handle (`grip` icon, 12 px, `ink-3`) shown with the row's actions;
   right, 20 px round buttons with a `line` ring on `surface` (↑ Send now 12 px, pencil and trash 11 px), shown on hover
   or focus and always on a screen without hover, a spinner in their place while the row's request is out. Send now acts
-  at one press (4.4), its tooltip saying what happens. Messages from
+  at one press (4.4), its tooltip saying what happens. A message that leads with quotes or comments shows them before its
+  words as the sent bubble reads them, never as their `> Comment 1` text (#27291): each is the sent bubble's one-line
+  comment preview (quote mark, what it quotes in `accent-ink` capped at 10 em, the note) on a 20 px `ink` 5% pill, two at
+  most (one on a line under 24 rem), then "+N" on the same pill; previews and words give way together as the line runs out. Messages from
   other conversations come last, folded into one 32 px line: a `chat` mark in the rows' 20 px handle column, **N messages
   from other chats** (12 px, `ink-2`, medium) and "· Arrives when this chat is free" (`ink-3`), a chevron at the end.
   Opened, each row names the chat it came from once (medium, `ink`, at most 40%; the hub's 「来自「…」：」 prefix taken off)
@@ -613,6 +616,10 @@ on-demand model panel, not the everyday Assistant home (#6887).
   At `Theme.interfaceLargestTypeSize` it stacks below the summary so its label stays on one line. Both controls use
   the standard minimum touch height. Tapping the summary expands the scrollable list (up to three visible rows)
   inside the same top edge with edit/reorder/copy/delete menus, folded relayed messages, and in-flight sending rows.
+  A message that leads with quotes or comments draws them as the web's rows do (#27291): a line each (quote mark, what
+  it quotes in the accent cut to 12 columns, a Chinese or Japanese character taking two, then the note; the two share
+  the line at larger sizes), two at most and then "+N", its words on one line under them; the collapsed preview draws
+  the first message's first quote the same way, with "+N" for the rest.
   Agent chats (`.dev`) keep the standalone `QueueStrip`.
 - Single-slot advisory banner arbitration (iOS Assistant conversations, #16165, `ComposerBannerCoordinator`): secondary
   advisories above the Assistant composer (`ModelFallbackCard`, `UltracodeLostNote`, `CompactionSlot`,

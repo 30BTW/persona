@@ -45,5 +45,6 @@
   "mark_video_other": "{count} 个视频",
   "mark_file_other": "{count} 个文件",
   "mark_context_other": "{count} 段上下文",
-  "mark_join": "、"
+  "mark_join": "、",
+  "quote_said": "“{quote}” {note}"
 }

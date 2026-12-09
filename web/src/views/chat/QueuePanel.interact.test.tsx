@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 // The queued messages at the top of the composer, as cindy's pending queue (#5327): each row's actions and the hub
 // requests they make, reordering from the handle by keyboard and by dragging, the fold past four rows, Send now at one
-// press, and relayed rows that only show. The markup checks are in ChatDock.test.tsx.
+// press, relayed rows that only show, and the quotes a message leads with drawn as the sent bubble draws them (#27291).
+// The markup checks are in ChatDock.test.tsx.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../lib/api";
-import { onDraftEvent, type DraftEvent } from "../../lib/drafts";
+import { onDraftEvent, withQuoteBlock, type DraftEvent } from "../../lib/drafts";
 import type { Session } from "../../lib/types";
 import { QueuePanel } from "./QueuePanel";
 
@@ -726,6 +727,83 @@ describe("QueuePanel pull-back lifecycle and cross-session isolation", () => {
     } finally {
       unsubA();
       unsubB();
+    }
+  });
+});
+
+describe("QueuePanel quotes and comments (#27291)", () => {
+  const two = [
+    { text: "评测接入对齐报告", comment: { body: "排进待办" } },
+    { text: "基准测试认领", comment: { body: "接一下我们的部分" } },
+  ];
+  const previews = (row: number) => [...rows()[row].querySelectorAll<HTMLElement>("[data-comment-preview], [data-quote-preview]")];
+  const more = (row: number) => [...rows()[row].querySelectorAll("[data-queue-more-quotes]")].map((m) => [m.textContent, m.classList.contains("hidden")]);
+
+  it("draws the comments a message leads with as the sent bubble's one-line previews, then its words, never the raw blocks", () => {
+    render(<QueuePanel session={{ ...session, queued: [withQuoteBlock(two, "周五前提醒我"), "第二条"] }} draftKey="qp-quotes" canEdit />);
+    expect(texts()[0]).not.toMatch(/Comment|Selected text|>/);
+    expect(previews(0).map((p) => [p.querySelector("[data-comment-preview-excerpt]")!.textContent, p.querySelector("[data-comment-preview-note]")!.textContent]))
+      .toEqual([["评测接入对齐报告", "排进待办"], ["基准测试认领", "接一下我们的部分"]]);
+    expect(within(0, "[data-queue-row-words]").textContent).toBe("周五前提醒我");
+    // the second preview gives way to "+1" on a line too narrow for both (a container query decides which shows)
+    expect(previews(0)[1].closest("[data-queue-wide-quote]")?.className).toBe("hidden @min-[24rem]/qrow:contents");
+    expect(previews(0)[0].closest("[data-queue-wide-quote]")).toBeNull();
+    expect(more(0)).toEqual([["+1", false]]);
+    // the label (and the tooltip of a cut line) says it all in words
+    expect(rows()[0].getAttribute("aria-label")).toBe("第 1 条排队消息：“评测接入对齐报告” 排进待办 · “基准测试认领” 接一下我们的部分 · 周五前提醒我");
+    // a row without quotes keeps its one paragraph
+    expect(within(1, "[data-queue-row-body]").tagName).toBe("P");
+    expect(previews(1)).toEqual([]);
+  });
+
+  it("counts the quotes past two, and draws a plain quote as its words", () => {
+    const three = [...two, { text: "第三处", comment: { body: "也看看" } }];
+    render(<QueuePanel session={{ ...session, queued: [withQuoteBlock(three, ""), withQuoteBlock([{ text: "周三的会挪到周四" }], "通知参会的人")] }} draftKey="qp-quotes" canEdit />);
+    expect(previews(0)).toHaveLength(2);
+    expect(more(0)).toEqual([["+2", false], ["+1", true]]);
+    expect(rows()[0].querySelector("[data-queue-row-words]")).toBeNull();
+    expect(previews(1).map((p) => [p.hasAttribute("data-quote-preview"), p.textContent])).toEqual([[true, "周三的会挪到周四"]]);
+    expect(within(1, "[data-queue-row-words]").textContent).toBe("通知参会的人");
+    expect(rows()[1].getAttribute("aria-label")).toBe("第 2 条排队消息：“周三的会挪到周四” · 通知参会的人");
+  });
+
+  it("puts the whole message in the tooltip only when a preview or the words are cut", () => {
+    const proto = HTMLElement.prototype;
+    const saved = { sw: Object.getOwnPropertyDescriptor(proto, "scrollWidth"), cw: Object.getOwnPropertyDescriptor(proto, "clientWidth") };
+    const cut = (on: boolean) => {
+      Object.defineProperty(proto, "scrollWidth", { configurable: true, get(this: HTMLElement) { return on && this.hasAttribute("data-comment-preview-note") ? 300 : 100; } });
+      Object.defineProperty(proto, "clientWidth", { configurable: true, get: () => 100 });
+    };
+    try {
+      render(<QueuePanel session={{ ...session, queued: [withQuoteBlock(two, "周五前提醒我")] }} draftKey="qp-quotes" canEdit />);
+      const body = within(0, "[data-queue-row-body]");
+      cut(false);
+      act(() => body.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })));
+      expect(body.hasAttribute("title")).toBe(false);
+      cut(true);
+      act(() => body.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })));
+      expect(body.title).toBe("“评测接入对齐报告” 排进待办 · “基准测试认领” 接一下我们的部分 · 周五前提醒我");
+    } finally {
+      for (const [k, d] of [["scrollWidth", saved.sw], ["clientWidth", saved.cw]] as const) {
+        if (d) Object.defineProperty(proto, k, d);
+        else delete (proto as unknown as Record<string, unknown>)[k];
+      }
+    }
+  });
+
+  it("still pulls a quoted message back to edit as it was queued", async () => {
+    const raw = withQuoteBlock(two, "周五前提醒我");
+    vi.mocked(api).mockResolvedValue({ queue: [raw] });
+    const events: DraftEvent[] = [];
+    const unsub = onDraftEvent("qp-quotes-edit", (e) => events.push(e));
+    try {
+      render(<QueuePanel session={{ ...session, queued: [raw, "第二条"] }} draftKey="qp-quotes-edit" canEdit />);
+      click(within(0, "[data-queue-edit]"));
+      await settle();
+      expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [1] }]]);
+      expect(events).toEqual([{ type: "append", text: raw }]);
+    } finally {
+      unsub();
     }
   });
 });

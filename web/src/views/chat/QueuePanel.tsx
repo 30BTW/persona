@@ -1,6 +1,7 @@
 // The queued messages (Session.queued) at the top of the composer's card, as cindy's pending queue (#5327; the owner
 // asked this part of the chat to follow cindy): rows in send order, the top one next, no numbers (the labels carry
-// them). A row is one line, the marks of what it carries before its words; on hover or focus it shows a drag handle
+// them). A row is one line, the marks of what it carries before its words, and the quotes and comments it leads with as
+// the sent bubble's one-line previews before those (#27291); on hover or focus it shows a drag handle
 // and round buttons: Send now (the tooltip explains whether it sends the next message or the whole queue), Edit
 // (pulled back into the box below) and Delete. Dragging the handle, or
 // ↑ ↓ Home End on it, re-queues them all in the new order. Four rows or fewer show in full; five or more show three
@@ -17,9 +18,10 @@ import { api, errorText, fileDownloadURL, fileThumbURL, sessionPath } from "../.
 import { agentLabel } from "../../lib/mentions";
 import { useMessageFeedback, type SendFeedback } from "../../lib/message-send";
 import { inSendOrder, outboxKey } from "../../lib/outbox";
-import { keepAllBut, moved, movedTo, parseQueued, queuedMarks, type QueuedParts } from "../../lib/queue";
+import { keepAllBut, moved, movedTo, parseQueued, queuedMarks, queuedQuotes, type QueuedParts } from "../../lib/queue";
 import { relayedFrom } from "../../lib/queue-relayed";
 import { useStore } from "../../lib/store";
+import type { DraftQuote } from "../../lib/drafts";
 import type { BackgroundTask, Session } from "../../lib/types";
 import { hasFinePointer } from "../../lib/viewport";
 import { Collapse, cx, Spinner, toast } from "../../ui/atoms";
@@ -28,6 +30,7 @@ import { t } from "../../i18n";
 import { AmbientBackgroundWaitBar, CompactBackgroundWaitLabel, QueueWaitCausePill, QueueWaitInspector } from "./QueueBackgroundWait";
 import { useQueueEntries, type QueueCandidate, type QueueEntry, type QueueSnapshot } from "./queue-entries";
 import { restoreQueued, type QueuedImage } from "./queue-restore";
+import { previewExcerpt, QuotePreview } from "./QuotePreview";
 import "./QueuePanel.css";
 
 export interface QueueEditResult {
@@ -82,6 +85,8 @@ export interface QueuePanelProps {
 /** cindy's: four rows or fewer show in full; past that the first three and "N more". */
 const FOLD_OVER = 4;
 const FOLDED_ROWS = 3;
+/** Quote previews a row draws before its words; the rest are "+N more" (#27291). */
+const MAX_ROW_QUOTES = 2;
 /** Maximum inline photo thumbnails rendered per queued row before collapsing extras into a +N badge (#10871). */
 const MAX_PHOTO_THUMBS = 3;
 /** Thumbnail request size in px (crisp on 2x-3x displays for a 28 px tile). */
@@ -781,6 +786,32 @@ const markWords = (kind: MarkKind, count: number) =>
         ? t("chat-queuepanel.mark_file", { count })
         : t("chat-queuepanel.mark_context", { count });
 
+/** A queued row's quote in words, for its label and tooltip: what it quotes, then the note on it. */
+const quoteSaid = (q: DraftQuote) => t("chat-queuepanel.quote_said", { quote: previewExcerpt(q), note: q.comment?.body.trim() ?? "" }).trim();
+
+/** A queued row's quote preview: the sent bubble's one-line preview on a quiet pill. */
+const QUOTE_PILL = "h-5 rounded-[6px] bg-ink/[0.05] px-1.5";
+
+/** "+N" after a queued row's quote previews, as its photos' overflow says it; the label and tooltip name them all.
+ *  `className` carries its display (it shows on a narrow line or a wide one). */
+function MoreQuotes({ count, className }: { count: number; className: string }) {
+  return (
+    <span data-queue-more-quotes aria-hidden className={cx("h-5 shrink-0 items-center rounded-[6px] bg-ink/[0.05] px-1.5 text-submeta font-medium tabular-nums text-ink-2", className)}>
+      +{count}
+    </span>
+  );
+}
+
+/** The marks of what a queued row carries besides photos (a video, a file, a context), before its words. */
+function QueueMarks({ marks }: { marks: ReturnType<typeof queuedMarks> }) {
+  return marks.map((m) => (
+    <span key={m.kind} data-queue-mark={m.kind} aria-hidden className="mr-1.5 inline-flex items-center gap-0.5 align-[-2px] text-ink-3">
+      <Icon name={MARK_ICON[m.kind]} size={13} />
+      {m.count > 1 && <span className="text-[11px] font-medium tabular-nums">{m.count}</span>}
+    </span>
+  ));
+}
+
 // cindy's row buttons: 24 px, round, a hairline ring on the card's own fill
 const ROUND = "touch-hit flex size-6 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-2 transition-colors enabled:hover:border-line-strong enabled:hover:bg-hover-2 enabled:hover:text-ink disabled:opacity-50";
 // always-visible Send now pill on the first row: single line at every width (DESIGN_SYSTEM.md 1.2 rule 3)
@@ -974,15 +1005,16 @@ function QueueRow({
   const marks = queuedMarks(parts, photos);
   const photoCount = parts.photos.length + photos;
   const nonPhotoMarks = marks.filter((m) => m.kind !== "photo");
-  // the words, then what came with them in words (for the label and the tooltip: "2 photos, 1 context")
+  // the quotes and comments it leads with, as its sent bubble reads them; the words are what was typed after them
+  const { quotes, rest: words } = useMemo(() => queuedQuotes(parts.text), [parts.text]);
+  // the quotes, the words, then what came with them in words (for the label and the tooltip: "2 photos, 1 context")
   const carried = marks.map((m) => markWords(m.kind, m.count)).join(t("chat-queuepanel.mark_join"));
-  const words = parts.text;
-  const said = [words, carried].filter(Boolean).join(" · ") || t("chat-queuepanel.no_text");
+  const said = [...quotes.map(quoteSaid), words, carried].filter(Boolean).join(" · ") || t("chat-queuepanel.no_text");
   const label = t("chat-queuepanel.row_label", { n, text: said });
-  // the whole message as a tooltip, only when its line is cut
+  // the whole message as a tooltip, only when its line (or a quote in it) is cut
   const fit = (e: React.SyntheticEvent<HTMLElement>) => {
     const el = e.currentTarget;
-    if (el.scrollWidth > el.clientWidth) el.title = said;
+    if ([el, ...el.querySelectorAll("*")].some((c) => c.scrollWidth > c.clientWidth)) el.title = said;
     else el.removeAttribute("title");
   };
   const buttons = (editable ? 2 : 0) + (takesNow ? 1 : 0);
@@ -1041,20 +1073,42 @@ function QueueRow({
           resolveDownloadURL={resolveDownloadURL}
         />
       )}
-      <p
-        data-queue-row-body
-        onPointerEnter={fit}
-        className="relative top-px min-w-0 flex-1 truncate text-[13px] leading-[1.25] text-ink-2 transition-colors group-hover:text-ink group-focus-within:text-ink"
-      >
-        {nonPhotoMarks.map((m) => (
-          <span key={m.kind} data-queue-mark={m.kind} aria-hidden className="mr-1.5 inline-flex items-center gap-0.5 align-[-2px] text-ink-3">
-            <Icon name={MARK_ICON[m.kind]} size={13} />
-            {m.count > 1 && <span className="text-[11px] font-medium tabular-nums">{m.count}</span>}
-          </span>
-        ))}
-        {/* a message with nothing typed (photos, a context) says what it carries */}
-        {words || <span className="text-ink-3">{carried || t("chat-queuepanel.no_text")}</span>}
-      </p>
+      {quotes.length > 0 ? (
+        // its quotes as the sent bubble's one-line previews, then its words; each gives way as the line runs out. A line
+        // too narrow for two previews (a phone) draws the first and counts the others.
+        <div
+          data-queue-row-body
+          data-queue-quoted
+          onPointerEnter={fit}
+          className="@container/qrow relative top-px flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-[13px] leading-[1.25] text-ink-2 transition-colors group-hover:text-ink group-focus-within:text-ink"
+        >
+          {quotes.slice(0, MAX_ROW_QUOTES).map((q, i) => i === 0 ? (
+            <QuotePreview key={i} quote={q} className={QUOTE_PILL} />
+          ) : (
+            <span key={i} data-queue-wide-quote className="hidden @min-[24rem]/qrow:contents">
+              <QuotePreview quote={q} className={QUOTE_PILL} />
+            </span>
+          ))}
+          {quotes.length > 1 && <MoreQuotes count={quotes.length - 1} className="inline-flex @min-[24rem]/qrow:hidden" />}
+          {quotes.length > MAX_ROW_QUOTES && <MoreQuotes count={quotes.length - MAX_ROW_QUOTES} className="hidden @min-[24rem]/qrow:inline-flex" />}
+          {(words || nonPhotoMarks.length > 0) && (
+            <span data-queue-row-words className="min-w-[3em] flex-[1_1_auto] truncate">
+              <QueueMarks marks={nonPhotoMarks} />
+              {words || <span className="text-ink-3">{carried}</span>}
+            </span>
+          )}
+        </div>
+      ) : (
+        <p
+          data-queue-row-body
+          onPointerEnter={fit}
+          className="relative top-px min-w-0 flex-1 truncate text-[13px] leading-[1.25] text-ink-2 transition-colors group-hover:text-ink group-focus-within:text-ink"
+        >
+          <QueueMarks marks={nonPhotoMarks} />
+          {/* a message with nothing typed (photos, a context) says what it carries */}
+          {words || <span className="text-ink-3">{carried || t("chat-queuepanel.no_text")}</span>}
+        </p>
+      )}
       {buttons > 0 &&
         (busy ? (
           <span className={cx("flex h-6 shrink-0 items-center justify-end", alwaysShowSendNow ? "w-[120px]" : buttons === 3 ? "w-[80px]" : "w-[52px]")}>

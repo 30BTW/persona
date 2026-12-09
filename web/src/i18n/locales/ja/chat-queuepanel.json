@@ -45,5 +45,6 @@
   "mark_video_other": "動画{count}本",
   "mark_file_other": "ファイル{count}件",
   "mark_context_other": "コンテキスト{count}件",
-  "mark_join": "、"
+  "mark_join": "、",
+  "quote_said": "「{quote}」{note}"
 }

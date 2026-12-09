@@ -79,10 +79,14 @@ struct ComposerQueuedTop: View {
             .transition(.opacity)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("queue-strip")
+            #if DEBUG
+            // `-openQueue YES`: the queue starts opened (screenshots of its rows).
+            .onAppear { if UserDefaults.standard.bool(forKey: "openQueue") { expanded = true } }
+            #endif
         }
     }
 
-    private func header(total: Int, preview: String?, own: Int, steers: Bool, persona: String) -> some View {
+    private func header(total: Int, preview: QueuedDraft?, own: Int, steers: Bool, persona: String) -> some View {
         let layout = typeSize >= Theme.interfaceLargestTypeSize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Space.xs))
             : AnyLayout(HStackLayout(spacing: Theme.Space.m))
@@ -94,7 +98,7 @@ struct ComposerQueuedTop: View {
         .padding(.vertical, Theme.Space.sm)
     }
 
-    private func toggleButton(total: Int, preview: String?) -> some View {
+    private func toggleButton(total: Int, preview: QueuedDraft?) -> some View {
         Button {
             Haptics.tap()
             withAnimation(Theme.Motion.reduced ? nil : Theme.Motion.state) { expanded.toggle() }
@@ -115,11 +119,10 @@ struct ComposerQueuedTop: View {
                         .foregroundStyle(.tertiary)
                         .accessibilityHidden(true)
                 }
-                if !expanded, let preview, !preview.isEmpty {
-                    Text(preview)
+                if !expanded, let preview {
+                    QueuedPreviewLine(draft: preview)
                         .font(Theme.Font.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -158,18 +161,19 @@ struct ComposerQueuedTop: View {
         }
     }
 
-    /// One-line summary of the first own or sending queued message for the collapsed top edge.
-    private static func collapsedPreview(queued: [String], own: Int, sending: [PendingMessage], photoMarks: [Int]) -> String? {
+    /// The first own or sending queued message, for the collapsed top edge's one line (`QueuedPreviewLine`); nil when
+    /// it has nothing to say.
+    private static func collapsedPreview(queued: [String], own: Int, sending: [PendingMessage], photoMarks: [Int]) -> QueuedDraft? {
+        let draft: QueuedDraft
         if own > 0, let first = queued.first {
-            let photos = photoMarks.first ?? 0
-            let spoken = QueuedWords.spoken(QueuedDraft(first, photoCount: photos))
-            return spoken.isEmpty ? nil : spoken
+            draft = QueuedDraft(first, photoCount: photoMarks.first ?? 0)
+        } else if let first = sending.first {
+            draft = QueuedDraft(first.text, photoCount: first.images.count)
+        } else {
+            return nil
         }
-        if let first = sending.first {
-            let spoken = QueuedWords.spoken(QueuedDraft(first.text, photoCount: first.images.count))
-            return spoken.isEmpty ? nil : spoken
-        }
-        return nil
+        // nothing typed and nothing carried: `QueuedWords.spoken` would be empty
+        return draft.text.isEmpty && draft.wordsOnly ? nil : draft
     }
 }
 

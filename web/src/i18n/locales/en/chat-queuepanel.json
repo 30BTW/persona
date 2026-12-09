@@ -53,5 +53,6 @@
   "mark_file_other": "{count} files",
   "mark_context_one": "{count} context",
   "mark_context_other": "{count} contexts",
-  "mark_join": ", "
+  "mark_join": ", ",
+  "quote_said": "“{quote}” {note}"
 }

@@ -297949,6 +297949,30 @@
       },
       "extractionState": "manual"
     },
+    "“%@” %@ [Queue Strip]": {
+      "comment": "A quote a queued message leads with, for VoiceOver and the folded queue: what it quotes, then the note on it (#27291).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” %2$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "“%@” (%lld)": {
       "localizations": {
         "zh-Hans": {
