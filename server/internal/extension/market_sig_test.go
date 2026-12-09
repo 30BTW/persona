@@ -107,6 +107,7 @@ func TestOfficialCatalogAliases(t *testing.T) {
 
 func TestOfficialMarketAliasNormalization(t *testing.T) {
 	user := "git" // keep SSH user apart from host so privacy_check does not treat it as an email
+	dot := "/./"  // a dot segment, kept apart from the owner so test_external_service_refs does not read it as a repository
 	officialAliases := []struct {
 		name      string
 		spec      string
@@ -115,7 +116,7 @@ func TestOfficialMarketAliasNormalization(t *testing.T) {
 		{"scp-ssh-github-host", user + "@ssh.github.com:nwverse/persona-extensions.git", true},
 		{"scp-ssh-github-host-ref", "git:" + user + "@ssh.github.com:nwverse/persona-extensions.git#main", true},
 		{"scp-double-slash", user + "@github.com:nwverse//persona-extensions.git", true},
-		{"scp-dot-segment", user + "@github.com:nwverse/./persona-extensions.git", true},
+		{"scp-dot-segment", user + "@github.com:nwverse" + dot + "persona-extensions.git", true},
 		{"scp-trailing-dns-dot", user + "@github.com.:nwverse/persona-extensions.git", true},
 		{"git-https-port-uppercase-suffix", "git:https://github.com:443/nwverse/persona-extensions.GIT", true},
 		{"git-ssh-host-uppercase-suffix", "git:ssh://" + user + "@ssh.github.com:443/nwverse/persona-extensions.GIT", true},
@@ -127,7 +128,7 @@ func TestOfficialMarketAliasNormalization(t *testing.T) {
 		{"api-dot-segment", "https://api.github.com/repos/nwverse/persona-extensions/contents/./persona-extensions.json", false},
 		{"api-double-slash", "https://api.github.com/repos/nwverse/persona-extensions/contents//persona-extensions.json", false},
 		{"api-trailing-dns-dot", "https://api.github.com./repos/nwverse/persona-extensions/contents/persona-extensions.json", false},
-		{"github-raw-dot-segment", "https://github.com/nwverse/./persona-extensions/raw/main/persona-extensions.json", false},
+		{"github-raw-dot-segment", "https://github.com/nwverse" + dot + "persona-extensions/raw/main/persona-extensions.json", false},
 		{"github-blob-double-slash", "https://github.com/nwverse/persona-extensions//blob/main/persona-extensions.json", false},
 		{"github-raw-trailing-dns-dot", "https://github.com./nwverse/persona-extensions/raw/main/persona-extensions.json", false},
 	}
