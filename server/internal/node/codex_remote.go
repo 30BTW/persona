@@ -1686,7 +1686,7 @@ func (c *codexRemote) message(m codexMessage) {
 	emit := false
 	refresh := false
 	refreshQueue := false
-	if m.Method == "turn/started" || m.Method == "thread/closed" || m.Method == "thread/archived" || ev.Item.Type == "userMessage" {
+	if m.Method == "turn/started" || m.Method == "thread/closed" || m.Method == "thread/archived" || m.Method == "thread/reverted" || ev.Item.Type == "userMessage" {
 		t.plan.stop()
 		t.plan = nil
 	}

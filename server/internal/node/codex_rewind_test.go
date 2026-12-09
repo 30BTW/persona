@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -265,5 +266,117 @@ func TestCodexOrdinaryPaginatedHistoryKeepsItsRollout(t *testing.T) {
 	}
 	if _, err := os.Stat(n.codexAppHistoryFile(src)); !os.IsNotExist(err) {
 		t.Fatalf("ordinary history was materialized: %v", err)
+	}
+}
+
+func TestCodexRewindDismissesPendingPlan(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		legacy        bool
+		failRevert    bool
+		failAfterSync bool
+	}{
+		{name: "revert"},
+		{name: "rollback", legacy: true},
+		{name: "failed_revert_keeps_plan", failRevert: true},
+		{name: "post_revert_sync_error_dismisses_plan", failAfterSync: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := remoteTestNode(t)
+			hub := withFakeHub(t, n)
+			answers := make(chan proto.Resolution, 1)
+			t.Cleanup(func() { close(answers) })
+			hub.mu.Lock()
+			hub.answer = func(proto.Interaction) proto.Resolution { return <-answers }
+			hub.mu.Unlock()
+
+			home := t.TempDir()
+			turns := []historyTurn{
+				{thread: remoteRaw, id: "a", ordinal: 0, status: "completed", items: [][2]string{userItem("ua", "first"), answerItem("aa", "First answer")}},
+				{thread: remoteRaw, id: "planning", ordinal: 1, status: "completed", items: [][2]string{userItem("up", "plan this"), answerItem("ap", "Plan proposed")}},
+			}
+			id := paginatedCodex(t, n, home, remoteRaw, turns)
+			f, c := connectRemoteFixture(t, n, home, "rewind-plan", remoteRaw)
+			if err := n.attachCodex(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+			if !n.canRewindCodex(id) {
+				t.Fatal("paginated native history was not supported")
+			}
+
+			reverted := false
+			f.mu.Lock()
+			if tc.legacy {
+				f.reject, f.rejectCode = "thread/revert", -32601
+			} else if tc.failRevert {
+				f.reject, f.rejectCode = "thread/revert", -32000
+			}
+			f.response = func(method string, p map[string]any) (any, bool) {
+				switch method {
+				case "thread/turns/list":
+					rows := make([]codexRewindTurn, 0, len(turns))
+					for _, turn := range turns {
+						prompt := map[string]string{"a": "first", "planning": "plan this"}[turn.id]
+						rows = append(rows, rewindTurn(turn.id, prompt))
+					}
+					if tc.failAfterSync && reverted {
+						// Return a mismatched turn list so post-revert verification fails after thread/revert succeeded.
+						return map[string]any{"data": append(rows, rewindTurn("extra", "concurrent"))}, true
+					}
+					return map[string]any{"data": rows}, true
+				case "thread/revert", "thread/rollback":
+					reverted = true
+					turns = turns[:1]
+					writeCodexHistory(t, home, turns)
+					return map[string]any{}, true
+				}
+				return nil, false
+			}
+			f.mu.Unlock()
+
+			codexRemotePendingPlan(t, c, hub)
+			if !n.activeAsks.active(id) {
+				t.Fatal("expected pending plan card to be active before rewind")
+			}
+
+			after := 0
+			_, err := n.rewind(t.Context(), id, rewindOpts{Prompt: "plan this", Occurrence: 1, PromptsAfter: &after, Restore: RestoreConversation})
+			if tc.failRevert {
+				if err == nil || f.count("thread/revert") != 1 {
+					t.Fatalf("expected rewind to fail at thread/revert, got err=%v count=%d", err, f.count("thread/revert"))
+				}
+				if !n.activeAsks.active(id) {
+					t.Fatal("failed rewind dismissed the pending plan card")
+				}
+				c.mu.Lock()
+				plan := c.threads[remoteRaw].plan
+				c.mu.Unlock()
+				if plan == nil {
+					t.Fatal("failed rewind cleared the pending plan")
+				}
+				answers <- proto.Resolution{Cancel: true}
+				waitFor(t, "canceled plan card cleared", func() bool { return !n.activeAsks.active(id) })
+				return
+			}
+			if tc.failAfterSync {
+				if err == nil {
+					t.Fatal("expected rewind to fail when post-revert readback mismatches")
+				}
+			} else if err != nil {
+				t.Fatalf("rewind failed: %v", err)
+			}
+			waitFor(t, "plan card withdrawn after rewind", func() bool { return !n.activeAsks.active(id) })
+			c.mu.Lock()
+			plan := c.threads[remoteRaw].plan
+			c.mu.Unlock()
+			if plan != nil {
+				t.Fatal("rewind retained the pending plan")
+			}
+			yes := true
+			answers <- proto.Resolution{Approve: &yes}
+			if f.count("thread/prepareApprovedPlan") != 0 || f.count("turn/start") != 0 || f.count("turn/steer") != 0 {
+				t.Fatal("late approval continued a plan from a rewound turn")
+			}
+		})
 	}
 }

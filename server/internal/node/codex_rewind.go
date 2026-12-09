@@ -170,6 +170,14 @@ func (n *Node) rewindCodex(ctx context.Context, id string, o rewindOpts) (map[st
 	if err != nil {
 		return nil, err
 	}
+	c.mu.Lock()
+	if current, ok := c.threads[t.id]; ok && current.plan != nil {
+		current.plan.stop()
+		current.plan = nil
+		current.revision++
+		c.threads[t.id] = current
+	}
+	c.mu.Unlock()
 	if p := reverted.Thread.Path; p != "" {
 		if reverted.Thread.ID != t.id || rolloutID(p) != t.id {
 			return nil, rewindError(rewindFailed, "Codex rewound the conversation and returned an unexpected history segment.")

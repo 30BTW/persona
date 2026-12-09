@@ -381,7 +381,7 @@ func TestCodexRemotePlanConfirmation(t *testing.T) {
 }
 
 func TestCodexRemotePlanDismissedOnComputerActivity(t *testing.T) {
-	for _, method := range []string{"turn/started", "item/started", "thread/closed", "thread/archived"} {
+	for _, method := range []string{"turn/started", "item/started", "thread/closed", "thread/archived", "thread/reverted"} {
 		t.Run(method, func(t *testing.T) {
 			n, hub, f, c, id := codexRemoteAskFixture(t)
 			answers := make(chan proto.Resolution, 1)
