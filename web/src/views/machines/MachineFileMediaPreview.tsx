@@ -188,8 +188,9 @@ export function MachineFileMediaPreview({
               {t("machines-files.media_load_pdf")}
             </Button>
             <a
-              href={downloadHref}
+              href={fileOpenRoutePath(downloadHref, { download: true, name })}
               download={name}
+              onClick={(e) => onDownloadLinkClick(e, downloadHref, name)}
               className="inline-flex h-8 items-center gap-1.5 rounded-control bg-inset px-3 text-xs font-medium whitespace-nowrap text-ink shadow-hairline transition-colors hover:bg-hover"
             >
               <Icon name="download" size={13} />

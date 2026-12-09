@@ -256,8 +256,33 @@ describe("FileBrowserPanel media previews", () => {
 
     // Large PDF (> 20 MiB) also requires explicit click before mounting <iframe>.
     await openFile("big.pdf");
-    expect(host.querySelector('[data-testid="media-pdf-gate"]')).not.toBeNull();
+    const pdfGate = host.querySelector('[data-testid="media-pdf-gate"]');
+    expect(pdfGate).not.toBeNull();
     expect(host.querySelector('[data-testid="machine-file-pdf"]')).toBeNull();
+
+    // Large PDF gate Download anchor uses tokenless /file route and triggers signed download on click.
+    const pdfDownload = pdfGate?.querySelector<HTMLAnchorElement>("a[download]");
+    const expectedDownload = machineFileDownloadURL("m1", `${ROOT_DIR}/big.pdf`);
+    expect(pdfDownload?.getAttribute("href")).toBe(fileOpenRoutePath(expectedDownload, { download: true, name: "big.pdf" }));
+    expect(pdfDownload?.getAttribute("href")).not.toContain("token=");
+    expect(pdfDownload?.getAttribute("href")).not.toContain("tok-media");
+
+    const signedClicks: { href: string; download: string }[] = [];
+    const origClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function clickSpy(this: HTMLAnchorElement) {
+      const h = this.getAttribute("href") ?? "";
+      if (h.includes("sig=")) signedClicks.push({ href: h, download: this.download });
+      else origClick.call(this);
+    };
+    try {
+      await act(async () => {
+        pdfDownload!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+      });
+      await flush();
+    } finally {
+      HTMLAnchorElement.prototype.click = origClick;
+    }
+    expect(signedClicks).toEqual([{ href: `${expectedDownload}&sig=v1.test`, download: "big.pdf" }]);
 
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="media-pdf-gate"] button')!.click();

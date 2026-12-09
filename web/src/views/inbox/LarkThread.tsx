@@ -12,7 +12,7 @@ import { startConversation } from "../../lib/assistant-start";
 import { clock, safeWebURL } from "../../lib/format";
 import { isSameOriginBlobURL, MEDIA_CTRL_CHARS, safeApiPath } from "../../lib/safe-media-url";
 import { comparePosition, isDone, mergeMessages, withToken, type InboxItem, type LarkMessage, type LarkPage, type LarkPart } from "../../lib/inbox";
-import { isHubApiURL, openHubFileInNewTab } from "../../lib/url-sign";
+import { fileOpenRoutePath, isHubApiURL, openHubFileInNewTab } from "../../lib/url-sign";
 import { SignedImg } from "../../ui/SignedImg";
 import { cardText, emojiLabel, partRuns } from "../../lib/inbox-page";
 import { LARK_ATTACHMENT_REPLY_FEATURE, LARK_ATTACHMENTS_FEATURE, routeAllowed, type LarkAttachment } from "../../lib/lark-attachments";
@@ -1702,15 +1702,16 @@ function safeURL(u?: string, manager?: string) {
 function LinkText({ url, children }: { url?: string; children: ReactNode }) {
   const manager = useItemManager();
   const safe = safeURL(url, manager);
-  const href = safe ? linkHref(safe) : undefined;
+  const hubFile = Boolean(safe && isHubApiURL(safe));
+  const href = safe ? (hubFile ? fileOpenRoutePath(safe) : linkHref(safe)) : undefined;
   if (!safe || !href) return <>{children}</>;
   return (
     <a
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      onClick={(e) => clickLink(e, safe, typeof children === "string" ? children : undefined, manager)}
-      onMouseEnter={() => prefetchLink(safe, manager)}
+      onClick={hubFile ? undefined : (e) => clickLink(e, safe, typeof children === "string" ? children : undefined, manager)}
+      onMouseEnter={hubFile ? undefined : () => prefetchLink(safe, manager)}
       className="text-accent-ink underline decoration-accent-ink/35 underline-offset-[3px] hover:decoration-accent-ink"
     >
       {children}
