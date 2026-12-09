@@ -345,7 +345,9 @@ Where the proposal and today's code leave a choice open, these cases make it; ch
   section; the oldest step in the most urgent of those leads. A step's Can wait comes after live work: it is listed,
   not counted, so it never pulls a parent that works or waits into the fold (`steps_working_and_limited`), and its ask
   is then on its own page only. A closed parent stays done (6.2 invariant 1), and its open steps are rows of their own
-  then. A step whose finished work nobody has seen does not make its parent look finished.
+  then. A step whose finished work nobody has seen does not make its parent look finished. This holds for this
+  legacy view; a to-do with a stored state reads its whole subtree and lets finished work lead a To-do parent
+  (`docs/assistant/todos.md`, "Design trade-offs and reasons").
 - **A to-do and its steps that all ask show every ask on one row** (`step_and_parent_both_ask`): the row's line and
   first ask are the leading part's, and the count is one (3.4 "Two asks show '2 asks' and the more urgent one", 3.7).
 - **Someday with no date** is `someday_until` at `9999-12-31T00:00:00Z` or later, as the hub stores it: no `until` and

@@ -323,8 +323,12 @@ func outsideDecisionRow(f Facts) bool { return strings.HasPrefix(f.ID, "todo_od_
 
 // relate fills in what a to-do's facts take from the rest of the list: its steps (the to-dos whose part_of names it,
 // oldest first) and whether a failed start is superseded (a Superseded already set stays). It returns a new list; the
-// steps it attaches carry no steps of their own (steps are one level deep).
+// steps it attaches carry no steps of their own (steps are one level deep), except a step with a stored state: it
+// carries its own steps, so a canonical parent rolls up its whole subtree as the task workspace nests it (#27083).
 func relate(list []Facts) []Facts { return relateAt(list, time.Time{}) }
+
+// maxNestedSteps bounds how deep a canonical step carries its own steps.
+const maxNestedSteps = 8
 
 func relateAt(list []Facts, now time.Time) []Facts {
 	out := slices.Clone(list)
@@ -345,12 +349,30 @@ func relateAt(list []Facts, now time.Time) []Facts {
 			steps[f.PartOf] = append(steps[f.PartOf], f)
 		}
 	}
-	for i := range out {
-		applySuperseded(&out[i])
-		out[i].Steps = steps[out[i].ID]
-		slices.SortStableFunc(out[i].Steps, func(a, b Facts) int {
+	// stepsOf is id's steps, oldest first; a canonical one carries its own (path holds the ancestors, so a part_of
+	// cycle ends).
+	var stepsOf func(id string, path map[string]bool, depth int) []Facts
+	stepsOf = func(id string, path map[string]bool, depth int) []Facts {
+		own := steps[id]
+		if len(own) == 0 {
+			return nil
+		}
+		out := slices.Clone(own)
+		slices.SortStableFunc(out, func(a, b Facts) int {
 			return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
 		})
+		path[id] = true
+		for i := range out {
+			if s := &out[i]; s.Canonical != nil && depth < maxNestedSteps && !path[s.ID] {
+				s.Steps = stepsOf(s.ID, path, depth+1)
+			}
+		}
+		delete(path, id)
+		return out
+	}
+	for i := range out {
+		applySuperseded(&out[i])
+		out[i].Steps = stepsOf(out[i].ID, map[string]bool{}, 1)
 	}
 	return out
 }

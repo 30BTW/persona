@@ -2543,6 +2543,15 @@ Only the main conversation and the ones acting for it (the background supervisor
    and checks the relevant round and repository revision before accepting a transition. Live Agent activity still comes
    from the linked sessions.
 
+   An open to-do recorded as `running` with no supervisor is read from its runs once they have all stopped (#27083).
+   This covers an Agent linked by hand after its turn ended and a parent whose Agent moved to a subtask: no event
+   ever moves either one back. A turn nobody has seen makes it Just finished, the same unread mark its Agent row
+   shows. Runs that were all seen, or a to-do whose every Agent left, read as To do. The stored value stays
+   unchanged. A to-do bound to an external run, one no Agent was ever linked to, and one with a run the hub does not
+   list all keep `running`. A canonical parent reads its whole subtree, not one level: a working or waiting subtask
+   leads it; otherwise, a To-do parent with a subtask in Just finished becomes Just finished, so a folded parent
+   shows that finished results are waiting inside.
+
    Lifecycle actions and execution writes go through the state store for either value of `todos_v2`. It writes the
    legacy completion, Someday, and receipt fields in the same transaction as the canonical values and supervision
    ledger. Older managers and v1 clients read those fields during the rollout. The state store compares each axis

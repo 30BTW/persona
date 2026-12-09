@@ -1659,3 +1659,15 @@ run and freshness state to one maximum timestamp can hide an older-dated semanti
 Keep internal freshness fingerprints out of Agent-visible JSON even though they participate in the server-side hash.
 Test a concern/report transition whenever adding triggers near this state machine, and test N−1 visual writers during
 blue-green rollback.
+
+## A stored "running" needs something that moves it back (2026-12-09, #27083)
+
+Linking an Agent to an open, idle to-do records its execution as `running`, whatever the Agent is doing.
+`running` changes back to `idle` only when a supervisor judges a stop (`settleSupervisedExecution`, #26132). An
+unsupervised to-do whose Agent was linked by hand after its turn ended never got that write. The same happened to a
+parent whose only Agent was moved to a subtask. The canonical projection read `running` as Working, so the task
+workspace drew the working arc beside an Agent row that said Done, unread. One hub had 13 such rows out of 16 in
+progress. The projection now reads those rows from their runs (`unsettledStop` in
+`server/internal/assistant/todo/projection/canonical.go`). When you add a stored state, name the event that leaves it
+and test the case where that event never comes. Compare a stuck view with the linked sessions (`GET /api/v1/sessions`)
+before trusting the stored state.

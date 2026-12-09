@@ -97,10 +97,13 @@ describe("the decided differences: each case, and look-alikes that are not one",
         { local: local("shelved", "stale"), view: view("needs_you", "owner_decides", { line: { key: "decision" } }) },
         { local: local("waiting", "agent_asks"), view: view("working", "agent_running", step("working")) },
         { local: local("working", "agent_running"), view: view("can_wait", "awaits_reply", step("awaits_reply")) },
-        { local: local("other", "rest"), view: view("just_finished", "finished_unseen", step("finished")) },
+        { local: local("other", "rest"), view: view("just_finished", "finished_unseen") },
+        { local: local("working", "agent_running"), view: view("just_finished", "finished_unseen", step("finished")) },
       ],
     },
     { why: "steps", is: { local: local("other", "rest"), view: view("can_wait", "can_wait", step("decision")) }, not: [] },
+    // #27083: with a stored state, a step's finished work nobody has seen leads a parent in To do
+    { why: "steps", is: { local: local("other", "rest"), view: view("just_finished", "finished_unseen", step("finished")) }, not: [] },
     // D11: a run that waits on another Agent is Waiting (or Just finished, row 9 first), never To do or Needs you
     {
       why: "run_waits",

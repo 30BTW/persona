@@ -26,6 +26,41 @@ var canonicalListSections = map[string]struct {
 	"cancelled":      {assistantwire.TodoPhaseDone, assistantwire.TodoListSectionDone, assistantwire.TodoReasonCanceled},
 }
 
+// unsettledStop reads an open to-do recorded as running that no supervisor oversees, once every run linked to it has
+// stopped (#27083). Linking an Agent records the run as started whether or not it works, and only a supervisor's
+// judgment of a stop moves the record back to idle (settleSupervisedExecution): an Agent linked by hand after its turn
+// ended starts no turn the hub hears, and one moved to another to-do leaves no run behind, so the record says running
+// for good. Its runs then say how it stands, as each Agent's own row does. stop is the run that leads: the first whose
+// finished turn nobody has seen (the newest link first), else the one that stopped last; unread says it is such a
+// turn; nil when every linked Agent has left, which reads as idle. ok is false while any run works, starts, asks,
+// waits or was cut off, or the hub does not list its session; for a to-do bound to an external run, which may be what
+// runs it (#16160); and for one no Agent was ever linked to.
+func (r *reading) unsettledStop() (stop *run, unread, ok bool) {
+	f, state := r.f, r.f.Canonical
+	if state.Lifecycle != "open" || state.ExecutionState != "running" || r.supervised() || f.ExternalRun != nil || len(f.Agents) == 0 {
+		return nil, false, false
+	}
+	for i := range r.runs {
+		rn := &r.runs[i]
+		if !rn.found {
+			return nil, false, false
+		}
+		switch runReading(*rn, r.now) {
+		case runUnread:
+			if !unread {
+				stop, unread = rn, true
+			}
+		case runIdle:
+			if !unread && (stop == nil || rn.since().After(stop.since())) {
+				stop = rn
+			}
+		default:
+			return nil, false, false
+		}
+	}
+	return stop, unread, true
+}
+
 func (r *reading) canonicalPlace() placement {
 	f, state := r.f, r.f.Canonical
 	section := string(state.Section)
@@ -35,6 +70,8 @@ func (r *reading) canonicalPlace() placement {
 	external := f.TodosV2 && f.ExternalRun != nil && state.Lifecycle == "open" && state.ExecutionState == "idle"
 	externalDone := external && f.ExternalRun.Status == assistantwire.TodoExternalRunStatusDone
 	externalSeen := externalDone && r.seenSince(f.ExternalRun.UpdatedAt)
+	stop, stopUnread, stopped := r.unsettledStop()
+	stopSeen := stop != nil && r.seenSince(stop.since())
 	switch {
 	case state.Lifecycle == "open" && r.blockedAsk() != nil: // its answer refused: the owner's again, whatever state says (#25490)
 		section = "needs_you"
@@ -49,6 +86,11 @@ func (r *reading) canonicalPlace() placement {
 		if !externalSeen || r.now.Before(f.SeenAt.Add(justFinishedFor)) {
 			section = "pending_review"
 		}
+	case stopped: // read as its runs, the way a finished external run is (#27083)
+		section = "todo"
+		if stopUnread && (!stopSeen || r.now.Before(f.SeenAt.Add(justFinishedFor))) {
+			section = "pending_review"
+		}
 	case state.Lifecycle == "open" && (state.ExecutionState == "idle" || state.ExecutionState == "queued"):
 		blocker = slices.IndexFunc(f.ActiveBlockers, func(b assistantwire.TodoActiveBlocker) bool {
 			return b.State == assistantwire.TodoBlockerStateActive
@@ -58,7 +100,7 @@ func (r *reading) canonicalPlace() placement {
 		}
 	}
 	display := canonicalListSections[section]
-	if externalDone && section == "pending_review" {
+	if (externalDone || stopped) && section == "pending_review" {
 		display.phase, display.section, display.reason = assistantwire.TodoPhaseReady,
 			assistantwire.TodoListSectionJustFinished, assistantwire.TodoReasonFinishedUnseen
 	}
@@ -120,14 +162,23 @@ func (r *reading) canonicalPlace() placement {
 	case "working":
 		r.canonicalWork(&p)
 	case "pending_review":
-		if externalDone {
+		switch {
+		case externalDone:
 			p.Line, p.Since = line(assistantwire.TodoLineKeyFinished, "run", f.ExternalRun.Source), utc(f.ExternalRun.UpdatedAt)
 			p.Seen = externalSeen
 			if externalSeen {
 				p.Reason = assistantwire.TodoReasonFinishedRecent
 				p.NextChangeAt = utc(f.SeenAt.Add(justFinishedFor))
 			}
-		} else {
+		case stopped:
+			p.Line, p.Since = line(assistantwire.TodoLineKeyFinished, "run", stop.title()), utc(stop.since())
+			p.Seen = stopSeen
+			if stopSeen {
+				p.Reason = assistantwire.TodoReasonFinishedRecent
+				p.NextChangeAt = utc(f.SeenAt.Add(justFinishedFor))
+			}
+			r.canonicalStepRollup(&p, false) // a step that works or waits still leads it
+		default:
 			p.Line, p.Since = line(assistantwire.TodoLineKeyPersonaWorking), utc(pendingReviewSince(f))
 		}
 	case "done", "cancelled":
@@ -156,30 +207,37 @@ func (r *reading) canonicalPlace() placement {
 		if state.ExecutionState == "queued" || !f.StartQueuedAt.IsZero() {
 			return r.queued(p)
 		}
-		if r.canonicalStepRollup(&p) {
+		if r.canonicalStepRollup(&p, true) {
 			return p
 		}
 		r.markInactive(&p)
-		if externalDone {
+		switch {
+		case externalDone:
 			p.Reason, p.Since, p.Seen = assistantwire.TodoReasonFinishedSeen, utc(f.ExternalRun.UpdatedAt), true
 			p.Line = line(assistantwire.TodoLineKeyFinishedSeen, assistantwire.TodoLineArgAt, stamp(p.Since))
-		} else if external {
+		case external:
 			r.externalRunEndLine(&p)
+		case stop != nil:
+			p.Reason, p.Since, p.Seen = assistantwire.TodoReasonFinishedSeen, utc(stop.since()), true
+			p.Line = line(assistantwire.TodoLineKeyFinishedSeen, assistantwire.TodoLineArgAt, stamp(p.Since))
 		}
 	}
 	return p
 }
 
-// canonicalStepRollup lifts an open idle canonical parent whose subtasks are actively working or waiting, so a parent
-// goal does not read as "Not started" while its carried subtasks run. Needs-you and can-wait steps are not absorbed
-// here: under canonical projection they surface on their own rows without overwriting the parent's canonical state.
-func (r *reading) canonicalStepRollup(p *placement) bool {
+// canonicalStepRollup lifts an open canonical parent whose subtasks are actively working or waiting, so a parent goal
+// does not read as "Not started" while its carried subtasks run. With finished, a parent in To do is also lifted by a
+// subtask whose finished work is still to look at (Just finished, an open step on the board's pending review), when no
+// subtask works or waits: a folded parent shows that something inside is ready, as the board ranks pending review
+// ahead of To do (#27083). Needs-you and can-wait steps are not absorbed here: under canonical projection they surface
+// on their own rows without overwriting the parent's canonical state.
+func (r *reading) canonicalStepRollup(p *placement, finished bool) bool {
 	f := r.f
 	if len(f.Steps) == 0 || f.closed() {
 		return false
 	}
 	var lead *part
-	leadRank := 2 // 0 = working, 1 = waiting
+	leadRank := 3 // 0 = working, 1 = waiting, 2 = finished work to look at
 	for i := range f.Steps {
 		s := &f.Steps[i]
 		if s.closed() {
@@ -197,12 +255,15 @@ func (r *reading) canonicalStepRollup(p *placement) bool {
 		}
 		sr := read(step, r.now)
 		sp := sr.place()
-		rank := 2
-		switch sp.Section {
-		case assistantwire.TodoListSectionWorking:
+		rank := 3
+		switch {
+		case sp.Section == assistantwire.TodoListSectionWorking:
 			rank = 0
-		case assistantwire.TodoListSectionWaiting:
+		case sp.Section == assistantwire.TodoListSectionWaiting:
 			rank = 1
+		case finished && sp.Section == assistantwire.TodoListSectionJustFinished &&
+			sp.boardSection == string(assistantwire.TodoBoardSectionKeyPendingReview):
+			rank = 2
 		}
 		if rank < leadRank {
 			leadRank = rank
@@ -217,6 +278,9 @@ func (r *reading) canonicalStepRollup(p *placement) bool {
 	p.Section = lead.Section
 	p.Reason = lead.Reason
 	p.boardSection = string(lead.Section)
+	if leadRank == 2 {
+		p.boardSection = lead.boardSection
+	}
 	p.Line = withArg(lead.Line, "step", lead.step.Title)
 	p.Since = lead.Since
 	p.Seen = r.seenSince(latest(r.last, lead.last))

@@ -154,6 +154,8 @@ const RUN_PLACED: ReadonlySet<string> = new Set(["agent_running", "starting", "b
 /** The sections a step carries its parent into (the hub's stepOrder), and those a step's Can wait lifts it from. */
 const STEP_SECTIONS: ReadonlySet<string> = new Set(["needs_you", "working", "waiting", "can_wait"]);
 const CAN_WAIT_LIFTS: ReadonlySet<TriageSection> = new Set(["other", "just_done", "check", "shelved", "done"]);
+/** The sections a step's finished work lifts a parent with a stored state from: To do, as the hub reads it. */
+const FINISHED_STEP_LIFTS: ReadonlySet<TriageSection> = new Set(["other", "shelved"]);
 /** lib/todo-triage.ts TRIAGE_SECTIONS, which this chunk may not import (view-legacy.test.ts keeps the two equal). */
 export const PAGE_ORDER: readonly TriageSection[] = ["waiting", "working", "parked", "other", "just_done", "check", "shelved", "done", "cancelled"];
 const ahead = (a: TriageSection | undefined, b: TriageSection) => a !== undefined && PAGE_ORDER.indexOf(a) < PAGE_ORDER.indexOf(b);
@@ -165,11 +167,14 @@ export const BY_DESIGN: readonly { why: ByDesign; holds: (local: Triage, view: T
   // or Someday); the web counts its 48 h from the last activity and files it in Done (an open concern in Other open)
   { why: "failed_start", holds: (l, v, f) => f.failedLong && (l.rule === "failed_start" || AT_REST.has(l.rule)) && (v.section === "todo" || v.section === "someday") },
   // 3.4 "Steps roll up": the row carries its most urgent step's state (its line names the step) when that is ahead of
-  // its own; a step's Can wait lifts only a parent in To do, Just finished or Someday. The web reads the parent alone
+  // its own; a step's Can wait lifts only a parent in To do, Just finished or Someday. A stored state also lets a
+  // step's finished work lead a parent in To do (#27083). The web reads the parent alone
   {
     why: "steps",
     holds: (l, v) =>
-      v.line?.args?.step !== undefined && STEP_SECTIONS.has(v.section) && ahead(legacyOf(v), l.section) && (v.section !== "can_wait" || CAN_WAIT_LIFTS.has(l.section)),
+      v.line?.args?.step !== undefined &&
+      ((STEP_SECTIONS.has(v.section) && ahead(legacyOf(v), l.section) && (v.section !== "can_wait" || CAN_WAIT_LIFTS.has(l.section))) ||
+        (v.section === "just_finished" && FINISHED_STEP_LIFTS.has(l.section))),
   },
   // D11: a run that waits on another Agent or an outside event leaves Working for Waiting (or Just finished, when row 9
   // holds first); a moment's model failure the hub retries is Working (background), which the web reads as cut off
