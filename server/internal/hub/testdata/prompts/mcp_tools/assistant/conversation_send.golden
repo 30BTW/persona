@@ -1,6 +1,6 @@
 {
   "name": "conversation_send",
-  "description": "Message another chat (queues behind active turn/2m quiet unless urgent). Hops capped (main uncapped; wake resets; 1st reply free). Ack/FYI: wake false. Policy refusal: no retry. Quote user words via quote (free once; start main verbatim). Name to-dos/tasks by title.",
+  "description": "Message another chat (waits for the current turn to end, with no user-silence delay). Hops capped (main uncapped; wake resets; 1st reply free). Ack/FYI: wake false. Policy refusal: no retry. Quote user words via quote (free once; start main verbatim). Name to-dos/tasks by title.",
   "input_schema": {
     "type": "object",
     "required": [

@@ -2798,8 +2798,8 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 			}
 			return fmt.Sprintf("%q is running: the message is queued (%d waiting) and goes in when its current turn ends.%s", name, n, back), nil
 		}
-		s.drainRelays(c.MachineID, []proto.Session{c}) // what may go goes; the rest when the hold for the user ends
-		return fmt.Sprintf("%q has messages waiting, or the user is talking in it: the message is queued (%d waiting) and goes in after them.%s", name, n, back), nil
+		s.drainRelays(c.MachineID, []proto.Session{c}) // deliver eligible messages after the current turn
+		return fmt.Sprintf("%q has messages waiting: the message is queued (%d waiting) and goes in after them.%s", name, n, back), nil
 	}
 	if err := s.tryDirectRelay(ctx, c.MachineID, c.SessionID, &msg); err != nil {
 		if f := relayFailureOf(err); f != relayFailedInDoubt && f != relayFailedNotNow {

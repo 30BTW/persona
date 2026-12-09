@@ -34,7 +34,7 @@ func TestRelayRankInWithUrgentPriority(t *testing.T) {
 func TestRelayHoldWithPresenceAndOwnerTurnProtection(t *testing.T) {
 	t0 := time.Date(2026, 12, 7, 11, 0, 0, 0, time.UTC)
 
-	// Normal message waits for the 2-minute post-owner quiet window.
+	// Normal messages do not wait for a post-owner quiet window.
 	wait, rel := RelayHoldWith(
 		time.Time{}, t0.Add(30*time.Second),
 		false, false, false, false, false, false, true,
@@ -44,11 +44,11 @@ func TestRelayHoldWithPresenceAndOwnerTurnProtection(t *testing.T) {
 		false, time.Time{}, 10*time.Minute,
 		false, false,
 	)
-	if wait != 90*time.Second || rel {
-		t.Fatalf("normal quiet hold = (%v, %v), want (90s, false)", wait, rel)
+	if wait != 0 || rel {
+		t.Fatalf("normal idle hold = (%v, %v), want (0, false)", wait, rel)
 	}
 
-	// Urgent message skips the 2-minute quiet window when urgentSkips is enabled.
+	// Urgent messages use the same immediate idle delivery.
 	wait, rel = RelayHoldWith(
 		time.Time{}, t0.Add(30*time.Second),
 		false, false, false, false, false, false, true,
