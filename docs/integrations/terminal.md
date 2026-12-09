@@ -745,6 +745,29 @@ Correct implementation needs node to include herdr scroll offset in frames or a 
 Screenshots/interactions use fake hub `MOCK_TERMINAL_STREAM=1 MOCK_TERMINAL_CONTROL=1 MOCK_TERMINAL_PANES=1` (controlled shell echoes typed text, used to insert URLs; View Only has 430 fabricated history lines).
 Not tested on real herdr: these changes don't touch protocol.
 
+### Faster local output for Single pane (Phase 2A, Step 3)
+
+**Settings → Labs → Faster local terminal output** is off by default and applies to Single pane in Persona Desktop.
+The Hub paints the first screen and continues delivering output. When the Hub advertises `terminal_local_output`,
+the visible pane can use the Desktop bridge's `prepare`, `confirm`, `read` and `close` operations to receive output
+directly from the Node on this computer. Desktop checks machine identity before opening a local output stream. After
+Desktop identifies a remote computer, every pane on it uses only the Hub until the Hub reconnects or the Lab is
+re-enabled. Panes on the same computer share the identity check while it is in progress.
+The Hub authorizes the current subscription through `terminal_output_auth`, and Desktop checks the Hub's commitment
+against the Node's proof. Keyboard, paste, wheel, mouse, resize, takeover, fit and keepalive still use the Hub.
+
+One serial xterm queue merges both sources in the Hub-confirmed epoch. A frame already retained, including a full
+frame, is skipped. Reconnect uses the last contiguous retained sequence, including bytes still waiting to be parsed.
+A local attempt has one second to finish authorization and retries availability failures after 1, 2, 4 seconds and
+up to 30 seconds while visible. EOF, invalid output, a gap, a full queue or switching the Lab off closes only the
+local path. A Hub disconnect or Node replacement invalidates its generation.
+
+For a same-epoch hole, `terminal_replay` asks the current Hub watch for the missing suffix (`caught_up`) or a
+reconstructible snapshot (`full_rebuild`). An older response cannot replace newer retained output. `watch_gone`
+uses ordinary subscription recovery. The current screen stays visible while recovery runs.
+
+[Core transport and replay](#33-same-machine-terminal-output-phase-2a-step-1) describe Hub and Node setup.
+
 ## 21. Node menus: close, split, rename, start an Agent in a shell, Git (2026-11-05, web, #2329)
 
 Computer-changing actions in terminal/sidebar-tree node menus (`docs/web/web.md`, "Node menu"). Hub routes are **`full`-device-only** (`nodeAction` in `hub/panes.go`: `answer` devices and extension tokens 403, `route_scopes.txt` `-`),

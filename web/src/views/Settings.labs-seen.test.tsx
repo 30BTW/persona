@@ -5,8 +5,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { initI18n, t } from "../i18n";
 import { setToken } from "../lib/api";
 import { readAssistantSnapshot } from "../lib/assistant-snapshot";
-import { TERMINAL_RENDERER_KEY } from "../lib/labs";
-import { LABS_CATALOG } from "../lib/labs-catalog";
+import { TERMINAL_RENDERER_KEY, writeTerminalLocalOutput } from "../lib/labs";
+import { LABS_CATALOG, TERMINAL_LOCAL_OUTPUT_LABS_ID } from "../lib/labs-catalog";
 import { loadPages } from "../lib/lazy-page";
 import { MANAGER_HEADER, setRosterDefault } from "../lib/manager-choice";
 import { connect, getState, refreshAssistant, reset } from "../lib/store";
@@ -118,7 +118,8 @@ describe("the Labs read receipt", () => {
     expect(labs().getAttribute("aria-label")).toBe(`${TAB_INFO.labs.label}, New Labs experiments`);
 
     await act(async () => labs().click());
-    await vi.waitFor(() => expect(newCards()).toEqual(["assistant-todos-v2", "assistant-tasks-kernel", "assistant-timeline-highlights", "assistant-collaboration-roles", "assistant-agents-highlights", "assistant-settings-v2", "terminal"]));
+    const newOnEntry = ["assistant-todos-v2", "assistant-tasks-kernel", "assistant-timeline-highlights", "assistant-collaboration-roles", "assistant-agents-highlights", "assistant-settings-v2", "terminal", TERMINAL_LOCAL_OUTPUT_LABS_ID];
+    await vi.waitFor(() => expect(newCards()).toEqual(newOnEntry));
     await expectNoSettingsIndicator();
     expect(labs().getAttribute("aria-label")).toBeNull();
     expect(writes()).toHaveLength(1);
@@ -133,7 +134,7 @@ describe("the Labs read receipt", () => {
     });
     expect(getState().assistant).toBe(assistant);
     expect(readAssistantSnapshot("")?.assistant.labs_seen).toEqual(LABS_CATALOG);
-    expect(newCards()).toEqual(["assistant-todos-v2", "assistant-tasks-kernel", "assistant-timeline-highlights", "assistant-collaboration-roles", "assistant-agents-highlights", "assistant-settings-v2", "terminal"]);
+    expect(newCards()).toEqual(newOnEntry);
     await act(async () => general().click());
     await act(async () => labs().click());
     await vi.waitFor(() => expect(host.querySelector('[data-configuration="terminal"]')).not.toBeNull());
@@ -168,7 +169,7 @@ describe("the Labs read receipt", () => {
     await render();
     await expectNoSettingsIndicator();
     await act(async () => labs().click());
-    await vi.waitFor(() => expect(newCards()).toEqual(["terminal"]));
+    await vi.waitFor(() => expect(newCards()).toEqual(["terminal", TERMINAL_LOCAL_OUTPUT_LABS_ID]));
     expect(previewSwitch()).toBeNull();
     await expectNoSettingsIndicator();
     expect(writes()).toHaveLength(0);
@@ -202,6 +203,7 @@ describe("the Labs read receipt", () => {
 
   it("keeps the terminal opt-out available without marking default WebGL as new", async () => {
     view = { manager, machine_id: "example", conversations: [] };
+    writeTerminalLocalOutput(true);
     await render();
     expect(labs().getAttribute("aria-label")).toBeNull();
     await act(async () => labs().click());

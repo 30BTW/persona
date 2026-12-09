@@ -15,9 +15,11 @@ const hub = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../lib/store", () => ({
+  onAppSocket: () => () => {},
   getState: () => ({ features: hub.features, conn: hub.conn, machines: hub.machines }),
   getSession: () => undefined,
   isOpen: () => hub.open,
+  appSocketReady: () => hub.open,
   send: (msg: Record<string, unknown>) => {
     if (hub.open) hub.sent.push(msg);
   },

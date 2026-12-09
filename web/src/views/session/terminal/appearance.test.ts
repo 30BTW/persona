@@ -9,7 +9,9 @@ const hub = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../lib/store", () => ({
+  onAppSocket: () => () => {},
   isOpen: () => true,
+  appSocketReady: () => true,
   getState: () => ({ features: ["herdr_client", "terminal_stream", "terminal_control"], conn: "online", sessions: {} }),
   send: (msg: Record<string, unknown>) => void hub.sent.push(msg),
   onHubEvent: (type: string, l: (msg: Record<string, unknown>) => void) => {

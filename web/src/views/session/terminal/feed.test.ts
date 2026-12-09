@@ -8,12 +8,19 @@ const hub = vi.hoisted(() => ({
   conn: "online",
   sent: [] as Record<string, unknown>[],
   machines: [] as { id: string; name: string; online: boolean }[],
+  features: ["terminal_stream", "terminal_control"],
+  socketListeners: new Set<(connected: boolean) => void>(),
   listeners: new Map<string, Set<(msg: Record<string, unknown>) => void>>(),
 }));
 
 vi.mock("../../../lib/store", () => ({
-  getState: () => ({ features: ["terminal_stream", "terminal_control"], conn: hub.conn, machines: hub.machines }),
+  onAppSocket: (listener: (connected: boolean) => void) => {
+    hub.socketListeners.add(listener);
+    return () => hub.socketListeners.delete(listener);
+  },
+  getState: () => ({ features: hub.features, conn: hub.conn, machines: hub.machines }),
   isOpen: () => hub.open,
+  appSocketReady: () => hub.open,
   send: (msg: Record<string, unknown>) => {
     if (hub.open) hub.sent.push(msg); // the real store drops what it cannot send
   },
@@ -25,7 +32,7 @@ vi.mock("../../../lib/store", () => ({
   },
 }));
 
-const typed = vi.hoisted(() => ({ onData: null as ((d: string) => void) | null }));
+const typed = vi.hoisted(() => ({ onData: null as ((d: string) => void) | null, writes: [] as string[] }));
 
 vi.mock("./xterm", () => {
   const disposable = { dispose() {} };
@@ -62,7 +69,10 @@ vi.mock("./xterm", () => {
       this.rows = rows;
     }
     reset() {}
-    write() {}
+    write(bytes: Uint8Array, parsed: () => void) {
+      typed.writes.push(new TextDecoder().decode(bytes).replace(/^\x18/, ""));
+      parsed();
+    }
     focus() {}
     blur() {}
     hasSelection() {
@@ -92,6 +102,7 @@ vi.mock("../../../lib/api", async (load) => ({
 
 import { TerminalFeed } from "./feed";
 import { api } from "../../../lib/api";
+import { TERMINAL_LOCAL_OUTPUT_KEY, writeTerminalLocalOutput } from "../../../lib/labs";
 import { t } from "../../../i18n";
 
 const TICK_MS = 250;
@@ -113,7 +124,6 @@ describe("the side panel's terminal when the hub link drops", () => {
     hub.conn = "online";
     hub.sent = [];
     hub.machines = [];
-    hub.listeners.clear();
     typed.onData = null;
     vi.mocked(api).mockClear();
     localStorage.clear();
@@ -282,7 +292,6 @@ describe("the terminal when nothing answers its takeover", () => {
     hub.conn = "online";
     hub.sent = [];
     hub.machines = [{ id: "m1", name: "Mac Studio", online: true }];
-    hub.listeners.clear();
     localStorage.clear();
     globalThis.ResizeObserver ??= class {
       observe() {}
@@ -354,5 +363,199 @@ describe("the terminal when nothing answers its takeover", () => {
     vi.advanceTimersByTime(250);
     expect(subscribes()).toHaveLength(1);
     expect(subscribes()[0].control).toEqual({ cols: 100, rows: 30 });
+  });
+});
+
+describe("Single pane with the Desktop output experiment", () => {
+  const ids = { machine_id: "m1", session_id: "s1" };
+  const nonce = "A".repeat(43);
+  const commitment = "B".repeat(42) + "A";
+  const host = () => document.body.appendChild(document.createElement("div"));
+  const frame = (seq: number, text: string, full = false) => ({ epoch: "epoch", seq, full, cols: 100, rows: 30, data: btoa(text) });
+  const hubFrame = (seq: number, text: string, full = false) => emit("terminal", { ...ids, ...frame(seq, text, full) });
+  let feed: TerminalFeed;
+  const opened = new Set<TerminalFeed>();
+  let desktop: ReturnType<typeof fakeDesktop>;
+
+  function fakeDesktop() {
+    const reads: ((reply: unknown) => void)[] = [];
+    const terminalLocal = {
+      prepare: vi.fn(async (_target: { machineId: string; sessionId: string }): Promise<unknown> => ({ ok: true, handle: "handle", machineId: "m1", nonce })),
+      confirm: vi.fn(async () => ({ ok: true })),
+      read: vi.fn(() => new Promise((resolve) => reads.push(resolve))),
+      close: vi.fn(async () => {}),
+    };
+    Object.defineProperty(window, "personaDesktop", { configurable: true, value: { terminalLocal } });
+    return { reads, ...terminalLocal };
+  }
+
+  async function start(enabled: boolean) {
+    if (enabled) writeTerminalLocalOutput(true);
+    feed = await openPane("s1");
+  }
+
+  async function openPane(sessionId: string, machineId = "m1") {
+    const pane = new TerminalFeed(machineId, sessionId);
+    opened.add(pane);
+    await pane.mount(host(), host());
+    emit("terminal", { machine_id: machineId, session_id: sessionId, ...frame(1, "Hub screen", true) });
+    await vi.advanceTimersByTimeAsync(0);
+    return pane;
+  }
+
+  async function admit() {
+    emit("terminal_output_auth", { ...ids, nonce, status: "admitted", canonical_machine_id: "m1", commitment, lease_ms: 15000, renewal_ms: 5000 });
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    hub.open = true;
+    hub.conn = "online";
+    hub.features = ["terminal_stream", "terminal_control", "terminal_local_output", "terminal_replay"];
+    hub.sent = [];
+    hub.machines = [];
+    localStorage.clear();
+    writeTerminalLocalOutput(false);
+    typed.writes = [];
+    desktop = fakeDesktop();
+  });
+
+  afterEach(() => {
+    opened.forEach((pane) => pane.dispose());
+    opened.clear();
+    Reflect.deleteProperty(window, "personaDesktop");
+    document.body.replaceChildren();
+    hub.features = ["terminal_stream", "terminal_control"];
+    vi.useRealTimers();
+  });
+
+  it("skips prepare in a second remote pane only when its machine was already identified", async () => {
+    desktop.prepare.mockResolvedValue({ ok: false, reason: "not_local" });
+    await start(true);
+    await openPane("s2");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(desktop.prepare).toHaveBeenCalledExactlyOnceWith({ machineId: "m1", sessionId: "s1" });
+    await openPane("s3", "m2");
+    expect(desktop.prepare).toHaveBeenLastCalledWith({ machineId: "m2", sessionId: "s3" });
+    expect(desktop.prepare).toHaveBeenCalledTimes(2);
+    expect(hub.sent.some((msg) => msg.type === "terminal_output_auth")).toBe(false);
+    expect(desktop.confirm).not.toHaveBeenCalled();
+    expect(desktop.read).not.toHaveBeenCalled();
+  });
+
+  it.each(["Hub reconnect", "Labs re-enable"])("allows one fresh remote classification after %s with no open panes", async (event) => {
+    desktop.prepare.mockResolvedValue({ ok: false, reason: "not_local" });
+    await start(true);
+    feed.dispose();
+    if (event === "Hub reconnect") emit("hello", {});
+    else {
+      writeTerminalLocalOutput(false);
+      writeTerminalLocalOutput(true);
+    }
+    await openPane("s2");
+    await openPane("s3");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(desktop.prepare.mock.calls).toEqual([[{ machineId: "m1", sessionId: "s1" }], [{ machineId: "m1", sessionId: "s2" }]]);
+    expect(hub.sent.some((msg) => msg.type === "terminal_output_auth")).toBe(false);
+  });
+
+  it("invalidates the remote cache when queued cross-tab events arrive after Labs has already been re-enabled", async () => {
+    desktop.prepare.mockResolvedValue({ ok: false, reason: "not_local" });
+    await start(true);
+    const key = TERMINAL_LOCAL_OUTPUT_KEY;
+    window.dispatchEvent(new StorageEvent("storage", { key, oldValue: "1", newValue: null }));
+    window.dispatchEvent(new StorageEvent("storage", { key, oldValue: null, newValue: "1" }));
+    await vi.advanceTimersByTimeAsync(0);
+    await openPane("s2");
+    expect(desktop.prepare.mock.calls).toEqual([[{ machineId: "m1", sessionId: "s1" }], [{ machineId: "m1", sessionId: "s1" }]]);
+    expect(hub.sent.some((msg) => msg.type === "terminal_output_auth")).toBe(false);
+  });
+
+  it("renders through Hub with zero bridge calls by default, then starts and stops on the live Lab preference", async () => {
+    await start(false);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(typed.writes).toEqual(["Hub screen"]);
+    expect(desktop.prepare).not.toHaveBeenCalled();
+    expect(hub.sent.map((msg) => msg.type)).toEqual(["terminal_subscribe"]);
+    writeTerminalLocalOutput(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hub.sent.at(-1)).toEqual({ type: "terminal_output_auth", ...ids, local_machine_id: "m1", nonce });
+    await admit();
+    expect(desktop.confirm).toHaveBeenCalledExactlyOnceWith("handle", commitment);
+    desktop.reads.shift()!({ frames: [frame(2, "local output")] });
+    await vi.advanceTimersByTimeAsync(0);
+    writeTerminalLocalOutput(false);
+    expect(desktop.close).toHaveBeenCalledExactlyOnceWith("handle");
+    desktop.reads.shift()!({ closed: false, frames: [frame(3, "stale local output")] });
+    await vi.advanceTimersByTimeAsync(0);
+    hubFrame(3, "Hub output");
+    expect(typed.writes).toEqual(["Hub screen", "local output", "Hub output"]);
+    expect(hub.sent.filter((msg) => msg.type === "terminal_subscribe")).toHaveLength(1);
+  });
+
+  it("drops a local gap, replays on the current Hub watch, and keeps control on Hub", async () => {
+    await start(true);
+    expect(typed.writes).toEqual(["Hub screen"]);
+    await admit();
+    emit("terminal_control", { ...ids, state: "active" });
+    typed.onData!("ls\r");
+    expect(inputs()).toEqual([{ type: "terminal_input", ...ids, text: "ls\r" }]);
+    desktop.reads.shift()!({ closed: false, frames: [frame(3, "local hole")] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(desktop.close).toHaveBeenCalledExactlyOnceWith("handle");
+    const request = hub.sent.at(-1);
+    expect(request).toEqual({ type: "terminal_replay", ...ids, epoch: "epoch", after_seq: 1, request_id: expect.any(String) });
+    emit("terminal_replay", { ...ids, request_id: request?.request_id, status: "caught_up", epoch: "epoch", end_seq: 2, frames: [frame(2, "replayed")] });
+    hubFrame(3, "Hub live");
+    expect(typed.writes).toEqual(["Hub screen", "replayed", "Hub live"]);
+    expect(hub.sent.map((msg) => msg.type)).toEqual(["terminal_subscribe", "terminal_output_auth", "terminal_input", "terminal_replay"]);
+    expect(feed.driving).toBe(true);
+  });
+
+  it("closes local immediately when the authenticated Hub socket disconnects", async () => {
+    await start(true);
+    await admit();
+    hub.open = false;
+    hub.socketListeners.forEach((listener) => listener(false));
+    expect(desktop.close).toHaveBeenCalledExactlyOnceWith("handle");
+    desktop.reads.shift()!({ closed: false, frames: [frame(2, "stale local output")] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(typed.writes).toEqual(["Hub screen"]);
+    hub.open = true;
+    emit("hello", {});
+    expect(hub.sent.at(-1)).toMatchObject({ type: "terminal_subscribe", epoch: "epoch", after_seq: 1 });
+  });
+
+  it("starts an ordinary subscription when replay reports watch_gone and keeps the current screen meanwhile", async () => {
+    await start(true);
+    await admit();
+    hubFrame(4, "gap");
+    const request = hub.sent.at(-1);
+    expect(request?.type).toBe("terminal_replay");
+    emit("terminal_replay", { ...ids, request_id: request?.request_id, status: "watch_gone", end_seq: 0, frames: [] });
+    expect(hub.sent.slice(-2).map((msg) => msg.type)).toEqual(["terminal_unsubscribe", "terminal_subscribe"]);
+    expect(hub.sent.at(-1)).not.toHaveProperty("epoch");
+    expect(desktop.close).toHaveBeenCalledExactlyOnceWith("handle");
+    hubFrame(1, "replayed old full", true);
+    hubFrame(5, "old tail");
+    expect(hub.sent.filter((msg) => msg.type === "terminal_subscribe")).toHaveLength(2);
+    expect(typed.writes).toEqual(["Hub screen"]);
+    emit("terminal", { ...ids, ...frame(1, "new screen", true), epoch: "replacement" });
+    expect(typed.writes).toEqual(["Hub screen", "new screen"]);
+  });
+
+  it("tears down the local path immediately when the node's watch ends during replacement", async () => {
+    await start(true);
+    await admit();
+    emit("terminal", { ...ids, error: "node restarting" });
+    expect(desktop.close).toHaveBeenCalledExactlyOnceWith("handle");
+    desktop.reads.shift()!({ closed: false, frames: [frame(2, "stale read")] });
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(typed.writes).toEqual(["Hub screen"]);
+    expect(hub.sent.at(-1)).toMatchObject({ type: "terminal_subscribe", ...ids });
+    expect(hub.sent.at(-1)).not.toHaveProperty("epoch");
+    hubFrame(1, "late full from before replacement", true);
+    expect(typed.writes).toEqual(["Hub screen"]);
   });
 });

@@ -9,7 +9,7 @@ import { t } from "../../i18n";
 import { BASE } from "../../lib/base";
 import type { ConfigurationDocument, ConfigurationGroup, ConfigurationSource } from "../../lib/configuration/contract";
 import type { ConfigurationGuidance } from "../../lib/configuration/guidance";
-import { ASSISTANT_LABS, TERMINAL_LABS_ID, unseenLabs, visibleLabs, type LabId } from "../../lib/labs-catalog";
+import { ASSISTANT_LABS, TERMINAL_LABS_ID, TERMINAL_LOCAL_OUTPUT_LABS_ID, unseenLabs, visibleLabs, type LabId } from "../../lib/labs-catalog";
 import { labsProfileMatches, useLabsInputs } from "../../lib/labs-seen";
 import { markLabsSeen } from "../../lib/labs-seen-write";
 import { agentsHighlightsLabsSource } from "../../lib/labs-agents-highlights";
@@ -31,7 +31,7 @@ import { sameManager, shownManager, useChosenManager, useKnownDefault, useShownM
 import { navigate } from "../../lib/router";
 import { settingsHref } from "../../lib/settings-href";
 import { useStore } from "../../lib/store";
-import { TERMINAL_LABS_FIELD, terminalLabsSource } from "../../lib/labs-terminal";
+import { TERMINAL_LABS_FIELD, TERMINAL_LOCAL_OUTPUT_FIELD, terminalLabsSource, terminalLocalOutputLabsSource } from "../../lib/labs-terminal";
 import { Dialog, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { ConfigurationForm } from "./configuration/ConfigurationForm";
@@ -46,6 +46,7 @@ export interface LabsModule {
 }
 
 const terminal = terminalLabsSource();
+const terminalLocalOutput = terminalLocalOutputLabsSource();
 const keepPlace = sidebarKeepPlaceLabsSource();
 const codeProjects = codeProjectsLabsSource();
 const mainTasks = sidebarMainTasksLabsSource();
@@ -115,13 +116,13 @@ function labTocTitle(doc: ConfigurationDocument, group: ConfigurationGroup): str
 function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly LabId[] }) {
   const offersSettingsV2 = useStore(({ assistant }) =>
     labsProfileMatches(assistant, manager) && typeof assistant.settings_v2 === "boolean");
-  const card = (id: LabId, source: ConfigurationSource) => (
+  const card = (id: LabId, source: ConfigurationSource, field: string = id) => (
     <div key={source.key} className="mb-6">
       <ConfigurationForm
         source={source}
         tocTitle={labTocTitle}
         fieldBadge={newIds.includes(id) ? {
-          id: id === TERMINAL_LABS_ID ? TERMINAL_LABS_FIELD : id,
+          id: field,
           content: <Pill tone="accent">{t("settings-labs.new_badge")}</Pill>,
         } : undefined}
         afterFields={
@@ -149,7 +150,8 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
         </>
       ) : <Loading />}
       <div data-settings-group="todo-detail-layout-lab" className="mb-6"><ConfigurationForm source={todoDetail} tocTitle={labTocTitle} /></div>
-      {card(TERMINAL_LABS_ID, terminal)}
+      {card(TERMINAL_LABS_ID, terminal, TERMINAL_LABS_FIELD)}
+      {card(TERMINAL_LOCAL_OUTPUT_LABS_ID, terminalLocalOutput, TERMINAL_LOCAL_OUTPUT_FIELD)}
       <div key={SIDEBAR_KEEP_PLACE_ID} className="mb-6"><ConfigurationForm source={keepPlace} tocTitle={labTocTitle} /></div>
       <div key={CODE_PROJECTS_LABS_ID} className="mb-6"><ConfigurationForm source={codeProjects} tocTitle={labTocTitle} /></div>
       <div key={SIDEBAR_MAIN_TASKS_ID} className="mb-6"><ConfigurationForm source={mainTasks} tocTitle={labTocTitle} /></div>
@@ -165,10 +167,10 @@ const NO_LABS: readonly LabId[] = [];
 function LabsVisit({ manager }: { manager: string }) {
   const shown = useShownManager();
   const confirmed = useStore(({ assistant, labsSeen }) => labsProfileMatches(assistant, shown) ? labsSeen : undefined);
-  const { fallback, waiting, webgl } = useLabsInputs(shown, confirmed === null);
+  const { fallback, waiting, terminal } = useLabsInputs(shown, confirmed === null);
   const visible = useStore(({ assistant }) => labsProfileMatches(assistant, shown) ? visibleLabs(assistant) : NO_LABS);
   const unseen = useStore(({ assistant, labsSeen }) => labsSeen !== undefined && labsProfileMatches(assistant, shown)
-    ? unseenLabs(assistant, webgl, labsSeen ?? fallback, waiting) : NO_LABS);
+    ? unseenLabs(assistant, terminal, labsSeen ?? fallback, waiting) : NO_LABS);
   const seen = confirmed ?? fallback;
   // A visit is the page's time on screen; on Settings as one long page, the time its section is the one being read (it
   // is drawn before the reader gets there, and stays after they leave).

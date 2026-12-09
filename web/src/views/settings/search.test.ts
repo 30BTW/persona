@@ -98,6 +98,7 @@ for (const lang of ["en", "zh-Hans", "ja"]) languages.push(await inLanguage(lang
 const [english, chinese] = languages;
 const { LOCAL_SHORTCUTS, SHORTCUTS } = await import("../../lib/shortcuts");
 const { TERMINAL_LABS_ID } = await import("../../lib/labs-terminal");
+const terminalLocalOutputAnchor = "configuration-terminal-local-output-local_output";
 
 describe("the settings search's index", () => {
   it.each(languages)("finds both Advanced pages by name and task in $lang", ({ lang, t, searchSettings }) => {
@@ -328,6 +329,15 @@ describe("the settings search's index", () => {
     }));
   });
 
+  it.each(languages)("finds the local terminal output trial in Labs in $lang", ({ t, searchSettings }) => {
+    const title = t("settings-labs.terminal_local_output_title");
+    expect(searchSettings(title).groups).toContainEqual(expect.objectContaining({
+      tab: "labs",
+      anchor: terminalLocalOutputAnchor,
+      group: `${t("settings-labs.area_agents")} › ${title}`,
+    }));
+  });
+
   it.each(languages)("finds both the to-do detail and verification drawer trials in $lang", ({ t, searchSettings }) => {
     expect(searchSettings(t("settings-labs.todo_detail_title")).groups).toContainEqual(expect.objectContaining({
       tab: "labs", anchor: "todo-detail-layout-lab",
@@ -375,7 +385,7 @@ describe("the settings search's index", () => {
       [/^knowledge-(.+)$/, "anchor={`knowledge-${kind}`}", (kind) => kind === "messages" || kind === "docs"],
       [/^settings-(.+)$/, "id={`settings-${id}`}", (id) => ["claude", "codex", "agy", "omp", "grok"].includes(id)],
       [/^stale-todo-(after|brief-after|owner-after)-minutes$/, 'anchor={field.replaceAll("_", "-")}', () => true],
-      [/^configuration-(.+)$/, "data-settings-row={`configuration-${doc.id}-${field.id}`}", (id) => id === `${TERMINAL_LABS_ID}-renderer` || id === "sidebar-derived-nav-derived_nav" || id === "assistant-todos-v2-todos_v2" || id === "assistant-tasks-kernel-tasks_kernel" || /^channel-routing-feishu-thread_(mode|idle_hours)$/.test(id) || id === "assistant-timeline-highlights-timeline_highlights" || id === "assistant-collaboration-roles-collaboration_roles" || id === "assistant-agents-highlights-agents_highlights" || id === "assistant-worktree-build-cache-worktree_build_cache"],
+      [/^configuration-(.+)$/, "data-settings-row={`configuration-${doc.id}-${field.id}`}", (id) => id === `${TERMINAL_LABS_ID}-renderer` || `configuration-${id}` === terminalLocalOutputAnchor || id === "sidebar-derived-nav-derived_nav" || id === "assistant-todos-v2-todos_v2" || id === "assistant-tasks-kernel-tasks_kernel" || /^channel-routing-feishu-thread_(mode|idle_hours)$/.test(id) || id === "assistant-timeline-highlights-timeline_highlights" || id === "assistant-collaboration-roles-collaboration_roles" || id === "assistant-agents-highlights-agents_highlights" || id === "assistant-worktree-build-cache-worktree_build_cache"],
     ];
     const drawn = (anchor: string) =>
       literals.has(anchor) ||

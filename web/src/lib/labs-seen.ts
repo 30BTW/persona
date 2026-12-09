@@ -3,7 +3,7 @@ import { onCredentialChange } from "./api";
 import { BASE } from "./base";
 import { feedCacheScope, scopedKey } from "./feed-cache";
 import { LABS_CATALOG, isUnseenLab, type LabId } from "./labs-catalog";
-import { readTerminalRenderer, subscribeTerminalRenderer } from "./labs";
+import { readTerminalRenderer, subscribeTerminalLocalOutput, subscribeTerminalRenderer, terminalLocalOutputEnabled } from "./labs";
 import { useShownManager } from "./manager-choice";
 import { useStore } from "./store";
 import type { AssistantInfo } from "./types";
@@ -96,13 +96,14 @@ export function useLabsInputs(manager: string, legacy: boolean) {
   const fallback = fallbackIds(useSyncExternalStore(subscribe, () => key ? readFallbackRaw(key) : "", () => ""));
   const waiting = useSyncExternalStore(subscribe, () => pending.get(manager) ?? EMPTY, () => EMPTY);
   const webgl = useSyncExternalStore(subscribeTerminalRenderer, webglEnabled, () => false);
-  return { fallback, waiting, webgl };
+  const localOutput = useSyncExternalStore(subscribeTerminalLocalOutput, terminalLocalOutputEnabled, () => false);
+  return { fallback, waiting, terminal: { webgl, localOutput } };
 }
 
 export function useHasUnseenLabs(): boolean {
   const manager = useShownManager();
   const legacy = useStore(({ assistant, labsSeen }) => labsProfileMatches(assistant, manager) && labsSeen === null);
-  const { fallback, waiting, webgl } = useLabsInputs(manager, legacy);
+  const { fallback, waiting, terminal } = useLabsInputs(manager, legacy);
   return useStore(({ assistant, labsSeen }) => labsSeen !== undefined && labsProfileMatches(assistant, manager)
-    && LABS_CATALOG.some((id) => isUnseenLab(id, assistant, webgl, labsSeen ?? fallback, waiting)));
+    && LABS_CATALOG.some((id) => isUnseenLab(id, assistant, terminal, labsSeen ?? fallback, waiting)));
 }

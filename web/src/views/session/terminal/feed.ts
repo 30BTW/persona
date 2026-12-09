@@ -16,18 +16,16 @@ import type { FitAddon as XFit } from "@xterm/addon-fit";
 import type { SearchAddon as XSearch } from "@xterm/addon-search";
 import { api, errorText, isAbort, sessionPath } from "../../../lib/api";
 import { openLink } from "../../../lib/links";
-import { getSession, getState, isOpen, onHubEvent, send } from "../../../lib/store";
+import { appSocketReady, getSession, getState, onAppSocket, onHubEvent, send } from "../../../lib/store";
 import { sessionEngineName } from "../../../lib/engine-names";
 import { passesToApp } from "../../../lib/shortcuts";
 import {
   ANSWER_LIMIT_MS,
-  FrameOrder,
   HISTORY_PAGE,
   NO_MODIFIERS,
   WheelLines,
   backoff,
   cellAt,
-  decodeBase64,
   encodeKey,
   historyAnchor,
   historyEnd,
@@ -49,7 +47,6 @@ import {
   withModifiers,
   type ModifierKey,
   type Modifiers,
-  type TerminalFrame,
   type TerminalPalette,
 } from "../../../lib/terminal";
 import { KeyBatcher, keyInputsForBytes, type KeyInput } from "../../../lib/terminal-keys";
@@ -77,13 +74,15 @@ import {
 } from "../../../lib/terminal-details";
 import { FIND_LIMIT, findIndex, findInLines, marksFor, stepFind, type FindMarks, type FindPos, type RowMatch } from "../../../lib/terminal-search";
 import { subscribeAppearance } from "../../../lib/terminal-appearance";
-import { readTerminalRenderer, type TerminalRenderer } from "../../../lib/labs";
+import { readTerminalRenderer, subscribeTerminalLocalOutput, terminalLocalOutputEnabled, type TerminalRenderer } from "../../../lib/labs";
 import { toast } from "../../../ui/atoms";
 import { copyNotice, copyWith, osc52Text, transferFiles } from "../../../lib/terminal-clipboard";
 import { cjkFontStack, terminalFontReady } from "./cjk";
 import { browserClipboard, clipboardFiles } from "./clipboard";
 import { findDecorations, terminalColors } from "./colors";
 import { FileTransfer } from "./transfer";
+import { LocalTerminalOutput, terminalLocalProbes } from "./local-output";
+import { TerminalStreamOutput } from "./stream-output";
 import { TerminalWebgl, type TerminalRendererState } from "./webgl-manager";
 import { t } from "../../../i18n";
 
@@ -184,7 +183,6 @@ const BLINK_KEY = "persona.terminal.cursorBlink";
 const MOUSE_KEY = "persona.terminal.mouse";
 export const FONT_SIZES = { min: 9, max: 20, default: 13 };
 /** Frames held while history is read; past this the screen starts over from a whole frame instead. */
-const HELD_MAX = 4 << 20;
 /** How long one `POST …/keys` may take before what it carried, and what waits behind it, is given up. */
 const KEYS_TIMEOUT_MS = 15_000;
 /** A browser whose ResizeObserver has not reported by then: the fit is asked at the size measured. */
@@ -217,7 +215,32 @@ export class TerminalFeed {
   private fit: XFit | null = null;
   private cleanup: (() => void)[] = [];
   private disposed = false;
-  private order = new FrameOrder();
+  private localOutput: LocalTerminalOutput | null = null;
+  private output = new TerminalStreamOutput({
+    write: (item, parsed) => {
+      const term = this.term!;
+      if (item.full) term.reset();
+      if (item.cols && item.rows) this.resize(item.cols, item.rows);
+      term.write(item.bytes, parsed);
+    },
+    confirmEpoch: () => this.refreshLocalOutput(),
+    stopLocal: () => this.localOutput?.stop(),
+    dropLocal: () => this.localOutput?.drop(),
+    sentReplay: (request) => {
+      if (!this.subscribed || !this.live() || !this.has("terminal_replay")) return false;
+      send({ type: "terminal_replay", ...this.ids(), ...request });
+      return true;
+    },
+    resubscribe: (watchGone) => {
+      if (!this.subscribed || !this.live()) return;
+      if (watchGone) {
+        send({ type: "terminal_unsubscribe", ...this.ids() });
+        this.linkLost();
+      }
+      this.asked = null;
+      this.subscribeNow(false, true);
+    },
+  });
   private subscribed = false;
   private everSubscribed = false;
   /** This session cannot stream (old node / herdr): stay on polling. */
@@ -264,11 +287,6 @@ export class TerminalFeed {
   private pollChangedAt = 0;
   /** The plain lines of `older` (what the next page is located by). */
   private olderPlain: string[] = [];
-  /** Frames that arrived while history is read, applied on "Back to latest". */
-  private held: { frame: TerminalFrame; bytes: Uint8Array }[] = [];
-  private heldBytes = 0;
-  /** Too much arrived meanwhile: start over from a whole frame. */
-  private heldOverflow = false;
   private screenFrame = 0;
   /** Files pasted or dropped (transfer.ts): sent to the computer, their paths typed in. */
   private transfer: FileTransfer;
@@ -478,12 +496,37 @@ export class TerminalFeed {
     });
     this.mountedAt = Date.now();
     sizes.observe(viewport);
-    const offs = [onHubEvent("terminal", this.onTerminal), onHubEvent("terminal_control", this.onControl), onHubEvent("hello", this.onHello)];
+    let localEnabled = terminalLocalOutputEnabled();
+    this.localOutput = new LocalTerminalOutput({
+      machineId: this.mid,
+      sessionId: this.sid,
+      ...(this.paneAddress ? { paneAddress: this.sid.slice("pane:".length) } : {}),
+      probes: terminalLocalProbes(),
+      eligible: () => localEnabled && this.subscribed && this.live() && this.has("terminal_local_output")
+        && !getState().readOnlySession && !document.hidden && host.isConnected && !host.closest("[inert], [hidden]")
+        && (host.checkVisibility?.({ visibilityProperty: true }) ?? getComputedStyle(host).visibility !== "hidden"),
+      sendAuth: (request) => send({ ...request }),
+      offer: (frame, generation) => this.output.local(frame, generation),
+      onDrop: this.output.localDropped,
+    });
+    const offs = [
+      onHubEvent("terminal", this.onTerminal), onHubEvent("terminal_control", this.onControl), onHubEvent("hello", this.onHello),
+      onHubEvent("terminal_output_auth", (msg) => this.localOutput?.onAuth(msg)),
+      onHubEvent("terminal_replay", (msg) => {
+        if (msg.machine_id === this.mid && msg.session_id === this.sid) this.output.onReplay(msg);
+      }),
+      onAppSocket((connected) => { if (!connected) this.hubDisconnected(); }),
+      subscribeTerminalLocalOutput(() => {
+        localEnabled = terminalLocalOutputEnabled();
+        this.refreshLocalOutput();
+      }),
+    ];
     const tick = window.setInterval(this.tick, TICK_MS);
     // The page closing (or going into the back-forward cache) lets go of the terminal, as leaving the panel does: the
     // pane goes back to the computer's size at once rather than when the hub notices the socket went.
     window.addEventListener("pagehide", this.pageHide);
     window.addEventListener("pageshow", this.pageShow);
+    document.addEventListener("visibilitychange", this.refreshLocalOutput);
     this.cleanup.push(
       () => data.dispose(),
       () => resized.dispose(),
@@ -509,6 +552,7 @@ export class TerminalFeed {
       () => clearInterval(tick),
       () => window.removeEventListener("pagehide", this.pageHide),
       () => window.removeEventListener("pageshow", this.pageShow),
+      () => document.removeEventListener("visibilitychange", this.refreshLocalOutput),
     );
 
     this.measure(true); // the first grid sizes the empty terminal and is what driving asks for
@@ -528,6 +572,7 @@ export class TerminalFeed {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.output.dispose();
     if (this.everSubscribed) send({ type: "terminal_unsubscribe", ...this.ids() });
     this.polling?.abort();
     this.keyQueue.clear();
@@ -556,7 +601,7 @@ export class TerminalFeed {
 
   /** The socket is up and the hub said hello. */
   private live() {
-    return isOpen() && getState().conn === "online";
+    return appSocketReady() && getState().conn === "online";
   }
 
   private theme(): TerminalPalette {
@@ -585,8 +630,7 @@ export class TerminalFeed {
       this.subscribeNow(false);
     } else if (v.mode === "stream") {
       if (!this.live()) {
-        this.subscribed = false; // the hub's hello subscribes again
-        this.linkLost();
+        this.hubDisconnected(); // the hub's hello subscribes again
         if (!v.failure) this.patch({ failure: LINK_DOWN });
       } else {
         if (v.failure === LINK_DOWN) this.patch({ failure: null }); // back: an idle pane sends nothing, that is not a failure
@@ -602,6 +646,7 @@ export class TerminalFeed {
         if (this.asked !== null && now - this.asked > ANSWER_LIMIT_MS) this.unanswered();
         else if (!this.subscribed && now >= this.nextTry) this.subscribeNow(true);
         else if (this.subscribed && this.view.loaded && !this.view.failure) this.lastOK = now;
+        this.refreshLocalOutput();
       }
     } else {
       this.fitTick(now);
@@ -657,15 +702,14 @@ export class TerminalFeed {
     send(this.subscription());
   }
 
-  private subscribeNow(continuing: boolean) {
+  private subscribeNow(continuing: boolean, recovering = false) {
     this.subscribed = this.everSubscribed = true;
     const msg = this.subscription();
-    const fresh = !(continuing && this.order.epoch);
-    if (!fresh) {
-      msg.epoch = this.order.epoch;
-      msg.after_seq = this.order.seq;
-    } else {
-      this.order.restart(Date.now());
+    const cursor = this.output.subscribe(continuing, recovering);
+    const fresh = cursor === null;
+    if (cursor) {
+      msg.epoch = cursor.epoch;
+      msg.after_seq = cursor.seq;
     }
     if (this.willDrive() && this.grid) {
       msg.control = { cols: this.grid.cols, rows: this.grid.rows };
@@ -703,7 +747,7 @@ export class TerminalFeed {
     send({ type: "terminal_unsubscribe", ...this.ids() });
     this.subscribed = false;
     this.asked = null;
-    this.order.reset();
+    this.output.watchEnded();
   }
 
   private machine() {
@@ -731,6 +775,7 @@ export class TerminalFeed {
   /** The hub forgot this page's subscription (a new connection, the page back from the back-forward cache): subscribe
    *  again as the page wants it. A fit went with the old connection (the hub gave the size back): it is asked again. */
   private subscribeAgain() {
+    this.output.stop();
     this.subscribed = false;
     if (this.view.mode !== "stream") {
       const c = this.view.control;
@@ -752,6 +797,7 @@ export class TerminalFeed {
     send({ type: "terminal_unsubscribe", ...this.ids() });
     this.subscribed = false;
     this.asked = null;
+    this.output.stop();
   };
 
   /** Back from the back-forward cache: what the hub knew of this page went when it was hidden. */
@@ -769,6 +815,14 @@ export class TerminalFeed {
     this.inputMode();
   }
 
+  private hubDisconnected() {
+    if (this.subscribed) this.output.stop();
+    this.subscribed = false;
+    this.linkLost();
+  }
+
+  private refreshLocalOutput = () => this.localOutput?.refresh(this.output.generation, this.output.localEpoch);
+
   // ── frames ────────────────────────────────────────────
 
   private onTerminal = (msg: Record<string, unknown>) => {
@@ -776,53 +830,18 @@ export class TerminalFeed {
     const p = parseTerminalPush(msg);
     if (!p) return;
     if (p.kind === "ended") return this.ended(p.error, p.unsupported);
-    if (this.view.mode !== "stream") return;
-    const bytes = decodeBase64(p.frame.data);
-    if (!bytes) return; // the next diff will not follow: a gap
-    const now = Date.now();
-    switch (this.order.accept(p.frame, now)) {
-      case "apply":
-        if (this.view.paused) this.hold(p.frame, bytes);
-        else this.draw(p.frame, bytes);
-        this.healthy(now);
-        this.patch({ offline: false, loaded: true });
-        this.framed = true;
-        this.answeredIfSo();
-        break;
-      case "gap":
-        this.subscribeNow(false);
-        break;
-    }
+    if (this.view.mode !== "stream" || !this.subscribed || !this.output.hub(p.frame)) return;
+    this.healthy(Date.now());
+    this.patch({ offline: false, loaded: true });
+    this.framed = true;
+    this.answeredIfSo();
   };
-
-  private draw(f: TerminalFrame, bytes: Uint8Array) {
-    const t = this.term!;
-    if (f.full) t.reset(); // a whole screen: nothing of the last one stays (nor a resize's leftovers)
-    if (f.cols && f.rows) this.resize(f.cols, f.rows);
-    t.write(bytes);
-  }
-
-  /** Reading history: the frame waits for "Back to latest" (a whole one makes the ones before it moot). */
-  private hold(frame: TerminalFrame, bytes: Uint8Array) {
-    if (frame.full) {
-      this.held = [];
-      this.heldBytes = 0;
-      this.heldOverflow = false;
-    }
-    if (this.heldOverflow) return;
-    this.held.push({ frame, bytes });
-    this.heldBytes += bytes.length;
-    if (this.heldBytes > HELD_MAX) {
-      this.held = [];
-      this.heldBytes = 0;
-      this.heldOverflow = true;
-    }
-  }
 
   private ended(error: string, unsupported: boolean) {
     this.subscribed = false;
     this.asked = null;
-    this.order.reset();
+    if (unsupported) this.output.reset();
+    else this.output.watchEnded();
     const c = this.view.control;
     // A fitted terminal's drive ends here too when its node's connection goes: it is fitted again once it is back.
     const taking = c === "active" || c === "starting" || c === "fitted";
@@ -890,10 +909,7 @@ export class TerminalFeed {
     const fit = usableGrid(size) ? size : this.grid;
     this.unsupported = true; // nothing streams it: the subscription is not asked again as a stream
     this.subscribed = true;
-    this.order.reset();
-    this.held = [];
-    this.heldBytes = 0;
-    this.heldOverflow = false;
+    this.output.reset();
     this.polling?.abort();
     this.polling = null;
     this.lastPoll = null; // read again, at the new size
@@ -1694,6 +1710,7 @@ export class TerminalFeed {
     const v = this.view;
     if (v.loadingOlder || !v.hasOlder || !v.loaded || !this.term || v.control === "active" || v.control === "starting" || v.control === "fitted") return;
     const wasPaused = v.paused;
+    this.output.pause();
     this.patch({ loadingOlder: true, paused: true });
     const { anchor, loaded } = historyAnchor([...this.olderPlain, ...this.screenPlain()]);
     try {
@@ -1724,20 +1741,8 @@ export class TerminalFeed {
     const wasPaused = this.view.paused;
     this.patch({ older: [], hasOlder: true, atLimit: false, dropped: false, paused: false, loadingOlder: false });
     if (!wasPaused) return;
-    if (this.view.mode === "stream") {
-      const held = this.held, overflow = this.heldOverflow;
-      this.held = [];
-      this.heldBytes = 0;
-      this.heldOverflow = false;
-      if (overflow) {
-        this.order.reset(); // what was skipped is not on screen: continue from a whole frame
-        if (this.live()) this.subscribeNow(false);
-      } else {
-        for (const h of held) this.draw(h.frame, h.bytes);
-      }
-    } else {
-      this.nextTry = 0;
-    }
+    this.output.resume();
+    if (this.view.mode === "poll") this.nextTry = 0;
     this.screenChanged();
   }
 
@@ -1830,16 +1835,14 @@ export class TerminalFeed {
       const r = await api<{ text?: string; status?: string; refresh_ms?: number }>(`${sessionPath(this.mid, this.sid)}/screen?format=ansi&lines=${rows}`, { signal: ctrl.signal });
       if (this.disposed || ctrl.signal.aborted || this.view.mode !== "poll" || !this.term) return;
       const size = this.readSize();
-      if (size) this.resize(size.cols, size.rows);
       const text = r.text ?? "";
       const now = Date.now();
-      if (text !== this.lastPoll) {
-        if (this.lastPoll !== null) this.pollChangedAt = now;
+      if (text !== this.lastPoll || (size && (size.cols !== this.term.cols || size.rows !== this.term.rows))) {
+        if (this.lastPoll !== null && text !== this.lastPoll) this.pollChangedAt = now;
         this.lastPoll = text;
         this.pollText = text;
-        this.term.reset();
         // no cursor in a read; rows end in \r\n (plain text from an old node in \n)
-        this.term.write("\x1b[?25l" + text.replace(/\r?\n/g, "\r\n").replace(/(\r\n)+$/, ""));
+        this.output.screen("\x1b[?25l" + text.replace(/\r?\n/g, "\r\n").replace(/(\r\n)+$/, ""), size?.cols ?? 0, size?.rows ?? 0);
         this.screenChanged();
       }
       this.healthy(now);

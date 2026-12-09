@@ -55,28 +55,59 @@ export function resetTerminalRenderer(): LabWrite {
 }
 
 function storeTerminalRenderer(raw: "0" | "1" | null): LabWrite {
+  return storeTerminalPreference(TERMINAL_RENDERER_KEY, raw, listeners) ? { ok: true } : { ok: false, reason: "storage" };
+}
+
+function storeTerminalPreference(key: string, raw: string | null, subscribers: ReadonlySet<() => void>): boolean {
   try {
-    if (raw === null) localStorage.removeItem(TERMINAL_RENDERER_KEY);
-    else localStorage.setItem(TERMINAL_RENDERER_KEY, raw);
-    if (localStorage.getItem(TERMINAL_RENDERER_KEY) !== raw) return { ok: false, reason: "storage" };
+    if (raw === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, raw);
+    if (localStorage.getItem(key) !== raw) return false;
   } catch {
-    return { ok: false, reason: "storage" };
+    return false;
   }
-  listeners.forEach((l) => l());
-  return { ok: true };
+  subscribers.forEach((listener) => listener());
+  return true;
 }
 
 /** Called when the choice may have changed: a write here, or another tab of this browser. */
-export function subscribeTerminalRenderer(l: () => void): () => void {
-  listeners.add(l);
+export function subscribeTerminalRenderer(listener: () => void): () => void {
+  return subscribeTerminalPreference(TERMINAL_RENDERER_KEY, listeners, listener);
+}
+
+function subscribeTerminalPreference(key: string, subscribers: Set<() => void>, listener: (event?: StorageEvent) => void): () => void {
+  subscribers.add(listener);
   const storage = (e: StorageEvent) => {
-    if (e.key === null || e.key === TERMINAL_RENDERER_KEY) l();
+    if (e.key === null || e.key === key) listener(e);
   };
   if (typeof window !== "undefined") window.addEventListener("storage", storage);
   return () => {
-    listeners.delete(l);
+    subscribers.delete(listener);
     if (typeof window !== "undefined") window.removeEventListener("storage", storage);
   };
+}
+
+export const TERMINAL_LOCAL_OUTPUT_KEY = "persona.labs.terminal_local_output";
+const terminalLocalOutputListeners = new Set<() => void>();
+
+/** Local terminal output is opt-in on this installation. Unreadable or unknown values leave it off. */
+export function terminalLocalOutputEnabled(): boolean {
+  try {
+    return localStorage.getItem(TERMINAL_LOCAL_OUTPUT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeTerminalLocalOutput(enabled: boolean): boolean {
+  return storeTerminalPreference(TERMINAL_LOCAL_OUTPUT_KEY, enabled ? "1" : null, terminalLocalOutputListeners);
+}
+
+export function subscribeTerminalLocalOutput(listener: (enabled: boolean) => void): () => void {
+  return subscribeTerminalPreference(TERMINAL_LOCAL_OUTPUT_KEY, terminalLocalOutputListeners, (event) => {
+    // Storage events carry the historical change even if the tab sees both an off and an on after the fact.
+    listener(event ? event.newValue === "1" : terminalLocalOutputEnabled());
+  });
 }
 
 export const SIDEBAR_KEEP_PLACE_KEY = "persona.labs.sidebar_keep_place";

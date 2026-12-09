@@ -10,6 +10,7 @@ import { forgetModuleSwitches, moduleSwitchedOff } from "../../core/module-switc
 import { t } from "../../i18n";
 import { allTypes } from "../../lib/configuration/fixtures/shared";
 import type { ConfigurationUpdate } from "../../lib/configuration/contract";
+import { TERMINAL_LOCAL_OUTPUT_KEY, terminalLocalOutputEnabled } from "../../lib/labs";
 import { resetTasksKernelStateForTest } from "../../lib/labs-tasks-kernel";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
 import { resetRoster } from "../../lib/managers";
@@ -118,6 +119,27 @@ describe("Settings › Labs", () => {
     await click(reset);
     expect(localStorage.getItem(KEY)).toBeNull();
     expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
+  });
+
+  it("offers faster local terminal output as a default-off Desktop trial", async () => {
+    await render();
+    const row = host.querySelector('[data-settings-row="configuration-terminal-local-output-local_output"]')!;
+    const label = t("settings-labs.terminal_local_output_title");
+    const toggle = row.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
+    expect(row.textContent).toContain(t("settings-labs.terminal_local_output_hint"));
+    expect([...row.querySelectorAll("dd")].map((d) => d.textContent)).toEqual([
+      t("settings-labs.terminal_local_output_scope"),
+      t("settings-labs.terminal_local_output_activation"),
+      t("settings-labs.terminal_local_output_rollback"),
+    ]);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(terminalLocalOutputEnabled()).toBe(true);
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
+    await click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(localStorage.getItem(TERMINAL_LOCAL_OUTPUT_KEY)).toBeNull();
   });
 
   it("offers the main chat's task disclosure as an opt-in browser setting", async () => {

@@ -65,6 +65,10 @@ export class FrameOrder {
     return this.awaitingSince !== null;
   }
 
+  hasRetiredEpoch(epoch: string): boolean {
+    return this.retired.has(epoch);
+  }
+
   /** A subscription without an epoch went out: its replay starts with a whole frame. */
   restart(now: number) {
     this.awaitingSince = now;

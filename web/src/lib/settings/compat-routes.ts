@@ -66,7 +66,7 @@ const ANCHORED_CATEGORIES = {
   memory: ["knows", "memory-dreaming", "standing-memory", "direction-notes", "task-lessons"],
   knowledge: ["knowledge-topics", "knowledge-items", "knowledge-messages", "knowledge-docs"],
   automation: [
-    "proactive", "routines", "watches", "inbox-twin", "quiet-tasks", "background-folded", "follow-up-behavior",
+    "proactive", "routines", "watches", "park-watch-auto-approve", "inbox-twin", "quiet-tasks", "background-folded", "follow-up-behavior",
     "relay-replies", "recent-task-chats", "next-suggestions", "dashboards", "main-auto-rotate",
     "dispatch-tasks", "start-requested", "workspace-preference", "workspace-cleanup-retention", "workspace-naming", "task-trust", "agents", "inbox-todo-forward",
     "advanced-automation", "main-supervises", "auto-supervision-mode", "supervision-triage", "delivery-gate",
