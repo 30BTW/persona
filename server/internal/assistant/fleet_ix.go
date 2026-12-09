@@ -2068,7 +2068,7 @@ func (s *Service) finished(p *pending) {
 	resyncScreen := p.expired && p.local == nil && !ix.NoHandBack &&
 		(ix.Kind == proto.IxPermission || ix.Kind == proto.IxQuestion && ix.ToolName == "AskUserQuestion")
 	s.fleet.mu.Unlock()
-	go s.urgentCardDone(ix.ID) // a call about it stops ringing (urgent_call_loop.go)
+	go s.urgentcall().CardDone(ix.ID) // a call about it stops ringing (urgentcall/urgent_call_loop.go)
 	if how != nil && s.askLaterSpokeOf(ix.ID) {
 		// Asked without waiting, and the owner wrote in the conversation meanwhile: it makes no to-do (ask_later.go).
 		how.Reason = proto.DismissedInChat

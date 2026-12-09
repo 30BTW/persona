@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -2650,19 +2651,19 @@ type callTest struct {
 }
 
 // newCallTest is a manager with urgent calls on (when on) and one phone that takes calls.
-func newCallTest(t *testing.T, on bool, edit func(*urgentCallSettings)) *callTest {
+func newCallTest(t *testing.T, on bool, edit func(*urgentcall.CallSettings)) *callTest {
 	t.Helper()
 	ft := newFleetTest(t)
 	st := &callStore{fleetMem: ft.st, calls: map[string]db.UrgentCall{}}
 	ft.s.setStore(func() Store { return st })
 	h := &ringHub{fakeHub: ft.f, phones: 1}
 	setHub(ft.s, h)
-	set := defaultUrgentCallSettings()
+	set := urgentcall.DefaultCallSettings()
 	set.Enabled = on
 	if edit != nil {
 		edit(&set)
 	}
-	if err := st.PutSetting(context.Background(), urgentCallSettingsKey, set); err != nil {
+	if err := st.PutSetting(context.Background(), urgentcall.SettingsKey, set); err != nil {
 		t.Fatal(err)
 	}
 	return &callTest{fleetTest: ft, st: st, hub: h}
@@ -2671,7 +2672,7 @@ func newCallTest(t *testing.T, on bool, edit func(*urgentCallSettings)) *callTes
 func (ct *callTest) call(args map[string]any) string {
 	ct.t.Helper()
 	b, _ := json.Marshal(args)
-	out, err := ct.s.toolUrgentCall(context.Background(), "mac", "conv", b)
+	out, err := ct.s.urgentcall().Tool(context.Background(), "mac", "conv", b)
 	if err != nil {
 		ct.t.Fatalf("urgent_call: %v", err)
 	}

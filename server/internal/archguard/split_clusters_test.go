@@ -84,6 +84,11 @@ var movedClusters = []struct {
 	// generation's repair and the routes. durablehistory_wire.go is the root's side (the Host, the forwarders the rest
 	// of the package reads it by, the page meta and the loop that also runs the logical sweeps) and matches no prefix.
 	{"assistant", "assistant/durablehistory", []string{"conversation_history"}, nil},
+	// Urgent calls (#7891): the settings and their routes, the urgent_call tool and its gates, the ring, the phones'
+	// reports and the loop that rings again and reminds. urgent_call_rules.go (the owner's "what counts as urgent"
+	// list in persona_settings, built from the settings tool's types) and urgentcall_wire.go stay in the root and
+	// match none of these names.
+	{"assistant", "assistant/urgentcall", []string{"urgent_call.go", "urgent_call_loop", "urgent_call_tool"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

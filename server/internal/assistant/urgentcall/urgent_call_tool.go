@@ -1,4 +1,4 @@
-package assistant
+package urgentcall
 
 import (
 	"context"
@@ -16,45 +16,48 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Why a call rings (urgent_call's why).
 const (
 	urgentWhyOwner = "owner_asked" // the owner asked for a call about this matter
-	urgentWhyRule  = "rule"        // it matches a "what counts as urgent" rule
-	urgentWhyTest  = "test"        // Settings › Urgent calls › Test call
+	WhyRule        = "rule"        // it matches a "what counts as urgent" rule
+	WhyTest        = "test"        // Settings › Urgent calls › Test call
+	// WhyReview is a review meeting's call (urgent_calls.why; modules_weekly_review_call.go).
+	WhyReview = "review"
 )
 
 // Why a call did not ring (the gates; docs/assistant/urgent-call.md "Hard gates"). The matter went out as a P0 push.
 const (
-	skipOff           = "off"
-	skipNoQuote       = "no_quote"
-	skipNoRule        = "no_rule"
-	skipNoHappening   = "no_happening"
-	skipNoAction      = "no_action"
-	skipAlreadyCalled = "already_called"
-	skipQuiet         = "quiet"
-	skipCap           = "cap"
-	skipSpacing       = "spacing"
+	SkipOff           = "off"
+	SkipNoQuote       = "no_quote"
+	SkipNoRule        = "no_rule"
+	SkipNoHappening   = "no_happening"
+	SkipNoAction      = "no_action"
+	SkipAlreadyCalled = "already_called"
+	SkipQuiet         = "quiet"
+	SkipCap           = "cap"
+	SkipSpacing       = "spacing"
 	skipNoPhone       = "no_phone"
 )
 
 // Limits of the gates.
 const (
-	urgentTitleMax      = 30 // runes: what the lock screen shows
+	TitleMax            = 30 // runes: what the lock screen shows
 	urgentHappeningMin  = 8
 	urgentHappeningMax  = 120
-	urgentQuoteMin      = 4
-	urgentQuoteWindow   = 7 * 24 * time.Hour
-	urgentQuoteTurns    = 50
+	QuoteMin            = 4
+	QuoteWindow         = 7 * 24 * time.Hour
+	QuoteTurns          = 50
 	urgentSpacing       = 10 * time.Minute
 	urgentRingTimeout   = 75 * time.Second // the phone reports a missed call after 45 s; this is for one that never reports
 	urgentRingTTL       = 30               // seconds APNs keeps a ring
 	urgentRemindFirst   = 10 * time.Minute // after two missed rings
 	urgentRemindSecond  = 20 * time.Minute // after the first reminder: 30 minutes in all
-	urgentCallEvent     = "urgent_call"    // work event: a call rang (north_star.go)
-	urgentSkippedEvent  = "urgent_call_skipped"
+	CallEvent           = "urgent_call"    // work event: a call rang (north_star.go)
+	SkippedEvent        = "urgent_call_skipped"
 	urgentReminderLimit = 2
 )
 
@@ -72,9 +75,9 @@ type urgentAsk struct {
 	matter string
 }
 
-// toolUrgentCall is urgent_call: ring the owner's phone about a matter, when the gates let it; otherwise the matter
+// Tool is urgent_call: ring the owner's phone about a matter, when the gates let it; otherwise the matter
 // goes out as a P0 push and the answer says why it did not ring.
-func (s *Service) toolUrgentCall(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
+func (s *Component) Tool(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
 	var a urgentAsk
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", errors.New("bad arguments")
@@ -86,24 +89,24 @@ func (s *Service) toolUrgentCall(ctx context.Context, machine, self string, args
 	if a.Title == "" {
 		return "", errors.New("title is required")
 	}
-	if a.Why != urgentWhyOwner && a.Why != urgentWhyRule {
+	if a.Why != urgentWhyOwner && a.Why != WhyRule {
 		return "", errors.New(`why must be "owner_asked" or "rule"`)
 	}
-	if s.justMeNow(machine, self) {
-		return justMeNotice(s.lang(ctx)), nil
+	if s.host.JustMeNow(machine, self) {
+		return justMeNotice(s.host.Lang(ctx)), nil
 	}
 	// The lock screen hears there is news, not what it is, when what it would say is redacted (health.go).
-	if space, _ := s.selfSpace(ctx, self); s.exitPolicy(ctx, a.Title+"\n"+a.Body, self, space).Redact {
-		if !s.trackPolicy(ctx, space).Redact {
+	if space, _ := s.host.SelfSpace(ctx, self); s.host.ExitRedacts(ctx, a.Title+"\n"+a.Body, self, space) {
+		if !s.host.TrackRedacts(ctx, space) {
 			a.matter = urgentMatter(a)
 		}
-		a.Title, a.Body = s.redactedNotice(ctx, s.lang(ctx), space)
+		a.Title, a.Body = s.host.RedactedNotice(ctx, s.host.Lang(ctx), space)
 	}
-	a.Title = clipRunesTo(a.Title, urgentTitleMax)
-	st := s.urgentStore()
-	set, err := s.urgentSettings(ctx)
+	a.Title = textfmt.Cut(a.Title, TitleMax)
+	st := s.CallStore()
+	set, err := s.Settings(ctx)
 	if st == nil || err != nil {
-		return s.urgentFallback(ctx, machine, self, a, skipOff, "")
+		return s.urgentFallback(ctx, machine, self, a, SkipOff, "")
 	}
 	now := time.Now()
 	rule, reason, err := s.urgentGate(ctx, st, machine, self, a, set, now)
@@ -115,11 +118,11 @@ func (s *Service) toolUrgentCall(ctx context.Context, machine, self string, args
 	}
 	c := db.UrgentCall{ID: "call_" + randomHex(8), MachineID: machine, Conversation: self, Matter: urgentMatter(a),
 		Title: a.Title, Body: a.Body, Why: a.Why, Happening: a.Happening, OwnerQuote: a.OwnerQuote, InteractionID: a.InteractionID,
-		State: callRinging, Attempt: 1, CreatedAt: now}
-	if a.Why == urgentWhyRule {
-		c.RuleID, c.RuleText = rule.ID, urgentRuleText(rule, s.urgentLanguage(ctx))
+		State: CallRinging, Attempt: 1, CreatedAt: now}
+	if a.Why == WhyRule {
+		c.RuleID, c.RuleText = rule.ID, RuleText(rule, s.Language(ctx))
 	}
-	res, err := s.ringNew(ctx, st, &c, now)
+	res, err := s.RingNew(ctx, st, &c, now)
 	if err != nil {
 		return "", err
 	}
@@ -145,10 +148,10 @@ func urgentMatter(a urgentAsk) string {
 }
 
 // urgentGate is why the matter may not ring ("" when it may) and the rule it matched (why rule).
-func (s *Service) urgentGate(ctx context.Context, st urgentStore, machine, self string, a urgentAsk, set urgentCallSettings, now time.Time) (urgentRule, string, error) {
-	var rule urgentRule
+func (s *Component) urgentGate(ctx context.Context, st CallStore, machine, self string, a urgentAsk, set CallSettings, now time.Time) (Rule, string, error) {
+	var rule Rule
 	if !set.Enabled {
-		return rule, skipOff, nil
+		return rule, SkipOff, nil
 	}
 	switch a.Why {
 	case urgentWhyOwner:
@@ -157,24 +160,24 @@ func (s *Service) urgentGate(ctx context.Context, st urgentStore, machine, self 
 			return rule, "", err
 		}
 		if !said {
-			return rule, skipNoQuote, nil
+			return rule, SkipNoQuote, nil
 		}
-	case urgentWhyRule:
-		i := slices.IndexFunc(set.Rules, func(r urgentRule) bool { return r.ID == strings.TrimSpace(a.Rule) })
+	case WhyRule:
+		i := slices.IndexFunc(set.Rules, func(r Rule) bool { return r.ID == strings.TrimSpace(a.Rule) })
 		if i < 0 {
-			return rule, skipNoRule, nil
+			return rule, SkipNoRule, nil
 		}
 		rule = set.Rules[i]
 		if n := utf8.RuneCountInString(a.Happening); n < urgentHappeningMin || n > urgentHappeningMax {
-			return rule, skipNoHappening, nil
+			return rule, SkipNoHappening, nil
 		}
 	}
 	if a.InteractionID != "" {
-		if _, pending := s.pendingIx(a.InteractionID); !pending {
-			return rule, skipNoAction, nil
+		if _, pending := s.host.PendingIx(a.InteractionID); !pending {
+			return rule, SkipNoAction, nil
 		}
 	} else if a.Body == "" {
-		return rule, skipNoAction, nil
+		return rule, SkipNoAction, nil
 	}
 	calls, err := st.UrgentCallsSince(ctx, s.startOfDay(ctx, now).Add(-24*time.Hour))
 	if err != nil {
@@ -182,12 +185,12 @@ func (s *Service) urgentGate(ctx context.Context, st urgentStore, machine, self 
 	}
 	matter := urgentMatter(a)
 	for _, c := range calls {
-		if c.Why != urgentWhyTest && c.Matter == matter && c.State != callFailed {
-			return rule, skipAlreadyCalled, nil
+		if c.Why != WhyTest && c.Matter == matter && c.State != CallFailed {
+			return rule, SkipAlreadyCalled, nil
 		}
 	}
-	if set.Quiet.inQuiet(now.In(s.location(ctx))) {
-		return rule, skipQuiet, nil
+	if set.Quiet.InQuiet(now.In(s.host.Location(ctx))) {
+		return rule, SkipQuiet, nil
 	}
 	today := s.startOfDay(ctx, now)
 	var todays []db.UrgentCall
@@ -197,11 +200,11 @@ func (s *Service) urgentGate(ctx context.Context, st urgentStore, machine, self 
 		}
 	}
 	if countedMatters(todays) >= set.DailyCap {
-		return rule, skipCap, nil
+		return rule, SkipCap, nil
 	}
 	for _, c := range calls {
 		if urgentCounted(c) && now.Sub(c.CreatedAt) < urgentSpacing {
-			return rule, skipSpacing, nil
+			return rule, SkipSpacing, nil
 		}
 	}
 	return rule, "", nil
@@ -219,17 +222,23 @@ func countedMatters(calls []db.UrgentCall) int {
 	return n
 }
 
+// urgentCounted: c counts as an urgent matter (the day's limit, the spacing between calls): a test call, a review
+// meeting's call and one that could not ring do not.
+func urgentCounted(c db.UrgentCall) bool {
+	return c.Why != WhyTest && c.Why != WhyReview && c.State != CallFailed
+}
+
 // ownerSaid: quote appears word for word in a message the owner wrote in this conversation within the last week (not
 // a forwarded message, an inbox item or a scheduled run's prompt: ItemSource names those).
-func (s *Service) ownerSaid(ctx context.Context, machine, self, quote string, now time.Time) (bool, error) {
+func (c *Component) ownerSaid(ctx context.Context, machine, self, quote string, now time.Time) (bool, error) {
 	quote = strings.Join(strings.Fields(quote), " ")
-	if utf8.RuneCountInString(quote) < urgentQuoteMin {
+	if utf8.RuneCountInString(quote) < QuoteMin {
 		return false, nil
 	}
 	var res struct {
 		Items []proto.Item `json:"items"`
 	}
-	if err := s.call(ctx, machine, DeviceSessionItems, map[string]any{"session_id": self, "turns": urgentQuoteTurns}, &res); err != nil {
+	if err := c.host.Call(ctx, machine, assistantwire.DeviceSessionItems, map[string]any{"session_id": self, "turns": QuoteTurns}, &res); err != nil {
 		return false, fmt.Errorf("reading the conversation to check owner_quote: %w", err)
 	}
 	return ownerWrote(res.Items, quote, now), nil
@@ -241,7 +250,7 @@ func ownerWrote(items []proto.Item, quote string, now time.Time) bool {
 		if it.Role != "user" || it.Kind != proto.KindText || it.From != "" || prompts.ItemSource(it) != nil {
 			continue
 		}
-		if !it.TS.IsZero() && now.Sub(it.TS) > urgentQuoteWindow {
+		if !it.TS.IsZero() && now.Sub(it.TS) > QuoteWindow {
 			continue
 		}
 		if strings.Contains(strings.Join(strings.Fields(it.Text), " "), quote) {
@@ -253,24 +262,24 @@ func ownerWrote(items []proto.Item, quote string, now time.Time) bool {
 
 // urgentFallback sends a matter that did not ring as a P0 push, notes why it did not (north_star.go excludes it) and
 // tells the model.
-func (s *Service) urgentFallback(ctx context.Context, machine, self string, a urgentAsk, reason, rule string) (string, error) {
-	s.northStarNoted()
-	s.workEvent(machine, self, urgentSkippedEvent, map[string]any{"reason": reason, "rule": rule})
+func (c *Component) urgentFallback(ctx context.Context, machine, self string, a urgentAsk, reason, rule string) (string, error) {
+	c.host.NorthStarNoted()
+	c.host.WorkEvent(machine, self, SkippedEvent, map[string]any{"reason": reason, "rule": rule})
 	body := a.Body
 	if body == "" {
 		body = a.Happening
 	}
-	res, err := s.pushResult(withCard(ctx, cardUrgentCall), Notification{Subtitle: "Persona", DeviceID: machine, SessionID: self, Title: a.Title, Body: body,
+	res, err := c.host.PushResult(c.host.CallCard(ctx), assistantwire.Notification{Subtitle: "Persona", DeviceID: machine, SessionID: self, Title: a.Title, Body: body,
 		Asked: true, Level: assistantwire.LevelP0, RelatedKey: "urgent:" + urgentMatter(a)})
 	if err != nil {
 		return "", err
 	}
 	if pushgrade.SuppressesCopies(res) {
-		s.logf("assistant: urgent_call fallback suppressed (%s): no copy to the chat channels", res.Reason)
+		c.host.Logf("assistant: urgent_call fallback suppressed (%s): no copy to the chat channels", res.Reason)
 	} else {
-		s.channelsCopied(machine, self, a.Title, body)
+		c.host.ChannelsCopied(machine, self, a.Title, body)
 	}
-	s.recordNotify(ctx, machine, self, pushgrade.Missed(res))
+	c.host.RecordNotify(ctx, machine, self, pushgrade.Missed(res))
 	if pushgrade.SuppressesCopies(res) {
 		return fmt.Sprintf("Did not ring the owner's phone (%s: %s). %s",
 			reason, skipReasonText(reason), pushgrade.DevicesText(i18n.En, res)), nil
@@ -282,70 +291,70 @@ func (s *Service) urgentFallback(ctx context.Context, machine, self string, a ur
 // skipReasonText explains a gate to the model.
 func skipReasonText(reason string) string {
 	switch reason {
-	case skipOff:
+	case SkipOff:
 		return "urgent calls are off"
-	case skipNoQuote:
+	case SkipNoQuote:
 		return "owner_quote is not the owner's own words in this conversation from the last 7 days"
-	case skipNoRule:
+	case SkipNoRule:
 		return "rule is not one of the current rules"
-	case skipNoHappening:
+	case SkipNoHappening:
 		return "happening must say in 8 to 120 characters what is happening now"
-	case skipNoAction:
+	case SkipNoAction:
 		return "nothing for the owner to do: the card is not pending, or there is no body"
-	case skipAlreadyCalled:
+	case SkipAlreadyCalled:
 		return "this matter already rang"
-	case skipQuiet:
+	case SkipQuiet:
 		return "inside the owner's quiet hours for calls"
-	case skipCap:
+	case SkipCap:
 		return "the day's limit of calls is reached"
-	case skipSpacing:
+	case SkipSpacing:
 		return "another matter rang less than 10 minutes ago"
 	}
 	return reason
 }
 
-// ringNew keeps c and rings it: the row first (so the phone can read it as soon as it rings), then call.ring. A ring
+// RingNew keeps c and rings it: the row first (so the phone can read it as soon as it rings), then call.ring. A ring
 // no phone took leaves the row failed, so it is not counted; the caller pushes the matter instead.
-func (s *Service) ringNew(ctx context.Context, st urgentStore, c *db.UrgentCall, now time.Time) (assistantwire.CallRingResult, error) {
+func (s *Component) RingNew(ctx context.Context, st CallStore, c *db.UrgentCall, now time.Time) (assistantwire.CallRingResult, error) {
 	timeout := now.Add(urgentRingTimeout)
-	c.RangAt, c.NextAt, c.Step = &now, &timeout, stepRingTimeout
+	c.RangAt, c.NextAt, c.Step = &now, &timeout, StepRingTimeout
 	if err := st.InsertUrgentCall(ctx, *c); err != nil {
 		return assistantwire.CallRingResult{}, err
 	}
 	res := s.ring(ctx, *c)
-	s.northStarNoted()
+	s.host.NorthStarNoted()
 	if res.Devices == 0 {
-		c.State, c.NextAt, c.Step = callFailed, nil, ""
+		c.State, c.NextAt, c.Step = CallFailed, nil, ""
 		if ok, err := st.UpdateUrgentCall(ctx, *c); err == nil && ok {
 			c.Version++
 		}
-		s.workEvent(c.MachineID, c.Conversation, urgentSkippedEvent, map[string]any{"reason": skipNoPhone, "call": c.ID, "test": c.Why == urgentWhyTest})
+		s.host.WorkEvent(c.MachineID, c.Conversation, SkippedEvent, map[string]any{"reason": skipNoPhone, "call": c.ID, "test": c.Why == WhyTest})
 		return res, nil
 	}
-	s.workEvent(c.MachineID, c.Conversation, urgentCallEvent, map[string]any{"call": c.ID, "why": c.Why, "rule": c.RuleID, "test": c.Why == urgentWhyTest})
+	s.host.WorkEvent(c.MachineID, c.Conversation, CallEvent, map[string]any{"call": c.ID, "why": c.Why, "rule": c.RuleID, "test": c.Why == WhyTest})
 	s.wakeUrgent()
 	return res, nil
 }
 
 // ring has the hub ring the owner's phones once for c, and the computers unless the owner turned that off. A ring that
 // reached a device is told to the apps (urgent_call, state ringing): an open page that rings shows the call from it.
-func (s *Service) ring(ctx context.Context, c db.UrgentCall) assistantwire.CallRingResult {
-	r, ok := s.hub.(callRinger)
-	if !ok {
+func (s *Component) ring(ctx context.Context, c db.UrgentCall) assistantwire.CallRingResult {
+	r := s.host.Ringer()
+	if r == nil {
 		return assistantwire.CallRingResult{Reason: assistantwire.CallNoPhone}
 	}
-	set, _ := s.urgentSettings(ctx)
+	set, _ := s.Settings(ctx)
 	ring := assistantwire.CallRing{
 		ID: assistantwire.UrgentCallID(c.ID), Title: c.Title,
 		ConversationID: wireids.ConversationID(c.Conversation), Attempt: c.Attempt, TTL: urgentRingTTL,
 		Computers: set.ringsComputers(),
 	}
-	if c.Why == urgentWhyReview {
+	if c.Why == WhyReview {
 		ring.Kind = assistantwire.UrgentCallKindReview
 	}
 	res, err := r.CallRing(ctx, ring)
 	if err != nil {
-		s.logf("assistant: urgent call %s: ring: %v", c.ID, err)
+		s.host.Logf("assistant: urgent call %s: ring: %v", c.ID, err)
 		return assistantwire.CallRingResult{Reason: assistantwire.CallRefused}
 	}
 	if res.Devices > 0 {
@@ -356,10 +365,10 @@ func (s *Service) ring(ctx context.Context, c db.UrgentCall) assistantwire.CallR
 
 // urgentPush pushes a call's matter at P0 (a missed call, a declined one, a reminder, one that could not ring), to
 // the phone and the Feishu bot and channels, opening the conversation.
-func (s *Service) urgentPush(ctx context.Context, c db.UrgentCall, title, body string) {
-	s.push(withCard(ctx, cardUrgentCall), Notification{Subtitle: "Persona", DeviceID: c.MachineID, SessionID: c.Conversation, Title: title, Body: body,
+func (s *Component) urgentPush(ctx context.Context, c db.UrgentCall, title, body string) {
+	s.host.Push(s.host.CallCard(ctx), assistantwire.Notification{Subtitle: "Persona", DeviceID: c.MachineID, SessionID: c.Conversation, Title: title, Body: body,
 		Level: assistantwire.LevelP0, RelatedKey: "urgent:" + c.ID + ":" + randomHex(2)})
-	s.channelsPushed(c.MachineID, c.Conversation, title, body)
+	s.host.ChannelsPushed(c.MachineID, c.Conversation, title, body)
 }
 
 // missedText is the push after a call nobody answered.

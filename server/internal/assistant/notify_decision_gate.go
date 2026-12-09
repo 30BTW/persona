@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -213,7 +214,7 @@ func (s *Service) consumeOwnerNotifyQuote(ctx context.Context, token string, now
 // each owner request authorizes at most one notification.
 func (s *Service) verifyOwnerNotifyQuote(ctx context.Context, machine, session, quote string, now time.Time) (token, heldReason string) {
 	quote = strings.Join(strings.Fields(quote), " ")
-	if utf8.RuneCountInString(quote) < urgentQuoteMin {
+	if utf8.RuneCountInString(quote) < urgentcall.QuoteMin {
 		return "", assistantwire.PushHeldDecisionGateQuoteUnverified
 	}
 	if machine == "" || session == "" {
@@ -222,7 +223,7 @@ func (s *Service) verifyOwnerNotifyQuote(ctx context.Context, machine, session, 
 	var res struct {
 		Items []proto.Item `json:"items"`
 	}
-	if err := s.call(ctx, machine, DeviceSessionItems, map[string]any{"session_id": session, "turns": urgentQuoteTurns}, &res); err != nil {
+	if err := s.call(ctx, machine, DeviceSessionItems, map[string]any{"session_id": session, "turns": urgentcall.QuoteTurns}, &res); err != nil {
 		s.logf("assistant: verify notify owner_quote (%s/%s): %v", machine, short(session), err)
 		return "", assistantwire.PushHeldDecisionGateQuoteUnverified
 	}
@@ -248,7 +249,7 @@ func (s *Service) verifyOwnerNotifyQuote(ctx context.Context, machine, session, 
 		if it.Role != "user" || it.Kind != proto.KindText || it.From != "" || prompts.ItemSource(it) != nil {
 			continue
 		}
-		if !it.TS.IsZero() && now.Sub(it.TS) > urgentQuoteWindow {
+		if !it.TS.IsZero() && now.Sub(it.TS) > urgentcall.QuoteWindow {
 			continue
 		}
 		norm := strings.Join(strings.Fields(it.Text), " ")

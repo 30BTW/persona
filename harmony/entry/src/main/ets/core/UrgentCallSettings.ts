@@ -3,7 +3,7 @@
  * `apple/Persona/Calls/UrgentCallWire.swift`,
  * `apple/Persona/Views/Settings/UrgentCallSettingsView.swift`,
  * `web/src/views/settings/UrgentCallRingSettings.tsx`, and
- * `server/internal/assistant/urgent_call.go`.
+ * `server/internal/assistant/urgentcall/urgent_call.go`.
  * Zero ArkUI dependencies so host `node --test` suites can import directly.
  */
 

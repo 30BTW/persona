@@ -1,20 +1,19 @@
-package assistant
+package urgentcall
 
 import (
 	"context"
 	"errors"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // What a call's NextAt is for.
 const (
-	stepRingTimeout = "ring_timeout" // ringing, and no phone said what came of it
-	stepRetry       = "retry"        // missed once: ring again
-	stepRemind      = "remind"       // missed twice (or declined): push the matter again
+	StepRingTimeout = "ring_timeout" // ringing, and no phone said what came of it
+	StepRetry       = "retry"        // missed once: ring again
+	StepRemind      = "remind"       // missed twice (or declined): push the matter again
 )
 
 // urgentIdle is the longest the loop sleeps without looking (a second manager's or a restart's rows).
@@ -26,27 +25,19 @@ var (
 )
 
 // wakeUrgent makes the loop look at the calls now (a new one rang).
-func (s *Service) wakeUrgent() {
+func (c *Component) wakeUrgent() {
 	select {
-	case s.urgentWake <- struct{}{}:
+	case c.urgentWake <- struct{}{}:
 	default:
 	}
 }
 
-// urgentToolsChanged tells the hub the assistant's tools changed (urgent_call comes with the switch): it asks for
-// them again, and conversations the node starts from then on list them.
-func (s *Service) urgentToolsChanged() {
-	if err := s.hub.Tell(assistantwire.EventToolsChanged, map[string]any{}); err != nil {
-		s.logf("assistant: %s: %v", assistantwire.EventToolsChanged, err)
-	}
-}
-
-// urgentLoop acts on the calls when their next step is due: a ring nobody reported on, the retry after a missed one,
+// Loop acts on the calls when their next step is due: a ring nobody reported on, the retry after a missed one,
 // the reminders after two. The rows say what is due, so a restart picks up where it was.
-func (s *Service) urgentLoop(ctx context.Context) {
+func (c *Component) Loop(ctx context.Context) {
 	for {
 		wait := urgentIdle
-		if next := s.urgentDue(ctx, time.Now()); !next.IsZero() {
+		if next := c.due(ctx, time.Now()); !next.IsZero() {
 			wait = min(wait, max(time.Until(next), 50*time.Millisecond))
 		}
 		t := time.NewTimer(wait)
@@ -54,22 +45,22 @@ func (s *Service) urgentLoop(ctx context.Context) {
 		case <-ctx.Done():
 			t.Stop()
 			return
-		case <-s.urgentWake:
+		case <-c.urgentWake:
 			t.Stop()
 		case <-t.C:
 		}
 	}
 }
 
-// urgentDue runs the steps due by now and returns when the next one is (zero: none known).
-func (s *Service) urgentDue(ctx context.Context, now time.Time) time.Time {
-	st := s.urgentStore()
-	if st == nil || s.hello(ctx).Assistant.Standby {
+// due runs the steps due by now and returns when the next one is (zero: none known).
+func (s *Component) due(ctx context.Context, now time.Time) time.Time {
+	st := s.CallStore()
+	if st == nil || s.host.Hello(ctx).Assistant.Standby {
 		return time.Time{}
 	}
 	due, next, err := st.UrgentCallsDue(ctx, now)
 	if err != nil {
-		s.logf("assistant: urgent calls: %v", err)
+		s.host.Logf("assistant: urgent calls: %v", err)
 		return time.Time{}
 	}
 	for _, c := range due {
@@ -83,19 +74,19 @@ func (s *Service) urgentDue(ctx context.Context, now time.Time) time.Time {
 
 // urgentStep runs c's due step once: the row's version is the claim, so a second manager or a phone's report at the
 // same moment does not act on it too.
-func (s *Service) urgentStep(ctx context.Context, st urgentStore, c db.UrgentCall, now time.Time) {
+func (s *Component) urgentStep(ctx context.Context, st CallStore, c db.UrgentCall, now time.Time) {
 	switch c.Step {
-	case stepRingTimeout:
-		if c.State == callRinging {
+	case StepRingTimeout:
+		if c.State == CallRinging {
 			s.urgentMissed(ctx, st, c, now)
 			return
 		}
-	case stepRetry:
-		if c.State == callMissed {
+	case StepRetry:
+		if c.State == CallMissed {
 			s.urgentRetry(ctx, st, c, now)
 			return
 		}
-	case stepRemind:
+	case StepRemind:
 		s.urgentRemind(ctx, st, c, now)
 		return
 	}
@@ -104,10 +95,10 @@ func (s *Service) urgentStep(ctx context.Context, st urgentStore, c db.UrgentCal
 }
 
 // saveCall writes c; false when it changed meanwhile (the other change stands).
-func (s *Service) saveCall(ctx context.Context, st urgentStore, c db.UrgentCall) bool {
+func (s *Component) saveCall(ctx context.Context, st CallStore, c db.UrgentCall) bool {
 	ok, err := st.UpdateUrgentCall(ctx, c)
 	if err != nil {
-		s.logf("assistant: urgent call %s: %v", c.ID, err)
+		s.host.Logf("assistant: urgent call %s: %v", c.ID, err)
 	}
 	return ok && err == nil
 }
@@ -115,22 +106,22 @@ func (s *Service) saveCall(ctx context.Context, st urgentStore, c db.UrgentCall)
 // urgentMissed: nobody answered c's ring. The first ring of a matter rings again after the retry wait; the second
 // falls back to a P0 push and reminders. A test call just ends, and so does a review meeting's (the weekly-review
 // module tells the owner, #19127).
-func (s *Service) urgentMissed(ctx context.Context, st urgentStore, c db.UrgentCall, now time.Time) {
-	c.State = callMissed
+func (s *Component) urgentMissed(ctx context.Context, st CallStore, c db.UrgentCall, now time.Time) {
+	c.State = CallMissed
 	switch {
-	case c.Why == urgentWhyTest || c.Why == urgentWhyReview:
+	case c.Why == WhyTest || c.Why == WhyReview:
 		c.NextAt, c.Step = nil, ""
 		s.saveCall(ctx, st, c)
 	case c.Attempt == 1:
-		set, _ := s.urgentSettings(ctx)
+		set, _ := s.Settings(ctx)
 		at := now.Add(time.Duration(max(set.RetryMinutes, 1)) * time.Minute)
-		c.NextAt, c.Step = &at, stepRetry
+		c.NextAt, c.Step = &at, StepRetry
 		s.saveCall(ctx, st, c)
 	default:
 		at := now.Add(urgentRemindFirst)
-		c.NextAt, c.Step = &at, stepRemind
+		c.NextAt, c.Step = &at, StepRemind
 		if s.saveCall(ctx, st, c) {
-			title, body := missedText(s.lang(ctx), c)
+			title, body := missedText(s.host.Lang(ctx), c)
 			s.urgentPush(ctx, c, title, body)
 		}
 	}
@@ -139,27 +130,27 @@ func (s *Service) urgentMissed(ctx context.Context, st urgentStore, c db.UrgentC
 
 // urgentRetry rings a missed matter once more, unless it was settled meanwhile (its card answered) or the owner
 // turned calls off; then the matter just goes as a push.
-func (s *Service) urgentRetry(ctx context.Context, st urgentStore, c db.UrgentCall, now time.Time) {
+func (s *Component) urgentRetry(ctx context.Context, st CallStore, c db.UrgentCall, now time.Time) {
 	if c.InteractionID != "" {
-		if _, pending := s.pendingIx(c.InteractionID); !pending {
-			c.State, c.NextAt, c.Step = callCancelled, nil, ""
+		if _, pending := s.host.PendingIx(c.InteractionID); !pending {
+			c.State, c.NextAt, c.Step = CallCancelled, nil, ""
 			s.saveCall(ctx, st, c)
 			s.urgentBroadcast(ctx, c)
 			return
 		}
 	}
-	set, _ := s.urgentSettings(ctx)
-	if !set.Enabled || set.Quiet.inQuiet(now.In(s.location(ctx))) {
+	set, _ := s.Settings(ctx)
+	if !set.Enabled || set.Quiet.InQuiet(now.In(s.host.Location(ctx))) {
 		at := now.Add(urgentRemindFirst)
-		c.NextAt, c.Step = &at, stepRemind
+		c.NextAt, c.Step = &at, StepRemind
 		if s.saveCall(ctx, st, c) {
-			title, body := missedText(s.lang(ctx), c)
+			title, body := missedText(s.host.Lang(ctx), c)
 			s.urgentPush(ctx, c, title, body)
 		}
 		return
 	}
 	timeout := now.Add(urgentRingTimeout)
-	c.State, c.Attempt, c.RangAt, c.NextAt, c.Step = callRinging, 2, &now, &timeout, stepRingTimeout
+	c.State, c.Attempt, c.RangAt, c.NextAt, c.Step = CallRinging, 2, &now, &timeout, StepRingTimeout
 	if !s.saveCall(ctx, st, c) {
 		return
 	}
@@ -170,9 +161,9 @@ func (s *Service) urgentRetry(ctx context.Context, st urgentStore, c db.UrgentCa
 }
 
 // urgentRemind pushes a missed matter again (after 10 and 30 minutes) until it is settled.
-func (s *Service) urgentRemind(ctx context.Context, st urgentStore, c db.UrgentCall, now time.Time) {
+func (s *Component) urgentRemind(ctx context.Context, st CallStore, c db.UrgentCall, now time.Time) {
 	if c.InteractionID != "" {
-		if _, pending := s.pendingIx(c.InteractionID); !pending {
+		if _, pending := s.host.PendingIx(c.InteractionID); !pending {
 			c.NextAt, c.Step = nil, ""
 			s.saveCall(ctx, st, c)
 			return
@@ -186,7 +177,7 @@ func (s *Service) urgentRemind(ctx context.Context, st urgentStore, c db.UrgentC
 		c.NextAt = &at
 	}
 	if s.saveCall(ctx, st, c) {
-		title, body := missedText(s.lang(ctx), c)
+		title, body := missedText(s.host.Lang(ctx), c)
 		s.urgentPush(ctx, c, title, body)
 	}
 }
@@ -199,7 +190,7 @@ type callReport struct {
 
 // reportCall applies a phone's report to call id; errCallState when the call is past it (another phone answered, the
 // manager counted it missed).
-func (s *Service) reportCall(ctx context.Context, st urgentStore, id string, r callReport, now time.Time) (db.UrgentCall, error) {
+func (s *Component) reportCall(ctx context.Context, st CallStore, id string, r callReport, now time.Time) (db.UrgentCall, error) {
 	for range 3 { // a change that lost to another is read again
 		c, ok, err := st.UrgentCall(ctx, id)
 		if err != nil {
@@ -215,7 +206,7 @@ func (s *Service) reportCall(ctx context.Context, st urgentStore, id string, r c
 		if next == nil { // nothing changes (the same report again)
 			return c, nil
 		}
-		if r.state == callMissed {
+		if r.state == CallMissed {
 			// as the loop's missed: the retry, or the push and reminders
 			s.urgentMissed(ctx, st, c, now)
 			c, _, err = st.UrgentCall(ctx, id)
@@ -226,11 +217,11 @@ func (s *Service) reportCall(ctx context.Context, st urgentStore, id string, r c
 		}
 		next.Version++
 		if push {
-			l := s.lang(ctx)
+			l := s.host.Lang(ctx)
 			s.urgentPush(ctx, *next, i18n.T(l, "assistant-urgent_call.declined_title", i18n.Args{"title": next.Title}), next.Body)
 		}
-		if r.state == callEnded {
-			s.workEvent(next.MachineID, next.Conversation, "urgent_call_ended", map[string]any{"call": next.ID, "seconds": next.Seconds})
+		if r.state == CallEnded {
+			s.host.WorkEvent(next.MachineID, next.Conversation, "urgent_call_ended", map[string]any{"call": next.ID, "seconds": next.Seconds})
 		}
 		s.urgentBroadcast(ctx, *next)
 		return *next, nil
@@ -242,44 +233,44 @@ func (s *Service) reportCall(ctx context.Context, st urgentStore, id string, r c
 // to settle it; a review meeting's call is the weekly-review module's to follow up).
 func callAfter(c db.UrgentCall, r callReport, now time.Time) (*db.UrgentCall, bool, error) {
 	switch r.state {
-	case callAnswered:
-		if c.State == callAnswered {
+	case CallAnswered:
+		if c.State == CallAnswered {
 			return nil, false, nil
 		}
-		if c.State != callRinging {
+		if c.State != CallRinging {
 			return nil, false, errCallState
 		}
-		c.State, c.AnsweredAt, c.NextAt, c.Step = callAnswered, &now, nil, ""
+		c.State, c.AnsweredAt, c.NextAt, c.Step = CallAnswered, &now, nil, ""
 		return &c, false, nil
-	case callDeclined:
-		if c.State == callDeclined {
+	case CallDeclined:
+		if c.State == CallDeclined {
 			return nil, false, nil
 		}
-		if c.State != callRinging {
+		if c.State != CallRinging {
 			return nil, false, errCallState
 		}
-		c.State, c.NextAt, c.Step = callDeclined, nil, ""
-		return &c, c.Why != urgentWhyTest && c.Why != urgentWhyReview, nil
-	case callMissed:
-		if c.State != callRinging {
+		c.State, c.NextAt, c.Step = CallDeclined, nil, ""
+		return &c, c.Why != WhyTest && c.Why != WhyReview, nil
+	case CallMissed:
+		if c.State != CallRinging {
 			return nil, false, nil // already counted missed, answered elsewhere, cancelled
 		}
 		return &c, false, nil
-	case callEnded:
-		if c.State == callEnded {
+	case CallEnded:
+		if c.State == CallEnded {
 			return nil, false, nil
 		}
-		if c.State != callAnswered && c.State != callRinging {
+		if c.State != CallAnswered && c.State != CallRinging {
 			return nil, false, errCallState
 		}
 		if c.AnsweredAt == nil {
 			c.AnsweredAt = &now
 		}
-		c.State, c.EndedAt, c.NextAt, c.Step = callEnded, &now, nil, ""
+		c.State, c.EndedAt, c.NextAt, c.Step = CallEnded, &now, nil, ""
 		c.Seconds, c.Outcome, c.Transcript = r.seconds, r.outcome, r.transcript
 		return &c, false, nil
 	case callSeen:
-		if c.Step != stepRemind {
+		if c.Step != StepRemind {
 			return nil, false, nil
 		}
 		c.NextAt, c.Step = nil, ""
@@ -290,14 +281,14 @@ func callAfter(c db.UrgentCall, r callReport, now time.Time) (*db.UrgentCall, bo
 
 // urgentBroadcast tells the apps where a call is: a phone still ringing for it stops when it was answered, declined,
 // missed or cancelled elsewhere.
-func (s *Service) urgentBroadcast(ctx context.Context, c db.UrgentCall) {
-	s.event(ctx, map[string]any{"type": "urgent_call", "id": c.ID, "state": c.State, "conversation": c.Conversation})
+func (s *Component) urgentBroadcast(ctx context.Context, c db.UrgentCall) {
+	s.host.Event(ctx, map[string]any{"type": "urgent_call", "id": c.ID, "state": c.State, "conversation": c.Conversation})
 }
 
-// urgentCardDone: card id is over (answered anywhere, withdrawn, expired). A call about it that still rings or waits
+// CardDone: card id is over (answered anywhere, withdrawn, expired). A call about it that still rings or waits
 // for its retry is cancelled, and its reminders stop.
-func (s *Service) urgentCardDone(id string) {
-	st := s.urgentStore()
+func (s *Component) CardDone(id string) {
+	st := s.CallStore()
 	if st == nil || id == "" {
 		return
 	}
@@ -311,8 +302,8 @@ func (s *Service) urgentCardDone(id string) {
 		if c.InteractionID != id || c.NextAt == nil {
 			continue
 		}
-		if c.State == callRinging || c.State == callMissed && c.Step == stepRetry {
-			c.State = callCancelled
+		if c.State == CallRinging || c.State == CallMissed && c.Step == StepRetry {
+			c.State = CallCancelled
 		}
 		c.NextAt, c.Step = nil, ""
 		if s.saveCall(ctx, st, c) {

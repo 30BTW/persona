@@ -97,7 +97,7 @@ const (
 	cardNotifyUser         = "notify_user"          // tools.go: notify_user
 	cardNotifyScheduled    = "notify_scheduled"     // tools.go: notify_user from an owner-subscribed scheduled or watch task
 	cardNotifyOwnerAsked   = "notify_owner_asked"   // tools.go: notify_user verified by a one-time owner_quote in the conversation
-	cardUrgentCall         = "urgent_call"          // urgent_call_tool.go
+	cardUrgentCall         = "urgent_call"          // urgentcall/urgent_call_tool.go
 	cardDecisionDeadline   = "decision_deadline"    // decision_deadline.go: an ask_user decision past its deadline
 	cardScheduleFailed     = "schedule_failed"      // schedule.go: a scheduled run failed
 	cardScheduleSkipped    = "schedule_skipped"     // schedule.go tellWaitingSkip

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -32,7 +33,7 @@ import (
 
 const (
 	liveVoiceStale   = 60 * time.Second // a voice call not reported for this long is over (it reports every 20 s)
-	liveReviewMost   = (reviewCallMaxSeconds + 60) * time.Second
+	liveReviewMost   = (urgentcall.ReviewCallMaxSeconds + 60) * time.Second
 	liveCallsMost    = 32 // calls kept at once
 	liveDescribeWait = 3 * time.Second
 )
@@ -199,7 +200,7 @@ func (s *Service) describeDevice(ctx context.Context, id wireids.DeviceID) assis
 func (s *Service) reviewCallLive(ctx context.Context, c db.UrgentCall, state string, device wireids.DeviceID, now time.Time) {
 	id := assistantwire.LiveCallID(c.ID)
 	switch state {
-	case callAnswered:
+	case urgentcall.CallAnswered:
 		if device == "" {
 			return // the hub's own token: no device to show it on
 		}
@@ -214,7 +215,7 @@ func (s *Service) reviewCallLive(ctx context.Context, c db.UrgentCall, state str
 		if changed, _, _ := s.calls.put(call, call.StartedAt.Add(liveReviewMost), now); changed {
 			s.liveCallsChanged(ctx)
 		}
-	case callEnded, callDeclined, callMissed:
+	case urgentcall.CallEnded, urgentcall.CallDeclined, urgentcall.CallMissed:
 		if s.calls.remove(id) {
 			s.liveCallsChanged(ctx)
 		}

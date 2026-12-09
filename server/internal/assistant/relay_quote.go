@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -358,7 +359,7 @@ func (s *Service) quoteByIDOrWords(ctx context.Context, self string, items []pro
 		return nil, errors.New("not sent: this conversation received a passage. Select its own quote reference or the exact words of the passage, or send without quote")
 	}
 	words := oneLine(selector)
-	if utf8.RuneCountInString(words) >= urgentQuoteMin {
+	if utf8.RuneCountInString(words) >= urgentcall.QuoteMin {
 		for _, q := range candidates {
 			if excerpt := quoteExcerpt(q.Text, words); excerpt != "" {
 				if excerpt != q.Text || q.Truncated {

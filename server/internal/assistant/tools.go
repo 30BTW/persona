@@ -84,7 +84,7 @@ func (s *Service) Tools(ctx context.Context) []proto.Tool {
 	}
 	tools = append(tools, toolsNamed([]string{"todo_split", "todo_merge", "todo_external_run"})...)
 	tools = append(tools, toolsNamed(toolfold.TaskKernelToolNames)...)
-	if s.urgentOn(ctx) {
+	if s.urgentcall().On(ctx) {
 		tools = append(tools, toolsNamed([]string{"urgent_call"})...)
 	}
 	tools = append(tools, s.moduleTools(ctx)...)
@@ -441,7 +441,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		})
 		return pushgrade.AnswerText(s.lang(ctx), res, copied), nil
 	case "urgent_call":
-		return s.toolUrgentCall(ctx, machine, self, args) // urgent_call_tool.go
+		return s.urgentcall().Tool(ctx, machine, self, args) // urgentcall/urgent_call_tool.go
 	case "conversations_list":
 		return s.toolConversationsList(ctx, self, args)
 	case "conversations_switch":

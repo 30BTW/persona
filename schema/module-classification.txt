@@ -300,6 +300,7 @@ go server/internal/assistant/traytell core
 go server/internal/assistant/turnchanges core
 go server/internal/assistant/turnread core
 go server/internal/assistant/undeliveredbg core
+go server/internal/assistant/urgentcall core
 go server/internal/assistant/usagelimit core
 go server/internal/assistant/views core
 go server/internal/assistant/visualanswers core

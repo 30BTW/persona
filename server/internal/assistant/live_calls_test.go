@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -266,9 +267,9 @@ func TestLiveReviewCall(t *testing.T) {
 	s := ct.s
 	now := time.Now()
 	for _, c := range []db.UrgentCall{
-		{ID: "call_review", MachineID: "mac", Conversation: "review-conv", Matter: reviewMatterPrefix + "2026-W49", Why: urgentWhyReview,
-			State: callRinging, Attempt: 1, CreatedAt: now, RangAt: &now},
-		{ID: "call_urgent", MachineID: "mac", Conversation: "conv", Matter: "card:x", Why: "rule", State: callRinging, Attempt: 1, CreatedAt: now, RangAt: &now},
+		{ID: "call_review", MachineID: "mac", Conversation: "review-conv", Matter: urgentcall.ReviewMatterPrefix + "2026-W49", Why: urgentcall.WhyReview,
+			State: urgentcall.CallRinging, Attempt: 1, CreatedAt: now, RangAt: &now},
+		{ID: "call_urgent", MachineID: "mac", Conversation: "conv", Matter: "card:x", Why: "rule", State: urgentcall.CallRinging, Attempt: 1, CreatedAt: now, RangAt: &now},
 	} {
 		if err := ct.st.InsertUrgentCall(context.Background(), c); err != nil {
 			t.Fatal(err)

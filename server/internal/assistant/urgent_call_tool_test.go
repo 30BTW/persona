@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
+	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -94,8 +95,8 @@ func TestUrgentFallbackSuppressesChannelCopiesWhenPushSuppressed(t *testing.T) {
 				}
 				synctest.Wait()
 
-				if !strings.Contains(out, "Did not ring") || !strings.Contains(out, "("+skipOff+":") {
-					t.Fatalf("answer = %q, want gate skip prefix for %q", out, skipOff)
+				if !strings.Contains(out, "Did not ring") || !strings.Contains(out, "("+urgentcall.SkipOff+":") {
+					t.Fatalf("answer = %q, want gate skip prefix for %q", out, urgentcall.SkipOff)
 				}
 				if tc.wantClaimDelivered {
 					if !strings.Contains(out, tc.wantTextSubstr) {

@@ -48,7 +48,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.nudgeLoop(ctx)                    // the Lark bot's cards left unanswered (the lark module's nudge.go)
 	go s.sourceReportLoop(ctx)             // the reports back to where a todo was asked (todo_source.go)
 	s.startTodoReminders(ctx)              // the shared reminder loop (todo_plan.go)
-	go s.urgentLoop(ctx)                   // urgent calls' retries and reminders (urgent_call_loop.go)
+	go s.urgentcall().Loop(ctx)            // urgent calls' retries and reminders (urgentcall/urgent_call_loop.go)
 	go s.attentionLoop(ctx)                // the attention mode's end (attention.go)
 	go s.channelLoop(ctx)                  // the channels' runs that lost their watcher (channels.go)
 	go s.memoryDreamLoop(ctx)              // consolidating assistant memory, off by default

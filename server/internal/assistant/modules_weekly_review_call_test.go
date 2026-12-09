@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -32,7 +33,7 @@ func TestReviewMeetingCall(t *testing.T) {
 	c := ct.st.only(t)
 	ring := ct.hub.rings[0]
 	if ring.Kind != assistantwire.UrgentCallKindReview || ring.Title != "Weekly review meeting" || ring.ID != res.ID ||
-		c.Why != urgentWhyReview || c.Conversation == "" || string(ring.ConversationID) != c.Conversation || c.MachineID != "server" {
+		c.Why != urgentcall.WhyReview || c.Conversation == "" || string(ring.ConversationID) != c.Conversation || c.MachineID != "server" {
 		t.Fatalf("ring %+v, call %+v", ring, c)
 	}
 	ct.f.mu.Lock()
@@ -55,13 +56,13 @@ func TestReviewMeetingCall(t *testing.T) {
 	}
 
 	// Not an urgent matter: urgent calls on, one rings at once beside it, and today's count leaves it out.
-	if err := ct.st.PutSetting(ctx, urgentCallSettingsKey, urgentCallSettings{Enabled: true, Rules: defaultUrgentCallSettings().Rules,
-		DailyCap: 1, RetryMinutes: urgentRetryDefault}); err != nil {
+	if err := ct.st.PutSetting(ctx, urgentcall.SettingsKey, urgentcall.CallSettings{Enabled: true, Rules: urgentcall.DefaultCallSettings().Rules,
+		DailyCap: 1, RetryMinutes: urgentcall.RetryDefault}); err != nil {
 		t.Fatal(err)
 	}
 	calls, _ := ct.st.UrgentCallsSince(ctx, time.Now().Add(-time.Hour))
-	if countedMatters(calls) != 0 {
-		t.Fatalf("counted %d", countedMatters(calls))
+	if urgentcall.CountedMatters(calls) != 0 {
+		t.Fatalf("counted %d", urgentcall.CountedMatters(calls))
 	}
 	ct.report(c.ID, `{"state":"declined"}`)
 	if out := ct.call(moneyLoss); !strings.Contains(out, "Ringing") {
@@ -75,7 +76,7 @@ func TestReviewMeetingCall(t *testing.T) {
 	if state, found, err := port.MeetingCall(ctx, res.ID); err != nil || !found || state != assistantwire.WeeklyReviewMeetingCallMissed {
 		t.Fatalf("declined reads %q %v %v", state, found, err)
 	}
-	ct.s.urgentDue(ctx, time.Now().Add(time.Hour))
+	ct.s.urgentcall().RunDueSteps(ctx, time.Now().Add(time.Hour))
 	if ct.hub.ringCount() != 2 { // the review's and the urgent matter's
 		t.Fatalf("rang again: %d", ct.hub.ringCount())
 	}
@@ -97,7 +98,7 @@ func TestReviewMeetingCallAgain(t *testing.T) {
 		t.Fatalf("while ringing: %+v %v", busy, err)
 	}
 	c, _, _ := ct.st.UrgentCall(ctx, first.ID.String())
-	ct.s.urgentDue(ctx, c.NextAt.Add(time.Second)) // nobody answered and no phone said so
+	ct.s.urgentcall().RunDueSteps(ctx, c.NextAt.Add(time.Second)) // nobody answered and no phone said so
 	if state, _, _ := port.MeetingCall(ctx, first.ID); state != assistantwire.WeeklyReviewMeetingCallMissed || len(ct.pushTitles()) != 0 {
 		t.Fatalf("unanswered %q, pushes %v", state, ct.pushTitles())
 	}
@@ -136,10 +137,10 @@ func TestReviewMeetingCallAgain(t *testing.T) {
 // pushes anything, and a ring no phone took is not the next call's conversation's end.
 func TestReviewMeetingCallNotRung(t *testing.T) {
 	ctx := context.Background()
-	ct := newCallTest(t, false, func(s *urgentCallSettings) { s.Quiet = &urgentQuiet{Start: "00:00", End: "23:59"} })
+	ct := newCallTest(t, false, func(s *urgentcall.CallSettings) { s.Quiet = &urgentcall.Quiet{Start: "00:00", End: "23:59"} })
 	ct.f.withMachine()
 	port := weeklyReviewPort{s: ct.s}
-	if (&urgentQuiet{Start: "00:00", End: "23:59"}).inQuiet(time.Now().In(ct.s.location(ctx))) {
+	if (&urgentcall.Quiet{Start: "00:00", End: "23:59"}).InQuiet(time.Now().In(ct.s.location(ctx))) {
 		if res, err := port.CallMeeting(ctx, reviewCall); err != nil || !res.Quiet || res.ID != "" || ct.hub.ringCount() != 0 {
 			t.Fatalf("quiet: %+v %v", res, err)
 		}
@@ -152,7 +153,7 @@ func TestReviewMeetingCallNotRung(t *testing.T) {
 	if res, err := port2.CallMeeting(ctx, reviewCall); err != nil || res.Quiet || res.ID != "" {
 		t.Fatalf("no phone: %+v %v", res, err)
 	}
-	if c := ct2.st.only(t); c.State != callFailed || len(ct2.pushTitles()) != 0 {
+	if c := ct2.st.only(t); c.State != urgentcall.CallFailed || len(ct2.pushTitles()) != 0 {
 		t.Fatalf("no phone: %+v, pushes %v", c, ct2.pushTitles())
 	}
 }

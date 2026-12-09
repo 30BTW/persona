@@ -1533,6 +1533,22 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   which stay in the root and set the book through `hooks.go`. Those forwarders are the move's debt, listed in the map's
   header: the ones #19908's files read go when that lane can name the component, the others as their callers are next
   edited.
+- **The urgent calls' component** is `assistant/urgentcall` (#7891): the owner's urgent-call settings and their
+  routes, the `urgent_call` tool and its gates, the ring through the hub's `call.ring`, what the phones report, and
+  the loop that rings a missed matter once more and then pushes and reminds, `urgent_call.go`, `urgent_call_loop.go`
+  and `urgent_call_tool.go` moved with the codemod (`server/scripts/assistant_extract/urgentcall.map` has the replay
+  command). Its state (the loop's wake-up) is the component's, held by the `Service` in one field in its place; the
+  root reaches it through `s.urgentcall()` (`urgentcall_wire.go`, with its `Host` over `platform.Base` and
+  `platform.Routes`), which makes it on first use. What the component asks of the rest stays behind the `Host` in
+  narrow words (whether a text or its track is redacted, the main conversation a test call rings for, the call's card
+  source, the hub's ring), so no root type is in its signatures; `BusHub.CallRing` stays in the wire file as a method
+  of the root's hub client. The owner's "what counts as urgent" list in `persona_settings` stays in
+  `urgent_call_rules.go`, because it is built from the settings tool's own types. The review meeting's call words the
+  calls share (its why, its review, how long it may last) moved into the component; `modules_weekly_review_call.go`
+  names them from there. The root's integration tests stay in the root while they ring through a `Service`, and run
+  the loop's due steps, start from the default settings and count the day's matters through `hooks.go`; the live
+  judge's cases and checks (`urgentcall/testdata/judge/urgent_call.json`) and the owner-quote table, which need no
+  root production code, are the component's own. No file of #19908's lane changed.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
