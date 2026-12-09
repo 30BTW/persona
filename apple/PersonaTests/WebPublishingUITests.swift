@@ -1,6 +1,7 @@
 import Foundation
 import PersonaWire
 import Testing
+import WebKit
 @testable import Persona
 
 @MainActor
@@ -763,6 +764,240 @@ struct WebPublishingUITests {
         )
         interaction.group = group
         return interaction
+    }
+
+    // MARK: Page sign-in and page data (#26631)
+
+    private func storageModel(_ hub: FakeHub, artifacts: [String], cleared: (() -> Void)? = nil) -> PublishedPagesModel {
+        hub.on("GET", "/api/v1/artifacts/config", json: UIFixture.configJSON(enabled: true, origin: "https://pages.example.com"))
+        hub.on("GET", "/api/v1/artifacts", json: #"{"artifacts":[\#(artifacts.joined(separator: ","))],"globally_paused":false}"#)
+        hub.on("GET", "/api/v1/artifact-drafts", json: #"{"drafts":[]}"#)
+        return PublishedPagesModel(deps: .init(
+            api: { hub.client },
+            appURL: { UIFixture.appURL },
+            group: { "" },
+            onConfigResolved: { _, _ in },
+            clearLiveWebData: { cleared?() }
+        ))
+    }
+
+    private static let ownerSessionJSON = #"{"public_url":"https://pages.example.com/s/live_1/","claim_url":"https://pages.example.com/s/live_1/__persona/claim?c=one_time","claim_expires_at":"2026-12-09T09:01:00Z"}"#
+
+    @Test func openingALivePageSignsInAsTheOwnerAndSharesOnlyThePublicLink() async throws {
+        let hub = FakeHub()
+        let model = storageModel(hub, artifacts: [StateFixture.artifact(keys: 2, bytes: 90, locked: false),
+                                                 UIFixture.activeArtifactJSON.replacingOccurrences(of: "\"art_1\"", with: "\"art_older\"")])
+        hub.on("POST", "/api/v1/artifacts/owner-session", json: Self.ownerSessionJSON)
+        await model.load()
+        #expect(model.supportsPageStorage)
+        let page = try #require(model.artifacts.first { $0.id == .init("art_1") && $0.supportsPageStorage })
+
+        let target = try #require(await model.liveTarget(for: page))
+        #expect(target.isLivePage)
+        // It opens through the one-time claim link, which signs the in-app store in as the owner...
+        #expect(target.initialURL.absoluteString == "https://pages.example.com/s/live_1/__persona/claim?c=one_time")
+        #expect(target.claimURL == target.initialURL)
+        // ...and shares, copies and reloads only the public link, which carries no code.
+        #expect(target.publicURL.absoluteString == "https://pages.example.com/s/live_1/")
+        #expect(target.shareURL == target.publicURL)
+        #expect(target.shareURL?.absoluteString.contains("__persona") == false && target.shareURL?.query() == nil)
+        // Live pages keep sign-in and browser data in the persistent store; previews never do.
+        #expect(target.dataStore == .live)
+        #expect(target.ownerSignIn != nil)
+        let preview = WebPublishingPreviewTarget.preview(title: "Draft", url: URL(string: UIFixture.previewURL)!)
+        #expect(preview.dataStore == .ephemeral && preview.shareURL == nil && preview.claimURL == nil && preview.ownerSignIn == nil)
+        let body = try JSON.decoder.decode([String: JSONValue].self, from: try #require(hub.sent("POST", "/api/v1/artifacts/owner-session").last?.body))
+        #expect(body == ["artifact_id": .string("art_1")])
+
+        // Safari gets a fresh claim link every time (a claim works once).
+        #expect(try #require(await model.ownerSafariURL(for: page)).absoluteString.contains("__persona/claim?c="))
+        #expect(hub.sent("POST", "/api/v1/artifacts/owner-session").count == 2)
+
+        // The page's own sign-in, caught in the view, asks for its return path.
+        let signIn = try #require(target.ownerSignIn)
+        #expect(await signIn("/s/live_1/day-2")?.claimURL.absoluteString.contains("__persona/claim") == true)
+        let again = try JSON.decoder.decode([String: JSONValue].self, from: try #require(hub.sent("POST", "/api/v1/artifacts/owner-session").last?.body))
+        #expect(again == ["return_to": .string("/s/live_1/day-2")])
+
+        // A claim link off the publishing origin is refused, and nothing opens.
+        hub.on("POST", "/api/v1/artifacts/owner-session", json: Self.ownerSessionJSON.replacingOccurrences(of: "https://pages.example.com/s/live_1/__persona", with: "https://app.example.com/s/live_1/__persona"))
+        #expect(await model.liveTarget(for: page) == nil)
+        #expect(model.errorByArtifact[page.id] != nil)
+
+        // A hub without page sign-in opens the public link as before, without asking for a session.
+        let sessions = hub.sent("POST", "/api/v1/artifacts/owner-session").count
+        let older = try #require(model.artifacts.first { !$0.supportsPageStorage })
+        let plain = try #require(await model.liveTarget(for: older))
+        #expect(plain.claimURL == nil && plain.ownerSignIn == nil && plain.dataStore == .live)
+        #expect(plain.publicURL.absoluteString == "https://pages.example.com/s/live_token/")
+        #expect(hub.sent("POST", "/api/v1/artifacts/owner-session").count == sessions)
+    }
+
+    @Test func publishedConfirmationCardOpensThePageAsItsOwner() async throws {
+        let hub = FakeHub()
+        hub.on("POST", "/api/v1/artifact-drafts/draft_1/publish", json: #"{"artifact":\#(StateFixture.artifact(keys: 0, bytes: 0, locked: false))}"#)
+        hub.on("POST", "/api/v1/artifacts/owner-session", json: Self.ownerSessionJSON)
+        let payload = try #require(makeWebPublishInteraction(previewURL: UIFixture.previewURL).webPublishPayload)
+        let model = WebPublishConfirmModel(payload: payload, config: try decodeConfig(),
+                                           deps: .init(api: { hub.client }, appURL: { UIFixture.appURL }))
+        _ = try #require(await model.publish())
+        let publicURL = try #require(model.validatedPublishedURL)
+        let target = await model.liveTarget(publicURL: publicURL)
+        #expect(target.claimURL?.absoluteString == "https://pages.example.com/s/live_1/__persona/claim?c=one_time")
+        #expect(target.shareURL == publicURL && target.dataStore == .live && target.ownerSignIn != nil)
+    }
+
+    @Test func liveStoreIsPersistentWithOneFixedIdentityAndSignOutClearsIt() async throws {
+        let store = PublishingWebDataStore.live.make()
+        #expect(store.isPersistent)
+        #expect(store.identifier == WebPublishing.liveWebDataStoreID)
+        #expect(PublishingWebDataStore.live.make().identifier == store.identifier)
+        #expect(!PublishingWebDataStore.ephemeral.make().isPersistent)
+
+        let cookie = try #require(HTTPCookie(properties: [.name: "persona_owner_dev", .value: "sid", .domain: "pages.example.invalid", .path: "/"]))
+        await store.httpCookieStore.setCookie(cookie)
+        #expect(await store.httpCookieStore.allCookies().contains { $0.domain == "pages.example.invalid" })
+        await PublishingWebDataStore.clearLive()
+        #expect(await PublishingWebDataStore.live.make().httpCookieStore.allCookies().isEmpty)
+    }
+
+    @Test func signOutOfAllPagesEndsEverySessionThenClearsTheInAppStore() async throws {
+        let hub = FakeHub()
+        var cleared = 0
+        let model = storageModel(hub, artifacts: [StateFixture.artifact(keys: 0, bytes: 0, locked: false)]) { cleared += 1 }
+        await model.load()
+        hub.on("POST", "/api/v1/artifacts/owner-sessions/revoke-all", json: #"{"revoked":2}"#)
+        #expect(await model.signOutOfAllPages())
+        #expect(hub.sent("POST", "/api/v1/artifacts/owner-sessions/revoke-all").count == 1)
+        #expect(cleared == 1 && !model.isSigningOutAll)
+
+        // When the hub cannot end the sessions, the in-app store is kept and the failure shown.
+        hub.on("POST", "/api/v1/artifacts/owner-sessions/revoke-all") { _ in throw APIError(status: 503, message: "Unavailable") }
+        #expect(!(await model.signOutOfAllPages()))
+        #expect(cleared == 1)
+        #expect(model.bannerError == "Unavailable")
+    }
+
+    @Test func pageDataPanelLoadsSearchesPagesAndShowsWhoChangedEachItem() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/artifacts/art_1/state") { req in
+            switch (req.query["scope"], req.query["prefix"], req.query["cursor"]) {
+            case ("mine"?, nil, nil): Data(StateFixture.page(keys: ["progress:1", "todos"], next: "dG9kb3M").utf8)
+            case ("mine"?, nil, "dG9kb3M"?): Data(StateFixture.page(keys: ["zz"]).utf8)
+            case ("public-read"?, "prog"?, nil): Data(StateFixture.page(keys: ["progress:2"], locked: true).utf8)
+            default: Data(StateFixture.page(keys: []).utf8)
+            }
+        }
+        let artifact = try JSON.decoder.decode(WebPublishing.Artifact.self, from: Data(StateFixture.artifact(keys: 5, bytes: 300, locked: false).utf8))
+        let model = ArtifactStateModel(artifact: artifact, deps: .init(api: { hub.client }))
+        await model.load()
+        #expect(model.loadState == .ready)
+        #expect(model.items.map(\.key) == ["progress:1", "todos"])
+        #expect(WebPublishingText.stateWriterLabel(model.items[0].updatedBy) == String(localized: "Changed by the assistant [Web Publishing]"))
+        #expect(WebPublishingText.stateWriterLabel(model.items[1].updatedBy) == String(localized: "Changed by the page [Web Publishing]"))
+        #expect(WebPublishingText.stateWriterLabel(.ownerApp) == String(localized: "Changed by you in Persona [Web Publishing]"))
+        #expect(model.scopeKeyCount == 4)
+        #expect(abs(model.pageFraction - 300.0 / 10_485_760) < 1e-12)
+        #expect(abs(model.ownerFraction - 4096.0 / 104_857_600) < 1e-12)
+
+        await model.loadMore()
+        #expect(model.items.map(\.key) == ["progress:1", "todos", "zz"])
+        #expect(model.nextCursor == nil)
+
+        model.scope = .publicRead
+        model.prefix = " prog "
+        await model.load()
+        #expect(hub.sent("GET", "/api/v1/artifacts/art_1/state").last?.query == ["scope": "public-read", "prefix": "prog", "limit": "50"])
+        #expect(model.items.map(\.key) == ["progress:2"])
+        #expect(model.locked)
+
+        // A start no key can have asks nothing and shows nothing.
+        let asked = hub.sent("GET", "/api/v1/artifacts/art_1/state").count
+        model.prefix = "a b"
+        await model.load()
+        #expect(!model.prefixIsValid && model.items.isEmpty)
+        #expect(hub.sent("GET", "/api/v1/artifacts/art_1/state").count == asked)
+    }
+
+    @Test func pageDataPanelDeletesClearsLocksAndExports() async throws {
+        let hub = FakeHub()
+        var listed = ["progress:1", "todos"]
+        hub.on("GET", "/api/v1/artifacts/art_1/state") { _ in Data(StateFixture.page(keys: listed).utf8) }
+        hub.on("GET", "/api/v1/artifacts/art_1/state/item", json: StateFixture.itemResponse)
+        hub.on("DELETE", "/api/v1/artifacts/art_1/state/item", json: #"{"deleted":true}"#)
+        hub.on("DELETE", "/api/v1/artifacts/art_1/state") { _ in
+            listed = []
+            return Data(#"{"deleted":2}"#.utf8)
+        }
+        hub.on("GET", "/api/v1/artifacts/art_1/state/export", json: #"{"format":"persona.artifact.state.v1","title":"Trip checklist","scopes":{"mine":{}}}"#)
+        let artifact = try JSON.decoder.decode(WebPublishing.Artifact.self, from: Data(StateFixture.artifact(keys: 2, bytes: 30, locked: false, revision: 9).utf8))
+        var updated: [WebPublishing.Artifact] = []
+        let model = ArtifactStateModel(artifact: artifact, deps: .init(api: { hub.client }, onArtifactUpdated: { updated.append($0) }))
+        await model.load()
+
+        // A value as the page wrote it.
+        guard case .success(let value) = await model.value(of: model.items[1]) else { Issue.record("no value"); return }
+        #expect(value.json.hasPrefix("{\n  \"zeta\": 1,"))
+
+        // Delete one item at the revision shown.
+        let first = model.items[0]
+        #expect(await model.delete(first))
+        #expect(hub.sent("DELETE", "/api/v1/artifacts/art_1/state/item").last?.headers["If-Match"] == "\"1\"")
+        #expect(hub.sent("DELETE", "/api/v1/artifacts/art_1/state/item").last?.query == ["scope": "mine", "key": "progress:1"])
+        #expect(!model.items.contains { $0.key == "progress:1" })
+
+        // Changed meanwhile: nothing is deleted, the list is read again and the reason shown.
+        hub.on("DELETE", "/api/v1/artifacts/art_1/state/item") { _ in
+            throw APIError(status: 409, message: "Changed", fields: ["code": "revision_conflict"])
+        }
+        #expect(!(await model.delete(model.items[0])))
+        #expect(model.errorMessage == String(localized: "This item changed since it was shown. Check its new value and try again. [Web Publishing]"))
+
+        // Clear the scope shown.
+        #expect(await model.clear() == 2)
+        #expect(hub.sent("DELETE", "/api/v1/artifacts/art_1/state").last?.query == ["scope": "mine"])
+        #expect(model.items.isEmpty)
+
+        // The read-only lock, tried again at the page's new revision when it changed meanwhile.
+        var patches = 0
+        hub.on("PATCH", "/api/v1/artifacts/art_1") { req in
+            patches += 1
+            let body = try JSON.decoder.decode([String: JSONValue].self, from: try #require(req.body))
+            if body["expected_revision"] == .number(9) {
+                throw APIError(status: 409, message: "Changed", fields: ["code": "revision_conflict"])
+            }
+            #expect(body == ["expected_revision": .number(12), "owner_state_locked": .bool(true)])
+            return Data(#"{"artifact":\#(StateFixture.artifact(keys: 0, bytes: 0, locked: true, revision: 13))}"#.utf8)
+        }
+        hub.on("GET", "/api/v1/artifacts/art_1", json: #"{"artifact":\#(StateFixture.artifact(keys: 0, bytes: 0, locked: false, revision: 12))}"#)
+        await model.setLocked(true)
+        #expect(patches == 2)
+        #expect(model.locked && model.errorMessage == nil)
+        #expect(updated.map(\.revision) == [13])
+
+        // Export to a file the share sheet hands on.
+        let file = try #require(await model.export())
+        #expect(file.lastPathComponent == "page-data-art_1.json")
+        #expect(try String(contentsOf: file, encoding: .utf8).contains("persona.artifact.state.v1"))
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    @Test func permanentDeleteWarnsAboutSavedDataAndExportsItFirst() async throws {
+        let hub = FakeHub()
+        let model = storageModel(hub, artifacts: [StateFixture.artifact(keys: 3, bytes: 2048, locked: false, id: "art_2", status: "revoked")])
+        hub.on("GET", "/api/v1/artifacts/art_2/state/export", json: #"{"format":"persona.artifact.state.v1","scopes":{}}"#)
+        await model.load()
+        let revoked = try #require(model.artifacts.first)
+        #expect(revoked.canPermanentDelete && revoked.hasStoredData)
+        let warning = WebPublishingText.permanentDeleteDataWarning(keys: 3, bytes: 2048)
+        #expect(warning.contains("3") && warning.contains(WebPublishingText.formattedBytes(2048)))
+        #expect(WebPublishingText.permanentDeleteDataWarning(keys: 1, bytes: 10) != WebPublishingText.permanentDeleteDataWarning(keys: 2, bytes: 10))
+
+        let file = try #require(await model.exportData(of: revoked))
+        #expect(hub.sent("GET", "/api/v1/artifacts/art_2/state/export").last?.query == ["scope": "all"])
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(hub.sent("POST", "/api/v1/artifacts/art_2/permanent-delete").isEmpty)
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
     }
 }
 

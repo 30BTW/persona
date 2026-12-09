@@ -70,6 +70,23 @@ final class WebPublishConfirmModel {
         return artifact.validatedURL(config: config, appURL: appURL)
     }
 
+    /// The published page opened in the app as its owner (#26631): signed in through a one-time claim link when the
+    /// hub has page sign-in, else the page as visitors see it. `publicURL` is the validated public link.
+    func liveTarget(publicURL: URL) async -> WebPublishingPreviewTarget {
+        guard case .published(let artifact) = phase, artifact.supportsPageStorage else {
+            return .live(title: payload.title, publicURL: publicURL, claimURL: nil, ownerSignIn: nil)
+        }
+        let launch = try? await WebPublishingOwnerAccess.launch(api: deps?.api(), config: config, appURL: deps?.appURL(),
+                                                                artifactID: artifact.id).get()
+        let signIn = WebPublishingOwnerAccess.signIn(
+            api: { [weak self] in self?.deps?.api() },
+            config: { [weak self] in self?.config },
+            appURL: { [weak self] in self?.deps?.appURL() },
+            artifactID: artifact.id
+        )
+        return .live(title: artifact.title, publicURL: launch?.publicURL ?? publicURL, claimURL: launch?.claimURL, ownerSignIn: signIn)
+    }
+
     var hasSecretWarnings: Bool {
         payload.warnings.contains { $0.kind == .secretSuspected }
     }

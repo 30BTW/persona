@@ -271,6 +271,10 @@ nonisolated enum WebPublishing {
         let files: [FileEntry]?
         let createdAt: Date
         let updatedAt: Date
+        /// The page's stored data (#26565); nil from a hub without page storage.
+        let stateBytes: Int64?
+        let stateKeyCount: Int?
+        let ownerStateLocked: Bool?
 
         var origin: Origin {
             Origin(
@@ -282,6 +286,16 @@ nonisolated enum WebPublishing {
                 todoID: sourceTodoID,
                 todoTitle: sourceTodoTitle
             )
+        }
+
+        /// The hub keeps page data and page sign-in (it reports the page's data totals).
+        var supportsPageStorage: Bool {
+            stateBytes != nil
+        }
+
+        /// The page holds stored data, which permanent deletion removes with it.
+        var hasStoredData: Bool {
+            (stateKeyCount ?? 0) > 0
         }
 
         var effectiveStatus: EffectiveStatus {
@@ -333,6 +347,9 @@ nonisolated enum WebPublishing {
             case linkUnavailable = "link_unavailable"
             case createdAt = "created_at"
             case updatedAt = "updated_at"
+            case stateBytes = "state_bytes"
+            case stateKeyCount = "state_key_count"
+            case ownerStateLocked = "owner_state_locked"
         }
     }
 

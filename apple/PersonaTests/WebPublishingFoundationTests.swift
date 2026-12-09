@@ -438,6 +438,134 @@ struct WebPublishingFoundationTests {
         let bytes = try #require(sent.first?.body)
         return try JSON.decoder.decode([String: JSONValue].self, from: bytes)
     }
+
+    // MARK: Page sign-in and page data (#26631)
+
+    @Test func decodesPageStorageTotalsAndOlderHubsWithout() throws {
+        let withData = try JSON.decoder.decode(WebPublishing.Artifact.self, from: Data(StateFixture.artifact(keys: 3, bytes: 2048, locked: true).utf8))
+        #expect(withData.supportsPageStorage)
+        #expect(withData.hasStoredData)
+        #expect(withData.stateKeyCount == 3 && withData.stateBytes == 2048)
+        #expect(withData.ownerStateLocked == true)
+        let empty = try JSON.decoder.decode(WebPublishing.Artifact.self, from: Data(StateFixture.artifact(keys: 0, bytes: 0, locked: false).utf8))
+        #expect(empty.supportsPageStorage && !empty.hasStoredData)
+        // A hub from before page storage sends none of the fields: no sign-in, no data panel.
+        let older = try JSON.decoder.decode(WebPublishing.Artifact.self, from: Data(Fixture.artifact.utf8))
+        #expect(!older.supportsPageStorage && !older.hasStoredData)
+        #expect(older.stateBytes == nil && older.ownerStateLocked == nil)
+    }
+
+    @Test func ownerSessionKeepsTheClaimLinkApartFromThePublicLink() throws {
+        let config = try JSON.decoder.decode(WebPublishing.Config.self, from: Data(Fixture.config().utf8))
+        func launch(_ publicURL: String, _ claimURL: String) throws -> WebPublishing.OwnerLaunch? {
+            let json = #"{"public_url":"\#(publicURL)","claim_url":"\#(claimURL)","claim_expires_at":"2026-12-09T09:01:00Z"}"#
+            return try JSON.decoder.decode(WebPublishing.OwnerSession.self, from: Data(json.utf8))
+                .validatedLaunch(config: config, appURL: Fixture.appURL)
+        }
+        let ok = try #require(try launch("https://pages.example.com/s/live_1/", "https://pages.example.com/s/live_1/__persona/claim?c=code_1"))
+        #expect(ok.publicURL.absoluteString == "https://pages.example.com/s/live_1/")
+        #expect(ok.claimURL.absoluteString == "https://pages.example.com/s/live_1/__persona/claim?c=code_1")
+        // The public link, the only one shared, never carries the code or the sign-in route.
+        #expect(!ok.publicURL.absoluteString.contains("__persona") && ok.publicURL.query() == nil)
+
+        // Every link must be on the publishing origin, for the same page, with nothing but the code.
+        #expect(try launch("https://pages.example.com/s/live_1/", "https://app.example.com/s/live_1/__persona/claim?c=x") == nil)
+        #expect(try launch("https://app.example.com/s/live_1/", "https://pages.example.com/s/live_1/__persona/claim?c=x") == nil)
+        #expect(try launch("https://pages.example.com/s/live_1/", "https://pages.example.com/s/other/__persona/claim?c=x") == nil)
+        #expect(try launch("https://pages.example.com/s/live_1/", "https://pages.example.com/s/live_1/__persona/claim?c=x&next=y") == nil)
+        #expect(try launch("https://pages.example.com/s/live_1/", "https://pages.example.com/s/live_1/__persona/claim?c=") == nil)
+        #expect(try launch("https://pages.example.com/s/live_1/", "https://pages.example.com/s/live_1/__persona/login?c=x") == nil)
+        #expect(try launch("https://pages.example.com/s/live_1/", "https://pages.example.com/s/live_1/__persona/claim?c=x#f") == nil)
+        #expect(try launch("https://pages.example.com/p/live_1/", "https://pages.example.com/p/live_1/__persona/claim?c=x") == nil)
+    }
+
+    @Test func recognizesThePagesOwnSignInAndItsReturnPath() {
+        let page = URL(string: "https://pages.example.com/s/live_1/__persona/claim?c=x")!
+        typealias Request = WebPublishing.OwnerSignInRequest
+        // The page's sign-in on the publishing origin, and the web app's sign-in it redirects to.
+        #expect(Request(URL(string: "https://pages.example.com/s/live_1/__persona/login?return_to=%2Fs%2Flive_1%2Fday-2"), publishingOrigin: page)
+                == .signIn(returnTo: "/s/live_1/day-2"))
+        #expect(Request(URL(string: "https://app.example.com/artifacts/sign-in?return_to=%2Fs%2Flive_1%2F"), publishingOrigin: page)
+                == .signIn(returnTo: "/s/live_1/"))
+        // A return path that is not a page's falls back to the page's home (nil).
+        #expect(Request(URL(string: "https://app.example.com/artifacts/sign-in?return_to=https%3A%2F%2Fevil.example"), publishingOrigin: page)
+                == .signIn(returnTo: nil))
+        #expect(Request(URL(string: "https://pages.example.com/s/live_1/__persona/login"), publishingOrigin: page) == .signIn(returnTo: nil))
+        // Anything else is an ordinary navigation.
+        #expect(Request(URL(string: "https://pages.example.com/s/live_1/about.html"), publishingOrigin: page) == .none)
+        #expect(Request(URL(string: "https://pages.example.com/artifacts/sign-in"), publishingOrigin: page) == .none)
+        #expect(Request(URL(string: "https://evil.example/s/x/__persona/login"), publishingOrigin: page) == .none)
+        #expect(Request(nil, publishingOrigin: page) == .none)
+    }
+
+    @Test func sendsOwnerSessionAndPageDataRequests() async throws {
+        let hub = FakeHub()
+        let session = #"{"public_url":"https://pages.example.com/s/live_1/","claim_url":"https://pages.example.com/s/live_1/__persona/claim?c=a","claim_expires_at":"2026-12-09T09:01:00Z"}"#
+        hub.on("POST", "/api/v1/artifacts/owner-session", json: session)
+        hub.on("POST", "/api/v1/artifacts/owner-sessions/revoke-all", json: #"{"revoked":3}"#)
+        hub.on("GET", "/api/v1/artifacts/art_1/state", json: StateFixture.page(keys: ["progress:1", "todos"], next: "dG9kb3M"))
+        hub.on("GET", "/api/v1/artifacts/art_1/state/item", json: StateFixture.itemResponse)
+        hub.on("DELETE", "/api/v1/artifacts/art_1/state/item", json: #"{"deleted":true}"#)
+        hub.on("DELETE", "/api/v1/artifacts/art_1/state", json: #"{"deleted":4}"#)
+        hub.on("GET", "/api/v1/artifacts/art_1/state/export", json: #"{"format":"persona.artifact.state.v1","scopes":{}}"#)
+        hub.on("PATCH", "/api/v1/artifacts/art_1", json: #"{"artifact":\#(StateFixture.artifact(keys: 2, bytes: 90, locked: true))}"#)
+        let api = hub.client
+        let id = WebPublishing.ArtifactID("art_1")
+
+        _ = try await api.mintOwnerSession(id)
+        _ = try await api.mintOwnerSession(returnTo: "/s/live_1/day-2")
+        let bodies = try hub.sent("POST", "/api/v1/artifacts/owner-session").map {
+            try JSON.decoder.decode([String: JSONValue].self, from: try #require($0.body))
+        }
+        // Exactly one of the two, as the hub requires.
+        #expect(bodies == [["artifact_id": .string("art_1")], ["return_to": .string("/s/live_1/day-2")]])
+        #expect(try await api.revokeAllWebPageSessions() == 3)
+
+        let page = try await api.listArtifactState(id, scope: .publicRead, prefix: "prog", cursor: "abc")
+        #expect(hub.sent("GET", "/api/v1/artifacts/art_1/state").last?.query == ["scope": "public-read", "prefix": "prog", "limit": "50", "cursor": "abc"])
+        #expect(page.items.map(\.key) == ["progress:1", "todos"])
+        #expect(page.items.first?.updatedBy == .assistant)
+        #expect(page.nextCursor == "dG9kb3M")
+        #expect(page.usage.bytes == 300 && page.usage.keys == 5 && page.usage.keys(in: .publicRead) == 1)
+        #expect(page.limits.maxPageBytes == 10_485_760 && page.ownerBytes == 4096 && !page.locked)
+        _ = try await api.listArtifactState(id, scope: .mine)
+        #expect(hub.sent("GET", "/api/v1/artifacts/art_1/state").last?.query == ["scope": "mine", "limit": "50"])
+
+        let value = try await api.artifactStateItem(id, scope: .mine, key: "todos")
+        #expect(hub.sent("GET", "/api/v1/artifacts/art_1/state/item").last?.query == ["scope": "mine", "key": "todos"])
+        #expect(value.item.rev == 7 && value.item.updatedBy == .ownerPage)
+        // The value as the page wrote it: its own member order, formatted.
+        #expect(value.json == "{\n  \"zeta\": 1,\n  \"alpha\": [\n    \"a, b\",\n    {}\n  ]\n}")
+
+        #expect(try await api.deleteArtifactStateItem(id, scope: .mine, key: "todos", ifMatch: 7))
+        let delete = try #require(hub.sent("DELETE", "/api/v1/artifacts/art_1/state/item").last)
+        #expect(delete.query == ["scope": "mine", "key": "todos"])
+        #expect(delete.headers["If-Match"] == "\"7\"")
+        #expect(try await api.clearArtifactState(id, scope: .publicRead) == 4)
+        #expect(hub.sent("DELETE", "/api/v1/artifacts/art_1/state").last?.query == ["scope": "public-read"])
+        let export = try await api.exportArtifactState(id)
+        #expect(hub.sent("GET", "/api/v1/artifacts/art_1/state/export").last?.query == ["scope": "all"])
+        #expect(String(decoding: export, as: UTF8.self).contains("persona.artifact.state.v1"))
+
+        let locked = try await api.setArtifactStateLocked(id, locked: true, expectedRevision: 9)
+        #expect(locked.ownerStateLocked == true)
+        let patch = try JSON.decoder.decode([String: JSONValue].self, from: try #require(hub.sent("PATCH", "/api/v1/artifacts/art_1").last?.body))
+        #expect(patch == ["expected_revision": .number(9), "owner_state_locked": .bool(true)])
+    }
+
+    @Test func rawJSONReadsAValueAsWrittenAndFormatsIt() {
+        let data = Data(#"{"item":{"key":"k","value":{"b":"}\"]","a":[1,2.5e3,true,null]},"rev":1},"next":[]}"#.utf8)
+        #expect(RawJSON.text(at: ["item", "value"], in: data) == #"{"b":"}\"]","a":[1,2.5e3,true,null]}"#)
+        #expect(RawJSON.text(at: ["item", "rev"], in: data) == "1")
+        #expect(RawJSON.text(at: ["next"], in: data) == "[]")
+        #expect(RawJSON.text(at: ["item", "missing"], in: data) == nil)
+        #expect(RawJSON.text(at: ["item"], in: Data("[1]".utf8)) == nil)
+        #expect(RawJSON.pretty(#"{"b":"}\"]","a":[1,{}]}"#) == "{\n  \"b\": \"}\\\"]\",\n  \"a\": [\n    1,\n    {}\n  ]\n}")
+        #expect(RawJSON.pretty(#""a, b""#) == #""a, b""#)
+        #expect(RawJSON.pretty("42") == "42")
+        #expect(WebPublishing.isValidStatePrefix("progress:day-1/a_b.c"))
+        #expect(!WebPublishing.isValidStatePrefix("a b") && !WebPublishing.isValidStatePrefix("a..b") && !WebPublishing.isValidStatePrefix("日"))
+    }
 }
 
 private nonisolated enum Fixture {
@@ -558,4 +686,33 @@ private nonisolated final class PublishingHTTPFixture: URLProtocol, @unchecked S
     }
 
     override func stopLoading() {}
+}
+
+/// Page storage fixtures (#26631): the hub's owner API shapes (docs/server/web-publishing.md "Owner API").
+nonisolated enum StateFixture {
+    static func artifact(keys: Int, bytes: Int64, locked: Bool, id: String = "art_1", status: String = "active",
+                         revision: Int64 = 9) -> String {
+        """
+        {"artifact_id":"\(id)","title":"Trip checklist","status":"\(status)","expired":false,"current_version":3,
+        "revision":\(revision),"network_level":"standard","allow_downloads":false,"entry_path":"index.html",
+        "content_sha256":"sha","total_bytes":1024,"file_count":2,"auto_update_enabled":false,"can_toggle_auto_update":true,
+        "view_count":3,"url":\(status == "active" ? "\"https://pages.example.com/s/live_1/\"" : "null"),
+        "created_at":"2026-12-06T08:00:00Z","updated_at":"2026-12-07T08:00:00Z",
+        "state_bytes":\(bytes),"state_key_count":\(keys),"owner_state_locked":\(locked)}
+        """
+    }
+
+    static func page(keys: [String], next: String? = nil, locked: Bool = false, mineKeys: Int = 4) -> String {
+        let items = keys.enumerated().map { i, key in
+            #"{"key":"\#(key)","scope":"mine","rev":\#(i + 1),"bytes":\#(10 * (i + 1)),"updated_at":"2026-12-09T08:00:00Z","updated_by":"\#(i == 0 ? "assistant" : "owner_page")"}"#
+        }
+        return """
+        {"items":[\(items.joined(separator: ","))],"next_cursor":\(next.map { "\"\($0)\"" } ?? "null"),
+        "usage":{"mine_bytes":200,"mine_keys":\(mineKeys),"public_read_bytes":100,"public_read_keys":1},"owner_bytes":4096,
+        "limits":{"max_value_bytes":262144,"max_page_bytes":10485760,"max_page_keys":5000,"max_owner_bytes":104857600},
+        "locked":\(locked)}
+        """
+    }
+
+    static let itemResponse = #"{"item":{"key":"todos","scope":"mine","value":{"zeta":1,"alpha":["a, b",{}]},"rev":7,"bytes":30,"updated_at":"2026-12-09T08:00:00Z","updated_by":"owner_page"}}"#
 }

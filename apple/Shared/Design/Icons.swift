@@ -632,6 +632,10 @@ extension Theme {
         static let servedPage = "globe"
         /// The web: a page an agent fetches, a browser it drives (the same globe).
         static let web = servedPage
+        /// What a published page saves in the cloud (its data panel, #26631).
+        static let pageData = "cylinder.split.1x2"
+        /// End a sign-in everywhere it is used (sign out of all published pages, #26631).
+        static let signOutEverywhere = "rectangle.portrait.and.arrow.right"
         /// A dev server's preview (#150): a picture of the page for the message (the link card's bar).
         static let pageScreenshot = "camera.viewfinder"
         /// Picking an element of the page to comment on (the link card's bar), and the element comment's card.

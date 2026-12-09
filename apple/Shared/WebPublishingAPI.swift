@@ -110,6 +110,69 @@ nonisolated extension APIClient {
         try await post(Self.artifactPath(id) + "/preview-token")
     }
 
+    /// Signs a browser in as the owner of an online page: the page's public link and a one-time claim link
+    /// (docs/server/web-publishing.md "Owner sign-in"). By the page's ID when the owner opens it from the app.
+    func mintOwnerSession(_ id: WebPublishing.ArtifactID) async throws -> WebPublishing.OwnerSession {
+        try await post(Self.artifactsPath + "/owner-session", body: OwnerSessionRequest(artifactID: id.rawValue, returnTo: nil))
+    }
+
+    /// The same, for the path a page's own sign-in asked to come back to (`/s/<token>/…`).
+    func mintOwnerSession(returnTo: String) async throws -> WebPublishing.OwnerSession {
+        try await post(Self.artifactsPath + "/owner-session", body: OwnerSessionRequest(artifactID: nil, returnTo: returnTo))
+    }
+
+    /// Ends every page sign-in of the owner, in every browser; answers how many were ended.
+    @discardableResult
+    func revokeAllWebPageSessions() async throws -> Int {
+        try await post(Self.artifactsPath + "/owner-sessions/revoke-all", as: RevokedResponse.self).revoked
+    }
+
+    /// One page of a page's data in one scope, without values, with the page's usage, limits and lock.
+    func listArtifactState(_ id: WebPublishing.ArtifactID, scope: WebPublishing.StateScope, prefix: String = "",
+                           limit: Int = 50, cursor: String? = nil) async throws -> WebPublishing.StatePage {
+        var query = ["scope": scope.rawValue, "limit": String(limit)]
+        query["prefix"] = prefix.isEmpty ? nil : prefix
+        query["cursor"] = cursor
+        return try await getDecodedOffMain(Self.artifactPath(id) + "/state", query: query)
+    }
+
+    /// One key with its value exactly as stored, formatted for reading.
+    @concurrent func artifactStateItem(_ id: WebPublishing.ArtifactID, scope: WebPublishing.StateScope,
+                                       key: String) async throws -> WebPublishing.StateValue {
+        let data = try await request("GET", Self.artifactPath(id) + "/state/item", query: ["scope": scope.rawValue, "key": key])
+        let item = try JSON.decoder.decode(ArtifactStateItemResponse.self, from: data).item
+        let raw = RawJSON.text(at: ["item", "value"], in: data) ?? "null"
+        return WebPublishing.StateValue(item: item, json: RawJSON.pretty(raw))
+    }
+
+    /// Deletes one key (also while the page's data is read-only); `ifMatch` deletes it only at that revision.
+    @discardableResult
+    func deleteArtifactStateItem(_ id: WebPublishing.ArtifactID, scope: WebPublishing.StateScope, key: String,
+                                 ifMatch: Int64? = nil) async throws -> Bool {
+        let headers = ifMatch.map { ["If-Match": "\"\($0)\""] } ?? [:]
+        let data = try await request("DELETE", Self.artifactPath(id) + "/state/item",
+                                     query: ["scope": scope.rawValue, "key": key], extraHeaders: headers)
+        return try JSON.decoder.decode(DeletedFlagResponse.self, from: data).deleted
+    }
+
+    /// Deletes a page's data in one scope or both; answers how many keys went.
+    @discardableResult
+    func clearArtifactState(_ id: WebPublishing.ArtifactID, scope: WebPublishing.StateScopes) async throws -> Int {
+        let data = try await request("DELETE", Self.artifactPath(id) + "/state", query: ["scope": scope.rawValue])
+        return try JSON.decoder.decode(DeletedCountResponse.self, from: data).deleted
+    }
+
+    /// The page's data as the hub's export file (`persona.artifact.state.v1`): its title, version and values by scope,
+    /// never a link, cookie or token.
+    func exportArtifactState(_ id: WebPublishing.ArtifactID, scope: WebPublishing.StateScopes = .all) async throws -> Data {
+        try await request("GET", Self.artifactPath(id) + "/state/export", query: ["scope": scope.rawValue], timeout: 60)
+    }
+
+    /// Turns the page's read-only lock on or off: while on, the page and the assistant cannot change its data.
+    func setArtifactStateLocked(_ id: WebPublishing.ArtifactID, locked: Bool, expectedRevision: Int64) async throws -> WebPublishing.Artifact {
+        try await updateArtifact(id, patch: .init(expectedRevision: expectedRevision, ownerStateLocked: locked))
+    }
+
     private static func artifactPath(_ id: WebPublishing.ArtifactID) -> String {
         artifactsPath + "/" + artifactPathSegment(id.rawValue)
     }
@@ -154,6 +217,7 @@ nonisolated extension WebPublishing {
         var networkLevel: NetworkLevel? = nil
         var allowDownloads: Bool? = nil
         var expiryReminderMuted: Bool? = nil
+        var ownerStateLocked: Bool? = nil
 
         enum CodingKeys: String, CodingKey {
             case title
@@ -163,6 +227,7 @@ nonisolated extension WebPublishing {
             case networkLevel = "network_level"
             case allowDownloads = "allow_downloads"
             case expiryReminderMuted = "expiry_reminder_muted"
+            case ownerStateLocked = "owner_state_locked"
         }
     }
 
@@ -199,6 +264,20 @@ private nonisolated struct ArtifactLinkResponse: Decodable, Sendable { let url: 
 private nonisolated struct ArtifactVersionsResponse: Decodable, Sendable { let versions: [WebPublishing.Version] }
 private nonisolated struct ArtifactDraftResponse: Decodable, Sendable { let draft: WebPublishing.Draft }
 private nonisolated struct ArtifactDraftsResponse: Decodable, Sendable { let drafts: [WebPublishing.Draft] }
+private nonisolated struct RevokedResponse: Decodable, Sendable { let revoked: Int }
+private nonisolated struct DeletedFlagResponse: Decodable, Sendable { let deleted: Bool }
+private nonisolated struct DeletedCountResponse: Decodable, Sendable { let deleted: Int }
+private nonisolated struct ArtifactStateItemResponse: Decodable, Sendable { let item: WebPublishing.StateItem }
+
+private nonisolated struct OwnerSessionRequest: Encodable, Sendable {
+    let artifactID: String?
+    let returnTo: String?
+
+    enum CodingKeys: String, CodingKey {
+        case artifactID = "artifact_id"
+        case returnTo = "return_to"
+    }
+}
 
 private nonisolated struct PublishArtifactRequest: Encodable, Sendable {
     let expectedRevision: Int64

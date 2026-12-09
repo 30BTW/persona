@@ -407,6 +407,9 @@ showPlanSheet
 showPopFrames
 showPreviewPicking
 showPromptMenu
+showPublishedPageData
+showPublishedPageOpen
+showPublishedPagesSignOut
 showPushAsk
 showPushHealth
 showPushKey

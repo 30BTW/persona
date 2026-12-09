@@ -8,6 +8,12 @@ enum WebPublishingText {
         return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
+    /// Sizes against a storage limit, counted as the hub counts them (1 MB = 1024 KB), so a 10 MiB limit reads 10 MB.
+    nonisolated static func formattedQuotaBytes(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "0 B" }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary)
+    }
+
     static func filesAndSize(count: Int, bytes: Int64) -> String {
         let size = formattedBytes(bytes)
         if count == 1 {
@@ -234,5 +240,86 @@ enum WebPublishingText {
 
     static var permanentDeleteUnsupportedOnHubMessage: String {
         String(localized: "This hub does not support permanent deletion yet. Update the hub and try again. [Web Publishing]")
+    }
+
+    // MARK: Page data (#26631)
+
+    static func stateSummary(keys: Int, bytes: Int64) -> String {
+        let size = formattedBytes(bytes)
+        if keys == 1 {
+            return String(localized: "1 saved item · \(size) [Web Publishing]")
+        }
+        return String(localized: "\(keys) saved items · \(size) [Web Publishing]")
+    }
+
+    static func permanentDeleteDataWarning(keys: Int, bytes: Int64) -> String {
+        let size = formattedBytes(bytes)
+        if keys == 1 {
+            return String(localized: "This page also keeps 1 saved item (\(size)), which is deleted with it. Export it first to keep a copy. [Web Publishing]")
+        }
+        return String(localized: "This page also keeps \(keys) saved items (\(size)), which are deleted with it. Export them first to keep a copy. [Web Publishing]")
+    }
+
+    /// The permanent-delete confirmation, with the saved-data warning when the page keeps data.
+    static func permanentDeleteDialogMessage(for artifact: WebPublishing.Artifact) -> String {
+        let message = permanentDeleteDialogMessage(title: artifact.title)
+        guard artifact.hasStoredData else { return message }
+        let warning = permanentDeleteDataWarning(keys: artifact.stateKeyCount ?? 0, bytes: artifact.stateBytes ?? 0)
+        return message + "\n\n" + warning
+    }
+
+    static var exportDataFirstLabel: String {
+        String(localized: "Export Data First [Web Publishing]")
+    }
+
+    static func stateScopeLabel(_ scope: WebPublishing.StateScope) -> String {
+        switch scope {
+        case .mine: return String(localized: "My Data [Web Publishing]")
+        case .publicRead: return String(localized: "Public Data [Web Publishing]")
+        }
+    }
+
+    static func stateScopeHint(_ scope: WebPublishing.StateScope) -> String {
+        switch scope {
+        case .mine: return String(localized: "Only you can see and change this data. [Web Publishing]")
+        case .publicRead: return String(localized: "Anyone with the link can see this data. Only you can change it. [Web Publishing]")
+        }
+    }
+
+    static func stateWriterLabel(_ writer: WebPublishing.StateWriter?) -> String? {
+        switch writer {
+        case .ownerPage: return String(localized: "Changed by the page [Web Publishing]")
+        case .ownerApp: return String(localized: "Changed by you in Persona [Web Publishing]")
+        case .assistant: return String(localized: "Changed by the assistant [Web Publishing]")
+        case .unknown, nil: return nil
+        }
+    }
+
+    static func stateClearedToast(_ deleted: Int) -> String {
+        if deleted == 1 {
+            return String(localized: "Deleted 1 item [Web Publishing]")
+        }
+        return String(localized: "Deleted \(deleted) items [Web Publishing]")
+    }
+
+    static func stateClearMessage(scope: WebPublishing.StateScope, keys: Int) -> String {
+        switch (scope, keys == 1) {
+        case (.mine, true):
+            return String(localized: "Deletes the 1 item the page keeps for you. This can't be undone. [Web Publishing]")
+        case (.mine, false):
+            return String(localized: "Deletes all \(keys) items the page keeps for you. This can't be undone. [Web Publishing]")
+        case (.publicRead, true):
+            return String(localized: "Deletes the 1 public item; visitors stop seeing it at once. This can't be undone. [Web Publishing]")
+        case (.publicRead, false):
+            return String(localized: "Deletes all \(keys) public items; visitors stop seeing them at once. This can't be undone. [Web Publishing]")
+        }
+    }
+
+    static var signOutAllTitle: String {
+        String(localized: "Sign Out of All Pages [Web Publishing]")
+    }
+
+    static var signOutAllQuestion: String {
+        String(localized: "Sign Out of All Pages? [Web Publishing]")
     }
 }

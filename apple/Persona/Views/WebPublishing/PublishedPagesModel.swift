@@ -15,6 +15,8 @@ final class PublishedPagesModel {
         var onConfigResolved: @MainActor (WebPublishing.Config?, String) -> Void = { config, group in
             WebPublishingAvailability.shared.adopt(config: config, group: group)
         }
+        /// Clears the in-app store live pages keep their sign-in and browser data in (signing out of all pages).
+        var clearLiveWebData: @MainActor () async -> Void = { await PublishingWebDataStore.clearLive() }
     }
 
     enum LoadState: Equatable {
@@ -81,6 +83,12 @@ final class PublishedPagesModel {
     private(set) var republishedURLByArtifact: [WebPublishing.ArtifactID: String] = [:]
     private(set) var errorByArtifact: [WebPublishing.ArtifactID: String] = [:]
     private(set) var bannerError: String?
+    private(set) var isSigningOutAll = false
+
+    /// The hub keeps page data and page sign-in (#26565): its pages report their data totals.
+    var supportsPageStorage: Bool {
+        artifacts.contains(where: \.supportsPageStorage)
+    }
 
     @ObservationIgnored private var deps: Deps?
 
@@ -214,6 +222,94 @@ final class PublishedPagesModel {
     func validatedLiveURL(_ rawURL: String) -> URL? {
         guard let config, let appURL = deps?.appURL() else { return nil }
         return WebPublishing.validatedPublishedURL(rawURL, config: config, appURL: appURL)
+    }
+
+    /// The in-app view of a live page, signed in as its owner (#26631): it loads a fresh one-time claim link and keeps
+    /// the public link for sharing and reloading. A hub without page sign-in opens the page as visitors see it.
+    func liveTarget(for artifact: WebPublishing.Artifact) async -> WebPublishingPreviewTarget? {
+        guard artifact.supportsPageStorage else {
+            let raw: String?
+            if let url = artifact.url, !url.isEmpty { raw = url } else { raw = await fetchOwnerLink(for: artifact.id) }
+            guard let raw, let url = validatedLiveURL(raw) else {
+                if errorByArtifact[artifact.id] == nil { errorByArtifact[artifact.id] = Self.unsafeOriginMessage }
+                return nil
+            }
+            return .live(title: artifact.title, publicURL: url, claimURL: nil, ownerSignIn: nil)
+        }
+        guard let launch = await ownerLaunch(for: artifact.id, busy: "open") else { return nil }
+        return .live(title: artifact.title, publicURL: launch.publicURL, claimURL: launch.claimURL,
+                     ownerSignIn: ownerSignIn(for: artifact.id))
+    }
+
+    /// A fresh claim link for Safari, so the page opens there as the owner too.
+    func ownerSafariURL(for artifact: WebPublishing.Artifact) async -> URL? {
+        guard artifact.supportsPageStorage else {
+            return await liveTarget(for: artifact)?.publicURL
+        }
+        return await ownerLaunch(for: artifact.id, busy: "safari")?.claimURL
+    }
+
+    /// How an open live page signs itself in again (its own sign-in, Safari).
+    func ownerSignIn(for artifactID: WebPublishing.ArtifactID) -> WebPublishingOwnerSignIn {
+        WebPublishingOwnerAccess.signIn(
+            api: { [weak self] in self?.deps?.api() },
+            config: { [weak self] in self?.config },
+            appURL: { [weak self] in self?.deps?.appURL() },
+            artifactID: artifactID
+        )
+    }
+
+    private func ownerLaunch(for artifactID: WebPublishing.ArtifactID, busy: String) async -> WebPublishing.OwnerLaunch? {
+        busyActionByArtifact[artifactID] = busy
+        errorByArtifact[artifactID] = nil
+        defer { busyActionByArtifact[artifactID] = nil }
+        switch await WebPublishingOwnerAccess.launch(api: deps?.api(), config: config, appURL: deps?.appURL(), artifactID: artifactID) {
+        case .success(let launch):
+            return launch
+        case .failure(.unsafeOrigin):
+            errorByArtifact[artifactID] = Self.unsafeOriginMessage
+        case .failure(.unavailable):
+            errorByArtifact[artifactID] = String(localized: "Not Connected")
+        case .failure(.message(let message)):
+            errorByArtifact[artifactID] = message
+        }
+        return nil
+    }
+
+    private static var unsafeOriginMessage: String {
+        String(localized: "Refused to load preview because its URL is not on a separate publishing origin. [Web Publishing]")
+    }
+
+    /// Ends the owner's sign-in on every page in every browser, then clears the in-app store so pages opened here are
+    /// signed out too (and forget their browser data).
+    @discardableResult
+    func signOutOfAllPages() async -> Bool {
+        guard let api = deps?.api(), !isSigningOutAll else { return false }
+        isSigningOutAll = true
+        bannerError = nil
+        defer { isSigningOutAll = false }
+        do {
+            try await api.revokeAllWebPageSessions()
+        } catch {
+            bannerError = error.localizedDescription
+            return false
+        }
+        await deps?.clearLiveWebData()
+        return true
+    }
+
+    /// Writes the page's data (both scopes) to a temporary file for the share sheet, before a permanent deletion.
+    func exportData(of artifact: WebPublishing.Artifact) async -> URL? {
+        guard let api = deps?.api() else { return nil }
+        busyActionByArtifact[artifact.id] = "export"
+        errorByArtifact[artifact.id] = nil
+        defer { busyActionByArtifact[artifact.id] = nil }
+        do {
+            return try await WebPublishingStateExport.file(api: api, artifactID: artifact.id)
+        } catch {
+            errorByArtifact[artifact.id] = error.localizedDescription
+            return nil
+        }
     }
 
     @discardableResult

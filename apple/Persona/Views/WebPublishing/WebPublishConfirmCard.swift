@@ -330,7 +330,7 @@ struct WebPublishDraftDetailBody: View {
                 }
                 Button {
                     Haptics.tap()
-                    onOpenPreview(WebPublishingPreviewTarget(title: model.payload.title, url: previewURL, isLivePage: false))
+                    onOpenPreview(.preview(title: model.payload.title, url: previewURL))
                 } label: {
                     HStack(spacing: Theme.Space.xs) {
                         ThemedIcon(Theme.Icon.view)
@@ -462,7 +462,9 @@ struct WebPublishDraftDetailBody: View {
                     .themedButton()
                     Button {
                         Haptics.tap()
-                        onOpenPreview(WebPublishingPreviewTarget(title: artifact.title, url: validURL, isLivePage: true))
+                        Task {
+                            onOpenPreview(await model.liveTarget(publicURL: validURL))
+                        }
                     } label: {
                         HStack(spacing: Theme.Space.xs) {
                             ThemedIcon(Theme.Icon.openExternal)
