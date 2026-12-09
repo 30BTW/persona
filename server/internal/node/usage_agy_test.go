@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -190,5 +191,109 @@ func TestUsageAgyRootsScopeAndFirstTime(t *testing.T) {
 	ts := firstTime([]byte(`{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-11-28T08:54:18Z","input_tokens":1}`))
 	if !ts.Equal(time.Date(2026, 11, 28, 8, 54, 18, 0, time.UTC)) {
 		t.Fatalf("firstTime(created_at) = %v", ts)
+	}
+}
+
+// t3AgyProfile makes a T3 Code Antigravity profile's data root, <T3 home>/userdata/providers/antigravity/<profile>/
+// antigravity-acp, and returns it.
+func t3AgyProfile(t *testing.T, t3Home, profile string) string {
+	t.Helper()
+	root := filepath.Join(t3Home, "userdata", "providers", "antigravity", profile, "antigravity-acp")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// meterAgy lists the node's agy usage files and scans them into a fresh meter, returning the files and the meter.
+func meterAgy(t *testing.T, n *Node, cutoff time.Time) ([]string, *usageMeter) {
+	t.Helper()
+	m := newUsageMeter()
+	m.launcherOf = func(string) string { return "" }
+	var listed []string
+	for _, f := range n.usageFiles(cutoff) {
+		if f.ad.agent() == agyAgent {
+			listed = append(listed, f.path)
+			m.scan(f, cutoff)
+		}
+	}
+	return listed, m
+}
+
+// agy started by T3 Code with a T3-managed profile writes its transcripts under that profile, not under the default
+// data root (#27436): the meter finds them through the T3 home and counts them as it counts the default root's.
+func TestUsageAgyT3ManagedProfiles(t *testing.T) {
+	n, home := testNode(t)
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", filepath.Join(home, "no-default-agy"))
+	t3Home := t.TempDir()
+	t.Setenv("T3CODE_HOME", t3Home)
+	now := time.Now().UTC().Truncate(time.Minute).Add(20 * time.Second)
+	cutoff := now.Add(-time.Hour)
+
+	const conv = "55555555-5555-4555-8555-555555555555"
+	root := t3AgyProfile(t, t3Home, "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0")
+	p := writeAgyTranscript(t, root, conv, agyTranscriptPath,
+		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"`+now.Format(time.RFC3339)+`","content":"hi"}`+"\n"+
+			agyPlannerLine(1, "DONE", now, "gemini-4-neon-medium", 1200, 3400, 56))
+	// Neither a hidden directory, a profile without agy data nor a stray file is a root.
+	writeAgyTranscript(t, filepath.Join(t3Home, "userdata", "providers", "antigravity", ".staging", "antigravity-acp"),
+		"66666666-6666-4666-8666-666666666666", agyTranscriptPath, agyPlannerLine(1, "DONE", now, "gemini-4-neon-medium", 9, 9, 9))
+	if err := os.MkdirAll(filepath.Join(t3Home, "userdata", "providers", "antigravity", "empty-profile"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(t3Home, "userdata", "providers", "antigravity", "notes.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	listed, m := meterAgy(t, n, cutoff)
+	if len(listed) != 1 || listed[0] != p {
+		t.Fatalf("agy usage files = %v, want [%s]", listed, p)
+	}
+	if got := (agyUsage{}).session(p); got != agyAgent+"-"+conv {
+		t.Fatalf("session(%s) = %q, want %q", p, got, agyAgent+"-"+conv)
+	}
+	b := m.buckets[usageKey{now.Unix() / 60 * 60, "gemini-4-neon-medium", "", agyAgent, ""}]
+	if b == nil || b.Requests != 1 || b.Input != 1200 || b.CacheRead != 3400 || b.Output != 56 {
+		t.Fatalf("bucket = %+v, want req=1 in=1200 cache_read=3400 out=56 (all buckets %+v)", b, m.buckets)
+	}
+
+	// No T3 home on the machine: nothing listed, nothing in the way.
+	t.Setenv("T3CODE_HOME", filepath.Join(home, "no-t3"))
+	if listed, _ := meterAgy(t, n, cutoff); len(listed) != 0 {
+		t.Fatalf("without a T3 home, agy usage files = %v, want none", listed)
+	}
+}
+
+// A T3 profile's data root the node has also learned as an extra root (as written, or through a link) is read once,
+// and a request in it counts once; a T3 profile the node has not learned still counts.
+func TestUsageAgyT3ProfileAlsoExtraRootCountsOnce(t *testing.T) {
+	n, home := testNode(t)
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", filepath.Join(home, "no-default-agy"))
+	t3Home := t.TempDir()
+	t.Setenv("T3CODE_HOME", t3Home)
+	now := time.Now().UTC().Truncate(time.Minute).Add(20 * time.Second)
+	cutoff := now.Add(-time.Hour)
+
+	learned := t3AgyProfile(t, t3Home, "aaaa")
+	only := t3AgyProfile(t, t3Home, "bbbb")
+	link := filepath.Join(t.TempDir(), "learned-link")
+	if err := os.Symlink(learned, link); err != nil {
+		t.Fatal(err)
+	}
+	pLearned := writeAgyTranscript(t, learned, "77777777-7777-4777-8777-777777777777", agyTranscriptPath,
+		agyPlannerLine(1, "DONE", now, "gemini-4-neon-medium", 100, 200, 10))
+	pOnly := writeAgyTranscript(t, only, "88888888-8888-4888-8888-888888888888", agyTranscriptPath,
+		agyPlannerLine(1, "DONE", now, "gemini-4-neon-medium", 1000, 2000, 20))
+	n.agyRoots.mu.Lock()
+	n.agyRoots.extra = []string{learned, link}
+	n.agyRoots.mu.Unlock()
+
+	listed, m := meterAgy(t, n, cutoff)
+	if len(listed) != 2 || !slices.Contains(listed, pLearned) || !slices.Contains(listed, pOnly) {
+		t.Fatalf("agy usage files = %v, want [%s %s] once each", listed, pLearned, pOnly)
+	}
+	b := m.buckets[usageKey{now.Unix() / 60 * 60, "gemini-4-neon-medium", "", agyAgent, ""}]
+	if b == nil || b.Requests != 2 || b.Input != 1100 || b.CacheRead != 2200 || b.Output != 30 {
+		t.Fatalf("bucket = %+v, want req=2 in=1100 cache_read=2200 out=30 (all buckets %+v)", b, m.buckets)
 	}
 }

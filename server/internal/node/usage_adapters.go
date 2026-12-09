@@ -196,16 +196,20 @@ type agyUsage struct{}
 func (agyUsage) agent() string           { return agyAgent }
 func (agyUsage) parser() tokenuse.Parser { return tokenuse.NewAgyParser() }
 
-// agyUsageRoots returns the default agy data root plus any extra multi-account roots discovered by the node.
+// agyUsageRoots returns the default agy data root, the data roots of T3 Code's Antigravity profiles
+// (agyT3ProfileRoots) and any extra multi-account roots discovered by the node, each readable directory once by its
+// real path. The T3 profiles come before the learned roots so a directory reached both ways keeps one spelling from
+// one sweep to the next.
 func (n *Node) agyUsageRoots() []string {
 	def := n.agyDataRoot()
 	n.agyRoots.mu.Lock()
 	extra := append([]string(nil), n.agyRoots.extra...)
 	n.agyRoots.mu.Unlock()
 	deadline := time.Now().Add(n.dirProbes.listBudget())
+	roots := append([]string{def}, n.agyT3ProfileRoots(deadline)...)
 	var out []string
 	seen := map[string]bool{}
-	for _, root := range append([]string{def}, extra...) {
+	for _, root := range append(roots, extra...) {
 		if root == "" {
 			continue
 		}
@@ -218,6 +222,34 @@ func (n *Node) agyUsageRoots() []string {
 		}
 		seen[real] = true
 		out = append(out, root)
+	}
+	return out
+}
+
+// agyT3ProfileRoots are the agy data roots of the profiles T3 Code keeps for its Antigravity instances (#27436):
+// <T3 home>/userdata/providers/antigravity/<profile>/antigravity-acp, where agy started by T3 writes its conversations
+// (brain/<id>/...), as T3 Code's own usage reader finds them. One listing of the profiles directory, after a bounded
+// probe of it, and nothing deeper; agyUsageRoots checks each root.
+func (n *Node) agyT3ProfileRoots(deadline time.Time) []string {
+	home := t3codeHome()
+	if home == "" {
+		return nil
+	}
+	profiles := filepath.Join(home, "userdata", "providers", "antigravity")
+	if _, ok := n.dirReadable(profiles, deadline); !ok {
+		return nil
+	}
+	entries, err := os.ReadDir(profiles)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		out = append(out, filepath.Join(profiles, name, "antigravity-acp"))
 	}
 	return out
 }
