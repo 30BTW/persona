@@ -15,7 +15,7 @@ export function ModuleUnavailable({ title, onToggleSidebar }: { title: string; o
           icon="gear"
           title={title}
           detail={t("not-found.module_unavailable")}
-          action={<Button className="touch-hit" onClick={() => navigate(settingsHref("labs", null, false))}>{t("sidebar.nav_settings")}</Button>}
+          action={<Button className="touch-hit" onClick={() => navigate(`${settingsHref("persona", null, false)}#manager-modules`)}>{t("sidebar.nav_settings")}</Button>}
         />
       </div>
     </div>

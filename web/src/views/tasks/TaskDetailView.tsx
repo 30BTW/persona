@@ -1618,7 +1618,7 @@ export function TaskDetailView({
             <h2 className="text-card-title font-semibold text-ink">{t("tasks-core.kernel_off_title")}</h2>
             <p className="max-w-sm text-meta text-ink-2">{t("tasks-core.kernel_off_body")}</p>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button tone="primary" onClick={() => navigate("/settings?tab=labs")}>
+              <Button tone="primary" onClick={() => navigate("/settings?tab=hub")}>
                 {t("tasks-core.open_labs")}
               </Button>
               <Button tone="secondary" icon="retry" onClick={reload}>

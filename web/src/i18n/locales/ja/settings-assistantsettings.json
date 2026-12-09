@@ -368,7 +368,7 @@
   "task_workspace_moved_label": "方向メモとタスク通知",
   "task_workspace_moved_hint": "「設定 › タスクワークスペース」で管理されています。",
   "task_workspace_enable_label": "タスクワークスペースで管理",
-  "task_workspace_enable_hint": "ラボでタスクワークスペースを有効にすると、方向メモ、メッセージからのタスク自動作成、タスク通知をまとめて管理できます。",
+  "task_workspace_enable_hint": "モジュール設定でタスクワークスペースを有効にすると、方向メモ、メッセージからのタスク自動作成、タスク通知をまとめて管理できます。",
   "task_attention_title": "タスクの通知と表示",
   "task_attention_footer": "タスク更新の自動既読、静観時間、ダイジェストまとめ、サブタスク折りたたみを設定します。このアシスタントの全デバイスに適用されます。"
 }

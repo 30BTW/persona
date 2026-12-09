@@ -495,11 +495,12 @@ describe("Settings v2 shell behavior", () => {
     expect(detectModifiedCategories({ stale_todo_owner_after_minutes: 20000 }).has("automation")).toBe(true);
   });
 
-  it("marks Labs modified when Task Kernel is off and ignores the retired preview value", () => {
+  it("ignores retired settings_v2, todos_v2, and tasks_kernel flags when detecting modified Labs settings", () => {
     expect(detectModifiedCategories({}).has("labs")).toBe(false);
-    expect(detectModifiedCategories({ tasks_kernel: true }).has("labs")).toBe(false);
-    expect(detectModifiedCategories({ tasks_kernel: false }).has("labs")).toBe(true);
+    expect(detectModifiedCategories({ settings_v2: true }).has("labs")).toBe(false);
     expect(detectModifiedCategories({ settings_v2: false }).has("labs")).toBe(false);
+    expect(detectModifiedCategories({ todos_v2: true, tasks_kernel: true }).has("labs")).toBe(false);
+    expect(detectModifiedCategories({ todos_v2: false, tasks_kernel: false }).has("labs")).toBe(false);
   });
 
   it("does not steal Cmd+K or Ctrl+K into the search box while recording a shortcut chord", async () => {

@@ -1687,11 +1687,11 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
         <Group anchor="task-workspace-enable">
           <a
             data-task-workspace-enable-cta=""
-            href={`${BASE}${settingsHref("labs", null, false)}#configuration-assistant-tasks-kernel-tasks_kernel`}
+            href={`${BASE}${settingsHref("persona", null, false, explicitManager)}#manager-modules`}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
               e.preventDefault();
-              navigate(`${settingsHref("labs", null, false)}#configuration-assistant-tasks-kernel-tasks_kernel`);
+              navigate(`${settingsHref("persona", null, false, explicitManager)}#manager-modules`);
             }}
             className="flex items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover pointer-coarse:min-h-11"
           >

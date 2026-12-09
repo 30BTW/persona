@@ -116,6 +116,7 @@ export function CategoryContent({
           manager={linkedManager}
           onTriageModel={() => navigateForAssistant("models", { sub: "agent.triage", view: "uses" })}
           onOpenTaskWorkspace={() => navigateForAssistant("modules", { sub: "task-workspace" })}
+          onOpenModules={() => navigateForAssistant("modules", { anchor: "manager-modules" })}
           onOpenAdmission={() => navigateForAssistant("automation", { sub: "admission" })}
         />
       );

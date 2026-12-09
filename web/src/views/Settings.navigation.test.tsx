@@ -56,7 +56,7 @@ vi.mock("./settings/TranslationSettings", () => ({ TranslationSettings: () => <d
 vi.mock("./settings/Labs", () => ({
   LabsSettings: () => (
     <div data-page="labs">
-      <div data-settings-row="configuration-assistant-tasks-kernel-tasks_kernel" />
+      <div data-settings-row="configuration-assistant-timeline-highlights-timeline_highlights" />
     </div>
   ),
 }));
@@ -250,7 +250,7 @@ describe("Settings category navigation", () => {
   it.each([
     ["/settings?tab=codex", "agents", "settings-codex"],
     ["/settings?tab=translate", "general", "settings-translation"],
-    ["/settings?tab=labs&safe_ui=1#configuration-assistant-tasks-kernel-tasks_kernel", "labs", "configuration-assistant-tasks-kernel-tasks_kernel"],
+    ["/settings?tab=labs&safe_ui=1#configuration-assistant-timeline-highlights-timeline_highlights", "labs", "configuration-assistant-timeline-highlights-timeline_highlights"],
   ])("opens %s at its current category and anchor", async (url, category, anchor) => {
     await mount(url);
     expect(host.querySelector(`[data-settings-v2-tab="${category}"]`)?.getAttribute("aria-current")).toBe("page");

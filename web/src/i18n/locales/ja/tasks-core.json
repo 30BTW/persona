@@ -38,7 +38,7 @@
   "empty_select_title": "タスクを選択",
   "empty_select_body": "一覧からタスクを選ぶと、進み具合・判断事項・ブロック元・リンクを確認できます。",
   "kernel_off_title": "Core タスクビューが無効です",
-  "kernel_off_body": "フラットなタスク一覧を使うには、設定 › ラボでこのアシスタントの Task Kernel を有効にしてください。",
+  "kernel_off_body": "タスクビューを使うには、このアシスタントを更新してください。",
   "open_labs": "設定を開く",
   "list_error_title": "タスク一覧を読み込めませんでした",
   "offline_title": "アシスタントがオフラインです",

@@ -151,10 +151,11 @@ export interface AutomationPageProps {
   manager?: string;
   onTriageModel: () => void;
   onOpenTaskWorkspace: () => void;
+  onOpenModules?: () => void;
   onOpenAdmission?: () => void;
 }
 
-export function AutomationPage({ manager, onTriageModel, onOpenTaskWorkspace, onOpenAdmission }: AutomationPageProps) {
+export function AutomationPage({ manager, onTriageModel, onOpenTaskWorkspace, onOpenModules, onOpenAdmission }: AutomationPageProps) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner);
   return (
     <ConfigurationManager manager={manager}>
@@ -165,6 +166,7 @@ export function AutomationPage({ manager, onTriageModel, onOpenTaskWorkspace, on
           owner={owner}
           onTriageModel={onTriageModel}
           onOpenTaskWorkspace={onOpenTaskWorkspace}
+          onOpenModules={onOpenModules}
           onOpenAdmission={onOpenAdmission}
         />
       )}
@@ -177,12 +179,14 @@ function AutomationPageInner({
   owner,
   onTriageModel,
   onOpenTaskWorkspace,
+  onOpenModules,
   onOpenAdmission,
 }: {
   manager: string;
   owner: string;
   onTriageModel: () => void;
   onOpenTaskWorkspace: () => void;
+  onOpenModules?: () => void;
   onOpenAdmission?: () => void;
 }) {
   useModuleStates();
@@ -762,7 +766,9 @@ function AutomationPageInner({
                 label={t("settings-assistantsettings.task_workspace_enable_label")}
                 hint={t("settings-assistantsettings.task_workspace_enable_hint")}
                 wrapHint
-                onClick={() => navigate(preserveSafeUi("/settings?tab=labs#configuration-assistant-tasks-kernel-tasks_kernel", location))}
+                onClick={
+                  onOpenModules ?? (() => navigate(preserveSafeUi("/settings?tab=modules#manager-modules", location)))
+                }
               />
             ) : null
           )}

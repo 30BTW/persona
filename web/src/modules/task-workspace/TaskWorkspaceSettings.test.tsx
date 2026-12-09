@@ -32,7 +32,7 @@ vi.mock("../../ui/atoms", async (orig) => ({
 }));
 
 import { initI18n, t } from "../../i18n";
-import { resetTodosV2StateForTest } from "../../lib/labs-todos-v2";
+import { resetTodosV2StateForTest } from "../../lib/settings/task-attention";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { getState, reset as resetStore } from "../../lib/store";
 import { clearWorkspaceCache } from "./api";
@@ -317,7 +317,13 @@ describe("TaskWorkspaceSettings (P4-8 / #25963)", () => {
     await flush();
     expect(host.querySelector('[data-state="unavailable"]')).not.toBeNull();
     expect(host.textContent).toContain(enTaskWorkspace.settings_unavailable_title);
-    expect(host.textContent).toContain(enTaskWorkspace.settings_open_labs);
+    expect(host.textContent).toContain(enTaskWorkspace.settings_open_modules);
+    const openBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === enTaskWorkspace.settings_open_modules,
+    )!;
+    expect(openBtn).toBeDefined();
+    act(() => openBtn.click());
+    expect(`${location.pathname}${location.search}${location.hash}`).toBe("/settings?tab=persona&manager=assistant#manager-modules");
 
     status = 503;
     act(() => root.render(<TaskWorkspaceSettings tab="task-workspace" manager="work" />));

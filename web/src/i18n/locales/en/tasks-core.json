@@ -38,7 +38,7 @@
   "empty_select_title": "Select a task",
   "empty_select_body": "Choose a task from the list to see its progress, decisions, blockers, and links.",
   "kernel_off_title": "Core Tasks isn't enabled",
-  "kernel_off_body": "Turn on Task Kernel in Settings › Labs for this assistant to use the flat Tasks view.",
+  "kernel_off_body": "Update this assistant to use the Tasks view.",
   "open_labs": "Open Settings",
   "list_error_title": "Couldn't load tasks",
   "offline_title": "Assistant is offline",

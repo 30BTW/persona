@@ -379,7 +379,7 @@
   "task_workspace_moved_label": "Direction notes & task notifications",
   "task_workspace_moved_hint": "Managed in Settings › Task Workspace.",
   "task_workspace_enable_label": "Manage in Task Workspace",
-  "task_workspace_enable_hint": "Turn on Task Workspace in Labs to manage direction notes, automatic task creation from messages, and task notifications together.",
+  "task_workspace_enable_hint": "Turn on Task Workspace in Modules to manage direction notes, automatic task creation from messages, and task notifications together.",
   "task_attention_title": "Task attention",
   "task_attention_footer": "Controls when task updates stay quiet, escalate to Needs you, batch into digests, or fold subtasks. Applies to this assistant across your devices."
 }

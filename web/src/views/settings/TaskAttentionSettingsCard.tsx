@@ -1,6 +1,6 @@
 // Formal Settings card for the six Manager-backed task attention preferences (#19908, #27236).
 // Shared by Settings v2 (Automation) and legacy Settings (Assistant profile), reading/writing through
-// lib/settings/task-attention.ts so Labs and formal Settings stay synchronized.
+// lib/settings/task-attention.ts.
 import { useCallback, useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { errorText, isAbort } from "../../lib/api";

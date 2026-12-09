@@ -20,7 +20,7 @@ vi.mock("../../lib/store", async (orig) => {
 
 const { initI18n, t } = await import("../../i18n");
 const { ApiError } = await import("../../lib/api");
-const { resetTodosV2StateForTest, todosV2LabsSource } = await import("../../lib/labs-todos-v2");
+const { readTaskAttentionSettings, resetTodosV2StateForTest } = await import("../../lib/settings/task-attention");
 const { chooseManager } = await import("../../lib/manager-choice");
 const { TodosV2AttentionPrefs } = await import("./TodosV2AttentionPrefs");
 
@@ -65,7 +65,7 @@ afterEach(async () => {
 describe("TodosV2AttentionPrefs quiet hours & digest window (#16433)", () => {
   it("renders nothing and fires zero requests when todos_v2 is false", async () => {
     apiMock.mockResolvedValueOnce({ manager: "primary", todos_v2: false });
-    await todosV2LabsSource("primary").read();
+    await readTaskAttentionSettings("primary");
     apiMock.mockClear();
 
     await act(async () => {
@@ -80,7 +80,7 @@ describe("TodosV2AttentionPrefs quiet hours & digest window (#16433)", () => {
   it("shows the refreshed Manager value after a conflict with a previous Labs edit", async () => {
     const settings = { manager: "primary", todos_v2: true, todos_v2_digest_window_minutes: 0 };
     apiMock.mockResolvedValueOnce(settings);
-    await todosV2LabsSource("primary").read();
+    await readTaskAttentionSettings("primary");
     await act(async () => root.render(<TodosV2AttentionPrefs manager="primary" />));
     const row = host.querySelector('[data-todos-v2-pref="todos_v2_digest_window_minutes"]')!;
     const label = (minutes: number) => t("settings-labs.todos_v2_minutes", { minutes });
@@ -106,7 +106,7 @@ describe("TodosV2AttentionPrefs quiet hours & digest window (#16433)", () => {
       todos_v2_quiet_hours: "",
       todos_v2_digest_window_minutes: 0,
     });
-    await todosV2LabsSource("primary").read();
+    await readTaskAttentionSettings("primary");
     apiMock.mockClear();
 
     await act(async () => {

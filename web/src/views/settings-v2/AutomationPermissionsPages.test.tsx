@@ -781,7 +781,7 @@ describe("Settings v2 AutomationPage", () => {
     expect(host.querySelector('[data-settings-row="supervision-digest"]')).toBeNull();
   });
 
-  it("surfaces a Labs discovery row when Tasks Kernel is off with task-workspace enabled, and hides both when the module is off", async () => {
+  it("surfaces a Modules discovery row when Tasks Kernel is off with task-workspace enabled, and hides both when the module is off", async () => {
     registerModule({
       id: "task-workspace",
       feature: "module.task-workspace",
@@ -811,16 +811,16 @@ describe("Settings v2 AutomationPage", () => {
     await act(async () => vi.dynamicImportSettled());
     await flush();
 
-    // Tasks Kernel OFF + module ON -> shows Labs enablement CTA, hides moved link
+    // Tasks Kernel OFF + module ON -> shows Modules enablement CTA, hides moved link
     expect(host.querySelector('[data-settings-row="task-workspace-moved"]')).toBeNull();
     const enableRow = host.querySelector<HTMLButtonElement>('[data-settings-row="task-workspace-enable"]');
     expect(enableRow).not.toBeNull();
     expect(enableRow?.textContent).toContain(t("settings-assistantsettings.task_workspace_enable_label"));
 
-    // Clicking navigates directly to Labs › Tasks Kernel anchor
+    // Clicking navigates directly to Settings v2 › Modules (#manager-modules)
     await act(async () => enableRow!.click());
     await flush();
-    expect(location.search + location.hash).toBe("?tab=labs#configuration-assistant-tasks-kernel-tasks_kernel");
+    expect(location.search + location.hash).toBe("?tab=modules#manager-modules");
 
     // Switching the task-workspace module off in this browser gracefully hides both entries
     setModuleSwitchedOff("task-workspace", true);

@@ -210,7 +210,7 @@ describe("AssistantSettings transitional convergence for task-workspace", () => 
     });
   });
 
-  it("keeps all 3 sections and shows a Labs enablement CTA when task-workspace is OFF, auto-expanding #repositories", async () => {
+  it("keeps all 3 sections and shows a Modules enablement CTA when task-workspace is OFF, auto-expanding #repositories", async () => {
     stubAssistantFetch({ tasks_kernel: false });
     Object.assign(getState(), {
       loaded: true,
@@ -230,7 +230,7 @@ describe("AssistantSettings transitional convergence for task-workspace", () => 
 
     const enableCta = host.querySelector<HTMLAnchorElement>('[data-task-workspace-enable-cta]');
     expect(enableCta).not.toBeNull();
-    expect(enableCta?.getAttribute("href")).toBe("/settings?tab=labs#configuration-assistant-tasks-kernel-tasks_kernel");
+    expect(enableCta?.getAttribute("href")).toBe("/settings?tab=persona#manager-modules");
   });
 
   it("keeps all 3 sections when tasks_kernel is ON but task-workspace is switched off in this browser", async () => {

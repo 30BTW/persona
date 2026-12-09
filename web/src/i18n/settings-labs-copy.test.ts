@@ -18,8 +18,26 @@ describe("Settings › Labs copy", () => {
     expect(text).not.toMatch(/#\d{2,}|\bP0\b|tracked in|跟踪议题|追跡イシュー/);
   });
 
-  it.each(Object.entries(locales))("%s drops the graduated Integrations card copy", (_language, copy) => {
-    expect(Object.keys(copy).some(key => key.startsWith("integrations_v2_"))).toBe(false);
+  it.each(Object.entries(locales))("%s drops the graduated Integrations, todos_v2, and tasks_kernel Labs card copy", (_language, copy) => {
+    const keys = Object.keys(copy);
+    expect(keys.some(key => key.startsWith("integrations_v2_"))).toBe(false);
+    expect(keys.some(key => key.startsWith("tasks_kernel_"))).toBe(false);
+    for (const retired of [
+      "todos_v2_title", "todos_v2_hint", "todos_v2_scope", "todos_v2_activation",
+      "todos_v2_rollback", "todos_v2_saved", "todos_v2_unsupported", "todos_v2_prefs_moved_hint",
+      "personal_todos_requires_kernel_badge", "personal_todos_status_hidden", "personal_todos_restart_badge",
+      "personal_todos_requires_kernel", "personal_todos_restart_note", "personal_todos_pending_restart",
+      "personal_todos_open", "task_workspace_requires_kernel", "task_workspace_restart_note",
+      "task_workspace_pending_restart", "task_workspace_open",
+    ]) {
+      expect(keys, retired).not.toContain(retired);
+    }
+  });
+
+  it("keeps settings-labs locale keys identical across en, ja, and zh-Hans", () => {
+    const enKeys = Object.keys(en).sort();
+    expect(Object.keys(ja).sort()).toEqual(enKeys);
+    expect(Object.keys(zhHans).sort()).toEqual(enKeys);
   });
 
   it.each(Object.entries(locales))("%s drops the graduated Settings preview card copy", (_language, copy) => {

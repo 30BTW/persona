@@ -4,11 +4,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MANAGER_HEADER } from "./manager-choice";
-import { todosV2LabsSource } from "./labs-todos-v2";
 import { setTodoSeen } from "./todo-seen";
 import { useTodoRead } from "./todo-owner-needs";
 import { dropTodo } from "../features/tasks/todo-actions";
-import { connect, getState, patchAssistant, putTodo, refreshAssistant, refreshTodos, reset } from "./store";
+import { connect, getState, onHubEvent, patchAssistant, putTodo, refreshAssistant, refreshTodos, reset } from "./store";
 import { deleteTodo, updateTodo, type Todo } from "./todos";
 import type { TodoBoardProjection, TodoBoardRead, TodoBoardSectionKey, TodoReadCapabilities, TodoReadMetadata } from "./todo-board-wire";
 
@@ -260,7 +259,9 @@ it("refreshes the assistant and invalidates the list when settings change in ano
   connect();
   Socket.latest.push({ type: "hello", resumed: true });
   const changed = vi.fn();
-  const unsubscribe = todosV2LabsSource("assistant").subscribe!(changed);
+  const unsubscribe = onHubEvent("assistant_settings", (event) => {
+    if (event.manager === "assistant") changed();
+  });
   hold = true;
   const stale = refreshAssistant({ coalesce: true });
   const old = assistant();

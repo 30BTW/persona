@@ -145,8 +145,8 @@ function TaskWorkspaceSettingsForManager({
     };
   }, [manager, owner, reloadTick]);
 
-  const openLabs = () => {
-    navigate(`${settingsHref("labs", null, false)}#configuration-assistant-tasks-kernel-tasks_kernel`);
+  const openModules = () => {
+    navigate(`${settingsHref("persona", null, false, explicitManager)}#manager-modules`);
   };
 
   const openCoreWorkspaceSettings = () => {
@@ -218,8 +218,8 @@ function TaskWorkspaceSettingsForManager({
             <p className="text-meta font-medium text-ink">{t("task-workspace.settings_unavailable_title")}</p>
             <p className="text-label leading-relaxed text-ink-2">{t("task-workspace.settings_unavailable_body")}</p>
             <div className="flex flex-wrap gap-2">
-              <Button tone="secondary" size="sm" onClick={openLabs}>
-                {t("task-workspace.settings_open_labs")}
+              <Button tone="secondary" size="sm" onClick={openModules}>
+                {t("task-workspace.settings_open_modules")}
               </Button>
             </div>
           </div>

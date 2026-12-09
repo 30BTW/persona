@@ -368,7 +368,7 @@
   "task_workspace_moved_label": "方向笔记和任务通知",
   "task_workspace_moved_hint": "已统一在「设置 › 任务工作台」中管理。",
   "task_workspace_enable_label": "在任务工作台中统一管理",
-  "task_workspace_enable_hint": "在实验室中开启任务工作台，即可集中管理方向笔记、消息自动建任务和任务通知。",
+  "task_workspace_enable_hint": "在模块设置中开启任务工作台，即可集中管理方向笔记、消息自动建任务和任务通知。",
   "task_attention_title": "任务注意力",
   "task_attention_footer": "控制任务动态何时自动清未看、静默等待、合并为摘要或折叠子任务；适用于当前助手在各设备上的体验。"
 }

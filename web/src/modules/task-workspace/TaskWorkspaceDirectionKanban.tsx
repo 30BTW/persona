@@ -2,7 +2,7 @@
 // (#19908 P4-14d / P4-16b / P4-19b).
 // Reversible rollout (`docs/design/PRINCIPLES.md`, "Reversible rollout for existing UI interaction changes"):
 // the entire `task-workspace` module is already gated behind the off-by-default Assistant Labs switch
-// (`tasks_kernel` / `module.task-workspace`; see `module.ts` and `views/settings/TasksKernelModules.tsx`),
+// (`tasks_kernel` / `module.task-workspace`; see `module.ts` and `views/settings/ManagerModulesPanel.tsx`),
 // so default primary screens stay 100% pixel-identical when Labs is off (`npm run build:core-only` verifies
 // zero module chunks or strings load). Inside the opted-in module, `"auto"` nesting mode is paired with an
 // immediate, persisted one-click toolbar switch (`persona.taskWorkspace.kanbanNestingMode`: `"auto"` <->

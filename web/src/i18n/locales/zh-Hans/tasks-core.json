@@ -38,7 +38,7 @@
   "empty_select_title": "选择一条任务",
   "empty_select_body": "从左侧选一个任务，查看进展、决定、被什么挡住和相关链接。",
   "kernel_off_title": "尚未开启 Core 任务视图",
-  "kernel_off_body": "请先在「设置 › 实验室」为当前助手开启 Task Kernel 开关，再使用极简任务列表。",
+  "kernel_off_body": "请更新当前助手以使用任务视图。",
   "open_labs": "前往设置",
   "list_error_title": "无法加载任务列表",
   "offline_title": "助手当前离线",

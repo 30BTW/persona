@@ -3,10 +3,8 @@
 // Link a tracking issue with a plan to graduate or remove the trial.
 // Put permanent module switches in General and other lasting preferences in their owning category. Keep irreversible
 // changes, internal debug controls and placeholder demos out of Labs. ConfigurationForm draws each trial's source.
-import { useLayoutEffect, useState, useSyncExternalStore } from "react";
-import { moduleOn, useModuleStates } from "../../core/module-host";
+import { useLayoutEffect, useState } from "react";
 import { t } from "../../i18n";
-import { BASE } from "../../lib/base";
 import type { ConfigurationDocument, ConfigurationGroup, ConfigurationSource } from "../../lib/configuration/contract";
 import type { ConfigurationGuidance } from "../../lib/configuration/guidance";
 import { ASSISTANT_LABS, TERMINAL_LABS_ID, TERMINAL_LOCAL_OUTPUT_LABS_ID, unseenLabs, visibleLabs, type LabId } from "../../lib/labs-catalog";
@@ -14,7 +12,6 @@ import { labsProfileMatches, useLabsInputs } from "../../lib/labs-seen";
 import { markLabsSeen } from "../../lib/labs-seen-write";
 import { agentsHighlightsLabsSource } from "../../lib/labs-agents-highlights";
 import { collaborationRolesLabsSource } from "../../lib/labs-collaboration-roles";
-import { getTasksKernelState, subscribeTasksKernelState, tasksKernelLabsSource } from "../../lib/labs-tasks-kernel";
 import { SIDEBAR_KEEP_PLACE_ID, sidebarKeepPlaceLabsSource } from "../../lib/labs-sidebar-keep-place";
 import { CODE_PROJECTS_LABS_ID, codeProjectsLabsSource } from "../../lib/labs-code-projects";
 import { SIDEBAR_MAIN_TASKS_ID, sidebarMainTasksLabsSource } from "../../lib/labs-sidebar-main-tasks";
@@ -25,18 +22,12 @@ import { reviewReportLabsSource } from "../../lib/labs-review-report";
 import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights";
 import { visualAnswersLabsSource } from "../../lib/labs-visual-answers";
 import { worktreeBuildCacheLabsSource } from "../../lib/labs-worktree-build-cache";
-import { getTodosV2State, subscribeTodosV2State, todosV2LabsSource } from "../../lib/labs-todos-v2";
-import { sameManager, shownManager, useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
-import { navigate } from "../../lib/router";
-import { settingsHref } from "../../lib/settings-href";
+import { useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
 import { TERMINAL_LABS_FIELD, TERMINAL_LOCAL_OUTPUT_FIELD, terminalLabsSource, terminalLocalOutputLabsSource } from "../../lib/labs-terminal";
 import { Dialog, Loading } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
 import { ConfigurationForm } from "./configuration/ConfigurationForm";
 import { Group, Pill, SettingsHint } from "./SettingsParts";
-import { TasksKernelModules } from "./TasksKernelModules";
-import { TodosV2AttentionPrefs } from "./TodosV2AttentionPrefs";
 
 export interface LabsModule {
   source: ConfigurationSource;
@@ -53,56 +44,10 @@ const verifyDrawer = verifyDrawerLabsSource();
 const todoDetail = todoDetailLayoutLabsSource();
 const reviewReport = reviewReportLabsSource();
 const assistantSources = {
-  todos_v2: todosV2LabsSource,
-  tasks_kernel: tasksKernelLabsSource,
   timeline_highlights: timelineHighlightsLabsSource,
   collaboration_roles: collaborationRolesLabsSource,
   agents_highlights: agentsHighlightsLabsSource,
 };
-
-function TodosV2AfterFields({ manager }: { manager: string }) {
-  useModuleStates();
-  const kernelSnap = useSyncExternalStore(
-    subscribeTasksKernelState,
-    () => getTasksKernelState(manager),
-    () => null,
-  );
-  const todosSnap = useSyncExternalStore(
-    subscribeTodosV2State,
-    () => getTodosV2State(manager),
-    () => null,
-  );
-  const storeAssistant = useStore((s) => s.assistant);
-  const fallbackMatches = storeAssistant !== null && sameManager(storeAssistant.manager ?? shownManager(), manager);
-  const kernelOn = kernelSnap ? kernelSnap.enabled : fallbackMatches && storeAssistant.tasks_kernel === true;
-  const todosOn = todosSnap ? todosSnap.enabled : fallbackMatches && storeAssistant.todos_v2 === true;
-
-  if (kernelOn && moduleOn("task-workspace")) {
-    if (!todosOn) return null;
-    const target = `${settingsHref("task-workspace", null, false)}#attention-prefs`;
-    return (
-      <div data-todos-v2-attention-moved="" className="border-t border-line bg-inset">
-        <a
-          href={BASE + target}
-          onClick={(e) => {
-            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-            e.preventDefault();
-            navigate(target);
-          }}
-          className="flex items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover pointer-coarse:min-h-11"
-        >
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-meta text-ink">{t("settings-labs.todos_v2_prefs_title")}</div>
-            <div className="mt-0.5 text-submeta leading-snug text-ink-3">{t("settings-labs.todos_v2_prefs_moved_hint")}</div>
-          </div>
-          <Icon name="chevronRight" size={12} stroke={2} className="shrink-0 text-ink-3" />
-        </a>
-      </div>
-    );
-  }
-
-  return <TodosV2AttentionPrefs manager={manager} />;
-}
 
 function labTocTitle(doc: ConfigurationDocument, group: ConfigurationGroup): string | undefined {
   if (group.title && group.title !== t("settings-labs.trial")) return group.title;
@@ -120,13 +65,6 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
           id: field,
           content: <Pill tone="accent">{t("settings-labs.new_badge")}</Pill>,
         } : undefined}
-        afterFields={
-          id === "todos_v2"
-            ? <TodosV2AfterFields manager={manager} />
-            : id === "tasks_kernel"
-              ? <TasksKernelModules manager={manager} />
-              : undefined
-        }
       />
     </div>
   );
