@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -22,6 +23,10 @@ var (
 	ErrArtifactOriginMismatch    = errors.New("published artifact did not originate from this conversation")
 	ErrArtifactNotRevoked        = errors.New("published artifact is not revoked")
 	ErrArtifactNotActive         = errors.New("published artifact is not active")
+
+	// ErrArtifactOwnerEnrollmentRequired: a live interactive owner device that is not enrolled under any owner of
+	// this registered hub. It wraps ErrOwnerAdmission, so a caller that only checks that keeps refusing it.
+	ErrArtifactOwnerEnrollmentRequired = fmt.Errorf("%w: device not enrolled", ErrOwnerAdmission)
 )
 
 const artifactSingleUserPrefix = "hub:"
@@ -38,15 +43,17 @@ type ArtifactHumanCaller struct {
 // ArtifactHumanOwnerCredential reports whether a live device credential row belongs
 // to an interactive human user device (and NOT a machine/node link, manager,
 // assistant, extension, peer, pairing code, master, watch, scoped, or read-only token).
+// The kind is compared trimmed and in lower case, so a differently written kind is not a way past the list.
 func ArtifactHumanOwnerCredential(role, kind, machineID string) bool {
+	kind = strings.ToLower(strings.TrimSpace(kind))
 	if role != "full" || strings.TrimSpace(machineID) != "" {
 		return false
 	}
 	if !OrdinaryOwnerCredential(role, kind) {
 		return false
 	}
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "node", "assistant", "readonly", "view", "watch", "bus", "service", "connector", "bot":
+	switch kind {
+	case "node", "assistant", "readonly", "view", "view_link", "watch", "bus", "service", "connector", "bot":
 		return false
 	}
 	return true
@@ -57,9 +64,11 @@ func ArtifactHumanOwnerCredential(role, kind, machineID string) bool {
 // credential, and resolves its owner_subject.
 //
 // On a registered hub (at least one owner_subjects row for issuer), the device must
-// have a non-retired owner_bindings row. On a single-user hub (no owner_subjects),
-// only a live interactive human device (never master token, node/link, manager, or
-// assistant credential) is admitted under "hub:<issuer>".
+// have a non-retired owner_bindings row; an interactive device with none gets
+// ErrArtifactOwnerEnrollmentRequired (AutoEnrollArtifactOwnerDevice may bind it on
+// a single-owner hub). On a single-user hub (no owner_subjects), only a live
+// interactive human device (never master token, node/link, manager, or assistant
+// credential) is admitted under "hub:<issuer>".
 func (d *DB) AdmitArtifactHumanOwner(ctx context.Context, issuer, credentialID, tokenHash string) (ArtifactHumanCaller, error) {
 	if issuer == "" || credentialID == "" || tokenHash == "" {
 		return ArtifactHumanCaller{}, ErrOwnerAdmission
@@ -92,7 +101,7 @@ func (d *DB) AdmitArtifactHumanOwner(ctx context.Context, issuer, credentialID, 
 		return ArtifactHumanCaller{}, err
 	}
 	if !single {
-		return ArtifactHumanCaller{}, ErrOwnerAdmission
+		return ArtifactHumanCaller{}, ErrArtifactOwnerEnrollmentRequired
 	}
 	return ArtifactHumanCaller{
 		Issuer:       issuer,

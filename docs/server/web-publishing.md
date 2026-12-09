@@ -236,6 +236,13 @@ Apart from page opens, per minute with a burst: anonymous requests 60 (30) per a
 
 The quotas are `artifacts.limits.max_state_*` and `max_preview_state_*` (Configuration above), checked in the write's transaction (the page's usage row locked `FOR UPDATE`; the owner and hub totals under an advisory lock when the data grows). The data hangs on the stable `artifact_id`: a new version, rollback (which restores the page, not its data), takedown, expiry and republishing under a new link all keep it, and the owner can still view, export and clear it while the page is offline. Permanent deletion removes it in the same transaction (`ON DELETE CASCADE`), and the audit row records no key or value. A preview never reads or writes the page's data, even for a new version of an existing page; its temporary data goes with the preview. The garbage sweep removes unclaimed expired codes and sessions expired or revoked more than seven days ago. Tables: `published_artifact_state`, `published_artifact_state_meta` (per-scope bytes and keys, `guest_append_*` included), `published_artifact_owner_sessions`, `published_artifact_preview_state`, and `published_artifacts.owner_state_locked` and `guest_append_enabled`.
 
+### Owner devices (#27892)
+
+Every owner artifact endpoint admits only a live interactive owner device: an ordinary `full` credential of the owner's own browser, phone or computer, never a master, Link/node, manager, assistant, extension, watch, view-link, scoped, read-only or pairing credential (`403 human_owner_required`). On a hub with no owner subject the device is the hub's single user (`hub:<hub id>`). On a registered hub it must be bound to an owner:
+
+- **Exactly one owner**: the first owner artifact request from an unbound device (opening Published pages, the apps' availability check, a page's owner sign-in, answering a publishing card) binds it to that owner, with no owner or administrator step. `AutoEnrollArtifactOwnerDevice` (`server/internal/db/owner_subjects.go`) runs the first share's transaction, locks and `system:auto` audit (`docs/server/agent-sharing.md`, "Single-owner first-share enrollment (#26515)"), binds only interactive owner devices and never creates an owner. The request is then admitted again whether or not it made the binding itself, so concurrent first requests from one device all succeed with one binding and one audit row.
+- **Not enrolled otherwise** (two or more owners, or a binding made by another enrolling authority): nothing is bound; the answer is `403 owner_enrollment_required`, whose message says that the person who manages the hub allows the device in Hub Admin › Devices, and that a hub with more than one owner needs this for each new device. The web app's Published pages and page sign-in screens show that explanation with Retry. A failure to enroll (a lock timeout, the database) is `503 unavailable`, never a request for approval, on the endpoints and on the publishing and page-data confirmation cards alike.
+
 ### Owner API
 
 Live interactive owner device only (as every owner artifact endpoint), answered by the center and forwarded there from an entry hub (`503 unavailable` when it cannot be reached, in words that name no hub):
@@ -328,7 +335,7 @@ Revoking a published page (`DELETE /api/v1/artifacts/{id}` for owners, `POST /ap
 ### Owner permanent delete
 
 - **Endpoint**: `POST /api/v1/artifacts/{id}/permanent-delete`
-- **Auth**: Live interactive human owner device bearer token (`Authorization: Bearer <device-token>`, center Hub only). Refuses master, node/link, manager, assistant, extension, watch, scoped, read-only, and pair credentials (`403 human_owner_required`). No bus RPC exists.
+- **Auth**: Live interactive human owner device bearer token (`Authorization: Bearer <device-token>`, center Hub only). Refuses master, node/link, manager, assistant, extension, watch, scoped, read-only, and pair credentials (`403 human_owner_required`); an interactive device that is not enrolled and can't be enrolled automatically gets `403 owner_enrollment_required` ("Owner devices (#27892)" above). No bus RPC exists.
 - **Request body** (`Content-Type: application/json`):
   ```json
   {
@@ -387,7 +394,8 @@ Every error response includes `Cache-Control: no-store` and JSON `{"error": "<lo
 | `400` | `invalid_request` | Owner & Admin | Malformed JSON body or missing/`<= 0` `expected_revision` |
 | `400` | `reason_required` | Admin | Blank `reason` or `reason` longer than 500 characters |
 | `401` | `login_required` | Admin | Missing or expired Hub Admin session |
-| `403` | `human_owner_required` | Owner | Non-human, non-interactive, unenrolled, or revoked credential, or member hub |
+| `403` | `human_owner_required` | Owner | Non-human, non-interactive, or revoked credential, or member hub |
+| `403` | `owner_enrollment_required` | Owner | Interactive owner device not enrolled under an owner of this hub and not enrollable here (two or more owners, or bound by another enrolling authority); single-owner hubs enroll it on first use |
 | `403` | `csrf` | Admin | Missing or invalid CSRF header or cross-origin write |
 | `404` | `not_found` | Owner & Admin | Artifact does not exist, belongs to another owner, or was already permanently deleted |
 | `409` | `member_hub` | Admin | Request sent to a member hub rather than the center Hub |

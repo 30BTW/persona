@@ -34,6 +34,7 @@ type SignInViewState =
   | { kind: "redirecting" }
   | { kind: "invalid" }
   | { kind: "owner_required" }
+  | { kind: "needs_approval" }
   | { kind: "not_found" }
   | { kind: "disabled" }
   | { kind: "failed"; error: string };
@@ -106,6 +107,10 @@ export function ArtifactSignIn({ returnTo, onSignIn, deps }: ArtifactSignInProps
           setView({ kind: "owner_required" });
           return;
         }
+        if (isArtifactErrorCode(err, "owner_enrollment_required")) {
+          setView({ kind: "needs_approval" });
+          return;
+        }
         if (isArtifactErrorCode(err, "not_found")) {
           setView({ kind: "not_found" });
           return;
@@ -149,12 +154,18 @@ export function ArtifactSignIn({ returnTo, onSignIn, deps }: ArtifactSignInProps
             name={
               view.kind === "redirecting"
                 ? "key"
-                : view.kind === "owner_required"
+                : view.kind === "owner_required" || view.kind === "needs_approval"
                   ? "lock"
                   : "shieldAlert"
             }
             size={22}
-            className={view.kind === "redirecting" ? "text-accent-ink" : view.kind === "owner_required" ? "text-orange" : "text-red"}
+            className={
+              view.kind === "redirecting"
+                ? "text-accent-ink"
+                : view.kind === "owner_required" || view.kind === "needs_approval"
+                  ? "text-orange"
+                  : "text-red"
+            }
           />
         </div>
 
@@ -163,7 +174,9 @@ export function ArtifactSignIn({ returnTo, onSignIn, deps }: ArtifactSignInProps
             ? t("artifacts.sign_in_redirecting_title")
             : view.kind === "owner_required"
               ? t("artifacts.sign_in_owner_required_title")
-              : view.kind === "not_found"
+              : view.kind === "needs_approval"
+                ? t("artifacts.owner_enrollment_title")
+                : view.kind === "not_found"
                 ? t("artifacts.sign_in_not_found_title")
                 : view.kind === "disabled"
                   ? t("artifacts.disabled_title")
@@ -177,7 +190,9 @@ export function ArtifactSignIn({ returnTo, onSignIn, deps }: ArtifactSignInProps
             ? t("artifacts.sign_in_redirecting_detail")
             : view.kind === "owner_required"
               ? t("artifacts.sign_in_owner_required_detail")
-              : view.kind === "not_found"
+              : view.kind === "needs_approval"
+                ? t("artifacts.owner_enrollment_detail")
+                : view.kind === "not_found"
                 ? t("artifacts.sign_in_not_found_detail")
                 : view.kind === "disabled"
                   ? t("artifacts.disabled_detail")
@@ -198,7 +213,7 @@ export function ArtifactSignIn({ returnTo, onSignIn, deps }: ArtifactSignInProps
                 {t("artifacts.sign_in_as_owner_action")}
               </Button>
             )}
-            {view.kind === "failed" && (
+            {(view.kind === "failed" || view.kind === "needs_approval") && (
               <Button tone="primary" icon="retry" data-action="retry-sign-in" onClick={retry}>
                 {t("artifacts.retry")}
               </Button>

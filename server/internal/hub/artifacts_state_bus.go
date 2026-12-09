@@ -738,7 +738,11 @@ func (h *Hub) artifactStateInteractionGate(w http.ResponseWriter, r *http.Reques
 	}
 
 	caller, s, admitErr := h.admitArtifactHumanOwner(r)
-	if admitErr != nil || caller.OwnerSubject != peek.OwnerSubject {
+	if admitErr != nil {
+		h.writeArtifactAdmissionErr(w, r, admitErr)
+		return true
+	}
+	if caller.OwnerSubject != peek.OwnerSubject {
 		h.artifactErr(w, r, http.StatusForbidden, "human_owner_required", "artifacts.human_owner_required")
 		return true
 	}

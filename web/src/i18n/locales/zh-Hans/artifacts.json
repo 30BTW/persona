@@ -85,6 +85,8 @@
   "origin_published_agent": "由 Agent 会话 {session} 发布",
   "origin_published_agent_on": "由 {machine} 上的 Agent 会话 {session} 发布",
   "origin_task": "任务：{task}",
+  "owner_enrollment_detail": "这台设备还没有获准管理这个 hub 上的已发布网页。请让管理这个 hub 的人在 Hub Admin › 设备里允许它，然后点「重试」。有不止一位主人的 hub，每台新设备都需要这样批准。",
+  "owner_enrollment_title": "这台设备需要批准",
   "page_title": "已发布网页",
   "paused_banner": "中心管理员已暂停全部网页发布，恢复前所有公开链接均返回 404。",
   "pending_drafts_heading": "待确认草稿",

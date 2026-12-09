@@ -574,15 +574,66 @@ func cleanDeviceName(name string) string {
 // recorded in owner_enrollment_audit by the automatic actor.
 //
 // It does nothing and returns (nil, nil) when issuer has two or more owner
-// subjects (every device there needs an administrator's approval), when the
-// credential is revoked, not an ordinary full credential, already bound (also a
-// retired binding) or bound under another authority. owner_subjects is locked
-// for the transaction (SHARE ROW EXCLUSIVE while creating the first subject, so
-// two first shares cannot create two owners; SHARE otherwise, so a concurrent
-// CreateOwnerSubject cannot turn the hub multi-owner mid-enrollment).
+// subjects (every device there needs an administrator's approval), or for a
+// credential autoEnrollSoleOwnerDevice leaves alone.
 func (d *DB) AutoEnrollFirstShareDevice(ctx context.Context, issuer, hash, defaultLabel string) (*OwnerFirstShareEnrollment, error) {
 	defaultLabel = strings.TrimSpace(defaultLabel)
-	if issuer == "" || hash == "" || defaultLabel == "" || len(defaultLabel) > 120 {
+	if defaultLabel == "" || len(defaultLabel) > 120 {
+		return nil, nil
+	}
+	return d.autoEnrollSoleOwnerDevice(ctx, issuer, hash, soleOwnerEnrollment{
+		firstOwner: defaultLabel,
+		eligible:   func(role, kind, _ string) bool { return ordinaryOwnerCredential(role, kind) },
+		reason: func(device, id string) string {
+			return "Automatically enrolled on first share from " + device + " (" + id + "); this hub has a single owner"
+		},
+	})
+}
+
+// AutoEnrollArtifactOwnerDevice lets the owner of a single-owner hub manage
+// published pages from their own browser or phone without an administrator
+// step (#27892), under the first share's checks, locks and audit: the live
+// interactive owner device behind hash (ArtifactHumanOwnerCredential) is bound
+// to issuer's sole owner subject. Unlike the first share it never creates an
+// owner: a hub with none admits these devices as its single user
+// (AdmitArtifactHumanOwner).
+//
+// It does nothing and returns (nil, nil) on a hub with no owner subject or with
+// two or more, for a credential that is not an interactive owner device, or for
+// one autoEnrollSoleOwnerDevice leaves alone.
+func (d *DB) AutoEnrollArtifactOwnerDevice(ctx context.Context, issuer, hash string) (*OwnerFirstShareEnrollment, error) {
+	return d.autoEnrollSoleOwnerDevice(ctx, issuer, hash, soleOwnerEnrollment{
+		eligible: ArtifactHumanOwnerCredential,
+		reason: func(device, id string) string {
+			return "Automatically enrolled on the first published pages request from " + device + " (" + id + "); this hub has a single owner"
+		},
+	})
+}
+
+// soleOwnerEnrollment is what one caller of autoEnrollSoleOwnerDevice allows:
+// the credentials it binds (by role, kind and machine), the first owner's name
+// when it may create one on a hub that has none ("" never creates one), and the
+// audit reason naming the device.
+type soleOwnerEnrollment struct {
+	firstOwner string
+	eligible   func(role, kind, machineID string) bool
+	reason     func(device, id string) string
+}
+
+// autoEnrollSoleOwnerDevice is the one policy behind automatic enrollment on a
+// hub with at most one owner: it binds the credential behind hash to issuer's
+// sole owner subject (creating it first when p.firstOwner allows), audited by
+// the automatic actor.
+//
+// It does nothing and returns (nil, nil) when issuer has two or more owner
+// subjects, when it has none and p.firstOwner is empty, or when the credential
+// is revoked, expired, not p.eligible, already bound (also a retired binding)
+// or bound under another authority. owner_subjects is locked for the
+// transaction (SHARE ROW EXCLUSIVE while creating the first subject, so two
+// first shares cannot create two owners; SHARE otherwise, so a concurrent
+// CreateOwnerSubject cannot turn the hub multi-owner mid-enrollment).
+func (d *DB) autoEnrollSoleOwnerDevice(ctx context.Context, issuer, hash string, p soleOwnerEnrollment) (*OwnerFirstShareEnrollment, error) {
+	if issuer == "" || hash == "" {
 		return nil, nil
 	}
 	preRows, err := d.pool.Query(ctx, `SELECT subject::text FROM owner_subjects WHERE issuer=$1 LIMIT 2`, issuer)
@@ -590,7 +641,7 @@ func (d *DB) AutoEnrollFirstShareDevice(ctx context.Context, issuer, hash, defau
 		return nil, err
 	}
 	preOwners, err := pgx.CollectRows(preRows, pgx.RowTo[string])
-	if err != nil || len(preOwners) > 1 {
+	if err != nil || len(preOwners) > 1 || (len(preOwners) == 0 && p.firstOwner == "") {
 		return nil, err
 	}
 	var out *OwnerFirstShareEnrollment
@@ -617,16 +668,18 @@ func (d *DB) AutoEnrollFirstShareDevice(ctx context.Context, issuer, hash, defau
 		if len(owners) > 1 || (len(owners) == 0 && mode != "SHARE ROW EXCLUSIVE") {
 			return nil
 		}
-		var id, name, role, kind string
-		var revoked *time.Time
-		err = tx.QueryRow(ctx, `SELECT id,name,role,kind,revoked_at FROM device_tokens WHERE token_hash=$1 FOR UPDATE`, hash).Scan(&id, &name, &role, &kind, &revoked)
+		var id, name, role, kind, machineID string
+		var gone bool
+		err = tx.QueryRow(ctx, `SELECT id,name,role,kind,COALESCE(machine_id,''),
+			revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND expires_at <= clock_timestamp())
+			FROM device_tokens WHERE token_hash=$1 FOR UPDATE`, hash).Scan(&id, &name, &role, &kind, &machineID, &gone)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if revoked != nil || !ordinaryOwnerCredential(role, kind) {
+		if gone || !p.eligible(role, kind, machineID) {
 			return nil
 		}
 		existing, err := bindingIn(ctx, tx, issuer, id)
@@ -649,7 +702,7 @@ func (d *DB) AutoEnrollFirstShareDevice(ctx context.Context, issuer, hash, defau
 			subject = owners[0]
 		} else {
 			var s OwnerSubject
-			if err := tx.QueryRow(ctx, `INSERT INTO owner_subjects(issuer,label) VALUES($1,$2) RETURNING subject::text,label,revision`, issuer, defaultLabel).Scan(&s.Subject, &s.Label, &s.Revision); err != nil {
+			if err := tx.QueryRow(ctx, `INSERT INTO owner_subjects(issuer,label) VALUES($1,$2) RETURNING subject::text,label,revision`, issuer, p.firstOwner).Scan(&s.Subject, &s.Label, &s.Revision); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO owner_enrollment_audit(issuer,subject,revision,action,administrator,reason) VALUES($1,$2::uuid,$3,'subject_created',$4,$5)`,
@@ -669,11 +722,10 @@ func (d *DB) AutoEnrollFirstShareDevice(ctx context.Context, issuer, hash, defau
 		if err != nil {
 			return err
 		}
-		reason := "Automatically enrolled on first share from " + device + " (" + id + "); this hub has a single owner"
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO owner_enrollment_audit(issuer,subject,credential_id,revision,action,administrator,reason,approving_credential_id)
 			 VALUES($1,$2::uuid,$3,$4,$5,$6,$7,'')`,
-			issuer, subject, id, rev, OwnerEnrollmentActionAutoEnrolled, OwnerEnrollmentActorAuto, reason); err != nil {
+			issuer, subject, id, rev, OwnerEnrollmentActionAutoEnrolled, OwnerEnrollmentActorAuto, p.reason(device, id)); err != nil {
 			return err
 		}
 		sub := subject

@@ -168,4 +168,41 @@ describe("ArtifactSignIn", () => {
     expect(mintFlaky).toHaveBeenCalledTimes(2);
     expect(replaceLocation).toHaveBeenCalledWith("https://pages.example.com/s/tok_ok/__persona/claim?c=retry_ok");
   });
+
+  it("explains that a device still needing an owner's approval must be allowed in Hub Admin, then retries (#27892)", async () => {
+    let approved = false;
+    const mintOwnerSession = vi.fn().mockImplementation(async () => {
+      if (!approved) {
+        throw new ApiError(403, "This device isn't approved to manage published pages yet.", { code: "owner_enrollment_required" });
+      }
+      return {
+        public_url: "https://pages.example.com/s/tok_ok/",
+        claim_url: "https://pages.example.com/s/tok_ok/__persona/claim?c=approved",
+        claim_expires_at: "2026-12-09T00:01:00Z",
+      };
+    });
+    const replaceLocation = vi.fn();
+
+    act(() =>
+      root.render(
+        <ArtifactSignIn
+          returnTo="/s/tok_ok/"
+          deps={{ mintOwnerSession, replaceLocation, isTemporaryView: () => false }}
+        />,
+      ),
+    );
+    await flush();
+
+    expect(host.querySelector('[data-sign-in-state="needs_approval"]')).not.toBeNull();
+    expect(host.textContent).toContain(t("artifacts.owner_enrollment_title"));
+    expect(host.textContent).toContain(t("artifacts.owner_enrollment_detail"));
+    expect(host.textContent).not.toContain("owner_enrollment_required");
+    expect(host.querySelector('[data-action="sign-in-as-owner"]')).toBeNull();
+
+    approved = true;
+    act(() => host.querySelector<HTMLButtonElement>('[data-action="retry-sign-in"]')!.click());
+    await flush();
+    expect(mintOwnerSession).toHaveBeenCalledTimes(2);
+    expect(replaceLocation).toHaveBeenCalledWith("https://pages.example.com/s/tok_ok/__persona/claim?c=approved");
+  });
 });

@@ -161,6 +161,41 @@ describe("PublishedPages", () => {
     expect(host.textContent).toContain(t("artifacts.disabled_title"));
   });
 
+  it("says in plain words why a device still needing an owner's approval can't open the page, and recovers on Retry (#27892)", async () => {
+    let approved = false;
+    const fetchMock = vi.fn((input: string) => {
+      const url = new URL(input, "http://hub.example.com");
+      if (!approved) {
+        return jsonResponse({ code: "owner_enrollment_required", error: "This device isn't approved to manage published pages yet." }, 403);
+      }
+      if (url.pathname === "/api/v1/artifacts/config") return jsonResponse(BASE_CONFIG);
+      if (url.pathname === "/api/v1/artifacts") return jsonResponse({ artifacts: [ACTIVE_ARTIFACT], globally_paused: false });
+      if (url.pathname === "/api/v1/artifact-drafts") return jsonResponse({ drafts: [] });
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    act(() => root.render(<PublishedPages />));
+    await flush();
+
+    const notice = host.querySelector<HTMLElement>("[data-published-needs-approval]");
+    expect(notice).not.toBeNull();
+    expect(notice!.textContent).toContain(t("artifacts.owner_enrollment_title"));
+    expect(notice!.textContent).toContain(t("artifacts.owner_enrollment_detail"));
+    expect(t("artifacts.owner_enrollment_detail")).toContain("Hub Admin");
+    expect(host.textContent).not.toContain("owner_enrollment_required");
+    expect(host.textContent).not.toContain("interactive");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[data-action="open-upload"]')).toBeNull();
+
+    approved = true;
+    act(() => notice!.querySelector<HTMLButtonElement>("button")!.click());
+    await flush();
+
+    expect(host.querySelector("[data-published-needs-approval]")).toBeNull();
+    expect(host.textContent).toContain("Weekly Dashboard");
+  });
+
   it("renders list, globally paused banner, admin revoke reason, search, and status filter", async () => {
     vi.stubGlobal("fetch", vi.fn((input: string) => {
       const url = new URL(input, "http://hub.example.com");

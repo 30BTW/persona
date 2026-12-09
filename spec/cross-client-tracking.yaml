@@ -1584,3 +1584,37 @@ items:
         - server/internal/node/t3codebridge_questions.go
         - web/src/views/chat/Interactions.tsx
         - docs/protocol/protocol.md
+  - id: published-pages-owner-device-enrollment
+    title: Published pages enroll the owner's device on a single-owner hub and explain approval on other hubs
+    priority: P2
+    kind: sync-fix
+    client_changes:
+      - Treat `403 owner_enrollment_required` from an owner artifact endpoint as the page's state, not a failure; say that the device isn't approved yet, that the person who manages the hub allows it under Hub Admin › Devices (each new device on a hub with more than one owner needs this), and offer Retry.
+    impact: Without it, a device that still needs approval on a multi-owner hub sees a generic failure or a technical message on Published pages, with no reason or next step.
+    rollout: The hub change needs no client change; on a single-owner hub the owner's browser or phone is enrolled on its first owner artifact request, audited like the first share. Clients that don't know the new code show the hub's localized message.
+    clients:
+      server:
+        status: shipped
+        note: "`AutoEnrollArtifactOwnerDevice` (the first share's transaction) and `403 owner_enrollment_required` with a localized message (#27892)."
+      web:
+        status: shipped
+        note: "`PublishedPages` shows a needs-approval notice with Retry; `ArtifactSignIn` has a needs-approval state (#27892)."
+      ios:
+        status: gap
+        note: "Published pages shows the hub's localized message; the availability probe hides the entry while the config call is refused."
+      android:
+        status: n/a
+        note: Android has no Published pages screen.
+      harmony:
+        status: gap
+        note: "`mapWebPublishConflict` maps the code to the generic action-failed text (#27909)."
+    exit_bar: Every client with a Published pages screen explains `owner_enrollment_required` with who can allow the device and a Retry, in its own localized text.
+    evidence:
+      issues: [27892, 27909]
+      paths:
+        - server/internal/db/owner_subjects.go
+        - server/internal/hub/artifacts_http.go
+        - web/src/views/artifacts/PublishedPages.tsx
+        - web/src/views/artifacts/ArtifactSignIn.tsx
+        - docs/server/web-publishing.md
+        - harmony/entry/src/main/ets/core/WebPublish.ts

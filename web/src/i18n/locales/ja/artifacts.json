@@ -85,6 +85,8 @@
   "origin_published_agent": "Agent セッション {session} が公開",
   "origin_published_agent_on": "{machine} の Agent セッション {session} が公開",
   "origin_task": "タスク: {task}",
+  "owner_enrollment_detail": "このデバイスは、このハブの公開ページを管理する許可をまだ受けていません。このハブを管理している人に Hub Admin › デバイス で許可してもらってから、「再試行」を選んでください。所有者が複数いるハブでは、新しいデバイスごとにこの許可が必要です。",
+  "owner_enrollment_title": "このデバイスには許可が必要です",
   "page_title": "公開ページ",
   "paused_banner": "ハブ管理者によりWeb公開が一時停止されています。再開されるまで公開リンクはすべて404を返します。",
   "pending_drafts_heading": "確認待ちの下書き",

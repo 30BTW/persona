@@ -70,6 +70,9 @@ export function PublishedPages({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  // This device is signed in but still needs an owner's approval (a hub with more than one owner); the hub says so
+  // with owner_enrollment_required, and the page explains what to do instead of showing an error.
+  const [needsApproval, setNeedsApproval] = useState(false);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
 
@@ -108,6 +111,7 @@ export function PublishedPages({
     setError("");
     try {
       const cfg = await getArtifactsConfig();
+      setNeedsApproval(false);
       setConfig(cfg);
       setGloballyPaused(cfg.globally_paused);
       if (!cfg.enabled) {
@@ -120,7 +124,9 @@ export function PublishedPages({
       setGloballyPaused(listRes.globally_paused || cfg.globally_paused);
       setDrafts((draftsRes.drafts ?? []).filter((d) => d.status === "pending"));
     } catch (e) {
-      setError(errorText(e));
+      const approval = isArtifactErrorCode(e, "owner_enrollment_required");
+      setNeedsApproval(approval);
+      if (!approval) setError(errorText(e));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -319,6 +325,21 @@ export function PublishedPages({
             <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-surface px-4 py-3">
               <p className="min-w-0 break-words text-sm text-ink-2">{error}</p>
               <Button icon="retry" onClick={() => void loadAll(true)} busy={refreshing}>
+                {t("artifacts.retry")}
+              </Button>
+            </div>
+          )}
+
+          {!loading && needsApproval && (
+            <div
+              role="status"
+              data-published-needs-approval=""
+              className="flex flex-col items-center gap-2 rounded-card border border-line bg-surface px-6 py-12 text-center"
+            >
+              <Icon name="lock" size={30} className="text-ink-3" />
+              <h2 className="text-base font-semibold text-ink">{t("artifacts.owner_enrollment_title")}</h2>
+              <p className="max-w-md text-sm text-ink-2">{t("artifacts.owner_enrollment_detail")}</p>
+              <Button icon="retry" className="mt-2" onClick={() => void loadAll(true)} busy={refreshing}>
                 {t("artifacts.retry")}
               </Button>
             </div>

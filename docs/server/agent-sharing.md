@@ -243,6 +243,10 @@ naming the device), shown as automatic enrollment in Hub Admin. To require appro
 for every new device, an administrator adds a second owner subject; owner subjects are
 never deleted, so the hub stays multi-owner from then on.
 
+Owner artifact endpoints (Published pages) enroll the same way on a single-owner hub through
+`AutoEnrollArtifactOwnerDevice`, which shares this transaction, its locks and its audit, binds only live
+interactive owner devices and never creates an owner (`docs/server/web-publishing.md`, "Owner devices (#27892)").
+
 Owner subjects can be created and renamed (with `expected_revision` and an audit
 reason), but **retirement and merging of owner subjects are intentionally not
 supported**. Every subject UUID is an immutable audit and BOLA isolation anchor
