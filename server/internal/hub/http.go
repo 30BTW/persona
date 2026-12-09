@@ -2591,6 +2591,11 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 		Epoch         string          `json:"epoch"`
 		AfterSeq      int             `json:"after_seq"`
 		Manual        bool            `json:"manual"` // seen: the user pressed Mark as read (#7356)
+
+		RequestID      string `json:"request_id"`
+		LocalMachineID string `json:"local_machine_id"`
+		Nonce          string `json:"nonce"`
+
 		// terminal_subscribe, terminal_input: the grid the app drives the terminal at (docs/integrations/terminal.md)
 		Control  *termCtl                `json:"control"`
 		Takeover bool                    `json:"takeover"`
@@ -2662,6 +2667,10 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 		}
 	case "terminal_unsubscribe":
 		h.terminalUnsubscribe(c, msg.MachineID, msg.SessionID)
+	case "terminal_output_auth":
+		h.terminalOutputAuth(ctx, c, msg.MachineID, msg.SessionID, msg.LocalMachineID, msg.Nonce)
+	case "terminal_replay":
+		h.terminalReplay(c, msg.MachineID, msg.SessionID, msg.RequestID, msg.Epoch, msg.AfterSeq)
 	case "fs_watch": // #2439: full devices only, like listing the folders (an answer-only device cannot)
 		if c.role != roleFull {
 			return

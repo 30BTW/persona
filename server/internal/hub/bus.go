@@ -335,7 +335,7 @@ func (h *Hub) serveBus(w http.ResponseWriter, r *http.Request) {
 		h.logf("bus: [%s] rejected outgoing %s %s: %d bytes (limit %d)", ident.ID, kind, op, size, max)
 	}
 	// These manager calls can cancel their downstream work.
-	c.peer.Cancels = map[string]bool{assistantwire.MethodFleetAsk: true, assistantwire.MethodFleetAskPrepared: true, extwire.MethodHubCall: true, devicewire.MethodFileCall: true, devicewire.MethodRetireCall: true, devicewire.MethodReadCall: true, devicewire.MethodSSHProbe: true, assistantwire.MethodSettingsCopyTarget: true}
+	c.peer.Cancels = map[string]bool{assistantwire.MethodFleetAsk: true, assistantwire.MethodFleetAskPrepared: true, extwire.MethodHubCall: true, devicewire.MethodFileCall: true, devicewire.MethodRetireCall: true, devicewire.MethodReadCall: true, devicewire.MethodTerminalOutput: true, devicewire.MethodSSHProbe: true, assistantwire.MethodSettingsCopyTarget: true}
 	c.peer.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		return h.busRequest(ctx, c, method, params)
 	}

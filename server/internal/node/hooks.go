@@ -173,6 +173,15 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 		cancel()
 	}()
 
+	if req.Kind == terminalOutputOpen {
+		if !n.terminalOutputSocketPrivate(c) {
+			refuseTerminalOutput(c)
+			return
+		}
+		n.serveTerminalOutput(ctx, c, req.Input)
+		return
+	}
+
 	switch req.Kind {
 	case "hook", "ask", "notify": // after what standby took while the manager was away (spool_replay.go)
 		if n.replayed != nil {

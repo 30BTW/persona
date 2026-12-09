@@ -241,6 +241,9 @@ func (h *Hub) features() []string {
 	out := append(slices.Clone(proto.Features), featureSnapshotPages, featureSessionsList, featureSessionsLookup, featureSessionsPaneSource, featureSessionsManager, featureSessionsPageCounts,
 		featureSessionsSearch, featureAgentsPageCounts, featureAgentsProviderOR, featureSessionsHierarchy, featureSessionsCrossMachineHierarchy, featureSessionsCatalog, featureSessionsTodo, featureSessionsQuickFilters, featureSessionsJustFinished, featureSessionsAgentIntroduced, featureSessionsAgentsOnly, featureMachineRename, featureMachineRemove, featureDesktopUnregister, nodeproto.MCPWait, "starred_messages")
 	out = append(out, "hub_changelog")
+	if terminalLocalOutputEnabled() {
+		out = append(out, devicewire.CapabilityTerminalOutput, featureTerminalReplay)
+	}
 	out = append(out, h.agentSessionArchiveFeatures()...)
 	out = append(out, h.agentAutonameFeatures()...)
 	out = append(out, h.sessionsManagerFeatures()...)
@@ -311,6 +314,8 @@ func (h *Hub) features() []string {
 			continue // only the default manager's hello and its approved providers (reportedModules) publish module presence
 		}
 		switch f {
+		case devicewire.CapabilityTerminalOutput, featureTerminalReplay:
+			continue // only the Hub's opt-in enables the local terminal protocol
 		case assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch, assistantwire.CapabilityTodoListNotes, assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles:
 			continue // reserved for negotiation with the live managers
 		case assistantwire.CapabilityExecutionPools, assistantwire.CapabilityEntityLinks,
@@ -341,6 +346,8 @@ func (h *Hub) appendDefaultManagerFeatures(out []string) []string {
 		}
 		for _, f := range manager.Features {
 			switch f {
+			case devicewire.CapabilityTerminalOutput, featureTerminalReplay:
+				continue // keep the Hub's opt-in authoritative
 			case assistantwire.CapabilityExecutionPools, assistantwire.CapabilityEntityLinks, assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch, assistantwire.CapabilityTodoListNotes, assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles:
 				continue // publish these from negotiated manager capabilities
 			}

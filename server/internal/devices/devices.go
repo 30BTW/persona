@@ -751,6 +751,9 @@ func (d *Devices) Call(ctx context.Context, p devicewire.NodeCall) (json.RawMess
 
 // callNode is Call with its errors as they are: a held message's delivery tells what wrote nothing apart (held.go).
 func (d *Devices) callNode(ctx context.Context, p devicewire.NodeCall) (json.RawMessage, error) {
+	if strings.HasPrefix(p.Method, "terminal.output.") {
+		return nil, errReservedTerminalOutput
+	}
 	if reservedOwnerControl(p.Method) {
 		return nil, errReservedOwnerControl
 	}
@@ -1223,6 +1226,9 @@ func (d *Devices) NodeAnnounced(id, capability string) bool {
 // CallNode is a call to a machine's node from the manager itself (the assistant's device.call): errors as the
 // hub's were (apierr.ErrOffline, rpc.ErrClosed, the node's *rpc.Error).
 func (d *Devices) CallNode(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error) {
+	if strings.HasPrefix(method, "terminal.output.") {
+		return nil, errReservedTerminalOutput
+	}
 	if reservedOwnerControl(method) {
 		return nil, errReservedOwnerControl
 	}

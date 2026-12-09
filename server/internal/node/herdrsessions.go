@@ -123,7 +123,7 @@ func (n *Node) endBlockedHerdrStreams(blocked map[string]bool) {
 		item.s.mu.Lock()
 		control := item.s.ctl != nil
 		item.s.mu.Unlock()
-		item.s.cancel()
+		n.stopTermStream(item.s)
 		if n.peer != nil {
 			_ = n.peer.Notify("terminal.end", map[string]any{
 				"session_id": item.id,

@@ -371,7 +371,7 @@ func (n *Node) dropHostKinds(kinds []string, why string) {
 		s.mu.Lock()
 		control := s.ctl != nil || s.fit != nil
 		s.mu.Unlock()
-		s.cancel()
+		n.stopTermStream(s)
 		if n.peer != nil {
 			_ = n.peer.Notify("terminal.end", map[string]any{"session_id": id, "error": why, "control": control})
 		}
@@ -477,7 +477,7 @@ func (n *Node) endTermStreams(why string) {
 		s.mu.Lock()
 		control := s.ctl != nil || s.fit != nil // a fit gives its size back as its drive ends (terminal_fit.go)
 		s.mu.Unlock()
-		s.cancel()
+		n.stopTermStream(s)
 		if n.peer != nil {
 			_ = n.peer.Notify("terminal.end", map[string]any{"session_id": id, "error": why, "control": control})
 		}

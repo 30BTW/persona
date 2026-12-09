@@ -1642,3 +1642,33 @@ terminal counts as given back.
   request at a time, a refusal, Watch, a pane address; the fit asked only on touch with `terminal_fit`, read at the size
   given, Watch / Control, `pagehide` / `pageshow`, a new connection, taken back, Orca's phone app, an unanswered fit),
   and the browser check `web/e2e/orca-terminal-typing.mjs` (390 and 1440 wide, light and dark).
+
+## 33. Same-machine terminal output (Phase 2A, Step 1)
+
+This Core protocol serves terminal viewers running on the computer that hosts the pane. It is disabled by default.
+Start the Hub with `PERSONA_TERMINAL_LOCAL_OUTPUT=1` to enable `terminal_local_output` and `terminal_replay`.
+The Node and Hub keep the existing WebSocket path for viewers. A Manager has to advertise support and a Node must
+acknowledge the optional `output_watch_id` on `terminal.watch` with `local_output: true`. Mixed-version connections
+keep the normal stream when either announcement is missing. A fitted terminal has no local frame stream.
+
+1. Keep the normal `terminal_subscribe` on the Hub WebSocket. Get the local Node's machine ID from `ping`.
+2. After terminal streaming starts, open `terminal.output.open` on the owner-only Node socket with a fresh nonce. After `pending: true`, send
+   `terminal_output_auth` on the same WebSocket with the subscribed IDs, the local machine ID and the nonce.
+3. The Hub checks full permission, exact subscription, machine aliases, the current relay and Node generation.
+   It sends the one-time proof through `devices.terminal_output` and `terminal.output.grant`. The socket returns
+   the proof and canonical machine ID. Compare the machine ID and the Hub's commitment before using local frames.
+4. The Hub renews the socket every 5 seconds through `terminal.output.lease`. The Node expires it after 15 seconds
+   without renewal. Unsubscribe, loss of permission, a replaced watch, disconnection or hot upgrade actively
+   closes the stream. Reconnecting uses a fresh nonce and the ordinary Hub subscription.
+
+Observe and control use the same Node frame publisher. The frame gate coalesces host output and the Node assigns
+the epoch and sequence and scrubs the frame before sharing it. Local output has the same grid and VT bytes as the
+Hub's relay for the same frame. Each local viewer can have up to 64 frames or 1 MiB outstanding, whichever fills
+first. An individual encoded frame is limited to 256 KiB for the local socket. A blocked viewer or oversized
+frame closes the local stream and the Hub keeps receiving frames.
+
+Use the Hub's `terminal_replay` on the active subscription to get an ordered suffix (`caught_up`) or a full frame
+and its deltas (`full_rebuild`). Both include the end sequence of that snapshot. `watch_gone` means the caller
+should use ordinary subscription recovery. The Hub remains responsible for input, resize, takeover and watch
+recovery. See [the terminal wire protocol](../protocol/protocol.md#local-terminal-output) for the full message
+shapes.

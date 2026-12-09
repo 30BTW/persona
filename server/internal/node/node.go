@@ -295,6 +295,7 @@ type Node struct {
 	heldSends           heldSendLog                       // messages outside Claudes held, by session (heldsend.go)
 	heldScans           heldScanCache                     // memoized transcript-take verdicts for held records (held_scan_cache.go)
 	terms               map[string]*termStream            // session id -> its terminal streaming to the hub (terminal.go)
+	termOutput          localTermOutput                   // local read-only sockets attached to a Hub watch
 	fulls               map[string]*fullClient            // client id -> a full herdr client running for the web (fullclient.go)
 	focus               focusState                        // focus sync for the full views (focus.go)
 	suggests            map[string]*suggestState          // session id -> Claude's suggested next message (suggestion.go)
@@ -741,8 +742,9 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	n.mu.Unlock()
 	n.peer = rpc.New("n", w)
 	n.peer.ReadLimit = nodeproto.RPCReadLimit
-	// What the node sends hides the values handed to Agent starts (secretenv.go): every line, as it goes out.
-	n.peer.LineFilter = n.handoffs().scrub.filter
+	// Every outbound line hides values handed to Agent starts (secretenv.go).
+	// Terminal frames have already been scrubbed for both output paths.
+	n.peer.LineFilter = n.scrubRPCLine
 	if n.updater != nil {
 		n.peer.LineWritten = updateResponseWritten(n.updater.ResponseWritten)
 	}
@@ -753,6 +755,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	if n.resumeWindow > 0 { // a resident node's: the connection outlives a transport that ends (attach_resume.go)
 		n.peer.EnableResume(n.resumeWindow)
 		n.peer.OnLost = func(err error) {
+			n.revokeLostTerminalOutput()
 			n.logger.Printf("connection lost (%v): kept %s for the manager to resume", err, n.resumeWindow)
 		}
 	}
@@ -770,7 +773,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 		if closer, ok := r.(io.Closer); ok {
 			_ = closer.Close()
 		}
-	})
+	}, n.termOutput.revokeAll)
 	defer n.reload.peer(n.peer, nil)
 	// A tool call whose caller went away (the assistant's turn stopped, a hook killed) ends on the hub too: an
 	// approval it was waiting on is withdrawn, not left to run the call when allowed later (#2597).
@@ -868,6 +871,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	defer n.switches().leave(n) // the records of a switch still running go to the next connection's Node
 	// First once the connection ended: the hook events it never sent are in the spool before the next one replays it.
 	defer n.hookOut.wait(5 * time.Second)
+	defer n.termOutput.revokeAll()
 	return n.peer.Serve(ctx, r)
 }
 
@@ -1164,6 +1168,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return r, err
 	}
 	switch method {
+	case devicewire.MethodTerminalOutputGrant, devicewire.MethodTerminalOutputUpdate:
+		return n.terminalOutputRPC(ctx, method, params)
 	case "session.share_projection":
 		return n.shareProjection(ctx, params)
 	case devicewire.MethodCloseTaskTerminal:
@@ -2017,7 +2023,10 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		if c.MachineID != "" {
 			n.mu.Lock()
-			n.machineID = c.MachineID
+			if n.machineID != c.MachineID {
+				n.termOutput.revokeAll()
+				n.machineID = c.MachineID
+			}
 			n.mu.Unlock()
 			transcript.LocalMachine.Store(c.MachineID)
 		}
@@ -3202,11 +3211,12 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return res, err
 	case "terminal.watch":
 		var a struct {
-			Control *termControl            `json:"control"`
-			Pace    devicewire.TerminalPace `json:"pace"`
+			Control       *termControl                     `json:"control"`
+			Pace          devicewire.TerminalPace          `json:"pace"`
+			OutputWatchID devicewire.TerminalOutputWatchID `json:"output_watch_id"`
 		}
 		_ = json.Unmarshal(params, &a)
-		return n.terminalWatch(ctx, p.SessionID, a.Control, a.Pace)
+		return n.terminalWatchWithOutput(ctx, p.SessionID, a.Control, a.Pace, n.terminalOutputWatch(ctx, a.OutputWatchID))
 	case devicewire.MethodTerminalPace:
 		var a devicewire.TerminalPaceParams
 		if err := json.Unmarshal(params, &a); err != nil {

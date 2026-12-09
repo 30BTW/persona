@@ -27,6 +27,10 @@ func (d *Devices) Request(ctx context.Context, method string, params json.RawMes
 		return nil
 	}
 	switch method {
+	case devicewire.MethodTerminalOutput:
+		return handleDeviceRequest(devicewire.TerminalOutputMethod, decode, func(p devicewire.TerminalOutputCall) (devicewire.TerminalOutputGranted, error) {
+			return d.terminalOutput(ctx, p)
+		})
 	case devicewire.MethodCall:
 		return handleDeviceRequest(devicewire.CallMethod, decode, func(p devicewire.NodeCall) (json.RawMessage, error) {
 			return d.Call(ctx, p)

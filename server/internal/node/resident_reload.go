@@ -25,7 +25,7 @@ type ResidentReload struct {
 	grace                 time.Duration
 	graceSet              bool
 	idle                  chan struct{}
-	peers                 map[*rpc.Peer]func()
+	peers                 map[*rpc.Peer]residentReloadPeer
 	servingPeer           *rpc.Peer // peer that has served node.configure or sessions.list
 	servingGen            uint64    // increases once per such peer, not on later calls
 	servingCond           *sync.Cond
@@ -72,6 +72,16 @@ func (r *ResidentReload) enterHeadless() error {
 		return &rpc.Error{Code: nodeproto.CodeRestarting, Message: nodeproto.CodeRestarting}
 	}
 	return nil
+}
+
+// terminalOutputPaused refuses new readers once a reload has frozen RPC admission.
+func (r *ResidentReload) terminalOutputPaused() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.paused
 }
 
 // admitted is the number of RPCs admitted and not yet finished (0 without a resident reload).
@@ -141,17 +151,26 @@ func (r *ResidentReload) SetTestPeer(p *rpc.Peer) {
 	r.peer(p, func() {})
 }
 
-func (r *ResidentReload) peer(p *rpc.Peer, disconnect func()) {
+type residentReloadPeer struct {
+	disconnect   func()
+	revokeOutput func()
+}
+
+func (r *ResidentReload) peer(p *rpc.Peer, disconnect func(), revokeOutput ...func()) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.peers == nil {
-		r.peers = map[*rpc.Peer]func(){}
+		r.peers = map[*rpc.Peer]residentReloadPeer{}
 	}
 	if disconnect != nil {
-		r.peers[p] = disconnect
+		entry := residentReloadPeer{disconnect: disconnect}
+		if len(revokeOutput) != 0 {
+			entry.revokeOutput = revokeOutput[0]
+		}
+		r.peers[p] = entry
 		return
 	}
 	delete(r.peers, p)
@@ -294,7 +313,16 @@ func (r *ResidentReload) Prepare(ctx context.Context) error {
 			// paused/prepareHeadlessPaused before incrementing active.
 			r.paused = true
 			r.prepareHeadlessPaused = true
+			var revokes []func()
+			for _, peer := range r.peers {
+				if peer.revokeOutput != nil {
+					revokes = append(revokes, peer.revokeOutput)
+				}
+			}
 			r.mu.Unlock()
+			for _, revoke := range revokes {
+				revoke()
+			}
 			break
 		}
 		idle := r.idle
@@ -447,7 +475,7 @@ func (r *ResidentReload) exchange(ctx context.Context, peer *rpc.Peer, send func
 	}
 	if err != nil {
 		r.mu.Lock()
-		disconnect := r.peers[peer]
+		disconnect := r.peers[peer].disconnect
 		r.mu.Unlock()
 		peer.Close(err)
 		if disconnect != nil {

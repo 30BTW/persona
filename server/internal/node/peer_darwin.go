@@ -3,6 +3,7 @@ package node
 import (
 	"fmt"
 	"net"
+	"os"
 
 	"golang.org/x/sys/unix"
 )
@@ -23,4 +24,19 @@ func peerPID(c net.Conn) (int, error) {
 		return 0, err
 	}
 	return pid, serr
+}
+
+func terminalOutputPeerOwner(c net.Conn) bool {
+	uc, ok := c.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var cred *unix.Xucred
+	var credErr error
+	err = raw.Control(func(fd uintptr) { cred, credErr = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED) })
+	return err == nil && credErr == nil && cred != nil && cred.Uid == uint32(os.Geteuid())
 }

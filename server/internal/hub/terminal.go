@@ -48,6 +48,10 @@ type termRelay struct {
 	subs   map[*client]map[string]devicewire.TerminalPace
 	epoch  string
 	frames []termFrame // from the latest whole frame on
+
+	// Local output belongs to the exact acknowledged watch and subscription.
+	outputWatch terminalOutputWatch
+	outputs     map[terminalOutputSubscriber]*terminalOutputLease
 	// A watch that advertises pacing accepts changes in place, keeping its frames and epoch.
 	pacing     bool
 	syncedPace *devicewire.TerminalPace // nil when the outcome of an update is unknown
@@ -318,9 +322,17 @@ func (h *Hub) terminalSyncOnce(ctx context.Context, m *Machine, key [2]string, r
 		}
 		return false
 	}
+	r.stopTerminalOutputs()
 	t.mu.Unlock()
 
 	params := map[string]any{"session_id": key[1]}
+	var output terminalOutputWatch
+	if terminalLocalOutputEnabled() {
+		if target := h.terminalOutputTarget(m); target.manager != nil {
+			output = terminalOutputWatch{devicewire.TerminalOutputWatchID(newTerminalOutputSecret()), target}
+			params["output_watch_id"] = output.id
+		}
+	}
 	if pace != "" {
 		params["pace"] = pace
 	}
@@ -332,11 +344,12 @@ func (h *Hub) terminalSyncOnce(ctx context.Context, m *Machine, key [2]string, r
 		params["control"] = c
 	}
 	var res struct {
-		Control *bool `json:"control"`
-		Fitted  bool  `json:"fitted"`
-		Pacing  bool  `json:"pacing"`
-		Cols    int   `json:"cols"`
-		Rows    int   `json:"rows"`
+		Control     *bool `json:"control"`
+		Fitted      bool  `json:"fitted"`
+		Pacing      bool  `json:"pacing"`
+		LocalOutput bool  `json:"local_output"`
+		Cols        int   `json:"cols"`
+		Rows        int   `json:"rows"`
 	}
 	err := r.call(ctx, m, 20*time.Second, "terminal.watch", params, &res)
 
@@ -344,6 +357,9 @@ func (h *Hub) terminalSyncOnce(ctx context.Context, m *Machine, key [2]string, r
 	defer t.mu.Unlock()
 	if t.relays[key] != r {
 		return false
+	}
+	if err == nil && !res.Fitted && res.LocalOutput && output.id != "" && output.target == h.terminalOutputTarget(m) {
+		r.outputWatch = output
 	}
 	var rerr *rpc.Error
 	if err != nil || !res.Fitted {
@@ -575,13 +591,20 @@ func (h *Hub) terminalKeepalive(ctx context.Context) {
 }
 
 // terminalUnsubscribe takes the id the app asked by off its subscription; the app leaves the relay with its last one.
-func (h *Hub) terminalUnsubscribe(c *client, machineID, sessionID string) {
-	asked := machineID
-	m := h.localMachine(machineID)
-	if m != nil { // the relay is under the computer's own id (terminalSubscribe)
-		machineID = m.cfg.ID
+func (h *Hub) terminalUnsubscribe(c *client, asked, sessionID string) {
+	// Use the canonical machine recorded at subscribe time. The alias might
+	// have disappeared or moved while the page still had it open.
+	var machines []string
+	c.mu.Lock()
+	for sub := range c.termSubs {
+		if sub[1] == sessionID && sub[2] == asked {
+			machines = append(machines, sub[0])
+		}
 	}
-	h.terminalLeave(c, m, [2]string{machineID, sessionID}, asked)
+	c.mu.Unlock()
+	for _, machineID := range machines {
+		h.terminalLeave(c, h.localMachine(machineID), [2]string{machineID, sessionID}, asked)
+	}
 }
 
 // terminalLeave takes asked off the app's subscription to the relay under key (the computer's own id); m is that
@@ -603,6 +626,7 @@ func (h *Hub) terminalLeave(c *client, m *Machine, key [2]string, asked string) 
 		return
 	}
 	previousGap := r.pace().Gap()
+	r.stopTerminalOutput(terminalOutputSubscriber{c, asked})
 	delete(r.subs[c], asked)
 	if len(r.subs[c]) == 0 {
 		delete(r.subs, c)
@@ -749,6 +773,7 @@ func (h *Hub) terminalControlEndedBy(machineID, sessionID, why string, taken, ba
 	if c := r.controller; c != nil {
 		c.sendTerm(termControlMessage(r.controllerID, sessionID, state, nil, i18n.T(c.lang(), text)))
 	}
+	r.stopTerminalOutputs()
 	r.controller, r.controllerID, r.synced, r.observing, r.fit = nil, "", nil, false, false
 	r.fitted, r.fitFor, r.fitForID = false, nil, ""
 	t.mu.Unlock()
@@ -769,6 +794,7 @@ func (h *Hub) terminalEnded(machineID, sessionID, why string, only *termRelay) {
 		t.mu.Unlock()
 		return
 	}
+	r.stopTerminalOutputs()
 	delete(t.relays, key)
 	t.mu.Unlock()
 	if m := h.localMachine(machineID); m != nil && r.synced != nil {
