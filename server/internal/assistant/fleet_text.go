@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
 // workLogLine is what the knowledge base's project timeline gets for a finished turn: its conclusion when the Agents
@@ -42,8 +40,7 @@ func (s *Service) startFailureText(ctx context.Context, machine, launcher string
 		return checkout.Text(s.lang(ctx))
 	}
 	if code == "" {
-		var problem *taskworkspace.Problem
-		if errors.As(err, &problem) && problem.Code == "worktree_in_use" && strings.TrimSpace(problem.Reason) == "" {
+		if problem, ok := managedworkspace.BareWorktreeInUse(err); ok {
 			name := s.machineName(machine)
 			if problem.Path != "" {
 				if owner, ownerPath := s.taskWorkspaceOccupant(ctx, machine, problem.Path, "", false); owner != nil {

@@ -1,11 +1,13 @@
 package managedworkspace
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
 
@@ -165,6 +167,19 @@ func BaseDirDispatchWarning(rules workspacenaming.Rules, home, homeReal, targetD
 		return ""
 	}
 	return fmt.Sprintf("Warning: task %q targets the managed workspace base directory (%s), which holds task worktrees rather than a single repository checkout. Prefer a repository directory or workspace \"scratch\".", title, targetDir)
+}
+
+// BareWorktreeInUse finds the worktree_in_use failure in err when nothing in err says who holds the workspace: the
+// failure has no reason, and no wrapper put words after its code. Only such a failure is reworded with
+// WorktreeInUseReason or WorktreeInUseFallbackReason. The sentence a refused release gets from ReleaseStoppedUses
+// (launch_owner: the Agent, the operation and the path to check) does say it, so it reaches the user as written.
+func BareWorktreeInUse(err error) (*taskworkspace.Problem, bool) {
+	var problem *taskworkspace.Problem
+	if !errors.As(err, &problem) || problem.Code != "worktree_in_use" || strings.TrimSpace(problem.Reason) != "" ||
+		!strings.HasSuffix(err.Error(), problem.Error()) {
+		return nil, false
+	}
+	return problem, true
 }
 
 // WorktreeInUseReason formats the localized human detail for a worktree_in_use

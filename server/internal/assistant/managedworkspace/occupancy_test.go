@@ -1,10 +1,13 @@
 package managedworkspace
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
 
@@ -132,6 +135,29 @@ func TestWorktreeInUseReason(t *testing.T) {
 		fb := WorktreeInUseFallbackReason(lang, "box", "/home/me/workspace/task-b")
 		if !strings.Contains(fb, "box") || !strings.Contains(fb, "/home/me/workspace/task-b") {
 			t.Errorf("lang %s fallback %q missing machine or path", lang, fb)
+		}
+	}
+}
+
+// A refused release's owner sentence comes after the code and must reach the user; only a bare failure is reworded.
+func TestBareWorktreeInUse(t *testing.T) {
+	bare := taskworkspace.Failure("worktree_in_use", "release", "op_1", "", "")
+	owner := "Agent box/previous-agent still holds the workspace (operation op_1, path /home/me/workspace/task-b)"
+	for _, c := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"bare", bare, true},
+		{"prefixed", fmt.Errorf("start: %w", bare), true},
+		{"launch owner after the code", fmt.Errorf("%w: %s", bare, owner), false},
+		{"reason", taskworkspace.FailureReason("worktree_in_use", "release", "op_1", "", "", errors.New("agent a1 holds it")), false},
+		{"other code", taskworkspace.Failure("worktree_dirty", "inspect", "op_1", "", ""), false},
+		{"words only", errors.New("task_workspace_worktree_in_use"), false},
+		{"nil", nil, false},
+	} {
+		if p, got := BareWorktreeInUse(c.err); got != c.want || got != (p != nil) {
+			t.Errorf("%s: BareWorktreeInUse(%v) = %v, %v; want %v", c.name, c.err, p, got, c.want)
 		}
 	}
 }
