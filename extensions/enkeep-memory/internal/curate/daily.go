@@ -74,11 +74,11 @@ func (c *Curator) RunDailyWithPriorRefusals(ctx context.Context, day string, dry
 	defer live.end()
 	c.St.Lock()
 	defer c.St.Unlock()
-	// PR-X1b (Opus §5.4-§5.5): RunDaily no longer loads the full cold tier via holdCold/AcquireCold.
+	// RunDaily no longer loads the full cold tier via holdCold/AcquireCold.
 	// Consolidation and re-tiering stream the cold segments in fixed batches while hot state stays compact.
 	c.St.BeginEventBatch()
 	defer func() { _ = c.St.EndEventBatch() }()
-	// v0.7 D8: drain pending LiveDelta events at the start of primary writes (do NOT truncate until Save+Publish).
+	// Drain pending LiveDelta events at the start of primary writes (do NOT truncate until Save+Publish).
 	var pendingDrainSeq uint64
 	if !dry {
 		if seq, _, derr := c.drainLiveDeltaLocked(); derr != nil {
@@ -120,12 +120,12 @@ func (c *Curator) RunDailyWithPriorRefusals(ctx context.Context, day string, dry
 	if err != nil {
 		return nil, err
 	}
-	// RR-1 proportional guard: if too many units were refused compared to what was read, leave the day open
+	// Proportional refusal guard: if too many units were refused compared to what was read, leave the day open
 	// and fail before acquiring Done/Items so a widespread refusal never silently drops a day.
 	if refusedSkipped >= 3 && refusedSkipped > len(units) {
 		return nil, fmt.Errorf("daily %s: %d units refused by the platform, only %d read; day left open", day, refusedSkipped, len(units))
 	}
-	// RR-2 retry-before-skip guard: platform transient refusals share Code "bad_request" with permanent
+	// Retry-before-skip guard: platform transient refusals share Code "bad_request" with permanent
 	// segment refusals; retry the first DailyReadRefusalRetries attempts under backoff before accepting skips.
 	if !dry && refusedSkipped > 0 && priorRefusalRetries >= 0 && priorRefusalRetries < DailyReadRefusalRetries {
 		return nil, fmt.Errorf("%w: daily %s had %d refused unit(s) (retry %d/%d before accepting skips)",
@@ -540,7 +540,7 @@ func (c *Curator) RunDailyWithPriorRefusals(ctx context.Context, day string, dry
 		c.logf("daily %s forced rerun: %d done part(s) had unparseable raw answer, re-sent to model", day, n)
 	}
 	// Release digest-only sidecars (Items + Done) and the key-only forced-rerun index immediately
-	// after Stage 2 digestion so their heap never overlaps with Stage 3 streaming consolidation (PR-X1b).
+	// after Stage 2 digestion so their heap never overlaps with Stage 3 streaming consolidation.
 	priorDone = nil
 	stageLedger = nil
 	nUnits := len(units)
@@ -571,7 +571,7 @@ func (c *Curator) RunDailyWithPriorRefusals(ctx context.Context, day string, dry
 		c.MarkActive(day)
 	}
 	if !dry {
-		// v0.7 D8: drain any LiveDelta tombstones/fast observations that arrived during digestion before consolidation.
+		// Drain any LiveDelta tombstones/fast observations that arrived during digestion before consolidation.
 		if midSeq, _, derr := c.drainLiveDeltaKeepEpochsLocked(); derr != nil {
 			c.logf("daily %s pre-consolidate live-delta drain: %v", day, derr)
 		} else if midSeq > pendingDrainSeq {
@@ -596,9 +596,9 @@ func (c *Curator) RunDailyWithPriorRefusals(ctx context.Context, day string, dry
 		if err := c.consolidateWithTouched(ctx, cm, day, run, histTouched); err != nil {
 			return nil, err
 		}
-		// WP-1.4 settle_v2 wiring (default off = no-op). Runs after the legacy
+		// settle_v2 wiring (default off = no-op). Runs after the legacy
 		// consolidation so it sees the final statuses; shadow is read-only and
-		// writes the sanitized comparison report, on applies settler closures and
+		// writes the content-free comparison report, on applies settler closures and
 		// current statuses through the COW entry API before exits are compiled.
 		if _, err := c.RunSettleV2(day, run); err != nil {
 			c.logf("daily %s settle_v2: %v", day, err)
@@ -608,7 +608,7 @@ func (c *Curator) RunDailyWithPriorRefusals(ctx context.Context, day string, dry
 	tCons := time.Now()
 	// 4. Proposals that a day can already make, and the queue's upkeep; commitments past due are flagged (5.4).
 	if !dry {
-		// v0.7 D8: drain any LiveDelta tombstones/fast observations before signals & exit compilation.
+		// Drain any LiveDelta tombstones/fast observations before signals & exit compilation.
 		if midSeq, _, derr := c.drainLiveDeltaKeepEpochsLocked(); derr != nil {
 			c.logf("daily %s pre-exits live-delta drain: %v", day, derr)
 		} else if midSeq > pendingDrainSeq {
@@ -1551,8 +1551,8 @@ func (c *Curator) ingestWithTrack(b *graph.Builder, u *Unit, d triage.Decision, 
 		} else {
 			run.Counts["answer_conforming"]++
 		}
-		// WP-1.3 contract v2 is parsed once here, before wording repair: NonReal
-		// observations are deterministically dropped by G10 in ingestObservations,
+		// Extract-v2 metadata is parsed once here, before wording repair: NonReal
+		// observations are deterministically dropped in ingestObservations,
 		// so fixWording must not spend a rewrite model call on them. The same
 		// aligned slice is passed to ingestObservations below.
 		v2 = parseExtractV2Observations(text, len(out.Observations))
@@ -1732,7 +1732,7 @@ func itemGateWithOptions(w *verify.Window, class string, it schema.Item, ev []st
 	assistant, weakSelf := false, false
 	for _, e := range ev {
 		l := w.All[e.N]
-		if speaker.QuotedIn(w.Kind, l.Body, e.Quote) { // mail, and group quote blocks (design v2 §4.2)
+		if speaker.QuotedIn(w.Kind, l.Body, e.Quote) { // mail, and group quote blocks
 			continue
 		}
 		switch role := voice.Role(l, w.Kind); {
@@ -2241,7 +2241,7 @@ func dayRead(metered *model.Metered, run *store.Run) bool {
 	return run.Counts["digested"]+run.Counts["digest_unchanged"]+run.Counts["digest_replayed"] > 0
 }
 
-// dailyInputWithLedger extends schema.DailyInput with an optional compact rule ledger digest (v0.5 §2.3)
+// dailyInputWithLedger extends schema.DailyInput with an optional compact rule ledger digest
 // so empty-ledger requests stay byte-identical while populated ledgers prevent rule fragmentation.
 type dailyInputWithLedger struct {
 	schema.DailyInput
@@ -2402,7 +2402,7 @@ func isDailyLedgerEligible(e *entry.Entry, hasRef bool) bool {
 	if e == nil || !e.Live() || e.Deleted || entry.IsEphemeral(e) || entry.IsAdhocIncidentShell(e) || entry.IsAssistantReportingScript(e) {
 		return false
 	}
-	// S6 assistant notes only backflow into the ledger via corroborated ledger.Map (Option B-S6), never single daily sightings.
+	// S6 assistant notes only backflow into the ledger via corroborated ledger.Map, never single daily sightings.
 	if entry.IsAssistantNote(e.Origin) {
 		return false
 	}
@@ -2416,7 +2416,7 @@ func isDailyLedgerEligible(e *entry.Entry, hasRef bool) bool {
 	case "guardrail", "boundary", "anti_misread", "cognitive_pattern", "communication_pattern":
 		return true
 	}
-	// v0.6 §3.4.2(B)-5: open all four behavioral facets (Interaction, Judgement, Workflow, Tools)
+	// Allow all four behavioral facets (Interaction, Judgement, Workflow, Tools)
 	// when classified as universal_contract or workflow_policy; env_procedure and ephemeral stay out.
 	if entry.IsWorkMethodFacet(e.Facet) && e.Predicate == "" {
 		mc := entry.ClassifyMemoryClassV06(e)
@@ -2507,7 +2507,7 @@ func (c *Curator) recordLedgerObservations(u *Unit, obs []schema.Observation, hi
 			e.LedgerRef = href
 		}
 		// Unified three-path canonical event identity (L0_ID, day, ref) so daily, ledger.Map, and
-		// S12b_ledger_map never double-count across out-of-order replays (P0-3).
+		// S12b_ledger_map never double-count across out-of-order replays.
 		uRef, uDay := "", ""
 		if u != nil {
 			uRef, uDay = u.Ref, u.Day
@@ -2711,7 +2711,7 @@ func isFinanceMailRuleOrReason(s string) bool {
 	return false
 }
 
-// Recording version-upgrade tracking and old-entry retirement (source coverage audit §4 B).
+// Recording version-upgrade tracking and old-entry retirement.
 
 type recordingVersionInfo struct {
 	SourceRev      string
@@ -2731,8 +2731,8 @@ type recordingDigestTrack struct {
 // isRecordingUnit reports whether u is a recording/transcript unit. The standard
 // signals are the KB entity kind and the "recordings/" Ref (which unitCode maps to
 // source S11); the adapter meta kind aliases ("recording" / "recordings") are also
-// accepted so a recording unit with a non-standard Ref cannot bypass the I-9
-// no-correction guard in observe.go (round-1 review P1).
+// accepted so a recording unit with a non-standard Ref cannot bypass the
+// recording no-correction guard in observe.go.
 func isRecordingUnit(u *Unit) bool {
 	if u == nil {
 		return false
