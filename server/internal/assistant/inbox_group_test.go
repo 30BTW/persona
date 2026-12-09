@@ -1057,6 +1057,19 @@ func TestInboxGroupWithoutMeta(t *testing.T) {
 	}
 }
 
+// A batch's last_text is its newest message, which may belong to another event split from the batch: no event the hub
+// writes from it, new or existing, carries it, so watch rules match those events on the preview.
+func TestInboxGroupComposedEventsDropTheBatchLastText(t *testing.T) {
+	batch := chatBatch()
+	batch.LastText = "Please review https://git.example.com/group/repo/-/merge_requests/1"
+	s := &Service{}
+	for _, a := range []connector.GroupAppend{{Messages: []string{"m2"}}, {Event: "examplechat:chat:C1#m1", Messages: []string{"m3"}}} {
+		if got := s.composeEvent("examplechat", *batch, a); got.LastText != "" || got.Preview != batch.Preview {
+			t.Fatalf("event for %v has last_text %q and preview %q; want none and the batch's preview", a.Messages, got.LastText, got.Preview)
+		}
+	}
+}
+
 // A connector without a tool: the model is told it is not there and goes on with what it has.
 func TestInboxGroupToolMissing(t *testing.T) {
 	g := &groupChat{batch: chatBatch(), noTool: true}

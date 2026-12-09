@@ -150,7 +150,14 @@ func ExternalFilterMatches(filter *w.ExternalPreFilter, ev w.ExternalInboxEvent)
 	if filter == nil {
 		return true
 	}
-	text := strings.ToLower(ev.Title + "\n" + ev.Summary)
+	// Keywords and @ mentions are looked for in the title and the newest message: its full text when the source sent
+	// it (Body), else its short preview (Summary), as before. Payload is never searched: it also holds the
+	// conversation's earlier messages, so a word said once would match every later update in that conversation.
+	newest := ev.Summary
+	if strings.TrimSpace(ev.Body) != "" {
+		newest = ev.Body
+	}
+	text := strings.ToLower(ev.Title + "\n" + newest)
 	if len(filter.Keywords) > 0 && !slices.ContainsFunc(filter.Keywords, func(keyword string) bool {
 		return strings.Contains(text, strings.ToLower(keyword))
 	}) {

@@ -75,6 +75,9 @@ func inboxExternalUpdate(it *InboxItem) assistantwire.ExternalInboxEvent {
 		Payload: inboxEventBody(it),
 		Senders: []string{cleanExternalText(it.Sender, 256)},
 	}
+	if it.lastText != "" && it.lastTextOf == it.Last { // never an earlier message's text with a newer one's event
+		event.Body = it.lastText
+	}
 	if len(event.Path) > 0 {
 		event.Ref = event.Path[0]
 	}
@@ -143,6 +146,8 @@ func (b *inboxBook) backfillExternalPath(snap *InboxItem) {
 		b.setConnectorExternalPath(snap, thing)
 	}
 }
+
+const inboxLastTextMax = 4000 // InboxThing.LastText's limit in docs/protocol/connector-protocol.md
 
 func cleanExternalText(text string, limit int) string {
 	return clip(oneLine(strings.ReplaceAll(text, "\x00", "")), limit)

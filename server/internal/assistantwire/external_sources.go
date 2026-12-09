@@ -300,6 +300,11 @@ type ExternalInboxEvent struct {
 	ManualTask   TaskID              `json:"manual_task,omitempty"`
 	WatchOnly    bool                `json:"watch_only,omitempty"`
 	SharedCursor bool                `json:"shared_cursor,omitempty"`
+	// Body is the newest message's full text on one line, cut to 4000 characters, when its source sent it (a
+	// connector thing's last_text). Watch rules and source pre-filters look for keywords and @ mentions in Title and
+	// Body, or in Title and Summary when Body is empty. Like Payload, it is dropped with the rest of the pending input
+	// once the event completes.
+	Body string `json:"body,omitempty"`
 	// Payload is the source snapshot for delivery. The Inbox worker discards
 	// the pending input after it records delivery.
 	Payload string `json:"payload,omitempty"`

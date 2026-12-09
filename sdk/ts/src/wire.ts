@@ -6190,6 +6190,11 @@ export interface ConnectorInboxThing {
   sender?: string;
   preview_media?: ConnectorThreadMedia[];
   preview?: string;
+  /**
+   * The newest message's full text, at most 4000 characters, for matching watch-rule keywords; preview stays the
+   * short display line. Without it the hub matches against preview.
+   */
+  last_text?: string;
   /** The thread as text, for triage, drafting and the AI twin. */
   context?: string;
   at?: string;

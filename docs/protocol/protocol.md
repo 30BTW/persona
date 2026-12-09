@@ -3399,7 +3399,7 @@ inherited filter.
 | `action_role` | `owner` or `fyi` (default) |
 | `delivery_route` | `auto` (default) permits direct delivery for code entities with a live Agent on an active task. `supervisor_first` sends actionable updates to supervision. `agent_if_live` explicitly permits direct delivery within the same code and liveness limits. |
 | `new_item_policy` | `ask_owner` (default) or `auto_todo` |
-| `pre_filter` | Optional `keywords`, `mentions` and `senders` lists with at most 32 entries each. Entries are trimmed, deduplicated and ordered, with a 256-byte UTF-8 limit per entry. Keywords are lowercased. The default is an empty filter. |
+| `pre_filter` | Optional `keywords`, `mentions` and `senders` lists with at most 32 entries each. Entries are trimmed, deduplicated and ordered, with a 256-byte UTF-8 limit per entry. Keywords are lowercased. The default is an empty filter. "Inbox routing" says which text each list is matched against. |
 
 Each resolved field has a matching provenance entry with a `source` of `default`, `channel`, `container`,
 `item` or `binding`. A configured source also includes its canonical `external_ref`. A binding source additionally
@@ -3515,8 +3515,11 @@ no explicit routing mode.
 The first scope with an available, eligible target wins, from item to container to channel. For that scope, the
 manager resolves the policy for each target, including its binding override. A projected reference stays read-only
 even if the same to-do has an explicit owner binding. Each populated pre-filter dimension must match at least one
-entry. Keywords match title or preview text without regard to case. Senders match the reported name or sender ID.
-Mentions match whole `@name` tokens and the reported `me` or `all` flags when available.
+entry. Keywords and `@name` tokens are looked for, without regard to case, in the title plus the newest message's
+full text when the source sends it (a connector's `last_text`, cut to 4000 characters), otherwise in the title plus
+the item's preview; older messages of the conversation are not matched. Senders match the reported name or sender
+ID. Mentions match whole `@name` tokens and the reported `me` or `all` flags when available. Watch rules match the
+same way.
 
 A single eligible target goes directly to its activity or existing owner. A GitHub issue or pull request with one
 open delivery to-do eligible as an owner goes to that to-do, with read-only copies for its FYI targets. Neither

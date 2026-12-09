@@ -6086,6 +6086,9 @@ type ConnectorInboxThing struct {
 	Sender       string                 `json:"sender,omitempty"`
 	PreviewMedia []ConnectorThreadMedia `json:"preview_media,omitempty"`
 	Preview      string                 `json:"preview,omitempty"`
+	// The newest message's full text, at most 4000 characters, for matching watch-rule keywords; preview stays the short
+	// display line. Without it the hub matches against preview.
+	LastText string `json:"last_text,omitempty"`
 	// The thread as text, for triage, drafting and the AI twin.
 	Context string    `json:"context,omitempty"`
 	At      time.Time `json:"at,omitzero"`
