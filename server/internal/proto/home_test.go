@@ -62,3 +62,20 @@ func TestExpandHomeWindowsNodePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestHomeNamedWindowsNodePaths(t *testing.T) {
+	for _, c := range []struct {
+		dir, home, real, want string
+	}{
+		{`D:\Users\me`, `C:\Users\me`, `D:\Users\me`, `C:\Users\me`},
+		{`d:/users/me/work/app/`, `C:\Users\me`, `D:\Users\me`, `C:\Users\me\work\app`},
+		{`D:\Users\meow\work`, `C:\Users\me`, `D:\Users\me`, `D:\Users\meow\work`},
+		{`C:\Users\me\work`, `C:\Users\me`, `c:\users\me`, `C:\Users\me\work`},
+		{`\\nas\data\me\work`, `\\server\share\me`, `\\nas\data\me`, `\\server\share\me\work`},
+		{`E:\sub`, `C:\Users\me`, `E:\`, `C:\Users\me\sub`},
+	} {
+		if got := HomeNamed(c.dir, c.home, c.real); got != c.want {
+			t.Errorf("HomeNamed(%q, %q, %q) = %q, want %q", c.dir, c.home, c.real, got, c.want)
+		}
+	}
+}

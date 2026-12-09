@@ -1,6 +1,7 @@
 package proto
 
 import (
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -99,7 +100,11 @@ func DirPatternMatchedBy(dir, home string, patterns []string) string {
 	if dir == "" || len(patterns) == 0 {
 		return ""
 	}
-	d := filepath.Clean(ExpandHome(dir, home))
+	dExpanded := ExpandHome(dir, home)
+	if WindowsPath(dExpanded) || WindowsPath(home) {
+		return dirPatternMatchedWindows(dExpanded, home, patterns)
+	}
+	d := filepath.Clean(dExpanded)
 	for _, raw := range patterns {
 		p := filepath.Clean(ExpandHome(raw, home))
 		for c := d; ; {
@@ -110,6 +115,114 @@ func DirPatternMatchedBy(dir, home string, patterns []string) string {
 				return raw
 			}
 			parent := filepath.Dir(c)
+			if parent == c || parent == "." || parent == "/" || parent == "~" {
+				break
+			}
+			c = parent
+		}
+	}
+	return ""
+}
+
+func dirGlobMatchSlash(pattern, candidate string) bool {
+	if !strings.Contains(pattern, "**") {
+		ok, _ := path.Match(pattern, candidate)
+		return ok
+	}
+	patSegs := strings.Split(pattern, "/")
+	hasDoublestar := false
+	for _, s := range patSegs {
+		if s == "**" {
+			hasDoublestar = true
+			break
+		}
+	}
+	if !hasDoublestar {
+		ok, _ := path.Match(pattern, candidate)
+		return ok
+	}
+	pathSegs := strings.Split(candidate, "/")
+	dp := make([]bool, len(pathSegs)+1)
+	dp[0] = true
+	for _, ps := range patSegs {
+		next := make([]bool, len(pathSegs)+1)
+		if ps == "**" {
+			next[0] = dp[0]
+			for j := 1; j <= len(pathSegs); j++ {
+				next[j] = dp[j] || next[j-1]
+			}
+		} else {
+			for j := 1; j <= len(pathSegs); j++ {
+				if dp[j-1] {
+					if ok, _ := path.Match(ps, pathSegs[j-1]); ok {
+						next[j] = true
+					}
+				}
+			}
+		}
+		dp = next
+	}
+	return dp[len(pathSegs)]
+}
+
+func windowsSlashForm(p string) (slash, rootSlash string, ok bool) {
+	clean := NodeClean(p)
+	root, rest, ok := windowsRoot(clean)
+	if !ok {
+		return "", "", false
+	}
+	if strings.HasSuffix(root, `\`) {
+		rootSlash = strings.ToLower(strings.TrimSuffix(root, `\`) + "/")
+		if rest == "" {
+			return rootSlash, rootSlash, true
+		}
+		return rootSlash + strings.ToLower(strings.ReplaceAll(rest, `\`, "/")), rootSlash, true
+	}
+	rootSlash = strings.ToLower(strings.ReplaceAll(root, `\`, "/"))
+	if rest == "" {
+		return rootSlash, rootSlash, true
+	}
+	return rootSlash + "/" + strings.ToLower(strings.ReplaceAll(rest, `\`, "/")), rootSlash, true
+}
+
+func dirPatternMatchedWindows(dExpanded, home string, patterns []string) string {
+	dSlash, dRoot, dRooted := windowsSlashForm(dExpanded)
+	if !dRooted {
+		dSlash = strings.ToLower(path.Clean(strings.ReplaceAll(dExpanded, `\`, "/")))
+	}
+	for _, raw := range patterns {
+		pExpanded := ExpandHome(raw, home)
+		var pSlash string
+		if s, _, ok := windowsSlashForm(pExpanded); ok {
+			pSlash = s
+		} else {
+			pSlash = strings.ToLower(path.Clean(strings.ReplaceAll(pExpanded, `\`, "/")))
+		}
+		for c := dSlash; ; {
+			if dirGlobMatchSlash(pSlash, c) {
+				return raw
+			}
+			if !dRooted || c != dRoot {
+				base := c
+				if i := strings.LastIndexByte(c, '/'); i >= 0 {
+					base = c[i+1:]
+				}
+				if ok, _ := path.Match(pSlash, base); ok {
+					return raw
+				}
+			}
+			if dRooted {
+				if c == dRoot {
+					break
+				}
+				i := strings.LastIndexByte(c, '/')
+				if i < 0 || i < len(dRoot) || c[:i] == dRoot {
+					break
+				}
+				c = c[:i]
+				continue
+			}
+			parent := path.Dir(c)
 			if parent == c || parent == "." || parent == "/" || parent == "~" {
 				break
 			}
