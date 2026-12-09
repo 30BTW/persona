@@ -133,9 +133,7 @@ func TestInboxTaskURLRouting(t *testing.T) {
 			s.todos.mu.Unlock()
 			if c.ambiguous {
 				other := supervisedTodo(t, s, "Another task")
-				s.todos.mu.Lock()
-				s.todos.todos[other.ID].PRURL = pr
-				s.todos.mu.Unlock()
+				setTodoPRURL(s, pr, other)
 			}
 			model, calls := captureModel(t, `{"task_id":"wrong-task"}`)
 			in.setModel(model)
@@ -196,9 +194,7 @@ func TestInboxTaskURLRoutingStartsWithTwinOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	todo := supervisedTodo(t, s, "Review the change")
-	s.todos.mu.Lock()
-	s.todos.todos[todo.ID].PRURL = "https://github.com/example/project/pull/123"
-	s.todos.mu.Unlock()
+	setTodoPRURL(s, "https://github.com/example/project/pull/123", todo)
 	it := &InboxItem{ID: "github:real-comment", Source: "github", Kind: KindMention, Title: "Review comment", Sender: "Reviewer", Last: "1", UpdatedAt: time.Now(),
 		Connector: &InboxConnector{URL: "https://github.com/example/project/pull/123#issuecomment-456"}}
 	s.inbox.mu.Lock()
@@ -403,4 +399,36 @@ func TestInboxTaskURLRoutingRestoresOnlyPendingLinks(t *testing.T) {
 		t.Fatalf("repeated pass duplicated new content: %+v, %v", g.Inbox, ok)
 	}
 	checkNoTwinWork(t, h)
+}
+
+// An exact URL link that linkInboxTaskURLs admits after handPass's forward pass already ran (the event came before its
+// task binding), and a manual SyncInboxTaskLink, run the idempotent forward pass themselves, so the event does not
+// wait for the next collection round (#26188).
+func TestInboxTaskLinkTriggersForward(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		s, f, _, todo := prForwardHub(t, nil)
+		it := &InboxItem{ID: "github:pr777-comment", Source: "github", Kind: KindMention, Title: "Review comment on PR #777",
+			Sender: "reviewer", Preview: "Please re-check", Last: "c-777", UpdatedAt: time.Now(),
+			Connector: &InboxConnector{Thread: "example/repo#777", URL: "https://github.com/example/repo/pull/777#discussion_r9"}}
+		putItems(s, it)
+		before := len(sentToAgent(f))
+		if manual {
+			s.SyncInboxTaskLink(t.Context(), assistantwire.ExternalInboxItemID(it.ID), "", assistantwire.TaskID(todo.ID))
+		} else {
+			s.linkInboxTaskURLs(t.Context()) // the link pass alone, without the forward pass handPass runs before it
+		}
+		waitForCondition(t, 5*time.Second, "forward after the link", func() bool {
+			s.inbox.mu.Lock()
+			defer s.inbox.mu.Unlock()
+			cur := s.inbox.items[it.ID]
+			return cur != nil && cur.TodoForward != nil && isTerminalTodoForwardStatus(cur.TodoForward.Status)
+		})
+		if got := len(sentToAgent(f)) - before; got != 1 {
+			t.Fatalf("manual=%v: %d forwards after the link, want 1", manual, got)
+		}
+		s.forwardInboxToTodos(t.Context()) // the triggered pass has finished: running it again sends nothing new
+		if got := len(sentToAgent(f)) - before; got != 1 {
+			t.Fatalf("manual=%v: %d forwards after a rerun, want 1", manual, got)
+		}
+	}
 }

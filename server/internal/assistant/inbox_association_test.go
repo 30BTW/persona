@@ -48,12 +48,7 @@ func TestInboxAssociationWaitLinkWakesAgent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := newQuietService(t)
 			ctx := t.Context()
-			in := newFakeInbox()
-			f.inbox, in.svc = in, s
-			if err := s.inboxReady(ctx); err != nil {
-				t.Fatal(err)
-			}
-			turnInboxTodoForwardOn(t, s)
+			forwardInbox(t, s, f, nil)
 			todo := agentTask(t, s, f)
 			now := time.Now().UTC()
 			s.todos.mu.Lock()

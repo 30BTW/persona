@@ -134,22 +134,7 @@ func TestNormalizeGitHubTaskURLAndExtract(t *testing.T) {
 
 func TestInboxTodoForwardSharedNumberPreservesEventKindAndRejectsZeroThread(t *testing.T) {
 	ctx := context.Background()
-	repoStore := &fakeTodoRepoStore{
-		planMemStore: &planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}},
-		repos:        map[string][]repository.TaskRepository{},
-	}
-	f := newFakeHub().withMachine()
-	s := newServiceOn(t, f, repoStore)
-	if _, err := s.updateSettings(ctx, func(v *Settings) error { v.Main = "conv1"; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	s.superviseTimes.gather = time.Millisecond
-	in := newFakeInbox()
-	f.inbox, in.svc = in, s
-	if err := s.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	turnInboxTodoForwardOn(t, s)
+	s, f, _, repoStore := forwardHub(t, nil)
 
 	todoPR := agentTask(t, s, f)
 	todoIssue := supervisedTodo(t, s, "Issue 322 task")
@@ -321,9 +306,7 @@ func TestInboxTodoForwardOffDoesZeroForwards(t *testing.T) {
 		t.Fatal(err)
 	}
 	todo := agentTask(t, s, f)
-	s.todos.mu.Lock()
-	s.todos.todos[todo.ID].PRURL = "https://github.com/example/repo/pull/55"
-	s.todos.mu.Unlock()
+	setTodoPRURL(s, "https://github.com/example/repo/pull/55", todo)
 
 	it := &InboxItem{
 		ID:        "github:pr55",
@@ -352,22 +335,7 @@ func TestInboxTodoForwardOffDoesZeroForwards(t *testing.T) {
 
 func TestInboxTodoForwardPROverIssuePrecedenceAndTodoRepositories(t *testing.T) {
 	ctx := context.Background()
-	repoStore := &fakeTodoRepoStore{
-		planMemStore: &planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}},
-		repos:        map[string][]repository.TaskRepository{},
-	}
-	f := newFakeHub().withMachine()
-	s := newServiceOn(t, f, repoStore)
-	if _, err := s.updateSettings(ctx, func(v *Settings) error { v.Main = "conv1"; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	s.superviseTimes.gather = time.Millisecond
-	in := newFakeInbox()
-	f.inbox, in.svc = in, s
-	if err := s.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	turnInboxTodoForwardOn(t, s)
+	s, f, in, repoStore := forwardHub(t, nil)
 
 	// Model spy: deterministic path must make zero LLM calls.
 	model, calls := captureModel(t, `{"task_id":"wrong"}`)
@@ -482,12 +450,7 @@ func TestInboxTodoForwardPROverIssuePrecedenceAndTodoRepositories(t *testing.T) 
 func TestInboxTodoForwardSkipsClosedTodosAndSelfAuthor(t *testing.T) {
 	ctx := context.Background()
 	s, f := newQuietService(t)
-	in := newFakeInbox()
-	f.inbox, in.svc = in, s
-	if err := s.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	turnInboxTodoForwardOn(t, s)
+	forwardInbox(t, s, f, nil)
 
 	// Set owner identity in hello.
 	f.mu.Lock()
@@ -549,17 +512,10 @@ func TestInboxTodoForwardIdempotencyPersistedAcrossReload(t *testing.T) {
 	if _, err := s.updateSettings(ctx, func(v *Settings) error { v.Main = "conv1"; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	in := newFakeInbox()
-	f.inbox, in.svc = in, s
-	if err := s.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	turnInboxTodoForwardOn(t, s)
+	forwardInbox(t, s, f, nil)
 
 	todo := agentTask(t, s, f)
-	s.todos.mu.Lock()
-	s.todos.todos[todo.ID].PRURL = "https://github.com/example/repo/pull/303"
-	s.todos.mu.Unlock()
+	setTodoPRURL(s, "https://github.com/example/repo/pull/303", todo)
 
 	it := &InboxItem{
 		ID: "github:pr303", Source: "github", Kind: KindMention, Title: "PR #303", Sender: "reviewer",
@@ -612,16 +568,9 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 
 	t.Run("working agent queues cleanly", func(t *testing.T) {
 		s, f := newQuietService(t)
-		in := newFakeInbox()
-		f.inbox, in.svc = in, s
-		if err := s.inboxReady(ctx); err != nil {
-			t.Fatal(err)
-		}
-		turnInboxTodoForwardOn(t, s)
+		forwardInbox(t, s, f, nil)
 		todo := agentTask(t, s, f)
-		s.todos.mu.Lock()
-		s.todos.todos[todo.ID].PRURL = "https://github.com/example/repo/pull/401"
-		s.todos.mu.Unlock()
+		setTodoPRURL(s, "https://github.com/example/repo/pull/401", todo)
 		f.setSessions("box", proto.Session{
 			SessionID: "sec00001", MachineID: "box", Cwd: "/code/desk", Agent: "claude", Title: "Working",
 			Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now(),
@@ -646,16 +595,9 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 
 	t.Run("stopped non-user agent goes to the supervisor", func(t *testing.T) {
 		s, f := newQuietService(t)
-		in := newFakeInbox()
-		f.inbox, in.svc = in, s
-		if err := s.inboxReady(ctx); err != nil {
-			t.Fatal(err)
-		}
-		turnInboxTodoForwardOn(t, s)
+		forwardInbox(t, s, f, nil)
 		todo := agentTask(t, s, f)
-		s.todos.mu.Lock()
-		s.todos.todos[todo.ID].PRURL = "https://github.com/example/repo/pull/402"
-		s.todos.mu.Unlock()
+		setTodoPRURL(s, "https://github.com/example/repo/pull/402", todo)
 		f.setSessions("box", proto.Session{
 			SessionID: "sec00001", MachineID: "box", Cwd: "/code/desk", Agent: "claude", Title: "Idle-stopped",
 			Status: proto.StatusOffline, State: proto.StateOffline, ReadOnlyReason: "stopped", UpdatedAt: time.Now(),
@@ -689,16 +631,9 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 	t.Run("user-stopped agent refuses resume and falls back to supervisor", func(t *testing.T) {
 		s, f := newQuietService(t)
 		s.superviseTimes.gather = time.Hour
-		in := newFakeInbox()
-		f.inbox, in.svc = in, s
-		if err := s.inboxReady(ctx); err != nil {
-			t.Fatal(err)
-		}
-		turnInboxTodoForwardOn(t, s)
+		forwardInbox(t, s, f, nil)
 		todo := agentTask(t, s, f)
-		s.todos.mu.Lock()
-		s.todos.todos[todo.ID].PRURL = "https://github.com/example/repo/pull/403"
-		s.todos.mu.Unlock()
+		setTodoPRURL(s, "https://github.com/example/repo/pull/403", todo)
 		f.setSessions("box", proto.Session{
 			SessionID: "sec00001", MachineID: "box", Cwd: "/code/desk", Agent: "claude", Title: "User-stopped",
 			Status: proto.StatusOffline, State: proto.StateOffline, ReadOnlyReason: "stopped", UpdatedAt: time.Now(),
@@ -731,16 +666,9 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 	t.Run("machine offline falls back to supervisor without dropping item", func(t *testing.T) {
 		s, f := newQuietService(t)
 		s.superviseTimes.gather = time.Hour
-		in := newFakeInbox()
-		f.inbox, in.svc = in, s
-		if err := s.inboxReady(ctx); err != nil {
-			t.Fatal(err)
-		}
-		turnInboxTodoForwardOn(t, s)
+		forwardInbox(t, s, f, nil)
 		todo := agentTask(t, s, f)
-		s.todos.mu.Lock()
-		s.todos.todos[todo.ID].PRURL = "https://github.com/example/repo/pull/404"
-		s.todos.mu.Unlock()
+		setTodoPRURL(s, "https://github.com/example/repo/pull/404", todo)
 		// Mark machine offline.
 		f.mu.Lock()
 		if f.down == nil {
@@ -771,16 +699,9 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 	t.Run("no bound agent falls back to supervisor", func(t *testing.T) {
 		s, f := newQuietService(t)
 		s.superviseTimes.gather = time.Hour
-		in := newFakeInbox()
-		f.inbox, in.svc = in, s
-		if err := s.inboxReady(ctx); err != nil {
-			t.Fatal(err)
-		}
-		turnInboxTodoForwardOn(t, s)
+		forwardInbox(t, s, f, nil)
 		todo := supervisedTodo(t, s, "No agent PR task")
-		s.todos.mu.Lock()
-		s.todos.todos[todo.ID].PRURL = "https://github.com/example/repo/pull/405"
-		s.todos.mu.Unlock()
+		setTodoPRURL(s, "https://github.com/example/repo/pull/405", todo)
 		it := &InboxItem{
 			ID: "github:pr405", Source: "github", Kind: KindMention, Title: "PR #405", Sender: "reviewer",
 			Preview: "Needs changes", Last: "c1", UpdatedAt: time.Now(),
@@ -883,17 +804,10 @@ func TestInboxTodoForwardLedgerWriteFailureRetries(t *testing.T) {
 	if _, err := s.updateSettings(ctx, func(v *Settings) error { v.Main = "conv1"; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	in := newFakeInbox()
-	f.inbox, in.svc = in, s
-	if err := s.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	turnInboxTodoForwardOn(t, s)
+	forwardInbox(t, s, f, nil)
 
 	todo := agentTask(t, s, f)
-	s.todos.mu.Lock()
-	s.todos.todos[todo.ID].PRURL = "https://github.com/example/repo/pull/501"
-	s.todos.mu.Unlock()
+	setTodoPRURL(s, "https://github.com/example/repo/pull/501", todo)
 
 	it := &InboxItem{
 		ID: "github:pr501", Source: "github", Kind: KindMention, Title: "PR #501", Sender: "reviewer",
@@ -960,17 +874,10 @@ func TestInboxTodoForwardSendUnknownRetriesSameClientIDWithoutFallback(t *testin
 	if _, err := s.updateSettings(ctx, func(v *Settings) error { v.Main = "conv1"; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	in := newFakeInbox()
-	f.inbox, in.svc = in, s
-	if err := s.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	turnInboxTodoForwardOn(t, s)
+	forwardInbox(t, s, f, nil)
 
 	todo := agentTask(t, s, f)
-	s.todos.mu.Lock()
-	s.todos.todos[todo.ID].PRURL = "https://github.com/example/repo/pull/502"
-	s.todos.mu.Unlock()
+	setTodoPRURL(s, "https://github.com/example/repo/pull/502", todo)
 
 	it := &InboxItem{
 		ID: "github:pr502", Source: "github", Kind: KindMention, Title: "PR #502", Sender: "reviewer",
@@ -1044,12 +951,7 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 		if s.inboxSignalsOn(ctx) {
 			t.Fatal("expected assistant.inbox_signals to default to false")
 		}
-		in := newFakeInbox()
-		f.inbox, in.svc = in, s
-		if err := s.inboxReady(ctx); err != nil {
-			t.Fatal(err)
-		}
-		turnInboxTodoForwardOn(t, s)
+		forwardInbox(t, s, f, nil)
 
 		// Put conv1 live as assistant session so fallback delivers directly via DeviceAssistantSend.
 		f.setSessions("server", proto.Session{
@@ -1092,12 +994,7 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.Main = "conv1"; return nil }); err != nil {
 			t.Fatal(err)
 		}
-		in := newFakeInbox()
-		f.inbox, in.svc = in, s
-		if err := s.inboxReady(ctx); err != nil {
-			t.Fatal(err)
-		}
-		turnInboxTodoForwardOn(t, s)
+		forwardInbox(t, s, f, nil)
 
 		f.setSessions("box", proto.Session{
 			SessionID: "conv1", MachineID: "box", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now(),
@@ -1136,17 +1033,10 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.Main = "conv1"; return nil }); err != nil {
 			t.Fatal(err)
 		}
-		in := newFakeInbox()
-		f.inbox, in.svc = in, s
-		if err := s.inboxReady(ctx); err != nil {
-			t.Fatal(err)
-		}
-		turnInboxTodoForwardOn(t, s)
+		forwardInbox(t, s, f, nil)
 
 		todo := supervisedTodo(t, s, "Queue-failing fallback task")
-		s.todos.mu.Lock()
-		s.todos.todos[todo.ID].PRURL = "https://github.com/example/repo/pull/505"
-		s.todos.mu.Unlock()
+		setTodoPRURL(s, "https://github.com/example/repo/pull/505", todo)
 
 		it := &InboxItem{
 			ID: "github:pr505", Source: "github", Kind: KindMention, Title: "PR #505", Sender: "reviewer",
@@ -1285,12 +1175,7 @@ func TestInboxTodoForwardMultiHostMRAndSelfAuthorSemantics(t *testing.T) {
 	if _, err := s.updateSettings(ctx, func(v *Settings) error { v.Main = "conv1"; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	in := newFakeInbox()
-	f.inbox, in.svc = in, s
-	if err := s.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	turnInboxTodoForwardOn(t, s)
+	forwardInbox(t, s, f, nil)
 
 	f.mu.Lock()
 	f.hello.Owner = "alice"

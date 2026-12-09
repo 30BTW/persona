@@ -277,3 +277,32 @@ func TestSupervisionPRConflictFailedDispatchReleasesReservation(t *testing.T) {
 	s.sendDigest(ctx)
 	waitFor(t, "the recovered conflict after its durable outbox write", func() bool { return len(f.notices()) == 1 })
 }
+
+// A park-watch hit opens a new review round even when the worker's answer is the one the supervisor already received:
+// the park wake's round Key is part of the fingerprint, so the earlier round's receipt cannot swallow the wake and
+// leave the task to the ten-minute cardless fallback (#26188). An ordinary review whose sweep moved its Key stays
+// deduplicated (#11614), and so does the park wake's own repeat in the same round.
+func TestParkWakeReviewNewRoundBypassesIdenticalAnswerDedup(t *testing.T) {
+	s, _ := newQuietServiceOn(t, &memStore{})
+	now := time.Now()
+	entry := prompts.SuperviseEntry{ID: "todo_watch", Kind: sigReview, AgentID: "worker1", Machine: "box",
+		Last: "MR review complete: no blocking findings, ready to approve."}
+	g := superviseSignal{Todo: "todo_watch", Kind: sigReview, Machine: "box", Session: "worker1", To: "conv1"}
+	for i, tc := range []struct {
+		key      string
+		parkWake bool
+		at       time.Duration
+		want     int
+	}{
+		{"review@2026-12-09T09:35:54Z", false, 0, 1},
+		{"review@2026-12-09T09:36:00Z", false, time.Minute, 0},
+		{"review@2026-12-09T11:22:28Z", true, 47 * time.Minute, 1},
+		{"review@2026-12-09T11:22:28Z", true, 48 * time.Minute, 0},
+	} {
+		g.Key, g.ParkWake = tc.key, tc.parkWake
+		out, kept, _, err := s.reserveSupervision(t.Context(), []prompts.SuperviseEntry{entry}, []superviseSignal{g}, now.Add(tc.at))
+		if err != nil || len(out) != tc.want || tc.want == 1 && len(kept) != 1 {
+			t.Fatalf("pass %d (%+v): out=%d kept=%d err=%v, want %d", i, tc, len(out), len(kept), err, tc.want)
+		}
+	}
+}

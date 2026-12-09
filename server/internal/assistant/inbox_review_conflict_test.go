@@ -213,9 +213,7 @@ func TestReviewConflictInboxDedupAndForward(t *testing.T) {
 	s, f := h.Service, h.f
 	task := agentTask(t, s, f)
 	const url = "https://github.com/example/repo/pull/303"
-	s.todos.mu.Lock()
-	s.todos.todos[task.ID].PRURL = url
-	s.todos.mu.Unlock()
+	setTodoPRURL(s, url, task)
 	f.setSessions("box", proto.Session{SessionID: "sec00001", MachineID: "box", Cwd: "/code/desk", Agent: "claude", Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now()})
 	status := TodoPRStatus{URL: url, Title: "Review conflict", State: "open", Own: true, Conflicts: true, HeadOID: "head-one", BaseOID: "base-one", CheckedAt: time.Now()}
 	before := len(sentToAgent(f))

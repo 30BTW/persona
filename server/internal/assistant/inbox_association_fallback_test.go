@@ -24,12 +24,7 @@ func testInboxAssociationOutboundChat(t *testing.T, recalled bool) {
 	ctx := t.Context()
 	store := &replyLedger{memStore: &memStore{}}
 	s, f := newQuietServiceOn(t, store)
-	in := newFakeInbox()
-	f.inbox, in.svc = in, s
-	if err := s.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	turnInboxTodoForwardOn(t, s)
+	forwardInbox(t, s, f, nil)
 	if _, err := s.updateSettings(ctx, func(v *Settings) error {
 		v.ChatReplyRelay = models.BoolPtr(true)
 		return nil
@@ -80,12 +75,7 @@ func TestInboxAssociationJudgeOnlyWakesEvidencedHighConfidence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			s, f := newQuietService(t)
-			in := newFakeInbox()
-			f.inbox, in.svc = in, s
-			if err := s.inboxReady(ctx); err != nil {
-				t.Fatal(err)
-			}
-			turnInboxTodoForwardOn(t, s)
+			in := forwardInbox(t, s, f, nil)
 			turnInboxSignalsOn(t, s)
 			todo := agentTask(t, s, f)
 			raw, err := json.Marshal(map[string]string{"task_id": todo.ID, "evidence": "Complete the rollout",

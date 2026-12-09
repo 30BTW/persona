@@ -1624,6 +1624,48 @@ func turnInboxTodoForwardOn(t *testing.T, s *Service) {
 	}
 }
 
+// forwardHub is a service whose main chat is conv1, with a ready inbox (visibility vis), the to-do forward switch on,
+// a one-millisecond gather window and a to-do repository store the test fills in.
+func forwardHub(t *testing.T, vis *assistantwire.InboxVisibilityConfig) (*Service, *fakeHub, *fakeInbox, *fakeTodoRepoStore) {
+	t.Helper()
+	repoStore := &fakeTodoRepoStore{
+		planMemStore: &planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}},
+		repos:        map[string][]repository.TaskRepository{},
+	}
+	f := newFakeHub().withMachine()
+	s := newServiceOn(t, f, repoStore)
+	if _, err := s.updateSettings(context.Background(), func(v *Settings) error { v.Main = "conv1"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	s.superviseTimes.gather = time.Millisecond
+	return s, f, forwardInbox(t, s, f, vis), repoStore
+}
+
+// forwardInbox attaches a ready fake inbox (visibility vis) to s and turns the to-do forward switch on.
+func forwardInbox(t *testing.T, s *Service, f *fakeHub, vis *assistantwire.InboxVisibilityConfig) *fakeInbox {
+	t.Helper()
+	in := newFakeInbox()
+	in.cfg.Visibility = vis
+	f.inbox, in.svc = in, s
+	if err := s.inboxReady(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	turnInboxTodoForwardOn(t, s)
+	return in
+}
+
+// prForwardHub is forwardHub with an Agent task (session sec00001 on box) whose PR is example/repo pull 777.
+func prForwardHub(t *testing.T, vis *assistantwire.InboxVisibilityConfig) (*Service, *fakeHub, *fakeInbox, Todo) {
+	t.Helper()
+	s, f, in, _ := forwardHub(t, vis)
+	todoPR := agentTask(t, s, f)
+	f.setSessions("box",
+		proto.Session{SessionID: "sec00001", MachineID: "box", Cwd: "/code/desk", Agent: "claude", Title: "PR Agent", Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now()},
+	)
+	setTodoPRURL(s, "https://github.com/example/repo/pull/777", todoPR)
+	return s, f, in, todoPR
+}
+
 func goldenCall(t *testing.T, name string, c capturedCall) {
 	t.Helper()
 	golden(t, name+".system", c.System)
@@ -2177,6 +2219,17 @@ func githubItem(id, kind string, n string) *InboxItem {
 	return &InboxItem{ID: id, Source: "github", Kind: "author", Title: "A comment", Last: "c-" + id, UpdatedAt: time.Now(),
 		Connector: &InboxConnector{Thread: "example/project#" + n, URL: "https://github.com/example/project/" + kind + "/" + n,
 			Tags: []connector.Tag{{Key: "repo", Value: "example/project"}}}}
+}
+
+// setTodoPRURL points each of todos at the pull request prURL.
+func setTodoPRURL(s *Service, prURL string, todos ...Todo) {
+	s.todos.mu.Lock()
+	for _, td := range todos {
+		if cur := s.todos.todos[td.ID]; cur != nil {
+			cur.PRURL = prURL
+		}
+	}
+	s.todos.mu.Unlock()
 }
 
 func setNotes(s *Service, id, notes string) {

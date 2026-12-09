@@ -252,16 +252,6 @@ func clearAskRecommend(s *Service, todoID string) {
 	s.accept.mu.Unlock()
 }
 
-func setTodoPRURL(s *Service, prURL string, todos ...Todo) {
-	s.todos.mu.Lock()
-	for _, td := range todos {
-		if cur := s.todos.todos[td.ID]; cur != nil {
-			cur.PRURL = prURL
-		}
-	}
-	s.todos.mu.Unlock()
-}
-
 // TestLarkBatchDecisionGroupingAndSafetyIsolation verifies that /decisions groups reversible
 // recommended P1 decisions under their shared cause with a botcard.Confirm dialog and M2
 // decisionHeadlineAndDetail + botcard.Collapsible formatting, while strictly excluding every

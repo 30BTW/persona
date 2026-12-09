@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -681,5 +682,54 @@ func TestParkWatchReviewableIsOnlyAPlainQuery(t *testing.T) {
 		if parkWatchReviewable(command) {
 			t.Errorf("%q must stay the owner's", command)
 		}
+	}
+}
+
+// wakeParkWatch (a watch hit) and applyParkWakeOn (a named external reply waking a someone_else park) tag the review
+// they raise as a park wake before gathering, persistence and dedup see it, so an unchanged worker answer cannot
+// swallow the new round (#26188).
+func TestParkWakesTagTheirReview(t *testing.T) {
+	parkAt := time.Now().UTC()
+	wakeOn := &schedule.TaskWakeOn{Source: "larkx", Chat: "c1", Since: parkAt.Add(-time.Hour)}
+	replies := &schedule.TaskWakeReplies{At: time.Now(), IDs: []string{"m1"}, Text: "done"}
+	for _, tc := range []struct {
+		park TaskReview
+		wake func(s *Service, id string)
+	}{
+		{TaskReview{At: parkAt, Verdict: reviewParked, Until: parkAt.Add(time.Hour), Evidence: &ParkEvidence{Kind: "watch",
+			Watch: &parkWatch{Machine: "box", Command: "x", Trigger: "changed"}}}, func(s *Service, id string) {
+			s.wakeParkWatch(t.Context(), db.ParkWatchRow{TodoID: id, ParkAt: parkAt}, parkWatchObservation{Hit: true})
+		}},
+		{TaskReview{At: parkAt, Verdict: reviewParked, WaitingOn: parkSomeoneElse, Evidence: &ParkEvidence{Kind: "wake_on",
+			WakeOn: wakeOn}}, func(s *Service, id string) { s.applyParkWakeOn(t.Context(), id, parkAt, wakeOn, replies, time.Now()) }},
+	} {
+		s, _, task := newSupervisedService(t)
+		holdDigest(s)
+		if _, _, err := s.updateSupervision(t.Context(), task.ID, func(v *Supervision) bool {
+			v.State, v.Reviews = reviewParked, append(v.Reviews, tc.park)
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tc.wake(s, task.ID)
+		if g, ok := reviewSignal(s, task.ID); !ok || !g.ParkWake {
+			t.Fatalf("%s park: review %+v (gathered %v) lacks the ParkWake marker", tc.park.Evidence.Kind, g, ok)
+		}
+	}
+}
+
+// The ParkWake marker survives digest merging (a wake coalesced with a sibling keeps its new-round identity) and the
+// durable relay and outbox JSON; a row an older hub wrote has none (rolling upgrade).
+func TestParkWakeMarkerSurvivesMergeAndJSON(t *testing.T) {
+	marked := superviseSignal{Todo: "todo_watch", Kind: sigReview, Key: "review@old", ParkWake: true}
+	if got := mergeTwoSignals(marked, superviseSignal{Todo: "todo_watch", Kind: sigReview, Key: "review@new"}); !got.ParkWake {
+		t.Fatal("merge dropped the ParkWake marker")
+	}
+	var got, legacy superviseSignal
+	if raw, err := json.Marshal(marked); err != nil || json.Unmarshal(raw, &got) != nil || !got.ParkWake {
+		t.Fatalf("park wake round trip: %s -> %+v, %v", raw, got, err)
+	}
+	if err := json.Unmarshal([]byte(`{"Todo":"t","Kind":"review","Key":"k"}`), &legacy); err != nil || legacy.ParkWake {
+		t.Fatalf("legacy signal must default ParkWake false: %+v err=%v", legacy, err)
 	}
 }

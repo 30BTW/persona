@@ -9,10 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func compiledReplyPolicyTestConfig() *assistantwire.InboxReplyPolicyConfig {
@@ -173,37 +170,6 @@ func TestInboxVisibilityBlocksCompiledReplyPolicyClassification(t *testing.T) {
 	}
 }
 
-func newVisibilityForwardHarness(t *testing.T, vis *assistantwire.InboxVisibilityConfig) (*Service, *fakeHub, *fakeInbox, Todo) {
-	t.Helper()
-	ctx := context.Background()
-	repoStore := &fakeTodoRepoStore{
-		planMemStore: &planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}},
-		repos:        map[string][]repository.TaskRepository{},
-	}
-	f := newFakeHub().withMachine()
-	s := newServiceOn(t, f, repoStore)
-	if _, err := s.updateSettings(ctx, func(v *Settings) error { v.Main = "conv1"; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	s.superviseTimes.gather = time.Millisecond
-	in := newFakeInbox()
-	in.cfg.Visibility = vis
-	f.inbox, in.svc = in, s
-	if err := s.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	turnInboxTodoForwardOn(t, s)
-
-	todoPR := agentTask(t, s, f)
-	f.setSessions("box",
-		proto.Session{SessionID: "sec00001", MachineID: "box", Cwd: "/code/desk", Agent: "claude", Title: "PR Agent", Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now()},
-	)
-	s.todos.mu.Lock()
-	s.todos.todos[todoPR.ID].PRURL = "https://github.com/example/repo/pull/777"
-	s.todos.mu.Unlock()
-	return s, f, in, todoPR
-}
-
 func TestInboxVisibilityBlocksTodoForwardAndTaskLinks(t *testing.T) {
 	ctx := context.Background()
 	directVis := &assistantwire.InboxVisibilityConfig{
@@ -212,7 +178,7 @@ func TestInboxVisibilityBlocksTodoForwardAndTaskLinks(t *testing.T) {
 	}
 
 	t.Run("forwardInboxToTodos blocks excluded DM and mixed merge while forwarding allowed group", func(t *testing.T) {
-		s, f, _, _ := newVisibilityForwardHarness(t, directVis)
+		s, f, _, _ := prForwardHub(t, directVis)
 		now := time.Now()
 		dmDirect := &InboxItem{
 			ID:        "lark:synthetic-dm-forward",
@@ -288,7 +254,7 @@ func TestInboxVisibilityBlocksTodoForwardAndTaskLinks(t *testing.T) {
 	})
 
 	t.Run("linkInboxTaskURLs blocks unquarantined excluded DM and does not auto-file or signal excluded linked items", func(t *testing.T) {
-		s, _, _, todoPR := newVisibilityForwardHarness(t, directVis)
+		s, _, _, todoPR := prForwardHub(t, directVis)
 		now := time.Now()
 		doneAt := now.Add(-time.Minute)
 		doneTodo := Todo{ID: "todo_finished_vis", Title: "Finished task", DoneAt: &doneAt}
@@ -379,7 +345,7 @@ func TestInboxVisibilityBlocksTodoForwardAndTaskLinks(t *testing.T) {
 	})
 
 	t.Run("config read outage fails closed for forwardInboxToTodos and linkInboxTaskURLs", func(t *testing.T) {
-		s, f, in, _ := newVisibilityForwardHarness(t, nil)
+		s, f, in, _ := prForwardHub(t, nil)
 		in.mu.Lock()
 		in.configErr = errors.New("synthetic config outage")
 		in.mu.Unlock()
