@@ -599,6 +599,12 @@ starting address, so the next read was whole too. On a phone that was two ~665 K
 deltas. Resolve the route first (`try await api.requestRoute?()`, applied to a copy with `requestRoute` cleared) and take
 every address-keyed identity from that config. A `FakeHub` client whose `requestRoute` returns another URL reproduces it.
 
+## Extension slot catalogs follow the active Hub and assistant (#26176)
+
+Resolve the current Hub when a shared catalog starts a read. Associate the answer with its Hub group, address and
+assistant, and hide it as soon as that scope changes. Child pages keep the scope that discovered them for actions,
+streams and invalidation. Test a switch to an empty catalog and finish an old request after the new catalog lands.
+
 ## URLSession can normalize the response URL (#25448)
 
 Integrations rejected a successful roster read when the response used lowercase hostname characters or omitted an

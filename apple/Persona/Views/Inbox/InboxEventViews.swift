@@ -1115,10 +1115,10 @@ struct InboxSourcePage: View {
     @Environment(AppModel.self) private var model
     @State private var slot: InboxItemSlotModel
 
-    init(route: InboxSourceRoute, accounts: [MailAccount]) {
+    init(route: InboxSourceRoute, accounts: [MailAccount], app: AppModel) {
         self.route = route
         self.accounts = accounts
-        _slot = State(initialValue: InboxItemSlotModel(item: route.item))
+        _slot = State(initialValue: InboxItemSlotModel(item: route.item, app: app))
     }
 
     private var item: InboxItem { route.item }

@@ -242,9 +242,21 @@ extension APIClient {
         /// The assistant's name as the composer shows it ("Ask {name}…"), for the subscription pages (#5278): every page
         /// of them gets it, a pushed one (built with its hub's group) too; only those pages are sent it (`pluginUI`).
         var assistant: () -> String? = { AppModel.shared.persona.name }
-        static var live: Deps {
-            let group = AppModel.shared.hub?.group ?? ""
-            return .init(api: { AppModel.shared.api(group) }, connection: { AppModel.shared.socket(group) })
+        var pinnedGroup: String? = nil
+
+        static func live(group: String, app: AppModel = .shared) -> Deps {
+            .init(api: { app.api(group) }, connection: { app.socket(group) }, pinnedGroup: group)
+        }
+
+        /// Resolve the active Hub per read. Only the slot catalogs use this dependency.
+        static func active(app: AppModel) -> Deps {
+            .init(api: { app.api }, connection: { app.hub?.live })
+        }
+
+        /// A child keeps the same API and connection used to discover its contribution.
+        func pinned(to api: APIClient) -> Deps {
+            let socket = connection()
+            return .init(api: { api }, connection: { socket }, assistant: assistant, pinnedGroup: api.group)
         }
     }
 
@@ -366,7 +378,7 @@ extension APIClient {
     private(set) var invalidationVersion = 0
     /// A refresh held back while busy is retried once the current operation ends; starting a request does not change the task key.
     private(set) var completedOperations = 0
-    var group: String { deps.api()?.group ?? "" }
+    var group: String { deps.pinnedGroup ?? deps.api()?.group ?? "" }
     /// The page identity beneath a graph's component key. The graph hashes this before using it as a persistence key.
     var graphPersistenceNamespace: String {
         [deps.api()?.config.url.absoluteString ?? "", group, selectedManager ?? "", plugin, ui,
@@ -400,7 +412,7 @@ extension APIClient {
     static let maxDepth = 8
 
     init(plugin: String, ui: String, context: ExtensionUIContext = .here(), state: String? = nil, depth: Int = 1,
-         deps: Deps = .live, manager: String? = nil) {
+         deps: Deps = .live(group: AppModel.shared.hub?.group ?? ""), manager: String? = nil) {
         self.plugin = plugin
         self.initialManager = manager
         self.ui = ui
@@ -977,8 +989,10 @@ extension APIClient {
         if let stream, stream.hasMountedNative || (action != nil && stream.supported != false) { throw ExtensionStreamJSON.Failure.version }
         guard let api = deps.api() else { throw APIError(status: 0, message: String(localized: "Not connected to the hub yet")) }
         let generation = stream?.tree?.version
-        let result = try await api.pluginUI(plugin, ui, context: context, state: view?.state ?? initialState, action: action, values: values,
-                                            manager: selectedManager, assistant: plugin == SubscriptionsUI.id ? deps.assistant() : nil)
+        let manager = selectedManager
+        let result = try await api.manager(manager ?? api.managerID)
+            .pluginUI(plugin, ui, context: context, state: view?.state ?? initialState, action: action, values: values,
+                      manager: manager, assistant: plugin == SubscriptionsUI.id ? deps.assistant() : nil)
         guard stream?.supported != true, generation == stream?.tree?.version else { throw ExtensionStreamJSON.Failure.version }
         return result
     }
@@ -1010,7 +1024,7 @@ extension APIClient {
     private(set) var models: [String: ExtensionViewModel] = [:]
     @ObservationIgnored private let deps: ExtensionViewModel.Deps
 
-    init(launcher: String, deps: ExtensionViewModel.Deps = .live) {
+    init(launcher: String, deps: ExtensionViewModel.Deps = .live(group: AppModel.shared.hub?.group ?? "")) {
         self.launcher = launcher
         self.deps = deps
     }

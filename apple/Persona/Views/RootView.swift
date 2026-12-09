@@ -139,6 +139,7 @@ struct RootView: View {
         #if DEBUG || PERF_SIGNPOST
         let _ = PerfTrace.body("RootView")
         #endif
+        let extensionSource = ExtensionSlots.source(model)
         Group {
             if let ref = model.pairingEngineMachine {
                 PairingEngineView(ref: ref)
@@ -171,11 +172,12 @@ struct RootView: View {
             if model.checklistPending { await model.refreshReadiness() }
         }
         // The plugins' main-navigation entries and cards, for Settings' badge (docs/extensions/extensions.md「UI slots」).
-        .task(id: ExtensionSlots.source(model)) {
-            let hub = ExtensionSlots.source(model).hub
-            await ExtensionSlots.shared.reload(for: hub)
-            // Which inbox sources a plugin draws (placement inbox_item): known before an item is opened.
-            await InboxItemSlots.shared.reload(for: hub)
+        .task(id: extensionSource) {
+            await ExtensionSlots.shared.reload(for: extensionSource)
+        }
+        // Read the Inbox catalog independently, even while another extension is slow to list.
+        .task(id: extensionSource) {
+            await InboxItemSlots.shared.reload(for: extensionSource)
         }
         // The assistant's domain spaces, for the sidebar's Spaces section (#13500): read on every hello, cleared for
         // another hub.

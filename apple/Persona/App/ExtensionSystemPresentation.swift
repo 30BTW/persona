@@ -210,7 +210,8 @@ private struct ExtensionSystemPresentation: ViewModifier {
     /// for one not pinned), any other page Extensions.
     private func openedTitle(_ link: ExtensionSystemLink, ui: String) -> String {
         guard DashboardsUI.owns(link.owner) else { return String(localized: "Extensions") }
-        let places = link.group == app.hub?.group ? ExtensionSlots.shared.pages : []
+        let scope = ExtensionSlots.shared.scope
+        let places = scope?.group == link.group && scope?.manager == nil ? ExtensionSlots.shared.pages : []
         return DashboardsUI.title(view: nil, place: DashboardsUI.placeTitle(ui, in: places), ui: ui)
     }
 }

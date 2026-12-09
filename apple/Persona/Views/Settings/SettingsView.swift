@@ -19,8 +19,6 @@ struct SettingsView: View {
     @State private var search = ""
     @State private var searchResults: [SettingsEntry] = []
     @State private var plugins: [HubExtension]?
-    /// Where links in the plugins' cards open (docs/extensions/extensions.md「UI slots」).
-    @State private var pluginLink: LinkTarget?
 
     /// What the Extensions row's count and the slots are read again for; the current assistant too, as a switch from
     /// Settings' own heading leaves the path as it is.
@@ -28,7 +26,6 @@ struct SettingsView: View {
         var source: ExtensionSlots.Source
         var depth: Int
         var revision: Int
-        var manager: String?
     }
 
     var body: some View {
@@ -81,8 +78,6 @@ struct SettingsView: View {
                 Button("Disconnect", role: .destructive) { Task { await model.disconnectAll() } }
             }
             .sheet(isPresented: $showPair) { PairView() }
-            .pluginLinks($pluginLink)
-            .extensionPushes(ExtensionSlots.shared.cardPages)
         } empty: {
             SplitPlaceholder(symbol: Theme.Icon.settings, title: String(localized: "Settings"), message: String(localized: "Choose an item on the left."))
                 #if os(iOS)
@@ -137,7 +132,8 @@ struct SettingsView: View {
     // MARK: Settings home's rows: the registry's core entries only (#13395, `SettingsRegistryTests`)
 
     private var assistantSection: some View {
-        Section {
+        let source = ExtensionSlots.source(model)
+        return Section {
             Group {
                 if !model.isDemo { ChecklistSettingsRow(inSection: false) }
                 let extensions = ExtensionText.listSummary(plugins)
@@ -150,15 +146,14 @@ struct SettingsView: View {
         .task(id: model.hubFeatures.contains(AssistantReadiness.feature)) {
             if !model.isDemo { await model.refreshReadiness(force: false) }
         }
-        .task(id: SlotsKey(source: ExtensionSlots.source(model), depth: model.settingsPath.count, revision: model.managersRevision,
-                           manager: model.assistantManagerID)) {
-            guard let api = model.api else { return }
+        .task(id: SlotsKey(source: source, depth: model.settingsPath.count, revision: model.managersRevision)) {
+            guard !Task.isCancelled, source == ExtensionSlots.source(model), let api = model.api else { return }
             let context = api.currentAssistantSettings()
             let loaded = try? await context.plugins()
-            if model.showsPage(of: api) {
+            if source == ExtensionSlots.source(model), !Task.isCancelled {
                 plugins = loaded.map { ManagerRoster.settingsItems($0, roster: model.managerRoster, manager: context.managerID, stamped: { $0.manager }) }
             }
-            await ExtensionSlots.shared.reload()
+            await ExtensionSlots.shared.reload(for: source)
         }
     }
 
@@ -452,6 +447,7 @@ enum SettingsPage: Hashable {
     /// A page a plugin draws (placement plugin_page, docs/extensions/extensions.md「Declarative UI」), titled until its View says
     /// otherwise; `manager`: the plugin's (nil: the default's).
     case pluginPage(plugin: String, ui: String, title: String, manager: String? = nil)
+    case extensionSlot(ExtensionNavRoute)
     /// The source subscription pages (#2041, docs/extensions/subscriptions.md "Pages"), drawn by the manager; `state` opens them on
     /// one extension's or one connector's (`SubscriptionsUI.state`), nil on every subscription. `manager`: whose (a page's
     /// of its own manager's things; nil: the current assistant's).
@@ -629,6 +625,7 @@ private struct SettingsDestinations: ViewModifier {
             #endif
         case .plugins: ExtensionsView()
         case .plugin(let id, let manager): ExtensionDetailView(id: id, manager: manager)
+        case .extensionSlot(let route): ExtensionNavPage(route: route)
         case .pluginPage(let plugin, let ui, let title, let manager): ExtensionPageView(plugin: plugin, ui: ui, title: title, manager: manager ?? model.assistantManagerID)
         case .subscriptions(let state, let manager):
             ExtensionPageView(plugin: SubscriptionsUI.id, ui: SubscriptionsUI.page, title: String(localized: "Subscriptions [Source Subscriptions]"), state: state,

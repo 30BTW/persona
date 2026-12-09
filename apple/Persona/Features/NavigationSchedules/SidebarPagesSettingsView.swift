@@ -20,7 +20,7 @@ struct SidebarPagesSettingsView: View {
             todosSplit: TodosSplit.isOn(in: model),
             hasPersonalTodos: TodosSplit.hasPersonalTodos(in: model),
             hasHealth: Modules.registry.shellPage(id: SidebarRoute.healthPage) != nil,
-            extensionPages: ExtensionSlots.shared.available ? ExtensionSlots.shared.pages : []
+            extensionPages: ExtensionSlots.shared.pages
         )
     }
 

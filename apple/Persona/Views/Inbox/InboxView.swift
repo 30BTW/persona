@@ -234,7 +234,8 @@ struct InboxPage: View {
     }
 
     private var page: some View {
-            shown
+            let extensionSource = ExtensionSlots.source(model)
+            return shown
                 // Toasts at the bottom of the list's column, above its search field (#19082): under the top bar they
                 // covered the section bar and the source chips, the next thing to tap after Done or Undo.
                 .toastsAtBottom()
@@ -340,7 +341,7 @@ struct InboxPage: View {
                     #endif
                 }
                 // A plugin enabled or set up since: its sources' items open as it draws them.
-                .task { await InboxItemSlots.shared.reload() }
+                .task(id: extensionSource) { await InboxItemSlots.shared.reload(for: extensionSource) }
                 .task(id: "\(model.assistantSwitches)/\(model.hubFeatures.contains("inbox_source_labels"))") { await loadSourceOptions() }
                 // A link to one item (`/inbox/<id>`, #9926, HubPage.inboxItem): it opens once it is listed.
                 .task(id: model.inboxToOpen) { await openLinkedItem() }
@@ -2012,10 +2013,10 @@ struct InboxDetailView: View {
     @State private var expandedSourceKey: String?
     #endif
 
-    init(item: InboxItem, accounts: [MailAccount]) {
+    init(item: InboxItem, accounts: [MailAccount], app: AppModel) {
         self.item = item
         self.accounts = accounts
-        _slot = State(initialValue: InboxItemSlotModel(item: item))
+        _slot = State(initialValue: InboxItemSlotModel(item: item, app: app))
     }
 
     /// Managers number their own items: a manager-only change opens a fresh detail too.
@@ -2321,7 +2322,7 @@ struct InboxDestinations: ViewModifier {
             // unkeyed one is updated in place with the last item's state — a Feishu chat kept the chat before's messages
             // and draft under the new chat's title (#885).
             .navigationDestination(for: InboxItem.self) { item in
-                InboxDetailView(item: item, accounts: accounts).id(InboxDetailView.identity(for: item)).splitDetailPage()
+                InboxDetailView(item: item, accounts: accounts, app: model).id(InboxDetailView.identity(for: item)).splitDetailPage()
                     .feishuHandlesLinks(routeOpen, manager: model.linkManager(item.manager))
                     .modifier(InboxDestinationEnvironment(chat: inboxChat, openFeishu: routeOpen))
                     // the item in front, for a list put beneath it (#9053, `InboxBarLanding`)
@@ -2334,7 +2335,7 @@ struct InboxDestinations: ViewModifier {
             }
             // view original and the chain's links of an event (inbox phase 1).
             .navigationDestination(for: InboxSourceRoute.self) {
-                InboxSourcePage(route: $0, accounts: accounts).splitDetailPage()
+                InboxSourcePage(route: $0, accounts: accounts, app: model).splitDetailPage()
                     .feishuHandlesLinks(routeOpen, manager: model.linkManager($0.item.manager))
                     .modifier(InboxDestinationEnvironment(chat: inboxChat, openFeishu: routeOpen))
             }

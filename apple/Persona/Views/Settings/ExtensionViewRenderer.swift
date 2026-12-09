@@ -815,9 +815,7 @@ struct ExtensionPageView: View {
     init(plugin: String, ui: String, title: String, state: String? = nil, depth: Int = 1,
          group: String? = nil, context: ExtensionUIContext = .here(), initial: ExtensionSystemOpen? = nil,
          manager: String? = nil) {
-        let deps: ExtensionViewModel.Deps = group.map { group in
-            .init(api: { AppModel.shared.api(group) }, connection: { AppModel.shared.socket(group) })
-        } ?? .live
+        let deps = ExtensionViewModel.Deps.live(group: group ?? AppModel.shared.hub?.group ?? "")
         // A whole page draws UI version 4's code-hosting parts (#2961); cards and sections keep the shared version.
         _page = State(initialValue: ExtensionViewModel(plugin: plugin, ui: ui, context: context.forPage(), state: state, depth: depth,
                                                        deps: deps, manager: manager))

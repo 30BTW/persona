@@ -1497,7 +1497,7 @@ extension AssistantSidebar {
 
     #if os(iOS) && canImport(PersonaNavigationSchedules)
     @ViewBuilder private func shellSyncedPages(openInbox: @escaping () -> Void, onMachines: @escaping () -> Void) -> some View {
-        let extensionPlaces = (onOpenExtension != nil && ExtensionSlots.shared.available) ? ExtensionSlots.shared.pages : []
+        let extensionPlaces = onOpenExtension == nil ? [] : ExtensionSlots.shared.pages
         let extensionByID = Dictionary(uniqueKeysWithValues: extensionPlaces.map { (SidebarNavigationCatalog.extensionID(for: $0), $0) })
         let available = SidebarNavigationCatalog.availablePages(
             hasMessages: openMessages != nil,
@@ -1573,8 +1573,8 @@ extension AssistantSidebar {
         case SidebarNavigationCatalog.machines:
             action(String(localized: "Resources"), Theme.Icon.machines, id: "sidebar-machines", place: .machines, run: onMachines)
         default:
-            if let onOpenExtension, let place = extensionByID[id] {
-                extensionRow(place) { onOpenExtension(ExtensionNavRoute(place)) }
+            if let onOpenExtension, let place = extensionByID[id], let route = ExtensionSlots.shared.route(for: place) {
+                extensionRow(place, route: route) { onOpenExtension(route) }
             }
         }
     }
@@ -1632,21 +1632,22 @@ extension AssistantSidebar {
     /// The extensions' pages on the main navigation (nav_page, docs/extensions/extensions.md「UI slots」): one row each, its icon,
     /// title and badge, in the hub's order. Nothing with a hub without slots.
     @ViewBuilder private var extensionRows: some View {
-        if let onOpenExtension, ExtensionSlots.shared.available {
+        if let onOpenExtension, let scope = ExtensionSlots.shared.scope {
             ForEach(ExtensionSlots.shared.pages, id: \.scopedID) { p in
-                extensionRow(p) { onOpenExtension(ExtensionNavRoute(p)) }
+                let route = ExtensionNavRoute(p, scope: scope)
+                extensionRow(p, route: route) { onOpenExtension(route) }
             }
         }
     }
 
-    nonisolated static func isExtensionSelected(_ place: ExtensionUIPlace, shown: ShellPage?) -> Bool {
+    nonisolated static func isExtensionSelected(_ candidate: ExtensionNavRoute, shown: ShellPage?) -> Bool {
         guard case .extensionPage(let route) = shown else { return false }
-        return route.id == place.scopedID
+        return route.id == candidate.id
     }
 
-    @ViewBuilder private func extensionRow(_ p: ExtensionUIPlace, run: @escaping () -> Void) -> some View {
+    @ViewBuilder private func extensionRow(_ p: ExtensionUIPlace, route: ExtensionNavRoute, run: @escaping () -> Void) -> some View {
         let symbol = ExtensionSlots.icon(p.icon)
-        let selected = Self.isExtensionSelected(p, shown: shownPlace)
+        let selected = Self.isExtensionSelected(route, shown: shownPlace)
         Group {
             if AppStyle.current.usesBeautifulUI {
                 BUISidebarRow(p.title, symbol: Theme.Icon.styled(symbol), isActive: selected, action: run) {

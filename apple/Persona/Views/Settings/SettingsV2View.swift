@@ -293,11 +293,11 @@ struct SettingsV2CategoryView: View {
     nonisolated private struct SlotsKey: Hashable, Sendable {
         var source: ExtensionSlots.Source
         var revision: Int
-        var manager: String?
     }
 
     var body: some View {
         let entries = SettingsV2Registry.entries(in: category, for: model)
+        let source = ExtensionSlots.source(model)
         let extensions = ExtensionText.listSummary(plugins)
         let currentAssistant = category.assistantScoped && model.managerRoster?.isMulti == true ? model.currentAssistant : nil
 
@@ -344,15 +344,11 @@ struct SettingsV2CategoryView: View {
                 await model.refreshReadiness(force: false)
             }
         }
-        .task(id: SlotsKey(
-            source: ExtensionSlots.source(model),
-            revision: model.managersRevision,
-            manager: model.assistantManagerID
-        )) {
-            guard category == .integrations, let api = model.api else { return }
+        .task(id: SlotsKey(source: source, revision: model.managersRevision)) {
+            guard category == .integrations, !Task.isCancelled, source == ExtensionSlots.source(model), let api = model.api else { return }
             let context = api.currentAssistantSettings()
             let loaded = try? await context.plugins()
-            if model.showsPage(of: api) {
+            if source == ExtensionSlots.source(model), !Task.isCancelled {
                 plugins = loaded.map {
                     ManagerRoster.settingsItems($0, roster: model.managerRoster, manager: context.managerID, stamped: { $0.manager })
                 }

@@ -810,13 +810,13 @@ final class AppModel {
     /// reads on that alone and not on every push (#11516's page).
     private(set) var hubHellos = 0
     private(set) var healthIntakeRevision = 0
-    /// Reads the places again (`GET /api/v1/extensions/-/ui`, the default manager's): what `assistant_pages` and the
-    /// Dashboards switch run (#15017). The request and its decoding are the slots' own async work, off this call; tests
-    /// replace it.
-    @ObservationIgnored var reloadExtensionPlaces: @MainActor () async -> Void = { await ExtensionSlots.shared.reload() }
+    /// Reads the matching catalog again when the default assistant's Dashboards places change.
+    @ObservationIgnored var reloadExtensionPlaces: @MainActor (ExtensionSlots.Source) async -> Void = {
+        await ExtensionSlots.shared.reload(for: $0)
+    }
     /// A places read is under way, and another change came while it was: one more read follows it, never one per event.
     @ObservationIgnored private var extensionPlacesReading = false
-    @ObservationIgnored private var extensionPlacesAgain = false
+    @ObservationIgnored private var pendingExtensionPlaces: ExtensionSlots.Source?
     /// Numbers the tree reads in the order they were asked; `directionTreeLanded` is the newest one whose answer was
     /// taken. An answer older than that is dropped; a read that fails moves neither, so it never makes an earlier
     /// good answer count as stale.
@@ -2537,13 +2537,15 @@ final class AppModel {
     /// The places changed on the hub (`assistant_pages`, the Dashboards switch): read them again. A change that comes while
     /// a read is under way makes one more read after it, so a burst costs two reads and the last answer is the newest.
     func extensionPlacesChanged() {
-        guard !extensionPlacesReading else { extensionPlacesAgain = true; return }
+        guard assistantManagerID == nil else { return }
+        pendingExtensionPlaces = ExtensionSlots.source(self)
+        guard !extensionPlacesReading else { return }
         extensionPlacesReading = true
         Task {
-            repeat {
-                extensionPlacesAgain = false
-                await reloadExtensionPlaces()
-            } while extensionPlacesAgain
+            while let source = pendingExtensionPlaces {
+                pendingExtensionPlaces = nil
+                if source == ExtensionSlots.source(self) { await reloadExtensionPlaces(source) }
+            }
             extensionPlacesReading = false
         }
     }
@@ -4810,8 +4812,7 @@ final class AppModel {
             if isHub, let hubAPI = api, assistantShows(nil) { Task { await refreshDirectionTree(hubAPI) } }
             if isHub, agentsHighlightsEnabled { highlightsInvalidationRevision &+= 1 }
         case .assistantPages:
-            // The kept Dashboards pages changed (#15017): the drawer's and the sidebar's places are read again. Only the
-            // default manager of the hub shown has them (`ExtensionSlots.shared` names none).
+            // Dashboards pages belong to the default assistant of the Hub that sent the event.
             if isHub { extensionPlacesChanged() }
         case .navigation(let data):
             #if os(iOS) && canImport(PersonaNavigationSchedules)
@@ -4861,8 +4862,9 @@ final class AppModel {
         case .extensionAuth(let id, let auth, let manager):
             if isHub { ExtensionAuthStore.shared.received(id, auth, manager: pushedBy(manager)) }
         case .pluginBadge(let plugin, let id, let badge, let manager):
-            // The places are the default manager's (`…/-/ui` names none): another manager's badge is not theirs.
-            if isHub, pushedBy(manager) == nil { ExtensionSlots.shared.received(plugin: plugin, id: id, badge: badge) }
+            if isHub {
+                ExtensionSlots.shared.received(plugin: plugin, id: id, badge: badge, group: group, manager: pushedBy(manager))
+            }
         case .extensionInvalidate(let ext, let id):
             ExtensionUIRegistry.shared.invalidate(extension: ext, ui: id, group: group)
             if isHub, ext == textLookup.state.extensionID { textLookup.refresh() }

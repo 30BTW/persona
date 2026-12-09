@@ -8,9 +8,9 @@ struct ExtensionsView: View {
     @Environment(AppModel.self) private var app
     @State private var page = ExtensionsModel()
     @State private var cardLink: LinkTarget?
-    @State private var settingsSlots: ExtensionSlots?
 
     var body: some View {
+        let source = ExtensionSlots.source(app)
         SettingsForm {
             // Extension Market (docs/extensions/extensions.md「Extension marketplace」): only with a hub that has markets; first,
             // above the installed ones (#5017).
@@ -25,9 +25,7 @@ struct ExtensionsView: View {
                     .bareListRow()
                 }
             }
-            if let settingsSlots {
-                ExtensionSlotsSettingsSection(link: $cardLink, slots: settingsSlots)
-            }
+            ExtensionSlotsSettingsSection(link: $cardLink)
             if let plugins = page.plugins, plugins.isEmpty {
                 Section {
                     EmptyStateView(symbol: Theme.Icon.plugins, title: String(localized: "No Extensions"),
@@ -49,21 +47,17 @@ struct ExtensionsView: View {
         .accessibilityIdentifier("extensions-list")
         .themedPage()
         .pluginLinks($cardLink)
-        .extensionPushes(settingsSlots?.cardPages ?? [])
+        .extensionPushes(ExtensionSlots.shared.cardPages)
         .overlay { if page.plugins == nil && page.loading { ProgressView() } }
         .detailTitle(String(localized: "Extensions"))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(app.assistantManagerID ?? "")|\(app.managersRevision)|\(app.settingsPath.count)|\(app.config?.url.absoluteString ?? "")") { await page.load() }
-        .task(id: "\(app.assistantManagerID ?? "")|\(app.config?.url.absoluteString ?? "")") {
-            let scope = AssistantSettingsRequestScope(app)
-            let slots = ExtensionSlots(deps: .init(api: { scope.api(app) }, connection: { app.socket(scope.group) }),
-                                       manager: scope.manager)
-            settingsSlots = slots
-            await slots.reload()
+        .task(id: source) {
+            await ExtensionSlots.shared.reload(for: source)
         }
         .refreshable {
             await page.load()
-            await settingsSlots?.reload()
+            await ExtensionSlots.shared.reload(for: source)
         }
     }
 

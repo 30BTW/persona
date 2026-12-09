@@ -205,7 +205,7 @@ struct MorePage: View {
         var away: [Card] = []
         #if os(iOS) && canImport(PersonaNavigationSchedules)
         let nav = SidebarNavigationController.shared
-        let places = ExtensionSlots.shared.available ? ExtensionSlots.shared.pages : []
+        let places = ExtensionSlots.shared.pages
         let byID = Dictionary(uniqueKeysWithValues: places.map { (SidebarNavigationCatalog.extensionID(for: $0), $0) })
         let available = SidebarNavigationCatalog.availablePages(
             hasMessages: false, // a tab of its own while it is on
@@ -256,9 +256,9 @@ struct MorePage: View {
         case SidebarNavigationCatalog.machines:
             return Card(id: id, title: page.title, symbol: page.symbol, color: Theme.Hue.teal, target: .route(.machines))
         default:
-            guard let place else { return nil }
+            guard let place, let route = ExtensionSlots.shared.route(for: place) else { return nil }
             return Card(id: id, title: place.title, symbol: page.symbol, color: ExtensionUIStyle.color(place.iconColor) ?? Theme.Hue.gray,
-                        target: .route(.extensionPage(ExtensionNavRoute(place))))
+                        target: .route(.extensionPage(route)))
         }
     }
     #endif
