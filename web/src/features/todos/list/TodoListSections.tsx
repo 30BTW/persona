@@ -120,13 +120,13 @@ export function TodoListSections({
                   data-needs-you-jump={todo.id}
                   onClick={() => openFromList(todo.id)}
                   className={cx(
-                    "flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent",
+                    "flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-11",
                     selected ? "bg-hover-2 text-ink" : "bg-surface text-ink hover:bg-hover",
                   )}
                 >
                   <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <span className="min-w-0 truncate text-meta font-medium">{todo.title}</span>
+                    <span className="flex min-w-0 items-center gap-1.5 max-sm:flex-col max-sm:items-start">
+                      <span className="min-w-0 text-meta font-medium [overflow-wrap:anywhere] sm:truncate">{todo.title}</span>
                       {dir && (
                         <span
                           data-needs-you-direction
@@ -137,7 +137,7 @@ export function TodoListSections({
                         </span>
                       )}
                     </span>
-                    {detail && <span className="block truncate text-submeta text-ink-2">{detail}</span>}
+                    {detail && <span className="block text-submeta text-ink-2 [overflow-wrap:anywhere] sm:truncate">{detail}</span>}
                   </span>
                   <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />
                 </button>

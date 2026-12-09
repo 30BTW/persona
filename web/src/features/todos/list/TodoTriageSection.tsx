@@ -10,6 +10,7 @@ import { Icon } from "../../../ui/icons";
 
 import type { TodoReorganizeSelection } from "../dialogs/useTodoReorganize";
 import { useBulkSection } from "./bulk-store";
+import { CanWaitGroup, CanWaitRecommendations, isCanWaitDecision } from "./CanWaitDecisions";
 import { ClosedHistoryMore } from "./ClosedHistoryMore";
 import type { ClosedHistory, TodoRowMenuOpener } from "./list-types";
 import type { TodoRowView } from "./todo-row-view";
@@ -106,6 +107,32 @@ export const TodoTriageSection = memo(function TodoTriageSection({
   const title = someday ? t("todos.section_someday") : sectionTitle(section, groups.flatMap((g) => [...g.triage.values()].map((t) => t.rule)));
   const { ref: sectionRef, ids: memberIds, state: bulk } = useBulkSection<HTMLElement>(folded);
   const bulkShown = bulk !== undefined;
+  const batchActions = !bulkShown && !reorganize;
+  const canWaitGroups = section === "waiting" ? groups.filter((g) => g.members.every(isCanWaitDecision)) : [];
+  const canWaitKeys = new Set(canWaitGroups.map((g) => g.key));
+  const canWaitTodos = canWaitGroups.flatMap((g) => g.members);
+  const olderCanWaitTodos = section === "can_wait" && batchActions
+    ? groups.flatMap((g) => g.members).filter(isCanWaitDecision) : [];
+  const renderRow = (g: TriageGroup) => (
+    <TodoTriageRow
+      key={g.key}
+      group={g}
+      views={views}
+      goalInfo={goalFold?.goals.get(g.lead.id)}
+      surfacedParent={goalFold?.surfacedParent}
+      todosById={todosById}
+      reorganize={reorganize}
+      slim={slim}
+      forceOpen={forceOpen}
+      mergeTrainByTodo={mergeTrainByTodo}
+      selectedId={selectedId}
+      onSelect={onSelect}
+      onToggleDone={onToggleDone}
+      onRestore={onRestore}
+      onSeen={onSeen}
+      onMenu={onMenu}
+    />
+  );
   return (
     <section ref={sectionRef} className={cx("mt-1 first:mt-0", bulkShown && "relative")} data-testid="todo-section" data-section={section} data-count={groups.length} data-todos={count}>
       <button type="button" aria-expanded={!folded} onClick={() => {
@@ -128,26 +155,13 @@ export const TodoTriageSection = memo(function TodoTriageSection({
         // the default rows sit on the list, a hairline between them and none under the last (D-5: in CSS, so a reorder
         // redraws no row); todos_v2's rows keep their gap
         <div className={cx("flex flex-col pt-0.5", slim ? "gap-1" : "[&>:last-child>[data-todo]:last-child>:last-child]:border-transparent")}>
-          {groups.map((g) => (
-            <TodoTriageRow
-              key={g.key}
-              group={g}
-              views={views}
-              goalInfo={goalFold?.goals.get(g.lead.id)}
-              surfacedParent={goalFold?.surfacedParent}
-              todosById={todosById}
-              reorganize={reorganize}
-              slim={slim}
-              forceOpen={forceOpen}
-              mergeTrainByTodo={mergeTrainByTodo}
-              selectedId={selectedId}
-              onSelect={onSelect}
-              onToggleDone={onToggleDone}
-              onRestore={onRestore}
-              onSeen={onSeen}
-              onMenu={onMenu}
-            />
-          ))}
+          {olderCanWaitTodos.length > 0 && <CanWaitRecommendations todos={olderCanWaitTodos} />}
+          {groups.filter((g) => !canWaitKeys.has(g.key)).map(renderRow)}
+          {canWaitTodos.length > 0 && (
+            <CanWaitGroup todos={canWaitTodos} selectedId={selectedId} forceOpen={forceOpen} batchActions={batchActions}>
+              {canWaitGroups.map(renderRow)}
+            </CanWaitGroup>
+          )}
           {closedHistory && <ClosedHistoryMore active={!folded} {...closedHistory} />}
         </div>
       )}

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../lib/api";
 import { conversationID, todoID } from "../../lib/ids-wire";
 import { todoAskID, type TodoBoardProjection } from "../../lib/todo-board-wire";
-import type { Todo } from "../../lib/todos";
+import type { Todo, TodoAsk, TodoDecisionLaterReceipt } from "../../lib/todos";
 import { DecisionQueuePanel, type DecisionQueueItem } from "./dialogs/DecisionQueuePanel";
-import { flush, host, HOUR, iso, render, root, t, view } from "./testdata/render-todos-v2";
+import { api, flush, getState, host, HOUR, iso, render, root, t, testBoard, view } from "./testdata/render-todos-v2";
 
 function makeTodo(id: string, title: string, extra: Partial<Todo> = {}): Todo {
   return {
@@ -16,6 +17,124 @@ function makeTodo(id: string, title: string, extra: Partial<Todo> = {}): Todo {
     ...extra,
   };
 }
+
+function canWaitTodo(id: string, overrides: Partial<TodoAsk> = {}): Todo {
+  const at = iso(HOUR);
+  const ask: TodoAsk = {
+    outcome: "decide", asked_at: at, verdict: "Where should the workshop notes go?", recommend: "Keep the draft",
+    options: [{ label: "Keep the draft", leads_to: "Keep it in the workshop folder." }, { label: "Archive", leads_to: "Move it to the archive." }],
+    why_owner: "priority", risk: "safe", ...overrides,
+  };
+  return makeTodo(id, `Workshop notes (${id})`, {
+    ask, view: { ...view("needs_you", "can_wait", "needs_you"), can_wait: true,
+      asks: [{ id: `todo:decision@${at}`, home: "todo", kind: "decision", round: ask.asked_at, can_wait: true,
+        risk: ask.risk, recommend: ask.recommend, options: ask.options }],
+    },
+  });
+}
+
+const group = () => host.querySelector<HTMLElement>('[data-testid="todos-can-wait"]')!;
+const confirm = () => group().querySelector<HTMLButtonElement>('[data-testid="can-wait-confirm"]')!;
+const retry = () => group().querySelector<HTMLButtonElement>('[data-testid="can-wait-retry"]')!;
+const openGroup = async () => {
+  const header = group().querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+  expect(header.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => header.click());
+};
+
+describe("Can wait recommendations in the To-dos list", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("uses only safe recommendations and retries just the failure while keeping the Needs you count authoritative", async () => {
+    const urgent = { ...canWaitTodo("urgent"), view: view("needs_you", "owner_decides", "needs_you") };
+    const held = canWaitTodo("later");
+    held.decision_later = { round_at: held.ask!.asked_at, later_until: iso(-HOUR), receipt: "example" as TodoDecisionLaterReceipt };
+    const noRisk = canWaitTodo("no-risk", { risk: undefined });
+    const noOption = canWaitTodo("no-match", { recommend: "Choose a date" });
+    const misclassified = canWaitTodo("external", { why_owner: "visible_to_others" });
+    const irreversible = canWaitTodo("irreversible", { why_owner: "irreversible", risk: "open" });
+    const deliveryBlocked = canWaitTodo("blocked", { delivery: "blocked", chosen: "Archive" });
+    let rows = [urgent, canWaitTodo("first"), canWaitTodo("second"), held, noRisk, noOption, misclassified, irreversible, deliveryBlocked];
+    let failed = false;
+    let release!: () => void;
+    const sending = new Promise<void>((resolve) => { release = resolve; });
+    const writes: { path: string; init: unknown }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ todos: rows, board: testBoard(rows) })));
+    api.mockImplementation(async (path, init) => {
+      if (path === "/todos") return { todos: rows, board: testBoard(rows) };
+      if (!path.endsWith("/accept")) return {};
+      writes.push({ path, init });
+      if (path === "/todos/first/accept") await sending;
+      if (path === "/todos/second/accept" && !failed) {
+        failed = true;
+        throw new ApiError(503, "The draft could not be saved", { error: "The draft could not be saved" });
+      }
+      rows = rows.filter((row) => path !== `/todos/${row.id}/accept`);
+      return { delivered: "pending" };
+    });
+
+    await render({ todos: rows, todoBoard: testBoard(rows), todosV2: true, selectedId: urgent.id });
+    expect(host.querySelector('[data-testid="todos-header-attention"]')?.getAttribute("data-count")).toBe("9");
+    await openGroup();
+    expect(group().querySelectorAll("[data-todo]")).toHaveLength(7);
+    expect(group().querySelector('[data-todo="later"]')).toBeNull();
+    expect(group().textContent).toContain(t("todos.can_wait_review_each"));
+    expect(confirm().textContent).toContain(t("todos.can_wait_confirm", { count: 2 }));
+    await act(async () => { confirm().click(); confirm().click(); });
+    expect(writes).toHaveLength(1);
+    expect(group().querySelector('[role="status"]')?.textContent).toContain(t("todos.can_wait_progress", { done: 0, total: 2 }));
+    await act(async () => {
+      release();
+      await vi.waitFor(() => expect(getState().todos.some((todo) => todo.id === "first")).toBe(false));
+    });
+    await flush();
+
+    expect(writes.map(({ path }) => path)).toEqual(["/todos/first/accept", "/todos/second/accept"]);
+    expect(writes[0].init).toMatchObject({ method: "POST", json: { asked_at: iso(HOUR), option: "Keep the draft" } });
+    expect(group().querySelector('[data-todo="first"]')).toBeNull();
+    expect(group().querySelector('[data-todo="second"]')).toBeTruthy();
+    expect(group().textContent).toContain(t("todos.can_wait_saved", { count: 1, total: 2 }));
+    expect(group().textContent).toContain(t("todos.can_wait_failed", { count: 1 }));
+    await act(async () => {
+      retry().click();
+      await vi.waitFor(() => expect(getState().todos.some((todo) => todo.id === "second")).toBe(false));
+    });
+    await flush();
+    expect(writes.map(({ path }) => path)).toEqual(["/todos/first/accept", "/todos/second/accept", "/todos/second/accept"]);
+    expect(group().querySelector('[data-todo="second"]')).toBeNull();
+    expect(retry()).toBeNull();
+  });
+
+  it("checks each round again before sending and leaves a replacement decision for the user", async () => {
+    const urgent = { ...canWaitTodo("urgent"), view: view("needs_you", "owner_decides", "needs_you") };
+    const second = canWaitTodo("second");
+    const first = canWaitTodo("first");
+    const rows = [urgent, first, second];
+    const updated = [urgent, first, canWaitTodo("second", { asked_at: iso(0) })];
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ todos: updated })));
+    api.mockImplementation(async (path) => {
+      if (path === "/todos") return { todos: updated };
+      if (path === "/todos/first/accept") {
+        getState().todos = updated;
+        return { delivered: "sent" };
+      }
+      return {};
+    });
+    await render({ todos: rows, selectedId: urgent.id });
+    await openGroup();
+    await act(async () => confirm().click());
+    await flush();
+    expect(api.mock.calls.map(([path]) => path).filter((path) => path.endsWith("/accept"))).toEqual(["/todos/first/accept"]);
+    expect(group().textContent).toContain(t("todos.can_wait_changed", { count: 1 }));
+    expect(retry()).toBeNull();
+  });
+
+  it("adds no group when all decisions need attention now", async () => {
+    const urgent = { ...canWaitTodo("urgent"), view: view("needs_you", "owner_decides", "needs_you") };
+    await render({ todos: [urgent] });
+    expect(group()).toBeNull();
+  });
+});
 
 describe("Global Needs you across To-dos views", () => {
   it("surfaces cross-direction needs_user tasks in By-direction grouping with direction tags, direct jump, and interactive header pill", async () => {

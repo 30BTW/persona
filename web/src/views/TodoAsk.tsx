@@ -280,7 +280,8 @@ function AskPanel({ todo, ask, onOpenConversation, ...controls }: TodoAskPanelPr
                 {takenText(what, taking)}
               </span>
             ) : (
-              <Button tone="primary" icon={kept ? "send" : "check"} busy={taking === "busy"} disabled={replyBusy || replyUncertain} title={kept ? t("todos.ask_resend") : takeTitle(what, todo.title)} onClick={take}>
+              <Button tone="primary" icon={kept ? "send" : "check"} busy={taking === "busy"} disabled={replyBusy || replyUncertain} title={kept ? t("todos.ask_resend") : takeTitle(what, todo.title)} onClick={take}
+                className={decide ? "max-sm:min-h-11" : undefined}>
                 {kept ? t("todos.ask_resend") : takeLabel(what, false)}
               </Button>
             ))}

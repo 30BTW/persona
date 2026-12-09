@@ -14,20 +14,22 @@ import { StatusMark } from "./StatusMark";
  * when long; a name that is who or what it comes from (a reply's sender and chat, an Inbox item's title) is how you tell
  * one card from another, so it has a line of its own, whole (`nameLine`). `right`: the source or a link, at the line's end.
  * `settled`: the card no longer waits on you (sent, handled elsewhere): its word in plain ink, without the needs-you mark.
- * `onName`: the name opens what it names (a decision's task); `nameTitle` says so on hover.
+ * `onName`: the name opens what it names (a decision's task); `nameTitle` says so on hover. `wrapName` moves it to a
+ * row of its own when the card is narrow.
  */
-export function CardHead({ word, name, nameLine = false, right, id, settled = false, onName, nameTitle }: { word: string; name?: string; nameLine?: boolean; right?: ReactNode; id?: string; settled?: boolean; onName?: () => void; nameTitle?: string }) {
+export function CardHead({ word, name, nameLine = false, right, id, settled = false, onName, nameTitle, wrapName = false }: { word: string; name?: string; nameLine?: boolean; right?: ReactNode; id?: string; settled?: boolean; onName?: () => void; nameTitle?: string; wrapName?: boolean }) {
+  const wrappedName = wrapName && "@max-md/card-head:basis-full @max-md/card-head:whitespace-normal @max-md/card-head:[overflow-wrap:anywhere]";
   return (
-    <div className="flex min-w-0 flex-col gap-0.5" data-card-head>
-      <div className={cx("flex min-w-0 items-center gap-1.5 text-submeta font-medium", settled ? "text-ink-2" : "text-status-needs-ink")}>
+    <div className={cx("flex min-w-0 flex-col gap-0.5", wrapName && "@container/card-head")} data-card-head>
+      <div className={cx("flex min-w-0 items-center gap-1.5 text-submeta font-medium", settled ? "text-ink-2" : "text-status-needs-ink", wrapName && "@max-md/card-head:flex-wrap")}>
         {!settled && <StatusMark state="needs_you" size="sm" label={false} />}
         <span id={id} className="shrink-0">{word}</span>
         {name && !nameLine && (
           <>
-            <span aria-hidden className="shrink-0 text-ink-3">·</span>
+            <span aria-hidden className={cx("shrink-0 text-ink-3", wrapName && "@max-md/card-head:hidden")}>·</span>
             {onName
-              ? <button type="button" data-card-source onClick={onName} title={nameTitle ?? name} className="block min-w-0 flex-1 truncate text-left font-normal text-ink-2 hover:underline">{name}</button>
-              : <span data-card-source title={name} className="min-w-0 truncate font-normal text-ink-2">{name}</span>}
+              ? <button type="button" data-card-source onClick={onName} title={nameTitle ?? name} className={cx("block min-w-0 flex-1 truncate text-left font-normal text-ink-2 hover:underline", wrappedName, wrapName && "@max-md/card-head:min-h-11")}>{name}</button>
+              : <span data-card-source title={name} className={cx("min-w-0 truncate font-normal text-ink-2", wrappedName)}>{name}</span>}
           </>
         )}
         {right && <span className="ml-auto flex shrink-0 items-center font-normal text-ink-2">{right}</span>}

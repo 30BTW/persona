@@ -349,7 +349,7 @@ export function DecisionReply({
         />
         <Button
           tone={text ? "primary" : "secondary"}
-          className="touch-hit shrink-0"
+          className="touch-hit shrink-0 max-sm:min-h-11 @max-md/decision:min-h-11"
           busy={busy}
           disabled={!text || disabled || uncertain}
           type="submit"
