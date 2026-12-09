@@ -870,3 +870,59 @@ func TestEmailAutoLinkUsesMailtoInDocxAndPptx(t *testing.T) {
 		t.Fatalf("pptx rels altered URL autolink:\n%s", slideRels)
 	}
 }
+
+func TestXlsxSheetNameSanitizationAndUTF16Limit(t *testing.T) {
+	emojiName := strings.Repeat("📊", 20) // 20 runes, 40 UTF-16 code units (> 31 Excel limit)
+	spec := map[string]any{
+		"sheets": []map[string]any{
+			{"name": emojiName, "rows": [][]any{{"a"}}},
+			{"name": emojiName, "rows": [][]any{{"b"}}},
+			{"name": "\x00", "rows": [][]any{{"c"}}},
+			{"name": "Summary\x00", "rows": [][]any{{"d"}}},
+			{"name": "Summary", "rows": [][]any{{"e"}}},
+			{"name": "'   '", "rows": [][]any{{"f"}}},
+			{"name": "' History '", "rows": [][]any{{"g"}}},
+		},
+	}
+	rawSpec, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatalf("marshal spec: %v", err)
+	}
+	data, err := Xlsx(rawSpec, "Sheet Names")
+	if err != nil {
+		t.Fatalf("Xlsx: %v", err)
+	}
+	wbXML := parts(t, data)["xl/workbook.xml"]
+	var wb struct {
+		Sheets []struct {
+			Name string `xml:"name,attr"`
+		} `xml:"sheets>sheet"`
+	}
+	if err := xml.Unmarshal([]byte(wbXML), &wb); err != nil {
+		t.Fatalf("unmarshal workbook.xml: %v\n%s", err, wbXML)
+	}
+	if len(wb.Sheets) != 7 {
+		t.Fatalf("sheets = %d, want 7", len(wb.Sheets))
+	}
+	seen := map[string]bool{}
+	for i, s := range wb.Sheets {
+		name := s.Name
+		if strings.TrimSpace(name) == "" {
+			t.Errorf("sheet %d has blank name %q", i, name)
+		}
+		if n := excelLen(name); n > 31 {
+			t.Errorf("sheet %d name %q has %d UTF-16 code units, want <= 31", i, name, n)
+		}
+		if strings.HasPrefix(name, "'") || strings.HasSuffix(name, "'") {
+			t.Errorf("sheet %d name %q has leading or trailing apostrophe", i, name)
+		}
+		if strings.EqualFold(strings.TrimSpace(name), "history") {
+			t.Errorf("sheet %d name %q uses reserved History name", i, name)
+		}
+		key := strings.ToLower(name)
+		if seen[key] {
+			t.Errorf("sheet %d duplicates case-insensitive sheet name %q", i, name)
+		}
+		seen[key] = true
+	}
+}
