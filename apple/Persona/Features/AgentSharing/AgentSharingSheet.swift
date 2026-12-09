@@ -15,18 +15,28 @@ struct AgentSharingSheet: View {
     @State private var scopeSnapshot: AgentSharingScopeSnapshot?
     @State private var authorityGate: AgentSharingAuthorityGate?
     @State private var previewOpen = false
-    @State private var confirmRevoke = false
+    @State private var stopCandidate: AgentShareMetadata?
     #if DEBUG
     @State private var debugScrollAnchor: String?
     #endif
 
+    private var computerName: String {
+        if let title = appModel.machinesNow.first(where: { $0.id == sessionKey.machineID && $0.group == sessionKey.group })?.title,
+           !title.isEmpty {
+            return title
+        }
+        return String(localized: "that computer [Agent Sharing]")
+    }
+
     private var showsFormFooterBar: Bool {
         switch model.stage {
+        case .list:
+            model.showsCreateFormOnHome
         case .create:
-            model.catalog?.canShare == true && !model.isClaimingCandidate
+            model.catalog?.canShare == true && !model.isClaimingCandidate && model.missingPrerequisites.isEmpty
         case .edit:
             true
-        case .list, .created:
+        case .created:
             false
         }
     }
@@ -54,11 +64,20 @@ struct AgentSharingSheet: View {
                             .font(Theme.Font.secondary)
                             .foregroundStyle(.secondary)
 
-                        if let errorCode = model.errorCode {
+                        if let errorCode = model.nonPrerequisiteErrorCode {
                             errorSection(errorCode)
                         }
 
-                        if model.busy {
+                        if !model.hasOpened, model.busy {
+                            HStack(spacing: Theme.Space.s) {
+                                ProgressView()
+                                Text("Checking what sharing needs… [Agent Sharing]")
+                                    .font(Theme.Font.secondary)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("agentSharing.busy")
+                        } else if model.busy {
                             HStack(spacing: Theme.Space.s) {
                                 ProgressView()
                                 Text("Loading… [Agent Sharing]")
@@ -69,16 +88,55 @@ struct AgentSharingSheet: View {
                             .accessibilityIdentifier("agentSharing.busy")
                         }
 
+                        if !model.missingPrerequisites.isEmpty, model.stage != .edit {
+                            AgentSharingPrerequisitesCard(model: model, computerName: computerName)
+                        }
+
                         switch model.stage {
                         case .list:
-                            AgentSharingListView(model: model)
+                            if !model.shares.isEmpty {
+                                AgentSharingListView(
+                                    model: model,
+                                    onStop: { stopCandidate = $0 },
+                                    onEdit: { share in Task { await model.edit(shareID: share.shareID) } }
+                                )
+                            }
+
+                            if model.showsCreateFormOnHome {
+                                if !model.activeShares.isEmpty {
+                                    Text("New link [Agent Sharing]")
+                                        .font(Theme.Font.heading)
+                                        .foregroundStyle(.primary)
+                                }
+                                AgentSharingFormView(
+                                    model: model,
+                                    onRequestRevokeConfirmation: {
+                                        if let target = model.target { stopCandidate = target }
+                                    }
+                                )
+                            } else if model.hasOpened, model.shares.isEmpty, model.missingPrerequisites.isEmpty, !model.busy {
+                                Text("No sharing links yet. [Agent Sharing]")
+                                    .font(Theme.Font.secondary)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(Theme.Space.l)
+                                    .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                                    .accessibilityIdentifier("agentSharing.list.empty")
+                            }
+
                         case .create, .edit:
                             AgentSharingFormView(
                                 model: model,
-                                onRequestRevokeConfirmation: { confirmRevoke = true }
+                                onRequestRevokeConfirmation: {
+                                    if let target = model.target { stopCandidate = target }
+                                }
                             )
+
                         case .created:
-                            AgentSharingCreatedView(model: model)
+                            AgentSharingCreatedView(
+                                model: model,
+                                onStop: { stopCandidate = $0 }
+                            )
                         }
                     }
                     .padding(.horizontal, Theme.Space.page)
@@ -115,28 +173,43 @@ struct AgentSharingSheet: View {
             .sheet(isPresented: $previewOpen) {
                 AgentSharingPreviewSheet(model: model) {
                     previewOpen = false
-                    Task { await model.save() }
+                    Task { await model.submitWithImplicitHTTPAck() }
                 }
                 .presentationDetents([.large])
             }
             .onChange(of: model.stage) { _, stage in
-                if stage != .create && stage != .edit {
+                if stage != .create && stage != .edit && !model.showsCreateFormOnHome {
                     previewOpen = false
                 }
             }
             .accessibleConfirmationDialog(
-                String(localized: "Revoke this link? [Agent Sharing]"),
-                isPresented: $confirmRevoke,
+                String(localized: "Stop sharing this link? [Agent Sharing]"),
+                isPresented: Binding(
+                    get: { stopCandidate != nil },
+                    set: { if !$0 { stopCandidate = nil } }
+                ),
                 titleVisibility: .visible,
                 hasCancel: true
             ) {
-                Button(String(localized: "Revoke link [Agent Sharing]"), role: .destructive) {
-                    Task { await model.revoke() }
+                Button(String(localized: "Stop sharing [Agent Sharing]"), role: .destructive) {
+                    guard let share = stopCandidate else { return }
+                    stopCandidate = nil
+                    Task {
+                        await model.revoke(share)
+                        if model.errorCode == nil {
+                            appModel.toast = Toast(
+                                String(localized: "Sharing stopped. The link no longer opens. [Agent Sharing]"),
+                                style: .success
+                            )
+                        }
+                    }
                 }
                 .disabled(model.busy)
-                Button(String(localized: "Cancel [Agent Sharing]"), role: .cancel) {}
+                Button(String(localized: "Cancel [Agent Sharing]"), role: .cancel) {
+                    stopCandidate = nil
+                }
             } message: {
-                Text("The link stops working. Already downloaded content can't be recalled. This can't be undone. [Agent Sharing]")
+                Text("The link stops working immediately. Already downloaded content can't be recalled. This can't be undone. [Agent Sharing]")
             }
         }
         .interactiveDismissDisabled(model.busy)
@@ -168,32 +241,63 @@ struct AgentSharingSheet: View {
 
     private var formFooterBar: some View {
         let isEditing = model.stage == .edit
+        let showsCancel = isEditing || (model.showsCreateFormOnHome && !model.activeShares.isEmpty)
+
         return VStack(spacing: Theme.Space.flush) {
             Divider()
-            HStack(spacing: Theme.Space.s) {
-                Button {
-                    previewOpen = true
-                    Task { await model.loadPreview() }
-                } label: {
-                    Label { Text("Preview [Agent Sharing]").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.view) }
-                        .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                if let blocker = model.saveBlocker {
+                    Text(AgentSharingGuidance.blockerResource(for: blocker))
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("agentSharing.saveBlocker")
+                } else if model.requiresTransportAck {
+                    Text(verbatim: AgentSharingGuidance.transportWarning(model.effectiveTransportWarning))
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(Theme.caution)
+                        .accessibilityIdentifier("agentSharing.httpWarning")
                 }
-                .themedButton()
-                .disabled(!model.canRequestPreview)
-                .accessibilityIdentifier("agentSharing.previewButton")
 
-                Button {
-                    Task { await model.save() }
-                } label: {
-                    Text(isEditing
-                         ? String(localized: "Save changes [Agent Sharing]")
-                         : String(localized: "Create link [Agent Sharing]"))
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
+                HStack(spacing: Theme.Space.s) {
+                    if showsCancel {
+                        Button {
+                            if isEditing {
+                                model.closeEdit()
+                            } else {
+                                model.cancelNewLinkForm()
+                            }
+                        } label: {
+                            Text("Cancel [Agent Sharing]").lineLimit(1)
+                        }
+                        .themedButton()
+                        .disabled(model.busy)
+                        .accessibilityIdentifier("agentSharing.cancelButton")
+                    }
+
+                    Button {
+                        previewOpen = true
+                        Task { await model.loadPreview() }
+                    } label: {
+                        Label { Text("Preview [Agent Sharing]").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.view) }
+                            .frame(maxWidth: .infinity)
+                    }
+                    .themedButton()
+                    .disabled(!model.canRequestPreview)
+                    .accessibilityIdentifier("agentSharing.previewButton")
+
+                    Button {
+                        Task { await model.submitWithImplicitHTTPAck() }
+                    } label: {
+                        Text(isEditing
+                             ? String(localized: "Save changes [Agent Sharing]")
+                             : String(localized: "Create link [Agent Sharing]"))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .themedButton(prominent: true)
+                    .disabled(!model.canSubmit)
+                    .accessibilityIdentifier(isEditing ? "agentSharing.saveButton" : "agentSharing.createButton")
                 }
-                .themedButton(prominent: true)
-                .disabled(!model.canSave)
-                .accessibilityIdentifier(isEditing ? "agentSharing.saveButton" : "agentSharing.createButton")
             }
             .padding(.horizontal, Theme.Space.page)
             .padding(.vertical, Theme.Space.m)
@@ -217,7 +321,7 @@ struct AgentSharingSheet: View {
                 tone: .danger,
                 lineLimit: nil
             ) {
-                Button("Refresh [Agent Sharing]") {
+                Button("Check again [Agent Sharing]") {
                     retryCurrentStage()
                 }
                 .disabled(model.busy)
@@ -255,6 +359,7 @@ struct AgentSharingSheet: View {
             model.configure(
                 transport: client,
                 isAssistant: false,
+                connectedHubURL: captured.api.config.url,
                 mainActorScopeCheck: { [appModel] in
                     AgentSharingScopeSnapshot.isCurrent(snapshot, sessionKey: key, model: appModel)
                 },
@@ -294,6 +399,7 @@ struct AgentSharingSheet: View {
             model.configure(
                 transport: client,
                 isAssistant: true,
+                connectedHubURL: captured.api.config.url,
                 mainActorScopeCheck: { [appModel] in
                     AgentSharingScopeSnapshot.isCurrent(snapshot, sessionKey: key, itemManager: itemMgr, model: appModel)
                 },
@@ -302,26 +408,38 @@ struct AgentSharingSheet: View {
         }
 
         #if DEBUG
+        if let debugOrigin = UserDefaults.standard.string(forKey: "agentSharingDebugPublicOrigin"), !debugOrigin.isEmpty {
+            model.setDebugSuggestedPublicOrigin(debugOrigin)
+        }
         switch UserDefaults.standard.string(forKey: "agentSharingDebugStep") {
         case "create":
-            await model.beginCreate()
+            await model.list()
+            if !model.showsCreateFormOnHome, model.canCreate {
+                model.openNewLinkForm()
+            }
             return
         case "createOpenAt":
-            await model.beginCreate()
+            await model.list()
+            if !model.showsCreateFormOnHome, model.canCreate {
+                model.openNewLinkForm()
+            }
             model.setOpenAt(.latest)
             debugScrollAnchor = "agentSharing.lifetimeAnchor"
             return
         case "claim":
-            await model.beginCreate()
+            await model.list()
             return
         case "preview":
-            await model.beginCreate()
+            await model.list()
+            if !model.showsCreateFormOnHome, model.canCreate {
+                model.openNewLinkForm()
+            }
             previewOpen = true
             await model.loadPreview()
             return
         case "created":
             await model.beginCreate()
-            await model.save()
+            await model.submitWithImplicitHTTPAck()
             return
         case "edit":
             await model.list()

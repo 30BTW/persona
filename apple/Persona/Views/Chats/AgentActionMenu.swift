@@ -149,6 +149,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
             out.append(AgentActionItem(id: id, group: group))
         }
         if currentPane != .chat { add(.backToChat) }
+        if canShare { add(.share) }
         for pane in panes where pane == .files || pane == .git { add(pane == .files ? .files : .git) }
         if review { add(.review) }
         if preview { add(.preview) }
@@ -176,7 +177,6 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
         // After the to-do's own entries, so Move To… reads apart from Move to Another To-do… (#11516).
         if !moveChoices.isEmpty { add(.moveTo, .session) }
         if session.loop != nil { add(.stopLoop, .session) }
-        if canShare { add(.share, .session) }
         add(.handToPersona, .session)
         if screen { add(.screen, .session) }
         add(.copyDirectory, .utilities)
@@ -265,7 +265,6 @@ nonisolated struct AgentActionLayout: Equatable, Sendable {
         // Keep both rename actions together when there is room, preserving all existing top-level actions.
         let reserved = 1 + (last == nil ? 0 : 1) // More and the destructive action
         if items.filter({ frequent.contains($0.id) }).count + reserved < Self.topLimit { frequent.insert(.autoRename) }
-        if items.filter({ frequent.contains($0.id) }).count + reserved < Self.topLimit { frequent.insert(.share) }
         top = items.filter { frequent.contains($0.id) }
         more = items.filter { !frequent.contains($0.id) && $0.id != last?.id }
         self.last = last

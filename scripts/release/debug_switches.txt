@@ -5,6 +5,7 @@
 # order after a merge. A union merge (.gitattributes) can bring back a name another branch removed, so check union
 # merges that delete names.
 addMail
+agentSharingDebugPublicOrigin
 dropUsers
 fleetDetails
 fleetIsland
@@ -32,6 +33,7 @@ openAppearance
 openAssistant
 openAssistantManager
 openAssistantPage
+openAssistantSharing
 openAssistantSidebar
 openBrowserLogins
 openCalendarDate
@@ -182,6 +184,7 @@ openSendDelay
 openSendMessage
 openSentAsYou
 openSession
+openSharingLinks
 openShellPage
 openShortcutsPanel
 openSkills

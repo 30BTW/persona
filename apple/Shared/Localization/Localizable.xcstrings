@@ -302456,6 +302456,2822 @@
           }
         }
       }
+    },
+    "A sharing address is set, but the hub can't open shared pages yet. Ask the person who manages this hub to update it. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A sharing address is set, but the hub can't open shared pages yet. Ask the person who manages this hub to update it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有アドレスは設定されていますが、このハブではまだ共有ページを開けません。ハブの管理者にアップデートを依頼してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已设置分享地址，但此 Hub 暂时无法打开分享页面。请联系 Hub 管理者更新。"
+          }
+        }
+      }
+    },
+    "Active links [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active links"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有効なリンク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有效链接"
+          }
+        }
+      }
+    },
+    "All [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部"
+          }
+        }
+      }
+    },
+    "All links [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All links"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのリンク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部链接"
+          }
+        }
+      }
+    },
+    "Allow this device to share [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow this device to share"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスでの共有を許可"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许这台设备分享"
+          }
+        }
+      }
+    },
+    "Ask the person who manages this hub to allow it under Hub Admin › Devices. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask the person who manages this hub to allow it under Hub Admin › Devices."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブの管理者に、Hub Admin › Devices でこのデバイスを許可してもらってください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请管理这个 Hub 的人在 Hub Admin › Devices 中允许这台设备。"
+          }
+        }
+      }
+    },
+    "Ask the person who manages this hub to assign it under Hub Admin › Sharing. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask the person who manages this hub to assign it under Hub Admin › Sharing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブの管理者に、Hub Admin › Sharing でこの会話の担当者を割り当ててもらってください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请管理这个 Hub 的人在 Hub Admin › Sharing 中指派这段对话的归属。"
+          }
+        }
+      }
+    },
+    "Ask the person who manages this hub to choose who can share this assistant's conversations, under Hub Admin › Sharing. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask the person who manages this hub to choose who can share this assistant's conversations, under Hub Admin › Sharing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブの管理者に、Hub Admin › Sharing でこのアシスタントの会話を共有できる人を設定してもらってください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请管理这个 Hub 的人在 Hub Admin › Sharing 中设置谁可以分享这位助手的对话。"
+          }
+        }
+      }
+    },
+    "Ask the person who manages this hub to set a sharing address. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask the person who manages this hub to set a sharing address."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブの管理者に共有アドレスを設定してもらってください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请管理这个 Hub 的人设置分享地址。"
+          }
+        }
+      }
+    },
+    "Ask who this conversation belongs to [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask who this conversation belongs to"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話の持ち主を確認してください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要确认这段对话属于谁"
+          }
+        }
+      }
+    },
+    "Before you can share [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before you can share"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有する前に"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始分享前"
+          }
+        }
+      }
+    },
+    "Beginning [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beginning"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話の先頭"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话开头"
+          }
+        }
+      }
+    },
+    "Check again [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新检查"
+          }
+        }
+      }
+    },
+    "Checking what sharing needs… [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking what sharing needs…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有に必要な条件を確認中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查分享条件…"
+          }
+        }
+      }
+    },
+    "Choose [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自选"
+          }
+        }
+      }
+    },
+    "Choose at least one message. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose at least one message."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メッセージを1件以上選択してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请至少选择一条消息。"
+          }
+        }
+      }
+    },
+    "Clear [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クリア"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除"
+          }
+        }
+      }
+    },
+    "Complete these steps to create a sharing link. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete these steps to create a sharing link."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以下の手順を完了すると共有リンクを作成できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成以下步骤后即可创建分享链接。"
+          }
+        }
+      }
+    },
+    "Confirm this conversation is yours [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm this conversation is yours"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話が自分のものか確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认这段对话属于你"
+          }
+        }
+      }
+    },
+    "Copied [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピー済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制"
+          }
+        }
+      }
+    },
+    "Copy [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制"
+          }
+        }
+      }
+    },
+    "Copy this link now or anytime later until it expires or you stop sharing. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy this link now or anytime later until it expires or you stop sharing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンクの有効期限が切れるか共有を停止するまで、今すぐでも後でもコピーできます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在链接过期或你停止分享之前，现在或之后随时都可以复制此链接。"
+          }
+        }
+      }
+    },
+    "Copyable link ready. Your previous link keeps working until this share expires or is stopped. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copyable link ready. Your previous link keeps working until this share expires or is stopped."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピー可能なリンクを準備しました。有効期限が切れるか共有を停止するまで、以前のリンクも引き続き使えます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可复制的链接已就绪。在过期或停止分享前，旧链接仍可正常打开。"
+          }
+        }
+      }
+    },
+    "Couldn't confirm the link was made. Check the links above before making another one. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't confirm the link was made. Check the links above before making another one."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンクが作成されたか確認できませんでした。新しく作成する前に上のリンク一覧を確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认链接是否已创建成功。再次创建前，请先查看上方的链接列表。"
+          }
+        }
+      }
+    },
+    "Couldn't retrieve a copy of this link. Your previously shared links were kept. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't retrieve a copy of this link. Your previously shared links were kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このリンクのコピーを取得できませんでした。以前に作成した共有リンクはそのまま残っています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法获取该链接的副本。此前创建的分享链接已保留。"
+          }
+        }
+      }
+    },
+    "Couldn't save the address. Check the connection and try again. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't save the address. Check the connection and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アドレスを保存できませんでした。接続を確認してもう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能保存地址，请检查连接后重试。"
+          }
+        }
+      }
+    },
+    "Created before link recovery was added. Get a copyable link—your existing link keeps working until this share expires or is stopped. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created before link recovery was added. Get a copyable link—your existing link keeps working until this share expires or is stopped."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンク再取得機能より前に作成された共有です。コピー可能なリンクを取得できます。既存のリンクも期限切れまたは共有停止まで有効です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该分享创建于支持链接找回之前。你可以获取可复制的链接，旧链接在过期或停止分享前仍可继续访问。"
+          }
+        }
+      }
+    },
+    "Current sharing address [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current sharing address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在の共有アドレス"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前分享地址"
+          }
+        }
+      }
+    },
+    "Default address [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デフォルトアドレス"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认地址"
+          }
+        }
+      }
+    },
+    "Developer [Assistant Top Bar]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Developer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開発者"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开发者"
+          }
+        }
+      }
+    },
+    "Does not update [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Does not update"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新着メッセージは追加しない"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不随新消息更新"
+          }
+        }
+      }
+    },
+    "Enter a public web address such as https://persona.example.com to save. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a public web address such as https://persona.example.com to save."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存するには https://persona.example.com のような公開Webアドレスを入力してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入公网网址（例如 https://persona.example.com）后再保存。"
+          }
+        }
+      }
+    },
+    "Enter a web address such as https://persona.example.com to save. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a web address such as https://persona.example.com to save."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存するには https://persona.example.com のようなWebアドレスを入力してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入网址（例如 https://persona.example.com）后再保存。"
+          }
+        }
+      }
+    },
+    "Enter a web address such as https://persona.example.com, without a path. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a web address such as https://persona.example.com, without a path."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "https://persona.example.com のようなパスを含まないWebアドレスを入力してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入类似 https://persona.example.com 的网址，不要包含路径。"
+          }
+        }
+      }
+    },
+    "Enter an address people on the internet can open, such as https://persona.example.com. Private or local network addresses can't be opened outside your network. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter an address people on the internet can open, such as https://persona.example.com. Private or local network addresses can't be opened outside your network."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "https://persona.example.com のようにインターネットから開けるアドレスを入力してください。プライベートネットワークやローカルアドレスは外部から開けません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入公网可访问的地址，例如 https://persona.example.com。内网或本地地址无法在你的网络之外打开。"
+          }
+        }
+      }
+    },
+    "Everything in this conversation is kept out of shared links, such as private context and automated messages. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Everything in this conversation is kept out of shared links, such as private context and automated messages."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話の内容はすべて、プライベートなコンテキストや自動メッセージなど共有リンクに含めない対象です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这段对话中的所有内容都属于不进分享链接的范围，例如私密上下文或自动消息。"
+          }
+        }
+      }
+    },
+    "Hide custom address [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide custom address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カスタムアドレスを隠す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起自定义地址"
+          }
+        }
+      }
+    },
+    "Hub uses a private network address [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hub uses a private network address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハブはプライベートネットワークアドレスを使用しています"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hub 当前使用的是内网地址"
+          }
+        }
+      }
+    },
+    "Include tool calls, agent reports, and intermediate steps. Readers expand them manually. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include tool calls, agent reports, and intermediate steps. Readers expand them manually."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ツール呼び出し、エージェント報告、途中経過を含めます。閲覧者が手動で展開して確認します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "包含工具调用、Agent 汇报和中间过程，阅读者需手动展开查看。"
+          }
+        }
+      }
+    },
+    "It was started outside the Persona app, so Persona checks with you before sharing it. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It was started outside the Persona app, so Persona checks with you before sharing it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personaアプリ外で開始された会話のため、共有前にご自身の会話か確認します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这段对话是在 Persona 应用之外发起的，因此分享前需要你确认归属。"
+          }
+        }
+      }
+    },
+    "It's mine [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It's mine"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自分の会話です"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "是我的对话"
+          }
+        }
+      }
+    },
+    "Keep [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変更しない"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持不变"
+          }
+        }
+      }
+    },
+    "Keep adding new messages [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep adding new messages"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいメッセージも追加し続ける"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "持续同步新消息"
+          }
+        }
+      }
+    },
+    "Keep current messages [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep current messages"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のメッセージを保持"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留当前消息"
+          }
+        }
+      }
+    },
+    "Link created and copied [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link created and copied"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンクを作成してコピーしました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "链接已创建并复制"
+          }
+        }
+      }
+    },
+    "Link settings [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンク設定"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "链接设置"
+          }
+        }
+      }
+    },
+    "Messages Persona couldn't trace to you or the assistant [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Messages Persona couldn't trace to you or the assistant"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あなたまたはアシスタントによるものと特定できないメッセージ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认来自你或助手的消息"
+          }
+        }
+      }
+    },
+    "New completed replies appear on this link automatically. Turning it off pauses updates. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New completed replies appear on this link automatically. Turning it off pauses updates."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しく完了した返信がこのリンクに自動で追加されます。オフにすると更新が止まります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后续完成的新回复会自动出现在该链接中；关闭后停止同步。"
+          }
+        }
+      }
+    },
+    "New messages stopped because the conversation changed or reached a limit. Earlier messages stay on the link; turn on new messages and save to resume. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New messages stopped because the conversation changed or reached a limit. Earlier messages stay on the link; turn on new messages and save to resume."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話が変更されたか上限に達したため、新着メッセージの追加が停止しました。これまでのメッセージは残ります。再びオンにして保存すると再開できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由于对话发生变化或达到上限，新消息同步已暂停。已有消息会保留，重新开启持续同步并保存即可恢复。"
+          }
+        }
+      }
+    },
+    "No sharing address is set yet. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sharing address is set yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有アドレスはまだ設定されていません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未设置分享地址。"
+          }
+        }
+      }
+    },
+    "Nobody is assigned to share this assistant's conversations yet. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nobody is assigned to share this assistant's conversations yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアシスタントの会話を共有できる担当者がまだ設定されていません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前还没有指定谁可以分享这位助手的对话。"
+          }
+        }
+      }
+    },
+    "Nothing changed yet. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing changed yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変更された内容がありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有修改任何内容。"
+          }
+        }
+      }
+    },
+    "Nothing here can be shared yet [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing here can be shared yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有できる内容がまだありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时没有可分享的内容"
+          }
+        }
+      }
+    },
+    "Nothing here can be shared yet. Everything in this conversation is kept out of shared links. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing here can be shared yet. Everything in this conversation is kept out of shared links."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有できる内容がまだありません。この会話の内容はすべて共有リンクの対象外です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时没有可分享的内容，这段对话里的内容都属于不进分享链接的范围。"
+          }
+        }
+      }
+    },
+    "Nothing in this selection can be shared. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing in this selection can be shared."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この選択範囲には共有できるメッセージがありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选范围内没有可分享的消息。"
+          }
+        }
+      }
+    },
+    "Separate sharing address cleared. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Separate sharing address cleared."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個別の共有アドレスを解除しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清除独立分享地址。"
+          }
+        }
+      }
+    },
+    "Only the person this conversation belongs to can share it. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the person this conversation belongs to can share it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話の持ち主本人のみが共有できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有这段对话所属的本人才能分享它。"
+          }
+        }
+      }
+    },
+    "Only the person who manages this hub can change it. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the person who manages this hub can change it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブの管理者のみが変更できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有管理这个 Hub 的人可以更改此设置。"
+          }
+        }
+      }
+    },
+    "Opens at [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens at"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開く位置"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开位置"
+          }
+        }
+      }
+    },
+    "Optional. Leave empty to use your hub's address, or enter a separate web address such as https://share.example.com. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional. Leave empty to use your hub's address, or enter a separate web address such as https://share.example.com."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任意項目です。空のままにするとハブのアドレスを使用します。別ドメインを使う場合は https://share.example.com のように入力してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可选项。留空将继续使用 Hub 默认地址，或输入单独的分享网址（如 https://share.example.com）。"
+          }
+        }
+      }
+    },
+    "People outside your network won't be able to open shared links until you set a public internet address that reaches this hub. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "People outside your network won't be able to open shared links until you set a public internet address that reaches this hub."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブに到達できる公開インターネットアドレスを設定するまで、ネットワーク外の人は共有リンクを開けません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在设置可访问此 Hub 的公网地址之前，你网络之外的人无法打开分享链接。"
+          }
+        }
+      }
+    },
+    "Persona couldn't reach the part of the hub that makes links. Try again in a moment. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona couldn't reach the part of the hub that makes links. Try again in a moment."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンクを作成するハブの機能に接続できませんでした。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 暂时无法连接到 Hub 上生成链接的服务，请稍后再试。"
+          }
+        }
+      }
+    },
+    "Persona couldn't read the whole conversation. Check again before sharing. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona couldn't read the whole conversation. Check again before sharing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話全体を読み取れませんでした。共有する前に再確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 未能读取完整对话，请在分享前重新检查。"
+          }
+        }
+      }
+    },
+    "Pick the message to start from. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick the message to start from."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始位置となるメッセージを選択してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请选择要作为起点的消息。"
+          }
+        }
+      }
+    },
+    "Public address detected [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public address detected"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開アドレスを検出しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检测到公网地址"
+          }
+        }
+      }
+    },
+    "Save address [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アドレスを保存"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存地址"
+          }
+        }
+      }
+    },
+    "Select shared messages to remove. Removing messages or stopping a link works even while the source computer is offline. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select shared messages to remove. Removing messages or stopping a link works even while the source computer is offline."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除したい共有メッセージを選択してください。元のコンピュータがオフラインでも、メッセージ削除や共有停止は行えます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "勾选要移出的已分享消息。即使源电脑离线，也可以移出消息或停止分享。"
+          }
+        }
+      }
+    },
+    "Separate sharing address (optional) [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Separate sharing address (optional)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "専用の共有アドレス（任意）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立分享地址（可选）"
+          }
+        }
+      }
+    },
+    "Set a sharing address [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set a sharing address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有アドレスを設定"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置分享地址"
+          }
+        }
+      }
+    },
+    "Set in the hub's configuration file. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set in the hub's configuration file."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハブの設定ファイルで指定されています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Hub 配置文件中设置。"
+          }
+        }
+      }
+    },
+    "Shared conversation links open on this address. By default, Persona uses your hub's address. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared conversation links open on this address. By default, Persona uses your hub's address."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有された会話リンクはこのアドレスで開きます。デフォルトではハブのアドレスを使用します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话分享链接将通过此地址打开。Persona 默认直接使用你的 Hub 地址。"
+          }
+        }
+      }
+    },
+    "Sharing address [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有アドレス"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享地址"
+          }
+        }
+      }
+    },
+    "Sharing address saved. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing address saved."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有アドレスを保存しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享地址已保存。"
+          }
+        }
+      }
+    },
+    "Sharing isn't available right now [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing isn't available right now"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在共有を利用できません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法分享"
+          }
+        }
+      }
+    },
+    "Sharing isn't available right now. Persona couldn't reach the part of the hub that makes links. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing isn't available right now. Persona couldn't reach the part of the hub that makes links."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在共有を利用できません。リンクを作成するハブの機能に接続できませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法分享，Persona 无法连接到 Hub 上生成链接的服务。"
+          }
+        }
+      }
+    },
+    "Sharing links [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing links"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有リンク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享链接"
+          }
+        }
+      }
+    },
+    "Sharing links are off because this hub only works on your private network. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing links are off because this hub only works on your private network."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブはプライベートネットワーク専用のため、共有リンクは無効になっています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由于此 Hub 仅在你的私网中运行，分享链接功能已关闭。"
+          }
+        }
+      }
+    },
+    "Sharing links need a public internet address that reaches this hub. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing links need a public internet address that reaches this hub."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有リンクには、このハブに到達できる公開インターネットアドレスが必要です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享链接需要一个能访问此 Hub 的公网地址。"
+          }
+        }
+      }
+    },
+    "Sharing needs an internet address that reaches this hub. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing needs an internet address that reaches this hub."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有には、このハブに到達できるインターネットアドレスが必要です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享需要一个可访问此 Hub 的公网地址。"
+          }
+        }
+      }
+    },
+    "Sharing stopped. The link no longer opens. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing stopped. The link no longer opens."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有を停止しました。このリンクはもう開けません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停止分享，该链接已失效。"
+          }
+        }
+      }
+    },
+    "Sharing this conversation needs a newer version of Persona on that computer. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing this conversation needs a newer version of Persona on that computer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話を共有するには、そのコンピュータ上のPersonaをアップデートする必要があります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享这段对话需要那台电脑上安装更新版本的 Persona。"
+          }
+        }
+      }
+    },
+    "Someone else already shared this conversation as theirs. Check again to continue. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Someone else already shared this conversation as theirs. Check again to continue."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "他の人がすでにこの会話を自分の会話として共有しています。再確認して続行してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已有其他人将这段对话作为自己的对话分享。请重新检查后再继续。"
+          }
+        }
+      }
+    },
+    "Stop sharing [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop sharing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有を停止"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止分享"
+          }
+        }
+      }
+    },
+    "Stop sharing this link? [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop sharing this link?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このリンクの共有を停止しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要停止分享这个链接吗？"
+          }
+        }
+      }
+    },
+    "Stopped [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停止"
+          }
+        }
+      }
+    },
+    "Stopped and expired links (%lld) [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped and expired links (%lld)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止済み・期限切れのリンク（%lld）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停止和已过期的链接（%lld）"
+          }
+        }
+      }
+    },
+    "Changing the sharing address may affect links you already shared. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changing the sharing address may affect links you already shared."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有アドレスを変更すると、すでに共有したリンクに影響することがあります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更改分享地址可能会影响已分享的链接。"
+          }
+        }
+      }
+    },
+    "The computer this conversation is on is offline. You can still take messages off or stop sharing. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer this conversation is on is offline. You can still take messages off or stop sharing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話があるコンピュータはオフラインです。メッセージの削除や共有の停止は引き続き行えます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这段对话所在的电脑当前离线。你仍然可以移出消息或停止分享。"
+          }
+        }
+      }
+    },
+    "The conversation changed. Check again to continue. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The conversation changed. Check again to continue."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話が更新されました。再確認して続行してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话已更新，请重新检查后再继续。"
+          }
+        }
+      }
+    },
+    "The link stops working immediately. Already downloaded content can't be recalled. This can't be undone. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The link stops working immediately. Already downloaded content can't be recalled. This can't be undone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンクはすぐに開けなくなります。すでにダウンロードされた内容は回収できません。この操作は取り消せません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "链接会立即失效。已下载的内容无法撤回，此操作不可撤销。"
+          }
+        }
+      }
+    },
+    "The sharing address is set in the hub's configuration file. Change it there. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The sharing address is set in the hub's configuration file. Change it there."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有アドレスはハブの設定ファイルで指定されています。設定ファイル側で変更してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享地址由 Hub 配置文件指定，请在配置文件中修改。"
+          }
+        }
+      }
+    },
+    "This address is already used for published pages or previews on this hub. Choose another one. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This address is already used for published pages or previews on this hub. Choose another one."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアドレスはこのハブの公開ページまたはプレビューですでに使われています。別のアドレスを選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个地址已被此 Hub 上的已发布页面或预览占用，请换一个地址。"
+          }
+        }
+      }
+    },
+    "This address uses HTTP, so shared links and messages travel without encryption. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This address uses HTTP, so shared links and messages travel without encryption."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアドレスはHTTPを使用しているため、共有リンクとメッセージは暗号化されずに送信されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该地址使用 HTTP，分享链接与消息内容将未经加密传输。"
+          }
+        }
+      }
+    },
+    "This change needs the conversation to be readable now. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This change needs the conversation to be readable now."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この変更を行うには、今この会話を読み取れる状態である必要があります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这项更改需要当前可以读取该对话。"
+          }
+        }
+      }
+    },
+    "This conversation can't be shared [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation can't be shared"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話は共有できません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法分享这段对话"
+          }
+        }
+      }
+    },
+    "This conversation is on %@, which is offline. Sharing reads it from there. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation is on %@, which is offline. Sharing reads it from there."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話はオフラインの %@ 上にあります。共有にはそこから読み取る必要があります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这段对话位于当前离线的 %@ 上，分享需要从该电脑读取内容。"
+          }
+        }
+      }
+    },
+    "This hub has more than one person, and nobody is recorded for this conversation yet. Ask the person who manages this hub to assign it under Hub Admin › Sharing. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This hub has more than one person, and nobody is recorded for this conversation yet. Ask the person who manages this hub to assign it under Hub Admin › Sharing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブは複数人で利用されており、この会話の持ち主がまだ記録されていません。ハブの管理者に Hub Admin › Sharing で割り当ててもらってください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 Hub 有多人使用，且这段对话尚未记录归属人。请管理这个 Hub 的人在 Hub Admin › Sharing 中指派归属。"
+          }
+        }
+      }
+    },
+    "This hub has more than one person, and nobody is recorded for this conversation yet. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This hub has more than one person, and nobody is recorded for this conversation yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブは複数人で利用されており、この会話の持ち主がまだ記録されていません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 Hub 有多人使用，且这段对话尚未记录归属人。"
+          }
+        }
+      }
+    },
+    "This hub has more than one person, so a new device needs approval. Ask the person who manages this hub to allow it under Hub Admin › Devices. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This hub has more than one person, so a new device needs approval. Ask the person who manages this hub to allow it under Hub Admin › Devices."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブは複数人で利用されているため、新しいデバイスには承認が必要です。ハブの管理者に Hub Admin › Devices で許可してもらってください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 Hub 有多人使用，新设备需要先获得批准。请管理这个 Hub 的人在 Hub Admin › Devices 中允许这台设备。"
+          }
+        }
+      }
+    },
+    "This hub has more than one person, so a new device needs approval. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This hub has more than one person, so a new device needs approval."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブは複数人で利用されているため、新しいデバイスには承認が必要です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 Hub 有多人使用，新设备需要先获得批准。"
+          }
+        }
+      }
+    },
+    "This hub is currently using a private network address. People outside your network won't be able to open links until you set a public internet address that reaches this hub. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This hub is currently using a private network address. People outside your network won't be able to open links until you set a public internet address that reaches this hub."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブは現在プライベートネットワークアドレスを使用しています。このハブに到達できる公開アドレスを設定するまで、外部の人はリンクを開けません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 Hub 当前使用的是内网地址。在设置可访问此 Hub 的公网地址前，你网络之外的人无法打开分享链接。"
+          }
+        }
+      }
+    },
+    "This hub is linked to another hub. Open this conversation on that hub to share it. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This hub is linked to another hub. Open this conversation on that hub to share it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブは別のハブに接続されています。共有するにはそのハブでこの会話を開いてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 Hub 已关联到另一个 Hub，请到那个 Hub 打开这段对话进行分享。"
+          }
+        }
+      }
+    },
+    "This hub is linked to another hub. Set the sharing address on that hub. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This hub is linked to another hub. Set the sharing address on that hub."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブは別のハブに接続されています。そのハブで共有アドレスを設定してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 Hub 已关联到另一个 Hub，请在那个 Hub 上设置分享地址。"
+          }
+        }
+      }
+    },
+    "This hub is running an older version that doesn't support sharing this conversation yet. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This hub is running an older version that doesn't support sharing this conversation yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブは古いバージョンのため、この会話の共有にまだ対応していません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 Hub 运行的是较旧版本，尚不支持分享这段对话。"
+          }
+        }
+      }
+    },
+    "This is exactly what people with the link will see. Pictures, attachments, and private context are left out. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is exactly what people with the link will see. Pictures, attachments, and private context are left out."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンクを受け取った人にそのまま表示される内容です。画像、添付ファイル、プライベートなコンテキストは含まれません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这就是收到链接的人会看到的完整内容。图片、附件和私密上下文不会包含在内。"
+          }
+        }
+      }
+    },
+    "This sharing address uses HTTP, so the link and messages travel without encryption. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This sharing address uses HTTP, so the link and messages travel without encryption."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この共有アドレスはHTTPを使用しているため、リンクとメッセージは暗号化されずに送信されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此分享地址使用 HTTP，链接和消息内容将未经加密传输。"
+          }
+        }
+      }
+    },
+    "This sharing address uses HTTP. Try again to create the link anyway. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This sharing address uses HTTP. Try again to create the link anyway."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この共有アドレスはHTTPを使用しています。このまま作成するにはもう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此分享地址使用 HTTP，重试即可继续创建链接。"
+          }
+        }
+      }
+    },
+    "To add messages or turn options on, the conversation has to be readable now. You can still take messages off or stop sharing. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To add messages or turn options on, the conversation has to be readable now. You can still take messages off or stop sharing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メッセージの追加やオプションの有効化には、今この会話を読み取れる状態である必要があります。メッセージの削除や共有停止は引き続き行えます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "若要增加消息或开启更多选项，当前必须能读取这段对话。你仍可移出消息或停止分享。"
+          }
+        }
+      }
+    },
+    "Turn on %@ [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ をオンにしてください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请开启 %@"
+          }
+        }
+      }
+    },
+    "Turn on sharing for this assistant [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on sharing for this assistant"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアシスタントの共有を有効にする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为这位助手开启分享"
+          }
+        }
+      }
+    },
+    "Update Persona on %@ [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Persona on %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ のPersonaをアップデート"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新 %@ 上的 Persona"
+          }
+        }
+      }
+    },
+    "Update Persona on the hub to the latest version, then check again. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Persona on the hub to the latest version, then check again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハブ上のPersonaを最新バージョンに更新してから、もう一度確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请将 Hub 上的 Persona 更新到最新版本，然后重新检查。"
+          }
+        }
+      }
+    },
+    "Update Persona on this hub [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Persona on this hub"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブのPersonaをアップデート"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新这个 Hub 上的 Persona"
+          }
+        }
+      }
+    },
+    "Update Persona on this hub to manage sharing links here. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Persona on this hub to manage sharing links here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここで共有リンクを管理するには、このハブのPersonaをアップデートしてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请更新这个 Hub 上的 Persona，以在此处管理分享链接。"
+          }
+        }
+      }
+    },
+    "Updates paused [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates paused"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新一時停止中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步已暂停"
+          }
+        }
+      }
+    },
+    "Updates with new messages [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates with new messages"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新着メッセージを自動追加"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "随新消息更新"
+          }
+        }
+      }
+    },
+    "Use a different address [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a different address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別のアドレスを使う"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用其他地址"
+          }
+        }
+      }
+    },
+    "Use a different address from the one Persona opens at, so shared pages stay apart from your account. [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a different address from the one Persona opens at, so shared pages stay apart from your account."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有ページをアカウントから分離するため、Personaを開くアドレスとは別のアドレスを指定してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请使用与 Persona 打开地址不同的域名，使分享页面与你的账号隔离开来。"
+          }
+        }
+      }
+    },
+    "Use a separate address only if you want shared pages on a different domain from your hub. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a separate address only if you want shared pages on a different domain from your hub."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有ページをハブとは別のドメインで公開したい場合のみ、専用のアドレスを設定してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅当你希望分享页面使用与 Hub 不同的域名时，才需要填写独立地址。"
+          }
+        }
+      }
+    },
+    "Use hub address [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use hub address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハブのアドレスを使用"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 Hub 地址"
+          }
+        }
+      }
+    },
+    "Use this address [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use this address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアドレスを使う"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用此地址"
+          }
+        }
+      }
+    },
+    "Using a separate sharing address. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using a separate sharing address."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "専用の共有アドレスを使用しています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前正在使用独立分享地址。"
+          }
+        }
+      }
+    },
+    "Using your hub's address by default. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using your hub's address by default."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デフォルトでハブのアドレスを使用しています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认使用你的 Hub 地址。"
+          }
+        }
+      }
+    },
+    "You are connected through this public address. Use it so shared links open from anywhere. [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You are connected through this public address. Use it so shared links open from anywhere."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在この公開アドレス経由で接続しています。これを使うとどこからでも共有リンクを開けるようになります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你当前正通过这个公网地址连接。使用它即可让分享链接在任何网络下打开。"
+          }
+        }
+      }
+    },
+    "https://persona.example.com [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "https://persona.example.com"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "https://persona.example.com"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "https://persona.example.com"
+          }
+        }
+      }
+    },
+    "https://share.example.com [Sharing Site]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "https://share.example.com"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "https://share.example.com"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "https://share.example.com"
+          }
+        }
+      }
+    },
+    "settings.search.sharing_links": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "share sharing link public origin address url"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有 共有リンク 公開アドレス ドメイン URL"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享 分享链接 公开地址 域名 网址"
+          }
+        }
+      }
+    },
+    "that computer [Agent Sharing]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "that computer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "そのコンピュータ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "那台电脑"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

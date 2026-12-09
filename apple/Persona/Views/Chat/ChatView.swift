@@ -4707,6 +4707,16 @@ struct ChatView: View {
             // so the capsule stays in the middle and no narrower; the open ⋯'s square to hit. Drawn bare like ‹: the
             // bar is 40 pt, no room for the open header's 44 pt glass. The goal, the loop and background work and the
             // mode are in the open header, a tap away.
+            if canShareAgentSession {
+                Button { Haptics.tap(); sharingAgentSession = true } label: {
+                    ThemedIcon(Theme.Icon.share).font(Theme.Font.secondaryStrong).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                        .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Share")
+                .accessibilityIdentifier("chat.compactShare")
+            }
             moreMenu {
                 ThemedIcon(Theme.Icon.more).font(Theme.Font.secondaryStrong).dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
@@ -5219,9 +5229,13 @@ struct ChatView: View {
     // stack for every row at once (over 250 KB), the session page's deepest path (`MainPagesStackTests`). What shows,
     // and in which order, is unchanged.
 
+    private var canShareAgentSession: Bool {
+        style == .dev && !model.isDemo && session != nil && session?.assistant == false
+    }
+
     @inline(never) private func headerRowOne() -> AnyView {
-        // One container for the row's glass (back, the terminal, ⋯): drawn together instead of as separate glasses.
-        GlassGroup(spacing: 8) {
+        // One container for the row's glass (back, share, ⋯): drawn together instead of as separate glasses.
+        GlassGroup(spacing: Theme.Space.s) {
             HStack(spacing: Theme.Space.s) {
                 headerBack
                 if pane == .chat, let expand = host?.expand { hostedExpandButton(expand) }
@@ -5231,6 +5245,16 @@ struct ChatView: View {
                 // Hosted, the goal and a /loop or background work are small marks here, as in the folded bar:
                 // the header stays one row (#3255).
                 if host != nil { hostedMarks }
+                if canShareAgentSession {
+                    Button { Haptics.tap(); sharingAgentSession = true } label: {
+                        ThemedIcon(Theme.Icon.share).font(Theme.Font.heading).dynamicTypeSize(...DynamicTypeSize.xxLarge).scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .surface(interactive: true, in: .circle)
+                    .accessibilityLabel("Share")
+                    .accessibilityIdentifier("chat.share")
+                }
                 // Files (a swipe to the left now quotes a message, #1058), the terminal (it comes up from the
                 // bottom, TerminalCover) and Git are in ···: one button there (#1205).
                 moreMenu {
@@ -5436,6 +5460,10 @@ struct ChatView: View {
                         Label(paneBadges[p].map { String(localized: "\(p.title) (\($0))") } ?? p.title, systemImage: p.symbol)
                     }
                 }
+            }
+            if canShareAgentSession {
+                Button { Haptics.tap(); sharingAgentSession = true } label: { Label("Share", systemImage: Theme.Icon.share) }
+                    .accessibilityIdentifier("chat.share")
             }
             Menu { moreMenuItems } label: { Label("More", systemImage: Theme.Icon.more) }
         }

@@ -80,6 +80,7 @@ struct AssistantTopBar: View {
 
     private var session: Session? { key.flatMap { model.session($0) } }
     private var machineID: String { model.assistantMachineID(key) }
+    private var canShare: Bool { key != nil && !model.isDemo }
 
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
@@ -210,9 +211,16 @@ struct AssistantTopBar: View {
             .accessibilityIdentifier("persona-avatar")
             .connectionDetails($showLink)
             Spacer(minLength: Theme.Space.s)
-            ShellCircleButton(symbol: Theme.Icon.compose, label: String(localized: "New Chat [Quick Actions ea4b29]"), id: "assistant-new", action: newConversation)
-                .disabled(key == nil)
-                .opacity(key == nil ? 0.4 : 1)
+            HStack(spacing: Theme.Space.s) {
+                if canShare {
+                    ShellCircleButton(symbol: Theme.Icon.share, label: String(localized: "Share conversation [Assistant Sharing]"), id: "assistant-top-share") {
+                        showShare = true
+                    }
+                }
+                ShellCircleButton(symbol: Theme.Icon.compose, label: String(localized: "New Chat [Quick Actions ea4b29]"), id: "assistant-new", action: newConversation)
+                    .disabled(key == nil)
+                    .opacity(key == nil ? 0.4 : 1)
+            }
         }
         .shellTopBarScaled()
         .padding(.horizontal, Theme.Space.l)
@@ -240,6 +248,11 @@ struct AssistantTopBar: View {
         let link = model.connection.shown
         return ShellSideRail(edge: edge) {
             ShellPersonaButton(id: "assistant-sidebar-button", action: openSidebar)
+            if canShare {
+                ShellCircleButton(symbol: Theme.Icon.share, label: String(localized: "Share conversation [Assistant Sharing]"), id: "assistant-top-share") {
+                    showShare = true
+                }
+            }
             ShellCircleButton(symbol: Theme.Icon.compose, label: String(localized: "New Chat [Quick Actions ea4b29]"), id: "assistant-new", action: newConversation)
                 .disabled(key == nil)
                 .opacity(key == nil ? 0.4 : 1)
@@ -260,9 +273,16 @@ struct AssistantTopBar: View {
             Spacer(minLength: Theme.Space.s)
             ShellSwitch(tab: $model.selectedTab) { menuItems(link) }
             Spacer(minLength: Theme.Space.s)
-            ShellCircleButton(symbol: Theme.Icon.compose, label: String(localized: "New Chat [Quick Actions ea4b29]"), id: "assistant-new", action: newConversation)
-                .disabled(key == nil)
-                .opacity(key == nil ? 0.4 : 1)
+            HStack(spacing: Theme.Space.s) {
+                if canShare {
+                    ShellCircleButton(symbol: Theme.Icon.share, label: String(localized: "Share conversation [Assistant Sharing]"), id: "assistant-top-share") {
+                        showShare = true
+                    }
+                }
+                ShellCircleButton(symbol: Theme.Icon.compose, label: String(localized: "New Chat [Quick Actions ea4b29]"), id: "assistant-new", action: newConversation)
+                    .disabled(key == nil)
+                    .opacity(key == nil ? 0.4 : 1)
+            }
         }
         .shellTopBarScaled()
         .padding(.horizontal, Theme.Space.l)
@@ -299,15 +319,32 @@ struct AssistantTopBar: View {
             if faceInColumn { namePill } else { face }
             Spacer(minLength: 8)
             if newChatInSidebar {
-                // Its room kept, empty, so the face stays in the middle.
-                Color.clear.scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget).accessibilityHidden(true)
-            } else {
-                GlassGroup {
-                    Self.circle(Theme.Icon.compose, label: String(localized: "New Chat [Quick Actions ea4b29]"), id: "assistant-new") {
-                        Haptics.tap()
-                        newConversation()
+                if canShare {
+                    GlassGroup {
+                        Self.circle(Theme.Icon.share, label: String(localized: "Share conversation [Assistant Sharing]"), id: "assistant-top-share") {
+                            Haptics.tap()
+                            showShare = true
+                        }
                     }
-                    .disabled(key == nil)
+                } else {
+                    // Its room kept, empty, so the face stays in the middle.
+                    Color.clear.scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget).accessibilityHidden(true)
+                }
+            } else {
+                GlassGroup(spacing: Theme.Space.s) {
+                    HStack(spacing: Theme.Space.s) {
+                        if canShare {
+                            Self.circle(Theme.Icon.share, label: String(localized: "Share conversation [Assistant Sharing]"), id: "assistant-top-share") {
+                                Haptics.tap()
+                                showShare = true
+                            }
+                        }
+                        Self.circle(Theme.Icon.compose, label: String(localized: "New Chat [Quick Actions ea4b29]"), id: "assistant-new") {
+                            Haptics.tap()
+                            newConversation()
+                        }
+                        .disabled(key == nil)
+                    }
                 }
             }
         }
@@ -566,6 +603,12 @@ struct AssistantTopBar: View {
     @ViewBuilder private func menuItems(_ link: ConnectionStatus.Phase) -> some View {
         // Only this conversation's things: the hub is picked in the sidebar's assistant switcher, with its assistants (#12594).
         Section(menuTitle) {
+            if canShare {
+                Button { showShare = true } label: {
+                    Label("Share conversation [Assistant Sharing]", systemImage: Theme.Icon.share)
+                }
+                .accessibilityIdentifier("assistant-share")
+            }
             // A leader conversation's first item: the page of everything under its direction (#11516).
             DirectionPageMenuItem(key: key, showsPermissions: $showDefaultPermissions)
             #if os(iOS)
@@ -585,12 +628,6 @@ struct AssistantTopBar: View {
             }
             Button(action: openKnowledge) { Label("Knowledge", systemImage: Theme.Icon.knowledge) }
             Button(action: openProfile) { Label("Details [Assistant Top Bar 1932da]", systemImage: Theme.Icon.person) }
-            if key != nil, !model.isDemo {
-                Button { showShare = true } label: {
-                    Label("Share conversation [Assistant Sharing]", systemImage: Theme.Icon.share)
-                }
-                .accessibilityIdentifier("assistant-share")
-            }
             if key != nil, key == model.assistantMain {
                 #if os(iOS)
                 if UIDevice.current.userInterfaceIdiom == .phone { ReplySpeechMenuToggle() }
@@ -608,17 +645,8 @@ struct AssistantTopBar: View {
                 } label: { Label("Back to Main Chat", systemImage: Theme.Icon.home) }
             }
         }
-        Section {
-            Button { copy(cwd, String(localized: "Working Directory Copied")) } label: { Label("Copy Directory", systemImage: Theme.Icon.folder) }
-            Button { copy(infoText, String(localized: "Chat Info Copied")) } label: { Label("Copy Info", systemImage: Theme.Icon.copy) }
-            if let key {
-                Button { copy(key.sessionID, String(localized: "Session ID Copied")) } label: { Label(String(localized: "Copy Session ID [Assistant Sidebar f24fb3]"), systemImage: Theme.Icon.id) }
-                // What the chat last went through, structure only (ChatTrace): to paste into a report.
-                Button { copy(ChatTrace.shared.text(key), String(localized: "Diagnostics copied")) } label: { Label(String(localized: "Copy Diagnostics"), systemImage: Theme.Icon.diagnostics) }
-            }
-        }
-        if model.canCompact(key) || model.canClearMain(key) || model.canStartNewMain(key) {
-            Section { MainConversationMenu(key: key) } // Compact context, Clear context, New Main Chat… (#1762, #5100)
+        if model.canClearMain(key) || model.canStartNewMain(key) {
+            Section { MainConversationMenu(key: key, includeCompact: false) } // Clear context, New Main Chat… (#1762, #5100)
         }
         if let key {
             Section {
@@ -673,22 +701,39 @@ struct AssistantTopBar: View {
                     // again when a list comes in or changes, or a pick does.
                     .id(launcherMenuID)
                 }
-                Button { showInfo = true } label: {
-                    Label("Session Info", systemImage: Theme.Icon.info)
-                }
                 if session?.status.isActive == true {
                     Button { Task { await model.interrupt(key) } } label: { Label("Interrupt [Composer Buttons f9d193]", systemImage: Theme.Icon.interrupt) }
                 }
             }
-            if let session, model.canDeleteAssistantConversation(session) {
-                Section {
-                    Button(role: .destructive) {
-                        deleting.requestConfirmation(for: session, canDelete: true)
-                    } label: {
-                        Label(ConversationDeleteText.menuTitle, systemImage: Theme.Icon.delete)
+        }
+        Section {
+            Menu {
+                if key != nil {
+                    Button { showInfo = true } label: {
+                        Label("Session Info", systemImage: Theme.Icon.info)
                     }
-                    .accessibilityIdentifier("assistant-delete-conversation")
                 }
+                CompactContextMenuItem(key: key)
+                Button { copy(cwd, String(localized: "Working Directory Copied")) } label: { Label("Copy Directory", systemImage: Theme.Icon.folder) }
+                Button { copy(infoText, String(localized: "Chat Info Copied")) } label: { Label("Copy Info", systemImage: Theme.Icon.copy) }
+                if let key {
+                    Button { copy(key.sessionID, String(localized: "Session ID Copied")) } label: { Label(String(localized: "Copy Session ID [Assistant Sidebar f24fb3]"), systemImage: Theme.Icon.id) }
+                    // What the chat last went through, structure only (ChatTrace): to paste into a report.
+                    Button { copy(ChatTrace.shared.text(key), String(localized: "Diagnostics copied")) } label: { Label(String(localized: "Copy Diagnostics"), systemImage: Theme.Icon.diagnostics) }
+                }
+            } label: {
+                Label("Developer [Assistant Top Bar]", systemImage: Theme.Icon.code)
+            }
+            .accessibilityIdentifier("assistant-developer-menu")
+        }
+        if let session, model.canDeleteAssistantConversation(session) {
+            Section {
+                Button(role: .destructive) {
+                    deleting.requestConfirmation(for: session, canDelete: true)
+                } label: {
+                    Label(ConversationDeleteText.menuTitle, systemImage: Theme.Icon.delete)
+                }
+                .accessibilityIdentifier("assistant-delete-conversation")
             }
         }
     }

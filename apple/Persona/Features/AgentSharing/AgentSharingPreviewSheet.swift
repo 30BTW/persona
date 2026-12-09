@@ -24,7 +24,7 @@ struct AgentSharingPreviewSheet: View {
                                 tone: .danger,
                                 lineLimit: nil
                             ) {
-                                Button("Refresh [Agent Sharing]") {
+                                Button("Check again [Agent Sharing]") {
                                     Task { await model.loadPreview() }
                                 }
                                 .disabled(model.busy)
@@ -57,7 +57,6 @@ struct AgentSharingPreviewSheet: View {
                         return
                     }
                     initialScrolledPreviewID = newID
-                    // For multi-batch previews (older batches available), start at the newest message.
                     if preview.nextCursor != nil, preview.messages.count > 3 {
                         var tx = Transaction()
                         tx.disablesAnimations = true
@@ -107,17 +106,14 @@ struct AgentSharingPreviewSheet: View {
             AgentSharingEmptyAfterFilterCard(
                 omittedCount: preview.omittedCount,
                 omissions: preview.omissions,
-                omissionCounts: preview.omissionCounts
+                omissionCounts: preview.omissionCounts,
+                showTools: model.showTools
             )
         } else {
-            Text(
-                model.isAssistant
-                    ? String(localized: "Credentials are hidden automatically, and images, attachments, and tool output aren't included. [Agent Sharing]")
-                    : String(localized: "Credentials are hidden automatically, and images and attachments aren't included. [Agent Sharing]")
-            )
-            .font(Theme.Font.secondary)
-            .foregroundStyle(.secondary)
-            .accessibilityIdentifier("agentSharing.preview.note")
+            Text("This is exactly what people with the link will see. Pictures, attachments, and private context are left out. [Agent Sharing]")
+                .font(Theme.Font.secondary)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("agentSharing.preview.note")
 
             Text(verbatim: "\(String(localized: "\(preview.selectedCount) messages selected [Agent Sharing]")) · \(String(localized: "\(preview.omittedCount) messages omitted [Agent Sharing]"))")
                 .font(Theme.Font.caption)
@@ -127,7 +123,8 @@ struct AgentSharingPreviewSheet: View {
             if !preview.omissions.isEmpty {
                 AgentSharingOmissionsBreakdownView(
                     omissions: preview.omissions,
-                    counts: preview.omissionCounts
+                    counts: preview.omissionCounts,
+                    showTools: model.showTools
                 )
             }
 
@@ -192,7 +189,7 @@ struct AgentSharingPreviewSheet: View {
                         .frame(maxWidth: .infinity)
                 }
                 .themedButton(prominent: true)
-                .disabled(!model.canSave)
+                .disabled(!model.canSubmit)
                 .accessibilityIdentifier("agentSharing.preview.saveButton")
             }
             .padding(.horizontal, Theme.Space.page)

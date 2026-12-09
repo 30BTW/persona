@@ -222,11 +222,15 @@ nonisolated final class AgentSharingAuthorityGate: @unchecked Sendable {
     }
 }
 
-/// Transport contract for device-side Agent sharing routes (`devicewire.ShareRoutes`).
-nonisolated protocol AgentSharingTransport: Sendable {
-    func isScopeValid() -> Bool
+/// Hub-level sharing site transport shared between the Share sheet and Settings › Hub › Sharing links.
+nonisolated protocol AgentSharingSiteTransport: Sendable {
     func site() async throws -> AgentSharingSite
     func setSite(origin: String) async throws -> AgentSharingSite
+}
+
+/// Transport contract for device-side Agent sharing routes (`devicewire.ShareRoutes`).
+nonisolated protocol AgentSharingTransport: AgentSharingSiteTransport, Sendable {
+    func isScopeValid() -> Bool
     func catalog(snapshotID: String?, cursor: String?) async throws -> AgentShareCatalog
     func claimConfirm() async throws -> AgentShareOwnershipClaimResult
     func previewCreate(_ policy: AgentShareCreatePolicy) async throws -> AgentSharePreview
@@ -239,6 +243,23 @@ nonisolated protocol AgentSharingTransport: Sendable {
     func update(shareID: String, policy: AgentShareUpdatePolicy, acknowledgement: AgentShareAcknowledgement?) async throws -> AgentShareUpdateResponse
     func issueLink(shareID: String) async throws -> AgentShareIssueLinkResponse
     func revoke(shareID: String, expectedRevision: Int64) async throws -> AgentShareRevokeResponse
+}
+
+/// Hub-scoped sharing site client used by Settings › Hub › Sharing links (`GET`/`PUT /api/v1/sharing/site`).
+nonisolated struct HTTPSharingSiteClient: AgentSharingSiteTransport, Sendable {
+    let api: APIClient
+
+    private var executor: AgentSharingHTTPExecutor {
+        AgentSharingHTTPExecutor(api: api, manager: "", mapMissingRouteToHubOutdated: false, scopeValid: { true })
+    }
+
+    func site() async throws -> AgentSharingSite {
+        try await executor.site()
+    }
+
+    func setSite(origin: String) async throws -> AgentSharingSite {
+        try await executor.setSite(origin: origin)
+    }
 }
 
 /// Strict no-redirect delegate using the completion-handler signature (required for Swift 6.4+ compatibility).
@@ -277,8 +298,8 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
     let mapMissingRouteToHubOutdated: Bool
     let scopeValid: @Sendable () -> Bool
 
-    func isScopeValid() -> Bool {
-        !manager.isEmpty && scopeValid()
+    func isScopeValid(hubRoute: Bool = false) -> Bool {
+        (hubRoute || !manager.isEmpty) && scopeValid()
     }
 
     func encodeSegment(_ raw: String) -> String {
@@ -291,17 +312,17 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
         return data
     }
 
-    private func ensureScope() throws {
-        guard isScopeValid() else { throw AgentShareError(code: "scope_changed") }
+    private func ensureScope(hubRoute: Bool = false) throws {
+        guard isScopeValid(hubRoute: hubRoute) else { throw AgentShareError(code: "scope_changed") }
     }
 
     func site() async throws -> AgentSharingSite {
-        try await perform("GET", path: Self.sitePath, hubRoute: true, as: AgentSharingSite.self)
+        try await perform("GET", path: Self.sitePath, missingRouteCode: "route_not_found", hubRoute: true, as: AgentSharingSite.self)
     }
 
     func setSite(origin: String) async throws -> AgentSharingSite {
         let body = try encodeBody(AgentSharingSiteUpdate(origin: origin))
-        return try await perform("PUT", path: Self.sitePath, body: body, hubRoute: true, as: AgentSharingSite.self)
+        return try await perform("PUT", path: Self.sitePath, body: body, missingRouteCode: "route_not_found", hubRoute: true, as: AgentSharingSite.self)
     }
 
     private func mapErrorCode(
@@ -344,7 +365,7 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
         as type: T.Type
     ) async throws -> T {
         let effectiveMissingRouteCode = missingRouteCode ?? (mapMissingRouteToHubOutdated && !hubRoute ? "hub_outdated" : nil)
-        try ensureScope()
+        try ensureScope(hubRoute: hubRoute)
         if let body, body.count > Self.maxRequestBytes {
             throw AgentShareError(code: "request_limit")
         }
@@ -369,7 +390,7 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
                 )
                 rawData = try await transport(req)
             } catch let error as APIError {
-                try ensureScope()
+                try ensureScope(hubRoute: hubRoute)
                 let hasRetryable = error.fields["retryable"] != nil || Self.hasRetryableField(in: error.rawBody)
                 let code = mapErrorCode(
                     extracted: Self.sanitizedCode(error.code),
@@ -383,7 +404,7 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                throw AgentShareError(code: isScopeValid() ? "request_failed" : "scope_changed")
+                throw AgentShareError(code: isScopeValid(hubRoute: hubRoute) ? "request_failed" : "scope_changed")
             }
         } else {
             let url = api.url(path, query: query)
@@ -407,9 +428,9 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                throw AgentShareError(code: isScopeValid() ? "request_failed" : "scope_changed")
+                throw AgentShareError(code: isScopeValid(hubRoute: hubRoute) ? "request_failed" : "scope_changed")
             }
-            try ensureScope()
+            try ensureScope(hubRoute: hubRoute)
             guard let http = response as? HTTPURLResponse else {
                 throw AgentShareError(code: "invalid_response")
             }
@@ -441,13 +462,13 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
             rawData = data
         }
 
-        try ensureScope()
+        try ensureScope(hubRoute: hubRoute)
         if rawData.count > Self.maxResponseBytes {
             throw AgentShareError(code: "response_limit")
         }
         do {
             let decoded = try JSON.decoder.decode(T.self, from: rawData)
-            try ensureScope()
+            try ensureScope(hubRoute: hubRoute)
             return decoded
         } catch let error as AgentShareError {
             throw error
@@ -766,8 +787,7 @@ nonisolated struct HTTPAgentSharingClient: AgentSharingTransport, Sendable {
 }
 
 /// Bounded, ephemeral, authority-fenced HTTP client for Persona assistant conversation sharing (`/api/v1/assistant-shares/*`).
-/// Never routes to Agent-session endpoints, never sends `show_tools: true`, and maps missing-route 404/405/501
-/// responses from older hubs to `hub_outdated`.
+/// Uses Persona conversation routes and maps missing-route responses from older hubs to `hub_outdated`.
 nonisolated struct HTTPAssistantSharingClient: AgentSharingTransport, Sendable {
     let api: APIClient
     let manager: String

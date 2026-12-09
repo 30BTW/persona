@@ -80,7 +80,7 @@ nonisolated enum LineFoldLayout {
 }
 
 /// Caps folded words to `cut` synchronously during layout while measuring the child at its unconstrained height.
-private struct LineFoldClip: Layout {
+struct LineFoldClip: Layout {
     var cut: CGFloat
     var open: Bool
 

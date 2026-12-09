@@ -1,119 +1,88 @@
 import SwiftUI
 
-/// Lists existing sharing links for the current conversation and provides the New link entry point.
+/// Lists active sharing links as single-line rows (Copy, Stop sharing, Edit) and folds past links beneath a disclosure row.
 struct AgentSharingListView: View {
     let model: AgentSharingModel
+    let onStop: (AgentShareMetadata) -> Void
+    let onEdit: (AgentShareMetadata) -> Void
 
     var body: some View {
-        if model.errorCode == AgentSharingGuidance.Code.hubOutdated.rawValue, model.shares.isEmpty {
-            EmptyView()
-        } else {
-            VStack(alignment: .leading, spacing: Theme.Space.block) {
-                VStack(alignment: .leading, spacing: Theme.Space.m) {
-                    Text("Existing links [Agent Sharing]")
-                        .font(Theme.Font.sectionHeader)
-                        .foregroundStyle(.secondary)
+        let active = model.activeShares
+        let past = model.pastShares
 
-                    if model.shares.isEmpty, !model.busy {
-                        Text("No sharing links yet. [Agent Sharing]")
-                            .font(Theme.Font.secondary)
+        if !active.isEmpty || !past.isEmpty {
+            VStack(alignment: .leading, spacing: Theme.Space.block) {
+                if !active.isEmpty {
+                    VStack(alignment: .leading, spacing: Theme.Space.m) {
+                        Text("Active links [Agent Sharing]")
+                            .font(Theme.Font.sectionHeader)
                             .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(Theme.Space.l)
-                            .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-                            .accessibilityIdentifier("agentSharing.list.empty")
-                    } else {
-                        ForEach(model.shares) { share in
-                            AgentSharingListRow(
+
+                        ForEach(active) { share in
+                            AgentSharingActiveLinkRow(
                                 share: share,
                                 model: model,
-                                showsToolsState: !model.isAssistant,
-                                disabled: model.busy
-                            ) {
-                                Task { await model.edit(shareID: share.shareID) }
+                                isHighlighted: model.createdShareID == share.shareID,
+                                onStop: onStop,
+                                onEdit: onEdit
+                            )
+                        }
+
+                        if !model.creating, model.canCreate {
+                            Button {
+                                model.openNewLinkForm()
+                            } label: {
+                                Label { Text("New link [Agent Sharing]").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.add) }
+                                    .frame(maxWidth: .infinity)
                             }
+                            .themedButton()
+                            .disabled(model.busy)
+                            .accessibilityIdentifier("agentSharing.newLink")
                         }
                     }
                 }
 
-                VStack(spacing: Theme.Space.s) {
-                    Button {
-                        Task { await model.beginCreate() }
-                    } label: {
-                        Label { Text("New link [Agent Sharing]").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.add) }
-                            .frame(maxWidth: .infinity)
+                if !past.isEmpty {
+                    VStack(alignment: .leading, spacing: Theme.Space.s) {
+                        DisclosureSection {
+                            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                                ForEach(past) { share in
+                                    AgentSharingPastLinkRow(share: share)
+                                }
+                            }
+                            .padding(.top, Theme.Space.xs)
+                        } label: {
+                            Text("Stopped and expired links (\(past.count)) [Agent Sharing]")
+                                .font(Theme.Font.secondaryStrong)
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("agentSharing.pastLinks.toggle")
+                        }
                     }
-                    .themedButton(prominent: true)
-                    .disabled(model.busy)
-                    .accessibilityIdentifier("agentSharing.newLink")
-
-                    Button {
-                        Task { await model.list() }
-                    } label: {
-                        Label { Text("Refresh [Agent Sharing]").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.retry) }
-                            .frame(maxWidth: .infinity)
-                    }
-                    .themedButton()
-                    .disabled(model.busy)
-                    .accessibilityIdentifier("agentSharing.refresh")
+                    .padding(Theme.Space.l)
+                    .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                    .accessibilityIdentifier("agentSharing.pastLinks")
                 }
             }
         }
     }
 }
 
-private struct AgentSharingListRow: View {
+private struct AgentSharingPastLinkRow: View {
     let share: AgentShareMetadata
-    let model: AgentSharingModel
-    let showsToolsState: Bool
-    let disabled: Bool
-    let onEdit: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.m) {
-            HStack(alignment: .center, spacing: Theme.Space.m) {
-                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                    Text(AgentSharingCopy.status(share.status))
-                        .font(Theme.Font.bodyStrong)
-                        .foregroundStyle(statusColor)
-                    Text(verbatim: "\(AgentSharingCopy.publicationStatus(share.publicationStatus)) · \(String(localized: "Expires [Agent Sharing]")) \(AgentShareDates.displayTime(share.expiresAt))")
-                        .font(Theme.Font.caption)
-                        .foregroundStyle(.secondary)
-                    if showsToolsState {
-                        Text(verbatim: "\(String(localized: "\(share.selection.count) messages shared [Agent Sharing]")) · \(AgentSharingCopy.toolsState(share.showTools))")
-                            .font(Theme.Font.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("\(share.selection.count) messages shared [Agent Sharing]")
-                            .font(Theme.Font.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button {
-                    onEdit()
-                } label: {
-                    Text("Edit [Agent Sharing]").lineLimit(1)
-                }
-                .themedButton()
-                .disabled(disabled)
-                .accessibilityIdentifier("agentSharing.edit.\(share.shareID)")
-            }
-
-            AgentSharingLinkControl(share: share, model: model)
+        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            Text(AgentSharingCopy.status(share.status))
+                .font(Theme.Font.secondaryStrong)
+                .foregroundStyle(share.status == .revoked ? Theme.danger : .secondary)
+            Text(verbatim: "\(String(localized: "\(share.selection.count) messages shared [Agent Sharing]")) · \(String(localized: "Expires [Agent Sharing]")) \(AgentShareDates.displayTime(share.expiresAt))")
+                .font(Theme.Font.caption)
+                .foregroundStyle(.secondary)
         }
-        .padding(Theme.Space.l)
-        .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("agentSharing.row.\(share.shareID)")
-    }
-
-    private var statusColor: Color {
-        switch share.status {
-        case .active: .primary
-        case .revoked: Theme.danger
-        case .expired: .secondary
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.Space.m)
+        .background(Theme.Fill.well, in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("agentSharing.pastRow.\(share.shareID)")
     }
 }

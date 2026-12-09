@@ -282,6 +282,7 @@ struct SettingsView: View {
             if d.bool(forKey: "openHubAddresses"), let first = model.registry.hubs.first { p.append(SettingsPage.hubAddresses(first.id)) }
         }
         else if d.bool(forKey: "openHubUpdate") { p.append(SettingsPage.hub) }
+        else if d.bool(forKey: "openSharingLinks") { p.append(SettingsPage.sharingLinks) }
         else if d.bool(forKey: "openManagers") || d.string(forKey: "openManagerPage") != nil || d.bool(forKey: "showManagerCode") {
             // Settings › Managers (› one by its id; `-showManagerCode YES` makes one and opens its code sheet)
             p.append(SettingsPage.managers)
@@ -436,7 +437,7 @@ enum SettingsPage: Hashable {
     case knowledgeSelection
     /// Settings › hub: the hubs paired, by group (docs/protocol/multi-hub.md).
     case hubs
-    case hub, skills, publishedPages
+    case hub, sharingLinks, skills, publishedPages
     /// A connector of the hub's by its id (GET /api/v1/connectors): GitHub…; `manager`: another manager's copy
     /// (docs/assistant/managers.md "Grouping"), nil the default's.
     case connector(String, manager: String? = nil)
@@ -616,6 +617,7 @@ private struct SettingsDestinations: ViewModifier {
         case .connectors: ConnectorsView()
         case .sent: SentView()
         case .hub: HubSettingsPage()
+        case .sharingLinks: SharingSiteSettingsView()
         case .publishedPages: PublishedPagesView()
         case .skills:
             #if os(iOS)

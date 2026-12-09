@@ -1444,8 +1444,8 @@ items:
         status: shipped
         note: "`web/src/sharing/SharingDialog.tsx`, `web/src/sharing/model.ts`, the header Share button and menu layout (`web/src/views/agent-menu-layout.ts`), and Settings › Hub › Sharing links (#26515)."
       ios:
-        status: gap
-        note: "`AgentSharingSheet` and `AssistantTopBar` still follow the earlier flow; the changes are listed in #26515's PR."
+        status: shipped
+        note: "`AgentSharingSheet`, `AgentSharingModel`, `AssistantTopBar`, `ChatView`, `AgentActionMenu`, and Settings › Hub › Sharing links (`SharingSiteSettingsView`) (#26838, #26899)."
       android:
         status: gap
         note: "`AgentShareSheet` still follows the earlier flow (#26554)."
@@ -1454,7 +1454,7 @@ items:
         note: "`AgentSharingSheet.ets` still follows the earlier flow (#26555)."
     exit_bar: Every client opens one Share sheet from the conversation header that lists missing prerequisites with their fixes, sets the sharing address, shows links with Stop sharing, and previews Markdown losslessly.
     evidence:
-      issues: [26515, 26554, 26555]
+      issues: [26515, 26554, 26555, 26838]
       paths:
         - server/internal/hub/sharing_site.go
         - server/internal/db/owner_subjects.go
@@ -1462,6 +1462,7 @@ items:
         - web/src/views/settings/SharingSiteSettings.tsx
         - docs/server/agent-sharing.md
         - apple/Persona/Features/AgentSharing/AgentSharingSheet.swift
+        - apple/Persona/Views/Settings/SharingSiteSettingsView.swift
         - android/feature/chat/src/main/kotlin/persona/feature/chat/AgentShareSheet.kt
         - harmony/entry/src/main/ets/components/AgentSharingSheet.ets
   - id: share-default-hub-address
@@ -1483,8 +1484,8 @@ items:
         status: shipped
         note: "Accepts same-origin share links (`web/src/sharing/model.ts`), adds private-network guidance and one-click fix (`web/src/sharing/SharingDialog.tsx`), and makes separate sharing address optional with revert (`web/src/views/settings/SharingSiteSettings.tsx`) (#26752)."
       ios:
-        status: gap
-        note: "`AgentSharePublicURLValidator` in `apple/Persona/Features/AgentSharing/AgentSharingTypes.swift` still rejects same-origin URLs and the sharing UI needs #26752 updates (listed in #26752's PR)."
+        status: shipped
+        note: "Accepts same-origin share links (`AgentSharePublicURLValidator`), reads `default_origin`/`private_network`/`source`, guides private-network hubs with one-click Use this address, and makes separate sharing address optional with Use hub address revert in Settings › Hub › Sharing links (#26838, #26899)."
       android:
         status: gap
         note: "`AgentShareModel` and `AgentShareSheet` need `default_origin`, `private_network`, optional separate address, and `site_private_address` handling (#26768)."
@@ -1493,7 +1494,7 @@ items:
         note: "`AgentSharing.ts` and `AgentSharingSheet.ets` need `default_origin`, `private_network`, optional separate address, and `site_private_address` handling (#26769)."
     exit_bar: Every client accepts same-origin share links, shares out of the box when the hub has a public address, treats a separate sharing address as optional, and explains private-network hubs with a one-click fix where available.
     evidence:
-      issues: [26752, 26768, 26769]
+      issues: [26752, 26768, 26769, 26838]
       paths:
         - server/internal/hub/sharing_site.go
         - server/internal/hub/sharing_http.go
@@ -1502,5 +1503,6 @@ items:
         - web/src/views/settings/SharingSiteSettings.tsx
         - docs/server/agent-sharing.md
         - apple/Persona/Features/AgentSharing/AgentSharingTypes.swift
+        - apple/Persona/Views/Settings/SharingSiteSettingsView.swift
         - android/feature/chat/src/main/kotlin/persona/feature/chat/AgentShareModel.kt
         - harmony/entry/src/main/ets/core/AgentSharing.ts

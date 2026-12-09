@@ -53,11 +53,27 @@ final class AgentSharingModel {
         var snippet: String
     }
 
+    enum SaveBlocker: String, Equatable, Sendable {
+        case incomplete
+        case stale
+        case unselected
+        case pickFrom = "pick_from"
+        case unchanged
+        case cannotWiden = "cannot_widen"
+        case empty
+    }
+
     var stage: Stage = .list
+    var hasOpened = false
+    var creating = false
+    var createdShareID: String?
     var busy = false
+    var siteBusy = false
     var errorCode: String?
+    var siteErrorCode: String?
     var shares: [AgentShareMetadata] = []
     private(set) var site: AgentSharingSite?
+    private(set) var suggestedPublicOrigin: String?
     var catalog: AgentShareCatalog?
     var catalogTimeRange: String?
     var recentMessageSummaries: [RecentMessageSummary] = []
@@ -69,6 +85,7 @@ final class AgentSharingModel {
     var showTools = false
     var openAt: AgentShareOpenAt = .start
     var lifetime: AgentShareLifetime = .threeDays
+    var editExpiry: AgentShareEditExpiry = .keep
     var expiresAt = ""
     var replacing = false
     var sealed: AgentShareMessagePage?
@@ -110,6 +127,7 @@ final class AgentSharingModel {
     func configure(
         transport: any AgentSharingTransport,
         isAssistant: Bool = false,
+        connectedHubURL: URL? = nil,
         mainActorScopeCheck: (@MainActor () -> Bool)? = nil,
         onInvalidateAuthority: (() -> Void)? = nil,
         now: @escaping @Sendable () -> Date = Date.init,
@@ -117,6 +135,7 @@ final class AgentSharingModel {
     ) {
         self.transport = transport
         self.isAssistant = isAssistant
+        self.suggestedPublicOrigin = AgentSharingSiteOrigin.publicOrigin(from: connectedHubURL)
         self.mainActorScopeCheck = mainActorScopeCheck
         self.onInvalidateAuthority = onInvalidateAuthority
         self.nowProvider = now
@@ -124,6 +143,12 @@ final class AgentSharingModel {
         self.openAt = loadRememberedOpenAt()
         self.disposed = false
     }
+
+    #if DEBUG
+    func setDebugSuggestedPublicOrigin(_ raw: String?) {
+        suggestedPublicOrigin = AgentSharingSiteOrigin.publicOrigin(from: raw)
+    }
+    #endif
 
     var hasTransport: Bool { transport != nil }
     var targetKind: AgentShareTargetKind { isAssistant ? .assistant : .agent }
@@ -147,6 +172,13 @@ final class AgentSharingModel {
         sealed = nil
         shares = []
         site = nil
+        hasOpened = false
+        creating = false
+        createdShareID = nil
+        siteBusy = false
+        siteErrorCode = nil
+        suggestedPublicOrigin = nil
+        editExpiry = .keep
         listFailureCode = nil
         catalogFailureCode = nil
         target = nil
@@ -181,7 +213,32 @@ final class AgentSharingModel {
     var isPrivateNetwork: Bool { site?.privateNetwork == true }
 
     var siteError: AgentSharingSiteErrorCode? {
-        errorCode.flatMap(AgentSharingSiteErrorCode.init(rawValue:))
+        (siteErrorCode ?? errorCode).flatMap(AgentSharingSiteErrorCode.init(rawValue:))
+    }
+
+    var activeShares: [AgentShareMetadata] {
+        shares.filter { $0.status == .active }
+    }
+
+    var pastShares: [AgentShareMetadata] {
+        shares.filter { $0.status != .active }
+    }
+
+    /// True when the unified open view shows the create form directly (fresh hub with no active links, or "+ New link").
+    var showsCreateFormOnHome: Bool {
+        hasOpened && stage == .list && canCreate && (activeShares.isEmpty || creating)
+    }
+
+    private var isCreatingFormActive: Bool {
+        stage == .create || showsCreateFormOnHome
+    }
+
+    /// Errors not already explained by the prerequisite list or the inline site address error.
+    var nonPrerequisiteErrorCode: String? {
+        guard let code = errorCode, !code.isEmpty else { return nil }
+        if AgentSharingSiteErrorCode(rawValue: code) != nil { return nil }
+        if !missingPrerequisites.isEmpty, AgentSharePrerequisite.forCode(code) != nil { return nil }
+        return code
     }
 
     var missingPrerequisites: [AgentSharePrerequisite] {
@@ -270,7 +327,7 @@ final class AgentSharingModel {
             selectionValid = !ids.isEmpty && ids.count <= 1000
         }
 
-        if stage == .create || replacing {
+        if isCreatingFormActive || replacing {
             guard let catalog,
                   catalog.canShare,
                   catalog.complete,
@@ -283,7 +340,7 @@ final class AgentSharingModel {
                   !includeFuture || catalog.canIncludeFuture else {
                 return nil
             }
-            if stage == .create {
+            if isCreatingFormActive {
                 guard missingPrerequisites.isEmpty else { return nil }
                 return .create(AgentShareCreatePolicy(
                     snapshotID: snapshotID,
@@ -357,7 +414,7 @@ final class AgentSharingModel {
     }
 
     var isWidening: Bool {
-        if stage == .create { return true }
+        if isCreatingFormActive { return true }
         guard case .update(let update)? = currentPolicy, let target else { return false }
         return isWidening(for: update, target: target)
     }
@@ -365,7 +422,7 @@ final class AgentSharingModel {
     var requiresTransportAck: Bool {
         let insecure = site?.http == true || requiresInsecureTransportAck || preview?.requiresInsecureTransportAck == true
         guard insecure else { return false }
-        return stage == .create || isWidening
+        return isCreatingFormActive || isWidening
     }
 
     var effectiveTransportWarning: String? {
@@ -402,6 +459,45 @@ final class AgentSharingModel {
         return true
     }
 
+    /// True when the primary Create link / Save changes button can submit (pressing the button confirms an HTTP address).
+    var canSubmit: Bool {
+        guard !busy, currentPolicy != nil else { return false }
+        if isPreviewEmptyAfterFilter { return false }
+        return true
+    }
+
+    /// Plain-language reason why the primary Create link / Save changes button is disabled, or nil when ready/busy.
+    var saveBlocker: SaveBlocker? {
+        _ = expiryTick
+        guard !busy else { return nil }
+        if isPreviewEmptyAfterFilter { return .empty }
+        if isCreatingFormActive || replacing {
+            guard let catalog else { return nil }
+            if !catalog.complete { return .incomplete }
+            if let expiresRaw = catalog.expiresAt,
+               let expiry = AgentShareDates.parseISO(expiresRaw),
+               expiry <= nowProvider() {
+                return .stale
+            }
+            switch selection {
+            case .all: break
+            case .from(let id):
+                if id.isEmpty { return .pickFrom }
+            case .individual(let ids):
+                if ids.isEmpty { return .unselected }
+            }
+        }
+        if stage == .edit {
+            guard let target, target.status == .active else { return nil }
+            if currentPolicy == nil {
+                let wantsWiden = (showTools && !target.showTools)
+                    || (includeFuture && (!target.includeFuture || target.publicationStatus == .paused))
+                return wantsWiden && !canWiden ? .cannotWiden : .unchanged
+            }
+        }
+        return nil
+    }
+
     var nextExpiryDeadline: Date? {
         let dates = [preview?.expiresAt, catalog?.expiresAt]
             .compactMap { $0.flatMap(AgentShareDates.parseISO) }
@@ -410,7 +506,7 @@ final class AgentSharingModel {
 
     var ownershipExtensionSlot: AgentSharingOwnershipExtensionSlot {
         guard !isAssistant,
-              stage == .create,
+              stage == .create || stage == .list,
               let catalog,
               !catalog.canShare,
               catalog.reason == AgentSharingGuidance.Code.ownershipUnbound.rawValue,
@@ -608,11 +704,68 @@ final class AgentSharingModel {
     func setExpiresAt(_ iso: String) {
         guard !busy, !disposed else { return }
         expiresAt = iso
+        if let target, iso == target.expiresAt {
+            editExpiry = .keep
+        }
         invalidatePreview()
     }
 
     func setExpiryDate(_ date: Date) {
         setExpiresAt(AgentShareDates.formatISO(date))
+    }
+
+    func isEditExpiryAllowed(_ choice: AgentShareEditExpiry) -> Bool {
+        guard let days = choice.days, let maxExpiry = maxExpiryDate else { return true }
+        return nowProvider().addingTimeInterval(TimeInterval(days) * 86_400) <= maxExpiry
+    }
+
+    func setEditExpiry(_ choice: AgentShareEditExpiry) {
+        guard !busy, !disposed, isEditExpiryAllowed(choice) else { return }
+        editExpiry = choice
+        if let days = choice.days {
+            expiresAt = AgentShareDates.formatISO(nowProvider().addingTimeInterval(TimeInterval(days) * 86_400))
+        } else if let target {
+            expiresAt = target.expiresAt
+        }
+        invalidatePreview()
+    }
+
+    func openNewLinkForm() {
+        guard !busy, !disposed, canCreate else { return }
+        stage = .list
+        creating = true
+        createdShareID = nil
+        target = nil
+        sealed = nil
+        replacing = false
+        removedIDs = []
+        selection = .all
+        includeFuture = false
+        showTools = false
+        openAt = loadRememberedOpenAt()
+        lifetime = .threeDays
+        invalidatePreview()
+    }
+
+    func cancelNewLinkForm() {
+        guard !busy, !disposed else { return }
+        creating = false
+        invalidatePreview()
+    }
+
+    func closeEdit() {
+        guard !busy, !disposed else { return }
+        stage = .list
+        creating = false
+        target = nil
+        sealed = nil
+        removedIDs = []
+        replacing = false
+        editExpiry = .keep
+        selection = .all
+        includeFuture = false
+        showTools = false
+        invalidatePreview()
     }
 
     func setTransportAcknowledged(_ value: Bool) {
@@ -711,11 +864,14 @@ final class AgentSharingModel {
             _ = try requireTransport()
 
             stage = .list
+            hasOpened = true
+            creating = false
             copied = false
             copiedShareID = nil
             issuingLinkID = nil
             issuedLinkIDs.removeAll()
             site = loadedSite
+            siteErrorCode = nil
             requiresInsecureTransportAck = false
             transportWarning = nil
             seenCatalogCursors.removeAll()
@@ -742,14 +898,37 @@ final class AgentSharingModel {
 
     /// Sends the address as entered. An empty address restores the hub's default.
     func saveSite(origin: String) async {
+        guard !disposed, !siteBusy else { return }
+        siteBusy = true
+        siteErrorCode = nil
+        let captured = epoch
+        var shouldReload = false
+        defer {
+            if !disposed, captured == epoch { siteBusy = false }
+        }
         await run {
             let api = try requireTransport()
-            let updated = try await api.setSite(origin: origin)
-            _ = try requireTransport()
-            site = updated
-            requiresInsecureTransportAck = false
-            transportWarning = nil
-            invalidatePreview()
+            do {
+                let updated = try await api.setSite(origin: origin)
+                _ = try requireTransport()
+                site = updated
+                siteErrorCode = nil
+                requiresInsecureTransportAck = false
+                transportWarning = nil
+                invalidatePreview()
+                if stage == .list && updated.ready && (catalog == nil || listFailureCode == "public_origin_unavailable") {
+                    shouldReload = true
+                }
+            } catch let error as AgentShareError {
+                siteErrorCode = error.code
+                throw error
+            } catch {
+                siteErrorCode = "failure"
+                throw error
+            }
+        }
+        if shouldReload, !disposed, captured == epoch {
+            await list()
         }
     }
 
@@ -917,12 +1096,14 @@ final class AgentSharingModel {
             let previousTargetID = target?.shareID
             let share = sanitizeShare(detail.share)
             stage = .edit
+            creating = false
             target = share
             canWiden = detail.canWiden
             widenReason = detail.reason
             includeFuture = share.includeFuture
             showTools = share.showTools
             openAt = share.effectiveOpenAt
+            editExpiry = .keep
             expiresAt = share.expiresAt
             replacing = false
             removedIDs = []
@@ -1091,6 +1272,15 @@ final class AgentSharingModel {
         }
     }
 
+    /// Submits the current form, implicitly acknowledging an HTTP sharing address when the user taps the primary button.
+    func submitWithImplicitHTTPAck() async {
+        guard canSubmit else { return }
+        if requiresTransportAck {
+            setTransportAcknowledged(true)
+        }
+        await save()
+    }
+
     func save() async {
         guard canSave, let policy = currentPolicy else { return }
         let ack: AgentShareAcknowledgement? = (requiresTransportAck && transportAcknowledged)
@@ -1116,6 +1306,8 @@ final class AgentSharingModel {
                     publicURL = result.publicURL
                     copied = false
                     copiedShareID = nil
+                    createdShareID = savedShare.shareID
+                    creating = false
                     target = savedShare
                     shares = [savedShare] + shares.filter { $0.shareID != savedShare.shareID }
                     stage = .created
@@ -1167,6 +1359,7 @@ final class AgentSharingModel {
                 includeFuture = updated.includeFuture
                 showTools = updated.showTools
                 openAt = updated.effectiveOpenAt
+                editExpiry = .keep
                 expiresAt = updated.expiresAt
                 seenSealedCursors.removeAll()
                 let page = try await api.messages(shareID: updated.shareID, cursor: nil)
@@ -1181,26 +1374,36 @@ final class AgentSharingModel {
     }
 
     func revoke() async {
-        guard let target, target.status == .active else { return }
+        guard let target else { return }
+        await revoke(target)
+    }
+
+    /// Stops sharing the given active link immediately after user confirmation.
+    func revoke(_ share: AgentShareMetadata) async {
+        guard share.status == .active else { return }
         await run {
             let api = try requireTransport()
-            let result = try await api.revoke(shareID: target.shareID, expectedRevision: target.revision)
+            let result = try await api.revoke(shareID: share.shareID, expectedRevision: share.revision)
             _ = try requireTransport()
-            guard result.shareID == target.shareID,
+            guard result.shareID == share.shareID,
                   result.status == .revoked,
-                  result.revision == target.revision + 1 else {
+                  result.revision == share.revision + 1 else {
                 throw AgentShareError(code: "invalid_response")
             }
-            var updated = target
+            var updated = share
             updated.status = .revoked
             updated.revision = result.revision
             updated.publicURL = nil
-            self.target = updated
+            if target?.shareID == updated.shareID {
+                target = updated
+                sealed = nil
+                publicURL = nil
+                copied = false
+                if stage == .created { stage = .list }
+            }
+            if createdShareID == updated.shareID { createdShareID = nil }
+            if copiedShareID == updated.shareID { copiedShareID = nil }
             shares = shares.map { $0.shareID == updated.shareID ? updated : $0 }
-            sealed = nil
-            publicURL = nil
-            copied = false
-            copiedShareID = nil
             invalidatePreview()
         }
     }

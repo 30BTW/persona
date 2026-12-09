@@ -146,6 +146,9 @@ enum SettingsCatalog {
                   aliases: String(localized: "settings.search.hubs"), shown: .pairedHub, row: "settings.hubs"),
             .init(id: "hub", title: String(localized: "Hub Version"), symbol: Theme.Icon.server, group: .hub, page: .hub,
                   aliases: String(localized: "settings.search.version"), shown: .pairedHub, row: "settings.hub"),
+            .init(id: "sharing-links", title: String(localized: "Sharing links [Sharing Site]"), symbol: Theme.Icon.link, group: .hub,
+                  page: .sharingLinks, aliases: String(localized: "settings.search.sharing_links", defaultValue: "share sharing link public origin address url", comment: "Settings search aliases for Sharing links"),
+                  shown: .pairedHub, row: "settings-sharing-links"),
             .init(id: "published-pages", title: String(localized: "Published Pages [Web Publishing]"), symbol: Theme.Icon.web, group: .hub,
                   page: .publishedPages, aliases: String(localized: "settings.search.published_pages", defaultValue: "web publish static site html link"),
                   shown: .webPublishing, row: "settings-published-pages"),
@@ -210,14 +213,14 @@ enum SettingsCatalog {
     /// Settings › Advanced: every other row Settings home had, in the order it had them.
     static let advanced = ["knowledgeSelection", "meetings", "agents", "labs",
                            "messages", "appearance", "language", "live-screen", "weekly-review", "translation", "storage", "health", "alarms", "phoneData",
-                           "hub", "published-pages", "managers", "persona", "devices"]
+                           "hub", "sharing-links", "published-pages", "managers", "persona", "devices"]
     #else
     static let core = ["models", "assistant", "channels", "connectors", "inbox-sources", "plugins", "computers",
                        "notifications", "about", "hubs"]
     /// Settings › Advanced: every other row Settings home had, in the order it had them.
     static let advanced = ["knowledgeSelection", "meetings", "agents", "labs",
                            "messages", "appearance", "language", "live-screen", "weekly-review", "translation", "storage", "health", "alarms", "phoneData",
-                           "hub", "published-pages", "managers", "persona", "devices"]
+                           "hub", "sharing-links", "published-pages", "managers", "persona", "devices"]
     #endif
     static let coreLimit = 10
 

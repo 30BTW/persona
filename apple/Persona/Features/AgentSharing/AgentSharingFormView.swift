@@ -5,11 +5,14 @@ struct AgentSharingFormView: View {
     let model: AgentSharingModel
     let onRequestRevokeConfirmation: () -> Void
 
+    @State private var linkSettingsOpen = false
+
     private var isEditing: Bool { model.stage == .edit }
+    private var isCreateMode: Bool { model.stage == .create || model.showsCreateFormOnHome }
     private var blocked: Bool { model.busy || !model.isActiveTarget }
     private var disabledWiden: Bool { blocked || !model.canWiden || !model.removedIDs.isEmpty }
     private var futureUnavailable: Bool {
-        if model.stage == .create || model.replacing {
+        if isCreateMode || model.replacing {
             return model.catalog?.canIncludeFuture != true
         }
         return !model.canWiden
@@ -17,11 +20,11 @@ struct AgentSharingFormView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.block) {
-            if let target = model.target {
+            if isEditing, let target = model.target {
                 targetStatusCard(target)
             }
 
-            if model.stage == .create || model.replacing {
+            if isCreateMode || model.replacing {
                 catalogSection
             } else {
                 sealedSection
@@ -29,19 +32,24 @@ struct AgentSharingFormView: View {
 
             if showsPolicyControls {
                 policySection
-                openAtSection
-                lifetimeSection
-                transportWarningSection
-                actionButtons
-            } else {
-                secondaryNavigationButtons
+                linkSettingsSection
+                if isEditing || model.replacing {
+                    editSecondaryActions
+                }
             }
         }
+        #if DEBUG
+        .onAppear {
+            if UserDefaults.standard.string(forKey: "agentSharingDebugStep") == "createOpenAt" {
+                linkSettingsOpen = true
+            }
+        }
+        #endif
     }
 
     private var showsPolicyControls: Bool {
-        if model.stage == .create {
-            return model.catalog?.canShare == true && !model.isClaimingCandidate
+        if isCreateMode {
+            return model.catalog?.canShare == true && !model.isClaimingCandidate && model.missingPrerequisites.isEmpty
         }
         return true
     }
@@ -60,7 +68,7 @@ struct AgentSharingFormView: View {
                 if target.publicationStatus == .paused {
                     Text(AgentSharingGuidance.pauseReasonResource(for: target.pauseReason))
                         .font(Theme.Font.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.caution)
                 }
             }
 
@@ -80,7 +88,8 @@ struct AgentSharingFormView: View {
                     AgentSharingEmptyAfterFilterCard(
                         omittedCount: catalog.omittedMessages,
                         omissions: catalog.omissions,
-                        omissionCounts: catalog.omissionCounts
+                        omissionCounts: catalog.omissionCounts,
+                        showTools: model.showTools
                     )
                 } else {
                     switch model.ownershipExtensionSlot {
@@ -102,7 +111,7 @@ struct AgentSharingFormView: View {
                                 tone: .caution,
                                 lineLimit: nil
                             ) {
-                                Button("Refresh [Agent Sharing]") {
+                                Button("Check again [Agent Sharing]") {
                                     Task { await model.refreshCatalog() }
                                 }
                                 .disabled(model.busy)
@@ -168,40 +177,39 @@ struct AgentSharingFormView: View {
                 AgentSharingOmissionsBreakdownView(
                     omissions: catalog.omissions,
                     counts: catalog.omissionCounts,
+                    showTools: model.showTools,
                     nested: true
                 )
             }
 
             if !catalog.complete {
                 NoticeBanner(
-                    text: String(localized: "The source couldn't be covered completely. Refresh the catalog before sharing. [Agent Sharing]"),
+                    text: String(localized: "Persona couldn't read the whole conversation. Check again before sharing. [Agent Sharing]"),
                     tone: .caution,
                     lineLimit: nil
                 ) {
-                    Button("Refresh [Agent Sharing]") {
+                    Button("Check again [Agent Sharing]") {
                         Task { await model.refreshCatalog() }
                     }
                     .disabled(model.busy)
                 }
             }
 
-            if model.selection.mode == .all, !model.recentMessageSummaries.isEmpty {
-                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            if model.selection.mode == .all, !model.recentMessages.isEmpty {
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
                     Text("Latest messages [Agent Sharing]")
                         .font(Theme.Font.caption)
                         .foregroundStyle(.secondary)
-                    ForEach(model.recentMessageSummaries) { item in
-                        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                    ForEach(model.recentMessages) { item in
+                        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                             Text(AgentSharingCopy.role(item.role))
                                 .font(Theme.Font.captionStrong)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Text(verbatim: item.snippet)
-                                .font(Theme.Font.caption)
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            AgentSharingMarkdown(text: item.text, compact: true)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(Theme.Space.s)
+                        .background(Theme.Fill.well, in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
                     }
                 }
                 .padding(.top, Theme.Space.xxs)
@@ -293,7 +301,7 @@ struct AgentSharingFormView: View {
             Text("Shared messages [Agent Sharing]")
                 .font(Theme.Font.sectionHeader)
                 .foregroundStyle(.secondary)
-            Text("Select shared messages to remove. Narrowing and revocation don't need the source computer online. [Agent Sharing]")
+            Text("Select shared messages to remove. Removing messages or stopping a link works even while the source computer is offline. [Agent Sharing]")
                 .font(Theme.Font.caption)
                 .foregroundStyle(.secondary)
 
@@ -354,7 +362,7 @@ struct AgentSharingFormView: View {
                     Button {
                         model.clearRemoved()
                     } label: {
-                        Text("Cancel [Agent Sharing]").lineLimit(1)
+                        Text("Clear [Agent Sharing]").lineLimit(1)
                     }
                     .themedButton()
                     .disabled(blocked)
@@ -369,10 +377,32 @@ struct AgentSharingFormView: View {
         }
     }
 
-    // MARK: - Policy Options
+    // MARK: - Policy Options (Work Details + Future Messages)
 
     private var policySection: some View {
         VStack(spacing: Theme.Space.flush) {
+            Toggle(
+                isOn: Binding(
+                    get: { model.showTools },
+                    set: { model.setShowTools($0) }
+                )
+            ) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text("Include work details [Agent Sharing]")
+                        .font(Theme.Font.body)
+                    Text(model.isAssistant
+                         ? String(localized: "Include tool calls, agent reports, and intermediate steps. Readers expand them manually. [Agent Sharing]")
+                         : String(localized: "Include associated tool calls and intermediate work. Readers expand them manually. [Agent Sharing]"))
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(blocked || (!model.showTools && isEditing && (!model.canWiden || !model.removedIDs.isEmpty)))
+            .padding(Theme.Space.l)
+            .accessibilityIdentifier("agentSharing.toggle.tools")
+
+            Divider()
+
             Toggle(
                 isOn: Binding(
                     get: { model.includeFuture },
@@ -380,9 +410,9 @@ struct AgentSharingFormView: View {
                 )
             ) {
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                    Text("Include future messages [Agent Sharing]")
+                    Text("Keep adding new messages [Agent Sharing]")
                         .font(Theme.Font.body)
-                    Text("Only new completed messages after creation are included. Re-enabling skips the disabled interval. [Agent Sharing]")
+                    Text("New completed replies appear on this link automatically. Turning it off pauses updates. [Agent Sharing]")
                         .font(Theme.Font.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -390,42 +420,104 @@ struct AgentSharingFormView: View {
             .disabled(blocked || (!model.includeFuture && (futureUnavailable || !model.removedIDs.isEmpty)))
             .padding(Theme.Space.l)
             .accessibilityIdentifier("agentSharing.toggle.future")
-
-            if !model.isAssistant {
-                Divider()
-
-                Toggle(
-                    isOn: Binding(
-                        get: { model.showTools },
-                        set: { model.setShowTools($0) }
-                    )
-                ) {
-                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                        Text("Include work details [Agent Sharing]")
-                            .font(Theme.Font.body)
-                        Text("Include associated tool calls and intermediate work. Readers expand them manually. [Agent Sharing]")
-                            .font(Theme.Font.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .disabled(blocked || (!model.showTools && isEditing && (!model.canWiden || !model.removedIDs.isEmpty)))
-                .padding(Theme.Space.l)
-                .accessibilityIdentifier("agentSharing.toggle.tools")
-            }
         }
         .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
     }
 
-    // MARK: - Opening Position (`open_at`)
+    // MARK: - Folded Link Settings (Expires & Opens at)
 
-    private var openAtSection: some View {
+    private var linkSettingsSummary: String {
+        let expiryLabel = isEditing
+            ? AgentSharingCopy.editExpiry(model.editExpiry)
+            : AgentSharingCopy.lifetime(model.lifetime)
+        return "\(expiryLabel) · \(AgentSharingCopy.openAt(model.openAt))"
+    }
+
+    private var linkSettingsSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            DisclosureSection(isExpanded: $linkSettingsOpen) {
+                VStack(alignment: .leading, spacing: Theme.Space.l) {
+                    Divider()
+                    lifetimeControls
+                    openAtControls
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text("Link settings [Agent Sharing]")
+                        .font(Theme.Font.bodyStrong)
+                        .foregroundStyle(.primary)
+                    Text(verbatim: linkSettingsSummary)
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("agentSharing.linkSettings.toggle")
+            }
+        }
+        .padding(Theme.Space.l)
+        .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .id("agentSharing.lifetimeAnchor")
+    }
+
+    private var lifetimeControls: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            Text("Open at [Agent Sharing]")
+            Text("Expires [Agent Sharing]")
+                .font(Theme.Font.sectionHeader)
+                .foregroundStyle(.secondary)
+
+            if isEditing {
+                HStack(spacing: Theme.Space.xs) {
+                    ForEach(AgentShareEditExpiry.allCases) { option in
+                        let allowed = model.isEditExpiryAllowed(option)
+                        let selected = model.editExpiry == option
+                        Button {
+                            model.setEditExpiry(option)
+                        } label: {
+                            Text(AgentSharingCopy.editExpiry(option))
+                                .font(Theme.Font.captionStrong)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .themedButton(prominent: selected)
+                        .disabled(blocked || !allowed)
+                        .accessibilityIdentifier("agentSharing.editExpiry.\(option.rawValue)")
+                    }
+                }
+                .accessibilityIdentifier("agentSharing.expiryPicker")
+
+                Text(verbatim: "\(String(localized: "Expires [Agent Sharing]")) \(AgentShareDates.displayTime(model.expiresAt))")
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Picker(
+                    String(localized: "Expires [Agent Sharing]"),
+                    selection: Binding(
+                        get: { model.lifetime },
+                        set: { model.setLifetime($0) }
+                    )
+                ) {
+                    ForEach(AgentShareLifetime.allCases) { option in
+                        Text(AgentSharingCopy.lifetime(option)).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(blocked)
+                .accessibilityIdentifier("agentSharing.lifetimePicker")
+            }
+
+            Text("A link can last at most 30 days from its creation. Create a new link for a longer period. [Agent Sharing]")
+                .font(Theme.Font.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var openAtControls: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            Text("Opens at [Agent Sharing]")
                 .font(Theme.Font.sectionHeader)
                 .foregroundStyle(.secondary)
 
             Picker(
-                String(localized: "Open at [Agent Sharing]"),
+                String(localized: "Opens at [Agent Sharing]"),
                 selection: Binding(
                     get: { model.openAt },
                     set: { model.setOpenAt($0) }
@@ -446,123 +538,32 @@ struct AgentSharingFormView: View {
         .id("agentSharing.openAtAnchor")
     }
 
-    // MARK: - Lifetime / Expiry
+    // MARK: - Edit Secondary Actions
 
-    private var lifetimeSection: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
-            Text(isEditing
-                 ? String(localized: "Expires [Agent Sharing]")
-                 : String(localized: "Link lifetime [Agent Sharing]"))
-                .font(Theme.Font.sectionHeader)
-                .foregroundStyle(.secondary)
-
-            if isEditing {
-                DatePicker(
-                    String(localized: "Expires [Agent Sharing]"),
-                    selection: Binding(
-                        get: { model.selectedExpiryDate },
-                        set: { model.setExpiryDate($0) }
-                    ),
-                    in: model.minExpiryDate...(model.maxExpiryDate ?? model.minExpiryDate.addingTimeInterval(30 * 86_400)),
-                    displayedComponents: [.date, .hourAndMinute]
-                )
-                .disabled(blocked)
-                .padding(Theme.Space.l)
-                .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-                .accessibilityIdentifier("agentSharing.expiryPicker")
-            } else {
-                Picker(
-                    String(localized: "Link lifetime [Agent Sharing]"),
-                    selection: Binding(
-                        get: { model.lifetime },
-                        set: { model.setLifetime($0) }
-                    )
-                ) {
-                    ForEach(AgentShareLifetime.allCases) { option in
-                        Text(AgentSharingCopy.lifetime(option)).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .disabled(blocked)
-                .accessibilityIdentifier("agentSharing.lifetimePicker")
-            }
-
-            Text("A link can last at most 30 days from its creation. Create a new link for a longer period. [Agent Sharing]")
-                .font(Theme.Font.caption)
-                .foregroundStyle(.secondary)
-        }
-        .id("agentSharing.lifetimeAnchor")
-    }
-
-    // MARK: - Plain-HTTP Transport Warning (Shown only when hub requires insecure transport ack)
-
-    @ViewBuilder private var transportWarningSection: some View {
-        if model.requiresTransportAck {
-            VStack(alignment: .leading, spacing: Theme.Space.m) {
-                NoticeBanner(
-                    text: AgentSharingGuidance.transportWarning(model.effectiveTransportWarning),
-                    tone: .caution,
-                    lineLimit: nil
-                )
-                Toggle(
-                    isOn: Binding(
-                        get: { model.transportAcknowledged },
-                        set: { model.setTransportAcknowledged($0) }
-                    )
-                ) {
-                    Text("I understand the HTTP transport risk and want to create or update this link. [Agent Sharing]")
-                        .font(Theme.Font.secondary)
-                }
-                .disabled(blocked)
-                .accessibilityIdentifier("agentSharing.ackTransport")
-            }
-            .padding(Theme.Space.l)
-            .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("agentSharing.httpWarning")
-        }
-    }
-
-    // MARK: - Secondary Actions (Primary Create / Save / Preview live in the pinned sheet footer)
-
-    private var actionButtons: some View {
+    private var editSecondaryActions: some View {
         VStack(spacing: Theme.Space.s) {
-            if isEditing, let target = model.target {
-                Button(role: .destructive) {
-                    onRequestRevokeConfirmation()
-                } label: {
-                    Label { Text("Revoke link [Agent Sharing]").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.delete) }
-                        .frame(maxWidth: .infinity)
-                }
-                .themedButton()
-                .disabled(model.busy || target.status != .active)
-                .accessibilityIdentifier("agentSharing.revokeButton")
-            }
-
             if model.replacing {
                 Button {
                     model.keepSealedSelection()
                 } label: {
-                    Text("Cancel [Agent Sharing]").lineLimit(1)
+                    Text("Keep current messages [Agent Sharing]").lineLimit(1)
                         .frame(maxWidth: .infinity)
                 }
                 .themedButton()
                 .disabled(model.busy)
             }
 
-            secondaryNavigationButtons
+            if isEditing, let target = model.target, target.status == .active {
+                Button(role: .destructive) {
+                    onRequestRevokeConfirmation()
+                } label: {
+                    Label { Text("Stop sharing [Agent Sharing]").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.delete) }
+                        .frame(maxWidth: .infinity)
+                }
+                .themedButton()
+                .disabled(model.busy)
+                .accessibilityIdentifier("agentSharing.revokeButton")
+            }
         }
-    }
-
-    private var secondaryNavigationButtons: some View {
-        Button {
-            Task { await model.list() }
-        } label: {
-            Text("Back [Agent Sharing]").lineLimit(1)
-                .frame(maxWidth: .infinity)
-        }
-        .themedButton()
-        .disabled(model.busy)
-        .accessibilityIdentifier("agentSharing.backButton")
     }
 }

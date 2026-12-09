@@ -135,12 +135,10 @@ extension AppModel {
     }
 }
 
-/// The menu entries (the top bar's menu, the Mac's toolbar menu, the sidebar row's context menu); nothing where they
-/// do not apply. In its own view: the compaction state it reads changes with every push.
-struct MainConversationMenu: View {
+/// Compact context menu item, shared by `MainConversationMenu` and `AssistantTopBar`'s Developer submenu.
+struct CompactContextMenuItem: View {
     @Environment(AppModel.self) private var model
     var key: SessionKey?
-    @State private var confirmClear = false
 
     var body: some View {
         if let key, model.canCompact(key) {
@@ -149,6 +147,21 @@ struct MainConversationMenu: View {
                 Label(running ? String(localized: "Compacting Context…") : String(localized: "Compact context"), systemImage: Theme.Icon.compactContext)
             }
             .disabled(running)
+        }
+    }
+}
+
+/// The menu entries (the top bar's menu, the Mac's toolbar menu, the sidebar row's context menu); nothing where they
+/// do not apply. In its own view: the compaction state it reads changes with every push.
+struct MainConversationMenu: View {
+    @Environment(AppModel.self) private var model
+    var key: SessionKey?
+    var includeCompact = true
+    @State private var confirmClear = false
+
+    var body: some View {
+        if includeCompact {
+            CompactContextMenuItem(key: key)
         }
         if model.canClearMain(key) {
             Button { requestClear() } label: {

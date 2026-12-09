@@ -36,7 +36,7 @@ struct SettingsV2RegistryTests {
         #expect(Set(categories.filter(\.assistantScoped)) ==
                 [.assistant, .memory, .knowledge, .automation, .safety, .models, .agents, .repositories, .skills, .integrations])
 
-        #expect(Registry.entries(in: .hub, for: model).map(\.page) == [.hubs, .hub])
+        #expect(Registry.entries(in: .hub, for: model).map(\.page) == [.hubs, .hub, .sharingLinks])
         #expect(Registry.entries(in: .memory, for: model).map(\.page) == [.assistantProfile(.memory), .assistantProfile(.notes)])
         #expect(Registry.entries(in: .repositories, for: model).map(\.page) == [.repositories])
         #expect(Registry.entries(in: .skills, for: model).map(\.page) == [.skills, .assistantProfile(.prompts)])

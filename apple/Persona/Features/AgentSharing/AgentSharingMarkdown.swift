@@ -12,22 +12,44 @@ struct AgentSharingMarkdown: View {
     let text: String
     var compact = false
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var fullHeight: CGFloat = 0
 
+    private static let compactLines = 3
     private static let fullMemo = TextMemo<MarkdownContent>(limit: 256)
-    private static let compactMemo = TextMemo<MarkdownContent>(limit: 256)
     private static let fullTheme = PerTextScale { makeShareTheme(compact: false) }
     private static let compactTheme = PerTextScale { makeShareTheme(compact: true) }
 
     var body: some View {
-        let content = compact
-            ? Self.compactMemo(text) { MarkdownContent(Self.prepare(Self.compactExcerpt($0))) }
-            : Self.fullMemo(text) { MarkdownContent(Self.prepare($0)) }
+        if compact {
+            let level = Theme.Level.secondary
+            let lineHeight = level.size * level.lineHeight * Theme.textScale(typeSize)
+            let cut = lineHeight * CGFloat(Self.compactLines)
+            LineFoldClip(cut: cut, open: false) {
+                markdown
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+            }
+            .clipped()
+            .mask {
+                if fullHeight > cut + LineFoldLayout.slack {
+                    FoldFadeMask(line: lineHeight)
+                } else {
+                    Rectangle()
+                }
+            }
+        } else {
+            markdown
+        }
+    }
 
-        Markdown(content)
+    private var markdown: some View {
+        let content = Self.fullMemo(text) { MarkdownContent(Self.prepare($0)) }
+
+        return Markdown(content)
             .markdownTheme(compact ? Self.compactTheme.value : Self.fullTheme.value)
             .markdownImageProvider(NoImages())
             .markdownInlineImageProvider(NoImages())
-            .lineLimit(compact ? 2 : nil)
             .frame(maxWidth: .infinity, alignment: .leading)
             .environment(\.openURL, OpenURLAction { url in
                 guard !compact, Self.isSafeLink(url) else { return .discarded }
