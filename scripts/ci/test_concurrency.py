@@ -9,16 +9,19 @@ BRANCH = "${{ github.ref_name }}"
 FULL = "${{ inputs.full }}"
 CI_LANE = "${{ inputs.lanes }}"
 APPLE_LANE = "${{ inputs.lane || 'ios' }}"
+# The vision lane runs one UI journey per dispatch (#19877); each journey is its own group.
+VISION_JOURNEY = "${{ inputs.lane == 'vision' && format('-{0}', inputs.vision_journey || 'pairing') || '' }}"
 
 
 def workflow(filename):
     return yaml.load((ROOT / '.github/workflows' / filename).read_text(), Loader=yaml.BaseLoader)
 
 
-def group(filename, repo='example/project', branch='main', full='true', lanes='auto', lane='ios'):
+def group(filename, repo='example/project', branch='main', full='true', lanes='auto', lane='ios', journey='pairing'):
     template = workflow(filename)['concurrency']['group']
     return (template.replace(REPO, repo).replace(BRANCH, branch).replace(FULL, full)
-            .replace(CI_LANE, lanes).replace(APPLE_LANE, lane))
+            .replace(CI_LANE, lanes).replace(VISION_JOURNEY, '-' + journey if lane == 'vision' else '')
+            .replace(APPLE_LANE, lane))
 
 
 class ConcurrencyTests(unittest.TestCase):
@@ -44,6 +47,10 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertNotEqual(group('ci.yml', full='true', lanes='auto'),
                             group('ci.yml', full='false', lanes='auto'))
         self.assertNotEqual(group('apple-test.yml', lane='ios'), group('apple-test.yml', lane='macos'))
+        self.assertNotEqual(group('apple-test.yml', lane='vision', journey='pairing'),
+                            group('apple-test.yml', lane='vision', journey='navigation'))
+        self.assertEqual(group('apple-test.yml', lane='ios', journey='pairing'),
+                         group('apple-test.yml', lane='ios', journey='navigation'))
         self.assertNotEqual(group('ci.yml', lanes='apple'), group('apple-test.yml', lane='ios'))
         # Stable file prefixes deduplicate direct/reusable lane dispatches without
         # reusing the caller's github.workflow group, which would cancel the caller.
