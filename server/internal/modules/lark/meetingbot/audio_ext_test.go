@@ -530,3 +530,238 @@ func TestAudioExtensionLogsSanitizedRealtimeEndpointError(t *testing.T) {
 		t.Fatalf("logs leaked raw upstream error message or URL:\n%s", allLogs)
 	}
 }
+
+type failingAudioFeed struct {
+	audioErr  error
+	done      chan struct{}
+	closeOnce sync.Once
+}
+
+func newFailingAudioFeed(audioErr error) *failingAudioFeed {
+	return &failingAudioFeed{audioErr: audioErr, done: make(chan struct{})}
+}
+
+func (f *failingAudioFeed) closeDone() {
+	f.closeOnce.Do(func() { close(f.done) })
+}
+
+func (f *failingAudioFeed) Start(*recordingwire.Timeline) error  { return nil }
+func (f *failingAudioFeed) Seek(float64) error                   { return f.audioErr }
+func (f *failingAudioFeed) Role(float64, string) error           { return nil }
+func (f *failingAudioFeed) Speaking(bool, float64, string) error { return nil }
+func (f *failingAudioFeed) End(float64) error                    { f.closeDone(); return nil }
+func (f *failingAudioFeed) Close() error                         { f.closeDone(); return nil }
+func (f *failingAudioFeed) Done() <-chan struct{}                { return f.done }
+func (f *failingAudioFeed) Audio([]byte) error {
+	if f.audioErr != nil {
+		f.closeDone()
+		return f.audioErr
+	}
+	return nil
+}
+
+func TestRunAudioStreamStopsWhenCaptureFeedTerminates(t *testing.T) {
+	t.Run("stops after terminal feed error without reconnecting", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			err  error
+		}{
+			{"feed_closed", recordingwire.ErrFeedClosed},
+			{"audio_full", &recordingwire.CaptureFeedError{Code: "audio_full", Err: recordingwire.ErrAudioFull}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var dials atomic.Int32
+				extSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					dials.Add(1)
+					c, err := websocket.Accept(w, r, nil)
+					if err != nil {
+						return
+					}
+					defer c.CloseNow()
+					ctx := r.Context()
+					if _, _, err := c.Read(ctx); err != nil {
+						return
+					}
+					_ = c.Write(ctx, websocket.MessageBinary, make([]byte, 320))
+					_, _, _ = c.Read(ctx)
+				}))
+				defer extSrv.Close()
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				host := &fakeHost{
+					t:       t,
+					runCtx:  ctx,
+					enabled: true,
+					dialAudio: func(dctx context.Context, kind string) (meetingAudioConn, error) {
+						wsURL := "ws" + strings.TrimPrefix(extSrv.URL, "http")
+						c, _, err := websocket.Dial(dctx, wsURL, nil)
+						if err != nil {
+							return nil, err
+						}
+						return &testWSMeetingAudioConn{conn: c}, nil
+					},
+				}
+				svc := NewService(host)
+				svc.SetAudioRetryDelay(5 * time.Millisecond)
+				sess := &session{svc: svc, meetingID: "m1", recordingID: "rec_1"}
+				feed := newFailingAudioFeed(tc.err)
+
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					sess.runAudioStream(ctx, feed)
+				}()
+
+				select {
+				case <-done:
+				case <-time.After(2 * time.Second):
+					cancel()
+					<-done
+					t.Fatalf("runAudioStream did not stop after %s (dials=%d)", tc.name, dials.Load())
+				}
+				if got := dials.Load(); got != 1 {
+					t.Fatalf("dials = %d, want 1", got)
+				}
+			})
+		}
+	})
+
+	t.Run("stops idle connection gracefully when feed Done closes", func(t *testing.T) {
+		var (
+			dials     atomic.Int32
+			gotStop   atomic.Bool
+			connected = make(chan struct{})
+		)
+		extSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			dials.Add(1)
+			c, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer c.CloseNow()
+			ctx := r.Context()
+			if _, _, err := c.Read(ctx); err != nil {
+				return
+			}
+			select {
+			case <-connected:
+			default:
+				close(connected)
+			}
+			for {
+				_, raw, err := c.Read(ctx)
+				if err != nil {
+					return
+				}
+				var msg extwire.MeetingAudioFrame
+				if json.Unmarshal(raw, &msg) == nil && msg.Type == extwire.MAFStop {
+					gotStop.Store(true)
+					doneRaw, _ := json.Marshal(extwire.MeetingAudioFrame{Type: extwire.MAFDone})
+					_ = c.Write(ctx, websocket.MessageText, doneRaw)
+					return
+				}
+			}
+		}))
+		defer extSrv.Close()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		host := &fakeHost{
+			t:       t,
+			runCtx:  ctx,
+			enabled: true,
+			dialAudio: func(dctx context.Context, kind string) (meetingAudioConn, error) {
+				wsURL := "ws" + strings.TrimPrefix(extSrv.URL, "http")
+				c, _, err := websocket.Dial(dctx, wsURL, nil)
+				if err != nil {
+					return nil, err
+				}
+				return &testWSMeetingAudioConn{conn: c}, nil
+			},
+		}
+		svc := NewService(host)
+		svc.SetAudioRetryDelay(5 * time.Millisecond)
+		sess := &session{svc: svc, meetingID: "m1", recordingID: "rec_idle"}
+		feed := newFailingAudioFeed(nil)
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			sess.runAudioStream(ctx, feed)
+		}()
+
+		select {
+		case <-connected:
+		case <-time.After(2 * time.Second):
+			cancel()
+			<-done
+			t.Fatal("audio extension did not connect")
+		}
+		feed.closeDone()
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			cancel()
+			<-done
+			t.Fatal("runAudioStream did not exit when feed.Done() closed while idle")
+		}
+		if !gotStop.Load() {
+			t.Fatal("extension did not receive MAFStop when feed.Done() closed")
+		}
+		if got := dials.Load(); got != 1 {
+			t.Fatalf("dials = %d, want 1", got)
+		}
+	})
+
+	t.Run("exits retry backoff immediately when feed Done closes", func(t *testing.T) {
+		var (
+			dials        atomic.Int32
+			firstDialHit = make(chan struct{})
+		)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		host := &fakeHost{
+			t:       t,
+			runCtx:  ctx,
+			enabled: true,
+			dialAudio: func(dctx context.Context, kind string) (meetingAudioConn, error) {
+				if dials.Add(1) == 1 {
+					close(firstDialHit)
+				}
+				return nil, errors.New("temporary dial failure")
+			},
+		}
+		svc := NewService(host)
+		svc.SetAudioRetryDelay(10 * time.Second)
+		sess := &session{svc: svc, meetingID: "m1", recordingID: "rec_backoff"}
+		feed := newFailingAudioFeed(nil)
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			sess.runAudioStream(ctx, feed)
+		}()
+
+		select {
+		case <-firstDialHit:
+		case <-time.After(2 * time.Second):
+			cancel()
+			<-done
+			t.Fatal("first dial was not attempted")
+		}
+		feed.closeDone()
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			cancel()
+			<-done
+			t.Fatal("runAudioStream did not abort retry backoff when feed.Done() closed")
+		}
+		if got := dials.Load(); got != 1 {
+			t.Fatalf("dials = %d, want 1", got)
+		}
+	})
+}

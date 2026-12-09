@@ -27,8 +27,40 @@ const (
 	audioWriteTimeout     = 5 * time.Second
 )
 
+var errCaptureFeedTerminal = errors.New("capture feed terminated")
+
+func isFeedDone(feed recordingwire.CaptureFeed) bool {
+	if feed == nil {
+		return true
+	}
+	ch := feed.Done()
+	if ch == nil {
+		return false
+	}
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+func isTerminalFeedError(err error, feed recordingwire.CaptureFeed) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, recordingwire.ErrRecordingStopped) || errors.Is(err, recordingwire.ErrFeedClosed) {
+		return true
+	}
+	var feedErr *recordingwire.CaptureFeedError
+	if errors.As(err, &feedErr) {
+		return true
+	}
+	return isFeedDone(feed)
+}
+
 // runAudioStream connects to the installed meeting_audio extension for kind "lark" and forwards decoded
-// 16 kHz mono PCM16LE audio frames and seek markers directly into feed until ctx is canceled.
+// 16 kHz mono PCM16LE audio frames and seek markers directly into feed until ctx is canceled or feed terminates.
 func (sess *session) runAudioStream(ctx context.Context, feed recordingwire.CaptureFeed) {
 	if sess == nil || sess.svc == nil || sess.svc.host == nil || feed == nil {
 		return
@@ -48,10 +80,11 @@ func (sess *session) runAudioStream(ctx context.Context, feed recordingwire.Capt
 	}
 	delay := backoff
 	var firstAudioAnchored atomic.Bool
+	feedDone := feed.Done()
 
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && !isFeedDone(feed) {
 		err := sess.runAudioAttempt(ctx, feed, meetingID, recordingID, &firstAudioAnchored)
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || isFeedDone(feed) || errors.Is(err, errCaptureFeedTerminal) {
 			return
 		}
 		if err != nil {
@@ -64,6 +97,9 @@ func (sess *session) runAudioStream(ctx context.Context, feed recordingwire.Capt
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-feedDone:
 			timer.Stop()
 			return
 		case <-timer.C:
@@ -114,23 +150,26 @@ func (sess *session) runAudioAttempt(
 		return err
 	}
 
+	feedDone := feed.Done()
 	readDone := make(chan struct{})
 	closerDone := make(chan struct{})
 	go func() {
 		defer close(closerDone)
 		select {
 		case <-ctx.Done():
-			stopCtx, cancelStop := context.WithTimeout(context.Background(), audioStopGraceTimeout)
-			_ = writeFrame(stopCtx, extwire.MeetingAudioFrame{Type: extwire.MAFStop})
-			cancelStop()
-			timer := time.NewTimer(audioStopGraceTimeout)
-			select {
-			case <-readDone:
-				timer.Stop()
-			case <-timer.C:
-				_ = conn.Close()
-			}
+		case <-feedDone:
 		case <-readDone:
+			return
+		}
+		stopCtx, cancelStop := context.WithTimeout(context.Background(), audioStopGraceTimeout)
+		_ = writeFrame(stopCtx, extwire.MeetingAudioFrame{Type: extwire.MAFStop})
+		cancelStop()
+		timer := time.NewTimer(audioStopGraceTimeout)
+		select {
+		case <-readDone:
+			timer.Stop()
+		case <-timer.C:
+			_ = conn.Close()
 		}
 	}()
 	defer func() {
@@ -142,7 +181,7 @@ func (sess *session) runAudioAttempt(
 	for {
 		isBinary, data, err := conn.Read(context.Background())
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || isFeedDone(feed) {
 				return nil
 			}
 			return err
@@ -162,10 +201,13 @@ func (sess *session) runAudioAttempt(
 			if err := feed.Audio(data); err != nil {
 				if errors.Is(err, recordingwire.ErrRecordingStopped) {
 					sess.requestEnd("recording_stopped")
-					return nil
+					return errCaptureFeedTerminal
 				}
-				if errors.Is(err, recordingwire.ErrFeedClosed) {
-					return nil
+				if isTerminalFeedError(err, feed) {
+					if !errors.Is(err, recordingwire.ErrFeedClosed) {
+						sess.svc.logf("meetingbot: capture feed rejected audio recording=%s: %v", recordingID, err)
+					}
+					return errCaptureFeedTerminal
 				}
 				return err
 			}
@@ -209,10 +251,13 @@ func (sess *session) runAudioAttempt(
 				if err := feed.Seek(*frame.At); err != nil {
 					if errors.Is(err, recordingwire.ErrRecordingStopped) {
 						sess.requestEnd("recording_stopped")
-						return nil
+						return errCaptureFeedTerminal
 					}
-					if errors.Is(err, recordingwire.ErrFeedClosed) {
-						return nil
+					if isTerminalFeedError(err, feed) {
+						if !errors.Is(err, recordingwire.ErrFeedClosed) {
+							sess.svc.logf("meetingbot: capture feed rejected seek recording=%s: %v", recordingID, err)
+						}
+						return errCaptureFeedTerminal
 					}
 					return err
 				}
