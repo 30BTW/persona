@@ -433,3 +433,44 @@ func TestSpeakerJobStopsAnswering(t *testing.T) {
 	}
 	tiled(t, got, 0, 3.4)
 }
+
+// Even after TFEnd bounds the active speaker session and clears j.cur, speakerProbe must still fire
+// while audio is being pumped, switching to a bounded non-speaker window so the job finishes cleanly.
+func TestSpeakerJobProbeAfterEnd(t *testing.T) {
+	speakerTimes(t)
+	speakerProbe = 1 * time.Second
+	answerWait = time.Minute
+	fv := fake(t)
+	fv.Set(func(s *volctest.Script) { s.Quiet = true })
+	m, _, _ := speakerJob(t, Form{}, 0, 4)
+	m.send(extwire.TranscriptionFrame{Type: extwire.TFReference, From: extwire.F(0.0), To: extwire.F(5.0), Text: extwire.F("what the live pass heard")})
+	m.audio(volctest.PCM(line(1, 1.0, 0.6), line(2, 1.0, 0.6), line(3, 1.0, 0.8)))
+	got := m.finish()
+	if !slices.Equal(texts(got), []string{volctest.Sentence(1), volctest.Sentence(2), volctest.Sentence(3)}) || speakersOf(got)[0] != "" {
+		t.Fatalf("sentences %s", frameList(got))
+	}
+	if fv.Count() != 2 || fv.Session(1).Request.Request.EnableSpeakerInfo {
+		t.Fatalf("sessions = %d, want 2 with non-speaker fallback", fv.Count())
+	}
+	tiled(t, got, 0, 5)
+}
+
+// Even after TFEnd bounds the active speaker session and clears j.cur, answerWait must still drop an
+// unresponsive speaker session while audio is being pumped and downgrade to non-speaker windows.
+func TestSpeakerJobStopsAnsweringAfterEnd(t *testing.T) {
+	speakerTimes(t)
+	answerWait = 150 * time.Millisecond
+	speakerProbe = time.Hour
+	fv := fake(t)
+	fv.Set(func(s *volctest.Script) { s.Quiet = true })
+	m, _, _ := speakerJob(t, Form{}, 0, 4)
+	m.audio(volctest.PCM(line(1, 1.0, 0.6), line(2, 1.0, 0.6), line(3, 1.0, 0.8)))
+	got := m.finish()
+	if !slices.Equal(texts(got), []string{volctest.Sentence(1), volctest.Sentence(2), volctest.Sentence(3)}) || speakersOf(got)[0] != "" {
+		t.Fatalf("sentences %s", frameList(got))
+	}
+	if fv.Count() < 3 || fv.Session(fv.Count()-1).Request.Request.EnableSpeakerInfo {
+		t.Fatalf("sessions = %d, want >= 3 ending with non-speaker fallback", fv.Count())
+	}
+	tiled(t, got, 0, 5)
+}

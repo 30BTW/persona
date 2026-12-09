@@ -1231,16 +1231,22 @@ func (j *job) onTick() {
 		}
 	}
 	j.pump()
-	if ss := j.cur; ss != nil && ss.ask.speakers && ss.s != nil && !ss.failed {
+	for _, ss := range slices.Clone(j.sessions) {
+		if !ss.ask.speakers || ss.s == nil || ss.failed || ss.finish {
+			continue
+		}
 		switch {
 		case !ss.said && j.speakers && ss.svc >= speakerProbe.Seconds() && j.keep(ss.at, ss.sentTo):
 			// No sentence where the transcript of record has text: this audio again, in windows without speakers.
 			j.logf("session %d: no sentence in %.0f s of audio; no speakers from here, windows from %.1f", ss.n, ss.svc, ss.at)
 			ss.failed = true
 			ss.s.close()
-			j.cur = nil
+			if j.cur == ss {
+				j.cur = nil
+			}
 			j.speakers, j.speakersOff = false, "no sentence in the first minutes"
-			j.open(&sess{at: ss.at, until: -1, why: "windows"}, false)
+			j.fails = 0
+			j.open(&sess{at: ss.at, until: ss.until, why: "windows"}, false)
 		case !ss.waitT.IsZero() && now.Sub(ss.waitT) > answerWait:
 			ss.failed = true
 			ss.s.close()
