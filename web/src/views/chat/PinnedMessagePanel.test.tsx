@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
-import { getQuotes, setQuotes } from "../../lib/drafts";
+import { setToken } from "../../lib/api";
+import { anchorOf } from "../../lib/comment-marks";
+import { textQuote } from "../../lib/comments";
+import { addQuote, getQuotes, setQuotes, type CommentImagePicker } from "../../lib/drafts";
+import { clearMemoryPages, feedCacheScope, writeMemoryPage } from "../../lib/feed-cache";
+import type { MessagePick } from "../../lib/message-pick";
 import {
   getMessagePins,
   pinMessage,
@@ -12,19 +17,59 @@ import {
   type PinJumpTarget,
 } from "../../lib/message-pins";
 import { closePanel, getPanel, getPanelHistory, openPanel, SidePanelHeaderContext } from "../../lib/panel";
+import { setStarredRows } from "../../lib/starred-rows";
+import { setStarredEnabled, setStarredSummary } from "../../lib/starred-summary";
+import { applyCompleteSessions } from "../../lib/store";
 import { SidePanel } from "../SidePanel";
+import {
+  ChatActionsContext,
+  registerChatActions,
+  resetLiveChatActionsForTests,
+  type ChatActions,
+} from "./chat-actions";
+import { preloadCommentBar } from "./CommentBarOverlay";
+import { CommentMarks } from "./CommentMarks";
 import PinnedMessagePanel, { type MessagePanel } from "./PinnedMessagePanel";
 import type { openShareSelection } from "./share-image";
 
 const toastSpy = vi.hoisted(() => vi.fn());
+const apiSpy = vi.hoisted(() => vi.fn());
 const openShareSelectionMock = vi.hoisted(() => vi.fn<typeof openShareSelection>(async () => {}));
 vi.mock("../../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../../ui/atoms")>()), toast: toastSpy }));
+vi.mock("../../lib/api", async (orig) => ({ ...(await orig<typeof import("../../lib/api")>()), api: apiSpy }));
 vi.mock("./share-image", async (orig) => ({ ...(await orig<typeof import("./share-image")>()), openShareSelection: openShareSelectionMock }));
+vi.mock("./FileCards", () => ({
+  ReplyFiles: ({ text, mid, cwd }: { text: string; mid: string; cwd?: string }) => (
+    <div data-mock-reply-files={mid} data-cwd={cwd ?? ""}>{text.length}</div>
+  ),
+}));
+vi.mock("./PortChips", () => ({
+  ReplyPorts: ({ mid, sid, cwd }: { text: string; mid: string; sid: string; cwd?: string }) => (
+    <div data-mock-reply-ports={`${mid}/${sid}`} data-cwd={cwd ?? ""} />
+  ),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+class FakeHighlight {
+  ranges: AbstractRange[];
+  constructor(...ranges: AbstractRange[]) {
+    this.ranges = ranges;
+  }
+}
+
 let host: HTMLDivElement;
 let root: Root;
+let highlightsMap: Map<string, FakeHighlight>;
+let origCSSDesc: PropertyDescriptor | undefined;
+let origHighlightDesc: PropertyDescriptor | undefined;
+let origResizeObserverDesc: PropertyDescriptor | undefined;
+let origGetClientRects: typeof Range.prototype.getClientRects;
+
+function restoreGlobalProp(name: string, desc: PropertyDescriptor | undefined) {
+  if (desc) Object.defineProperty(globalThis, name, desc);
+  else Reflect.deleteProperty(globalThis, name);
+}
 
 const flushSelection = async () => {
   await act(async () => {
@@ -32,13 +77,84 @@ const flushSelection = async () => {
   });
 };
 
+function makeLiveActions(overrides: Partial<ChatActions> = {}): ChatActions {
+  return {
+    draftKey: "m/s",
+    title: "Architecture Chat",
+    canCompose: true,
+    source: { mid: "m", sid: "s" },
+    speaker: "Persona",
+    assistant: true,
+    images: () => [],
+    ...overrides,
+  };
+}
+
+function highlightTexts(name: string): string[] {
+  const h = highlightsMap.get(name);
+  if (!h) return [];
+  return h.ranges.map((r) => (r as Range).toString());
+}
+
+function selectTextIn(el: Element, needle: string): Range {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node = walk.nextNode() as Text | null; node; node = walk.nextNode() as Text | null) {
+    const idx = node.data.indexOf(needle);
+    if (idx >= 0) {
+      const range = document.createRange();
+      range.setStart(node, idx);
+      range.setEnd(node, idx + needle.length);
+      const sel = document.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return range;
+    }
+  }
+  throw new Error(`Text "${needle}" not found`);
+}
+
+function setPaneRects(el: Element, rect = new DOMRect(600, 48, 560, 600)) {
+  el.getBoundingClientRect = () => rect;
+}
+
 beforeEach(async () => {
   await initI18n("en");
+  await preloadCommentBar();
   resetMessagePinsForTests();
+  resetLiveChatActionsForTests();
   closePanel();
   setQuotes("m/s", []);
   toastSpy.mockClear();
+  apiSpy.mockReset();
   openShareSelectionMock.mockClear();
+  clearMemoryPages();
+  setStarredEnabled(false);
+  setStarredSummary(null, false);
+  setStarredRows(new Map(), false);
+  setToken("");
+
+  highlightsMap = new Map();
+  origCSSDesc = Object.getOwnPropertyDescriptor(globalThis, "CSS");
+  origHighlightDesc = Object.getOwnPropertyDescriptor(globalThis, "Highlight");
+  origResizeObserverDesc = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+  origGetClientRects = Range.prototype.getClientRects;
+
+  Object.defineProperty(globalThis, "CSS", { configurable: true, writable: true, value: { highlights: highlightsMap } });
+  Object.defineProperty(globalThis, "Highlight", { configurable: true, writable: true, value: FakeHighlight });
+  Object.defineProperty(globalThis, "ResizeObserver", {
+    configurable: true,
+    writable: true,
+    value: class FakeResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  });
+  Range.prototype.getClientRects = function fakeRects() {
+    const rect = { left: 640, top: 120, right: 780, bottom: 140, width: 140, height: 20, x: 640, y: 120, toJSON: () => ({}) } as DOMRect;
+    return [rect] as unknown as DOMRectList;
+  };
+
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -50,7 +166,17 @@ afterEach(() => {
   document.getSelection()?.removeAllRanges();
   closePanel();
   resetMessagePinsForTests();
+  resetLiveChatActionsForTests();
   setQuotes("m/s", []);
+  clearMemoryPages();
+  setStarredEnabled(false);
+  setStarredSummary(null, false);
+  setStarredRows(new Map(), false);
+  setToken("");
+  restoreGlobalProp("CSS", origCSSDesc);
+  restoreGlobalProp("Highlight", origHighlightDesc);
+  restoreGlobalProp("ResizeObserver", origResizeObserverDesc);
+  Range.prototype.getClientRects = origGetClientRects;
   vi.restoreAllMocks();
 });
 
@@ -93,6 +219,8 @@ describe("PinnedMessagePanel", () => {
     expect(host.querySelector("table")).not.toBeNull();
     expect(host.querySelector("pre")).not.toBeNull();
     expect(host.querySelectorAll("li")).toHaveLength(2);
+    // Matching transcript anchor attributes are present on the message body.
+    expect(host.querySelector('[data-items="a1#0"][data-answer="true"]')).not.toBeNull();
     // Back from the side panel is wired through PanelHeader.
     const backBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("sidepanel.back")}"]`);
     expect(backBtn).not.toBeNull();
@@ -170,23 +298,22 @@ describe("PinnedMessagePanel", () => {
     });
 
     expect(host.querySelector("[data-pinned-message-body]")?.textContent).toContain("Snapshot message opened without pinning first.");
+    expect(host.querySelector('[data-items="u4"][data-user-bubble]')).not.toBeNull();
+    expect(host.querySelector('[data-items="u4"][data-answer]')).toBeNull();
     const pinBtn = host.querySelector<HTMLButtonElement>("[data-pinned-panel-pin]")!;
     expect(pinBtn.getAttribute("aria-pressed")).toBe("false");
     act(() => pinBtn.click());
     expect(toastSpy).toHaveBeenCalledWith(t("chat-messagepins.limit_reached", { max: 3 }), "info");
   });
 
-  it("shows floating Quote-to-ask bar on text selection, writes to left draft via addQuote, focuses composer, and cleans up", async () => {
-    // Mount a mock left-hand chat dock composer textarea so focusComposer() can target it.
-    const dock = document.createElement("div");
-    dock.dataset.chatDock = "";
-    const composer = document.createElement("textarea");
-    composer.dataset.composerInput = "";
-    composer.value = "Can you explain this part? ";
-    composer.getClientRects = () =>
-      [{ left: 0, top: 0, width: 300, height: 40, right: 300, bottom: 40, x: 0, y: 0, toJSON: () => ({}) }] as unknown as DOMRectList;
-    dock.append(composer);
-    document.body.append(dock);
+  it("opens unified CommentBar in writable sessions (C shortcut, inline comment, side question, share image, comment images) without rendering the read-only selection bar", async () => {
+    const sideQuestion = vi.fn();
+    const shareSelection = vi.fn();
+    const onAddCommentImages = vi.fn<CommentImagePicker>(async () => {});
+    const unregister = registerChatActions("m", "s", {
+      actions: makeLiveActions({ sideQuestion, shareSelection }),
+      onAddCommentImages,
+    });
 
     try {
       const panel: MessagePanel = {
@@ -202,62 +329,235 @@ describe("PinnedMessagePanel", () => {
       act(() => {
         root.render(<PinnedMessagePanel panel={panel} onClose={() => {}} />);
       });
+      const body = host.querySelector("[data-pinned-message-body]")!;
+      setPaneRects(body);
 
-      const paragraph = host.querySelector("[data-pinned-message-body] p")!;
-      const textNode = paragraph.firstChild!;
-      const range = document.createRange();
-      range.setStart(textNode, 0);
-      range.setEnd(textNode, "Deterministic state transitions".length);
-      const sel = document.getSelection()!;
-      sel.removeAllRanges();
-      sel.addRange(range);
-
+      selectTextIn(body, "Deterministic state transitions");
       act(() => {
         document.dispatchEvent(new Event("selectionchange"));
       });
       await flushSelection();
 
-      const quoteBtn = document.querySelector<HTMLButtonElement>("[data-pinned-quote-ask]");
-      expect(quoteBtn).not.toBeNull();
-      expect(quoteBtn?.textContent).toContain(t("chat-messagepins.quote_to_ask"));
+      const bar = document.querySelector("[data-comment-bar]");
+      expect(bar).not.toBeNull();
+      expect(document.querySelector("[data-pinned-selection-bar]")).toBeNull();
+      expect(bar!.querySelector(`button[aria-label="${t("chat-comments.copy_selection")}"]`)).not.toBeNull();
+      expect(bar!.querySelector(`button[aria-label="${t("chat-comments.share_image")}"]`)).not.toBeNull();
+      expect(bar!.querySelector(`button[aria-label="${t("side-question.action")}"]`)).not.toBeNull();
+      expect(bar!.querySelector(`button[aria-label="${t("chat-comments.add_images")}"]`)).not.toBeNull();
+      expect(bar!.querySelector("[data-comment-shortcut]")?.textContent).toBe("C");
 
+      // Pressing C focuses the inline comment input.
       act(() => {
-        quoteBtn!.click();
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }));
+      });
+      const input = bar!.querySelector<HTMLTextAreaElement>("textarea")!;
+      expect(document.activeElement).toBe(input);
+
+      // Save an empty-note quick quote directly via ✓.
+      act(() => {
+        bar!.querySelector<HTMLButtonElement>("[data-comment-save]")!.click();
       });
 
       const quotes = getQuotes("m/s").list;
       expect(quotes).toHaveLength(1);
       expect(quotes[0]).toMatchObject({
         text: "Deterministic state transitions",
-        from: "Persona",
+        comment: { body: "", anchor: { item: "a1#0" } },
       });
-      expect(document.activeElement).toBe(composer);
-      expect(document.querySelector("[data-pinned-selection-bar]")).toBeNull();
+      expect(host.querySelector('[data-comment-pin="1"]')).not.toBeNull();
+      expect(document.querySelector("[data-comment-bar]")).toBeNull();
 
-      // Re-select and collapse selection -> floating bar hides automatically.
-      const range2 = document.createRange();
-      range2.setStart(textNode, 0);
-      range2.setEnd(textNode, 13);
-      sel.removeAllRanges();
-      sel.addRange(range2);
+      // Re-selecting and clicking Side question delegates to ChatActions.sideQuestion.
+      selectTextIn(body, "UI feedback immediate");
       act(() => {
         document.dispatchEvent(new Event("selectionchange"));
       });
       await flushSelection();
-      expect(document.querySelector("[data-pinned-selection-bar]")).not.toBeNull();
+      const sideBtn = document.querySelector<HTMLButtonElement>(`[data-comment-bar] button[aria-label="${t("side-question.action")}"]`)!;
+      act(() => sideBtn.click());
+      expect(sideQuestion).toHaveBeenCalledWith(expect.objectContaining({
+        text: "UI feedback immediate",
+        source: { label: "Architecture Chat", url: "/s/m/s?at=a1%230" },
+      }));
 
-      sel.removeAllRanges();
+      // Re-selecting and clicking Share as image invokes ChatActions.shareSelection with a normalized snapshot.
+      selectTextIn(body, "keep UI feedback");
       act(() => {
         document.dispatchEvent(new Event("selectionchange"));
       });
       await flushSelection();
-      expect(document.querySelector("[data-pinned-selection-bar]")).toBeNull();
+      const shareBtn = document.querySelector<HTMLButtonElement>(`[data-comment-bar] button[aria-label="${t("chat-comments.share_image")}"]`)!;
+      await act(async () => {
+        shareBtn.click();
+        await vi.dynamicImportSettled();
+      });
+      await vi.waitFor(() => expect(shareSelection).toHaveBeenCalledTimes(1));
+      expect(shareSelection.mock.calls[0]![0]).toMatchObject({
+        role: "assistant",
+        itemId: "a1#0",
+        speaker: "Persona",
+      });
+      expect(shareSelection.mock.calls[0]![0].snapshot.plainText).toBe("keep UI feedback");
     } finally {
-      dock.remove();
+      unregister();
     }
   });
 
-  it("shares a normalized selection snapshot as an image from the side reading selection bar (#26108)", async () => {
+  it("keeps saved comment highlights and numbered pins live-synced across left transcript and PinnedMessagePanel with in-place edit and delete", async () => {
+    const actions = makeLiveActions();
+    const unregister = registerChatActions("m", "s", { actions });
+    const fullText = "Single source of truth keeps both reading panes aligned.";
+
+    function SplitView({ showPanel }: { showPanel: boolean }) {
+      const leftScroller = useRef<HTMLDivElement | null>(null);
+      return (
+        <div>
+          <ChatActionsContext.Provider value={actions}>
+            <div ref={leftScroller} data-left-transcript style={{ position: "relative" }}>
+              <div>
+                <div data-items="a1#0" data-answer="true">
+                  <p>{fullText}</p>
+                </div>
+              </div>
+              <CommentMarks scroller={leftScroller} />
+            </div>
+          </ChatActionsContext.Provider>
+          {showPanel && (
+            <PinnedMessagePanel
+              panel={{ kind: "message", mid: "m", sid: "s", id: "a1#0", role: "assistant", speaker: "Persona", text: fullText }}
+              onClose={() => {}}
+            />
+          )}
+        </div>
+      );
+    }
+
+    try {
+      act(() => {
+        root.render(<SplitView showPanel />);
+      });
+      const rightBody = host.querySelector("[data-pinned-message-body]")!;
+      setPaneRects(rightBody);
+
+      // Select words in the right panel and save a comment with an inline note.
+      selectTextIn(rightBody, "Single source of truth");
+      act(() => {
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      await flushSelection();
+
+      const input = document.querySelector<HTMLTextAreaElement>("[data-comment-bar] textarea")!;
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+        setter.call(input, "Check consistency");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      act(() => {
+        document.querySelector<HTMLButtonElement>("[data-comment-bar] [data-comment-save]")!.click();
+      });
+
+      // Both left transcript and right panel render pin #1 and contribute ranges to CSS.highlights.
+      const leftPin = host.querySelector<HTMLButtonElement>('[data-left-transcript] [data-comment-pin="1"]');
+      const rightPin = host.querySelector<HTMLButtonElement>('[data-pinned-message-body] [data-comment-pin="1"]');
+      expect(leftPin).not.toBeNull();
+      expect(rightPin).not.toBeNull();
+      expect(highlightTexts("persona-comment")).toEqual(["Single source of truth", "Single source of truth"]);
+      expect(getQuotes("m/s").list[0]?.comment?.body).toBe("Check consistency");
+
+      // Click the right panel's numbered pin to edit in place.
+      rightPin!.getBoundingClientRect = () => new DOMRect(790, 120, 16, 16);
+      act(() => rightPin!.click());
+      const editInput = document.querySelector<HTMLTextAreaElement>("[data-comment-bar] textarea")!;
+      expect(editInput.value).toBe("Check consistency");
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+        setter.call(editInput, "Updated note");
+        editInput.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      act(() => {
+        document.querySelector<HTMLButtonElement>("[data-comment-bar] [data-comment-save]")!.click();
+      });
+      expect(getQuotes("m/s").list[0]?.comment?.body).toBe("Updated note");
+
+      // Closing the right panel leaves the left transcript's highlight intact.
+      act(() => {
+        root.render(<SplitView showPanel={false} />);
+      });
+      expect(highlightTexts("persona-comment")).toEqual(["Single source of truth"]);
+
+      // Reopening the right panel restores both highlights, then deleting via right pin removes from both panes.
+      act(() => {
+        root.render(<SplitView showPanel />);
+      });
+      expect(highlightTexts("persona-comment")).toEqual(["Single source of truth", "Single source of truth"]);
+      const reopenedRightPin = host.querySelector<HTMLButtonElement>('[data-pinned-message-body] [data-comment-pin="1"]')!;
+      reopenedRightPin.getBoundingClientRect = () => new DOMRect(790, 120, 16, 16);
+      act(() => reopenedRightPin.click());
+      act(() => {
+        document.querySelector<HTMLButtonElement>("[data-comment-bar] [data-comment-delete]")!.click();
+      });
+      expect(getQuotes("m/s").list).toHaveLength(0);
+      expect(host.querySelector('[data-left-transcript] [data-comment-pin="1"]')).toBeNull();
+      expect(host.querySelector('[data-pinned-message-body] [data-comment-pin="1"]')).toBeNull();
+      expect(highlightsMap.has("persona-comment")).toBe(false);
+    } finally {
+      unregister();
+    }
+  });
+
+  it("degrades gracefully to copy + share-image selection bar when read-only (canCompose: false) or unmounted", async () => {
+    const shareSelection = vi.fn();
+    const unregister = registerChatActions("m", "s", {
+      actions: makeLiveActions({ canCompose: false, shareSelection }),
+    });
+
+    try {
+      const panel: MessagePanel = {
+        kind: "message",
+        mid: "m",
+        sid: "s",
+        id: "a1#0",
+        role: "assistant",
+        speaker: "Persona",
+        ts: "2026-12-08T10:15:00Z",
+        text: "Read-only archived content remains selectable for copying and sharing.",
+      };
+
+      act(() => {
+        root.render(<PinnedMessagePanel panel={panel} onClose={() => {}} />);
+      });
+      const body = host.querySelector("[data-pinned-message-body]")!;
+      setPaneRects(body);
+
+      selectTextIn(body, "archived content");
+      act(() => {
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      await flushSelection();
+
+      // Must NOT open CommentBar or offer write/quote controls.
+      expect(document.querySelector("[data-comment-bar]")).toBeNull();
+      const roBar = document.querySelector("[data-pinned-selection-bar]");
+      expect(roBar).not.toBeNull();
+      expect(roBar!.querySelector("[data-pinned-quote-ask]")).toBeNull();
+      expect(roBar!.querySelector("[data-pinned-selection-copy]")).not.toBeNull();
+      const shareBtn = roBar!.querySelector<HTMLButtonElement>("[data-pinned-selection-share-image]")!;
+      expect(shareBtn).not.toBeNull();
+
+      await act(async () => {
+        shareBtn.click();
+        await vi.dynamicImportSettled();
+      });
+      await vi.waitFor(() => expect(shareSelection).toHaveBeenCalledTimes(1));
+      expect(document.querySelector("[data-pinned-selection-bar]")).toBeNull();
+      expect(shareSelection.mock.calls[0]![0].snapshot.plainText).toBe("archived content");
+    } finally {
+      unregister();
+    }
+  });
+
+  it("shares a normalized selection snapshot as an image when no live ChatView is mounted (fallback path, #26108)", async () => {
     const panel: MessagePanel = {
       kind: "message",
       mid: "m",
@@ -289,6 +589,7 @@ describe("PinnedMessagePanel", () => {
     });
     await flushSelection();
 
+    expect(document.querySelector("[data-comment-bar]")).toBeNull();
     const shareBtn = document.querySelector<HTMLButtonElement>("[data-pinned-selection-share-image]");
     expect(shareBtn).not.toBeNull();
     expect(shareBtn?.getAttribute("aria-label")).toBe(t("chat-messagepins.share_image"));
@@ -384,5 +685,261 @@ describe("PinnedMessagePanel", () => {
 
     expect(host.querySelector("aside")?.getAttribute("aria-label")).toBe(t("chat-messagepins.panel_title"));
     expect(host.querySelector('[data-pinned-message-panel="a1#0"]')?.textContent).toContain("Lazy loaded side-by-side message body.");
+  });
+
+  it("renders MessageActions bar with Copy/Fork/More (Quote/Forward/Share/Star/Publish), omits duplicate pin controls, and blocks left-pane pick checkboxes", async () => {
+    setToken("test-pinned-star-token");
+    setStarredEnabled(true);
+    setStarredSummary(0, true);
+    setStarredRows(new Map(), true);
+    writeMemoryPage(feedCacheScope(), {
+      machineID: "m",
+      sessionID: "s",
+      hasMore: false,
+      items: [
+        {
+          id: "a1#0",
+          kind: "text",
+          role: "assistant",
+          text: "Whole message actions parity test.",
+          seq: 11,
+          source_fingerprint: "fp-a1",
+          text_lang: "zh",
+        },
+      ],
+    });
+
+    const forward = vi.fn();
+    const shareImage = vi.fn();
+    const fork = vi.fn();
+    const publishReview = vi.fn();
+    const unregister = registerChatActions("m", "s", {
+      actions: makeLiveActions({
+        forward,
+        shareImage,
+        fork,
+        publishReview,
+        // Simulate left transcript currently in multi-select picking mode: must NOT turn side panel into checkboxes.
+        pick: {
+          has: () => true,
+          toggle: vi.fn(),
+        } as unknown as MessagePick,
+      }),
+    });
+
+    try {
+      const panel: MessagePanel = {
+        kind: "message",
+        mid: "m",
+        sid: "s",
+        id: "a1#0",
+        role: "assistant",
+        speaker: "Persona",
+        ts: "2026-12-09T10:00:00Z",
+        text: "Whole message actions parity test.",
+      };
+
+      await act(async () => {
+        root.render(<PinnedMessagePanel panel={panel} onClose={() => {}} />);
+        await vi.dynamicImportSettled();
+      });
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+
+      // Left-pane pick mode is stripped from panel ChatActionsContext.
+      expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+      expect(host.querySelector('[data-items="a1#0"]')?.getAttribute("data-source-fingerprint")).toBe("fp-a1");
+
+      // ReplyBar is mounted and visible at rest (LatestReplyId) without duplicate pin button.
+      const replyBar = host.querySelector<HTMLElement>("[data-reply-bar]")!;
+      expect(replyBar).not.toBeNull();
+      expect(replyBar.querySelector("[data-pin-toggle]")).toBeNull();
+      expect(replyBar.querySelector('[data-testid="reply-translate"]')).not.toBeNull();
+
+      // Fork button triggers ChatActions.fork.
+      const forkBtn = replyBar.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-messageactions.fork_chat")}"]`)!;
+      expect(forkBtn).not.toBeNull();
+      act(() => forkBtn.click());
+      expect(fork).toHaveBeenCalledWith("a1#0");
+
+      // More menu includes Quote, Forward, Share as image, Use as context, Star, Publish review — never duplicate Pin or Side read.
+      const moreBtn = replyBar.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-replybar.more_actions")}"]`)!;
+      act(() => moreBtn.click());
+
+      const menuLabels = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].map((el) => el.textContent?.trim() ?? "");
+      const labels = menuLabels();
+      expect(labels).toContain(t("chat-messageactions.quote"));
+      expect(labels).toContain(t("chat-forward.forward"));
+      expect(labels).toContain(t("chat-messageactions.share_image"));
+      expect(labels).toContain(t("chat-messageactions.use_as_context"));
+      expect(labels).toContain(t("starred.star"));
+      expect(labels).toContain(t("review-sharing.action"));
+      expect(labels).not.toContain(t("chat-messagepins.pin"));
+      expect(labels).not.toContain(t("chat-messagepins.unpin"));
+      expect(labels).not.toContain(t("chat-messagepins.open_side_panel"));
+
+      // Clicking Forward delegates to ChatActions.forward with item metadata.
+      const forwardItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) => el.textContent?.includes(t("chat-forward.forward")))!;
+      act(() => forwardItem.click());
+      expect(forward).toHaveBeenCalledWith(expect.objectContaining({ itemId: "a1#0", isUser: false, text: "Whole message actions parity test." }));
+
+      // Clicking Share as image delegates to ChatActions.shareImage.
+      act(() => moreBtn.click());
+      const shareItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) => el.textContent?.includes(t("chat-messageactions.share_image")))!;
+      act(() => shareItem.click());
+      expect(shareImage).toHaveBeenCalledWith(expect.objectContaining({ itemId: "a1#0", isUser: false, text: "Whole message actions parity test." }));
+    } finally {
+      unregister();
+    }
+  });
+
+  it("supports whole-message translation in PinnedMessagePanel without conflicting with CommentMarks anchors", async () => {
+    setToken("test-pinned-translate-token");
+    apiSpy.mockResolvedValue({ text: "Translated **overview**." });
+    const unregister = registerChatActions("m", "s", {
+      actions: makeLiveActions(),
+    });
+
+    try {
+      const original = "Original overview paragraph.";
+      const panel: MessagePanel = {
+        kind: "message",
+        mid: "m",
+        sid: "s",
+        id: "a-tr#0",
+        role: "assistant",
+        speaker: "Persona",
+        text: original,
+      };
+
+      await act(async () => {
+        root.render(<PinnedMessagePanel panel={panel} onClose={() => {}} />);
+        await vi.dynamicImportSettled();
+      });
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+
+      // Seed a comment anchored to the original text inside the panel.
+      const body = host.querySelector("[data-pinned-message-body]")!;
+      const range = selectTextIn(body, "overview");
+      const anchor = anchorOf(range)!;
+      expect(anchor).toMatchObject({ item: "a-tr#0", version: "original", exact: "overview" });
+      act(() => {
+        addQuote("m/s", textQuote("overview", anchor), false);
+      });
+      expect(host.querySelector('[data-comment-pin="1"]')).not.toBeNull();
+      expect(highlightTexts("persona-comment")).toEqual(["overview"]);
+
+      // Trigger whole-message translation via MessageActions ReplyBar.
+      const translateBtn = host.querySelector<HTMLButtonElement>('[data-reply-bar] [data-testid="reply-translate"]')!;
+      expect(translateBtn).not.toBeNull();
+      await act(async () => {
+        translateBtn.click();
+        await vi.dynamicImportSettled();
+      });
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+
+      expect(apiSpy).toHaveBeenCalledWith("/translate/message", expect.objectContaining({
+        json: { text: original, target: "en", stream: true },
+      }));
+      const translatedEl = host.querySelector('[data-reply-translation="en"][data-items="a-tr#0"][data-answer="true"]');
+      expect(translatedEl).not.toBeNull();
+      expect(translatedEl!.querySelector("strong")?.textContent).toBe("overview");
+
+      // Toggling back to original restores the original comment pin and highlight cleanly.
+      await act(async () => {
+        translateBtn.click();
+        await vi.dynamicImportSettled();
+      });
+      await flushSelection();
+      expect(host.querySelector('[data-reply-translation]')).toBeNull();
+      expect(host.querySelector('[data-comment-pin="1"]')).not.toBeNull();
+      expect(highlightTexts("persona-comment")).toEqual(["overview"]);
+    } finally {
+      unregister();
+    }
+  });
+
+  it("provides CardItem + CardConversation context and mounts LazyReplyFiles / LazyReplyPorts for assistant messages only", async () => {
+    applyCompleteSessions([
+      {
+        machine_id: "m",
+        session_id: "s",
+        title: "Dev Chat",
+        cwd: "/repo/app",
+        status: "idle",
+        updated_at: "2026-12-09T10:00:00Z",
+      },
+    ]);
+    const unregister = registerChatActions("m", "s", {
+      actions: makeLiveActions({ assistant: true }),
+    });
+
+    const cardBlock = JSON.stringify({
+      title: "Deployment Check",
+      fallback: "Deployment fallback summary",
+      sections: [{ items: [{ type: "text", text: "All checks green" }] }],
+    });
+    const assistantText = [
+      "See `/repo/app/report.pdf` and preview at http://localhost:3000/dashboard.",
+      "",
+      "```persona-view",
+      cardBlock,
+      "```",
+    ].join("\n");
+
+    try {
+      await act(async () => {
+        root.render(
+          <PinnedMessagePanel
+            panel={{ kind: "message", mid: "m", sid: "s", id: "a-rich#0", role: "assistant", speaker: "Persona", text: assistantText }}
+            onClose={() => {}}
+          />,
+        );
+        await vi.dynamicImportSettled();
+      });
+
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-mock-reply-files="m"]')).not.toBeNull();
+        expect(host.querySelector('[data-mock-reply-ports="m/s"]')).not.toBeNull();
+        expect(host.querySelector('[data-assistant-card="persona-view"]')).not.toBeNull();
+        expect(host.textContent).toContain("All checks green");
+      });
+
+      const filesStrip = host.querySelector<HTMLElement>('[data-mock-reply-files="m"]')!;
+      const portsStrip = host.querySelector<HTMLElement>('[data-mock-reply-ports="m/s"]')!;
+      expect(filesStrip.dataset.cwd).toBe("/repo/app");
+      expect(portsStrip.dataset.cwd).toBe("/repo/app");
+      // File and port strips stay outside [data-items] so comment offsets match the left transcript.
+      const anchorEl = host.querySelector('[data-items="a-rich#0"]')!;
+      expect(anchorEl.contains(filesStrip)).toBe(false);
+      expect(anchorEl.contains(portsStrip)).toBe(false);
+      // persona-view card resolves CardItem + CardConversation context and computes its block cardKey.
+      const cardEl = host.querySelector<HTMLElement>('[data-assistant-card="persona-view"]')!;
+      expect(cardEl.getAttribute("data-card-key")).toBe("a-rich#0/0");
+      expect(host.textContent).toContain("Deployment Check");
+      expect(host.textContent).toContain("All checks green");
+
+      // User messages do NOT render LazyReplyFiles, LazyReplyPorts, or whole-message translation button.
+      await act(async () => {
+        root.render(
+          <PinnedMessagePanel
+            panel={{ kind: "message", mid: "m", sid: "s", id: "u-rich#0", role: "user", text: "Check /repo/app/report.pdf at http://localhost:3000." }}
+            onClose={() => {}}
+          />,
+        );
+        await vi.dynamicImportSettled();
+      });
+      expect(host.querySelector("[data-mock-reply-files]")).toBeNull();
+      expect(host.querySelector("[data-mock-reply-ports]")).toBeNull();
+      expect(host.querySelector('[data-reply-bar] [data-testid="reply-translate"]')).toBeNull();
+      expect(host.querySelector("[data-reply-bar]")).not.toBeNull();
+    } finally {
+      unregister();
+    }
   });
 });

@@ -211,8 +211,8 @@ export function MessageActions({
   const touch = useMedia(NO_HOVER);
   const latest = useIsLatestMessage(ts);
   const latestReplyId = useContext(LatestReplyId);
-  const pinned = Boolean(itemId && itemId === latestReplyId);
   const forwarded = itemId ?? messageId;
+  const pinned = Boolean(forwarded && forwarded === latestReplyId);
   const pick: ForwardPick | undefined = forwarded ? { itemId: forwarded, text, isUser: Boolean(isUser), ts, images, photos } : undefined;
   const chat = useChatActions();
   const [starAvailable, setStarAvailable] = useState<"read" | "write" | null>(null);
@@ -363,7 +363,7 @@ export function MessageActions({
       {interactive && canTranslate && translation.notice && <p role="status" className="mt-1 text-xs text-ink-3">{translation.notice}</p>}
       {!interactive || picking ? null : bar ? (
         <Suspense fallback={<div data-reply-bar="loading" className="mt-1.5 hidden h-6 [@media(hover:hover)]:block" />}>
-          <ReplyBar text={text} copy={shownText} ts={ts} pinned={pinned} itemId={itemId} pick={pick} more={actions} star={starAvailable ? starSource : undefined} pin={pinSource} loadStar={completeText} usage={usage} usageMs={usageMs} ttftMs={ttftMs} persona={chat?.assistant} translation={translateButton ? translation : undefined} />
+          <ReplyBar text={text} copy={shownText} ts={ts} pinned={pinned} itemId={itemId} isUser={isUser} pick={pick} more={actions} star={starAvailable ? starSource : undefined} pin={pinSource} loadStar={completeText} usage={usage} usageMs={usageMs} ttftMs={ttftMs} persona={chat?.assistant} translation={translateButton ? translation : undefined} />
         </Suspense>
       ) : (side || corner) && (
       <div

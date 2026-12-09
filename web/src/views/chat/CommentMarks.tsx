@@ -549,8 +549,14 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     [key, visitMessage],
   );
 
+  useEffect(() => {
+    if (can) return;
+    closeDraft();
+    setEditingPin(null);
+  }, [can, closeDraft]);
+
   const openPin = (id: string, e: React.MouseEvent<HTMLButtonElement>) => {
-    if (editingPinRef.current?.id === id) return;
+    if (!can || editingPinRef.current?.id === id) return;
     keepDraft();
     syncBounds();
     // Previous pin edits are already live-persisted. Escape restores this pin's note and images.
@@ -582,7 +588,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
 
   const jumpToPin = useCallback(
     (id: string) => {
-      if (!jumpToComment(id)) {
+      if (!visitMessage || !jumpToComment(id)) {
         const el = scroller.current;
         const btn = el
           ? [...el.querySelectorAll<HTMLElement>("[data-comment-pin-id]")].find((node) => node.dataset.commentPinId === id)
@@ -591,7 +597,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       }
       requestAnimationFrame(reposition);
     },
-    [scroller, reposition],
+    [scroller, reposition, visitMessage],
   );
 
   return (

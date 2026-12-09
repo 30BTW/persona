@@ -1,13 +1,13 @@
 // What the chat's message parts need from the chat around them: where quotes, edits and edited images go (the
 // composer's draft key), whether it takes them now, and the conversation's images for the viewer to page through.
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
 import type { ForwardPick } from "../../lib/forward";
 import type { ShareSelectionInput } from "../../lib/share-image";
 import type { MessagePick } from "../../lib/message-pick";
 import type { RewindRestore } from "../../lib/rewind";
 import type { UserMessage } from "../../lib/turns";
 import type { Item } from "../../lib/types";
-import type { DraftQuote } from "../../lib/drafts";
+import type { CommentImagePicker, DraftQuote } from "../../lib/drafts";
 
 export interface ChatActions {
   draftKey: string;
@@ -88,4 +88,64 @@ export const ChatActionsContext = createContext<ChatActions | null>(null);
 
 export function useChatActions(): ChatActions | null {
   return useContext(ChatActionsContext);
+}
+
+/** Live conversation runtime exposed by a mounted ChatView so sibling side panels (e.g. PinnedMessagePanel) can
+ *  share the exact same ChatActions and comment-image picker without duplicating selection or action wiring. */
+export interface LiveChatActions {
+  actions: ChatActions;
+  onAddCommentImages?: CommentImagePicker;
+}
+
+const liveChatActions = new Map<string, LiveChatActions[]>();
+const liveChatListeners = new Set<() => void>();
+
+function liveChatKey(mid: string, sid: string): string {
+  return `${mid}/${sid}`;
+}
+
+function notifyLiveChatActions(): void {
+  for (const listener of liveChatListeners) listener();
+}
+
+function subscribeLiveChatActions(listener: () => void): () => void {
+  liveChatListeners.add(listener);
+  return () => {
+    liveChatListeners.delete(listener);
+  };
+}
+
+/** Register the mounted ChatView's live actions for `(mid, sid)`; returns a cleanup function for unmount/update. */
+export function registerChatActions(mid: string, sid: string, entry: LiveChatActions): () => void {
+  if (!mid || !sid) return () => {};
+  const key = liveChatKey(mid, sid);
+  liveChatActions.set(key, [...(liveChatActions.get(key) ?? []), entry]);
+  notifyLiveChatActions();
+  return () => {
+    const rest = (liveChatActions.get(key) ?? []).filter((item) => item !== entry);
+    if (rest.length > 0) liveChatActions.set(key, rest);
+    else liveChatActions.delete(key);
+    notifyLiveChatActions();
+  };
+}
+
+export function getLiveChatActions(mid: string, sid: string): LiveChatActions | null {
+  if (!mid || !sid) return null;
+  const list = liveChatActions.get(liveChatKey(mid, sid));
+  return list?.[list.length - 1] ?? null;
+}
+
+export function useLiveChatActions(mid: string, sid: string): LiveChatActions | null {
+  return useSyncExternalStore(
+    subscribeLiveChatActions,
+    () => getLiveChatActions(mid, sid),
+    () => null,
+  );
+}
+
+/** Test-only helper to clear registered live chat actions. */
+export function resetLiveChatActionsForTests(): void {
+  if (liveChatActions.size === 0) return;
+  liveChatActions.clear();
+  notifyLiveChatActions();
 }

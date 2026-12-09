@@ -767,4 +767,89 @@ describe("CommentMarks multi-instance CSS.highlights coordination", () => {
       dock.remove();
     }
   });
+
+  it("keeps secondary pane Back-to-quote local without hijacking a mounted primary transcript", async () => {
+    await preloadCommentBar();
+    Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(any-pointer: fine)",
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }));
+    const origRaf = window.requestAnimationFrame;
+    window.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    };
+
+    try {
+      const key = "test-secondary-pane-jump";
+      const primaryVisit = vi.fn();
+      mountPane(<ChatPane draftKey={key} itemId="m1" text="Shared passage across panes." visitMessage={primaryVisit} />);
+
+      function SecondaryPane() {
+        const scroller = useRef<HTMLDivElement | null>(null);
+        return (
+          <ChatActionsContext.Provider value={makeActions(key)}>
+            <div ref={scroller} style={{ position: "relative" }}>
+              <div>
+                <div data-items="m1"><p>Shared passage across panes.</p></div>
+              </div>
+              <CommentMarks scroller={scroller} />
+            </div>
+          </ChatActionsContext.Provider>
+        );
+      }
+
+      const secondary = mountPane(<SecondaryPane />);
+      const scroller = secondary.host.firstElementChild as HTMLDivElement;
+      scroller.getBoundingClientRect = () => new DOMRect(720, 48, 520, 612);
+      seedComment(key, "m1", "Shared passage across panes.", "across panes");
+
+      const pin = secondary.host.querySelector<HTMLButtonElement>('[data-comment-pin="1"]')!;
+      const scrollIntoView = vi.fn();
+      pin.scrollIntoView = scrollIntoView;
+      let pinTop = 180;
+      pin.getBoundingClientRect = () => new DOMRect(860, pinTop, 16, 16);
+
+      act(() => pin.click());
+      act(() => {
+        pinTop = -40;
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      const jumpBtn = document.querySelector<HTMLButtonElement>("[data-comment-bar] [data-comment-jump]")!;
+      expect(jumpBtn).not.toBeNull();
+      act(() => jumpBtn.click());
+      expect(primaryVisit).not.toHaveBeenCalled();
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    } finally {
+      window.requestAnimationFrame = origRaf;
+    }
+  });
+
+  it("closes an active pin editor and ignores pin clicks when canCompose is false", async () => {
+    await preloadCommentBar();
+    const key = "test-readonly-pin-guard";
+    const entry = mountPane(<ChatPane draftKey={key} itemId="m1" text="Read-only guard words." />);
+    seedComment(key, "m1", "Read-only guard words.", "guard words");
+
+    const pin = entry.host.querySelector<HTMLButtonElement>('[data-comment-pin="1"]')!;
+    act(() => pin.click());
+    expect(document.querySelector("[data-comment-bar]")).not.toBeNull();
+
+    act(() => {
+      entry.root.render(<ChatPane draftKey={key} itemId="m1" text="Read-only guard words." actions={{ canCompose: false }} />);
+    });
+    expect(document.querySelector("[data-comment-bar]")).toBeNull();
+
+    act(() => {
+      entry.host.querySelector<HTMLButtonElement>('[data-comment-pin="1"]')!.click();
+    });
+    expect(document.querySelector("[data-comment-bar]")).toBeNull();
+  });
 });
