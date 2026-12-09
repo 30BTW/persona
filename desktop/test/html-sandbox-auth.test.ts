@@ -289,3 +289,123 @@ test("concurrent updateDetached with identical HTML works regardless of completi
     "failed load before onBeforeRequest must revoke its unused authorization token",
   );
 });
+
+test("overlapping updateDetached calls on the same view with identical HTML do not clobber pending navigation authorization", async t => {
+  const { ipcMain, session, HtmlSandboxController } = await loadController(t);
+  const hubSession = createFakeSession(true);
+  const detachedSession = session.fromPartition(HTML_SANDBOX_PARTITION);
+  const win = createFakeMainWindow(hubSession);
+
+  let loadSeq = 0;
+  let releaseSecondUpdate!: () => void;
+  const secondUpdateGate = new Promise<void>(resolve => { releaseSecondUpdate = resolve; });
+  let createdView: ControlledView | undefined;
+
+  const controller = new HtmlSandboxController(win as unknown as BrowserWindow, {
+    onEvent() {},
+    getDetachedSession: () => detachedSession as unknown as Session,
+    createView: () => {
+      createdView = createControlledView(detachedSession, async () => {
+        loadSeq++;
+        // Call 1 is openDetached, Call 2 is first updateDetached, Call 3 is overlapping second updateDetached.
+        if (loadSeq === 3) await secondUpdateGate;
+        return "continue";
+      });
+      return createdView as unknown as WebContentsView;
+    },
+    ipc: ipcMain as unknown as typeof import("electron").ipcMain,
+  });
+  t.after(() => controller.dispose());
+  assert.equal(controller.install().verified, true);
+
+  const bounds = { x: 0, y: 0, width: 320, height: 240 };
+  assert.deepEqual(
+    await controller.openDetached({ id: "same-view", displayMode: "side_panel", html: "<p>init</p>", nonce: "n1", bounds }),
+    { ok: true },
+  );
+
+  const html = "<p>Shared update</p>";
+  const upd1 = controller.updateDetached({ id: "same-view", html });
+  const upd2 = controller.updateDetached({ id: "same-view", html });
+
+  assert.deepEqual(await upd1, { ok: true });
+  releaseSecondUpdate();
+  assert.deepEqual(
+    await upd2,
+    { ok: true },
+    "completing the first updateDetached must not clear the overlapping updateDetached's pending navigation allowance",
+  );
+
+  // Neither will-frame-navigate nor onBeforeRequest may permit a replay after both updates finish.
+  const dataURL = encodeDetachedHtmlDataURL(html);
+  let replayPrevented = false;
+  createdView!.webContents.emit("will-frame-navigate", {
+    url: dataURL,
+    isMainFrame: true,
+    frame: createdView!.webContents.mainFrame,
+    initiator: null,
+    preventDefault() { replayPrevented = true; },
+  });
+  assert.equal(replayPrevented, true, "will-frame-navigate must deny replay after pending navigations complete");
+  assert.equal(queryBeforeRequest(detachedSession, dataURL), false);
+});
+
+test("openDetached and updateDetached do not return ok when the view is closed, replaced, or disposed during loadURL", async t => {
+  const { ipcMain, session, HtmlSandboxController } = await loadController(t);
+  const hubSession = createFakeSession(true);
+  const detachedSession = session.fromPartition(HTML_SANDBOX_PARTITION);
+  const win = createFakeMainWindow(hubSession);
+
+  const gates: Array<() => void> = [];
+  let pauseNextLoad = false;
+
+  const controller = new HtmlSandboxController(win as unknown as BrowserWindow, {
+    onEvent() {},
+    getDetachedSession: () => detachedSession as unknown as Session,
+    createView: () => {
+      const view = createControlledView(detachedSession, async () => {
+        if (pauseNextLoad) {
+          pauseNextLoad = false;
+          await new Promise<void>(resolve => { gates.push(resolve); });
+        }
+        return "continue";
+      });
+      return view as unknown as WebContentsView;
+    },
+    ipc: ipcMain as unknown as typeof import("electron").ipcMain,
+  });
+  t.after(() => controller.dispose());
+  assert.equal(controller.install().verified, true);
+
+  const bounds = { x: 0, y: 0, width: 320, height: 240 };
+
+  // 1) View closed while openDetached is awaiting loadURL.
+  pauseNextLoad = true;
+  const closedOpen = controller.openDetached({ id: "v-close", displayMode: "side_panel", html: "<p>1</p>", nonce: "n1", bounds });
+  await controller.closeDetached("v-close");
+  gates.shift()!();
+  assert.deepEqual(await closedOpen, { ok: false, error: "load_failed" });
+
+  // 2) View replaced by a newer openDetached with the same id while the first openDetached is awaiting loadURL.
+  pauseNextLoad = true;
+  const staleOpen = controller.openDetached({ id: "v-replace", displayMode: "side_panel", html: "<p>old</p>", nonce: "n-old", bounds });
+  const freshOpen = await controller.openDetached({ id: "v-replace", displayMode: "side_panel", html: "<p>new</p>", nonce: "n-new", bounds });
+  assert.deepEqual(freshOpen, { ok: true });
+  gates.shift()!();
+  assert.deepEqual(await staleOpen, { ok: false, error: "load_failed" });
+  assert.equal(win.contentView.childViews.length, 1, "replacement view must remain attached");
+
+  // 3) View closed while updateDetached is awaiting loadURL.
+  pauseNextLoad = true;
+  const closedUpdate = controller.updateDetached({ id: "v-replace", html: "<p>updated</p>" });
+  await controller.closeDetached("v-replace");
+  gates.shift()!();
+  assert.deepEqual(await closedUpdate, { ok: false, error: "not_found" });
+
+  // 4) Controller disposed while openDetached is awaiting loadURL.
+  pauseNextLoad = true;
+  const disposedOpen = controller.openDetached({ id: "v-dispose", displayMode: "side_panel", html: "<p>dispose</p>", nonce: "n-d", bounds });
+  controller.dispose();
+  gates.shift()!();
+  assert.deepEqual(await disposedOpen, { ok: false, error: "sandbox_unverified" });
+});

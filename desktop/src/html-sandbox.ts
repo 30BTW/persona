@@ -31,13 +31,17 @@ import type { DesktopHtmlSandboxIPC } from "./html-sandbox-policy.js";
 
 export * from "./html-sandbox-policy.js";
 
+interface PendingNavigation {
+  readonly url: string;
+}
+
 interface DetachedViewEntry {
   readonly id: string;
   readonly nonce: string;
   displayMode: DesktopHtmlSandboxDisplayMode;
   readonly view: WebContentsView;
   readonly contents: WebContents;
-  pendingNavigationURL: string | undefined;
+  readonly pendingNavigations: Set<PendingNavigation>;
 }
 
 interface DocumentAuthorization {
@@ -246,7 +250,7 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
       displayMode: options.displayMode,
       view,
       contents,
-      pendingNavigationURL: undefined,
+      pendingNavigations: new Set(),
     };
     this.hardenDetachedWebContents(entry);
     this.views.set(options.id, entry);
@@ -263,8 +267,9 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
     this.window.contentView.addChildView(view);
 
     const dataURL = encodeDetachedHtmlDataURL(options.html);
+    const pendingNav: PendingNavigation = { url: dataURL };
     this.authorizeDocumentOnce(dataURL);
-    entry.pendingNavigationURL = dataURL;
+    entry.pendingNavigations.add(pendingNav);
     try {
       await contents.loadURL(dataURL);
     } catch (error) {
@@ -278,11 +283,23 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
         if (this.views.get(options.id) === entry) {
           this.destroyEntry(options.id, false);
         }
+        if (this.disposed || this.window.isDestroyed() || !this.verified) {
+          return { ok: false, error: "sandbox_unverified" };
+        }
         return { ok: false, error: "load_failed" };
       }
     } finally {
-      if (entry.pendingNavigationURL === dataURL) entry.pendingNavigationURL = undefined;
+      entry.pendingNavigations.delete(pendingNav);
       this.releaseAuthorizedDocument(dataURL);
+    }
+    if (this.disposed || this.window.isDestroyed() || !this.verified) {
+      if (this.views.get(options.id) === entry) {
+        this.destroyEntry(options.id, false);
+      }
+      return { ok: false, error: "sandbox_unverified" };
+    }
+    if (this.views.get(options.id) !== entry || entry.contents.isDestroyed()) {
+      return { ok: false, error: "load_failed" };
     }
     return { ok: true };
   }
@@ -305,8 +322,9 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
     if (options.visible !== undefined) entry.view.setVisible(options.visible);
     if (options.html !== undefined) {
       const dataURL = encodeDetachedHtmlDataURL(options.html);
+      const pendingNav: PendingNavigation = { url: dataURL };
       this.authorizeDocumentOnce(dataURL);
-      entry.pendingNavigationURL = dataURL;
+      entry.pendingNavigations.add(pendingNav);
       try {
         await entry.contents.loadURL(dataURL);
       } catch (error) {
@@ -315,11 +333,23 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
           entry.contents.getURL() === dataURL &&
           (error as { code?: unknown } | undefined)?.code === "ERR_ABORTED";
         if (!blockedEscapeAfterCommit) {
+          if (this.disposed || this.window.isDestroyed() || !this.verified) {
+            return { ok: false, error: "sandbox_unverified" };
+          }
+          if (this.views.get(options.id) !== entry || entry.contents.isDestroyed()) {
+            return { ok: false, error: "not_found" };
+          }
           return { ok: false, error: "load_failed" };
         }
       } finally {
-        if (entry.pendingNavigationURL === dataURL) entry.pendingNavigationURL = undefined;
+        entry.pendingNavigations.delete(pendingNav);
         this.releaseAuthorizedDocument(dataURL);
+      }
+      if (this.disposed || this.window.isDestroyed() || !this.verified) {
+        return { ok: false, error: "sandbox_unverified" };
+      }
+      if (this.views.get(options.id) !== entry || entry.contents.isDestroyed()) {
+        return { ok: false, error: "not_found" };
       }
     }
     return { ok: true };
@@ -391,10 +421,14 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
     contents.on("will-navigate", event => event.preventDefault());
     contents.on("will-redirect", event => event.preventDefault());
     contents.on("will-frame-navigate", details => {
-      // Permit only the single host-initiated `loadURL(data:text/html;...)` navigation on mainFrame.
-      if (details.isMainFrame && details.initiator == null && entry.pendingNavigationURL === details.url) {
-        entry.pendingNavigationURL = undefined;
-        return;
+      // Permit only a single host-initiated `loadURL(data:text/html;...)` navigation on mainFrame.
+      if (details.isMainFrame && details.initiator == null) {
+        for (const pendingNav of entry.pendingNavigations) {
+          if (pendingNav.url === details.url) {
+            entry.pendingNavigations.delete(pendingNav);
+            return;
+          }
+        }
       }
       details.preventDefault();
     });
@@ -451,6 +485,7 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
   private destroyEntry(id: string, emitClosed: boolean): void {
     const entry = this.views.get(id);
     if (!entry) return;
+    entry.pendingNavigations.clear();
     this.views.delete(id);
     this.viewsByContents.delete(entry.contents);
     try {
