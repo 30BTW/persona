@@ -394,9 +394,11 @@ TEST_SIGNING=(CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manu
                    FAKE=str(self.root))
         env.update(options)
         # A short injected deadline belongs to the readiness/probe only, not to
-        # build/simulator setup that must start it on slower Darwin hosts.
+        # build/simulator setup that must start it on slower Darwin hosts. The cases
+        # that test the deadline set their own; 30 s, not 10, keeps a loaded Mac's
+        # readiness step (2-6 s here, more while other builds run) inside it (#28077).
         if "TEST_STEP_TIMEOUT" not in options:
-            env["TEST_STEP_TIMEOUT"] = "10"
+            env["TEST_STEP_TIMEOUT"] = "30"
         env.setdefault("FULL_RESULT_SUITE", "TypeScaleTests,IconVocabularyTests,TokenRatchetTests,StyleSpecTests")
         # The injected readiness/probe deadline stays short. Stop-aware final
         # evidence collection also detects a parent shell that exited before its
