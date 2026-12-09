@@ -144,8 +144,9 @@ private struct PinnedCodeBar: ViewModifier {
 }
 
 /// A reply's quote as Telegram draws it (#2984): the accent bar on the left of a faint accent card, a quote mark at its
-/// top right. A long one is folded to a few lines, fading out: a tap on it opens it, its chevron folds it again. A
-/// quote still being written is never folded (`replyStreaming`): it would fold and unfold as its words came.
+/// top right. A long one is folded to a few lines, fading out: a tap on it opens it, and Show Full Text / Show Less
+/// under it opens and folds it. A quote still being written is never folded (`replyStreaming`): it would fold and
+/// unfold as its words came.
 /// Whether it is open and how tall its words are live outside the view (`QuoteFold`, by its message and its words), so
 /// the copy a long press lifts shows it as the chat does from its first frame (#3188).
 struct ReplyQuote: View {
@@ -165,7 +166,19 @@ struct ReplyQuote: View {
         let state = replyKey.isEmpty ? own : QuoteFold.of(replyKey, config.content.renderMarkdown())
         // Long enough to fold: more than a line past what a folded one shows.
         let folds = !streaming && (height > 0 ? height : state.height) > fold + Theme.Space.xl
-        quote(state, folds: folds, folded: folds && !state.open)
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            quote(state, folds: folds, folded: folds && !state.open)
+            // A long quote says it folds: the shared Full Text fold under it (3.10.1 `.full`; the owner chose this on
+            // 2026-12-09, #23900), where an icon alone at its corner used to.
+            if folds {
+                DisclosureButton(kind: .full, open: state.open, identifier: "quote-fold") {
+                    withAnimation(Theme.Motion.layout) { state.open.toggle() }
+                }
+                // Its words are a control's, not the reply's: what reads a message's lines (a lift's selection,
+                // `readingShownWords`) must not count them.
+                .transformPreference(Text.LayoutKey.self) { $0 = [] }
+            }
+        }
     }
 
     private func quote(_ state: QuoteFold, folds: Bool, folded: Bool) -> some View {
@@ -206,21 +219,7 @@ struct ReplyQuote: View {
                 if folded { // the folded quote is one button: it opens
                     Button { withAnimation(Theme.Motion.layout) { state.open = true } } label: { Color.clear.contentShape(.rect) }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Expand"))
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if folds {
-                    Button { withAnimation(Theme.Motion.layout) { state.open.toggle() } } label: {
-                        ThemedIcon(state.open ? Theme.Icon.collapse : Theme.Icon.expand)
-                            .font(Theme.Font.label)
-                            .foregroundStyle(Theme.accent)
-                            .frame(minWidth: Theme.Size.tapTarget, minHeight: Theme.Size.tapTarget)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(state.open ? String(localized: "Collapse") : String(localized: "Expand"))
-                    .accessibilityIdentifier("quote-fold")
+                        .accessibilityLabel(DisclosureKind.full.words(open: false))
                 }
             }
             .accessibilityElement(children: .contain)

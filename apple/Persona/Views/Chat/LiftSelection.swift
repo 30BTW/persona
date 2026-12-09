@@ -472,6 +472,9 @@ final class LiftUITextView: UITextView, UITextViewDelegate, UIEditMenuInteractio
         var found: [(start: Int, part: Int, line: LiftLayout.SnapLine)] = []
         var codes: Set<Int> = []
         var shifts: [Int: CGFloat] = [:]
+        // The quote the line before was in: the line after a quote is fresh, since a long quote's Show Full Text /
+        // Show Less row (`ReplyQuote`, #23900) puts room under it the text view has no line for.
+        var lastQuote: Int?
         layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: textContainer)) { rect, _, _, range, _ in
             let chars = self.layout.characterRange(forGlyphRange: range, actualGlyphRange: nil)
             let s = text.substring(with: chars)
@@ -479,11 +482,15 @@ final class LiftUITextView: UITextView, UITextViewDelegate, UIEditMenuInteractio
             shifts[range.location] = self.wrappedStart(rect, range, chars.location, text) ?? self.narrowedBracket(range, chars.location, text)
             let block = self.storage.attribute(.replyBlock, at: chars.location, effectiveRange: nil) as? ReplyBlock
             let id = block.map { ObjectIdentifier($0).hashValue }
-            // A code block's first line, under its title bar: on the chat's next line, wherever the bar put it.
-            let fresh = block?.kind == .code && id.map { codes.insert($0).inserted } == true
+            // A code block's first line, under its title bar: on the chat's next line, wherever the bar put it; so is
+            // the first line after a quote, under its fold's row.
+            let quote = block?.kind == .quote ? id : nil
+            let fresh = (block?.kind == .code && id.map { codes.insert($0).inserted } == true)
+                || (lastQuote != nil && quote != lastQuote)
+            lastQuote = quote
             let part = split ? self.storage.attribute(.replyPart, at: chars.location, effectiveRange: nil) as? Int ?? 0 : 0
             found.append((range.location, part, LiftLayout.SnapLine(baseline: rect.minY + self.layout.location(forGlyphAt: range.location).y,
-                                                                    block: s.contains("\u{FFFC}"), quote: block?.kind == .quote ? id : nil,
+                                                                    block: s.contains("\u{FFFC}"), quote: quote,
                                                                     fresh: fresh)))
         }
         let reach = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize * 0.6
