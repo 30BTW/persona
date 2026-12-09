@@ -3588,8 +3588,9 @@ input's acceptance or refusal settles them. A late preparation failure cannot re
 queued items after a restart.
 
 The handoff summary never holds a switch up: `logicalSwitchHandoff` prefers the source engine's own compaction summary
-(including `agy` transcript `CHECKPOINT.content`, capped at 24 KiB of valid UTF-8) before falling back to
-`summarizeLogicalHandoff`, which makes one call to the knowledge-processing model within `logicalSummaryTimeout`
+(Antigravity `CHECKPOINT.content`, Claude Code and Codex transcript compaction summaries, and the durable history
+summary, each capped at 24 KiB of valid UTF-8 through the shared `textfmt.HandoffSummaryMaxBytes` ceiling) before
+falling back to `summarizeLogicalHandoff`, which makes one call to the knowledge-processing model within `logicalSummaryTimeout`
 (60 seconds). When that model is paused, not set up, fails, returns nothing or does not answer in time, the switch goes
 on at once with the recent turns, the earlier summary if any, and the handoff marked partial, so the new session is told
 some history is missing. Handoff batch items expose optional `summary_source` (`runtime`, `persisted`, `model`,
@@ -3602,8 +3603,10 @@ growth or duplication with live snapshots, Conversation Topics, and `RecoveryOnl
 rotations) and enforce UTF-8 safe byte ceilings: at most 24 KiB for the summary, 1,200 bytes per recent turn,
 6,000 bytes across recent turns, and a whole rendered `<persona-context>` block ceiling sized to hold those
 components plus open to-dos, execution metadata and the localized template (about 36 KiB), without ever
-truncating the user's message. Any truncation keeps valid UTF-8, appends the trailing ellipsis, and marks the handoff
-partial.
+truncating the user's message. The node transcript reader and durable-summary writer apply the same 24 KiB summary
+ceiling before this bounding, so no earlier rune-only 12,000-character gate remains on the summary path; the separate
+recent-message budget still clips each turn, not the summary. Any truncation keeps valid UTF-8, appends the trailing
+ellipsis, and marks the handoff partial.
 
 A switch that has not activated its target (`preparing`, `prepared`, or a preparation whose receipt stays unknown,
 `in_doubt` at the expected epoch) is bounded (#15317). Its retries keep the latest failure on the operation; 5 minutes

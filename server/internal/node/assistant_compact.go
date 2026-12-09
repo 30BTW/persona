@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // The user compacting an assistant conversation (docs/assistant/assistant.md "Manual compaction"): /compact to claude, the way an idle
@@ -529,11 +530,10 @@ func compactFailure(lang i18n.Lang, canceled, isError bool, result string, detai
 // ---- what a new main conversation is told about the old one ----
 
 const (
-	handoffSummaryMax = 12000 // characters of the compaction summary
-	handoffTurnMax    = 800   // characters of each recent message
-	handoffRecentMax  = 6000  // characters of the recent messages together
-	handoffTurns      = 12
-	handoffPageLimit  = 400
+	handoffTurnMax   = 800  // characters of each recent message
+	handoffRecentMax = 6000 // characters of the recent messages together
+	handoffTurns     = 12
+	handoffPageLimit = 400
 )
 
 // HandoffTurn is one recent message of a conversation handed off: role user or assistant.
@@ -575,7 +575,7 @@ func (n *Node) assistantHandoff(ctx context.Context, id string, skipBackground b
 	}
 	n.refresh(id, f)
 	page, _, _ := f.Page(0, handoffPageLimit)
-	return Handoff{Summary: clipHandoff(summary, handoffSummaryMax), Recent: recentTurns(page, at, skipBackground)}, nil
+	return Handoff{Summary: textfmt.ClipHandoffSummaryBytes(summary, textfmt.HandoffSummaryMaxBytes), Recent: recentTurns(page, at, skipBackground)}, nil
 }
 
 // lastCompactSummary is the summary of a transcript's last compaction (Claude Code's JSONL or a Codex rollout) and
@@ -664,6 +664,8 @@ func compactSummary(line []byte) (string, bool) {
 	return "", false
 }
 
+// clipHandoff clips one recent message turn in runes. Compaction summaries use the shared byte ceiling in
+// textfmt.ClipHandoffSummaryBytes instead.
 func clipHandoff(s string, max int) string {
 	r := []rune(s)
 	if len(r) <= max {
