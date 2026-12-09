@@ -83,16 +83,31 @@ func get(ctx context.Context, client *http.Client, url string, limit int64) ([]b
 	return data, nil
 }
 
+func validArtifactName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if !filepath.IsLocal(name) || filepath.Base(name) != name || strings.ContainsAny(name, `/\?#`) {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] < 0x20 || name[i] == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // Download fetches f from base into dir and unpacks it to dir/<name without .gz>: the .gz must match the manifest's
 // size and sha256, what it unpacks to its binary_sha256. A broken download is tried again (3 times in
 // all); anything that does not match is deleted and nothing is left half-written.
 func Download(ctx context.Context, client *http.Client, base string, f File, dir string) (string, error) {
-	if f.Name == "" || filepath.Base(f.Name) != f.Name || strings.ContainsAny(f.Name, `/\`) {
+	if !validArtifactName(f.Name) || !validArtifactName(strings.TrimSuffix(f.Name, ".gz")) {
 		return "", errors.New("invalid artifact name")
 	}
 	remotes := artifactNames(f.Name)
 	if f.Served != "" {
-		if filepath.Base(f.Served) != f.Served || strings.ContainsAny(f.Served, `/\`) {
+		if !validArtifactName(f.Served) {
 			return "", errors.New("invalid artifact name")
 		}
 		remotes = []string{f.Served} // an edition's own name: no older name stands in for it
