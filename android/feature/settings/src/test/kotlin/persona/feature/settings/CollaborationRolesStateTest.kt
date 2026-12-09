@@ -34,6 +34,26 @@ class CollaborationRolesStateTest {
         assertTrue(api.deletes.isEmpty())
     }
 
+    @Test fun olderCatalogsAndBuiltInRolesCanNeverWriteADefault() {
+        val role = ModelRole(ModelProfileTier(launcher = "example"))
+        val view = ModelRolesView(41, mapOf("review" to role, SUPERVISE_ROLE to role))
+        val legacy = view.openEditor("review")
+        assertFalse(RoleDraft.from(legacy).canSetDefault(legacy))
+        assertNull(RoleDraft.from(legacy).copy(makeDefault = true).input(legacy).default)
+
+        val modern = view.copy(defaultRole = "review", effectiveDefaultRole = "review")
+        val review = modern.openEditor("review")
+        assertNull(RoleDraft.from(review).input(review).default)
+        val supervise = modern.openEditor(SUPERVISE_ROLE)
+        assertNull(RoleDraft.from(supervise).copy(makeDefault = true).input(supervise).default)
+
+        val create = modern.copy(effectiveDefaultRole = "").openEditor()
+        val draft = RoleDraft.from(create).copy(handle = "write", makeDefault = true)
+        assertTrue(draft.canSetDefault(create))
+        assertEquals(true, draft.input(create).default)
+        assertNull(draft.copy(handle = "@supervise").input(create).default)
+    }
+
     @Test fun editingKeepsTheOriginalRevisionAndUneditedCandidateFields() = runTest {
         val primary = ModelProfileTierCandidate(launcher = "example", model = "primary", runtime = "runtime", channel = "stable", permissionMode = "plan")
         val fallback = ModelProfileTierCandidate(launcher = "backup", model = "secondary", speed = "fast")
@@ -83,7 +103,18 @@ internal class RoleCatalogFixture(var view: ModelRolesView) : AssistantManagemen
         if (input.revision != view.revision) return ModelRoleSave.Conflict
         val previous = view.roles[input.previousId ?: id]
         val role = ModelRole(tier = input.tier, builtIn = previous?.builtIn == true, inherit = input.inherit)
-        view = view.copy(revision = view.revision + 1, roles = (view.roles - input.previousId.orEmpty()) + (id to role))
+        val default = when {
+            input.default == true -> id
+            input.default == false && view.defaultRole == (input.previousId ?: id) -> null
+            input.previousId != null && input.previousId == view.defaultRole -> id
+            else -> view.defaultRole
+        }
+        view = view.copy(
+            revision = view.revision + 1,
+            roles = (view.roles - input.previousId.orEmpty()) + (id to role),
+            defaultRole = default,
+            effectiveDefaultRole = default ?: view.effectiveDefaultRole,
+        )
         return ModelRoleSave.Saved(view)
     }
     override suspend fun deleteModelRole(id: String, revision: Long): ModelRoleSave {

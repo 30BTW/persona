@@ -120,8 +120,9 @@ internal data class ProviderOption(val id: String, val label: String)
 /** "Use default", then the providers the purpose can use (hidden ones marked), and a reference the hub no longer offers. */
 internal fun providerOptions(res: Resources, purpose: ModelPurpose, providers: List<ModelProvider>, chosen: String): List<ProviderOption> {
     val candidates = purpose.providersFrom(providers)
+    val labels = purposeProviderLabels(res, candidates)
     return listOf(ProviderOption("", res.getString(R.string.settings_src_model_follow_default))) +
-        candidates.map { ProviderOption(it.id, if (it.hidden) res.getString(R.string.settings_src_model_provider_hidden, it.displayName) else it.displayName) } +
+        candidates.map { ProviderOption(it.id, labels.getValue(it.id)) } +
         listOfNotNull(ProviderOption(chosen, res.getString(R.string.settings_src_model_provider_unavailable, chosen))
             .takeIf { chosen.isNotEmpty() && candidates.none { it.id == chosen } })
 }

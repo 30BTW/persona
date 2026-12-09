@@ -2,7 +2,7 @@
 <resources>
     <string name="settings_roles_title">Collaboration roles and handoffs</string>
     <string name="settings_roles_labs_subtitle">Use @roles to choose who helps with a task. When work moves to another role or engine, hand over the request, progress, decisions, and source references.</string>
-    <string name="settings_roles_card_title">Collaboration roles (@role)</string>
+    <string name="settings_roles_card_title">Collaboration roles</string>
     <string name="settings_roles_add">Add role</string>
     <string name="settings_roles_edit">Edit role</string>
     <string name="settings_roles_identity">Role name</string>
@@ -10,10 +10,10 @@
     <string name="settings_roles_name">Display name</string>
     <string name="settings_roles_description">When to use this role</string>
     <string name="settings_roles_binding">Model setup</string>
-    <string name="settings_roles_runtime">Runtime</string>
-    <string name="settings_roles_choose_runtime">Choose a runtime</string>
     <string name="settings_roles_inherit">Follow the supervision model default</string>
     <string name="settings_roles_prompt">Role instructions (optional)</string>
+    <string name="settings_roles_set_default">Set as default dispatch role</string>
+    <string name="settings_roles_default_badge">Default</string>
     <string name="settings_roles_fallbacks">Fallbacks (%1$d)</string>
     <string name="settings_roles_fallback">Fallback %1$d</string>
     <string name="settings_roles_add_fallback">Add fallback</string>

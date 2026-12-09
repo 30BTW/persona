@@ -6,6 +6,8 @@
     <plurals name="chat_assistant_checked">
         <item quantity="other">查了 %1$d 处</item>
     </plurals>
+    <string name="chat_handoff_role">\@%1$s</string>
+    <string name="chat_handoff_role_and_agent">\@%1$s · %2$s</string>
     <string name="chat_handoff_wake_active">已在运行</string>
     <string name="chat_handoff_wake_resumed">已恢复</string>
     <string name="chat_handoff_last_active">%1$s活跃过</string>

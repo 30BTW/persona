@@ -19,6 +19,9 @@ const val MODEL_ROLE_LIMIT = 12
 data class ModelRolesView(
     val revision: Long = 0,
     val roles: Map<String, ModelRole> = emptyMap(),
+    @SerialName("default_role") val defaultRole: String? = null,
+    /** Null on older hubs, empty when the hub supports role dispatch but has no eligible default. */
+    @SerialName("effective_default_role") val effectiveDefaultRole: String? = null,
 )
 
 @KeepGeneratedSerializer
@@ -53,12 +56,15 @@ data class ModelRoleSaveInput(
     val tier: ModelProfileTier,
     val previousId: String? = null,
     val inherit: Boolean = false,
+    /** Null leaves the configured default as it is. False clears it if this role is the default. */
+    val default: Boolean? = null,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         tier.toJson().forEach { (name, value) -> put(name, value) }
         put("revision", revision)
         previousId?.takeIf(String::isNotBlank)?.let { put("previous_id", it) }
         if (inherit) put("inherit", true)
+        default?.let { put("default", it) }
     }
 }
 

@@ -39,10 +39,12 @@ internal fun LazyListScope.effectiveOverviewSection(
     res: Resources,
     catalog: ModelCatalog,
     activeProfile: ModelProfile?,
+    roleDispatchSupported: Boolean,
     resettingPurposeId: String?,
     onResetOverride: (ModelPurpose) -> Unit,
 ) {
     val entries = effectiveOverviewItems(res, catalog.purposes, catalog.providers)
+        .filter { !roleDispatchSupported || it.slot != EffectiveOverviewSlot.NewAgent }
     val presetNames = activeProfile?.tiers?.keys?.sorted().orEmpty()
     val presetsSummary = when {
         activeProfile == null -> res.getString(R.string.settings_model_profiles_none_active)

@@ -142,6 +142,39 @@ class AssistantConversationTest {
         assertEquals("resumed", standalone.tasks.single().wake)
     }
 
+    @Test fun dispatchedMetadataComesFromTheReceiptBeforeAnySessionLinks() {
+        val at = "2026-11-10T10:00:00Z"
+        val plan = TaskPlan("p", "main", listOf(
+            PlanTask("Review", todoId = "review", resolved = TaskResolvedLaunch(
+                preset = "review", presetDisplayName = "Team review", agent = "codex", legacyLauncher = "test-codex",
+            )),
+            PlanTask("Explicit", todoId = "explicit", tier = "write", dispatch = TaskDispatch(tier = "write"),
+                resolved = TaskResolvedLaunch(requestedPreset = "write", presetDisplayName = "Writer", runtime = "claude")),
+            PlanTask("Legacy", todoId = "legacy", dispatch = TaskDispatch(tier = "write", launcher = "claude")),
+            PlanTask("Unresolved request", todoId = "unresolved", tier = "write", launcher = "claude"),
+        ), "started", at)
+        val feed = listOf(
+            FeedItem("p-event", "main", at, "plan", "p"),
+            FeedItem("direct-event", "main", "2026-11-10T10:01:00Z", "task", "direct", buildJsonObject {
+                put("preset", "write")
+                put("agent", "unknown")
+                put("runtime", "opencode")
+                put("launcher", "opencode")
+            }),
+        )
+        val projected = AssistantTaskCards.lines(emptyList(), feed, mapOf("p" to plan), emptyList())
+            .filterIsInstance<ChatLine.Extra>()
+            .mapNotNull { line -> (line.payload as? DispatchHint)?.let { line.id to it.tasks } }.toMap()
+        assertEquals(listOf(
+            HandoffBinding("Team review", "codex", "test-codex"),
+            HandoffBinding(null, "claude", null),
+            HandoffBinding("write", null, "claude"),
+            null,
+        ), projected.getValue("dispatch-p").map { it.binding })
+        assertEquals(HandoffBinding("write", "opencode", "opencode"),
+            projected.getValue("dispatch-todo:direct").single().binding)
+    }
+
     @Test fun aReusedTodoChoosesItsCurrentPlanOverBothHeldCacheSlots() {
         val old = TaskPlan("old", "main", listOf(PlanTask("Previous run", todoId = "t")), "started", "2026-11-09T10:00:00Z")
         val current = TaskPlan("new", "main", listOf(PlanTask("Current run", todoId = "t")), "started", "2026-11-10T10:00:00Z")

@@ -2,6 +2,7 @@ package persona.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -9,7 +10,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import persona.core.contracts.api.ModelConfiguration
 import persona.core.contracts.api.ModelProfileTierCandidate
@@ -34,7 +37,7 @@ internal data class RoleBindingCatalog(
     val machine: String?,
 )
 
-private enum class RolePicker { Runtime, Model, Effort, Speed }
+private enum class RolePicker { Agent, Source, Model, Effort, Speed }
 
 @Composable
 internal fun RoleBindingFields(
@@ -43,11 +46,14 @@ internal fun RoleBindingFields(
     enabled: Boolean,
     onChange: (ModelProfileTierCandidate) -> Unit,
 ) {
-    val providerId = "launcher.${value.launcher}"
-    val provider = catalog.providers.firstOrNull { it.id == providerId }
-    val providerName = provider?.displayName ?: value.launcher.ifBlank { value.runtime.orEmpty() }
-    val choices = catalog.providers.filter { it.id.startsWith("launcher.") && (!it.hidden || it.id == providerId) }
-    var picker by remember { mutableStateOf<RolePicker?>(null) }
+    val providerId = value.providerId
+    val available = remember(catalog.providers, providerId) { roleLauncherSources(catalog.providers, providerId) }
+    val agentGroups = remember(available) { available.groupBy { it.agentId } }
+    val provider = available.firstOrNull { it.id == providerId }
+    val agent = provider?.agentId
+    val sources = agent?.let(agentGroups::get).orEmpty()
+    val providerName = provider?.displayName ?: value.runtime.orEmpty()
+    var picker by remember(providerId) { mutableStateOf<RolePicker?>(null) }
     var refresh by remember(providerId) { mutableIntStateOf(0) }
     var models by remember(providerId) { mutableStateOf<ProviderModels?>(null) }
     var loading by remember(providerId) { mutableStateOf(false) }
@@ -67,6 +73,9 @@ internal fun RoleBindingFields(
         }
     }
     val res = LocalResources.current
+    val sourceLabels = roleSourceLabels(res, sources)
+    val agentTitle = stringResource(R.string.settings_roles_agent)
+    val sourceTitle = stringResource(R.string.settings_roles_source)
     val listed = models?.models.orEmpty()
     val defaultLabel = stringResource(R.string.settings_src_model_provider_default)
     val inheritedModel = provider?.model.orEmpty()
@@ -81,12 +90,26 @@ internal fun RoleBindingFields(
     val targeted = value.launcher.isNotBlank() || !value.runtime.isNullOrBlank() || !value.channel.isNullOrBlank()
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
-        JGroupItem(GroupPosition.Single) {
+        JGroupItem(GroupPosition.of(0, 2)) {
             JRow(
-                stringResource(R.string.settings_roles_runtime),
-                value = providerName.ifBlank { stringResource(R.string.settings_roles_choose_runtime) },
-                enabled = enabled && choices.isNotEmpty(),
-                onClick = { picker = RolePicker.Runtime },
+                title = agentTitle,
+                modifier = Modifier.heightIn(min = Tokens.MinTouch.android).testTag("collaboration-role-agent"),
+                subtitle = (agent ?: value.runtime?.takeIf(String::isNotBlank))?.let(::bindingAgentName)
+                    ?: stringResource(R.string.settings_roles_choose_agent),
+                subtitleLines = Int.MAX_VALUE,
+                enabled = enabled && agentGroups.isNotEmpty(),
+                onClick = { picker = RolePicker.Agent },
+            )
+        }
+        JGroupItem(GroupPosition.of(1, 2)) {
+            JRow(
+                title = sourceTitle,
+                modifier = Modifier.heightIn(min = Tokens.MinTouch.android).testTag("collaboration-role-source"),
+                subtitle = sourceLabels[providerId] ?: value.channel?.takeIf(String::isNotBlank)
+                    ?: stringResource(R.string.settings_roles_choose_source),
+                subtitleLines = Int.MAX_VALUE,
+                enabled = enabled && sources.isNotEmpty(),
+                onClick = { picker = RolePicker.Source },
             )
         }
         if (targeted) {
@@ -149,13 +172,16 @@ internal fun RoleBindingFields(
         }
     }
     when (picker) {
-        RolePicker.Runtime -> JActionSheet(choices.map { option ->
-            JAction(option.displayName, checked = option.id == providerId) {
-                if (option.id != providerId) {
-                    onChange(ModelProfileTierCandidate(launcher = option.id.removePrefix("launcher.")))
-                }
+        RolePicker.Agent -> JActionSheet(agentGroups.map { (option, group) ->
+            JAction(bindingAgentName(option), checked = option == agent) {
+                if (option != agent) onChange(value.choosingSource(group.first()))
             }
-        }, { picker = null }, title = stringResource(R.string.settings_roles_runtime))
+        }, { picker = null }, title = agentTitle, multilineActions = true)
+        RolePicker.Source -> JActionSheet(sources.map { option ->
+            JAction(sourceLabels.getValue(option.id), checked = option.id == providerId) {
+                if (option.id != providerId) onChange(value.choosingSource(option))
+            }
+        }, { picker = null }, title = sourceTitle, multilineActions = true)
         RolePicker.Effort -> JActionSheet(
             listOf(JAction(stringResource(R.string.settings_src_model_follow_default), checked = value.effort.isNullOrBlank()) {
                 onChange(value.copy(effort = null))

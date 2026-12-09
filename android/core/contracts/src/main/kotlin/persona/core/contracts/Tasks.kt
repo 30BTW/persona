@@ -54,6 +54,10 @@ data class PlanTask(
     val queue: TaskStartQueue? = null,
     /** Optional reasoning effort override carried by planned tasks and second-opinion drafts. */
     val effort: String? = null,
+    /** The hub's resolved launch, available before the session appears. */
+    val resolved: TaskResolvedLaunch? = null,
+    /** Candidate chosen by hubs that publish dispatch metadata. */
+    val dispatch: TaskDispatch? = null,
 ) {
     val placementWait get() = queue?.takeIf { it.key == "pending_placement" }?.reason?.takeIf(String::isNotBlank)
     /** The directory's last part: how the user names a project. */
@@ -62,6 +66,19 @@ data class PlanTask(
 
 @Serializable
 data class TaskStartQueue(val key: String? = null, val reason: String = "")
+
+@Serializable
+data class TaskResolvedLaunch(
+    val agent: String? = null,
+    val runtime: String? = null,
+    @SerialName("legacy_launcher") val legacyLauncher: String? = null,
+    val preset: String? = null,
+    @SerialName("requested_preset") val requestedPreset: String? = null,
+    @SerialName("preset_display_name") val presetDisplayName: String? = null,
+)
+
+@Serializable
+data class TaskDispatch(val tier: String? = null, val launcher: String? = null)
 
 @KeepGeneratedSerializer
 @Serializable(with = TaskPlanSerializer::class)
@@ -717,7 +734,8 @@ data class AssistantSurfaceStreamEvent(
 ) : ServerEvent
 
 object PlanTaskSerializer : WireSerializer<PlanTask>(PlanTask.generatedSerializer()) {
-    override fun serialize(encoder: Encoder, value: PlanTask) = super.serialize(encoder, value.copy(brief = null, queue = null))
+    override fun serialize(encoder: Encoder, value: PlanTask) =
+        super.serialize(encoder, value.copy(brief = null, queue = null, resolved = null, dispatch = null))
 }
 object TaskPlanSerializer : WireSerializer<TaskPlan>(TaskPlan.generatedSerializer())
 object FeedItemSerializer : WireSerializer<FeedItem>(FeedItem.generatedSerializer())

@@ -6,6 +6,8 @@
     <plurals name="chat_assistant_checked">
         <item quantity="other">%1$d か所を確認</item>
     </plurals>
+    <string name="chat_handoff_role">\@%1$s</string>
+    <string name="chat_handoff_role_and_agent">\@%1$s・%2$s</string>
     <string name="chat_handoff_wake_active">すでに稼働中</string>
     <string name="chat_handoff_wake_resumed">再開済み</string>
     <string name="chat_handoff_last_active">%1$sにアクティブ</string>

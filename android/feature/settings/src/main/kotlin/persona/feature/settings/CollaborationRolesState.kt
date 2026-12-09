@@ -24,12 +24,24 @@ private const val MAX_DESCRIPTION = 500
 private const val MAX_PROMPT = 2_000
 private val roleHandle = Regex("^[a-z0-9_-]{1,24}$")
 
-internal data class RoleEditorSession(val revision: Long, val id: String? = null, val role: ModelRole? = null) {
+internal data class RoleEditorSession(
+    val revision: Long,
+    val id: String? = null,
+    val role: ModelRole? = null,
+    val configuredDefault: Boolean? = null,
+) {
     val builtIn: Boolean get() = id == SUPERVISE_ROLE || role?.builtIn == true
     val canDelete: Boolean get() = id != null && !builtIn
     val savedCandidates: List<ModelProfileTierCandidate> get() =
         role?.tier?.let { it.candidates.ifEmpty { listOf(it.firstCandidate()) } }.orEmpty()
 }
+
+internal fun ModelRolesView.openEditor(id: String? = null): RoleEditorSession = RoleEditorSession(
+    revision,
+    id,
+    id?.let(roles::get),
+    configuredDefault = effectiveDefaultRole?.let { id != null && defaultRole == id },
+)
 
 internal fun ModelRolesView.canAddRole(): Boolean =
     roles.count { (id, role) -> id != SUPERVISE_ROLE && !role.builtIn } < MODEL_ROLE_LIMIT
@@ -41,8 +53,12 @@ internal data class RoleDraft(
     val prompt: String,
     val inherit: Boolean,
     val candidates: List<ModelProfileTierCandidate>,
+    val makeDefault: Boolean,
 ) {
     val id: String get() = handle.trim().removePrefix("@")
+
+    fun canSetDefault(editor: RoleEditorSession): Boolean =
+        editor.configuredDefault != null && !editor.builtIn && id != SUPERVISE_ROLE
 
     fun validation(view: ModelRolesView, editor: RoleEditorSession): ResText? = when {
         !roleHandle.matches(id) -> ResText.of(R.string.settings_roles_invalid_handle)
@@ -54,7 +70,7 @@ internal data class RoleDraft(
         description.trim().runeCount() > MAX_DESCRIPTION -> ResText.of(R.string.settings_roles_text_limit, MAX_DESCRIPTION)
         prompt.trim().runeCount() > MAX_PROMPT -> ResText.of(R.string.settings_roles_text_limit, MAX_PROMPT)
         !inherit && candidates.any { it.launcher.isBlank() && it.runtime.isNullOrBlank() && it.channel.isNullOrBlank() } ->
-            ResText.of(R.string.settings_roles_choose_runtime)
+            ResText.of(R.string.settings_roles_choose_agent)
         !inherit && candidates.withIndex().any { (index, candidate) ->
             val model = candidate.model
             !model.isNullOrBlank() && model != editor.savedCandidates.getOrNull(index)?.model && ModelPanel.typedModelId(model) == null
@@ -88,6 +104,7 @@ internal data class RoleDraft(
             ),
             previousId = editor.id?.takeIf { it != id },
             inherit = inherit,
+            default = makeDefault.takeIf { canSetDefault(editor) && it != editor.configuredDefault },
         )
     }
 
@@ -100,6 +117,7 @@ internal data class RoleDraft(
                 description = tier.description.orEmpty(),
                 prompt = tier.prompt.orEmpty(),
                 inherit = editor.role?.inherit == true,
+                makeDefault = editor.configuredDefault == true,
                 candidates = editor.savedCandidates.ifEmpty { listOf(tier.firstCandidate()) },
             )
         }

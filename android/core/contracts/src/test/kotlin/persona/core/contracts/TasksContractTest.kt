@@ -53,6 +53,36 @@ class TasksContractTest {
         assertFalse("tier" in olderEncoded)
     }
 
+    @Test fun planLaunchMetadataDecodesForReceiptsAndStaysOutOfPlanEdits() {
+        val event = ServerEvent.decode("""{"type":"task_plan","plan":{"id":"p","state":"started","tasks":[
+            {"title":"Review","tier":"requested","resolved":{"agent":"claude","runtime":"claude-code",
+                "legacy_launcher":"gateway","preset":"review","requested_preset":"requested","preset_display_name":"Review",
+                "sources":{"model":"launcher_default"}},"dispatch":{"tier":"review","launcher":"gateway","candidate":1}},
+            {"title":"Older launch","dispatch":{"tier":"write","launcher":"local"}},
+            {"title":"Old plan"}
+        ]}}""") as TaskPlanEvent
+        val launched = event.plan.tasks[0]
+        assertEquals(
+            TaskResolvedLaunch(
+                agent = "claude", runtime = "claude-code", legacyLauncher = "gateway",
+                preset = "review", requestedPreset = "requested", presetDisplayName = "Review",
+            ),
+            launched.resolved,
+        )
+        assertEquals(TaskDispatch("review", "gateway"), launched.dispatch)
+        assertNull(event.plan.tasks[1].resolved)
+        assertEquals(TaskDispatch("write", "local"), event.plan.tasks[1].dispatch)
+        assertNull(event.plan.tasks[2].resolved)
+        assertNull(event.plan.tasks[2].dispatch)
+
+        val encoded = Json(JsonCodec) { encodeDefaults = true }
+            .encodeToJsonElement(PlanTask.serializer(), launched.copy(title = "Edited review")).jsonObject
+        assertEquals("Edited review", encoded["title"]?.jsonPrimitive?.content)
+        assertEquals("requested", encoded["tier"]?.jsonPrimitive?.content)
+        assertFalse("resolved" in encoded)
+        assertFalse("dispatch" in encoded)
+    }
+
     // The cards' snapshot (docs/assistant/assistant-views.md): every live card, answer and registered block, each read on its own.
     @Test fun theCardsSnapshotDecodes() {
         val res = JsonCodec.decodeFromString<FeedResponse>("""{"items":[{"id":"f","conversation":"c","kind":"view","ref":"view_1"}],

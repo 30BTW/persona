@@ -8,6 +8,8 @@
         <item quantity="other">Checked %1$d places</item>
     </plurals>
     <!-- A hand-off card (#5110): how the Agent came to the task, and when it last moved. New reuses chat_new_agent_started. -->
+    <string name="chat_handoff_role">\@%1$s</string>
+    <string name="chat_handoff_role_and_agent">\@%1$s · %2$s</string>
     <string name="chat_handoff_wake_active">Already active</string>
     <string name="chat_handoff_wake_resumed">Resumed</string>
     <string name="chat_handoff_last_active">last active %1$s</string>

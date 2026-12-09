@@ -1,10 +1,17 @@
 package persona.feature.chat
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CompletableDeferred
@@ -23,12 +30,17 @@ import persona.core.contracts.FeedItem
 import persona.core.contracts.FeedResponse
 import persona.core.contracts.PlanTask
 import persona.core.contracts.ServerEvent
+import persona.core.contracts.Session
 import persona.core.contracts.TaskPlan
+import persona.core.contracts.TaskResolvedLaunch
 import persona.core.contracts.Todo
+import persona.core.contracts.TodoAgent
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.HubConnection
 import persona.core.contracts.api.TasksApi
+import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
+import persona.core.designsystem.Tokens
 import persona.core.domain.lines.ChatLine
 import persona.core.domain.tasks.AssistantTaskCards
 import persona.core.domain.tasks.DispatchHint
@@ -118,5 +130,70 @@ class HandoffCardsUiTest {
         rule.onAllNodesWithText("NEW").assertCountEquals(2)
         rule.onNodeWithText("RESUMED").assertIsDisplayed()
         rule.onNodeWithText("ALREADY ACTIVE").assertDoesNotExist()
+    }
+
+    @Test fun dispatchReceiptsShowTheBindingWhileStartingAndPreferTheAgentThatLinked() {
+        val at = "2026-11-12T10:00:00Z"
+        val plan = TaskPlan("p", "main", listOf(PlanTask("Review launch notes", todoId = "planned",
+            resolved = TaskResolvedLaunch(preset = "review", presetDisplayName = "Review", agent = "codex"))), "started", at)
+        val feed = listOf(
+            FeedItem("planned", "main", at, "plan", "p"),
+            FeedItem("direct", "main", "2026-11-12T10:01:00Z", "task", "direct-task", buildJsonObject {
+                put("preset", "write")
+                put("preset_display_name", "Write")
+                put("agent", "opencode")
+            }),
+            FeedItem("unmatched", "main", "2026-11-12T10:02:00Z", "task", "unmatched-task", buildJsonObject {
+                put("agent", "agy")
+            }),
+        )
+        val todos = listOf(Todo("planned", "Review launch notes", origin = "main", planId = "p"),
+            Todo("direct-task", "Draft a test outline", origin = "main"),
+            Todo("unmatched-task", "Summarize feedback", origin = "main"))
+        val hints = AssistantTaskCards.lines(emptyList(), feed, mapOf("p" to plan), emptyList(), inline = true)
+            .filterIsInstance<ChatLine.Extra>().mapNotNull { it.payload as? DispatchHint }
+        val api = Api()
+        val store = TasksStore(api, Connection(), CoroutineScope(Dispatchers.Unconfined))
+        store.reloadTodos()
+        var sessions by mutableStateOf(emptyList<Session>())
+        var labsOn by mutableStateOf(true)
+        var style by mutableStateOf(AppStyle.Glass)
+        rule.setContent {
+            PersonaTheme(style = style) {
+                val host = AssistantTaskHost(store, "main", sessions, { it }, {}, { throw it }, {},
+                    collaborationRolesEnabled = labsOn)
+                Column { hints.forEach { DispatchHandoffCards(it, host) } }
+            }
+        }
+        for (appearance in listOf(AppStyle.Glass, AppStyle.Brief, AppStyle.Board)) {
+            rule.runOnIdle { style = appearance }
+            rule.onNodeWithText("@Review · Codex").assertIsDisplayed()
+            rule.onNodeWithText("@Write · OpenCode").assertIsDisplayed()
+            rule.onNodeWithText("Antigravity").assertIsDisplayed()
+            rule.onAllNodesWithText("Starting the agent").assertCountEquals(3)
+            // The direct-start event carries the launch binding. Its title comes from the to-do.
+            rule.onAllNodesWithText("Task").assertCountEquals(2)
+        }
+        api.rows = todos
+        api.gate.complete(Unit)
+        rule.onNodeWithText("Draft a test outline").assertIsDisplayed()
+        rule.onAllNodesWithTag("handoff-card").onFirst().assertHasClickAction().assertHeightIsAtLeast(Tokens.MinTouch.android)
+
+        val linked = TodoAgent("test-computer", "test-session", agent = "claude")
+        api.rows = listOf(todos.first().copy(agents = listOf(linked))) + todos.drop(1)
+        store.reloadTodos()
+        rule.onNodeWithText("@Review · Claude Code").assertIsDisplayed()
+        rule.onAllNodesWithText("Starting the agent").assertCountEquals(2)
+
+        rule.runOnIdle { sessions = listOf(Session("test-computer", "test-session", launcher = "codex")) }
+        rule.onNodeWithText("@Review · Claude Code").assertIsDisplayed()
+        rule.runOnIdle { sessions = listOf(Session("test-computer", "test-session", agent = "gemini")) }
+        rule.onNodeWithText("@Review · Gemini CLI").assertIsDisplayed()
+        rule.onNodeWithText("@Review · Codex").assertDoesNotExist()
+        rule.runOnIdle { labsOn = false }
+        rule.onNodeWithText("@Review · Gemini CLI").assertDoesNotExist()
+        rule.onNodeWithText("@Write · OpenCode").assertDoesNotExist()
+        rule.onNodeWithText("Antigravity").assertDoesNotExist()
+        rule.onAllNodesWithText("Starting the agent").assertCountEquals(2)
     }
 }

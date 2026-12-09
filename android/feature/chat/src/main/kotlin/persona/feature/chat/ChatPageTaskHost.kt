@@ -92,6 +92,7 @@ internal fun rememberChatPageTaskHost(
     val taskHost = remember(
         tasks, key, namespace, hostSessions, hostMachines, machineDisplayNames, hostPending,
         manager, backgroundRecords, hasOpenSetup, scope, res, sender, taskSheet, backgroundOpenState, feedback, chrome.review,
+        chrome.collaborationRolesEnabled,
     ) {
         tasks?.let { store ->
             AssistantTaskHost(
@@ -124,6 +125,7 @@ internal fun rememberChatPageTaskHost(
                 backgroundRecords = backgroundRecords, onOpenBackground = { backgroundOpenState.value = true },
                 onOpenSetup = if (hasOpenSetup) { page: persona.core.contracts.BriefSetupPage -> currentOnOpenSetup?.invoke(page, manager) } else null,
                 review = chrome.review,
+                collaborationRolesEnabled = chrome.collaborationRolesEnabled,
             )
         }
     }

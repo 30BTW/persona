@@ -2,7 +2,7 @@
 <resources>
     <string name="settings_roles_title">協力ロールと引き継ぎ</string>
     <string name="settings_roles_labs_subtitle">@ロールで担当を選べます。ロールやエンジンを切り替えるときは、依頼内容、進捗、決定事項、参照元を引き継げます。</string>
-    <string name="settings_roles_card_title">コラボレーションロール（@ロール）</string>
+    <string name="settings_roles_card_title">コラボレーションロール</string>
     <string name="settings_roles_add">ロールを追加</string>
     <string name="settings_roles_edit">ロールを編集</string>
     <string name="settings_roles_identity">ロール名</string>
@@ -10,10 +10,10 @@
     <string name="settings_roles_name">表示名</string>
     <string name="settings_roles_description">このロールを使う場面</string>
     <string name="settings_roles_binding">モデル設定</string>
-    <string name="settings_roles_runtime">ランタイム</string>
-    <string name="settings_roles_choose_runtime">ランタイムを選択</string>
     <string name="settings_roles_inherit">監督モデルの既定値に従う</string>
     <string name="settings_roles_prompt">ロールへの指示（任意）</string>
+    <string name="settings_roles_set_default">既定の割り当てロールに設定</string>
+    <string name="settings_roles_default_badge">既定</string>
     <string name="settings_roles_fallbacks">代替候補（%1$d）</string>
     <string name="settings_roles_fallback">代替候補 %1$d</string>
     <string name="settings_roles_add_fallback">代替候補を追加</string>

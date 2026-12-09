@@ -215,6 +215,70 @@ class ModelConfigurationScreenTest {
         assertEquals(3, roles.reads)
     }
 
+    @Test fun configuredDefaultCanBeSetAndClearedWhileEffectiveDefaultComesFromTheHub() {
+        val snapshot = MutableStateFlow(AssistantSnapshot(managerId = "work", collaborationRoles = true))
+        val assistant = object : AssistantRepository {
+            override val assistant = snapshot
+            override suspend fun refresh() = Unit
+        }
+        val binding = ModelRole(ModelProfileTier(launcher = "local", model = "example-model"))
+        val initial = ModelRolesView(18, mapOf("review" to binding, SUPERVISE_ROLE to binding))
+        val roles = RoleCatalogFixture(initial)
+        val events = MutableSharedFlow<ServerEvent>(extraBufferCapacity = 2)
+        rule.setContent {
+            CompositionLocalProvider(LocalManagerRoster provides roster) {
+                PersonaTheme(reduceMotion = true) {
+                    ModelConfigurationPage(models, onBack = {}, onPurpose = { _, _ -> }, assistant = assistant,
+                        assistantManagement = roles, events = events)
+                }
+            }
+        }
+        val legacyDispatch = rule.onNodeWithTag("overview-slot-new_agent")
+        val review = rule.onNodeWithTag("collaboration-role-review")
+        val toggle = rule.onNodeWithTag("collaboration-role-set-default")
+        val badge = rule.onNodeWithTag("collaboration-role-effective-default", useUnmergedTree = true)
+
+        legacyDispatch.assertIsDisplayed()
+        badge.assertDoesNotExist()
+        review.performClick()
+        toggle.assertDoesNotExist()
+        rule.onNodeWithTag("collaboration-role-cancel").performClick()
+
+        rule.runOnIdle {
+            roles.view = initial.copy(effectiveDefaultRole = "review")
+            check(events.tryEmit(ModelProfileChangedEvent("work")))
+        }
+        legacyDispatch.assertDoesNotExist()
+        badge.assertIsDisplayed().assertTextEquals(label(R.string.settings_roles_default_badge))
+
+        rule.onNodeWithTag("collaboration-role-supervise").performClick()
+        toggle.assertDoesNotExist()
+        rule.onNodeWithTag("collaboration-role-cancel").performClick()
+
+        review.performClick()
+        val height = toggle.assertIsDisplayed().assertHasClickAction().fetchSemanticsNode().boundsInRoot.height
+        assertTrue(height / rule.activity.resources.displayMetrics.density >= 48f)
+        toggle.performClick()
+        rule.onNodeWithTag("collaboration-role-save").performClick()
+        assertEquals(true, roles.saves.single().second.default)
+        assertEquals(18L, roles.saves.single().second.revision)
+        assertEquals("review", roles.view.defaultRole)
+
+        review.performClick()
+        toggle.performClick()
+        rule.onNodeWithTag("collaboration-role-save").performClick()
+        assertEquals(false, roles.saves.last().second.default)
+        assertEquals(19L, roles.saves.last().second.revision)
+        assertNull(roles.view.defaultRole)
+        assertEquals(binding.tier.firstCandidate(), roles.view.roles.getValue("review").tier.firstCandidate())
+        badge.assertIsDisplayed()
+
+        rule.runOnIdle { snapshot.value = snapshot.value.copy(collaborationRoles = false) }
+        legacyDispatch.assertIsDisplayed()
+        badge.assertDoesNotExist()
+        assertEquals(binding.tier.firstCandidate(), roles.view.roles.getValue("review").tier.firstCandidate())
+    }
+
     @Test fun collaborationRolesAndEditorRenderAcrossThemesAndTextSizes() {
         val launcher = ModelProvider("launcher.local", "Local runtime")
         val config = object : ModelConfiguration by models {

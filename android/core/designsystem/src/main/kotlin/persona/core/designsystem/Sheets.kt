@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
@@ -191,6 +192,8 @@ internal class SheetSettle {
 fun JActionSheet(
     actions: List<JAction>, onDismiss: () -> Unit, title: String? = null, note: String? = null,
     preview: String? = null, previewCaption: String? = null,
+    /** Keep the distinguishing part of a choice label visible at large text sizes. */
+    multilineActions: Boolean = false,
 ) {
     val palette = PersonaTheme.palette
     // When some actions have an icon, the others keep its place, so every label starts in one column.
@@ -212,8 +215,10 @@ fun JActionSheet(
                     modifier = Modifier.padding(start = Tokens.Space.s + if (iconColumn) Tokens.Size.iconS + Tokens.Space.l else Tokens.Space.flush,
                         end = Tokens.Space.s, top = MenuTokens.sectionPadding, bottom = MenuTokens.sectionPadding).semantics { heading() })
             }
+            val rowHeight = 52.dp.row.let { if (multilineActions) maxOf(it, Tokens.MinTouch.android) else it }
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 52.dp.row).clip(PersonaTheme.shapes.controlShape)
+                Modifier.fillMaxWidth().heightIn(min = rowHeight).clip(PersonaTheme.shapes.controlShape)
+                    .then(if (multilineActions) Modifier.semantics { selected = action.checked } else Modifier)
                     .clickable(enabled = action.enabled, role = Role.Button) { onDismiss(); action.onClick() }
                     .stableAlpha(if (action.enabled) 1f else 0.4f).padding(horizontal = 8.dp.dense),
                 verticalAlignment = Alignment.CenterVertically,
@@ -222,7 +227,11 @@ fun JActionSheet(
                 val icon = action.icon
                 if (icon != null) { JIcon(icon, null, size = 22.dp, tint = if (action.destructive) palette.danger.dot else palette.ink2); Spacer(Modifier.width(16.dp.dense)) }
                 else if (iconColumn) Spacer(Modifier.width(22.dp + 16.dp))
-                Text(action.label, style = PersonaTheme.type.body, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(
+                    action.label, style = PersonaTheme.type.body, color = color, modifier = Modifier.weight(1f),
+                    maxLines = if (multilineActions) Int.MAX_VALUE else 1,
+                    overflow = if (multilineActions) TextOverflow.Clip else TextOverflow.Ellipsis,
+                )
                 if (action.checked) JIcon(persona.core.designsystem.icons.PhIcons.Check, null, size = 18.dp, tint = palette.ink)
             }
         }

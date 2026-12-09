@@ -183,6 +183,7 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
                 res = res,
                 catalog = catalog,
                 activeProfile = activeProfile,
+                roleDispatchSupported = rolesState?.view?.effectiveDefaultRole != null,
                 resettingPurposeId = state.resettingPurposeId,
                 onResetOverride = { purpose ->
                     scope.launch {
@@ -195,6 +196,7 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
             if (rolesState != null && rolesScope != null) {
                 collaborationRolesSection(
                     state = rolesState,
+                    providers = catalog.providers,
                     onOpen = { roleEditor = it; rolesModel.clearError() },
                     onReload = { rolesScope.launch { rolesModel.load() } },
                 )
@@ -308,9 +310,7 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
             } },
             onReload = { rolesScope.launch {
                 val fresh = rolesModel.load() ?: return@launch
-                roleEditor = if (editor.id == null) RoleEditorSession(fresh.revision) else {
-                    fresh.roles[editor.id]?.let { RoleEditorSession(fresh.revision, editor.id, it) }
-                }
+                roleEditor = if (editor.id == null || editor.id in fresh.roles) fresh.openEditor(editor.id) else null
             } },
             onClose = { roleEditor = null; rolesModel.clearError() },
         )
@@ -419,7 +419,7 @@ private fun ModelPurposeDetails(models: ModelConfiguration?, purposeId: String, 
         JAction(option.label, checked = option.id == state.draft.provider, onClick = { model.edit(state.draft.choosingProvider(option.id)) })
     } + listOfNotNull(providers?.let {
         JAction(stringResource(R.string.settings_src_provider_new_more), icon = PhIcons.Plus, separatorBefore = true, onClick = { adding = true })
-    }), { choosingProvider = false }, title = stringResource(R.string.settings_src_model_provider))
+    }), { choosingProvider = false }, title = stringResource(R.string.settings_src_model_provider), multilineActions = true)
     if (choosingEffort && purpose != null && showsEffort(purpose, state.provider, isOrchestrator = state.isOrchestratorActive)) {
         val effectiveModelId = state.draft.model.trim().ifEmpty {
             if (state.draft.provider.isEmpty() || state.draft.provider == purpose.effectiveResolved?.provider) {
@@ -583,7 +583,16 @@ private fun androidx.compose.foundation.lazy.LazyListScope.form(
     item("form-title") { JSectionHeader(stringResource(R.string.settings_src_model_form)) }
     if (purpose.supports("provider")) item("provider") {
         val label = providerOptions(res, purpose, state.detail?.providers.orEmpty(), draft.provider).firstOrNull { it.id == draft.provider }?.label
-        JGroupItem(GroupPosition.Single) { JRow(stringResource(R.string.settings_src_model_provider), value = label ?: stringResource(R.string.settings_src_model_follow_default), enabled = editable, onClick = onProvider) }
+        JGroupItem(GroupPosition.Single) {
+            JRow(
+                title = stringResource(R.string.settings_src_model_provider),
+                modifier = Modifier.heightIn(min = Tokens.MinTouch.android),
+                subtitle = label ?: stringResource(R.string.settings_src_model_follow_default),
+                subtitleLines = Int.MAX_VALUE,
+                enabled = editable,
+                onClick = onProvider,
+            )
+        }
     }
     if (purpose.supports("model")) item("model") {
         if (state.picksModel) {

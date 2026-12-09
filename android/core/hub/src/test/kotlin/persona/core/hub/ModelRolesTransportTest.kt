@@ -22,7 +22,9 @@ class ModelRolesTransportTest {
             val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient()).forManager(null)
             server.respond("""{"manager":"home","collaboration_roles":true}""")
             server.respond("""{"revision":1,"roles":{}}""")
-            assertEquals(1L, api.modelRoles().revision)
+            val view = api.modelRoles()
+            assertEquals(1L, view.revision)
+            assertNull(view.effectiveDefaultRole)
             assertEquals("/api/v1/assistant?manager=", server.takeRequest().path)
             with(server.takeRequest()) {
                 assertEquals("/api/v1/model-roles?manager=home", path)
@@ -47,7 +49,46 @@ class ModelRolesTransportTest {
             assertTrue(runCatching { api.deleteModelRole("review", 0) }.exceptionOrNull() is ModelRolesUnavailable)
             assertEquals(assistant, server.takeRequest().path)
             assertTrue(runCatching { api.deleteModelRole(SUPERVISE_ROLE, 0) }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching {
+                api.saveModelRole(SUPERVISE_ROLE, save.copy(default = true))
+            }.exceptionOrNull() is IllegalArgumentException)
             assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test fun changingTheDefaultKeepsTheLauncherAndUsesTheSelectedCatalogRevision() = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient()).forManager("work")
+            val enabled = """{"manager":"work","collaboration_roles":true}"""
+            server.respond(enabled)
+            server.respond("""{"revision":6,"effective_default_role":"review","roles":{"write":{"launcher":"managed"}}}""")
+            val initial = api.modelRoles()
+            assertNull(initial.defaultRole)
+            assertEquals("review", initial.effectiveDefaultRole)
+            server.takeRequest()
+            server.takeRequest()
+
+            server.respond(enabled)
+            server.respond("""{"revision":7,"default_role":"write","effective_default_role":"write","roles":{}}""")
+            val tier = initial.roles.getValue("write").tier
+            val configured = api.saveModelRole("write", ModelRoleSaveInput(initial.revision, tier, default = true))
+            val afterSet = (configured as ModelRoleSave.Saved).view
+            assertEquals("write", afterSet.defaultRole)
+            assertEquals("write", afterSet.effectiveDefaultRole)
+            server.takeRequest()
+            with(server.takeRequest()) {
+                assertEquals("/api/v1/model-roles/write?manager=work", path)
+                assertEquals("""{"launcher":"managed","revision":6,"default":true}""", body.readUtf8())
+            }
+
+            server.respond(enabled)
+            server.respond("""{"revision":8,"effective_default_role":"review","roles":{}}""")
+            val cleared = api.saveModelRole("write", ModelRoleSaveInput(afterSet.revision, tier, default = false))
+            val afterClear = (cleared as ModelRoleSave.Saved).view
+            assertNull(afterClear.defaultRole)
+            assertEquals("review", afterClear.effectiveDefaultRole)
+            server.takeRequest()
+            assertEquals("""{"launcher":"managed","revision":7,"default":false}""", server.takeRequest().body.readUtf8())
         }
     }
 

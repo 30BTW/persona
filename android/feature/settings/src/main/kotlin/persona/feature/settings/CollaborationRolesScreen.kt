@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Text
@@ -20,12 +21,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import persona.core.contracts.api.MODEL_ROLE_LIMIT
 import persona.core.contracts.api.ModelProfileTierCandidate
+import persona.core.contracts.api.ModelProvider
 import persona.core.contracts.api.SUPERVISE_ROLE
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
 
 internal fun LazyListScope.collaborationRolesSection(
     state: CollaborationRolesState,
+    providers: List<ModelProvider>,
     onOpen: (RoleEditorSession) -> Unit,
     onReload: () -> Unit,
 ) {
@@ -38,8 +41,8 @@ internal fun LazyListScope.collaborationRolesSection(
             if (view != null) {
                 JButton(
                     text = stringResource(R.string.settings_roles_add),
-                    onClick = { onOpen(RoleEditorSession(view.revision)) },
-                    modifier = Modifier.testTag("collaboration-role-add"),
+                    onClick = { onOpen(view.openEditor()) },
+                    modifier = Modifier.heightIn(min = Tokens.MinTouch.android).testTag("collaboration-role-add"),
                     enabled = enabled && !atLimit,
                     kind = JButtonKind.Quiet,
                     size = JButtonSize.Small,
@@ -53,10 +56,12 @@ internal fun LazyListScope.collaborationRolesSection(
             }
             if (state.loading && view == null) JLoading()
             roles.forEachIndexed { index, (id, role) ->
-                val description = role.tier.description?.takeIf(String::isNotBlank) ?: role.resolved?.let { resolved ->
-                    listOfNotNull(resolved.providerName?.takeIf(String::isNotBlank), resolvedModelDisplay(resolved))
-                        .joinToString(stringResource(R.string.settings_src_model_summary_separator)).takeIf(String::isNotBlank)
-                }
+                val setup = roleBindingSummary(LocalResources.current, role, providers)
+                val summary = listOfNotNull(setup, role.tier.description?.takeIf(String::isNotBlank))
+                    .joinToString("\n").ifEmpty { null }
+                val defaultBadge: (@Composable () -> Unit)? = if (view?.effectiveDefaultRole == id) {
+                    { JTag(stringResource(R.string.settings_roles_default_badge), Modifier.testTag("collaboration-role-effective-default")) }
+                } else null
                 val title = role.tier.displayName?.takeIf(String::isNotBlank)?.let { name ->
                     stringResource(R.string.settings_roles_handle_name, "@$id", name)
                 } ?: "@$id"
@@ -64,10 +69,12 @@ internal fun LazyListScope.collaborationRolesSection(
                     JRow(
                         title = title,
                         modifier = Modifier.testTag("collaboration-role-$id"),
-                        subtitle = description,
-                        subtitleLines = 3,
+                        subtitle = summary,
+                        subtitleLines = 6,
+                        titleLines = 2,
+                        titleAccessory = defaultBadge,
                         enabled = enabled,
-                        onClick = { onOpen(RoleEditorSession(requireNotNull(view).revision, id, role)) },
+                        onClick = { onOpen(requireNotNull(view).openEditor(id)) },
                     )
                 }
             }
@@ -123,6 +130,19 @@ internal fun CollaborationRoleEditor(
                 label = stringResource(R.string.settings_roles_name), singleLine = true, enabled = !busy)
             JTextField(draft.description, { draft = draft.copy(description = it) }, Modifier.fillMaxWidth(),
                 label = stringResource(R.string.settings_roles_description), maxLines = 4, enabled = !busy, readingContent = true)
+
+            if (draft.canSetDefault(editor)) {
+                JGroupItem(GroupPosition.Single) {
+                    JSwitchRow(
+                        title = stringResource(R.string.settings_roles_set_default),
+                        checked = draft.makeDefault,
+                        onCheckedChange = { draft = draft.copy(makeDefault = it) },
+                        modifier = Modifier.testTag("collaboration-role-set-default"),
+                        enabled = !busy && !conflict,
+                        titleLines = Int.MAX_VALUE,
+                    )
+                }
+            }
 
             JSectionHeader(stringResource(R.string.settings_roles_binding))
             if (editor.builtIn) {
@@ -188,7 +208,7 @@ private fun RoleCandidateFields(draft: RoleDraft, catalog: RoleBindingCatalog, e
         JGroupItem(GroupPosition.Single) {
             JRow(
                 stringResource(R.string.settings_roles_fallbacks, candidates.size - 1),
-                Modifier.foldToggle(showFallbacks, { showFallbacks = !showFallbacks }),
+                Modifier.heightIn(min = Tokens.MinTouch.android).foldToggle(showFallbacks, { showFallbacks = !showFallbacks }),
                 trailing = { JIcon(if (showFallbacks) PersonaIcons.collapse else PersonaIcons.expand, null, decorative = true) },
             )
         }
@@ -217,6 +237,7 @@ private fun RoleCandidateFields(draft: RoleDraft, catalog: RoleBindingCatalog, e
     JButton(stringResource(R.string.settings_roles_add_fallback), {
         onChange(draft.copy(candidates = candidates + ModelProfileTierCandidate()))
         showFallbacks = true
-    }, kind = JButtonKind.Quiet, size = JButtonSize.Small, icon = PersonaIcons.add,
+    }, modifier = Modifier.heightIn(min = Tokens.MinTouch.android),
+        kind = JButtonKind.Quiet, size = JButtonSize.Small, icon = PersonaIcons.add,
         enabled = enabled && candidates.size < MAX_ROLE_CANDIDATES)
 }

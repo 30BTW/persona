@@ -161,6 +161,7 @@ class HttpAssistantManagement private constructor(
         require(id.isNotBlank() && input.revision >= 0)
         require(input.previousId != SUPERVISE_ROLE || id == SUPERVISE_ROLE)
         require(id == SUPERVISE_ROLE || !input.inherit)
+        require(id != SUPERVISE_ROLE || input.default != true)
         return writeModelRole { roleRequest("PUT", id, body = input.toJson()) }
     }
 

@@ -2,8 +2,10 @@ package persona.core.contracts
 
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import persona.core.contracts.api.ModelProfileTier
 import persona.core.contracts.api.ModelRoleSaveInput
 import persona.core.contracts.api.ModelRolesView
 import persona.core.contracts.api.SUPERVISE_ROLE
@@ -41,5 +43,26 @@ class ModelRolesContractTest {
             ServerEvent.decode("""{"type":"assistant_settings","manager":"work"}"""))
         assertEquals(ModelProfileChangedEvent(),
             ServerEvent.decode("""{"type":"model_profile","active":"daily"}"""))
+    }
+
+    @Test fun distinguishesUnsupportedDispatchFromAnEmptyEffectiveDefault() {
+        val older = JsonCodec.decodeFromString<ModelRolesView>("""{"revision":3,"roles":{}}""")
+        assertNull(older.defaultRole)
+        assertNull(older.effectiveDefaultRole)
+
+        val empty = JsonCodec.decodeFromString<ModelRolesView>("""{"revision":4,"roles":{},"effective_default_role":""}""")
+        assertNull(empty.defaultRole)
+        assertEquals("", empty.effectiveDefaultRole)
+
+        val configured = JsonCodec.decodeFromString<ModelRolesView>(
+            """{"revision":5,"roles":{},"default_role":"write","effective_default_role":"review"}""",
+        )
+        assertEquals("write", configured.defaultRole)
+        assertEquals("review", configured.effectiveDefaultRole)
+
+        val input = ModelRoleSaveInput(configured.revision, ModelProfileTier(launcher = "local"))
+        assertTrue("default" !in input.toJson())
+        assertEquals(JsonPrimitive(true), input.copy(default = true).toJson()["default"])
+        assertEquals(JsonPrimitive(false), input.copy(default = false).toJson()["default"])
     }
 }

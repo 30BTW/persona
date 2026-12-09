@@ -11,7 +11,7 @@ import persona.core.contracts.TodoAgent
 /** How the Agent came to the task: started for it, already running, or closed and resumed by the hand-off. */
 enum class HandoffWake { Created, Active, Resumed }
 
-/** What one card stands for. Flat, so a list of them compares field by field. */
+/** What one card stands for, including the launch binding while the session is starting. */
 data class AgentHandoff(
     /** Unique among the cards of one feed line. */
     val key: String,
@@ -32,7 +32,27 @@ data class AgentHandoff(
     /** The task has no Agent and never will: closed before one started, or removed since. */
     val ended: Boolean = false,
     val placementWait: String? = null,
+    val binding: HandoffBinding? = null,
+    /** The linked Agent's reported kind, when known before its session is listed. */
+    val reportedAgent: String? = null,
 )
+
+/** The launch binding reported by the hub when it dispatched the task. */
+data class HandoffBinding(val role: String?, val agent: String?, val launcher: String?) {
+    companion object {
+        internal fun of(preset: String?, displayName: String?, agent: String?, runtime: String?, launcher: String?): HandoffBinding? {
+            val role = preset.present()?.let { displayName.present() ?: it }
+            val kind = dispatchAgentKind(agent) ?: dispatchAgentKind(runtime)
+            val source = launcher.present()
+            return if (role == null && kind == null && source == null) null else HandoffBinding(role, kind, source)
+        }
+
+        private fun String?.present() = this?.trim()?.takeIf(String::isNotEmpty)
+    }
+}
+
+private fun dispatchAgentKind(raw: String?): String? =
+    raw?.trim()?.takeUnless { it.isEmpty() || it.equals("unknown", ignoreCase = true) }
 
 /** A plan task, for its title and error before the to-do arrives (or after it was removed). */
 data class PlannedHandoff(
@@ -41,6 +61,7 @@ data class PlannedHandoff(
     val error: String? = null,
     val todoId: String? = null,
     val placementWait: String? = null,
+    val binding: HandoffBinding? = null,
 )
 
 /** How long after a task's first Agent another counts as handed off with it. */
@@ -91,6 +112,8 @@ fun taskHandoffs(
                 sessionId = agent.sessionId,
                 agentTitle = agent.title,
                 todoId = todo.id,
+                binding = planned?.binding,
+                reportedAgent = dispatchAgentKind(agent.agent),
             )
         }
     }
@@ -105,6 +128,7 @@ fun taskHandoffs(
             failure = failure,
             ended = ended,
             placementWait = planned?.placementWait?.takeIf { !ended && failure == null },
+            binding = planned?.binding,
         ),
     )
 }
