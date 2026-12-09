@@ -407,6 +407,9 @@ struct ChatView: View {
         let stage6 = applyChatLifecycleTop(stage5)
         let stage7 = applyChatLifecycleBottom(stage6)
         return applyChatPageShell(stage7)
+            .modifier(ChatImagePresentation(viewing: $viewingImages, zoom: imageZoom) { [model, key] image in
+                model.composerInbox[key, default: []].append(image)
+            })
     }
 
     @inline(never) private func syncChatHandlers() {
@@ -806,18 +809,6 @@ struct ChatView: View {
         .environment(\.viewImages, actions.viewImages)
         .environment(\.imageZoom, imageZoom)
         .environment(\.openTools, openTools)
-        .fullScreenCover(item: $viewingImages) { v in
-            Group {
-                if let viewed = v.viewed {
-                    ImageViewer(items: viewed, index: v.index) { [model, key] img in model.composerInbox[key, default: []].append(img) }
-                } else {
-                    ImageViewer(images: v.images, index: v.index, conversation: v.conversation) { [model, key] img in
-                        model.composerInbox[key, default: []].append(img)
-                    }
-                }
-            }
-            .navigationTransition(.zoom(sourceID: v.source, in: imageZoom))
-        }
         .stackSegment()
         // View on a completion notice (#25811): this Agent's background work, in its overview, once the page is up.
         .task(id: key) {
@@ -1534,7 +1525,7 @@ struct ChatView: View {
     }
 
     @inline(never) private func imageHandlers(_ h: inout ChatActions.Handlers) {
-        h.viewImages = { viewingImages = $0 }
+        h.viewImages = { if viewingImages == nil { viewingImages = $0 } }
         h.attachImage = { [model, key] img in model.composerInbox[key, default: []].append(img) }
         h.loadImage = { [model, key] path in
             guard let f = try? await model.api(key.group)?.file(machine: key.machineID, path: path, cwd: nil), let data = f.data else { return nil }

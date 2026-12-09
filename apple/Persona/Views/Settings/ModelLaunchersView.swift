@@ -149,7 +149,8 @@ struct ModelLaunchersView: View {
                 Menu {
                     Button { adding = .pick } label: { Label("Add Provider", systemImage: Theme.Icon.add) }
                     Button { adding = .importZshrc } label: { Label("Import from ~/.zshrc", systemImage: Theme.Icon.terminal) }
-                } label: { ThemedIcon(Theme.Icon.add) } primaryAction: { adding = .pick }
+                } label: { ToolbarIcon(Theme.Icon.add) } primaryAction: { adding = .pick }
+                .tint(.primary)
                 .accessibilityLabel("Add Provider")
                 .accessibilityIdentifier("launchers.add")
             }

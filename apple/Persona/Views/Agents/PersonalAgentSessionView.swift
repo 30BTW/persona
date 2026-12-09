@@ -74,7 +74,8 @@ struct PersonalAgentSessionView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { showSettings = true } label: { ThemedIcon(Theme.Icon.moreMenu) }
+                Button { showSettings = true } label: { ToolbarIcon(Theme.Icon.more) }
+                    .tint(.primary)
                     .accessibilityLabel(String(localized: "personalAgent.settings.title", defaultValue: "Conversation Settings",
                                                comment: "Personal Agent conversation: the settings sheet's title"))
                     .accessibilityIdentifier("personalAgent.settings.open")

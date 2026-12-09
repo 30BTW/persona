@@ -426,8 +426,9 @@ struct SkillsSettingsView: View {
                     Haptics.tap()
                     showImportSheet = true
                 } label: {
-                    ThemedIcon(Theme.Icon.upload)
+                    ToolbarIcon(Theme.Icon.upload)
                 }
+                .tint(.primary)
                 .accessibilityLabel(String(localized: "Import Skill ZIP [Settings Skills]"))
                 .accessibilityIdentifier("settings-skills-import")
             }

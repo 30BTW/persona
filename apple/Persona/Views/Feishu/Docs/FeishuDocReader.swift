@@ -206,7 +206,9 @@ struct FeishuDocReader: View {
             NavigationStack { FeishuDocsCommentsView(url: url, title: docTitle, passage: .passage(quote: p.quote, blockID: p.blockID), manager: manager) }
                 .presentationDetents([.large])
         }
-        .fullScreenCover(item: $gallery) { g in ImageViewer(urls: g.urls.map(media), index: g.index) }
+        .background {
+            Color.clear.fullScreenCover(item: $gallery) { g in ImageViewer(urls: g.urls, index: g.index) }
+        }
     }
 
     private var api: APIClient? { app.api?.manager(manager) }
@@ -392,8 +394,9 @@ struct FeishuDocReader: View {
     }
 
     private func openImage(_ src: String, in list: [String]) {
+        guard gallery == nil, !showOutline, !showComments, passage == nil else { return }
         let all = list.isEmpty ? [src] : list
-        gallery = FeishuDocsGallery(urls: all, index: all.firstIndex(of: src) ?? 0)
+        gallery = FeishuDocsGallery(urls: all.map(media), index: all.firstIndex(of: src) ?? 0)
     }
 
     /// Mentions open the profile card, Feishu doc links the native reader, the rest the system.

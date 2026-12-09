@@ -413,8 +413,9 @@ struct RepositoriesCatalogPage: View {
                     Haptics.tap()
                     showAddSheet = true
                 } label: {
-                    ThemedIcon(Theme.Icon.add)
+                    ToolbarIcon(Theme.Icon.add)
                 }
+                .tint(.primary)
                 .disabled(model.isSaving)
                 .accessibilityLabel(String(localized: "Add Repository [Settings Repositories]"))
                 .accessibilityIdentifier("settings-repositories-add")

@@ -240,6 +240,7 @@ Chat page:
     bottom: thumbnail strip for multiple images (current slightly wider, tracks paging centered); circular Share · capsule Save (add-only permission) / Annotate / Info · circular Copy. Icons only, fixed 44pt,
     text scaling capped at xxxLarge, fits iPhone SE. Bars and buttons use design-system `ViewerTopBar` / `ViewerBottomBar` / `ViewerIcon`
     (`DesignSystem/ViewerChrome.swift`), also used by message Share previews, keeping both identical (#4714).
+  - A tool image with a file reference shows its existing preview first. The selected page loads the original from the conversation's computer. When it arrives, the picture and displayed dimensions update together. If the original is unavailable, the preview stays visible.
   - Background follows light/dark (`Theme.Viewer.canvas`); single tap hides bars and the status bar and turns black (`immersive`); Mac single tap does not hide (Close and Esc are in the bars).
     The cover is presented over full screen, so the pager makes it capture the status bar, and the toast window above the app's decides the status bar as UIKit would in the app's window alone (`ToastWindowHost`: the root, presented controllers that are full screen or capture it, their `childForStatusBar…`; before, it kept the status bar shown whatever a page asked); the windows are asked again once the cover's answer follows the bars (#18225: the status bar stayed over the picture).
   - Gestures: pinch / double-tap zoom, pan when zoomed, swipe to switch, one-finger drag down at fitted size to dismiss (two fingers are a pinch, and a second finger ends a pull: `ZoomMath.pullBegins` / `pullGoesOn`, not checked on a device): image shrinks with finger, background fades, release closes or springs back by distance / velocity (`ZoomMath.pullProgress` / `pullCloses`);
@@ -3446,6 +3447,8 @@ The Files page (`Views/Session/FilesPane.swift`: an Agent's Files tab, and the c
 ## File viewer (2026-10-31)
 
 Files mentioned in chats, tool rows and the chat's Files page all open in `FileViewer` (`Views/Chat/FileViewer.swift`, `Persona/Code/`).
+
+Downloaded pictures use binary data for preview, zoom and Save. Tapping a picture opens the image viewer in the file page's navigation stack. Close returns to the file page.
 
 **Link only paths that can actually open.**
 - **Previous problem**: every path recognized in messages (`FilePaths`) became a file block, read from the session's computer when tapped. Paths on another computer (such as the hub's `~/.persona/…`), or deleted files, only showed "Can't open this file".

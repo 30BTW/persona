@@ -93,7 +93,8 @@ struct KnowledgeView: View {
                         tagChoices
                         Button { showMap = true } label: { Label("Knowledge Map", systemImage: Theme.Icon.knowledgeMap) }
                             .accessibilityIdentifier("kb.map")
-                    } label: { ThemedIcon(Theme.Icon.moreMenu) }
+                    } label: { ToolbarIcon(Theme.Icon.more) }
+                    .tint(.primary)
                         .accessibilityLabel("More")
                 }
             } else {
@@ -387,7 +388,8 @@ struct KnowledgeView: View {
     @ToolbarContentBuilder private var legacyToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) { tagMenu }
         ToolbarItem(placement: .topBarTrailing) {
-            Button { showMap = true } label: { ThemedIcon(Theme.Icon.knowledgeMap) }
+            Button { showMap = true } label: { ToolbarIcon(Theme.Icon.knowledgeMap) }
+                .tint(.primary)
                 .accessibilityLabel("Knowledge Map")
                 .accessibilityIdentifier("kb.map")
         }

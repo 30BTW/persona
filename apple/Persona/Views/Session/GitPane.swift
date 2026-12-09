@@ -691,7 +691,9 @@ struct GitDiffSheet: View {
                     Menu {
                         Button { UIPasteboard.general.string = diff?.diff } label: { Label("Copy Diff", systemImage: Theme.Icon.copy) }
                         Button { UIPasteboard.general.string = target.file.path } label: { Label("Copy Path", systemImage: Theme.Icon.copy) }
-                    } label: { ThemedIcon(Theme.Icon.more) }
+                    } label: { ToolbarIcon(Theme.Icon.more) }
+                    .tint(.primary)
+                    .accessibilityLabel("More")
                 }
             }
             .task(id: target) { await load() }

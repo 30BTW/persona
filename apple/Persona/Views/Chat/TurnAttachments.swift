@@ -129,6 +129,8 @@ struct ViewedImagesRow: View, Equatable {
     @Environment(\.viewImages) private var viewImages
     @Environment(\.fileScope) private var scope
     @Environment(\.imageZoom) private var pageZoom
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
@@ -194,8 +196,13 @@ struct ViewedImagesRow: View, Equatable {
 
     private func open(_ index: Int) {
         Haptics.tap()
-        let items = images.map { im in
-            ViewerImage(payload: im.payload, file: file(im), title: title(im), detail: machineName(im)) as ViewerImage
+        let items = images.enumerated().map { position, im in
+            let ref = file(im)
+            let height = images.count == 1 ? Theme.Size.box80 : tileHeight
+            let side = ViewedImageThumb.side(height: height, typeSize: typeSize) * displayScale
+            let placeholder = position == index && ref != nil
+                ? im.payload.flatMap { ChatImageLoader.cached($0, side: side) } : nil
+            return ViewerImage(payload: im.payload, file: ref, placeholder: placeholder, title: title(im), detail: machineName(im))
         }
         viewImages?(ImageViewing(images: [], index: index, conversation: [], source: "viewed-" + images[index].id, viewed: items))
     }
@@ -259,7 +266,8 @@ struct ViewedImageThumb: View {
     private let retries = ImageRetries.shared
 
     /// The long edge to decode to, in points: the picture fitted in it still fills the widest or the narrowest tile.
-    private var side: CGFloat { height * Theme.sizeScale(typeSize) * 1.6 }
+    static func side(height: CGFloat, typeSize: DynamicTypeSize) -> CGFloat { height * Theme.sizeScale(typeSize) * 1.6 }
+    private var side: CGFloat { Self.side(height: height, typeSize: typeSize) }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)

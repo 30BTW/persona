@@ -22737,12 +22737,12 @@ if os.environ.get("MOCK_OFFICE"):
         _ext = os.path.splitext(_name)[1]
         MOCK_TREE[MOCK_REPO + "/docs/" + _name] = _body if isinstance(_body, str) else _body.decode() if _ext == ".rtf" else (
             MOCK_MIMES.get(_ext, "audio/wav" if _ext == ".wav" else "application/octet-stream"), base64.b64encode(_body).decode())
-# MOCK_TURN_IMAGES=one|many: the pictures the agent looked at in a turn, under its answer (docs/protocol/protocol.md "Images viewed this turn"),
+# MOCK_TURN_IMAGES=one|many|original: the pictures the agent looked at in a turn, under its answer (docs/protocol/protocol.md "Images viewed this turn"),
 # with the Office files it made as cards. `many`: the blog conversation's last turn reads design pictures, a phone
 # screenshot and a picture too big to keep (only its path), looks at the browser and the screen; the weather one is
 # still at it (two so far); the assistant looked at a Mac's screen. `one`: the blog turn looked at one page. All
 # pictures are drawn here (made-up pages, no binary in the repo).
-def mock_shot(w, h, bg, bar, blocks, bar_h=0.12):
+def mock_shot(w, h, bg, bar, blocks, bar_h=0.12, texture=False):
     """A made-up screenshot: a background, a top bar, and blocks given as (x0, y0, x1, y1, rgb) fractions of the page."""
     import zlib
     rows = [bytearray(bytes(bg) * w) for _ in range(h)]
@@ -22753,6 +22753,13 @@ def mock_shot(w, h, bg, bar, blocks, bar_h=0.12):
             rows[y][a * 3:b * 3] = bytes(c) * (b - a)
     rect(0, 0, 1, bar_h, bar)
     for blk in blocks: rect(*blk)
+    if texture:
+        # A synthetic raster swatch that keeps the larger PNG above a megabyte.
+        from random import Random
+        random = Random(0)
+        left, right = w * 3 // 12 * 3, w * 9 // 12 * 3
+        for y in range(h // 3, h * 2 // 3):
+            rows[y][left:right] = random.randbytes(right - left)
     raw = b"".join(b"\x00" + bytes(r) for r in rows)
     chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
     return base64.b64encode(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) +
@@ -22800,6 +22807,8 @@ def looked(name, inp, result, ts_min, *pictures):
 # only reads: how many lazy images were asked for (#559: a tile's retry asks the hub again), and whether sent photos
 # come lazy (MOCK_IMAGES_FAIL=1 with MOCK_CHAT_IMAGES).
 IMAGES_FAIL = {"on": os.environ.get("MOCK_IMAGES_FAIL") == "1", "asked": 0}
+VIEWER_ORIGINAL = "/work/sample-grid.png"
+VIEWER_ORIGINAL_READY = threading.Event()
 
 
 def lazy_images(items):
@@ -22822,7 +22831,14 @@ if os.environ.get("MOCK_TURN_IMAGES"):
         FILES[_blog + "/docs/" + _name] = mock_office.SAMPLES[_name]()
     FILES[_blog + "/docs/首页对比.md"] = "# 首页对比\n\n编造的笔记。\n".encode()
     _ask = [it("user", "text", 9, text="首页按设计稿对一下，手机和桌面都看看，差别整理成文档和表格")]
-    if os.environ["MOCK_TURN_IMAGES"] == "one":
+    if os.environ["MOCK_TURN_IMAGES"] == "original":
+        preview = mock_shot(120, 80, (246, 247, 250), (30, 41, 59), [(0.25, 0.33, 0.75, 0.67, (125, 125, 125))])
+        original = mock_shot(1920, 1280, (246, 247, 250), (30, 41, 59), [], texture=True)
+        FILES[VIEWER_ORIGINAL] = base64.b64decode(original)
+        _ask += looked("Read", {"file_path": VIEWER_ORIGINAL}, "", 8, (preview, 120, 80))
+        _ask += looked("Read", {"file_path": "/work/removed-grid.png"}, "", 7, (preview, 120, 80))
+        _ask += [it("assistant", "text", 6, text="The sample grid is ready.")]
+    elif os.environ["MOCK_TURN_IMAGES"] == "one":
         _ask += looked("mcp__persona__browser_look", {"machine": "studio"}, "已读取页面：首页", 8, (SHOT_DESKTOP, 512, 320))
         _ask += [it("assistant", "text", 6, text="桌面版首页和设计稿基本一致，只有横幅的圆角大了 4pt，已经改好。\n\n"
                                                     "对比记录在 `" + _blog + "/docs/季度报告.docx`。")]
@@ -27564,6 +27580,10 @@ class H(BaseHTTPRequestHandler):
         if p == "/mock/sync/truth": return self.send_json(sync_truth(q.get("session", [""])[0]))
         if p == "/mock/bump": return self.send_json(bump(q.get("what", ["last"])[0], q.get("session", [None])[0]))
         if p == "/mock/mark": return self.send_json({"ok": True})  # a test's marker in the request log (explore)
+        if p == "/mock/viewer-original" and os.environ.get("MOCK_TURN_IMAGES") == "original":
+            if q.get("ready") == ["1"]: VIEWER_ORIGINAL_READY.set()
+            else: VIEWER_ORIGINAL_READY.clear()
+            return self.send_json({"ok": True})
         if p == "/mock/photo": return self.send_json(set_photo(q.get("on", ["1"])[0] == "1"))  # PhotoSaveTests' own fixture
         if p == "/mock/lark_send_delay": return self.send_json(set_lark_send_delay(q.get("s", [""])[0]))  # LarkSendTests
         if p == "/mock/agent_live" and AGENT_LIVE:  # an agent's reply streaming as Claude shows it (MOCK_AGENT_LIVE above)
@@ -28072,6 +28092,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"reads": copy.deepcopy(VIDEO_READS)})
         if p.startswith("/api/v1/machines/") and p.endswith("/file/download"):
             # Every file the browser and the app download (#1293); byte ranges and If-Match for the video player (#706).
+            if q.get("path") == [VIEWER_ORIGINAL] and not VIEWER_ORIGINAL_READY.wait(timeout=12):
+                return self.send_json({"error": "fixture not released"}, 503)
             value, mime = mock_file_bytes(p.split("/")[4], q, text=True)
             if value is None: return self.send_json({"error": "no such file"}, 404)
             revision = '"file-%s"' % hashlib.sha256(value).hexdigest()

@@ -167,7 +167,8 @@ struct GitPRSheet: View {
             .toolbar {
                 if let p = pr.answer?.pr, let u = URL(string: p.url) {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button { link = LinkTarget(url: u) } label: { ThemedIcon(Theme.Icon.openExternal) }
+                        Button { link = LinkTarget(url: u) } label: { ToolbarIcon(Theme.Icon.openExternal) }
+                            .tint(.primary)
                             .accessibilityLabel(Text("Open on GitHub"))
                             .accessibilityIdentifier("git.pr.github")
                     }

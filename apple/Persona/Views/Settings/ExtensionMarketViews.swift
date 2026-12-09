@@ -656,7 +656,8 @@ struct ExtensionMarketsView: View {
         #if os(iOS) || os(visionOS)
         .pageToolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { adding = true } label: { ThemedIcon(Theme.Icon.add) }
+                Button { adding = true } label: { ToolbarIcon(Theme.Icon.add) }
+                    .tint(.primary)
                     .accessibilityLabel("Add Market")
                     .accessibilityIdentifier("market-add")
             }

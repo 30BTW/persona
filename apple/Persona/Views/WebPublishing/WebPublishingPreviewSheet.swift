@@ -130,8 +130,9 @@ struct WebPublishingPreviewSheet: View {
                         Haptics.tap()
                         reload()
                     } label: {
-                        ThemedIcon(Theme.Icon.reload)
+                        ToolbarIcon(Theme.Icon.reload)
                     }
+                    .tint(.primary)
                     .accessibilityLabel(String(localized: "Refresh [Web Publishing]"))
                     .accessibilityIdentifier("web-publishing-preview-reload")
 

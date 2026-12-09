@@ -21,14 +21,26 @@ struct ToVerifyCardView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openLink) private var openLink
     @State private var criteriaExpanded = false
-    @State private var openedLink: LinkTarget?
-    @State private var openedFile: FileRef?
+    @State private var openedDetails: OpenedDetails?
     @State private var openedImage: OpenedImage?
     @FocusState private var reasonFocused: Bool
 
     private struct OpenedImage: Identifiable {
+        let items: [ViewerImage]
         let index: Int
-        var id: Int { index }
+        let id = UUID()
+    }
+
+    private enum OpenedDetails: Identifiable {
+        case link(LinkTarget)
+        case file(FileRef)
+
+        var id: String {
+            switch self {
+            case .link(let target): "link:" + target.id
+            case .file(let ref): "file:" + ref.id
+            }
+        }
     }
 
     private var roundKey: String {
@@ -61,6 +73,21 @@ struct ToVerifyCardView: View {
     }
 
     var body: some View {
+        cardContent
+            .background {
+                Color.clear.sheet(item: $openedDetails) { detail in
+                    switch detail {
+                    case .link(let target): LinkSheet(target: target, key: model.assistantMain ?? model.assistantCurrent)
+                    case .file(let ref): FileViewer(ref: ref)
+                    }
+                }
+            }
+            .fullScreenCover(item: $openedImage) { chosen in
+                ImageViewer(items: chosen.items, index: chosen.index)
+            }
+    }
+
+    @ViewBuilder private var cardContent: some View {
         let card = ToVerifyPresentation.project(
             todo: todo,
             ask: ask,
@@ -109,15 +136,6 @@ struct ToVerifyCardView: View {
             .padding(.vertical, Theme.Space.xs)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("to-verify.card.\(todo.id)")
-            .sheet(item: $openedLink) { target in
-                LinkSheet(target: target, key: model.assistantMain ?? model.assistantCurrent)
-            }
-            .sheet(item: $openedFile) { ref in
-                FileViewer(ref: ref)
-            }
-            .fullScreenCover(item: $openedImage) { chosen in
-                ImageViewer(items: Self.viewerItems(for: card.deliverables.images), index: chosen.index)
-            }
         }
     }
 
@@ -131,7 +149,7 @@ struct ToVerifyCardView: View {
                     HStack(spacing: Theme.Space.s) {
                         ForEach(Array(deliverables.images.enumerated()), id: \.element.id) { index, image in
                             ToVerifyImageThumb(image: image) {
-                                openedImage = OpenedImage(index: index)
+                                openedImage = OpenedImage(items: Self.viewerItems(for: deliverables.images), index: index)
                             }
                         }
                     }
@@ -145,7 +163,7 @@ struct ToVerifyCardView: View {
                         Button {
                             Haptics.tap()
                             if let openLink { openLink(item.url) }
-                            else { openedLink = LinkTarget(url: item.url) }
+                            else { openedDetails = .link(LinkTarget(url: item.url)) }
                         } label: {
                             HStack(spacing: Theme.Space.xs) {
                                 ThemedIcon(Self.linkIcon(item.kind))
@@ -172,7 +190,7 @@ struct ToVerifyCardView: View {
                     ForEach(deliverables.files) { file in
                         Button {
                             Haptics.tap()
-                            openedFile = file.ref
+                            openedDetails = .file(file.ref)
                         } label: {
                             HStack(spacing: Theme.Space.xs) {
                                 ThemedIcon(Theme.Icon.file)

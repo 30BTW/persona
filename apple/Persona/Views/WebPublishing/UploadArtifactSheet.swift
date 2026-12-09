@@ -339,10 +339,7 @@ struct UploadArtifactSheet: View {
             .navigationBarBackButtonHidden(model.isPublished || confirm.isBusy)
             .toolbar {
                 if model.isPublished {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(String(localized: "Done")) { dismiss() }
-                            .accessibilityIdentifier("upload-artifact.done")
-                    }
+                    SheetClose(id: "upload-artifact.done") { dismiss() }
                 }
             }
         }

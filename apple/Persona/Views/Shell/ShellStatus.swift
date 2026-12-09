@@ -234,6 +234,16 @@ private final class ToastWindowHost: UIHostingController<ToastWindowRoot> {
 /// Duo open; `RootView`). In `RootView`'s overlay their toasts were drawn under every cover and sheet: Saved to Photos
 /// from the image viewer and the share card never showed (#1492).
 struct ToastWindowHook: UIViewRepresentable {
+    #if os(iOS)
+    static func refreshStatusBar(for shell: UIWindow) {
+        for window in shell.windowScene?.windows ?? [] {
+            if let host = window.rootViewController as? ToastWindowHost, host.shell === shell {
+                host.setNeedsStatusBarAppearanceUpdate()
+            }
+        }
+    }
+    #endif
+
     func makeUIView(context: Context) -> Host {
         let v = Host()
         v.isUserInteractionEnabled = false
