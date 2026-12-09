@@ -29,6 +29,7 @@ LINES_KEY = "CLAUDE.md lines"
 PITFALLS_KEY = "docs/lessons/common.md \"Most common pitfalls\" bullets"
 KEYS = (LINES_KEY, PITFALLS_KEY)
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+FENCE_OPEN = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 FIX = {
     LINES_KEY: "move the detail into its topic doc or a check and leave CLAUDE.md a one-line pointer",
     PITFALLS_KEY: "put the pitfall in its topic file under docs/lessons/ instead, or replace a bullet it outranks",
@@ -42,7 +43,19 @@ class SizeError(Exception):
 def pitfall_bullets(text):
     """Top-level bullets in the "Most common pitfalls" section, up to the next heading of the same or a higher level."""
     level, count = None, 0
+    fence_char, fence_len = None, 0
     for line in text.splitlines():
+        if fence_char is not None:
+            stripped = line.strip()
+            if len(stripped) >= fence_len and set(stripped) == {fence_char}:
+                fence_char, fence_len = None, 0
+            continue
+        fence = FENCE_OPEN.match(line)
+        if fence:
+            marker, info = fence.group(1), fence.group(2)
+            if marker[0] != "`" or "`" not in info:
+                fence_char, fence_len = marker[0], len(marker)
+                continue
         heading = HEADING.match(line)
         if heading:
             if level is not None and len(heading.group(1)) <= level:

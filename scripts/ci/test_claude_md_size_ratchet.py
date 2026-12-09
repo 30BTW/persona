@@ -55,6 +55,57 @@ class CountTests(unittest.TestCase):
         with self.assertRaises(ratchet.SizeError):
             ratchet.pitfall_bullets("# Pitfalls\n- one\n")
 
+    def test_fenced_code_blocks_do_not_end_section_or_count_as_bullets(self):
+        doc = """# Common pitfalls
+
+```markdown
+## Most common pitfalls
+- example bullet before the real section
+```
+
+## Most common pitfalls
+
+- first pitfall:
+  ```bash
+# shell comment must not terminate the section
+- not a bullet
+* also not a bullet
++ still not a bullet
+  ```
+- second pitfall:
+  ~~~yaml
+# another comment inside a tilde fence
+- yaml item
+  ~~~
+- third pitfall:
+  ```inline``` is a code span, not a fence
+````markdown
+```
+# comment inside longer fence
+- inner bullet
+````
+- fourth pitfall
+
+## Next section
+- outside
+"""
+        self.assertEqual(ratchet.pitfall_bullets(doc), 4)
+
+    def test_hash_comment_inside_fence_does_not_bypass_ratchet(self):
+        doc = """# Common pitfalls
+
+## Most common pitfalls
+
+- first pitfall
+```sh
+# shell comment at column 0
+- flag example
+```
+- second pitfall
+- third pitfall
+"""
+        self.assertEqual(ratchet.pitfall_bullets(doc), 3)
+
 
 class CheckTests(unittest.TestCase):
     def run_main(self, root, *args):
