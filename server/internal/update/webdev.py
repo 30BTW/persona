@@ -527,11 +527,16 @@ def build(request, progress=None):
             # unbuilt optional program stays absent from the published manifest.
             print(f"development build: {program} unavailable for {platform}", flush=True)
             continue
-        if sys.platform == "darwin" and platform == request["platform"] and goos == "darwin":
+        if sys.platform == "darwin" and goos == "darwin":
             runtime = Path(request["runtime"])
             hub = Path(request["installed_hub_binary"])
             installed = hub if program == "personad" else hub.parent / program
-            run([sys.executable, str(root / "macsign.py"), "binary", str(binary), str(installed), str(runtime), program])
+            if not installed.is_file():
+                packaged = hub.parent / "nodes" / binary.name
+                if packaged.is_file():
+                    installed = packaged
+            run([sys.executable, str(root / "macsign.py"), "binary", str(binary), str(installed),
+                 str(runtime), program, "--fallback", str(hub)])
         archive = artifacts / (binary.name + ".gz")
         with binary.open("rb") as src, gzip.open(archive, "wb") as dst:
             shutil.copyfileobj(src, dst)

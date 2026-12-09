@@ -346,6 +346,12 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 		fail(err)
 		return
 	}
+	if r.Development == nil {
+		if err := u.signReleaseDarwin(ctx, target, bin, programs, nodes, m); err != nil {
+			fail(err)
+			return
+		}
+	}
 	preflightProgram := bin
 	if len(m.HubPreflight) != 0 && programs["persona-hub"] != "" {
 		if self, err := u.self(); err == nil && isProgram(self, "persona-hub") {

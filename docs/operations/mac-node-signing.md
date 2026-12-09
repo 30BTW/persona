@@ -112,15 +112,26 @@ runs; Persona Link builds it the same way each time, so its grant lasts until th
 
 ## Builds
 
-On a Mac, a local source deploy and a Web development update sign the native binaries before installation.
-The Web builder signs before computing the manifest hashes. Both use `PERSONA_LINK_SIGNING_IDENTITY` when set,
-then the identity in the local `node-signing.json`. With neither configured, a certificate-backed installation
-reuses its signing key. An ad-hoc installation adopts the only valid identity when the keychain offers exactly
-one. With several keys, choose one in the signing setting. A signing failure or a candidate that fails the
-installed designated requirement stops the replacement. Moving from ad-hoc signing to a certificate may need
-one final grant in System Settings.
+On a Mac, a local source deploy (`scripts/deploy/deploy.sh`) and a Web development update (`server/internal/update/webdev.py`)
+sign all staged Darwin binaries (`darwin-arm64` and `darwin-amd64`, including `personad`, `persona-hub`, `persona-manager`,
+`persona-node`, and `persona-link`) before touching any live target, pushing to remote Mac nodes, publishing `bin/nodes/`,
+or computing manifest hashes. Both invoke `server/internal/update/macsign.py`, using `PERSONA_LINK_SIGNING_IDENTITY` when set,
+then the identity in the local `node-signing.json` (and optional `PERSONA_SIGNING_KEYCHAIN` for a dedicated unlocked keychain
+in headless/SSH sessions where `login.keychain-db` returns `errSecInternalComponent`). With neither identity configured, a
+certificate-backed installation reuses its signing key (and companion programs fall back to the installed Hub binary's key).
+An ad-hoc installation adopts the only valid identity when the keychain offers exactly one. With several keys, choose one in
+the signing setting. Every signed build is checked for a certificate-backed (non-`cdhash`) designated requirement, and already
+matching staged binaries are kept byte-identical so installed files and published node packages keep the same SHA-256. A
+signing failure or a candidate that fails the installed designated requirement stops the replacement in staging. Moving from
+ad-hoc signing to a certificate may need one final grant in System Settings.
 
-Cross-built development packages retain their build signatures. Self-published release packaging on a Mac gives
+Release-channel Hub self-updates on macOS also preserve verified certificate-backed signatures when the release provides them;
+when an official release ships ad-hoc Darwin binaries, the Hub signs the staged Darwin binaries (and staged `nodes/` packages)
+with `node-signing.json` before swapping, and refuses to silently downgrade an already certificate-signed installation to
+ad-hoc if `node-signing.json` is absent. Similarly, resident-node startup signing (`SignInstalled`) leaves an already verified
+certificate-backed signature intact, matching `signedStage`.
+
+Non-Darwin cross-built packages retain their build signatures. Self-published release packaging on a Mac gives
 ad-hoc binaries a readable identifier; official release signing is described below.
 
 A self-built hub that builds its own node on Linux and redeploys that darwin binary to Mac nodes therefore always
