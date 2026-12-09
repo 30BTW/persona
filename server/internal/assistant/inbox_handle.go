@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/links/linksadapt"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -54,11 +55,7 @@ func renderNoteIn(n inboxNote, owner, language string) string {
 
 // chainLine is a chain entry as the conversation reads it, its time in loc (the user's zone).
 func chainLine(e InboxChainEntry, loc *time.Location) string {
-	line := e.At.In(loc).Format("01-02 15:04") + " " + e.Text
-	if e.Detail != "" && !strings.Contains(e.Text, e.Detail) {
-		line += "（" + clip(oneLine(e.Detail), 200) + "）" // i18n-ignore: a line of the prompt the model reads (prompts/inbox/agent.md)
-	}
-	return line
+	return inboxreconcile.FormatChainLine(e.At, e.Text, e.Detail, loc)
 }
 
 // tell queues a note for the event's conversation; wake: it asks the conversation to work (a turn starts). With no
@@ -211,15 +208,9 @@ func inboxCurrentAgentStopNote(it *InboxItem, n inboxNote) bool {
 // current stops enter the deferred queue; an older Agent's stop is informational and is queued by tell instead.
 // Under b.mu.
 func inboxDeferredAgentStop(it *InboxItem) bool {
-	if it.Agent == nil {
-		return false
-	}
-	for _, n := range it.Agent.Pending {
-		if n.Deferred && n.Name == prompts.NoteAgentStopped && inboxCurrentAgentStopNote(it, n) {
-			return true
-		}
-	}
-	return false
+	return it.Agent != nil && slices.ContainsFunc(it.Agent.Pending, func(n inboxNote) bool {
+		return n.Deferred && n.Name == prompts.NoteAgentStopped && inboxCurrentAgentStopNote(it, n)
+	})
 }
 
 // dropInboxWakes discards held work when handling fails or closes; informational notes already eligible for delivery
@@ -229,15 +220,13 @@ func (b *inboxBook) dropInboxWakes(it *InboxItem) {
 	if a == nil {
 		return
 	}
-	kept := a.Pending[:0]
-	for _, n := range a.Pending {
-		if !n.Deferred && !n.Retry {
-			kept = append(kept, n)
-		} else if n.Name == prompts.NoteTaskEvent && n.TaskID != "" {
-			clearTaskEventKey(it, n.TaskID)
-		}
-	}
-	a.Pending = kept
+	a.Pending = inboxreconcile.DropNotes(a.Pending,
+		func(n inboxNote) bool { return !n.Deferred && !n.Retry },
+		func(n inboxNote) {
+			if n.Name == prompts.NoteTaskEvent && n.TaskID != "" {
+				clearTaskEventKey(it, n.TaskID)
+			}
+		})
 	a.DeferredAt, a.WakeSlot = nil, false
 }
 
@@ -306,8 +295,9 @@ func (b *inboxBook) closeHandling(it *InboxItem, why string, now time.Time) bool
 	}
 	active := it.handled() && !(it.Suggestion != nil && it.Suggestion.Kind == SuggestConclusion && it.Handling.State == HandlingDone)
 	it.Suggestion = nil
-	a.Wake, a.Pending = false, nil
+	a.Wake, a.Pending, a.Lost, a.RecoveryAttempts = false, nil, nil, 0
 	a.DeferredAt, a.WakeSlot = nil, false
+	a.deliveryFails, a.deliveryAfter = 0, time.Time{}
 	b.setHandling(it, HandlingDone, "", now)
 	if !active || a.SessionID == "" {
 		return false
@@ -380,30 +370,58 @@ func (b *inboxBook) escalateWithPolicy(since, now time.Time, policy replyPolicyS
 }
 
 // conversationsByEvent are the processing conversations by the event they were started for (their origin's ref),
-// the newest of each.
+// the newest live (non-deleted) one of each.
 func (s *Service) conversationsByEvent(ctx context.Context) map[string]SessionRef {
 	b := &s.origins
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if !s.originsLocked(ctx) {
+		b.mu.Unlock()
 		return nil
 	}
-	out, at := map[string]SessionRef{}, map[string]time.Time{}
+	type candidate struct {
+		ref, machine, sid string
+		at                time.Time
+	}
+	cands := make([]candidate, 0, len(b.m))
 	for sid, o := range b.m {
-		if o.Origin == OriginInbox && o.Ref != "" && (at[o.Ref].IsZero() || o.At.After(at[o.Ref])) {
-			out[o.Ref], at[o.Ref] = SessionRef{MachineID: o.MachineID, SessionID: sid}, o.At
+		if o.Origin == OriginInbox && o.Ref != "" {
+			cands = append(cands, candidate{ref: o.Ref, machine: o.MachineID, sid: sid, at: o.At})
+		}
+	}
+	b.mu.Unlock()
+	deletedRows, delErr := s.deletedConversationsSnapshot(ctx)
+	deletedIDs := inboxreconcile.MapKeySet(deletedRows, func(r deletedConversation) string { return r.ID })
+	out, at := map[string]SessionRef{}, map[string]time.Time{}
+	for _, c := range cands {
+		if delErr == nil && len(deletedRows) > 0 && inboxOriginDeleted(s, deletedRows, deletedIDs, c.machine, c.sid) {
+			continue
+		}
+		if at[c.ref].IsZero() || c.at.After(at[c.ref]) {
+			out[c.ref], at[c.ref] = SessionRef{MachineID: c.machine, SessionID: c.sid}, c.at
 		}
 	}
 	return out
 }
 
+func inboxOriginDeleted(s *Service, rows map[string]deletedConversation, ids map[string]bool, machine, sid string) bool {
+	if machine == "" {
+		return ids[sid]
+	}
+	return slices.ContainsFunc(s.physicalAliases(machine), func(alias string) bool {
+		_, ok := lookupRuntimeListID(rows, alias, sid)
+		return ok
+	})
+}
+
 // deliverPending delivers what waits for the events' conversations.
 func (s *Service) deliverPending(ctx context.Context) {
 	b := &s.inbox
+	now := time.Now()
 	b.mu.Lock()
 	var todo []*InboxItem
 	for _, it := range b.items {
-		if a := it.Agent; !it.VisibilityExcluded && a != nil && len(a.Pending) > 0 && a.SessionID != "" {
+		if a := it.Agent; !it.VisibilityExcluded && a != nil && a.SessionID != "" && a.hasReadyPending() &&
+			inboxreconcile.DeliveryReady(now, a.deliveryAfter) {
 			todo = append(todo, it)
 		}
 	}
@@ -470,17 +488,13 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 	}
 	a := it.Agent
 	if a == nil || a.SessionID == "" || len(a.Pending) == 0 || a.savingRetry ||
+		!inboxreconcile.DeliveryReady(time.Now(), a.deliveryAfter) ||
 		it.Handling != nil && it.Handling.State == HandlingAgent && a.hasRetryNote() {
 		b.mu.Unlock()
 		return
 	}
 	machine, sid, wake := a.MachineID, a.SessionID, a.Wake
-	notes := make([]inboxNote, 0, len(a.Pending))
-	for _, n := range a.Pending {
-		if !n.Deferred {
-			notes = append(notes, n)
-		}
-	}
+	notes := inboxreconcile.FilterReadyNotes(a.Pending, func(n inboxNote) bool { return n.Deferred })
 	if len(notes) == 0 {
 		b.mu.Unlock()
 		return
@@ -489,10 +503,7 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 		!replyPolicyAllowsQueueLocked(it, policy) {
 		// Work-bearing turns require the same current owner-draft authorization as a new queue start. A terminal closed
 		// notice performs no work and remains deliverable so the existing processing session can shut down cleanly.
-		terminalOnly := !it.open()
-		for _, note := range notes {
-			terminalOnly = terminalOnly && note.Name == prompts.NoteClosed
-		}
+		terminalOnly := !it.open() && !slices.ContainsFunc(notes, func(n inboxNote) bool { return n.Name != prompts.NoteClosed })
 		if !terminalOnly {
 			b.mu.Unlock()
 			return
@@ -517,17 +528,20 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 	err := s.sendToSession(ctx, machine, sid, inboxProcessingPrompt(turn, strings.Join(texts, "\n\n---\n\n")))
 	gone := false
 	if err != nil {
-		// Gone only when its machine answers without it (an offline machine is tried again later).
-		_, found, reachable := s.inboxAgentSession(ctx, machine, sid)
-		gone = reachable && !found
+		gone = inboxreconcile.SessionSendGone(err) || inboxSessionDeleted(ctx, s, machine, sid)
+		if !gone && inboxreconcile.ShouldProbeSessionAfterSendError(err) {
+			sess, found, reachable := s.inboxAgentSession(ctx, machine, sid)
+			gone = reachable && (!found || inboxreconcile.SessionUnsendable(sess))
+		}
 		s.logf("inbox: tell the conversation of %s: %v (gone: %v)", it.ID, err, gone)
 	}
 	now := time.Now()
-	queueRecovery := false
+	retryNow := false
 	b.mu.Lock()
 	if it.Agent == a && a.SessionID == sid {
 		switch {
 		case err == nil:
+			a.deliveryFails, a.deliveryAfter, a.RecoveryAttempts = 0, time.Time{}, 0
 			a.keepToldOthers(notes) // notes queued while it was sent, including held ones, go next time
 			if wake {
 				a.Wake = false
@@ -537,29 +551,18 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 				}
 			}
 		case gone:
-			held := a.DeferredAt != nil
-			queueRecovery = wake || held
-			a.Lost = append(a.Lost, sid)
-			a.MachineID, a.SessionID = "", ""
-			if queueRecovery {
-				// A held wake still needs the replacement conversation. startInboxAgents admits it only after reserving
-				// capacity, so the first message carries both ready and formerly deferred notes in their original order.
-				a.State, a.Attempts, a.RetryAfter = AgentQueued, 0, nil
-				a.Wake = true
-			} else {
-				a.Pending = nil
-			}
-			a.WakeSlot = false
-			if it.Handling != nil {
-				it.Handling.MachineID, it.Handling.SessionID = "", ""
-			}
+			requeue := it.open() && (wake || a.Wake || a.DeferredAt != nil || (it.Handling != nil && it.Handling.State == HandlingLooking))
+			retryNow = b.detachLost(it, sid, requeue, now)
+		default:
+			a.deliveryFails++
+			a.deliveryAfter = now.Add(inboxreconcile.DeliveryBackoff(a.deliveryFails))
 		}
 	}
 	b.mu.Unlock()
 	if err == nil || gone {
 		s.saveInbox(ctx, []*InboxItem{it})
 	}
-	if gone && queueRecovery {
+	if gone && retryNow {
 		s.handInbox(ctx)
 	}
 }

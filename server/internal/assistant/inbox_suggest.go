@@ -697,6 +697,9 @@ suggestionKept:
 			b.setHandling(it, HandlingAgent, "", now)
 		}
 	}
+	if from == nil && it.Agent != nil {
+		it.Agent.RecoveryAttempts = 0
+	}
 	id := it.ID
 	version := it.SuggestSeq
 	b.settle(w)

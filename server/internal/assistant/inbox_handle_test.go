@@ -697,7 +697,7 @@ func TestInboxRecapOnlyTurnGoesBack(t *testing.T) {
 	h.Service.inbox.escalate(now.Add(-time.Hour), now)
 	started := time.Now().Add(-2 * time.Minute)
 	h.Service.inbox.mu.Lock()
-	it.Agent.StartedAt, it.Agent.Wake = &started, false
+	it.Agent.StartedAt, it.Agent.Wake, it.Agent.Pending = &started, false, nil
 	h.Service.inbox.mu.Unlock()
 	h.f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusIdle})
 	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{}, time.Now())
