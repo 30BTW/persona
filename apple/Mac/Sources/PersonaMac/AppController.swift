@@ -24,7 +24,6 @@ final class AppController {
     private let windowShell: NSWindow
     private var socket: HubSocket?
     private var memoryPressureSource: DispatchSourceMemoryPressure?
-    private var lastMemoryPressureTrim: Date?
     private(set) var counts = CountsBook()
     private(set) var link: HubLink = .signedOut
     private(set) var sessions: [Value] = []
@@ -70,15 +69,7 @@ final class AppController {
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         source.setEventHandler { [weak self] in
             Task { @MainActor in
-                guard let self else { return }
-                let now = Date()
-                if self.lastMemoryPressureTrim.map({ now.timeIntervalSince($0) >= 60 }) ?? true {
-                    self.lastMemoryPressureTrim = now
-                    Task.detached(priority: .utility) {
-                        URLCache.shared.removeAllCachedResponses()
-                    }
-                }
-                guard !self.window.isVisible else { return }
+                guard let self, !self.window.isVisible else { return }
                 self.window.releaseHiddenScreen()
             }
         }

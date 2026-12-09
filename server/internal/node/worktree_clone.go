@@ -358,14 +358,15 @@ func cloneOne(ctx context.Context, srcRoot, destRoot *os.Root, src, dest string,
 }
 
 // cloneLockName: a file a running tool keeps while it works, which means nothing in another checkout and would make
-// the tool there wait or refuse: Cargo's build lock, a generic .lock / LOCK file, Gradle's *.lck, a process id file,
+// the tool there wait or refuse: Cargo's build locks, a generic .lock / LOCK file, Gradle's *.lck, a process id file,
 // Git's index.lock inside a dependency's own repository.
 func cloneLockName(name string) bool {
 	switch name {
 	case ".cargo-lock", ".lock", "LOCK", "index.lock":
 		return true
 	}
-	return strings.HasSuffix(name, ".lck") || strings.HasSuffix(name, ".pid")
+	return strings.HasSuffix(name, ".lck") || strings.HasSuffix(name, ".pid") ||
+		(strings.HasPrefix(name, ".cargo-") && strings.HasSuffix(name, "-lock"))
 }
 
 // removeCloneLocks removes, under the cloned entry at p, the lock files (cloneLockName) and every entry that is not a

@@ -20,3 +20,5 @@ func sameFilesystemDevice(string, string) bool { return false }
 func availableDiskBytes(string) (uint64, error) { return 0, errTargetCacheUnsupported }
 
 func fileDevIno(os.FileInfo) (uint64, uint64, bool) { return 0, 0, false }
+
+func fileDiskStat(os.FileInfo) (uint64, uint64, uint64, int64, bool) { return 0, 0, 0, 0, false }

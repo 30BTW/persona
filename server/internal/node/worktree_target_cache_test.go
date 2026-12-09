@@ -387,6 +387,108 @@ func TestWorktreeTargetCacheExt4HardlinkRoAndEvictionAndRollback(t *testing.T) {
 	}
 }
 
+func TestWorktreeTargetCacheNestedCargoWorkspaceAndLiveProtectAndLRU(t *testing.T) {
+	origClone := cloneEntry
+	cloneEntry = func(context.Context, string, string, string) error { return errCloneUnsupported }
+	defer func() { cloneEntry = origClone }()
+
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	wsRel := "native/app-core"
+	wsDir := filepath.Join(repo, filepath.FromSlash(wsRel))
+	memberDir := filepath.Join(wsDir, "crates", "member")
+	for _, d := range []string{filepath.Join(wsDir, "src"), memberDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("/native/app-core/target/\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(wsDir, "Cargo.toml"), []byte("[package]\nname = \"ws-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(wsDir, "Cargo.lock"), []byte("# nested lock\nversion = 3\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(wsDir, "src", "lib.rs"), []byte("pub fn nested() -> u32 { 1 }\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(memberDir, "Cargo.toml"), []byte("[package]\nname = \"member\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"), 0o644)
+	runGitTest(t, repo, "init", "-b", "main")
+	runGitTest(t, repo, "config", "user.email", "test@example.com")
+	runGitTest(t, repo, "config", "user.name", "Test")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "init nested cargo repo")
+
+	seedSyntheticTarget(t, wsDir, wsDir, false)
+	// Put ext_dep's depinfo prerequisite outside repo (base/external-cache) so classifyCargoTarget treats it as external rather than workspace-local.
+	extDepPath := filepath.Join(wsDir, "target", "debug", "deps", "ext_dep-0123456789abcdef.d")
+	extSrc := filepath.Join(base, "external-cache", "ext_dep", "src", "lib.rs")
+	_ = os.WriteFile(extDepPath, []byte("/x/libext_dep.rlib: "+extSrc+"\n"), 0o644)
+	liveRlibPath := filepath.Join(wsDir, "target", "debug", "deps", "libext_dep-0123456789abcdef.rlib")
+
+	if got := discoverCargoWorkspaceDirs(repo); len(got) != 1 || got[0] != wsRel {
+		t.Fatalf("discoverCargoWorkspaceDirs = %v, want [%s] (member without Cargo.lock must be excluded)", got, wsRel)
+	}
+
+	n := &Node{home: base}
+	n.worktreeBuildCache.Store(true)
+	checkouts := n.worktreesDir(nil, "repo")
+	_ = os.MkdirAll(checkouts, 0o755)
+
+	wt1 := filepath.Join(checkouts, "wt-nested-1")
+	runGitTest(t, repo, "worktree", "add", "-b", "feat/nested-1", wt1)
+	n.copyLocalFiles(t.Context(), repo, wt1)
+
+	commonDir, _, err := resolveWorktreeGitInfo(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheRoot := filepath.Join(commonDir, targetCacheDirName)
+	key := cargoWorkspaceCacheKey(repo, wsRel)
+	cacheDir := filepath.Join(cacheRoot, key)
+	cacheRlibPath := filepath.Join(cacheDir, "target", "debug", "deps", "libext_dep-0123456789abcdef.rlib")
+	wt1RlibPath := filepath.Join(wt1, filepath.FromSlash(wsRel), "target", "debug", "deps", "libext_dep-0123456789abcdef.rlib")
+
+	liveInfo, err := os.Stat(liveRlibPath)
+	if err != nil || liveInfo.Mode()&0o200 == 0 {
+		t.Fatalf("expected live nested target rlib to remain writable, got %v err=%v", liveInfo, err)
+	}
+	cacheInfo, err := os.Stat(cacheRlibPath)
+	if err != nil || cacheInfo.Mode()&0o222 != 0 {
+		t.Fatalf("expected cache nested target rlib read-only, got %v err=%v", cacheInfo, err)
+	}
+	if os.SameFile(liveInfo, cacheInfo) {
+		t.Fatal("expected live nested target NOT to share inode with cache (main permissions stay untouched)")
+	}
+	wt1Info, err := os.Stat(wt1RlibPath)
+	if err != nil || !os.SameFile(cacheInfo, wt1Info) {
+		t.Fatalf("expected wt1 nested target rlib to hardlink shared cache inode, err=%v", err)
+	}
+
+	// Verify LRU bump on cache hit refreshes cacheEntryUpdatedAtTime via meta.json mtime.
+	staleTime := time.Now().Add(-6 * 24 * time.Hour)
+	_ = writeTargetCacheMeta(filepath.Join(cacheDir, targetCacheMetaFile), targetCacheMeta{
+		Mode:      targetCacheModeExt4,
+		UpdatedAt: staleTime,
+	})
+	_ = os.Chtimes(filepath.Join(cacheDir, targetCacheMetaFile), staleTime, staleTime)
+
+	wt2 := filepath.Join(checkouts, "wt-nested-2")
+	runGitTest(t, repo, "worktree", "add", "-b", "feat/nested-2", wt2)
+	n.copyLocalFiles(t.Context(), repo, wt2)
+
+	wt2RlibPath := filepath.Join(wt2, filepath.FromSlash(wsRel), "target", "debug", "deps", "libext_dep-0123456789abcdef.rlib")
+	wt2Info, err := os.Stat(wt2RlibPath)
+	if err != nil || !os.SameFile(cacheInfo, wt2Info) {
+		t.Fatalf("expected wt2 nested target rlib to share cache inode, err=%v", err)
+	}
+	if bumped := cacheEntryUpdatedAtTime(cacheDir, nil); !bumped.After(staleTime.Add(time.Hour)) {
+		t.Fatalf("expected cache hit to bump LRU mtime beyond stale %v, got %v", staleTime, bumped)
+	}
+
+	if !removeSeededPaths(prepareSeededWorktreeRemoval(wt1)) {
+		t.Fatal("expected nested seeded target path removed cleanly")
+	}
+	afterCache, err := os.Stat(cacheRlibPath)
+	if err != nil || afterCache.Mode()&0o222 != 0 {
+		t.Fatalf("expected shared cache rlib to remain read-only after removeSeededPaths, got %v err=%v", afterCache, err)
+	}
+}
+
 func TestWorktreeTargetCacheCargoOfflineE2E(t *testing.T) {
 	cargoBin, err := exec.LookPath("cargo")
 	if err != nil {

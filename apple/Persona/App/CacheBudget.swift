@@ -3,7 +3,7 @@ import WebKit
 
 /// Keeps the caches that grow with use under a ceiling (#8341). Nothing else trims them: chat pictures and Feishu media
 /// are kept for good once downloaded, and WebKit sizes its own network cache from the device's free space (760 MB after
-/// 16 days on one phone, mostly links `WebViewPool` preloaded and nobody opened). Throttled on background/foreground
+/// 16 days on one phone, mostly links `WebViewPool` preloaded and nobody opened). Throttled on background
 /// transitions so long-lived desktop and tablet sessions stay bounded without waiting for process restart; everything
 /// removed is fetched again when shown.
 nonisolated enum CacheBudget {
@@ -19,7 +19,7 @@ nonisolated enum CacheBudget {
         Folder(name: "chat-images", limit: 200 << 20, target: 150 << 20),
         Folder(name: "lark-media", limit: 200 << 20, target: 150 << 20),
     ]
-    /// Over this, WebKit's and URLCache's disk caches are cleared (WebKit has no public API to trim part of it).
+    /// Over this, WebKit's disk cache is cleared (WebKit has no public API to trim part of it).
     static let webLimit: Int64 = 200 << 20
     static let defaultInterval: TimeInterval = 6 * 3600
 
@@ -31,7 +31,7 @@ nonisolated enum CacheBudget {
         return now.timeIntervalSince(last) >= minInterval
     }
 
-    /// Trims oversized media folders and WebKit/URLCache disk caches at most once per `minInterval` per process.
+    /// Trims oversized media folders and WebKit disk caches at most once per `minInterval` per process.
     /// Cookies, local storage and logins stay.
     @MainActor static func trimIfNeeded(minInterval: TimeInterval = defaultInterval) {
         let now = Date()
@@ -42,21 +42,12 @@ nonisolated enum CacheBudget {
             defer { running = false }
             let web = await Task.detached(priority: .utility) {
                 for f in folders { trim(URL.cachesDirectory.appending(path: f.name), limit: f.limit, target: f.target) }
-                let size = webCacheSize()
-                if Int64(URLCache.shared.currentDiskUsage) > webLimit || size > webLimit {
-                    URLCache.shared.removeAllCachedResponses()
-                }
-                return size
+                return webCacheSize()
             }.value
             guard web > webLimit else { return }
             let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeFetchCache]
             await WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast)
         }
-    }
-
-    /// Trims caches periodically using the default interval (compatibility wrapper for prior call sites).
-    @MainActor static func runOnce() {
-        trimIfNeeded(minInterval: defaultInterval)
     }
 
     /// Removes the files of `dir` with the oldest modification dates until at most `target` bytes are left, when it

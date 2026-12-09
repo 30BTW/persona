@@ -80,6 +80,7 @@ func (n *Node) seedWorktreeNodeCaches(ctx context.Context, src, dest string) {
 			n.logf("worktree %s: mkdir node_modules cache root: %v", destPkg, err)
 			continue
 		}
+		markBackupExcluded(cacheRoot)
 
 		var seeded bool
 		if lerr := withTargetCacheLock(targetCacheLockPath(cacheRoot, key), func() error {
@@ -131,8 +132,14 @@ func (n *Node) harvestWorktreeNodeCaches(ctx context.Context, wtDir string) {
 		n.logf("worktree %s: mkdir node_modules cache root: %v", wtDir, err)
 		return
 	}
+	markBackupExcluded(cacheRoot)
 	cleanStaleTargetStages(cacheRoot)
+	if isLowDiskSpace(cacheRoot) {
+		n.triggerWorktreeCacheSweepAsync(ctx)
+		return
+	}
 
+	harvestedAny := false
 	for _, rel := range pkgRels {
 		if err := cctx.Err(); err != nil {
 			return
@@ -149,8 +156,12 @@ func (n *Node) harvestWorktreeNodeCaches(ctx context.Context, wtDir string) {
 			n.logf("worktree %s: harvest node_modules %s: %v", wtPkg, key, err)
 			continue
 		}
+		harvestedAny = true
 		n.recordWorktreeCacheRoot(cacheRoot)
 		pruneWarmCachesByPrefix(cacheRoot, nodeCachePrefix, maxWarmTargetCaches)
+	}
+	if harvestedAny {
+		n.triggerWorktreeCacheSweepAsync(ctx)
 	}
 }
 
@@ -234,6 +245,7 @@ func seedNodeModulesFromLiveCheckout(ctx context.Context, srcPkg, destPkg, cache
 	if err := os.MkdirAll(cacheRoot, 0o755); err != nil {
 		return err
 	}
+	markBackupExcluded(cacheRoot)
 	stageDest, err := os.MkdirTemp(destPkg, ".node-stage-")
 	if err != nil {
 		return err
@@ -244,10 +256,10 @@ func seedNodeModulesFromLiveCheckout(ctx context.Context, srcPkg, destPkg, cache
 	if err := cloneEntry(ctx, srcPkg, stageDest, nodeModulesDirName); err == nil {
 		stripMutableNodeDirs(stageNM)
 		_, _ = removeCloneLocks(ctx, stageNM)
-		stripTargetCacheLocks(stageNM)
 		if err := writeTargetCacheMarker(stageNM, targetCacheModeCow); err != nil {
 			return err
 		}
+		markBackupExcluded(stageNM)
 		if err := os.Rename(stageNM, filepath.Join(destPkg, nodeModulesDirName)); err != nil {
 			return err
 		}
@@ -257,7 +269,6 @@ func seedNodeModulesFromLiveCheckout(ctx context.Context, srcPkg, destPkg, cache
 				cacheNM := filepath.Join(stageCache, nodeModulesDirName)
 				stripMutableNodeDirs(cacheNM)
 				_, _ = removeCloneLocks(ctx, cacheNM)
-				stripTargetCacheLocks(cacheNM)
 				_ = os.Remove(filepath.Join(cacheNM, targetCacheMarker))
 				meta := targetCacheMeta{Mode: targetCacheModeCow, UpdatedAt: time.Now().UTC()}
 				if merr := writeTargetCacheMeta(filepath.Join(stageCache, targetCacheMetaFile), meta); merr == nil {
@@ -273,8 +284,11 @@ func seedNodeModulesFromLiveCheckout(ctx context.Context, srcPkg, destPkg, cache
 	if !sameFilesystemDevice(cacheRoot, destPkg) {
 		return fmt.Errorf("cache root %s and package %s are on different devices", cacheRoot, destPkg)
 	}
+	if isLowDiskSpace(cacheRoot) {
+		return nil
+	}
 	cacheDir := filepath.Join(cacheRoot, key)
-	if err := buildExt4NodeCache(ctx, filepath.Join(srcPkg, nodeModulesDirName), cacheDir, true); err != nil {
+	if err := buildExt4NodeCache(ctx, filepath.Join(srcPkg, nodeModulesDirName), cacheDir, false); err != nil {
 		return err
 	}
 	meta, err := readTargetCacheMeta(filepath.Join(cacheDir, targetCacheMetaFile))
@@ -304,12 +318,16 @@ func seedNodeModulesFromCache(ctx context.Context, cacheDir, destPkg string, met
 		} else {
 			stripMutableNodeDirs(stageNM)
 			_, _ = removeCloneLocks(ctx, stageNM)
-			stripTargetCacheLocks(stageNM)
 		}
 		if err := writeTargetCacheMarker(stageNM, meta.Mode); err != nil {
 			return err
 		}
-		return os.Rename(stageNM, filepath.Join(destPkg, nodeModulesDirName))
+		markBackupExcluded(stageNM)
+		if err := os.Rename(stageNM, filepath.Join(destPkg, nodeModulesDirName)); err != nil {
+			return err
+		}
+		touchCacheMeta(cacheDir)
+		return nil
 
 	case targetCacheModeExt4:
 		if !sameFilesystemDevice(cacheDir, destPkg) {
@@ -321,7 +339,12 @@ func seedNodeModulesFromCache(ctx context.Context, cacheDir, destPkg string, met
 		if err := writeTargetCacheMarker(stageNM, targetCacheModeExt4); err != nil {
 			return err
 		}
-		return os.Rename(stageNM, filepath.Join(destPkg, nodeModulesDirName))
+		markBackupExcluded(stageNM)
+		if err := os.Rename(stageNM, filepath.Join(destPkg, nodeModulesDirName)); err != nil {
+			return err
+		}
+		touchCacheMeta(cacheDir)
+		return nil
 
 	default:
 		return fmt.Errorf("unknown node_modules cache mode %q", meta.Mode)
@@ -340,7 +363,6 @@ func harvestNodeModulesIntoCache(ctx context.Context, wtPkg, cacheRoot, key, hea
 		stageNM := filepath.Join(stageDir, nodeModulesDirName)
 		stripMutableNodeDirs(stageNM)
 		_, _ = removeCloneLocks(ctx, stageNM)
-		stripTargetCacheLocks(stageNM)
 		_ = os.Remove(filepath.Join(stageNM, targetCacheMarker))
 		meta := targetCacheMeta{BaseCommit: headCommit, Mode: targetCacheModeCow, UpdatedAt: time.Now().UTC()}
 		if err := writeTargetCacheMeta(filepath.Join(stageDir, targetCacheMetaFile), meta); err != nil {
@@ -413,20 +435,14 @@ func linkNodeModulesTree(ctx context.Context, srcNM, dstNM string, freezeReadOnl
 			if _, ok := safeNodeModulesSymlinkTarget(filepath.ToSlash(rel), rawTarget); !ok {
 				return nil
 			}
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return err
-			}
 			_ = os.Remove(dst)
 			return os.Symlink(rawTarget, dst)
 		}
-		if !d.Type().IsRegular() || isTargetCacheLockFile(d.Name()) {
+		if !d.Type().IsRegular() || cloneLockName(d.Name()) {
 			return nil
 		}
 		if filepath.ToSlash(rel) == ".package-lock.json" {
 			return copyFilePreserveTimes(ctx, p, dst, 0o644)
-		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
 		}
 		if !freezeReadOnly {
 			if sameDev {
@@ -453,12 +469,7 @@ func linkNodeModulesTree(ctx context.Context, srcNM, dstNM string, freezeReadOnl
 		}
 		return copyFilePreserveTimes(ctx, p, dst, roMode)
 	})
-	if err != nil {
-		return err
-	}
-	_, _ = removeCloneLocks(ctx, dstNM)
-	stripTargetCacheLocks(dstNM)
-	return nil
+	return err
 }
 
 func safeNodeModulesSymlinkTarget(relInsideNM, rawTarget string) (string, bool) {

@@ -9,3 +9,7 @@ import "context"
 func platformCloneEntry(context.Context, string, string, string) error {
 	return errCloneUnsupported
 }
+
+func platformCloneRegularFile(context.Context, string, string, string) error {
+	return errCloneUnsupported
+}

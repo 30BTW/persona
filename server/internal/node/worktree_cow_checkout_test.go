@@ -219,3 +219,52 @@ func TestWorktreeCoWPopulateDirectSameHeadAndDirty(t *testing.T) {
 		t.Fatalf("expected clean cross-branch git status, got:\n%s", st)
 	}
 }
+
+func TestWorktreeCoWCheckoutTOCTOUFallbackOnDirtyDest(t *testing.T) {
+	origClone := fakeClone(t)
+	_ = origClone
+
+	repo := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(filepath.Join(repo, "cleanpkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(repo, "cleanpkg", "a.txt"), []byte("clean\n"), 0o644)
+	runGitTest(t, repo, "init", "-b", "main")
+	runGitTest(t, repo, "config", "user.email", "test@example.com")
+	runGitTest(t, repo, "config", "user.name", "Test")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "base")
+
+	wrapped := cloneEntry
+	cloneEntry = func(ctx context.Context, srcDir, dstDir, name string) error {
+		if err := wrapped(ctx, srcDir, dstDir, name); err != nil {
+			return err
+		}
+		if name == "cleanpkg" {
+			_ = os.WriteFile(filepath.Join(dstDir, "cleanpkg", "leaked.env"), []byte("SECRET=1\n"), 0o600)
+		}
+		return nil
+	}
+	defer func() { cloneEntry = wrapped }()
+
+	var logBuf bytes.Buffer
+	n := &Node{logger: log.New(&logBuf, "", 0)}
+	n.worktreeBuildCache.Store(true)
+
+	dest := filepath.Join(t.TempDir(), "wt-toctou")
+	if err := n.addWorktree(t.Context(), repo, dest, "worktree", "add", "-b", "feat/toctou", "--", dest); err != nil {
+		t.Fatalf("addWorktree failed: %v", err)
+	}
+	if !strings.Contains(logBuf.String(), "CoW checkout fallback") {
+		t.Fatalf("expected CoW checkout fallback when TOCTOU leak dirtied dest, got log:\n%s", logBuf.String())
+	}
+	if _, err := os.Lstat(filepath.Join(dest, "cleanpkg", "leaked.env")); err == nil {
+		t.Fatal("leaked.env survived TOCTOU fallback")
+	}
+	if got, _ := os.ReadFile(filepath.Join(dest, "cleanpkg", "a.txt")); string(got) != "clean\n" {
+		t.Fatalf("expected pristine cleanpkg/a.txt after fallback, got %q", got)
+	}
+	if st := strings.TrimSpace(runGitTestOut(t, dest, "status", "--porcelain", "--untracked-files=all", "--ignored")); st != "" {
+		t.Fatalf("expected clean git status after TOCTOU fallback, got:\n%s", st)
+	}
+}

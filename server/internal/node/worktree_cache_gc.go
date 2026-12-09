@@ -15,9 +15,9 @@ const (
 	targetCacheRegistryFile            = "worktree-cache-roots.json"
 	targetCacheMaxRoots                = 256
 	targetCacheMaxAge                  = 7 * 24 * time.Hour
-	targetCacheDefaultBudget    int64  = 4 << 30   // 4 GiB
-	targetCacheMinBudget        int64  = 256 << 20 // 256 MiB
-	targetCacheDiskShareDivisor uint64 = 20        // 5% of available disk space
+	targetCacheDefaultBudget    int64  = 4 << 30  // 4 GiB
+	targetCacheLowDiskWatermark uint64 = 10 << 30 // 10 GiB: drop cache budget to 0 below this
+	targetCacheDiskShareDivisor uint64 = 20       // 5% of available disk space
 	targetCacheSweepDelay              = 30 * time.Second
 	targetCacheSweepInterval           = 6 * time.Hour
 )
@@ -131,7 +131,22 @@ func (n *Node) runWorktreeCacheSweepLoop(ctx context.Context) {
 
 // sweepWorktreeCaches enforces toggle-off purge, 7-day TTL, 1 entry per kind per repo, and disk-aware byte budget.
 func (n *Node) sweepWorktreeCaches(ctx context.Context, now time.Time) {
-	n.sweepWorktreeCachesWithBudget(ctx, now, 0)
+	n.sweepWorktreeCachesWithBudget(ctx, now, -1)
+}
+
+func (n *Node) triggerWorktreeCacheSweepAsync(ctx context.Context) {
+	if n == nil || n.worktreeCacheRegistryPath() == "" {
+		return
+	}
+	if !n.worktreeCacheSweepRunning.CompareAndSwap(false, true) {
+		return
+	}
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), targetCacheTimeout)
+	go func() {
+		defer cancel()
+		defer n.worktreeCacheSweepRunning.Store(false)
+		n.sweepWorktreeCaches(sctx, time.Now())
+	}()
 }
 
 func (n *Node) sweepWorktreeCachesWithBudget(ctx context.Context, now time.Time, budgetOverride int64) {
@@ -195,8 +210,8 @@ func (n *Node) sweepWorktreeCachesWithBudget(ctx context.Context, now time.Time,
 			}
 		}
 
-		pruneWarmCachesByPrefix(cacheRoot, "cargo-", maxWarmTargetCaches)
-		pruneWarmCachesByPrefix(cacheRoot, nodeCachePrefix, maxWarmTargetCaches)
+		pruneWarmTargetCaches(cacheRoot, maxWarmTargetCaches)
+		pruneWarmCachesByBucket(cacheRoot, cacheEntryBucket(nodeCachePrefix+"default"), maxWarmTargetCaches)
 
 		entries, err = os.ReadDir(cacheRoot)
 		if err != nil {
@@ -225,15 +240,15 @@ func (n *Node) sweepWorktreeCachesWithBudget(ctx context.Context, now time.Time,
 	}
 
 	budget := budgetOverride
-	if budget <= 0 && len(candidateRoots) > 0 {
+	if budget < 0 && len(candidateRoots) > 0 {
 		budget = effectiveWorktreeCacheBudget(candidateRoots[0])
 	}
-	if budget > 0 && len(allEntries) > 0 {
+	if budget >= 0 && len(allEntries) > 0 {
 		var total int64
 		for _, rec := range allEntries {
 			total += rec.sizeBytes
 		}
-		if total > budget {
+		if budget == 0 || total > budget {
 			slices.SortFunc(allEntries, func(a, b cacheEntryRecord) int {
 				if a.updatedAt.Before(b.updatedAt) {
 					return -1
@@ -244,7 +259,7 @@ func (n *Node) sweepWorktreeCachesWithBudget(ctx context.Context, now time.Time,
 				return strings.Compare(a.key, b.key)
 			})
 			for _, rec := range allEntries {
-				if total <= budget || ctx.Err() != nil {
+				if (budget > 0 && total <= budget) || ctx.Err() != nil {
 					break
 				}
 				if removeCacheEntryLocked(rec.root, rec.key, rec.dir) {
@@ -296,7 +311,7 @@ func (n *Node) pruneOrphanWorktreeCacheByCommon(ctx context.Context, commonDir s
 
 	mainCheckout := worktreeMainCheckout(cctx, filepath.Clean(commonDir))
 	enabled := n.worktreeBuildCache.Load()
-	mainWarmCargo := mainCheckout != "" && hasWarmCargoTarget(filepath.Join(mainCheckout, "target"))
+	warmCargo := warmCargoBuckets(mainCheckout)
 	mainWarmNode := mainCheckout != "" && hasAnyWarmNodeModules(mainCheckout)
 
 	entries, err := os.ReadDir(cacheRoot)
@@ -307,7 +322,7 @@ func (n *Node) pruneOrphanWorktreeCacheByCommon(ctx context.Context, commonDir s
 		if !e.IsDir() || !isCacheEntryKey(e.Name()) {
 			continue
 		}
-		removeCargo := strings.HasPrefix(e.Name(), "cargo-") && (!enabled || mainWarmCargo)
+		removeCargo := strings.HasPrefix(e.Name(), "cargo-") && (!enabled || warmCargo[cargoCacheBucket(e.Name())])
 		removeNode := strings.HasPrefix(e.Name(), nodeCachePrefix) && (!enabled || mainWarmNode)
 		if removeCargo || removeNode {
 			removeCacheEntryLocked(cacheRoot, e.Name(), filepath.Join(cacheRoot, e.Name()))
@@ -317,6 +332,20 @@ func (n *Node) pruneOrphanWorktreeCacheByCommon(ctx context.Context, commonDir s
 		removeEmptyCacheRootIfIdle(cacheRoot)
 		n.removeWorktreeCacheRoot(cacheRoot)
 	}
+}
+
+func warmCargoBuckets(checkout string) map[string]bool {
+	out := make(map[string]bool)
+	if checkout == "" {
+		return out
+	}
+	for _, rel := range discoverCargoWorkspaceDirs(checkout) {
+		wsDir := pkgSubdirPath(checkout, rel)
+		if hasWarmCargoTarget(filepath.Join(wsDir, "target")) {
+			out[cargoCacheBucket(cargoWorkspaceCacheKey(checkout, rel))] = true
+		}
+	}
+	return out
 }
 
 func hasAnyWarmNodeModules(checkout string) bool {
@@ -333,13 +362,12 @@ func isCacheEntryKey(name string) bool {
 }
 
 func cacheEntryUpdatedAt(dir string, de os.DirEntry) time.Time {
-	if meta, err := readTargetCacheMeta(filepath.Join(dir, targetCacheMetaFile)); err == nil && !meta.UpdatedAt.IsZero() {
-		return meta.UpdatedAt
-	}
-	if info, err := de.Info(); err == nil {
-		return info.ModTime()
-	}
-	return time.Time{}
+	return cacheEntryUpdatedAtTime(dir, de)
+}
+
+func isLowDiskSpace(samplePath string) bool {
+	avail, err := availableDiskBytes(samplePath)
+	return err == nil && avail < targetCacheLowDiskWatermark
 }
 
 func effectiveWorktreeCacheBudget(samplePath string) int64 {
@@ -347,17 +375,14 @@ func effectiveWorktreeCacheBudget(samplePath string) int64 {
 	if err != nil {
 		return targetCacheDefaultBudget
 	}
+	if avail < targetCacheLowDiskWatermark {
+		return 0
+	}
 	capByDisk := avail / targetCacheDiskShareDivisor
-	var budget int64
 	if capByDisk > uint64(targetCacheDefaultBudget) {
-		budget = targetCacheDefaultBudget
-	} else {
-		budget = int64(capByDisk)
+		return targetCacheDefaultBudget
 	}
-	if budget < targetCacheMinBudget {
-		return targetCacheMinBudget
-	}
-	return budget
+	return int64(capByDisk)
 }
 
 func dirAllocatedBytes(root string) int64 {
@@ -374,12 +399,17 @@ func dirAllocatedBytes(root string) int64 {
 		if ierr != nil || !info.Mode().IsRegular() {
 			return nil
 		}
-		if dev, ino, ok := fileDevIno(info); ok {
+		if dev, ino, nlink, allocBytes, ok := fileDiskStat(info); ok {
 			id := inodeID{dev: dev, ino: ino}
 			if seen[id] {
 				return nil
 			}
 			seen[id] = true
+			if nlink > 1 {
+				return nil
+			}
+			total += allocBytes
+			return nil
 		}
 		total += info.Size()
 		return nil

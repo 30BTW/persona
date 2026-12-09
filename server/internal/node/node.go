@@ -59,15 +59,16 @@ type Node struct {
 	usageDirs usageDirsOn
 
 	// Only the manager's initial node.info can negotiate source delivery on this connection.
-	managerInfoOnce       sync.Once
-	sourceSend            atomic.Bool
-	managerToolVisibility atomic.Bool
-	managerNetTunnel      atomic.Bool
-	managerRouteLeases    atomic.Bool
-	managerListPatch      atomic.Bool // the manager takes sessions.patch (sessions_sent.go)
-	managerGoalWait       atomic.Bool // the manager answers structured goal wait queries
-	routeFences           routeFenceState
-	netTunnels            netTunnelState
+	managerInfoOnce           sync.Once
+	sourceSend                atomic.Bool
+	managerToolVisibility     atomic.Bool
+	managerNetTunnel          atomic.Bool
+	managerRouteLeases        atomic.Bool
+	managerListPatch          atomic.Bool // the manager takes sessions.patch (sessions_sent.go)
+	managerGoalWait           atomic.Bool // the manager answers structured goal wait queries
+	worktreeCacheSweepRunning atomic.Bool
+	routeFences               routeFenceState
+	netTunnels                netTunnelState
 
 	// The assistant's one memory (memory_merge.go), both under memoryMu: per project key, the other profiles' notes
 	// already merged, and when a merge that failed is tried again.

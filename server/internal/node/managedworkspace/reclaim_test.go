@@ -22,7 +22,7 @@ func TestReclaimProblemAllowsSeededCacheDirsAndBlocksEnv(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repo, "web"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("/target/\n/web/node_modules/\n/.env\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("/target/\n/native/app-core/target/\n/web/node_modules/\n/.env\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("hi\n"), 0o644); err != nil {
@@ -38,8 +38,12 @@ func TestReclaimProblemAllowsSeededCacheDirsAndBlocksEnv(t *testing.T) {
 	runGitReclaimTest(t, repo, "worktree", "add", "-b", "task/1", wt)
 	common := filepath.Join(repo, ".git")
 
-	// Marked target/ and web/node_modules/ caches must not block reclaim.
-	for _, dir := range []string{filepath.Join(wt, "target", "debug"), filepath.Join(wt, "web", "node_modules", "vitest")} {
+	// Marked root target/, nested native/app-core/target/, and web/node_modules/ caches must not block reclaim.
+	for _, dir := range []string{
+		filepath.Join(wt, "target", "debug"),
+		filepath.Join(wt, "native", "app-core", "target", "debug"),
+		filepath.Join(wt, "web", "node_modules", "vitest"),
+	} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -48,10 +52,18 @@ func TestReclaimProblemAllowsSeededCacheDirsAndBlocksEnv(t *testing.T) {
 		}
 	}
 	_ = os.WriteFile(filepath.Join(wt, "target", seededCacheMarkerFile), []byte("ext4-3p-ro\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(wt, "native", "app-core", "target", seededCacheMarkerFile), []byte("ext4-3p-ro\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(wt, "web", "node_modules", seededCacheMarkerFile), []byte("ext4-3p-ro\n"), 0o644)
 	if got := ReclaimProblem(t.Context(), wt, common); got != "" {
 		t.Fatalf("expected seeded cache dirs to allow reclaim, got %q", got)
 	}
+
+	// Unmarked nested target/ must still block reclaim.
+	_ = os.Remove(filepath.Join(wt, "native", "app-core", "target", seededCacheMarkerFile))
+	if got := ReclaimProblem(t.Context(), wt, common); got != "worktree_ignored_files" {
+		t.Fatalf("expected unmarked nested target/ to block reclaim, got %q", got)
+	}
+	_ = os.WriteFile(filepath.Join(wt, "native", "app-core", "target", seededCacheMarkerFile), []byte("ext4-3p-ro\n"), 0o644)
 
 	// Unmarked ignored target (or .env) must still block with worktree_ignored_files.
 	if err := os.Remove(filepath.Join(wt, "target", seededCacheMarkerFile)); err != nil {

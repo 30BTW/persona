@@ -77,7 +77,7 @@ func TestWorktreeNodeCacheExt4HardlinkRoSymlinkSafetyAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Cold miss from live repo: hardlinks immutable package files into cache & wt1 while keeping writable locks/caches separate.
+	// Cold miss from live repo: copies into a private frozen cache (keeping main writable) and hardlinks wt1 from cache.
 	wt1 := filepath.Join(checkoutsDir, "wt-node-1")
 	runGitTest(t, repo, "worktree", "add", "-b", "feat/node-1", wt1)
 	n.copyLocalFiles(t.Context(), repo, wt1)
@@ -103,8 +103,14 @@ func TestWorktreeNodeCacheExt4HardlinkRoSymlinkSafetyAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !os.SameFile(srcInfo, ci) || !os.SameFile(ci, wi) {
-		t.Fatal("expected ext4 seeded node_modules file to hardlink shared inode across live repo, cache, and wt1")
+	if os.SameFile(srcInfo, ci) || os.SameFile(srcInfo, wi) {
+		t.Fatal("expected live repo node_modules file NOT to share inode with cache (live permissions stay intact)")
+	}
+	if srcInfo.Mode()&0o200 == 0 {
+		t.Fatalf("expected live repo node_modules file to remain writable, got %o", srcInfo.Mode())
+	}
+	if !os.SameFile(ci, wi) {
+		t.Fatal("expected wt1 node_modules file to hardlink shared cache inode")
 	}
 	srcLock, err := os.Stat(filepath.Join(repo, "web", "node_modules", ".package-lock.json"))
 	if err != nil || srcLock.Mode()&0o200 == 0 || os.SameFile(srcLock, ci) {
@@ -179,6 +185,14 @@ func TestWorktreeNodeCacheExt4HardlinkRoSymlinkSafetyAndRollback(t *testing.T) {
 	n.worktreeBuildCache.Store(false)
 	if _, err := n.worktreeRemove(t.Context(), "", wt2, false, false); err != nil {
 		t.Fatalf("expected lossless rollback removal on seeded node_modules worktree: %v", err)
+	}
+	afterSrc, err := os.Stat(srcPkgFile)
+	if err != nil || afterSrc.Mode()&0o200 == 0 {
+		t.Fatalf("expected main node_modules file writable after rollback, got %v err=%v", afterSrc, err)
+	}
+	afterCache, err := os.Stat(cacheFile)
+	if err != nil || afterCache.Mode()&0o222 != 0 {
+		t.Fatalf("expected shared cache inode to remain read-only after rollback, got %v err=%v", afterCache, err)
 	}
 }
 

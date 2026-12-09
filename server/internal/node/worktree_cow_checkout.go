@@ -7,10 +7,25 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
+
+var cowDeviceProbeCache sync.Map
+
+func isDefaultCloneEntry() bool {
+	return reflect.ValueOf(cloneEntry).Pointer() == reflect.ValueOf(platformCloneEntry).Pointer()
+}
+
+func cloneRegularFile(ctx context.Context, srcDir, destDir, name string) error {
+	if isDefaultCloneEntry() {
+		return platformCloneRegularFile(ctx, srcDir, destDir, name)
+	}
+	return cloneEntry(ctx, srcDir, destDir, name)
+}
 
 // tryCowAddWorktree accelerates `git worktree add` on copy-on-write volumes (APFS / Btrfs / XFS) by creating
 // the git administrative links with `--no-checkout` and CoW-cloning clean tracked subtrees from `root`, while
@@ -54,6 +69,25 @@ func cowWorktreeEligible(ctx context.Context, root, dest string, args []string) 
 			return false
 		}
 	}
+	dstAnchor := existingDirAncestor(filepath.Dir(dest))
+	var devPair [2]uint64
+	var hasDevPair bool
+	defaultClone := isDefaultCloneEntry()
+	if defaultClone && dstAnchor != "" {
+		if rInfo, err := os.Stat(root); err == nil {
+			if dInfo, derr := os.Stat(dstAnchor); derr == nil {
+				if rDev, _, okR := fileDevIno(rInfo); okR {
+					if dDev, _, okD := fileDevIno(dInfo); okD {
+						devPair = [2]uint64{rDev, dDev}
+						hasDevPair = true
+						if cached, hit := cowDeviceProbeCache.Load(devPair); hit && !cached.(bool) {
+							return false
+						}
+					}
+				}
+			}
+		}
+	}
 	bareOut, err := gitTimed(ctx, root, 10*time.Second, "rev-parse", "--is-bare-repository")
 	if err != nil || strings.TrimSpace(bareOut) != "false" {
 		return false
@@ -68,7 +102,11 @@ func cowWorktreeEligible(ctx context.Context, root, dest string, args []string) 
 	if repoHasSmudgeFilter(ctx, root, commonDir) {
 		return false
 	}
-	return cowProbeCloneSupport(ctx, root, commonDir, dest)
+	supported := cowProbeCloneSupport(ctx, root, commonDir, dstAnchor)
+	if defaultClone && hasDevPair && sameFilesystemDevice(root, commonDir) {
+		cowDeviceProbeCache.Store(devPair, supported)
+	}
+	return supported
 }
 
 func repoHasSmudgeFilter(ctx context.Context, root, commonDir string) bool {
@@ -85,12 +123,8 @@ func repoHasSmudgeFilter(ctx context.Context, root, commonDir string) bool {
 	return err == nil && strings.TrimSpace(smudgeOut) != ""
 }
 
-func cowProbeCloneSupport(ctx context.Context, root, commonDir, dest string) bool {
-	if !sameFilesystemDevice(root, commonDir) {
-		return false
-	}
-	dstAnchor := existingDirAncestor(filepath.Dir(dest))
-	if dstAnchor == "" {
+func cowProbeCloneSupport(ctx context.Context, root, commonDir, dstAnchor string) bool {
+	if !sameFilesystemDevice(root, commonDir) || dstAnchor == "" {
 		return false
 	}
 	srcProbeDir, err := os.MkdirTemp(commonDir, ".persona-cow-src-")
@@ -196,12 +230,19 @@ func cowPopulateWorktree(ctx context.Context, root, dest string) error {
 	if _, err := gitTimed(ctx, dest, 30*time.Second, "update-index", "-q", "--refresh"); err != nil {
 		return err
 	}
+	destStatus, err := gitTimed(ctx, dest, 30*time.Second, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching")
+	if err != nil {
+		return err
+	}
+	if destStatus != "" {
+		return errors.New("cow destination checkout is not pristine")
+	}
 	return nil
 }
 
 func collectCowSkipPaths(ctx context.Context, root, srcHead, destHead string) (map[string]bool, error) {
 	skip := make(map[string]bool)
-	statusOut, err := gitTimed(ctx, root, 30*time.Second, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching")
+	statusOut, err := gitTimed(ctx, root, 30*time.Second, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=matching")
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +416,7 @@ func cowCloneDir(ctx context.Context, root, dest, relDir string, nodes map[strin
 			*missing = append(*missing, f.rel)
 			continue
 		}
-		if err := cloneEntry(ctx, srcDir, dstDir, name); err != nil {
+		if err := cloneRegularFile(ctx, srcDir, dstDir, name); err != nil {
 			return err
 		}
 	}

@@ -147,7 +147,15 @@ func isSeededCacheIgnoredPath(checkout, rawRel string) bool {
 	case len(parts) >= 2 && parts[1] == "node_modules":
 		cacheRel = parts[0] + "/" + parts[1]
 	default:
-		return false
+		for i := 1; i < len(parts) && i <= 3; i++ {
+			if parts[i] == "target" {
+				cacheRel = strings.Join(parts[:i+1], "/")
+				break
+			}
+		}
+		if cacheRel == "" {
+			return false
+		}
 	}
 	if st, err := os.Lstat(checkout); err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 		return false

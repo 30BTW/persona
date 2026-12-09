@@ -40,12 +40,27 @@ func TestWorktreeCacheGCTTLEvictionAndBudgetCap(t *testing.T) {
 		return dir
 	}
 
-	expiredDir := makeEntry(root1, "cargo-expired", 8*24*time.Hour, 1024)
-	olderKept := makeEntry(root1, "cargo-oldkept", 48*time.Hour, 2048)
-	newestKept := makeEntry(root2, "cargo-newest", 1*time.Hour, 2048)
+	expiredDir := makeEntry(root1, "cargo-expired", 8*24*time.Hour, 4096)
+	olderKept := makeEntry(root1, "cargo-oldkept", 48*time.Hour, 64*1024)
+	newestKept := makeEntry(root2, "cargo-newest", 1*time.Hour, 64*1024)
 
-	// Budget 2500 allows newestKept (2048B) after expiredDir is dropped by TTL and olderKept is evicted by budget.
-	n.sweepWorktreeCachesWithBudget(t.Context(), now, 2500)
+	oneEntryBytes := dirAllocatedBytes(newestKept)
+	if oneEntryBytes < 64*1024 {
+		t.Fatalf("expected at least 64 KiB allocated bytes for single cache entry, got %d", oneEntryBytes)
+	}
+
+	// Hardlinked files (nlink >= 2) must contribute 0 unique reclaimable bytes so GC does not evict free hardlinks.
+	linkedOutside := filepath.Join(t.TempDir(), "outside.bin")
+	if err := os.Link(filepath.Join(newestKept, "target", "debug", "deps", "blob.bin"), linkedOutside); err != nil {
+		t.Fatal(err)
+	}
+	if afterLink := dirAllocatedBytes(newestKept); oneEntryBytes-afterLink < 64*1024 {
+		t.Fatalf("expected hardlinked (nlink>=2) 64 KiB payload to drop unique bytes by >=64 KiB (before=%d, after=%d)", oneEntryBytes, afterLink)
+	}
+	_ = os.Remove(linkedOutside)
+
+	// Budget 1.5x one entry retains newestKept after expiredDir (TTL) and olderKept (LRU) are evicted.
+	n.sweepWorktreeCachesWithBudget(t.Context(), now, oneEntryBytes+oneEntryBytes/2)
 
 	if _, err := os.Stat(expiredDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected 8d expired entry evicted by TTL, err=%v", err)
@@ -56,8 +71,14 @@ func TestWorktreeCacheGCTTLEvictionAndBudgetCap(t *testing.T) {
 	if _, err := os.Stat(newestKept); err != nil {
 		t.Fatalf("expected newest entry retained under budget cap: %v", err)
 	}
-	if budget := effectiveWorktreeCacheBudget(root2); budget < targetCacheMinBudget || budget > targetCacheDefaultBudget {
-		t.Fatalf("unexpected effective budget %d (want [%d, %d])", budget, targetCacheMinBudget, targetCacheDefaultBudget)
+	if budget := effectiveWorktreeCacheBudget(root2); budget < 0 || budget > targetCacheDefaultBudget {
+		t.Fatalf("unexpected effective budget %d (want [0, %d])", budget, targetCacheDefaultBudget)
+	}
+
+	// Budget 0 (low free disk watermark) must evict all remaining entries.
+	n.sweepWorktreeCachesWithBudget(t.Context(), now, 0)
+	if _, err := os.Stat(newestKept); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected budget 0 low-disk eviction to clear newestKept, err=%v", err)
 	}
 }
 

@@ -29,3 +29,7 @@ func platformCloneEntry(_ context.Context, srcDir, destDir, name string) error {
 	}
 	return err
 }
+
+func platformCloneRegularFile(ctx context.Context, srcDir, destDir, name string) error {
+	return platformCloneEntry(ctx, srcDir, destDir, name)
+}
