@@ -119,13 +119,13 @@ export function HtmlPreview({
         <div
           role="status"
           data-testid="html-scripts-blocked-banner"
-          className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-inset px-3 py-1.5 text-[12px] text-ink-2"
+          className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-inset px-3 py-1.5 text-label text-ink-2"
         >
           <span className="min-w-0">{t("session-files-htmlpreview.scripts_blocked_hint")}</span>
           <button
             type="button"
             onClick={() => setScripts(true)}
-            className="h-6 shrink-0 rounded-[6px] bg-orange-tint px-2.5 text-[12px] font-medium whitespace-nowrap text-orange transition-colors hover:opacity-90"
+            className="h-6 shrink-0 rounded-chip bg-orange-tint px-2.5 text-label font-medium whitespace-nowrap text-orange transition-colors hover:opacity-90"
           >
             {t("session-files-htmlpreview.enable_scripts")}
           </button>
