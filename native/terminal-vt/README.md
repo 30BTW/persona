@@ -13,7 +13,7 @@ until the packaging step and use the same pinned dependencies and optimization.
 
 | Command | Outputs and prerequisites |
 | --- | --- |
-| `scripts/build-host.sh [output_dir]` | `libpersona_terminal_vt.a` and host JNI `.dylib` or `.so` under `build/host`. Requires Clang and JDK 21. The script checks `JAVA_HOME` first and Homebrew `openjdk@21` on macOS. |
+| `scripts/build-host.sh [output_dir]` | `libpersona_terminal_vt.a` and host JNI `.dylib` or `.so` under `build/host`. Requires Clang, JDK 21, and `readelf` on Linux to validate libc allocator imports. The script checks `JAVA_HOME` first and Homebrew `openjdk@21` on macOS. |
 | `scripts/build-apple.sh [--simulator] [--output DIR]` | `PersonaTerminalVTC.xcframework` with arm64 iOS, arm64 iOS simulator and arm64 macOS on macOS. Linux produces the two iOS slices with a portable writer. The default is `apple/Packages/PersonaTerminalVT/build/PersonaTerminalVTC.xcframework` from the repository root. `--simulator` produces a simulator-only bundle. |
 | `scripts/build-android.sh [output_dir] [symbols_dir] [reports_dir]` | Default outputs under `build/android`, `build/android-symbols` and `build/android-reports`. Set `ANDROID_NDK_HOME` or select the pinned NDK through `ANDROID_HOME`. The default `PERSONA_ANDROID_ABIS` is `arm64-v8a x86_64`. |
 

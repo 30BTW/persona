@@ -1,5 +1,4 @@
 import groovy.json.JsonSlurper
-import java.util.Properties
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
@@ -11,28 +10,23 @@ plugins {
 val vtWorkspace = rootProject.layout.projectDirectory.dir("../native/terminal-vt")
 val nativeInputs = fileTree(vtWorkspace) {
     include("upstream.json", "c/**", "jni/**", "patches/**")
-    include("scripts/build-android.sh", "scripts/common.sh", "scripts/build_support.py", "scripts/android-package-report.py")
+    include(
+        "scripts/build-android.sh", "scripts/common.sh", "scripts/build_support.py",
+        "scripts/android-package-report.py", "scripts/check-elf-allocator.py",
+    )
 }
 val upstream = JsonSlurper().parseText(providers.fileContents(vtWorkspace.file("upstream.json")).asText.get()) as Map<*, *>
 val androidPin = upstream["android"] as Map<*, *>
 val pinnedNdkVersion = androidPin["version"] as String
 val nativeApi = androidPin["api"] as Number
-val sdkPath = providers.environmentVariable("ANDROID_HOME")
-    .orElse(providers.environmentVariable("ANDROID_SDK_ROOT"))
-    .orElse(providers.gradleProperty("sdk.dir"))
-    .orElse(providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText.map { contents ->
-        Properties().apply { load(contents.reader()) }.getProperty("sdk.dir")
-    })
 val hostOs = org.gradle.internal.os.OperatingSystem.current()
 val ndkHost = when {
     hostOs.isMacOsX -> "darwin-x86_64"
     hostOs.isLinux -> "linux-x86_64"
     else -> error("Unsupported Android NDK host: ${hostOs.name}")
 }
-val resolvedNdk = layout.dir(providers.environmentVariable("ANDROID_NDK_HOME")
-    .orElse(providers.environmentVariable("ANDROID_NDK_ROOT"))
-    .orElse(sdkPath.map { "$it/ndk/$pinnedNdkVersion" })
-    .map(::File))
+// Use the NDK selected by AGP for ndkVersion, even if the runner exports an older default NDK.
+val resolvedNdk = androidComponents.sdkComponents.ndkDirectory
 val ndkTools = "toolchains/llvm/prebuilt/$ndkHost"
 val ndkInputs = fileTree(resolvedNdk) {
     include("source.properties")
@@ -73,12 +67,9 @@ abstract class BuildAndroidTerminalVt @Inject constructor(private val execOperat
     @get:OutputDirectory abstract val reportsDirectory: DirectoryProperty
 
     @TaskAction fun build() {
-        val ndkRoot = requireNotNull(ndk.orNull) {
-            "Set ANDROID_HOME or ANDROID_NDK_HOME to build the Persona Terminal VT Android libraries"
-        }
         execOperations.exec {
             workingDir = workspace.get().asFile
-            environment("ANDROID_NDK_HOME", ndkRoot.asFile.absolutePath)
+            environment("ANDROID_NDK_HOME", ndk.get().asFile.absolutePath)
             environment("PERSONA_ANDROID_ABIS", abis.get().joinToString(" "))
             environment("PERSONA_TERMINAL_VT_JOBS", jobs.get())
             // The native script strips the package and verifies both copies with llvm-readelf before publishing either.

@@ -55,6 +55,11 @@ fi
   "$VT_ROOT/jni/persona_terminal_vt_jni.c" "$static" ${system_libs[@]+"${system_libs[@]}"} \
   -o "$VT_TMP/$jni_library"
 
+if [[ $jni_platform == linux ]]; then
+  python3 -I "$SCRIPTS/check-elf-allocator.py" --readelf "${READELF:-readelf}" --libc libc.so.6 \
+    --archive "$archive" --archive "$static" --library "$VT_TMP/$jni_library"
+fi
+
 mkdir -p "$OUTPUT"
 cp "$static" "$VT_TMP/$jni_library" "$OUTPUT/"
 printf 'persona-terminal-vt-host: PASS (%s/libpersona_terminal_vt.a, %s/%s)\n' "$OUTPUT" "$OUTPUT" "$jni_library"

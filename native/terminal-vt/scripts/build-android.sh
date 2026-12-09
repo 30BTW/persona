@@ -75,6 +75,8 @@ for index in "${!ABIS[@]}"; do
     -Wl,-z,max-page-size=16384,--no-undefined,--gc-sections,--exclude-libs,ALL \
     -Wl,-soname,"$LIBRARY" -lm -o "$raw"
   "$LLVM/llvm-strip" --strip-unneeded -o "$stripped" "$raw"
+  python3 -I "$SCRIPTS/check-elf-allocator.py" --readelf "$LLVM/llvm-readelf" --libc libc.so \
+    --archive "$archive" --library "$raw" --library "$stripped"
 done
 
 # Validate all requested ABIs before publishing any of the outputs.
