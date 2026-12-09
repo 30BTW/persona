@@ -729,18 +729,15 @@ func (s *Service) publishTaskPlan(ctx context.Context, p *TaskPlan) {
 	s.broadcastEvent(ctx, assistantwire.TaskPlanEvent[*TaskPlan]{Type: assistantwire.TaskPlanChanged, Plan: s.planWithSpace(ctx, p)})
 }
 
-// patchPlanTask changes task i of started plan planID with change, writes the plan back and tells the apps. The plan
-// stays locked from reading it until the apps are told, so what its other tasks record meanwhile stays, and the apps get
-// the plan in the order it was written (they keep the last one they got). Telling them is a one-way broadcast, so the
-// lock never waits on an answer; change must not call the hub or a node. A plan with no task i, or not started (any
-// more), is left as it is.
+// patchPlanTask edits one task of a started plan; an edit that changes nothing is neither written nor broadcast.
+// The edit lock keeps siblings intact and broadcasts (one-way) in write order; change must not call the hub or a node.
 func (s *Service) patchPlanTask(ctx context.Context, planID string, i int, change func(*PlanTask)) error {
 	s.tasks.planEdits.acquire(planID)
 	defer s.tasks.planEdits.release(planID)
 	if store, ok := s.store().(interface {
-		EditStartedPlanTask(context.Context, string, int, func(json.RawMessage) (json.RawMessage, error)) (*db.TaskPlanRow, error)
+		EditStartedPlanTask(context.Context, string, int, func(json.RawMessage) (json.RawMessage, error)) (*db.TaskPlanRow, bool, error)
 	}); ok {
-		row, err := store.EditStartedPlanTask(ctx, planID, i, func(data json.RawMessage) (json.RawMessage, error) {
+		row, changed, err := store.EditStartedPlanTask(ctx, planID, i, func(data json.RawMessage) (json.RawMessage, error) {
 			var task storedPlanTask
 			if err := json.Unmarshal(data, &task); err != nil {
 				return nil, err
@@ -755,7 +752,7 @@ func (s *Service) patchPlanTask(ctx context.Context, planID string, i int, chang
 		if errors.Is(err, db.ErrTaskPlanNotFound) {
 			return errPlanNotFound
 		}
-		if err == nil && row != nil {
+		if err == nil && changed {
 			s.publishTaskPlan(ctx, planFromRow(*row))
 		}
 		return err

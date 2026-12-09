@@ -193,10 +193,11 @@ func (d *DB) UpdateTaskPlanIfUnchanged(ctx context.Context, id, from, to string,
 	return tag.RowsAffected() == 1, err
 }
 
-// EditStartedPlanTask applies edit to the current task while holding the database row lock.
-// A manager claiming the queue on another connection serializes with this edit.
-func (d *DB) EditStartedPlanTask(ctx context.Context, id string, index int, edit func(json.RawMessage) (json.RawMessage, error)) (*TaskPlanRow, error) {
+// EditStartedPlanTask applies edit under the database row lock, serializing with queue claims.
+// It returns the current plan and whether it changed. A non-started plan or missing task returns no row.
+func (d *DB) EditStartedPlanTask(ctx context.Context, id string, index int, edit func(json.RawMessage) (json.RawMessage, error)) (*TaskPlanRow, bool, error) {
 	var row TaskPlanRow
+	var changed bool
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		var task json.RawMessage
 		err := tx.QueryRow(ctx, `SELECT state, tasks->$2::integer FROM task_plans WHERE id = $1 FOR UPDATE`, id, index).Scan(&row.State, &task)
@@ -210,14 +211,21 @@ func (d *DB) EditStartedPlanTask(ctx context.Context, id string, index int, edit
 		if err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `UPDATE task_plans SET tasks = jsonb_set(tasks, ARRAY[$2::integer::text], $3::jsonb), updated_at = clock_timestamp()
-			WHERE id = $1 RETURNING id, conversation, tasks, state, created_at, updated_at`, id, index, next).
+		err = tx.QueryRow(ctx, `UPDATE task_plans SET tasks = jsonb_set(tasks, ARRAY[$2::integer::text], $3::jsonb), updated_at = clock_timestamp()
+			WHERE id = $1 AND (tasks->$2::integer) IS DISTINCT FROM $3::jsonb
+			RETURNING id, conversation, tasks, state, created_at, updated_at`, id, index, next).
 			Scan(&row.ID, &row.Conversation, &row.Tasks, &row.State, &row.CreatedAt, &row.UpdatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tx.QueryRow(ctx, `SELECT id, conversation, tasks, state, created_at, updated_at FROM task_plans WHERE id = $1`, id).
+				Scan(&row.ID, &row.Conversation, &row.Tasks, &row.State, &row.CreatedAt, &row.UpdatedAt)
+		}
+		changed = err == nil
+		return err
 	})
 	if err != nil || row.ID == "" {
-		return nil, err
+		return nil, false, err
 	}
-	return &row, nil
+	return &row, changed, nil
 }
 
 const compareTaskQueueSQL = `UPDATE task_plans SET tasks = jsonb_set(tasks, ARRAY[$2::integer::text],

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -113,6 +116,47 @@ func openTerminalTestDB(t *testing.T) (*db.DB, *repositorystore.Store) {
 		t.Fatal(err)
 	}
 	return database, store
+}
+
+func TestStartedPlanEditBroadcastsOnlyChanges(t *testing.T) {
+	_, store := openTerminalTestDB(t)
+	ctx := t.Context()
+	const planID, todoID = "plan_cleanup_broadcast", "todo_cleanup_broadcast"
+	now := time.Now().UTC()
+	raw, err := json.Marshal([]assistant.PlanTask{{TodoID: todoID, Title: "Check the build", CloseTabOnAccept: true}})
+	mustSeedSetting(t, err)
+	mustSeedSetting(t, store.CreateTaskPlan(ctx, db.TaskPlanRow{
+		ID: planID, Conversation: "c1", State: "started", Tasks: raw, CreatedAt: now, UpdatedAt: now,
+	}))
+	mustSeedSetting(t, store.CreateTodo(ctx, db.TodoRow{
+		ID: todoID, Title: "Check the build", PlanID: planID, Origin: "c1", CreatedAt: now, UpdatedAt: now,
+	}))
+	hub := newResumeFakeHub()
+	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+
+	for _, step := range []string{"withdraw", "repeat"} {
+		t.Run(step, func(t *testing.T) {
+			reply := request[map[string]string](t, svc, http.MethodDelete, "/api/v1/todos/"+todoID+"/terminal-cleanup", "full", nil, http.StatusOK)
+			if got := reply["terminal_cleanup"]; got != devicewire.TaskTerminalSkipped {
+				t.Fatalf("terminal cleanup = %q, want %q", got, devicewire.TaskTerminalSkipped)
+			}
+			hub.mu.Lock()
+			broadcasts := slices.Clone(hub.broadcasts)
+			hub.mu.Unlock()
+			var plans []*assistant.TaskPlan
+			for _, b := range broadcasts {
+				var event w.TaskPlanEvent[*assistant.TaskPlan]
+				if json.Unmarshal(b.Message, &event) == nil && event.Type == w.TaskPlanChanged &&
+					event.Plan != nil && event.Plan.ID == planID {
+					plans = append(plans, event.Plan)
+				}
+			}
+			if len(plans) != 1 || len(plans[0].Tasks) != 1 || plans[0].Tasks[0].CloseTabOnAccept ||
+				plans[0].Tasks[0].TerminalCleanup != devicewire.TaskTerminalSkipped {
+				t.Fatalf("got %d plan broadcasts, want one with terminal cleanup withdrawn", len(plans))
+			}
+		})
+	}
 }
 
 func seedInboxRow(t *testing.T, store *repositorystore.Store, it assistant.InboxItem) {
