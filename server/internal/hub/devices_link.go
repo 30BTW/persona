@@ -88,8 +88,11 @@ type devicesState struct {
 	// fresh: the manager's connection is new (by manager); at its first report the hub asks it to watch what the
 	// apps watch.
 	fresh map[string]bool
-	// sent is the config last handed over; due: a devices.config is to go out.
-	sent map[string][]byte // by manager
+	// sent is the config last handed over; sentConn is the busConn it went to; pushMu serializes
+	// devicesHello and devices.config pushes per manager; due: a devices.config is to go out.
+	sent     map[string][]byte      // by manager
+	sentConn map[string]*busConn    // by manager
+	pushMu   map[string]*sync.Mutex // by manager
 	// assign: hub.json's machines handed to another manager than the carrier (ownership.go), machine → manager.
 	assign map[string]string
 	// assignRead: assign is what machineOwnersKey holds (read, or nothing to read); a move writes only over a read one.

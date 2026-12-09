@@ -168,6 +168,9 @@ type busConn struct {
 	deletedSettled atomic.Bool
 	// clientsSettled: likewise, and it was told what the apps can take (fleet.clients, clientsSettle).
 	clientsSettled atomic.Bool
+	// devicesHelloPending: number of in-flight managerHello calls on c that have accepted c into bus.current
+	// and are still preparing its initial devices config.
+	devicesHelloPending atomic.Int32
 
 	// proofKey authenticates extension requests relayed by this connection.
 	proofKey string
@@ -462,6 +465,16 @@ func (h *Hub) managerHello(ctx context.Context, c *busConn, params json.RawMessa
 	}
 	capabilities, cut := capabilityList(p.Capabilities)
 	features, featuresCut := capabilityList(p.Features)
+	helloPending := false
+	if c.ident.Role == bus.RoleManager {
+		c.devicesHelloPending.Add(1)
+		helloPending = true
+		defer func() {
+			if helloPending {
+				c.devicesHelloPending.Add(-1)
+			}
+		}()
+	}
 	if err := h.busAccept(ctx, c, busPresence{Host: clip(p.Host, 200), MachineUID: clip(strings.TrimSpace(p.MachineUID), 80),
 		OS: clip(p.OS, 40), Arch: clip(p.Arch, 40), Deploy: clip(p.Deploy, 40), Version: clip(p.Version, 80),
 		PendingRestart: p.PendingRestart, Capabilities: capabilities, Features: features}); err != nil {
@@ -496,8 +509,10 @@ func (h *Hub) managerHello(ctx context.Context, c *busConn, params json.RawMessa
 				"does not open; update it", c.ident.ID, assistantwire.CapabilityConfigOwn)
 		}
 	}
+	devices := h.devicesHelloForConn(c.ident.ID, c, helloPending)
+	helloPending = false
 	reply := busHelloReply{Name: c.ident.Name, Role: c.ident.Role, Managers: h.busManagers(ctx), Hello: h.assistantHelloFor(ctx, c.ident.ID),
-		Devices: h.devicesHello(c.ident.ID)}
+		Devices: devices}
 	if c.ident.ID == assistantwire.AssistantID && p.Deploy != "child" { // elsewhere, or a service of its own
 		reply.LegacyConfig = h.legacyConfig()
 	}
@@ -610,6 +625,7 @@ func (h *Hub) busEnded(c *busConn) {
 	h.bus.mu.Unlock()
 	// Each of its connections, a replaced one too: a token its manager dropped while this one went could not be told.
 	h.dropLeftManager(c.ident.ID)
+	h.forgetDevicesSentConn(c)
 	h.retireRelays(c.ident.ID, c) // its idle relay streams (extensions_relays.go)
 	if current {
 		h.extLost.lost(c.ident.ID, time.Now()) // its extensions may still call for a while (extensions_proof.go)
