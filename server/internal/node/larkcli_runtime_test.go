@@ -160,12 +160,16 @@ func TestLarkCLIRuntimePolicies(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, hub, cwd, base, calls := runtimeCLIRig(t, tc.mode, tc.space, tc.remote)
+			// The rig's gate proxy already serves, and its handler reads the config under n.mu (assistantLark): the
+			// rules go in under it too, or go test -race reports this write against that read.
+			n.mu.Lock()
 			if tc.deny {
 				n.larkCfg.Rules = []proto.LarkRule{{Method: "*", Path: "**", Action: "deny"}, {Method: "*", Path: "**", Action: "allow"}}
 			}
 			if tc.allow {
 				n.larkCfg.Rules = []proto.LarkRule{{Method: "CLI", Path: "/im/+messages-send", Action: "allow"}}
 			}
+			n.mu.Unlock()
 			argv, _ := json.Marshal(append([]string{"lark-cli"}, tc.args...))
 			err := runRuntimeScript(t, cwd, base, "import subprocess\nsubprocess.run("+string(argv)+",check=True)\n")
 			if (err == nil) != tc.run || len(hub.interactions()) != tc.cards {
