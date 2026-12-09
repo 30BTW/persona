@@ -1733,7 +1733,10 @@ Relayed conversations, scheduled patrols, follow-ups and supervision use the opt
 neutral source block with an `@` title, never a user bubble. Consecutive messages from the same source share the title;
 a reply, user input or different source resets it. Long content folds to three lines with an accessible Expand / Collapse
 control. No group-chat header, member list or per-source avatar is added. Quiet supervision rounds retain their existing
-folded trace, now labeled with their source mention.
+folded trace, now labeled with their source mention. A `scheduled_task` input is a compact right-aligned card instead
+(`ScheduledTaskMessage.tsx`): a clock and its title over two folded lines. It reads its words through `parseUserText` like
+every other bubble, so a script's send typed into a terminal shows its leading message-source block only as that title,
+and a context it quotes is a chip (#26843).
 
 **Background rounds** (#4314, leaders in #6595, `docs/assistant/assistant.md` "Background rounds"): in the main
 conversation and the leader conversations (`AssistantInfo.leaders`), while `main_background_folded` is on
