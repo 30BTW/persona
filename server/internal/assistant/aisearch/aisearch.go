@@ -934,19 +934,49 @@ type rawLLMMatch struct {
 	Reason string  `json:"reason"`
 }
 
+// indexASCIICaseInsensitive returns the byte offset of the first ASCII case-insensitive match
+// of lowercase ASCII needle in s without shifting UTF-8 byte offsets.
+func indexASCIICaseInsensitive(s, needle string) int {
+	n := len(needle)
+	if n == 0 {
+		return 0
+	}
+	if n > len(s) {
+		return -1
+	}
+	for i := 0; i <= len(s)-n; i++ {
+		matched := true
+		for j := 0; j < n; j++ {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != needle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return i
+		}
+	}
+	return -1
+}
+
 func stripThinkAndFences(raw string) string {
 	s := strings.TrimSpace(raw)
 	for {
-		start := strings.Index(strings.ToLower(s), "<think>")
+		start := indexASCIICaseInsensitive(s, "<think>")
 		if start < 0 {
 			break
 		}
-		end := strings.Index(strings.ToLower(s[start:]), "</think>")
+		afterOpen := start + len("<think>")
+		end := indexASCIICaseInsensitive(s[afterOpen:], "</think>")
 		if end < 0 {
 			s = strings.TrimSpace(s[:start])
 			break
 		}
-		s = strings.TrimSpace(s[:start] + " " + s[start+end+len("</think>"):])
+		s = strings.TrimSpace(s[:start] + " " + s[afterOpen+end+len("</think>"):])
 	}
 	s = strings.TrimSpace(s)
 	if strings.HasPrefix(s, "```") {

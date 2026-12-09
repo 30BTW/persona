@@ -597,3 +597,63 @@ func TestIndexRowsStopsAtTheCommittedWatermark(t *testing.T) {
 		t.Fatalf("with committed_to_seq 0: %+v, last %d, live %v", rows, last, live)
 	}
 }
+
+func TestStripThinkAndFencesUnicodeCaseFold(t *testing.T) {
+	shortlist := map[string]candidate{
+		"s:1": {ID: "s:1", MachineID: "m1", SessionID: "chat-1", Title: "İstanbul deploy"},
+	}
+
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "expanding_runes_inside_think_no_panic",
+			raw:  "<think>" + strings.Repeat("Ⱥ", 30) + "</think>{\"matches\":[]}",
+			want: `{"matches":[]}`,
+		},
+		{
+			name: "expanding_runes_before_think_no_panic",
+			raw:  "{\"note\":\"" + strings.Repeat("Ⱥ", 30) + "\"}<think>scratch</think>",
+			want: "{\"note\":\"" + strings.Repeat("Ⱥ", 30) + "\"}",
+		},
+		{
+			name: "shrinking_turkish_dotted_I_inside_think_preserves_json",
+			raw:  "<THINK>Checking İstanbul notes</Think>{\"matches\":[{\"id\":\"s:1\",\"score\":0.9,\"reason\":\"match\"}]}",
+			want: `{"matches":[{"id":"s:1","score":0.9,"reason":"match"}]}`,
+		},
+		{
+			name: "shrinking_turkish_dotted_I_before_think_preserves_prefix",
+			raw:  "{\"note\":\"" + strings.Repeat("İ", 20) + "\"}<think>scratch</think>",
+			want: "{\"note\":\"" + strings.Repeat("İ", 20) + "\"}",
+		},
+		{
+			name: "shrinking_kelvin_sign_inside_think_strip_closing_tag",
+			raw:  "<think>" + strings.Repeat("K", 6) + "</think>{\"matches\":[]}",
+			want: `{"matches":[]}`,
+		},
+		{
+			name: "unclosed_think_after_shrinking_runes",
+			raw:  "{\"matches\":[]}" + strings.Repeat("İ", 20) + "<THINK>trailing",
+			want: "{\"matches\":[]}" + strings.Repeat("İ", 20),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := stripThinkAndFences(tc.raw)
+			if got != tc.want {
+				t.Fatalf("stripThinkAndFences() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("parseLLMOutput_handles_expanding_and_shrinking_runes_in_think", func(t *testing.T) {
+		raw := "<think>Checking İstanbul {draft} " + strings.Repeat("İ", 20) + "</think>{\"matches\":[{\"id\":\"s:1\",\"score\":0.95,\"reason\":\"İstanbul\"}]}"
+		matches, allHallucinated, err := parseLLMOutput(raw, shortlist, 5)
+		if err != nil || allHallucinated || len(matches) != 1 || matches[0].ID != "s:1" {
+			t.Fatalf("parseLLMOutput() = (%+v, %v, %v), want 1 match for s:1", matches, allHallucinated, err)
+		}
+	})
+}
