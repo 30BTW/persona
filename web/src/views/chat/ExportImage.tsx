@@ -34,7 +34,17 @@ import { useDark } from "../../ui/use-dark";
 import { PersonaAvatar, usePersona } from "../assistant/Persona";
 import { ViewMarkdownRenderer } from "../extensions/ViewBody";
 import { ViewMarkdown } from "../extensions/ViewMarkdown";
-import { buildSharePlainText, extractMaskOnceFragments, processShareCardDom, type ShareDomStats } from "./share-image-dom";
+import {
+  annotateShareBlocks,
+  applyCanvasDeletions,
+  buildSharePlainText,
+  canApplyCanvasDeletion,
+  extractMaskOnceFragments,
+  extractTextRemovalOpsFromRange,
+  processShareCardDom,
+  type ShareDomStats,
+  type ShareRemovedTextOp,
+} from "./share-image-dom";
 import {
   clampShareWidth,
   clearSavedRedactTerms,
@@ -77,6 +87,7 @@ export type {
   ShareHighlightColor,
   ShareHighlightStyle,
   SharePagingMode,
+  ShareRemovedTextOp,
   ShareStudioPrefs,
   ShareSurface,
   ShareThemeMode,
@@ -111,6 +122,16 @@ interface AnnotationSnapshot {
   manualTerms: string[];
   customTerms: string[];
   exemptIds: string[];
+  removedBlockIds: string[];
+  removedTextOps: ShareRemovedTextOp[];
+}
+
+interface DeleteHoverRect {
+  blockId: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
 }
 
 function lerpStops(x: number, stops: readonly (readonly [number, number])[]): number {
@@ -200,6 +221,9 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
   const [highlights, setHighlights] = useState<ShareHighlight[]>([]);
   const [manualTerms, setManualTerms] = useState<string[]>([]);
   const [exemptIds, setExemptIds] = useState<Set<string>>(() => new Set());
+  const [removedBlockIds, setRemovedBlockIds] = useState<string[]>([]);
+  const [removedTextOps, setRemovedTextOps] = useState<ShareRemovedTextOp[]>([]);
+  const [deleteHover, setDeleteHover] = useState<DeleteHoverRect | null>(null);
   const [undoStack, setUndoStack] = useState<AnnotationSnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<AnnotationSnapshot[]>([]);
   const [termInput, setTermInput] = useState("");
@@ -227,6 +251,8 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
   const slicesRef = useRef<Slice[][]>([]);
   const liveDraggingRef = useRef(false);
   const liveRafRef = useRef(0);
+  const downPosRef = useRef<{ x: number; y: number } | null>(null);
+  const dragDeletedRef = useRef(false);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
 
   const pageDark = useDark();
@@ -443,7 +469,9 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
     manualTerms: [...manualTerms],
     customTerms: [...customTerms],
     exemptIds: [...exemptIds],
-  }), [highlights, manualTerms, customTerms, exemptIds]);
+    removedBlockIds: [...removedBlockIds],
+    removedTextOps: removedTextOps.map((op) => ({ ...op })),
+  }), [highlights, manualTerms, customTerms, exemptIds, removedBlockIds, removedTextOps]);
 
   const pushUndo = useCallback(() => {
     const snap = makeSnapshot();
@@ -459,6 +487,9 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
     setManualTerms([...snap.manualTerms]);
     setCustomTerms([...snap.customTerms]);
     setExemptIds(new Set(snap.exemptIds));
+    setRemovedBlockIds([...snap.removedBlockIds]);
+    setRemovedTextOps(snap.removedTextOps.map((op) => ({ ...op })));
+    setDeleteHover(null);
     syncTermsStorage(snap.customTerms, prefs.rememberTerms);
     setHlPopover(null);
   }, [prefs.rememberTerms, syncTermsStorage]);
@@ -630,6 +661,8 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
       labels: redactLabels,
       tooltips,
       highlights,
+      removedBlockIds,
+      removedTextOps,
     });
 
     target.replaceChildren(...Array.from(working.childNodes));
@@ -645,6 +678,8 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
     redactLabels,
     tooltips,
     highlights,
+    removedBlockIds,
+    removedTextOps,
     recomputePagination,
   ]);
 
@@ -708,6 +743,40 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
     });
   }, [pushUndo, updatePrefs]);
 
+  const matchLengthMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const m of stats.appliedMatches) map.set(m.id, m.length);
+    return map;
+  }, [stats.appliedMatches]);
+
+  const commitBlockDelete = useCallback((blockId: string) => {
+    const staging = sourceRef.current;
+    if (!staging || removedBlockIds.includes(blockId)) return;
+    const nextRemovedBlockIds = [...removedBlockIds, blockId];
+    if (!canApplyCanvasDeletion(staging, nextRemovedBlockIds, removedTextOps)) {
+      toast(t("chat-exportimage.delete_guard_last"), "info");
+      return;
+    }
+    pushUndo();
+    setRemovedBlockIds(nextRemovedBlockIds);
+    setDeleteHover(null);
+    toast(t("chat-exportimage.block_deleted"), "info");
+  }, [removedBlockIds, removedTextOps, pushUndo]);
+
+  const commitTextDelete = useCallback((ops: ShareRemovedTextOp[]) => {
+    const staging = sourceRef.current;
+    if (!staging || ops.length === 0) return;
+    const nextRemovedTextOps = [...removedTextOps, ...ops];
+    if (!canApplyCanvasDeletion(staging, removedBlockIds, nextRemovedTextOps)) {
+      toast(t("chat-exportimage.delete_guard_last"), "info");
+      return;
+    }
+    pushUndo();
+    setRemovedTextOps(nextRemovedTextOps);
+    setDeleteHover(null);
+    toast(t("chat-exportimage.text_deleted"), "info");
+  }, [removedBlockIds, removedTextOps, pushUndo]);
+
   const clearLiveBrush = useCallback(() => {
     liveDraggingRef.current = false;
     cardRef.current?.classList.remove("live-dragging");
@@ -740,9 +809,13 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
     if (rects.length === 0) return;
 
     const isHl = brushMode === "highlight";
+    const isDelete = brushMode === "delete";
+    if (isDelete) setDeleteHover(null);
     let cls = "live-brush-rect ";
     if (isHl) {
       cls += `kind-hl-${prefs.hlStyle}`;
+    } else if (isDelete) {
+      cls += "kind-delete";
     } else {
       const effMode = prefs.mode === "off" ? "mask-solid" : prefs.mode;
       cls += effMode === "mask-mosaic"
@@ -775,15 +848,37 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
       if (!liveDraggingRef.current || liveRafRef.current) return;
       liveRafRef.current = requestAnimationFrame(renderLiveBrush);
     };
-    const onMouseUp = () => {
+    const onMouseUp = (ev: MouseEvent) => {
       if (!liveDraggingRef.current) return;
+      const down = downPosRef.current;
+      downPosRef.current = null;
+      const movedFar = Boolean(down && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 5);
       const body = previewBodyRef.current;
       const sel = window.getSelection();
       const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
       const txt = sel ? sel.toString().trim() : "";
+      const isCollapsed = !sel || sel.isCollapsed;
       const inside = Boolean(range && body && body.contains(range.commonAncestorContainer));
       clearLiveBrush();
-      if (!inside || !range || txt.length < 2) return;
+      if (brushMode === "delete" && movedFar) {
+        dragDeletedRef.current = true;
+        window.setTimeout(() => { dragDeletedRef.current = false; }, 0);
+      }
+      if (!inside || !range || !body) return;
+
+      if (brushMode === "delete") {
+        if (isCollapsed || txt.length < 1) return;
+        const ops = extractTextRemovalOpsFromRange(body, range, matchLengthMap);
+        sel?.removeAllRanges();
+        if (ops.length > 0) {
+          dragDeletedRef.current = true;
+          window.setTimeout(() => { dragDeletedRef.current = false; }, 0);
+          commitTextDelete(ops);
+        }
+        return;
+      }
+
+      if (txt.length < 2) return;
 
       if (brushMode === "highlight") {
         applyHighlight(txt, prefs.hlColor, prefs.hlStyle);
@@ -819,23 +914,86 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
     prefs.hlStyle,
     prefs.mode,
     manualTerms,
+    matchLengthMap,
     renderLiveBrush,
     clearLiveBrush,
     applyHighlight,
+    commitTextDelete,
     pushUndo,
     updatePrefs,
     addCustomTerms,
   ]);
 
+  const handleCardMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (brushMode !== "delete" || liveDraggingRef.current) {
+      if (deleteHover) setDeleteHover(null);
+      return;
+    }
+    const body = previewBodyRef.current;
+    const card = cardRef.current;
+    const target = e.target instanceof Element ? e.target : null;
+    if (!body || !card || !target || target.closest("[data-export-brand-footer]")) {
+      if (deleteHover) setDeleteHover(null);
+      return;
+    }
+    const block = target.closest<HTMLElement>("[data-share-block-id]");
+    const blockId = block?.dataset.shareBlockId;
+    if (!block || !blockId || !body.contains(block)) {
+      if (deleteHover) setDeleteHover(null);
+      return;
+    }
+    const cardRect = card.getBoundingClientRect();
+    const blockRect = block.getBoundingClientRect();
+    const scaleFactor = previewScale > 0 ? previewScale : 1;
+    const pad = 3;
+    const rawLeft = (blockRect.left - cardRect.left) / scaleFactor - pad;
+    const rawTop = (blockRect.top - cardRect.top) / scaleFactor - pad;
+    const cardW = cardRect.width / scaleFactor;
+    const cardH = cardRect.height / scaleFactor;
+    const left = Math.max(2, Math.round(rawLeft));
+    const top = Math.max(2, Math.round(rawTop));
+    const width = Math.max(24, Math.min(Math.round(cardW - left - 2), Math.round(blockRect.width / scaleFactor + pad * 2)));
+    const height = Math.max(18, Math.min(Math.round(cardH - top - 2), Math.round(blockRect.height / scaleFactor + pad * 2)));
+    setDeleteHover((prev) =>
+      prev && prev.blockId === blockId && prev.left === left && prev.top === top && prev.width === width && prev.height === height
+        ? prev
+        : { blockId, left, top, width, height },
+    );
+  };
+
+  const handleCardMouseLeave = () => {
+    if (deleteHover) setDeleteHover(null);
+  };
+
   const handleCardMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target instanceof Element ? e.target : null;
-    if (e.button !== 0 || target?.closest("[data-redact-id], .quote-hl, [data-export-brand-footer]")) return;
+    if (e.button !== 0 || target?.closest("[data-export-brand-footer]")) return;
+    downPosRef.current = { x: e.clientX, y: e.clientY };
+    dragDeletedRef.current = false;
+    if (brushMode !== "delete" && target?.closest("[data-redact-id], .quote-hl")) return;
     liveDraggingRef.current = true;
     cardRef.current?.classList.add("live-dragging");
   };
 
   const handleCardClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target instanceof Element ? e.target : null;
+    if (brushMode === "delete") {
+      if (dragDeletedRef.current) {
+        dragDeletedRef.current = false;
+        return;
+      }
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+      const body = previewBodyRef.current;
+      if (!body || !target || target.closest("[data-export-brand-footer]")) return;
+      const block = target.closest<HTMLElement>("[data-share-block-id]");
+      const blockId = block?.dataset.shareBlockId;
+      if (block && blockId && body.contains(block)) {
+        e.stopPropagation();
+        commitBlockDelete(blockId);
+      }
+      return;
+    }
     const tok = target?.closest<HTMLElement>("[data-redact-id]");
     if (tok?.dataset.redactId) {
       const id = tok.dataset.redactId;
@@ -889,7 +1047,7 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
         clone.classList.remove("is-resizing");
         clone.style.width = `${metrics.canvasWidth}px`;
         clone.style.maxWidth = "none";
-        clone.querySelectorAll(".share-live-brush-overlay, .share-page-break-hint, [data-share-resize-handle], [data-share-resize-badge]").forEach((el) => el.remove());
+        clone.querySelectorAll(".share-live-brush-overlay, .share-delete-hover-overlay, [data-share-delete-hover], .share-page-break-hint, [data-share-resize-handle], [data-share-resize-badge]").forEach((el) => el.remove());
         captureHost.appendChild(clone);
         pageNodes.push(clone);
       } else {
@@ -902,7 +1060,7 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
           pageClone.classList.remove("is-resizing");
           pageClone.style.width = `${metrics.canvasWidth}px`;
           pageClone.style.maxWidth = "none";
-          pageClone.querySelectorAll(".share-live-brush-overlay, .share-page-break-hint, [data-share-resize-handle], [data-share-resize-badge]").forEach((el) => el.remove());
+          pageClone.querySelectorAll(".share-live-brush-overlay, .share-delete-hover-overlay, [data-share-delete-hover], .share-page-break-hint, [data-share-resize-handle], [data-share-resize-badge]").forEach((el) => el.remove());
 
           const contentHost = pageClone.querySelector<HTMLElement>("[data-share-preview-body]");
           if (contentHost) {
@@ -987,6 +1145,16 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
 
   const handleCopyRedactedText = async () => {
     if (!messages) return;
+    let deletedRoot: HTMLElement | undefined;
+    if ((removedBlockIds.length > 0 || removedTextOps.length > 0) && sourceRef.current) {
+      const working = document.createElement("div");
+      for (const child of Array.from(sourceRef.current.children)) {
+        working.appendChild(child.cloneNode(true));
+      }
+      annotateShareBlocks(working);
+      applyCanvasDeletions(working, removedBlockIds, removedTextOps);
+      deletedRoot = working;
+    }
     const text = buildSharePlainText({
       heading: prefs.heading,
       title: chat.title,
@@ -1014,6 +1182,7 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
         labels: redactLabels,
       },
       appliedMatches: stats.appliedMatches,
+      deletedRoot,
     });
     if (!text) return;
     if (await copyText(text)) {
@@ -1036,6 +1205,9 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
     setHighlights([]);
     setManualTerms([]);
     setExemptIds(new Set());
+    setRemovedBlockIds([]);
+    setRemovedTextOps([]);
+    setDeleteHover(null);
     setBrushMode("highlight");
     setUndoStack([]);
     setRedoStack([]);
@@ -1172,7 +1344,7 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
                     aria-hidden="true"
                   />
                   <div className="share-tool-seg" role="radiogroup" aria-label={t("chat-exportimage.brush_tools")}>
-                    {(["highlight", "mask-once", "mask-term"] as const).map((mode) => (
+                    {(["highlight", "mask-once", "mask-term", "delete"] as const).map((mode) => (
                       <button
                         key={mode}
                         type="button"
@@ -1182,13 +1354,16 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
                         onClick={() => {
                           setBrushMode(mode);
                           setHlPopover(null);
+                          if (mode !== "delete") setDeleteHover(null);
                         }}
                       >
                         {mode === "highlight"
                           ? t("chat-exportimage.brush_highlight")
                           : mode === "mask-once"
                             ? t("chat-exportimage.brush_mask_once")
-                            : t("chat-exportimage.brush_mask_term")}
+                            : mode === "mask-term"
+                              ? t("chat-exportimage.brush_mask_term")
+                              : t("chat-exportimage.brush_delete")}
                       </button>
                     ))}
                   </div>
@@ -1265,6 +1440,27 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
                   {brushMode === "mask-term" && (
                     <span className="share-stage-mode-note">{t("chat-exportimage.brush_mask_term_hint")}</span>
                   )}
+                  {brushMode === "delete" && (
+                    <>
+                      <span className="share-stage-mode-note">{t("chat-exportimage.brush_delete_hint")}</span>
+                      {removedBlockIds.length + removedTextOps.length > 0 && (
+                        <button
+                          type="button"
+                          className="share-mini-btn"
+                          data-restore-deleted
+                          onClick={() => {
+                            pushUndo();
+                            setRemovedBlockIds([]);
+                            setRemovedTextOps([]);
+                            setDeleteHover(null);
+                            toast(t("chat-exportimage.deleted_restored"), "info");
+                          }}
+                        >
+                          {t("chat-exportimage.restore_deleted", { count: removedBlockIds.length + removedTextOps.length })}
+                        </button>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -1335,10 +1531,35 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
                           ref={cardRef}
                           className="share-export-card"
                           data-export-card={prefs.surface === "plain" ? "plain" : "framed"}
+                          data-brush-mode={brushMode}
+                          onMouseMove={handleCardMouseMove}
+                          onMouseLeave={handleCardMouseLeave}
                           onMouseDown={handleCardMouseDown}
                           onClick={handleCardClick}
                         >
                           <div ref={brushOverlayRef} className="share-live-brush-overlay" aria-hidden="true" />
+                          {brushMode === "delete" && deleteHover && (
+                            <div
+                              className="share-delete-hover-overlay"
+                              data-share-delete-hover={deleteHover.blockId}
+                              aria-hidden="true"
+                            >
+                              <div
+                                className={cx("share-delete-hover-box", deleteHover.top < 12 && "is-compact-top")}
+                                style={{
+                                  left: deleteHover.left,
+                                  top: deleteHover.top,
+                                  width: deleteHover.width,
+                                  height: deleteHover.height,
+                                }}
+                              >
+                                <span className="share-delete-hover-badge" data-share-delete-badge>
+                                  <Icon name="x" size={10} />
+                                  <span>{t("chat-exportimage.delete_badge")}</span>
+                                </span>
+                              </div>
+                            </div>
+                          )}
                           {prefs.watermark && (
                             <ShareWatermarkLayer
                               text={prefs.watermarkText}
@@ -2062,7 +2283,7 @@ export function disposeShareImageHost(): void {
 /** What html-to-image draws: strips floating HTML bars, table copy controls, code block Copy/Wrap buttons (keeping
  *  the language label), Mermaid toolbars, live brush overlays, and preview page-break hints. */
 export function keep(node: HTMLElement): boolean {
-  if (node instanceof HTMLElement && node.closest("[data-html-card-actions], [data-table-copy], .share-live-brush-overlay, [data-share-page-break], [data-share-resize-handle], [data-share-resize-badge]")) return false;
+  if (node instanceof HTMLElement && node.closest("[data-html-card-actions], [data-table-copy], .share-live-brush-overlay, .share-delete-hover-overlay, [data-share-delete-hover], [data-share-page-break], [data-share-resize-handle], [data-share-resize-badge]")) return false;
   return !(node instanceof HTMLButtonElement && node.closest("pre, [data-code-bar], [data-mermaid]"));
 }
 
@@ -2092,7 +2313,7 @@ function exportBlocks(
   const out: React.ReactNode[] = [];
   if (heading) {
     out.push(
-      <div key="heading" data-export-block className="flex flex-col gap-1 border-b border-line pb-3.5">
+      <div key="heading" data-export-block data-export-block-key="heading" className="flex flex-col gap-1 border-b border-line pb-3.5">
         {chat.title && <span className="text-card-title font-semibold text-ink">{chat.title}</span>}
         <span className="text-submeta text-ink-3">{subtitle}</span>
       </div>,
@@ -2131,7 +2352,15 @@ function ExportSelectionView({
 }) {
   if (source.role === "user") {
     return (
-      <div data-export-block data-export-selection="user" className="ml-auto flex flex-col items-end gap-1.5" style={{ maxWidth: "85%" }}>
+      <div
+        data-export-block
+        data-export-block-key="selection"
+        data-export-block-role="user"
+        data-export-block-author={source.speaker?.trim() || ""}
+        data-export-selection="user"
+        className="ml-auto flex flex-col items-end gap-1.5"
+        style={{ maxWidth: "85%" }}
+      >
         <div
           data-share-user-bubble
           className={cx("prose-j share-selection-body", USER_BUBBLE, "text-[length:var(--chat-body)]! leading-[1.6]!")}
@@ -2142,21 +2371,29 @@ function ExportSelectionView({
   }
   const chat = source.chat;
   const session = getSession(chat.mid, chat.sid) ?? chat.session;
+  const rawAuthor = source.speaker?.trim() || fallbackAuthor;
   const author = anonymizeSpeaker({
     role: "assistant",
-    name: source.speaker?.trim() || fallbackAuthor,
+    name: rawAuthor,
     anonymous: anonSender,
     labels: speakerLabels,
   });
   return (
-    <div data-export-block data-export-selection="assistant" className="flex flex-col gap-1.5">
+    <div
+      data-export-block
+      data-export-block-key="selection"
+      data-export-block-role="assistant"
+      data-export-block-author={rawAuthor}
+      data-export-selection="assistant"
+      className="flex flex-col gap-1.5"
+    >
       {!anonSender && (
         <span className="flex items-center gap-1.5 text-label font-semibold text-ink-2" data-share-speaker>
           {chat.assistant ? <PersonaAvatar size={16} /> : session ? <SessionMark s={session} size={16} /> : <Icon name="chat" size={14} />}
           {author}
         </span>
       )}
-      <div className="[&_.prose-j]:text-[length:var(--chat-body)]! [&_.prose-j]:leading-[1.6]! [&_.prose-j_pre]:overflow-x-hidden! [&_.prose-j_pre]:whitespace-pre-wrap! [&_.prose-j_pre]:[overflow-wrap:anywhere]!">
+      <div data-share-body-root="" className="[&_.prose-j]:text-[length:var(--chat-body)]! [&_.prose-j]:leading-[1.6]! [&_.prose-j_pre]:overflow-x-hidden! [&_.prose-j_pre]:whitespace-pre-wrap! [&_.prose-j_pre]:[overflow-wrap:anywhere]!">
         <div className="prose-j share-selection-body" dangerouslySetInnerHTML={{ __html: html }} />
       </div>
     </div>
@@ -2176,7 +2413,14 @@ function ExportMessageView({
 }) {
   if (m.role === "user") {
     return (
-      <div data-export-block className="ml-auto flex flex-col items-end gap-1.5" style={{ maxWidth: "85%" }}>
+      <div
+        data-export-block
+        data-export-block-key={`msg:${m.id}`}
+        data-export-block-role="user"
+        data-export-block-author={m.author}
+        className="ml-auto flex flex-col items-end gap-1.5"
+        style={{ maxWidth: "85%" }}
+      >
         {m.images.length > 0 && (
           <div className="flex flex-wrap justify-end gap-1">
             {m.images.map((im) => (
@@ -2200,7 +2444,13 @@ function ExportMessageView({
     labels: speakerLabels,
   });
   return (
-    <div data-export-block className="flex flex-col gap-1.5">
+    <div
+      data-export-block
+      data-export-block-key={`msg:${m.id}`}
+      data-export-block-role="assistant"
+      data-export-block-author={m.author}
+      className="flex flex-col gap-1.5"
+    >
       {!anonSender && (
         <span className="flex items-center gap-1.5 text-label font-semibold text-ink-2" data-share-speaker>
           {m.role === "persona" ? <PersonaAvatar size={16} /> : m.role === "agent" && session ? <SessionMark s={session} size={16} /> : <Icon name="chat" size={14} />}
@@ -2211,7 +2461,7 @@ function ExportMessageView({
         <CardConversation.Provider value={chat.sid}>
           <CardItem.Provider value={{ id: m.id, text: m.text }}>
             <ReplyPicturesExport.Provider value>
-              <div className="[&_.prose-j]:text-[length:var(--chat-body)]! [&_.prose-j]:leading-[1.6]! [&_.prose-j_pre]:overflow-x-hidden! [&_.prose-j_pre]:whitespace-pre-wrap! [&_.prose-j_pre]:[overflow-wrap:anywhere]!">
+              <div data-share-body-root="" className="[&_.prose-j]:text-[length:var(--chat-body)]! [&_.prose-j]:leading-[1.6]! [&_.prose-j_pre]:overflow-x-hidden! [&_.prose-j_pre]:whitespace-pre-wrap! [&_.prose-j_pre]:[overflow-wrap:anywhere]!">
                 <Markdown text={m.text} mid={chat.mid} cwd={session?.cwd} lineBreaks />
               </div>
             </ReplyPicturesExport.Provider>

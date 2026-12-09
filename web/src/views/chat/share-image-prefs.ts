@@ -30,7 +30,7 @@ export type SharePagingMode = "auto" | "single";
 export type ShareFooterLayout = "left" | "outer" | "center" | "split";
 export type ShareWatermarkStyle = "tiled" | "center" | "corner" | "ribbon";
 export type ShareWatermarkStrength = "soft" | "strong";
-export type ShareBrushMode = "highlight" | "mask-once" | "mask-term";
+export type ShareBrushMode = "highlight" | "mask-once" | "mask-term" | "delete";
 export type ShareHighlightColor = "amber" | "mint" | "sky" | "rose" | "violet";
 export type ShareHighlightStyle = "fill" | "underline" | "wave";
 

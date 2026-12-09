@@ -174,10 +174,16 @@
   color: var(--ink);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 1px var(--line);
 }
+.share-tool-seg button[data-brush="delete"][aria-checked="true"] {
+  color: var(--red);
+}
 .share-stage-mode-note {
   font-size: var(--text-submeta);
   color: var(--ink-3);
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .share-stage-scroll {
@@ -549,6 +555,77 @@
   border: 1px dashed var(--c-ink-3);
   backdrop-filter: blur(2px);
   border-radius: 4px;
+}
+.live-brush-rect.kind-delete {
+  background: color-mix(in srgb, var(--mark-red) 14%, transparent);
+  border-radius: 3px;
+}
+.live-brush-rect.kind-delete::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1.5px;
+  transform: translateY(-50%);
+  background: color-mix(in srgb, var(--mark-red) 78%, var(--mark-black));
+}
+.share-export-sheet[data-card-theme="dark"] .live-brush-rect.kind-delete {
+  background: color-mix(in srgb, var(--mark-red) 20%, transparent);
+}
+.share-export-sheet[data-card-theme="dark"] .live-brush-rect.kind-delete::after {
+  background: color-mix(in srgb, var(--mark-red) 82%, var(--mark-white));
+}
+
+/* ── Delete brush mode hover outline & compact top-right badge (stripped on export) ── */
+.share-export-card[data-brush-mode="delete"] [data-share-preview-body] {
+  cursor: pointer;
+}
+.share-export-card[data-brush-mode="delete"].live-dragging [data-share-preview-body] {
+  cursor: text;
+}
+.share-delete-hover-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  overflow: hidden;
+}
+.share-export-sheet[data-export-capturing="1"] .share-delete-hover-overlay {
+  display: none;
+}
+.share-delete-hover-box {
+  position: absolute;
+  border-radius: 7px;
+  border: 1.5px dashed color-mix(in srgb, var(--mark-red) 55%, transparent);
+  background: color-mix(in srgb, var(--mark-red) 7%, transparent);
+  transition: left 80ms var(--studio-ease), top 80ms var(--studio-ease), width 80ms var(--studio-ease), height 80ms var(--studio-ease), opacity 100ms ease;
+}
+.share-export-sheet[data-card-theme="dark"] .share-delete-hover-box {
+  border-color: color-mix(in srgb, var(--mark-red) 68%, var(--mark-white));
+  background: color-mix(in srgb, var(--mark-red) 12%, transparent);
+}
+.share-delete-hover-badge {
+  position: absolute;
+  top: -9px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mark-red) 86%, var(--mark-black));
+  color: var(--mark-white);
+  font-size: 0.65rem;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+.share-delete-hover-box.is-compact-top .share-delete-hover-badge {
+  top: 3px;
+  right: 4px;
 }
 
 /* ── Quote highlight marks (5 colors × 3 strokes) ── */
@@ -1373,6 +1450,7 @@
   .share-swatch,
   .share-btn,
   .share-hl-dot,
+  .share-delete-hover-box,
   .quote-hl,
   .r-token {
     animation: none !important;
