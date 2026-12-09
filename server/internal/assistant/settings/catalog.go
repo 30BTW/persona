@@ -31,6 +31,11 @@ func ManagerEntry(key string, actions []string) assistantwire.Setting {
 
 var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 	return map[string]assistantwire.Setting{
+		"assistant.wait_until": {
+			Title: "Let Agents wait for external results",
+			About: "off (the default): execution Agents keep their existing report and polling behavior. on: a verified Agent bound to its own open supervised task may call wait_until for a command watch, PR event or deployment containment; the hub checks without a model, resumes that exact session on a hit or timeout, and suppresses ordinary supervisor nudges while the wait is active. Command watches keep the existing exact-command approval rules",
+			Value: "true or false (default false)",
+		},
 		"assistant.agent_communication": {
 			Title: "Agent communication",
 			About: "allow owner-confirmed, exact-session communication grants; disabled by default; no purchase, delete or approval actions",
@@ -912,6 +917,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.interject_background":                "title_interject_background",
 	"assistant.claude_interactive":                  "title_claude_interactive",
 	"assistant.agent_tasks":                         "title_agent_tasks",
+	"assistant.wait_until":                          "title_wait_until",
 	"assistant.task_lessons":                        "title_task_lessons",
 	"assistant.memory_dreaming":                     "title_memory_dreaming",
 	"assistant.memory_entity_non_main":              "title_memory_entity_non_main",

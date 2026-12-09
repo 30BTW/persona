@@ -24,6 +24,7 @@
   "todo_reopen": "タスクの再開",
   "todo_delete": "ToDo の削除",
   "report_to_supervisor": "監督役への報告",
+  "wait_until": "外部結果を待つ",
   "report_to_supervisor_progress": "進捗",
   "report_to_supervisor_question": "質問",
   "report_to_supervisor_blocked": "行き詰まり",

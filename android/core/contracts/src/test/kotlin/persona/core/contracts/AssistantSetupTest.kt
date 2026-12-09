@@ -248,6 +248,29 @@ class AssistantSetupTest {
         assertFalse("memory_dreaming" in emptyUpdate)
     }
 
+    @Test fun waitUntilDecodesBooleanOrAbsentAndWritesSparseUpdate() {
+        val older = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { })
+        assertNull(older.waitUntil)
+        val explicitNull = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject {
+            put("wait_until", kotlinx.serialization.json.JsonNull)
+        })
+        assertNull(explicitNull.waitUntil)
+
+        for (value in listOf(false, true)) {
+            val read = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject {
+                put("wait_until", value)
+            })
+            assertEquals(value, read.waitUntil)
+
+            val update = JsonCodec.encodeToJsonElement(AssistantConfigUpdate(waitUntil = value)).jsonObject
+            assertEquals(setOf("wait_until"), update.keys)
+            assertEquals(value, update.getValue("wait_until").jsonPrimitive.boolean)
+        }
+
+        val emptyUpdate = JsonCodec.encodeToJsonElement(AssistantConfigUpdate()).jsonObject
+        assertFalse("wait_until" in emptyUpdate)
+    }
+
     @Test fun orchestrationPolicyDecodesKnownUnknownAbsentAndWritesSparseUpdate() {
         val older = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { })
         assertNull(older.orchestrationPolicy)

@@ -222,6 +222,9 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		}
 		tools := s.mcpTools(ctx, assistant)
 		if !assistant {
+			if s.waitUntilAvailable(ctx, machine, session) {
+				tools = append(tools, toolsNamed([]string{assistantwire.WaitUntilTool})...)
+			}
 			if enabled, err := s.agentCommunicationEnabled(ctx); err == nil && enabled {
 				tools = append(tools, toolsNamed([]string{"agent_communication"})...)
 			}

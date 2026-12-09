@@ -320,6 +320,8 @@ type Settings struct {
 	// TaskLessons: a supervised task accepted after friction teaches its project's next Agents what it learned
 	// (#12295, task_lessons.go). nil is off (the default): no model call, no lesson written, no prompt changed.
 	TaskLessons *bool `json:"task_lessons,omitempty"`
+	// WaitUntil lets an execution Agent yield on a durable external condition instead of polling. nil is off.
+	WaitUntil *bool `json:"wait_until,omitempty"`
 	// MemoryDreaming consolidates durable preferences and explicit corrections from the idle main chat into
 	// dreaming.md (memory_dream.go). nil falls back to manager.json's assistant.memory_dreaming (default off).
 	MemoryDreaming *bool `json:"memory_dreaming,omitempty"`
@@ -606,7 +608,7 @@ func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settin
 	mcpSettings := func(v Settings) settings.MCPToolSettings {
 		v = s.effective(ctx, v)
 		return settings.NewMCPToolSettings(v.ToolFolding, v.LoadAllTools, v.WorkGuide, v.Dashboards, v.TodosV2, v.OwnerReplyApproval,
-			v.tasksKernelOn(), v.settingsV2On(), v.MachineID, v.Main, v.mainRouteMachine(),
+			v.tasksKernelOn(), v.settingsV2On(), v.WaitUntil != nil && *v.WaitUntil, v.MachineID, v.Main, v.mainRouteMachine(),
 			v.BackgroundSupervisor, cmp.Or(v.BackgroundSupervisorMachineID, v.MachineID), v.Leaders)
 	}
 	before := mcpSettings(v)
@@ -1373,6 +1375,8 @@ type assistantView struct {
 	AgentTasks bool `json:"agent_tasks"`
 	// TaskLessons is in effect, like DoneNeedsDelivery.
 	TaskLessons bool `json:"task_lessons"`
+	// WaitUntil is in effect for execution-agent MCP discovery and calls.
+	WaitUntil bool `json:"wait_until"`
 	// MemoryDreaming is in effect (saved setting, else manager.json's assistant.memory_dreaming; default false).
 	MemoryDreaming bool `json:"memory_dreaming"`
 	// CloseEndedTerminals is in effect, like DoneNeedsDelivery.
@@ -1524,6 +1528,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		OwnerApprovalPhrases:           ownerApprovalPhrasesForView(v),
 		AgentTasks:                     v.AgentTasks != nil && *v.AgentTasks,
 		TaskLessons:                    v.TaskLessons != nil && *v.TaskLessons,
+		WaitUntil:                      v.WaitUntil != nil && *v.WaitUntil,
 		MemoryDreaming:                 s.memoryDreamingOn(ctx, v),
 		CloseEndedTerminals:            v.CloseEndedTerminals != nil && *v.CloseEndedTerminals,
 		AgentCardsToOwner:              agentCardsToOwnerOf(v),

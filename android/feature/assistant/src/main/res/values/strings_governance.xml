@@ -20,6 +20,8 @@
     <string name="assistant_governance_task_lessons_caption">Record short reusable lessons from accepted tasks and attach them to future work.</string>
     <string name="assistant_governance_agent_tasks">Supervise Agent tasks</string>
     <string name="assistant_governance_agent_tasks_caption">Track and supervise dispatched Agents through the assistant\'s task ledger.</string>
+    <string name="assistant_governance_wait_until">Let Agents wait for external results</string>
+    <string name="assistant_governance_wait_until_caption">Off by default. An Agent on a supervised task can end its turn while the hub checks a deployment, PR, batch or command result without repeated polling. It resumes on the result or timeout; the supervisor is told on timeout.</string>
     <string name="assistant_governance_fold_routine_relay">Fold routine relay replies</string>
     <string name="assistant_governance_fold_routine_relay_caption">Collapse scheduled task relay updates into a compact summary line.</string>
     <string name="assistant_governance_claude_interactive">Claude interactive approval</string>

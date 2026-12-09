@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,8 +38,12 @@ import (
 // the same one (#9089).
 var agentToolNames = assistantwire.AgentToolNames
 
-// AgentTools are the agents' own tools (mcpTools for an agent).
-func (s *Service) AgentTools() []proto.Tool { return toolsNamed(agentToolNames) }
+// AgentTools are the agents' own tools (mcpTools for an agent). wait_until is deliberately excluded from the static
+// list and added per verified session only while assistant.wait_until is on.
+func (s *Service) AgentTools() []proto.Tool {
+	names := slices.DeleteFunc(slices.Clone(agentToolNames), func(name string) bool { return name == assistantwire.WaitUntilTool })
+	return toolsNamed(names)
+}
 
 func isAgentTool(name string) bool {
 	for _, n := range agentToolNames {
@@ -1139,6 +1144,12 @@ func (s *Service) agentTool(ctx context.Context, machine, session, name string, 
 		return proto.TextResult(res, false)
 	case "todo_bind_thread": // todo_thread.go
 		res, err := s.agentThreadTool(ctx, machine, session, args)
+		if err != nil {
+			return proto.TextResult(err.Error(), true)
+		}
+		return proto.TextResult(res, false)
+	case assistantwire.WaitUntilTool:
+		res, err := s.toolWaitUntil(ctx, machine, session, args)
 		if err != nil {
 			return proto.TextResult(err.Error(), true)
 		}

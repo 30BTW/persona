@@ -10,13 +10,14 @@ import (
 type MCPToolSettings struct {
 	toolFolding, loadAllTools, workGuide, dashboards          bool
 	todosV2, ownerReplyApproval, tasksKernel, settingsV2      bool
+	waitUntil                                                 bool
 	machine, main, mainMachine, background, backgroundMachine string
 	leaders                                                   map[string]struct{}
 }
 
 // NewMCPToolSettings applies the catalog defaults and captures the roles that can affect discovery.
 func NewMCPToolSettings(toolFolding, loadAllTools, workGuide, dashboards, todosV2, ownerReplyApproval *bool,
-	tasksKernel, settingsV2 bool, machine, main, mainMachine, background, backgroundMachine string, leaders []string) MCPToolSettings {
+	tasksKernel, settingsV2, waitUntil bool, machine, main, mainMachine, background, backgroundMachine string, leaders []string) MCPToolSettings {
 	if main == "" {
 		mainMachine = ""
 	}
@@ -34,7 +35,7 @@ func NewMCPToolSettings(toolFolding, loadAllTools, workGuide, dashboards, todosV
 		// resolution as Service.ToolFoldingOn so the default-on -> explicit-false rollback rotates the discovery cursor.
 		toolFolding: toolfold.ToolFoldingEnabled(toolFolding), loadAllTools: BoolOn(loadAllTools), workGuide: workGuide == nil || *workGuide,
 		dashboards: BoolOn(dashboards), todosV2: todosV2 == nil || *todosV2, ownerReplyApproval: BoolOn(ownerReplyApproval),
-		tasksKernel: tasksKernel, settingsV2: settingsV2, machine: machine, main: main, mainMachine: mainMachine,
+		tasksKernel: tasksKernel, settingsV2: settingsV2, waitUntil: waitUntil, machine: machine, main: main, mainMachine: mainMachine,
 		background: background, backgroundMachine: backgroundMachine, leaders: leaderSet,
 	}
 }
@@ -43,7 +44,7 @@ func NewMCPToolSettings(toolFolding, loadAllTools, workGuide, dashboards, todosV
 func (s MCPToolSettings) Changed(next MCPToolSettings) bool {
 	return s.toolFolding != next.toolFolding || s.loadAllTools != next.loadAllTools || s.workGuide != next.workGuide ||
 		s.dashboards != next.dashboards || s.todosV2 != next.todosV2 || s.ownerReplyApproval != next.ownerReplyApproval ||
-		s.tasksKernel != next.tasksKernel || s.settingsV2 != next.settingsV2 || s.machine != next.machine ||
+		s.tasksKernel != next.tasksKernel || s.settingsV2 != next.settingsV2 || s.waitUntil != next.waitUntil || s.machine != next.machine ||
 		s.main != next.main || s.mainMachine != next.mainMachine || s.background != next.background ||
 		s.backgroundMachine != next.backgroundMachine || !maps.Equal(s.leaders, next.leaders)
 }

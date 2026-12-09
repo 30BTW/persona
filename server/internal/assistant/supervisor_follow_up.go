@@ -16,6 +16,9 @@ func supervisorFollowUpSignals(t Todo, agents []proto.Session, now time.Time) []
 	if v == nil || t.DoneAt != nil {
 		return nil
 	}
+	if p := v.parking(); p != nil && p.AgentWait != nil {
+		return nil // the Agent explicitly yielded until its condition or timeout; this is not an unexplained idle stop
+	}
 	var signals []superviseSignal
 	for _, c := range currentTaskAgents(agents, supersededAgents(t, agents)) {
 		if c.Status != proto.StatusIdle && c.Status != proto.StatusDone && c.Status != proto.StatusBlocked && c.Status != proto.StatusInterrupted {

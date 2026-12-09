@@ -15,7 +15,9 @@ const (
 
 func parkFollowUpSignals(t Todo, now time.Time) []superviseSignal {
 	p := todoParking(t)
-	if p == nil || p.Handoff != nil || p.Evidence == nil {
+	if p == nil || p.Handoff != nil || p.Evidence == nil || p.AgentWait != nil {
+		// An Agent-owned wait owns its wake until the condition or timeout. Only parked_due may return it to its
+		// supervisor early; ordinary contact and review nagging would recreate the polling pressure this avoids.
 		return nil
 	}
 	var signals []superviseSignal

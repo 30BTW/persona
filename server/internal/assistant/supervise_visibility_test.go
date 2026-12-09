@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -265,8 +266,8 @@ func TestSupervisionFinishVisibility(t *testing.T) {
 	s, _ := newQuietService(t)
 	ctx := context.Background()
 	args := json.RawMessage(`{"visibility":"silent","summary":"Checked: no task delivery occurred."}`)
-	if _, err := s.toolSupervisionFinish(ctx, "normal-user-turn", args); err == nil {
-		t.Fatal("normal user input could be hidden")
+	if res, err := s.toolSupervisionFinish(ctx, "normal-user-turn", args); err != nil || !strings.Contains(res, `"noop":true`) || strings.Contains(res, `"visibility"`) {
+		t.Fatalf("ordinary turn finish = %q, %v; want a harmless no-op without a fold disposition", res, err)
 	}
 	s.holdPushes(ctx, "conv1")
 	res, err := s.toolSupervisionFinish(ctx, "conv1", args)

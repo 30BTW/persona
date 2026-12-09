@@ -86,6 +86,7 @@ class AssistantGovernanceTest {
             cacheKeepaliveMax = 6,
             foldRoutineRelayReplies = true,
             agentTasks = true,
+            waitUntil = false,
             inboxSignals = true,
             inboxTodoForward = false,
             idleCloseHours = 24,
@@ -142,6 +143,7 @@ class AssistantGovernanceTest {
                 cacheKeepaliveMax = update.cacheKeepaliveMax ?: config.cacheKeepaliveMax,
                 foldRoutineRelayReplies = update.foldRoutineRelayReplies ?: config.foldRoutineRelayReplies,
                 agentTasks = update.agentTasks ?: config.agentTasks,
+                waitUntil = update.waitUntil ?: config.waitUntil,
                 inboxSignals = update.inboxSignals ?: config.inboxSignals,
                 inboxTodoForward = update.inboxTodoForward ?: config.inboxTodoForward,
                 idleCloseHours = update.idleCloseHours ?: config.idleCloseHours,
@@ -383,6 +385,12 @@ class AssistantGovernanceTest {
         rule.onNodeWithTag("governance-switch-task-lessons").performClick()
         rule.waitForIdle()
         assertEquals(true, hub.config.taskLessons)
+
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("governance-switch-wait-until"))
+        rule.onNodeWithTag("governance-switch-wait-until").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        assertEquals(true, hub.config.waitUntil)
+        assertEquals(true, hub.updates.last().waitUntil)
 
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("governance-delivery-gate"))
         rule.onNodeWithText("Live").performClick()

@@ -243,6 +243,7 @@ func TestCompletedSilentSupervisionRound(t *testing.T) {
 			close,
 		}, want: false},
 		{name: "direct user input", items: []proto.Item{{Role: "user", Kind: proto.KindText, Text: "Check the work"}, finish, receipt, close}},
+		{name: "ordinary no-op receipt is not a silent disposition", items: []proto.Item{input, finish, {Role: "user", Kind: proto.KindToolResult, ToolUseID: "finish", Text: `{"ok":true,"noop":true,"message":"End normally."}`}, close}},
 		{name: "failed receipt", items: []proto.Item{input, finish, {Role: "user", Kind: proto.KindToolResult, ToolUseID: "finish", Text: `{"visibility":"silent"}`, IsError: true}, close}},
 		{name: "malformed receipt", items: []proto.Item{input, finish, {Role: "user", Kind: proto.KindToolResult, ToolUseID: "finish", Text: `not JSON`}, close}},
 		{name: "unpaired receipt", items: []proto.Item{input, finish, {Role: "user", Kind: proto.KindToolResult, ToolUseID: "another-call", Text: `{"visibility":"silent"}`}, close}},

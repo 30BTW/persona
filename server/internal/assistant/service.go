@@ -131,6 +131,9 @@ type Options struct {
 // Service is the assistant. It implements Handler.
 type Service struct {
 	parkWatchSweep        sync.Mutex
+	agentWaitSweep        sync.Mutex
+	agentWaitWg           sync.WaitGroup
+	agentWaitWakeLocks    sync.Map   // todoID + NUL + review time: one delivery attempt per wait round
 	parkWatchAsking       sync.Mutex // one watch approval card per computer and command (approveParkWatch)
 	criterionObservations criterionObservationBook
 
@@ -1522,6 +1525,7 @@ func (s *Service) userSpokeText(ctx context.Context, r SessionRef, text string) 
 // the send's client_msg_id ("" from an older hub or a client that names none), which its session.assistant_sent
 // carries too.
 func (s *Service) userSpokeMessage(ctx context.Context, r SessionRef, text, clientMsgID string) {
+	s.noteOrdinaryTurnStarted(ctx, r.SessionID)
 	s.rememberTaskCloseExcerpt(r, text)
 	s.rememberSessionActivity(ctx, r.MachineID, r.SessionID)
 	s.recordSessionUserMessage(ctx, r.MachineID, r.SessionID)
@@ -1571,6 +1575,7 @@ func (s *Service) TurnStarted(ctx context.Context, r SessionRef) {
 
 // turnStartedObserved: session r started a turn; row is the list's row that showed it (zero: the hub's own word).
 func (s *Service) turnStartedObserved(ctx context.Context, r SessionRef, newTurn bool, row startRow) {
+	s.noteOrdinaryTurnStarted(ctx, r.SessionID)
 	s.quietTurnOver(r.MachineID, r.SessionID) // a turn with no output before this one is over (silent_turns.go)
 	s.taskWorking(ctx, r.MachineID, r.SessionID, row)
 	s.workStartedObserved(ctx, r.MachineID, r.SessionID, time.Now(), newTurn)

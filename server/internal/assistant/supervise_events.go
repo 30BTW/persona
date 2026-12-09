@@ -417,10 +417,29 @@ func (s *Service) supervisedWorking(ctx context.Context, t Todo) {
 	b := &s.supervise
 	b.mu.Lock()
 	keys := []string{t.ID + "|" + sigReview, t.ID + "|" + sigReviewNudge, t.ID + "|" + sigTimedOut, t.ID + "|" + sigParkedDue, t.ID + "|" + sigEstimateDue, t.ID + "|" + sigOutageRecovery}
+	preserveParkedDue := false
+	if p := t.Supervision.parking(); p != nil && p.AgentWait != nil && p.AgentWait.Outcome == agentWaitOutcomeTimeout && p.DueAt.IsZero() && p.DueDeliveredAt.IsZero() {
+		// The worker's timeout wake must not retract a supervisor reminder that has not even been admitted to the
+		// durable digest. Once admitted, the existing queued/delivered receipt owns its retry.
+		preserveParkedDue = true
+	}
 	for _, key := range keys {
+		if preserveParkedDue && key == t.ID+"|"+sigParkedDue {
+			continue
+		}
 		delete(b.pending, key)
 	}
-	s.forgetSupervisePending(keys...)
+	if !preserveParkedDue {
+		s.forgetSupervisePending(keys...)
+	} else {
+		withoutDue := make([]string, 0, len(keys)-1)
+		for _, key := range keys {
+			if key != t.ID+"|"+sigParkedDue {
+				withoutDue = append(withoutDue, key)
+			}
+		}
+		s.forgetSupervisePending(withoutDue...)
+	}
 	b.mu.Unlock()
 	if t.Supervision != nil && t.Supervision.Investigation != nil {
 		// A new working turn needs its own declaration. Older findings remain in the ledger.
@@ -446,8 +465,16 @@ func (s *Service) supervisedWorking(ctx context.Context, t Todo) {
 	var endedOwnerWaitKey string
 	var endedPendingReview bool
 	if _, _, err := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
-		if p := v.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
-			return false // Agent activity cannot satisfy an external command watch.
+		if p := v.parking(); p != nil {
+			if w := p.AgentWait; w != nil && w.Outcome != "" && w.WakeSentAt.IsZero() {
+				return false // the wait's own wake has not been committed yet
+			}
+			if w := p.AgentWait; w != nil && w.Outcome == agentWaitOutcomeTimeout && p.DueAt.IsZero() && p.DueDeliveredAt.IsZero() {
+				return false // the timeout's parked_due has not entered delivery yet
+			}
+			if p.Evidence != nil && p.Evidence.Kind == "watch" && (p.AgentWait == nil || p.AgentWait.Outcome != agentWaitOutcomeCancelled) {
+				return false // Agent activity cannot satisfy an external command watch.
+			}
 		}
 		if v.State != reviewPending && v.State != reviewParked && v.State != reviewTimedOut && v.State != reviewClosing && v.Waits == nil {
 			return false

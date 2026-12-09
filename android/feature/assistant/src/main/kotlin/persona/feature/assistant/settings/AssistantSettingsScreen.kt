@@ -234,6 +234,7 @@ private fun AssistantSettingsDetails(
         onWorkspacePreference = { pref -> scope.launch { val _ = controller.setTaskWorkspacePreference(pref) } },
         onTaskLessons = { on -> scope.launch { val _ = controller.setTaskLessons(on, expectedOwner = owner) } },
         onAgentTasks = { on -> scope.launch { val _ = controller.setAgentTasks(on) } },
+        onWaitUntil = { on -> scope.launch { val _ = controller.setWaitUntil(on) } },
         onFoldRoutineRelayReplies = { on -> scope.launch { val _ = controller.setFoldRoutineRelayReplies(on) } },
         onClaudeInteractive = { on -> scope.launch { val _ = controller.setClaudeInteractive(on) } },
         onInboxSignals = { on -> scope.launch { val _ = controller.setInboxSignals(on) } },

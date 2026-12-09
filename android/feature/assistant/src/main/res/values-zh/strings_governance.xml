@@ -20,6 +20,8 @@
     <string name="assistant_governance_task_lessons_caption">从已完成任务中提取简短可复用经验，供后续同类任务参考。</string>
     <string name="assistant_governance_agent_tasks">督办 Agent 任务</string>
     <string name="assistant_governance_agent_tasks_caption">通过助手任务台账跟踪并督办派发出去的 Agent。</string>
+    <string name="assistant_governance_wait_until">允许 Agent 挂起等待外部结果</string>
+    <string name="assistant_governance_wait_until_caption">默认关闭。开启后，执行受督办任务的 Agent 可以结束本轮，由 hub 检查部署、PR、批处理或命令结果，避免反复轮询。条件满足或超时后恢复该 Agent；超时同时通知督办。</string>
     <string name="assistant_governance_fold_routine_relay">折叠定时任务转述回复</string>
     <string name="assistant_governance_fold_routine_relay_caption">将定时任务的后台转述通知收拢为单行摘要。</string>
     <string name="assistant_governance_claude_interactive">Claude 交互式审批</string>

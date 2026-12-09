@@ -75,7 +75,7 @@ struct AgentFollowUpTests {
             (.startRequested(false), "start_requested_tasks", false), (.defaultPermission("bypassPermissions"), "default_permission_mode", "bypassPermissions"),
             (.workspace("prefer-new"), "task_workspace_preference", "prefer-new"),
             (.orchestrationPolicy("model_led"), "orchestration_policy", "model_led"),
-            (.mainSupervises(true), "main_supervises_own_tasks", true), (.agentTasks(true), "agent_tasks", true),
+            (.mainSupervises(true), "main_supervises_own_tasks", true), (.agentTasks(true), "agent_tasks", true), (.waitUntil(true), "wait_until", true),
             (.digestEnabled(true), "supervision_digest_enabled", true),
             (.digestBatch(15), "supervision_batch_minutes", 15),
             (.digestTodoInterval(7), "supervision_todo_interval_minutes", 7),

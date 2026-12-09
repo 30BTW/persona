@@ -195,6 +195,8 @@ type TaskReview struct {
 	// Evidence is absent on legacy parks. A new park records its external wait, inspected source receipt and
 	// recording conversation here, in the existing Reviews JSON; it needs no new state store.
 	Evidence *ParkEvidence `json:"evidence,omitempty"`
+	// AgentWait is present only for a wait the executing Agent registered itself (wait_until).
+	AgentWait *agentWaitState `json:"agent_wait,omitempty"`
 	// Automatic keeps closeout admission and its unchanged-dependency streak in the existing review JSON.
 	Automatic *automaticPark `json:"automatic,omitempty"`
 	// Reply is the source receipt that ended this exact park, committed with the pending-review transition.
@@ -294,6 +296,7 @@ func (v *Supervision) clone() *Supervision {
 		out.Reviews[i].Options = slices.Clone(r.Options)
 		out.Reviews[i].VisualEvidence = r.VisualEvidence.Clone()
 		out.Reviews[i].Evidence = r.Evidence.clone()
+		out.Reviews[i].AgentWait = r.AgentWait.clone()
 		if r.Automatic != nil {
 			a := *r.Automatic
 			out.Reviews[i].Automatic = &a
@@ -712,6 +715,14 @@ func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id 
 	}
 	v.Criteria = db.AlignTodoCriteria(v.DoneWhen, v.Criteria)
 	v.UpdatedAt = now.UTC()
+	if v.State == reviewPending && len(v.Reviews) > 0 {
+		// Provider wakes are not all the requested result. An Agent-owned wait stays parked and quiet until its
+		// exact condition is observed; the signal interceptor handles the matching pending review below.
+		if p := &v.Reviews[len(v.Reviews)-1]; p.AgentWait != nil && p.AgentWait.Outcome == "" && !agentWaitConditionMet(t, p) {
+			v.State = reviewParked
+			v.PendingSince = nil
+		}
+	}
 	if p := v.parking(); !parkedAt.IsZero() && (p == nil || !p.At.Equal(parkedAt)) {
 		for i := len(v.Reviews) - 1; i >= 0; i-- {
 			r := &v.Reviews[i]

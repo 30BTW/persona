@@ -13,6 +13,44 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
+const supervisionFinishNoopMessage = "This turn is not an active supervision wake-up; no finish disposition is needed. End normally."
+
+var (
+	errSupervisionFinishPromoted  = errors.New("this supervision turn was already made visible by notify_user, ask_user, task_review or another owner-facing action; it cannot be hidden. Finish with visibility=\"user\" if you need a visible disposition, or end normally")
+	errSupervisionFinishExpired   = errors.New("the supervision hold for this turn expired or was cleared, so a silent finish cannot hide it. End normally without calling supervision_finish")
+	errSupervisionFinishInactive  = errors.New("no active supervision hold matches this exact turn, so a finish disposition cannot be recorded. End normally; if this is a supervision retry, start a new supervision wake-up instead")
+	errSupervisionFinishUncertain = errors.New("the current turn could not be verified against its supervision hold, so the finish was refused. Retry when the conversation history is readable; do not use it on an ordinary user turn")
+)
+
+func supervisionFinishNoopReceipt() (string, error) {
+	body, err := json.Marshal(map[string]any{
+		"ok": true, "noop": true, "message": supervisionFinishNoopMessage,
+	})
+	return string(body), err
+}
+
+// supervisionFinishRefusal separates "there is no supervision wake-up here" from a real conflict with an existing
+// one. The no-op receipt deliberately has no visibility field: transcript folding accepts only a successful
+// visibility="silent" receipt, so a stale or misdirected call can never hide the turn.
+func supervisionFinishRefusal(initial, selected supervisionHold, now time.Time,
+	activeCount int, hasPending, needCheck, readOK bool, visibility string) (bool, error) {
+	if !initial.At.IsZero() && !initial.active(now) {
+		return false, errSupervisionFinishExpired
+	}
+	if visibility == "silent" && (selected.Visible || initial.Visible) {
+		return false, errSupervisionFinishPromoted
+	}
+	if initial.At.IsZero() && activeCount == 0 && !hasPending && !needCheck {
+		// This is an ordinary turn with no supervision wake-up to finish. The harmless receipt has no visibility
+		// field, so transcript folding can never treat it as a successful silent supervision disposition.
+		return true, nil
+	}
+	if needCheck && !readOK {
+		return false, errSupervisionFinishUncertain
+	}
+	return false, errSupervisionFinishInactive
+}
+
 // promoteSupervision is monotone within a wake-up: a later silent finish cannot hide a user action.
 func (s *Service) promoteSupervision(self string) error {
 	ctx := context.Background()
@@ -296,6 +334,7 @@ func (s *Service) toolSupervisionFinish(ctx context.Context, self string, args j
 		anyPushReleased bool
 		lookupMachine   string
 		hasPending      bool
+		endedUncertain  supervisionHold
 	)
 	for _, entry := range b.activeHolds[key] {
 		if !entry.active(now) {
@@ -321,6 +360,7 @@ func (s *Service) toolSupervisionFinish(ctx context.Context, self string, args j
 			lookupMachine = p.hold.Machine
 		}
 	}
+	endedUncertain = b.endedUncertainHolds[key]
 	// Only a single unreleased active lease with no pending holds may skip live transcript
 	// verification. Whenever any lease is PushReleased, multiple active leases coexist, or
 	// any pending hold exists, verify the live turn's relay ID and fail closed on uncertainty.
@@ -413,8 +453,16 @@ func (s *Service) toolSupervisionFinish(ctx context.Context, self string, args j
 		}
 	}
 	if !hold.active(time.Now()) || a.Visibility == "silent" && hold.Visible {
+		if endedUncertain.active(now) {
+			b.mu.Unlock()
+			return "", errSupervisionFinishInactive
+		}
+		noop, reason := supervisionFinishRefusal(initialHold, hold, now, activeCount, hasPending, needCheck, readOK, a.Visibility)
 		b.mu.Unlock()
-		return "", errors.New("this is not an unpromoted supervision turn; normal user messages cannot be hidden")
+		if noop {
+			return supervisionFinishNoopReceipt()
+		}
+		return "", reason
 	}
 	level := "triage"
 	if a.Visibility == "user" {

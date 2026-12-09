@@ -519,7 +519,7 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			if session == "" && !assistant && req.CodexThreadID != "" && slices.Contains(callerTools, req.Name) {
 				sid = n.taskCodexCaller(req.CodexThreadID)
 			}
-			verifiedScope := assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == assistantwire.AgentCommunicationTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || (!assistant && req.Name == assistantwire.ArtifactToolName)
+			verifiedScope := assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == assistantwire.AgentCommunicationTool || req.Name == assistantwire.WaitUntilTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || (!assistant && req.Name == assistantwire.ArtifactToolName)
 			// A runtime's assistant conversation names its own session: a process of another conversation's worker does
 			// not get to act as this one (todo_create filed under the wrong chat). Check req.SessionID as well because
 			// mcpAssistantOf locks known runtime workers to their own attested session_id.

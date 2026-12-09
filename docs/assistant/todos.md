@@ -1691,6 +1691,12 @@ The example is a schema illustration, not evidence of a real sent request. The s
 checkable and the request must actually have been sent; drafts and unknown sends cannot justify silence.
 
 
+### Agent-initiated `wait_until`
+
+`assistant.wait_until` is off by default. When it is on, `wait_until` is listed only for a verified non-assistant execution session bound to its own open todo; leader sessions and unrelated or unbound sessions are refused. The caller does not choose a todo id. The tool accepts one command watch, an exact PR event or GitHub issue URL, or the existing local-hub deployment containment binding, plus a reason and a timeout (one hour by default, from one minute to thirty days). Command watches use the same validation and exact command/computer approval as supervisor-recorded parks.
+
+Admission appends an Agent-owned parked review and records both the coarse `waiting_kind=external` field and the structured waiting phase. It does not send a supervisor report or invoke a model. The existing watch leases and provider sweeps perform the checks. Ordinary stalled, no-progress, idle and contact/PR follow-up nudges stay quiet while that round is active; `parked_due` still owns the timeout. A condition hit is recorded once and sends a deterministic, idempotent wake to the exact worker. It does not complete the todo or notify the supervisor. A stopped worker may resume only through the existing non-user-stop policy; an unresumable hit falls back to supervisor review. A timeout wakes the same worker and leaves the parked reminder for the supervisor. Wake attempts retry with the same message identity, and the round is fenced by its review time so a late provider or command result cannot satisfy a newer wait.
+
 ### Observable external waits
 
 A non-GitHub external URL is evidence, not a subscription. Parking such a dependency requires an explicit `until`

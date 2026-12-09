@@ -239,6 +239,61 @@ func TestParkWatchUnsupportedNodeFailsThreeTimesWithoutExecution(t *testing.T) {
 	}
 }
 
+func TestAgentWaitWatchFailureEndsAndWakesOriginalWorker(t *testing.T) {
+	s, f, task := newSupervisedService(t)
+	holdDigest(s)
+	enableWaitUntilForTest(t, s)
+	f.setSessions("box", reviewWorker(proto.StatusIdle))
+	st := &parkWatchTestStore{memStore: &memStore{}}
+	s.setStore(func() Store { return st })
+	now := time.Now().UTC()
+	spec := &parkWatch{Machine: "box", Command: "test -e /tmp/marker", Trigger: "exit_code", Interval: 60, Timeout: 15}
+	if _, _, err := s.updateSupervision(t.Context(), task.ID, func(v *Supervision) bool {
+		v.State = reviewParked
+		v.Reviews = append(v.Reviews, TaskReview{At: now, Verdict: reviewParked, Until: now.Add(time.Hour), Evidence: &ParkEvidence{Kind: "watch", Watch: spec},
+			AgentWait: &agentWaitState{ID: "s1@1", Machine: "box", Session: "s1"}})
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	condition, _ := json.Marshal(spec)
+	row := db.ParkWatchRow{TodoID: task.ID, ParkAt: now, Condition: condition, Observation: json.RawMessage(`{}`), Until: now.Add(time.Hour)}
+	for i := 1; i <= 3; i++ {
+		s.checkParkWatch(t.Context(), st, row, now)
+		row = st.row
+	}
+	got := todoNow(s, task.ID)
+	r := got.Supervision.Reviews[len(got.Supervision.Reviews)-1]
+	if r.AgentWait.Outcome != agentWaitOutcomeFailed || r.AgentWait.Failure == "" || !r.WatchStopped || row.WakeKey != "" || !row.Stopped {
+		t.Fatalf("third failure did not durably stop AgentWait: wait=%+v row=%+v", r.AgentWait, row)
+	}
+	s.sweepAgentWaits(t.Context(), time.Now())
+	f.mu.Lock()
+	var wakes int
+	for _, a := range f.agentSent {
+		text, _ := a["text"].(string)
+		if a["session_id"] == "s1" && strings.Contains(text, "ended (failed)") && strings.Contains(text, errWatchUnavailable.Error()) {
+			wakes++
+		}
+	}
+	f.mu.Unlock()
+	if wakes != 1 {
+		t.Fatalf("failed wakes = %d, want 1", wakes)
+	}
+	s.sweepAgentWaits(t.Context(), time.Now())
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	wakes = 0
+	for _, a := range f.agentSent {
+		if text, _ := a["text"].(string); a["session_id"] == "s1" && strings.Contains(text, "ended (failed)") {
+			wakes++
+		}
+	}
+	if wakes != 1 {
+		t.Fatalf("retry duplicated failed wake: %d", wakes)
+	}
+}
+
 func TestParkWatchStopRevokesLateWakeEvenWhenJobUpdateFails(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	holdDigest(s)

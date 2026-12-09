@@ -31,13 +31,14 @@ let answer: (() => Response) | undefined;
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
 const learning = () => host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${t("settings-assistantsettings.task_lessons")}"]`);
+const waitUntil = () => host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${t("settings-assistantsettings.wait_until")}"]`);
 beforeEach(async () => {
   await initI18n("en");
   history.replaceState(null, "", "/settings?tab=persona");
   resetManagerChoice(); setRosterDefault("assistant");
   vi.mocked(toast).mockClear();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  stored = { manager: "assistant", notes: "", agent_tasks: false, task_lessons: false, archive_closed_days: 3 }; writes = []; answer = undefined;
+  stored = { manager: "assistant", notes: "", agent_tasks: false, task_lessons: false, wait_until: false, archive_closed_days: 3 }; writes = []; answer = undefined;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split("?")[0];
     if (path.endsWith("/assistant")) {
@@ -94,4 +95,19 @@ it("is found by the settings search", async () => {
   const { searchSettings } = await import("./search");
   const { groups } = searchSettings("learn from finished");
   expect(groups.some((g) => g.anchor === "task-lessons")).toBe(true);
+});
+
+it("shows wait_until off by default and saves only its own setting", async () => {
+  await render();
+  expect(waitUntil()!.getAttribute("aria-checked")).toBe("false");
+  expect(host.textContent).toContain(t("settings-assistantsettings.wait_until_hint"));
+  await click(waitUntil()!);
+  expect(writes).toEqual([{ wait_until: true }]);
+  expect(waitUntil()!.getAttribute("aria-checked")).toBe("true");
+});
+
+it("hides wait_until on a hub before the setting", async () => {
+  delete stored.wait_until;
+  await render();
+  expect(waitUntil()).toBeNull();
 });

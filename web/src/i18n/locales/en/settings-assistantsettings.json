@@ -186,6 +186,8 @@
   "agents_title": "Agent follow-up",
   "agent_tasks": "Follow up every agent Persona starts",
   "agent_tasks_hint": "Agents started outside the main chat also get a quiet task with a supervisor, which checks the result and closes them when done. Uses extra model calls",
+  "wait_until": "Let Agents wait for external results",
+  "wait_until_hint": "Off by default. An Agent on a supervised task can end its turn while the hub checks a deployment, PR, batch or command result without repeated polling. It resumes on the result or timeout; the supervisor is told on timeout.",
   "task_lessons": "Learn from finished tasks",
   "task_lessons_hint": "When a task needed corrections before it was accepted, Persona notes what to do better next time and tells the next Agents of the same project.",
   "task_lessons_footer": "Off by default. Each accepted task that needed corrections costs one background model call. The lessons are on each project's page in Knowledge, where you can edit or delete them.",

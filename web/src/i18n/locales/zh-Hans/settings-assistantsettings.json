@@ -182,6 +182,8 @@
   "agents_title": "Agent 跟进",
   "agent_tasks": "自动跟进 Persona 启动的每个 Agent",
   "agent_tasks_hint": "非主对话派发的 Agent 也会自动关联静默任务并由督办跟进，负责验收结果并在完成后关闭。此功能会增加额外的模型调用。",
+  "wait_until": "允许 Agent 挂起等待外部结果",
+  "wait_until_hint": "默认关闭。开启后，执行受督办任务的 Agent 可以结束本轮，由 hub 检查部署、PR、批处理或命令结果，避免反复轮询。条件满足或超时后恢复该 Agent；超时同时通知督办。",
   "task_lessons": "从已完成的任务中总结经验",
   "task_lessons_hint": "当任务需要返工或修正才得以验收时，Persona 会记录改进要点，并同步给同一项目后续启动的 Agent。",
   "task_lessons_footer": "默认关闭。每项经过修正才验收的任务会触发一次后台模型调用。总结的经验保存在知识库对应的项目页面中，你可以随时编辑或删除。",

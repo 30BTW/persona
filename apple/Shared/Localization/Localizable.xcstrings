@@ -307549,6 +307549,52 @@
           }
         }
       }
+    },
+    "Let Agents Wait for External Results": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Agents to wait for external results"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许 Agent 挂起等待外部结果"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent が外部結果を待って一時停止できるようにする"
+          }
+        }
+      }
+    },
+    "These follow-up and waiting options are off by default. With main-chat supervision off, the background supervisor follows up tasks Persona hands out. Following every Agent also covers Agents started outside the main chat and uses extra model calls. Allowing durable waits lets an opted-in execution Agent yield on an external condition instead of polling.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These follow-up and waiting options are off by default. With main-chat supervision off, the background supervisor follows up tasks Persona hands out. Following every Agent also covers Agents started outside the main chat and uses extra model calls. Allowing durable waits lets an opted-in execution Agent yield on an external condition instead of polling."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些跟进与等待选项默认关闭。关闭主对话督办时，由后台督办跟进 Persona 交出的任务。“跟进所有 Agent”还会覆盖主对话之外启动的 Agent，并产生额外模型调用。“允许挂起等待”则让已启用的执行 Agent 在外部条件满足前结束本轮，而不是反复轮询。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これらのフォローアップと待機のオプションは初期設定でオフです。メインチャットの監督がオフのときは、バックグラウンド監督が Persona から渡されたタスクをフォローします。すべての Agent をフォローすると、メインチャット外で開始された Agent も対象になり、追加のモデル呼び出しが発生します。永続待機を許可すると、有効化された実行 Agent は外部条件を待つ間、ポーリングせずにターンを終えられます。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

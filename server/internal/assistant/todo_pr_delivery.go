@@ -308,6 +308,11 @@ type prStatusRoutes struct {
 
 func (s *Service) routePREvents(ctx context.Context, t Todo, cur todoStage, held *TaskReview, status TodoPRStatus) (prStatusRoutes, error) {
 	var routes prStatusRoutes
+	if held != nil && held.AgentWait != nil && held.AgentWait.Outcome == "" {
+		// wait_until owns the exact worker and requested event subset. The generic PR router must not send a
+		// conflict/CI/review/close to another worker or raise supervisor fallback before the requested condition.
+		return routes, nil
+	}
 	for _, ev := range extractPREvents(t, cur, held, status) {
 		answer, err := s.routePREvent(ctx, t, ev, held)
 		if err != nil {

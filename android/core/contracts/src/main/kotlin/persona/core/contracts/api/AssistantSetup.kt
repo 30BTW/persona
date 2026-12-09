@@ -206,6 +206,8 @@ data class AssistantConfig(
     @SerialName("idle_close_hours") val idleCloseHours: Int? = null,
     @SerialName("archive_closed_days") val archiveClosedDays: Int? = null,
     @SerialName("claude_interactive") val claudeInteractive: Boolean? = null,
+    /** Opt-in Agent-owned durable waits (`wait_until`); null on an older hub that omits it. */
+    @SerialName("wait_until") val waitUntil: Boolean? = null,
 ) {
     /** Whether the main conversation folds its background rounds: on unless turned off, also on a hub that omits it. */
     val backgroundFolded: Boolean get() = mainBackgroundFolded ?: true
@@ -402,6 +404,8 @@ data class AssistantConfigUpdate(
     @SerialName("idle_close_hours") val idleCloseHours: Int? = null,
     @SerialName("archive_closed_days") val archiveClosedDays: Int? = null,
     @SerialName("claude_interactive") val claudeInteractive: Boolean? = null,
+    /** Opt-in Agent-owned durable waits (`wait_until` on `GET` / `PUT /api/v1/assistant`); null on an older hub. */
+    @SerialName("wait_until") val waitUntil: Boolean? = null,
 ) {
     companion object {
         const val CLEAR_MAIN = "-"

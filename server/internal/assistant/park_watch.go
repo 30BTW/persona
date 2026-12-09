@@ -377,6 +377,7 @@ func (s *Service) checkParkWatch(ctx context.Context, st parkWatchStore, row db.
 	s.logf("task %s: watch observation park=%s checked=%s baseline=%t hit=%t failures=%d error=%q", row.TodoID,
 		row.ParkAt.Format(time.RFC3339Nano), next.CheckedAt.Format(time.RFC3339Nano), next.Baseline != "", next.Hit, next.Failures, next.failureMessage())
 	row.NextAt = now.Add(time.Duration(w.Interval) * time.Second)
+	agentWaitFailure := next.Failures >= 3 && p.AgentWait != nil && p.AgentWait.Outcome == ""
 	wake := ""
 	if next.Hit {
 		wake = "hit@" + result.OutputHash
@@ -384,6 +385,10 @@ func (s *Service) checkParkWatch(ctx context.Context, st parkWatchStore, row db.
 	if next.Failures >= 3 && !prev.FailureTold {
 		wake = "failures"
 		next.FailureTold = true
+	}
+	if agentWaitFailure {
+		row.Stopped = true
+		wake = ""
 	}
 	row.NextAt = time.Now().UTC().Add(time.Duration(w.Interval) * time.Second)
 	row.Observation, _ = json.Marshal(next)
@@ -402,11 +407,21 @@ func (s *Service) checkParkWatch(ctx context.Context, st parkWatchStore, row db.
 			return false
 		}
 		p.WatchObservation = &next
+		if agentWaitFailure {
+			p.WatchStopped = true
+			p.ParkEndedAt = now.UTC()
+			p.AgentWait.Outcome = agentWaitOutcomeFailed
+			p.AgentWait.Failure = next.failureMessage()
+		}
 		return true
 	})
 	s.todos.writing.Unlock()
 	if publishErr != nil {
 		s.logf("task %s: publish watch observation: %v", row.TodoID, publishErr)
+	}
+	if agentWaitFailure && publishErr == nil {
+		s.startAgentWaitSweep(ctx, time.Now())
+		return
 	}
 	if row.WakeKey != "" {
 		s.wakeParkWatch(ctx, row, next)

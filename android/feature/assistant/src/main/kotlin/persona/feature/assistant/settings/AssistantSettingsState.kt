@@ -1086,6 +1086,18 @@ internal class AssistantSettingsState(
         )
     }
 
+    suspend fun setWaitUntil(on: Boolean): Boolean {
+        val config = state.value.config ?: return false
+        val was = config.waitUntil ?: return false
+        if (was == on) return false
+        return updateGovernanceConfig(
+            optimistic = { it.copy(waitUntil = on) },
+            rollback = { it.copy(waitUntil = was) },
+            update = AssistantConfigUpdate(waitUntil = on),
+            verify = { it.waitUntil == null || it.waitUntil == on },
+        )
+    }
+
     suspend fun setFoldRoutineRelayReplies(on: Boolean): Boolean {
         val config = state.value.config ?: return false
         val was = config.foldRoutineRelayReplies ?: return false

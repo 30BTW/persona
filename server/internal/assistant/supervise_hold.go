@@ -146,6 +146,11 @@ func (s *Service) expireSupervisionHolds(ctx context.Context, now time.Time) boo
 			delete(b.pendingHolds, id)
 		}
 	}
+	for id, hold := range b.endedUncertainHolds {
+		if !hold.active(now) {
+			delete(b.endedUncertainHolds, id)
+		}
+	}
 	_ = s.saveSupervisionHoldsLocked(ctx)
 	return changed
 }
@@ -428,6 +433,7 @@ func (s *Service) holdPushesForLease(ctx context.Context, id string, hold superv
 		b.activeHolds[id] = make(map[time.Time]supervisionHold)
 	}
 	b.activeHolds[id][at] = hold
+	delete(b.endedUncertainHolds, id)
 	s.syncActiveHoldLocked(id, at)
 	if err := s.saveSupervisionHoldsLocked(ctx); err != nil {
 		delete(b.activeHolds[id], at)
@@ -565,6 +571,15 @@ func (s *Service) releasePushes(ctx context.Context, id string) error {
 	return err
 }
 
+// noteOrdinaryTurnStarted drops the short-lived ended-turn guard once a newer turn actually starts.
+func (s *Service) noteOrdinaryTurnStarted(ctx context.Context, id string) {
+	key := s.supervisionHoldKey(ctx, id)
+	b := &s.supervise
+	b.mu.Lock()
+	delete(b.endedUncertainHolds, key)
+	b.mu.Unlock()
+}
+
 func (s *Service) discardSupervisionHold(ctx context.Context, id string) error {
 	_, err := s.clearSupervisionHold(ctx, s.supervisionHoldKey(ctx, id), time.Time{})
 	return err
@@ -582,6 +597,7 @@ func (s *Service) clearSupervisionHold(ctx context.Context, id string, endedAt t
 	now := time.Now()
 	s.ensureActiveHoldsHydratedLocked(id, now)
 	h, held := b.holds[id]
+	var endedUncertain supervisionHold
 	if byRelay := b.pendingHolds[id]; len(byRelay) > 0 {
 		if endedAt.IsZero() {
 			delete(b.pendingHolds, id)
@@ -589,6 +605,9 @@ func (s *Service) clearSupervisionHold(ctx context.Context, id string, endedAt t
 			for relayID, pending := range byRelay {
 				// A queued relay belongs to a future turn: ending an earlier unrelated turn must not erase it.
 				if !pending.queued && !pending.hold.At.After(endedAt) {
+					if pending.hold.At.After(endedUncertain.At) {
+						endedUncertain = pending.hold
+					}
 					delete(byRelay, relayID)
 				}
 			}
@@ -596,6 +615,14 @@ func (s *Service) clearSupervisionHold(ctx context.Context, id string, endedAt t
 				delete(b.pendingHolds, id)
 			}
 		}
+	}
+	if endedAt.IsZero() {
+		delete(b.endedUncertainHolds, id)
+	} else if !endedUncertain.At.IsZero() {
+		if b.endedUncertainHolds == nil {
+			b.endedUncertainHolds = make(map[string]supervisionHold)
+		}
+		b.endedUncertainHolds[id] = endedUncertain
 	}
 	changed := false
 	if endedAt.IsZero() {

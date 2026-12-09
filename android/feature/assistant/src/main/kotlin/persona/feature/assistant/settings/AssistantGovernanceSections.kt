@@ -34,6 +34,7 @@ internal class GovernanceActions(
     val onWorkspacePreference: (String) -> Unit,
     val onTaskLessons: (Boolean) -> Unit,
     val onAgentTasks: (Boolean) -> Unit,
+    val onWaitUntil: (Boolean) -> Unit,
     val onFoldRoutineRelayReplies: (Boolean) -> Unit,
     val onClaudeInteractive: (Boolean) -> Unit,
     val onInboxSignals: (Boolean) -> Unit,
@@ -108,6 +109,7 @@ internal fun LazyListScope.assistantGovernanceSections(
         config.startRequestedTasks != null ||
         config.taskLessons != null ||
         config.agentTasks != null ||
+        config.waitUntil != null ||
         config.foldRoutineRelayReplies != null ||
         config.claudeInteractive != null
 
@@ -231,6 +233,19 @@ internal fun LazyListScope.assistantGovernanceSections(
                         leadingIcon = PersonaIcons.todo,
                         enabled = !busy,
                         modifier = Modifier.testTag("governance-switch-agent-tasks"),
+                    )
+                }
+            }
+            config.waitUntil?.let { on ->
+                add {
+                    JSwitchRow(
+                        title = stringResource(R.string.assistant_governance_wait_until),
+                        checked = on,
+                        onCheckedChange = actions.onWaitUntil,
+                        subtitle = stringResource(R.string.assistant_governance_wait_until_caption),
+                        leadingIcon = PersonaIcons.schedule,
+                        enabled = !busy,
+                        modifier = Modifier.testTag("governance-switch-wait-until"),
                     )
                 }
             }

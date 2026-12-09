@@ -81,6 +81,7 @@ interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile {
   delivery_gate?: string;
   orchestration_policy?: string;
   task_lessons?: boolean;
+  wait_until?: boolean;
   autopull_idle_directions?: boolean;
   supervision_batch_minutes?: number;
   claude_interactive?: boolean;
@@ -769,6 +770,21 @@ function AutomationPageInner({
                 disabled={busyField === "agent_tasks"}
                 onChange={(on) => void patchOptimistic("agent_tasks", { agent_tasks: on })}
                 label={t("settings-assistantsettings.agent_tasks")}
+              />
+            </Row>
+          )}
+          {typeof info.wait_until === "boolean" && (
+            <Row
+              anchor="wait-until"
+              label={t("settings-assistantsettings.wait_until")}
+              hint={t("settings-assistantsettings.wait_until_hint")}
+              wrapHint
+            >
+              <Switch
+                on={info.wait_until}
+                disabled={readOnly || busyField === "wait_until"}
+                onChange={(on) => void patchOptimistic("wait_until", { wait_until: on }, { confirmKey: "wait_until" })}
+                label={t("settings-assistantsettings.wait_until")}
               />
             </Row>
           )}

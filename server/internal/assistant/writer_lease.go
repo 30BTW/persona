@@ -224,6 +224,7 @@ func (s *Service) drainInflight(timeout time.Duration) bool {
 		wg.Go(s.supervise.sentinelWg.Wait) // off-loop sentinel resume/nudge deliveries (#19627 ARK R6 P2)
 		wg.Go(s.stopSuperviseTimers)
 		wg.Go(func() { s.parkWatchSweep.Lock(); s.parkWatchSweep.Unlock() })
+		wg.Go(s.agentWaitWg.Wait)
 		wg.Go(s.notifs.deliveryWG.Wait)
 		wg.Go(s.waitInboxTaskTerminal)
 		wg.Wait()

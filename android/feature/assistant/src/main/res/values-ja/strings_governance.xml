@@ -20,6 +20,8 @@
     <string name="assistant_governance_task_lessons_caption">承認済みタスクから再利用可能な知見を記録し、今後の作業に添付します。</string>
     <string name="assistant_governance_agent_tasks">Agent タスクを監督</string>
     <string name="assistant_governance_agent_tasks_caption">アシスタントのタスク台帳で起動した Agent を追跡・監督します。</string>
+    <string name="assistant_governance_wait_until">Agent が外部結果を待って一時停止できるようにする</string>
+    <string name="assistant_governance_wait_until_caption">初期設定はオフ。監督対象のタスクで作業する Agent がターンを終え、hub がデプロイ、PR、バッチ、コマンド結果を繰り返しのポーリングなしで確認します。条件達成またはタイムアウトで Agent を再開し、タイムアウト時は監督役にも通知します。</string>
     <string name="assistant_governance_fold_routine_relay">定期タスクの中継返信を折りたたむ</string>
     <string name="assistant_governance_fold_routine_relay_caption">定期タスクのバックグラウンド中継通知を1行の要約にまとめます。</string>
     <string name="assistant_governance_claude_interactive">Claude 対話型承認</string>

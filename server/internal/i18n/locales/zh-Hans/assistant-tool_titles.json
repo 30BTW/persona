@@ -24,6 +24,7 @@
   "todo_reopen": "重新打开任务",
   "todo_delete": "删除待办",
   "report_to_supervisor": "向督办汇报",
+  "wait_until": "等待外部结果",
   "report_to_supervisor_progress": "进展",
   "report_to_supervisor_question": "提问",
   "report_to_supervisor_blocked": "受阻",
