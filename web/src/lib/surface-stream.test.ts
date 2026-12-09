@@ -311,4 +311,112 @@ describe("stream protocol 2 (assistant_surface_stream) consumer", () => {
     expect(secA.items.map((it) => it.key)).toEqual(["i3", "i1", "i2"]);
     expect(secA.items[0].text).toBe("Three moved");
   });
+
+  it("blocks compound, empty, and invalid-modifier actions in canExecuteAction across streaming and committed states", () => {
+    const r = new SurfaceStreamReducer("surf-lock");
+    const sid = surfaceID("surf-lock");
+    expect(
+      r.applyFrame({
+        op: "surface_begin",
+        protocol: 2,
+        surface_id: sid,
+        seq: 1,
+        ui_version: 14,
+        fallback: "Lock fallback",
+      }).ok,
+    ).toBe(true);
+
+    // Compound set + reply/open/push/pop must not bypass readOnly lock during streaming
+    expect(r.canExecuteAction({ set: { x: 1 }, reply: "Approve" })).toBe(false);
+    expect(r.canExecuteAction({ set: { x: 1 }, open: "https://example.com" })).toBe(false);
+    expect(r.canExecuteAction({ set: { x: 1 }, push: { page: "detail" } })).toBe(false);
+    expect(r.canExecuteAction({ set: { x: 1 }, pop: true })).toBe(false);
+    // set with submit or confirm is invalid even while streaming
+    expect(r.canExecuteAction({ set: { x: 1 }, submit: true })).toBe(false);
+    expect(r.canExecuteAction({ set: { x: 1 }, confirm: "Are you sure?" })).toBe(false);
+    // empty action or empty set is rejected
+    expect(r.canExecuteAction({})).toBe(false);
+    expect(r.canExecuteAction({ set: {} })).toBe(false);
+    // push/pop blocked while streaming
+    expect(r.canExecuteAction({ push: { page: "detail" } })).toBe(false);
+    expect(r.canExecuteAction({ pop: true })).toBe(false);
+
+    // Commit + register
+    expect(
+      r.applyFrame(
+        { op: "surface_commit", protocol: 2, surface_id: sid, seq: 2, registered: true, view_key: "vk", version: 1 },
+        { hubReadonly: false },
+      ).ok,
+    ).toBe(true);
+
+    // Compound, empty, and non-reply submit actions remain rejected even after commit
+    expect(r.canExecuteAction({ set: { x: 1 }, reply: "Approve" })).toBe(false);
+    expect(r.canExecuteAction({ reply: "Approve", open: "https://example.com" })).toBe(false);
+    expect(r.canExecuteAction({})).toBe(false);
+    expect(r.canExecuteAction({ open: "https://example.com", submit: true })).toBe(false);
+    expect(r.canExecuteAction({ push: { page: "detail" }, submit: true })).toBe(false);
+    expect(r.canExecuteAction({ pop: true, submit: true })).toBe(false);
+    // Valid single-kind actions succeed after commit
+    expect(r.canExecuteAction({ reply: "Approve", submit: true })).toBe(true);
+    expect(r.canExecuteAction({ push: { page: "detail" } })).toBe(true);
+    expect(r.canExecuteAction({ pop: true })).toBe(true);
+  });
+
+  it("rejects forbidden prototype keys, mismatched envelope surface_id, and avoids Object.prototype leaks", () => {
+    // Own-property guard: Object.prototype property names must return empty object
+    expect(getConversationSurfaces("toString")).toEqual({});
+    expect(getConversationSurfaces("constructor")).toEqual({});
+    expect(getConversationSurfaces("__proto__")).toEqual({});
+
+    const validFrame: SurfaceStreamFrame = {
+      op: "surface_begin",
+      protocol: 2,
+      surface_id: surfaceID("surf-a"),
+      seq: 1,
+      ui_version: 14,
+      fallback: "ok",
+    };
+
+    // Forbidden prototype keys in conversation or surface_id must be rejected
+    expect(
+      applySurfaceStreamEnvelope({
+        type: "assistant_surface_stream",
+        conversation: "__proto__",
+        surface_id: surfaceID("surf-a"),
+        readonly: true,
+        frame: validFrame,
+      }).ok,
+    ).toBe(false);
+    expect(
+      applySurfaceStreamEnvelope({
+        type: "assistant_surface_stream",
+        conversation: "constructor",
+        surface_id: surfaceID("surf-a"),
+        readonly: true,
+        frame: validFrame,
+      }).ok,
+    ).toBe(false);
+    expect(
+      applySurfaceStreamEnvelope({
+        type: "assistant_surface_stream",
+        conversation: "conv-proto",
+        surface_id: "__proto__",
+        readonly: true,
+        frame: { ...validFrame, surface_id: surfaceID("__proto__") },
+      }).ok,
+    ).toBe(false);
+
+    // Mismatched envelope.surface_id vs frame.surface_id must be rejected on an unbound reducer
+    const unbound = new SurfaceStreamReducer();
+    expect(
+      unbound.applyEnvelope({
+        type: "assistant_surface_stream",
+        conversation: "conv-1",
+        surface_id: surfaceID("surf-other"),
+        readonly: true,
+        frame: validFrame,
+      }).ok,
+    ).toBe(false);
+    expect(unbound.snapshot().state).toBe("idle");
+  });
 });

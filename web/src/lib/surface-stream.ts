@@ -86,10 +86,30 @@ export class SurfaceStreamReducer {
   }
 
   /** Whether an action object may execute right now on this surface (mirrors Go `CanExecuteAction`). */
-  canExecuteAction(action: { reply?: string; open?: string; set?: Record<string, unknown> } | undefined): boolean {
+  canExecuteAction(
+    action:
+      | {
+          reply?: string;
+          open?: string;
+          push?: unknown;
+          pop?: boolean;
+          set?: Record<string, unknown>;
+          submit?: boolean;
+          confirm?: string;
+        }
+      | undefined,
+  ): boolean {
     if (!action || this.state === "idle" || this.state === "aborted") return false;
-    if (action.set && Object.keys(action.set).length > 0) return true;
-    if (action.reply || action.open) return !this.readOnly;
+    const hasReply = typeof action.reply === "string" && action.reply.length > 0;
+    const hasOpen = typeof action.open === "string" && action.open.length > 0;
+    const hasPush = action.push !== undefined && action.push !== null;
+    const hasPop = action.pop === true;
+    const hasSet = Boolean(action.set && Object.keys(action.set).length > 0);
+    const kinds = Number(hasReply) + Number(hasOpen) + Number(hasPush) + Number(hasPop) + Number(hasSet);
+    if (kinds !== 1) return false;
+    if (hasSet) return !action.submit && !action.confirm;
+    if (action.submit && !hasReply) return false;
+    if (hasReply || hasOpen) return !this.readOnly;
     return this.state === "committed";
   }
 
@@ -97,6 +117,12 @@ export class SurfaceStreamReducer {
   applyEnvelope(envelope: SurfaceStreamEnvelope): { ok: true } | { ok: false; error: string } {
     if (!envelope || envelope.type !== "assistant_surface_stream" || !envelope.frame) {
       return { ok: false, error: "surface stream: invalid envelope" };
+    }
+    if (envelope.surface_id && envelope.frame.surface_id && envelope.surface_id !== envelope.frame.surface_id) {
+      return {
+        ok: false,
+        error: `surface stream: envelope surface_id "${envelope.surface_id}" does not match frame surface_id "${envelope.frame.surface_id}"`,
+      };
     }
     const res = this.applyFrame(envelope.frame, {
       hubReadonly: envelope.readonly,
@@ -348,8 +374,9 @@ export class SurfaceStreamReducer {
 
 // ── Reactive conversation surface stream store (`assistant_surface_stream`) ──
 
+const EMPTY_SURFACES: Readonly<Record<string, SurfaceSnapshot>> = Object.freeze({});
 const reducers = new Map<string, Map<string, SurfaceStreamReducer>>();
-let snapshots: Record<string, Record<string, SurfaceSnapshot>> = {};
+let snapshots = new Map<string, Record<string, SurfaceSnapshot>>();
 const streamListeners = new Set<() => void>();
 
 function notifyStreamListeners() {
@@ -362,35 +389,35 @@ export function applySurfaceStreamEnvelope(raw: Record<string, unknown>): { ok: 
   const surfaceId = typeof raw.surface_id === "string"
     ? raw.surface_id
     : (isPlainObject(raw.frame) && typeof raw.frame.surface_id === "string" ? raw.frame.surface_id : "");
-  if (!conversation || !surfaceId) {
+  if (!conversation || !surfaceId || isForbiddenProtoKey(conversation) || isForbiddenProtoKey(surfaceId)) {
     return { ok: false, error: "surface stream: conversation and surface_id are required" };
   }
-  let convMap = reducers.get(conversation);
-  if (!convMap) {
-    convMap = new Map();
-    reducers.set(conversation, convMap);
-  }
-  let reducer = convMap.get(surfaceId);
-  if (!reducer) {
-    reducer = new SurfaceStreamReducer(surfaceId);
-    convMap.set(surfaceId, reducer);
-  }
+  const existingConv = reducers.get(conversation);
+  const existingReducer = existingConv?.get(surfaceId);
+  const reducer = existingReducer ?? new SurfaceStreamReducer(surfaceId);
   const res = reducer.applyEnvelope(raw as unknown as SurfaceStreamEnvelope);
   if (!res.ok) return res;
+  if (!existingReducer) {
+    let convMap = existingConv;
+    if (!convMap) {
+      convMap = new Map();
+      reducers.set(conversation, convMap);
+    }
+    convMap.set(surfaceId, reducer);
+  }
   const snap = reducer.snapshot();
-  snapshots = {
-    ...snapshots,
-    [conversation]: {
-      ...(snapshots[conversation] ?? {}),
-      [surfaceId]: snap,
-    },
+  const nextConv: Record<string, SurfaceSnapshot> = {
+    ...(snapshots.get(conversation) ?? {}),
+    [surfaceId]: snap,
   };
+  snapshots = new Map(snapshots);
+  snapshots.set(conversation, nextConv);
   notifyStreamListeners();
   return { ok: true, snapshot: snap };
 }
 
 export function getConversationSurfaces(conversation: string): Readonly<Record<string, SurfaceSnapshot>> {
-  return snapshots[conversation] ?? {};
+  return snapshots.get(conversation) ?? EMPTY_SURFACES;
 }
 
 export function subscribeSurfaceStreams(listener: () => void): () => void {
@@ -400,7 +427,7 @@ export function subscribeSurfaceStreams(listener: () => void): () => void {
 
 export function resetSurfaceStreams(): void {
   reducers.clear();
-  snapshots = {};
+  snapshots = new Map();
   notifyStreamListeners();
 }
 
