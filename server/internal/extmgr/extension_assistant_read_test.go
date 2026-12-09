@@ -23,6 +23,8 @@ func TestExtensionAssistantReadNeedsItsGrant(t *testing.T) {
 	granted := kbExtensionSpec(t, h, "example-reader", extension.Permissions{Hub: []string{extension.ScopeAssistantRead}})
 	kbOnly := kbExtensionSpec(t, h, "example-kb", extension.Permissions{Hub: []string{extension.ScopeKBRead}})
 	askOnly := kbExtensionSpec(t, h, "example-ask", extension.Permissions{Hub: []string{extension.ScopeAssistantAsk}})
+	entriesOnly := kbExtensionSpec(t, h, "example-entries-only", extension.Permissions{Hub: []string{extension.ScopeAssistantEntriesRead}})
+	memoryOnly := kbExtensionSpec(t, h, "example-memory-only", extension.Permissions{Hub: []string{extension.ScopeAssistantMemoryRead}})
 	full := kbExtensionSpec(t, h, "example-full", extension.Permissions{HubAPI: true})
 	var mu sync.Mutex
 	var asked []string
@@ -36,8 +38,11 @@ func TestExtensionAssistantReadNeedsItsGrant(t *testing.T) {
 		return json.RawMessage(reply), nil
 	}
 	params := json.RawMessage(`{"id":"c1","limit":5}`)
-	for name, spec := range map[string]func(context.Context, string, json.RawMessage) (any, error){"kb.read": kbOnly.Handle, "assistant.ask": askOnly.Handle} {
-		for _, method := range []string{assistantwire.MethodAssistantConversations, assistantwire.MethodAssistantMessages} {
+	for name, spec := range map[string]func(context.Context, string, json.RawMessage) (any, error){
+		"kb.read": kbOnly.Handle, "assistant.ask": askOnly.Handle,
+		"assistant.entries.read": entriesOnly.Handle, "assistant.memory.read": memoryOnly.Handle,
+	} {
+		for _, method := range []string{assistantwire.MethodAssistantConversations, assistantwire.MethodAssistantMessages, assistantwire.MethodAssistantSessionPlaces} {
 			_, err := spec(context.Background(), method, params)
 			var re *rpc.Error
 			if !errors.As(err, &re) || re.Code != extension.CodePermissionDenied || !strings.Contains(string(re.Data), `"assistant.read"`) {
@@ -55,8 +60,13 @@ func TestExtensionAssistantReadNeedsItsGrant(t *testing.T) {
 		}
 	}
 	// The manager is told which extension reads (#13246): what it is shown follows that extension's trust and grants.
-	if len(asked) != 2 || asked[0] != assistantwire.MethodAssistantExtensionRead ||
-		got[0] != `{"extension":"example-reader","method":"assistant.messages","params":{"id":"c1","limit":5}}` {
+	placesParams := json.RawMessage(`{"ids":["c1"]}`)
+	if _, err := granted.Handle(context.Background(), assistantwire.MethodAssistantSessionPlaces, placesParams); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 3 || asked[0] != assistantwire.MethodAssistantExtensionRead ||
+		got[0] != `{"extension":"example-reader","method":"assistant.messages","params":{"id":"c1","limit":5}}` ||
+		got[2] != `{"extension":"example-reader","method":"assistant.session_places","params":{"ids":["c1"]}}` {
 		t.Fatalf("the manager got %v %v", asked, got)
 	}
 	h.extensions.reg.Get("example-reader").Record.Enabled = false

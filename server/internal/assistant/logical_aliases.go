@@ -4,13 +4,13 @@ import (
 	"context"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Physical equivalence comes from authenticated device configuration, never
-// node-supplied logical identities or the public transport projection.
+// Physical equivalence comes from authenticated devices, never node-supplied identities or the public transport projection.
 func (s *Service) physicalSameMachine(a, b string) bool {
 	if a == "" || b == "" {
 		return false
@@ -33,8 +33,7 @@ func (s *Service) physicalAliases(machine string) []string {
 	return slices.Compact(out)
 }
 
-// Read every physical alias authoritatively. Even an exact match must not hide
-// a conflicting root after devices were absorbed. Ambiguity fails closed.
+// Read every alias; conflicting roots after devices are absorbed fail closed even on an exact match.
 func (s *Service) physicalLogicalConversation(ctx context.Context, st logicalConversationStore, machine, session string) (*db.LogicalConversation, error) {
 	var found *db.LogicalConversation
 	for _, alias := range s.physicalAliases(machine) {
@@ -69,6 +68,20 @@ func (s *Service) physicalLogicalIndex(index map[[2]string]*db.LogicalConversati
 		found = c
 	}
 	return found, nil
+}
+
+// logicalSessionRoot maps a physical segment to its public root for memory matching; ordinary or unreadable ids stay as-is.
+func (s *Service) logicalSessionRoot(ctx context.Context, session string) string {
+	_, index, err := s.readLogicalIndex(false)
+	if err == nil {
+		c, err := conversationhistory.ResolveLogicalRoot(func(machine, id string) (*db.LogicalConversation, error) {
+			return s.physicalLogicalIndex(index, machine, id)
+		}, s.physicalSameMachine, s.assistantMachines(ctx, s.settings(ctx)), session)
+		if err == nil && c != nil {
+			return c.SessionID
+		}
+	}
+	return session
 }
 
 func (s *Service) explicitAssistantOwner(cfg Settings, sid string) string {

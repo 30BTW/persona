@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Extension-facing reads of the assistant's conversations (#1288, docs/extensions/extensions.md "Assistant
@@ -14,11 +15,19 @@ const (
 	MethodAssistantConversations = "assistant.conversations"
 	// MethodAssistantMessages pages one conversation's words, the user's and the assistant's.
 	MethodAssistantMessages = "assistant.messages"
+	// MethodAssistantSessionPlaces resolves a bounded batch of known session ids to their public logical roots and
+	// authoritative place coordinates.
+	MethodAssistantSessionPlaces = "assistant.session_places"
 )
+
+// AssistantSessionPlacesMost bounds one assistant.session_places request's raw ids. Empty ids are ignored and
+// duplicates collapse, but the request still may not carry more entries than this.
+const AssistantSessionPlacesMost = 200
 
 var (
 	AssistantConversationsMethod = buswire.Method[AssistantConversationsParams, AssistantConversationsResult]{Name: MethodAssistantConversations}
 	AssistantMessagesMethod      = buswire.Method[AssistantMessagesParams, AssistantMessagesResult]{Name: MethodAssistantMessages}
+	AssistantSessionPlacesMethod = buswire.Method[AssistantSessionPlacesParams, AssistantSessionPlacesResult]{Name: MethodAssistantSessionPlaces}
 )
 
 // AssistantConversationsParams is assistant.conversations' params.
@@ -51,6 +60,32 @@ type AssistantConversationsResult struct {
 	Items      []AssistantConversation `json:"items"`
 	Total      int                     `json:"total"`
 	NextOffset *int                    `json:"next_offset,omitempty"`
+}
+
+// AssistantSessionPlacesParams is assistant.session_places' params. Ids are bare conversation or task-session ids,
+// not source references. The raw list is at most AssistantSessionPlacesMost; empty ids are ignored and duplicates
+// collapse.
+type AssistantSessionPlacesParams struct {
+	IDs []wireids.SessionID `json:"ids"`
+}
+
+// AssistantSessionPlace is one requested id's resolution. ID is the first requested occurrence; LogicalID is the
+// public logical root (equal to ID for an ordinary session). Found is false for an unknown id or an unresolvable
+// logical mapping, and the coordinate fields are then omitted. Main and direction-leader rows have no Space; a leader
+// carries Project.
+type AssistantSessionPlace struct {
+	ID        wireids.SessionID `json:"id"`
+	LogicalID wireids.SessionID `json:"logical_id"`
+	Found     bool              `json:"found"`
+	Main      bool              `json:"main,omitempty"`
+	Space     string            `json:"space,omitempty"`
+	Project   string            `json:"project,omitempty"`
+}
+
+// AssistantSessionPlacesResult is assistant.session_places' result: one item per distinct non-empty requested id, in
+// first-seen request order.
+type AssistantSessionPlacesResult struct {
+	Items []AssistantSessionPlace `json:"items"`
 }
 
 // AssistantMessagesParams is assistant.messages' params.

@@ -17,7 +17,7 @@ import (
 func (ps *extensions) extensionAssistantCall(ctx context.Context, id, method string, params json.RawMessage) (any, error) {
 	var scope string
 	switch method {
-	case assistantwire.MethodAssistantConversations, assistantwire.MethodAssistantMessages:
+	case assistantwire.MethodAssistantConversations, assistantwire.MethodAssistantMessages, assistantwire.MethodAssistantSessionPlaces:
 		scope = extension.ScopeAssistantRead
 	case assistantwire.MethodAssistantEntriesList, assistantwire.MethodAssistantRulebooksList, assistantwire.MethodAssistantMemoryDeliveriesList:
 		scope = extension.ScopeAssistantEntriesRead

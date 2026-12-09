@@ -33,7 +33,7 @@ func enableManagerReplies(p *rpc.Peer) {
 		assistantwire.MethodHTTP, assistantwire.MethodHTTPStreamed, // either HTTP envelope can return a large body
 		devicewire.MethodCall, devicewire.MethodReadCall, // node files, transcripts, images, and inventories
 		assistantwire.MethodTools, assistantwire.MethodTool, assistantwire.MethodContext, // tool output and context
-		assistantwire.MethodAssistantConversations, assistantwire.MethodAssistantMessages, assistantwire.MethodAssistantExtensionRead,
+		assistantwire.MethodAssistantConversations, assistantwire.MethodAssistantMessages, assistantwire.MethodAssistantSessionPlaces, assistantwire.MethodAssistantExtensionRead,
 		assistantwire.MethodAssistantEntriesList, assistantwire.MethodAssistantMemory,
 		assistantwire.MethodKBList, assistantwire.MethodKBGet, assistantwire.MethodKBDay, assistantwire.MethodKBSearch,
 		assistantwire.MethodKBRecent, assistantwire.MethodKBExtensionDay, assistantwire.MethodKBBodylessItems,

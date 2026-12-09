@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -26,7 +28,6 @@ func entryIDList(entries []proto.AssistantEntry) []string {
 	}
 	return ids
 }
-
 func (m *memEntrySource) NewestAssistantEntries(_ context.Context, p proto.AssistantEntriesParams, personal bool) (proto.AssistantEntriesResult, error) {
 	m.listed++
 	var match []proto.AssistantEntry
@@ -62,20 +63,11 @@ func (m *memEntrySource) NewestAssistantEntries(_ context.Context, p proto.Assis
 
 // Fake entries, oldest first: a finance rule said in qa-finance (tagged finance, personal), a general personal entry from qa-plain (its conversation tagged with none), an entry from qa-plain whose conversation was never tagged, an entry from the health space, and a general entry of the main track any executor may use.
 var (
-	entryQAFinance = proto.AssistantEntry{ID: "entry-qa-finance", Type: "rule", Text: "qa: monthly budget totals, 记账按月汇总",
-		OriginSpace: "qa-finance", Category: []string{categoryFinance}, Source: proto.AssistantEntrySource{Machine: "qa-machine", Session: "qa-finance-1"},
-		Scope: proto.AssistantEntryScope{Executor: "any", Personal: true}, Status: "active"}
-	entryQAPlain = proto.AssistantEntry{ID: "entry-qa-plain", Type: "preference", Text: "qa: release notes go out on Fridays",
-		OriginSpace: "qa-plain", Source: proto.AssistantEntrySource{Machine: "qa-machine", Session: "qa-plain-1"},
-		Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}, Status: "active"}
-	entryQAUntagged = proto.AssistantEntry{ID: "entry-qa-untagged", Type: "fact", Text: "qa: a placeholder fact",
-		OriginSpace: "qa-plain", Source: proto.AssistantEntrySource{Machine: "qa-machine", Session: "qa-plain-2"},
-		Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}, Status: "active"}
-	entryQAHealth = proto.AssistantEntry{ID: "entry-qa-health", Type: "fact", Text: "qa: a placeholder step goal",
-		OriginSpace: SpaceHealth, Source: proto.AssistantEntrySource{Machine: "qa-machine", Session: "qa-health-1"},
-		Scope: proto.AssistantEntryScope{Executor: "any", Personal: true}, Status: "active"}
-	entryQAMain = proto.AssistantEntry{ID: "entry-qa-main", Type: "rule", Text: "qa: the monthly report uses the shared template",
-		Source: proto.AssistantEntrySource{Machine: "qa-machine", Session: "qa-main"}, Scope: proto.AssistantEntryScope{Executor: "any"}, Status: "active"}
+	entryQAFinance  = proto.AssistantEntry{ID: "entry-qa-finance", Type: "rule", Text: "qa: monthly budget totals, 记账按月汇总", OriginSpace: "qa-finance", Category: []string{categoryFinance}, Source: proto.AssistantEntrySource{Machine: "qa-machine", Session: "qa-finance-1"}, Scope: proto.AssistantEntryScope{Executor: "any", Personal: true}, Status: "active"}
+	entryQAPlain    = proto.AssistantEntry{ID: "entry-qa-plain", Type: "preference", Text: "qa: release notes go out on Fridays", OriginSpace: "qa-plain", Source: proto.AssistantEntrySource{Machine: "qa-machine", Session: "qa-plain-1"}, Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}, Status: "active"}
+	entryQAUntagged = proto.AssistantEntry{ID: "entry-qa-untagged", Type: "fact", Text: "qa: a placeholder fact", OriginSpace: "qa-plain", Source: proto.AssistantEntrySource{Machine: "qa-machine", Session: "qa-plain-2"}, Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}, Status: "active"}
+	entryQAHealth   = proto.AssistantEntry{ID: "entry-qa-health", Type: "fact", Text: "qa: a placeholder step goal", OriginSpace: SpaceHealth, Source: proto.AssistantEntrySource{Machine: "qa-machine", Session: "qa-health-1"}, Scope: proto.AssistantEntryScope{Executor: "any", Personal: true}, Status: "active"}
+	entryQAMain     = proto.AssistantEntry{ID: "entry-qa-main", Type: "rule", Text: "qa: the monthly report uses the shared template", Source: proto.AssistantEntrySource{Machine: "qa-machine", Session: "qa-main"}, Scope: proto.AssistantEntryScope{Executor: "any"}, Status: "active"}
 )
 
 // memoryAssembleService is infoUseService with the fake ledger, the owner's computer qa-machine, and the conversations qa-main and qa-plain-1 tagged with no category (qa-plain-2 never tagged).
@@ -214,7 +206,6 @@ func TestMemoryHandOffCarriesOnlyWhatTheTaskMatches(t *testing.T) {
 			t.Errorf("hand-off carries %s:\n%s", e.ID, text)
 		}
 	}
-
 	// No start that passed no confirmation carries a sensitive entry, whatever its text says: a plan the hub started without asking, a plan whose words were general, and a leader's worker.
 	unconfirmed := task
 	unconfirmed.OwnerStarted = false
@@ -301,12 +292,10 @@ func (m *entriesMemStore) ListAssistantEntries(_ context.Context, p proto.Assist
 	}
 	return out, nil
 }
-
 func (m *entriesMemStore) AppendAssistantEntry(_ context.Context, e proto.AssistantEntry) (proto.AssistantEntry, error) {
 	m.entries = append(m.entries, e)
 	return e, nil
 }
-
 func (m *entriesMemStore) AssistantEntry(_ context.Context, id string) (proto.AssistantEntry, error) {
 	for _, e := range m.entries {
 		if string(e.ID) == id {
@@ -332,6 +321,34 @@ func TestMemoryOwnerExtensionReadsEveryTrack(t *testing.T) {
 	}
 	if !s.extensionHides(s.withExtensionReader(ctx, "qa-third"), "qa-finance") {
 		t.Error("a third party's extension reads qa-finance's memory")
+	}
+}
+func TestCheckMemoryApplicabilityNormalizesLogicalRoot(t *testing.T) {
+	var seg conversationlog.Segment
+	seg.MachineID, seg.SessionID = "server", "seg-b"
+	lc := db.LogicalConversation{MachineID: "server", SessionID: "root-a", Segments: []conversationlog.Segment{seg}}
+	s, f := newQuietServiceOn(t, newLogicalHistoryMemStore(lc))
+	f.mu.Lock()
+	f.hello.Assistant.MachineID, f.hello.Assistant.Machines = "server", []string{"server"}
+	f.mu.Unlock()
+	on := true
+	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main, v.MemoryApplicability = "server", "root-a", &on })
+	var root assembleFor
+	s.checkMemoryApplicability(t.Context(), &root, "seg-b", "", "")
+	if !root.MemoryCheck || !root.MemoryMain || root.MemoryPlace[memoryapp.PlaceTask] != "root-a" {
+		t.Fatalf("segment B place = %+v, main=%v; want task root-a and main", root.MemoryPlace, root.MemoryMain)
+	}
+	var ordinary assembleFor
+	s.checkMemoryApplicability(t.Context(), &ordinary, "plain", "", "")
+	if ordinary.MemoryPlace[memoryapp.PlaceTask] != "plain" {
+		t.Fatalf("ordinary session task = %q, want plain", ordinary.MemoryPlace[memoryapp.PlaceTask])
+	}
+	on = false
+	setSettings(t, s, func(v *Settings) { v.MemoryApplicability = &on })
+	var off assembleFor
+	s.checkMemoryApplicability(t.Context(), &off, "seg-b", "", "")
+	if off.MemoryCheck {
+		t.Fatal("applicability checks ran with assistant.memory_applicability=false")
 	}
 }
 

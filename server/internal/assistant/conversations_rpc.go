@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
 	"strings"
 	"time"
 
@@ -55,6 +54,8 @@ func (s *Service) conversationsRequest(ctx context.Context, method string, param
 		return models.HandleAssistantRequest(ctx, assistantwire.AssistantConversationsMethod, decode, s.extensionConversations)
 	case assistantwire.MethodAssistantMessages:
 		return models.HandleAssistantRequest(ctx, assistantwire.AssistantMessagesMethod, decode, s.extensionMessages)
+	case assistantwire.MethodAssistantSessionPlaces:
+		return models.HandleAssistantRequest(ctx, assistantwire.AssistantSessionPlacesMethod, decode, s.extensionSessionPlaces)
 	case assistantwire.MethodAssistantEntriesList:
 		return models.HandleAssistantRequest(ctx, assistantwire.AssistantEntriesListMethod, decode, s.extensionEntries)
 	case assistantwire.MethodAssistantMemoryDeliveriesList:
@@ -68,7 +69,7 @@ func (s *Service) conversationsRequest(ctx context.Context, method string, param
 
 func (s *Service) extensionRead(ctx context.Context, p assistantwire.AssistantExtensionRead) (json.RawMessage, error) {
 	switch p.Method {
-	case assistantwire.MethodAssistantConversations, assistantwire.MethodAssistantMessages, assistantwire.MethodAssistantMemory:
+	case assistantwire.MethodAssistantConversations, assistantwire.MethodAssistantMessages, assistantwire.MethodAssistantSessionPlaces, assistantwire.MethodAssistantMemory:
 	default:
 		return nil, conversationsInvalid(assistantwire.MethodAssistantExtensionRead, "method must be an assistant read")
 	}
@@ -107,20 +108,6 @@ func strictParams(method string, raw json.RawMessage, out any) error {
 
 func conversationsInvalid(method, message string) error {
 	return &rpc.Error{Code: bus.CodeInvalidParams, Message: method + ": " + message}
-}
-
-func parseTimeParam(method, name, v string, required bool) (time.Time, error) {
-	if v == "" {
-		if required {
-			return time.Time{}, conversationsInvalid(method, name+" is required (an RFC 3339 time)")
-		}
-		return time.Time{}, nil
-	}
-	t, err := time.Parse(time.RFC3339, v)
-	if err != nil {
-		return time.Time{}, conversationsInvalid(method, name+" must be an RFC 3339 time")
-	}
-	return t, nil
 }
 
 // ownConversations lists the assistant's non-guest conversations the reader's grant and category visibility allow.
@@ -176,11 +163,11 @@ func conversationsCallError(err error) error {
 func (s *Service) extensionConversations(ctx context.Context, p assistantwire.AssistantConversationsParams) (assistantwire.AssistantConversationsResult, error) {
 	m := assistantwire.MethodAssistantConversations
 	out := assistantwire.AssistantConversationsResult{Items: []assistantwire.AssistantConversation{}}
-	since, err := parseTimeParam(m, "since", p.Since, true)
+	since, err := conversationhistory.ParseTimeParam(m, "since", p.Since, true)
 	if err != nil {
 		return out, err
 	}
-	until, err := parseTimeParam(m, "until", p.Until, false)
+	until, err := conversationhistory.ParseTimeParam(m, "until", p.Until, false)
 	if err != nil {
 		return out, err
 	}
@@ -198,16 +185,15 @@ func (s *Service) extensionConversations(ctx context.Context, p assistantwire.As
 	return conversationhistory.Run(ctx, s.conversationHistoryOptions(ctx, p.IncludeArchived).Read(since, until, p.Limit, p.Offset, main), list), nil
 }
 
+// extensionSessionPlaces uses the same logical index and placeFacts as assistant.conversations, without a history scan.
+func (s *Service) extensionSessionPlaces(ctx context.Context, p assistantwire.AssistantSessionPlacesParams) (assistantwire.AssistantSessionPlacesResult, error) {
+	return s.conversationHistoryOptions(ctx, false).SessionPlaces(ctx, p.IDs)
+}
+
 // conversationHistoryOptions wires the Service's live state into the history package without an import cycle.
 func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchived bool) conversationhistory.Options {
 	here := s.settings(ctx)
-	machines := []string{here.MachineID}
-	primary := s.canonical(here.MachineID)
-	for _, mid := range s.assistantMachines(ctx, here) {
-		if canon := s.canonical(mid); canon != "" && canon != primary {
-			machines = append(machines, mid)
-		}
-	}
+	machines := s.assistantMachines(ctx, here)
 	origins, _ := s.conversationOrigins()
 	_, logicalIndex, logicalErr := s.readLogicalIndex(false)
 	logical := func(machine, id string) (*db.LogicalConversation, error) {
@@ -245,13 +231,7 @@ func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchive
 	}).Read(time.Time{}, time.Time{}, 0, 0, here.Main)
 }
 
-// ownTitle hides an empty title, the runtime default and the directory name.
-func ownTitle(c proto.Session) string {
-	if t := strings.TrimSpace(c.Title); t != "" && t != "Claude Code" && t != path.Base(c.Cwd) {
-		return t
-	}
-	return ""
-}
+func ownTitle(c proto.Session) string { return conversationhistory.OwnTitle(c) }
 
 func (s *Service) extensionMessages(ctx context.Context, p assistantwire.AssistantMessagesParams) (assistantwire.AssistantMessagesResult, error) {
 	m := assistantwire.MethodAssistantMessages
@@ -264,11 +244,11 @@ func (s *Service) extensionMessages(ctx context.Context, p assistantwire.Assista
 	if strings.TrimSpace(p.ID) == "" {
 		return out, conversationsInvalid(m, "id is required")
 	}
-	since, err := parseTimeParam(m, "since", p.Since, false)
+	since, err := conversationhistory.ParseTimeParam(m, "since", p.Since, false)
 	if err != nil {
 		return out, err
 	}
-	until, err := parseTimeParam(m, "until", p.Until, false)
+	until, err := conversationhistory.ParseTimeParam(m, "until", p.Until, false)
 	if err != nil {
 		return out, err
 	}

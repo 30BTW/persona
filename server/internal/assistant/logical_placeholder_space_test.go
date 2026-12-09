@@ -45,12 +45,10 @@ func TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed(t *testing.
 		unknownTag        = "unknown-secret-tag"
 		unknownDraft      = "Synthetic unknown-space draft"
 	)
-
 	f := newFakeHub()
 	f.hello.Assistant.MachineID = "box"
 	f.hello.Assistant.Machines = []string{"box"}
 	f.devices = []Device{{ID: "box", Home: "/home/u"}}
-
 	physical := newFleetDevs()
 	physical.add("box", "Computer")
 	physical.setSessions("box", []proto.Session{
@@ -63,7 +61,6 @@ func TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed(t *testing.
 		{SessionID: "dir-6", Cwd: "/home/u/.persona/assistant", Status: proto.StatusIdle},
 		{SessionID: "coding-1", Cwd: "/code/example", Status: proto.StatusWorking},
 	})
-
 	kindCfg, err := json.Marshal(validKind())
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +103,6 @@ func TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed(t *testing.
 	}); err != nil {
 		t.Fatal(err)
 	}
-
 	s := New(Options{Hub: f, Devices: physical, Store: func() Store { return st }, Logf: t.Logf})
 	s.devs = &logicalDevices{Devices: physical, s: s}
 	s.logicalChanged()
@@ -121,7 +117,6 @@ func TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed(t *testing.
 		"seg-health-offline": {Title: segHealthTitle},
 		"unknown-offline":    {Title: unknownTitle, Tags: []string{unknownTag}, Undelivered: []proto.UndeliveredMessage{{ID: "u-u", Text: unknownDraft}}},
 	}
-
 	// Verify real logicalDevices.Session preserves/recovers Space on offline placeholders.
 	for _, tc := range []struct {
 		id        string
@@ -140,7 +135,6 @@ func TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed(t *testing.
 			t.Fatalf("logicalDevices.Session(%q).Space = %q, want %q", tc.id, row.Space, tc.wantSpace)
 		}
 	}
-
 	get := func(role, path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		if role != "" {
@@ -164,14 +158,12 @@ func TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed(t *testing.
 		}
 		return ids
 	}
-
 	secretTokens := []string{
 		"health-offline", healthTitle, healthTag, healthUndelivered,
 		"track-offline", trackTitle, trackTag, trackUndelivered,
 		"seg-health-offline", segHealthTitle,
 		"unknown-offline", unknownTitle, unknownTag, unknownDraft,
 	}
-
 	// 1. Default space: device and extension both see main + all 9 unarchived pinned directions,
 	//    and neither leaks Health, custom track, segment-noted Health, or unknown-space placeholders.
 	wantDefault := []string{"main", "dir-1", "dir-2", "dir-3", "dir-4", "dir-5", "dir-6", "dir-7", "dir-8", "dir-9"}
@@ -189,7 +181,6 @@ func TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed(t *testing.
 			}
 		}
 	}
-
 	// 2. Health space: device sees both health-offline and seg-health-offline; extension sees zero rows and zero secrets.
 	wHealthDev := get("", "/api/v1/assistant?space=health")
 	if wHealthDev.Code != http.StatusOK {
@@ -210,7 +201,6 @@ func TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed(t *testing.
 			t.Fatalf("extension ?space=health leaked %q: %s", secret, wHealthExt.Body)
 		}
 	}
-
 	// 3. Custom track space: device sees track-offline; extension sees zero rows and zero secrets.
 	wTrackDev := get("", "/api/v1/assistant?space="+trackSlug)
 	if wTrackDev.Code != http.StatusOK {
@@ -231,7 +221,6 @@ func TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed(t *testing.
 			t.Fatalf("extension ?space=%s leaked %q: %s", trackSlug, secret, wTrackExt.Body)
 		}
 	}
-
 	// 4. Extension feed access fails closed for Health, custom track, and unknown-space placeholders.
 	for _, id := range []string{"health-offline", "track-offline", "seg-health-offline", "unknown-offline"} {
 		wFeed := get(roleExtension, "/api/v1/assistant/conversations/"+id+"/feed")
@@ -239,7 +228,6 @@ func TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed(t *testing.
 			t.Fatalf("extension feed for %s = %d %s, want 404", id, wFeed.Code, wFeed.Body)
 		}
 	}
-
 	// 5. Unknown-space placeholder must never be poisoned into assistant_conversation_spaces as default space "".
 	decorated := s.decorated("box")
 	s.conversationSpacesListed("box", decorated)
@@ -250,7 +238,6 @@ func TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed(t *testing.
 	if poisoned {
 		t.Fatalf("conversationSpacesListed poisoned unknown-offline into assistant_conversation_spaces")
 	}
-
 	// 6. Store lookup failure fails closed for uncached logical placeholders (never treated as default space "").
 	st.mu.Lock()
 	st.logical = append(st.logical, switchedLogical("box", "err-offline", "seg-err-active"))
