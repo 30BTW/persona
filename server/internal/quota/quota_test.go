@@ -1,6 +1,8 @@
 package quota
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"io"
 	"net/http"
@@ -353,4 +355,154 @@ func TestDoEscapesKeyForPercentEncodedPathPlaceholder(t *testing.T) {
 			}
 		})
 	}
+}
+
+func gzipBytes(t *testing.T, s string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	if _, err := io.WriteString(gz, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestDoBlocksAcceptEncodingAndRangeRedactionBypasses(t *testing.T) {
+	const secret = "sk-secret-quota-key-987654321"
+	payload := `{"status":"ok","summary":"` + strings.Repeat("quota usage window ", 20) + `","echo":"` + secret + `","ok":true}`
+	compressed := gzipBytes(t, payload)
+	if bytes.Contains(compressed, []byte(secret)) {
+		t.Fatal("test setup: compressed payload must not contain raw secret bytes")
+	}
+
+	var gotRange, gotIfRange string
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gzip":
+			if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+				w.Header().Set("Content-Encoding", "gzip")
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(compressed)
+				return
+			}
+			_, _ = io.WriteString(w, payload)
+		case "/gzip-empty":
+			w.Header().Set("Content-Encoding", "gzip")
+			w.WriteHeader(http.StatusNoContent)
+		case "/gzip-bomb":
+			w.Header().Set("Content-Encoding", "gzip")
+			gz := gzip.NewWriter(w)
+			chunk := bytes.Repeat([]byte("a"), 64<<10)
+			for written := 0; written <= ResponseBodyMost; written += len(chunk) {
+				if _, err := gz.Write(chunk); err != nil {
+					return
+				}
+			}
+			_ = gz.Close()
+		case "/br":
+			w.Header().Set("Content-Encoding", "br")
+			_, _ = io.WriteString(w, "encoded-bytes-containing-"+secret)
+		case "/range":
+			gotRange = r.Header.Get("Range")
+			gotIfRange = r.Header.Get("If-Range")
+			if gotRange != "" {
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = io.WriteString(w, secret[:6])
+				return
+			}
+			_, _ = io.WriteString(w, payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer gw.Close()
+
+	// 1. Plugin-supplied Accept-Encoding must not disable transparent decompression and leak compressed secrets.
+	t.Run("accept_encoding_gzip", func(t *testing.T) {
+		for _, hdr := range []string{"Accept-Encoding", "accept-encoding"} {
+			resp, err := Do(context.Background(), nil, gw.URL, secret, Request{
+				URL:     "/gzip",
+				Headers: map[string]string{hdr: "gzip"},
+			})
+			if err != nil {
+				t.Fatalf("%s: unexpected error: %v", hdr, err)
+			}
+			if gz, err := gzip.NewReader(strings.NewReader(resp.Body)); err == nil {
+				plain, _ := io.ReadAll(gz)
+				_ = gz.Close()
+				t.Fatalf("%s: response body remained gzip-compressed and leaked %q", hdr, string(plain))
+			}
+			if strings.Contains(resp.Body, secret) || !strings.Contains(resp.Body, KeyPlaceholder) {
+				t.Fatalf("%s: response did not redact secret (len=%d, encoding=%v)", hdr, len(resp.Body), resp.Headers["Content-Encoding"])
+			}
+		}
+	})
+
+	// 2. Even with DisableCompression on a custom client, Content-Encoding: gzip must be decompressed before takeKey.
+	t.Run("disable_compression_gzip", func(t *testing.T) {
+		noAutoDecomp := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+		gwAlwaysGzip := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(compressed)
+		}))
+		defer gwAlwaysGzip.Close()
+
+		resp, err := Do(context.Background(), noAutoDecomp, gwAlwaysGzip.URL, secret, Request{URL: "/usage"})
+		if err != nil {
+			t.Fatalf("DisableCompression gzip: unexpected error: %v", err)
+		}
+		if strings.Contains(resp.Body, secret) || !strings.Contains(resp.Body, KeyPlaceholder) {
+			t.Fatalf("DisableCompression gzip: secret not redacted (len=%d, encoding=%v)", len(resp.Body), resp.Headers["Content-Encoding"])
+		}
+		if _, hasCE := resp.Headers["Content-Encoding"]; hasCE {
+			t.Fatalf("DisableCompression gzip: stale Content-Encoding header kept: %v", resp.Headers)
+		}
+		if _, hasCL := resp.Headers["Content-Length"]; hasCL {
+			t.Fatalf("DisableCompression gzip: stale Content-Length header kept: %v", resp.Headers)
+		}
+
+		// Empty 204/HEAD body carrying Content-Encoding: gzip still succeeds.
+		if resp, err := Do(context.Background(), noAutoDecomp, gw.URL, secret, Request{URL: "/gzip-empty"}); err != nil || resp.Status != http.StatusNoContent || resp.Body != "" {
+			t.Fatalf("gzip empty 204: got resp=%+v err=%v", resp, err)
+		}
+
+		// Gzip response expanding past ResponseBodyMost is rejected.
+		if _, err := Do(context.Background(), noAutoDecomp, gw.URL, secret, Request{URL: "/gzip-bomb"}); err == nil {
+			t.Fatal("oversized gzip response was accepted")
+		}
+	})
+
+	// 3. Unknown non-identity Content-Encoding fails closed when a key is present.
+	t.Run("unsupported_content_encoding", func(t *testing.T) {
+		if resp, err := Do(context.Background(), nil, gw.URL, secret, Request{URL: "/br"}); err == nil {
+			t.Fatalf("unsupported Content-Encoding br was accepted with key present: %+v", resp)
+		} else if strings.Contains(err.Error(), secret) {
+			t.Fatalf("error leaked secret: %v", err)
+		}
+	})
+
+	// 4. Plugin-supplied Range / If-Range headers are stripped so secrets cannot be sliced byte-by-byte.
+	t.Run("range_header_stripped", func(t *testing.T) {
+		gotRange, gotIfRange = "", ""
+		resp, err := Do(context.Background(), nil, gw.URL, secret, Request{
+			URL: "/range",
+			Headers: map[string]string{
+				"Range":    "bytes=0-5",
+				"If-Range": `"etag-1"`,
+			},
+		})
+		if err != nil {
+			t.Fatalf("range request: unexpected error: %v", err)
+		}
+		if gotRange != "" || gotIfRange != "" {
+			t.Fatalf("Range/If-Range headers forwarded to gateway: range=%q if-range=%q", gotRange, gotIfRange)
+		}
+		if resp.Status != http.StatusOK || strings.Contains(resp.Body, secret[:6]) || !strings.Contains(resp.Body, KeyPlaceholder) {
+			t.Fatalf("range response leaked secret prefix or was partial: %+v", resp)
+		}
+	})
 }
