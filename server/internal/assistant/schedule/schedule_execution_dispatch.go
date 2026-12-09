@@ -70,9 +70,10 @@ func taskExecutionChangeReason(t Task, ex TaskExecution, override assistantwire.
 	return ""
 }
 
-func (c *Component) failSourceTaskRun(ctx context.Context, t Task, run ScheduleRun, err error) (proto.Session, error) {
-	// ErrNotSent retries this same source after the existing delay; it does not select another conversation.
-	return c.failTaskRun(ctx, t, run, err, !errors.Is(err, rpc.ErrNotSent) && callerror.Delivered(err) != "none")
+// sourceSendUnknown reports whether a source-conversation send error leaves delivery uncertain.
+// ErrNotSent and delivered:"none" prove nothing was delivered; anything else must not be retried.
+func sourceSendUnknown(err error) bool {
+	return !errors.Is(err, rpc.ErrNotSent) && callerror.Delivered(err) != "none"
 }
 
 func taskRunCompatibilityEvidence(ctx context.Context, run *ScheduleRun) {

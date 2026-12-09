@@ -459,8 +459,10 @@ type ScheduleRun struct {
 	QuietAt  time.Time `json:"quiet_at,omitzero"`
 	// Of is when the scheduler started this run (the task's LastRun then; "Run now"'s tap): a run that finishes after a
 	// newer one started is history only, it does not overwrite the newer one's status (recordRun).
-	Of          time.Time `json:"-"`
-	backoffCode string    // failure-site deterministic code carried to the record path; unexported, never serialized
+	Of                time.Time `json:"-"`
+	backoffCode       string    // failure-site deterministic code carried to the record path; unexported, never serialized
+	transientAttempt  int       // number of transient retries already performed for this occurrence; unexported
+	transientRetrying bool      // intermediate transient failure awaiting bounded retry; suppresses premature streak/alert
 	// NoticeOrigin is the task's source conversation before runTask changes the task's destination.
 	NoticeOrigin    failureNoticeOrigin `json:"-"`
 	NoticeOriginSet bool                `json:"-"`
@@ -2858,7 +2860,12 @@ func (c *Component) UpdateRunResultMissing(r ScheduleRun, status, errText string
 		sc.Tasks[j].ended(status, errText, r.Of)
 		schedulebackoff.Apply(&sc.Tasks[j].DeterministicFails, &sc.Tasks[j].FailureBackoffUntil, status, r.backoffCode, time.Now())
 	}
-	streakTask, streakN, streak := StreakToldLocked(sc, i, wasOK) // a turn that ends in an error is a failed run too (schedule_streak.go)
+	var streakTask Task
+	var streakN int
+	var streak bool
+	if !r.transientRetrying {
+		streakTask, streakN, streak = StreakToldLocked(sc, i, wasOK) // a turn that ends in an error is a failed run too (schedule_streak.go)
+	}
 	streakRun := sc.Runs[i]
 	saveErr := c.SaveLocked(sc, sc.Tasks)
 	if c.host.Store() != nil {
@@ -2902,7 +2909,60 @@ func (c *Component) RunTask(t Task, due, now time.Time, manual, retried bool) (p
 	return c.runTaskTracked(t, due, now, manual, retried, nil)
 }
 
+type taskAttemptResult struct {
+	sess               proto.Session
+	task               Task
+	run                ScheduleRun
+	err                error
+	unknown            bool
+	prepareFactsOnFail bool
+	handled            bool
+}
+
 func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried bool, dispatch *scheduledDispatchTracker) (proto.Session, error) {
+	return c.runTaskAttempt(t, due, now, manual, retried, 0, dispatch)
+}
+
+func (c *Component) runTaskAttempt(t Task, due, now time.Time, manual, retried bool, initialAttempt int, dispatch *scheduledDispatchTracker) (proto.Session, error) {
+	retryPolicy := c.transientRetryPolicy()
+	attempt := initialAttempt
+	legacyFinalRetry := retried && initialAttempt == 0
+	for {
+		res := c.runTaskOnce(t, due, now, manual, retried || attempt > 0, attempt, dispatch)
+		if res.handled {
+			return res.sess, res.err
+		}
+		canRetry := !manual && !res.unknown && !c.host.IsStopping() &&
+			retryPolicy.canRetryDispatch(legacyFinalRetry, attempt) &&
+			isTransientPreDeliveryError(res.err)
+		if !canRetry {
+			if attempt > 0 {
+				res.run.Retried = true
+			}
+			fctx, fcancel := context.WithTimeout(db.Background(context.Background()), 30*time.Second)
+			defer fcancel()
+			if res.prepareFactsOnFail && (res.task.Facts || res.task.Report) {
+				c.host.PrepareRoutineFacts(fctx, &res.task, time.Now(), nil)
+			}
+			return c.failTaskRun(fctx, res.task, res.run, res.err, res.unknown)
+		}
+		nextAttempt := attempt + 1
+		delay := retryPolicy.dispatchDelay(nextAttempt)
+		c.host.Logf("task %s pre-delivery transient failure (%d/%d), retrying in %s: %v",
+			res.task.ID, nextAttempt, retryPolicy.dispatchMaxRetries, delay.Round(time.Millisecond), res.err)
+		if !waitTransientBackoff(c.host.RunCtx(), delay) || c.host.IsStopping() {
+			return proto.Session{}, transientCancelErr(c.host.RunCtx(), res.err)
+		}
+		cur, ok := c.transientPreDeliveryStillDue(res.task.ID, now)
+		if !ok {
+			return proto.Session{}, res.err
+		}
+		t = cur
+		attempt = nextAttempt
+	}
+}
+
+func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool, transientAttempt int, dispatch *scheduledDispatchTracker) taskAttemptResult {
 	if dispatch == nil {
 		dispatch = &scheduledDispatchTracker{}
 	}
@@ -2912,12 +2972,12 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 	defer cancel()
 	loc, kb := c.host.Location(ctx), c.host.KbReady(ctx)
 	run := ScheduleRun{Kind: t.Kind(), RefID: t.ID, Title: t.Label(), Due: due.UTC(), At: time.Now().UTC(), Manual: manual, Status: RunOK,
-		Retried: retried, Of: now.UTC()}
+		Retried: retried, Of: now.UTC(), transientAttempt: transientAttempt}
 	if !c.sched.Begin(t.ID) { // the same task is being sent right now ("Run now" as it came due)
 		if t.TodoID != "" && t.Repeat != RepeatOnce {
 			run.TodoProgress = &ScheduleTodoAssessment{TodoID: t.TodoID, State: "pending"}
 		}
-		return proto.Session{}, c.SkipRun(run, ErrTaskBusy)
+		return taskAttemptResult{err: c.SkipRun(run, ErrTaskBusy), handled: true}
 	}
 	defer c.sched.End(t.ID)
 	run.NoticeOrigin = failureNoticeOrigin{MachineID: t.MachineID, SessionID: t.SessionID}
@@ -2929,10 +2989,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 	}
 	if err != nil {
 		// Task/model admission precedes normal fact preparation; its failure still needs this run's fixed facts.
-		if t.Facts || t.Report {
-			c.host.PrepareRoutineFacts(ctx, &t, time.Now(), nil)
-		}
-		return c.failTaskRun(ctx, t, run, err, false)
+		return taskAttemptResult{task: t, run: run, err: err, prepareFactsOnFail: true}
 	}
 	if t.PageID != "" {
 		t.SessionID = ""
@@ -2944,7 +3001,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 		header, skipErr := c.host.PreparePageRoutineRun(ctx, t)
 		if skipErr != nil {
 			run.ConditionSkipped = true
-			return proto.Session{}, c.SkipRun(run, skipErr)
+			return taskAttemptResult{err: c.SkipRun(run, skipErr), handled: true}
 		}
 		t.PageHeader = header
 	}
@@ -2959,17 +3016,14 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 		if skip {
 			run.Status, run.Error, run.ConditionSkipped = RunSkipped, message, true
 			c.RecordRun(run)
-			return proto.Session{}, nil
+			return taskAttemptResult{handled: true}
 		}
 		run.RunIfError = message
 		// Refresh the paired task/model snapshot after run_if passes so model-config updates
 		// (e.g. PATCH /api/v1/model-config/purposes/task.<id>) made by the pre-check apply to this run.
 		refreshed, refreshedModel, err := c.taskRunSnapshot(ctx, t)
 		if err != nil {
-			if t.Facts || t.Report {
-				c.host.PrepareRoutineFacts(ctx, &t, time.Now(), nil)
-			}
-			return c.failTaskRun(ctx, t, run, err, false)
+			return taskAttemptResult{task: t, run: run, err: err, prepareFactsOnFail: true}
 		}
 		pageHeader := t.PageHeader
 		t, model = refreshed, refreshedModel
@@ -3000,7 +3054,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 	if !manual && t.Repeat != RepeatOnce { // a one-off is never held back: skipped it would be lost (schedule_ready.go)
 		if err := c.host.GateRun(ctx, t); err != nil { // not set up yet: skipped, nothing pushed (schedule_ready.go)
 			c.host.Logf("task %s: the main conversation is not ready; skipped", t.ID)
-			return proto.Session{}, c.SkipRun(run, err)
+			return taskAttemptResult{err: c.SkipRun(run, err), handled: true}
 		}
 	}
 	var skipQuiet func() bool
@@ -3008,7 +3062,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 		skipQuiet = c.quietBriefingPreflight(ctx, t, run, loc)
 	}
 	if c.host.PrepareRoutineFacts(ctx, &t, time.Now(), skipQuiet) {
-		return proto.Session{}, nil
+		return taskAttemptResult{handled: true}
 	}
 	if t.TodoID != "" && t.Repeat != RepeatOnce {
 		before, _ := c.host.ScheduledTodoSnapshot(ctx, t, run)
@@ -3069,7 +3123,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 			if err == nil {
 				params["once_id"] = scheduledDispatchOnceID(dispatch, t, due, now)
 				if err := c.host.ValidateTaskSelections(ctx, t.MachineID, t.SessionID, params, t.PromptSelections); err != nil {
-					return c.failTaskRun(ctx, t, run, err, false)
+					return taskAttemptResult{task: t, run: run, err: err}
 				}
 			}
 			unsent := err != nil // model preparation has not sent the task's message
@@ -3088,7 +3142,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 					// Confirmed undelivered busy/retirement refusal (including a legacy node's bare sentinel):
 					// release the durable dispatch claim and defer with backoff instead of failing the follow-up.
 					dispatch.markBusy(err, m.ID, t.SessionID)
-					return proto.Session{}, errScheduledBusyDeferred
+					return taskAttemptResult{err: errScheduledBusyDeferred, handled: true}
 				}
 			}
 			if err == nil {
@@ -3098,10 +3152,10 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 				c.host.ScheduledWake(t.SessionID, time.Now()) // a new chain of messages between conversations (#10099)
 				c.host.Logf("task %s ran %s after its time", t.ID, lateness(due, time.Now()))
 				startRun(&m)
-				return proto.Session{MachineID: t.MachineID, SessionID: t.SessionID}, nil
+				return taskAttemptResult{sess: proto.Session{MachineID: t.MachineID, SessionID: t.SessionID}, handled: true}
 			}
 			if !unsent {
-				return c.failSourceTaskRun(ctx, t, run, err)
+				return taskAttemptResult{task: t, run: run, err: err, unknown: sourceSendUnknown(err)}
 			}
 			c.host.Logf("task %s into %s refused before delivery: %v; using its own conversation", t.ID, t.SessionID, err)
 		}
@@ -3113,7 +3167,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 		// Recover only an inherited launcher at dispatch, not when reading settings or continuing a source chat.
 		resolved, err := c.recoverTaskLauncher(ctx, machine, binding)
 		if err != nil {
-			return c.failTaskRun(ctx, t, run, err, false)
+			return taskAttemptResult{task: t, run: run, err: err}
 		}
 		if resolved.Provider != binding.Provider {
 			// A substitute is temporary and must not use the grant or legacy compatibility of the usual route.
@@ -3124,7 +3178,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 	ex, err := c.taskExecutionOn(ctx, t, machine, true, binding)
 	run.Execution = &ex
 	if err != nil {
-		return c.failTaskRun(ctx, t, run, err, false)
+		return taskAttemptResult{task: t, run: run, err: err}
 	}
 	c.host.Logf("task %s resolved execution: retried=%t launcher=%q model=%q effort=%q task_model=%t task_effort=%t", t.ID, retried,
 		ex.Launcher, ex.Model, ex.Effort, model.override.Model != "", model.override.Effort != "")
@@ -3136,7 +3190,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 	if t.Cwd == "" {
 		ex.Cwd, err = c.host.PrepareSpace(ctx, here, t.Space)
 		if err != nil {
-			return c.failTaskRun(ctx, t, run, err, false)
+			return taskAttemptResult{task: t, run: run, err: err}
 		}
 		ex.Cwd = c.resolvedTaskCwd(ctx, here, ex.Cwd)
 	}
@@ -3157,7 +3211,8 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 			run.ConversationReason = "execution_changed"
 			c.host.Logf("task %s: the assistant moved off %s, its conversation %s stays there; starting a new one", t.ID, t.RunMachineID, textfmt.Short(t.RunSessionID))
 		case t.Repeat != RepeatOnce && c.SessionBusy(ctx, m.ID, t.RunSessionID):
-			return c.skipOwnSessionBusy(ctx, t, run, m, manual)
+			sess, err := c.skipOwnSessionBusy(ctx, t, run, m, manual)
+			return taskAttemptResult{sess: sess, err: err, handled: true}
 		case fresh || clean:
 			// Keep the prior session for busy detection, then start a new one below.
 		default:
@@ -3184,16 +3239,16 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 				c.host.ScheduledWake(t.RunSessionID, time.Now()) // a new chain of messages between conversations (#10099)
 				c.host.Logf("task %s ran %s after its time (its conversation %s)", t.ID, lateness(due, time.Now()), textfmt.Short(t.RunSessionID))
 				startRun(&m)
-				return proto.Session{MachineID: t.RunMachineID, SessionID: t.RunSessionID}, nil
+				return taskAttemptResult{sess: proto.Session{MachineID: t.RunMachineID, SessionID: t.RunSessionID}, handled: true}
 			}
 			if err != nil && !manual && dispatch.busyDeferrable && scheduledrun.IsBusyRefusal(err) {
 				// TOCTOU between the SessionBusy cache check and the resume: the runner was retiring or the slot
 				// collided. Defer durably like the source branch instead of reporting RunFailed.
 				dispatch.markBusy(err, m.ID, t.RunSessionID)
-				return proto.Session{}, errScheduledBusyDeferred
+				return taskAttemptResult{err: errScheduledBusyDeferred, handled: true}
 			}
 			if !taskConversationUnavailable(err, t.RunSessionID) {
-				return c.failTaskRun(ctx, t, run, err, !preparationFailed && c.host.SendUnknown(err))
+				return taskAttemptResult{task: t, run: run, err: err, unknown: !preparationFailed && c.host.SendUnknown(err)}
 			}
 			run.ConversationReason = "conversation_gone"
 			c.host.Logf("task %s into its conversation %s: %v; starting a new one", t.ID, textfmt.Short(t.RunSessionID), err)
@@ -3216,7 +3271,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 	}
 	if err != nil {
 		c.host.Logf("task %s: %v", t.ID, err)
-		return c.failTaskRun(ctx, t, run, err, c.host.SendUnknown(err))
+		return taskAttemptResult{task: t, run: run, err: err, unknown: c.host.SendUnknown(err)}
 	}
 	run.MachineID, run.SessionID = sess.MachineID, sess.SessionID
 	c.NoteRound(sess.MachineID, sess.SessionID, t.ID, t.RunGrantBasis, time.Now().Add(-roundEarly)) // sent already: its prompt is older
@@ -3231,7 +3286,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 		m = &d
 	}
 	startRun(m)
-	return sess, nil
+	return taskAttemptResult{sess: sess, handled: true}
 }
 
 // ResumeOwn sends a run into the task's own conversation sid on machine (params: its assistant.send). A conversation
@@ -3349,7 +3404,7 @@ func (c *Component) OneOffFailed(ctx context.Context, t Task, run ScheduleRun) {
 func (c *Component) oneOffNotStarted(ctx context.Context, t Task, run ScheduleRun, cause error) {
 	retry := !taskConfigurationRefusal(cause)
 	if (t.Facts || t.Report) && c.host.BriefingOn() {
-		c.host.BriefNotStarted(ctx, t, run, retry)
+		c.host.BriefNotStarted(ctx, t, run, retry && !run.Retried)
 		return
 	}
 	c.OneOffFailed(ctx, t, run)
@@ -3620,9 +3675,61 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	if hasSession && failedSession.TurnError == "" {
 		failedSession.TurnError = full
 	}
-	run.backoffCode = schedulebackoff.Code(c.host.SessionTurnErrorCode(failedSession), c.host.TurnErrorCode(full))
-	c.host.Logf("task %s run %s failed: %s", t.ID, run.ID, text)
+	sessionCode := c.host.SessionTurnErrorCode(failedSession)
+	textCode := c.host.TurnErrorCode(full)
+	backoffCode := schedulebackoff.Code(sessionCode, textCode)
 	briefing := (t.Facts || t.Report) && c.host.BriefingOn()
+	now := time.Now()
+	hasPendingWake := c.hasPendingTransientWake(m.ID, run.SessionID)
+	rec := scheduledRecovery{}
+	if !run.Retried && !hasPendingWake && backoffCode == "" {
+		rec = c.runRecovery(ctx, m.ID, run.SessionID, failedSession, hasSession, full, now)
+	}
+	retryPolicy := c.transientRetryPolicy()
+	legacyFinalRetry := run.Retried && run.transientAttempt == 0
+	alreadyNotified := c.turnAlreadyNotified(ctx, m.ID, run.SessionID, failedSession)
+	transientTurn := isTransientTurnFailure(failedSession, sessionCode, textCode, full)
+	if !run.Manual && !briefing && !hasPendingWake && !rec.ok && !alreadyNotified &&
+		retryPolicy.canRetryWatch(legacyFinalRetry, run.transientAttempt) &&
+		transientTurn {
+		nextAttempt := run.transientAttempt + 1
+		delay := retryPolicy.watchDelay(nextAttempt, c.watchRetryBase())
+		run.transientRetrying = true
+		c.UpdateRun(run, RunFailed, text, true)
+		run.Status, run.Error = RunFailed, text
+		if failureNoticeTracked(t, run) {
+			c.SettleFailureNoticeNeutral(t, run)
+		}
+		finishWatch()
+		c.host.Logf("task %s run %s transient failure (%d/%d), retrying in %s: %s",
+			t.ID, run.ID, nextAttempt, retryPolicy.watchMaxRetries, delay.Round(time.Second), text)
+		if !waitTransientBackoff(baseCtx, delay) || c.host.IsStopping() {
+			return
+		}
+		if c.hasPendingTransientWake(m.ID, run.SessionID) {
+			return
+		}
+		rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cur, ok := c.RetryStillDue(rctx, t.ID, run)
+		rcancel()
+		if !ok || c.host.IsStopping() {
+			return
+		}
+		c.sched.startInflight()
+		defer c.sched.endInflight()
+		if _, err := c.runTaskAttempt(cur, time.Now(), time.Now(), false, true, nextAttempt, nil); err != nil {
+			c.host.Logf("task %s transient retry %d/%d: %v", t.ID, nextAttempt, retryPolicy.watchMaxRetries, err)
+		}
+		return
+	}
+	// On the default single-retry watch fallback (watchMaxRetries == 0), a first transient HTTP 401 (no permanent
+	// credential markers) gets one retry before deterministic auth_failed backoff suppresses future runs.
+	transient401FirstRetry := !run.Retried && !run.Manual && !briefing && !hasPendingWake && !alreadyNotified &&
+		retryPolicy.dispatchMaxRetries > 0 && backoffCode == proto.TurnErrorAuthFailed && transientTurn
+	if !transient401FirstRetry {
+		run.backoffCode = backoffCode
+	}
+	c.host.Logf("task %s run %s failed: %s", t.ID, run.ID, text)
 	streak := c.UpdateRun(run, RunFailed, text, briefing || t.PageID != "")
 	run.Status, run.Error = RunFailed, text
 	c.FinishScheduledTodo(ctx, t, run)
@@ -3641,15 +3748,14 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	if run.Retried {
 		return
 	}
-	if c.hasPendingTransientWake(m.ID, run.SessionID) {
+	if hasPendingWake {
 		return // never schedule a second prompt while in-conversation transient recovery is still pending
 	}
 	if run.backoffCode != "" {
 		c.host.Logf("task %s run %s: deterministic code %s; skipping the fixed replay and backing off", t.ID, run.ID, run.backoffCode)
 		return
 	}
-	now := time.Now()
-	if rec := c.runRecovery(ctx, m.ID, run.SessionID, failedSession, hasSession, full, now); rec.ok {
+	if rec.ok {
 		// A subscription's usage limit or a terminal provider failure with an advertised future recovery time:
 		// a retry before recovery is likely to fail again. A conversation that goes on by itself after a usage
 		// limit needs none; otherwise the retry waits durably for the recovery window — the watcher's timeout
@@ -3686,16 +3792,17 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		// Keep this watcher (and its state-draft ownership) until the retry finishes, just as the old in-memory wait did.
 		c.RunScheduledLimitRetry(c.host.RunCtx(), w, persisted)
 		return
-	} else {
-		delay := RunRetryDelay
-		if c.host.RunRetry() > 0 {
-			delay = c.host.RunRetry()
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(delay):
-		}
+	}
+	if !briefing && (alreadyNotified || (!transientTurn && isNonRetryableTurnFailure(failedSession, sessionCode, textCode, full))) {
+		c.host.Logf("task %s run %s: non-retryable or already-notified failure; skipping automatic retry", t.ID, run.ID)
+		return
+	}
+	delay := RunRetryDelay
+	if c.host.RunRetry() > 0 {
+		delay = c.host.RunRetry()
+	}
+	if !waitTransientBackoff(ctx, delay) {
+		return
 	}
 	if c.hasPendingTransientWake(m.ID, run.SessionID) {
 		return

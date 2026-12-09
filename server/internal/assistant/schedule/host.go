@@ -327,6 +327,8 @@ type Component struct {
 	// busyRetryDelay and busyBudget override the pure scheduledrun policies in tests; nil uses the production ladder.
 	busyRetryDelay func(attempt int) time.Duration
 	busyBudget     func(repeat string, everyMinutes int) time.Duration
+	// transientRetry holds optional policy overrides for bounded exponential-backoff retries on transient 401/429/5xx.
+	transientRetry *transientRetryConfig
 }
 
 // New is the schedule component on h, its books empty as the Service's were.
