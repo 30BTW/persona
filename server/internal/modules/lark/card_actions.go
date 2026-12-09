@@ -627,18 +627,45 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 			} else if strings.TrimSpace(a.Str("sender")) != "" {
 				return toast("error", i18n.T(l, "assistant-feishu_cards.sender_invalid"))
 			}
+			if always && ix.HasVoiceLintHardBlocks() {
+				return toast("warning", i18n.T(l, "assistant-feishu_cards.voice_lint_ack_required"))
+			}
 			edited, toastResp := resolvePermissionEditedText(l, ix, a, always)
 			if toastResp != nil {
 				return toastResp
 			}
-			r.Allow, r.Always, r.EditedText = &yes, always, edited
+			ack := strings.TrimSpace(a.Str("ack_hard_blocks")) == "ack" || a.Str("ack_hard_blocks") == "1"
+			if ix.HasVoiceLintHardBlocks() && edited == "" && !ack {
+				return toast("warning", i18n.T(l, "assistant-feishu_cards.voice_lint_ack_required"))
+			}
+			editReason, toastResp := resolvePermissionEditReason(l, a, true, edited != "")
+			if toastResp != nil {
+				return toastResp
+			}
+			r.Allow, r.Always, r.EditedText, r.AckHardBlocks, r.EditReason = &yes, always, edited, ack, editReason
+			if ix.DraftSHA256 != "" || ix.LintReport != nil {
+				effective := ix.EditableText
+				if edited != "" {
+					effective = edited
+				}
+				if effective != "" {
+					r.ApprovedTextSHA256 = proto.DraftSHA256(effective)
+				} else if ix.DraftSHA256 != "" {
+					r.ApprovedTextSHA256 = ix.DraftSHA256
+				}
+			}
 			if r.EditedText != "" && !r.PlainAllowWithEditedText() {
 				return toast("error", i18n.T(l, "assistant-feishu_cards.edited_text_invalid"))
 			}
 		} else {
 			// Deny never carries SelectedSender, EditedText, or Always.
+			editReason, toastResp := resolvePermissionEditReason(l, a, false, false)
+			if toastResp != nil {
+				return toastResp
+			}
 			r.Allow = &no
 			r.Message = strings.TrimSpace(a.Form("deny_reason"))
+			r.EditReason = editReason
 		}
 	case ix.Kind == proto.IxScreen && a.Str("opt") != "":
 		r.Option = a.Str("opt")
@@ -877,6 +904,21 @@ func resolvePermissionEditedText(l i18n.Lang, ix proto.Interaction, a *botcard.C
 	return edited, nil
 }
 
+func resolvePermissionEditReason(l i18n.Lang, a *botcard.CardAction, isAllow, hasEditedText bool) (proto.VoiceLintEditReason, *botcard.CardResponse) {
+	raw := strings.TrimSpace(a.Str("edit_reason"))
+	if raw == "" {
+		return "", nil
+	}
+	reason := proto.VoiceLintEditReason(raw)
+	if !reason.Valid() {
+		return "", toast("error", i18n.T(l, "assistant-feishu_cards.edit_reason_invalid"))
+	}
+	if isAllow && !hasEditedText {
+		return "", toast("warning", i18n.T(l, "assistant-feishu_cards.edit_reason_requires_edit"))
+	}
+	return reason, nil
+}
+
 // localizeCardResolveError maps known raw backend permission/outbound Go error strings to friendly localized
 // Feishu toast messages instead of surfacing raw English Go errors to end users.
 func localizeCardResolveError(l i18n.Lang, err error, maxRunes int) string {
@@ -884,7 +926,7 @@ func localizeCardResolveError(l i18n.Lang, err error, maxRunes int) string {
 		return ""
 	}
 	msg := strings.TrimSpace(i18n.Localize(err, l))
-	low := strings.ToLower(msg)
+	low := strings.ToLower(strings.TrimSpace(i18n.Localize(err, i18n.En)))
 	switch {
 	case strings.Contains(low, "selected_sender is invalid or unavailable"),
 		strings.Contains(low, "selected sender is unavailable"):
@@ -897,6 +939,18 @@ func localizeCardResolveError(l i18n.Lang, err error, maxRunes int) string {
 		strings.Contains(low, "edited message text must be valid utf-8"),
 		strings.Contains(low, "invalid mention in message_send"):
 		return i18n.T(l, "assistant-feishu_cards.edited_text_invalid")
+	case strings.Contains(low, "voice_lint_ack_required"),
+		strings.Contains(low, "review and confirm the highlighted warnings"),
+		strings.Contains(low, "review and acknowledge the highlighted fact warnings"):
+		return i18n.T(l, "assistant-feishu_cards.voice_lint_ack_required")
+	case strings.Contains(low, "approved_text_mismatch"),
+		strings.Contains(low, "approved text did not match the latest draft"),
+		strings.Contains(low, "approved text did not match the draft on this card"):
+		return i18n.T(l, "assistant-feishu_cards.approved_text_mismatch")
+	case strings.Contains(low, "invalid_edit_reason"),
+		strings.Contains(low, "edit reason is invalid"),
+		strings.Contains(low, "invalid edit reason"):
+		return i18n.T(l, "assistant-feishu_cards.edit_reason_invalid")
 	case strings.Contains(low, "permission resolution requires allow"):
 		return i18n.T(l, "assistant-feishu_cards.unknown_action")
 	}

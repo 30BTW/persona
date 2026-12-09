@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -323,7 +324,7 @@ func (s *Service) inboxSendersRoutes() {
 		enforceCrossChannelThreadGuard(opts, spec.channel, spec.replyInThread, lang)
 		annotateOutboundMentionHints(lang, opts, unmatchedPlain)
 		defaultSender := chooseInboxDefaultSender(opts, spec, ownerIdentity)
-		protoOpts := toProtoSenderOptions(opts)
+		protoOpts := outboundvoice.ToProtoSenderOptions(opts, sanitizeOutboundDisplay)
 		if protoOpts == nil {
 			protoOpts = []proto.SenderOption{}
 		}

@@ -62,5 +62,9 @@
   "tone_adapt_unavailable": "口調変換は現在利用できません。モデル設定を確認するか、しばらくしてから再試行してください。",
   "tone_adapt_invariant_failed": "リンク・メンション・コード・数値や日時を保ったまま安全に変換できなかったため、元の文を保持しました。",
   "drafted_hours_ago_one": "これは{count}時間前に作成されました",
-  "drafted_hours_ago_other": "これは{count}時間前に作成されました"
+  "drafted_hours_ago_other": "これは{count}時間前に作成されました",
+  "voice_lint_hard_block_warning": "【送信前確認】事実・約束に関する警告が {count} 件あります：{summary}",
+  "voice_lint_ack_required": "本文を修正するか、表示された警告を確認してから許可してください。",
+  "approved_text_mismatch": "承認した本文がこのカードの下書きと一致しないため送信していません。更新して再度確認してください。",
+  "invalid_edit_reason": "編集理由が無効です。編集理由は本文を編集または拒否する場合のみ指定できます。"
 }

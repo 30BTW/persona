@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -1723,8 +1724,9 @@ var askUserWait = 2 * time.Hour
 
 // question is an ask_user waiting for the user: the card the hub shows, and where the answer goes.
 type question struct {
-	ix     proto.Interaction
-	answer chan proto.Resolution
+	ix          proto.Interaction
+	answer      chan proto.Resolution
+	sourceFacts string
 	// userSpoke is set (under questions.mu) when the question was withdrawn because the user wrote in the conversation.
 	userSpoke bool
 	// withdrawn and withdrawnReason are set (under questions.mu) when the originating conversation explicitly withdrew
@@ -1882,7 +1884,7 @@ func (s *Service) ask(ctx context.Context, ix proto.Interaction) (proto.Resoluti
 	ix = s.ownCard(ctx, ix)
 	s.cardAsks.Store(ix.ID, cmp.Or(cardSourceOf(ctx), ownCardSource(ix))) // what its push is counted as (card_layers.go)
 	defer s.cardAsks.Delete(ix.ID)
-	q := &question{ix: ix, answer: make(chan proto.Resolution, 1)}
+	q := &question{ix: ix, answer: make(chan proto.Resolution, 1), sourceFacts: outboundvoice.SourceFactsFromContext(ctx)}
 	if ix.ToolName == "ask_user" && ix.Kind == proto.IxQuestion {
 		q.release = make(chan struct{})
 	}

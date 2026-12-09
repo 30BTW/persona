@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -615,6 +616,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 		snapshotReplyPolicy(g, it, replyPolicy)
 		if in.Kind == SuggestReply && !in.Handback {
 			g.MailTarget = mailTarget(*it)
+			g.LintReport = outboundvoice.LintInboxReply(g.Text, it.Context, "")
 		}
 		if in.Kind == SuggestAgent {
 			if m, ok := s.machineByName(ctx, strings.TrimSpace(in.Machine)); ok {

@@ -5,6 +5,7 @@ import type { PromptCache } from "./prompt-cache-wire";
 import type { SessionClearSupport } from "./session-clear-support-wire";
 import type { UsageCard } from "./tokens";
 import type { RuleSuggestion } from "./rule-suggestion";
+import type { VoiceLintReport } from "./voice-lint-wire";
 // The hub's wire types (docs/protocol/protocol.md). Only the fields the web client reads.
 
 /** Frozen Session.state and the host-state filters on older paging endpoints. */
@@ -1280,6 +1281,10 @@ export interface Interaction {
   /** Manager-prepared sender choices for an outbound approval card, and the initial default matching the owner's configured channel identity (never auto-promoted from bot to user or to another connector's personal option). */
   sender_options?: SenderOption[];
   default_sender?: string;
+  /** Server-computed deterministic outbound voice and fact lint report, when non-empty. */
+  lint_report?: VoiceLintReport;
+  /** Canonical LF-normalized SHA-256 hex digest of the frozen outgoing draft at card creation. */
+  draft_sha256?: string;
   /** Script asks opt into Markdown for their summary or question; absent and unknown values stay plain (#10857). */
   format?: "markdown" | (string & {});
   summary?: string;

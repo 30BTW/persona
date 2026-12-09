@@ -69,10 +69,15 @@ func (ix Interaction) AskedWithoutWaiting() bool { return ix.ToolName == "ask_us
 // checks it beside this. False otherwise.
 func (ix Interaction) OneTapQuestion() (Question, bool) {
 	if ix.Kind != IxQuestion || ix.ToolName == "persona_session_review" || len(ix.Questions) != 1 || len(ix.Fields) > 0 || len(ix.Questions[0].Options) == 0 ||
-		len(ix.ContextView) > 0 || ix.HasQuestionBody() || ix.HasOptionPreview() || ix.Private || ix.cannotUndo() {
+		len(ix.ContextView) > 0 || ix.HasQuestionBody() || ix.HasOptionPreview() || ix.HasVoiceLintHardBlocks() || ix.Private || ix.cannotUndo() {
 		return Question{}, false
 	}
 	return ix.Questions[0], true
+}
+
+// HasVoiceLintHardBlocks reports whether the card carries at least one deterministic hard-block lint finding.
+func (ix Interaction) HasVoiceLintHardBlocks() bool {
+	return ix.LintReport != nil && len(ix.LintReport.HardBlocks) > 0
 }
 
 // HasQuestionBody reports whether the card carries a non-blank preview to read before answering.
@@ -254,6 +259,12 @@ type Interaction struct {
 	// untrusted runtimes, nodes, and hub/extension bridges cannot declare them.
 	SenderOptions []SenderOption `json:"sender_options,omitempty"`
 	DefaultSender SenderKey      `json:"default_sender,omitempty"`
+	// LintReport holds the server-computed deterministic voice and fact lint findings for an outbound approval card.
+	// Manager-owned: untrusted runtimes, nodes, and extension bridges cannot declare it.
+	LintReport *VoiceLintReport `json:"lint_report,omitempty"`
+	// DraftSHA256 is the lowercase hex SHA-256 digest of the canonical outgoing text frozen on this card.
+	// Manager-owned: untrusted runtimes, nodes, and extension bridges cannot declare it.
+	DraftSHA256 string `json:"draft_sha256,omitempty"`
 	// OutwardWrite marks a permission card raised by a trusted connector gate for an outward write acting as
 	// the owner (node/larkgate.go). Runtimes cannot declare it (node/runtimes_events.go clears it), and the
 	// manager honors it only on permission cards.
@@ -492,8 +503,14 @@ type Resolution struct {
 	EditedFrom string `json:"edited_from,omitempty"`
 	// SelectedSender names the SenderOption.Key chosen by the owner when allowing a card with SenderOptions.
 	SelectedSender SenderKey `json:"selected_sender,omitempty"`
-	Keys           []string  `json:"keys,omitempty"`
-	Text           string    `json:"text,omitempty"`
+	// AckHardBlocks records that the owner explicitly acknowledged voice-lint hard blocks before allowing an outbound send.
+	AckHardBlocks bool `json:"ack_hard_blocks,omitempty"`
+	// ApprovedTextSHA256 is the lowercase hex SHA-256 digest of the exact approved outgoing text shown to the owner.
+	ApprovedTextSHA256 string `json:"approved_text_sha256,omitempty"`
+	// EditReason optionally classifies why the owner edited or declined an outbound draft.
+	EditReason VoiceLintEditReason `json:"edit_reason,omitempty"`
+	Keys       []string            `json:"keys,omitempty"`
+	Text       string              `json:"text,omitempty"`
 	// AnsweredBy is who answered when it was not the user in the app: AnsweredByAssistant for a question the
 	// assistant answered on their behalf (docs/assistant/assistant.md), AnsweredByTerminal for a terminal-decided
 	// dismissal, and AnsweredByDefault for recommended options taken at a deadline. Absent when the user answered.

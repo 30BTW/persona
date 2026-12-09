@@ -53,6 +53,7 @@ func StripNodeOwnedFields(ix proto.Interaction) proto.Interaction {
 	ix.DecisionClass, ix.ContextView, ix.ReadOnlyCommand = "", nil, false
 	ix = ix.WithoutQuestionBodies()
 	ix.SenderOptions, ix.DefaultSender = nil, ""
+	ix.LintReport, ix.DraftSHA256 = nil, ""
 	return ix
 }
 

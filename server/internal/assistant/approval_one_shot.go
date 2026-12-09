@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -573,12 +574,19 @@ func compositeBotOption(options []assistantwire.InboxOutboundOption, target stri
 // operation without a live origin conversation. The original caller is the only
 // terminal recipient: no clarification journal or conversation delivery starts.
 func (s *Service) waitOneShotPreparedCard(ctx context.Context, ix proto.Interaction, op approvalops.Operation) (approvalops.Outcome, error) {
-	r, err := s.ask(ctx, ix)
+	var sourceFacts string
+	if op.Durable != nil {
+		sourceFacts = outboundvoice.DurableSourceFacts(op.Durable.Meta())
+	}
+	r, err := s.ask(outboundvoice.WithSourceFacts(ctx, sourceFacts), ix)
 	if err != nil {
 		return approvalops.Outcome{}, fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
 	}
 	switch {
 	case r.UserAllowed() && (!proto.InternalMaintenanceApproval(ix) || !r.Remembered && time.Now().Before(ix.ExpiresAt)) || proto.MaintenanceAllowed(ix, r, time.Now()):
+		if err := outboundvoice.ValidateVoiceGateResolution(ix, r, sourceFacts); err != nil {
+			return approvalops.Outcome{}, fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
+		}
 		if err := ctx.Err(); err != nil {
 			return approvalops.Outcome{Text: fmt.Sprintf("The change was approved after its caller stopped waiting: nothing changed (%v).", err)}, nil
 		}

@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
+	"github.com/nwverse/persona/server/internal/voicelint"
 )
 
 // The assistant's skills call HTTP APIs as the user through commands (`<command> METHOD PATH [BODY]`, the
@@ -390,7 +391,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 			return larkCheckOutcome{decision: "deny", reason: "这个操作按配置不允许（" + c.Method + " " + c.Path + "）。"}, nil
 		case "allow":
 		default:
-			if confirmWrites || c.isCLIResourceDownload() || n.isAssistantSession(session) || !n.larkAlways(session, larkPattern(c)) {
+			if confirmWrites || c.isCLIResourceDownload() || n.isAssistantSession(session) || larkCallHasVoiceHardBlocks(cfg, c) || !n.larkAlways(session, larkPattern(c)) {
 				ask = append(ask, c)
 			} else {
 				covered = append(covered, c)
@@ -424,8 +425,9 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	}
 	ix.WriteOperation = slices.ContainsFunc(ask, larkKnownWrite)
 	remember := ask
-	if confirmWrites || bypass || slices.ContainsFunc(ask, larkCall.isCLIResourceDownload) {
-		// The download's destination is a flag, outside the route-based remembered scope.
+	if confirmWrites || bypass || slices.ContainsFunc(ask, larkCall.isCLIResourceDownload) ||
+		slices.ContainsFunc(ask, func(c larkCall) bool { return larkCallHasVoiceHardBlocks(cfg, c) }) {
+		// The download's destination is a flag, outside the route-based remembered scope; hard-blocked drafts never cache Always.
 		remember = nil
 	}
 	// The hub remembers these routes for assistant conversations and checks them again on every call.
@@ -697,8 +699,9 @@ func (n *Node) confirmLark(ctx context.Context, session string, ix proto.Interac
 		}
 		return out, nil
 	}
-	// Assistant conversations consult the hub on every call, including after revocation; hard confirm-writes boundaries never remember.
-	if res.Always && !confirmWrites && !n.isAssistantSession(session) {
+	// Assistant conversations consult the hub on every call, including after revocation; hard confirm-writes and voice-lint hard-block boundaries never remember.
+	hasVoiceHardBlocks := ix.HasVoiceLintHardBlocks() || (ix.EditableText != "" && len(voicelint.LintMessage(ix.EditableText, voicelint.WithHardBlocksOnly()).HardBlocks) > 0)
+	if res.Always && !confirmWrites && !hasVoiceHardBlocks && !n.isAssistantSession(session) {
 		for _, c := range ask {
 			n.rememberLarkAlways(session, larkPattern(c))
 		}
@@ -719,6 +722,9 @@ func (n *Node) confirmLark(ctx context.Context, session string, ix proto.Interac
 			editedFrom = res.EditedFrom
 			card.EditedFrom = editedFrom
 		}
+		if res.EditReason.Valid() {
+			card.EditReason = res.EditReason
+		}
 	}
 	return larkCheckOutcome{
 		decision:   "allow",
@@ -728,6 +734,20 @@ func (n *Node) confirmLark(ctx context.Context, session string, ix proto.Interac
 		editedFrom: editedFrom,
 		approvalID: res.ApprovalID,
 	}, nil
+}
+
+func larkCallHasVoiceHardBlocks(cfg proto.AssistantLark, c larkCall) bool {
+	if c.CLI || c.Gate < 0 || c.Gate >= len(cfg.Gates) || cfg.Gates[c.Gate].Auth == nil || c.relFile || c.fileBody || c.dataInQuery || c.queryUnknown {
+		return false
+	}
+	if kind, _, _ := larkMessageTarget(c); kind == "" {
+		return false
+	}
+	_, text, ok := editableTextFields(c.Body)
+	if !ok || strings.TrimSpace(text) == "" {
+		return false
+	}
+	return len(voicelint.LintMessage(text, voicelint.WithHardBlocksOnly()).HardBlocks) > 0
 }
 
 func preToolDecision(decision, reason string) any {

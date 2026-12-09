@@ -32,7 +32,7 @@ func MaintenanceAllowed(ix Interaction, r Resolution, now time.Time) bool {
 // privacy boundaries required before an autonomous manager-attributed Allow may apply.
 func AutonomousApprovalEligible(ix Interaction) bool {
 	if ix.Kind != IxPermission || ix.Secret || ix.Private || len(ix.Fields) > 0 || ix.Elicitation != nil ||
-		ix.OwnerProposal || ix.DecisionClass == DecisionInPerson {
+		ix.OwnerProposal || ix.DecisionClass == DecisionInPerson || ix.HasVoiceLintHardBlocks() {
 		return false
 	}
 	tool := strings.TrimSpace(ix.ToolName)

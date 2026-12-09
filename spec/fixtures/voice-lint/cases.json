@@ -1,0 +1,67 @@
+{
+  "cases": [
+    {
+      "name": "zh polarity flip with side-by-side clauses, soft hints, and auto fixes",
+      "expected": {
+        "definition": "VoiceLintReport",
+        "value": {
+          "lang": "zh",
+          "hard_blocks": [
+            {
+              "code": "POLARITY_FLIP",
+              "msg": "Possible dropped negation on field value.",
+              "source_clause": "deviceModel stores model codes, not phone numbers",
+              "out_clause": "deviceModel stores model codes, phone numbers"
+            }
+          ],
+          "soft_hints": [
+            {
+              "code": "FORBIDDEN_SYM",
+              "msg": "Contains discouraged message punctuation."
+            }
+          ],
+          "auto_fixes": [
+            "cjk_latin_space",
+            "trailing_period"
+          ]
+        }
+      }
+    },
+    {
+      "name": "en unprompted commitment and filler hint",
+      "expected": {
+        "definition": "VoiceLintReport",
+        "value": {
+          "lang": "en",
+          "hard_blocks": [
+            {
+              "code": "UNPROMPTED_COMMITMENT",
+              "msg": "Unprompted offer to modify someone else's asset.",
+              "out_clause": "I'll go ahead and update your config file now."
+            }
+          ],
+          "soft_hints": [
+            {
+              "code": "EN_MSG_FILLER",
+              "msg": "Contains English filler phrasing."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "edit reason fact error",
+      "expected": {
+        "definition": "VoiceLintEditReason",
+        "value": "fact_error"
+      }
+    },
+    {
+      "name": "auto fix cjk latin space",
+      "expected": {
+        "definition": "VoiceAutoFixCode",
+        "value": "cjk_latin_space"
+      }
+    }
+  ]
+}

@@ -142,6 +142,9 @@ func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpa
 	if isPhysicalSecretOrForm(ix) {
 		return denyGate("physical_secret_or_form")
 	}
+	if ix.HasVoiceLintHardBlocks() {
+		return denyGate("voice_lint_hard_blocks")
+	}
 	if HasAuthLink(ix) {
 		return denyGate("login_or_auth_link_protected")
 	}
@@ -192,6 +195,9 @@ func EvaluateHubCard(caller TrustDecision, ix proto.Interaction, hasAuthLink boo
 	}
 	if isPhysicalSecretOrForm(ix) {
 		return denyGate("physical_secret_or_form")
+	}
+	if ix.HasVoiceLintHardBlocks() {
+		return denyGate("voice_lint_hard_blocks")
 	}
 	if hasAuthLink || HasAuthLink(ix) {
 		return denyGate("login_or_auth_link_protected")
@@ -393,6 +399,9 @@ func EvaluateAgentCard(
 	}
 	if isPhysicalSecretOrForm(ix) {
 		return denyGate("physical_secret_or_form")
+	}
+	if ix.HasVoiceLintHardBlocks() {
+		return denyGate("voice_lint_hard_blocks")
 	}
 	if hasAuthLink || HasAuthLink(ix) {
 		return denyGate("login_or_auth_link_protected")

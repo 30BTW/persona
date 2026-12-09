@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -41,6 +42,13 @@ func (s *Service) resolvePreparedAnswerAt(ctx context.Context, p *pending, r pro
 		return errInvalidEditedAnswer
 	}
 	if err := validateSenderSelection(p.ix, r); err != nil {
+		return err
+	}
+	var sourceFacts string
+	if p.prepared != nil && p.prepared.durable != nil {
+		sourceFacts = outboundvoice.DurableSourceFacts(p.prepared.durable.Meta())
+	}
+	if err := outboundvoice.ValidateVoiceGateResolution(p.ix, r, sourceFacts); err != nil {
 		return err
 	}
 	for _, f := range p.ix.Fields {

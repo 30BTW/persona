@@ -62,5 +62,9 @@
   "tone_adapt_unavailable": "Tone adaptation is temporarily unavailable. Check your model configuration or try again.",
   "tone_adapt_invariant_failed": "Could not safely adjust the tone without altering links, mentions, code, or numbers. Your original text was kept.",
   "drafted_hours_ago_one": "Drafted {count} hour ago.",
-  "drafted_hours_ago_other": "Drafted {count} hours ago."
+  "drafted_hours_ago_other": "Drafted {count} hours ago.",
+  "voice_lint_hard_block_warning": "[Check before sending] {count} fact or commitment warning(s): {summary}",
+  "voice_lint_ack_required": "Review and acknowledge the highlighted fact warnings or edit the draft before allowing.",
+  "approved_text_mismatch": "The approved text did not match the draft on this card. Refresh and review again; nothing was sent.",
+  "invalid_edit_reason": "Invalid edit reason; edit reasons apply only when editing or declining a draft."
 }

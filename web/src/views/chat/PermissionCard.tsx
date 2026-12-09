@@ -9,6 +9,7 @@ import { alwaysScope, offersAlways } from "../../lib/always-scope";
 import { gatedCommandRiskLabel } from "../../lib/inbox";
 import { lazyPage } from "../../lib/lazy-page";
 import { ownerApprovalAttempt, replyOwnerApproval } from "../../lib/owner-approval";
+import { draftSha256 } from "../../lib/sha256";
 import { cardToolName } from "../../lib/turns";
 import type { Interaction } from "../../lib/types";
 import { Button, cx, Kbd, SECRET_INPUT, toast } from "../../ui/atoms";
@@ -27,6 +28,7 @@ import { useOutboundToneAdapt } from "./outbound-sender";
 import { usePermissionSender } from "./permission-sender";
 import { usePermissionText } from "./permission-text";
 import { useApprovalExplanation } from "./approval-explanation";
+import { VoiceLintBanner } from "./VoiceLintBanner";
 
 const ApprovalQuestion = lazyPage(() => import("./ApprovalQuestion").then((m) => m.ApprovalQuestion));
 
@@ -43,11 +45,13 @@ type SourceLink = { sourceLabel?: string; sourceHref?: string; onOpenSource?: ()
 function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix: Interaction } & SourceLink) {
   const [busy, setBusy] = useState<"allow" | "always" | "deny" | "deny-inline" | "dismiss" | null>(null);
   const [replyBusy, setReplyBusy] = useState(false);
+  const [ackHardBlocks, setAckHardBlocks] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const fieldInputs = useRef(new Map<string, HTMLInputElement>());
   useLayoutEffect(() => {
     const inputs = fieldInputs.current;
     setValues({});
+    setAckHardBlocks(false);
     return () => { for (const input of inputs.values()) input.value = ""; };
   }, [ix.id, ix.created_at]);
   const question = useDecisionEditor(ix.created_at ?? "");
@@ -73,12 +77,37 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
       setBusy(null);
     }
   };
+  const hasHardBlocks = Boolean(ix.lint_report?.hard_blocks?.length);
+  const goAllow = async (body: Record<string, unknown>, kind: "allow" | "always") => {
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(kind);
+    setValues({});
+    try {
+      const payload: Record<string, unknown> = { ...body };
+      if (hasHardBlocks && ackHardBlocks) {
+        payload.ack_hard_blocks = true;
+      }
+      if (ix.draft_sha256 || ix.lint_report) {
+        const effective = typeof payload.edited_text === "string" ? payload.edited_text : (ix.editable_text ?? "");
+        const sha = effective !== "" ? await draftSha256(effective) : ix.draft_sha256;
+        if (sha) payload.approved_text_sha256 = sha;
+      }
+      await resolve(ix, payload);
+    } finally {
+      sending.current = false;
+      setBusy(null);
+    }
+  };
   const editable = usePermissionText(ix, {
     reviewing: confirming,
     busy: anyBusy,
     denying: busy === "deny-inline",
     onDeny: (body) => void go(body, "deny-inline"),
   });
+  useEffect(() => {
+    setAckHardBlocks(false);
+  }, [editable.text]);
   const tone = useOutboundToneAdapt(sender.selection, {
     scopeKey: sender.scopeKey,
     enabled: ix.editable_text !== undefined,
@@ -87,7 +116,8 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     manager: ix.manager,
     disabled: anyBusy || confirming,
   });
-  const canAllow = editable.canAllow && sender.canAllow && !tone.converting && !(ix.fields ?? []).some((field) => !field.optional && !(values[field.key] ?? "").trim());
+  const hardBlockSatisfied = !hasHardBlocks || editable.changed || ackHardBlocks;
+  const canAllow = hardBlockSatisfied && editable.canAllow && sender.canAllow && !tone.converting && !(ix.fields ?? []).some((field) => !field.optional && !(values[field.key] ?? "").trim());
   const { cancel: cancelReview } = review;
   useEffect(() => {
     if (confirming && !canAllow) cancelReview();
@@ -125,13 +155,13 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     }
     const body = allowResolution();
     if (!body) return;
-    void go(body, "allow");
+    void goAllow(body, "allow");
   };
   const allowAlways = () => {
-    if (anyBusy || sending.current || !canAllow || editable.changed || sender.hasOptions) return;
+    if (anyBusy || sending.current || !canAllow || editable.changed || sender.hasOptions || hasHardBlocks) return;
     if (review.request("allow")) return;
     const body = allowResolution();
-    if (body) void go({ ...body, always: true }, "always");
+    if (body) void goAllow({ ...body, always: true }, "always");
   };
   const confirm = () => {
     if (!confirming || anyBusy || sending.current || !canAllow) return;
@@ -144,7 +174,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     }
     const body = allowResolution();
     if (!body) return;
-    void go(body, "allow");
+    void goAllow(body, "allow");
   };
   // Enter allows (the Allow button), except while the independent question
   // editor is open, text/deny editing is active, or allowing is disabled. Deny is never a card-level key away.
@@ -224,6 +254,13 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
         </>
       }
     >
+      <VoiceLintBanner
+        report={ix.lint_report}
+        acked={ackHardBlocks}
+        onAckChange={setAckHardBlocks}
+        edited={editable.changed}
+        disabled={anyBusy || confirming}
+      />
       <PermissionBody ix={ix} complex={action.complex} sourceLabel={sourceLabel} sourceHref={sourceHref} onOpenSource={onOpenSource} />
       {sender.renderPicker(tone)}
       {ix.fields?.map((field) => (

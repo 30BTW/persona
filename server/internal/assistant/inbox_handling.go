@@ -5,6 +5,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // InboxMention binds an exact @name in a reply suggestion or reply attempt to a verified external user ID.
@@ -89,6 +90,8 @@ type InboxSuggestion struct {
 	ReplyPublicationPending bool `json:"reply_publication_pending,omitempty"`
 	// ReplyPolicy binds an accepted reply suggestion to the compiled upstream policy snapshot; persisted, not listed.
 	ReplyPolicy *InboxReplyPolicySnapshot `json:"reply_policy,omitempty"`
+	// LintReport holds deterministic outbound voice-gate diagnostics for reply suggestions when non-empty.
+	LintReport *proto.VoiceLintReport `json:"lint_report,omitempty"`
 	// InboxSuggestionOffers are the card's buttons (actions, inbox_offers.go, #19151): listed only, written by listed().
 	assistantwire.InboxSuggestionOffers
 }

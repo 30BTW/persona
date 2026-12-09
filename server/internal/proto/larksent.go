@@ -87,6 +87,8 @@ type LarkLetThrough struct {
 	AnsweredBy    string `json:"answered_by,omitempty"`
 	// EditedFrom is the card's original outgoing text when Allow carried edited_text; Text keeps the sent version.
 	EditedFrom string `json:"edited_from,omitempty"`
+	// EditReason optionally records why the owner edited the outgoing draft on the approval card.
+	EditReason VoiceLintEditReason `json:"edit_reason,omitempty"`
 }
 
 // writtenFields are the fields of a write's arguments or body that connectors usually put their text in, in the

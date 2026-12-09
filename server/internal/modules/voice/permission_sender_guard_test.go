@@ -51,6 +51,27 @@ func TestVoiceAnswerableRejectsSenderOptionsAndEditableText(t *testing.T) {
 		t.Fatal("question carrying EditableText must fail closed (not voiceAnswerable)")
 	}
 
+	permHardBlockOnly := proto.Interaction{
+		ID:        "p_lint_only",
+		MachineID: "m",
+		SessionID: "a1",
+		Kind:      proto.IxPermission,
+		ToolName:  "Bash",
+		Summary:   "Run outbound command",
+		LintReport: &proto.VoiceLintReport{
+			Lang: proto.VoiceLintLangEn,
+			HardBlocks: []proto.VoiceLintHardBlock{
+				{Code: proto.VoiceLintHardBlockCodePOLARITYFLIP, Msg: "Polarity reversed"},
+			},
+		},
+	}
+	if !requiresScreenConfirm(permHardBlockOnly) {
+		t.Fatal("permission carrying VoiceLint hard blocks alone must require screen confirmation")
+	}
+	if voiceAnswerable(permHardBlockOnly) {
+		t.Fatal("permission carrying VoiceLint hard blocks must never be voiceAnswerable")
+	}
+
 	if !voiceAnswerable(dbQuestion("q_plain", "a1")) {
 		t.Fatal("ordinary question without SenderOptions/EditableText must remain voiceAnswerable")
 	}
@@ -150,15 +171,20 @@ func TestVoiceSendToAgentBlocksSpokenApprovalForOutboundPermission(t *testing.T)
 func TestVoiceResolveCardLocalizesRawHubErrorsAndReleases(t *testing.T) {
 	cases := []struct {
 		name    string
+		status  int
+		code    string
 		rawErr  string
 		wantKey string
 	}{
-		{"invalid_sender", "selected_sender is invalid or unavailable for this card", "voice-session.sender_invalid"},
-		{"unavailable_sender", "selected sender is unavailable", "voice-session.sender_invalid"},
-		{"invalid_edited", "edited_text requires an editable permission card and a plain allow", "voice-session.edited_text_invalid"},
-		{"invalid_mention", "invalid mention in message_send", "voice-session.edited_text_invalid"},
-		{"edited_limit", "edited message text exceeds the 16000 UTF-8 byte limit", "voice-session.edited_text_invalid"},
-		{"missing_allow", "permission resolution requires allow", "voice-session.outbound_approval_on_screen"},
+		{"invalid_sender", http.StatusBadRequest, "", "selected_sender is invalid or unavailable for this card", "voice-session.sender_invalid"},
+		{"unavailable_sender", http.StatusBadRequest, "", "selected sender is unavailable", "voice-session.sender_invalid"},
+		{"invalid_edited", http.StatusBadRequest, "", "edited_text requires an editable permission card and a plain allow", "voice-session.edited_text_invalid"},
+		{"invalid_mention", http.StatusBadRequest, "", "invalid mention in message_send", "voice-session.edited_text_invalid"},
+		{"edited_limit", http.StatusBadRequest, "", "edited message text exceeds the 16000 UTF-8 byte limit", "voice-session.edited_text_invalid"},
+		{"missing_allow", http.StatusBadRequest, "", "permission resolution requires allow", "voice-session.outbound_approval_on_screen"},
+		{"voice_lint_ack_400", http.StatusBadRequest, "voice_lint_ack_required", i18n.T(i18n.En, "assistant-outbound.voice_lint_ack_required"), "voice-session.outbound_approval_on_screen"},
+		{"voice_lint_mismatch_409", http.StatusConflict, "approved_text_mismatch", i18n.T(i18n.En, "assistant-outbound.approved_text_mismatch"), "voice-session.outbound_approval_on_screen"},
+		{"voice_lint_reason_400", http.StatusBadRequest, "invalid_edit_reason", i18n.T(i18n.En, "assistant-outbound.invalid_edit_reason"), "voice-session.outbound_approval_on_screen"},
 	}
 
 	for _, lang := range []i18n.Lang{i18n.ZhHans, i18n.En, i18n.Ja} {
@@ -166,8 +192,12 @@ func TestVoiceResolveCardLocalizesRawHubErrorsAndReleases(t *testing.T) {
 			t.Run(string(lang)+"/"+tc.name, func(t *testing.T) {
 				hub := agentHub(t)
 				hub.onResolve = func(string) (int, string) {
-					body, _ := json.Marshal(map[string]string{"error": tc.rawErr})
-					return http.StatusBadRequest, string(body)
+					payload := map[string]string{"error": tc.rawErr}
+					if tc.code != "" {
+						payload["code"] = tc.code
+					}
+					body, _ := json.Marshal(payload)
+					return tc.status, string(body)
 				}
 				srv := hub.server(t)
 				client := newHubClient(srv.URL, "test-token")

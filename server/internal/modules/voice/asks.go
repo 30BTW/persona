@@ -436,13 +436,16 @@ func resolveCard(ctx context.Context, hub *hubClient, l i18n.Lang, id string, re
 	case isHub && he.Status == http.StatusConflict && he.Code == "prompt_changed":
 		return resolveOutcome{said: saidLate, log: he.Code}
 	case isHub && he.Status == http.StatusConflict:
+		if reason, release := localizeVoiceHubCodeOrError(l, he.Code, he.Message); release {
+			return resolveOutcome{said: saidFailed, code: he.Code, reason: reason, log: "409 " + he.Code, release: true}
+		}
 		failed := resolveOutcome{said: saidFailed, code: he.Code, log: "409 " + he.Code}
 		if waiting, ok := cardWaiting(ctx, hub, id); ok && !waiting {
 			return resolveOutcome{said: saidLate, log: failed.log + ", and it is gone"}
 		}
 		return failed
 	case isHub:
-		reason, release := localizeVoiceHubError(l, he.Message)
+		reason, release := localizeVoiceHubCodeOrError(l, he.Code, he.Message)
 		return resolveOutcome{said: saidFailed, reason: reason, log: hubOutcome(err), release: release}
 	}
 	if waiting, ok := cardWaiting(ctx, hub, id); ok && !waiting {

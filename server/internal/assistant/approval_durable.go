@@ -15,6 +15,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -925,6 +926,9 @@ type messageSendDurableMeta struct {
 	DefaultSender        proto.SenderKey                     `json:"default_sender,omitempty"`
 	PrepOptions          []assistantwire.InboxOutboundOption `json:"prep_options,omitempty"`
 	PrepCanonicalTargets []string                            `json:"prep_canonical_targets,omitempty"`
+	LintReport           *proto.VoiceLintReport              `json:"lint_report,omitempty"`
+	DraftSHA256          string                              `json:"draft_sha256,omitempty"`
+	SourceFacts          string                              `json:"source_facts,omitempty"`
 }
 
 func buildMessageSendDurable(
@@ -991,6 +995,16 @@ func (s *Service) applyPreparedMessageSend(
 	autonomousSend := !meta.NeedsPrivacyReview && proto.AutonomousAllowed(proto.Interaction{Kind: proto.IxPermission, ToolName: "message_send", Private: meta.NeedsPrivacyReview}, res, time.Now())
 	if (!res.UserAllowed() && !autonomousSend) || (meta.NeedsPrivacyReview && res.Remembered) {
 		err := errors.New("the owner did not approve: nothing was sent.")
+		fail(err)
+		return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
+	}
+	if err := outboundvoice.ValidateVoiceGateResolution(proto.Interaction{
+		Kind:         proto.IxPermission,
+		ToolName:     "message_send",
+		EditableText: prepared.editableText,
+		LintReport:   meta.LintReport,
+		DraftSHA256:  meta.DraftSHA256,
+	}, res, meta.SourceFacts); err != nil {
 		fail(err)
 		return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
 	}
@@ -1131,7 +1145,7 @@ func (s *Service) applyPreparedMessageSend(
 		sendReplyTo := ""
 		sendReplyInThread := false
 		if in.ReplyTo != "" {
-			if optionSupportsNativeReply(*chosen, in.Target, in.ReplyTo) {
+			if outboundvoice.OptionSupportsNativeReply(*chosen, in.Target, in.ReplyTo) {
 				sendReplyTo = in.ReplyTo
 				sendReplyInThread = in.ReplyInThread
 			} else if in.ReplyInThread {

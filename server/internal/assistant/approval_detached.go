@@ -27,12 +27,13 @@ var (
 )
 
 type detachedGrant struct {
-	Fingerprint       string    `json:"fingerprint"`
-	EditedFingerprint string    `json:"edited_fingerprint,omitempty"`
-	EditedText        string    `json:"edited_text,omitempty"`
-	EditedFrom        string    `json:"edited_from,omitempty"`
-	CreatedAt         time.Time `json:"created_at"`
-	ExpiresAt         time.Time `json:"expires_at"`
+	Fingerprint       string                    `json:"fingerprint"`
+	EditedFingerprint string                    `json:"edited_fingerprint,omitempty"`
+	EditedText        string                    `json:"edited_text,omitempty"`
+	EditedFrom        string                    `json:"edited_from,omitempty"`
+	EditReason        proto.VoiceLintEditReason `json:"edit_reason,omitempty"`
+	CreatedAt         time.Time                 `json:"created_at"`
+	ExpiresAt         time.Time                 `json:"expires_at"`
 }
 
 type detachedGrantBook struct {
@@ -96,7 +97,7 @@ func (s *Service) putDetachedGrant(ctx context.Context, ix proto.Interaction, r 
 		sameEditedFP := old.EditedFingerprint == editedFingerprint ||
 			old.EditedFingerprint == "" && old.EditedFrom == "" ||
 			old.EditedFingerprint != "" && editedFingerprint != "" && commandgate.FingerprintMatches(old.EditedFingerprint, editedFingerprint)
-		if commandgate.FingerprintMatches(old.Fingerprint, fingerprint) && old.EditedText == r.EditedText && sameEditedFP {
+		if commandgate.FingerprintMatches(old.Fingerprint, fingerprint) && old.EditedText == r.EditedText && old.EditReason == r.EditReason && sameEditedFP {
 			return nil
 		}
 		return errors.New("the approval already has a different continuation grant")
@@ -122,6 +123,7 @@ func (s *Service) putDetachedGrant(ctx context.Context, ix proto.Interaction, r 
 		EditedFingerprint: editedFingerprint,
 		EditedText:        r.EditedText,
 		EditedFrom:        editedFrom,
+		EditReason:        r.EditReason,
 		CreatedAt:         now,
 		ExpiresAt:         now.Add(detachedGrantTTL),
 	}
@@ -210,6 +212,7 @@ func (s *Service) consumeDetachedGrant(ctx context.Context, ix proto.Interaction
 			Allow:      &allow,
 			ApprovalID: id,
 			EditedText: grant.EditedText,
+			EditReason: grant.EditReason,
 			Message:    "Allowed once by the earlier approval of this exact call.",
 		}
 		if matchedEdited {

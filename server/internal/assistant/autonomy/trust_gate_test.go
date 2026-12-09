@@ -990,6 +990,30 @@ func TestDelegatedPhoneCardAsksPrivacyOnce(t *testing.T) {
 	}
 }
 
+func TestAutonomyGatesDegradeVoiceLintHardBlocksToOwnerApproval(t *testing.T) {
+	trustedMain := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	ix := proto.Interaction{
+		Kind:         proto.IxPermission,
+		ToolName:     "message_send",
+		EditableText: "I'll go ahead and update your config.",
+		LintReport: &proto.VoiceLintReport{
+			Lang: proto.VoiceLintLangEn,
+			HardBlocks: []proto.VoiceLintHardBlock{
+				{Code: proto.VoiceLintHardBlockCodeUNPROMPTEDCOMMITMENT, Msg: "Unprompted commitment"},
+			},
+		},
+	}
+	for name, dec := range map[string]GateDecision{
+		"prepared": EvaluatePreparedCard(trustedMain, ix, unasked(t), nil),
+		"hub":      EvaluateHubCard(trustedMain, ix, false, unasked(t)),
+		"agent":    EvaluateAgentCard(trustedMain, ix, false, unasked(t)),
+	} {
+		if dec.Allowed() || dec.Reason() != "voice_lint_hard_blocks" {
+			t.Errorf("%s: got allowed=%v reason=%q, want allowed=false reason=voice_lint_hard_blocks", name, dec.Allowed(), dec.Reason())
+		}
+	}
+}
+
 // privacy answers a gate's privacy-space question with in.
 func privacy(in bool) func() bool { return func() bool { return in } }
 

@@ -10,6 +10,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -166,6 +167,7 @@ func (s *Service) AskCard(ctx context.Context, ix proto.Interaction) (proto.Reso
 // callers that supply an executable owner operation get CanClarify.
 func (s *Service) AskPreparedCard(ctx context.Context, ix proto.Interaction, op approvalops.Operation) (approvalops.Outcome, error) {
 	ix.SenderOptions, ix.DefaultSender = nil, ""
+	outboundvoice.ScrubIngress(&ix)
 	return s.waitPreparedCard(ctx, ix, op)
 }
 
@@ -199,6 +201,7 @@ func (b *BusHub) discardPreparedHub(ctx context.Context, interactionID, status s
 // and replacement scope are public; the apply closure remains in the hub.
 func (b *BusHub) askPreparedHub(ctx context.Context, ix proto.Interaction, replacement string) (approvalops.Outcome, error) {
 	ix.SenderOptions, ix.DefaultSender = nil, ""
+	outboundvoice.ScrubIngress(&ix)
 	deniedText := "The user declined the change: nothing changed."
 	unansweredText := prompts.RenderSettingUnanswered()
 	op := approvalops.Operation{

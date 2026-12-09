@@ -125,10 +125,25 @@ func localizeVoiceHubError(l i18n.Lang, msg string) (string, bool) {
 		strings.Contains(low, "edited message text must be valid utf-8"),
 		strings.Contains(low, "invalid mention in message_send"):
 		return i18n.T(l, "voice-session.edited_text_invalid"), true
-	case strings.Contains(low, "permission resolution requires allow"):
+	case strings.Contains(low, "permission resolution requires allow"),
+		strings.Contains(low, "voice_lint_ack_required"),
+		strings.Contains(low, "review and acknowledge the highlighted fact warnings"),
+		strings.Contains(low, "approved_text_mismatch"),
+		strings.Contains(low, "approved text did not match the draft on this card"),
+		strings.Contains(low, "invalid_edit_reason"),
+		strings.Contains(low, "invalid edit reason"):
 		return i18n.T(l, "voice-session.outbound_approval_on_screen"), true
 	}
 	return msg, false
+}
+
+// localizeVoiceHubCodeOrError checks structured hub error codes first, then falls back to message matching.
+func localizeVoiceHubCodeOrError(l i18n.Lang, code, msg string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "voice_lint_ack_required", "approved_text_mismatch", "invalid_edit_reason":
+		return i18n.T(l, "voice-session.outbound_approval_on_screen"), true
+	}
+	return localizeVoiceHubError(l, msg)
 }
 
 func (h *hubClient) call(ctx context.Context, method, path string, body, out any) error {

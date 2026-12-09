@@ -340,10 +340,10 @@ func cardsOf(ixs []proto.Interaction, t *boundTarget) []prompts.VoiceCard {
 	return out
 }
 
-// requiresScreenConfirm reports whether ix requires choosing a sender identity or reviewing/editing
-// outbound text on a screen surface (Web or Lark card) rather than voice.
+// requiresScreenConfirm reports whether ix requires choosing a sender identity, reviewing/editing
+// outbound text, or acknowledging voice-lint hard blocks on a screen surface (Web or Lark card) rather than voice.
 func requiresScreenConfirm(ix proto.Interaction) bool {
-	return len(ix.SenderOptions) > 0 || ix.EditableText != ""
+	return len(ix.SenderOptions) > 0 || ix.EditableText != "" || ix.HasVoiceLintHardBlocks()
 }
 
 const sessionReviewTool = "persona_session_review"

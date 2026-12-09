@@ -17,6 +17,7 @@ func TestPlainAllowWithEditedText(t *testing.T) {
 	}{
 		{"allow and text", Resolution{Allow: &yes, EditedText: "edited"}, true},
 		{"allow text and selected sender", Resolution{Allow: &yes, EditedText: "edited", SelectedSender: "larkcli:bot"}, true},
+		{"allow text and voice gate fields", Resolution{Allow: &yes, EditedText: "edited", AckHardBlocks: true, ApprovedTextSHA256: DraftSHA256("edited"), EditReason: VoiceLintEditReasonFactError}, true},
 		{"allow text selected sender and always", Resolution{Allow: &yes, EditedText: "edited", SelectedSender: "larkcli:bot", Always: true}, false},
 		{"no text", Resolution{Allow: &yes}, false},
 		{"deny with text", Resolution{Allow: &no, EditedText: "edited"}, false},
@@ -75,5 +76,50 @@ func TestEditedExecutionErrorNotice(t *testing.T) {
 	}
 	if !strings.Contains(truncated, "…(truncated)") {
 		t.Fatalf("oversized notice did not mark truncation (len=%d)", len(truncated))
+	}
+}
+
+func TestDraftSHA256AndVoiceLintWire(t *testing.T) {
+	if got, want := DraftSHA256("hello\r\nworld\r!"), DraftSHA256("hello\nworld\n!"); got != want {
+		t.Fatalf("CRLF/CR normalization mismatch: %q != %q", got, want)
+	}
+	if got := DraftSHA256("abc"); got != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+		t.Fatalf("DraftSHA256(abc) = %q", got)
+	}
+	ix := Interaction{
+		ID:          "ix_1",
+		Kind:        IxPermission,
+		DraftSHA256: DraftSHA256("draft"),
+		LintReport: &VoiceLintReport{
+			Lang: VoiceLintLangEn,
+			HardBlocks: []VoiceLintHardBlock{{
+				Code:         VoiceLintHardBlockCodePOLARITYFLIP,
+				Msg:          "Possible dropped negation.",
+				SourceClause: "not phone numbers",
+				OutClause:    "phone numbers",
+			}},
+		},
+	}
+	if !ix.HasVoiceLintHardBlocks() {
+		t.Fatal("expected HasVoiceLintHardBlocks=true")
+	}
+	raw, err := json.Marshal(ix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var round Interaction
+	if err := json.Unmarshal(raw, &round); err != nil {
+		t.Fatal(err)
+	}
+	if !round.HasVoiceLintHardBlocks() || round.DraftSHA256 != ix.DraftSHA256 || round.LintReport.HardBlocks[0].Code != VoiceLintHardBlockCodePOLARITYFLIP {
+		t.Fatalf("round-trip mismatch: %+v", round)
+	}
+	if AutonomousApprovalEligible(ix) {
+		t.Fatal("AutonomousApprovalEligible must return false when HasVoiceLintHardBlocks is true")
+	}
+	ix.LintReport = nil
+	ix.ToolName = "message_send"
+	if !AutonomousApprovalEligible(ix) {
+		t.Fatal("AutonomousApprovalEligible should allow clean message_send permission without hard blocks")
 	}
 }

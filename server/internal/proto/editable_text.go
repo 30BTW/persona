@@ -1,6 +1,8 @@
 package proto
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"reflect"
 	"strings"
 	"unicode/utf8"
@@ -8,15 +10,23 @@ import (
 
 const maxEditedExecutionErrorBytes = 16000
 
-// PlainAllowWithEditedText reports whether r is only an Allow with edited_text (plus an optional selected_sender,
-// which callers still validate against the card's SenderOptions). Such an answer is valid only on a card whose
-// EditableText says its asker can apply the edit; every other answer field would make it a different action.
+// PlainAllowWithEditedText reports whether r is only an Allow with edited_text (plus optional selected_sender and
+// voice-gate metadata validated separately by the server). Such an answer is valid only on a card whose EditableText
+// says its asker can apply the edit; every other answer field would make it a different action.
 func (r Resolution) PlainAllowWithEditedText() bool {
 	if r.Allow == nil || !*r.Allow || r.EditedText == "" {
 		return false
 	}
 	r.Allow, r.EditedText, r.SelectedSender = nil, "", ""
+	r.AckHardBlocks, r.ApprovedTextSHA256, r.EditReason = false, "", ""
 	return reflect.ValueOf(r).IsZero()
+}
+
+// DraftSHA256 returns the lowercase hex SHA-256 digest of text after normalizing CRLF and CR line endings to LF.
+func DraftSHA256(text string) string {
+	norm := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	sum := sha256.Sum256([]byte(norm))
+	return hex.EncodeToString(sum[:])
 }
 
 // EditedExecutionErrorNotice returns a concise notice preserving the owner's approved edited_text when downstream

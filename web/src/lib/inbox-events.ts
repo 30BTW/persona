@@ -10,6 +10,7 @@
 import { t } from "../i18n";
 import type { DocChange, InboxItem } from "./inbox";
 import type { InboxSuggestionOffers } from "./inbox-offers-wire";
+import type { VoiceLintReport } from "./voice-lint-wire";
 import { countProseMentionNames } from "./lark-people";
 import type { Route } from "./router";
 
@@ -69,6 +70,8 @@ export interface InboxSuggestion extends InboxSuggestionOffers {
   at?: string;
   /** The conversation the item was handed to that handed it in (Hand to AI); absent for the item's own AI twin. */
   conversation?: { machine_id: string; session_id: string };
+  /** Server-computed deterministic voice and fact lint report for reply suggestions. */
+  lint_report?: VoiceLintReport;
 }
 
 /** A server-kept reply attempt. Its text is the actual confirmed payload, including edits. */

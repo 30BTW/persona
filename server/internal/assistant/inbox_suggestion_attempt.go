@@ -232,6 +232,7 @@ func sameReplySuggestionMode(a, b *InboxSuggestion, ignoreDraftingProvenance boo
 	x.Changes, y.Changes = nil, nil
 	x.Mentions, y.Mentions = nil, nil
 	x.ReplyPolicy, y.ReplyPolicy = nil, nil
+	x.LintReport, y.LintReport = nil, nil
 	x.Version, y.Version, x.At, y.At = 0, 0, time.Time{}, time.Time{}
 	return reflect.DeepEqual(x, y)
 }

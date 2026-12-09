@@ -62,5 +62,9 @@
   "tone_adapt_unavailable": "语气转换暂时不可用，请检查模型配置或稍后重试。",
   "tone_adapt_invariant_failed": "未能安全完成语气转换（检测到链接、@提及、代码或数字时间可能发生变化），已保留原文。",
   "drafted_hours_ago_one": "这是 {count} 小时前起草的",
-  "drafted_hours_ago_other": "这是 {count} 小时前起草的"
+  "drafted_hours_ago_other": "这是 {count} 小时前起草的",
+  "voice_lint_hard_block_warning": "【发送前核对】发现 {count} 项事实或承诺风险：{summary}",
+  "voice_lint_ack_required": "请先修改正文，或勾选确认已核对上述风险后再允许发送。",
+  "approved_text_mismatch": "批准的正文与当前草稿不一致，未发送，请刷新卡片后重新核对。",
+  "invalid_edit_reason": "修改原因无效；仅在编辑正文或拒绝草稿时可填写修改原因。"
 }

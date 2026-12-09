@@ -347,6 +347,11 @@ def memory_dream_statuses():
         yield "MemoryDreamStatus", where, case["expected"]
 
 
+def voice_lint_values():
+    for where, case in domain_cases("voice-lint"):
+        yield case["expected"]["definition"], f"{where}.expected.value", case["expected"]["value"]
+
+
 SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "card-actions.schema.json": card_actions,
            "card-links.schema.json": card_links,
@@ -369,6 +374,7 @@ SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "todo-board.schema.json": todo_boards,
            "todo-external-run.schema.json": todo_external_runs,
            "todo-view.schema.json": todo_views, "todo-wait.schema.json": todo_waits,
+           "voice-lint.schema.json": voice_lint_values,
            "weekly-review.schema.json": weekly_reviews}
 
 
