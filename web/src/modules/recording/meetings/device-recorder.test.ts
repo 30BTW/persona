@@ -385,4 +385,89 @@ describe("device-mode meeting recorder", () => {
     expect(mock.cancelCount).toBe(1);
     expect(r.recording()?.phase).toBe("starting");
   });
+
+  it("cancels a late-starting helper, skips readyTimer, and preserves clean cancel state when cancelled mid-start", async () => {
+    const mock = createBridgeMock(true);
+    let resolveStart!: (res: { ok: boolean; error?: "unavailable" }) => void;
+    (mock.bridge.startMeetingTranscription as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise((res) => { resolveStart = res; }),
+    );
+    vi.stubGlobal("window", {
+      personaDesktop: mock.bridge,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+    const h = createHarness();
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+
+    const starting = r.startRecording("mic", "Cancel mid-start", "device");
+    await settle();
+    expect(r.recording()?.phase).toBe("starting");
+
+    r.cancelStartingRecording();
+    expect(mock.cancelCount).toBe(1);
+    expect(r.recording()).toMatchObject({ phase: "failed", error: null });
+
+    resolveStart({ ok: true });
+    await starting;
+
+    // Late start resolution must cancel the newly started native engine and must not leak a 120s readyTimer.
+    expect(mock.cancelCount).toBe(2);
+    expect(h.timers.filter((t) => !t.cleared && t.ms === 120_000)).toEqual([]);
+    expect(r.recording()).toMatchObject({ phase: "failed", error: null });
+
+    // Late start failure after cancel must not overwrite the clean cancelled state with an error banner.
+    r.clearRecording();
+    (mock.bridge.startMeetingTranscription as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise((res) => { resolveStart = res; }),
+    );
+    const starting2 = r.startRecording("mic", "Cancel before failure", "device");
+    await settle();
+    r.cancelStartingRecording();
+    resolveStart({ ok: false, error: "unavailable" });
+    await starting2;
+    expect(r.recording()).toMatchObject({ phase: "failed", error: null });
+
+    // Rejected initial upload after cancel must not overwrite the clean cancelled state either.
+    r.clearRecording();
+    let rejectUpload!: (err: Error) => void;
+    h.deps.upload.mockImplementationOnce(() => new Promise((_res, rej) => { rejectUpload = rej; }));
+    const starting3 = r.startRecording("mic", "Cancel before upload fails", "device");
+    r.cancelStartingRecording();
+    rejectUpload(new Error("network down"));
+    await starting3;
+    expect(r.recording()).toMatchObject({ phase: "failed", error: null });
+  });
+
+  it("does not arm readyTimer after ready arrives before startMeetingTranscription resolves and clears stop flush timer", async () => {
+    const mock = createBridgeMock(true);
+    let resolveStart!: (res: { ok: boolean }) => void;
+    (mock.bridge.startMeetingTranscription as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise((res) => { resolveStart = res; }),
+    );
+    vi.stubGlobal("window", {
+      personaDesktop: mock.bridge,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+    const h = createHarness();
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+
+    const starting = r.startRecording("mic", "Early ready", "device");
+    await settle();
+    mock.emit({ type: "ready" });
+    expect(r.recording()?.phase).toBe("recording");
+
+    resolveStart({ ok: true });
+    await starting;
+    expect(h.timers.filter((t) => !t.cleared && t.ms === 120_000)).toEqual([]);
+
+    const stopping = r.stopRecording();
+    mock.emit({ type: "line", start: 0, end: 1, text: "Final sentence." });
+    mock.emit({ type: "ended" });
+    await stopping;
+    expect(h.timers.filter((t) => !t.cleared && t.ms === 4_000)).toEqual([]);
+  });
 });

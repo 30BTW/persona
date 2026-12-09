@@ -221,6 +221,7 @@ export class DeviceMeetingController {
     try {
       await this.uploadState(false);
     } catch (e) {
+      if (this.disposed || this.ending) return;
       const code = errorInfo(e).code;
       this.cb.patch({ phase: "failed", error: code && /^[a-z_]+$/.test(code) ? code : "upload", link: "down" });
       return;
@@ -231,6 +232,11 @@ export class DeviceMeetingController {
 
     try {
       const res = await bridge!.startMeetingTranscription!({ lang: this.language });
+      if (this.disposed || this.ending) {
+        this.detachBridge();
+        if (res.ok && !this.disposed) bridge!.cancelMeetingTranscription?.();
+        return;
+      }
       if (!res.ok) {
         this.detachBridge();
         this.cb.patch({ phase: "failed", error: mapHelperError(res.error ?? "unavailable"), link: "down" });
@@ -238,10 +244,13 @@ export class DeviceMeetingController {
       }
     } catch {
       this.detachBridge();
+      if (this.disposed || this.ending) return;
       this.cb.patch({ phase: "failed", error: "failed", link: "down" });
       return;
     }
-    this.readyTimer = this.deps.setTimer(() => this.onReadyTimeout(), READY_TIMEOUT_MS);
+    if (this.cb.state()?.phase === "starting") {
+      this.readyTimer = this.deps.setTimer(() => this.onReadyTimeout(), READY_TIMEOUT_MS);
+    }
   }
 
   pause(on: boolean): void {
@@ -294,12 +303,14 @@ export class DeviceMeetingController {
 
     // Flush remaining finalized lines to POST /live (best effort, bounded).
     if (!this.liveStopped && this.segments.length > (this.liveNext ?? 0)) {
+      let flushTimer: unknown = null;
       await Promise.race([
         this.kickLive(),
         new Promise<void>((resolve) => {
-          this.deps.setTimer(resolve, LIVE_FLUSH_TIMEOUT_MS);
+          flushTimer = this.deps.setTimer(resolve, LIVE_FLUSH_TIMEOUT_MS);
         }),
       ]);
+      if (flushTimer !== null) this.deps.clearTimer(flushTimer);
     }
     this.liveStopped = true;
     this.deps.clearTimer(this.liveRetryTimer);
