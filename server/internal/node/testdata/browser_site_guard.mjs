@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 const source = readFileSync(process.argv[2], "utf8");
 const scenario = process.env.PERSONA_BROWSER_SITE_SCENARIO || "allow";
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+const nativeJSONParse = JSON.parse;
+const nativeJSONStringify = JSON.stringify;
+const nativeString = String;
+const openedSpaces = [];
 
 function event(url, resourceType, requestId) {
   return {
@@ -34,13 +38,13 @@ class FakePage {
   }
 
   async goto(url, options = {}) {
-    this.gotoCalls.push(url);
+    this.gotoCalls[this.gotoCalls.length] = url;
     this.current = new URL(url).href;
     if (scenario === "redirect" && url.startsWith("https://allowed.example/")) {
-      setTimeout(() => this.queued.push(event("https://evil.example/redirected", "Document", "redirect-1")), 10);
+      setTimeout(() => { this.queued[this.queued.length] = event("https://evil.example/redirected", "Document", "redirect-1"); }, 10);
     }
     if (scenario === "subresource") {
-      setTimeout(() => this.queued.push(event("https://images.example/pixel.png", "Image", "image-1")), 10);
+      setTimeout(() => { this.queued[this.queued.length] = event("https://images.example/pixel.png", "Image", "image-1"); }, 10);
     }
     return { url: this.current, options };
   }
@@ -50,12 +54,14 @@ class FakePage {
   }
 
   async cdp(method, params = {}) {
-    this.calls.push({ method, params });
+    this.calls[this.calls.length] = { method, params };
     if (method === "Page.getFrameTree") {
       return { frameTree: { frame: { id: "main" } } };
     }
     if (method === "Page.navigate") {
-      this.current = params.url;
+      const wire = nativeJSONStringify(params);
+      this.current = nativeJSONParse(wire).url;
+      return { wire };
     }
     if (method === "Fetch.continueRequest" && params.requestId === "image-1") {
       console.error("subresource-continued");
@@ -107,6 +113,7 @@ class FakePage {
 const first = new FakePage();
 const task = {
   page: () => first,
+  getPage: async () => first,
   pages: async () => [first],
   tabs: async () => [{ targetId: "one", url: first.current, label: "Main", active: true, openedBy: "persona", page: first }],
   newPage: async () => new FakePage("p2"),
@@ -115,11 +122,16 @@ const task = {
     return page;
   },
   userPage: () => null,
-  cdp: async (method, params = {}) => ({ method, wire: JSON.stringify(params) }),
-  finish: async () => ({}),
+  cdp: async (method, params = {}) => ({
+    method: nativeString(method),
+    wireMethod: nativeJSONParse(nativeJSONStringify(method)),
+    wire: nativeJSONStringify(params),
+  }),
+  finish: async () => ({ spaces: openedSpaces }),
 };
 
-globalThis.taskSpace = async () => {
+globalThis.taskSpace = async (name) => {
+  openedSpaces[openedSpaces.length] = nativeString(name ?? "");
   if (scenario === "current-disallowed") first.current = "https://evil.example/";
   return task;
 };
