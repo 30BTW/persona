@@ -294,9 +294,9 @@ func TestAutomaticAdmissionFailureAndRetrySharePlanCard(t *testing.T) {
 	if refused || !strings.Contains(started, "automatic start initiated") || planID(t, started) != failed.ID {
 		t.Fatalf("retry did not start the same plan: %t %s", refused, started)
 	}
-	waitFor(t, "the retried Agent to link", func() bool {
+	waitFor(t, "the retried Agent to link", func() bool { // and its start to finish the plan update read below
 		retried, ok := todoByTitle(s, failed.Tasks[0].Title)
-		return ok && len(retried.Agents) == 1
+		return ok && len(retried.Agents) == 1 && s.taskStarting.Load() == 0
 	})
 	retried, _ := todoByTitle(s, failed.Tasks[0].Title)
 	if todoCount(s) != 2 || len(startsOf(f)) != 1 || retried.PlanID != failed.ID || retried.Agents[0].SessionID == oldSession {

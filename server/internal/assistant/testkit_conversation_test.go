@@ -2199,6 +2199,35 @@ func stopHolds(t *testing.T, s *Service) {
 	})
 }
 
+// quiesceRelaysBeforeRestore, at the test's end, waits for s's relay drains to end and stops the timers they and the test
+// armed (holds), so no drain of s runs on into the package vars a later cleanup or test writes.
+func quiesceRelaysBeforeRestore(t testing.TB, s *Service) {
+	t.Helper()
+	t.Cleanup(func() {
+		waitFor(t, "relay drains to finish", func() bool {
+			s.relays.mu.Lock()
+			defer s.relays.mu.Unlock()
+			for id, timer := range s.relays.holds {
+				if timer != nil {
+					timer.Stop()
+				}
+				delete(s.relays.holds, id)
+			}
+			for _, active := range s.relays.draining {
+				if active {
+					return false
+				}
+			}
+			for _, count := range s.relays.drainActive {
+				if count > 0 {
+					return false
+				}
+			}
+			return true
+		})
+	})
+}
+
 // queuedRelays is a copy of conversation id's queue.
 func queuedRelays(s *Service, id string) []relayMsg {
 	b := &s.relays

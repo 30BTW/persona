@@ -114,11 +114,14 @@ func (r *managerCardRun) workState() proto.WorkState {
 		At: time.Now().UTC(), Line: "Waiting for your reply in the conversation", Questions: []proto.Question{{Question: relayStatement}}}
 }
 
-// publish sends the snapshot and waits for card id among the fleet's pending cards (askOnPhone registers it).
+// publish sends the snapshot and waits for card id among the fleet's pending cards (askOnPhone registers it) with its
+// announcement done, then for what the session lists started (#25290). The announcement routes the card to the main
+// conversation, and that route and the lists publish snapshots that would replace one the test takes after this.
 func (r *managerCardRun) publish(t *testing.T, id string) {
 	t.Helper()
 	r.s.publish(t.Context())
-	waitFor(t, "the manager's card among the pending cards", func() bool { _, ok := r.s.pendingIx(id); return ok })
+	waitFor(t, "the manager's card among the pending cards", func() bool { return cardAwaited(r.s, id) })
+	settleOriginsBackfill(t, r.s)
 }
 
 // show has the node list the conversation as row.

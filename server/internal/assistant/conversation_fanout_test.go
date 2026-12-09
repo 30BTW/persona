@@ -488,7 +488,7 @@ func TestConversationSendDeferredWakeCrashWhileClaimedRecovery(t *testing.T) {
 			t.Fatal("restoreDelayedWaits returned false")
 		}
 		waitFor(t, "recovered claimed wake to deliver once", func() bool {
-			return f.sentTo("lead3") == 1 && len(fanoutWaitsOf(t, second)) == 0
+			return f.sentTo("lead3") == 1 && len(fanoutWaitsOf(t, second)) == 0 && drainFinished(second, "lead3")
 		})
 	})
 

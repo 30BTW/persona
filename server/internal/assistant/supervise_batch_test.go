@@ -244,9 +244,11 @@ func TestSupervisionBatchImmediateRescreensReleasedIdleWake(t *testing.T) {
 				t.Fatalf("idle delivered = %v, want %v: %s", got, tc.wantIdle, text)
 			}
 			if !tc.wantIdle {
+				s.supervise.digestMu.Lock() // a digest rescreening the released idle holds it out of pending until it ends
 				s.supervise.mu.Lock()
 				deferred, ok := s.supervise.pending[idle.id()]
 				s.supervise.mu.Unlock()
+				s.supervise.digestMu.Unlock()
 				if !ok || deferred.batchTo != "" || !deferred.batchUntil.IsZero() {
 					t.Fatalf("deferred idle retained its released batch: pending=%v signal=%+v", ok, deferred)
 				}

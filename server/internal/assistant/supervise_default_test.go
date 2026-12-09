@@ -610,11 +610,7 @@ func TestLegacySideDrainingReviewRehomesAfterRestart(t *testing.T) {
 	side := proto.Session{SessionID: "side1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 	f.setSessions("server", main, lead, side)
 	s.drainRelays("server", []proto.Session{side})
-	select {
-	case <-h.started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the old side did not start draining its queued review")
-	}
+	recvWithin(t, h.started, 5*time.Second, "the old side did not start draining its queued review")
 
 	s.backfillPlanSupervisors(ctx)
 	// A second restart before main's send must not let the old draining head acknowledge the replayed outbox signal.
@@ -675,11 +671,7 @@ func TestLegacySideDrainingTextNoticeRehomesAfterRestart(t *testing.T) {
 	side := proto.Session{SessionID: "side1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 	f.setSessions("server", main, lead, side)
 	s.drainRelays("server", []proto.Session{side})
-	select {
-	case <-h.started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the old side did not start draining its pre-structured notice")
-	}
+	recvWithin(t, h.started, 5*time.Second, "the old side did not start draining its pre-structured notice")
 
 	s.backfillPlanSupervisors(ctx)
 	setSuperviseTimingsForTest(s, superviseTimings{gather: 1, every: 1, urgent: time.Hour})

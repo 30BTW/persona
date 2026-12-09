@@ -1041,6 +1041,7 @@ func TestAgentStartConfirmationWithdrawsDrainingStartUnknown(t *testing.T) {
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	presenceTimes(t, 0, 0)
 	ownerTurnTimes(t, 0, 0)
+	quiesceRelaysBeforeRestore(t, s)
 	todo, err := s.createTodo(context.Background(), "Confirm during a send", "", "conv1", "")
 	if err != nil {
 		t.Fatal(err)
@@ -1058,11 +1059,7 @@ func TestAgentStartConfirmationWithdrawsDrainingStartUnknown(t *testing.T) {
 	setHub(s, hub)
 	idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 	s.drainRelays("server", []proto.Session{idle})
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("the queue head did not enter its first send")
-	}
+	recvWithin(t, started, time.Second, "the queue head did not enter its first send")
 	if text := <-hub.attempts; !strings.Contains(text, "stale unknown start") {
 		t.Fatalf("the first send fixture = %q", text)
 	}
@@ -1073,7 +1070,7 @@ func TestAgentStartConfirmationWithdrawsDrainingStartUnknown(t *testing.T) {
 	waitFor(t, "the failed first send to settle", func() bool { return !drainingNow(s, "conv1") })
 	simulateSupervisionRestart(t, s)
 	s.drainRelays("server", []proto.Session{idle})
-	waitFor(t, "the withdrawn head to leave the queue", func() bool { return s.queuedFor("conv1") == 0 })
+	waitFor(t, "the withdrawn head to leave the queue", func() bool { return s.queuedFor("conv1") == 0 && drainFinished(s, "conv1") })
 	s.superviseTimes = superviseTimings{gather: 1, every: 1, urgent: 1}
 	s.sendDigest(context.Background())
 	select {

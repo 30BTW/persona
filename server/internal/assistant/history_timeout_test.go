@@ -61,7 +61,7 @@ func newFleetTestOn(t *testing.T, st Store, mutate ...func(*Options)) *fleetTest
 	f := newFakeHub()
 	d := newFleetDevs()
 	d.add("mac", "Mac")
-	opts := Options{Hub: f, Store: func() Store { return st }, Logf: t.Logf, Devices: d}
+	opts := Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Devices: d}
 	for _, fn := range mutate {
 		if fn != nil {
 			fn(&opts)

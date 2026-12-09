@@ -110,6 +110,7 @@ func TestMachineFallbackMovesMainWhenOfflinePastThresholdAndDrainsUndelivered(t 
 //     and drains queued relay supervision messages.
 func TestMachineFallbackMovesLeaderPreservesSupervisionAndDrainsRelay(t *testing.T) {
 	r := newMachineFallbackRig(t)
+	quiesceRelaysBeforeRestore(t, r.s)
 	ctx := context.Background()
 	mins := 5
 	setSettings(t, r.s, func(cfg *Settings) {

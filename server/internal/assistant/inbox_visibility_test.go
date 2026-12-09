@@ -814,6 +814,7 @@ func TestInboxVisibilityRejectedHandoffVetoBeforeModel(t *testing.T) {
 		if _, err := mainSuggest(h, "m1", `{"item":"lark:f1:100","kind":"agent","text":"SECRET-HANDOFF-SUGGESTION"}`); err != nil {
 			t.Fatal(err)
 		}
+		synctest.Wait() // its needs-you count reads the item in the background
 		it.Source = "lark"
 		it.Lark.FeedID = "synthetic-private"
 		it.Title = "SECRET-HANDOFF-TITLE"
@@ -835,11 +836,7 @@ func TestInboxVisibilityRejectedHandoffVetoBeforeModel(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		select {
-		case <-fresh:
-		case <-time.After(3 * time.Second):
-			t.Fatal("the rejected handoff notice never re-read fresh visibility")
-		}
+		recvWithin(t, fresh, 3*time.Second, "the rejected handoff notice never re-read fresh visibility")
 		// Let a broken implementation finish an asynchronous send after the configuration hook before the negative assertion.
 		synctest.Wait()
 		notes := strings.Join(notesOf(h.f, "m1"), "\n")

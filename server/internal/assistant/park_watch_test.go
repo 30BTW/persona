@@ -443,7 +443,7 @@ func pendingWatchCard(t *testing.T, e *routeEnv) proto.Interaction {
 		t.Fatalf("watch cards waiting = %d, want 1", len(cards))
 	}
 	e.s.askOnPhone(e.s.pendingQuestions())
-	e.waitPendingID(cards[0].ID)
+	waitFor(t, "card "+cards[0].ID, func() bool { return cardAwaited(e.s, cards[0].ID) }) // the route reads askHoldFor
 	return cards[0]
 }
 

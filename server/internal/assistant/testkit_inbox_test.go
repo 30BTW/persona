@@ -2299,8 +2299,9 @@ func newQuietServiceOnHub(t testing.TB, f *fakeHub, st Store, times superviseTim
 	}
 	s := newServiceOnOpts(t, f, st, opts)
 	// Cleanups run last registered first: the digest and notice timers below are stopped and drained, then the
-	// answered cards' hooks still running are waited for (they read the reach timings, tasks_follow.go), and only
-	// then are the timings above put back.
+	// answered cards' hooks still running are waited for (they read the reach timings, tasks_follow.go), then the relay
+	// drains all these started, whose retry timers would fire into later tests, and only then are the timings put back.
+	quiesceRelaysBeforeRestore(t, s)
 	t.Cleanup(func() { waitAnsweredCardHooks(t, s) })
 	t.Cleanup(s.stopQuietTimers)
 	superviseTimed(t, s, times)

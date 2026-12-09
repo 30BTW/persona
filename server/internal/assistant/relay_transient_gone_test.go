@@ -13,33 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func quiesceRelaysBeforeRestore(t *testing.T, s *Service) {
-	t.Helper()
-	t.Cleanup(func() {
-		waitFor(t, "relay drains to finish", func() bool {
-			s.relays.mu.Lock()
-			defer s.relays.mu.Unlock()
-			for id, timer := range s.relays.holds {
-				if timer != nil {
-					timer.Stop()
-				}
-				delete(s.relays.holds, id)
-			}
-			for _, active := range s.relays.draining {
-				if active {
-					return false
-				}
-			}
-			for _, count := range s.relays.drainActive {
-				if count > 0 {
-					return false
-				}
-			}
-			return true
-		})
-	})
-}
-
 func TestDrainRelaysDefersTransientGoneForLogicalPlaceholderAndDeliversWhenListed(t *testing.T) {
 	ctx := context.Background()
 	gap := relayRetryGap

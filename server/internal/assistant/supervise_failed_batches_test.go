@@ -801,7 +801,10 @@ func TestRemediableFailedStartBatchesWithoutDelayingRetry(t *testing.T) {
 	if err != nil || !strings.Contains(res, "starting again") {
 		t.Fatalf("the notification window delayed the leader's retry: %q, %v", res, err)
 	}
-	waitFor(t, "the retry to start before the notification boundary", func() bool { return len(todoNow(s, second.ID).Agents) == 1 })
+	waitFor(t, "the retry to start before the notification boundary", func() bool { // and to settle its remedy after the link
+		r := remedyState(t, s, "plan_leader_remediable")
+		return len(todoNow(s, second.ID).Agents) == 1 && (r == nil || r.State != remedying)
+	})
 	if got := len(supervisionTo(f, "lead1", sigFailed)); got != 1 {
 		t.Fatalf("the successful retry released an old failure early: %d rounds", got)
 	}

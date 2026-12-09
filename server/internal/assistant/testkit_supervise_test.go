@@ -1379,7 +1379,9 @@ func newConversationPlanServiceOn(t *testing.T, st Store, conversation string, a
 	if !strings.Contains(res, "You supervise them") {
 		t.Fatalf("the leader conversation is not told who supervises: %s", res)
 	}
-	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })
+	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 && s.taskStarting.Load() == 0 })
+	tokenSendDone(t, s, "box") // tests swap the hub next: the link's detached to-do token sync and the tab naming call it
+	waitAgentTabNaming(t, s)
 	todo := onlyTodo(s)
 	if v := todo.Supervision; v == nil || v.Supervisor != conversation || len(v.DoneWhen) != 1 {
 		t.Fatalf("supervision = %+v", todo.Supervision)
@@ -2097,7 +2099,8 @@ func newSupervisedServiceOnHub(t *testing.T, f *fakeHub, st Store, opts Options)
 	if _, err := s.toolTaskPlan(context.Background(), "conv1", raw); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })
+	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 && s.taskStarting.Load() == 0 })
+	waitAgentTabNaming(t, s) // the start's detached tab naming asks agent.title: callers count model and node calls
 	todo := onlyTodo(s)
 	if v := todo.Supervision; v == nil || len(v.DoneWhen) != 2 || v.ExpectMinutes != 30 || v.Supervisor != "conv1" {
 		t.Fatalf("supervision = %+v", todo.Supervision)

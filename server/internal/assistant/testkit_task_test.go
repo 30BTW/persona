@@ -2905,7 +2905,10 @@ func startedTask(t *testing.T, s *Service, f *fakeHub) Todo {
 	if _, err := s.toolTaskPlan(context.Background(), "conv1", planArgs(true)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })
+	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 && s.taskStarting.Load() == 0 })
+	// The start's detached tab naming asks agent.title; on a busy runner it came after a test swapped in its capturing
+	// model and was counted as one of that test's calls. Let it finish first.
+	waitAgentTabNaming(t, s)
 	return onlyTodo(s)
 }
 
