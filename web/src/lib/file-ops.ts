@@ -80,6 +80,7 @@ function uploadWithProgress(
   q: string,
   opts: { credential?: UploadCredential; signal?: AbortSignal; onProgress?: (sent: number, total: number) => void },
 ): Promise<Uploaded> {
+  const explicitCredential = opts.credential !== undefined;
   const credential = opts.credential ?? { owner: credentialOwner(), token: getToken() };
   return new Promise((resolve, reject) => {
     // XHR, not fetch: only it reports an upload's progress
@@ -100,7 +101,13 @@ function uploadWithProgress(
     };
     const current = () => {
       if (settled) return false;
-      if (opts.signal?.aborted || credential.owner !== credentialOwner() || credential.token !== getToken()) {
+      if (
+        opts.signal?.aborted
+        || (explicitCredential && !credential.token)
+        || credential.owner !== credentialOwner()
+        || credential.token !== getToken()
+        || credential.isAuthContextCurrent?.() === false
+      ) {
         cancel();
         return false;
       }
