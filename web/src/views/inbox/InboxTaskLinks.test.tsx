@@ -167,9 +167,9 @@ it("renders compact auto-forward badge, linked to-do fallback title, and fallbac
 });
 
 it.each([
-  ["en", "Routed to supervisor", "Forward failed", "The task is on hold", "No Agent is linked to this task", "No linked Agent is available", "The linked Agent has stopped", "The Agent's computer is offline"],
-  ["zh-Hans", "已转给督办对话", "自动转发失败", "任务搁置等待中", "此任务尚未关联 Agent", "没有可用的关联 Agent", "关联的 Agent 已停止", "Agent 所在的电脑已离线"],
-  ["ja", "監督チャットに転送", "自動転送に失敗", "タスクは保留中です", "このタスクにエージェントが紐づいていません", "利用できるエージェントがいません", "紐づいているエージェントが停止しています", "エージェントのコンピューターがオフラインです"],
+  ["en", "Routed to supervisor", "Forward failed", "The task is waiting", "No Agent is linked to this task", "No linked Agent is available", "The linked Agent has stopped", "The Agent's computer is offline"],
+  ["zh-Hans", "已转给督办对话", "自动转发失败", "任务等待中", "此任务尚未关联 Agent", "没有可用的关联 Agent", "关联的 Agent 已停止", "Agent 所在的电脑已离线"],
+  ["ja", "監督チャットに転送", "自動転送に失敗", "タスクは待機中です", "このタスクにエージェントが紐づいていません", "利用できるエージェントがいません", "紐づいているエージェントが停止しています", "エージェントのコンピューターがオフラインです"],
 ] as const)("renders routing feedback in %s and keeps diagnostics legible", async (lang, fallback, failed, parked, unlinked, unavailable, stopped, offline) => {
   await initI18n(lang);
   const renderForward = (status: "fallback" | "failed", reason: string) => {

@@ -330,8 +330,12 @@ describe("a to-do's page", () => {
     })]);
     expect(host.querySelector('[data-section="parked"]')?.textContent).toContain("上线新登录页");
     expect(host.querySelector('[data-section="done"]')?.textContent ?? "").not.toContain("上线新登录页");
-    expect(host.querySelector("header")?.textContent).toContain("等待外部 1");
-    expect(host.querySelector("header")?.textContent).toContain("暂无进展 0");
+    // the count sits on the parked section's own heading, under the badge's name (#27080 took the header's summary away)
+    const parkedHead = host.querySelector('[data-section="parked"] > button');
+    expect(parkedHead?.textContent).toContain("等待中");
+    expect(host.querySelector('[data-section="parked"] [data-todo]')?.textContent).toContain("等待中");
+    expect(parkedHead?.querySelector(".tabular-nums")?.textContent).toBe("1");
+    expect(host.querySelector('[data-section="shelved"]')).toBeNull();
   });
 
   it("submits an inline custom answer on the to-do's own page with immediate feedback and no navigation", async () => {

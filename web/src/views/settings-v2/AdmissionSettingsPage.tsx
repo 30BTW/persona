@@ -8,6 +8,7 @@ import { useStore } from "../../lib/store";
 import { Button, IconButton, Loading, Pill, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Tabs, type TabItem } from "../../ui/Tabs";
+import { scrollBehavior } from "../../ui/stream/motion";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { Group, RowFailed, SettingsHint, settingsInputClass } from "../settings/SettingsParts";
 import {
@@ -321,7 +322,7 @@ function AdmissionSettingsInner({ manager }: { manager: string }) {
 
   const handleCustomizeMachine = (machineId: string) => {
     setSelectedMachineId(machineId);
-    machineSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    machineSectionRef.current?.scrollIntoView?.({ behavior: scrollBehavior(), block: "start" });
   };
 
   if (loading && !view) {
