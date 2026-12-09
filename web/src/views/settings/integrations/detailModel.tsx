@@ -18,6 +18,7 @@ export interface IntegrationDetailModel {
   relatedIds(section: IntegrationSectionKind, kind: IntegrationKind, idsFromDomain: readonly string[]): readonly string[];
   externalSources(idsFromDomain: readonly string[], kind?: IntegrationKind): readonly string[];
   configurationGroups: readonly IntegrationConfigurationGroup[];
+  editableConfigurationGroups: readonly IntegrationConfigurationGroup[];
   configurationUnavailable?: boolean;
   credentialsReadOnly?: boolean;
   readConnectors(client: ScopedAssistantClient, fresh?: boolean): Promise<HubConnector[]>;

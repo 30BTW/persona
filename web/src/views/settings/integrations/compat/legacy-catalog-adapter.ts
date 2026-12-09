@@ -35,6 +35,7 @@ export function legacyDetailModel(ref: IntegrationDetailModel["ref"], canEdit: b
     relatedIds: (_, __, ids) => ids,
     externalSources: (ids) => canEdit ? ids : [],
     configurationGroups: canEdit ? INTEGRATION_CONFIGURATION_GROUPS : [],
+    editableConfigurationGroups: canEdit ? INTEGRATION_CONFIGURATION_GROUPS : [],
     readConnectors: readLegacyConnectors,
   };
 }

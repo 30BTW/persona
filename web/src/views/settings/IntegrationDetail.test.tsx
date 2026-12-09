@@ -460,6 +460,148 @@ describe("Integrations server detail", () => {
     return { items: [item], counts: { all: 1, channels: 1, data: 0, tools: 1 }, availability: [] };
   }
 
+  const relay: HubExtensionDetail = {
+    id: "sample-relay", name: "Sample Relay", kind: "process", source: "installed", status: "running", enabled: true,
+    form: { fields: [
+      { name: "relay_address", type: "string", title: "Relay address", section: "connection" },
+      { name: "delivery_label", type: "string", title: "Delivery label", section: "channel" },
+      { name: "inbox_folder", type: "string", title: "Inbox folder", section: "inbox" },
+    ] },
+    config: { relay_address: "relay.example.com", delivery_label: "Daily", inbox_folder: "Updates" },
+  };
+  const relayInput = (name: string) => host.querySelector<HTMLInputElement>(`#extension-field-${name}`);
+  const relaySave = () => [...host.querySelectorAll<HTMLButtonElement>('[data-settings-group="integration-save-bar"] button')]
+    .find((button) => button.textContent === t("common.save"));
+  const relayWrites = () => requests.filter(({ method, url }) => method === "PUT" && url.includes("/sample-relay/-/config"));
+
+  function projectRelay(sections: (ref: ReturnType<typeof extensionRef>) => unknown[]) {
+    announceProjection();
+    const item = { ...row("assistant", relay.name), ref: { ...extensionRef("assistant"), id: relay.id } };
+    projectionRead = ({ url }) => url === endpoint ? catalog(item) : { item, availability: [], sections: sections(item.ref) };
+  }
+
+  it.each([true, false])("renders and saves all projected groups with general and advanced fields: %s", async (withSettings) => {
+    currentExt = structuredClone(relay);
+    if (withSettings) {
+      currentExt.form!.fields!.push(
+        { name: "relay_name", type: "string", title: "Relay name" },
+        { name: "retry_limit", type: "integer", title: "Retry limit", section: "advanced" },
+      );
+    }
+    projectRelay((ref) => [
+      { kind: "connection", ref, availability: available, edit: "settings", configuration_groups: ["connection"] },
+      { kind: "conversation_and_push", ref, availability: available, edit: "settings", configuration_groups: ["channel"] },
+      { kind: "inbox_and_sync", ref, availability: available, edit: "settings", configuration_groups: ["inbox"] },
+      ...(withSettings ? [{ kind: "extension_configuration", ref, availability: available, edit: "settings",
+        configuration_groups: ["advanced", "general"] }] : []),
+    ]);
+    await open("ext:sample-relay");
+
+    expect(section("connection")?.contains(relayInput("relay_address"))).toBe(true);
+    expect(section("channel")?.contains(relayInput("delivery_label"))).toBe(true);
+    expect(section("inbox")?.contains(relayInput("inbox_folder"))).toBe(true);
+    if (withSettings) {
+      expect(section("extension-settings")?.contains(relayInput("relay_name"))).toBe(true);
+      expect(relayInput("retry_limit")).toBeNull();
+      act(() => section("extension-settings")!.querySelector<HTMLButtonElement>("[data-integration-advanced] button")!.click());
+      expect(section("extension-settings")?.contains(relayInput("retry_limit"))).toBe(true);
+    } else {
+      expect(section("extension-settings")).toBeNull();
+    }
+    act(() => {
+      setInputValue(relayInput("relay_address")!, "new-relay.example.com");
+      setInputValue(relayInput("delivery_label")!, "Weekly");
+      setInputValue(relayInput("inbox_folder")!, "Reports");
+    });
+    expect(relaySave()?.disabled).toBe(false);
+    await act(async () => relaySave()!.click());
+    expect(relayWrites().map(({ manager, body }) => ({ manager, body }))).toEqual([
+      { manager: "assistant", body: { config: { relay_address: "new-relay.example.com", delivery_label: "Weekly", inbox_folder: "Reports" } } },
+    ]);
+    expect(relaySave()).toBeUndefined();
+  });
+
+  it.each([true, false])("renders top-level secrets without general settings fields: projection includes the Hub's hint %s", async (withHint) => {
+    currentExt = {
+      ...relay, form: undefined, config: undefined,
+      needs_setup: ["Relay token"],
+      secrets: [
+        { name: "relay_token", title: "Relay token", required: true, set: false },
+        { name: "delivery_token", title: "Delivery token", section: "channel", set: false },
+      ],
+    };
+    projectRelay((ref) => [
+      { kind: "lifecycle", ref, availability: available, edit: "settings" },
+      ...(withHint ? [{ kind: "extension_configuration", ref, availability: available, edit: "settings",
+        configuration_groups: ["general"] }] : []),
+    ]);
+    await open("ext:sample-relay");
+
+    expect(section("connection")?.textContent).toContain("Relay token");
+    // A channel secret falls back to Extension settings when there is no Chat & delivery section.
+    expect(section("extension-settings")?.textContent).toContain("Delivery token");
+    const setup = host.querySelector<HTMLButtonElement>("[data-extension-needs-setup] button")!;
+    expect(setup.textContent).toBe("Relay token");
+    await act(async () => setup.click());
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain("Relay token");
+    expect(relaySave()).toBeUndefined();
+  });
+
+  it("keeps a read-only group visible and a failed group retryable while other fields can be saved", async () => {
+    currentExt = structuredClone(relay);
+    currentExt.auth = { title: "Relay account", state: "signed_out" };
+    let editableConnection = true;
+    let failedInbox = true;
+    projectRelay((ref) => [
+      { kind: "connection", ref, availability: editableConnection ? available : { state: "read_only" },
+        edit: editableConnection ? "settings" : "read_only", configuration_groups: ["connection"] },
+      { kind: "conversation_and_push", ref, availability: available, edit: "settings", configuration_groups: ["channel"] },
+      { kind: "inbox_and_sync", ref, availability: failedInbox ? readFailed : available,
+        edit: failedInbox ? "read_only" : "settings", configuration_groups: ["inbox"] },
+    ]);
+    await open("ext:sample-relay");
+    expect(host.querySelector("[data-extension-hero-auth] button")).not.toBeNull();
+    expect(relayInput("inbox_folder")).toBeNull();
+    act(() => setInputValue(relayInput("relay_address")!, "pending.example.com"));
+
+    editableConnection = false;
+    const refresh = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-integrations.refresh")}"]`)!;
+    await act(async () => refresh.click());
+    expect(relayInput("relay_address")?.matches(":disabled")).toBe(true);
+    expect(relayInput("relay_address")?.value).toBe("relay.example.com");
+    expect(host.querySelector("[data-extension-hero-auth] button")).toBeNull();
+    expect(relaySave()).toBeUndefined();
+
+    act(() => setInputValue(relayInput("delivery_label")!, "Weekly"));
+    expect(relaySave()?.disabled).toBe(false);
+    await act(async () => relaySave()!.click());
+    expect(relayWrites().map(({ body }) => body)).toEqual([{ config: { ...relay.config, delivery_label: "Weekly" } }]);
+
+    failedInbox = false;
+    const alert = host.querySelector('[data-integration-detail] [role="alert"]')!;
+    expect(alert.textContent).toBe(t("settings-integrations.projection_section_error"));
+    await act(async () => alert.parentElement?.querySelector("button")?.click());
+    expect(host.querySelector('[data-integration-detail] [role="alert"]')).toBeNull();
+    expect(relayInput("inbox_folder")?.matches(":enabled")).toBe(true);
+
+    editableConnection = true;
+    await act(async () => refresh.click());
+    expect(relayInput("relay_address")?.value).toBe("pending.example.com");
+    expect(relaySave()?.disabled).toBe(false);
+  });
+
+  it("keeps the banner-only contract for an extension managed outside Web", async () => {
+    currentExt = { ...relay, source: "hub.json", read_only: true, config: undefined };
+    projectRelay((ref) => [
+      { kind: "connection", ref, availability: { state: "read_only" }, edit: "read_only", configuration_groups: ["connection"] },
+      { kind: "lifecycle", ref, availability: { state: "read_only" }, edit: "read_only" },
+    ]);
+    await open("ext:sample-relay");
+    expect(host.querySelector("[data-integration-readonly-banner]")?.textContent).toContain(t("settings-extensions.read_only"));
+    expect(relayInput("relay_address")).toBeNull();
+    expect(relaySave()).toBeUndefined();
+  });
+
   it("drops the edit form after the same projected detail is authoritatively refused", async () => {
     announceProjection();
     let status = 200;

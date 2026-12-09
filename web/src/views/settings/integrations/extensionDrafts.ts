@@ -7,11 +7,13 @@ import {
   changed, checkError, clearedSecrets, compact, configError, draftEdits, extensionConfigConflictCurrent,
   extensionDetail, isDirty, isExtensionConfigConflict, keepEmptyArrayFields,
   fieldPath, numberProblems, prefillDraft, readNumber, rebaseDraft, same, setAt, setExtensionConfig,
-  setExtensionConfigPreservingEntries, valueAt, type HubExtensionDetail, type Json, type JsonObject,
+  setExtensionConfigPreservingEntries, valueAt, type ExtensionField, type HubExtensionDetail, type Json, type JsonObject,
 } from "../../../lib/extensions";
+import type { IntegrationConfigurationGroup } from "../../../lib/integrations-projection-wire";
 import { pinManagerAt } from "../../../lib/manager-choice";
 import type { AssistantScope, ScopedAssistantClient } from "../../../lib/scoped-assistant-api";
 import { toast } from "../../../ui/atoms";
+import { partitionExtensionFields } from "./model";
 import { abortedConfiguration, ResourceConfiguration, resourceConfigurations } from "./resourceConfiguration";
 import { useResourceConfiguration } from "./useResourceConfiguration";
 import { useScopedAssistant } from "./useScopedAssistant";
@@ -85,12 +87,24 @@ function moved(base: JsonObject, fresh: JsonObject, path: string[], value: Json 
   return !same(current, valueAt(base, path)) && !same(current, value);
 }
 
-function prepareWrite(resource: ExtensionResource, remote: HubExtensionDetail, submitted: Draft, immediate?: { path: string[]; previous: Json | undefined; value: Json | undefined }) {
+function fieldsInGroups(fields: ExtensionField[] | undefined,
+  groups: readonly IntegrationConfigurationGroup[] | undefined) {
+  if (!groups) return fields ?? [];
+  const partition = partitionExtensionFields(fields);
+  return groups.flatMap((group) => partition[group]);
+}
+
+function prepareWrite(resource: ExtensionResource, remote: HubExtensionDetail, submitted: Draft,
+  groups: readonly IntegrationConfigurationGroup[] | undefined, immediate?: { path: string[]; previous: Json | undefined; value: Json | undefined }) {
   if (!canEdit(remote)) throw new ConfigurationError("configuration_forbidden", t("settings-configuration.error_configuration_forbidden"));
   const required = requiredLists(remote);
   const base = compact(submitted.base, required);
   const fresh = compact(configOf(remote), required);
-  const edits = immediate ? [immediate] : draftEdits(submitted.draft, base, required);
+  const allowed = groups && new Set(fieldsInGroups(remote.form?.fields, groups).map((field) => field.name));
+  // A retained draft may include fields whose projection became read-only or failed to load.
+  const edits = (immediate ? [immediate] : draftEdits(submitted.draft, base, required))
+    .filter(({ path }) => !allowed || allowed.has(path[0]));
+  if (!edits.length) throw new ConfigurationError("configuration_forbidden", t("settings-configuration.error_configuration_forbidden"));
   for (const { path, value } of edits) {
     // An earlier queued toggle can have applied the previous local value of this field.
     if (moved(base, fresh, path, value) && !(immediate && same(valueAt(fresh, path), immediate.previous))) {
@@ -121,12 +135,15 @@ function prepareWrite(resource: ExtensionResource, remote: HubExtensionDetail, s
 }
 
 /** Keeps a resource's configuration draft while its detail is closed. */
-export function useExtensionConfiguration(id: string, binding: ExtensionBinding, prefill: JsonObject | undefined, onRemoved?: () => void) {
+export function useExtensionConfiguration(id: string, binding: ExtensionBinding, prefill: JsonObject | undefined,
+  onRemoved?: () => void, editableGroups?: readonly IntegrationConfigurationGroup[]) {
   const { client, routing } = binding;
   const resource = useMemo(() => resources.get(id, client), [id, client]);
   const active = useRef(false);
   const removed = useRef(onRemoved);
   removed.current = onRemoved;
+  const latestGroups = useRef(editableGroups);
+  useLayoutEffect(() => { latestGroups.current = editableGroups; }, [editableGroups]);
   useLayoutEffect(() => {
     active.current = true;
     return () => { active.current = false; };
@@ -151,10 +168,18 @@ export function useExtensionConfiguration(id: string, binding: ExtensionBinding,
   });
   const draft = state.draft?.draft ?? (detail ? configOf(detail) : NO_CONFIG);
   const typed = state.draft?.typed ?? NO_TYPED;
-  const dirty = state.draft?.dirty ?? false;
-  const problems = useMemo(() => numberProblems(typed), [typed]);
+  const formFields = detail?.form?.fields;
+  const editableFields = useMemo(() => fieldsInGroups(formFields, editableGroups), [formFields, editableGroups]);
+  const allowed = useMemo(() => editableGroups && new Set(editableFields.map((field) => field.name)), [editableGroups, editableFields]);
+  const problems = useMemo(() => {
+    const parsed = numberProblems(typed);
+    if (!allowed) return parsed;
+    return Object.fromEntries(Object.entries(parsed).filter(([path]) => editableFields.some(({ name }) =>
+      path === name || path.startsWith(`${name}.`) || path.startsWith(`${name}[`))));
+  }, [typed, allowed, editableFields]);
   const edits = useMemo(() => detail && state.draft?.dirty
-    ? draftEdits(state.draft.draft, state.draft.base, requiredLists(detail)) : [], [detail, state.draft]);
+    ? draftEdits(state.draft.draft, state.draft.base, requiredLists(detail)).filter(({ path }) => !allowed || allowed.has(path[0]))
+    : [], [detail, state.draft, allowed]);
   const pendingCount = edits.filter(({ path }) => !resource.isSavingField(fieldPath(path))).length;
   const saveBarLabel = Object.keys(problems).length ? t("settings-extensions.not_a_number")
     : pendingCount > 0 ? t("settings-extensions.fields_to_save", { count: pendingCount }) : undefined;
@@ -196,17 +221,22 @@ export function useExtensionConfiguration(id: string, binding: ExtensionBinding,
     const key = JSON.stringify(prefill);
     if (!editable || key === "{}" || prefills.get(resource) === key) return;
     prefills.set(resource, key);
-    resource.edit((draft, remote) => keepDraft(remote, prefillDraft(draft?.draft ?? configOf(remote), prefill, remote.form?.fields ?? []), NO_TYPED));
-  }, [editable, prefill, resource]);
+    resource.edit((draft, remote) => keepDraft(remote, prefillDraft(draft?.draft ?? configOf(remote), prefill, editableFields), NO_TYPED));
+  }, [editable, editableFields, prefill, resource]);
 
-  const edit = (path: string[], value: Json | undefined) =>
+  const edit = (path: string[], value: Json | undefined) => {
+    if (allowed && !allowed.has(path[0])) return;
     resource.edit((draft, remote) => keepDraft(remote, setAt(draft?.draft ?? configOf(remote), path, value), draft?.typed ?? NO_TYPED, resource.snapshot().saving === "config"));
-  const type = (path: string[], text: string, integer: boolean) => resource.edit((draft, remote) => {
-    const parsed = readNumber(text, integer);
-    const current = draft?.draft ?? configOf(remote);
-    const raw = { ...draft?.typed, [fieldPath(path)]: { text, integer } };
-    return keepDraft(remote, parsed.error ? current : setAt(current, path, parsed.value), raw, resource.snapshot().saving === "config");
-  });
+  };
+  const type = (path: string[], text: string, integer: boolean) => {
+    if (allowed && !allowed.has(path[0])) return;
+    resource.edit((draft, remote) => {
+      const parsed = readNumber(text, integer);
+      const current = draft?.draft ?? configOf(remote);
+      const raw = { ...draft?.typed, [fieldPath(path)]: { text, integer } };
+      return keepDraft(remote, parsed.error ? current : setAt(current, path, parsed.value), raw, resource.snapshot().saving === "config");
+    });
+  };
 
   const mutate: ExtensionMutation = async (label, send) => {
     if (!active.current) throw abortedConfiguration();
@@ -231,9 +261,9 @@ export function useExtensionConfiguration(id: string, binding: ExtensionBinding,
     const current = resource.snapshot();
     const submitted = current.draft;
     if (!active.current || !current.remote || !canEdit(current.remote) || !submitted?.dirty || current.saving || current.unconfirmed ||
-      Object.keys(numberProblems(submitted.typed)).length) return;
+      !pendingCount || Object.keys(problems).length) return;
     try {
-      await resource.save({ label: "config", refreshBefore: true, prepare: (remote) => prepareWrite(resource, remote, submitted) });
+      await resource.save({ label: "config", refreshBefore: true, prepare: (remote) => prepareWrite(resource, remote, submitted, latestGroups.current) });
       if (active.current) toast(t("settings-extensions.saved_restart"), "ok");
     } catch (error) {
       reportSaveFailure(error);
@@ -241,7 +271,7 @@ export function useExtensionConfiguration(id: string, binding: ExtensionBinding,
   };
   const saveNow = async (path: string[], value: Json | undefined) => {
     const { draft, remote, unconfirmed } = resource.snapshot();
-    if (!active.current || !remote || !canEdit(remote) || unconfirmed) return;
+    if (!active.current || !remote || !canEdit(remote) || unconfirmed || (allowed && !allowed.has(path[0]))) return;
     const config = configOf(remote);
     const before = draft?.draft ?? config;
     const previous = valueAt(before, path);
@@ -251,7 +281,7 @@ export function useExtensionConfiguration(id: string, binding: ExtensionBinding,
     try {
       await resource.save({
         label: "config", immediateField: fieldPath(path), refreshBefore: true,
-        prepare: (remote) => prepareWrite(resource, remote, submitted, { path, previous, value }),
+        prepare: (remote) => prepareWrite(resource, remote, submitted, latestGroups.current, { path, previous, value }),
       });
     } catch (error) {
       reportSaveFailure(error);
@@ -267,7 +297,7 @@ export function useExtensionConfiguration(id: string, binding: ExtensionBinding,
     detail, draft, typed, saveBarLabel, pendingCount, problems, editable, fieldErrors, checkFailed,
     error: state.readError && !isAbort(state.readError) ? errorText(state.readError) : "",
     loading: state.loading, saving: state.saving === "config", toggling: state.saving !== null && state.saving !== "config",
-    canSave: editable && dirty && !Object.keys(problems).length && !state.saving && !state.unconfirmed,
+    canSave: editable && pendingCount > 0 && !Object.keys(problems).length && !state.saving && !state.unconfirmed,
     load: resource.refresh, reload, authChanged, connectorRefreshKey, mutate, remove, edit, type, save, saveNow,
     revert: () => resource.edit(() => undefined),
   };

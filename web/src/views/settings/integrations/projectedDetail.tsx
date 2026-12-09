@@ -17,6 +17,10 @@ export function editableSection(section: IntegrationSection): boolean {
   return readable(section) && section.edit === "settings" && section.availability.state !== "read_only";
 }
 
+const configurationSectionKinds: readonly IntegrationSectionKind[] = [
+  "connection", "conversation_and_push", "inbox_and_sync", "extension_configuration",
+];
+
 export function projectedIntegrationTarget(model: IntegrationDetailModel, requestedChannel?: string): IntegrationTarget | null {
   const { kind, id, manager } = model.ref;
   const name = model.item?.name;
@@ -33,6 +37,10 @@ export function projectedDetailModel(detail: IntegrationDetail, refresh: () => v
   const { item, sections } = detail;
   const matching = (kind: IntegrationSectionKind, resource?: IntegrationKind) =>
     sections.filter((section) => section.kind === kind && (!resource || section.ref.kind === resource) && readable(section));
+  const configurationSections = sections.filter(({ kind, ref }) => item.ref.kind === "extension" &&
+    ref.kind === item.ref.kind && ref.id === item.ref.id && ref.manager === item.ref.manager && configurationSectionKinds.includes(kind));
+  const groups = (include: (section: IntegrationSection) => boolean) =>
+    [...new Set(configurationSections.filter(include).flatMap((section) => section.configuration_groups ?? []))];
   return {
     ref: item.ref,
     item: projectedCatalogItem(item),
@@ -42,9 +50,9 @@ export function projectedDetailModel(detail: IntegrationDetail, refresh: () => v
     canEdit: (kind, resource, id) => matching(kind, resource).some((s) => (!id || s.ref.id === id) && editableSection(s)),
     relatedIds: (kind, resource) => matching(kind, resource).map(({ ref }) => ref.id),
     externalSources: (_, resource) => matching("external_sources", resource).filter(editableSection).map(({ ref }) => ref.id),
-    configurationGroups: matching("extension_configuration", "extension").filter((s) => s.ref.id === item.ref.id && editableSection(s))
-      .flatMap((s) => s.configuration_groups ?? []),
-    configurationUnavailable: sections.some((s) => s.kind === "extension_configuration" && s.availability.reason === "read_failed"),
+    configurationGroups: groups(readable),
+    editableConfigurationGroups: groups(editableSection),
+    configurationUnavailable: configurationSections.some(({ availability }) => availability.reason === "read_failed"),
     credentialsReadOnly: matching("connection", "service")[0]?.credentials_read_only,
     readConnectors: readProjectedConnectors,
     issue: detailIssue(detail),
