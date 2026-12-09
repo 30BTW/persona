@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildV2SidebarTree } from "../features/todos/board-sidebar-tree";
+import { buildV2SidebarTree } from "../features/tasks/board-sidebar-tree";
 import { groupTodosByProject, projectOf } from "../features/todos/project-groups";
 import { agentGroupLabel, agentTreeState, buildTodoTree, nestAgents, STALE_MS, todoTreeState, treeStateLabel, worstTreeState } from "./todo-tree";
 import { makeSessionLookup, todoStatus, type Todo } from "./todos";

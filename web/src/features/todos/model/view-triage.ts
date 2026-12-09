@@ -1,7 +1,7 @@
 // The To-dos page's status sections drawn from the hub's view (#10226, #14583; docs/web/web.md "Developing Persona"),
 // gated by view-gates.ts viewDrawOn (on by default when the hub lists `todo_view`, off with `persona.todos.viewDraw=0`).
 // Nothing but the source of each row's section, rank and page counts changes: the sections, titles, folds and rows are
-// today's, so what moves is what the redesign decided (view-legacy.ts). Proposal 7.3: a row with a view is placed by
+// today's, so what moves is what the redesign decided (todo-view-legacy.ts). Proposal 7.3: a row with a view is placed by
 // it, alone (related-row merging retires, 6.4); a row without one, or with one this web cannot read, keeps today's
 // triage. Browser-local restores still keep a locally restored inactive row in Other open across snapshots.
 
@@ -9,7 +9,7 @@ import { TODO_LIST_SECTIONS, type TodoSummary } from "../../../lib/todo-view-wir
 import { ALL_TRIAGE_SECTIONS, countsAsOpen, SHELVE_AFTER_MS, TRIAGE_SECTIONS, triageGroupKey, type Triage, type TriageGroup, type TriageResult, type TriageRule, type TriageSection } from "../../../lib/todo-triage";
 import { compareWaitAge } from "../../../lib/task-wait";
 import type { Todo } from "../../../lib/todos";
-import { knownView, legacyOf } from "./view-legacy";
+import { knownView, legacyOf } from "../../tasks/todo-view-legacy";
 
 const VIEW_ORDER = new Map<string, number>(TODO_LIST_SECTIONS.map((s, i) => [s, i]));
 

@@ -7,7 +7,7 @@ import { sessionTitle } from "../../lib/format";
 import { sameManager } from "../../lib/manager-choice";
 import { navigate, parse, useRoute, type Route } from "../../lib/router";
 import { useStore, type State } from "../../lib/store";
-import { useTodoDetail } from "../../features/todos/todo-reads";
+import { useTodoDetail } from "../../features/tasks/todo-reads";
 import { IconButton } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { conversationTitle } from "../assistant/conversations";

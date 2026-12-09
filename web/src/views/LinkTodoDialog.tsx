@@ -26,7 +26,7 @@ import { Button, cx, Dialog, toast, useNow } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { SearchField } from "../ui/SearchField";
 import { t } from "../i18n";
-import { useTodoSearchNotes } from "../features/todos/todo-reads";
+import { useTodoSearchNotes } from "../features/tasks/todo-reads";
 
 /** From this many open to-dos the list gets a search field: its box shows five two-line rows whole (and a peek of the
  *  sixth, so a longer list is seen to scroll), so from six one has to be scrolled to. */

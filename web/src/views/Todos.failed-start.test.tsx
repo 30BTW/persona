@@ -45,7 +45,7 @@ vi.mock("../lib/new-agent", async (orig) => ({
 
 const { getState } = await import("../lib/store");
 const { TodosView } = await import("./Todos");
-const { HandoverDialog } = await import("../features/todos/dialogs/lazy-dialogs");
+const { HandoverDialog } = await import("../features/tasks/lazy-task-dialog");
 await HandoverDialog.preload();
 const { t } = await import("../i18n");
 

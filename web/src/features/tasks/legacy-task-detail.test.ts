@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
-import { resolveTargetTasksCapability } from "../tasks/target-capability";
+import { resolveTargetTasksCapability } from "./target-capability";
 import { readLegacyTaskDetail } from "./todo-reads";
 
 const current = { id: "current", name: "Current", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true };

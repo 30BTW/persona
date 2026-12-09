@@ -1,13 +1,13 @@
 // The hub's view of a to-do read in the web's own words (#10226; docs/web/web.md "Developing Persona"): which of today's
 // sections (lib/todo-triage.ts) a row's `view` stands for, and which differences between the two the redesign decided
 // (docs/design/proposals/todos-redesign.md 6.3; docs/assistant/todo-status-sop.md "The hub's view"), so the shadow
-// (view-shadow.ts) reports only the ones nothing explains. Pure: no state, no clock of its own.
+// (todo-view-shadow.ts) reports only the ones nothing explains. Pure: no state, no clock of its own.
 
-import { TODO_LIST_SECTIONS, TODO_REASONS, type TodoSummary } from "../../../lib/todo-view-wire";
-import type { Triage, TriageRule, TriageSection } from "../../../lib/todo-triage";
-import type { SessionLookup, Todo } from "../../../lib/todos";
-import { activityOf } from "../../../lib/format";
-import { usageLimitAgent } from "../../../lib/usage-limit";
+import { TODO_LIST_SECTIONS, TODO_REASONS, type TodoSummary } from "../../lib/todo-view-wire";
+import type { Triage, TriageRule, TriageSection } from "../../lib/todo-triage";
+import type { SessionLookup, Todo } from "../../lib/todos";
+import { activityOf } from "../../lib/format";
+import { usageLimitAgent } from "../../lib/usage-limit";
 
 /** lib/todo-view-wire.ts TODO_PHASES, kept local so the shared first-screen todo-view-wire chunk stays unchanged
  *  (view-legacy.test.ts keeps the two equal). */

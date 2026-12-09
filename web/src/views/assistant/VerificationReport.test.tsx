@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Todo } from "../../lib/todos";
 import { VerificationReport } from "./VerificationReport";
-vi.mock("../../features/todos/todo-actions", () => ({ useTodoCompletion: () => vi.fn() }));
+vi.mock("../../features/tasks/todo-actions", () => ({ useTodoCompletion: () => vi.fn() }));
 vi.mock("../TodoAsk", () => ({ TodoAskPanel: ({ todo }: { todo: Todo }) => todo.ask ? <button data-testid="accept-round">Accept round</button> : null }));
 vi.mock("./ReviewChecklist", () => ({ ReviewChecklist: () => <section data-testid="criteria">Report opens</section> }));
 const todo: Todo = { id: "review-example", title: "Report", created_at: "", updated_at: "" };

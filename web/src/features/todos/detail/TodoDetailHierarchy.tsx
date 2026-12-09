@@ -19,7 +19,7 @@ import type { StatusMarkState } from "../../../lib/types";
 import { Button, cx, toast } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { StatusMark } from "../../../ui/StatusMark";
-import { repoGatePRLook } from "../repo-gate";
+import { repoGatePRLook } from "../../tasks/repo-gate";
 
 /** The selected to-do owns these edits across changes to the surrounding detail template. */
 export function useTodoDetailHierarchy(todo: Todo, owner: string, todosV2?: boolean) {

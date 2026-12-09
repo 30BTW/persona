@@ -1973,7 +1973,7 @@ function numbered(path: string) {
 // Memory only, one login's: reset() drops it, and a tag kept under another login is not sent.
 type TodosListAnswer = TodoBoardRead & TodoReadMetadata & { todos: Todo[] };
 
-let todoBoardReads: typeof import("../features/todos/board-reads") | undefined;
+let todoBoardReads: typeof import("../features/tasks/board-reads") | undefined;
 let keptTodos: { owner: string; etag: string; revision: string } | null = null;
 
 async function readTodos(dedupe = false) {
@@ -1992,7 +1992,7 @@ async function readTodos(dedupe = false) {
   });
   // A failed chunk load leaves the rows usable and lets another read try the board again.
   const boardReady = !(answer?.board || answer?.boards_by_manager)
-    || !!(todoBoardReads ??= await import("../features/todos/board-reads").catch(() => undefined));
+    || !!(todoBoardReads ??= await import("../features/tasks/board-reads").catch(() => undefined));
   return { answer, owner, etag, revision, notModified, boardReady };
 }
 

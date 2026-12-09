@@ -231,7 +231,7 @@ manager returns `501 todos_pagination_unsupported` (`server/internal/hub/ownersh
 For the main `/todos` list, the default web still reads a merged, non-paginated list in
 `web/src/lib/store.ts` with `closed_limit:"20"` (all open to-dos plus up to 20 closed to-dos per manager, without `limit` or
 `cursor`), and `web/src/features/todos/list/useTodoList.ts` does not wire that main list to the page cursor. The
-only keyset consumer is the closed-history browser added for #15683: `web/src/features/todos/closed-history.ts`
+only keyset consumer is the closed-history browser added for #15683: `web/src/features/tasks/closed-history.ts`
 pages older closed rows with `limit:"50"` and per-manager cursors in `closedCursors` (`web/src/lib/store.ts`),
 loaded from `useTodoList.ts` through `loadOlderClosed`.
 

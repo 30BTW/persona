@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
-import { loadOlderClosed } from "../../features/todos/closed-history";
+import { loadOlderClosed } from "../../features/tasks/closed-history";
 import { applyCompleteSessions, getState, refreshTodos, reset, updateTodoCache } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";

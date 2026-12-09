@@ -12,7 +12,7 @@ vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 import { buildTodoTree } from "../lib/todo-tree";
-import { buildV2SidebarTree, consumeBoardSidebarTree } from "../features/todos/board-sidebar-tree";
+import { buildV2SidebarTree, consumeBoardSidebarTree } from "../features/tasks/board-sidebar-tree";
 import type { Todo, TodoBoardProjection } from "../lib/todos";
 import type { Machine, Session } from "../lib/types";
 import { GroupBranch, TodoTreeView } from "./SidebarTree";

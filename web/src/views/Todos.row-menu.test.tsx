@@ -27,10 +27,10 @@ vi.mock("../lib/api", async (orig) => ({
   api: (path: string, init?: unknown) => api(path, init),
 }));
 
-const { dropTodo } = await import("../features/todos/todo-actions");
+const { dropTodo } = await import("../features/tasks/todo-actions");
 const { getState } = await import("../lib/store");
 const { TodosView } = await import("./Todos");
-const { HandoverDialog } = await import("../features/todos/dialogs/lazy-dialogs");
+const { HandoverDialog } = await import("../features/tasks/lazy-task-dialog");
 await HandoverDialog.preload();
 const { Toasts } = await import("../ui/atoms");
 

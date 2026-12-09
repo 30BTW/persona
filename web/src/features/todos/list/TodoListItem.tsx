@@ -40,7 +40,7 @@ import { TaskWaitInfo } from "../../../views/assistant/TaskWaitInfo";
 import { UltraMark } from "../../../views/chat/Ultracode";
 import { TodoAskLine } from "../../../views/TodoAsk";
 import { prLink } from "../../../views/TodoStageBar";
-import { formatRowRepoGate, formatRowRepoGateTitle, repoGatePRLook, repoGateTone, shouldShowRowRepoGate, type RepoGateTone } from "../repo-gate";
+import { formatRowRepoGate, formatRowRepoGateTitle, repoGatePRLook, repoGateTone, shouldShowRowRepoGate, type RepoGateTone } from "../../tasks/repo-gate";
 
 import { ReorganizeVisibilityContext } from "../dialogs/useTodoReorganize";
 import { mergeTrainBadgeText } from "../merge-train-labels";

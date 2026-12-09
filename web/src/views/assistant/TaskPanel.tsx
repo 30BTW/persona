@@ -35,7 +35,7 @@ import { resolveTodoOriginConversation, sessionRelationRoute } from "../../lib/s
 import { t } from "../../i18n";
 import { startInFlight, useFeed } from "../../lib/feed";
 import { TaskWorkspaceLine } from "./TaskWorkspace";
-import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
+import { todoWithDetail, useTodoDetail } from "../../features/tasks/todo-reads";
 
 // the question a failed start's tab stopped on, answered here (#10365): only for such a failure. After the imports: in
 // development Vite turns `import { lazy }` into a const at its place, which a call above it would read too early.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { managerHeaderFor } from "./manager-choice";
-import { loadOlderClosed } from "../features/todos/closed-history";
+import { loadOlderClosed } from "../features/tasks/closed-history";
 import { todoID } from "./ids-wire";
 import { applyMachine, dropAnswered, endInteraction, getState, hubHas, larkOn, putTodo, refresh, refreshAssistant, refreshTodos, reset, setSpacesSupported } from "./store";
 import type { TodoBoardProjection } from "./todo-board-wire";

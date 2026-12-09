@@ -462,7 +462,7 @@ No client draws from `view` by default yet: the clients switch to it in stage 2,
 row without one. Until then every client, and the hub's own triage for the direction tree and leader reports
 (`todo_triage.go`), follows the rules above. The web's Developing Persona shadow compares the two on real data and
 records what the decided differences (the list above, Steps rolling up and Someday;
-`web/src/features/todos/model/view-legacy.ts` `BY_DESIGN`) do not explain (`docs/web/web.md` "Developing Persona").
+`web/src/features/tasks/todo-view-legacy.ts` `BY_DESIGN`) do not explain (`docs/web/web.md` "Developing Persona").
 
 ## The to-do's timeline (#10465)
 

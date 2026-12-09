@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { seedAgentsDisplay } from "../lib/agents-display";
 const v2TreeLoaded = vi.hoisted(() => vi.fn());
-vi.mock("../features/todos/board-sidebar-tree", async (load) => {
+vi.mock("../features/tasks/board-sidebar-tree", async (load) => {
   v2TreeLoaded();
   return load();
 });

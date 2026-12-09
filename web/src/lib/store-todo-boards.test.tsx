@@ -7,7 +7,7 @@ import { MANAGER_HEADER } from "./manager-choice";
 import { todosV2LabsSource } from "./labs-todos-v2";
 import { setTodoSeen } from "./todo-seen";
 import { useTodoRead } from "./todo-owner-needs";
-import { dropTodo } from "../features/todos/todo-actions";
+import { dropTodo } from "../features/tasks/todo-actions";
 import { connect, getState, patchAssistant, putTodo, refreshAssistant, refreshTodos, reset } from "./store";
 import { deleteTodo, updateTodo, type Todo } from "./todos";
 import type { TodoBoardProjection, TodoBoardRead, TodoBoardSectionKey, TodoReadCapabilities, TodoReadMetadata } from "./todo-board-wire";

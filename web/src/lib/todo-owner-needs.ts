@@ -85,7 +85,7 @@ export function useTodoRead({ id, several }: Scope, enabled = true) {
     void refreshTodos({ coalesce: true });
   }, [id, layout]);
   useEffect(() => {
-    if (scopedSource) void import("../features/todos/board-reads").then((wire) => wire.refreshScopedTodoBoard(id, scopedSource), () => {});
+    if (scopedSource) void import("../features/tasks/board-reads").then((wire) => wire.refreshScopedTodoBoard(id, scopedSource), () => {});
   }, [id, scopedSource]);
   return { layout, board, foldChildren };
 }

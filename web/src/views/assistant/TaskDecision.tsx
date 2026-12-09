@@ -26,8 +26,8 @@ import type { RuleCard } from "../../lib/rule-suggestion";
 import { useAskAboutDecision } from "./AskAboutDecision";
 import { cardOffer, declaresActions } from "../../lib/card-actions";
 import type { MenuItem } from "../../ui/menu-model";
-import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
-import { useDecisionLater } from "../../features/todos/detail/DecisionLater";
+import { todoWithDetail, useTodoDetail } from "../../features/tasks/todo-reads";
+import { useDecisionLater } from "../../features/tasks/DecisionLater";
 
 type Review = NonNullable<Todo["decision_review"]>;
 

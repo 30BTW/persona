@@ -23,7 +23,7 @@ import {
   type Todo,
 } from "../../lib/todos";
 import { boardAttention, boardSectionMap, isBoardOpen } from "./board-consumer";
-import { viewDrawOn } from "./model/view-gates";
+import { viewDrawOn } from "../tasks/todo-view-gates";
 import { drawnFromView, openAsDrawn } from "./model/view-triage";
 
 import type { AssistantInfo } from "../../lib/types";

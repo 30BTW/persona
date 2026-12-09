@@ -4,7 +4,7 @@ import { formatDate, t } from "../../i18n";
 import { checkCount, checklist } from "../../lib/supervision";
 import type { Todo } from "../../lib/todos";
 import { Button, cx } from "../../ui/atoms";
-import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
+import { todoWithDetail, useTodoDetail } from "../../features/tasks/todo-reads";
 
 export function CriterionSummary({ todo: row }: { todo: Todo }) {
   const detail = useTodoDetail(row.id, row.manager);

@@ -39,13 +39,13 @@ import type { Interaction } from "../../../lib/types";
 import { toast } from "../../../ui/atoms";
 import { scrollBehavior } from "../../../ui/stream/motion";
 import { consumeBoardDirectionGroups, consumeBoardStatusGroups, isBoardOpen } from "../board-consumer";
-import { consumeBoardDue, useDueBoundary, type TodoDueSection } from "../due-groups";
+import { consumeBoardDue, useDueBoundary, type TodoDueSection } from "../../tasks/due-groups";
 import { categoryLabel, groupTodoCategories, type TodoCategory, type TodoCategorySettings } from "../categories/todo-categories";
-import { closedHistoryError, loadOlderClosed } from "../closed-history";
+import { closedHistoryError, loadOlderClosed } from "../../tasks/closed-history";
 import { drawnFromView, openAsDrawn } from "../model/view-triage";
-import { pref, setPref, useTodoPreference } from "../preferences";
+import { pref, setPref, useTodoPreference } from "../../tasks/todo-preferences";
 import { consumeBoardProjectGroups, groupTodosByProject, type TodoProjectGroup } from "../project-groups";
-import { useTodoSearchNotes } from "../todo-reads";
+import { useTodoSearchNotes } from "../../tasks/todo-reads";
 
 import type { useTodoProjection } from "../useTodoProjection";
 import { filterLabel, sectionSize } from "./list-labels";

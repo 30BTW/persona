@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEV_MODE_KEY } from "../../../lib/dev-probe";
-import { resetRestoredCache, restoreTodo } from "../../../lib/todo-restore";
-import * as todoTriage from "../../../lib/todo-triage";
-import type { TodoSummary } from "../../../lib/todo-view-wire";
-import type { Todo } from "../../../lib/todos";
-import type { Session } from "../../../lib/types";
-import { localRestores, QUIET_MS, RECHECK_MS, SETTLE_MAX_MS, SUMMARY_MS, startViewShadow } from "./view-shadow";
+import { DEV_MODE_KEY } from "../../lib/dev-probe";
+import { resetRestoredCache, restoreTodo } from "../../lib/todo-restore";
+import * as todoTriage from "../../lib/todo-triage";
+import type { TodoSummary } from "../../lib/todo-view-wire";
+import type { Todo } from "../../lib/todos";
+import type { Session } from "../../lib/types";
+import { localRestores, QUIET_MS, RECHECK_MS, SETTLE_MAX_MS, SUMMARY_MS, startViewShadow } from "./todo-view-shadow";
 
 const START = Date.parse("2026-11-10T12:00:00Z");
 const ago = (hours: number) => new Date(START - hours * 3_600_000).toISOString();
@@ -198,7 +198,7 @@ describe("its chunk", () => {
 
   it("imports today's triage for its types only: the values come through App (a value import splits the first screen)", () => {
     expect(triageImports('import { triage } from "../../../lib/todo-triage";\nimport("../../../lib/todo-triage")').map((i) => i.types)).toEqual([false, false]);
-    for (const file of ["./view-shadow.ts", "./view-legacy.ts", "./view-gates.ts"]) {
+    for (const file of ["./todo-view-shadow.ts", "./todo-view-legacy.ts", "./todo-view-gates.ts"]) {
       const source = readFileSync(new URL(file, import.meta.url), "utf8");
       for (const i of triageImports(source)) expect(i.types, `${file}: ${i.text}`).toBe(true);
     }

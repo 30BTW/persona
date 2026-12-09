@@ -1,20 +1,20 @@
 // Developing Persona's shadow of the hub's to-do view (#10226; docs/web/web.md "Developing Persona"): its own chunk,
 // started by the recorder (lib/dev-mode.ts startDevMode) and stopped with it. While the hub lists `todo_view` it reads
 // every row the list carries with a view through today's triage (lib/todo-triage.ts, the tray's session lookup) and
-// compares the two (view-legacy.ts classify). It draws nothing: a summary line at most once a minute, and one line per
+// compares the two (todo-view-legacy.ts classify). It draws nothing: a summary line at most once a minute, and one line per
 // mismatch nothing explains, go to the recorder with ids and enum words only, never a title or any text.
 //
 // The triage comes through App's module (App.tsx re-exports it), never a value import of lib/todo-triage.ts: the
 // recorder can load before App, so such an import would move the triage out of the first screen's chunk into its own
-// (view-shadow.test.ts checks this file, view-legacy.ts and view-gates.ts import it for types only).
+// (todo-view-shadow.test.ts checks that it is imported only for its types).
 
-import { devWord } from "../../../lib/dev-scrub";
-import { getState, refreshTodos, subscribe, taskSessionLookup } from "../../../lib/store";
-import type * as TodoTriage from "../../../lib/todo-triage";
-import type { SessionLookup, Todo } from "../../../lib/todos";
-import type { Session } from "../../../lib/types";
-import { classify, restoredAt, rowFacts } from "./view-legacy";
-import { viewShadowOn } from "./view-gates";
+import { devWord } from "../../lib/dev-scrub";
+import { getState, refreshTodos, subscribe, taskSessionLookup } from "../../lib/store";
+import type * as TodoTriage from "../../lib/todo-triage";
+import type { SessionLookup, Todo } from "../../lib/todos";
+import type { Session } from "../../lib/types";
+import { classify, restoredAt, rowFacts } from "./todo-view-legacy";
+import { viewShadowOn } from "./todo-view-gates";
 
 /** A change of the list, the sessions or the hub's features is compared once this long passes without another... */
 export const QUIET_MS = 3_000;
@@ -30,7 +30,7 @@ export const REPEAT_MS = 3_600_000;
 /** Rows compared between two idle moments. */
 const SLICE = 50;
 
-/** Where lib/todo-restore.ts keeps this browser's restores; view-shadow.test.ts checks the two read alike. */
+/** Where lib/todo-restore.ts keeps this browser's restores; todo-view-shadow.test.ts checks the two read alike. */
 const RESTORED_KEY = "persona.todos.restored";
 
 /** This browser's own restores (to-do id → when), read as lib/todo-restore.ts writes them. */
@@ -80,7 +80,7 @@ export function startViewShadow(deps: ShadowDeps): () => void {
   const now = deps.now ?? Date.now;
   const restores = deps.restores ?? localRestores;
   const idle = deps.idle ?? whenIdle;
-  const today = deps.triage ?? (() => import("../../../App"));
+  const today = deps.triage ?? (() => import("../../App"));
   const refresh = deps.refresh ?? refreshTodos;
   let stopped = false;
   let running = false;

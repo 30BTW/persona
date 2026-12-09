@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { DECISIONS_FIRST, shownDecisions } from "../features/todos/detail/todo-history";
+import { DECISIONS_FIRST, shownDecisions } from "../features/tasks/todo-history";
 import { describe, expect, it } from "vitest";
 import { currentLanguage, initI18n, t } from "../i18n";
-import { repoGatePRLook } from "../features/todos/repo-gate";
+import { repoGatePRLook } from "../features/tasks/repo-gate";
 import { hasRequestPieces } from "./request-pieces";
 import type { Interaction, Machine, Session } from "./types";
 import {

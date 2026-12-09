@@ -13,7 +13,7 @@ import { getState } from "../../lib/store";
 import { resolveWorkGoalActions } from "../../lib/todo-detail-template";
 import { activeSubtaskStatus, makeSessionLookup, todoStatus, type Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
-import { boardRowStatus } from "../../features/todos/board-row-status";
+import { boardRowStatus } from "../../features/tasks/board-row-status";
 
 const startPlan = vi.fn(async (..._args: unknown[]): Promise<TaskPlan | undefined> => undefined);
 const dismissPlan = vi.fn(async (..._args: unknown[]) => {});

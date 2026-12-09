@@ -1,5 +1,5 @@
 import { t } from "../../i18n";
-import { useTodoCompletion } from "../../features/todos/todo-actions";
+import { useTodoCompletion } from "../../features/tasks/todo-actions";
 import { credentialOwner } from "../../lib/api";
 import { openFromPage } from "../../lib/handoff";
 import { navigate } from "../../lib/router";

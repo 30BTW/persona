@@ -15,7 +15,7 @@ import {
 } from "../lib/task-repositories";
 import { normalizedPR } from "../lib/todo-triage";
 import type { PRFacts, TodoRepoGate } from "../lib/todos";
-import { repoGatePRLabel, repoGateReasonLabel, repoGateTone, type RepoGateTone } from "../features/todos/repo-gate";
+import { repoGatePRLabel, repoGateReasonLabel, repoGateTone, type RepoGateTone } from "../features/tasks/repo-gate";
 import type { RepositoryIdentity } from "../lib/repository-identity";
 import { Group, Pill, Row, RowFailed, settingsInputClass } from "../views/settings/SettingsParts";
 import { Button, Collapse, Dialog, IconButton, Loading, Menu, toast, useMenu } from "./atoms";

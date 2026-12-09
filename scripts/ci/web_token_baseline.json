@@ -49,7 +49,6 @@
   "web/src/admin/pages/Peers.tsx": 3,
   "web/src/admin/pages/UsageSources.tsx": 1,
   "web/src/admin/parts.tsx": 5,
-  "web/src/features/todos/dialogs/HandoverDialog.tsx": 2,
   "web/src/features/todos/list/TodoBulkParts.tsx": 1,
   "web/src/features/todos/list/TodoListItem.tsx": 1,
   "web/src/modules/mail/FullMailBody.tsx": 2,

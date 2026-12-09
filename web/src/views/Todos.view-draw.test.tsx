@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Hub todo_view projection in the To-dos status list (#10226, #14583, features/todos/model): preferred by default
+// Hub todo_view projection in the To-dos status list (#10226, #14583, features/tasks/todo-view-legacy.ts): preferred by default
 // whenever the hub lists `todo_view` (independent of Developing Persona), with `persona.todos.viewDraw=0` as explicit
 // browser rollback and row-level fallback when a row lacks a readable view.
 import { act } from "react";
@@ -32,7 +32,7 @@ vi.mock("../lib/api", async (orig) => ({
 const { getState, putTodo, reset } = await import("../lib/store");
 const { TodosView } = await import("./Todos");
 const { DEV_MODE_KEY } = await import("../lib/dev-probe");
-const { VIEW_DRAW_KEY } = await import("../features/todos/model/view-gates");
+const { VIEW_DRAW_KEY } = await import("../features/tasks/todo-view-gates");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const NOW = Date.parse("2026-11-16T12:00:00.000Z");

@@ -11,9 +11,9 @@ import {
   isCancelled, isClosedForHistory,
   type Todo,
 } from "../../lib/todos";
-import { boardSectionToTriageSection } from "./board-row-status";
+import { boardSectionToTriageSection } from "../tasks/board-row-status";
 
-export { boardSectionToTriageSection } from "./board-row-status";
+export { boardSectionToTriageSection } from "../tasks/board-row-status";
 
 function boardSectionDefaultRule(key: TodoBoardSectionKey): TriageRule {
   switch (key) {

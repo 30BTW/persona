@@ -4,7 +4,7 @@ import { errorText } from "../../../lib/api";
 import { refresh, refreshTodos } from "../../../lib/store";
 import { dayKey, parseDayKey } from "../../../lib/todo-calendar";
 import type { Todo, TodoDecision, TodoPatch } from "../../../lib/todos";
-import { addTodoDecision, reportConcern } from "../detail/todo-history";
+import { addTodoDecision, reportConcern } from "../../tasks/todo-history";
 import { Button, cx, Dialog, toast } from "../../../ui/atoms";
 import { dueOn, duePatch } from "../../../views/todo-row-menu";
 

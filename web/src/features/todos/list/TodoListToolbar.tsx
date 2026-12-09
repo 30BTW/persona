@@ -4,7 +4,7 @@ import { cx, IconButton, Menu, useMenu } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import type { MenuItem } from "../../../ui/menu-model";
 import { SearchField } from "../../../ui/SearchField";
-import { setPref } from "../preferences";
+import { setPref } from "../../tasks/todo-preferences";
 
 import type { useTodoReorganize } from "../dialogs/useTodoReorganize";
 import { TodoCategoryFilter } from "../categories/TodoCategoryFilter";

@@ -1,6 +1,6 @@
 [
-  "features/todos/board-reads.ts",
-  "features/todos/board-sidebar-tree.ts",
+  "features/tasks/board-reads.ts",
+  "features/tasks/board-sidebar-tree.ts",
   "lib/agent-repos.ts",
   "lib/attention-signals-runtime.ts",
   "lib/extension-logo.ts",

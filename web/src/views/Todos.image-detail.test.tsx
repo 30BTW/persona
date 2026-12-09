@@ -21,7 +21,7 @@ vi.mock("../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../ui/at
 // a new agent for a to-do starts in New Agent itself (#26246): what it was asked to open with
 vi.mock("../lib/new-agent", async (orig) => ({ ...(await orig<typeof import("../lib/new-agent")>()), openNewAgent: (preset: unknown) => void launch(preset) }));
 const { TodosView } = await import("./Todos");
-const { HandoverDialog } = await import("../features/todos/dialogs/lazy-dialogs");
+const { HandoverDialog } = await import("../features/tasks/lazy-task-dialog");
 await HandoverDialog.preload();
 await import("./chat/ImageViewer");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

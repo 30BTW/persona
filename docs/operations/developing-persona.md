@@ -164,7 +164,7 @@ first screen's budget. The recorder hooks `fetch`, `history`, `popstate`, `error
 the freeze watch itself and puts them back when the switch goes off; it imports nothing from the first screen's modules
 that they do not already export, so its route word list is a copy of `lib/error-reports.ts`'s (`dev-mode.test.ts` keeps
 them equal). A socket already open when the switch is turned on is counted from its next connection. The To-dos view's
-shadow (`web/src/features/todos/model/view-shadow.ts`, a chunk of its own) reads the triage through App's module: the
+shadow (`web/src/features/tasks/todo-view-shadow.ts`, a chunk of its own) reads the triage through App's module: the
 recorder can load before App, so importing `lib/todo-triage.ts` would move it out of App's chunk into one of its own.
 
 ## The desktop app (#9675)
@@ -277,9 +277,9 @@ Tests: `apple/PersonaTests/DevModeTests.swift`, `apple/PersonaTests/ConnectionTa
 
 `web/src/lib/dev-probe.ts` (the switch's key, the WebSocket wrap), `web/src/lib/dev-mode.ts` (recorder, store, hooks),
 `web/src/lib/dev-scrub.ts`, `web/src/lib/dev-package.ts`, `web/src/views/settings/DevModeSettings.tsx` (About Persona's
-rows), `web/src/views/settings/DevExportDialog.tsx` (export, Send To, Download), `web/src/features/todos/model/view-shadow.ts`
+rows), `web/src/views/settings/DevExportDialog.tsx` (export, Send To, Download), `web/src/features/tasks/todo-view-shadow.ts`
 (the To-dos view's shadow). Tests: `web/src/lib/dev-mode.test.ts`, `web/src/views/settings/DevModeSettings.test.tsx`,
-`web/src/features/todos/model/view-shadow.test.ts`.
+`web/src/features/tasks/todo-view-shadow.test.ts`.
 
 ## Code (Android)
 

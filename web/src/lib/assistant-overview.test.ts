@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../i18n";
-import { boardRowStatus } from "../features/todos/board-row-status";
+import { boardRowStatus } from "../features/tasks/board-row-status";
 import { assistantEntries, type RunningItem } from "./assistant-entries";
 import type { TodoID } from "./ids-wire";
 import {

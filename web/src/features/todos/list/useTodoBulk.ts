@@ -10,7 +10,7 @@ import { deleteTodo, updateTodo, type Todo } from "../../../lib/todos";
 import { toast } from "../../../ui/atoms";
 import { duePatch } from "../../../views/todo-row-menu";
 import { hasOpenOverlayModal, isEditableTarget } from "../keyboard";
-import { dropTodo } from "../todo-actions";
+import { dropTodo } from "../../tasks/todo-actions";
 import { orderedRowIds, TodoBulkStore, useBulkOn, type BulkAction, type BulkFailure } from "./bulk-store";
 
 /** How many calls are in flight at once. */

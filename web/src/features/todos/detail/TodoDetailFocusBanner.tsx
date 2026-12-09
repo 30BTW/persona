@@ -5,11 +5,11 @@ import { waitSummary } from "../../../lib/state-labels";
 import { openMergePRs, triage } from "../../../lib/todo-triage";
 import type { TodoActiveBlocker } from "../../../lib/todo-board-wire";
 import type { MergeTrainTodoBadge, SessionLookup, Todo } from "../../../lib/todos";
-import { primaryWaitBlocker } from "../primary-wait";
+import { primaryWaitBlocker } from "../../tasks/primary-wait";
 import { Button, cx, Spinner } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { TaskWaitInfo } from "../../../views/assistant/TaskWaitInfo";
-import { formatRowRepoGate, repoGatePRLabel, repoGateReasonLabel, repoGateTone, type RepoGateTone } from "../repo-gate";
+import { formatRowRepoGate, repoGatePRLabel, repoGateReasonLabel, repoGateTone, type RepoGateTone } from "../../tasks/repo-gate";
 
 import { mergeTrainBadgeText } from "../merge-train-labels";
 import { activeBlockerLink, RAW_TODO_ID_RE } from "./blocker-links";

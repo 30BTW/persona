@@ -1,12 +1,12 @@
 // The hub's cases are the oracle for the shadow's mapping (#10226): for each case of spec/fixtures/todo-view, today's
 // web triage of the same input against the view the hub must answer differs only where the redesign decided it.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import fixture from "../../../../../spec/fixtures/todo-view/todo_view.json";
-import type { TodoSummary } from "../../../lib/todo-view-wire";
-import { openMergePRs, triage } from "../../../lib/todo-triage";
-import { makeSessionLookup, type Todo } from "../../../lib/todos";
-import type { Session } from "../../../lib/types";
-import { classify, restoredAt, rowFacts, type ByDesign } from "./view-legacy";
+import fixture from "../../../../spec/fixtures/todo-view/todo_view.json";
+import type { TodoSummary } from "../../lib/todo-view-wire";
+import { openMergePRs, triage } from "../../lib/todo-triage";
+import { makeSessionLookup, type Todo } from "../../lib/todos";
+import type { Session } from "../../lib/types";
+import { classify, restoredAt, rowFacts, type ByDesign } from "./todo-view-legacy";
 
 interface Case {
   now: string;

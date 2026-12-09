@@ -7,7 +7,7 @@ import {
   loadConversationHistoryPage,
   loadOlderClosed,
   TODO_RELATED_CONVERSATION_FEATURE,
-} from "../../features/todos/closed-history";
+} from "../../features/tasks/closed-history";
 import { errorText } from "../../lib/api";
 import { t } from "../../i18n";
 import { conversationPage, spacePage } from "../../lib/conversation-page";

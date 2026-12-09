@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { ExternalSourcesEntry } from "../../features/external-sources/ExternalSourcesEntry";
-import { useTodoCompletion } from "../../features/todos/todo-actions";
+import { useTodoCompletion } from "../../features/tasks/todo-actions";
 import { t } from "../../i18n";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { useSidebarDerivedNav } from "../../lib/labs";

@@ -20,8 +20,8 @@ import { t } from "../i18n";
 import { getToken, setToken } from "../lib/api";
 import { resetManagerChoice } from "../lib/manager-choice";
 import { getState, refreshTodos, reset, todosPushed } from "../lib/store";
-import { HandoverDialog } from "../features/todos/dialogs/HandoverDialog";
-import { todoWithDetail, useTodoSearchNotes } from "../features/todos/todo-reads";
+import { HandoverDialog } from "../features/tasks/HandoverDialog";
+import { todoWithDetail, useTodoSearchNotes } from "../features/tasks/todo-reads";
 import { checklist, reportText } from "../lib/supervision";
 import { TodosView } from "./Todos";
 

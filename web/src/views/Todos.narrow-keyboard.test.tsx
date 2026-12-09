@@ -15,7 +15,7 @@ const handoverChunk = vi.hoisted(() => {
   const gate = new Promise<void>((resolve) => { release = resolve; });
   return { requested: false, gate, release };
 });
-vi.mock("../features/todos/dialogs/HandoverDialog", async (load) => {
+vi.mock("../features/tasks/HandoverDialog", async (load) => {
   handoverChunk.requested = true;
   await handoverChunk.gate;
   return load();

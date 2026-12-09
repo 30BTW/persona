@@ -13,7 +13,7 @@ import { Button, Dialog, IconButton, Loading, Menu, Pill, cx, toast, useMenu, us
 import { Icon } from "../../ui/icons";
 import { dayKey, type CalendarMode, type DuePatch } from "../../lib/todo-calendar";
 import type { TodoBoardDue } from "../../lib/todo-board-wire";
-import { useDueBoundary } from "../../features/todos/due-groups";
+import { useDueBoundary } from "../../features/tasks/due-groups";
 import type { CalendarSlot } from "../../views/TodoCalendar";
 import { SearchField } from "../../ui/SearchField";
 import { Empty, Field, Segmented, fieldClass, inputClass, textareaClass } from "../../views/assistant/parts";

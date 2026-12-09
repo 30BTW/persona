@@ -7,7 +7,7 @@ import { cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 
 import type { TodoReorganizeSelection } from "../dialogs/useTodoReorganize";
-import type { TodoDueSection as DueSection } from "../due-groups";
+import type { TodoDueSection as DueSection } from "../../tasks/due-groups";
 import { useBulkSection } from "./bulk-store";
 import type { TodoRowMenuOpener } from "./list-types";
 import { BulkSectionToggle } from "./TodoBulkParts";

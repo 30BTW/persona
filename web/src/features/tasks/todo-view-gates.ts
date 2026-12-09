@@ -2,8 +2,8 @@
 // compares only while Developing Persona is on and the hub lists `todo_view`, while the To-dos status list draws from
 // the hub's view by default whenever the hub lists `todo_view` (with `persona.todos.viewDraw=0` as browser rollback).
 
-import { devModeSince } from "../../../lib/dev-probe";
-import { hubHas } from "../../../lib/store";
+import { devModeSince } from "../../lib/dev-probe";
+import { hubHas } from "../../lib/store";
 
 /** The hello feature that says every manager puts `view` on its rows. */
 export const TODO_VIEW_FEATURE = "todo_view";

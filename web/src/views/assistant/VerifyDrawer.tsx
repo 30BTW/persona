@@ -1,5 +1,5 @@
 import { currentLanguage } from "../../i18n";
-import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
+import { todoWithDetail, useTodoDetail } from "../../features/tasks/todo-reads";
 import { askRow } from "../../lib/brief-rows";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { latestReview } from "../../lib/supervision";

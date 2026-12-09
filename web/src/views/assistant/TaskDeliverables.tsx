@@ -10,7 +10,7 @@ import { mediaKindOf, replyPaths } from "../../lib/turns";
 import { cx } from "../../ui/atoms";
 import { ReplyFiles } from "../chat/FileCards";
 import { AcceptanceEvidence, evidenceURL } from "./AcceptanceEvidence";
-import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
+import { todoWithDetail, useTodoDetail } from "../../features/tasks/todo-reads";
 
 function uniqueArtifacts(all: CriterionArtifact[]): CriterionArtifact[] {
   const products = new Map<string, CriterionArtifact>();

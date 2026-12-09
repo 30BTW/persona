@@ -9,8 +9,8 @@
 // the year: TodoCalendarMonth.tsx.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { currentLanguage, t } from "../i18n";
-import { repoGatePRLook } from "../features/todos/repo-gate";
-import { useTodoPreference } from "../features/todos/preferences";
+import { repoGatePRLook } from "../features/tasks/repo-gate";
+import { useTodoPreference } from "../features/tasks/todo-preferences";
 import { lunarDay } from "../lib/calendar-lunar";
 import {
   AXIS,

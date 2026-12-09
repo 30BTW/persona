@@ -9,10 +9,11 @@ import type { Machine } from "../../../lib/types";
 import { Button, Dialog, Menu } from "../../../ui/atoms";
 import { todoRowMenu } from "../../../views/todo-row-menu";
 
-import { savePlan } from "../todo-actions";
+import { savePlan } from "../../tasks/todo-actions";
 import type { useTodoProjection } from "../useTodoProjection";
 import type { useTodoSeen } from "../useTodoSeen";
-import { DecisionQueuePanel, HandoverDialog, NewTodoDialog } from "./lazy-dialogs";
+import { HandoverDialog } from "../../tasks/lazy-task-dialog";
+import { DecisionQueuePanel, NewTodoDialog } from "./lazy-dialogs";
 import { ReportConcernDialog, TodoDueDialog } from "./TodoActionDialogs";
 import type { useTodoDialogs } from "./useTodoDialogs";
 import { applyDetailReorganize } from "./useTodoReorganize";

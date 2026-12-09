@@ -7,7 +7,7 @@ import { deleteTodo, type Todo } from "../../../lib/todos";
 import { toast } from "../../../ui/atoms";
 import type { MenuAt } from "../../../ui/menu-model";
 import type { CalendarSlot } from "../../../views/TodoCalendar";
-import { dropTodo } from "../todo-actions";
+import { dropTodo } from "../../tasks/todo-actions";
 
 export function useTodoDialogs({
   todos, owner, activeTodo, todosV2, boardOn, calendarOn, requestMode, pendingDecisions, todosById, resolveDirection, onDeleted,

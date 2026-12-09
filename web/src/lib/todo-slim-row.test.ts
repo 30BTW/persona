@@ -1,4 +1,4 @@
-import { primaryWaitMatchesPR } from "../features/todos/primary-wait";
+import { primaryWaitMatchesPR } from "../features/tasks/primary-wait";
 import { todoBlockerID, type TodoPrimaryWait } from "./todo-wait-wire";
 import { beforeAll, describe, expect, it } from "vitest";
 import { initI18n, t } from "../i18n";

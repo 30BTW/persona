@@ -1,6 +1,6 @@
-import { api, enc } from "../../../lib/api";
-import { currentHeaders } from "../../../lib/manager-choice";
-import type { Todo, TodoCausalTraceResponse, TodoDecision } from "../../../lib/todos";
+import { api, enc } from "../../lib/api";
+import { currentHeaders } from "../../lib/manager-choice";
+import type { Todo, TodoCausalTraceResponse, TodoDecision } from "../../lib/todos";
 
 /** How a to-do's Decisions list is shown (#6447, docs/assistant/todos.md "Decision records"): the first few, the
  *  default each time a to-do opens; every one; or none, folded under its title. */

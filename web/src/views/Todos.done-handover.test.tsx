@@ -43,7 +43,7 @@ vi.mock("../lib/new-agent", async (orig) => ({
 
 const { getState } = await import("../lib/store");
 const { TodosView } = await import("./Todos");
-const { HandoverDialog } = await import("../features/todos/dialogs/lazy-dialogs");
+const { HandoverDialog } = await import("../features/tasks/lazy-task-dialog");
 await HandoverDialog.preload();
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

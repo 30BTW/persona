@@ -280,7 +280,7 @@ export interface Todo {
   restored_at?: string | null;
   someday_until?: string | null;
   /** The hub's view of the row (#10226, docs/assistant/todo-status-sop.md "The hub's view"): read only behind
-   *  Developing Persona's switches for now (features/todos/model). Unset from managers without `todo_view`. */
+   *  Developing Persona's switches for now (features/tasks/todo-view-gates.ts). Unset from managers without `todo_view`. */
   view?: TodoSummary;
   /** Server-computed weakest-link Target Repo delivery gate summary, populated only when todos_v2 === true (#15699). */
   repo_gate?: TodoRepoGate;

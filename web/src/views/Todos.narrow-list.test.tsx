@@ -37,7 +37,7 @@ const { getState } = await import("../lib/store");
 const { navigate, useRoute } = await import("../lib/router");
 const { afterBack, onOverlayEntry } = await import("../lib/back-close");
 const { TodosView } = await import("./Todos");
-const { HandoverDialog } = await import("../features/todos/dialogs/lazy-dialogs");
+const { HandoverDialog } = await import("../features/tasks/lazy-task-dialog");
 await HandoverDialog.preload();
 const { t } = await import("../i18n");
 

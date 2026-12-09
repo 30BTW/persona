@@ -21,9 +21,9 @@ import { parseSharedBlockers, type SharedBlockerKind } from "../../lib/todo-shar
 import { updateTodo, type Todo } from "../../lib/todos";
 import { fetchTodoDecisionGroups } from "./dialogs/decision-queue-api";
 import { boardSectionMap, consumeBoardStatusGroups, type BoardStatusConsumption } from "./board-consumer";
-import { primaryWaitMatchesPR } from "./primary-wait";
-import { loadOlderClosed } from "./closed-history";
-import { repoGateTone } from "./repo-gate";
+import { primaryWaitMatchesPR } from "../tasks/primary-wait";
+import { loadOlderClosed } from "../tasks/closed-history";
+import { repoGateTone } from "../tasks/repo-gate";
 
 type List = TodoBoardRead & TodoReadMetadata & { todos: Todo[] };
 type Fixture = {

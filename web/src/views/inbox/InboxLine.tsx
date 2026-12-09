@@ -3,7 +3,7 @@
 // opens where it lives. Nothing is drawn when the item has neither. A pair whose lower end is an Inbox item can be
 // unlinked; another open item can become this item's parent.
 import { useEffect, useState } from "react";
-import { useTodoDetail } from "../../features/todos/todo-reads";
+import { useTodoDetail } from "../../features/tasks/todo-reads";
 import { useAgentList } from "../../lib/agents";
 import { itemRoute, type InboxItem, type InboxParent, type InboxTree } from "../../lib/inbox";
 import { fetchInboxTree, parentRoute } from "../../lib/inbox-page";

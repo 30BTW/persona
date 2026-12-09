@@ -354,7 +354,7 @@ describe("the complete catalog on the main first screen", () => {
       return <TodoRequestGraph todos={[]} lookup={() => undefined} machines={[]} onOpenTodo={noop} />;
     }],
     ["to-do handover", async () => {
-      const { HandoverDialog } = await import("../features/todos/dialogs/HandoverDialog");
+      const { HandoverDialog } = await import("../features/tasks/HandoverDialog");
       const at = "2026-01-01T00:00:00Z";
       return <HandoverDialog open todo={{ id: "demo", title: "Example", created_at: at, updated_at: at }} machines={[]} onClose={noop} />;
     }],

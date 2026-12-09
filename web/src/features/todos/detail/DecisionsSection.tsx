@@ -4,7 +4,7 @@ import { errorText } from "../../../lib/api";
 import { clock } from "../../../lib/format";
 import { decisionSourceLabel } from "../../../lib/todo-decision-label";
 import { isLegacySpacesRouteError, makeSessionLookup, type Todo, type TodoDecision } from "../../../lib/todos";
-import { DECISIONS_FIRST, fetchTodoDecisions, setDecisionSupersedes, shownDecisions, supersedeCandidates, type DecisionsView } from "./todo-history";
+import { DECISIONS_FIRST, fetchTodoDecisions, setDecisionSupersedes, shownDecisions, supersedeCandidates, type DecisionsView } from "../../tasks/todo-history";
 import { Button, cx, IconButton, Menu, Spinner, toast, useMenu } from "../../../ui/atoms";
 import { FoldAllButton } from "../../../ui/FoldAllButton";
 import { SESSION_LIST_STYLE } from "../../../ui/list-metrics";

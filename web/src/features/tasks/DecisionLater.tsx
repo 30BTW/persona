@@ -1,10 +1,10 @@
 import { useRef, useState } from "react";
-import { formatDate, t } from "../../../i18n";
-import { api, credentialOwner, enc, errorText } from "../../../lib/api";
-import { defaultManager, stampedHeaders, sameManager } from "../../../lib/manager-choice";
-import { getState, hubHas, putTodo, refreshTodos, useStore } from "../../../lib/store";
-import { laterRound, type TodoDecisionLater } from "../../../lib/todos";
-import { Button, toast } from "../../../ui/atoms";
+import { formatDate, t } from "../../i18n";
+import { api, credentialOwner, enc, errorText } from "../../lib/api";
+import { defaultManager, stampedHeaders, sameManager } from "../../lib/manager-choice";
+import { getState, hubHas, putTodo, refreshTodos, useStore } from "../../lib/store";
+import { laterRound, type TodoDecisionLater } from "../../lib/todos";
+import { Button, toast } from "../../ui/atoms";
 
 function resumeTime(later: TodoDecisionLater) {
   return formatDate(later.later_until, { dateStyle: "medium", timeStyle: "short" });

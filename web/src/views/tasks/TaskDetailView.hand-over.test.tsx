@@ -5,7 +5,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-vi.mock("../../features/todos/dialogs/lazy-dialogs", () => ({
+vi.mock("../../features/tasks/lazy-task-dialog", () => ({
   HandoverDialog: Object.assign(
     ({ open, todo, kind }: { open: boolean; todo: { id: string; title: string }; kind?: string }) => (open ? <div data-testid="handover-dialog" data-kind={kind}>{todo.id}:{todo.title}</div> : null),
     { preload: () => Promise.resolve() },

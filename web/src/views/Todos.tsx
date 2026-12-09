@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { pref, setPref } from "../features/todos/preferences";
+import { pref, setPref } from "../features/tasks/todo-preferences";
 import { t } from "../i18n";
 import { ApiError, credentialOwner, errorText, subscribeCredentialOwner } from "../lib/api";
 import { scoped, useScope } from "../lib/current-assistant";
@@ -19,7 +19,7 @@ import { Empty } from "./assistant/parts";
 import { PageBoundary } from "./PageBoundary";
 import { TodoCalendar } from "./TodoCalendar";
 
-import { todoWithDetail, useTodoDetail } from "../features/todos/todo-reads";
+import { todoWithDetail, useTodoDetail } from "../features/tasks/todo-reads";
 import { useTodoCategorySettings } from "../features/todos/categories/useTodoCategorySettings";
 import { TodoDetail } from "../features/todos/detail/TodoDetail";
 import { TodoDialogs } from "../features/todos/dialogs/TodoDialogs";
@@ -29,7 +29,7 @@ import { TodoList } from "../features/todos/list/TodoList";
 import { useTodoBulk } from "../features/todos/list/useTodoBulk";
 import { useTodoList } from "../features/todos/list/useTodoList";
 import { clearOnlyTodos, useOnlyTodos } from "../lib/todo-only";
-import { moveTodo, useTodoCompletion } from "../features/todos/todo-actions";
+import { moveTodo, useTodoCompletion } from "../features/tasks/todo-actions";
 import { TodoViewHeader } from "../features/todos/TodoViewHeader";
 import { calendarRoute, useTodoCalendarNavigation } from "../features/todos/useTodoCalendarNavigation";
 import { useTodoProjection } from "../features/todos/useTodoProjection";
@@ -655,7 +655,7 @@ function TodosWorkspace({
 
 export { ReviewChecklist } from "./assistant/ReviewChecklist";
 export { localParts, safeISO, validDay } from "../features/todos/date-fields";
-export { HandoverDialog } from "../features/todos/dialogs/lazy-dialogs";
+export { HandoverDialog } from "../features/tasks/lazy-task-dialog";
 export { HeldForBriefing } from "../features/todos/detail/HeldForBriefing";
 export { activeBlockerLink, validateExternalPRUrl } from "../features/todos/detail/blocker-links";
 export { todoRowView, type TodoRowView } from "../features/todos/list/todo-row-view";

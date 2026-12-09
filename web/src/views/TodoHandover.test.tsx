@@ -56,7 +56,7 @@ vi.mock("../lib/outbox", async (orig) => ({
 const { getState, upsertSession, dropSession } = await import("../lib/store");
 const { applyLeadersEvent, resetDirectionNames } = await import("../lib/direction-names");
 const { TodosView } = await import("./Todos");
-const { HandoverDialog } = await import("../features/todos/dialogs/lazy-dialogs");
+const { HandoverDialog } = await import("../features/tasks/lazy-task-dialog");
 await HandoverDialog.preload();
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

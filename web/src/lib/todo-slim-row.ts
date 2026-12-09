@@ -2,8 +2,8 @@
 // Strictly used inside `todos_v2 === true` branches; legacy mode never calls these.
 
 import { t } from "../i18n";
-import { primaryWaitMatchesPR } from "../features/todos/primary-wait";
-import { shouldShowRowRepoGate } from "../features/todos/repo-gate";
+import { primaryWaitMatchesPR } from "../features/tasks/primary-wait";
+import { shouldShowRowRepoGate } from "../features/tasks/repo-gate";
 import { serverWaitReason, waitName, waitSummary } from "./state-labels";
 import { parkedLine } from "./supervision";
 import { cancellationReason, supersededSummary } from "./todo-details";

@@ -26,7 +26,7 @@ import { openAgent } from "../lib/handoff";
 import { useWorkspaceBoardSetting } from "../lib/workspace-board-setting";
 import { CATALOG_POLL_MS, refreshWorkspaceCatalog } from "../lib/workspace-catalog";
 import { isResumed } from "../lib/reconnect";
-import { useTodoSearchNotes } from "../features/todos/todo-reads";
+import { useTodoSearchNotes } from "../features/tasks/todo-reads";
 const field = "w-full rounded-control bg-field px-3 py-2 text-sm text-ink outline-none focus:ring-2 focus:ring-accent";
 export { boardAgentPreset } from "../lib/workspace-agent-preset";
 const VIEW_KEY = "persona.workspace-board.view";

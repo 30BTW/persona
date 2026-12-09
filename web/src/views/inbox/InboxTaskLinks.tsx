@@ -2,7 +2,7 @@ import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { t } from "../../i18n";
 import { deleteExternalBinding } from "../../features/external-sources/api";
 import { confirmInboxItemTaskLink, unlinkInboxItemFromTask } from "../../features/tasks/api";
-import { useTodoDetail } from "../../features/todos/todo-reads";
+import { useTodoDetail } from "../../features/tasks/todo-reads";
 import { errorText } from "../../lib/api";
 import { useKnownDefault } from "../../lib/manager-choice";
 import { href, onLinkClick, type Route } from "../../lib/router";

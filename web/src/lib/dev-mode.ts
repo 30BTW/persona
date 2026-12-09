@@ -517,10 +517,10 @@ export function startDevMode(): DevRecorder {
   console.error = wrap("error");
   console.warn = wrap("warn");
   const freezes = startFreezeWatch({ enabled: () => true, report: (hit) => (recorder.report(freezeReport(hit)), true) });
-  // the To-dos view's shadow (#10226, features/todos/model/view-shadow.ts): a chunk of its own, comparing while the hub
+  // the To-dos view's shadow (#10226, features/tasks/todo-view-shadow.ts): a chunk of its own, comparing while the hub
   // sends `view`; its lines go to whichever recorder runs
   let shadow: (() => void) | null | undefined;
-  void import("../features/todos/model/view-shadow")
+  void import("../features/tasks/todo-view-shadow")
     .then((m) => {
       if (shadow === undefined) shadow = m.startViewShadow({ note: (kind, fields) => devRecorder()?.note(kind, fields) });
     })
