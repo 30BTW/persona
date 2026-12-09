@@ -174,4 +174,91 @@ class ContinuityCommittedCursorTest {
         assertEquals(false, reducer.hasMore)
         assertEquals(listOf("1#0", "2#0", "6#0", "7#real"), reducer.items.map { it.id })
     }
+
+    private fun userLine(id: String, seq: Int) =
+        Item(id = id, seq = seq, role = "user", kind = "text", text = "question", clientMsgId = "m-1")
+
+    private fun syntheticTurn(): ContinuityReducer = ContinuityReducer().apply {
+        latest(
+            items = listOf(
+                item("40#0", 40, text = "previous answer"),
+                userLine("41@live#0", 41),
+                item("42@live#0", 42, kind = "thinking", text = "live step"),
+            ),
+            history = "h1",
+            toSeq = 42,
+            hasMore = false,
+            committedToSeq = 40,
+        )
+        assertEquals(40, stableCovered)
+    }
+
+    @Test
+    fun incrementalRereadReplacesSameSeqProjectionThatChangedIdOnPersistence() {
+        val reducer = syntheticTurn()
+        val gap = reducer.apply(
+            items = listOf(
+                userLine("41@disk#0", 41),
+                item("42@disk#0", 42, kind = "thinking", text = "step"),
+                item("43#0", 43, text = "answer"),
+            ),
+            history = "h1",
+            fromSeq = 40,
+            toSeq = 43,
+        )
+        assertEquals(Gap.None, gap)
+        assertEquals(listOf("40#0", "41@disk#0", "42@disk#0", "43#0"), reducer.items.map { it.id })
+        assertEquals(43, reducer.covered)
+        assertNull(reducer.committedToSeq)
+        assertEquals(43, reducer.stableCovered)
+    }
+
+    @Test
+    fun cappedIncrementalRereadPrunesEachPageAndSettlesTheWatermarkAtTheEnd() {
+        val reducer = syntheticTurn()
+        val sync = ContinuitySync(reducer)
+        val first = sync.after(listOf(userLine("41@disk#0", 41)), "h1", fromSeq = 40, toSeq = 41, moreAfter = true)
+        assertEquals(Gap.Fill, first.gap)
+        assertEquals(listOf("40#0", "41@disk#0", "42@live#0"), reducer.items.map { it.id })
+        assertEquals(40, reducer.committedToSeq)
+
+        val second = sync.after(
+            listOf(
+                item("42@disk#0", 42, kind = "thinking", text = "step"),
+                item("42@disk#1", 42, text = "answer"),
+            ),
+            "h1", fromSeq = 41, toSeq = 42,
+        )
+        assertEquals(Gap.None, second.gap)
+        assertEquals(listOf("40#0", "41@disk#0", "42@disk#0", "42@disk#1"), reducer.items.map { it.id })
+        assertNull(reducer.committedToSeq)
+        assertEquals(42, reducer.stableCovered)
+    }
+
+    @Test
+    fun pushesAboveTheWatermarkAndStillSyntheticRereadsKeepWhatTheyDoNotReplace() {
+        val reducer = syntheticTurn()
+        // A live push past the watermark is not a re-read: nothing below it is dropped and the watermark stays.
+        reducer.apply(listOf(item("43@live#0", 43, kind = "thinking", text = "next live step")), "h1", fromSeq = 42, toSeq = 43)
+        assertEquals(listOf("40#0", "41@live#0", "42@live#0", "43@live#0"), reducer.items.map { it.id })
+        assertEquals(40, reducer.committedToSeq)
+
+        // An empty answer proves nothing about the range: keep the projection.
+        assertEquals(Gap.None, reducer.apply(emptyList(), "h1", fromSeq = 40, toSeq = 43))
+        assertEquals(4, reducer.items.size)
+        assertEquals(40, reducer.committedToSeq)
+
+        // A re-read that is itself still partly synthetic replaces the range and moves the watermark to its own.
+        reducer.apply(
+            listOf(
+                userLine("41@disk#0", 41),
+                item("42@disk#0", 42, kind = "thinking", text = "step"),
+                item("43@live#0", 43, kind = "thinking", text = "next live step"),
+            ),
+            "h1", fromSeq = 40, toSeq = 43, committedToSeq = 42,
+        )
+        assertEquals(listOf("40#0", "41@disk#0", "42@disk#0", "43@live#0"), reducer.items.map { it.id })
+        assertEquals(42, reducer.committedToSeq)
+        assertEquals(42, reducer.stableCovered)
+    }
 }

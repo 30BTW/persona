@@ -38,6 +38,11 @@ class ContinuityReducer {
      */
     var committedToSeq: Int? = null
         private set
+    /**
+     * End of the last capped page of an incremental re-read that started at or below [committedToSeq]: the next page
+     * continuing from it still re-reads the uncommitted tail.
+     */
+    private var rereadThrough: Int? = null
     /** Cursor safe for incremental catch-up (`after_seq`) and reconnect (`since_seq`). */
     val stableCovered: Int get() = committedToSeq?.coerceAtMost(covered) ?: covered
     /** Null means no accepted pagination information, including after a history reset. */
@@ -62,6 +67,7 @@ class ContinuityReducer {
         this.history = history
         this.covered = covered.coerceAtLeast(0)
         this.committedToSeq = null
+        this.rereadThrough = null
         this.hasMore = hasMore
         this.loadedOnce = loadedOnce
     }
@@ -73,6 +79,7 @@ class ContinuityReducer {
             authoritativeTail -> null
             else -> committedToSeq?.takeIf { it < covered }
         }
+        if (committedToSeq == null) rereadThrough = null
     }
 
     private fun dropUncommittedTail(committedFloor: Int, upperInclusive: Int?) {
@@ -157,11 +164,21 @@ class ContinuityReducer {
             if (prevCommitted != null && fromSeq <= prevCommitted && !moreAfter && toSeq < covered) {
                 return Gap.Reload
             }
+            // A read that starts at or below the uncommitted watermark (or continues such a read page by page) is the
+            // complete answer for (fromSeq, toSeq]. Synthetic items in that range that it no longer carries were
+            // replaced on persistence, often by the same line under a new id: drop them before merging by id, or the
+            // old projection stays beside the persisted copy.
+            val reread = prevCommitted?.takeIf { (fromSeq <= it || rereadThrough == fromSeq) && items.isNotEmpty() }
+            if (reread != null) dropUncommittedTail(maxOf(reread, fromSeq), toSeq)
             merge(items, backlog, hasMore)
             if (covered == 0 && fromSeq > 0) return if (loadedOnce) Gap.Reload else Gap.None
             if (fromSeq > covered) return Gap.Fill
             covered = maxOf(covered, toSeq)
-            updateCommitted(committedToSeq, authoritativeTail)
+            if (reread != null) rereadThrough = if (moreAfter) toSeq else null
+            // A complete re-read reaching the tip settles the watermark: what it says about committed_to_seq
+            // (including saying nothing, which means the tail is persisted) replaces the old one.
+            val settles = reread != null && !moreAfter && toSeq >= covered
+            updateCommitted(committedToSeq, authoritativeTail || settles)
             return if (moreAfter) Gap.Fill else Gap.None
         }
         if (covered > 0 && items.firstOrNull()?.seq?.let { it.toLong() > covered.toLong() + 1 } == true) {
@@ -204,6 +221,7 @@ class ContinuityReducer {
         byId.clear()
         opened.clear()
         ordered = null
+        rereadThrough = null
         this.hasMore = hasMore
         if (history != null) this.history = history
         merge(items)

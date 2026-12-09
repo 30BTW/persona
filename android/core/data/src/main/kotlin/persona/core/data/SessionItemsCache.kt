@@ -193,6 +193,7 @@ class SessionItemsCache(
                 CachedChat(decoded.items)
             } else {
                 CachedChat(decoded.items, cursor?.history, cursor?.covered ?: 0, cursor?.has_more)
+                    .withoutDuplicateUserProjections()
             }
         }
     } catch (cancelled: CancellationException) {
@@ -204,8 +205,8 @@ class SessionItemsCache(
     }
 
     /** Pass the reducer's authoritative merged view, not an isolated incremental page. */
-    suspend fun save(session: SessionKey, reducer: ContinuityReducer) =
-        save(session, CachedChat(reducer.items, reducer.history, reducer.covered, reducer.hasMore))
+    suspend fun save(session: SessionKey, reducer: ContinuityReducer) = save(session,
+        committedSnapshot(reducer.items, reducer.history, reducer.covered, reducer.hasMore, reducer.committedToSeq))
 
     suspend fun save(session: SessionKey, items: List<Item>) = save(session, CachedChat(items))
 

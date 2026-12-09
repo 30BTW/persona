@@ -33,6 +33,65 @@ class SessionItemsCacheTest {
     }
     @After fun close() = database.close()
 
+    private fun userLine(id: String, seq: Int, clientId: String = "m-1") =
+        Item(id, seq, role = "user", kind = "text", text = "question", clientMsgId = clientId)
+
+    @Test fun aSyntheticTailIsNeverCachedAsCommitted() = runBlocking {
+        val cache = SessionItemsCache(database, scope)
+        val session = SessionKey("computer", "synthetic-tail")
+        val reducer = persona.core.domain.ContinuityReducer()
+        reducer.latest(
+            listOf(userLine("39#0", 39, "m-0"), Item("40#0", 40, role = "assistant", kind = "text", text = "answer"),
+                userLine("41@live#0", 41), Item("42@live#0", 42, role = "assistant", kind = "thinking", text = "live step")),
+            history = "h", toSeq = 42, hasMore = false, committedToSeq = 40,
+        )
+        cache.save(session, reducer)
+        val restored = SessionItemsCache(database, scope).load(session)
+        assertEquals(listOf("39#0", "40#0"), restored.items.map { it.id })
+        assertEquals(40, restored.covered)
+        assertEquals("h", restored.history)
+    }
+
+    @Test fun restoringACacheWithADuplicatedUserProjectionCutsItAndReadsTheTailAgain() = runBlocking {
+        val cache = SessionItemsCache(database, scope)
+        val session = SessionKey("computer", "polluted")
+        // What an older build could write: the live projection and the persisted copy of one message side by side.
+        val polluted = listOf(userLine("39#0", 39, "m-0"), Item("40#0", 40, role = "assistant", kind = "text", text = "answer"),
+            userLine("41@live#0", 41), userLine("41@disk#0", 41),
+            Item("42#0", 42, role = "assistant", kind = "text", text = "reply"))
+        cache.save(session, CachedChat(polluted, "h", 42, false))
+        val restored = SessionItemsCache(database, scope).load(session)
+        // The window kept the last user turns; whatever of it survives ends before the duplicated line.
+        assertTrue(restored.items.none { it.seq >= 41 })
+        assertTrue(restored.covered <= 40)
+    }
+
+    @Test fun duplicateRepairCutsBeforeTheFirstDuplicatedLine() {
+        val polluted = CachedChat(
+            listOf(userLine("39#0", 39, "m-0"), Item("40#0", 40, role = "assistant", kind = "text", text = "answer"),
+                userLine("41@live#0", 41), userLine("41@disk#0", 41),
+                Item("42#0", 42, role = "assistant", kind = "text", text = "reply")),
+            "h", 42, false,
+        )
+        assertEquals(CachedChat(polluted.items.take(2), "h", 40, false), polluted.withoutDuplicateUserProjections())
+        // Nothing left before the cut: no cache, so the chat opens on its latest page.
+        assertEquals(CachedChat(), CachedChat(polluted.items.drop(2), "h", 42, false).withoutDuplicateUserProjections())
+    }
+
+    @Test fun duplicateRepairKeepsBlocksOfOneLineAndDifferentMessages() {
+        val healthy = CachedChat(
+            listOf(
+                userLine("41#0", 41), Item("41#1", 41, role = "user", kind = "image", clientMsgId = "m-1"),
+                userLine("42@a#0", 42, "m-2"), userLine("42@b#0", 42, "m-3"),
+                Item("43@a#0", 43, role = "assistant", kind = "text", text = "one"),
+                Item("43@b#0", 43, role = "assistant", kind = "text", text = "two"),
+                userLine("44@a#0", 44, ""), userLine("44@b#0", 44, ""),
+            ),
+            "h", 44, false,
+        )
+        assertEquals(healthy, healthy.withoutDuplicateUserProjections())
+    }
+
     @Test fun crossTurnAgentReportsKeepTheirLaunchAndEveryReportAcrossRestoration() = runBlocking {
         val cache = SessionItemsCache(database, scope)
         val session = SessionKey("computer", "parent")

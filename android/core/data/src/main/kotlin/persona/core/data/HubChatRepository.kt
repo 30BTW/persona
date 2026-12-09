@@ -1808,8 +1808,7 @@ class HubChatRepository(
             if (entry.replacing != null) return@withLock null
             // Every page, catch-up and push of a chat saves through here: one nobody observes stops growing.
             if (trimUnobserved(entry)) publish(entry)
-            val state = entry.reducer
-            CachedChat(state.items, state.history, state.covered, state.hasMore)
+            entry.reducer.cacheSnapshot()
         } ?: return@withLock
         try {
             cache.save(entry.key, snapshot)

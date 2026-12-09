@@ -14,8 +14,15 @@ interface ContinuityAdapter {
         val covered: Int = 0,
         val hasMore: Boolean? = null,
         val loadedOnce: Boolean = false,
+        /**
+         * The persisted watermark while a live synthetic projection inflates [covered]; null when [covered] is
+         * committed, or when the adapter does not report it.
+         */
+        val committedToSeq: Int? = null,
     ) {
         val firstSeq: Int? get() = items.minOfOrNull { it.seq }
+        /** What may be written to the disk cache (see [committedSnapshot]). */
+        fun cacheSnapshot(): CachedChat = committedSnapshot(items, history, covered, hasMore, committedToSeq)
     }
 
     data class Batch(
@@ -89,7 +96,8 @@ internal val ContinuityAdapter.Input.isFillResponse: Boolean get() =
 class KotlinContinuityAdapter(private val chat: String) : ContinuityAdapter {
     private val reducer = ContinuityReducer()
     private val sync = ContinuitySync(reducer)
-    override val state get() = ContinuityAdapter.State(reducer.items, reducer.history, reducer.covered, reducer.hasMore, reducer.loadedOnce)
+    override val state get() = ContinuityAdapter.State(reducer.items, reducer.history, reducer.covered, reducer.hasMore,
+        reducer.loadedOnce, reducer.committedToSeq)
     override val behind get() = sync.behind
     // Not while an older page or a fold's range is on its way: it would land below the kept window and leave a hole.
     override fun trimOlder(limit: Int) = !sync.reachingBack && reducer.trimOlder(limit)

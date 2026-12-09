@@ -474,3 +474,14 @@ reachable machine, an empty page before sequence one identifies the source gener
 serve the requested item or page from the runtime and refill durable history from sequence zero.
 Check the generation on each source page before recording coverage. Frozen segments keep their
 pinned history. Text that quotes a truncation marker is valid message content.
+
+## Incremental re-reads must replace a synthetic tail, not merge beside it (#26915)
+
+A live synthetic projection can push `covered` past persisted history while the page reports `committed_to_seq`.
+When the line is persisted it may keep its `seq` but get a new item id, so merging by id leaves both copies: the user
+sees their message twice, and the first copy looks like a turn with no reply. An incremental read that starts at or
+below the watermark (or continues such a read page by page) is complete for its range: drop uncommitted items in
+`(max(watermark, from_seq), to_seq]` before merging, and let it settle the watermark once it reaches the tip. A live
+push above the watermark and an empty answer change nothing. Never cache the synthetic tail as committed history: an
+Android cache stores only the prefix up to the watermark, and a cache from an older build that holds two copies of one
+user message is cut before that line so catch-up reads it again.

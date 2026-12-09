@@ -43,6 +43,9 @@ pub struct Reducer {
     /// Stable persisted watermark when a live synthetic projection inflated `covered` (`to_seq`) past durable history.
     /// Always strictly less than `covered` when present; `None` means `covered` itself is committed.
     committed_to_seq: Option<i64>,
+    /// End of the last capped page of an incremental re-read that started at or below `committed_to_seq`: the next
+    /// page continuing from it still re-reads the uncommitted tail.
+    reread_through: Option<i64>,
     has_more: Option<bool>,
     loaded_once: bool,
     /// Work opened by the user, retained when a repeated page still carries its fold.
@@ -107,6 +110,7 @@ impl Reducer {
         self.history = history;
         self.covered = covered.max(0);
         self.committed_to_seq = None;
+        self.reread_through = None;
         self.has_more = has_more;
         self.loaded_once = loaded_once;
     }
@@ -121,6 +125,9 @@ impl Reducer {
                     self.committed_to_seq = None;
                 }
             }
+        }
+        if self.committed_to_seq.is_none() {
+            self.reread_through = None;
         }
     }
 
@@ -194,6 +201,17 @@ impl Reducer {
             if self.committed_to_seq.is_some_and(|c| from_seq <= c) && !more_after && to_seq < self.covered {
                 return Gap::Reload;
             }
+            // A read that starts at or below the uncommitted watermark (or continues such a read page by page) is the
+            // complete answer for `(from_seq, to_seq]`. Synthetic items in that range that it no longer carries were
+            // replaced on persistence, often by the same line under a new id: drop them before merging by id, or the
+            // old projection stays beside the persisted copy.
+            let reread = self
+                .committed_to_seq
+                .filter(|&c| from_seq <= c || self.reread_through == Some(from_seq))
+                .filter(|_| !items.is_empty());
+            if let Some(committed) = reread {
+                self.drop_uncommitted_tail(committed.max(from_seq), Some(to_seq));
+            }
             self.merge(items, backlog, has_more);
             if self.covered == 0 && from_seq > 0 {
                 return if self.loaded_once { Gap::Reload } else { Gap::None };
@@ -202,7 +220,13 @@ impl Reducer {
                 return Gap::Fill;
             }
             self.covered = self.covered.max(to_seq);
-            self.update_committed(committed_to_seq, authoritative_tail);
+            if reread.is_some() {
+                self.reread_through = more_after.then_some(to_seq);
+            }
+            // A complete re-read reaching the tip settles the watermark: what it says about `committed_to_seq`
+            // (including saying nothing, which means the tail is persisted) replaces the old one.
+            let settles = reread.is_some() && !more_after && to_seq >= self.covered;
+            self.update_committed(committed_to_seq, authoritative_tail || settles);
             return if more_after { Gap::Fill } else { Gap::None };
         }
         if self.covered > 0 && items.first().is_some_and(|first| first.seq > self.covered + 1) {
@@ -265,6 +289,7 @@ impl Reducer {
         self.ids.clear();
         self.opened.clear();
         self.reloading_history = None;
+        self.reread_through = None;
         self.has_more = Some(has_more);
         if history.is_some() {
             self.history = history;
@@ -846,5 +871,184 @@ mod tests {
             reducer.items().iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
             ["1#0", "2#0", "6#0", "7#real"]
         );
+    }
+
+    fn synthetic_turn() -> Reducer {
+        let mut reducer = Reducer::new();
+        let live = Item::list_from_json(
+            r#"[
+              {"id":"40#0","seq":40,"role":"assistant","kind":"text","text":"previous answer"},
+              {"id":"41@live#0","seq":41,"role":"user","kind":"text","text":"question","client_msg_id":"m-1"},
+              {"id":"42@live#0","seq":42,"role":"assistant","kind":"thinking","text":"live step"}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            reducer.apply_latest(Batch {
+                items: live,
+                history: Some("h1".into()),
+                from_seq: None,
+                to_seq: Some(42),
+                committed_to_seq: Some(40),
+                backlog: true,
+                has_more: Some(false),
+                more_after: false,
+            }),
+            Gap::None
+        );
+        assert_eq!(reducer.stable_covered(), 40);
+        reducer
+    }
+
+    fn ids(reducer: &Reducer) -> Vec<&str> {
+        reducer.items().iter().map(|i| i.id.as_str()).collect()
+    }
+
+    #[test]
+    fn incremental_reread_replaces_same_seq_projection_that_changed_id_on_persistence() {
+        let mut reducer = synthetic_turn();
+        // The persisted copy of the same user line arrives under a new id while the turn grows past the old tip.
+        let persisted = Item::list_from_json(
+            r#"[
+              {"id":"41@disk#0","seq":41,"role":"user","kind":"text","text":"question","client_msg_id":"m-1"},
+              {"id":"42@disk#0","seq":42,"role":"assistant","kind":"thinking","text":"step"},
+              {"id":"43#0","seq":43,"role":"assistant","kind":"text","text":"answer"}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            reducer.apply(Batch {
+                items: persisted,
+                history: Some("h1".into()),
+                from_seq: Some(40),
+                to_seq: Some(43),
+                committed_to_seq: None,
+                backlog: false,
+                has_more: None,
+                more_after: false,
+            }),
+            Gap::None
+        );
+        assert_eq!(ids(&reducer), ["40#0", "41@disk#0", "42@disk#0", "43#0"]);
+        assert_eq!(reducer.covered(), 43);
+        assert_eq!(reducer.committed_to_seq(), None);
+        assert_eq!(reducer.stable_covered(), 43);
+    }
+
+    #[test]
+    fn capped_incremental_reread_prunes_each_page_and_settles_the_watermark_at_the_end() {
+        let mut reducer = synthetic_turn();
+        let first = Item::list_from_json(
+            r#"[{"id":"41@disk#0","seq":41,"role":"user","kind":"text","text":"question","client_msg_id":"m-1"}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            reducer.apply(Batch {
+                items: first,
+                history: Some("h1".into()),
+                from_seq: Some(40),
+                to_seq: Some(41),
+                committed_to_seq: None,
+                backlog: false,
+                has_more: None,
+                more_after: true,
+            }),
+            Gap::Fill
+        );
+        assert_eq!(ids(&reducer), ["40#0", "41@disk#0", "42@live#0"]);
+        // The rest of the old tail is not re-read yet: the watermark stays.
+        assert_eq!(reducer.committed_to_seq(), Some(40));
+
+        let second = Item::list_from_json(
+            r#"[
+              {"id":"42@disk#0","seq":42,"role":"assistant","kind":"thinking","text":"step"},
+              {"id":"42@disk#1","seq":42,"role":"assistant","kind":"text","text":"answer"}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            reducer.apply(Batch {
+                items: second,
+                history: Some("h1".into()),
+                from_seq: Some(41),
+                to_seq: Some(42),
+                committed_to_seq: None,
+                backlog: false,
+                has_more: None,
+                more_after: false,
+            }),
+            Gap::None
+        );
+        assert_eq!(ids(&reducer), ["40#0", "41@disk#0", "42@disk#0", "42@disk#1"]);
+        assert_eq!(reducer.committed_to_seq(), None);
+        assert_eq!(reducer.stable_covered(), 42);
+    }
+
+    #[test]
+    fn pushes_above_the_watermark_and_still_synthetic_rereads_keep_what_they_do_not_replace() {
+        let mut reducer = synthetic_turn();
+        // A live push past the watermark is not a re-read: nothing below it is dropped and the watermark stays.
+        let push = Item::list_from_json(
+            r#"[{"id":"43@live#0","seq":43,"role":"assistant","kind":"thinking","text":"next live step"}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            reducer.apply(Batch {
+                items: push,
+                history: Some("h1".into()),
+                from_seq: Some(42),
+                to_seq: Some(43),
+                committed_to_seq: None,
+                backlog: false,
+                has_more: None,
+                more_after: false,
+            }),
+            Gap::None
+        );
+        assert_eq!(ids(&reducer), ["40#0", "41@live#0", "42@live#0", "43@live#0"]);
+        assert_eq!(reducer.committed_to_seq(), Some(40));
+
+        // An empty answer proves nothing about the range: keep the projection.
+        assert_eq!(
+            reducer.apply(Batch {
+                items: Vec::new(),
+                history: Some("h1".into()),
+                from_seq: Some(40),
+                to_seq: Some(43),
+                committed_to_seq: None,
+                backlog: false,
+                has_more: None,
+                more_after: false,
+            }),
+            Gap::None
+        );
+        assert_eq!(reducer.items().len(), 4);
+        assert_eq!(reducer.committed_to_seq(), Some(40));
+
+        // A re-read that is itself still partly synthetic replaces the range and moves the watermark to its own.
+        let reread = Item::list_from_json(
+            r#"[
+              {"id":"41@disk#0","seq":41,"role":"user","kind":"text","text":"question","client_msg_id":"m-1"},
+              {"id":"42@disk#0","seq":42,"role":"assistant","kind":"thinking","text":"step"},
+              {"id":"43@live#0","seq":43,"role":"assistant","kind":"thinking","text":"next live step"}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            reducer.apply(Batch {
+                items: reread,
+                history: Some("h1".into()),
+                from_seq: Some(40),
+                to_seq: Some(43),
+                committed_to_seq: Some(42),
+                backlog: false,
+                has_more: None,
+                more_after: false,
+            }),
+            Gap::None
+        );
+        assert_eq!(ids(&reducer), ["40#0", "41@disk#0", "42@disk#0", "43@live#0"]);
+        assert_eq!(reducer.committed_to_seq(), Some(42));
+        assert_eq!(reducer.stable_covered(), 42);
     }
 }
